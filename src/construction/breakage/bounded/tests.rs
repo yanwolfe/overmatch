@@ -616,3 +616,33 @@ fn cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work() {
         "cells {freed:?} left after {ticks} ticks; the work is due after {due}"
     );
 }
+
+/// Invariant: a split returns every item's result once, in the items' order, wherever its runs
+/// are cut: `bound_contacts` hands the bounds to the solver in body order, and a body left out
+/// would press unbounded. Mutants: an item dropped or doubled at a cut, the last run lost.
+/// Fixture weights: light items around heavy ones, so cuts fall after one item and after many.
+#[test]
+fn a_split_returns_every_result_in_order() {
+    for threads in [1, 2, 5] {
+        let pool = bevy::tasks::TaskPoolBuilder::new()
+            .num_threads(threads)
+            .build();
+        for weights in [
+            vec![1],
+            vec![1, 1, 1],
+            vec![40, 1, 1, 1, 1, 1, 1, 1],
+            vec![1, 1, 1, 1, 1, 1, 1, 40],
+            (0..97).map(|i| 1 + i % 7 * (i % 3)).collect(),
+        ] {
+            let items: Vec<(usize, usize)> = weights.into_iter().enumerate().collect();
+            let done = in_shares(
+                &pool,
+                &items,
+                |&(_, weight)| weight,
+                |run| run.iter().map(|&(index, _)| index).collect(),
+            );
+            let all: Vec<usize> = (0..items.len()).collect();
+            assert_eq!(done, all, "{threads} threads, {items:?}");
+        }
+    }
+}

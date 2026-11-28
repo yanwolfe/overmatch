@@ -38,7 +38,7 @@ use avian3d::prelude::{
 use super::fracture::bound::{Joints, Push, Rationed, Scratch, Standing, Way, Yield, taken};
 use super::*;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
-use bevy::tasks::{ParallelSlice, ParallelSliceMut};
+use bevy::tasks::ParallelSliceMut;
 
 /// One body's connected pressed cells on one construction, as the step priced them.
 #[derive(Debug, Clone)]
@@ -396,10 +396,49 @@ fn per_owner<T: Send, R: Send + 'static>(
     done.into_iter().flatten().collect()
 }
 
+/// Resolution: an owner's bodies are priced in this many shares per worker of the pool, so a
+/// worker whose share came cheap takes another rather than waits on one that came dear: a body's
+/// price follows the plugs behind its cells, which no count taken before pricing shows. Each
+/// share is a task. Not measured on the hosted allocation.
+const SHARES_PER_WORKER: usize = 4;
+
+/// `work` on `items` in runs of about equal `weight`, each a task of `pool`: the results in the
+/// items' order whichever worker takes which run.
+fn in_shares<T: Sync, R: Send + 'static>(
+    pool: &TaskPool,
+    items: &[T],
+    weight: impl Fn(&T) -> usize,
+    work: impl Fn(&[T]) -> Vec<R> + Sync,
+) -> Vec<R> {
+    let whole: usize = items.iter().map(&weight).sum();
+    let share = whole.div_ceil(pool.thread_num() * SHARES_PER_WORKER);
+    let mut held = 0;
+    // A run ends with the item that fills its share.
+    let runs: Vec<_> = (items.chunk_by(|last, _| {
+        held += weight(last);
+        let open = held < share;
+        if !open {
+            held = 0;
+        }
+        open
+    }))
+    .collect();
+    if let [all] = runs[..] {
+        return work(all);
+    }
+    let work = &work;
+    let done = pool.scope(|scope| {
+        for run in runs {
+            scope.spawn(async move { work(run) });
+        }
+    });
+    done.into_iter().flatten().collect()
+}
+
 /// Inside the physics step, between the narrow phase and the solver's constraints (module doc).
 /// Each body's cells are priced from the owner's state and its own motion alone, so owners
-/// ([`per_owner`]) and the bodies on each are priced in parallel; their bounds are handed over
-/// in owner and body order.
+/// ([`per_owner`]) and the bodies on each ([`in_shares`], by their contact points) are priced in
+/// parallel; their bounds are handed over in owner and body order.
 fn bound_contacts(mut p: BoundContacts) {
     let _bound = Stages::start(p.stages.as_deref(), Stage::Bound);
     assert!(
@@ -476,16 +515,21 @@ fn bound_contacts(mut p: BoundContacts) {
             gravity,
             dt,
         };
-        bodies.par_splat_map(pool, None, |_, bodies| {
-            let mut scratch = Scratch::default();
-            (bodies.iter())
-                .map(|(body, touches)| (*body, pricing.price(*body, touches, &mut scratch)))
-                .collect::<Vec<(Entity, Priced)>>()
-        })
+        in_shares(
+            pool,
+            bodies,
+            |(_, touches)| touches.len(),
+            |bodies| {
+                let mut scratch = Scratch::default();
+                (bodies.iter())
+                    .map(|(body, touches)| (*body, pricing.price(*body, touches, &mut scratch)))
+                    .collect()
+            },
+        )
     });
     for ((root, ..), priced) in pressed.iter().zip(priced) {
         let press = p.pressed.0.entry(*root).or_default();
-        for (body, Priced { points, blocks }) in priced.into_iter().flatten() {
+        for (body, Priced { points, blocks }) in priced {
             for point in &points {
                 if let &Point::Solved { at, .. } = point {
                     p.bounds.read(at);
