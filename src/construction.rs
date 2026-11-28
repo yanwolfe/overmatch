@@ -71,8 +71,9 @@ pub(crate) struct ConstructionKind {
     /// What its view adds to the law geometry, view only: `<id>.dressing.ron`, read with the
     /// library ([`ConstructionLibrary::load`]); bare for a kind resolved from its text alone.
     pub(crate) dressing: view::Dressing,
-    /// Checked geometry and initial gravity, shared until an instance changes.
-    pub(crate) structure: Arc<fracture::Structure>,
+    /// The kind's checked geometry with its joints' facts, as level ground buries it.
+    pub(crate) structure: Arc<fracture::bound::Built>,
+    /// `structure`'s gravity at rest.
     pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
     pub(crate) hulls: hulls::Hulls,
 }
@@ -144,9 +145,11 @@ impl ConstructionKind {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let layout = breakage::Layout::of(&asset, &law_materials, attachments)?;
-        let structure = Arc::new(layout.checked_structure(&asset)?);
+        let structure = Arc::new(fracture::bound::Built::new(
+            layout.checked_structure(&asset)?,
+        ));
         // Whatever a site buries or bares ([`breakage::Site`]): burial holds nothing here.
-        let mut bared = (*structure).clone();
+        let mut bared = fracture::Structure::clone(&structure);
         for chunk in &mut bared.chunks {
             chunk.buried = false;
         }

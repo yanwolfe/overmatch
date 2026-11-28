@@ -512,9 +512,10 @@ fn wall_and_belt(mass: f32) -> (App, crate::contact_transfer::StagedForce, [Part
     let dt = step(&app);
     let mut intact = Breakage::new(kind, 0);
     let standing = standing(&mut intact);
-    let through = (standing.shear_out(&[pressed], DVec3::Z))
+    let scratch = &mut Scratch::default();
+    let through = (standing.shear_out(&[pressed], DVec3::Z, scratch))
         .expect("a single leaf gives through its far face");
-    let shed = (standing.shed(&[pressed], DVec3::Z)).expect("a leaf sheds a cell");
+    let shed = (standing.shed(&[pressed], DVec3::Z, scratch)).expect("a leaf sheds a cell");
     let world = app.world_mut();
     let structure_collider = (world.query_filtered::<(Entity, &ColliderOf), With<Element>>())
         .iter(world)
@@ -614,4 +615,45 @@ fn cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work() {
         ticks == due.ceil() && freed == *leaves,
         "cells {freed:?} left after {ticks} ticks; the work is due after {due}"
     );
+}
+
+/// Invariant: a split returns every item's result once, in the items' order, wherever its runs
+/// are cut: `bound_contacts` hands the bounds to the solver in body order, and a body left out
+/// would press unbounded. Mutants: an item dropped or doubled at a cut, the last run lost.
+/// Fixture weights, in shares' least weight: one point short of two shares, which is one run,
+/// and from two shares up, which is several wherever the pool is cut into more than one share:
+/// an item of two shares before or after light ones, and a point over two shares, whose last
+/// run is short.
+#[test]
+fn a_split_returns_every_result_in_order() {
+    let heavy = 2 * SHARE_POINTS;
+    let light = || std::iter::repeat_n(1, SHARE_POINTS);
+    for threads in [1, 2, 5] {
+        let pool = bevy::tasks::TaskPoolBuilder::new()
+            .num_threads(threads)
+            .build();
+        for (weights, split) in [
+            (vec![1; heavy - 1], false),
+            (vec![1; heavy], true),
+            (vec![1; heavy + 1], true),
+            (std::iter::once(heavy).chain(light()).collect(), true),
+            (light().chain([heavy]).collect(), true),
+        ] {
+            let items: Vec<(usize, usize)> = weights.into_iter().enumerate().collect();
+            let runs = std::sync::atomic::AtomicUsize::new(0);
+            let done = in_shares(
+                &pool,
+                &items,
+                |&(_, weight)| weight,
+                |run| {
+                    runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    run.iter().map(|&(index, _)| index).collect()
+                },
+            );
+            let all: Vec<usize> = (0..items.len()).collect();
+            assert_eq!(done, all, "{threads} threads, {items:?}");
+            let split = split && threads * SHARES_PER_WORKER >= 2;
+            assert_eq!(runs.into_inner() > 1, split, "{threads} threads, {items:?}");
+        }
+    }
 }

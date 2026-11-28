@@ -1230,7 +1230,8 @@ fn past_the_cap_a_chunk_stands_until_its_pool_is_spent() {
     let holes = holes_of(&kind, &[line], &[]);
     assert_eq!(holes.len(), 1);
     let loads = line_loads(&live.structure, &[line]);
-    for joint in &mut Arc::make_mut(&mut live.structure).joints {
+    let mut strong = Structure::clone(&live.structure);
+    for joint in &mut strong.joints {
         if let Bond::Bonded(seam) = &mut joint.bond {
             *seam = fracture::Seam {
                 fixing: seam.fixing,
@@ -1243,6 +1244,7 @@ fn past_the_cap_a_chunk_stands_until_its_pool_is_spent() {
             };
         }
     }
+    live.structure = Arc::new(fracture::bound::Built::new(strong));
     let spent_at = (1..=to_spend + 1)
         .find(|&k| {
             let pool = live.state.pool[c];
@@ -2369,7 +2371,9 @@ fn landing_slab() -> (Arc<ConstructionKind>, Vec<usize>) {
         }
     }
     assert_eq!(internal, 2, "the fixture is a chain, not a loop");
-    kind.structure = Arc::new(kind.layout.checked_structure(&kind.asset).unwrap());
+    kind.structure = Arc::new(fracture::bound::Built::new(
+        kind.layout.checked_structure(&kind.asset).unwrap(),
+    ));
     kind.equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&kind.structure));
     (Arc::new(kind), group)
 }
@@ -3227,7 +3231,9 @@ fn geometry_fixture(kind: &Arc<ConstructionKind>) -> Arc<ConstructionKind> {
     for material in &mut kind.layout.materials {
         material.seam = seam;
     }
-    kind.structure = Arc::new(kind.layout.checked_structure(&kind.asset).unwrap());
+    kind.structure = Arc::new(fracture::bound::Built::new(
+        kind.layout.checked_structure(&kind.asset).unwrap(),
+    ));
     kind.equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&kind.structure));
     Arc::new(kind)
 }

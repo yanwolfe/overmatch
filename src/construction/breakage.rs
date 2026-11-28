@@ -564,7 +564,7 @@ impl Shape {
 /// Source addresses survive splits; ownership narrows the graph work.
 #[derive(Clone)]
 pub(crate) struct Live {
-    pub(crate) structure: Arc<Structure>,
+    pub(crate) structure: Arc<fracture::bound::Built>,
     pub(crate) state: State,
     pub(crate) swapped: Vec<bool>,
     pub(crate) assessment: Arc<fracture::parts::Assessment>,
@@ -598,12 +598,9 @@ impl Live {
             live.assessment = kind.equilibrium.clone();
             return live;
         }
-        let mut structure = (*kind.structure).clone();
-        for (chunk, buried) in structure.chunks.iter_mut().zip(buried) {
-            chunk.buried = buried;
-        }
+        let structure = Arc::new(kind.structure.buried(&buried));
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
-        let mut live = Self::from_shared(Arc::new(structure), kind.layout.elements.len());
+        let mut live = Self::from_shared(structure, kind.layout.elements.len());
         live.assessment = equilibrium;
         live
     }
@@ -611,10 +608,10 @@ impl Live {
     /// Complete live state built synchronously from a structure and its authored element count.
     #[cfg(any(test, feature = "dev_ui"))]
     pub(crate) fn from_structure(structure: Structure, elements: usize) -> Self {
-        Self::from_shared(Arc::new(structure), elements)
+        Self::from_shared(Arc::new(fracture::bound::Built::new(structure)), elements)
     }
 
-    fn from_shared(structure: Arc<Structure>, elements: usize) -> Self {
+    fn from_shared(structure: Arc<fracture::bound::Built>, elements: usize) -> Self {
         Self {
             state: State::new(&structure),
             swapped: vec![false; elements],

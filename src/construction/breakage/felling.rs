@@ -99,7 +99,11 @@ mod tests {
         let mut body = Breakage::new(kind, 0);
         // Fixture: a second ground-held chunk has no authored anchor face.
         let extra = body.live.structure.chunks.len() - 1;
-        std::sync::Arc::make_mut(&mut body.live.structure).chunks[extra].buried = true;
+        let mut buried: Vec<bool> = (body.live.structure.chunks.iter())
+            .map(|chunk| chunk.buried)
+            .collect();
+        buried[extra] = true;
+        body.live.structure = std::sync::Arc::new(body.live.structure.buried(&buried));
         let selected = supports(&body);
         assert!(selected.contains(&extra));
         for anchor in &body.kind.asset.anchors {

@@ -76,7 +76,9 @@ fn joints_between_cells_pressed_together_carry_nothing() {
             let pressed = wall.within(PATCH.0, PATCH.1);
             assert_eq!(pressed.len(), cells[0] / 4 * (cells[1] / 3));
             let standing = wall.standing();
-            let (price, leaves) = standing.shear_out(&pressed, THROUGH).unwrap();
+            let (price, leaves) = standing
+                .shear_out(&pressed, THROUGH, &mut Scratch::default())
+                .unwrap();
             assert_eq!(leaves, pressed, "a single leaf has nothing behind");
             price
         })
@@ -88,19 +90,27 @@ fn joints_between_cells_pressed_together_carry_nothing() {
     );
 }
 
-/// Invariant: a cell with wall behind it leaves with that wall through the free face beyond, so
-/// two leaves bonded together price as one wall of their thickness. Relied on by a body meeting
-/// a wall more than one cell thick. Mutant: the front layer priced alone (about half).
+/// Invariant: a cell with wall behind it leaves with that wall through the free face beyond,
+/// whichever face the push enters by, so two leaves bonded together price as one wall of their
+/// thickness; and the cells that leave come ordered however the walk met them. Relied on by a
+/// body meeting a wall more than one cell thick, and by `breakage::bounded::cut`, which searches
+/// the cells. Mutants: the front layer priced alone (about half); a joint read from one side
+/// only (from the other face nothing is behind); the cells in the walk's order.
 #[test]
 fn a_backed_block_leaves_through_the_free_face_behind_it() {
     let thick = WALL.with_z(0.5);
     let price = |layers: usize| {
         let wall = Wall::new(thick, [16, 12, layers]);
-        // The face the push enters by: the layer at the low side of the thickness.
-        let front = wall.within(PATCH.0, PATCH.1.with_z(0.5 / layers as f32 - 0.25));
+        let layer = 0.5 / layers as f32;
+        // The layer at each side of the thickness, and the push that enters by it.
+        let front = wall.within(PATCH.0, PATCH.1.with_z(layer - 0.25));
+        let back = wall.within(PATCH.0.with_z(0.25 - layer), PATCH.1);
         let standing = wall.standing();
-        let (price, leaves) = standing.shear_out(&front, THROUGH).unwrap();
+        let scratch = &mut Scratch::default();
+        let (price, leaves) = standing.shear_out(&front, THROUGH, scratch).unwrap();
+        let (_, returned) = standing.shear_out(&back, -THROUGH, scratch).unwrap();
         assert_eq!(leaves.len(), front.len() * layers);
+        assert!(leaves.is_sorted() && leaves == returned);
         price
     };
     let (two, one) = (price(2), price(1));
@@ -165,9 +175,10 @@ fn a_leaf_pressed_along_its_length_sheds_the_pressed_cells_through_its_face() {
         );
         assert_eq!(pressed.len(), 4, "the end column's middle cells");
         let standing = wall.standing();
-        let (through, plug) = standing.shear_out(&pressed, end_on).unwrap();
+        let scratch = &mut Scratch::default();
+        let (through, plug) = standing.shear_out(&pressed, end_on, scratch).unwrap();
         assert_eq!(plug.len(), pressed.len() * cells, "their courses back them");
-        let (price, leaves) = standing.shed(&pressed, end_on).unwrap();
+        let (price, leaves) = standing.shed(&pressed, end_on, scratch).unwrap();
         assert_eq!(leaves, pressed);
         assert!(price.force < through.force, "{price:?} against {through:?}");
         price
@@ -202,15 +213,16 @@ fn a_push_into_the_ground_sheds_sideways_against_its_own_friction() {
     ));
     assert!(friction < 1.0, "fixture: the pair slides");
     let standing = wall.standing();
+    let scratch = &mut Scratch::default();
     let given = {
-        assert_eq!(standing.shear_out(&top, down.along), None);
+        assert_eq!(standing.shear_out(&top, down.along, scratch), None);
         let along_the_face = Push {
             along: DVec3::X,
             closing: 5.0,
             lean: 0.0,
         };
-        assert_eq!(standing.give_along(&top, along_the_face), None);
-        standing.give_along(&top, down).unwrap()
+        assert_eq!(standing.give_along(&top, along_the_face, scratch), None);
+        standing.give_along(&top, down, scratch).unwrap()
     };
     assert_eq!((given.way, &given.leaves), (Way::Shed, &top));
     // What slides when the cells leave through either face, from the fixture's geometry: the
@@ -227,4 +239,164 @@ fn a_push_into_the_ground_sheds_sideways_against_its_own_friction() {
         "{:?} against the joints beside alone, {beside} N, at friction {friction}",
         given.price
     );
+}
+
+/// Invariant: a push shears out the matter behind the cells it presses unless that matter meets
+/// the ground or buried matter along it, and only along it. Relied on by a body pressing a
+/// wall's foot, and by rubble lying against a half-buried one (`breakage::bounded`). Mutants: a
+/// buried cell taken into the plug (the buried end leaves with its courses); a cell already in
+/// the plug read as the ground (cells pressed one behind the other shear nothing out); the
+/// ground, or buried matter, read before the push's direction (a bottom cell cannot be pushed
+/// through its leaf, nor the column beside a buried one). Fixture: the wall's far end column
+/// buried.
+#[test]
+fn a_plug_is_grounded_only_by_what_is_behind_it() {
+    let wall = Wall::new(WALL.with_z(0.5), [16, 12, 2]);
+    let scratch = &mut Scratch::default();
+    let both_layers = wall.within(PATCH.0, PATCH.1);
+    let (_, leaves) = (wall.standing())
+        .shear_out(&both_layers, THROUGH, scratch)
+        .unwrap();
+    assert_eq!(leaves, both_layers);
+    let foot = wall.within(Vec3::new(-0.25, 0.0, -1.0), Vec3::new(0.0, 0.2, 0.0));
+    assert_eq!(
+        foot.len(),
+        1,
+        "one bottom cell of the layer the push enters by"
+    );
+    let (_, leaves) = wall.standing().shear_out(&foot, THROUGH, scratch).unwrap();
+    assert_eq!(leaves.len(), 2, "it and the cell behind it");
+
+    let buried: Vec<bool> = (wall.kind.structure.chunks.iter())
+        .map(|chunk| chunk.centroid.x > 1.75)
+        .collect();
+    let buried = wall.kind.structure.buried(&buried);
+    let standing = Standing {
+        structure: &buried,
+        ..wall.standing()
+    };
+    let end = wall.within(Vec3::new(-2.0, 0.8, -1.0), Vec3::new(-1.75, 1.6, 1.0));
+    assert_eq!(standing.shear_out(&end, DVec3::X, scratch), None);
+    // The column beside the buried one slides along it.
+    let beside = wall.within(Vec3::new(1.5, 0.8, -1.0), Vec3::new(1.75, 1.6, 1.0));
+    let (_, leaves) = standing.shear_out(&beside, THROUGH, scratch).unwrap();
+    assert_eq!(leaves, beside);
+}
+
+/// Invariant: a walk leaves a worker's scratch as it found it, so a price does not depend on the
+/// pricings before it, a grounded one included, whose walk ends early. Relied on by
+/// `breakage::bounded`, which prices a share of an owner's bodies on one scratch. Mutant: a
+/// grounded walk's marks left set (the next plug reads those cells as its own and skips the
+/// joints to them).
+#[test]
+fn a_price_does_not_depend_on_the_pricings_before_it() {
+    let wall = Wall::new(WALL, [16, 12, 1]);
+    let standing = wall.standing();
+    let patch = wall.within(PATCH.0, PATCH.1);
+    // The cells over the patch, pushed down through it into the ground.
+    let top = wall.within(Vec3::new(-0.5, 2.2, -1.0), Vec3::new(0.5, 2.4, 1.0));
+    let alone = standing.shear_out(&patch, THROUGH, &mut Scratch::default());
+    let scratch = &mut Scratch::default();
+    assert_eq!(standing.shear_out(&top, DVec3::NEG_Y, scratch), None);
+    assert_eq!(standing.shear_out(&patch, THROUGH, scratch), alone);
+    assert!(alone.is_some());
+}
+
+/// Invariant: a price reads the joints' cracks and the cells' fates as they stand at the pricing,
+/// whatever was priced before on the same structure and scratch: a cracked joint holds by
+/// friction alone and spends no seam energy, and a joint to a cell that left presses nothing.
+/// Relied on by `breakage::bounded`, which prices an owner tick after tick while its laws crack
+/// joints and free cells. Mutants: a joint's strengths read the other way round (the cracked
+/// boundary holds); seam energy spent on a cracked joint (it takes work); the cell across read
+/// as standing whatever its fate (the departed cell leaves again). Fixture: no preload, so a
+/// cracked joint's friction holds nothing.
+#[test]
+fn a_price_follows_the_cracks_and_fates_of_its_tick() {
+    let mut wall = Wall::new(WALL.with_z(0.5), [16, 12, 2]);
+    wall.preload.fill(0.0);
+    let scratch = &mut Scratch::default();
+    let patch = wall.within(PATCH.0, PATCH.1);
+    let price = |wall: &Wall, scratch: &mut Scratch| {
+        let (price, _) = (wall.standing())
+            .shear_out(&patch, THROUGH, scratch)
+            .unwrap();
+        price
+    };
+    let intact = price(&wall, scratch);
+    assert!(intact.force > 0.0 && intact.work > 0.0, "{intact:?}");
+    wall.state.cracked.fill(true);
+    let nothing = Price {
+        force: 0.0,
+        work: 0.0,
+    };
+    assert_eq!(price(&wall, scratch), nothing);
+    wall.state.cracked.fill(false);
+    assert_eq!(price(&wall, scratch), intact);
+
+    let front = wall.within(Vec3::new(-0.25, 0.8, -1.0), Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(front.len(), 1, "one cell of the layer the push enters by");
+    let (_, leaves) = (wall.standing())
+        .shear_out(&front, THROUGH, scratch)
+        .unwrap();
+    assert_eq!(leaves.len(), 2, "the cell and the one behind it");
+    let behind = *(leaves.iter())
+        .find(|cell| !front.contains(cell))
+        .expect("one cell is pressed, so one of the two is behind it");
+    wall.state.fate[behind] = crate::construction::fracture::Fate::Fallen;
+    let (_, leaves) = (wall.standing())
+        .shear_out(&front, THROUGH, scratch)
+        .unwrap();
+    assert_eq!(leaves, front);
+}
+
+/// Invariant: a shed returns the cells of the side whose price it returns, whichever side it
+/// walked last. Relied on by `breakage::bounded`, which frees the cells a give names at that
+/// give's price. Mutants: the cells of the last side walked kept as the least; the last plug
+/// walked returned. Fixture: a wall two cells long and eight thick, pushed down on a top cell
+/// of each end column at two places mirrored across the thickness: whichever side holds least,
+/// it is not the side walked last at every cell. The four sides move four different counts of
+/// cells and take four different works.
+#[test]
+fn a_shed_returns_the_cells_of_the_side_it_prices() {
+    let wall = Wall::new(Vec3::new(0.5, 2.4, 2.0), [2, 12, 8]);
+    let standing = wall.standing();
+    let scratch = &mut Scratch::default();
+    // Per column along the length and per place across the thickness: the cells from the
+    // pressed one to the wall's face on each side, itself included.
+    for (x, [left, right]) in [(-0.125, [1, 2]), (0.125, [2, 1])] {
+        for (z, [near, far]) in [(-0.375, [3, 6]), (0.375, [6, 3])] {
+            let at = Vec3::new(x, 2.3, z);
+            let top = wall.within(at - 0.05, at + 0.05);
+            assert_eq!(top.len(), 1, "one top cell");
+            let sides = [
+                (DVec3::NEG_X, left),
+                (DVec3::X, right),
+                (DVec3::NEG_Z, near),
+                (DVec3::Z, far),
+            ]
+            .map(|(side, count)| {
+                let (price, ..) = (standing.parting(&top, side, Some(DVec3::NEG_Y), scratch))
+                    .expect("every side is a free face");
+                assert_eq!(scratch.cells.len(), count, "toward {side}");
+                (price.work, scratch.cells.clone())
+            });
+            for (i, (work, _)) in sides.iter().enumerate() {
+                assert!(
+                    (sides[..i].iter()).all(|(other, _)| !close(*work, *other, 1e-6)),
+                    "fixture: each side takes its own work, {sides:?}"
+                );
+            }
+            let (price, leaves) = standing.shed(&top, DVec3::NEG_Y, scratch).unwrap();
+            let of: Vec<_> = (sides.iter()).filter(|(_, plug)| *plug == leaves).collect();
+            let &[(work, _)] = &of[..] else {
+                panic!("{leaves:?} is the plug of one side of {sides:?}");
+            };
+            assert!(
+                // Not to the bit: the shed's side directions come from the cells' f32 planes,
+                // these are exact axes.
+                close(price.work, *work, 1e-6),
+                "{price:?} with the cells of a side that takes {work} J"
+            );
+        }
+    }
 }
