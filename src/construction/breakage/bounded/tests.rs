@@ -512,9 +512,10 @@ fn wall_and_belt(mass: f32) -> (App, crate::contact_transfer::StagedForce, [Part
     let dt = step(&app);
     let mut intact = Breakage::new(kind, 0);
     let standing = standing(&mut intact);
-    let through = (standing.shear_out(&[pressed], DVec3::Z))
+    let scratch = &mut Scratch::default();
+    let through = (standing.shear_out(&[pressed], DVec3::Z, scratch))
         .expect("a single leaf gives through its far face");
-    let shed = (standing.shed(&[pressed], DVec3::Z)).expect("a leaf sheds a cell");
+    let shed = (standing.shed(&[pressed], DVec3::Z, scratch)).expect("a leaf sheds a cell");
     let world = app.world_mut();
     let structure_collider = (world.query_filtered::<(Entity, &ColliderOf), With<Element>>())
         .iter(world)

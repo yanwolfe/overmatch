@@ -10,7 +10,7 @@
 
 use bevy::math::DVec3;
 
-use super::bondsolve::{joint_normal, pair_friction};
+use super::bondsolve::{JointStrength, joint_normal, pair_friction};
 use super::{Block, Joint, Side, State, Structure};
 
 /// A neighbour is behind a cell along a push when the push closes their joint more than it
@@ -31,6 +31,90 @@ fn across(joint: &Joint, c: usize) -> Option<usize> {
         Side::Chunk(b) => Some(b),
         Side::Ground => None,
     }
+}
+
+/// One joint as the chunk on one of its sides meets it.
+struct Face {
+    joint: usize,
+    /// The chunk across; none across a ground joint.
+    across: Option<usize>,
+    /// Unit, toward this side's chunk.
+    toward: DVec3,
+}
+
+/// What one joint holds by, whatever its state.
+struct Bond {
+    /// m².
+    area: f64,
+    /// Its faces' pair friction.
+    friction: f64,
+    /// Its strength intact, then cracked.
+    strength: [JointStrength; 2],
+    /// A seam's fracture and shear energies, J/m²; none for a rest.
+    energy: Option<[f64; 2]>,
+}
+
+/// What the law reads of a structure's joints that no state changes, derived once so that a
+/// pricing derives none of it at the joints it visits.
+pub(crate) struct Joints {
+    /// Per chunk, where its faces start in `faces`; their count last.
+    first: Vec<usize>,
+    /// Each chunk's joints as it meets them, in its incident joints' order.
+    faces: Vec<Face>,
+    /// Per joint.
+    bonds: Vec<Bond>,
+}
+
+impl Joints {
+    pub(crate) fn of(structure: &Structure) -> Self {
+        let mut first = Vec::with_capacity(structure.chunks.len() + 1);
+        let mut faces = Vec::with_capacity(2 * structure.joints.len());
+        for (c, incident) in super::incident(structure).iter().enumerate() {
+            first.push(faces.len());
+            faces.extend(incident.iter().map(|&j| {
+                let joint = &structure.joints[j];
+                let toward_a = joint_normal(structure, joint);
+                Face {
+                    joint: j,
+                    across: across(joint, c),
+                    toward: if joint.a == c { toward_a } else { -toward_a },
+                }
+            }));
+        }
+        first.push(faces.len());
+        let bonds = (structure.joints.iter())
+            .map(|joint| Bond {
+                area: f64::from(joint.area),
+                friction: pair_friction(structure, joint),
+                strength: [false, true].map(|cracked| JointStrength::of(structure, joint, cracked)),
+                energy: (joint.seam())
+                    .map(|seam| [seam.fracture_energy, seam.shear.energy].map(f64::from)),
+            })
+            .collect();
+        Self {
+            first,
+            faces,
+            bonds,
+        }
+    }
+
+    fn faces(&self, c: usize) -> &[Face] {
+        &self.faces[self.first[c]..self.first[c + 1]]
+    }
+}
+
+/// One worker's storage for the walks of the pricings it runs, kept between them so a walk costs
+/// its plug and allocates nothing.
+#[derive(Default)]
+pub(crate) struct Scratch {
+    /// Per chunk: in the plug being walked. All false between walks.
+    inside: Vec<bool>,
+    open: Vec<usize>,
+    /// The plug walked last.
+    cells: Vec<usize>,
+    /// The cheapest plug a shed has found so far.
+    least: Vec<usize>,
+    sides: Vec<DVec3>,
 }
 
 /// What one way of giving holds, N, and the work it takes before it lets go, J.
@@ -136,20 +220,15 @@ pub(crate) struct Rationed {
     pub crossing: bool,
 }
 
-/// The matter one push moves.
-enum Plug {
-    /// The pressed cells and every cell behind them along the push, ordered.
-    Free(Vec<usize>),
-    /// The push runs into the ground or buried matter: nothing leaves that way.
-    Grounded,
-}
-
-/// One structure as the law reads it: its graph and live state, its chunk shapes, its gravity
-/// preload per joint (N, tension positive; `parts::Gravity`), and the work each chunk's bonds
-/// have taken from the bodies that pressed it, J.
+/// One structure as the law reads it: its graph, with its joints' standing facts, and live
+/// state, its chunk shapes, its gravity preload per joint (N, tension positive;
+/// `parts::Gravity`), and the work each chunk's bonds have taken from the bodies that pressed
+/// it, J.
 #[derive(Clone, Copy)]
 pub(crate) struct Standing<'a> {
     pub structure: &'a Structure,
+    /// Of `structure` ([`Joints::of`]).
+    pub joints: &'a Joints,
     pub state: &'a State,
     pub shapes: &'a [Block],
     pub preload: &'a [f64],
@@ -162,10 +241,10 @@ impl Standing<'_> {
         !self.state.separated[j] && self.state.live(joint)
     }
 
-    /// `joint`'s unit normal toward chunk `c`, one of its sides.
-    fn toward(&self, joint: &Joint, c: usize) -> DVec3 {
-        let toward_a = joint_normal(self.structure, joint);
-        if joint.a == c { toward_a } else { -toward_a }
+    /// [`Self::touching`] for a `face` of a standing chunk, read without its joint: what stands
+    /// across decides whether the joint is live.
+    fn pressing(&self, face: &Face) -> bool {
+        !self.state.separated[face.joint] && face.across.is_none_or(|d| self.state.standing(d))
     }
 
     /// `cells` split into the ordered sets its touching joints connect: each is pressed as one
@@ -194,37 +273,68 @@ impl Standing<'_> {
         blocks
     }
 
-    /// The matter a push `along` on `pressed` moves: joints between cells pressed together carry
-    /// nothing, so the cells behind go with them, up to a free face.
-    fn plug(&self, pressed: &[usize], along: DVec3) -> Plug {
-        let topology = &self.state.topology;
-        let mut inside = vec![false; self.structure.chunks.len()];
-        let mut open: Vec<usize> = pressed.to_vec();
+    /// Walks the matter a push `along` on `pressed` moves into `scratch.cells`, unordered, and
+    /// marks it in `scratch.inside`: joints between cells pressed together carry nothing, so the
+    /// cells behind go with them, up to a free face. False when the push runs into the ground or
+    /// buried matter, where the walk ends: nothing leaves that way.
+    fn walk(&self, pressed: &[usize], along: DVec3, scratch: &mut Scratch) -> bool {
+        let Scratch {
+            inside,
+            open,
+            cells,
+            ..
+        } = scratch;
+        inside.resize(self.structure.chunks.len(), false);
+        cells.clear();
+        open.clear();
+        open.extend_from_slice(pressed);
         for &c in pressed {
             assert!(
                 self.state.standing(c) && !self.structure.chunks[c].buried,
                 "a body presses standing matter above grade"
             );
-            inside[c] = true;
+            if !std::mem::replace(&mut inside[c], true) {
+                cells.push(c);
+            }
         }
         while let Some(c) = open.pop() {
-            for &j in &topology.incident[c] {
-                let joint = &self.structure.joints[j];
-                if !self.touching(j, joint) || -self.toward(joint, c).dot(along) <= BEHIND {
+            for face in self.joints.faces(c) {
+                if !self.pressing(face) || -face.toward.dot(along) <= BEHIND {
                     continue;
                 }
-                match across(joint, c) {
-                    Some(d) if self.structure.chunks[d].buried => return Plug::Grounded,
+                match face.across {
+                    Some(d) if self.structure.chunks[d].buried => return false,
                     Some(d) if !inside[d] => {
                         inside[d] = true;
+                        cells.push(d);
                         open.push(d);
                     }
                     Some(_) => {}
-                    None => return Plug::Grounded,
+                    None => return false,
                 }
             }
         }
-        Plug::Free((0..inside.len()).filter(|&c| inside[c]).collect())
+        true
+    }
+
+    /// The plug behind `pressed` along `slide`, left ordered in `scratch.cells`, and what it
+    /// holds against leaving that way ([`Self::boundary`]). `None` when the slide runs into the
+    /// ground or buried matter.
+    fn parting(
+        &self,
+        pressed: &[usize],
+        slide: DVec3,
+        push: Option<DVec3>,
+        scratch: &mut Scratch,
+    ) -> Option<(Price, f64, f64)> {
+        let held = self.walk(pressed, slide, scratch).then(|| {
+            scratch.cells.sort_unstable();
+            self.boundary(&scratch.cells, &scratch.inside, slide, push)
+        });
+        for &c in &scratch.cells {
+            scratch.inside[c] = false;
+        }
+        held
     }
 
     /// What the plug behind `pressed` holds against leaving `along`, summed over the joints on
@@ -232,17 +342,26 @@ impl Standing<'_> {
     /// friction of its gravity preload (`bondsolve::JointStrength`), and spends its fracture
     /// energy. Returned with the plug's cells (ordered), which leave. `None` when the push runs
     /// into the ground or buried matter.
-    pub(crate) fn shear_out(&self, pressed: &[usize], along: DVec3) -> Option<(Price, Vec<usize>)> {
-        match self.plug(pressed, along) {
-            Plug::Free(cells) => Some((self.boundary(&cells, along, None).0, cells)),
-            Plug::Grounded => None,
-        }
+    pub(crate) fn shear_out(
+        &self,
+        pressed: &[usize],
+        along: DVec3,
+        scratch: &mut Scratch,
+    ) -> Option<(Price, Vec<usize>)> {
+        (self.parting(pressed, along, None, scratch))
+            .map(|(price, ..)| (price, scratch.cells.clone()))
     }
 
-    /// What `cells` (ordered) hold against leaving along `slide`, summed over the joints on
-    /// their boundary, and of those joints the ones a push along `push` closes: their area, m²,
-    /// and that area weighted by their friction.
-    fn boundary(&self, cells: &[usize], slide: DVec3, push: Option<DVec3>) -> (Price, f64, f64) {
+    /// What `cells` (ordered, and marked in `inside`) hold against leaving along `slide`, summed
+    /// over the joints on their boundary, and of those joints the ones a push along `push`
+    /// closes: their area, m², and that area weighted by their friction.
+    fn boundary(
+        &self,
+        cells: &[usize],
+        inside: &[bool],
+        slide: DVec3,
+        push: Option<DVec3>,
+    ) -> (Price, f64, f64) {
         let reach =
             |c: &usize| (self.shapes[*c].points.iter()).map(|point| point.as_dvec3().dot(slide));
         let (near, far) = (cells.iter().flat_map(reach))
@@ -256,37 +375,41 @@ impl Standing<'_> {
         };
         let (mut closed, mut rough) = (0.0, 0.0);
         for &c in cells {
-            for &j in &self.state.topology.incident[c] {
-                let joint = &self.structure.joints[j];
-                let internal = across(joint, c).is_some_and(|d| cells.binary_search(&d).is_ok());
-                if internal || !self.touching(j, joint) {
+            for face in self.joints.faces(c) {
+                let internal = face.across.is_some_and(|d| inside[d]);
+                if internal || !self.pressing(face) {
                     continue;
                 }
-                let normal = self.toward(joint, c);
-                let area = f64::from(joint.area);
+                let (j, normal) = (face.joint, face.toward);
+                let Bond {
+                    area,
+                    friction,
+                    ref strength,
+                    energy,
+                } = self.joints.bonds[j];
                 if push.is_some_and(|push| -normal.dot(push) > BEHIND) {
                     closed += area;
-                    rough += area * pair_friction(self.structure, joint);
+                    rough += area * friction;
                 }
                 let cracked = self.state.cracked[j];
                 // No bearing term: a boundary joint the slide closes is slid along, and the
                 // closing part is borne by the matter behind it.
-                price.force += super::bondsolve::JointStrength::of(self.structure, joint, cracked)
-                    .translation_resistance(area, normal, slide, self.preload[j], 0.0);
+                price.force += strength[usize::from(cracked)].translation_resistance(
+                    area,
+                    normal,
+                    slide,
+                    self.preload[j],
+                    0.0,
+                );
                 let opening = normal.dot(slide).max(0.0);
                 let sliding = normal.cross(slide).length();
-                if let Some(seam) = joint.seam().filter(|_| !cracked) {
-                    price.work += area
-                        * (f64::from(seam.fracture_energy) * opening
-                            + f64::from(seam.shear.energy) * sliding);
+                if let Some([fracture, shear]) = energy.filter(|_| !cracked) {
+                    price.work += area * (fracture * opening + shear * sliding);
                 }
                 // StandIn for the grip of standing matter on a loosened plug, which the solver
                 // does not carry (a static neighbour bears on nothing): the preload's friction
                 // over the plug's depth along the slide.
-                price.work += pair_friction(self.structure, joint)
-                    * (-self.preload[j]).max(0.0)
-                    * sliding
-                    * depth;
+                price.work += friction * (-self.preload[j]).max(0.0) * sliding * depth;
                 assert!(
                     price.work.is_finite() && price.work >= 0.0,
                     "a joint's bonds take a finite work: joint {j} of cell {c} brings the \
@@ -303,8 +426,14 @@ impl Standing<'_> {
     /// whose matter can move (its plug is not grounded). The joints the push closes rub under
     /// the push itself, at their area-weighted friction (the push bears on them evenly), which
     /// raises the price (the StandIn below). `None` when no side is open.
-    pub(crate) fn shed(&self, pressed: &[usize], along: DVec3) -> Option<(Price, Vec<usize>)> {
-        let mut sides: Vec<DVec3> = Vec::new();
+    pub(crate) fn shed(
+        &self,
+        pressed: &[usize],
+        along: DVec3,
+        scratch: &mut Scratch,
+    ) -> Option<(Price, Vec<usize>)> {
+        let sides = &mut scratch.sides;
+        sides.clear();
         for &c in pressed {
             for &(normal, _) in &self.shapes[c].planes {
                 let normal = normal.as_dvec3();
@@ -317,13 +446,13 @@ impl Standing<'_> {
                 }
             }
         }
-        let mut least: Option<(Price, Vec<usize>)> = None;
-        for side in sides {
-            let cells = match self.plug(pressed, side) {
-                Plug::Free(cells) => cells,
-                Plug::Grounded => continue,
+        let mut least: Option<Price> = None;
+        for side in 0..scratch.sides.len() {
+            let Some((mut price, closed, rough)) =
+                self.parting(pressed, scratch.sides[side], Some(along), scratch)
+            else {
+                continue;
             };
-            let (mut price, closed, rough) = self.boundary(&cells, side, Some(along));
             if closed > 0.0 {
                 let friction = rough / closed;
                 // StandIn for the sideways share of a push, the missing law (how much of a push
@@ -335,23 +464,26 @@ impl Standing<'_> {
                 }
                 price.force /= 1.0 - friction;
             }
-            if least
-                .as_ref()
-                .is_none_or(|(least, _)| price.force < least.force)
-            {
-                least = Some((price, cells));
+            if least.is_none_or(|least| price.force < least.force) {
+                least = Some(price);
+                std::mem::swap(&mut scratch.cells, &mut scratch.least);
             }
         }
-        least
+        least.map(|price| (price, scratch.least.clone()))
     }
 
     /// The ways open for `pressed` (ordered) along `push`, shearing out first. None when the
     /// push leans no part of a normal impulse its way ([`Push::lean`]).
-    fn ways(&self, pressed: &[usize], push: Push) -> impl Iterator<Item = Yield> {
+    fn ways(
+        &self,
+        pressed: &[usize],
+        push: Push,
+        scratch: &mut Scratch,
+    ) -> impl Iterator<Item = Yield> {
         let open = (push.lean > 0.0).then(|| {
             [
-                (Way::ShearOut, self.shear_out(pressed, push.along)),
-                (Way::Shed, self.shed(pressed, push.along)),
+                (Way::ShearOut, self.shear_out(pressed, push.along, scratch)),
+                (Way::Shed, self.shed(pressed, push.along, scratch)),
             ]
         });
         (open.into_iter().flatten()).filter_map(move |(way, parting)| {
@@ -367,16 +499,27 @@ impl Standing<'_> {
     /// How `pressed` (ordered) give to a body pushing them along `push`: the way that holds
     /// least, the first a rising force moves; the first of equals. `None` when no way is open
     /// along it.
-    pub(crate) fn give_along(&self, pressed: &[usize], push: Push) -> Option<Yield> {
-        (self.ways(pressed, push)).min_by(|a, b| a.price.force.total_cmp(&b.price.force))
+    pub(crate) fn give_along(
+        &self,
+        pressed: &[usize],
+        push: Push,
+        scratch: &mut Scratch,
+    ) -> Option<Yield> {
+        (self.ways(pressed, push, scratch)).min_by(|a, b| a.price.force.total_cmp(&b.price.force))
     }
 
     /// How `pressed` (ordered) give to a belt pushing them along `push`: the way that returns
     /// the belt least this step ([`reaction`]), after the work their bonds have taken
     /// ([`taken`]); the first of equals. `None` when no way is open along it.
-    pub(crate) fn give_to_belt(&self, pressed: &[usize], push: Push, dt: f64) -> Option<Rationed> {
+    pub(crate) fn give_to_belt(
+        &self,
+        pressed: &[usize],
+        push: Push,
+        dt: f64,
+        scratch: &mut Scratch,
+    ) -> Option<Rationed> {
         let taken = taken(self.work, pressed);
-        (self.ways(pressed, push))
+        (self.ways(pressed, push, scratch))
             .map(|given| Rationed {
                 impulse: reaction(given.price, taken, push.closing, dt),
                 crossing: crosses(given.price, taken, push.closing, dt),

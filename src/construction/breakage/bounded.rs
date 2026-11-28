@@ -35,7 +35,7 @@ use avian3d::prelude::{
     LinearVelocity, PhysicsSchedule, PhysicsStepSystems,
 };
 
-use super::fracture::bound::{Push, Rationed, Standing, Way, Yield, taken};
+use super::fracture::bound::{Joints, Push, Rationed, Scratch, Standing, Way, Yield, taken};
 use super::*;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use bevy::tasks::{ParallelSlice, ParallelSliceMut};
@@ -262,7 +262,7 @@ struct Pricing<'a, 'w, 's> {
 
 impl Pricing<'_, '_, '_> {
     /// Prices the cells `body` presses at `touches`.
-    fn price(&self, body: Entity, touches: &[Touch]) -> Priced {
+    fn price(&self, body: Entity, touches: &[Touch], scratch: &mut Scratch) -> Priced {
         let Self {
             standing,
             to_owner,
@@ -311,7 +311,7 @@ impl Pricing<'_, '_, '_> {
             // Every push bounds the points that lean its way, between them, at what the cells
             // hold (`Bounds::group`); a point in several groups takes the least.
             let gives: Vec<_> = (pushes.iter())
-                .filter_map(|&push| standing.give_along(&cells, push))
+                .filter_map(|&push| standing.give_along(&cells, push, scratch))
                 .map(|given| {
                     let members = (on.iter())
                         .filter_map(|touch| {
@@ -351,6 +351,7 @@ fn standing(owner: &mut Breakage) -> Standing<'_> {
     let live = &mut *owner.live;
     Standing {
         structure: &live.structure,
+        joints: (live.joints).get_or_insert_with(|| Arc::new(Joints::of(&live.structure))),
         state: &live.state,
         shapes: &owner.kind.layout.blocks,
         preload: live
@@ -476,8 +477,9 @@ fn bound_contacts(mut p: BoundContacts) {
             dt,
         };
         bodies.par_splat_map(pool, None, |_, bodies| {
+            let mut scratch = Scratch::default();
             (bodies.iter())
-                .map(|(body, touches)| (*body, pricing.price(*body, touches)))
+                .map(|(body, touches)| (*body, pricing.price(*body, touches, &mut scratch)))
                 .collect::<Vec<(Entity, Priced)>>()
         })
     });
@@ -774,7 +776,13 @@ struct Borne {
 
 /// The blocks of `standing` that `belt` presses, `to_owner` the world's rotation into the
 /// owner's frame.
-fn borne(standing: Standing, to_owner: Quat, belt: &Belt, dt: f64) -> Vec<Borne> {
+fn borne(
+    standing: Standing,
+    to_owner: Quat,
+    belt: &Belt,
+    dt: f64,
+    scratch: &mut Scratch,
+) -> Vec<Borne> {
     let [centre, linear, angular] = belt.motion;
     let mut cells: Vec<usize> = belt.forces.iter().map(|&(cell, ..)| cell).collect();
     cells.sort_unstable();
@@ -797,7 +805,7 @@ fn borne(standing: Standing, to_owner: Quat, belt: &Belt, dt: f64) -> Vec<Borne>
                         closing: (to_owner * velocity).as_dvec3().dot(along),
                         lean: 1.0,
                     };
-                    standing.give_to_belt(&cells, push, dt)
+                    standing.give_to_belt(&cells, push, dt, scratch)
                 });
             let pressing = f64::from(total.length());
             let kept = (given.as_ref())
@@ -868,8 +876,9 @@ fn bound_belts(mut p: BoundBelts) {
         &mut pressed,
         |(root, to_owner, owner, belts)| {
             let standing = standing(owner);
+            let mut scratch = Scratch::default();
             let borne: Vec<Borne> = (belts.iter())
-                .flat_map(|belt| borne(standing, *to_owner, belt, dt))
+                .flat_map(|belt| borne(standing, *to_owner, belt, dt, &mut scratch))
                 .collect();
             (*root, borne)
         },

@@ -569,6 +569,10 @@ pub(crate) struct Live {
     pub(crate) swapped: Vec<bool>,
     pub(crate) assessment: Arc<fracture::parts::Assessment>,
     pub(crate) gravity: fracture::parts::Gravity,
+    /// What the contact law reads of `structure`'s joints ([`bounded`]), from the first body
+    /// that presses the owner: an owner's `structure` is never replaced or changed, so they are
+    /// built once.
+    pub(crate) joints: Option<Arc<fracture::bound::Joints>>,
     /// Per law chunk: its holes, in record order (module doc).
     pub(crate) holes: Vec<Vec<Hole>>,
     /// Per law chunk of standing matter: the work its bonds have taken from the bodies that
@@ -620,6 +624,7 @@ impl Live {
             swapped: vec![false; elements],
             assessment: Arc::new(fracture::parts::Assessment::default()),
             gravity: fracture::parts::Gravity::default(),
+            joints: None,
             holes: vec![Vec::new(); structure.chunks.len()],
             work: vec![0.0; structure.chunks.len()],
             structure,
@@ -639,6 +644,7 @@ impl Live {
             swapped: vec![true; self.swapped.len()],
             assessment: Arc::new(fracture::parts::Assessment::default()),
             gravity: fracture::parts::Gravity::default(),
+            joints: None,
             holes: self.holes.clone(),
             work: Vec::new(),
         };
