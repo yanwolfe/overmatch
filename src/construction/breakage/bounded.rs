@@ -403,8 +403,15 @@ fn per_owner<T: Send, R: Send + 'static>(
 /// values settles it (backlog destruction-07).
 const SHARES_PER_WORKER: usize = 4;
 
+/// Resolution: the least weight of a share, in contact points, so pricing that costs less than
+/// handing it to a worker stays where it is. Not measured: it rests on nothing but a manifold
+/// holding up to four points, sixteen being four full manifolds. A hosted profile of the bound
+/// stage on steps of few points settles it (backlog destruction-07).
+const SHARE_POINTS: usize = 16;
+
 /// `work` on `items` in runs of about equal `weight`, each a task of `pool`: the results in the
-/// items' order whichever worker takes which run.
+/// items' order whichever worker takes which run. Items too light for two shares are one run,
+/// worked here.
 fn in_shares<T: Sync, R: Send + 'static>(
     pool: &TaskPool,
     items: &[T],
@@ -412,7 +419,12 @@ fn in_shares<T: Sync, R: Send + 'static>(
     work: impl Fn(&[T]) -> Vec<R> + Sync,
 ) -> Vec<R> {
     let whole: usize = items.iter().map(&weight).sum();
-    let share = whole.div_ceil(pool.thread_num() * SHARES_PER_WORKER);
+    if whole < 2 * SHARE_POINTS {
+        return work(items);
+    }
+    let share = whole
+        .div_ceil(pool.thread_num() * SHARES_PER_WORKER)
+        .max(SHARE_POINTS);
     let mut held = 0;
     // A run ends with the item that fills its share.
     let runs: Vec<_> = (items.chunk_by(|last, _| {
