@@ -48,8 +48,8 @@
 //! - met: the freeze found a sleeping island touching it. Turned dynamic, its pieces lose their
 //!   contacts (`collision/narrow_phase/mod.rs`, `remove_body_on`), and each touch made anew with an
 //!   awake body that is not static links and wakes the island touched
-//!   (`dynamics/solver/plugin.rs`, `apply_contact_status_changes` at solver start), so the two rest and
-//!   freeze as one;
+//!   (`dynamics/solver/plugin.rs`, `apply_contact_status_changes` at solver start), so the two rest
+//!   and freeze as one;
 //! - support: a collider the island depends on goes, leaves its body, is disabled, turns sensor,
 //!   or is re-posed, reshaped or re-layered in place (`super::wake_on_static_moved` notes those);
 //!   or its body goes, is disabled or stops being static. A collider with no body is never a
@@ -71,20 +71,22 @@
 //! which two runs of one scene need not share. Which islands a tick's budget freezes follows
 //! Avian's island order.
 //!
-//! COST, OPEN. The reach casts at most one spatial query per body it evaluates, and exactly one
-//! when the body has a solid collider with nonempty masks (`Reach::of`); it evaluates each awake
-//! body that is not static, and each piece the thaw frees. The freeze and the thaw evaluate it on
-//! the compute pool (`Reach::of_each`), the thaw's cascade one wave of freed islands at a time;
-//! the freeze also gathers the sleeping pieces and classifies each candidate island's support
-//! there, every candidate's, while its budget bounds only the switches. What those dispatches cost
-//! on the hosted allocation is unmeasured.
-//! The `Changed<…>` filter of `super::wake_on_static_moved` walks every attached collider each
-//! step, about 2 µs per 1,000 colliders on the perf profile (MEASURED), and stays unindexed.
+//! COST, OPEN; unmeasured on the hosted allocation. By the code (DERIVED): the thaw evaluates each
+//! awake body that is not static and each piece it frees, one static-tree query per body with a
+//! contactable collider ([`Reach::frozen`]); the freeze, a bounds test per mover per candidate
+//! island, plus a test per swept box per collider of each island whose bounds a mover's union
+//! meets ([`Reach::islands`]). The candidates are every whole-piece sleeping island nothing has
+//! woken, which [`FREEZE_PIECE_BUDGET`] does not bound (it bounds the switches); the freeze
+//! gathers every sleeping piece's colliders' bounds, islands the candidates then drop included,
+//! and classifies each candidate's support. Neither reach runs when nothing is frozen or no island
+//! is a candidate. The `Changed<…>` filter of `super::wake_on_static_moved` walks every attached
+//! collider each step and stays unindexed.
 //!
 //! ADR-0014 EXCEPTION: settled rubble may rejoin the fixed structure where that is faster and
 //! simpler, so a piece's body type and [`Frozen`] change after spawn. Both are server state alone:
 //! no client receives a piece's body (`net::debris_stress`, carriers), and nothing here rolls back.
 
+use avian3d::collider_tree::ColliderTrees;
 use avian3d::dynamics::solver::islands::{BodyIslandNode, IslandId, PhysicsIslands};
 use avian3d::prelude::*;
 use avian3d::schedule::LastPhysicsTick;
@@ -311,7 +313,7 @@ fn collider_gone(gone: On<Discard<ColliderMarker>>, mut islands: ResMut<FrozenIs
 }
 
 /// A collider leaving its body, despawned or rehomed. Every `Insert<RigidBody>`, a body type switch
-/// included, re-inserts `ColliderOf` on the body's colliders (Avian's
+/// included, re-inserts `ColliderOf` on the colliders in the body's hierarchy (Avian's
 /// `on_collider_body_changed::<RigidBody, true>`), so the thaw checks where the collider is then.
 fn collider_left(
     left: On<Discard<ColliderOf>>,
@@ -349,7 +351,9 @@ struct Reach<'w, 's> {
             Option<&'static CollisionMargin>,
         ),
     >,
-    /// Colliders at their placed poses (`Collider` requires `CollisionLayers`).
+    /// Colliders that can make a contact, at their placed poses, with the bounds Avian's queries
+    /// test them by (`Collider` requires `CollisionLayers` and `ColliderAabb`): a sensor or a
+    /// disabled collider makes none.
     solids: Query<
         'w,
         's,
@@ -359,19 +363,38 @@ struct Reach<'w, 's> {
             &'static Rotation,
             Option<&'static CollisionMargin>,
             &'static CollisionLayers,
+            &'static ColliderAabb,
         ),
         (Without<Sensor>, Without<ColliderDisabled>),
     >,
     collider_of: Query<'w, 's, &'static ColliderOf>,
-    /// The bounds Avian's spatial queries test each collider by.
-    aabbs: Query<'w, 's, &'static ColliderAabb>,
-    spatial: SpatialQuery<'w, 's>,
+    trees: Res<'w, ColliderTrees>,
     /// The coming step's: Avian's own clock in its step, the fixed clock after it.
     time: Res<'w, Time>,
 }
 
-/// One system's reach work: the bodies it evaluated, the spatial queries it cast, and the queries
-/// that reached a kept body.
+/// Bounds and the layers of the collider they bound: a mover's swept box, or a kept collider's
+/// `ColliderAabb`.
+type Solid = (ColliderAabb, CollisionLayers);
+
+/// Whether a kept collider's `bounds` meet one of a mover's `swept` boxes whose layers interact
+/// with its `layers`.
+fn meets(swept: &[Solid], (bounds, layers): Solid) -> bool {
+    swept
+        .iter()
+        .any(|(reach, source)| source.interacts_with(layers) && bounds.intersects(reach))
+}
+
+/// The merged bounds of `solids`, or `None` for none. A merge is a min and a max per axis, so the
+/// union is the same in any order and grouping.
+fn union(solids: &[Solid]) -> Option<ColliderAabb> {
+    (solids.iter())
+        .map(|&(bounds, _)| bounds)
+        .reduce(ColliderAabb::merged)
+}
+
+/// One system's reach work: the bodies it evaluated, the collider-tree queries it cast, and the
+/// bodies that reached a kept one.
 #[derive(Default)]
 struct Tally {
     movers: u64,
@@ -399,24 +422,67 @@ impl Reach<'_, '_> {
         self.movers.iter().collect()
     }
 
-    /// [`Self::of`] for each of `bodies` on the compute pool: each query reads immutable inputs
-    /// into its worker's set, and the union and the summed tally are the same for any split.
-    fn of_each(
+    /// `collider`'s bounds and layers, or `None` for one outside [`Reach::solids`].
+    fn solid(&self, collider: Entity) -> Option<Solid> {
+        (self.solids.get(collider).ok()).map(|(.., layers, bounds)| (*bounds, *layers))
+    }
+
+    /// `body`'s swept boxes, into `swept`: each solid collider with nonempty masks, its shape's
+    /// bounds at its pose grown by the step's travel and its margin (module doc, reach). Their
+    /// union, or `None` for a body that can contact nothing. Read from the pose, not from the
+    /// collider's `ColliderAabb`: a pose written since the last step reaches that only in this
+    /// step's broad phase, after the thaw (`collider_tree/update.rs`,
+    /// `update_moved_collider_aabbs`).
+    fn swept(&self, body: Entity, swept: &mut Vec<Solid>) -> Option<ColliderAabb> {
+        swept.clear();
+        let Ok((linear, colliders, body_margin)) = self.bodies.get(body) else {
+            return None; // A disabled body, or one with no collider, touches nothing.
+        };
+        let travel = linear.length() * self.time.delta_secs();
+        for collider in colliders.iter() {
+            let Ok((shape, at, turn, margin, layers, _)) = self.solids.get(collider) else {
+                continue; // Outside `solids`.
+            };
+            if layers.memberships == LayerMask::NONE || layers.filters == LayerMask::NONE {
+                continue; // An empty mask interacts with no partner.
+            }
+            let margin = margin.or(body_margin).map_or(0.0, |margin| margin.0);
+            swept.push((
+                shape
+                    .aabb(at.0, *turn, 0.0)
+                    .grow(Vec3::splat(travel + margin)),
+                *layers,
+            ));
+        }
+        union(swept)
+    }
+
+    /// `test` for each of `bodies` with a contactable collider, on the compute pool, given its
+    /// swept boxes and their union: it adds what they reach to its worker's set and says whether
+    /// they reached anything. Each worker keeps its own set and box buffer; the union of the sets
+    /// and the summed tally are the same for any split.
+    fn each<T: Ord + Send + 'static>(
         &self,
         bodies: &[Entity],
-        keep: impl Fn(Entity) -> bool + Sync,
-    ) -> (BTreeSet<Entity>, Tally) {
+        test: impl Fn(&[Solid], ColliderAabb, &mut BTreeSet<T>, &mut Tally) -> bool + Sync,
+    ) -> (BTreeSet<T>, Tally) {
         use bevy::tasks::{ComputeTaskPool, ParallelSlice};
         let mut out = (BTreeSet::new(), Tally::default());
         if bodies.is_empty() {
             return out;
         }
         let parts = bodies.par_splat_map(ComputeTaskPool::get(), None, |_, chunk| {
-            let mut part = (BTreeSet::new(), Tally::default());
+            let (mut reached, mut tally, mut swept) =
+                (BTreeSet::new(), Tally::default(), Vec::new());
             for &body in chunk {
-                self.of(body, &keep, &mut part.0, &mut part.1);
+                tally.movers += 1;
+                if let Some(union) = self.swept(body, &mut swept)
+                    && test(&swept, union, &mut reached, &mut tally)
+                {
+                    tally.finds += 1;
+                }
             }
-            part
+            (reached, tally)
         });
         for (mut reached, tally) in parts {
             out.0.append(&mut reached);
@@ -425,73 +491,78 @@ impl Reach<'_, '_> {
         out
     }
 
-    /// Add to `reached` each body passing `keep` with a solid collider that a solid collider of
-    /// `body` could make a contact with in this step (module doc, reach).
+    /// The frozen pieces passing `keep` with a solid collider that a solid collider of one of
+    /// `bodies` could make a contact with in this step (module doc, reach): one query of Avian's
+    /// static tree per body.
     ///
-    /// A BODY'S ONE QUERY FINDS WHAT A QUERY PER COLLIDER WOULD. Avian's AABB query reports a
-    /// collider whose tree box and then whose `ColliderAabb` meet the box asked, both by inclusive
-    /// comparisons (`spatial_query/system_param.rs`, `aabb_intersections_with_aabb_callback`), and
-    /// promises every collider whose `ColliderAabb` meets it. Each collider's box lies inside
-    /// their union, so the union's query reports every collider a query on any one box reports;
-    /// keeping those whose `ColliderAabb` meets one of the boxes by the same test keeps all of
-    /// them and, by that promise, no other.
-    fn of(
+    /// THE STATIC TREE HOLDS EVERY PIECE THE REACH CAN STILL FREE. A frozen piece is a static
+    /// body, and Avian keeps every enabled collider of a static body in its static tree, moving it
+    /// there as the body's type switches (`collider_tree/update.rs`, the `Insert<RigidBody>`
+    /// observer). A frozen piece made anything else has had its colliders noted ([`body_changed`],
+    /// and [`collider_left`] as Avian re-attaches them), so its island thaws by support before the
+    /// reach, and what the reach finds of it decides nothing. That rests on every frozen piece
+    /// having a collider indexed: an island is linked by its pieces' contacts, one that touches
+    /// nothing never freezes, and the freeze indexes each of its pieces' colliders as its own.
+    ///
+    /// A BODY'S ONE QUERY FINDS WHAT A QUERY PER SWEPT BOX WOULD. The tree reports every collider
+    /// held in a leaf whose box meets the box asked, and each collider's box in the tree contains
+    /// its `ColliderAabb` (Avian grows the tree box as it writes the bounds), both by inclusive
+    /// comparisons. Each swept box lies inside their union, so the union's query reports every
+    /// collider whose `ColliderAabb` meets one of them; keeping those whose `ColliderAabb` meets
+    /// one by the same test keeps exactly them.
+    fn frozen(
         &self,
-        body: Entity,
-        keep: impl Fn(Entity) -> bool,
-        reached: &mut BTreeSet<Entity>,
-        tally: &mut Tally,
-    ) {
-        tally.movers += 1;
-        let Ok((linear, colliders, body_margin)) = self.bodies.get(body) else {
-            return; // A disabled body, or one with no collider, touches nothing.
-        };
-        let travel = linear.length() * self.time.delta_secs();
-        let mut boxes = Vec::new();
-        for collider in colliders.iter() {
-            let Ok((shape, at, turn, margin, layers)) = self.solids.get(collider) else {
-                continue; // A sensor or a disabled collider makes no contact.
-            };
-            if layers.memberships == LayerMask::NONE || layers.filters == LayerMask::NONE {
-                continue; // An empty mask interacts with no partner.
-            }
-            let margin = margin.or(body_margin).map_or(0.0, |margin| margin.0);
-            boxes.push((
-                shape
-                    .aabb(at.0, *turn, 0.0)
-                    .grow(Vec3::splat(travel + margin)),
-                *layers,
-            ));
-        }
-        let Some(union) = boxes
-            .iter()
-            .map(|(bounds, _)| *bounds)
-            .reduce(ColliderAabb::merged)
-        else {
-            return; // A body with no contactable collider touches nothing.
-        };
-        tally.queries += 1;
-        let mut found = false;
-        self.spatial
-            .aabb_intersections_with_aabb_callback(union, |hit| {
-                if let Ok((_, _, _, _, layers)) = self.solids.get(hit)
-                    && let Ok(of) = self.collider_of.get(hit)
-                    && keep(of.body)
+        bodies: &[Entity],
+        keep: impl Fn(Entity) -> bool + Sync,
+    ) -> (BTreeSet<Entity>, Tally) {
+        let tree = &self.trees.static_tree;
+        self.each(bodies, |swept, union, reached, tally| {
+            tally.queries += 1;
+            let mut found = false;
+            tree.aabb_traverse(union.into(), |proxy| {
+                let collider = tree
+                    .get_proxy(proxy)
+                    .expect("a traversed proxy is its tree's")
+                    .collider;
+                let &ColliderOf { body } = self.collider_of.get(collider).expect(
+                    "a static-tree collider is attached and enabled: Avian moves one that loses \
+                     its body to the standalone tree and drops one disabled whole",
+                );
+                if keep(body)
+                    && self
+                        .solid(collider)
+                        .is_some_and(|target| meets(swept, target))
                 {
-                    let bounds = self
-                        .aabbs
-                        .get(hit)
-                        .expect("Avian's AABB query reports only colliders with bounds");
-                    if boxes.iter().any(|(bounds_of_source, source_layers)| {
-                        source_layers.interacts_with(*layers) && bounds.intersects(bounds_of_source)
-                    }) {
-                        found = true;
-                        reached.insert(of.body);
-                    }
+                    found = true;
+                    reached.insert(body);
                 }
                 true
             });
-        tally.finds += u64::from(found);
+            found
+        })
+    }
+
+    /// The `candidates` that a solid collider of one of `bodies` could make a contact with in
+    /// this step (module doc, reach): each candidate island with its solid colliders, as
+    /// [`Self::solid`] reads them, and their [`union`]. A body is tested against each island's
+    /// merged bounds, and against its colliders only where those meet the body's swept union: a
+    /// collider's bounds lie inside its island's and a swept box inside the union, so no collider
+    /// a swept box meets is skipped.
+    fn islands(
+        &self,
+        bodies: &[Entity],
+        candidates: &[(u32, ColliderAabb, &[Solid])],
+    ) -> (BTreeSet<u32>, Tally) {
+        self.each(bodies, |swept, union, reached, _| {
+            let mut found = false;
+            for &(island, bounds, solids) in candidates {
+                if bounds.intersects(&union) && solids.iter().any(|&target| meets(swept, target)) {
+                    found = true;
+                    reached.insert(island);
+                }
+            }
+            found
+        })
     }
 }
 
@@ -517,8 +588,39 @@ struct Freeze<'w, 's> {
     last_step: Res<'w, LastPhysicsTick>,
     tick: SystemChangeTick,
     stages: Option<Res<'w, Stages>>,
-    /// Each worker's sleeping pieces by island and the islands written since the step.
-    gathered: Local<'s, Parallel<(BTreeMap<u32, Vec<Entity>>, BTreeSet<u32>)>>,
+    /// Each worker's sleeping islands and the islands written since the step.
+    gathered: Local<'s, Parallel<(BTreeMap<u32, Gathered>, BTreeSet<u32>)>>,
+}
+
+/// A sleeping island's pieces, their solid colliders ([`Reach::solid`]) and those colliders'
+/// merged bounds, as gathered: each worker [`add`](Gathered::add)s its pieces and the commit
+/// [`absorb`](Gathered::absorb)s the workers' parts, the same pieces and bounds for any split
+/// ([`union`]).
+#[derive(Default)]
+struct Gathered {
+    pieces: Vec<Entity>,
+    solids: Vec<Solid>,
+    bounds: Option<ColliderAabb>,
+}
+
+impl Gathered {
+    fn add(&mut self, piece: Entity, solids: impl IntoIterator<Item = Solid>) {
+        self.pieces.push(piece);
+        for solid in solids {
+            self.solids.push(solid);
+            self.merge(Some(solid.0));
+        }
+    }
+
+    fn absorb(&mut self, mut part: Gathered) {
+        self.pieces.append(&mut part.pieces);
+        self.solids.append(&mut part.solids);
+        self.merge(part.bounds);
+    }
+
+    fn merge(&mut self, bounds: Option<ColliderAabb>) {
+        self.bounds = (self.bounds.into_iter().chain(bounds)).reduce(ColliderAabb::merged);
+    }
 }
 
 /// What [`freeze`] found holding one candidate island.
@@ -555,7 +657,7 @@ fn freeze(p: Freeze, mut commands: Commands) {
     let parts = &*gathered;
     sleeping
         .par_iter()
-        .for_each(|(piece, node, _, (at, turn), (linear, angular))| {
+        .for_each(|(piece, node, colliders, (at, turn), (linear, angular))| {
             let id = node.island_id().0;
             let written = [
                 at.last_changed(),
@@ -564,41 +666,47 @@ fn freeze(p: Freeze, mut commands: Commands) {
                 angular.last_changed(),
             ];
             parts.scope(|(members, woken)| {
-                members.entry(id).or_default().push(piece);
+                let solids = colliders
+                    .iter()
+                    .filter_map(|collider| reach.solid(collider));
+                members.entry(id).or_default().add(piece, solids);
                 if written.into_iter().any(since_step) {
                     woken.insert(id);
                 }
             });
         });
-    let mut members: BTreeMap<u32, Vec<Entity>> = BTreeMap::new();
+    let mut members: BTreeMap<u32, Gathered> = BTreeMap::new();
     let mut woken = BTreeSet::new();
     for (part, written) in gathered.iter_mut() {
-        for (id, mut pieces) in std::mem::take(part) {
-            members.entry(id).or_default().append(&mut pieces);
+        for (id, found) in std::mem::take(part) {
+            members.entry(id).or_default().absorb(found);
         }
         woken.append(written);
     }
-    let mut visits = members.values().map(Vec::len).sum::<usize>() as u64;
+    let mut visits = members
+        .values()
+        .map(|island| island.pieces.len())
+        .sum::<usize>() as u64;
     // A sleeping island with any other body keeps every piece of it.
-    members.retain(|&id, pieces| {
+    members.retain(|&id, asleep| {
         let island = physics
             .get(IslandId(id))
             .expect("a sleeping body's island exists");
-        !woken.contains(&id) && island.body_count() as usize == pieces.len()
+        !woken.contains(&id) && island.body_count() as usize == asleep.pieces.len()
     });
+    // An island with no solid collider is in no mover's reach.
+    let reachable: Vec<_> = (members.iter())
+        .filter_map(|(&id, island)| Some((id, island.bounds?, island.solids.as_slice())))
+        .collect();
     let mut tally = Tally::default();
-    if !members.is_empty() {
-        let candidates: EntityHashMap<u32> = members
-            .iter()
-            .flat_map(|(&id, pieces)| pieces.iter().map(move |&piece| (piece, id)))
-            .collect();
+    if !reachable.is_empty() {
         // An island a mover reaches would thaw at the next step.
         let movers = reach.movers();
         visits += movers.len() as u64;
-        let (reached, work) = reach.of_each(&movers, |body| candidates.contains_key(&body));
+        let (reached, work) = reach.islands(&movers, &reachable);
         tally = work;
-        for piece in reached {
-            members.remove(&candidates[&piece]);
+        for id in reached {
+            members.remove(&id);
         }
     }
     let support = |pieces: &mut Vec<Entity>| {
@@ -638,7 +746,8 @@ fn freeze(p: Freeze, mut commands: Commands) {
             Support::Held { own, touched }
         }
     };
-    let mut candidates: Vec<Vec<Entity>> = members.into_values().collect();
+    let mut candidates: Vec<Vec<Entity>> =
+        members.into_values().map(|island| island.pieces).collect();
     let supports = if candidates.is_empty() {
         Vec::new()
     } else {
@@ -779,7 +888,7 @@ fn thaw(p: Thaw, mut commands: Commands) {
     let island_of = |piece: Entity| frozen.get(piece).expect("a reached frozen piece").0.island;
     let movers = reach.movers();
     visits += movers.len() as u64;
-    let (reached, work) = reach.of_each(&movers, |body| frozen.contains(body));
+    let (reached, work) = reach.frozen(&movers, |body| frozen.contains(body));
     tally.absorb(work);
     let mut by_reach = 0;
     for piece in reached {
@@ -818,7 +927,7 @@ fn thaw(p: Thaw, mut commands: Commands) {
             );
         }
         visits += freed.len() as u64;
-        let (further, work) = reach.of_each(&freed, |body| {
+        let (further, work) = reach.frozen(&freed, |body| {
             frozen
                 .get(body)
                 .is_ok_and(|(other, ..)| !thawing.contains(&other.island))
@@ -839,6 +948,8 @@ fn thaw(p: Thaw, mut commands: Commands) {
         (frozen.pose, piece)
     });
     for &piece in &pieces {
+        // The thaw takes over the body type: a thawed piece is dynamic whatever type it was given
+        // while frozen (ADR-0014 exception, module doc).
         commands
             .entity(piece)
             .remove::<Frozen>()
@@ -1111,29 +1222,41 @@ mod tests {
         }
     }
 
-    /// A PIECE WITHIN REACH OF A MOVING BODY IS AWAKE BEFORE CONTACT: a hovering body at rest
-    /// beside a piece frozen on the ground, a tank's stand-in (no piece) or a loose piece, pushed
-    /// towards it slow or fast, finds it dynamic in every step that solves a contact between them
-    /// and moving in the first update the two touch; the slow push moves it on. A contact with a
-    /// static piece meets infinite mass. The gap is past Avian's contact tolerance and inside the
-    /// step's travel at either speed: a mutant that drops the reach thaw, or the reach's travel,
-    /// reds this. The fast push's follow-through needs a velocity-based speculative contact, which
-    /// Avian 0.8 makes opt-in (`SpeculativeCcd`) and the game has not decided for its bodies
-    /// (#371): without one that step carries the mover through the piece.
+    /// A PIECE WITHIN REACH OF A MOVING BODY IS AWAKE BEFORE CONTACT: a hovering body kept awake at
+    /// rest beside a piece on the ground, a tank's stand-in (no piece) or a loose piece, which the
+    /// piece freezes beside, pushed towards it slow or fast on the update the piece first reads
+    /// frozen, finds it dynamic in every step that solves a contact between them and moving in the
+    /// first update the two touch; the slow push moves it on. A contact with a static piece meets
+    /// infinite mass. The gap is past Avian's contact tolerance and inside the step's travel at
+    /// either speed: a mutant that drops the reach thaw, or the reach's travel, reds this. The push
+    /// on the first frozen update holds the reach to a piece frozen in the last tick, which the
+    /// static tree holds from the moment the piece turns static (`Reach::frozen`). The fast push's
+    /// follow-through needs a velocity-based speculative contact, which Avian 0.8 makes opt-in
+    /// (`SpeculativeCcd`) and the game has not decided for its bodies (#371): without one that
+    /// step carries the mover through the piece.
     #[test]
     fn a_piece_within_reach_of_a_moving_body_is_awake_before_contact() {
-        // Fixture: a 3 cm gap, between Avian's 5 mm contact tolerance and its 5 cm tree margin;
-        // a slow push, and one whose step travels past the piece's whole side.
+        // Fixture: a 3 cm gap; a slow push, and one whose step travels past the piece's whole side.
         let gap = 0.03;
         for (speed, follows_through) in [(4.0, true), (40.0, false)] {
             for mover_is_a_piece in [false, true] {
                 let case = format!("{speed} m/s, mover a piece: {mover_is_a_piece}");
                 let mut app = settling(GRAVITY);
+                let world = app.world();
+                let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
+                    * world.resource::<PhysicsLengthUnit>().0;
+                let dt = world.resource::<Time<Fixed>>().timestep().as_secs_f32();
+                assert!(
+                    tolerance < gap && gap < speed * dt,
+                    "premise: the gap is past the contact tolerance and inside the step's travel"
+                );
                 slab(&mut app, 0.0);
                 let rubble = piece(&mut app, Vec3::Y * (SIDE / 2.0));
-                until_frozen(&mut app, &[rubble]);
-                let start = app.world().get::<Position>(rubble).unwrap().0;
                 let mut body = mover_beside(&mut app, gap, 0.0);
+                // Awake when pushed, so the push acts in the next step: a velocity written on a
+                // sleeping body wakes it only in Avian's sleeping set, after the solver
+                // (`wake_on_changed`), one step late.
+                body.insert(SleepingDisabled);
                 if mover_is_a_piece {
                     body.insert((
                         DebrisPiece,
@@ -1143,12 +1266,9 @@ mod tests {
                     body.insert(CollisionLayers::new([Layer::Vehicle], LayerMask::ALL));
                 }
                 let body = body.id();
-                app.update();
-                app.update();
-                assert!(
-                    is_frozen(&app, rubble),
-                    "a body at rest beside it reaches nothing"
-                );
+                // A body at rest beside it reaches nothing, so the piece freezes.
+                until_frozen(&mut app, &[rubble]);
+                let start = app.world().get::<Position>(rubble).unwrap().0;
                 app.world_mut().get_mut::<LinearVelocity>(body).unwrap().0 = Vec3::X * speed;
                 let first_touch = (0..64).find(|update| {
                     app.update();
@@ -1322,6 +1442,224 @@ mod tests {
             is_frozen(&app, between),
             "no collider reaches the piece under the gap"
         );
+    }
+
+    /// A SLEEPING ISLAND IN A MOVER'S REACH DOES NOT FREEZE: two stacks of two pieces asleep on a
+    /// slab, an island each, beside a hovering bar gliding along its own length, level with the
+    /// lower pieces or the upper ones and clear of the others by more than a step's travel and the
+    /// contact tolerance, a gap off them that the step's travel spans and the tolerance does not:
+    /// no piece freezes while the bar passes, and every piece freezes once it is gone; beside a bar
+    /// whose layers forbid their contact the stacks freeze as they would alone. The bar reaches one
+    /// collider of each island, at either level: a freeze that dropped its reach, tested it without
+    /// the layers, or stopped at the first island a mover reaches reds this; an island it froze
+    /// would thaw at the next step. Which worker gathers which piece follows the task pool, so an
+    /// island's bounds have their own witness
+    /// (`an_islands_bounds_are_the_union_of_its_pieces_for_any_split`).
+    #[test]
+    fn a_sleeping_island_in_a_movers_reach_does_not_freeze() {
+        let target = crate::construction::breakage::piece_layers();
+        let permitted = CollisionLayers::new([Layer::Vehicle], LayerMask::ALL);
+        let forbidden = CollisionLayers::new([Layer::Vehicle], [Layer::Terrain]);
+        assert!(permitted.interacts_with(target), "premise");
+        assert!(!forbidden.interacts_with(target), "premise");
+        // Fixture: a bar a quarter of a piece tall, level with the lower or the upper pieces, and
+        // stacks 1 m apart along it.
+        let height = SIDE / 4.0;
+        let stacks = [-0.5, 0.5];
+        for level in [0.0, 1.0] {
+            for (layers, reaches) in [(permitted, true), (forbidden, false)] {
+                let case = format!("level {level}, contact permitted: {reaches}");
+                let mut app = settling(GRAVITY);
+                slab(&mut app, 0.0);
+                let pieces: Vec<Entity> = (stacks.into_iter())
+                    .flat_map(|z| [0.5, 1.5].map(|y| Vec3::new(0.0, SIDE * y, z)))
+                    .map(|at| piece(&mut app, at))
+                    .collect();
+                let world = app.world();
+                let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
+                    * world.resource::<PhysicsLengthUnit>().0;
+                let dt = world.resource::<Time<Fixed>>().timestep().as_secs_f32();
+                // A gap twice the tolerance, which a step at the bar's speed travels twice.
+                let gap = 2.0 * tolerance;
+                let speed = 2.0 * gap / dt;
+                assert!(
+                    (SIDE - height) / 2.0 > speed * dt + tolerance,
+                    "premise: the bar's reach meets only the pieces level with it"
+                );
+                // Fixture: a bar long enough to stay beside both stacks for 7 s.
+                let half_length = 8.0 * speed;
+                let x = -(SIDE / 2.0 + gap + MOVER_WIDTH / 2.0);
+                let bar = (app.world_mut())
+                    .spawn((
+                        Position(Vec3::new(x, SIDE * (level + 0.5), 0.0)),
+                        Rotation::default(),
+                        RigidBody::Dynamic,
+                        GravityScale(0.0),
+                        Collider::cuboid(MOVER_WIDTH, height, 2.0 * half_length),
+                        ColliderDensity(1000.0),
+                        LinearVelocity(Vec3::Z * speed),
+                        layers,
+                    ))
+                    .id();
+                let beside = |app: &App| {
+                    let back = app.world().get::<Position>(bar).unwrap().0.z - half_length;
+                    back < stacks[0] - SIDE / 2.0
+                };
+                // Fixture: 4 s for the stacks to settle and sleep, inside the bar's pass.
+                let mut slept = false;
+                for _ in 0..256 {
+                    app.update();
+                    let world = app.world();
+                    for &piece in &pieces {
+                        let pair = world.resource::<ContactGraph>().get(bar, piece);
+                        assert!(
+                            pair.is_none_or(|(edge, _)| !edge.is_touching()),
+                            "{case}: the bar glides past without a contact"
+                        );
+                    }
+                    slept |= (pieces.iter()).all(|&piece| world.get::<Sleeping>(piece).is_some());
+                    if pieces.iter().any(|&piece| is_frozen(&app, piece)) {
+                        break;
+                    }
+                }
+                if reaches {
+                    assert!(beside(&app), "{case}: the bar is still beside the stacks");
+                    for &piece in &pieces {
+                        assert!(
+                            !is_frozen(&app, piece),
+                            "{case}: an island in a mover's reach stays unfrozen"
+                        );
+                    }
+                    assert!(slept, "{case}: the stacks fell asleep beside the bar");
+                    app.world_mut().despawn(bar);
+                    until_frozen(&mut app, &pieces);
+                } else {
+                    until_frozen(&mut app, &pieces);
+                    assert!(beside(&app), "{case}: the stacks froze beside the bar");
+                }
+            }
+        }
+    }
+
+    /// AN ISLAND'S BOUNDS ARE THE UNION OF ITS PIECES FOR ANY SPLIT: three pieces with disjoint
+    /// boxes, each box setting a face of their union that no other sets, added to workers' parts
+    /// in every order and grouping and the parts absorbed in turn, as `freeze` gathers and commits
+    /// them, give the three pieces, their three boxes and the union of the boxes; the same pieces
+    /// with no solid collider give no bounds, which no mover meets. A worker's add that kept only
+    /// its last box's bounds, or a commit that kept only the last part's, reds this.
+    #[test]
+    fn an_islands_bounds_are_the_union_of_its_pieces_for_any_split() {
+        let mut world = World::new();
+        let pieces: [Entity; 3] = std::array::from_fn(|_| world.spawn_empty().id());
+        let mut all = pieces.to_vec();
+        all.sort_unstable();
+        // Fixture: unit boxes at the low x end, the high x end and the high y end of their union.
+        let unit_box = |min: Vec3| {
+            let bounds = ColliderAabb {
+                min,
+                max: min + Vec3::ONE,
+            };
+            (bounds, CollisionLayers::default())
+        };
+        let boxes = [Vec3::ZERO, Vec3::X * 4.0, Vec3::new(2.0, 4.0, 0.0)].map(unit_box);
+        let whole = ColliderAabb {
+            min: Vec3::ZERO,
+            max: Vec3::new(5.0, 5.0, 1.0),
+        };
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        let groupings: [&[usize]; 4] = [&[3], &[1, 2], &[2, 1], &[1, 1, 1]];
+        for order in orders {
+            for grouping in groupings {
+                for (solid, bounds) in [(true, Some(whole)), (false, None)] {
+                    let case = format!("order {order:?}, parts {grouping:?}, solid: {solid}");
+                    let mut island = Gathered::default();
+                    let mut next = order.into_iter();
+                    for &size in grouping {
+                        let mut part = Gathered::default();
+                        for i in next.by_ref().take(size) {
+                            part.add(pieces[i], solid.then_some(boxes[i]));
+                        }
+                        island.absorb(part);
+                    }
+                    island.pieces.sort_unstable();
+                    assert_eq!(island.pieces, all, "{case}");
+                    assert_eq!(island.solids.len(), if solid { 3 } else { 0 }, "{case}");
+                    assert_eq!(island.bounds, bounds, "{case}");
+                }
+            }
+        }
+    }
+
+    /// A FROZEN PIECE MADE NON-STATIC THAWS ITS ISLAND: a piece frozen alone on a slab, and a stack
+    /// of two frozen there, each with its top piece made kinematic, thaw whole in the next update,
+    /// every piece dynamic: the thaw takes over the body type. The thaw's reach looks only in
+    /// Avian's static tree, which a piece leaves as it stops being static (`Reach::frozen`), so the
+    /// lone piece, with no frozen neighbour for a reach to find, thaws by support alone: a support
+    /// thaw that missed a frozen piece's own type change leaves it marked frozen and out of every
+    /// reach, and a thaw that left a non-static piece its type leaves it kinematic.
+    #[test]
+    fn a_frozen_piece_made_non_static_thaws_its_island() {
+        for n in [1, 2] {
+            let mut app = settling(GRAVITY);
+            slab(&mut app, 0.0);
+            let pieces = stack(&mut app, 0.0, 0.0, n);
+            until_frozen(&mut app, &pieces);
+            app.world_mut()
+                .entity_mut(pieces[n - 1])
+                .insert(RigidBody::Kinematic);
+            app.update();
+            for &piece in &pieces {
+                assert!(!is_frozen(&app, piece), "a stack of {n} thawed whole");
+                assert!(
+                    app.world().get::<RigidBody>(piece).unwrap().is_dynamic(),
+                    "a stack of {n}: the thaw takes over the body type"
+                );
+            }
+        }
+    }
+
+    /// A PIECE A THAW FREES REACHES IN THE SAME THAW: two pieces frozen on a slab as islands of
+    /// their own, a gap apart that the contact tolerance does not span, and one pushed towards the
+    /// other at a speed whose step travels twice the gap, both thaw in the next update. A thaw that
+    /// evaluated only the bodies awake before it would leave the other static as the first meets
+    /// it.
+    #[test]
+    fn a_piece_a_thaw_frees_reaches_in_the_same_thaw() {
+        let mut app = settling(GRAVITY);
+        slab(&mut app, 0.0);
+        let world = app.world();
+        let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
+            * world.resource::<PhysicsLengthUnit>().0;
+        let dt = world.resource::<Time<Fixed>>().timestep().as_secs_f32();
+        let gap = 2.0 * tolerance;
+        let speed = 2.0 * gap / dt;
+        let [pushed, met] = [-1.0, 1.0].map(|side| {
+            piece(
+                &mut app,
+                Vec3::new(side * (SIDE + gap) / 2.0, SIDE / 2.0, 0.0),
+            )
+        });
+        until_frozen(&mut app, &[pushed, met]);
+        let island = |piece| app.world().get::<Frozen>(piece).unwrap().island;
+        assert_ne!(island(pushed), island(met), "premise: two islands");
+        app.world_mut()
+            .run_system_once(
+                move |mut velocities: Query<&mut LinearVelocity>, mut loads: Loads| {
+                    velocities.get_mut(pushed).unwrap().0 = Vec3::X * speed;
+                    loads.pushed(pushed);
+                },
+            )
+            .unwrap();
+        app.update();
+        assert!(!is_frozen(&app, pushed), "the push thawed its island");
+        assert!(!is_frozen(&app, met), "the freed piece reached the other");
     }
 
     /// A PUSH ON A PIECE FALLING ASLEEP IS KEPT: a piece pushed in the tick Avian puts it to sleep,

@@ -153,8 +153,8 @@ labelled!(
         // Sleeping islands the freeze found touching a frozen one, and left for its thaw.
         FreezeMet = "freeze_met",
         // Entities the freeze and the thaw visit; the bodies whose reach they evaluate, the
-        // spatial queries it casts (`debris::freeze::Reach::of` owns the rule), and those that
-        // reach a body the system keeps.
+        // collider-tree queries the thaw casts for them (`debris::freeze::Reach` owns the rule),
+        // and those that reach a body the system keeps.
         FreezeVisits = "freeze_visits",
         ReachMovers = "reach_movers",
         ReachQueries = "reach_queries",
