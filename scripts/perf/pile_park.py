@@ -255,7 +255,7 @@ def run(args, name, condition, pose, out):
 
 
 def measure(args, name, condition, pose, out, record):
-    drive = f"Park(throttle_ticks: {args.throttle_ticks})" if condition == "pile" else "Idle"
+    drive = f"Park(throttle_ticks: {args.throttle_ticks}, hold_m_s: None)" if condition == "pile" else "Idle"
     (at, rot) = pose
     dt = tick_seconds()
     lead_s = (run_lead_ticks() + args.throttle_ticks) * dt

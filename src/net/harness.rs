@@ -148,8 +148,11 @@ pub(crate) enum Drive {
     /// The same run, then the service brake until the hull is stopped, then no demand: the tank
     /// parks where the run ended (`scripts/perf/pile_park.py`). Zero demand alone parks only a
     /// tank released under first gear's idle speed (`track::transmission`); a faster one keeps
-    /// rolling in gear. Never fires.
-    Park { throttle_ticks: u32 },
+    /// rolling in gear. `hold_m_s` holds the run's speed as [`Drive::Ram`]'s does. Never fires.
+    Park {
+        throttle_ticks: u32,
+        hold_m_s: Option<f32>,
+    },
     /// The same lead, then out and back to the script's end, holding `hold_m_s` as [`Drive::Ram`]
     /// does: forward until the hull stands `reach_m` from where the lead left it, in reverse until
     /// it is back there ([`SHUTTLE_HOME_M`]), and again, so the hull passes over the same ground
@@ -302,7 +305,7 @@ impl Script {
     }
 
     fn validate(&self) -> Result<(), ScriptError> {
-        if let Drive::Ram { throttle_ticks, .. } | Drive::Park { throttle_ticks } = self.drive
+        if let Drive::Ram { throttle_ticks, .. } | Drive::Park { throttle_ticks, .. } = self.drive
             && (throttle_ticks == 0 || throttle_ticks > u32::MAX - RUN_LEAD)
         {
             return Err(ScriptError::Invalid {
@@ -311,6 +314,10 @@ impl Script {
             });
         }
         if let Drive::Ram {
+            hold_m_s: Some(hold),
+            ..
+        }
+        | Drive::Park {
             hold_m_s: Some(hold),
             ..
         } = self.drive
@@ -525,7 +532,7 @@ impl SimulateInput {
         let (throttle_ticks, steer) = match script.drive {
             Drive::Arc => (script.arc_ticks, script.arc_steer),
             Drive::Straight => (script.straight_ticks, 0.0),
-            Drive::Ram { throttle_ticks, .. } | Drive::Park { throttle_ticks } => {
+            Drive::Ram { throttle_ticks, .. } | Drive::Park { throttle_ticks, .. } => {
                 (throttle_ticks, 0.0)
             }
             Drive::Idle | Drive::Fire { .. } | Drive::Pivot { .. } | Drive::Shuttle { .. } => {
@@ -807,11 +814,15 @@ impl SimulateInput {
     }
 
     /// A drive holding a speed scales its demand by how far `speed` lies under it
-    /// ([`Drive::Ram`], [`Drive::Shuttle`]). No replicated velocity yet is no reading, and the
+    /// ([`Drive::Ram`], [`Drive::Park`], [`Drive::Shuttle`]). No replicated velocity yet is no reading, and the
     /// demand stays whole. `speed` has no direction, so a leg that opens against the hull's motion
     /// brakes on what the band leaves of its demand until the hull has slowed.
     fn hold(&self, speed: Option<f32>, command: &mut TankCommand) {
         if let Drive::Ram {
+            hold_m_s: Some(hold),
+            ..
+        }
+        | Drive::Park {
             hold_m_s: Some(hold),
             ..
         }
@@ -828,7 +839,7 @@ impl SimulateInput {
     /// `assets/driving/actuation.ron::reversal_hold_s`, the gearbox selects reverse and the
     /// same demand drives backward, exactly as a player holding reverse would see.
     fn stop(&mut self, t: u32, speed: Option<f32>, command: &mut TankCommand) {
-        let Drive::Park { throttle_ticks } = self.drive else {
+        let Drive::Park { throttle_ticks, .. } = self.drive else {
             return;
         };
         if self.parked || t < throttle_ticks + RUN_LEAD {
@@ -1291,7 +1302,8 @@ mod tests {
     #[test]
     fn park_runs_then_brakes_to_a_stop_and_then_demands_nothing() {
         use crate::track::transmission::park_engage_speed;
-        let script = super::Script::parse("(drive: Park(throttle_ticks: 100))").unwrap();
+        let script =
+            super::Script::parse("(drive: Park(throttle_ticks: 100, hold_m_s: None))").unwrap();
         let mut sim = super::SimulateInput::new(&script);
         let (moving, stopped) = (
             Some(2.0 * park_engage_speed()),
