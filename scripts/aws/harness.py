@@ -11,13 +11,17 @@ headless clients from a second machine; one cost table and two timing tables; te
     scripts/aws/harness.py build --builder-type c7a.xlarge --out target/hosted-price/build
     scripts/aws/harness.py drive --archives target/hosted-price/build --server-type c7a.large \\
         --client-type c7a.large --workload scripts/aws/drive/house-and-hall.json --out DIR
+    scripts/aws/harness.py build --builder-type c7a.xlarge --out target/profile/build --profiled
+    scripts/aws/harness.py drive --perf --archives target/profile/build ... --out DIR
     scripts/aws/harness.py teardown
 
 BUILD makes the two archives of this checkout's commit that no release holds: one machine, no
 server, builds the dedicated server and the client by the release's own recipe
 (`.github/actions/build-server`, `release.yml` build-client) from the tracked files this operator
 uploads, and the operator fetches the archives and their checksums. It refuses a checkout with
-uncommitted changes, so the archives are a commit's.
+uncommitted changes, so the archives are a commit's. `--profiled` builds the server for a sampling
+profiler instead (`build-remote.sh` says how it differs from the release's); its user is `drive
+--perf`.
 
 DRIVE prices one drive workload (`scripts/aws/drive/`, read by `drive_price.py`, which owns what a
 workload is and what is read from it) on a server with the hosted allocation to itself: the same
@@ -28,7 +32,10 @@ server's two CPUs carry the server, journald and the 1 Hz sampler and nothing of
 From the last input slot the operator leaves the server alone for the observation, then reads
 its journal once. The report adds what only the machine can say: each CPU's busy share and the
 steal over the observation, and journald's CPU, which the tick recorder's row per tick costs
-beside the server.
+beside the server. `--perf`, on a `--profiled` build, also records a sampling profile of every CPU
+of the server machine with Linux perf from before the clients start to the observation's end, and
+keeps its samples as text (`drive-machine.sh` owns the recording); its user is the tick-cost
+profile, `.agents/scratch/hosted-profile-2026-11-29.md`.
 
 RUN, in order (progress on stderr, the tables on stdout):
   1. Preflight, creating nothing: the settings; the AWS sign-in; the release's two `.sha256` files by
@@ -171,6 +178,11 @@ BUILD_TIMEOUT_S = 150 * 60
 BUILDER_DISK_GB = 40
 # The script's longest run (u32): a client plays until teardown ends its machine.
 CLIENT_TICKS = 2**32 - 1
+# Resolution: perf samples per second and CPU: a prime, so the sampling never locks to the 64 Hz
+# tick or the 1 Hz samplers; about 30,000 samples per CPU in a minute.
+PERF_HZ = 499
+# Resolution: perf's packages from the distribution's mirror.
+PERF_INSTALL_TIMEOUT_S = 600
 # Resolution: round trips for the clock offset; the shortest bounds the error.
 ECHOES = 8
 # Resolution: a sampled interval must span this share of its window to stand for it.
@@ -290,6 +302,7 @@ class Settings:
     # A drive run: the workload (`drive_price.load`) and the folder of BUILD's archives.
     workload: dict | None = None
     archives: Path | None = None
+    perf: bool = False  # a drive run that records a sampling profile of the server machine
 
 
 def release_tag(value: str) -> str:
@@ -454,9 +467,13 @@ def preflight_drive(s: Settings) -> Plan:
     script = machine_script()
     aws("sts", "get-caller-identity")
     try:
-        built = json.loads((s.archives / "build.json").read_text())["commit"]
+        build_record = json.loads((s.archives / "build.json").read_text())
+        built, server_build = build_record["commit"], build_record["server"]
     except (OSError, ValueError, KeyError) as error:
         raise Refused(f"{s.archives} holds no build.json of a `harness.py build`: {error}") from error
+    if s.perf and server_build != "profiled":
+        raise Refused(f"the server in {s.archives} is a {server_build} build, without the symbols and frame "
+                      "pointers a profile reads; run `scripts/aws/harness.py build --profiled`")
     if subprocess.run(["git", "diff", "--quiet", built, "HEAD", "--", *SHIPPED], cwd=ROOT).returncode != 0:
         raise Refused(f"the archives are of commit {built[:10]}, whose shipped sources differ from this "
                       "checkout's HEAD; build again")
@@ -577,28 +594,29 @@ class Machine:
         if done.returncode != 0:
             raise Refused(f"{self.role} machine: a copy failed: {done.stderr.strip()[-300:]}")
 
-    def drive(self, *command: str) -> str:
+    def drive(self, *command: str, timeout: int = 120) -> str:
         """One `drive-machine.sh` command, as root; the operator uploaded the script beside its archive."""
-        done = self.shell("sudo -n bash drive-machine.sh " + " ".join(map(shlex.quote, command)))
+        done = self.shell("sudo -n bash drive-machine.sh " + " ".join(map(shlex.quote, command)), timeout)
         if done.returncode != 0:
             raise Refused(f"{self.role} machine: drive `{command[0]}` failed: {done.stderr.strip()[-300:]}")
         return done.stdout
 
-    def journal_gz(self, unit: str) -> str:
-        """The unit's journal, fetched gzipped: a drive run's holds a row per tick."""
+    def drive_gz(self, *command: str) -> str:
+        """A `drive-machine.sh` command's gzipped output, as text: a drive run's journal holds a row
+        per tick, a profile's text a call chain per sample."""
         try:
             done = subprocess.run(["ssh", *self.options(), f"ubuntu@{self.public_ip}",
-                                   f"sudo -n bash drive-machine.sh journal-gz {shlex.quote(unit)}"],
+                                   "sudo -n bash drive-machine.sh " + " ".join(map(shlex.quote, command))],
                                   capture_output=True, timeout=UPLOAD_TIMEOUT_S)
         except subprocess.TimeoutExpired as error:
-            raise Refused(f"{self.role} machine: its journal took over {UPLOAD_TIMEOUT_S} s") from error
+            raise Refused(f"{self.role} machine: `{command[0]}` took over {UPLOAD_TIMEOUT_S} s") from error
         if done.returncode != 0:
-            raise Refused(f"{self.role} machine: `journal-gz` ended {done.returncode}: "
+            raise Refused(f"{self.role} machine: `{command[0]}` ended {done.returncode}: "
                           f"{done.stderr.decode(errors='replace')[-300:]}")
         try:
             return gzip.decompress(done.stdout).decode(errors="replace")
         except (OSError, EOFError) as error:
-            raise Refused(f"{self.role} machine: its journal arrived cut short ({error})") from error
+            raise Refused(f"{self.role} machine: the output of `{command[0]}` arrived cut short ({error})") from error
 
     def run(self, *command: str) -> subprocess.CompletedProcess:
         try:
@@ -1446,11 +1464,17 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
         machine.copy(str(HERE / "drive-machine.sh"), ":drive-machine.sh")
         machine.drive("deliver", plan.archives[machine.role][1].split()[0])
         say(f"{machine.role}: archive delivered in {time.time() - started:.0f} s")
+    if s.perf:
+        say("server: " + server.drive("perf-install", timeout=PERF_INSTALL_TIMEOUT_S).strip().splitlines()[-1])
     # The server reads its script where `drive-machine.sh` writes it.
     levers = drive_price.shell_assignments(drive_price.server_levers(workload, "/var/lib/om-harness/server.ron"))
     server.drive("start-server", drive_price.b64(levers), drive_price.b64((workload["server_script"] or "") + "\n"))
     wait_listening(server)
     server.drive("sample", "overmatch-server", "systemd-journald")
+    profile = {}
+    if s.perf:
+        profile["threads-before.txt"] = server.drive("threads")
+        server.drive("perf-start", str(PERF_HZ))
     start_script_clients(client, server, s.clients, drive_price.client_script(workload, DRIVE_SLACK_S + COLLECT_S))
     client.drive("sample", *(f"om-client-{k}" for k in range(1, s.clients + 1)))
     # The server is left alone from here: no command reaches it until the observation is over.
@@ -1460,8 +1484,19 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
     ended = [k for k in range(1, s.clients + 1) if "unit active" not in client.ssh("client-state", str(k))]
     # The observation is over: the server ends, so the journal's read has the machine to itself
     # (one read failed, silently, beside a server still stepping a thousand loose pieces).
+    if s.perf:
+        server.drive("perf-stop", timeout=180)
+        profile["threads-after.txt"] = server.drive("threads")
     server.drive("stop-server")
-    journal = server.journal_gz("overmatch-server")
+    journal = server.drive_gz("journal-gz", "overmatch-server")
+    if s.perf:
+        profile["perf.script"] = server.drive_gz("perf-text-gz")
+        try:
+            profile["perf.inline.script"] = server.drive_gz("perf-text-gz", "inline")
+        except Refused as error:
+            say(f"the profile's text with inlined frames was not obtained: {error}")
+        for name, text in profile.items():
+            write_private(state / name, text)
     write_private(state / "server.journal", journal)
     for k in range(1, s.clients + 1):
         write_private(state / f"client-{k}.journal", client.ssh("journal", f"om-client-{k}"))
@@ -1489,6 +1524,11 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
         # Three decimals: a long fraction's digits read as an account number to the scrub.
         kept = json.loads(json.dumps(results), parse_float=lambda value: round(float(value), 3))
         (out / "results.json").write_text(scrub(json.dumps(kept, indent=1)) + "\n")
+        if s.perf:
+            # The journal's tick rows and stats lines place the profile's samples on the recorder's clock.
+            for name, text in (profile | {"server.journal": journal}).items():
+                with gzip.open(out / f"{name}.gz", "wt") as kept_text:
+                    kept_text.write(scrub(text))
 
 
 # ---------------------------------------------------------------------------------------- build
@@ -1566,7 +1606,7 @@ def wait_ssh(machine: Machine) -> None:
         time.sleep(3)
 
 
-def build(kind: str, place: Cloud, run_id: str, state: Path, out: Path) -> None:
+def build(kind: str, server_build: str, place: Cloud, run_id: str, state: Path, out: Path) -> None:
     source, commit = source_archive(state)
     say(f"build: commit {commit[:10]}, sources {source.stat().st_size / 1e6:.0f} MB")
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "overmatch-harness",
@@ -1590,7 +1630,7 @@ def build(kind: str, place: Cloud, run_id: str, state: Path, out: Path) -> None:
     builder.copy(str(HERE / "build-remote.sh"), ":build-remote.sh")
     say(f"builder: sources uploaded in {time.time() - started:.0f} s")
     # Detached: a dropped SSH session must not end an hour's build.
-    done = builder.shell("nohup sh -c 'bash build-remote.sh >build.log 2>&1; echo $? >build.status' "
+    done = builder.shell(f"nohup sh -c 'bash build-remote.sh {server_build} >build.log 2>&1; echo $? >build.status' "
                          ">/dev/null 2>&1 </dev/null &")
     if done.returncode != 0:
         raise Refused(f"the build did not start: {done.stderr.strip()[-300:]}")
@@ -1617,7 +1657,7 @@ def build(kind: str, place: Cloud, run_id: str, state: Path, out: Path) -> None:
         builder.copy(f":out/{name}", str(out / name))
         if sha256(out / name) != sums.get(name):
             raise Refused(f"{name} arrived with another checksum than the builder's")
-    (out / "build.json").write_text(json.dumps({"commit": commit, "builder_type": kind,
+    (out / "build.json").write_text(json.dumps({"commit": commit, "builder_type": kind, "server": server_build,
                                                 "sha256": {name: sums[name] for name in ARCHIVES.values()}}, indent=1) + "\n")
     say(f"build: archives of commit {commit[:10]} in {out}")
 
@@ -1724,10 +1764,11 @@ def cmd_drive(s: Settings, out: Path | None) -> int:
         f"{s.workload['observe_s']} s observed, cap {cap_min(s)} min")
 
 
-def cmd_build(kind: str, out: Path) -> int:
+def cmd_build(kind: str, server_build: str, out: Path) -> int:
     aws("sts", "get-caller-identity")
     place = cloud([kind])
-    return with_teardown(lambda run_id, state: build(kind, place, run_id, state, out), f"build on one {kind}")
+    return with_teardown(lambda run_id, state: build(kind, server_build, place, run_id, state, out),
+                         f"build on one {kind}, the server {server_build}")
 
 
 def with_teardown(work, what: str) -> int:
@@ -1773,23 +1814,27 @@ def main(argv: list[str] | None = None) -> int:
     drive.add_argument("--client-type", required=True, type=machine_type)
     drive.add_argument("--workload", required=True, type=Path, help="scripts/aws/drive/<name>.json")
     drive.add_argument("--out", type=Path, help="also keep the scrubbed report and its numbers here")
+    drive.add_argument("--perf", action="store_true",
+                       help="record a sampling profile of the server machine (a `build --profiled` server)")
     build_ = sub.add_parser("build", help="this checkout's commit as server and client archives")
     build_.add_argument("--builder-type", required=True, type=machine_type)
     build_.add_argument("--out", required=True, type=Path, help="where the archives and build.json go")
+    build_.add_argument("--profiled", action="store_const", const="profiled", default="release", dest="server_build",
+                        help="the server with symbols and frame pointers, for `drive --perf`")
     sub.add_parser("teardown", help="remove every harness resource, then prove none is left")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "teardown":
             return 0 if teardown(None) else 3
         if args.cmd == "build":
-            return cmd_build(args.builder_type, args.out)
+            return cmd_build(args.builder_type, args.server_build, args.out)
         if args.cmd == "drive":
             try:
                 workload = drive_price.load(args.workload)
             except drive_price.Invalid as error:
                 raise Refused(str(error)) from error
             return cmd_drive(Settings("", args.server_type, args.client_type, workload["bots"], workload["clients"], 1,
-                                      workload, args.archives), args.out)
+                                      workload, args.archives, args.perf), args.out)
         return cmd_run(Settings(args.tag, args.server_type, args.client_type, args.bots, args.clients, args.window_s))
     except Refused as error:
         say(f"refused: {error}")

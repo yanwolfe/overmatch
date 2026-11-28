@@ -19,6 +19,18 @@
 #                         machine's, as `cpu<n> <fields>`; `om-harness samples` prints its lines.
 #   stop-server           end the server unit, once the observation is over.
 #   journal-gz <unit>     that unit's journal, kernel-time stamped, gzipped.
+# A profiled drive (`harness.py drive --perf`, a server built `profiled`) adds:
+#   perf-install          Linux perf, and binutils for the addr2line that names inlined frames,
+#                         from the distribution's packages; before the server starts.
+#   perf-start <hz>       unit `om-perf`: every CPU sampled <hz> times a second on the CPU clock
+#                         (a virtual machine exposes no cycle counter), frame-pointer call chains,
+#                         stamped on the monotonic clock the journal stamps its lines with. Idle
+#                         CPUs are sampled too, so a sample count is a share of wall time.
+#   perf-stop             end the recording.
+#   threads               the server's threads, one line each: `<tid>|<name>|<on-CPU ns> <runnable
+#                         and waiting for a CPU ns> <timeslices>|<voluntary and involuntary switches>`.
+#   perf-text-gz [inline] the samples as text, gzipped; `inline` adds inlined frames and source
+#                         lines, and is slow (addr2line per address).
 set -Eeuo pipefail
 
 STATE=/var/lib/om-harness
@@ -108,6 +120,40 @@ cmd_sample_loop() {
   done
 }
 
+cmd_perf_install() {
+  apt-get -o DPkg::Lock::Timeout=300 update -q
+  # The image's kernel flavour decides which package carries a perf that runs on it.
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends \
+    binutils "linux-tools-$(uname -r)" ||
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends \
+      binutils linux-perf
+  perf --version
+}
+
+cmd_perf_start() {
+  systemd-run --quiet --unit om-perf -p KillSignal=SIGINT -p TimeoutStopSec=120 --setenv=HOME=/root \
+    perf record -a -g -e cpu-clock -F "$1" -k CLOCK_MONOTONIC -N -o "$STATE/perf.data"
+}
+
+cmd_threads() {
+  local pid task
+  pid="$(systemctl show -p MainPID --value overmatch-server)"
+  for task in /proc/"$pid"/task/*; do
+    printf '%s|%s|%s|%s\n' "${task##*/}" "$(<"$task/comm")" "$(<"$task/schedstat")" \
+      "$(sed -n 's/^\(non\)\?voluntary_ctxt_switches:[[:space:]]*//p' "$task/status" | tr '\n' ' ')"
+  done
+}
+
+cmd_perf_text() {
+  local fields=comm,pid,tid,cpu,time,period,ip,sym,symoff,dso
+  export HOME=/root
+  if [[ "${1:-}" == inline ]]; then
+    timeout 1500 perf script -i "$STATE/perf.data" --inline -F "$fields,srcline" | gzip -c
+  else
+    perf script -i "$STATE/perf.data" -F "$fields" | gzip -c
+  fi
+}
+
 case "${1:-}" in
   deliver) cmd_deliver "$2" ;;
   start-server) cmd_start_server "$2" "$3" ;;
@@ -118,5 +164,10 @@ case "${1:-}" in
   sample-loop) shift; cmd_sample_loop "$@" ;;
   stop-server) systemctl stop overmatch-server ;;
   journal-gz) journalctl -u "$2" -o short-monotonic --no-pager -q | gzip -c ;;
+  perf-install) cmd_perf_install ;;
+  perf-start) cmd_perf_start "$2" ;;
+  perf-stop) systemctl stop om-perf ;;
+  threads) cmd_threads ;;
+  perf-text-gz) cmd_perf_text "${2:-}" ;;
   *) echo "drive-machine.sh: unknown command '${1:-}'" >&2; exit 2 ;;
 esac

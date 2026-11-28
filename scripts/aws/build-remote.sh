@@ -4,7 +4,21 @@
 # allowlist): the dedicated server and the client built by the release's recipe
 # (`.github/actions/build-server`, `release.yml` build-client), packed as the release packs them,
 # into `out/` with `SHA256SUMS`. The last line of its output is what the operator's poll prints.
+#
+# `build-remote.sh profiled` builds the server for a sampling profiler instead (`harness.py drive
+# --perf`): the `profiling` profile (release's code generation, symbols kept) with frame pointers,
+# which `perf record -g` walks for its call chains, and line tables in place of full debug info,
+# which name inlined frames at a fraction of the size. The client is the release's either way.
 set -euo pipefail
+
+case "${1:-release}" in
+  release) server_profile=(--release) server_dir=release ;;
+  profiled)
+    server_profile=(--profile profiling) server_dir=profiling
+    export RUSTFLAGS='-C force-frame-pointers=yes' CARGO_PROFILE_PROFILING_DEBUG=line-tables-only
+    ;;
+  *) echo "build-remote.sh: unknown build '$1'" >&2; exit 2 ;;
+esac
 
 # Thin LTO in one codegen unit peaks above this machine's memory beside the linker.
 sudo fallocate -l 8G /swapfile
@@ -30,9 +44,10 @@ cd src
 cargo --version
 
 echo 'server build'
-cargo build --release --locked --no-default-features --bin overmatch-server 2>&1 | tail -n 3
+cargo build "${server_profile[@]}" --locked --no-default-features --bin overmatch-server 2>&1 | tail -n 3
+unset RUSTFLAGS CARGO_PROFILE_PROFILING_DEBUG
 mkdir -p stage/overmatch-server
-cp target/release/overmatch-server stage/overmatch-server/
+cp "target/$server_dir/overmatch-server" stage/overmatch-server/
 while IFS= read -r path; do
   mkdir -p "stage/overmatch-server/$(dirname "$path")"
   cp "$path" "stage/overmatch-server/$path"
