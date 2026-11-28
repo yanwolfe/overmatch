@@ -341,7 +341,7 @@ fn a_price_follows_the_cracks_and_fates_of_its_tick() {
     assert_eq!(leaves.len(), 2, "the cell and the one behind it");
     let behind = *(leaves.iter())
         .find(|cell| !front.contains(cell))
-        .expect("two cells leave");
+        .expect("one cell is pressed, so one of the two is behind it");
     wall.state.fate[behind] = crate::construction::fracture::Fate::Fallen;
     let (_, leaves) = (wall.standing())
         .shear_out(&front, THROUGH, scratch)
@@ -353,8 +353,9 @@ fn a_price_follows_the_cracks_and_fates_of_its_tick() {
 /// walked last. Relied on by `breakage::bounded`, which frees the cells a give names at that
 /// give's price. Mutants: the cells of the last side walked kept as the least; the last plug
 /// walked returned. Fixture: a wall two cells long and eight thick, pushed down on a top cell
-/// of each end column at two places mirrored across the thickness, so no side is the last
-/// walked for every cell; the four sides move four different counts of cells.
+/// of each end column at two places mirrored across the thickness: whichever side holds least,
+/// it is not the side walked last at every cell. The four sides move four different counts of
+/// cells and take four different works.
 #[test]
 fn a_shed_returns_the_cells_of_the_side_it_prices() {
     let wall = Wall::new(Vec3::new(0.5, 2.4, 2.0), [2, 12, 8]);
@@ -379,13 +380,20 @@ fn a_shed_returns_the_cells_of_the_side_it_prices() {
                 assert_eq!(scratch.cells.len(), count, "toward {side}");
                 (price.work, scratch.cells.clone())
             });
+            for (i, (work, _)) in sides.iter().enumerate() {
+                assert!(
+                    (sides[..i].iter()).all(|(other, _)| !close(*work, *other, 1e-6)),
+                    "fixture: each side takes its own work, {sides:?}"
+                );
+            }
             let (price, leaves) = standing.shed(&top, DVec3::NEG_Y, scratch).unwrap();
             let of: Vec<_> = (sides.iter()).filter(|(_, plug)| *plug == leaves).collect();
             let &[(work, _)] = &of[..] else {
                 panic!("{leaves:?} is the plug of one side of {sides:?}");
             };
             assert!(
-                // The shed derives its sides from the cells' faces.
+                // Not to the bit: the shed's side directions come from the cells' f32 planes,
+                // these are exact axes.
                 close(price.work, *work, 1e-6),
                 "{price:?} with the cells of a side that takes {work} J"
             );

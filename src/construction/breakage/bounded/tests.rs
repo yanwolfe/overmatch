@@ -621,7 +621,9 @@ fn cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work() {
 /// are cut: `bound_contacts` hands the bounds to the solver in body order, and a body left out
 /// would press unbounded. Mutants: an item dropped or doubled at a cut, the last run lost.
 /// Fixture weights, in shares' least weight: one point short of two shares, which is one run,
-/// and from two shares up, which is several, an item of two shares before or after light ones.
+/// and from two shares up, which is several wherever the pool is cut into more than one share:
+/// an item of two shares before or after light ones, and a point over two shares, whose last
+/// run is short.
 #[test]
 fn a_split_returns_every_result_in_order() {
     let heavy = 2 * SHARE_POINTS;
@@ -633,6 +635,7 @@ fn a_split_returns_every_result_in_order() {
         for (weights, split) in [
             (vec![1; heavy - 1], false),
             (vec![1; heavy], true),
+            (vec![1; heavy + 1], true),
             (std::iter::once(heavy).chain(light()).collect(), true),
             (light().chain([heavy]).collect(), true),
         ] {
@@ -649,6 +652,7 @@ fn a_split_returns_every_result_in_order() {
             );
             let all: Vec<usize> = (0..items.len()).collect();
             assert_eq!(done, all, "{threads} threads, {items:?}");
+            let split = split && threads * SHARES_PER_WORKER >= 2;
             assert_eq!(runs.into_inner() > 1, split, "{threads} threads, {items:?}");
         }
     }

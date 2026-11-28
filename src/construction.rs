@@ -71,9 +71,9 @@ pub(crate) struct ConstructionKind {
     /// What its view adds to the law geometry, view only: `<id>.dressing.ron`, read with the
     /// library ([`ConstructionLibrary::load`]); bare for a kind resolved from its text alone.
     pub(crate) dressing: view::Dressing,
-    /// The kind's checked geometry with its joints' facts, and its gravity at rest: every site
-    /// that buries what level ground does shares both, any other holds its own.
+    /// The kind's checked geometry with its joints' facts, as level ground buries it.
     pub(crate) structure: Arc<fracture::bound::Built>,
+    /// `structure`'s gravity at rest.
     pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
     pub(crate) hulls: hulls::Hulls,
 }
