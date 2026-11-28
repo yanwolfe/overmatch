@@ -175,7 +175,10 @@ impl<C: AnyCollider> NarrowPhase<'_, '_, C> {
         for<'w, 's> SystemParamItem<'w, 's, H>: CollisionHooks,
     {
         // Update contacts for all contact pairs.
+        let xp_start = std::time::Instant::now();
         self.update_contacts::<H>(delta_secs, hooks, context, diagnostics, commands);
+        crate::xp::census_since(0, xp_start);
+        let xp_start = std::time::Instant::now();
 
         // Process contact status changes, iterating over set bits serially to maintain determinism.
         //
@@ -358,6 +361,7 @@ impl<C: AnyCollider> NarrowPhase<'_, '_, C> {
                 bits &= bits - 1;
             }
         }
+        crate::xp::census_since(1, xp_start);
     }
 
     /// Adds the colliding entities to their respective [`CollidingEntities`] components.

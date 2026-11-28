@@ -782,10 +782,13 @@ fn warm_start(
     }
 
     // TEMPORARY (second-core lane).
+    crate::xp::census_since(2, start);
+    let xp_start = std::time::Instant::now();
     if crate::xp::solver_pass(
         &mut constraint_graph.colors[..COLOR_OVERFLOW_INDEX],
         |constraint| warm_start_internal(&access, constraint, solver_config.warm_start_coefficient),
     ) {
+        crate::xp::census_since(3, xp_start);
         diagnostics.warm_start += start.elapsed();
         return;
     }
@@ -802,6 +805,7 @@ fn warm_start(
         });
     }
 
+    crate::xp::census_since(3, xp_start);
     diagnostics.warm_start += start.elapsed();
 }
 
@@ -887,6 +891,8 @@ fn solve_contacts<const USE_BIAS: bool>(
     }
 
     // TEMPORARY (second-core lane).
+    crate::xp::census_since(2, start);
+    let xp_start = std::time::Instant::now();
     let handled = crate::xp::solver_pass(
         &mut constraint_graph.colors[..COLOR_OVERFLOW_INDEX],
         |constraint| {
@@ -916,6 +922,7 @@ fn solve_contacts<const USE_BIAS: bool>(
         });
     }
 
+    crate::xp::census_since(3, xp_start);
     if USE_BIAS {
         diagnostics.solve_constraints += start.elapsed();
     } else {
@@ -984,6 +991,8 @@ fn solve_restitution(
     length_unit: Res<PhysicsLengthUnit>,
     mut diagnostics: ResMut<SolverDiagnostics>,
 ) {
+    // TEMPORARY (second-core lane): the substeps' passes are over.
+    crate::xp::crew_release();
     let start = crate::utils::Instant::now();
 
     // The restitution threshold determining the speed required for restitution to be applied.

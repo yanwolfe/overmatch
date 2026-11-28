@@ -1475,6 +1475,8 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
     wait_listening(server)
     server.drive("sample", "overmatch-server", "systemd-journald")
     profile = {}
+    # TEMPORARY (second-core lane): every arm keeps the kernel's per-thread counters.
+    write_private(state / "threads-before.txt", server.drive("threads"))
     if s.perf:
         profile["threads-before.txt"] = server.drive("threads")
         server.drive("perf-start", str(PERF_HZ))
@@ -1487,6 +1489,7 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
     ended = [k for k in range(1, s.clients + 1) if "unit active" not in client.ssh("client-state", str(k))]
     # The observation is over: the server ends, so the journal's read has the machine to itself
     # (one read failed, silently, beside a server still stepping a thousand loose pieces).
+    write_private(state / "threads-after.txt", server.drive("threads"))
     if s.perf:
         server.drive("perf-stop", timeout=180)
         profile["threads-after.txt"] = server.drive("threads")
