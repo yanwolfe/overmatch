@@ -20,7 +20,8 @@
 #   stop-server           end the server unit, once the observation is over.
 #   journal-gz <unit>     that unit's journal, kernel-time stamped, gzipped.
 # A profiled drive (`harness.py drive --perf`, a server built `profiled`) adds:
-#   perf-install          Linux perf, and binutils for the addr2line that names inlined frames,
+#   perf-install          Linux perf, binutils (readelf), LLVM (its symbolizer) and the C
+#                         library's symbols (its allocator and copies are otherwise unnamed)
 #                         from the distribution's packages; before the server starts.
 #   perf-start <hz>       unit `om-perf`: every CPU sampled <hz> times a second on the CPU clock
 #                         (a virtual machine exposes no cycle counter), frame-pointer call chains,
@@ -29,8 +30,13 @@
 #   perf-stop             end the recording.
 #   threads               the server's threads, one line each: `<tid>|<name>|<on-CPU ns> <runnable
 #                         and waiting for a CPU ns> <timeslices>|<voluntary and involuntary switches>`.
-#   perf-text-gz [inline] the samples as text, gzipped; `inline` adds inlined frames and source
-#                         lines, and is slow (addr2line per address).
+#   perf-text-gz          the samples as text, gzipped, each frame with its offset in its file.
+#                         Without inlined frames: perf's own lookup of them (addr2line per
+#                         address) did not finish in 25 minutes on a one-minute recording (MEASURED).
+#   perf-symbols-gz       `shift <n>`, what a file offset in the server's code adds to become
+#                         its address; then for each distinct server-binary offset in that text:
+#                         the address, then its function and source line, innermost inlined
+#                         frame first (LLVM's symbolizer), gzipped.
 set -Eeuo pipefail
 
 STATE=/var/lib/om-harness
@@ -124,9 +130,10 @@ cmd_perf_install() {
   apt-get -o DPkg::Lock::Timeout=300 update -q
   # The image's kernel flavour decides which package carries a perf that runs on it.
   DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends \
-    binutils "linux-tools-$(uname -r)" ||
+    binutils llvm libc6-dbg "linux-tools-$(uname -r)" ||
     DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends \
-      binutils linux-perf
+      binutils llvm libc6-dbg linux-perf
+  llvm-symbolizer --version | head -n 1
   perf --version
 }
 
@@ -145,13 +152,19 @@ cmd_threads() {
 }
 
 cmd_perf_text() {
-  local fields=comm,pid,tid,cpu,time,period,ip,sym,symoff,dso
-  export HOME=/root
-  if [[ "${1:-}" == inline ]]; then
-    timeout 1500 perf script -i "$STATE/perf.data" --inline -F "$fields,srcline" | gzip -c
-  else
-    perf script -i "$STATE/perf.data" -F "$fields" | gzip -c
-  fi
+  HOME=/root perf script -i "$STATE/perf.data" --no-inline -F comm,pid,tid,cpu,time,period,ip,sym,dso,dsoff |
+    gzip -c | tee "$STATE/perf.txt.gz"
+}
+
+cmd_perf_symbols() {
+  local offset vaddr at
+  # The executable segment's file offset and address: perf prints the first, the symbolizer reads the second.
+  read -r offset vaddr < <(readelf -lW "$INSTALL/overmatch-server" | awk '$1 == "LOAD" && / R E / { print $2, $3; exit }')
+  echo "shift $((vaddr - offset))"
+  gzip -dc "$STATE/perf.txt.gz" | grep -o '(/opt/overmatch/overmatch-server+0x[0-9a-f]*)' | sort -u |
+    sed 's/.*+//; s/)//' |
+    while read -r at; do printf '0x%x\n' "$((at + vaddr - offset))"; done |
+    llvm-symbolizer --obj="$INSTALL/overmatch-server" --addresses --inlines --demangle
 }
 
 case "${1:-}" in
@@ -168,6 +181,7 @@ case "${1:-}" in
   perf-start) cmd_perf_start "$2" ;;
   perf-stop) systemctl stop om-perf ;;
   threads) cmd_threads ;;
-  perf-text-gz) cmd_perf_text "${2:-}" ;;
+  perf-text-gz) cmd_perf_text ;;
+  perf-symbols-gz) cmd_perf_symbols | gzip -c ;;
   *) echo "drive-machine.sh: unknown command '${1:-}'" >&2; exit 2 ;;
 esac

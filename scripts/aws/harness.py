@@ -1491,10 +1491,7 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
     journal = server.drive_gz("journal-gz", "overmatch-server")
     if s.perf:
         profile["perf.script"] = server.drive_gz("perf-text-gz")
-        try:
-            profile["perf.inline.script"] = server.drive_gz("perf-text-gz", "inline")
-        except Refused as error:
-            say(f"the profile's text with inlined frames was not obtained: {error}")
+        profile["perf.symbols"] = server.drive_gz("perf-symbols-gz")
         for name, text in profile.items():
             write_private(state / name, text)
     write_private(state / "server.journal", journal)
@@ -1525,10 +1522,19 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
         kept = json.loads(json.dumps(results), parse_float=lambda value: round(float(value), 3))
         (out / "results.json").write_text(scrub(json.dumps(kept, indent=1)) + "\n")
         if s.perf:
-            # The journal's tick rows and stats lines place the profile's samples on the recorder's clock.
-            for name, text in (profile | {"server.journal": journal}).items():
+            for name, text in (profile | {"ticks.json": tick_record(journal)}).items():
                 with gzip.open(out / f"{name}.gz", "wt") as kept_text:
                     kept_text.write(scrub(text))
+
+
+def tick_record(journal: str) -> str:
+    """What places a profile's samples on the recorder's clock and inside a tick: each stats line's
+    monotonic stamp and recorder time, and its tick rows. Six decimals: a tick is placed to the
+    microsecond, and a longer fraction's digits read as an account number to the scrub."""
+    lines = [{"stamp_s": stamp, "elapsed_s": row["loadtest"]["elapsed_s"], "ticks": row["loadtest"]["ticks"]}
+             for stamp, row in drive_price.stats_rows(journal)
+             if "loadtest" in row and row["loadtest"]["elapsed_s"] is not None]
+    return json.dumps(json.loads(json.dumps(lines), parse_float=lambda value: round(float(value), 6)))
 
 
 # ---------------------------------------------------------------------------------------- build
