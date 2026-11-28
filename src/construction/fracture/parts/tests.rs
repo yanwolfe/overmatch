@@ -1374,7 +1374,7 @@ fn settle(
 
 fn live_of(kind: &crate::construction::ConstructionKind) -> crate::construction::breakage::Live {
     let mut live = crate::construction::breakage::Live::from_structure(
-        (*kind.structure).clone(),
+        Structure::clone(&kind.structure),
         kind.layout.elements.len(),
     );
     live.assessment = kind.equilibrium.clone();

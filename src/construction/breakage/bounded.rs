@@ -35,7 +35,7 @@ use avian3d::prelude::{
     LinearVelocity, PhysicsSchedule, PhysicsStepSystems,
 };
 
-use super::fracture::bound::{Joints, Push, Rationed, Scratch, Standing, Way, Yield, taken};
+use super::fracture::bound::{Push, Rationed, Scratch, Standing, Way, Yield, taken};
 use super::*;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use bevy::tasks::ParallelSliceMut;
@@ -351,7 +351,6 @@ fn standing(owner: &mut Breakage) -> Standing<'_> {
     let live = &mut *owner.live;
     Standing {
         structure: &live.structure,
-        joints: (live.joints).get_or_insert_with(|| Arc::new(Joints::of(&live.structure))),
         state: &live.state,
         shapes: &owner.kind.layout.blocks,
         preload: live
@@ -398,8 +397,10 @@ fn per_owner<T: Send, R: Send + 'static>(
 
 /// Resolution: an owner's bodies are priced in this many shares per worker of the pool, so a
 /// worker whose share came cheap takes another rather than waits on one that came dear: a body's
-/// price follows the plugs behind its cells, which no count taken before pricing shows. Each
-/// share is a task. Not measured on the hosted allocation.
+/// price follows the plugs behind its cells, which no count taken before pricing shows. Not
+/// measured: one local pass each at 1, 2, 4, 8 and 16 (a hall junction and house rubble, pool
+/// of two threads) did not separate 2 to 8. A hosted profile of the bound stage across those
+/// values settles it (backlog destruction-07).
 const SHARES_PER_WORKER: usize = 4;
 
 /// `work` on `items` in runs of about equal `weight`, each a task of `pool`: the results in the

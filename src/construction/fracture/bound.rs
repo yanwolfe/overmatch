@@ -46,7 +46,6 @@ struct Face {
 struct Bond {
     /// m².
     area: f64,
-    /// Its faces' pair friction.
     friction: f64,
     /// Its strength intact, then cracked.
     strength: [JointStrength; 2],
@@ -54,9 +53,8 @@ struct Bond {
     energy: Option<[f64; 2]>,
 }
 
-/// What the law reads of a structure's joints that no state changes, derived once so that a
-/// pricing derives none of it at the joints it visits.
-pub(crate) struct Joints {
+/// What the law reads of a structure's joints that neither state nor burial changes.
+struct Joints {
     /// Per chunk, where its faces start in `faces`; their count last.
     first: Vec<usize>,
     /// Each chunk's joints as it meets them, in its incident joints' order.
@@ -66,7 +64,7 @@ pub(crate) struct Joints {
 }
 
 impl Joints {
-    pub(crate) fn of(structure: &Structure) -> Self {
+    fn of(structure: &Structure) -> Self {
         let mut first = Vec::with_capacity(structure.chunks.len() + 1);
         let mut faces = Vec::with_capacity(2 * structure.joints.len());
         for (c, incident) in super::incident(structure).iter().enumerate() {
@@ -103,8 +101,62 @@ impl Joints {
     }
 }
 
-/// One worker's storage for the walks of the pricings it runs, kept between them so a walk costs
-/// its plug and allocates nothing.
+/// A structure with its joints' facts, which only [`Built::new`] derives: the table a pricing
+/// reads is its structure's.
+#[derive(Clone)]
+pub(crate) struct Built {
+    structure: Structure,
+    facts: std::sync::Arc<Joints>,
+}
+
+impl Built {
+    pub(crate) fn new(structure: Structure) -> Self {
+        Self {
+            facts: std::sync::Arc::new(Joints::of(&structure)),
+            structure,
+        }
+    }
+
+    /// The same matter where the ground buries the chunks `buried` marks, per chunk. Burial is
+    /// read from the chunks at each walk and is no joint fact ([`Joints`]), so the facts are
+    /// shared.
+    pub(crate) fn buried(&self, buried: &[bool]) -> Self {
+        let mut structure = self.structure.clone();
+        assert_eq!(buried.len(), structure.chunks.len(), "one mark per chunk");
+        for (chunk, &buried) in structure.chunks.iter_mut().zip(buried) {
+            chunk.buried = buried;
+        }
+        Self {
+            structure,
+            facts: self.facts.clone(),
+        }
+    }
+}
+
+impl std::ops::Deref for Built {
+    type Target = Structure;
+
+    fn deref(&self) -> &Structure {
+        &self.structure
+    }
+}
+
+/// The facts are a function of the structure.
+impl PartialEq for Built {
+    fn eq(&self, other: &Self) -> bool {
+        self.structure == other.structure
+    }
+}
+
+impl std::fmt::Debug for Built {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.structure.fmt(f)
+    }
+}
+
+/// One task's storage for the walks it runs in a tick. DERIVED: after the task's first walk has
+/// sized the marks, a walk costs its plug, since it clears the marks it set by the cells it
+/// visited.
 #[derive(Default)]
 pub(crate) struct Scratch {
     /// Per chunk: in the plug being walked. All false between walks.
@@ -220,15 +272,12 @@ pub(crate) struct Rationed {
     pub crossing: bool,
 }
 
-/// One structure as the law reads it: its graph, with its joints' standing facts, and live
-/// state, its chunk shapes, its gravity preload per joint (N, tension positive;
-/// `parts::Gravity`), and the work each chunk's bonds have taken from the bodies that pressed
-/// it, J.
+/// One structure as the law reads it: its graph with its joints' facts, its live state, its
+/// chunk shapes, its gravity preload per joint (N, tension positive; `parts::Gravity`), and the
+/// work each chunk's bonds have taken from the bodies that pressed it, J.
 #[derive(Clone, Copy)]
 pub(crate) struct Standing<'a> {
-    pub structure: &'a Structure,
-    /// Of `structure` ([`Joints::of`]).
-    pub joints: &'a Joints,
+    pub structure: &'a Built,
     pub state: &'a State,
     pub shapes: &'a [Block],
     pub preload: &'a [f64],
@@ -236,19 +285,14 @@ pub(crate) struct Standing<'a> {
 }
 
 impl Standing<'_> {
-    /// Whether `joint` (index `j`) still presses its two sides together.
-    fn touching(&self, j: usize, joint: &Joint) -> bool {
-        !self.state.separated[j] && self.state.live(joint)
-    }
-
-    /// [`Self::touching`] for a `face` of a standing chunk, read without its joint: what stands
-    /// across decides whether the joint is live.
+    /// Whether `face`, a face of a standing chunk, still presses it and what is across together:
+    /// its joint has not separated and the chunk across, if any, stands.
     fn pressing(&self, face: &Face) -> bool {
         !self.state.separated[face.joint] && face.across.is_none_or(|d| self.state.standing(d))
     }
 
-    /// `cells` split into the ordered sets its touching joints connect: each is pressed as one
-    /// block.
+    /// `cells`, standing, split into the ordered sets the joints still pressing them together
+    /// connect: each is pressed as one block.
     pub(crate) fn connected(&self, cells: &[usize]) -> Vec<Vec<usize>> {
         let mut left: std::collections::BTreeSet<usize> = cells.iter().copied().collect();
         let mut blocks = Vec::new();
@@ -256,10 +300,9 @@ impl Standing<'_> {
             let mut block = vec![first];
             let mut open = vec![first];
             while let Some(c) = open.pop() {
-                for &j in &self.state.topology.incident[c] {
-                    let joint = &self.structure.joints[j];
-                    if let Some(other) = across(joint, c)
-                        && self.touching(j, joint)
+                for face in self.structure.facts.faces(c) {
+                    if let Some(other) = face.across
+                        && self.pressing(face)
                         && left.remove(&other)
                     {
                         block.push(other);
@@ -298,7 +341,7 @@ impl Standing<'_> {
             }
         }
         while let Some(c) = open.pop() {
-            for face in self.joints.faces(c) {
+            for face in self.structure.facts.faces(c) {
                 if !self.pressing(face) || -face.toward.dot(along) <= BEHIND {
                     continue;
                 }
@@ -375,7 +418,7 @@ impl Standing<'_> {
         };
         let (mut closed, mut rough) = (0.0, 0.0);
         for &c in cells {
-            for face in self.joints.faces(c) {
+            for face in self.structure.facts.faces(c) {
                 let internal = face.across.is_some_and(|d| inside[d]);
                 if internal || !self.pressing(face) {
                     continue;
@@ -386,7 +429,7 @@ impl Standing<'_> {
                     friction,
                     ref strength,
                     energy,
-                } = self.joints.bonds[j];
+                } = self.structure.facts.bonds[j];
                 if push.is_some_and(|push| -normal.dot(push) > BEHIND) {
                     closed += area;
                     rough += area * friction;
@@ -406,14 +449,18 @@ impl Standing<'_> {
                 if let Some([fracture, shear]) = energy.filter(|_| !cracked) {
                     price.work += area * (fracture * opening + shear * sliding);
                 }
-                // StandIn for the grip of standing matter on a loosened plug, which the solver
-                // does not carry (a static neighbour bears on nothing): the preload's friction
-                // over the plug's depth along the slide.
+                // StandIn for the law of what a standing neighbour bears on a plug sliding past
+                // it, which the solver does not carry (a static neighbour bears on nothing): the
+                // preload's friction over the plug's depth along the slide. Replaced by the
+                // normal force a rough joint returns against slip while its neighbours confine
+                // it (a direct-shear test of the joint held at constant normal stiffness), or by
+                // a solve that carries the neighbours' bearing.
                 price.work += friction * (-self.preload[j]).max(0.0) * sliding * depth;
                 assert!(
-                    price.work.is_finite() && price.work >= 0.0,
-                    "a joint's bonds take a finite work: joint {j} of cell {c} brings the \
-                     boundary's to {} J",
+                    price.force.is_finite() && price.work.is_finite() && price.work >= 0.0,
+                    "a joint's bonds hold a finite force and take a finite work: joint {j} of \
+                     cell {c} brings the boundary's to {} N, {} J",
+                    price.force,
                     price.work
                 );
             }
@@ -455,14 +502,20 @@ impl Standing<'_> {
             };
             if closed > 0.0 {
                 let friction = rough / closed;
-                // StandIn for the sideways share of a push, the missing law (how much of a push
-                // `P` on a block turns sideways, `κ P`, by its geometry and what backs it): here
-                // `κ = 1`, the whole push, which the closed joints rub at `μ P`, so the bonds'
-                // `R` is passed at `P = R + μ P`, `R / (1 - μ)`. Past `μ = 1` this way is shut.
+                // StandIn for the law of how a push `P` on a block divides: the part `κ P` that
+                // turns sideways, by the block's geometry and what backs it. Here `κ = 1`, the
+                // whole push, which the closed joints rub at `μ P`, so the bonds' `R` is passed
+                // at `P = R + μ P`, `R / (1 - μ)`. Past `μ = 1` this way is shut. Replaced by
+                // the statics of the pressed block on its backing (the contact's line of action
+                // against the closed joints' reactions), which gives `κ` per block.
                 if friction >= 1.0 {
                     continue;
                 }
                 price.force /= 1.0 - friction;
+                assert!(
+                    price.force.is_finite(),
+                    "a side's joints hold a finite force at friction {friction}"
+                );
             }
             if least.is_none_or(|least| price.force < least.force) {
                 least = Some(price);

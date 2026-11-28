@@ -31,7 +31,7 @@ struct Part {
 
 fn released_part() -> Part {
     let breakage = Breakage::new(shipped_house(), 1);
-    let structure = (*breakage.live.structure).clone();
+    let structure = Structure::clone(&breakage.live.structure);
     let layout = &breakage.kind.layout;
     let internal = |e: usize, joint: &crate::construction::fracture::Joint| {
         matches!(joint.b, Side::Chunk(b)

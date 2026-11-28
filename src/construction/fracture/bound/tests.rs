@@ -11,7 +11,6 @@ use crate::construction::tests::wall_construction;
 struct Wall {
     kind: Arc<ConstructionKind>,
     state: State,
-    joints: Joints,
     preload: Vec<f64>,
     work: Vec<f64>,
 }
@@ -27,7 +26,6 @@ impl Wall {
             .to_vec();
         Self {
             work: vec![0.0; kind.structure.chunks.len()],
-            joints: Joints::of(&kind.structure),
             kind,
             state,
             preload,
@@ -37,7 +35,6 @@ impl Wall {
     fn standing(&self) -> Standing<'_> {
         Standing {
             structure: &self.kind.structure,
-            joints: &self.joints,
             state: &self.state,
             shapes: &self.kind.layout.blocks,
             preload: &self.preload,
@@ -249,8 +246,9 @@ fn a_push_into_the_ground_sheds_sideways_against_its_own_friction() {
 /// wall's foot, and by rubble lying against a half-buried one (`breakage::bounded`). Mutants: a
 /// buried cell taken into the plug (the buried end leaves with its courses); a cell already in
 /// the plug read as the ground (cells pressed one behind the other shear nothing out); the
-/// ground read before the push's direction (a bottom cell cannot be pushed through its leaf).
-/// Fixture: the wall's far end column buried.
+/// ground, or buried matter, read before the push's direction (a bottom cell cannot be pushed
+/// through its leaf, nor the column beside a buried one). Fixture: the wall's far end column
+/// buried.
 #[test]
 fn a_plug_is_grounded_only_by_what_is_behind_it() {
     let wall = Wall::new(WALL.with_z(0.5), [16, 12, 2]);
@@ -269,19 +267,20 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
     let (_, leaves) = wall.standing().shear_out(&foot, THROUGH, scratch).unwrap();
     assert_eq!(leaves.len(), 2, "it and the cell behind it");
 
-    let mut buried = (*wall.kind.structure).clone();
-    for chunk in buried.chunks.iter_mut().filter(|c| c.centroid.x > 1.75) {
-        chunk.buried = true;
-    }
-    let joints = Joints::of(&buried);
+    let buried: Vec<bool> = (wall.kind.structure.chunks.iter())
+        .map(|chunk| chunk.centroid.x > 1.75)
+        .collect();
+    let buried = wall.kind.structure.buried(&buried);
     let standing = Standing {
         structure: &buried,
-        joints: &joints,
         ..wall.standing()
     };
     let end = wall.within(Vec3::new(-2.0, 0.8, -1.0), Vec3::new(-1.75, 1.6, 1.0));
     assert_eq!(standing.shear_out(&end, DVec3::X, scratch), None);
-    assert!(standing.shear_out(&end, THROUGH, scratch).is_some());
+    // The column beside the buried one slides along it.
+    let beside = wall.within(Vec3::new(1.5, 0.8, -1.0), Vec3::new(1.75, 1.6, 1.0));
+    let (_, leaves) = standing.shear_out(&beside, THROUGH, scratch).unwrap();
+    assert_eq!(leaves, beside);
 }
 
 /// Invariant: a walk leaves a worker's scratch as it found it, so a price does not depend on the
@@ -301,4 +300,85 @@ fn a_price_does_not_depend_on_the_pricings_before_it() {
     assert_eq!(standing.shear_out(&top, DVec3::NEG_Y, scratch), None);
     assert_eq!(standing.shear_out(&patch, THROUGH, scratch), alone);
     assert!(alone.is_some());
+}
+
+/// Invariant: a price reads the joints' cracks and the cells' fates as they stand at the pricing,
+/// whatever was priced before on the same structure and scratch: a cracked joint holds by
+/// friction alone and spends no seam energy, and a joint to a cell that left presses nothing.
+/// Relied on by `breakage::bounded`, which prices an owner tick after tick while its laws crack
+/// joints and free cells. Mutants: a joint's strengths read the other way round (the cracked
+/// boundary holds more); seam energy spent on a cracked joint (the work does not fall); the cell
+/// across read as standing whatever its fate (the departed cell leaves again).
+#[test]
+fn a_price_follows_the_cracks_and_fates_of_its_tick() {
+    let mut wall = Wall::new(WALL.with_z(0.5), [16, 12, 2]);
+    let scratch = &mut Scratch::default();
+    let patch = wall.within(PATCH.0, PATCH.1);
+    let (intact, _) = (wall.standing())
+        .shear_out(&patch, THROUGH, scratch)
+        .unwrap();
+    wall.state.cracked.fill(true);
+    let (cracked, _) = (wall.standing())
+        .shear_out(&patch, THROUGH, scratch)
+        .unwrap();
+    assert!(
+        cracked.work < intact.work && cracked.force < intact.force,
+        "{cracked:?} cracked against {intact:?} intact"
+    );
+    // What a cracked boundary still takes: its preload's friction over the plug's depth.
+    let standing = wall.standing();
+    let grip: f64 = (patch.iter())
+        .flat_map(|&c| standing.structure.facts.faces(c))
+        .filter(|face| face.across.is_none_or(|d| !patch.contains(&d)))
+        .map(|face| {
+            let friction = standing.structure.facts.bonds[face.joint].friction;
+            friction
+                * (-wall.preload[face.joint]).max(0.0)
+                * face.toward.cross(THROUGH).length()
+                * f64::from(WALL.with_z(0.5).z)
+        })
+        .sum();
+    assert!(
+        close(cracked.work, grip, 1e-9),
+        "{cracked:?} against {grip}"
+    );
+    wall.state.cracked.fill(false);
+    let (again, _) = (wall.standing())
+        .shear_out(&patch, THROUGH, scratch)
+        .unwrap();
+    assert_eq!(again, intact);
+
+    let front = wall.within(Vec3::new(-0.25, 0.8, -1.0), Vec3::new(0.0, 1.0, 0.0));
+    assert_eq!(front.len(), 1, "one cell of the layer the push enters by");
+    let (_, leaves) = (wall.standing())
+        .shear_out(&front, THROUGH, scratch)
+        .unwrap();
+    let &[_, behind] = &leaves[..] else {
+        panic!("the cell and the one behind it leave: {leaves:?}");
+    };
+    wall.state.fate[behind] = crate::construction::fracture::Fate::Fallen;
+    let (_, leaves) = (wall.standing())
+        .shear_out(&front, THROUGH, scratch)
+        .unwrap();
+    assert_eq!(leaves, front);
+}
+
+/// Invariant: a shed returns the cells of the side it priced least, whichever side it walked
+/// last. Relied on by `breakage::bounded`, which frees the cells a give names at that give's
+/// price. Mutants: the cells of the last side walked kept as the least; the last plug walked
+/// returned. Fixture: a wall two cells long and eight thick, a top cell of each end column
+/// pushed down: each leaves with the cell beside it through the far end face, where no joint
+/// has to open; every other side moves another count of cells, and the two end faces cannot
+/// both be the side walked last.
+#[test]
+fn a_shed_returns_the_cells_of_its_cheapest_side() {
+    let wall = Wall::new(Vec3::new(0.5, 2.4, 2.0), [2, 12, 8]);
+    let standing = wall.standing();
+    let scratch = &mut Scratch::default();
+    let course = wall.within(Vec3::new(-0.25, 2.2, -0.5), Vec3::new(0.25, 2.4, -0.25));
+    assert_eq!(course.len(), 2, "the top cell of each end column");
+    for top in &course {
+        let (_, leaves) = (standing.shed(&[*top], DVec3::NEG_Y, scratch)).unwrap();
+        assert_eq!(leaves, course);
+    }
 }
