@@ -115,22 +115,33 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
 }
 
 /// What stays connected of `group` (ascending) over its joints `state` has not parted, each
-/// ascending, ordered by its first chunk.
+/// ascending, ordered by its first chunk. Each joint is read once, from its first chunk's incident
+/// joints; a component's root is its least index whatever order its joints join in, so the result
+/// does not depend on that order.
 pub(crate) fn fragments(structure: &Structure, state: &State, group: &[usize]) -> Vec<Vec<usize>> {
-    let index: BTreeMap<usize, usize> = group.iter().enumerate().map(|(i, &c)| (c, i)).collect();
+    assert!(
+        group.windows(2).all(|pair| pair[0] < pair[1]),
+        "a group's chunks are strictly ascending"
+    );
     let mut parent: Vec<usize> = (0..group.len()).collect();
-    for (j, joint) in structure.joints.iter().enumerate() {
-        let Side::Chunk(b) = joint.b else {
-            continue; // A ground joint joins no two chunks.
-        };
-        let (Some(&x), Some(&y)) = (index.get(&joint.a), index.get(&b)) else {
-            continue; // A boundary to a chunk outside the group.
-        };
-        if state.separated[j] || !state.live(joint) {
-            continue; // Parted: it holds nothing together.
+    for (x, &c) in group.iter().enumerate() {
+        for &j in state.incident(c) {
+            let joint = &structure.joints[j];
+            let Side::Chunk(b) = joint.b else {
+                continue; // A ground joint joins no two chunks.
+            };
+            if joint.a != c {
+                continue; // Read from its first chunk.
+            }
+            let Ok(y) = group.binary_search(&b) else {
+                continue; // A boundary to a chunk outside the group.
+            };
+            if state.separated[j] || !state.live(joint) {
+                continue; // Parted: it holds nothing together.
+            }
+            let (rx, ry) = (root(&mut parent, x), root(&mut parent, y));
+            parent[rx.max(ry)] = rx.min(ry);
         }
-        let (x, y) = (root(&mut parent, x), root(&mut parent, y));
-        parent[x.max(y)] = x.min(y);
     }
     let mut fragments: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, &c) in group.iter().enumerate() {
