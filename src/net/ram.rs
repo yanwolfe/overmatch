@@ -310,11 +310,11 @@ pub(super) fn install(app: &mut App, stats_on: bool) -> Result<(), LeverError> {
         return Ok(());
     };
     let recipe = Recipe::parse(&text)?;
-    if super::harness::script().is_some_and(|script| script.spawn_pose.is_some()) {
+    if super::harness::script().is_some_and(|script| !script.spawn_poses.is_empty()) {
         return Err(LeverError::invalid(
             LEVER,
             text,
-            "one spawn recipe; unset the harness spawn_pose when using OVERMATCH_RAM",
+            "one spawn recipe; unset the harness spawn_poses when using OVERMATCH_RAM",
         ));
     }
     if !stats_on {

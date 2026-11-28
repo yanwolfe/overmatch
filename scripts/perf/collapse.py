@@ -604,7 +604,8 @@ def read_tick_samples(batches, tanks, ticks=None, sends=None):
         for tick in batch["ticks"]:
             if tick["tick"] != len(ticks) + 1:
                 raise RuntimeError("missing, duplicated or reordered instrument tick")
-            if tick["tanks"] != tanks:
+            # `tanks` None: a battle whose population a knockout may change (drive_price.py).
+            if tanks is not None and tick["tanks"] != tanks:
                 raise RuntimeError("tick population differs from requested tanks")
             required = {"tick_us", "physics_us", "sleep_us", "intake_us", "structure_us", "refit_us", "publish_us", "contacts_us", "bound_us", "release_us", "crumble_us", "collector_us", "dt_s", "phases_us", "phases_cpu_us", "stages_cpu_us", "tick_cpu_us"}
             if missing := required - tick.keys():

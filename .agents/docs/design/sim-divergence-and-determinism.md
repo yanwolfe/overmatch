@@ -512,7 +512,7 @@ Reading, in order of importance:
    constraint-order row) did NOT appear here: post-shield/witness-fix, this course never enters
    the multi-manifold wedge state that term was measured in. Consequence for the wave-A avian
    A/B: **this course is not a discriminating workload for the constraint-order patch** — use the
-   wedge repro (a harness `spawn_pose` on the slab edge, per
+   wedge repro (a harness `spawn_poses` point on the slab edge, per
    `upstream/avian-solver-constraint-order.md`), with this instrument as the metric.
 2. **The only residual divergence class on this harness is carried-mechanism state (`hsim`),
    invisible to every pose/velocity field** — precisely what the hash exists to catch. It is

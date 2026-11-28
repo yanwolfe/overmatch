@@ -264,8 +264,8 @@ def measure(args, name, condition, pose, out, record):
     script = out / f"{name}.harness.ron"
     script.write_text(
         f"(ticks: {int((end_s + 60) / dt)}, drive: {drive}, "
-        f"spawn_pose: (at: ({at[0]:.3f}, {at[1]:.3f}), "
-        f"rot: ({rot[0]:.6f}, {rot[1]:.6f}, {rot[2]:.6f}, {rot[3]:.6f})))\n")
+        f"spawn_poses: [(at: ({at[0]:.3f}, {at[1]:.3f}), "
+        f"rot: ({rot[0]:.6f}, {rot[1]:.6f}, {rot[2]:.6f}, {rot[3]:.6f}))])\n")
     base = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
     base.update(BEVY_ASSET_ROOT=str(ROOT), OVERMATCH_UNATTENDED="1",
                 OVERMATCH_HARNESS=str(script), NO_COLOR="1")

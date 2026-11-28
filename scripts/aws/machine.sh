@@ -17,6 +17,8 @@
 #             the release archive by explicit tag, checked against the checksum line the operator
 #             read from the release's own `.sha256`, unpacked into /opt/overmatch.
 #   started   (server) the server under systemd, unit `overmatch-server`.
+#             A harness machine with no ARCHIVE_URL skips the archive and the server: its operator
+#             delivers both afterwards (`drive-machine.sh`, a build of an unreleased commit).
 #   ready     the machine has nothing left to do at boot.
 #
 # COMMANDS (operator, over SSH):
@@ -154,6 +156,10 @@ boot() {
     mark updates
   fi
 
+  if [[ "$ROLE" != hosted && -z "$ARCHIVE_URL" ]]; then
+    mark ready
+    return
+  fi
   step=download
   local archive="$STATE/server.tar.gz"
   curl -fsSL --retry 3 -o "$archive" "$ARCHIVE_URL"
