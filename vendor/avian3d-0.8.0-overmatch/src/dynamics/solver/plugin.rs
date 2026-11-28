@@ -781,6 +781,15 @@ fn warm_start(
         warm_start_internal(&access, constraint, solver_config.warm_start_coefficient);
     }
 
+    // TEMPORARY (second-core lane).
+    if crate::xp::solver_pass(
+        &mut constraint_graph.colors[..COLOR_OVERFLOW_INDEX],
+        |constraint| warm_start_internal(&access, constraint, solver_config.warm_start_coefficient),
+    ) {
+        diagnostics.warm_start += start.elapsed();
+        return;
+    }
+
     // Warm start constraints in each color in parallel.
     for color in constraint_graph
         .colors
@@ -877,11 +886,24 @@ fn solve_contacts<const USE_BIAS: bool>(
         );
     }
 
+    // TEMPORARY (second-core lane).
+    let handled = crate::xp::solver_pass(
+        &mut constraint_graph.colors[..COLOR_OVERFLOW_INDEX],
+        |constraint| {
+            solve_contacts_internal::<USE_BIAS>(
+                &access,
+                constraint,
+                max_overlap_solve_speed,
+                delta_secs,
+            );
+        },
+    );
+
     // Solve contact constraints in each color in parallel.
     for color in constraint_graph
         .colors
         .iter_mut()
-        .take(COLOR_OVERFLOW_INDEX)
+        .take(if handled { 0 } else { COLOR_OVERFLOW_INDEX })
         .filter(|color| !color.contact_constraints.is_empty())
     {
         crate::utils::par_for_each(&mut color.contact_constraints, 64, |_i, constraint| {

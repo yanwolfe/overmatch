@@ -60,6 +60,11 @@ fn task_pool_options(cores: NonZero<usize>) -> TaskPoolOptions {
 /// The task pools [`task_pool_options`] gives this host; an OS failure refuses startup.
 pub(crate) fn host_task_pools() -> TaskPoolPlugin {
     let cores = std::thread::available_parallelism().unwrap_or_else(crate::refuse_start);
+    // TEMPORARY (second-core lane): `OM_XP_COMPUTE` is an experiment arm's compute thread count.
+    let cores = std::env::var("OM_XP_COMPUTE").map_or(cores, |text| {
+        text.parse()
+            .expect("OM_XP_COMPUTE wants a positive thread count")
+    });
     TaskPoolPlugin {
         task_pool_options: task_pool_options(cores),
     }

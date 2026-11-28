@@ -303,6 +303,8 @@ class Settings:
     workload: dict | None = None
     archives: Path | None = None
     perf: bool = False  # a drive run that records a sampling profile of the server machine
+    # TEMPORARY (second-core lane): an experiment arm's extra server levers, `--lever NAME=VALUE`.
+    levers: dict | None = None
 
 
 def release_tag(value: str) -> str:
@@ -1467,7 +1469,8 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
     if s.perf:
         say("server: " + server.drive("perf-install", timeout=PERF_INSTALL_TIMEOUT_S).strip().splitlines()[-1])
     # The server reads its script where `drive-machine.sh` writes it.
-    levers = drive_price.shell_assignments(drive_price.server_levers(workload, "/var/lib/om-harness/server.ron"))
+    levers = drive_price.shell_assignments(
+        drive_price.server_levers(workload, "/var/lib/om-harness/server.ron") | (s.levers or {}))
     server.drive("start-server", drive_price.b64(levers), drive_price.b64((workload["server_script"] or "") + "\n"))
     wait_listening(server)
     server.drive("sample", "overmatch-server", "systemd-journald")
@@ -1822,6 +1825,8 @@ def main(argv: list[str] | None = None) -> int:
     drive.add_argument("--out", type=Path, help="also keep the scrubbed report and its numbers here")
     drive.add_argument("--perf", action="store_true",
                        help="record a sampling profile of the server machine (a `build --profiled` server)")
+    drive.add_argument("--lever", action="append", default=[], metavar="NAME=VALUE",
+                       help="TEMPORARY (second-core lane): one more server lever, an experiment arm")
     build_ = sub.add_parser("build", help="this checkout's commit as server and client archives")
     build_.add_argument("--builder-type", required=True, type=machine_type)
     build_.add_argument("--out", required=True, type=Path, help="where the archives and build.json go")
@@ -1840,7 +1845,8 @@ def main(argv: list[str] | None = None) -> int:
             except drive_price.Invalid as error:
                 raise Refused(str(error)) from error
             return cmd_drive(Settings("", args.server_type, args.client_type, workload["bots"], workload["clients"], 1,
-                                      workload, args.archives, args.perf), args.out)
+                                      workload, args.archives, args.perf,
+                                      dict(lever.split("=", 1) for lever in args.lever)), args.out)
         return cmd_run(Settings(args.tag, args.server_type, args.client_type, args.bots, args.clients, args.window_s))
     except Refused as error:
         say(f"refused: {error}")
