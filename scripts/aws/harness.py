@@ -593,7 +593,8 @@ class Machine:
         except subprocess.TimeoutExpired as error:
             raise Refused(f"{self.role} machine: its journal took over {UPLOAD_TIMEOUT_S} s") from error
         if done.returncode != 0:
-            raise Refused(f"{self.role} machine: `journal-gz` failed: {done.stderr.decode(errors='replace')[-300:]}")
+            raise Refused(f"{self.role} machine: `journal-gz` ended {done.returncode}: "
+                          f"{done.stderr.decode(errors='replace')[-300:]}")
         try:
             return gzip.decompress(done.stdout).decode(errors="replace")
         except (OSError, EOFError) as error:
@@ -1378,15 +1379,17 @@ def wait_listening(server: Machine) -> None:
 
 
 def start_script_clients(client: Machine, server: Machine, clients: int, script: str) -> None:
-    """Every client at once, so their tanks stand in combat within a few seconds of each other;
-    the second machine has a CPU for each of a drive workload's two."""
+    """Every client at once, so tanks that each drive at their own building stand in combat
+    within seconds of each other. The client machine needs a CPU for each: MEASURED on two CPUs,
+    eight loading together, and a fifth beside four that play, outlast the client's own 20 s
+    launch watchdog."""
     for k in map(str, range(1, clients + 1)):
         client.drive("start-script", k, f"{server.private_ip}:{PORT}", drive_price.b64(script + "\n"))
     deadline = time.time() + SLOT_TIMEOUT_S
     waiting = [str(k) for k in range(1, clients + 1)]
     while waiting:
         for k in list(waiting):
-            state = dict(line.split(maxsplit=1) for line in client.ssh("client-state", k).splitlines())
+            state = dict(line.split(maxsplit=1) for line in client.drive("script-state", k).splitlines())
             if "slot" in state:
                 waiting.remove(k)
                 say(f"client {k}: input slot")
@@ -1455,6 +1458,9 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
     say(f"observing {workload['observe_s']} s; the server's journal is read in {wait} s")
     time.sleep(wait)
     ended = [k for k in range(1, s.clients + 1) if "unit active" not in client.ssh("client-state", str(k))]
+    # The observation is over: the server ends, so the journal's read has the machine to itself
+    # (one read failed, silently, beside a server still stepping a thousand loose pieces).
+    server.drive("stop-server")
     journal = server.journal_gz("overmatch-server")
     write_private(state / "server.journal", journal)
     for k in range(1, s.clients + 1):
@@ -1480,7 +1486,9 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
     if out:
         out.mkdir(parents=True, exist_ok=True)
         (out / "report.txt").write_text(text + "\n")
-        (out / "results.json").write_text(scrub(json.dumps(results, indent=1)) + "\n")
+        # Three decimals: a long fraction's digits read as an account number to the scrub.
+        kept = json.loads(json.dumps(results), parse_float=lambda value: round(float(value), 3))
+        (out / "results.json").write_text(scrub(json.dumps(kept, indent=1)) + "\n")
 
 
 # ---------------------------------------------------------------------------------------- build

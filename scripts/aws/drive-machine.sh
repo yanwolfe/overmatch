@@ -13,8 +13,11 @@
 #   serve                 (that unit's own command) the server with the levers exported.
 #   start-script <k> <server ip:port> <base64 script>
 #                         client k as transient unit `om-client-<k>`, playing that script.
+#   script-state <k>      `unit <state>` and, once the client logged its input slot, `slot`. The
+#                         client's own line: its launch watchdog's error names the slot too.
 #   sample <unit>...      machine.sh's 1 Hz sampler with each CPU's `/proc/stat` line after the
 #                         machine's, as `cpu<n> <fields>`; `om-harness samples` prints its lines.
+#   stop-server           end the server unit, once the observation is over.
 #   journal-gz <unit>     that unit's journal, kernel-time stamped, gzipped.
 set -Eeuo pipefail
 
@@ -70,6 +73,13 @@ cmd_start_script() {
     --setenv=NO_COLOR=1 "$INSTALL/overmatch"
 }
 
+cmd_script_state() {
+  local journal
+  echo "unit $(systemctl is-active "om-client-$1" || true)"
+  journal="$(journalctl -u "om-client-$1" --no-pager -q)"
+  [[ "$journal" != *'harness: input slot app_s='* ]] || echo 'slot seen'
+}
+
 # One line per second: `<boot s> <unit>=<cpu usec>,<rss kB> ... cpu <fields> cpu0 <fields> ...`.
 # Builtins only inside the loop, so the sampler's own cost stays out of what it samples.
 cmd_sample_loop() {
@@ -103,8 +113,10 @@ case "${1:-}" in
   start-server) cmd_start_server "$2" "$3" ;;
   serve) cmd_serve ;;
   start-script) shift; cmd_start_script "$@" ;;
+  script-state) cmd_script_state "$2" ;;
   sample) shift; systemd-run --quiet --unit om-sampler /bin/bash "$HOME_DIR/drive-machine.sh" sample-loop "$@" ;;
   sample-loop) shift; cmd_sample_loop "$@" ;;
+  stop-server) systemctl stop overmatch-server ;;
   journal-gz) journalctl -u "$2" -o short-monotonic --no-pager -q | gzip -c ;;
   *) echo "drive-machine.sh: unknown command '${1:-}'" >&2; exit 2 ;;
 esac
