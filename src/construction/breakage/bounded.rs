@@ -397,10 +397,11 @@ fn per_owner<T: Send, R: Send + 'static>(
 
 /// Resolution: an owner's bodies are priced in this many shares per worker of the pool, so a
 /// worker whose share came cheap takes another rather than waits on one that came dear: a body's
-/// price follows the plugs behind its cells, which no count taken before pricing shows. Not
-/// measured: one local pass each at 1, 2, 4, 8 and 16 (a hall junction and house rubble, pool
-/// of two threads) did not separate 2 to 8. A hosted profile of the bound stage across those
-/// values settles it (backlog destruction-07).
+/// price follows the plugs behind its cells, which no count taken before pricing shows. MEASURED
+/// locally (one laptop, pool of two threads, a hull through a hall junction and house rubble,
+/// one pass each at 1, 2, 4, 8 and 16, with one more at 2 and 8 through a house and a hall
+/// wall): 2 to 8 did not separate, 16 cost more per pricing. Hosted: not measured; a profile of
+/// the bound stage across those values settles it (backlog destruction-07).
 const SHARES_PER_WORKER: usize = 4;
 
 /// Resolution: the least weight of a share, in contact points, so pricing that costs less than

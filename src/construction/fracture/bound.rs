@@ -103,7 +103,6 @@ impl Joints {
 
 /// A structure with its joints' facts, which only [`Built::new`] derives: the table a pricing
 /// reads is its structure's.
-#[derive(Clone)]
 pub(crate) struct Built {
     structure: Structure,
     facts: std::sync::Arc<Joints>,
@@ -294,6 +293,10 @@ impl Standing<'_> {
     /// `cells`, standing, split into the ordered sets the joints still pressing them together
     /// connect: each is pressed as one block.
     pub(crate) fn connected(&self, cells: &[usize]) -> Vec<Vec<usize>> {
+        assert!(
+            (cells.iter()).all(|&c| self.state.standing(c) && !self.structure.chunks[c].buried),
+            "a body presses standing matter above grade"
+        );
         let mut left: std::collections::BTreeSet<usize> = cells.iter().copied().collect();
         let mut blocks = Vec::new();
         while let Some(first) = left.pop_first() {
@@ -451,10 +454,10 @@ impl Standing<'_> {
                 }
                 // StandIn for the law of what a standing neighbour bears on a plug sliding past
                 // it, which the solver does not carry (a static neighbour bears on nothing): the
-                // preload's friction over the plug's depth along the slide. Replaced by the
-                // normal force a rough joint returns against slip while its neighbours confine
-                // it (a direct-shear test of the joint held at constant normal stiffness), or by
-                // a solve that carries the neighbours' bearing.
+                // preload's friction over the plug's depth along the slide. What replaces it:
+                // the normal force a rough joint returns against slip while its neighbours
+                // confine it (a direct-shear test of the joint held at constant normal
+                // stiffness), or a solve that carries the neighbours' bearing.
                 price.work += friction * (-self.preload[j]).max(0.0) * sliding * depth;
                 assert!(
                     price.force.is_finite() && price.work.is_finite() && price.work >= 0.0,
@@ -505,9 +508,9 @@ impl Standing<'_> {
                 // StandIn for the law of how a push `P` on a block divides: the part `κ P` that
                 // turns sideways, by the block's geometry and what backs it. Here `κ = 1`, the
                 // whole push, which the closed joints rub at `μ P`, so the bonds' `R` is passed
-                // at `P = R + μ P`, `R / (1 - μ)`. Past `μ = 1` this way is shut. Replaced by
-                // the statics of the pressed block on its backing (the contact's line of action
-                // against the closed joints' reactions), which gives `κ` per block.
+                // at `P = R + μ P`, `R / (1 - μ)`. Past `μ = 1` this way is shut. What replaces
+                // it: the statics of the pressed block on its backing (the contact's line of
+                // action against the closed joints' reactions), which gives `κ` per block.
                 if friction >= 1.0 {
                     continue;
                 }

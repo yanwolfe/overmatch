@@ -620,29 +620,36 @@ fn cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work() {
 /// Invariant: a split returns every item's result once, in the items' order, wherever its runs
 /// are cut: `bound_contacts` hands the bounds to the solver in body order, and a body left out
 /// would press unbounded. Mutants: an item dropped or doubled at a cut, the last run lost.
-/// Fixture weights: light items around heavy ones, so cuts fall after one item and after many.
+/// Fixture weights, in shares' least weight: one point short of two shares, which is one run,
+/// and from two shares up, which is several, an item of two shares before or after light ones.
 #[test]
 fn a_split_returns_every_result_in_order() {
+    let heavy = 2 * SHARE_POINTS;
+    let light = || std::iter::repeat_n(1, SHARE_POINTS);
     for threads in [1, 2, 5] {
         let pool = bevy::tasks::TaskPoolBuilder::new()
             .num_threads(threads)
             .build();
-        for weights in [
-            vec![1],
-            vec![1, 1, 1],
-            vec![40, 1, 1, 1, 1, 1, 1, 1],
-            vec![1, 1, 1, 1, 1, 1, 1, 40],
-            (0..97).map(|i| 1 + i % 7 * (i % 3)).collect(),
+        for (weights, split) in [
+            (vec![1; heavy - 1], false),
+            (vec![1; heavy], true),
+            (std::iter::once(heavy).chain(light()).collect(), true),
+            (light().chain([heavy]).collect(), true),
         ] {
             let items: Vec<(usize, usize)> = weights.into_iter().enumerate().collect();
+            let runs = std::sync::atomic::AtomicUsize::new(0);
             let done = in_shares(
                 &pool,
                 &items,
                 |&(_, weight)| weight,
-                |run| run.iter().map(|&(index, _)| index).collect(),
+                |run| {
+                    runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    run.iter().map(|&(index, _)| index).collect()
+                },
             );
             let all: Vec<usize> = (0..items.len()).collect();
             assert_eq!(done, all, "{threads} threads, {items:?}");
+            assert_eq!(runs.into_inner() > 1, split, "{threads} threads, {items:?}");
         }
     }
 }
