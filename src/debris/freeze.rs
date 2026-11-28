@@ -71,15 +71,16 @@
 //! which two runs of one scene need not share. Which islands a tick's budget freezes follows
 //! Avian's island order.
 //!
-//! COST, OPEN; unmeasured on the hosted allocation. The thaw evaluates each awake body that is not
-//! static and each piece it frees, one static-tree query each ([`Reach::frozen`]). The freeze, by
-//! its code (DERIVED): a bounds test per mover per candidate island, plus a test per swept box per
-//! collider of each island whose bounds a mover's union meets ([`Reach::islands`]); the candidates
-//! are every whole-piece sleeping island nothing has woken, which [`FREEZE_PIECE_BUDGET`] does not
-//! bound (it bounds the switches); it gathers every sleeping piece's colliders' bounds, islands
-//! the candidates then drop included, and classifies each candidate's support. Neither reach runs
-//! when nothing is frozen or no island is a candidate. The `Changed<…>` filter of
-//! `super::wake_on_static_moved` walks every attached collider each step and stays unindexed.
+//! COST, OPEN; unmeasured on the hosted allocation. By the code (DERIVED): the thaw evaluates each
+//! awake body that is not static and each piece it frees, one static-tree query per body with a
+//! contactable collider ([`Reach::frozen`]); the freeze, a bounds test per mover per candidate
+//! island, plus a test per swept box per collider of each island whose bounds a mover's union
+//! meets ([`Reach::islands`]). The candidates are every whole-piece sleeping island nothing has
+//! woken, which [`FREEZE_PIECE_BUDGET`] does not bound (it bounds the switches); the freeze
+//! gathers every sleeping piece's colliders' bounds, islands the candidates then drop included,
+//! and classifies each candidate's support. Neither reach runs when nothing is frozen or no island
+//! is a candidate. The `Changed<…>` filter of `super::wake_on_static_moved` walks every attached
+//! collider each step and stays unindexed.
 //!
 //! ADR-0014 EXCEPTION: settled rubble may rejoin the fixed structure where that is faster and
 //! simpler, so a piece's body type and [`Frozen`] change after spawn. Both are server state alone:
@@ -312,7 +313,7 @@ fn collider_gone(gone: On<Discard<ColliderMarker>>, mut islands: ResMut<FrozenIs
 }
 
 /// A collider leaving its body, despawned or rehomed. Every `Insert<RigidBody>`, a body type switch
-/// included, re-inserts `ColliderOf` on the body's colliders (Avian's
+/// included, re-inserts `ColliderOf` on the colliders in the body's hierarchy (Avian's
 /// `on_collider_body_changed::<RigidBody, true>`), so the thaw checks where the collider is then.
 fn collider_left(
     left: On<Discard<ColliderOf>>,
@@ -592,8 +593,9 @@ struct Freeze<'w, 's> {
 }
 
 /// A sleeping island's pieces, their solid colliders ([`Reach::solid`]) and those colliders'
-/// [`union`], as gathered: each worker merges its own pieces' bounds, and the commit merges the
-/// workers' partial bounds, the same union for any split.
+/// merged bounds, as gathered: each worker [`add`](Gathered::add)s its pieces and the commit
+/// [`absorb`](Gathered::absorb)s the workers' parts, the same pieces and bounds for any split
+/// ([`union`]).
 #[derive(Default)]
 struct Gathered {
     pieces: Vec<Entity>,
@@ -602,6 +604,20 @@ struct Gathered {
 }
 
 impl Gathered {
+    fn add(&mut self, piece: Entity, solids: impl IntoIterator<Item = Solid>) {
+        self.pieces.push(piece);
+        for solid in solids {
+            self.solids.push(solid);
+            self.merge(Some(solid.0));
+        }
+    }
+
+    fn absorb(&mut self, mut part: Gathered) {
+        self.pieces.append(&mut part.pieces);
+        self.solids.append(&mut part.solids);
+        self.merge(part.bounds);
+    }
+
     fn merge(&mut self, bounds: Option<ColliderAabb>) {
         self.bounds = (self.bounds.into_iter().chain(bounds)).reduce(ColliderAabb::merged);
     }
@@ -650,15 +666,10 @@ fn freeze(p: Freeze, mut commands: Commands) {
                 angular.last_changed(),
             ];
             parts.scope(|(members, woken)| {
-                let island = members.entry(id).or_default();
-                let first = island.solids.len();
-                island.pieces.push(piece);
-                (island.solids).extend(
-                    colliders
-                        .iter()
-                        .filter_map(|collider| reach.solid(collider)),
-                );
-                island.merge(union(&island.solids[first..]));
+                let solids = colliders
+                    .iter()
+                    .filter_map(|collider| reach.solid(collider));
+                members.entry(id).or_default().add(piece, solids);
                 if written.into_iter().any(since_step) {
                     woken.insert(id);
                 }
@@ -667,11 +678,8 @@ fn freeze(p: Freeze, mut commands: Commands) {
     let mut members: BTreeMap<u32, Gathered> = BTreeMap::new();
     let mut woken = BTreeSet::new();
     for (part, written) in gathered.iter_mut() {
-        for (id, mut found) in std::mem::take(part) {
-            let island = members.entry(id).or_default();
-            island.pieces.append(&mut found.pieces);
-            island.solids.append(&mut found.solids);
-            island.merge(found.bounds);
+        for (id, found) in std::mem::take(part) {
+            members.entry(id).or_default().absorb(found);
         }
         woken.append(written);
     }
@@ -1228,16 +1236,26 @@ mod tests {
     /// step carries the mover through the piece.
     #[test]
     fn a_piece_within_reach_of_a_moving_body_is_awake_before_contact() {
-        // Fixture: a 3 cm gap, between Avian's 5 mm contact tolerance and its 5 cm tree margin;
-        // a slow push, and one whose step travels past the piece's whole side.
+        // Fixture: a 3 cm gap; a slow push, and one whose step travels past the piece's whole side.
         let gap = 0.03;
         for (speed, follows_through) in [(4.0, true), (40.0, false)] {
             for mover_is_a_piece in [false, true] {
                 let case = format!("{speed} m/s, mover a piece: {mover_is_a_piece}");
                 let mut app = settling(GRAVITY);
+                let world = app.world();
+                let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
+                    * world.resource::<PhysicsLengthUnit>().0;
+                let dt = world.resource::<Time<Fixed>>().timestep().as_secs_f32();
+                assert!(
+                    tolerance < gap && gap < speed * dt,
+                    "premise: the gap is past the contact tolerance and inside the step's travel"
+                );
                 slab(&mut app, 0.0);
                 let rubble = piece(&mut app, Vec3::Y * (SIDE / 2.0));
                 let mut body = mover_beside(&mut app, gap, 0.0);
+                // Awake when pushed, so the push acts in the next step: a velocity written on a
+                // sleeping body wakes it only in Avian's sleeping set, after the solver
+                // (`wake_on_changed`), one step late.
                 body.insert(SleepingDisabled);
                 if mover_is_a_piece {
                     body.insert((
@@ -1433,8 +1451,10 @@ mod tests {
     /// no piece freezes while the bar passes, and every piece freezes once it is gone; beside a bar
     /// whose layers forbid their contact the stacks freeze as they would alone. The bar reaches one
     /// collider of each island, at either level: a freeze that dropped its reach, tested it without
-    /// the layers, left a piece's collider out of an island's bounds or tests, or stopped at the
-    /// first island a mover reaches, reds this; an island it froze would thaw at the next step.
+    /// the layers, or stopped at the first island a mover reaches reds this; an island it froze
+    /// would thaw at the next step. Which worker gathers which piece follows the task pool, so an
+    /// island's bounds have their own witness
+    /// (`an_islands_bounds_are_the_union_of_its_pieces_for_any_split`).
     #[test]
     fn a_sleeping_island_in_a_movers_reach_does_not_freeze() {
         let target = crate::construction::breakage::piece_layers();
@@ -1521,12 +1541,69 @@ mod tests {
         }
     }
 
+    /// AN ISLAND'S BOUNDS ARE THE UNION OF ITS PIECES FOR ANY SPLIT: three pieces with disjoint
+    /// boxes, each box setting a face of their union that no other sets, added to workers' parts
+    /// in every order and grouping and the parts absorbed in turn, as `freeze` gathers and commits
+    /// them, give the three pieces, their three boxes and the union of the boxes; the same pieces
+    /// with no solid collider give no bounds, which no mover meets. A worker's add that kept only
+    /// its last box's bounds, or a commit that kept only the last part's, reds this.
+    #[test]
+    fn an_islands_bounds_are_the_union_of_its_pieces_for_any_split() {
+        let mut world = World::new();
+        let pieces: [Entity; 3] = std::array::from_fn(|_| world.spawn_empty().id());
+        let mut all = pieces.to_vec();
+        all.sort_unstable();
+        // Fixture: unit boxes at the low x end, the high x end and the high y end of their union.
+        let unit_box = |min: Vec3| {
+            let bounds = ColliderAabb {
+                min,
+                max: min + Vec3::ONE,
+            };
+            (bounds, CollisionLayers::default())
+        };
+        let boxes = [Vec3::ZERO, Vec3::X * 4.0, Vec3::new(2.0, 4.0, 0.0)].map(unit_box);
+        let whole = ColliderAabb {
+            min: Vec3::ZERO,
+            max: Vec3::new(5.0, 5.0, 1.0),
+        };
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        let groupings: [&[usize]; 4] = [&[3], &[1, 2], &[2, 1], &[1, 1, 1]];
+        for order in orders {
+            for grouping in groupings {
+                for (solid, bounds) in [(true, Some(whole)), (false, None)] {
+                    let case = format!("order {order:?}, parts {grouping:?}, solid: {solid}");
+                    let mut island = Gathered::default();
+                    let mut next = order.into_iter();
+                    for &size in grouping {
+                        let mut part = Gathered::default();
+                        for i in next.by_ref().take(size) {
+                            part.add(pieces[i], solid.then_some(boxes[i]));
+                        }
+                        island.absorb(part);
+                    }
+                    island.pieces.sort_unstable();
+                    assert_eq!(island.pieces, all, "{case}");
+                    assert_eq!(island.solids.len(), if solid { 3 } else { 0 }, "{case}");
+                    assert_eq!(island.bounds, bounds, "{case}");
+                }
+            }
+        }
+    }
+
     /// A FROZEN PIECE MADE NON-STATIC THAWS ITS ISLAND: a piece frozen alone on a slab, and a stack
-    /// of two frozen there, each with its top piece made kinematic, thaw whole in the next update.
-    /// The thaw's reach looks only in Avian's static tree, which a piece leaves as it stops being
-    /// static (`Reach::frozen`), so the lone piece, with no frozen neighbour for a reach to find,
-    /// thaws by support alone: a support thaw that missed a frozen piece's own type change leaves
-    /// it marked frozen and out of every reach.
+    /// of two frozen there, each with its top piece made kinematic, thaw whole in the next update,
+    /// every piece dynamic: the thaw takes over the body type. The thaw's reach looks only in
+    /// Avian's static tree, which a piece leaves as it stops being static (`Reach::frozen`), so the
+    /// lone piece, with no frozen neighbour for a reach to find, thaws by support alone: a support
+    /// thaw that missed a frozen piece's own type change leaves it marked frozen and out of every
+    /// reach, and a thaw that left a non-static piece its type leaves it kinematic.
     #[test]
     fn a_frozen_piece_made_non_static_thaws_its_island() {
         for n in [1, 2] {
@@ -1540,6 +1617,10 @@ mod tests {
             app.update();
             for &piece in &pieces {
                 assert!(!is_frozen(&app, piece), "a stack of {n} thawed whole");
+                assert!(
+                    app.world().get::<RigidBody>(piece).unwrap().is_dynamic(),
+                    "a stack of {n}: the thaw takes over the body type"
+                );
             }
         }
     }
