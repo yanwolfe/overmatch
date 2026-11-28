@@ -121,7 +121,9 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
 pub(crate) fn fragments(structure: &Structure, state: &State, group: &[usize]) -> Vec<Vec<usize>> {
     assert!(
         group.windows(2).all(|pair| pair[0] < pair[1]),
-        "a group's chunks are strictly ascending"
+        "a group's chunks are strictly ascending: every group is built so (a flood \
+         `loose_groups` sorts, a fragment of an ascending group, a plug's `BTreeSet`), and \
+         `State::retain_group` checked a piece's group as its state was built"
     );
     let mut parent: Vec<usize> = (0..group.len()).collect();
     for (x, &c) in group.iter().enumerate() {
@@ -131,7 +133,7 @@ pub(crate) fn fragments(structure: &Structure, state: &State, group: &[usize]) -
                 continue; // A ground joint joins no two chunks.
             };
             if joint.a != c {
-                continue; // Read from its first chunk.
+                continue;
             }
             let Ok(y) = group.binary_search(&b) else {
                 continue; // A boundary to a chunk outside the group.
