@@ -2,7 +2,7 @@
   "what": "two tanks from 10.8 m run-ups, one into the hall where a cross wall meets its long wall (ram-hall-junction), one into the village house's long wall (ram-house-face), each 22 m out from its start and back to it through its breach, again and again, holding 15 km/h",
   "clients": 2,
   "bots": 0,
-  "server_script": "(spawn_poses: [(at: (-388.987, 159.726), rot: (0.000000, 0.173648, 0.000000, -0.984808)), (at: (137.568, -301.732), rot: (0.000000, 0.833028, 0.000000, -0.553232))])",
+  "server_script": "(server_drives: true, drive: Shuttle(reach_m: 22, hold_m_s: 4.17), aim: Sweep(radius_m: 800, rate_rad_s: 1.28), spawn_poses: [(at: (-388.987, 159.726), rot: (0.000000, 0.173648, 0.000000, -0.984808)), (at: (137.568, -301.732), rot: (0.000000, 0.833028, 0.000000, -0.553232))])",
   "client_script": "(ticks: {ticks}, drive: Shuttle(reach_m: 22, hold_m_s: 4.17), aim: Sweep(radius_m: 800, rate_rad_s: 1.28))",
   "events": [
     {

@@ -13,6 +13,8 @@ headless clients from a second machine; one cost table and two timing tables; te
         --client-type c7a.large --workload scripts/aws/drive/house-and-hall.json --out DIR
     scripts/aws/harness.py build --builder-type c7a.xlarge --out target/profile/build --profiled
     scripts/aws/harness.py drive --perf --archives target/profile/build ... --out DIR
+    scripts/aws/harness.py session --server-type c7a.large --client-type c7a.large --arm before=DIR \\
+        --arm after=DIR --workload scripts/aws/drive/house-and-hall.json --rounds 2 --out DIR
     scripts/aws/harness.py teardown
 
 BUILD makes the two archives of this checkout's commit that no release holds: one machine, no
@@ -36,6 +38,16 @@ beside the server. `--perf`, on a `--profiled` build, also records a sampling pr
 of the server machine with Linux perf from before the clients start to the observation's end, and
 keeps its samples as text (`drive-machine.sh` owns the recording); its user is the tick-cost
 profile, `.agents/scratch/hosted-profile-2026-11-29.md`.
+
+SESSION prices builds against each other: every `--arm` (a name and a BUILD's folder) drives every
+`--workload`, `--rounds` times, one drive after another on one pair of machines, so the arms of a
+round share a host and whatever that host's neighbours do. The order of the arms turns by one each
+workload and each round, so no arm always runs first. Each drive is DRIVE's, on a fresh server
+process and fresh clients, and lands in `OUT/<workload>/<arm>-<n>/` with its tick rows
+(`ticks.json.gz`): a workload whose server drives its tanks (`server_drives`, src/net/harness.rs)
+steps the same world in every arm that changes no result, so two drives are compared tick by tick.
+A drive that fails is reported and the session goes on; teardown follows the last. Its user is the
+hosted re-price, `.agents/scratch/hosted-reprice-2026-11-30.md`.
 
 RUN, in order (progress on stderr, the tables on stdout):
   1. Preflight, creating nothing: the settings; the AWS sign-in; the release's two `.sha256` files by
@@ -303,6 +315,7 @@ class Settings:
     workload: dict | None = None
     archives: Path | None = None
     perf: bool = False  # a drive run that records a sampling profile of the server machine
+    session_s: int = 0  # a session: everything its drives can take, s
 
 
 def release_tag(value: str) -> str:
@@ -337,7 +350,9 @@ def combat_s(text: str, where: str) -> float:
 
 def cap_min(s: Settings) -> int:
     """Minutes from boot to the machine's own power-off: everything the run can take, in order."""
-    if s.workload:
+    if s.session_s:
+        span = BOOT_TIMEOUT_S + s.session_s + COLLECT_S
+    elif s.workload:
         span = (BOOT_TIMEOUT_S + 2 * UPLOAD_TIMEOUT_S + SLOT_TIMEOUT_S + s.workload["observe_s"] + DRIVE_SLACK_S
                 + COLLECT_S)
     else:
@@ -477,18 +492,86 @@ def preflight_drive(s: Settings) -> Plan:
     if subprocess.run(["git", "diff", "--quiet", built, "HEAD", "--", *SHIPPED], cwd=ROOT).returncode != 0:
         raise Refused(f"the archives are of commit {built[:10]}, whose shipped sources differ from this "
                       "checkout's HEAD; build again")
-    archives, uploads = {}, {}
-    for role, name in ARCHIVES.items():
-        uploads[role] = s.archives / name
-        if not uploads[role].is_file():
-            raise Refused(f"{uploads[role]} is missing; run `scripts/aws/harness.py build` first")
-        archives[role] = ("", f"{sha256(uploads[role])}  {name}")
-    combat = combat_s((ROOT / BATTLE_MODE).read_text(), BATTLE_MODE)
-    if s.workload["observe_s"] + DRIVE_SLACK_S > combat:
-        raise Refused(f"a {s.workload['observe_s']} s observation does not fit one {combat:.0f} s combat")
+    archives, uploads = build_archives(s.archives)
+    combat = fits_combat(s.workload)
     place = cloud([s.server_type, s.client_type])
     return Plan(place.image, place.root_device, place.vpc, place.subnet, place.zone, place.operator_cidr, archives,
                 None, combat, script, uploads)
+
+
+def build_archives(folder: Path) -> tuple[dict[str, tuple[str, str]], dict[str, Path]]:
+    """A BUILD folder's archives as a plan holds them: per role, no url with the checksum line, and
+    the local file."""
+    archives, uploads = {}, {}
+    for role, name in ARCHIVES.items():
+        uploads[role] = folder / name
+        if not uploads[role].is_file():
+            raise Refused(f"{uploads[role]} is missing; run `scripts/aws/harness.py build` first")
+        archives[role] = ("", f"{sha256(uploads[role])}  {name}")
+    return archives, uploads
+
+
+def fits_combat(workload: dict) -> float:
+    combat = combat_s((ROOT / BATTLE_MODE).read_text(), BATTLE_MODE)
+    if workload["observe_s"] + DRIVE_SLACK_S > combat:
+        raise Refused(f"a {workload['observe_s']} s observation does not fit one {combat:.0f} s combat")
+    return combat
+
+
+@dataclass(frozen=True)
+class Arm:
+    """One build a session drives: its name, the commit BUILD recorded, and its archives."""
+    name: str
+    commit: str
+    archives: dict[str, tuple[str, str]]
+    uploads: dict[str, Path]
+
+
+def arm(text: str) -> Arm:
+    name, _, folder = text.partition("=")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or not folder:
+        raise Refused(f"--arm wants NAME=FOLDER, the name in lower-case letters, digits and dashes; got '{text}'")
+    try:
+        record = json.loads((Path(folder) / "build.json").read_text())
+        commit, server_build = record["commit"], record["server"]
+    except (OSError, ValueError, KeyError) as error:
+        raise Refused(f"{folder} holds no build.json of a `harness.py build`: {error}") from error
+    if server_build != "release":
+        raise Refused(f"the server in {folder} is a {server_build} build; a session prices release builds")
+    return Arm(name, commit, *build_archives(Path(folder)))
+
+
+@dataclass(frozen=True)
+class Drive:
+    """One drive of a session: its arm, its workload, and where its readings go."""
+    arm: Arm
+    workload: dict
+    out: Path
+
+
+def session_drives(arms: list[Arm], workloads: list[tuple[str, dict]], rounds: int, out: Path) -> list[Drive]:
+    """Every arm on every workload, `rounds` times; the arms' order turns by one each workload and
+    each round. A drive takes the first number its arm has not used under `out`."""
+    drives, taken = [], set()
+    for turn in range(rounds):
+        for index, (name, workload) in enumerate(workloads):
+            for k in range(len(arms)):
+                each = arms[(k + index + turn) % len(arms)]
+                n = 1
+                while (out / name / f"{each.name}-{n}").exists() or (name, each.name, n) in taken:
+                    n += 1
+                taken.add((name, each.name, n))
+                drives.append(Drive(each, workload, out / name / f"{each.name}-{n}"))
+    return drives
+
+
+def preflight_session(s: Settings, drives: list[Drive]) -> Plan:
+    script = machine_script()
+    aws("sts", "get-caller-identity")
+    combat = min(fits_combat(drive.workload) for drive in drives)
+    place = cloud([s.server_type, s.client_type])
+    return Plan(place.image, place.root_device, place.vpc, place.subnet, place.zone, place.operator_cidr,
+                drives[0].arm.archives, None, combat, script)
 
 
 def cloud(kinds: list[str]) -> Cloud:
@@ -1386,12 +1469,11 @@ def measure(s: Settings, plan: Plan, run_id: str, state: Path) -> None:
 def wait_listening(server: Machine) -> None:
     deadline = time.time() + BOOT_TIMEOUT_S
     while True:
-        state = boot_state(server.ssh("state"))
-        if state.listening is not None:
-            server.phases = state.phases | {"listening": state.listening}
+        state = dict(line.split(maxsplit=1) for line in server.drive("server-state").splitlines())
+        if "listening" in state:
             return
-        if state.unit in ("failed", "inactive") or time.time() > deadline:
-            raise Refused(f"the delivered server is not listening (unit {state.unit}):\n"
+        if state.get("unit") in ("failed", "inactive") or time.time() > deadline:
+            raise Refused(f"the delivered server is not listening (unit {state.get('unit')}):\n"
                           f"{server.tail('overmatch-server')}")
         time.sleep(2)
 
@@ -1441,8 +1523,8 @@ def drive_report(s: Settings, host: dict[str, str], result: dict, server: Interv
                                                     "commit": built}, "host": host, "machine": machine} | result
 
 
-def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path | None) -> None:
-    workload = s.workload
+def boot_pair(s: Settings, plan: Plan, run_id: str, state: Path) -> tuple[Machine, Machine, dict[str, str]]:
+    """The server and client machines of a drive, booted without an archive, their clocks read."""
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "overmatch-harness",
                     "-f", str(state / "key")], check=True, capture_output=True)
     (state / "key.pub").chmod(0o600)
@@ -1457,13 +1539,53 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
     wait_booted(machines, delivered=True)
     for machine in machines:
         measure_boot_clock(machine)
-    host = dict(line.split(maxsplit=1) for line in server.ssh("host").splitlines())
+        machine.copy(str(HERE / "drive-machine.sh"), ":drive-machine.sh")
+    return server, client, dict(line.split(maxsplit=1) for line in server.ssh("host").splitlines())
+
+
+def upload(machines: list[Machine], uploads: dict[str, Path], name: str) -> None:
     for machine in machines:
         started = time.time()
-        machine.copy(str(plan.uploads[machine.role]), ":archive.tar.gz")
-        machine.copy(str(HERE / "drive-machine.sh"), ":drive-machine.sh")
-        machine.drive("deliver", plan.archives[machine.role][1].split()[0])
-        say(f"{machine.role}: archive delivered in {time.time() - started:.0f} s")
+        machine.copy(str(uploads[machine.role]), f":{name}")
+        say(f"{machine.role}: {name} uploaded in {time.time() - started:.0f} s")
+
+
+def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path | None) -> None:
+    server, client, host = boot_pair(s, plan, run_id, state)
+    upload([server, client], plan.uploads, "archive.tar.gz")
+    built = json.loads((s.archives / "build.json").read_text())["commit"]
+    one_drive(s, s.workload, server, client, host, "archive.tar.gz", plan.archives, built, state, out)
+
+
+def measure_session(s: Settings, plan: Plan, drives: list[Drive], run_id: str, state: Path) -> None:
+    server, client, host = boot_pair(s, plan, run_id, state)
+    for each in {drive.arm.name: drive.arm for drive in drives}.values():
+        upload([server, client], each.uploads, f"{each.name}.tar.gz")
+    failed = []
+    for index, drive in enumerate(drives, 1):
+        where = f"{drive.out.parent.name}/{drive.out.name}"
+        say(f"drive {index} of {len(drives)}: {where}, commit {drive.arm.commit[:10]}")
+        kept = state / f"drive-{index}"
+        kept.mkdir(mode=0o700)
+        try:
+            one_drive(s, drive.workload, server, client, host, f"{drive.arm.name}.tar.gz", drive.arm.archives,
+                      drive.arm.commit, kept, drive.out)
+        except Refused as error:
+            failed.append(where)
+            say(f"drive {where} FAILED: {error}")
+            # Whatever the failed drive left running ends before the next starts.
+            client.drive("stop-clients", str(s.clients))
+            server.drive("stop-server")
+    if failed:
+        raise Refused(f"{len(failed)} of {len(drives)} drives failed: {', '.join(failed)}")
+
+
+def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, host: dict[str, str], archive: str,
+              archives: dict[str, tuple[str, str]], built: str, state: Path, out: Path | None) -> None:
+    """One workload on the pair's machines from the uploaded `archive`: a fresh server process and
+    fresh clients, the observation, and its readings into `state` and, scrubbed, `out`."""
+    for machine in (server, client):
+        machine.drive("deliver", archive, archives[machine.role][1].split()[0])
     if s.perf:
         say("server: " + server.drive("perf-install", timeout=PERF_INSTALL_TIMEOUT_S).strip().splitlines()[-1])
     # The server reads its script where `drive-machine.sh` writes it.
@@ -1487,6 +1609,7 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
     if s.perf:
         server.drive("perf-stop", timeout=180)
         profile["threads-after.txt"] = server.drive("threads")
+    client.drive("stop-clients", str(s.clients))
     server.drive("stop-server")
     journal = server.drive_gz("journal-gz", "overmatch-server")
     if s.perf:
@@ -1495,8 +1618,6 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
         for name, text in profile.items():
             write_private(state / name, text)
     write_private(state / "server.journal", journal)
-    for k in range(1, s.clients + 1):
-        write_private(state / f"client-{k}.journal", client.ssh("journal", f"om-client-{k}"))
     server_samples, client_samples = server.ssh("samples"), client.ssh("samples")
     write_private(state / "server.samples", server_samples)
     write_private(state / "client.samples", client_samples)
@@ -1509,7 +1630,6 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
         result["invalid"].append(f"clients {ended} had ended by the observation's end")
     start, end = result["span_kernel_s"]
     to_client = server.boot_at - client.boot_at
-    built = json.loads((s.archives / "build.json").read_text())["commit"]
     text, results = drive_report(s, host, result, interval(samples(server_samples), start, end),
                                  interval(samples(client_samples), start + to_client, end + to_client), built)
     print(text, flush=True)
@@ -1521,10 +1641,11 @@ def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path |
         # Three decimals: a long fraction's digits read as an account number to the scrub.
         kept = json.loads(json.dumps(results), parse_float=lambda value: round(float(value), 3))
         (out / "results.json").write_text(scrub(json.dumps(kept, indent=1)) + "\n")
-        if s.perf:
-            for name, text in (profile | {"ticks.json": tick_record(journal)}).items():
-                with gzip.open(out / f"{name}.gz", "wt") as kept_text:
-                    kept_text.write(scrub(text))
+        # The tick rows are kept for every drive: drives of one server-driven workload step one
+        # world, so two of them are compared tick by tick.
+        for name, text in (profile | {"ticks.json": tick_record(journal)}).items():
+            with gzip.open(out / f"{name}.gz", "wt") as kept_text:
+                kept_text.write(scrub(text))
 
 
 def tick_record(journal: str) -> str:
@@ -1770,6 +1891,13 @@ def cmd_drive(s: Settings, out: Path | None) -> int:
         f"{s.workload['observe_s']} s observed, cap {cap_min(s)} min")
 
 
+def cmd_session(s: Settings, drives: list[Drive]) -> int:
+    plan = preflight_session(s, drives)
+    return with_teardown(
+        lambda run_id, state: measure_session(s, plan, drives, run_id, state),
+        f"session, {s.server_type} server, {s.client_type} client machine, {len(drives)} drives, cap {cap_min(s)} min")
+
+
 def cmd_build(kind: str, server_build: str, out: Path) -> int:
     aws("sts", "get-caller-identity")
     place = cloud([kind])
@@ -1822,6 +1950,13 @@ def main(argv: list[str] | None = None) -> int:
     drive.add_argument("--out", type=Path, help="also keep the scrubbed report and its numbers here")
     drive.add_argument("--perf", action="store_true",
                        help="record a sampling profile of the server machine (a `build --profiled` server)")
+    session = sub.add_parser("session", help="several builds on several drive workloads, on one pair of machines")
+    session.add_argument("--arm", required=True, action="append", help="NAME=FOLDER, a name and a `build`'s folder")
+    session.add_argument("--workload", required=True, action="append", type=Path)
+    session.add_argument("--rounds", required=True, type=count(1), help="drives of each arm on each workload")
+    session.add_argument("--server-type", required=True, type=machine_type)
+    session.add_argument("--client-type", required=True, type=machine_type)
+    session.add_argument("--out", required=True, type=Path, help="OUT/<workload>/<arm>-<n>/ keeps each drive")
     build_ = sub.add_parser("build", help="this checkout's commit as server and client archives")
     build_.add_argument("--builder-type", required=True, type=machine_type)
     build_.add_argument("--out", required=True, type=Path, help="where the archives and build.json go")
@@ -1834,6 +1969,23 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if teardown(None) else 3
         if args.cmd == "build":
             return cmd_build(args.builder_type, args.server_build, args.out)
+        if args.cmd == "session":
+            try:
+                workloads = [(path.stem, drive_price.load(path)) for path in args.workload]
+            except drive_price.Invalid as error:
+                raise Refused(str(error)) from error
+            arms = [arm(text) for text in args.arm]
+            if len({each.name for each in arms}) != len(arms) or len({name for name, _ in workloads}) != len(workloads):
+                raise Refused("a session names each arm and each workload once")
+            if len({(workload["clients"], workload["bots"]) for _, workload in workloads}) != 1:
+                raise Refused("a session's workloads share one count of clients and one of bots")
+            drives = session_drives(arms, workloads, args.rounds, args.out)
+            # Resolution: an arm's two uploads, and a drive's delivery, start and journal read.
+            span = len(arms) * 600 + sum(SLOT_TIMEOUT_S + drive.workload["observe_s"] + DRIVE_SLACK_S + 180
+                                         for drive in drives)
+            workload = workloads[0][1]
+            return cmd_session(Settings("", args.server_type, args.client_type, workload["bots"], workload["clients"],
+                                        1, session_s=span), drives)
         if args.cmd == "drive":
             try:
                 workload = drive_price.load(args.workload)

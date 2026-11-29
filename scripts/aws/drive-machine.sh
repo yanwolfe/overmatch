@@ -3,22 +3,28 @@
 # archive. The operator uploads this file and the archive to `ubuntu`'s home and runs each command
 # over SSH as root (`sudo -n bash drive-machine.sh <command>`). Hosted machines never see it.
 #
-#   deliver <sha256>      verify archive.tar.gz against that checksum and unpack it into
-#                         /opt/overmatch, as machine.sh's boot does a release's.
+#   deliver <file> <sha256>
+#                         verify that archive in `ubuntu`'s home against the checksum and unpack
+#                         it into an emptied /opt/overmatch, as machine.sh's boot does a release's.
 #   start-server <base64 levers> <base64 script>
 #                         the server as unit `overmatch-server` under the workload's levers (shell
 #                         assignments the operator quoted) and harness script, after lifting
 #                         journald's line limit: a stats line carries a row per tick, about
 #                         0.6 MB a second (MEASURED on a two-tank workload), past the 48 kB default.
 #   serve                 (that unit's own command) the server with the levers exported.
+#   server-state          `unit <state>` and, once this start's server listens, `listening seen`.
 #   start-script <k> <server ip:port> <base64 script>
 #                         client k as transient unit `om-client-<k>`, playing that script.
 #   script-state <k>      `unit <state>` and, once the client logged its input slot, `slot`. The
 #                         client's own line: its launch watchdog's error names the slot too.
 #   sample <unit>...      machine.sh's 1 Hz sampler with each CPU's `/proc/stat` line after the
 #                         machine's, as `cpu<n> <fields>`; `om-harness samples` prints its lines.
+#   stop-clients <n>      end clients 1 to n.
 #   stop-server           end the server unit, once the observation is over.
 #   journal-gz <unit>     that unit's journal, kernel-time stamped, gzipped.
+# A machine serves one drive after another (`harness.py session`): each start replaces the unit
+# of the drive before, and stamps the wall second it began (`<unit>.since`), from which that
+# unit's journal is read, so no drive reads the lines of the one before.
 # A profiled drive (`harness.py drive --perf`, a server built `profiled`) adds:
 #   perf-install          Linux perf, binutils (readelf), LLVM (its symbolizer) and the C
 #                         library's symbols (its allocator and copies are otherwise unnamed)
@@ -44,19 +50,31 @@ INSTALL=/opt/overmatch
 HOME_DIR=/home/ubuntu
 
 cmd_deliver() {
-  printf '%s  %s\n' "$1" "$HOME_DIR/archive.tar.gz" | sha256sum --check --strict --quiet -
+  printf '%s  %s\n' "$2" "$HOME_DIR/$1" | sha256sum --check --strict --quiet -
   install -d -m 755 "$INSTALL"
-  tar -xzf "$HOME_DIR/archive.tar.gz" --strip-components=1 -C "$INSTALL"
+  find "$INSTALL" -mindepth 1 -delete
+  tar -xzf "$HOME_DIR/$1" --strip-components=1 -C "$INSTALL"
+}
+
+# The journal option that starts <unit>'s lines at its latest start.
+since() { printf -- '--since=@%s' "$(<"$STATE/$1.since")"; }
+
+# End a transient unit of the drive before, so its name is free; none is not an error.
+retire() {
+  systemctl stop "$1" 2>/dev/null || true
+  systemctl reset-failed "$1" 2>/dev/null || true
 }
 
 cmd_start_server() {
   printf '%s' "$1" | base64 --decode >"$STATE/server.env"
   printf '%s' "$2" | base64 --decode >"$STATE/server.ron"
   install -m 755 "$HOME_DIR/drive-machine.sh" /usr/local/bin/om-drive
-  install -d -m 755 /etc/systemd/journald.conf.d
-  printf '[Journal]\nLineMax=16M\nRateLimitIntervalSec=0\n' >/etc/systemd/journald.conf.d/om-harness.conf
-  systemctl restart systemd-journald
-  useradd --system --no-create-home --shell /usr/sbin/nologin overmatch
+  if [[ ! -f /etc/systemd/journald.conf.d/om-harness.conf ]]; then
+    install -d -m 755 /etc/systemd/journald.conf.d
+    printf '[Journal]\nLineMax=16M\nRateLimitIntervalSec=0\n' >/etc/systemd/journald.conf.d/om-harness.conf
+    systemctl restart systemd-journald
+    useradd --system --no-create-home --shell /usr/sbin/nologin overmatch
+  fi
   cat >/etc/systemd/system/overmatch-server.service <<UNIT
 [Unit]
 Description=Overmatch dedicated server, a harness drive workload
@@ -72,7 +90,15 @@ ExecStart=/usr/local/bin/om-drive serve
 LogRateLimitIntervalSec=0
 UNIT
   systemctl daemon-reload
+  date +%s >"$STATE/overmatch-server.since"
   systemctl start overmatch-server
+}
+
+cmd_server_state() {
+  local journal
+  echo "unit $(systemctl is-active overmatch-server || true)"
+  journal="$(journalctl -u overmatch-server "$(since overmatch-server)" --no-pager -q)"
+  [[ "$journal" != *'server: starting, listening'* ]] || echo 'listening seen'
 }
 
 cmd_serve() {
@@ -86,6 +112,8 @@ cmd_serve() {
 cmd_start_script() {
   local k="$1" server="$2"
   printf '%s' "$3" | base64 --decode >"$STATE/client-$k.ron"
+  retire "om-client-$k"
+  date +%s >"$STATE/om-client-$k.since"
   systemd-run --quiet --unit "om-client-$k" -p User=ubuntu -p WorkingDirectory="$INSTALL" \
     --setenv=OVERMATCH_SERVER="$server" --setenv=OVERMATCH_HARNESS="$STATE/client-$k.ron" \
     --setenv=NO_COLOR=1 "$INSTALL/overmatch"
@@ -94,7 +122,7 @@ cmd_start_script() {
 cmd_script_state() {
   local journal
   echo "unit $(systemctl is-active "om-client-$1" || true)"
-  journal="$(journalctl -u "om-client-$1" --no-pager -q)"
+  journal="$(journalctl -u "om-client-$1" "$(since "om-client-$1")" --no-pager -q)"
   [[ "$journal" != *'harness: input slot app_s='* ]] || echo 'slot seen'
 }
 
@@ -168,15 +196,21 @@ cmd_perf_symbols() {
 }
 
 case "${1:-}" in
-  deliver) cmd_deliver "$2" ;;
+  deliver) cmd_deliver "$2" "$3" ;;
   start-server) cmd_start_server "$2" "$3" ;;
   serve) cmd_serve ;;
+  server-state) cmd_server_state ;;
   start-script) shift; cmd_start_script "$@" ;;
   script-state) cmd_script_state "$2" ;;
-  sample) shift; systemd-run --quiet --unit om-sampler /bin/bash "$HOME_DIR/drive-machine.sh" sample-loop "$@" ;;
+  sample)
+    shift
+    retire om-sampler
+    systemd-run --quiet --unit om-sampler /bin/bash "$HOME_DIR/drive-machine.sh" sample-loop "$@"
+    ;;
   sample-loop) shift; cmd_sample_loop "$@" ;;
+  stop-clients) for k in $(seq 1 "$2"); do retire "om-client-$k"; done ;;
   stop-server) systemctl stop overmatch-server ;;
-  journal-gz) journalctl -u "$2" -o short-monotonic --no-pager -q | gzip -c ;;
+  journal-gz) journalctl -u "$2" "$(since "$2")" -o short-monotonic --no-pager -q | gzip -c ;;
   perf-install) cmd_perf_install ;;
   perf-start) cmd_perf_start "$2" ;;
   perf-stop) systemctl stop om-perf ;;

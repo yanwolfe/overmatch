@@ -161,6 +161,7 @@ pub fn run() {
         ),
     );
     install_fixed_input(&mut app);
+    harness::install_server_drive(&mut app);
 
     let hosting = hosted
         .as_ref()

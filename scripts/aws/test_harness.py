@@ -1125,5 +1125,25 @@ class Reading(unittest.TestCase):
         self.assertEqual(harness.scrub("v0.7.0-alpha.18 tick 1952 at 12:30:05"), "v0.7.0-alpha.18 tick 1952 at 12:30:05")
 
 
+class Session(unittest.TestCase):
+    def test_a_session_drives_every_arm_on_every_workload_each_round_and_no_arm_always_first(self):
+        """The hosted re-price compares arms within a round on one host: an arm that always ran
+        first would carry the host's warm-up as its own cost, and a drive written over an earlier
+        one would lose a run."""
+        arms = [harness.Arm(name, "c" * 40, {}, {}) for name in ("a", "b", "c")]
+        workloads = [("hall", {"observe_s": 60}), ("park", {"observe_s": 100})]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "hall" / "b-1").mkdir(parents=True)  # an earlier session's drive
+            drives = harness.session_drives(arms, workloads, 3, out)
+            cells = [(drive.out.parent.name, drive.arm.name) for drive in drives]
+            self.assertEqual(sorted(cells), sorted([(w, a) for w, _ in workloads for a in "abc"] * 3))
+            self.assertEqual(len({drive.out for drive in drives}), len(drives))
+            self.assertNotIn(out / "hall" / "b-1", [drive.out for drive in drives])
+            firsts = {(drives[i].out.parent.name, drives[i].arm.name) for i in range(0, len(drives), 3)}
+            for workload, _ in workloads:
+                self.assertEqual({arm for w, arm in firsts if w == workload}, {"a", "b", "c"})
+
+
 if __name__ == "__main__":
     unittest.main()

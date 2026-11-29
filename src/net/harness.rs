@@ -5,8 +5,9 @@
 //! [`Script`], whose struct docs are the grammar's one home. On a client it selects the scripted
 //! client (`net::client::run`: GPU-less unless `OVERMATCH_WINDOW` names a window,
 //! `crate::run_window`), which plays the script against the server and exits once it has; the
-//! dedicated server reads the same variable for [`Script::spawn_poses`]. `scripts/harness/idle.ron`
-//! is a worked script, checked by a test.
+//! dedicated server reads the same variable for [`Script::spawn_poses`] and, under
+//! [`Script::server_drives`], plays the drive itself. `scripts/harness/idle.ron` is a worked
+//! script, checked by a test.
 //!
 //! The other levers stay variables. Flags accept `1/true/on/yes` or `0/false/off/no/empty`,
 //! case-insensitively. Text levers treat empty, zero, false and off as disabled. Numbers preserve
@@ -64,8 +65,9 @@ const VARIABLE: &str = "OVERMATCH_HARNESS";
 /// A scripted session, read from the file [`VARIABLE`] names. Every field is optional; a missing
 /// file, a RON or serde error, an unknown field or a value outside its field's domain fails the
 /// boot naming the file and the field (ADR-0011). Optional fields may be written bare
-/// (`ticks: 256`) or as `Some(…)`. The client ignores [`Script::spawn_poses`]; the server reads
-/// nothing else.
+/// (`ticks: 256`) or as `Some(…)`. The client ignores [`Script::spawn_poses`] and
+/// [`Script::server_drives`]; the server reads those two and, when it drives, `drive`, `aim` and
+/// `range_m`.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Script {
@@ -94,6 +96,13 @@ pub(crate) struct Script {
     /// ([`SpawnPose`]): the link in lane `k` takes pose `k`, and each lane past the list stands
     /// one lane step further about the last pose, so one pose serves any number of tanks.
     pub(crate) spawn_poses: Vec<SpawnPose>,
+    /// The server plays `drive` and `aim` on every player's tank itself, in place of that link's
+    /// command ([`drive_from_server`]): tick `t`'s command is then a function of the tick count
+    /// and the server's own state, where a client's arrives when its link delivers it and holds a
+    /// speed it read some ticks late. Two runs of one script on one build then step one world;
+    /// a client-driven pair does not (`.agents/scratch/hosted-reprice-2026-11-30.md`). Wants a
+    /// pose per tank and a drive that never fires. Default false.
+    pub(crate) server_drives: bool,
     /// [`Drive::Arc`]'s ticks at full throttle after the lead. This field, [`Self::arc_steer`] and
     /// [`Self::straight_ticks`] belong to their courses, not to the grammar: no script sets them.
     #[serde(skip)]
@@ -117,6 +126,7 @@ impl Default for Script {
             fire_interval: 256,
             fire_until: None,
             spawn_poses: Vec::new(),
+            server_drives: false,
             arc_ticks: 256,
             arc_steer: 0.3,
             straight_ticks: 960,
@@ -413,6 +423,18 @@ impl Script {
             return Err(ScriptError::Invalid {
                 field: "range_m",
                 problem: "use a finite positive range",
+            });
+        }
+        if self.server_drives
+            && (self.spawn_poses.is_empty()
+                || matches!(
+                    self.drive,
+                    Drive::Arc | Drive::Straight | Drive::Fire { .. }
+                ))
+        {
+            return Err(ScriptError::Invalid {
+                field: "server_drives",
+                problem: "a spawn pose per tank and a drive that never fires",
             });
         }
         Ok(())
@@ -852,6 +874,80 @@ impl SimulateInput {
             self.parked = true;
         }
     }
+}
+
+/// The server's play of its script ([`Script::server_drives`]), after the input bridge has staged
+/// each link's command and before the Battle's hold. Tick zero is the first combat tick on which
+/// every pose's tank stands, the tick `net::loadtest` opens its recorder on; until then every
+/// player's tank is held, so no client's own script moves a tank while another still connects.
+fn drive_from_server(
+    script: Res<ServerDrive>,
+    mut tick: Local<Option<u32>>,
+    mut drivers: Local<bevy::platform::collections::HashMap<Entity, SimulateInput>>,
+    battles: Query<&BattleState>,
+    mut tanks: Query<
+        (
+            Entity,
+            &avian3d::prelude::LinearVelocity,
+            &avian3d::prelude::Position,
+            &mut TankCommand,
+            &mut crate::command::ParsedTankCommand,
+        ),
+        With<lightyear::prelude::ControlledBy>,
+    >,
+) {
+    use crate::command::ParsedTankCommand;
+    let script = &script.0;
+    let combat = battles
+        .single()
+        .expect("server startup spawns exactly one Battle with its scoreboard")
+        .is_combat();
+    if tick.is_none() && combat && tanks.iter().count() == script.spawn_poses.len() {
+        *tick = Some(0);
+    }
+    // Not every tank stands in combat yet: a state of the run, not a failure.
+    let Some(t) = tick.as_mut() else {
+        for (.., mut raw, mut parsed) in &mut tanks {
+            *parsed = ParsedTankCommand::hold();
+            *raw = parsed.command();
+        }
+        return;
+    };
+    for (tank, velocity, position, mut raw, mut parsed) in &mut tanks {
+        let sim = drivers
+            .entry(tank)
+            .or_insert_with(|| SimulateInput::new(script));
+        let mut command = TankCommand::default();
+        let speed = Some(velocity.length());
+        sim.turn(*t, Some(position.0));
+        sim.write(*t, false, &mut command);
+        sim.hold(speed, &mut command);
+        sim.stop(*t, speed, &mut command);
+        *parsed = ParsedTankCommand::try_from(command)
+            .expect("a validated script's drive and aim are inside the command's domain");
+        *raw = parsed.command();
+    }
+    *t += 1;
+}
+
+/// The script [`drive_from_server`] plays.
+#[derive(Resource)]
+struct ServerDrive(Script);
+
+/// Installs [`drive_from_server`] when this server's script asks for it.
+pub(crate) fn install_server_drive(app: &mut App) {
+    if let Some(script) = script().filter(|script| script.server_drives) {
+        mount_server_drive(app, script.clone());
+    }
+}
+
+fn mount_server_drive(app: &mut App, script: Script) {
+    app.insert_resource(ServerDrive(script)).add_systems(
+        FixedUpdate,
+        drive_from_server
+            .after(super::input_arrival::InputBridge)
+            .before(crate::command::HoldCommands),
+    );
 }
 
 /// Exit once the released script has played out; separately bound startup and execution.
@@ -1371,6 +1467,77 @@ mod tests {
         SimulateInput, SpawnPose, WATCHDOG_SLACK, parse_env_flag,
     };
     use crate::command::{AimIntent, TankCommand};
+
+    /// A SERVER-DRIVEN SCRIPT OWNS EVERY PLAYER TANK'S COMMAND, FROM THE TICK ALL OF THEM STAND:
+    /// the hosted pricing (`scripts/aws/drive/`) pairs two runs tick by tick, which holds only
+    /// while no link's command reaches a tank and no tank moves before the last one stands. A
+    /// mutant that leaves the link's command in place, or counts ticks from the first tank, steps
+    /// a different world each run.
+    #[test]
+    fn a_server_driven_script_replaces_each_links_command_once_every_tank_stands() {
+        use crate::command::ParsedTankCommand;
+        use bevy::prelude::*;
+        // FIXTURE: a link's own command, written where the input bridge writes it.
+        fn link_command(mut tanks: Query<(&mut TankCommand, &mut ParsedTankCommand)>) {
+            for (mut raw, mut parsed) in &mut tanks {
+                raw.throttle = -1.0;
+                *parsed = ParsedTankCommand::try_from(*raw).expect("a finite fixture command");
+            }
+        }
+        let script = Script::parse(
+            "(server_drives: true, drive: Ram(throttle_ticks: 8, hold_m_s: None),              spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (50, 0), rot: (0, 0, 0, 1))])",
+        )
+        .unwrap();
+        let mut app = App::new();
+        super::mount_server_drive(&mut app, script);
+        app.add_systems(
+            FixedUpdate,
+            link_command.in_set(super::super::input_arrival::InputBridge),
+        );
+        app.world_mut()
+            .spawn(super::super::battle::BattleState::combat_fixture());
+        let tank = |app: &mut App| {
+            let owner = app.world_mut().spawn_empty().id();
+            app.world_mut()
+                .spawn((
+                    TankCommand::default(),
+                    ParsedTankCommand::hold(),
+                    avian3d::prelude::LinearVelocity::ZERO,
+                    avian3d::prelude::Position::default(),
+                    lightyear::prelude::ControlledBy {
+                        owner,
+                        lifetime: Default::default(),
+                    },
+                ))
+                .id()
+        };
+        let first = tank(&mut app);
+        // Longer than the lead: a count from the first tank would have it driving by now.
+        for _ in 0..=RUN_LEAD {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let parsed = *app.world().get::<ParsedTankCommand>(first).unwrap();
+        assert!(parsed.held() && parsed.command().throttle == 0.0);
+        let second = tank(&mut app);
+        for _ in 0..RUN_LEAD {
+            app.world_mut().run_schedule(FixedUpdate);
+            for tank in [first, second] {
+                let parsed = *app.world().get::<ParsedTankCommand>(tank).unwrap();
+                assert!(!parsed.held() && parsed.command().throttle == 0.0);
+            }
+        }
+        app.world_mut().run_schedule(FixedUpdate);
+        for tank in [first, second] {
+            assert_eq!(app.world().get::<TankCommand>(tank).unwrap().throttle, 1.0);
+        }
+        for refused in [
+            "(server_drives: true)",
+            "(server_drives: true, drive: Idle)",
+            "(server_drives: true, spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])",
+        ] {
+            assert!(Script::parse(refused).is_err(), "{refused}");
+        }
+    }
 
     /// EVERY FIELD OF THE GRAMMAR PARSES TO ITS OWN SLOT, bare or as `Some(…)`, and integers stand
     /// for floats: the runners write scripts by hand and from shell values (`aim: Point(($aim))`),
