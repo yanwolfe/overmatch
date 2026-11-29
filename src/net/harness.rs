@@ -519,8 +519,8 @@ const RUN_LEAD: u32 = 256;
 /// to hit an exact point would prevent the next leg.
 const SHUTTLE_ARRIVAL_M: f32 = 1.0;
 /// Resolution: hysteresis margin, m, past the nearest return point before reversing a missed
-/// arrival. At the reach turn the hull still travels outward and overruns under braking, so
-/// braking overrun as well as pose jitter can cross this margin.
+/// arrival. At the reach turn the hull still travels outward, so braking overrun and pose jitter
+/// can cross this margin.
 const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 
 /// A [`Drive::Shuttle`] hull's leg about `origin`, the hull's place at the lead's end.
@@ -925,7 +925,7 @@ fn drive_from_server(
     if tick.is_none() && recorder.recording() {
         *tick = Some(0);
     }
-    // Not every tank stands in combat yet: a state of the run, not a failure.
+    // The recorder has not started: a state of the run, not a failure.
     let Some(t) = tick.as_mut() else {
         for (.., mut raw, mut parsed) in &mut tanks {
             *parsed = ParsedTankCommand::hold();
@@ -1546,8 +1546,8 @@ mod tests {
     };
     use crate::command::{AimIntent, TankCommand};
 
-    /// Both server player and recorder must open on the same population. Refuse differences at
-    /// startup, before either can wait forever on a count the other does not require.
+    /// Both server player and recorder must open on the same population. Refuse at startup a
+    /// pose count that differs from the recorder's.
     #[test]
     fn server_player_population_matches_the_recorder_without_bots() {
         assert!(super::validate_server_population(2, 0, 2).is_ok());
