@@ -121,9 +121,7 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
 pub(crate) fn fragments(structure: &Structure, state: &State, group: &[usize]) -> Vec<Vec<usize>> {
     assert!(
         group.windows(2).all(|pair| pair[0] < pair[1]),
-        "a group's chunks are strictly ascending: every group is built so (a flood \
-         `loose_groups` sorts, a fragment of an ascending group, a plug's `BTreeSet`), and \
-         `State::retain_group` checked a piece's group as its state was built"
+        "fragments requires a group's chunks in strictly ascending order"
     );
     let mut parent: Vec<usize> = (0..group.len()).collect();
     for (x, &c) in group.iter().enumerate() {
@@ -178,17 +176,21 @@ pub(crate) fn crumble(
     'passes: for _ in 0..PASSES {
         passes += 1;
         let pieces = fragments(structure, &after, group);
-        let share = |chunk: usize| {
-            let piece = pieces
-                .iter()
-                .find(|piece| piece.binary_search(&chunk).is_ok())
-                .expect("the fragments partition the group");
-            mass(piece) / whole
-        };
+        // `fragments` emits ascending chunks: the mass sum keeps that order exactly.
+        let shares: BTreeMap<usize, f32> = pieces
+            .into_iter()
+            .flat_map(|piece| {
+                let share = mass(&piece) / whole;
+                piece.into_iter().map(move |chunk| (chunk, share))
+            })
+            .collect();
         let shared: Vec<Touch> = touches
             .iter()
             .map(|touch| Touch {
-                force: touch.force * share(touch.chunk),
+                force: touch.force
+                    * *shares
+                        .get(&touch.chunk)
+                        .expect("a landing touches its group, which the fragments partition"),
                 ..*touch
             })
             .collect();

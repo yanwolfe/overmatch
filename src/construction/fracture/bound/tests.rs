@@ -76,9 +76,8 @@ fn joints_between_cells_pressed_together_carry_nothing() {
             let pressed = wall.within(PATCH.0, PATCH.1);
             assert_eq!(pressed.len(), cells[0] / 4 * (cells[1] / 3));
             let standing = wall.standing();
-            let (price, leaves) = standing
-                .shear_out(&pressed, THROUGH, &mut Scratch::default())
-                .unwrap();
+            let scratch = &mut Scratch::default();
+            let (price, leaves) = standing.shear_out(&pressed, THROUGH, scratch).unwrap();
             assert_eq!(leaves, pressed, "a single leaf has nothing behind");
             price
         })
@@ -108,6 +107,7 @@ fn a_backed_block_leaves_through_the_free_face_behind_it() {
         let standing = wall.standing();
         let scratch = &mut Scratch::default();
         let (price, leaves) = standing.shear_out(&front, THROUGH, scratch).unwrap();
+        let leaves = leaves.to_vec();
         let (_, returned) = standing.shear_out(&back, -THROUGH, scratch).unwrap();
         assert_eq!(leaves.len(), front.len() * layers);
         assert!(leaves.is_sorted() && leaves == returned);
@@ -285,21 +285,36 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
 
 /// Invariant: a walk leaves a worker's scratch as it found it, so a price does not depend on the
 /// pricings before it, a grounded one included, whose walk ends early. Relied on by
-/// `breakage::bounded`, which prices a share of an owner's bodies on one scratch. Mutant: a
-/// grounded walk's marks left set (the next plug reads those cells as its own and skips the
-/// joints to them).
+/// `breakage::bounded`, which reuses scratch across ticks and differently sized owners. Mutant:
+/// a grounded walk's marks left set (the next plug reads those cells as its own and skips their
+/// boundary joints).
 #[test]
 fn a_price_does_not_depend_on_the_pricings_before_it() {
-    let wall = Wall::new(WALL, [16, 12, 1]);
-    let standing = wall.standing();
-    let patch = wall.within(PATCH.0, PATCH.1);
-    // The cells over the patch, pushed down through it into the ground.
-    let top = wall.within(Vec3::new(-0.5, 2.2, -1.0), Vec3::new(0.5, 2.4, 1.0));
-    let alone = standing.shear_out(&patch, THROUGH, &mut Scratch::default());
     let scratch = &mut Scratch::default();
-    assert_eq!(standing.shear_out(&top, DVec3::NEG_Y, scratch), None);
-    assert_eq!(standing.shear_out(&patch, THROUGH, scratch), alone);
-    assert!(alone.is_some());
+    // Fixture: reuse across owners of shrinking and growing sizes, including grounded walks.
+    for cells in [[16, 12, 1], [4, 3, 1], [16, 12, 2], [8, 6, 1]] {
+        let wall = Wall::new(WALL, cells);
+        let standing = wall.standing();
+        let patch = wall.within(PATCH.0, PATCH.1);
+        let top = wall.within(Vec3::new(-0.5, 1.6, -1.0), Vec3::new(0.5, 2.4, 1.0));
+        let alone = standing
+            .shear_out(&patch, THROUGH, &mut Scratch::default())
+            .map(|(price, cells)| (price, cells.to_vec()));
+        assert_eq!(standing.shear_out(&top, DVec3::NEG_Y, scratch), None);
+        assert!(
+            scratch.inside.iter().all(|mark| !mark),
+            "grounded walk clears queued cells too"
+        );
+        let reused = standing
+            .shear_out(&patch, THROUGH, scratch)
+            .map(|(price, cells)| (price, cells.to_vec()));
+        assert_eq!(reused, alone);
+        assert!(alone.is_some());
+        assert!(
+            scratch.inside.iter().all(|mark| !mark),
+            "free walk clears its plug"
+        );
+    }
 }
 
 /// Invariant: a price reads the joints' cracks and the cells' fates as they stand at the pricing,
