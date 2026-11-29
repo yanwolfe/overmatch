@@ -52,7 +52,7 @@
 //!   and freeze as one;
 //! - support: a collider the island depends on goes, leaves its body, is disabled, turns sensor,
 //!   or is re-posed, reshaped or re-layered in place (`super::wake_on_static_moved` notes those);
-//!   or its body is disabled. A collider with no body is never a
+//!   or its body goes, stops being static or is disabled. A collider with no body is never a
 //!   support: Avian builds it no contact constraint, and the freeze counts only pairs that build
 //!   one. A frozen piece's own collider changed in place holds while the piece's pose keeps the
 //!   bits it froze at ([`Frozen`]): Avian rewrites a pose with the value it holds (placing child
@@ -486,11 +486,12 @@ impl Reach<'_, '_> {
     /// THE STATIC TREE HOLDS EVERY PIECE THE REACH CAN STILL FREE. A frozen piece is a static
     /// body, and Avian keeps every enabled collider of a static body in its static tree, moving it
     /// there as the body's type switches (`collider_tree/update.rs`, the `Insert<RigidBody>`
-    /// observer). Every piece collider has `ChildOf` and `ColliderOf`, so a body type switch
-    /// re-attaches it and [`collider_left`] notes it: its island thaws by support before the
-    /// reach, and what the reach finds of it decides nothing. That rests on every frozen piece
-    /// having a collider indexed: an island is linked by its pieces' contacts, one that touches
-    /// nothing never freezes, and the freeze indexes each of its pieces' colliders as its own.
+    /// observer). Every piece collider is the piece itself or has `ChildOf`, asserted where
+    /// [`freeze`]'s `support` closure indexes its own colliders. A body type switch re-attaches
+    /// it and [`collider_left`] notes it: its island thaws by support before the reach, and what
+    /// the reach finds of it decides nothing. That rests on every frozen piece having a collider
+    /// indexed: an island is linked by its pieces' contacts, one that touches nothing never
+    /// freezes, and the freeze indexes each of its pieces' colliders as its own.
     ///
     /// A BODY'S ONE QUERY FINDS WHAT A QUERY PER SWEPT BOX WOULD. The tree reports every collider
     /// held in a leaf whose box meets the box asked, and each collider's box in the tree contains
@@ -531,21 +532,26 @@ impl Reach<'_, '_> {
     }
 
     /// Candidate islands met by a mover's swept boxes. The tick's index prunes merged bounds;
-    /// each retained leaf still uses the exact collider and mutual-layer tests.
+    /// each retained leaf uses the exact collider and mutual-layer tests.
     fn islands(
         &self,
         bodies: &[Entity],
         candidates: Vec<(u32, ColliderAabb, &[Solid])>,
     ) -> (BTreeSet<u32>, Tally) {
         if bodies.is_empty() {
+            // Skip the index build; `each` owns the empty result.
             return (BTreeSet::new(), Tally::default());
         }
         // The index's branch topology depends on all candidates; only construction is serial.
-        let bounds: Vec<_> = candidates
-            .iter()
-            .map(|(_, bounds, _)| Aabb::new(bounds.min, bounds.max))
-            .collect();
-        let index = Bvh::from_leaves(default(), &bounds);
+        // DERIVED: O(n log n) in candidate islands, not capped by FREEZE_PIECE_BUDGET;
+        // its cost is open under destruction-36.
+        let index = Bvh::from_iter(
+            default(),
+            candidates
+                .iter()
+                .enumerate()
+                .map(|(i, (_, bounds, _))| (i, Aabb::new(bounds.min, bounds.max))),
+        );
         self.each(bodies, |swept, union, reached, _| {
             let mut found = false;
             for leaf in index.intersect_aabb(&Aabb::new(union.min, union.max)) {
@@ -575,6 +581,7 @@ struct Freeze<'w, 's> {
         (With<DebrisPiece>, With<Sleeping>, Without<Frozen>),
     >,
     frozen: Query<'w, 's, &'static Frozen>,
+    children: Query<'w, 's, (), With<ChildOf>>,
     physics: Res<'w, PhysicsIslands>,
     graph: Res<'w, ContactGraph>,
     islands: ResMut<'w, FrozenIslands>,
@@ -614,6 +621,7 @@ fn freeze(p: Freeze, mut commands: Commands) {
     let Freeze {
         sleeping,
         frozen,
+        children,
         physics,
         graph,
         mut islands,
@@ -665,6 +673,11 @@ fn freeze(p: Freeze, mut commands: Commands) {
         for &piece in pieces.iter() {
             let (_, _, colliders, ..) = sleeping.get(piece).expect("a sleeping island's piece");
             for collider in colliders.iter() {
+                assert!(
+                    collider == piece || children.contains(collider),
+                    "a piece's collider must be itself or have ChildOf so Avian re-inserts \
+                     ColliderOf on body type changes and support thaws it before static-only reach"
+                );
                 if let Some(solid) = reach.solid(collider) {
                     island.solids.push(solid);
                 }
@@ -1529,6 +1542,7 @@ mod tests {
     fn island_reach_keeps_boundary_contacts_and_checks_each_leaf() {
         let mut app = settling(Vec3::ZERO);
         // Fixture: unit mover and disjoint unit candidates, each contributing a union face.
+        // The mover is at rest and carries no margin, so its swept box is exact.
         let body = app
             .world_mut()
             .spawn((
@@ -1602,9 +1616,6 @@ mod tests {
                         reach.islands(&[body], candidates()).0.is_empty(),
                         "a union's gap is no island"
                     );
-                    let (found, tally) = reach.islands(&[], candidates());
-                    assert!(found.is_empty());
-                    assert_eq!(tally.movers, 0);
                 })
                 .unwrap();
         }

@@ -291,10 +291,9 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
 }
 
 /// Invariant: a price does not depend on the pricings before it, a grounded one included,
-/// whose walk ends early. Relied on by
-/// `breakage::bounded`, which reuses scratch across ticks and differently sized owners. Mutant:
-/// a grounded walk's marks left set (the next plug reads those cells as its own and skips their
-/// boundary joints).
+/// whose walk ends early. Relied on by `breakage::bounded`, which reuses scratch across ticks
+/// and differently sized owners. Mutant: a grounded walk's marks left set (the next plug reads
+/// those cells as its own and skips their boundary joints).
 #[test]
 fn a_price_does_not_depend_on_the_pricings_before_it() {
     let scratch = &mut Scratch::default();

@@ -154,7 +154,8 @@ impl std::fmt::Debug for Built {
 }
 
 /// One worker's reusable walk storage. DERIVED: once marks cover an owner's chunks, a walk
-/// costs its plug; it clears every mark it sets, even on a grounded exit.
+/// costs its plug; it clears every mark it sets, even on a grounded exit. Borrowed only around
+/// pricing that dispatches nothing; a waiting pool thread runs other tasks.
 #[derive(Default)]
 pub(crate) struct Scratch {
     /// Per chunk: in the plug being walked. All false between walks.
@@ -178,7 +179,7 @@ impl Scratch {
         };
         assert!(
             !leaves.is_empty(),
-            "a priced way left its plug in scratch so the caller can free the cells it priced"
+            "a priced way's plug holds its pressed cells, and connected yields no empty block"
         );
         leaves
     }
@@ -501,9 +502,9 @@ impl Standing<'_> {
 
     /// What `pressed` hold against being shed sideways by a push `along`, leaving the ordered
     /// plug in scratch: the cheapest ungrounded direction along a pressed cell's face that the
-    /// push slides along. The joints the push closes rub under
-    /// the push itself, at their area-weighted friction (the push bears on them evenly), which
-    /// raises the price (the StandIn below). `None` when no side is open.
+    /// push slides along. The joints the push closes rub under the push itself, at their
+    /// area-weighted friction (the push bears on them evenly), which raises the price (the
+    /// StandIn below). `None` when no side is open.
     pub(crate) fn shed(
         &self,
         pressed: &[usize],
