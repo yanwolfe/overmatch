@@ -6,5 +6,5 @@
 // 8 m along +x from lane 0. Fixture data of the shot and pen cam runners (`scripts/shot/`,
 // `scripts/perf/run-pencam-cost.sh`), not of any tank.
 (
-    spawn_pose: (at: (680.0, -520.0), rot: (0.0, 0.0, 0.0, 1.0)),
+    spawn_poses: [(at: (680.0, -520.0), rot: (0.0, 0.0, 0.0, 1.0))],
 )
