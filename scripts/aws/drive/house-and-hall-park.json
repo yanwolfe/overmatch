@@ -1,0 +1,18 @@
+{
+  "what": "two tanks at a held 15 km/h, one through the village house's long wall (ram-house-face), one through the hall's long wall (ram-hall-wall), from equal 43 m run-ups, on over open ground until 28 s of driving, then braked to a stop and parked with no demand to the end",
+  "clients": 2,
+  "bots": 0,
+  "server_script": "(server_drives: true, drive: Park(throttle_ticks: 1792, hold_m_s: 4.17), aim: Sweep(radius_m: 800, rate_rad_s: 1.28), spawn_poses: [(at: (107.833, -314.245), rot: (0.000000, 0.833028, 0.000000, -0.553232)), (at: (-402.840, 189.015), rot: (0.000000, 0.173648, 0.000000, -0.984808))])",
+  "client_script": "(ticks: {ticks}, drive: Park(throttle_ticks: 1792, hold_m_s: 4.17), aim: Sweep(radius_m: 800, rate_rad_s: 1.28))",
+  "events": [
+    {
+      "at_s": 1000000.0,
+      "instances": [
+        "house_0046",
+        "village_hall_0001"
+      ]
+    }
+  ],
+  "expect_falls": true,
+  "observe_s": 100
+}

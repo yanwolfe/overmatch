@@ -5,8 +5,9 @@
 //! [`Script`], whose struct docs are the grammar's one home. On a client it selects the scripted
 //! client (`net::client::run`: GPU-less unless `OVERMATCH_WINDOW` names a window,
 //! `crate::run_window`), which plays the script against the server and exits once it has; the
-//! dedicated server reads the same variable for [`Script::spawn_pose`]. `scripts/harness/idle.ron`
-//! is a worked script, checked by a test.
+//! dedicated server reads the same variable for [`Script::spawn_poses`] and, under
+//! [`Script::server_drives`], plays the drive itself. `scripts/harness/idle.ron` is a worked
+//! script, checked by a test.
 //!
 //! The other levers stay variables. Flags accept `1/true/on/yes` or `0/false/off/no/empty`,
 //! case-insensitively. Text levers treat empty, zero, false and off as disabled. Numbers preserve
@@ -64,8 +65,9 @@ const VARIABLE: &str = "OVERMATCH_HARNESS";
 /// A scripted session, read from the file [`VARIABLE`] names. Every field is optional; a missing
 /// file, a RON or serde error, an unknown field or a value outside its field's domain fails the
 /// boot naming the file and the field (ADR-0011). Optional fields may be written bare
-/// (`ticks: 256`) or as `Some(…)`. The client ignores [`Script::spawn_pose`]; the server reads
-/// nothing else.
+/// (`ticks: 256`) or as `Some(…)`. The client ignores [`Script::spawn_poses`] and
+/// [`Script::server_drives`]; the server reads those two and, when it drives, `drive`, `aim` and
+/// `range_m`.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Script {
@@ -90,9 +92,17 @@ pub(crate) struct Script {
     /// Exclusive end of a Fire workload's triggers; later ticks keep aiming with no demand.
     /// Shot runners use this quiet part of the capture to observe delivery and cursor playback.
     pub(crate) fire_until: Option<u32>,
-    /// The server's spawned tank starts at this point and turn instead of a map point
-    /// ([`SpawnPose`]).
-    pub(crate) spawn_pose: Option<SpawnPose>,
+    /// The server's spawned tanks start at these points and turns instead of map points
+    /// ([`SpawnPose`]): the link in lane `k` takes pose `k`, and each lane past the list stands
+    /// one lane step further about the last pose, so one pose serves any number of tanks.
+    pub(crate) spawn_poses: Vec<SpawnPose>,
+    /// The server plays `drive` and `aim` on every player's tank itself, in place of that link's
+    /// command ([`drive_from_server`]): tick `t`'s command is then a function of the tick count
+    /// and the server's own state, where a client's arrives when its link delivers it and holds a
+    /// speed it read some ticks late. Two runs of one script on one build then step one world;
+    /// a client-driven pair does not (`.agents/scratch/hosted-reprice-2026-11-30.md`). Wants a
+    /// pose per tank and a drive that never fires. Default false.
+    pub(crate) server_drives: bool,
     /// [`Drive::Arc`]'s ticks at full throttle after the lead. This field, [`Self::arc_steer`] and
     /// [`Self::straight_ticks`] belong to their courses, not to the grammar: no script sets them.
     #[serde(skip)]
@@ -115,7 +125,8 @@ impl Default for Script {
             fire_tick: 300,
             fire_interval: 256,
             fire_until: None,
-            spawn_pose: None,
+            spawn_poses: Vec::new(),
+            server_drives: false,
             arc_ticks: 256,
             arc_steer: 0.3,
             straight_ticks: 960,
@@ -147,10 +158,22 @@ pub(crate) enum Drive {
     /// The same run, then the service brake until the hull is stopped, then no demand: the tank
     /// parks where the run ended (`scripts/perf/pile_park.py`). Zero demand alone parks only a
     /// tank released under first gear's idle speed (`track::transmission`); a faster one keeps
-    /// rolling in gear. Never fires.
-    Park { throttle_ticks: u32 },
+    /// rolling in gear. `hold_m_s` holds the run's speed as [`Drive::Ram`]'s does. Never fires.
+    Park {
+        throttle_ticks: u32,
+        hold_m_s: Option<f32>,
+    },
+    /// The same lead, then out and back to the script's end, holding `hold_m_s` as [`Drive::Ram`]
+    /// does: forward until the hull stands `reach_m` from where the lead left it, in reverse until
+    /// it is back there ([`SHUTTLE_HOME_M`]), and again, so the hull passes over the same ground
+    /// on every leg, as a tank working back and forth through a breach does
+    /// (`scripts/aws/drive/`). Legs turn on the hull's replicated place, never on time: reverse
+    /// gears are slower than forward ones, and timed legs walk the hull forward. A return leg
+    /// opens on a forward hull, so its demand first stops the hull and then drives it backward,
+    /// as a player holding reverse sees. Never fires.
+    Shuttle { reach_m: f32, hold_m_s: f32 },
     /// Never drive, never fire: the tank sits on whatever contact it settled onto (with
-    /// `spawn_pose`, a chosen patch of ground), with no drive input perturbing it.
+    /// `spawn_poses`, a chosen patch of ground), with no drive input perturbing it.
     Idle,
     /// The same lead, then a neutral turn to the script's end: no throttle, `steer` in `-1..=1`
     /// and nonzero. Never fires. A remote hull turning under a turret that holds a [`Aim::World`]
@@ -217,7 +240,7 @@ impl TryFrom<AuthoredSpawnPose> for SpawnPose {
         let rot = Vec4::from(raw.rot);
         if !at.is_finite() || !rot.is_finite() || rot.abs().max_element() == 0.0 {
             return Err(ScriptError::Invalid {
-                field: "spawn_pose",
+                field: "spawn_poses",
                 problem: "use a finite point and a finite nonzero rotation",
             });
         }
@@ -292,7 +315,7 @@ impl Script {
     }
 
     fn validate(&self) -> Result<(), ScriptError> {
-        if let Drive::Ram { throttle_ticks, .. } | Drive::Park { throttle_ticks } = self.drive
+        if let Drive::Ram { throttle_ticks, .. } | Drive::Park { throttle_ticks, .. } = self.drive
             && (throttle_ticks == 0 || throttle_ticks > u32::MAX - RUN_LEAD)
         {
             return Err(ScriptError::Invalid {
@@ -303,6 +326,10 @@ impl Script {
         if let Drive::Ram {
             hold_m_s: Some(hold),
             ..
+        }
+        | Drive::Park {
+            hold_m_s: Some(hold),
+            ..
         } = self.drive
             && !(hold.is_finite() && hold > 0.0)
         {
@@ -310,6 +337,20 @@ impl Script {
                 field: "drive.hold_m_s",
                 problem: "None for full throttle, or a finite positive speed to hold",
             });
+        }
+        if let Drive::Shuttle { reach_m, hold_m_s } = self.drive {
+            if !(reach_m.is_finite() && reach_m > 2.0 * SHUTTLE_HOME_M) {
+                return Err(ScriptError::Invalid {
+                    field: "drive.reach_m",
+                    problem: "a finite reach of more than two metres",
+                });
+            }
+            if !(hold_m_s.is_finite() && hold_m_s > 0.0) {
+                return Err(ScriptError::Invalid {
+                    field: "drive.hold_m_s",
+                    problem: "a finite positive speed to hold",
+                });
+            }
         }
         if let Drive::Fire {
             primary: false,
@@ -384,6 +425,18 @@ impl Script {
                 problem: "use a finite positive range",
             });
         }
+        if self.server_drives
+            && (self.spawn_poses.is_empty()
+                || matches!(
+                    self.drive,
+                    Drive::Arc | Drive::Straight | Drive::Fire { .. }
+                ))
+        {
+            return Err(ScriptError::Invalid {
+                field: "server_drives",
+                problem: "a spawn pose per tank and a drive that never fires",
+            });
+        }
         Ok(())
     }
 }
@@ -427,6 +480,8 @@ pub(crate) struct SimulateInput {
     primary_cleared: bool,
     /// [`Drive::Park`] has seen its hull stopped, and demands nothing from then on.
     parked: bool,
+    /// [`Drive::Shuttle`]'s leg; none before the lead's end has given the hull a place.
+    shuttle: Option<Shuttle>,
     clock: ScriptClock,
     start: crate::cost::WorkloadStart,
 }
@@ -442,6 +497,20 @@ pub(crate) struct SimulateInput {
 /// window from it and `collapse.py` bounds a ram's throttle by it, both through
 /// `collapse.run_lead_ticks`, which reads this declaration.
 const RUN_LEAD: u32 = 256;
+
+/// Resolution: how near its start a returning [`Drive::Shuttle`] hull turns forward again, m. It
+/// also bounds how far past its nearest point a return leg runs before turning, so a hull that
+/// drifted off its line still turns. Under a hull's length; a smaller one asks the reverse leg to
+/// find a point a drifting hull misses.
+const SHUTTLE_HOME_M: f32 = 1.0;
+
+/// A [`Drive::Shuttle`] hull's leg about `origin`, the hull's place at the lead's end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shuttle {
+    origin: Vec3,
+    /// The return leg and the nearest the hull has come to `origin` on it, m; none on the way out.
+    returning: Option<f32>,
+}
 
 /// Resolution: the speed band under a held speed across which [`Drive::Ram`]'s demand falls from
 /// full to none, m/s. The driver reads replicated speed, a few ticks old; a narrower band hunts
@@ -485,10 +554,12 @@ impl SimulateInput {
         let (throttle_ticks, steer) = match script.drive {
             Drive::Arc => (script.arc_ticks, script.arc_steer),
             Drive::Straight => (script.straight_ticks, 0.0),
-            Drive::Ram { throttle_ticks, .. } | Drive::Park { throttle_ticks } => {
+            Drive::Ram { throttle_ticks, .. } | Drive::Park { throttle_ticks, .. } => {
                 (throttle_ticks, 0.0)
             }
-            Drive::Idle | Drive::Fire { .. } | Drive::Pivot { .. } => (0, 0.0),
+            Drive::Idle | Drive::Fire { .. } | Drive::Pivot { .. } | Drive::Shuttle { .. } => {
+                (0, 0.0)
+            }
         };
         Self {
             ticks: 0,
@@ -504,6 +575,7 @@ impl SimulateInput {
             primary_next: u64::from(script.fire_tick),
             primary_cleared: true,
             parked: false,
+            shuttle: None,
             start: crate::cost::WorkloadStart::from_env(),
             clock: ScriptClock::AwaitingSlot {
                 deadline: WATCHDOG_SLACK,
@@ -618,6 +690,7 @@ pub(crate) fn buffer_input(
         Query<
             (
                 Option<&avian3d::prelude::LinearVelocity>,
+                Option<&avian3d::prelude::Position>,
                 Option<&crate::CombatantId>,
                 Option<(&crate::tank::Rig, &crate::tank::WeaponGate)>,
             ),
@@ -628,7 +701,7 @@ pub(crate) fn buffer_input(
     mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     use bevy::ecs::query::QuerySingleError;
-    let (velocity, combatant, primary) = match slots.single() {
+    let (velocity, position, combatant, primary) = match slots.single() {
         Ok(slot) => slot,
         // Before tank replication (or between lives), there is no local input slot.
         Err(QuerySingleError::NoEntities(_)) => return,
@@ -681,6 +754,7 @@ pub(crate) fn buffer_input(
             .expect("weapon and gate slots are built together at spawn")
             .is_ready()
     });
+    sim.turn(t, position.map(|position| position.0));
     sim.write(t, ready, &mut state.command);
     let speed = velocity.map(|v| v.length());
     sim.hold(speed, &mut state.command);
@@ -715,6 +789,10 @@ impl SimulateInput {
         let driving = (RUN_LEAD..RUN_LEAD + self.throttle_ticks).contains(&t);
         (command.throttle, command.steer) = match self.drive {
             Drive::Pivot { steer } if t >= RUN_LEAD => (0.0, steer),
+            Drive::Shuttle { .. } if t >= RUN_LEAD => {
+                let returning = self.shuttle.is_some_and(|leg| leg.returning.is_some());
+                (if returning { -1.0 } else { 1.0 }, 0.0)
+            }
             _ if driving => (1.0, self.steer),
             _ => (0.0, 0.0),
         };
@@ -728,19 +806,49 @@ impl SimulateInput {
             ),
             Drive::Arc | Drive::Straight => (t == self.fire_tick, false),
             // A recoil impulse would disturb the resting contact under study.
-            Drive::Idle | Drive::Ram { .. } | Drive::Park { .. } | Drive::Pivot { .. } => {
-                (false, false)
-            }
+            Drive::Idle
+            | Drive::Ram { .. }
+            | Drive::Park { .. }
+            | Drive::Pivot { .. }
+            | Drive::Shuttle { .. } => (false, false),
         };
     }
 
-    /// A ram holding a speed scales its run's demand by how far `speed` lies under it
-    /// ([`Drive::Ram`]). No replicated velocity yet is no reading, and the demand stays whole.
+    /// A shuttle's leg from the hull's replicated place `at` ([`Drive::Shuttle`]), before `write`
+    /// reads it. No place yet is no reading, and the leg stays as it was.
+    fn turn(&mut self, t: u32, at: Option<Vec3>) {
+        let Drive::Shuttle { reach_m, .. } = self.drive else {
+            return;
+        };
+        let Some(at) = at.filter(|_| t >= RUN_LEAD) else {
+            return;
+        };
+        let leg = self.shuttle.get_or_insert(Shuttle {
+            origin: at,
+            returning: None,
+        });
+        let away = at.distance(leg.origin);
+        leg.returning = match leg.returning {
+            None => (away >= reach_m).then_some(away),
+            Some(nearest) if away <= SHUTTLE_HOME_M || away > nearest + SHUTTLE_HOME_M => None,
+            Some(nearest) => Some(nearest.min(away)),
+        };
+    }
+
+    /// A drive holding a speed scales its demand by how far `speed` lies under it
+    /// ([`Drive::Ram`], [`Drive::Park`], [`Drive::Shuttle`]). No replicated velocity yet is no reading, and the
+    /// demand stays whole. `speed` has no direction, so a leg that opens against the hull's motion
+    /// brakes on what the band leaves of its demand until the hull has slowed.
     fn hold(&self, speed: Option<f32>, command: &mut TankCommand) {
         if let Drive::Ram {
             hold_m_s: Some(hold),
             ..
-        } = self.drive
+        }
+        | Drive::Park {
+            hold_m_s: Some(hold),
+            ..
+        }
+        | Drive::Shuttle { hold_m_s: hold, .. } = self.drive
             && let Some(speed) = speed
         {
             command.throttle *= ((hold - speed) / HOLD_BAND_M_S).clamp(0.0, 1.0);
@@ -753,7 +861,7 @@ impl SimulateInput {
     /// `assets/driving/actuation.ron::reversal_hold_s`, the gearbox selects reverse and the
     /// same demand drives backward, exactly as a player holding reverse would see.
     fn stop(&mut self, t: u32, speed: Option<f32>, command: &mut TankCommand) {
-        let Drive::Park { throttle_ticks } = self.drive else {
+        let Drive::Park { throttle_ticks, .. } = self.drive else {
             return;
         };
         if self.parked || t < throttle_ticks + RUN_LEAD {
@@ -766,6 +874,80 @@ impl SimulateInput {
             self.parked = true;
         }
     }
+}
+
+/// The server's play of its script ([`Script::server_drives`]), after the input bridge has staged
+/// each link's command and before the Battle's hold. Tick zero is the first combat tick on which
+/// every pose's tank stands, the tick `net::loadtest` opens its recorder on; until then every
+/// player's tank is held, so no client's own script moves a tank while another still connects.
+fn drive_from_server(
+    script: Res<ServerDrive>,
+    mut tick: Local<Option<u32>>,
+    mut drivers: Local<bevy::platform::collections::HashMap<Entity, SimulateInput>>,
+    battles: Query<&BattleState>,
+    mut tanks: Query<
+        (
+            Entity,
+            &avian3d::prelude::LinearVelocity,
+            &avian3d::prelude::Position,
+            &mut TankCommand,
+            &mut crate::command::ParsedTankCommand,
+        ),
+        With<lightyear::prelude::ControlledBy>,
+    >,
+) {
+    use crate::command::ParsedTankCommand;
+    let script = &script.0;
+    let combat = battles
+        .single()
+        .expect("server startup spawns exactly one Battle with its scoreboard")
+        .is_combat();
+    if tick.is_none() && combat && tanks.iter().count() == script.spawn_poses.len() {
+        *tick = Some(0);
+    }
+    // Not every tank stands in combat yet: a state of the run, not a failure.
+    let Some(t) = tick.as_mut() else {
+        for (.., mut raw, mut parsed) in &mut tanks {
+            *parsed = ParsedTankCommand::hold();
+            *raw = parsed.command();
+        }
+        return;
+    };
+    for (tank, velocity, position, mut raw, mut parsed) in &mut tanks {
+        let sim = drivers
+            .entry(tank)
+            .or_insert_with(|| SimulateInput::new(script));
+        let mut command = TankCommand::default();
+        let speed = Some(velocity.length());
+        sim.turn(*t, Some(position.0));
+        sim.write(*t, false, &mut command);
+        sim.hold(speed, &mut command);
+        sim.stop(*t, speed, &mut command);
+        *parsed = ParsedTankCommand::try_from(command)
+            .expect("a validated script's drive and aim are inside the command's domain");
+        *raw = parsed.command();
+    }
+    *t += 1;
+}
+
+/// The script [`drive_from_server`] plays.
+#[derive(Resource)]
+struct ServerDrive(Script);
+
+/// Installs [`drive_from_server`] when this server's script asks for it.
+pub(crate) fn install_server_drive(app: &mut App) {
+    if let Some(script) = script().filter(|script| script.server_drives) {
+        mount_server_drive(app, script.clone());
+    }
+}
+
+fn mount_server_drive(app: &mut App, script: Script) {
+    app.insert_resource(ServerDrive(script)).add_systems(
+        FixedUpdate,
+        drive_from_server
+            .after(super::input_arrival::InputBridge)
+            .before(crate::command::HoldCommands),
+    );
 }
 
 /// Exit once the released script has played out; separately bound startup and execution.
@@ -1110,12 +1292,16 @@ fn seeded_delay_ms(seed: u64, packet_index: u64, latency_ms: u64, jitter_ms: u64
     delay_ms.clamp(0, i128::from(u64::MAX)) as u64
 }
 
-/// The server's spawn-point override ([`Script::spawn_pose`]), applied in `spawn_pending_tanks`;
-/// `None` without a script or a pose.
-pub(crate) fn spawn_pose() -> Option<(Vec2, Quat)> {
-    let SpawnPose { at, rot } = script()?.spawn_pose?;
-    info!("server: harness spawn point at={at:?} rot={rot:?}");
-    Some((at, rot))
+/// The server's spawn-point overrides ([`Script::spawn_poses`]), each a point and a turn, applied
+/// where players spawn (`net::server`, `lane_pose`); empty without a script or a pose.
+pub(crate) fn spawn_poses() -> Vec<(Vec2, Quat)> {
+    script().map_or_else(Vec::new, |script| {
+        script
+            .spawn_poses
+            .iter()
+            .map(|&SpawnPose { at, rot }| (at, rot))
+            .collect()
+    })
 }
 
 #[cfg(test)]
@@ -1212,7 +1398,8 @@ mod tests {
     #[test]
     fn park_runs_then_brakes_to_a_stop_and_then_demands_nothing() {
         use crate::track::transmission::park_engage_speed;
-        let script = super::Script::parse("(drive: Park(throttle_ticks: 100))").unwrap();
+        let script =
+            super::Script::parse("(drive: Park(throttle_ticks: 100, hold_m_s: None))").unwrap();
         let mut sim = super::SimulateInput::new(&script);
         let (moving, stopped) = (
             Some(2.0 * park_engage_speed()),
@@ -1235,6 +1422,40 @@ mod tests {
         assert_eq!(at(run + 103, moving), 0.0);
     }
 
+    /// A SHUTTLE TURNS ON THE HULL'S PLACE, UNDER ITS HELD SPEED: the hosted pricing workloads
+    /// (`scripts/aws/drive/`) count on the hull returning over the ground of its first leg, which
+    /// timed legs do not give (reverse is slower), on a return that still turns when the hull has
+    /// drifted wide of its start, and on a demand that falls to none at the held speed either
+    /// way. Fixture reach, places and speeds; the band and the home distance are the driver's.
+    #[test]
+    fn a_shuttle_turns_at_its_reach_and_at_its_start() {
+        let script =
+            super::Script::parse("(drive: Shuttle(reach_m: 20.0, hold_m_s: 4.0))").unwrap();
+        let mut sim = super::SimulateInput::new(&script);
+        let mut at = |tick, along: f32, wide: f32, speed| {
+            let mut command = crate::command::TankCommand::default();
+            sim.turn(tick, Some(Vec3::new(wide, 0.0, -along)));
+            sim.write(tick, true, &mut command);
+            sim.hold(Some(speed), &mut command);
+            assert!(!command.fire_primary && !command.fire_secondary);
+            (command.throttle, command.steer)
+        };
+        let (run, band, home) = (super::RUN_LEAD, super::HOLD_BAND_M_S, super::SHUTTLE_HOME_M);
+        assert_eq!(at(run - 1, 5.0, 0.0, 0.0), (0.0, 0.0));
+        // The lead's end is the start: the hull stood 5 m along, so it turns 25 m along.
+        assert_eq!(at(run, 5.0, 0.0, 0.0), (1.0, 0.0));
+        assert_eq!(at(run + 1, 24.9, 0.0, 4.0), (0.0, 0.0));
+        assert_eq!(at(run + 2, 25.0, 0.0, 4.0 - 0.5 * band), (-0.5, 0.0));
+        assert_eq!(at(run + 3, 5.0 + 1.5 * home, 0.0, 0.0), (-1.0, 0.0));
+        assert_eq!(at(run + 4, 5.0 + home, 0.0, 0.0), (1.0, 0.0));
+        // A return that passes wide of the start turns once it is a home distance past its
+        // nearest point.
+        assert_eq!(at(run + 5, 25.0, 0.0, 0.0), (-1.0, 0.0));
+        assert_eq!(at(run + 6, 5.0, 3.0, 0.0), (-1.0, 0.0));
+        assert_eq!(at(run + 7, 4.0, 3.0, 0.0), (-1.0, 0.0));
+        assert_eq!(at(run + 8, 0.0, 3.0, 0.0), (1.0, 0.0));
+    }
+
     use core::time::Duration;
 
     use lightyear::core::time::Instant;
@@ -1247,6 +1468,77 @@ mod tests {
     };
     use crate::command::{AimIntent, TankCommand};
 
+    /// A SERVER-DRIVEN SCRIPT OWNS EVERY PLAYER TANK'S COMMAND, FROM THE TICK ALL OF THEM STAND:
+    /// the hosted pricing (`scripts/aws/drive/`) pairs two runs tick by tick, which holds only
+    /// while no link's command reaches a tank and no tank moves before the last one stands. A
+    /// mutant that leaves the link's command in place, or counts ticks from the first tank, steps
+    /// a different world each run.
+    #[test]
+    fn a_server_driven_script_replaces_each_links_command_once_every_tank_stands() {
+        use crate::command::ParsedTankCommand;
+        use bevy::prelude::*;
+        // FIXTURE: a link's own command, written where the input bridge writes it.
+        fn link_command(mut tanks: Query<(&mut TankCommand, &mut ParsedTankCommand)>) {
+            for (mut raw, mut parsed) in &mut tanks {
+                raw.throttle = -1.0;
+                *parsed = ParsedTankCommand::try_from(*raw).expect("a finite fixture command");
+            }
+        }
+        let script = Script::parse(
+            "(server_drives: true, drive: Ram(throttle_ticks: 8, hold_m_s: None),              spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (50, 0), rot: (0, 0, 0, 1))])",
+        )
+        .unwrap();
+        let mut app = App::new();
+        super::mount_server_drive(&mut app, script);
+        app.add_systems(
+            FixedUpdate,
+            link_command.in_set(super::super::input_arrival::InputBridge),
+        );
+        app.world_mut()
+            .spawn(super::super::battle::BattleState::combat_fixture());
+        let tank = |app: &mut App| {
+            let owner = app.world_mut().spawn_empty().id();
+            app.world_mut()
+                .spawn((
+                    TankCommand::default(),
+                    ParsedTankCommand::hold(),
+                    avian3d::prelude::LinearVelocity::ZERO,
+                    avian3d::prelude::Position::default(),
+                    lightyear::prelude::ControlledBy {
+                        owner,
+                        lifetime: Default::default(),
+                    },
+                ))
+                .id()
+        };
+        let first = tank(&mut app);
+        // Longer than the lead: a count from the first tank would have it driving by now.
+        for _ in 0..=RUN_LEAD {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let parsed = *app.world().get::<ParsedTankCommand>(first).unwrap();
+        assert!(parsed.held() && parsed.command().throttle == 0.0);
+        let second = tank(&mut app);
+        for _ in 0..RUN_LEAD {
+            app.world_mut().run_schedule(FixedUpdate);
+            for tank in [first, second] {
+                let parsed = *app.world().get::<ParsedTankCommand>(tank).unwrap();
+                assert!(!parsed.held() && parsed.command().throttle == 0.0);
+            }
+        }
+        app.world_mut().run_schedule(FixedUpdate);
+        for tank in [first, second] {
+            assert_eq!(app.world().get::<TankCommand>(tank).unwrap().throttle, 1.0);
+        }
+        for refused in [
+            "(server_drives: true)",
+            "(server_drives: true, drive: Idle)",
+            "(server_drives: true, spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])",
+        ] {
+            assert!(Script::parse(refused).is_err(), "{refused}");
+        }
+    }
+
     /// EVERY FIELD OF THE GRAMMAR PARSES TO ITS OWN SLOT, bare or as `Some(…)`, and integers stand
     /// for floats: the runners write scripts by hand and from shell values (`aim: Point(($aim))`),
     /// and the client and server read each slot unchecked.
@@ -1255,7 +1547,7 @@ mod tests {
         let script = Script::parse(
             "(ticks: Some(2048), drive: Fire(primary: true, secondary: true), \
              aim: Point((8, 1.2, -2)), range_m: 12, fire_tick: 320, fire_interval: 128, fire_until: 1800, \
-             spawn_pose: (at: (149.3, 293.9), rot: (0, 0, 0, 1)))",
+             spawn_poses: [(at: (149.3, 293.9), rot: (0, 0, 0, 1))])",
         )
         .expect("a valid script");
         assert_eq!(
@@ -1271,10 +1563,10 @@ mod tests {
                 fire_tick: 320,
                 fire_interval: 128,
                 fire_until: Some(1800),
-                spawn_pose: Some(SpawnPose {
+                spawn_poses: vec![SpawnPose {
                     at: Vec2::new(149.3, 293.9),
                     rot: bevy::math::Quat::IDENTITY,
-                }),
+                }],
                 ..Script::default()
             }
         );
@@ -1307,7 +1599,7 @@ mod tests {
             (script.range_m, script.fire_tick, script.fire_interval),
             (800.0, 300, 256)
         );
-        assert_eq!((script.ticks, script.spawn_pose), (None, None));
+        assert_eq!((script.ticks, &script.spawn_poses), (None, &vec![]));
         assert_eq!(SimulateInput::new(&script).total, 600);
         let course = Script::parse("(drive: Straight)").expect("a course");
         assert_eq!(SimulateInput::new(&course).total, 1280);
@@ -1344,8 +1636,16 @@ mod tests {
             ("(drive: Pivot(steer: 1.5))", "drive.steer"),
             ("(range_m: 0.0)", "range_m"),
             (
-                "(spawn_pose: (at: (0.0, 0.0), rot: (0.0, 0.0, 0.0, 0.0)))",
-                "spawn_pose",
+                "(spawn_poses: [(at: (0.0, 0.0), rot: (0.0, 0.0, 0.0, 0.0))])",
+                "spawn_poses",
+            ),
+            (
+                "(drive: Shuttle(reach_m: 2.0, hold_m_s: 4.0))",
+                "drive.reach_m",
+            ),
+            (
+                "(drive: Shuttle(reach_m: 20.0, hold_m_s: 0.0))",
+                "drive.hold_m_s",
             ),
             ("(drive: Forward)", "Forward"),
         ] {
@@ -1363,8 +1663,9 @@ mod tests {
     #[test]
     fn spawn_rotations_are_normalized_once_without_magnitude_overflow() {
         for magnitude in ["1e30", "1e-30"] {
-            let text = format!("(spawn_pose: (at: (0, 0), rot: (0, {magnitude}, 0, {magnitude})))");
-            let pose = Script::parse(&text).unwrap().spawn_pose.unwrap();
+            let text =
+                format!("(spawn_poses: [(at: (0, 0), rot: (0, {magnitude}, 0, {magnitude}))])");
+            let pose = Script::parse(&text).unwrap().spawn_poses[0];
             assert!(pose.rot.is_normalized());
             assert!((pose.rot * Vec3::NEG_Z).distance(Vec3::NEG_X) < 1e-5);
         }
