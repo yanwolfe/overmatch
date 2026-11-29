@@ -118,6 +118,10 @@ struct Target {
 }
 
 impl Loadtest {
+    pub(super) fn tank_count(&self) -> usize {
+        self.recipe.tanks
+    }
+
     /// Admission has started the workload clock, so this tick reaches a row.
     pub(super) fn recording(&self) -> bool {
         matches!(self.state, RunState::Running { .. })

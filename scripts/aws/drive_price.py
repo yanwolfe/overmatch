@@ -6,18 +6,19 @@
 """The video game's hosted tick price while scripted tanks drive through its constructions: the
 workloads under `scripts/aws/drive/`, read from one server's `server_stats` lines. Game state only.
 
-    scripts/aws/harness.py drive --tag TAG --server-type c7a.large --client-type c7a.large \\
+    scripts/aws/harness.py drive --archives BUILD_DIR --server-type c7a.large --client-type c7a.large \\
         --workload scripts/aws/drive/house-and-hall.json          # the priced run, two machines
     scripts/aws/drive_price.py local scripts/aws/drive/house-and-hall.json --out DIR   # rehearsal
     scripts/aws/drive_price.py read scripts/aws/drive/house-and-hall.json SERVER_LOG   # a kept log
-    scripts/aws/drive_price.py pose scripts/perf/ram-house-face.json --speed-m-s 4.17 --runup-margin 4
+    scripts/aws/drive_price.py session-read HOSTED WORKLOAD --pairs after:before --heavy-awake COUNT
+    scripts/aws/drive_price.py pose scripts/perf/ram-house-face.json --speed-m-s 4.17 --runup-margin 4 --within-m-s 0.5
 
 A WORKLOAD is one JSON object (`load` owns the fields): how many scripted clients and bots, the
-server's harness script (the tanks' spawn poses, one per lane), the one script every client plays,
+server's harness script (the drive, aim and tanks' spawn poses, one per lane),
 the `OVERMATCH_LOADTEST` events, and the seconds observed. The loadtest recorder is the instrument:
 from the tick every tank stands in combat it prints a row per fixed tick, and its `targets` are
 the constructions the workload reads. A workload whose tanks do the breaking names its
-constructions in one event far past the observation (`NEVER_S`, as `pile_park.py` does), so they
+constructions in one event far past the observation (as `pile_park.py` does), so they
 are read and nothing is felled by the recorder.
 
 `pose` asks the server's own ram planner (`src/net/ram.rs`, `ram_plan`) where a hull stands to
@@ -25,6 +26,10 @@ meet a shipped pass at a held speed, and prints that pose for a workload's `serv
 
 `local` is a rehearsal on this machine: it proves a workload runs and records, and prices nothing.
 The priced run is `harness.py drive`, whose server has the hosted allocation to itself.
+`session-read` reads HOSTED/<session>/<workload>/<drive>/{results.json,ticks.json.gz}; each session
+folder must contain one host pair's runs. It joins recorded rounds, refuses different worlds, and
+reports uncertainty over host-session means. Over-budget splits describe each drive's own late
+ticks; paired cohorts are all common ticks, loaded ticks, and ticks above `--heavy-awake`.
 
 WHAT IS READ, all MEASURED by the server unless marked: the tick's wall time per row against its
 own timestep (`dt_s`), the over-budget ticks and their longest unbroken run, each row's additive
@@ -45,10 +50,10 @@ import argparse
 import base64
 import json
 import math
-import os
+import gzip
+import statistics
 import re
 import shlex
-import socket
 import subprocess
 import sys
 import time
@@ -56,10 +61,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
-from collapse import percentile, ram_parts, read_tick_samples, tick_seconds  # noqa: E402
+from collapse import percentile, ram_parts, read_tick_samples, tick_seconds
+from pile_park import local_env, port_free  # noqa: E402
 
-# An event time no observation reaches, s: the recorder reads its instances and fells none.
-NEVER_S = 1.0e6
 # The owner's mean-tick target as a share of the tick budget (the tick target the hosted server is
 # held to: mean at or under about 60 % of budget).
 MEAN_TARGET_SHARE = 0.6
@@ -93,7 +97,7 @@ def load(path: Path) -> dict:
         workload = json.loads(path.read_text())
     except (OSError, ValueError) as error:
         raise Invalid(f"{path}: {error}") from error
-    fields = {"what": str, "clients": int, "bots": int, "server_script": (str, type(None)), "client_script": str,
+    fields = {"what": str, "clients": int, "bots": int, "server_script": str,
               "events": list, "expect_falls": bool, "observe_s": int}
     if not isinstance(workload, dict) or workload.keys() != fields.keys():
         raise Invalid(f"{path}: wants exactly the fields {sorted(fields)}")
@@ -102,8 +106,10 @@ def load(path: Path) -> dict:
             raise Invalid(f"{path}: `{name}` is not {kind}")
     if workload["clients"] < 1 or workload["bots"] < 0 or workload["observe_s"] < 10 or not workload["events"]:
         raise Invalid(f"{path}: wants a client, no negative bot count, 10 s or more observed and an event")
-    if "{ticks}" not in workload["client_script"]:
-        raise Invalid(f"{path}: `client_script` leaves its length to the runner as `ticks: {{ticks}}`")
+    poses = re.search(r"\bspawn_poses\s*:\s*\[(.*?)\]", workload["server_script"], re.S)
+    if (workload["bots"] or not re.search(r"\bserver_drives\s*:\s*true\b", workload["server_script"])
+            or poses is None or len(re.findall(r"\bat\s*:", poses[1])) != workload["clients"]):
+        raise Invalid(f"{path}: server_script wants server_drives: true, one spawn pose per client and no bots")
     return workload
 
 
@@ -122,18 +128,15 @@ def targets(workload: dict) -> list[str]:
 def client_script(workload: dict, slack_s: float) -> str:
     """The client's script, long enough to outlast the observation by `slack_s`."""
     ticks = math.ceil((workload["observe_s"] + slack_s) / tick_seconds())
-    return workload["client_script"].replace("{ticks}", str(ticks))
+    return f"(ticks: {ticks}, drive: Idle)"
 
 
-def server_levers(workload: dict, script_path: str | None) -> dict[str, str]:
+def server_levers(workload: dict, script_path: str) -> dict[str, str]:
     """The server's levers for the workload, beside its bind address; `script_path` is where the
     runner put `server_script`."""
     levers = {"OVERMATCH_LOADTEST": json.dumps(recipe(workload), separators=(",", ":")),
               "OVERMATCH_BOT": str(workload["bots"]), "OVERMATCH_SERVER_STATS_S": "1"}
-    if workload["server_script"] is not None:
-        if script_path is None:
-            raise Invalid("the workload has a server script and the runner gave it no path")
-        levers["OVERMATCH_HARNESS"] = script_path
+    levers["OVERMATCH_HARNESS"] = script_path
     return levers
 
 
@@ -350,30 +353,219 @@ def render(result: dict, cores: dict | None = None) -> str:
     return "\n".join(lines)
 
 
+
+# Session reading: the host pair is the independent unit, not each round on it.
+T975 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
+        11: 2.201, 12: 2.179, 13: 2.160, 14: 2.145, 15: 2.131, 16: 2.120, 17: 2.110, 18: 2.101, 19: 2.093}
+SOLVER = ("prepare_constraints_us", "warm_start_us", "solve_constraints_us", "relax_velocities_us",
+          "apply_restitution_us", "store_impulses_us")
+
+T975.update({20: 2.086, 21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064, 25: 2.060,
+              26: 2.056, 27: 2.052, 28: 2.048, 29: 2.045, 30: 2.042})
+
+def world(tick):
+    a = tick["avian"]
+    colors = tuple(a["colors"]) if isinstance(a["colors"], list) else a["colors"]
+    return (tick["awake"], a["constraints"], a["pairs"], a["points"], a["touching_pairs"], colors)
+
+
+def brackets(tick):
+    """Additive wall brackets from `collapse.ram_parts`, with nested Avian diagnostics.
+
+    `tick`, `tick_cpu` and `avian.*` are totals or nested timers, never additive wall shares.
+    """
+    phases = {name.removesuffix("_us") for name in tick["phases_us"]}
+    parts = {("phase." if name in phases else "stage.") + name: us for name, us in ram_parts(tick).items()}
+    a = tick["avian"]
+    for name, us in a.items():
+        if name.endswith("_us"):
+            parts["avian." + name.removesuffix("_us")] = us
+    parts["avian.solver"] = sum(a[name] for name in SOLVER)
+    parts["tick"] = tick["tick_us"]
+    parts["tick_cpu"] = tick["tick_cpu_us"]
+    return parts
+
+
+def mean(values):
+    values = list(values)
+    return sum(values) / len(values)
+
+
+def unit_prices(chosen: list[dict]) -> dict:
+    """DERIVED cost per measured world quantity. A zero denominator has no unit price.
+
+    Baseline-subtracted cost is omitted: there is no authored baseline price.
+    """
+    a = [t["avian"] for t in chosen]
+    awake = sum(t["awake"] for t in chosen)
+    constraints = sum(x["constraints"] for x in a)
+    pairs = sum(x["pairs"] for x in a)
+    standing = sum(t["contacts"]["kinds"]["piece_standing"]["points"] for t in chosen)
+    return {
+        "solver_us_per_constraint": sum(sum(x[name] for name in SOLVER) for x in a) / constraints if constraints else None,
+        "narrow_us_per_pair": sum(x["narrow_phase_us"] for x in a) / pairs if pairs else None,
+        "bound_us_per_standing_point": sum(t["bound_us"] for t in chosen) / standing if standing else None,
+        "freeze_phases_us_per_awake": sum(t["phases_us"]["publication_ecs_us"] + t["phases_us"]["construction_ecs_us"]
+                                         for t in chosen) / awake if awake else None,
+        "step_phase_us_per_awake": sum(t["phases_us"]["physics_step_us"] for t in chosen) / awake if awake else None,
+    }
+
+
+def difference_interval(session_means: list[float]) -> dict:
+    """Two-sided 95% Student t interval over independent host-session means.
+
+    Above 31 sessions, t(30) is a conservative bound, stated in the result.
+    One session supplies no interval.
+    """
+    n = len(session_means)
+    center = mean(session_means)
+    half = T975[min(n - 1, 30)] * statistics.stdev(session_means) / math.sqrt(n) if n > 1 else None
+    return {"mean": center, "low": center - half if half is not None else None,
+            "high": center + half if half is not None else None, "sessions": n,
+            "unit": "host-session mean of paired round differences", "t_df": min(n - 1, 30) if n > 1 else None}
+
+
+class SessionDrive:
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.session = folder.parents[1].name
+        self.result = json.loads((folder / "results.json").read_text())
+        try:
+            self.arm, self.round = self.result["arm"], self.result["round"]
+        except KeyError as error:
+            raise Invalid(f"{folder}: results.json needs recorded arm and round; names cannot establish pairing") from error
+        if not isinstance(self.arm, str) or type(self.round) is not int or self.round < 1:
+            raise Invalid(f"{folder}: arm must be a string and round a positive integer")
+        with gzip.open(folder / "ticks.json.gz", "rt") as file:
+            lines = json.load(file)
+        self.ticks = [tick for line in lines for tick in line["ticks"]
+                      if tick["elapsed_s"] <= self.result["observe_s"]]
+        if not self.ticks or any(t["tick"] != i + 1 for i, t in enumerate(self.ticks)):
+            raise Invalid(f"{folder}: tick rows must start at one and be unbroken")
+        if len(self.ticks) < 2:
+            raise Invalid(f"{folder}: two ticks are needed to measure tick_hz")
+        self.key = (self.session, self.arm, self.round)
+
+
+def price_ticks(ticks: list[dict], heavy_awake: int) -> dict:
+    """Common-tick prices; heavy is world-defined, independent of any arm's timings."""
+    late = [t for t in ticks if t["tick_us"] > t["dt_s"] * 1e6]
+    sets = {"all": ticks, "loaded": [t for t in ticks if t["awake"] > 0],
+            "heavy": [t for t in ticks if t["awake"] >= heavy_awake], "over_budget": late}
+    out = {"ticks": len(ticks), "awake_mean": mean(t["awake"] for t in ticks),
+           "awake_peak": max(t["awake"] for t in ticks), "awake_end": ticks[-1]["awake"],
+           "cpus": sum(t["tick_cpu_us"] for t in ticks) / sum(t["tick_us"] for t in ticks),
+           "budget_us": ticks[0]["dt_s"] * 1e6,
+           "tick_hz": (len(ticks) - 1) / (ticks[-1]["elapsed_s"] - ticks[0]["elapsed_s"]),
+           "late_pct": 100 * len(late) / len(ticks), "sets": {k: len(v) for k, v in sets.items()},
+           "over_budget_parts_us": mean_parts(late) if late else {}}
+    for label, chosen in sets.items():
+        if chosen:
+            rows = [brackets(t) for t in chosen]
+            out[label] = {name: mean(row[name] for row in rows) for name in rows[0]}
+            out[label + "_unit"] = unit_prices(chosen)
+    if late:
+        # The split read: counters explain late work; CPU brackets are nested diagnostics,
+        # separate from the additive wall brackets above.
+        out["over_budget_awake"] = mean(t["awake"] for t in late)
+        out["over_budget_world"] = {name: mean(t["avian"][name] for t in late)
+                                    for name, value in late[0]["avian"].items() if type(value) in (int, float) and not name.endswith("_us")}
+        out["over_budget_cpu_us"] = {group: {name: mean(t[field][name] for t in late) for name in late[0][field]}
+                                      for group, field in (("phase", "phases_cpu_us"), ("stage", "stages_cpu_us"))}
+        out["over_budget_collector_us"] = mean(t["collector_us"] for t in late)
+    return out
+
+
+def read_session(hosted: Path, workload: str, pairs: list[tuple[str, str]], heavy_awake: int) -> dict:
+    """Read kept drives, mark arm-world strays, then assert same-world round joins."""
+    runs = [SessionDrive(p.parent) for p in sorted(hosted.glob(f"*/{workload}/*/results.json"))]
+    if not runs:
+        raise Invalid(f"no session drives for {workload}")
+    by_key = {}
+    for run in runs:
+        if run.key in by_key:
+            raise Invalid(f"duplicate session/arm/round {run.key}; use a new session folder")
+        by_key[run.key] = run
+    valid = [run for run in runs if run.result["valid"]]
+    if not valid:
+        raise Invalid("no valid drives to price")
+    n = min(len(run.ticks) for run in valid)
+    refused = {run.key: "; ".join(run.result["invalid"]) for run in runs if not run.result["valid"]}
+    fingerprints = {r.key: tuple(world(t) for t in r.ticks[:n]) for r in runs}
+    for arm in {r.arm for r in runs}:
+        members = [r for r in runs if r.arm == arm and r.key not in refused]
+        counts = {}
+        for r in members:
+            fp = fingerprints[r.key]
+            counts[fp] = counts.get(fp, 0) + 1
+        if not counts:
+            continue
+        modes = [fp for fp, count in counts.items() if count == max(counts.values())]
+        for r in members:
+            if len(modes) != 1 or fingerprints[r.key] != modes[0]:
+                refused[r.key] = "WORLD DIFFERS from arm's common world (or common world is ambiguous); refused from pairing"
+    table = {r.key: price_ticks(r.ticks[:n], heavy_awake) for r in runs}
+    comparisons = []
+    for x, y in pairs:
+        left = {(r.session, r.round): r for r in runs if r.arm == x}
+        right = {(r.session, r.round): r for r in runs if r.arm == y}
+        if left.keys() != right.keys() or not left:
+            raise Invalid(f"{x}:{y}: arms must have exactly the same recorded session/round keys")
+        differences, excluded = {}, []
+        for key, rx in left.items():
+            ry = right[key]
+            assert rx.round == ry.round and rx.session == ry.session, "pairs join on recorded round and host session"
+            if rx.key in refused or ry.key in refused or fingerprints[rx.key] != fingerprints[ry.key]:
+                excluded.append({"session": key[0], "round": key[1], "reason": "WORLD DIFFERS or invalid drive; refused"})
+                continue
+            a, b = table[rx.key], table[ry.key]
+            metrics = {"late_pct": a["late_pct"] - b["late_pct"]}
+            for label in ("all", "loaded", "heavy"):
+                if label in a and label in b:
+                    metrics.update({f"{label}.{name}": a[label][name] - b[label][name] for name in a[label]})
+                    metrics.update({f"{label}_unit.{name}": value - b[label + "_unit"][name]
+                                    for name, value in a[label + "_unit"].items()
+                                    if value is not None and b[label + "_unit"][name] is not None})
+            differences.setdefault(key[0], []).append(metrics)
+        metrics = sorted(set.intersection(*(set(row) for rows in differences.values() for row in rows))) if differences else []
+        comparisons.append({"pair": f"{x}:{y}", "excluded": excluded,
+                            "paired_rounds": sum(map(len, differences.values())),
+                            "differences": {
+                                metric: difference_interval([mean(row[metric] for row in rows) for rows in differences.values()])
+                                for metric in metrics}})
+    return {"workload": workload, "common_ticks": n, "heavy_awake_at_least": heavy_awake,
+            "interval_basis": "95% Student t over host-session means; rounds on one host pair are not independent; df capped at 30 conservatively",
+            "baseline": "baseline-subtracted unit prices omitted",
+            "over_budget": "each drive's own late ticks: diagnostic split only, excluded from paired comparisons",
+            "fingerprint": "per tick: awake, constraints, pairs, points, touching_pairs, colors",
+            "refused": [{"key": list(k), "reason": v} for k, v in refused.items()],
+            "drives": [{"key": list(k), "pairing_refused": k in refused,
+                        "observation_tick_hz": by_key[k].result["tick_hz"], **v} for k, v in table.items()],
+            "comparisons": comparisons}
+
+
+def cmd_session_read(args) -> int:
+    pairs = [tuple(pair.split(":")) for pair in args.pairs.split(",")]
+    if any(len(pair) != 2 for pair in pairs) or args.heavy_awake < 1:
+        raise Invalid("--pairs wants X:Y,... and --heavy-awake must be positive")
+    result = read_session(args.hosted, args.workload, pairs, args.heavy_awake)
+    text = json.dumps(result, indent=1)
+    print(text)
+    if args.json:
+        args.json.write_text(text + "\n")
+    return 1 if result["refused"] or any(c["excluded"] for c in result["comparisons"]) else 0
+
+
 # --------------------------------------------------------------------------------------- local
-
-
-def local_env() -> dict[str, str]:
-    """No inherited lever reaches a process; nothing takes the screen or makes a sound."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
-    env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_MUTE="1", NO_COLOR="1", BEVY_ASSET_ROOT=str(ROOT))
-    return env
-
-
-def port_free() -> None:
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.bind(("127.0.0.1", PORT))
-    except OSError as error:
-        raise Invalid(f"UDP {PORT} is taken on this machine: another local run holds it ({error})") from error
 
 
 def cmd_pose(args) -> int:
     """The planner's pose for one pass at a held speed, as a `spawn_poses` entry."""
     ram = json.loads(args.ram.read_text())
     ram.pop("contacts")
-    ram["contact"] = {"Held": {"speed_m_s": args.speed_m_s, "within_m_s": 0.5, "runup_margin": args.runup_margin}}
-    port_free()
+    ram["contact"] = {"Held": {"speed_m_s": args.speed_m_s, "within_m_s": args.within_m_s, "runup_margin": args.runup_margin}}
+    if not port_free():
+        raise Invalid(f"UDP {PORT} is taken by another local run")
     env = dict(local_env(), OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_BOT="0", OVERMATCH_SERVER_STATS_S="1",
                OVERMATCH_RAM=json.dumps(ram, separators=(",", ":")))
     server = subprocess.Popen([str(args.bin / "overmatch-server")], cwd=ROOT, env=env, stdout=subprocess.PIPE,
@@ -396,11 +588,10 @@ def cmd_local(args) -> int:
     workload = load(args.workload)
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
-    port_free()
-    script = None
-    if workload["server_script"] is not None:
-        script = out / "server.harness.ron"
-        script.write_text(workload["server_script"] + "\n")
+    if not port_free():
+        raise Invalid(f"UDP {PORT} is taken by another local run")
+    script = out / "server.harness.ron"
+    script.write_text(workload["server_script"] + "\n")
     client_ron = out / "client.harness.ron"
     client_ron.write_text(client_script(workload, 2 * LOCAL_ADMISSION_S) + "\n")
     env = local_env()
@@ -415,7 +606,7 @@ def cmd_local(args) -> int:
     server_log = out / "server.log"
     try:
         spawn("overmatch-server", server_log,
-              dict(server_levers(workload, script and str(script)), OVERMATCH_SERVER_BIND="127.0.0.1"))
+              dict(server_levers(workload, str(script)), OVERMATCH_SERVER_BIND="127.0.0.1"))
         deadline = time.monotonic() + LOCAL_ADMISSION_S
         while "listening" not in server_log.read_text(errors="replace"):
             if children[0].poll() is not None or time.monotonic() > deadline:
@@ -469,12 +660,19 @@ def main(argv: list[str] | None = None) -> int:
     pose = sub.add_parser("pose", help="the ram planner's spawn pose for a pass at a held speed")
     pose.add_argument("ram", type=Path, help="a shipped pass, scripts/perf/ram-*.json")
     pose.add_argument("--speed-m-s", type=float, required=True)
+    pose.add_argument("--within-m-s", type=float, required=True, help="planner speed tolerance, m/s")
     pose.add_argument("--runup-margin", type=float, required=True)
     pose.add_argument("--bin", **binary)
+    session = sub.add_parser("session-read", help="pair kept session drives by round, with intervals over host-session means")
+    session.add_argument("hosted", type=Path)
+    session.add_argument("workload")
+    session.add_argument("--pairs", required=True, help="X:Y,... differences X minus Y")
+    session.add_argument("--heavy-awake", type=int, required=True, help="minimum awake pieces defining heavy ticks")
+    session.add_argument("--json", type=Path)
     args = parser.parse_args(argv)
     try:
-        return {"local": cmd_local, "read": cmd_read, "pose": cmd_pose}[args.cmd](args)
-    except Invalid as error:
+        return {"local": cmd_local, "read": cmd_read, "pose": cmd_pose, "session-read": cmd_session_read}[args.cmd](args)
+    except (Invalid, OSError, ValueError, KeyError) as error:
         print(f"drive_price: {error}", file=sys.stderr)
         return 1
 

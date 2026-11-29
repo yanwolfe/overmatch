@@ -59,6 +59,13 @@ use serde::Deserialize;
 use super::battle::BattleState;
 use crate::command::{AimIntent, TankCommand};
 
+/// A scripted run must explicitly choose full throttle or a held speed in metres per second.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+pub(crate) enum DriveSpeed {
+    Full,
+    Hold(f32),
+}
+
 /// The variable that names the script file.
 const VARIABLE: &str = "OVERMATCH_HARNESS";
 
@@ -148,12 +155,13 @@ pub(crate) enum Drive {
     /// flat pad for. One primary click at `fire_tick`.
     Straight,
     /// Operator-duration straight run, used by the tracked ram recipe. Never fires. With
-    /// `hold_m_s` the driver holds that speed over the run: its demand falls from full to none
+    /// `hold_m_s: Hold(speed)` holds that speed over the run; `Full` demands full throttle.
+    /// A held demand falls from full to none
     /// across [`HOLD_BAND_M_S`] under it, read from the hull's replicated speed, so a hull a wall
     /// slows is driven back up to it as a player holding that speed would.
     Ram {
         throttle_ticks: u32,
-        hold_m_s: Option<f32>,
+        hold_m_s: DriveSpeed,
     },
     /// The same run, then the service brake until the hull is stopped, then no demand: the tank
     /// parks where the run ended (`scripts/perf/pile_park.py`). Zero demand alone parks only a
@@ -161,13 +169,13 @@ pub(crate) enum Drive {
     /// rolling in gear. `hold_m_s` holds the run's speed as [`Drive::Ram`]'s does. Never fires.
     Park {
         throttle_ticks: u32,
-        hold_m_s: Option<f32>,
+        hold_m_s: DriveSpeed,
     },
     /// The same lead, then out and back to the script's end, holding `hold_m_s` as [`Drive::Ram`]
     /// does: forward until the hull stands `reach_m` from where the lead left it, in reverse until
-    /// it is back there ([`SHUTTLE_HOME_M`]), and again, so the hull passes over the same ground
+    /// it is back there ([`SHUTTLE_ARRIVAL_M`]), and again, so the hull passes over the same ground
     /// on every leg, as a tank working back and forth through a breach does
-    /// (`scripts/aws/drive/`). Legs turn on the hull's replicated place, never on time: reverse
+    /// (`scripts/aws/drive/`). Legs turn on the authority's place, never on time: reverse
     /// gears are slower than forward ones, and timed legs walk the hull forward. A return leg
     /// opens on a forward hull, so its demand first stops the hull and then drives it backward,
     /// as a player holding reverse sees. Never fires.
@@ -257,6 +265,7 @@ impl TryFrom<AuthoredSpawnPose> for SpawnPose {
 #[derive(Debug)]
 pub(crate) enum ScriptError {
     Syntax(ron::error::SpannedError),
+    ShuttleReach,
     Invalid {
         field: &'static str,
         problem: &'static str,
@@ -266,6 +275,11 @@ impl std::fmt::Display for ScriptError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Syntax(error) => write!(f, "{error}"),
+            Self::ShuttleReach => write!(
+                f,
+                "drive.reach_m: a finite reach of more than {} metres",
+                SHUTTLE_ARRIVAL_M + SHUTTLE_OVERSHOOT_M
+            ),
             Self::Invalid { field, problem } => write!(f, "{field}: {problem}"),
         }
     }
@@ -324,26 +338,23 @@ impl Script {
             });
         }
         if let Drive::Ram {
-            hold_m_s: Some(hold),
+            hold_m_s: DriveSpeed::Hold(hold),
             ..
         }
         | Drive::Park {
-            hold_m_s: Some(hold),
+            hold_m_s: DriveSpeed::Hold(hold),
             ..
         } = self.drive
             && !(hold.is_finite() && hold > 0.0)
         {
             return Err(ScriptError::Invalid {
                 field: "drive.hold_m_s",
-                problem: "None for full throttle, or a finite positive speed to hold",
+                problem: "Full for full throttle, or Hold with a finite positive speed",
             });
         }
         if let Drive::Shuttle { reach_m, hold_m_s } = self.drive {
-            if !(reach_m.is_finite() && reach_m > 2.0 * SHUTTLE_HOME_M) {
-                return Err(ScriptError::Invalid {
-                    field: "drive.reach_m",
-                    problem: "a finite reach of more than two metres",
-                });
+            if !(reach_m.is_finite() && reach_m > SHUTTLE_ARRIVAL_M + SHUTTLE_OVERSHOOT_M) {
+                return Err(ScriptError::ShuttleReach);
             }
             if !(hold_m_s.is_finite() && hold_m_s > 0.0) {
                 return Err(ScriptError::Invalid {
@@ -351,6 +362,12 @@ impl Script {
                     problem: "a finite positive speed to hold",
                 });
             }
+        }
+        if matches!(self.drive, Drive::Shuttle { .. }) && !self.server_drives {
+            return Err(ScriptError::Invalid {
+                field: "server_drives",
+                problem: "Shuttle reads authority positions and requires server_drives: true",
+            });
         }
         if let Drive::Fire {
             primary: false,
@@ -498,11 +515,12 @@ pub(crate) struct SimulateInput {
 /// `collapse.run_lead_ticks`, which reads this declaration.
 const RUN_LEAD: u32 = 256;
 
-/// Resolution: how near its start a returning [`Drive::Shuttle`] hull turns forward again, m. It
-/// also bounds how far past its nearest point a return leg runs before turning, so a hull that
-/// drifted off its line still turns. Under a hull's length; a smaller one asks the reverse leg to
-/// find a point a drifting hull misses.
-const SHUTTLE_HOME_M: f32 = 1.0;
+/// Resolution: arrival radius, m. A returning hull may drift off the initial line; asking it
+/// to hit an exact point would prevent the next leg.
+const SHUTTLE_ARRIVAL_M: f32 = 1.0;
+/// Resolution: outward travel past the nearest return point, m, before reversing a missed
+/// arrival. Separates renewed outward motion from the return leg's small pose jitter.
+const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 
 /// A [`Drive::Shuttle`] hull's leg about `origin`, the hull's place at the lead's end.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -690,7 +708,6 @@ pub(crate) fn buffer_input(
         Query<
             (
                 Option<&avian3d::prelude::LinearVelocity>,
-                Option<&avian3d::prelude::Position>,
                 Option<&crate::CombatantId>,
                 Option<(&crate::tank::Rig, &crate::tank::WeaponGate)>,
             ),
@@ -701,7 +718,7 @@ pub(crate) fn buffer_input(
     mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     use bevy::ecs::query::QuerySingleError;
-    let (velocity, position, combatant, primary) = match slots.single() {
+    let (velocity, combatant, primary) = match slots.single() {
         Ok(slot) => slot,
         // Before tank replication (or between lives), there is no local input slot.
         Err(QuerySingleError::NoEntities(_)) => return,
@@ -754,7 +771,6 @@ pub(crate) fn buffer_input(
             .expect("weapon and gate slots are built together at spawn")
             .is_ready()
     });
-    sim.turn(t, position.map(|position| position.0));
     sim.write(t, ready, &mut state.command);
     let speed = velocity.map(|v| v.length());
     sim.hold(speed, &mut state.command);
@@ -814,7 +830,15 @@ impl SimulateInput {
         };
     }
 
-    /// A shuttle's leg from the hull's replicated place `at` ([`Drive::Shuttle`]), before `write`
+    /// Authority command order: turn the leg, write its demand, hold speed, then brake to a stop.
+    fn drive_tick(&mut self, tick: u32, at: Vec3, speed: Option<f32>, command: &mut TankCommand) {
+        self.turn(tick, Some(at));
+        self.write(tick, false, command);
+        self.hold(speed, command);
+        self.stop(tick, speed, command);
+    }
+
+    /// A shuttle's leg from the authority's place `at` ([`Drive::Shuttle`]), before `write`
     /// reads it. No place yet is no reading, and the leg stays as it was.
     fn turn(&mut self, t: u32, at: Option<Vec3>) {
         let Drive::Shuttle { reach_m, .. } = self.drive else {
@@ -830,7 +854,9 @@ impl SimulateInput {
         let away = at.distance(leg.origin);
         leg.returning = match leg.returning {
             None => (away >= reach_m).then_some(away),
-            Some(nearest) if away <= SHUTTLE_HOME_M || away > nearest + SHUTTLE_HOME_M => None,
+            Some(nearest) if away <= SHUTTLE_ARRIVAL_M || away > nearest + SHUTTLE_OVERSHOOT_M => {
+                None
+            }
             Some(nearest) => Some(nearest.min(away)),
         };
     }
@@ -841,11 +867,11 @@ impl SimulateInput {
     /// brakes on what the band leaves of its demand until the hull has slowed.
     fn hold(&self, speed: Option<f32>, command: &mut TankCommand) {
         if let Drive::Ram {
-            hold_m_s: Some(hold),
+            hold_m_s: DriveSpeed::Hold(hold),
             ..
         }
         | Drive::Park {
-            hold_m_s: Some(hold),
+            hold_m_s: DriveSpeed::Hold(hold),
             ..
         }
         | Drive::Shuttle { hold_m_s: hold, .. } = self.drive
@@ -881,9 +907,8 @@ impl SimulateInput {
 /// every pose's tank stands, the tick `net::loadtest` opens its recorder on; until then every
 /// player's tank is held, so no client's own script moves a tank while another still connects.
 fn drive_from_server(
-    script: Res<ServerDrive>,
+    mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,
-    mut drivers: Local<bevy::platform::collections::HashMap<Entity, SimulateInput>>,
     battles: Query<&BattleState>,
     mut tanks: Query<
         (
@@ -897,12 +922,12 @@ fn drive_from_server(
     >,
 ) {
     use crate::command::ParsedTankCommand;
-    let script = &script.0;
+    let ServerDrive { drivers, owners } = &mut *drive;
     let combat = battles
         .single()
         .expect("server startup spawns exactly one Battle with its scoreboard")
         .is_combat();
-    if tick.is_none() && combat && tanks.iter().count() == script.spawn_poses.len() {
+    if tick.is_none() && combat && tanks.iter().count() == drivers.len() {
         *tick = Some(0);
     }
     // Not every tank stands in combat yet: a state of the run, not a failure.
@@ -914,15 +939,14 @@ fn drive_from_server(
         return;
     };
     for (tank, velocity, position, mut raw, mut parsed) in &mut tanks {
+        let next = owners.len();
+        let index = *owners.entry(tank).or_insert(next);
         let sim = drivers
-            .entry(tank)
-            .or_insert_with(|| SimulateInput::new(script));
+            .get_mut(index)
+            .expect("the admitted player population cannot exceed its script poses");
         let mut command = TankCommand::default();
         let speed = Some(velocity.length());
-        sim.turn(*t, Some(position.0));
-        sim.write(*t, false, &mut command);
-        sim.hold(speed, &mut command);
-        sim.stop(*t, speed, &mut command);
+        sim.drive_tick(*t, position.0, speed, &mut command);
         *parsed = ParsedTankCommand::try_from(command)
             .expect("a validated script's drive and aim are inside the command's domain");
         *raw = parsed.command();
@@ -932,20 +956,54 @@ fn drive_from_server(
 
 /// The script [`drive_from_server`] plays.
 #[derive(Resource)]
-struct ServerDrive(Script);
+struct ServerDrive {
+    drivers: Vec<SimulateInput>,
+    owners: bevy::platform::collections::HashMap<Entity, usize>,
+}
 
 /// Installs [`drive_from_server`] when this server's script asks for it.
-pub(crate) fn install_server_drive(app: &mut App) {
+pub(crate) fn install_server_drive(app: &mut App, bots: u32) {
     if let Some(script) = script().filter(|script| script.server_drives) {
+        validate_server_population(
+            script.spawn_poses.len(),
+            bots,
+            app.world()
+                .get_resource::<super::loadtest::Loadtest>()
+                .map(super::loadtest::Loadtest::tank_count),
+        )
+        .unwrap_or_else(refuse_start);
         mount_server_drive(app, script.clone());
     }
 }
 
+fn validate_server_population(
+    poses: usize,
+    bots: u32,
+    recorded_tanks: Option<usize>,
+) -> Result<(), LeverError> {
+    if bots != 0 || recorded_tanks.is_some_and(|count| count != poses) {
+        return Err(LeverError::invalid(
+            VARIABLE,
+            format!("{poses} poses, {bots} bots, recorder tanks {recorded_tanks:?}"),
+            "server_drives requires no bots and one pose per OVERMATCH_LOADTEST tank",
+        ));
+    }
+    Ok(())
+}
+
 fn mount_server_drive(app: &mut App, script: Script) {
-    app.insert_resource(ServerDrive(script)).add_systems(
+    let drivers = (0..script.spawn_poses.len())
+        .map(|_| SimulateInput::new(&script))
+        .collect();
+    app.insert_resource(ServerDrive {
+        drivers,
+        owners: default(),
+    })
+    .add_systems(
         FixedUpdate,
         drive_from_server
             .after(super::input_arrival::InputBridge)
+            .after(super::server::BattleCycle)
             .before(crate::command::HoldCommands),
     );
 }
@@ -1332,7 +1390,7 @@ mod tests {
     #[test]
     fn ram_duration_and_never_fire_are_the_script_contract() {
         let script = super::Script::parse(
-            "(ticks: 1000, drive: Ram(throttle_ticks: 400, hold_m_s: None), fire_tick: 200)",
+            "(ticks: 1000, drive: Ram(throttle_ticks: 400, hold_m_s: Full), fire_tick: 200)",
         )
         .unwrap();
         let mut sim = super::SimulateInput::new(&script);
@@ -1351,9 +1409,10 @@ mod tests {
             assert!(!command.fire_primary && !command.fire_secondary);
         }
         for drive in [
-            "Ram(throttle_ticks: 0, hold_m_s: None)",
-            &format!("Ram(throttle_ticks: {}, hold_m_s: None)", u32::MAX),
-            "Ram(throttle_ticks: 400, hold_m_s: Some(0.0))",
+            "Ram(throttle_ticks: 400)",
+            "Ram(throttle_ticks: 0, hold_m_s: Full)",
+            &format!("Ram(throttle_ticks: {}, hold_m_s: Full)", u32::MAX),
+            "Ram(throttle_ticks: 400, hold_m_s: Hold(0.0))",
         ] {
             assert!(super::Script::parse(&format!("(drive: {drive})")).is_err());
         }
@@ -1368,7 +1427,7 @@ mod tests {
     fn a_held_ram_demands_less_the_nearer_its_speed() {
         let hold = 3.0; // Fixture: a held speed several bands wide.
         let script = super::Script::parse(&format!(
-            "(drive: Ram(throttle_ticks: 100, hold_m_s: Some({hold})))"
+            "(drive: Ram(throttle_ticks: 100, hold_m_s: Hold({hold})))"
         ))
         .unwrap();
         let mut sim = super::SimulateInput::new(&script);
@@ -1399,7 +1458,7 @@ mod tests {
     fn park_runs_then_brakes_to_a_stop_and_then_demands_nothing() {
         use crate::track::transmission::park_engage_speed;
         let script =
-            super::Script::parse("(drive: Park(throttle_ticks: 100, hold_m_s: None))").unwrap();
+            super::Script::parse("(drive: Park(throttle_ticks: 100, hold_m_s: Full))").unwrap();
         let mut sim = super::SimulateInput::new(&script);
         let (moving, stopped) = (
             Some(2.0 * park_engage_speed()),
@@ -1430,7 +1489,7 @@ mod tests {
     #[test]
     fn a_shuttle_turns_at_its_reach_and_at_its_start() {
         let script =
-            super::Script::parse("(drive: Shuttle(reach_m: 20.0, hold_m_s: 4.0))").unwrap();
+            super::Script::parse("(server_drives: true, drive: Shuttle(reach_m: 20.0, hold_m_s: 4.0), spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])").unwrap();
         let mut sim = super::SimulateInput::new(&script);
         let mut at = |tick, along: f32, wide: f32, speed| {
             let mut command = crate::command::TankCommand::default();
@@ -1440,7 +1499,11 @@ mod tests {
             assert!(!command.fire_primary && !command.fire_secondary);
             (command.throttle, command.steer)
         };
-        let (run, band, home) = (super::RUN_LEAD, super::HOLD_BAND_M_S, super::SHUTTLE_HOME_M);
+        let (run, band, home) = (
+            super::RUN_LEAD,
+            super::HOLD_BAND_M_S,
+            super::SHUTTLE_ARRIVAL_M,
+        );
         assert_eq!(at(run - 1, 5.0, 0.0, 0.0), (0.0, 0.0));
         // The lead's end is the start: the hull stood 5 m along, so it turns 25 m along.
         assert_eq!(at(run, 5.0, 0.0, 0.0), (1.0, 0.0));
@@ -1468,6 +1531,20 @@ mod tests {
     };
     use crate::command::{AimIntent, TankCommand};
 
+    /// Both server player and recorder must open on the same population. Refuse differences at
+    /// startup, before either can wait forever on a count the other does not require.
+    #[test]
+    fn server_player_population_matches_the_recorder_without_bots() {
+        assert!(super::validate_server_population(2, 0, Some(2)).is_ok());
+        assert!(super::validate_server_population(2, 0, None).is_ok());
+        for (bots, recorded) in [(1, Some(2)), (0, Some(1)), (0, Some(3))] {
+            let error = super::validate_server_population(2, bots, recorded).unwrap_err();
+            assert!(error.to_string().contains("OVERMATCH_LOADTEST"));
+        }
+        let error = Script::parse("(drive: Shuttle(reach_m: 20, hold_m_s: 4))").unwrap_err();
+        assert!(error.to_string().contains("server_drives"));
+    }
+
     /// A SERVER-DRIVEN SCRIPT OWNS EVERY PLAYER TANK'S COMMAND, FROM THE TICK ALL OF THEM STAND:
     /// the hosted pricing (`scripts/aws/drive/`) pairs two runs tick by tick, which holds only
     /// while no link's command reaches a tank and no tank moves before the last one stands. A
@@ -1485,7 +1562,7 @@ mod tests {
             }
         }
         let script = Script::parse(
-            "(server_drives: true, drive: Ram(throttle_ticks: 8, hold_m_s: None),              spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (50, 0), rot: (0, 0, 0, 1))])",
+            "(server_drives: true, drive: Ram(throttle_ticks: 8, hold_m_s: Full),              spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (50, 0), rot: (0, 0, 0, 1))])",
         )
         .unwrap();
         let mut app = App::new();
@@ -1494,8 +1571,15 @@ mod tests {
             FixedUpdate,
             link_command.in_set(super::super::input_arrival::InputBridge),
         );
+        fn open_combat(mut battle: Query<&mut super::super::battle::BattleState>) {
+            *battle.single_mut().unwrap() = super::super::battle::BattleState::combat_fixture();
+        }
+        app.add_systems(
+            FixedUpdate,
+            open_combat.in_set(super::super::server::BattleCycle),
+        );
         app.world_mut()
-            .spawn(super::super::battle::BattleState::combat_fixture());
+            .spawn(super::super::battle::BattleState::default());
         let tank = |app: &mut App| {
             let owner = app.world_mut().spawn_empty().id();
             app.world_mut()
@@ -1518,6 +1602,10 @@ mod tests {
         }
         let parsed = *app.world().get::<ParsedTankCommand>(first).unwrap();
         assert!(parsed.held() && parsed.command().throttle == 0.0);
+        *app.world_mut()
+            .query::<&mut super::super::battle::BattleState>()
+            .single_mut(app.world_mut())
+            .unwrap() = super::super::battle::BattleState::default();
         let second = tank(&mut app);
         for _ in 0..RUN_LEAD {
             app.world_mut().run_schedule(FixedUpdate);

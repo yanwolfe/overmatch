@@ -2,6 +2,9 @@
 """Offline tests of `drive_price.py`'s reading: a server log built here, no machine and no game."""
 
 import json
+import gzip
+import math
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -12,20 +15,22 @@ import drive_price  # noqa: E402
 
 # Fixture data throughout: the timestep, the stage times and the counts are this file's own.
 DT_S = 0.01
-WORKLOAD = {"what": "fixture", "clients": 2, "bots": 0, "server_script": None,
-            "client_script": "(ticks: {ticks})", "expect_falls": True, "observe_s": 10,
-            "events": [{"at_s": drive_price.NEVER_S, "instances": ["a", "b"]}]}
+WORKLOAD = {"what": "fixture", "clients": 2, "bots": 0, "server_script": "(server_drives: true, drive: Idle, spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (1, 0), rot: (0, 0, 0, 1))])", "expect_falls": True, "observe_s": 10,
+            "events": [{"at_s": 1.0e6, "instances": ["a", "b"]}]}
 LEAVES = ("intake_us", "structure_us", "refit_us", "publish_us", "contacts_us", "bound_us", "release_us", "crumble_us")
 
 
 def tick(number: int, solve_us: float, bound_us: float, tanks: int = 2) -> dict:
     """One recorder row: the step, the contact law, and 100 us in a phase no report row names."""
     leaves = dict.fromkeys(LEAVES, 0.0) | {"bound_us": bound_us}
-    phases = {"physics_step_us": solve_us, "driving_us": 100.0}
+    phases = {"physics_step_us": solve_us, "driving_us": 100.0, "publication_ecs_us": 0.0, "construction_ecs_us": 0.0}
     return {"tick": number, "tanks": tanks, "elapsed_s": number * DT_S, "dt_s": DT_S, "awake": number % 7,
             "tick_us": solve_us + bound_us + 100.0, "physics_us": solve_us, "sleep_us": 0.0, "collector_us": 0.0,
             "phases_us": phases, "phases_cpu_us": dict(phases), "stages_cpu_us": dict(leaves),
-            "tick_cpu_us": sum(phases.values()) + sum(leaves.values()), **leaves}
+            "tick_cpu_us": sum(phases.values()) + sum(leaves.values()),
+            "avian": {"constraints": 2, "pairs": 3, "points": 4, "touching_pairs": 2, "colors": [1, 1], "narrow_phase_us": 0.0,
+                      **dict.fromkeys(drive_price.SOLVER, 0.0)},
+            "contacts": {"kinds": {"piece_standing": {"points": 1}}}, **leaves}
 
 
 def log(ticks: list[dict], falls: tuple[int, int] = (3, 4), clients: int = 2, stamped: bool = False) -> str:
@@ -106,6 +111,97 @@ class Reading(unittest.TestCase):
         result = drive_price.analyse(log(quiet(), stamped=True), WORKLOAD)
         self.assertEqual(result["span_kernel_s"], [100.0, 110.0])
         self.assertIsNone(drive_price.analyse(log(quiet()), WORKLOAD)["span_kernel_s"])
+
+
+class SessionReading(unittest.TestCase):
+    def keep(self, root, session, arm, round_number, name, delta=0.0, diverged=False):
+        folder = root / session / "fixture" / name
+        folder.mkdir(parents=True)
+        ticks = quiet(1001)
+        for row in ticks:
+            row["tick_us"] += delta
+            row["phases_us"]["driving_us"] += delta
+        if diverged:
+            ticks[0]["awake"] += 1
+        result = drive_price.analyse(log(ticks), WORKLOAD)
+        result.update(arm=arm, round=round_number)
+        (folder / "results.json").write_text(json.dumps(result))
+        with gzip.open(folder / "ticks.json.gz", "wt") as out:
+            json.dump([{"ticks": ticks}], out)
+
+    def test_round_join_ignores_offset_names_and_interval_clusters_by_host_session(self):
+        """A reused output folder offsets names; the price still joins round peers and gives
+        each independent host pair one vote, even with unequal rounds per host."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for session, deltas in (("one", [1.0, 3.0]), ("two", [4.0]), ("three", [6.0])):
+                for n, delta in enumerate(deltas, 1):
+                    self.keep(root, session, "a", n, f"a-{n + 5}", delta)
+                    self.keep(root, session, "b", n, f"b-{n + 9}")
+            result = drive_price.read_session(root, "fixture", [("a", "b")], 5)
+            comparison = result["comparisons"][0]
+            self.assertEqual(comparison["paired_rounds"], 4)
+            interval = comparison["differences"]["all.tick"]
+            self.assertEqual(interval["sessions"], 3)
+            self.assertAlmostEqual(interval["mean"], 4.0)
+            self.assertAlmostEqual(interval["high"] - 4, 4.303 * 2 / math.sqrt(3))
+            self.assertEqual(result["common_ticks"], 1000)  # elapsed 10.01 is outside observe_s.
+            self.assertAlmostEqual(result["drives"][0]["tick_hz"], 1 / DT_S)
+
+    def test_a_stray_world_is_marked_and_its_round_refused(self):
+        """One late-joining drive cannot price a different world's work as an arm improvement."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for n in range(1, 4):
+                self.keep(root, "host", "a", n, f"a-{n}", diverged=n == 3)
+                self.keep(root, "host", "b", n, f"b-{n}")
+            result = drive_price.read_session(root, "fixture", [("a", "b")], 5)
+            self.assertEqual(len(result["refused"]), 1)
+            self.assertEqual(result["refused"][0]["key"], ["host", "a", 3])
+            self.assertEqual(result["comparisons"][0]["paired_rounds"], 2)
+            self.assertEqual(result["comparisons"][0]["excluded"][0]["round"], 3)
+            self.assertIsNone(result["comparisons"][0]["differences"]["all.tick"]["low"])
+
+    def test_two_arms_in_different_worlds_cannot_form_a_pair(self):
+        """An arm may repeat its own changed world; pair refusal also checks across arms."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.keep(root, "host", "a", 1, "a-8")
+            self.keep(root, "host", "b", 1, "b-3", diverged=True)
+            result = drive_price.read_session(root, "fixture", [("a", "b")], 5)
+            self.assertEqual(result["comparisons"][0]["paired_rounds"], 0)
+            self.assertEqual(len(result["comparisons"][0]["excluded"]), 1)
+
+    def test_known_difference_interval(self):
+        """Fixture differences have mean two and sample variance one; use t with two df."""
+        interval = drive_price.difference_interval([1.0, 2.0, 3.0])
+        self.assertEqual(interval["mean"], 2.0)
+        self.assertAlmostEqual(interval["low"], 2 - 4.303 / math.sqrt(3))
+        self.assertAlmostEqual(interval["high"], 2 + 4.303 / math.sqrt(3))
+
+    def test_heavy_ticks_follow_awake_count_and_late_parts_keep_their_own_budget(self):
+        """The heavy cohort cannot move when an arm's timing moves; budget derives from dt."""
+        ticks = quiet()
+        ticks[0] = tick(1, 12000, 500)
+        result = drive_price.price_ticks(ticks, 5)
+        faster = [tick(t["tick"], 100, 100) for t in ticks]
+        self.assertEqual(result["sets"]["heavy"], drive_price.price_ticks(faster, 5)["sets"]["heavy"])
+        self.assertEqual(result["budget_us"], DT_S * 1e6)
+        self.assertEqual(result["over_budget_parts_us"]["physics_step"], 12000)
+        self.assertEqual(drive_price.analyse(log(ticks), WORKLOAD)["over_budget_parts_us"], result["over_budget_parts_us"])
+
+    def test_load_refuses_two_start_gates_that_disagree(self):
+        """Python admission refuses a bot, missing authority script, or pose count mismatch."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "workload.json"
+            for workload in (WORKLOAD, WORKLOAD | {"bots": 1}, WORKLOAD | {"clients": 1},
+                             WORKLOAD | {"server_script": None}):
+                path.write_text(json.dumps(workload))
+                if workload == WORKLOAD:
+                    self.assertEqual(drive_price.load(path), workload)
+                else:
+                    with self.assertRaises(drive_price.Invalid):
+                        drive_price.load(path)
 
 
 if __name__ == "__main__":

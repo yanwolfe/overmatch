@@ -135,6 +135,13 @@ def wait_quiet(limit_s):
     return time.monotonic() - start
 
 
+def local_env():
+    """No inherited measurement lever, window or sound enters a local run."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
+    env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_MUTE="1", NO_COLOR="1", BEVY_ASSET_ROOT=str(ROOT))
+    return env
+
+
 def port_free():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         try:
@@ -255,7 +262,7 @@ def run(args, name, condition, pose, out):
 
 
 def measure(args, name, condition, pose, out, record):
-    drive = f"Park(throttle_ticks: {args.throttle_ticks}, hold_m_s: None)" if condition == "pile" else "Idle"
+    drive = f"Park(throttle_ticks: {args.throttle_ticks}, hold_m_s: Full)" if condition == "pile" else "Idle"
     (at, rot) = pose
     dt = tick_seconds()
     lead_s = (run_lead_ticks() + args.throttle_ticks) * dt
@@ -266,9 +273,7 @@ def measure(args, name, condition, pose, out, record):
         f"(ticks: {int((end_s + 60) / dt)}, drive: {drive}, "
         f"spawn_poses: [(at: ({at[0]:.3f}, {at[1]:.3f}), "
         f"rot: ({rot[0]:.6f}, {rot[1]:.6f}, {rot[2]:.6f}, {rot[3]:.6f}))])\n")
-    base = {k: v for k, v in os.environ.items() if not k.startswith(("OVERMATCH_", "SPIKE_"))}
-    base.update(BEVY_ASSET_ROOT=str(ROOT), OVERMATCH_UNATTENDED="1",
-                OVERMATCH_HARNESS=str(script), NO_COLOR="1")
+    base = dict(local_env(), OVERMATCH_HARNESS=str(script))
     recorder = IDLE_RECORDER
     if condition == "rubble":
         recorder = {"tanks": 1, "events": [{"at_s": args.fell_at_s, "instances": ["house_0001"]}]}

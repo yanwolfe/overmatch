@@ -29,7 +29,7 @@ DRIVE prices one drive workload (`scripts/aws/drive/`, read by `drive_price.py`,
 workload is and what is read from it) on a server with the hosted allocation to itself: the same
 two machines as RUN, booted without an archive; the operator uploads each its BUILD archive and
 `deliver` verifies, unpacks and starts it. The server runs the workload's levers and harness
-script; every client starts at once on the second machine, playing the workload's script, so the
+script; every client starts at once on the second machine, maintaining its input slot, so the
 server's two CPUs carry the server, journald and the 1 Hz sampler and nothing of the clients.
 From the last input slot the operator leaves the server alone for the observation, then reads
 its journal once. The report adds what only the machine can say: each CPU's busy share and the
@@ -223,6 +223,31 @@ class Refused(Exception):
     an expired sign-in, or a machine or the release not doing its part."""
 
 
+class Interrupted(Exception):
+    """A signal ends the whole session and reaches teardown."""
+
+
+def make_key(state: Path) -> str:
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "overmatch-harness",
+                    "-f", str(state / "key")], check=True, capture_output=True)
+    (state / "key.pub").chmod(0o600)
+    write_private(state / "known_hosts", "")
+    return (state / "key.pub").read_text().strip()
+
+
+def build_record(folder: Path) -> dict:
+    try:
+        record = json.loads((folder / "build.json").read_text())
+        record["commit"], record["server"]
+        return record
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Refused(f"{folder} holds no build.json of a `harness.py build`: {error}") from error
+
+
+def rounded(value, digits: int):
+    return json.loads(json.dumps(value), parse_float=lambda number: round(float(number), digits))
+
+
 def scrub(text: str) -> str:
     for pattern, mask in SCRUB:
         text = pattern.sub(mask, text)
@@ -386,12 +411,7 @@ def net_timing(text: str, where: str) -> NetTiming:
 
 @dataclass(frozen=True)
 class Plan:
-    image: str
-    root_device: str
-    vpc: str
-    subnet: str
-    zone: str
-    operator_cidr: str
+    cloud: Cloud
     archives: dict[str, tuple[str, str]]  # role: (url, checksum line); no url: the operator uploads it
     timing: NetTiming | None  # a drive run reads no timing table
     combat_s: float
@@ -453,7 +473,7 @@ def preflight(s: Settings) -> Plan:
         raise Refused(f"{WINDOWS} windows of {s.window_s} s do not fit one {combat:.0f} s combat "
                       f"({BATTLE_MODE} at {s.tag})")
     place = cloud([s.server_type, s.client_type])
-    return Plan(place.image, place.root_device, place.vpc, place.subnet, place.zone, place.operator_cidr, archives,
+    return Plan(place, archives,
                 timing, combat, script)
 
 
@@ -481,21 +501,22 @@ ARCHIVES = {"server": "overmatch-server.tar.gz", "client": "overmatch-client.tar
 def preflight_drive(s: Settings) -> Plan:
     script = machine_script()
     aws("sts", "get-caller-identity")
-    try:
-        build_record = json.loads((s.archives / "build.json").read_text())
-        built, server_build = build_record["commit"], build_record["server"]
-    except (OSError, ValueError, KeyError) as error:
-        raise Refused(f"{s.archives} holds no build.json of a `harness.py build`: {error}") from error
+    record = build_record(s.archives)
+    built, server_build = record["commit"], record["server"]
     if s.perf and server_build != "profiled":
         raise Refused(f"the server in {s.archives} is a {server_build} build, without the symbols and frame "
                       "pointers a profile reads; run `scripts/aws/harness.py build --profiled`")
-    if subprocess.run(["git", "diff", "--quiet", built, "HEAD", "--", *SHIPPED], cwd=ROOT).returncode != 0:
+    diff = subprocess.run(["git", "diff", "--quiet", built, "HEAD", "--", *SHIPPED], cwd=ROOT,
+                          capture_output=True, text=True)
+    if diff.returncode == 1:
         raise Refused(f"the archives are of commit {built[:10]}, whose shipped sources differ from this "
                       "checkout's HEAD; build again")
+    if diff.returncode != 0:
+        raise Refused(f"cannot compare the archive's shipped sources: git diff exit {diff.returncode}: {diff.stderr.strip()}")
     archives, uploads = build_archives(s.archives)
     combat = fits_combat(s.workload)
     place = cloud([s.server_type, s.client_type])
-    return Plan(place.image, place.root_device, place.vpc, place.subnet, place.zone, place.operator_cidr, archives,
+    return Plan(place, archives,
                 None, combat, script, uploads)
 
 
@@ -531,11 +552,8 @@ def arm(text: str) -> Arm:
     name, _, folder = text.partition("=")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or not folder:
         raise Refused(f"--arm wants NAME=FOLDER, the name in lower-case letters, digits and dashes; got '{text}'")
-    try:
-        record = json.loads((Path(folder) / "build.json").read_text())
-        commit, server_build = record["commit"], record["server"]
-    except (OSError, ValueError, KeyError) as error:
-        raise Refused(f"{folder} holds no build.json of a `harness.py build`: {error}") from error
+    record = build_record(Path(folder))
+    commit, server_build = record["commit"], record["server"]
     if server_build != "release":
         raise Refused(f"the server in {folder} is a {server_build} build; a session prices release builds")
     return Arm(name, commit, *build_archives(Path(folder)))
@@ -547,6 +565,7 @@ class Drive:
     arm: Arm
     workload: dict
     out: Path
+    round: int
 
 
 def session_drives(arms: list[Arm], workloads: list[tuple[str, dict]], rounds: int, out: Path) -> list[Drive]:
@@ -561,7 +580,7 @@ def session_drives(arms: list[Arm], workloads: list[tuple[str, dict]], rounds: i
                 while (out / name / f"{each.name}-{n}").exists() or (name, each.name, n) in taken:
                     n += 1
                 taken.add((name, each.name, n))
-                drives.append(Drive(each, workload, out / name / f"{each.name}-{n}"))
+                drives.append(Drive(each, workload, out / name / f"{each.name}-{n}", turn + 1))
     return drives
 
 
@@ -570,7 +589,7 @@ def preflight_session(s: Settings, drives: list[Drive]) -> Plan:
     aws("sts", "get-caller-identity")
     combat = min(fits_combat(drive.workload) for drive in drives)
     place = cloud([s.server_type, s.client_type])
-    return Plan(place.image, place.root_device, place.vpc, place.subnet, place.zone, place.operator_cidr,
+    return Plan(place,
                 drives[0].arm.archives, None, combat, script)
 
 
@@ -759,9 +778,9 @@ def create_groups(run_id: str, plan: Plan) -> dict[str, str]:
     groups = {}
     for role in ("client", "server"):
         groups[role] = aws("ec2", "create-security-group", "--group-name", f"harness-{role}-{run_id}",
-                           "--description", f"Overmatch measurement harness, {role}", "--vpc-id", plan.vpc,
+                           "--description", f"Overmatch measurement harness, {role}", "--vpc-id", plan.cloud.vpc,
                            "--tag-specifications", tag_specs(run_id, role, "security-group"))["GroupId"]
-    ssh_rule = {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": plan.operator_cidr}]}
+    ssh_rule = {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": plan.cloud.operator_cidr}]}
     game_rule = {"IpProtocol": "udp", "FromPort": PORT, "ToPort": PORT, "UserIdGroupPairs": [{"GroupId": groups["client"]}]}
     aws("ec2", "authorize-security-group-ingress", "--group-id", groups["client"], "--ip-permissions", json.dumps([ssh_rule]))
     aws("ec2", "authorize-security-group-ingress", "--group-id", groups["server"],
@@ -782,10 +801,10 @@ def user_data(role: str, s: Settings, plan: Plan, public_key: str) -> str:
 
 def launch(role: str, kind: str, s: Settings, plan: Plan, groups: dict[str, str], run_id: str,
            state: Path, public_key: str) -> Machine:
-    return launch_machine(role, kind, user_data(role, s, plan, public_key), plan, groups[role], run_id, state, {})
+    return launch_machine(role, kind, user_data(role, s, plan, public_key), plan.cloud, groups[role], run_id, state, {})
 
 
-def launch_machine(role: str, kind: str, text: str, place: Plan | Cloud, group: str, run_id: str, state: Path,
+def launch_machine(role: str, kind: str, text: str, place: Cloud, group: str, run_id: str, state: Path,
                    disk: dict) -> Machine:
     """One machine booting `text` as user-data; `disk` adds to its root volume's settings."""
     data = state / f"{role}.user-data"
@@ -1412,22 +1431,9 @@ def report(s: Settings, server: Machine, client: Machine, host: dict[str, str], 
 
 
 def measure(s: Settings, plan: Plan, run_id: str, state: Path) -> None:
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "overmatch-harness",
-                    "-f", str(state / "key")], check=True, capture_output=True)
-    (state / "key.pub").chmod(0o600)
-    public_key = (state / "key.pub").read_text().strip()
-    write_private(state / "known_hosts", "")  # ssh appends the machines' addresses here
-    groups = create_groups(run_id, plan)
-    server = launch("server", s.server_type, s, plan, groups, run_id, state, public_key)
-    client = launch("client", s.client_type, s, plan, groups, run_id, state, public_key)
-    machines = [server, client]
-    write_private(state / "ids.json", json.dumps({"groups": groups, "instances": {m.role: m.instance_id for m in machines}}))
-    wait_running(machines)
-    wait_booted(machines)
-    for machine in machines:
-        measure_boot_clock(machine)
+    server, client, host = boot_pair(s, plan, run_id, state)
+    for machine in (server, client):
         say(cold_start(machine))
-    host = dict(line.split(maxsplit=1) for line in server.ssh("host").splitlines())
 
     start_clients(client, server, s.clients)
     # The last slot on the server's clock, late by at most one poll and a round trip.
@@ -1524,22 +1530,19 @@ def drive_report(s: Settings, host: dict[str, str], result: dict, server: Interv
 
 
 def boot_pair(s: Settings, plan: Plan, run_id: str, state: Path) -> tuple[Machine, Machine, dict[str, str]]:
-    """The server and client machines of a drive, booted without an archive, their clocks read."""
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "overmatch-harness",
-                    "-f", str(state / "key")], check=True, capture_output=True)
-    (state / "key.pub").chmod(0o600)
-    public_key = (state / "key.pub").read_text().strip()
-    write_private(state / "known_hosts", "")
+    """Boot both machines and read their clocks; drive runs deliver their archives afterward."""
+    public_key = make_key(state)
     groups = create_groups(run_id, plan)
     server = launch("server", s.server_type, s, plan, groups, run_id, state, public_key)
     client = launch("client", s.client_type, s, plan, groups, run_id, state, public_key)
     machines = [server, client]
     write_private(state / "ids.json", json.dumps({"groups": groups, "instances": {m.role: m.instance_id for m in machines}}))
     wait_running(machines)
-    wait_booted(machines, delivered=True)
+    wait_booted(machines, delivered=bool(s.workload or s.session_s))
     for machine in machines:
         measure_boot_clock(machine)
-        machine.copy(str(HERE / "drive-machine.sh"), ":drive-machine.sh")
+        if s.workload or s.session_s:
+            machine.copy(str(HERE / "drive-machine.sh"), ":drive-machine.sh")
     return server, client, dict(line.split(maxsplit=1) for line in server.ssh("host").splitlines())
 
 
@@ -1553,7 +1556,7 @@ def upload(machines: list[Machine], uploads: dict[str, Path], name: str) -> None
 def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path | None) -> None:
     server, client, host = boot_pair(s, plan, run_id, state)
     upload([server, client], plan.uploads, "archive.tar.gz")
-    built = json.loads((s.archives / "build.json").read_text())["commit"]
+    built = build_record(s.archives)["commit"]
     one_drive(s, s.workload, server, client, host, "archive.tar.gz", plan.archives, built, state, out)
 
 
@@ -1569,7 +1572,7 @@ def measure_session(s: Settings, plan: Plan, drives: list[Drive], run_id: str, s
         kept.mkdir(mode=0o700)
         try:
             one_drive(s, drive.workload, server, client, host, f"{drive.arm.name}.tar.gz", drive.arm.archives,
-                      drive.arm.commit, kept, drive.out)
+                      drive.arm.commit, kept, drive.out, drive.round, drive.arm.name)
         except Refused as error:
             failed.append(where)
             say(f"drive {where} FAILED: {error}")
@@ -1581,7 +1584,8 @@ def measure_session(s: Settings, plan: Plan, drives: list[Drive], run_id: str, s
 
 
 def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, host: dict[str, str], archive: str,
-              archives: dict[str, tuple[str, str]], built: str, state: Path, out: Path | None) -> None:
+              archives: dict[str, tuple[str, str]], built: str, state: Path, out: Path | None,
+              round_number: int | None = None, arm_name: str | None = None) -> None:
     """One workload on the pair's machines from the uploaded `archive`: a fresh server process and
     fresh clients, the observation, and its readings into `state` and, scrubbed, `out`."""
     for machine in (server, client):
@@ -1590,15 +1594,15 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
         say("server: " + server.drive("perf-install", timeout=PERF_INSTALL_TIMEOUT_S).strip().splitlines()[-1])
     # The server reads its script where `drive-machine.sh` writes it.
     levers = drive_price.shell_assignments(drive_price.server_levers(workload, "/var/lib/om-harness/server.ron"))
-    server.drive("start-server", drive_price.b64(levers), drive_price.b64((workload["server_script"] or "") + "\n"))
+    server.drive("start-server", drive_price.b64(levers), drive_price.b64(workload["server_script"] + "\n"))
     wait_listening(server)
-    server.drive("sample", "overmatch-server", "systemd-journald")
+    server.ssh("sample", "overmatch-server", "systemd-journald")
     profile = {}
     if s.perf:
         profile["threads-before.txt"] = server.drive("threads")
         server.drive("perf-start", str(PERF_HZ))
     start_script_clients(client, server, s.clients, drive_price.client_script(workload, DRIVE_SLACK_S + COLLECT_S))
-    client.drive("sample", *(f"om-client-{k}" for k in range(1, s.clients + 1)))
+    client.ssh("sample", *(f"om-client-{k}" for k in range(1, s.clients + 1)))
     # The server is left alone from here: no command reaches it until the observation is over.
     wait = workload["observe_s"] + DRIVE_SLACK_S
     say(f"observing {workload['observe_s']} s; the server's journal is read in {wait} s")
@@ -1632,6 +1636,8 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
     to_client = server.boot_at - client.boot_at
     text, results = drive_report(s, host, result, interval(samples(server_samples), start, end),
                                  interval(samples(client_samples), start + to_client, end + to_client), built)
+    if round_number is not None:
+        results.update(round=round_number, arm=arm_name)
     print(text, flush=True)
     write_private(state / "report.txt", text + "\n")
     write_private(state / "results.json", json.dumps(results, indent=1))
@@ -1639,13 +1645,15 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
         out.mkdir(parents=True, exist_ok=True)
         (out / "report.txt").write_text(text + "\n")
         # Three decimals: a long fraction's digits read as an account number to the scrub.
-        kept = json.loads(json.dumps(results), parse_float=lambda value: round(float(value), 3))
+        kept = rounded(results, 3)
         (out / "results.json").write_text(scrub(json.dumps(kept, indent=1)) + "\n")
         # The tick rows are kept for every drive: drives of one server-driven workload step one
         # world, so two of them are compared tick by tick.
         for name, text in (profile | {"ticks.json": tick_record(journal)}).items():
             with gzip.open(out / f"{name}.gz", "wt") as kept_text:
                 kept_text.write(scrub(text))
+    if not result["valid"]:
+        raise Refused("invalid drive: " + "; ".join(result["invalid"]))
 
 
 def tick_record(journal: str) -> str:
@@ -1655,7 +1663,7 @@ def tick_record(journal: str) -> str:
     lines = [{"stamp_s": stamp, "elapsed_s": row["loadtest"]["elapsed_s"], "ticks": row["loadtest"]["ticks"]}
              for stamp, row in drive_price.stats_rows(journal)
              if "loadtest" in row and row["loadtest"]["elapsed_s"] is not None]
-    return json.dumps(json.loads(json.dumps(lines), parse_float=lambda value: round(float(value), 6)))
+    return json.dumps(rounded(lines, 6))
 
 
 # ---------------------------------------------------------------------------------------- build
@@ -1672,28 +1680,10 @@ chmod 600 /home/ubuntu/.ssh/authorized_keys
 UNBUILT = (".agents/", ".claude/", ".github/", "upstream/")
 
 
-def server_assets(tracked: list[str]) -> list[str]:
-    """The dedicated server's asset allowlist, by the rule of `.github/actions/build-server`,
-    which owns it: each vehicle's sim trio, every map's manifest, images and prototypes outside
-    `derived/` and `view/`, every construction's two files, the ground types."""
-    names = set(tracked)
-    stems = sorted(name[:-len(".blend")] for name in names if name.endswith(".blend")
-                   and name[:-len(".blend")] + ".tank.ron" in names and name[:-len(".blend")] + ".glb" in names)
-    if not stems:
-        raise Refused("no vehicle trio (.blend, .tank.ron, .glb) is tracked: the server archive would carry no tank")
-    paths = [stem + suffix for stem in stems for suffix in (".sim.glb", ".lod.json", ".tank.ron")]
-    for name in sorted(names):
-        parts = name.split("/")
-        if (name.startswith("assets/maps/") and name.endswith((".json", ".png", ".ron"))
-                and not {"derived", "view"} & set(parts[3:-1])):
-            paths.append(name)
-        elif name.startswith("assets/constructions/") and name.endswith((".construction.ron", ".dressing.ron")):
-            paths.append(name)
-    paths.append("assets/terrain/ground_types.ron")
-    missing = [path for path in paths if path not in names]
-    if missing:
-        raise Refused(f"on the server's allowlist and not tracked: {missing}")
-    return paths
+def server_assets(destination: Path) -> None:
+    done = subprocess.run(["bash", "scripts/ci/server-assets.sh", str(destination)], cwd=ROOT, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise Refused(f"server asset allowlist failed: {done.stderr.strip() or done.stdout.strip()}")
 
 
 def source_archive(state: Path) -> tuple[Path, str]:
@@ -1715,7 +1705,7 @@ def source_archive(state: Path) -> tuple[Path, str]:
         for name in packed:
             tar.add(ROOT / name, arcname=name, recursive=False)
         listing = state / "server-assets.txt"
-        listing.write_text("".join(path + "\n" for path in server_assets(tracked)))
+        server_assets(listing)
         tar.add(listing, arcname="server-assets.txt")
     return archive, commit
 
@@ -1733,20 +1723,53 @@ def wait_ssh(machine: Machine) -> None:
         time.sleep(3)
 
 
+def read_checksums(builder: Machine) -> dict[str, str]:
+    checksums = builder.shell("cat out/SHA256SUMS")
+    if checksums.returncode != 0:
+        raise Refused(f"cannot read builder checksums, exit {checksums.returncode}: {checksums.stderr.strip()[-300:]}")
+    try:
+        sums = dict(reversed(line.split()) for line in checksums.stdout.splitlines())
+    except ValueError as error:
+        raise Refused("builder checksum file is malformed: wants SHA256 and archive name per line") from error
+    if any(not re.fullmatch(r"[0-9a-f]{64}", sums.get(name, "")) for name in ARCHIVES.values()):
+        raise Refused("builder checksum file lacks a SHA256 for each server and client archive")
+    return sums
+
+
+def poll_build(builder: Machine) -> None:
+    """A detached build has a wall deadline even when every SSH poll fails."""
+    deadline, last, poll_failed = time.time() + BUILD_TIMEOUT_S, "", False
+    while True:
+        time.sleep(30)
+        if time.time() > deadline:
+            raise Refused(f"the build was not done {BUILD_TIMEOUT_S} s after its start; last line: {last[:300]}")
+        seen = builder.shell("cat build.status 2>/dev/null; echo ---; tail -n 1 build.log")
+        if seen.returncode != 0:
+            if not poll_failed:
+                say(f"builder: first failed build poll, exit {seen.returncode}: {seen.stderr.strip()[-300:]}")
+                poll_failed = True
+            continue  # The detached build runs until the deadline even without SSH.
+        status, _, tail = seen.stdout.partition("---\n")
+        if tail.strip() != last:
+            last = tail.strip()
+            say(f"builder: {last[:160]}")
+        if status.strip():
+            if status.strip() != "0":
+                raise Refused(f"the build failed:\n{builder.shell('tail -n 40 build.log').stdout}")
+            break
+
+
 def build(kind: str, server_build: str, place: Cloud, run_id: str, state: Path, out: Path) -> None:
     source, commit = source_archive(state)
     say(f"build: commit {commit[:10]}, sources {source.stat().st_size / 1e6:.0f} MB")
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "overmatch-harness",
-                    "-f", str(state / "key")], check=True, capture_output=True)
-    (state / "key.pub").chmod(0o600)
-    write_private(state / "known_hosts", "")
+    public_key = make_key(state)
     group = aws("ec2", "create-security-group", "--group-name", f"harness-builder-{run_id}",
                 "--description", "Overmatch measurement harness, builder", "--vpc-id", place.vpc,
                 "--tag-specifications", tag_specs(run_id, "builder", "security-group"))["GroupId"]
     aws("ec2", "authorize-security-group-ingress", "--group-id", group, "--ip-permissions", json.dumps(
         [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": place.operator_cidr}]}]))
     boot = BUILDER_BOOT.format(cap_min=math.ceil((BUILD_TIMEOUT_S + BOOT_TIMEOUT_S + COLLECT_S) / 60),
-                               key=shlex.quote((state / "key.pub").read_text().strip()))
+                               key=shlex.quote(public_key))
     builder = launch_machine("builder", kind, boot, place, group, run_id, state, {"VolumeSize": BUILDER_DISK_GB})
     write_private(state / "ids.json", json.dumps({"groups": {"builder": group},
                                                   "instances": {"builder": builder.instance_id}}))
@@ -1761,25 +1784,10 @@ def build(kind: str, server_build: str, place: Cloud, run_id: str, state: Path, 
                          ">/dev/null 2>&1 </dev/null &")
     if done.returncode != 0:
         raise Refused(f"the build did not start: {done.stderr.strip()[-300:]}")
-    deadline, last = time.time() + BUILD_TIMEOUT_S, ""
-    while True:
-        time.sleep(30)
-        seen = builder.shell("cat build.status 2>/dev/null; echo ---; tail -n 1 build.log")
-        if seen.returncode != 0:
-            continue  # a dropped session; the build runs on
-        status, _, tail = seen.stdout.partition("---\n")
-        if tail.strip() != last:
-            last = tail.strip()
-            say(f"builder: {last[:160]}")
-        if status.strip():
-            if status.strip() != "0":
-                raise Refused(f"the build failed:\n{builder.shell('tail -n 40 build.log').stdout}")
-            break
-        if time.time() > deadline:
-            raise Refused(f"the build was not done {BUILD_TIMEOUT_S} s after its start; last line: {last[:300]}")
+    poll_build(builder)
     say(f"builder: built in {time.time() - started:.0f} s")
     out.mkdir(parents=True, exist_ok=True)
-    sums = dict(reversed(line.split()) for line in builder.shell("cat out/SHA256SUMS").stdout.splitlines())
+    sums = read_checksums(builder)
     for name in ARCHIVES.values():
         builder.copy(f":out/{name}", str(out / name))
         if sha256(out / name) != sums.get(name):
@@ -1872,7 +1880,7 @@ def remove_and_prove(run_id: str | None) -> bool:
 
 
 def interrupted(signum, _frame):
-    raise Refused(f"interrupted by signal {signum}")
+    raise Interrupted(f"interrupted by signal {signum}")
 
 
 def cmd_run(s: Settings) -> int:
@@ -1920,7 +1928,7 @@ def with_teardown(work, what: str) -> int:
     try:
         work(run_id, state)
         status = 0
-    except Refused as error:
+    except (Refused, Interrupted) as error:
         say(f"FAILED: {error}")
     except Exception:
         say(f"FAILED, a harness bug:\n{traceback.format_exc()}")

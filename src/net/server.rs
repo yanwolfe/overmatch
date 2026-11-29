@@ -161,7 +161,7 @@ pub fn run() {
         ),
     );
     install_fixed_input(&mut app);
-    harness::install_server_drive(&mut app);
+    harness::install_server_drive(&mut app, bot_count.0);
 
     let hosting = hosted
         .as_ref()
@@ -204,6 +204,10 @@ fn player_respawn_system() -> ScheduleConfigs<ScheduleSystem> {
         .before(ConsumeCommandEdges)
 }
 
+/// The Battle phase for this tick is committed before scripted inputs and the recorder read it.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct BattleCycle;
+
 /// Install the production Battle clock and score. The short-mode headless probe mounts this same
 /// composition, with the same netcode gate, rather than reproducing the phase machine in a test.
 pub(super) fn install_battle(app: &mut App, mode: BattleMode, tick: Duration) {
@@ -222,6 +226,7 @@ pub(super) fn install_battle(app: &mut App, mode: BattleMode, tick: Duration) {
     app.add_systems(
         FixedUpdate,
         cycle_battles
+            .in_set(BattleCycle)
             .after(super::protocol::publish_shot_clock)
             .before(HoldCommands)
             .before(GameplaySet),

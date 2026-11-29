@@ -17,8 +17,6 @@
 #                         client k as transient unit `om-client-<k>`, playing that script.
 #   script-state <k>      `unit <state>` and, once the client logged its input slot, `slot`. The
 #                         client's own line: its launch watchdog's error names the slot too.
-#   sample <unit>...      machine.sh's 1 Hz sampler with each CPU's `/proc/stat` line after the
-#                         machine's, as `cpu<n> <fields>`; `om-harness samples` prints its lines.
 #   stop-clients <n>      end clients 1 to n.
 #   stop-server           end the server unit, once the observation is over.
 #   journal-gz <unit>     that unit's journal, kernel-time stamped, gzipped.
@@ -126,34 +124,6 @@ cmd_script_state() {
   [[ "$journal" != *'harness: input slot app_s='* ]] || echo 'slot seen'
 }
 
-# One line per second: `<boot s> <unit>=<cpu usec>,<rss kB> ... cpu <fields> cpu0 <fields> ...`.
-# Builtins only inside the loop, so the sampler's own cost stays out of what it samples.
-cmd_sample_loop() {
-  local units=("$@") pids=() unit line key value cpu rss stat word up _
-  for unit in "${units[@]}"; do pids+=("$(systemctl show -p MainPID --value "$unit")"); done
-  while :; do
-    read -r up _ </proc/uptime
-    line="$up"
-    for i in "${!units[@]}"; do
-      cpu=- rss=-
-      while read -r key value; do
-        [[ "$key" == usage_usec ]] && cpu="$value" && break
-      done <"/sys/fs/cgroup/system.slice/${units[$i]}.service/cpu.stat" || true
-      while read -r key value _; do
-        [[ "$key" == VmRSS: ]] && rss="$value" && break
-      done <"/proc/${pids[$i]}/status" || true
-      line+=" ${units[$i]}=$cpu,$rss"
-    done
-    stat=''
-    while read -r word value; do
-      [[ "$word" == cpu* ]] || break
-      stat+=" $word $value"
-    done </proc/stat
-    printf '%s%s\n' "$line" "$stat" >>"$STATE/samples"
-    sleep 1
-  done
-}
-
 cmd_perf_install() {
   apt-get -o DPkg::Lock::Timeout=300 update -q
   # The image's kernel flavour decides which package carries a perf that runs on it.
@@ -202,12 +172,6 @@ case "${1:-}" in
   server-state) cmd_server_state ;;
   start-script) shift; cmd_start_script "$@" ;;
   script-state) cmd_script_state "$2" ;;
-  sample)
-    shift
-    retire om-sampler
-    systemd-run --quiet --unit om-sampler /bin/bash "$HOME_DIR/drive-machine.sh" sample-loop "$@"
-    ;;
-  sample-loop) shift; cmd_sample_loop "$@" ;;
   stop-clients) for k in $(seq 1 "$2"); do retire "om-client-$k"; done ;;
   stop-server) systemctl stop overmatch-server ;;
   journal-gz) journalctl -u "$2" "$(since "$2")" -o short-monotonic --no-pager -q | gzip -c ;;

@@ -281,3 +281,10 @@ For the decision:
 - The operator's address changed twice mid-run; the harness admits SSH only from the address it
   saw at launch, and waits out its cap when that moves. The builds here were kept alive by adding
   the new address to the harness's own security group by hand.
+
+## Read with care
+
+The C-against-B intervals treated rounds as independent; intervals clustered by host session may
+not exclude zero. The instrument's own load — a stats row per tick to the journal and the 1 Hz
+sampler — ran on the measured cores and is unpriced. `village-drive`'s same-world check proves
+little when nothing is awake. These cautions do not recompute the reported numbers.

@@ -688,7 +688,7 @@ class HostedBoot(unittest.TestCase):
         generated = (harness.ROOT / "backend/src/host.generated.ts").read_text()
         embedded = json.loads(re.search(r"^export const machineScript = (.*);$", generated, re.M)[1])
         settings = harness.Settings("v0.8.0-fixture", "c7a.large", "c7a.large", 1, 1, 60)
-        plan = harness.Plan("fixture", "/dev/sda1", "vpc", "subnet", "zone", "192.0.2.99/32",
+        plan = harness.Plan(harness.Cloud("fixture", "/dev/sda1", "vpc", "subnet", "zone", "192.0.2.99/32"),
                             {"server": ("fixture-url", "fixture-checksum")}, TIMING, COMBAT_S, harness.machine_script())
         self.assertEqual(plan.script, embedded)
         rendered = harness.user_data("server", settings, plan, "fixture-key")
@@ -996,7 +996,7 @@ class MachineCommands(unittest.TestCase):
                                     int(values["--bots"]), int(values["--clients"]), int(values["--window-s"]))
         archives = {role: (f"https://example.invalid/{role}.tar.gz", f"{'a' * 64}  {role}.tar.gz")
                     for role in ("server", "client")}
-        plan = harness.Plan("ami-0123456789abcdef0", "/dev/sda1", "vpc", "subnet", "zone", "192.0.2.99/32", archives,
+        plan = harness.Plan(harness.Cloud("ami-0123456789abcdef0", "/dev/sda1", "vpc", "subnet", "zone", "192.0.2.99/32"), archives,
                             TIMING, COMBAT_S, harness.machine_script())
         cls.machine = MachineScript(cls.addClassCleanup, harness.user_data("server", settings, plan, "ssh-ed25519 AAAAfixture"))
         booted = cls.machine.boot()
@@ -1143,6 +1143,79 @@ class Session(unittest.TestCase):
             firsts = {(drives[i].out.parent.name, drives[i].arm.name) for i in range(0, len(drives), 3)}
             for workload, _ in workloads:
                 self.assertEqual({arm for w, arm in firsts if w == workload}, {"a", "b", "c"})
+
+
+class SessionFailures(unittest.TestCase):
+    def settings(self):
+        return harness.Settings("", "fixture", "fixture", 0, 2, 1, session_s=1)
+
+    def test_interrupt_escapes_drive_handler_and_teardown_runs_once(self):
+        """A signal must end the session, not consume one drive then continue billing hosts."""
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            drive = harness.Drive(harness.Arm("a", "fixture", {}, {}), {}, state / "output", 1)
+            with mock.patch.object(harness, "boot_pair", return_value=(mock.Mock(), mock.Mock(), {})), \
+                 mock.patch.object(harness, "upload"), \
+                 mock.patch.object(harness, "one_drive", side_effect=lambda *a: harness.interrupted(2, None)) as play, \
+                 mock.patch.object(harness, "teardown", return_value=True) as teardown, \
+                 mock.patch.object(harness, "say"), mock.patch.dict(os.environ, {"TMPDIR": tmp}):
+                status = harness.with_teardown(
+                    lambda run, kept: harness.measure_session(self.settings(), None, [drive, drive], run, kept), "fixture")
+                self.assertEqual(status, 1)
+                self.assertEqual(play.call_count, 1)
+                teardown.assert_called_once()
+
+    def test_invalid_drive_keeps_its_round_and_is_in_the_closing_failure_summary(self):
+        """Invalid readings are kept with pairing identity, then make the session fail."""
+        with tempfile.TemporaryDirectory() as tmp:
+            server, client = mock.Mock(), mock.Mock()
+            server.boot_at = client.boot_at = 0
+            server.role, client.role = "server", "client"
+            server.ssh.return_value = ""
+            client.ssh.return_value = "unit active"
+            server.drive_gz.return_value = ""
+            workload = {"observe_s": 10, "server_script": "fixture"}
+            drive = harness.Drive(harness.Arm("a", "fixture", {"server": ("", "fixture"), "client": ("", "fixture")}, {}),
+                                  workload, Path(tmp) / "fixture/a-9", 3)
+            result = {"valid": False, "invalid": ["fixture no clients"], "span_kernel_s": [0, 10]}
+            with mock.patch.object(harness, "boot_pair", return_value=(server, client, {})), \
+                 mock.patch.object(harness, "upload"), mock.patch.object(harness, "wait_listening"), \
+                 mock.patch.object(harness, "start_script_clients"), mock.patch.object(harness, "say"), \
+                 mock.patch.object(harness.time, "sleep"), mock.patch.object(harness, "samples"), \
+                 mock.patch.object(harness, "interval"), mock.patch.object(harness.drive_price, "server_levers", return_value={}), \
+                 mock.patch.object(harness.drive_price, "analyse", return_value=result), \
+                 mock.patch.object(harness, "drive_report", return_value=("fixture invalid", result)):
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(harness.Refused, "1 of 1 drives failed: fixture/a-9"):
+                    harness.measure_session(self.settings(), None, [drive], "fixture", Path(tmp))
+            kept = json.loads((drive.out / "results.json").read_text())
+            self.assertEqual((kept["round"], kept["arm"], kept["valid"]), (3, "a", False))
+
+    def test_failed_ssh_polls_report_first_failure_and_still_reach_deadline(self):
+        """SSH loss must not bypass the build's cap; one diagnostic names the first failure."""
+        builder = mock.Mock()
+        builder.shell.return_value = subprocess.CompletedProcess([], 255, "", "fixture transport lost")
+        with mock.patch.object(harness.time, "sleep"), \
+             mock.patch.object(harness.time, "time", side_effect=[0, 1, 2, harness.BUILD_TIMEOUT_S + 1]), \
+             mock.patch.object(harness, "say") as say:
+            with self.assertRaisesRegex(harness.Refused, "build was not done"):
+                harness.poll_build(builder)
+            self.assertEqual(builder.shell.call_count, 2)
+            say.assert_called_once()
+            self.assertIn("fixture transport lost", say.call_args.args[0])
+
+    def test_checksum_read_failure_names_the_transport_instead_of_a_mismatch(self):
+        builder = mock.Mock()
+        builder.shell.return_value = subprocess.CompletedProcess([], 255, "", "fixture transport lost")
+        with self.assertRaisesRegex(harness.Refused, "cannot read builder checksums.*fixture transport lost"):
+            harness.read_checksums(builder)
+
+    def test_git_diff_error_is_not_reported_as_changed_sources(self):
+        settings = dataclasses.replace(self.settings(), archives=Path("fixture"))
+        with mock.patch.object(harness, "machine_script"), mock.patch.object(harness, "aws"), \
+             mock.patch.object(harness, "build_record", return_value={"commit": "fixture", "server": "release"}), \
+             mock.patch.object(harness.subprocess, "run", return_value=subprocess.CompletedProcess([], 128, "", "fixture bad revision")):
+            with self.assertRaisesRegex(harness.Refused, "cannot compare.*fixture bad revision"):
+                harness.preflight_drive(settings)
 
 
 if __name__ == "__main__":

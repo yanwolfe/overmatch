@@ -268,6 +268,11 @@ def table(title: str, counts: collections.Counter, total: int, per_tick_ms: floa
     return lines
 
 
+def nearest(samples, times, at):
+    i = min(bisect.bisect_left(times, at), len(times) - 1)
+    return samples[min((j for j in (i - 1, i) if j >= 0), key=lambda j: abs(times[j] - at))]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("dir", type=Path)
@@ -342,8 +347,7 @@ def main() -> int:
             continue
         at_once = [sample]
         for cpu in cpus[1:]:
-            i = min(bisect.bisect_left(times[cpu], sample[4]), len(times[cpu]) - 1)
-            at_once.append(by_cpu[cpu][min((j for j in (i - 1, i) if j >= 0), key=lambda j: abs(times[cpu][j] - sample[4]))])
+            at_once.append(nearest(by_cpu[cpu], times[cpu], sample[4]))
         busy = [s for s in at_once if s[1] == server_pid and not owner(s[5]).startswith("wait:")]
         together[sum(s[1] == server_pid for s in at_once)] += 1
         working[len(busy)] += 1
@@ -375,8 +379,7 @@ def main() -> int:
         others = []
         for cpu in cpus:
             if cpu != sample[3]:
-                i = min(bisect.bisect_left(times[cpu], sample[4]), len(times[cpu]) - 1)
-                near = by_cpu[cpu][min((j for j in (i - 1, i) if j >= 0), key=lambda j: abs(times[cpu][j] - sample[4]))]
+                near = nearest(by_cpu[cpu], times[cpu], sample[4])
                 if near[1] == server_pid and abs(near[4] - sample[4]) < 1.5e-3 * period_ms:
                     others.append(not owner(near[5]).startswith("wait:"))
         if not name.startswith("wait:"):
