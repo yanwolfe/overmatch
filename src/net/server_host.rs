@@ -32,6 +32,10 @@
 //!
 //! Evidence: on 2 vCPU the stock 1/1/1 held the server to ~102 % of one core, and 2/1/1 cut the
 //! tick p50 from 17.5 to 10.9 ms (MEASURED, `.agents/scratch/perf-2026-10-31/README.md`, TLDR 3).
+//! On a 2 vCPU c7a.large under building-collapse rubble, a late tick cost 68 us per awake body with
+//! one compute thread, 54-61 with two and 60-62 with three (MEASURED 2026-11-29,
+//! `.agents/scratch/second-core-2026-11-29.md`): fewer threads than cores leaves the narrow phase
+//! on one core, more than cores slows the contact passes.
 //! Provenance of the retired thread-count lever is in the same folder.
 
 use core::num::NonZero;
