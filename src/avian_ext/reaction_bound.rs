@@ -430,8 +430,9 @@ fn closing(constraint: &ContactConstraint, at: usize, bodies: &SolverBodies) -> 
 /// substep that ended (the module doc), takes the count from the budget and gives it to the
 /// points; then opens the next substep, each point at its closing speed before the substep's
 /// forces and at the work its carried impulse does if the bodies keep that speed, which its
-/// first solve corrects. The budgets are walked on one thread for their size alone (backlog
-/// destruction-13).
+/// first solve corrects. The budgets are walked on one thread for their size alone: dealing,
+/// accounting and locating together took about 0.7 ms of a 19-24 ms mean tick under hosted rubble
+/// (MEASURED 2026-11-29, `.agents/scratch/second-core-2026-11-29.md`; backlog destruction-13).
 fn account(
     mut bounds: ResMut<Bounds>,
     mut constraints: ResMut<ConstraintGraph>,
