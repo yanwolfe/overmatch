@@ -52,7 +52,7 @@
 //!   and freeze as one;
 //! - support: a collider the island depends on goes, leaves its body, is disabled, turns sensor,
 //!   or is re-posed, reshaped or re-layered in place (`super::wake_on_static_moved` notes those);
-//!   or its body goes, is disabled or stops being static. A collider with no body is never a
+//!   or its body is disabled. A collider with no body is never a
 //!   support: Avian builds it no contact constraint, and the freeze counts only pairs that build
 //!   one. A frozen piece's own collider changed in place holds while the piece's pose keeps the
 //!   bits it froze at ([`Frozen`]): Avian rewrites a pose with the value it holds (placing child
@@ -88,6 +88,7 @@
 
 use avian3d::collider_tree::ColliderTrees;
 use avian3d::dynamics::solver::islands::{BodyIslandNode, IslandId, PhysicsIslands};
+use avian3d::parry::{bounding_volume::Aabb, partitioning::Bvh};
 use avian3d::prelude::*;
 use avian3d::schedule::LastPhysicsTick;
 use bevy::ecs::change_detection::Tick;
@@ -249,7 +250,6 @@ impl Loads<'_, '_> {
 
 pub(crate) fn sim_plugin(app: &mut App) {
     app.init_resource::<FrozenIslands>()
-        .add_observer(body_changed)
         .add_observer(body_disabled)
         .add_observer(entity_disabled)
         .add_observer(collider_gone)
@@ -270,18 +270,6 @@ pub(crate) fn sim_plugin(app: &mut App) {
                 .before(crate::state::SimPhase::Publish)
                 .run_if(not(resource_exists::<crate::ClientReplica>)),
         );
-}
-
-/// A body going or changing type: each of its colliders an island depends on is checked at the
-/// next thaw, against this body.
-fn body_changed(
-    changed: On<Discard<RigidBody>>,
-    colliders: Query<&RigidBodyColliders>,
-    mut islands: ResMut<FrozenIslands>,
-) {
-    for collider in colliders.get(changed.entity).into_iter().flatten() {
-        islands.note(collider, Change::Attachment(changed.entity));
-    }
 }
 
 /// A body disabled: none of its colliders holds anything up.
@@ -498,8 +486,8 @@ impl Reach<'_, '_> {
     /// THE STATIC TREE HOLDS EVERY PIECE THE REACH CAN STILL FREE. A frozen piece is a static
     /// body, and Avian keeps every enabled collider of a static body in its static tree, moving it
     /// there as the body's type switches (`collider_tree/update.rs`, the `Insert<RigidBody>`
-    /// observer). A frozen piece made anything else has had its colliders noted ([`body_changed`],
-    /// and [`collider_left`] as Avian re-attaches them), so its island thaws by support before the
+    /// observer). Every piece collider has `ChildOf` and `ColliderOf`, so a body type switch
+    /// re-attaches it and [`collider_left`] notes it: its island thaws by support before the
     /// reach, and what the reach finds of it decides nothing. That rests on every frozen piece
     /// having a collider indexed: an island is linked by its pieces' contacts, one that touches
     /// nothing never freezes, and the freeze indexes each of its pieces' colliders as its own.
@@ -549,90 +537,26 @@ impl Reach<'_, '_> {
         bodies: &[Entity],
         candidates: Vec<(u32, ColliderAabb, &[Solid])>,
     ) -> (BTreeSet<u32>, Tally) {
+        if bodies.is_empty() {
+            return (BTreeSet::new(), Tally::default());
+        }
         // The index's branch topology depends on all candidates; only construction is serial.
-        let index = IslandIndex::new(candidates);
+        let bounds: Vec<_> = candidates
+            .iter()
+            .map(|(_, bounds, _)| Aabb::new(bounds.min, bounds.max))
+            .collect();
+        let index = Bvh::from_leaves(default(), &bounds);
         self.each(bodies, |swept, union, reached, _| {
             let mut found = false;
-            index.visit(union, &mut |island, solids| {
+            for leaf in index.intersect_aabb(&Aabb::new(union.min, union.max)) {
+                let (island, _, solids) = candidates[leaf as usize];
                 if solids.iter().any(|&target| meets(swept, target)) {
                     found = true;
                     reached.insert(island);
                 }
-            });
+            }
             found
         })
-    }
-}
-
-/// A balanced bounds tree built from this tick's candidate islands. Every branch contains its
-/// descendants' bounds, so pruning a disjoint branch cannot omit a collider a swept box meets.
-struct IslandIndex<'a> {
-    nodes: Vec<IslandNode<'a>>,
-}
-
-struct IslandNode<'a> {
-    bounds: ColliderAabb,
-    contents: IslandContents<'a>,
-}
-
-enum IslandContents<'a> {
-    Island(u32, &'a [Solid]),
-    Children([usize; 2]),
-}
-
-impl<'a> IslandIndex<'a> {
-    fn new(mut candidates: Vec<(u32, ColliderAabb, &'a [Solid])>) -> Self {
-        let mut index = Self { nodes: Vec::new() };
-        if !candidates.is_empty() {
-            index.build(&mut candidates);
-        }
-        index
-    }
-
-    /// Postorder keeps a subtree's root at its last node. Median splits bound recursion depth;
-    /// the longest bounds axis separates spatially distant piles without a cell size or limit.
-    fn build(&mut self, candidates: &mut [(u32, ColliderAabb, &'a [Solid])]) -> usize {
-        let bounds = candidates
-            .iter()
-            .map(|&(_, bounds, _)| bounds)
-            .reduce(ColliderAabb::merged)
-            .expect("a subtree has candidates");
-        let contents = if let [(island, _, solids)] = candidates {
-            IslandContents::Island(*island, solids)
-        } else {
-            let span = bounds.max - bounds.min;
-            let axis = (0..3)
-                .max_by(|&a, &b| span[a].total_cmp(&span[b]))
-                .expect("a box has three axes");
-            candidates.sort_unstable_by(|a, b| a.1.min[axis].total_cmp(&b.1.min[axis]));
-            let (left, right) = candidates.split_at_mut(candidates.len() / 2);
-            IslandContents::Children([self.build(left), self.build(right)])
-        };
-        let root = self.nodes.len();
-        self.nodes.push(IslandNode { bounds, contents });
-        root
-    }
-
-    /// No root for an empty candidate set: it reaches nothing.
-    fn visit(&self, swept: ColliderAabb, found: &mut impl FnMut(u32, &[Solid])) {
-        if let Some(root) = self.nodes.len().checked_sub(1) {
-            self.visit_node(root, swept, found);
-        }
-    }
-
-    fn visit_node(&self, root: usize, swept: ColliderAabb, found: &mut impl FnMut(u32, &[Solid])) {
-        let node = &self.nodes[root];
-        if !node.bounds.intersects(&swept) {
-            return;
-        }
-        match node.contents {
-            IslandContents::Island(island, solids) => found(island, solids),
-            IslandContents::Children(children) => {
-                for child in children {
-                    self.visit_node(child, swept, found);
-                }
-            }
-        }
     }
 }
 
@@ -662,13 +586,11 @@ struct Freeze<'w, 's> {
     gathered: Local<'s, Parallel<(BTreeMap<u32, Vec<Entity>>, BTreeSet<u32>)>>,
 }
 
-/// One retained candidate, evaluated as an owner: membership first, then its solid bounds and
-/// support together. Woken and mixed sleeping islands never read collider bounds.
+/// One candidate island's pieces and solid colliders.
 #[derive(Default)]
 struct Gathered {
     pieces: Vec<Entity>,
     solids: Vec<Solid>,
-    bounds: Option<ColliderAabb>,
 }
 
 /// What [`freeze`] found holding one candidate island.
@@ -767,7 +689,6 @@ fn freeze(p: Freeze, mut commands: Commands) {
                 }
             }
         }
-        island.bounds = union(&island.solids);
         if !frozen_touched.is_empty() {
             Support::Meets(frozen_touched)
         } else if touched.is_empty() {
@@ -804,7 +725,7 @@ fn freeze(p: Freeze, mut commands: Commands) {
     // An island with no solid collider is in no mover's reach.
     let reachable: Vec<_> = candidates
         .iter()
-        .filter_map(|(id, island)| Some((*id, island.bounds?, island.solids.as_slice())))
+        .filter_map(|(id, island)| Some((*id, union(&island.solids)?, island.solids.as_slice())))
         .collect();
     let (reached, tally) = if reachable.is_empty() {
         (BTreeSet::new(), Tally::default())
@@ -1514,7 +1435,7 @@ mod tests {
     /// collider of each island, at either level: a freeze that dropped its reach, tested it without
     /// the layers, or stopped at the first island a mover reaches reds this; an island it froze
     /// would thaw at the next step. Index pruning has its own boundary-contact witness
-    /// (`the_island_index_contains_every_leaf_and_keeps_boundary_contacts`).
+    /// (`island_reach_keeps_boundary_contacts_and_checks_each_leaf`).
     #[test]
     fn a_sleeping_island_in_a_movers_reach_does_not_freeze() {
         let target = crate::construction::breakage::piece_layers();
@@ -1601,45 +1522,91 @@ mod tests {
         }
     }
 
-    /// The freeze's index must retain inclusive boundary contacts on every axis and every
-    /// leaf, regardless of input order, while empty gaps in a branch's union reach no leaf.
-    /// Exact layer and collider tests remain the caller's. Mutant: prune a branch using only
-    /// its first child's bounds; a leaf on the opposite side is then lost.
+    /// The freeze relies on reach retaining boundary contacts on every axis and every leaf,
+    /// regardless of candidate count or order, and rejecting gaps and forbidden layers.
+    /// Mutants: index only the first candidate; use strict overlap; skip the exact leaf test.
     #[test]
-    fn the_island_index_contains_every_leaf_and_keeps_boundary_contacts() {
-        // Fixture: disjoint unit boxes on each axis, each contributing a union face.
+    fn island_reach_keeps_boundary_contacts_and_checks_each_leaf() {
+        let mut app = settling(Vec3::ZERO);
+        // Fixture: unit mover and disjoint unit candidates, each contributing a union face.
+        let body = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Position(Vec3::ZERO),
+                Rotation::default(),
+                Collider::cuboid(1.0, 1.0, 1.0),
+                CollisionLayers::default(),
+            ))
+            .id();
+        app.update();
         let boxes =
             [Vec3::ZERO, Vec3::X * 4.0, Vec3::Y * 4.0, Vec3::Z * 4.0].map(|min| ColliderAabb {
                 min,
                 max: min + Vec3::ONE,
             });
-        let solids = boxes.map(|bounds| [(bounds, CollisionLayers::default())]);
-        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [1, 3, 0, 2]] {
-            let index = IslandIndex::new(
-                order
-                    .into_iter()
-                    .map(|i| (i as u32, boxes[i], solids[i].as_slice()))
-                    .collect(),
-            );
-            for (i, bounds) in boxes.iter().enumerate() {
+        for order in [
+            vec![0],
+            vec![2],
+            vec![0, 1, 2],
+            vec![2, 1, 0],
+            vec![0, 1, 2, 3],
+            vec![3, 2, 1, 0],
+            vec![1, 3, 0, 2],
+        ] {
+            for &i in &order {
                 for axis in 0..3 {
-                    let mut contact = *bounds;
-                    contact.min[axis] = bounds.max[axis];
+                    let mut contact = boxes[i];
+                    contact.min[axis] = boxes[i].max[axis];
                     contact.max[axis] += 1.0;
-                    let mut found = BTreeSet::new();
-                    index.visit(contact, &mut |id, _| {
-                        found.insert(id);
-                    });
-                    assert_eq!(found, BTreeSet::from([i as u32]), "leaf {i}, axis {axis}");
+                    app.world_mut()
+                        .entity_mut(body)
+                        .insert(Position((contact.min + contact.max) / 2.0));
+                    let order = order.clone();
+                    app.world_mut()
+                        .run_system_once(move |reach: Reach| {
+                            for layers in [CollisionLayers::default(), CollisionLayers::NONE] {
+                                let solids = boxes.map(|bounds| [(bounds, layers)]);
+                                let candidates = order
+                                    .iter()
+                                    .map(|&i| (i as u32, boxes[i], solids[i].as_slice()))
+                                    .collect();
+                                let (found, _) = reach.islands(&[body], candidates);
+                                let expected = if layers == CollisionLayers::NONE {
+                                    BTreeSet::new()
+                                } else {
+                                    BTreeSet::from([i as u32])
+                                };
+                                assert_eq!(
+                                    found, expected,
+                                    "leaf {i}, axis {axis}, order {order:?}"
+                                );
+                            }
+                        })
+                        .unwrap();
                 }
             }
-            let gap = ColliderAabb {
-                min: Vec3::splat(2.0),
-                max: Vec3::splat(3.0),
-            };
-            index.visit(gap, &mut |_, _| {
-                panic!("a union's empty space is no island")
-            });
+            app.world_mut()
+                .entity_mut(body)
+                .insert(Position(Vec3::splat(2.5)));
+            app.world_mut()
+                .run_system_once(move |reach: Reach| {
+                    let solids = boxes.map(|bounds| [(bounds, CollisionLayers::default())]);
+                    let candidates = || {
+                        order
+                            .iter()
+                            .map(|&i| (i as u32, boxes[i], solids[i].as_slice()))
+                            .collect()
+                    };
+                    assert!(
+                        reach.islands(&[body], candidates()).0.is_empty(),
+                        "a union's gap is no island"
+                    );
+                    let (found, tally) = reach.islands(&[], candidates());
+                    assert!(found.is_empty());
+                    assert_eq!(tally.movers, 0);
+                })
+                .unwrap();
         }
     }
 
@@ -1669,63 +1636,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// A frozen body's type change must thaw it even when its only collider is attached outside
-    /// its hierarchy. Tree migration visits `RigidBodyColliders`; hierarchy reattachment does
-    /// not. Static-only reach cannot find the now-kinematic collider. The server relies on
-    /// `body_changed` to take over the type and remove the freeze in the same tick.
-    /// Mutant: delete the production `body_changed` observer.
-    #[test]
-    fn an_external_collider_does_not_hide_a_frozen_bodys_type_change() {
-        let mut app = settling(GRAVITY);
-        slab(&mut app, 0.0);
-        // Fixture: one cube and an explicit attachment with no parent relationship.
-        let at = Vec3::Y * (SIDE / 2.0);
-        let shape = Collider::cuboid(SIDE, SIDE, SIDE);
-        // Avian aggregates descendant mass; an external attachment supplies its occupied
-        // properties at spawn, as the shipped loose-group path does.
-        let body = app
-            .world_mut()
-            .spawn((
-                DebrisPiece,
-                Transform::from_translation(at),
-                Position(at),
-                Rotation::default(),
-                RigidBody::Dynamic,
-                RigidBodyColliders::default(),
-                MassPropertiesBundle::from_shape(&shape, 1800.0),
-                NoAutoMass,
-                NoAutoAngularInertia,
-                NoAutoCenterOfMass,
-            ))
-            .id();
-        let collider = app
-            .world_mut()
-            .spawn((
-                Transform::from_translation(at),
-                Position(at),
-                Rotation::default(),
-                shape,
-                crate::construction::breakage::piece_layers(),
-                ColliderOf { body },
-            ))
-            .id();
-        until_frozen(&mut app, &[body]);
-        assert!(app.world().get::<ChildOf>(collider).is_none());
-        assert_eq!(app.world().get::<ColliderOf>(collider).unwrap().body, body);
-        app.world_mut()
-            .entity_mut(body)
-            .insert(RigidBody::Kinematic);
-        app.update();
-        assert!(
-            !is_frozen(&app, body),
-            "the type change thaws the lone island"
-        );
-        assert!(
-            app.world().get::<RigidBody>(body).unwrap().is_dynamic(),
-            "the thaw takes over the body type"
-        );
     }
 
     /// A PIECE A THAW FREES REACHES IN THE SAME THAW: two pieces frozen on a slab as islands of

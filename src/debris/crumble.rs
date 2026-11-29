@@ -121,7 +121,7 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
 pub(crate) fn fragments(structure: &Structure, state: &State, group: &[usize]) -> Vec<Vec<usize>> {
     assert!(
         group.windows(2).all(|pair| pair[0] < pair[1]),
-        "fragments requires a group's chunks in strictly ascending order"
+        "loose_groups, fragments and the sorted plug walk produce ascending groups"
     );
     let mut parent: Vec<usize> = (0..group.len()).collect();
     for (x, &c) in group.iter().enumerate() {

@@ -170,16 +170,25 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
-    fn given(&self, way: Way, push: Push, price: Price) -> Yield {
+    /// The ordered plug left by a priced way, until that way is priced again or `ways` starts.
+    pub(crate) fn leaves(&self, way: Way) -> &[usize] {
         let leaves = match way {
             Way::ShearOut => &self.through,
             Way::Shed => &self.least,
         };
+        assert!(
+            !leaves.is_empty(),
+            "a priced way left its plug in scratch so the caller can free the cells it priced"
+        );
+        leaves
+    }
+
+    fn given(&self, way: Way, push: Push, price: Price) -> Yield {
         Yield {
             way,
             push,
             price,
-            leaves: leaves.clone(),
+            leaves: self.leaves(way).to_vec(),
         }
     }
 }
@@ -402,16 +411,19 @@ impl Standing<'_> {
     /// What the plug behind `pressed` holds against leaving `along`, summed over the joints on
     /// its boundary: each opens at its tensile strength and slides at its cohesion plus the
     /// friction of its gravity preload (`bondsolve::JointStrength`), and spends its fracture
-    /// energy. Returned with the plug's cells (ordered), which leave. `None` when the push runs
-    /// into the ground or buried matter.
-    pub(crate) fn shear_out<'s>(
+    /// energy. Leaves the ordered plug in scratch. `None` when the push runs into the ground or
+    /// buried matter.
+    pub(crate) fn shear_out(
         &self,
         pressed: &[usize],
         along: DVec3,
-        scratch: &'s mut Scratch,
-    ) -> Option<(Price, &'s [usize])> {
-        (self.parting(pressed, along, None, scratch))
-            .map(|(price, ..)| (price, scratch.cells.as_slice()))
+        scratch: &mut Scratch,
+    ) -> Option<Price> {
+        self.parting(pressed, along, None, scratch)
+            .map(|(price, ..)| {
+                std::mem::swap(&mut scratch.cells, &mut scratch.through);
+                price
+            })
     }
 
     /// What `cells` (ordered, and marked in `inside`) hold against leaving along `slide`, summed
@@ -487,17 +499,17 @@ impl Standing<'_> {
         (price, closed, rough)
     }
 
-    /// What `pressed` hold against being shed sideways by a push `along`, and the cells that
-    /// leave: over the directions the push slides a pressed cell's face along, the cheapest
-    /// whose matter can move (its plug is not grounded). The joints the push closes rub under
+    /// What `pressed` hold against being shed sideways by a push `along`, leaving the ordered
+    /// plug in scratch: the cheapest ungrounded direction along a pressed cell's face that the
+    /// push slides along. The joints the push closes rub under
     /// the push itself, at their area-weighted friction (the push bears on them evenly), which
     /// raises the price (the StandIn below). `None` when no side is open.
-    pub(crate) fn shed<'s>(
+    pub(crate) fn shed(
         &self,
         pressed: &[usize],
         along: DVec3,
-        scratch: &'s mut Scratch,
-    ) -> Option<(Price, &'s [usize])> {
+        scratch: &mut Scratch,
+    ) -> Option<Price> {
         let sides = &mut scratch.sides;
         sides.clear();
         for &c in pressed {
@@ -541,7 +553,7 @@ impl Standing<'_> {
                 std::mem::swap(&mut scratch.cells, &mut scratch.least);
             }
         }
-        least.map(|price| (price, scratch.least.as_slice()))
+        least
     }
 
     /// Candidate prices in shear-out-first order; their cells stay in `through` and `least`
@@ -552,14 +564,11 @@ impl Standing<'_> {
         push: Push,
         scratch: &mut Scratch,
     ) -> impl Iterator<Item = (Way, Price)> + use<> {
+        scratch.through.clear();
+        scratch.least.clear();
         let open = (push.lean > 0.0).then(|| {
-            let through = self
-                .shear_out(pressed, push.along, scratch)
-                .map(|(price, _)| price);
-            std::mem::swap(&mut scratch.cells, &mut scratch.through);
-            let shed = self
-                .shed(pressed, push.along, scratch)
-                .map(|(price, _)| price);
+            let through = self.shear_out(pressed, push.along, scratch);
+            let shed = self.shed(pressed, push.along, scratch);
             [(Way::ShearOut, through), (Way::Shed, shed)]
         });
         open.into_iter()

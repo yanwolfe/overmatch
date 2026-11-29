@@ -373,6 +373,7 @@ struct BoundContacts<'w, 's> {
     bounds: ResMut<'w, Bounds>,
     pressed: ResMut<'w, Pressed>,
     stages: Option<Res<'w, Stages>>,
+    /// Borrowed only around pricing that dispatches nothing; a waiting pool thread runs other tasks.
     scratch: Local<'s, Parallel<Scratch>>,
 }
 
@@ -808,6 +809,7 @@ struct BoundBelts<'w, 's> {
     fixed: Res<'w, Time<Fixed>>,
     pressed: ResMut<'w, Pressed>,
     stages: Option<Res<'w, Stages>>,
+    /// Borrowed only around pricing that dispatches nothing; a waiting pool thread runs other tasks.
     scratch: Local<'s, Parallel<Scratch>>,
 }
 

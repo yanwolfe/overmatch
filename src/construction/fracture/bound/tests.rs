@@ -77,7 +77,8 @@ fn joints_between_cells_pressed_together_carry_nothing() {
             assert_eq!(pressed.len(), cells[0] / 4 * (cells[1] / 3));
             let standing = wall.standing();
             let scratch = &mut Scratch::default();
-            let (price, leaves) = standing.shear_out(&pressed, THROUGH, scratch).unwrap();
+            let price = standing.shear_out(&pressed, THROUGH, scratch).unwrap();
+            let leaves = scratch.leaves(Way::ShearOut);
             assert_eq!(leaves, pressed, "a single leaf has nothing behind");
             price
         })
@@ -106,9 +107,10 @@ fn a_backed_block_leaves_through_the_free_face_behind_it() {
         let back = wall.within(PATCH.0.with_z(0.25 - layer), PATCH.1);
         let standing = wall.standing();
         let scratch = &mut Scratch::default();
-        let (price, leaves) = standing.shear_out(&front, THROUGH, scratch).unwrap();
-        let leaves = leaves.to_vec();
-        let (_, returned) = standing.shear_out(&back, -THROUGH, scratch).unwrap();
+        let price = standing.shear_out(&front, THROUGH, scratch).unwrap();
+        let leaves = scratch.leaves(Way::ShearOut).to_vec();
+        standing.shear_out(&back, -THROUGH, scratch).unwrap();
+        let returned = scratch.leaves(Way::ShearOut);
         assert_eq!(leaves.len(), front.len() * layers);
         assert!(leaves.is_sorted() && leaves == returned);
         price
@@ -176,9 +178,11 @@ fn a_leaf_pressed_along_its_length_sheds_the_pressed_cells_through_its_face() {
         assert_eq!(pressed.len(), 4, "the end column's middle cells");
         let standing = wall.standing();
         let scratch = &mut Scratch::default();
-        let (through, plug) = standing.shear_out(&pressed, end_on, scratch).unwrap();
+        let through = standing.shear_out(&pressed, end_on, scratch).unwrap();
+        let plug = scratch.leaves(Way::ShearOut);
         assert_eq!(plug.len(), pressed.len() * cells, "their courses back them");
-        let (price, leaves) = standing.shed(&pressed, end_on, scratch).unwrap();
+        let price = standing.shed(&pressed, end_on, scratch).unwrap();
+        let leaves = scratch.leaves(Way::Shed);
         assert_eq!(leaves, pressed);
         assert!(price.force < through.force, "{price:?} against {through:?}");
         price
@@ -254,9 +258,10 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
     let wall = Wall::new(WALL.with_z(0.5), [16, 12, 2]);
     let scratch = &mut Scratch::default();
     let both_layers = wall.within(PATCH.0, PATCH.1);
-    let (_, leaves) = (wall.standing())
+    wall.standing()
         .shear_out(&both_layers, THROUGH, scratch)
         .unwrap();
+    let leaves = scratch.leaves(Way::ShearOut);
     assert_eq!(leaves, both_layers);
     let foot = wall.within(Vec3::new(-0.25, 0.0, -1.0), Vec3::new(0.0, 0.2, 0.0));
     assert_eq!(
@@ -264,7 +269,8 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
         1,
         "one bottom cell of the layer the push enters by"
     );
-    let (_, leaves) = wall.standing().shear_out(&foot, THROUGH, scratch).unwrap();
+    wall.standing().shear_out(&foot, THROUGH, scratch).unwrap();
+    let leaves = scratch.leaves(Way::ShearOut);
     assert_eq!(leaves.len(), 2, "it and the cell behind it");
 
     let buried: Vec<bool> = (wall.kind.structure.chunks.iter())
@@ -279,12 +285,13 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
     assert_eq!(standing.shear_out(&end, DVec3::X, scratch), None);
     // The column beside the buried one slides along it.
     let beside = wall.within(Vec3::new(1.5, 0.8, -1.0), Vec3::new(1.75, 1.6, 1.0));
-    let (_, leaves) = standing.shear_out(&beside, THROUGH, scratch).unwrap();
+    standing.shear_out(&beside, THROUGH, scratch).unwrap();
+    let leaves = scratch.leaves(Way::ShearOut);
     assert_eq!(leaves, beside);
 }
 
-/// Invariant: a walk leaves a worker's scratch as it found it, so a price does not depend on the
-/// pricings before it, a grounded one included, whose walk ends early. Relied on by
+/// Invariant: a price does not depend on the pricings before it, a grounded one included,
+/// whose walk ends early. Relied on by
 /// `breakage::bounded`, which reuses scratch across ticks and differently sized owners. Mutant:
 /// a grounded walk's marks left set (the next plug reads those cells as its own and skips their
 /// boundary joints).
@@ -297,23 +304,11 @@ fn a_price_does_not_depend_on_the_pricings_before_it() {
         let standing = wall.standing();
         let patch = wall.within(PATCH.0, PATCH.1);
         let top = wall.within(Vec3::new(-0.5, 1.6, -1.0), Vec3::new(0.5, 2.4, 1.0));
-        let alone = standing
-            .shear_out(&patch, THROUGH, &mut Scratch::default())
-            .map(|(price, cells)| (price, cells.to_vec()));
+        let alone = standing.shear_out(&patch, THROUGH, &mut Scratch::default());
         assert_eq!(standing.shear_out(&top, DVec3::NEG_Y, scratch), None);
-        assert!(
-            scratch.inside.iter().all(|mark| !mark),
-            "grounded walk clears queued cells too"
-        );
-        let reused = standing
-            .shear_out(&patch, THROUGH, scratch)
-            .map(|(price, cells)| (price, cells.to_vec()));
+        let reused = standing.shear_out(&patch, THROUGH, scratch);
         assert_eq!(reused, alone);
         assert!(alone.is_some());
-        assert!(
-            scratch.inside.iter().all(|mark| !mark),
-            "free walk clears its plug"
-        );
     }
 }
 
@@ -332,10 +327,7 @@ fn a_price_follows_the_cracks_and_fates_of_its_tick() {
     let scratch = &mut Scratch::default();
     let patch = wall.within(PATCH.0, PATCH.1);
     let price = |wall: &Wall, scratch: &mut Scratch| {
-        let (price, _) = (wall.standing())
-            .shear_out(&patch, THROUGH, scratch)
-            .unwrap();
-        price
+        wall.standing().shear_out(&patch, THROUGH, scratch).unwrap()
     };
     let intact = price(&wall, scratch);
     assert!(intact.force > 0.0 && intact.work > 0.0, "{intact:?}");
@@ -350,17 +342,15 @@ fn a_price_follows_the_cracks_and_fates_of_its_tick() {
 
     let front = wall.within(Vec3::new(-0.25, 0.8, -1.0), Vec3::new(0.0, 1.0, 0.0));
     assert_eq!(front.len(), 1, "one cell of the layer the push enters by");
-    let (_, leaves) = (wall.standing())
-        .shear_out(&front, THROUGH, scratch)
-        .unwrap();
+    wall.standing().shear_out(&front, THROUGH, scratch).unwrap();
+    let leaves = scratch.leaves(Way::ShearOut);
     assert_eq!(leaves.len(), 2, "the cell and the one behind it");
     let behind = *(leaves.iter())
         .find(|cell| !front.contains(cell))
         .expect("one cell is pressed, so one of the two is behind it");
     wall.state.fate[behind] = crate::construction::fracture::Fate::Fallen;
-    let (_, leaves) = (wall.standing())
-        .shear_out(&front, THROUGH, scratch)
-        .unwrap();
+    wall.standing().shear_out(&front, THROUGH, scratch).unwrap();
+    let leaves = scratch.leaves(Way::ShearOut);
     assert_eq!(leaves, front);
 }
 
@@ -401,7 +391,8 @@ fn a_shed_returns_the_cells_of_the_side_it_prices() {
                     "fixture: each side takes its own work, {sides:?}"
                 );
             }
-            let (price, leaves) = standing.shed(&top, DVec3::NEG_Y, scratch).unwrap();
+            let price = standing.shed(&top, DVec3::NEG_Y, scratch).unwrap();
+            let leaves = scratch.leaves(Way::Shed);
             let of: Vec<_> = (sides.iter()).filter(|(_, plug)| *plug == leaves).collect();
             let &[(work, _)] = &of[..] else {
                 panic!("{leaves:?} is the plug of one side of {sides:?}");
@@ -414,4 +405,36 @@ fn a_shed_returns_the_cells_of_the_side_it_prices() {
             );
         }
     }
+}
+
+/// Invariant: selecting shear-out keeps its own plug after pricing an open sideways way.
+/// `breakage::bounded` frees those cells at the selected price. Mutants: return the shed's
+/// cells for shear-out, or let the sideways walks overwrite the shear-out plug.
+#[test]
+fn a_winning_shear_out_keeps_its_own_cells_after_pricing_shed() {
+    // Fixture: a thin leaf pushed through its face; sideways walks take longer plugs.
+    let wall = Wall::new(WALL, [16, 12, 1]);
+    let pressed = wall.within(PATCH.0, PATCH.1);
+    let standing = wall.standing();
+    let scratch = &mut Scratch::default();
+    let push = Push {
+        along: THROUGH,
+        closing: 0.0,
+        lean: 1.0,
+    };
+    let ways: Vec<_> = standing.ways(&pressed, push, scratch).collect();
+    let [(Way::ShearOut, through), (Way::Shed, shed)] = ways.as_slice() else {
+        panic!("fixture: both ways are open, {ways:?}");
+    };
+    assert!(
+        through.force < shed.force,
+        "fixture: shear-out wins, {ways:?}"
+    );
+    let leaves = scratch.leaves(Way::ShearOut).to_vec();
+    assert_eq!(leaves, pressed, "the through plug is the pressed patch");
+    assert_ne!(leaves, scratch.leaves(Way::Shed), "fixture: distinct plugs");
+    let given = standing.give_along(&pressed, push, scratch).unwrap();
+    assert_eq!(given.way, Way::ShearOut);
+    assert_eq!(given.price, *through);
+    assert_eq!(given.leaves, leaves);
 }
