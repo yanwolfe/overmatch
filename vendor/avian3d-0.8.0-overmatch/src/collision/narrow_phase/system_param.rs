@@ -175,10 +175,7 @@ impl<C: AnyCollider> NarrowPhase<'_, '_, C> {
         for<'w, 's> SystemParamItem<'w, 's, H>: CollisionHooks,
     {
         // Update contacts for all contact pairs.
-        let xp_start = std::time::Instant::now();
         self.update_contacts::<H>(delta_secs, hooks, context, diagnostics, commands);
-        crate::xp::census_since(0, xp_start);
-        let xp_start = std::time::Instant::now();
 
         // Process contact status changes, iterating over set bits serially to maintain determinism.
         //
@@ -361,7 +358,6 @@ impl<C: AnyCollider> NarrowPhase<'_, '_, C> {
                 bits &= bits - 1;
             }
         }
-        crate::xp::census_since(1, xp_start);
     }
 
     /// Adds the colliding entities to their respective [`CollidingEntities`] components.
@@ -451,7 +447,7 @@ impl<C: AnyCollider> NarrowPhase<'_, '_, C> {
         //
         // TODO: An alternative to thread-local bit vectors could be to have one larger bit vector
         //       and to chunk it into smaller bit vectors for each thread. Might not be any faster though.
-        crate::utils::par_for_each_chunked(self.contact_graph.active_pairs_mut(), 64, crate::xp::narrow_phase_chunks(), |_i, contacts| {
+        crate::utils::par_for_each(self.contact_graph.active_pairs_mut(), 64, |_i, contacts| {
             let contact_id = contacts.contact_id.0 as usize;
 
             #[cfg(not(feature = "parallel"))]

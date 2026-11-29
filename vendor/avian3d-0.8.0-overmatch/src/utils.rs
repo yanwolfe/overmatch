@@ -138,19 +138,7 @@ where
 #[inline(always)]
 #[allow(unused_variables, unused_mut)]
 #[cfg(feature = "parallel")]
-pub fn par_for_each<T, F>(slice: &mut [T], min_len: usize, f: F)
-where
-    T: Send + Sync,
-    F: Fn(usize, &mut T) + Send + Sync,
-{
-    par_for_each_chunked(slice, min_len, 1, f);
-}
-
-/// TEMPORARY (second-core lane): [`par_for_each`] handing out `chunks` chunks per compute thread.
-#[inline(always)]
-#[allow(unused_variables, unused_mut)]
-#[cfg(feature = "parallel")]
-pub fn par_for_each_chunked<T, F>(mut slice: &mut [T], min_len: usize, chunks: usize, mut f: F)
+pub fn par_for_each<T, F>(mut slice: &mut [T], min_len: usize, mut f: F)
 where
     T: Send + Sync,
     F: Fn(usize, &mut T) + Send + Sync,
@@ -163,7 +151,7 @@ where
         });
     } else {
         // TODO: Is there a better approach than `par_chunk_map_mut`?
-        let chunk_size_ = (slice.len() / (task_pool_.thread_num() * chunks)).max(1);
+        let chunk_size_ = (slice.len() / task_pool_.thread_num()).max(1);
         bevy::tasks::ParallelSliceMut::par_chunk_map_mut(
             &mut slice,
             task_pool_,

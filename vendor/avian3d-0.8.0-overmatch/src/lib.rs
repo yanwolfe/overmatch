@@ -599,8 +599,6 @@ pub mod prelude {
 }
 
 mod utils;
-// TEMPORARY: the second-core lane's experiment arms.
-pub mod xp;
 
 #[cfg(test)]
 mod tests;

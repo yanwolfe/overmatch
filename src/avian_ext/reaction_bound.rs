@@ -254,7 +254,6 @@ pub(super) fn plugin(app: &mut App) {
         .expect("avian_ext::plugin is added after Avian's PhysicsPlugins")
         .add_systems((
             clear_bounds.in_set(PhysicsStepSystems::First),
-            xp_census.in_set(PhysicsStepSystems::First),
             // `apply_laws` writes the constraints this reads.
             locate
                 .after(super::compliance::apply_laws)
@@ -277,26 +276,6 @@ pub(super) fn plugin(app: &mut App) {
             deal.after(IntegrationSystems::Velocity)
                 .before(SubstepSolverSystems::WarmStart),
         ));
-}
-
-/// TEMPORARY (second-core lane): a census timer, added on drop.
-struct XpTimer(usize, std::time::Instant);
-impl Drop for XpTimer {
-    fn drop(&mut self) {
-        avian3d::xp::census_since(self.0, self.1);
-    }
-}
-
-/// TEMPORARY (second-core lane): the census as one line every 64 steps.
-fn xp_census(mut steps: Local<u32>) {
-    *steps += 1;
-    if *steps % 64 == 0 {
-        let values = avian3d::xp::census_take();
-        let fields: Vec<String> = (avian3d::xp::CENSUS_NAMES.iter().zip(values))
-            .map(|(name, value)| format!("\"{name}\":{value}"))
-            .collect();
-        info!("xp_census {{\"steps\":64,{}}}", fields.join(","));
-    }
 }
 
 fn clear_bounds(mut bounds: ResMut<Bounds>) {
@@ -327,7 +306,6 @@ fn locate(
     if bounds.manifolds.is_empty() {
         return;
     }
-    let _xp = XpTimer(11, std::time::Instant::now());
     named.clear();
     let manifolds = &bounds.manifolds;
     let colors: Vec<(usize, &_)> = constraints.colors.iter().enumerate().collect();
@@ -460,7 +438,6 @@ fn account(
     mut bodies: ResMut<SolverBodies>,
     mut works: Local<Vec<(usize, f32)>>,
 ) {
-    let _xp = XpTimer(10, std::time::Instant::now());
     let Bounds {
         budgets,
         manifolds,
@@ -586,7 +563,6 @@ pub(crate) fn deal(
     if bounds.manifolds.is_empty() {
         return;
     }
-    let _xp = XpTimer(9, std::time::Instant::now());
     let Bounds {
         groups,
         manifolds,
