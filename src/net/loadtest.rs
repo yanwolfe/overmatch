@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    battle::{BattlePhase, BattleState},
+    battle::BattleState,
     contact_census::ContactTick,
     harness::{LeverError, env_text},
 };
@@ -235,13 +235,59 @@ fn install_value(app: &mut App, text: &str) -> Result<(), LeverError> {
         state: RunState::AwaitingAdmission,
         trace: Trace::default(),
     })
-    .add_systems(FixedUpdate, drive.in_set(GameplaySet));
+    .add_systems(
+        FixedUpdate,
+        (
+            start
+                .after(super::server::BattleCycle)
+                .before(crate::command::HoldCommands),
+            drive
+                .in_set(GameplaySet)
+                .after(super::server::BattleCycle)
+                .after(start),
+        ),
+    );
     Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn admitted_fixture(app: &mut App, tanks: usize) {
+    install_value(
+        app,
+        &format!(r#"{{"tanks":{tanks},"events":[{{"at_s":1000000,"instances":["fixture"]}}]}}"#),
+    )
+    .unwrap();
+    app.world_mut().resource_mut::<Loadtest>().state = RunState::AwaitingCombat {
+        targets: vec![Vec::new()],
+    };
+    app.init_resource::<Record>();
+}
+
+/// Open the recorder before commands, once the admitted population stands in combat.
+/// The server script reads this start, so its tick zero and the recorder's first row share a tick.
+pub(super) fn start(
+    mut load: ResMut<Loadtest>,
+    tanks: Query<(), With<Tank>>,
+    battles: Query<&BattleState>,
+) {
+    let Loadtest { recipe, state, .. } = &mut *load;
+    if let RunState::AwaitingCombat { targets } = state {
+        // Population/combat may still be arriving; the runner bounds that wait.
+        if tanks.iter().count() != recipe.tanks || !battles.iter().any(|battle| battle.is_combat())
+        {
+            return;
+        }
+        *state = RunState::Running {
+            started: Instant::now(),
+            targets: std::mem::take(targets),
+            next: 0,
+        };
+        println!("loadtest {}", json!({"started": true, "recipe": recipe}));
+    }
 }
 
 fn drive(
     mut load: ResMut<Loadtest>,
-    tanks: Query<(), With<Tank>>,
     battle: Query<&BattleState>,
     constructions: Query<(Entity, &MapInstance, &Transform, &Breakage), With<Body>>,
     volumes: Query<(Entity, &ChildOf, &Element), With<BallisticVolume>>,
@@ -291,22 +337,11 @@ fn drive(
         }
         *state = RunState::AwaitingCombat { targets };
     }
-    let combat = battle
-        .iter()
-        .any(|b| matches!(b.phase, BattlePhase::Combat { .. }));
-    if let RunState::AwaitingCombat { targets } = state {
-        // A tankless waiting server cannot start the workload clock. The runner's watchdog
-        // refuses failed population/combat admission; map IDs are already checked.
-        if tanks.iter().count() != recipe.tanks || !combat {
-            return;
-        }
-        *state = RunState::Running {
-            started: Instant::now(),
-            targets: std::mem::take(targets),
-            next: 0,
-        };
-        println!("loadtest {}", json!({"started": true, "recipe": recipe}));
+    // Admission resolves targets in GameplaySet; the next early start pass owns the clock.
+    if !matches!(state, RunState::Running { .. }) {
+        return;
     }
+    let combat = battle.iter().any(|battle| battle.is_combat());
     if !combat {
         super::harness::refuse_start::<()>(LeverError::invalid(
             LEVER,
@@ -357,6 +392,7 @@ fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::battle::BattlePhase;
 
     /// Operators rely on per-instance rest counts excluding repeated network metadata and
     /// retaining awake, sleeping and frozen authority bodies, even when an island mixes targets.

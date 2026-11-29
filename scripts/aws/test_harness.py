@@ -1126,6 +1126,20 @@ class Reading(unittest.TestCase):
 
 
 class Session(unittest.TestCase):
+    def test_drive_and_session_entry_points_use_only_the_workloads_client_count(self):
+        """The workload schema has no bots field; both CLI paths must deliver zero bots."""
+        workload = HERE / "drive/house-and-hall.json"
+        common = ["--server-type", "c7a.large", "--client-type", "c7a.large", "--workload", str(workload)]
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(harness, "cmd_drive", return_value=0) as drive, \
+             mock.patch.object(harness, "cmd_session", return_value=0) as session, \
+             mock.patch.object(harness, "arm", return_value=harness.Arm("a", "fixture", {}, {})):
+            self.assertEqual(harness.main(["drive", "--archives", "fixture", *common]), 0)
+            self.assertEqual(harness.main(["session", "--arm", "a=fixture", "--rounds", "1", "--out", tmp, *common]), 0)
+            clients = harness.drive_price.load(workload)["clients"]
+            for call in (drive.call_args, session.call_args):
+                self.assertEqual((call.args[0].bots, call.args[0].clients), (0, clients))
+
     def test_a_session_drives_every_arm_on_every_workload_each_round_and_no_arm_always_first(self):
         """The hosted re-price compares arms within a round on one host: an arm that always ran
         first would carry the host's warm-up as its own cost, and a drive written over an earlier
@@ -1195,13 +1209,57 @@ class SessionFailures(unittest.TestCase):
         builder = mock.Mock()
         builder.shell.return_value = subprocess.CompletedProcess([], 255, "", "fixture transport lost")
         with mock.patch.object(harness.time, "sleep"), \
-             mock.patch.object(harness.time, "time", side_effect=[0, 1, 2, harness.BUILD_TIMEOUT_S + 1]), \
+             mock.patch.object(harness.time, "time", side_effect=[0, 1, 1, 2, 2, harness.BUILD_TIMEOUT_S + 1]), \
              mock.patch.object(harness, "say") as say:
             with self.assertRaisesRegex(harness.Refused, "build was not done"):
                 harness.poll_build(builder)
             self.assertEqual(builder.shell.call_count, 2)
             say.assert_called_once()
             self.assertIn("fixture transport lost", say.call_args.args[0])
+
+    def test_hung_ssh_polls_use_the_same_build_deadline(self):
+        """Machine.shell reports an SSH timeout as Refused; it cannot abort a detached build."""
+        builder = mock.Mock()
+        builder.shell.side_effect = harness.Refused("fixture SSH timeout")
+        with mock.patch.object(harness.time, "sleep"), \
+             mock.patch.object(harness.time, "time", side_effect=[0, 1, 1, 2, 2, harness.BUILD_TIMEOUT_S + 1]), \
+             mock.patch.object(harness, "say") as say:
+            with self.assertRaisesRegex(harness.Refused, "build was not done"):
+                harness.poll_build(builder)
+            self.assertEqual(builder.shell.call_count, 2)
+            say.assert_called_once()
+            self.assertIn("fixture SSH timeout", say.call_args.args[0])
+            self.assertLessEqual(builder.shell.call_args.kwargs["timeout"], harness.BUILD_TIMEOUT_S)
+
+    def test_failed_cleanup_preserves_drive_failure_and_stops_the_session(self):
+        """Both stop attempts run; a failed stop cannot erase the failed-drive summary."""
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            server, client = mock.Mock(), mock.Mock()
+            client.drive.side_effect = harness.Refused("fixture stop lost")
+            server.drive.side_effect = harness.Refused("fixture server stop lost")
+            drive = harness.Drive(harness.Arm("a", "fixture", {}, {}), {}, state / "fixture/a", 1)
+            with mock.patch.object(harness, "boot_pair", return_value=(server, client, {})), \
+                 mock.patch.object(harness, "upload"), mock.patch.object(harness, "say"), \
+                 mock.patch.object(harness, "one_drive", side_effect=harness.Refused("fixture drive failed")) as play:
+                with self.assertRaisesRegex(harness.Refused, "1 of 2 drives failed: fixture/a; cleanup failed:.*stop-clients.*stop-server"):
+                    harness.measure_session(self.settings(), None, [drive, drive], "fixture", state)
+                self.assertEqual(play.call_count, 1)
+                client.drive.assert_called_once()
+                server.drive.assert_called_once()
+
+    def test_teardown_finally_ignores_signals_before_calling_teardown(self):
+        """The outer finally must mask interrupts before entering teardown's own mask."""
+        observed = []
+        def cleanup(run):
+            observed.extend(harness.signal.getsignal(signum) for signum in harness.SIGNALS)
+            return True
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(os.environ, {"TMPDIR": tmp}), \
+             mock.patch.object(harness, "say"), \
+             mock.patch.object(harness, "teardown", side_effect=cleanup):
+            self.assertEqual(harness.with_teardown(lambda *args: None, "fixture"), 0)
+        self.assertEqual(observed, [harness.signal.SIG_IGN] * len(harness.SIGNALS))
 
     def test_checksum_read_failure_names_the_transport_instead_of_a_mismatch(self):
         builder = mock.Mock()

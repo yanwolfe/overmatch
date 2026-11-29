@@ -151,7 +151,7 @@ NET_TIMING = "assets/net_timing.ron"
 BATTLE_MODE = "assets/modes/battle.ron"
 TRIPLE = "x86_64-unknown-linux-gnu"
 # The server's UDP port: src/net/server.rs PORT, fixed, no lever.
-PORT = 5888
+PORT = drive_price.PORT
 AMI_PARAMETER = "/aws/service/canonical/ubuntu/server/26.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 AMI_NAME = re.compile(r"ubuntu/images/hvm-ssd-gp3/ubuntu-[a-z]+-26\.04-amd64-server-[0-9.]+")
 # The account's Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instance quota here, vCPUs.
@@ -1564,7 +1564,7 @@ def measure_session(s: Settings, plan: Plan, drives: list[Drive], run_id: str, s
     server, client, host = boot_pair(s, plan, run_id, state)
     for each in {drive.arm.name: drive.arm for drive in drives}.values():
         upload([server, client], each.uploads, f"{each.name}.tar.gz")
-    failed = []
+    failed, cleanup_failed = [], []
     for index, drive in enumerate(drives, 1):
         where = f"{drive.out.parent.name}/{drive.out.name}"
         say(f"drive {index} of {len(drives)}: {where}, commit {drive.arm.commit[:10]}")
@@ -1577,10 +1577,16 @@ def measure_session(s: Settings, plan: Plan, drives: list[Drive], run_id: str, s
             failed.append(where)
             say(f"drive {where} FAILED: {error}")
             # Whatever the failed drive left running ends before the next starts.
-            client.drive("stop-clients", str(s.clients))
-            server.drive("stop-server")
+            for machine, command in ((client, ("stop-clients", str(s.clients))), (server, ("stop-server",))):
+                try:
+                    machine.drive(*command)
+                except Refused as cleanup_error:
+                    cleanup_failed.append(f"{where}: {command[0]}: {cleanup_error}")
+            if cleanup_failed:
+                break  # An unconfirmed stop cannot share the next drive's observation.
     if failed:
-        raise Refused(f"{len(failed)} of {len(drives)} drives failed: {', '.join(failed)}")
+        cleanup = "; cleanup failed: " + "; ".join(cleanup_failed) if cleanup_failed else ""
+        raise Refused(f"{len(failed)} of {len(drives)} drives failed: {', '.join(failed)}{cleanup}")
 
 
 def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, host: dict[str, str], archive: str,
@@ -1636,6 +1642,7 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
     to_client = server.boot_at - client.boot_at
     text, results = drive_report(s, host, result, interval(samples(server_samples), start, end),
                                  interval(samples(client_samples), start + to_client, end + to_client), built)
+    # session-read pairs recorded round_number/arm_name; folder names may be offset by old runs.
     if round_number is not None:
         results.update(round=round_number, arm=arm_name)
     print(text, flush=True)
@@ -1743,10 +1750,15 @@ def poll_build(builder: Machine) -> None:
         time.sleep(30)
         if time.time() > deadline:
             raise Refused(f"the build was not done {BUILD_TIMEOUT_S} s after its start; last line: {last[:300]}")
-        seen = builder.shell("cat build.status 2>/dev/null; echo ---; tail -n 1 build.log")
-        if seen.returncode != 0:
+        try:
+            seen = builder.shell("cat build.status 2>/dev/null; echo ---; tail -n 1 build.log",
+                                 timeout=max(1, min(120, math.ceil(deadline - time.time()))))
+            failure = f"exit {seen.returncode}: {seen.stderr.strip()[-300:]}" if seen.returncode else None
+        except Refused as error:
+            failure = str(error)
+        if failure is not None:
             if not poll_failed:
-                say(f"builder: first failed build poll, exit {seen.returncode}: {seen.stderr.strip()[-300:]}")
+                say(f"builder: first failed build poll, {failure}")
                 poll_failed = True
             continue  # The detached build runs until the deadline even without SSH.
         status, _, tail = seen.stdout.partition("---\n")
@@ -1933,6 +1945,8 @@ def with_teardown(work, what: str) -> int:
     except Exception:
         say(f"FAILED, a harness bug:\n{traceback.format_exc()}")
     finally:
+        for signum in SIGNALS:
+            signal.signal(signum, signal.SIG_IGN)
         clean = teardown(run_id)
         for signum, handler in previous.items():
             signal.signal(signum, handler)
@@ -1985,21 +1999,21 @@ def main(argv: list[str] | None = None) -> int:
             arms = [arm(text) for text in args.arm]
             if len({each.name for each in arms}) != len(arms) or len({name for name, _ in workloads}) != len(workloads):
                 raise Refused("a session names each arm and each workload once")
-            if len({(workload["clients"], workload["bots"]) for _, workload in workloads}) != 1:
-                raise Refused("a session's workloads share one count of clients and one of bots")
+            if len({workload["clients"] for _, workload in workloads}) != 1:
+                raise Refused("a session's workloads share one count of clients")
             drives = session_drives(arms, workloads, args.rounds, args.out)
             # Resolution: an arm's two uploads, and a drive's delivery, start and journal read.
             span = len(arms) * 600 + sum(SLOT_TIMEOUT_S + drive.workload["observe_s"] + DRIVE_SLACK_S + 180
                                          for drive in drives)
             workload = workloads[0][1]
-            return cmd_session(Settings("", args.server_type, args.client_type, workload["bots"], workload["clients"],
+            return cmd_session(Settings("", args.server_type, args.client_type, 0, workload["clients"],
                                         1, session_s=span), drives)
         if args.cmd == "drive":
             try:
                 workload = drive_price.load(args.workload)
             except drive_price.Invalid as error:
                 raise Refused(str(error)) from error
-            return cmd_drive(Settings("", args.server_type, args.client_type, workload["bots"], workload["clients"], 1,
+            return cmd_drive(Settings("", args.server_type, args.client_type, 0, workload["clients"], 1,
                                       workload, args.archives, args.perf), args.out)
         return cmd_run(Settings(args.tag, args.server_type, args.client_type, args.bots, args.clients, args.window_s))
     except Refused as error:

@@ -1,8 +1,53 @@
 #!/bin/bash
 # The server asset allowlist, shared by CI packaging and the hosted harness.
+
+# THE ASSET SET IS AN ALLOWLIST, stated POSITIVELY: these are the paths `overmatch-server`
+# OPENS, not `assets/` minus whatever seemed heavy. The server mounts `SimPlugin` and no client
+# plugin, so it is a short list — and it is not derivable from the client's, which is why it is
+# written down here with what opens each one:
+#
+#   maps/*/level.json, maps/*/*.png  crate::map::parse and terrain_grid's height decode
+#                                    (src/world.rs, src/terrain_grid.rs), plus the handshake
+#                                    content digest. EVERY map: the heightmap's file name is read
+#                                    OUT of level.json, so it cannot be resolved at packaging
+#                                    time. `derived/` is excluded — `map_ui.png` is
+#                                    loaded only by `net::spawn_map`, a client plugin.
+#                                    `view/` is excluded: authored client-only sky and outland.
+#   maps/*/prototypes.ron            crate::map::read_prototypes, what each id a map places
+#                                    means (a block's bounds or a construction asset), and the
+#                                    content digest; `map::load` panics without it
+#   constructions/**/*.construction.ron, *.dressing.ron
+#                                    ConstructionLibrary::load and the content digest read the
+#                                    admitted geometry and chunk-owned dressing on every peer.
+#                                    trees/ contains generator sources only; no server reader.
+#   <id>/<id>.sim.glb                the bake's consumer contract, the geometry_lod trio
+#                                    fingerprint, and the track rig's marker read — the ONE
+#                                    geometry artifact the server opens (ADR 0035)
+#   <id>/<id>.lod.json               geometry_lod::load_certificate, which panics without it
+#   <id>/<id>.tank.ron               the spec sheet, loaded through the AssetServer
+#   terrain/ground_types.ron         crate::ground_types::GroundTypes::load_shipped, the friction
+#                                    the terrain collider carries (world::spawn_environment);
+#                                    it panics without it
+#
+# WHAT IS DELIBERATELY ABSENT, each proven client-only by the plugin that loads it: `<id>.glb`,
+# the 64 MB view artifact (geometry_lod::view_plugin, mounted only by the client roots);
+# `shell/shell.glb`, the main-gun round's model, loaded only by ballistics::view_plugin — the
+# server mounts ballistics::sim_plugin, which spawns a bare projectile and opens nothing; the
+# terrain KTX2 (behind `!windows.is_empty()`, and the server builds no primary window); the
+# vfx atlases, the shaders and the fonts (vfx/render_scale/ui_font plugins, client roots only);
+# and `materials/materials.ron` and the `ballistics/`, `guns/` and `rounds/` RON, which are
+# `include_str!`d into the binary rather than read.
+#
+# The vehicles are DISCOVERED by the same trio rule the door and the hook use, so a second
+# vehicle ships without a line here. A named path that is missing is a FAILURE, not a smaller
+# tarball: the server would boot and panic on its host — so the check is here, before the
+# twenty-minute build, rather than at `cp` time.
+#
+# ONE LIST, TWO CONSUMERS: the file written here is what the LFS pull hydrates AND what the tar
+# packs. The `--include` list cannot drift from the tarball's contents because it IS the
+# tarball's contents; the pointer check after the pull is the tripwire that says so.
 set -euo pipefail
-stems=()
-while IFS= read -r stem; do stems+=("$stem"); done < <(
+trios=$(
   git ls-files |
   awk '
     /\.blend$/     { blend[substr($0, 1, length($0) - 6)] = 1; next }
@@ -11,23 +56,24 @@ while IFS= read -r stem; do stems+=("$stem"); done < <(
     END { for (stem in blend) if (stem in sheet && stem in model) print stem }
   ' | LC_ALL=C sort
 )
-if [[ ${#stems[@]} -eq 0 ]]; then
+if [[ -z "$trios" ]]; then
   echo "::error::No asset trio found — the server tarball would carry no vehicle"
   exit 1
 fi
+stems=()
+while IFS= read -r stem; do stems+=("$stem"); done <<< "$trios"
 paths=()
 for stem in "${stems[@]}"; do
   paths+=("${stem}.sim.glb" "${stem}.lod.json" "${stem}.tank.ron")
 done
-while IFS= read -r path; do paths+=("$path"); done < <(
-  {
-    find assets/maps -type f \( -name '*.json' -o -name '*.png' -o -name '*.ron' \) \
-      -not -path 'assets/maps/*/derived/*' \
-      -not -path 'assets/maps/*/view/*'
-    find assets/constructions -type f \( -name '*.construction.ron' -o -name '*.dressing.ron' \)
-    echo assets/terrain/ground_types.ron
-  } | LC_ALL=C sort
-)
+# Each listing is checked before its output is consumed; process substitutions hide failures.
+maps=$(find assets/maps -type f \( -name '*.json' -o -name '*.png' -o -name '*.ron' \) \
+  -not -path 'assets/maps/*/derived/*' -not -path 'assets/maps/*/view/*')
+constructions=$(find assets/constructions -type f \( -name '*.construction.ron' -o -name '*.dressing.ron' \))
+listed=$(printf '%s\n' "$maps" "$constructions" assets/terrain/ground_types.ron | LC_ALL=C sort)
+while IFS= read -r path; do
+  if [[ -n "$path" ]]; then paths+=("$path"); fi
+done <<< "$listed"
 for path in "${paths[@]}"; do
   if [[ ! -f "${path}" ]]; then
     echo "::error::${path} is on the server's allowlist and is not in this checkout"

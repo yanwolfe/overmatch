@@ -13,10 +13,10 @@ workloads under `scripts/aws/drive/`, read from one server's `server_stats` line
     scripts/aws/drive_price.py session-read HOSTED WORKLOAD --pairs after:before --heavy-awake COUNT
     scripts/aws/drive_price.py pose scripts/perf/ram-house-face.json --speed-m-s 4.17 --runup-margin 4 --within-m-s 0.5
 
-A WORKLOAD is one JSON object (`load` owns the fields): how many scripted clients and bots, the
+A WORKLOAD is one JSON object (`load` owns the fields): how many scripted clients, the
 server's harness script (the drive, aim and tanks' spawn poses, one per lane),
 the `OVERMATCH_LOADTEST` events, and the seconds observed. The loadtest recorder is the instrument:
-from the tick every tank stands in combat it prints a row per fixed tick, and its `targets` are
+from its admitted start, shared with the server script, it prints a row per fixed tick, and its `targets` are
 the constructions the workload reads. A workload whose tanks do the breaking names its
 constructions in one event far past the observation (as `pile_park.py` does), so they
 are read and nothing is felled by the recorder.
@@ -29,7 +29,7 @@ The priced run is `harness.py drive`, whose server has the hosted allocation to 
 `session-read` reads HOSTED/<session>/<workload>/<drive>/{results.json,ticks.json.gz}; each session
 folder must contain one host pair's runs. It joins recorded rounds, refuses different worlds, and
 reports uncertainty over host-session means. Over-budget splits describe each drive's own late
-ticks; paired cohorts are all common ticks, loaded ticks, and ticks above `--heavy-awake`.
+ticks; paired cohorts are all common ticks, loaded ticks, and ticks at or above `--heavy-awake`.
 
 WHAT IS READ, all MEASURED by the server unless marked: the tick's wall time per row against its
 own timestep (`dt_s`), the over-budget ticks and their longest unbroken run, each row's additive
@@ -62,14 +62,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
 from collapse import percentile, ram_parts, read_tick_samples, tick_seconds
-from pile_park import local_env, port_free  # noqa: E402
+from pile_park import ENDPOINT, local_env, port_free  # noqa: E402
 
 # The owner's mean-tick target as a share of the tick budget (the tick target the hosted server is
 # held to: mean at or under about 60 % of budget).
 MEAN_TARGET_SHARE = 0.6
 # Resolution: wall seconds a local rehearsal allows from server start to the recorder's first row.
 LOCAL_ADMISSION_S = 90
-PORT = 5888
+PORT = ENDPOINT[1]
 
 # The report's rows, by the stage names `collapse.ram_parts` yields (src/net/server_stats.rs owns
 # their meaning). Contact solve is avian's step with its contact readout and island sleep; the
@@ -97,24 +97,24 @@ def load(path: Path) -> dict:
         workload = json.loads(path.read_text())
     except (OSError, ValueError) as error:
         raise Invalid(f"{path}: {error}") from error
-    fields = {"what": str, "clients": int, "bots": int, "server_script": str,
+    fields = {"what": str, "clients": int, "server_script": str,
               "events": list, "expect_falls": bool, "observe_s": int}
     if not isinstance(workload, dict) or workload.keys() != fields.keys():
         raise Invalid(f"{path}: wants exactly the fields {sorted(fields)}")
     for name, kind in fields.items():
         if isinstance(workload[name], bool) != (kind is bool) or not isinstance(workload[name], kind):
             raise Invalid(f"{path}: `{name}` is not {kind}")
-    if workload["clients"] < 1 or workload["bots"] < 0 or workload["observe_s"] < 10 or not workload["events"]:
-        raise Invalid(f"{path}: wants a client, no negative bot count, 10 s or more observed and an event")
+    if workload["clients"] < 1 or workload["observe_s"] < 10 or not workload["events"]:
+        raise Invalid(f"{path}: wants a client, 10 s or more observed and an event")
     poses = re.search(r"\bspawn_poses\s*:\s*\[(.*?)\]", workload["server_script"], re.S)
-    if (workload["bots"] or not re.search(r"\bserver_drives\s*:\s*true\b", workload["server_script"])
+    if (not re.search(r"\bserver_drives\s*:\s*true\b", workload["server_script"])
             or poses is None or len(re.findall(r"\bat\s*:", poses[1])) != workload["clients"]):
-        raise Invalid(f"{path}: server_script wants server_drives: true, one spawn pose per client and no bots")
+        raise Invalid(f"{path}: server_script wants server_drives: true, one spawn pose per client")
     return workload
 
 
 def tanks(workload: dict) -> int:
-    return workload["clients"] + workload["bots"]
+    return workload["clients"]
 
 
 def recipe(workload: dict) -> dict:
@@ -134,10 +134,9 @@ def client_script(workload: dict, slack_s: float) -> str:
 def server_levers(workload: dict, script_path: str) -> dict[str, str]:
     """The server's levers for the workload, beside its bind address; `script_path` is where the
     runner put `server_script`."""
-    levers = {"OVERMATCH_LOADTEST": json.dumps(recipe(workload), separators=(",", ":")),
-              "OVERMATCH_BOT": str(workload["bots"]), "OVERMATCH_SERVER_STATS_S": "1"}
-    levers["OVERMATCH_HARNESS"] = script_path
-    return levers
+    return {"OVERMATCH_LOADTEST": json.dumps(recipe(workload), separators=(",", ":")),
+            "OVERMATCH_BOT": "0", "OVERMATCH_SERVER_STATS_S": "1",
+            "OVERMATCH_HARNESS": script_path}
 
 
 def shell_assignments(levers: dict[str, str]) -> str:
@@ -174,7 +173,7 @@ def stats_rows(text: str) -> list[tuple[float | None, dict]]:
 
 def summary(values: list[float]) -> dict:
     ordered = sorted(values)
-    return {"n": len(ordered), "mean": sum(ordered) / len(ordered), "p50": percentile(ordered, 0.5),
+    return {"n": len(ordered), "mean": statistics.fmean(ordered), "p50": percentile(ordered, 0.5),
             "p95": percentile(ordered, 0.95), "p99": percentile(ordered, 0.99), "max": ordered[-1]}
 
 
@@ -234,7 +233,7 @@ def analyse(text: str, workload: dict) -> dict:
     if inside and inside[0][0] is not None:
         span = [inside[0][0] - inside[0][1]["period_s"], inside[-1][0]]
     budget_us = ticks[0]["dt_s"] * 1e6
-    late = [tick for tick in ticks if tick["tick_us"] > budget_us]
+    late = [tick for tick in ticks if is_late(tick)]
     wall_s = ticks[-1]["elapsed_s"] - ticks[0]["elapsed_s"]
 
     series = []
@@ -255,7 +254,7 @@ def analyse(text: str, workload: dict) -> dict:
 
     invalid = []
     population = sorted({tick["tanks"] for tick in ticks})
-    if not workload["bots"] and population != [tanks(workload)]:
+    if population != [tanks(workload)]:
         invalid.append(f"the tanks in play were {population}, not {tanks(workload)} throughout")
     if any(point["clients"] != workload["clients"] or len(point["links"]) != workload["clients"]
            for point in series):
@@ -274,12 +273,12 @@ def analyse(text: str, workload: dict) -> dict:
     return {
         "what": workload["what"], "valid": not invalid, "invalid": invalid,
         "tanks": tanks(workload), "tanks_in_play": [population[0], population[-1]],
-        "clients": workload["clients"], "bots": workload["bots"], "span_kernel_s": span,
+        "clients": workload["clients"], "span_kernel_s": span,
         "observe_s": observe_s, "ticks": len(ticks), "tick_hz": (len(ticks) - 1) / wall_s,
         "budget_us": budget_us, "mean_target_us": MEAN_TARGET_SHARE * budget_us,
         "tick_us": summary([tick["tick_us"] for tick in ticks]),
         "over_budget": {"ticks": len(late), "share_pct": 100 * len(late) / len(ticks),
-                        "longest_run": longest_run([tick["tick_us"] > budget_us for tick in ticks])},
+                        "longest_run": longest_run([is_late(tick) for tick in ticks])},
         "mean_parts_us": mean_parts(ticks),
         "over_budget_parts_us": mean_parts(late) if late else {},
         "over_budget_largest": largest_counts(late),
@@ -290,7 +289,7 @@ def analyse(text: str, workload: dict) -> dict:
                   "end": {key: series[-1][key] for key in ("live", "sleeping", "frozen")} if series else {}},
         "falls": falls,
         "awake_s": {name: [at[0], at[-1]] if at else None for name, at in active.items()},
-        "link_bytes_per_s": {link: {"mean": sum(rates) / len(rates), "max": max(rates)}
+        "link_bytes_per_s": {link: {"mean": statistics.fmean(rates), "max": max(rates)}
                              for link, rates in links.items()},
         "series": series,
     }
@@ -313,8 +312,8 @@ def render(result: dict, cores: dict | None = None) -> str:
     tick, over, budget = result["tick_us"], result["over_budget"], result["budget_us"]
     lines = [
         f"workload: {result['what']}",
-        f"{'VALID' if result['valid'] else 'INVALID: ' + '; '.join(result['invalid'])}; {result['clients']} clients + "
-        f"{result['bots']} bots ({result['tanks_in_play'][0]} to {result['tanks_in_play'][1]} tanks in play); "
+        f"{'VALID' if result['valid'] else 'INVALID: ' + '; '.join(result['invalid'])}; {result['clients']} clients "
+        f"({result['tanks_in_play'][0]} to {result['tanks_in_play'][1]} tanks in play); "
         f"{result['ticks']} ticks over {result['observe_s']} s at {result['tick_hz']:.2f} Hz",
         f"tick ms, MEASURED: mean {ms(tick['mean'])} (target {ms(result['mean_target_us'])}), p50 {ms(tick['p50'])}, "
         f"p95 {ms(tick['p95'])}, p99 {ms(tick['p99'])}, max {ms(tick['max'])}; budget {ms(budget)}",
@@ -356,17 +355,21 @@ def render(result: dict, cores: dict | None = None) -> str:
 
 # Session reading: the host pair is the independent unit, not each round on it.
 T975 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
-        11: 2.201, 12: 2.179, 13: 2.160, 14: 2.145, 15: 2.131, 16: 2.120, 17: 2.110, 18: 2.101, 19: 2.093}
+        11: 2.201, 12: 2.179, 13: 2.160, 14: 2.145, 15: 2.131, 16: 2.120, 17: 2.110, 18: 2.101, 19: 2.093,
+        20: 2.086, 21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064, 25: 2.060,
+        26: 2.056, 27: 2.052, 28: 2.048, 29: 2.045, 30: 2.042}
 SOLVER = ("prepare_constraints_us", "warm_start_us", "solve_constraints_us", "relax_velocities_us",
           "apply_restitution_us", "store_impulses_us")
 
-T975.update({20: 2.086, 21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064, 25: 2.060,
-              26: 2.056, 27: 2.052, 28: 2.048, 29: 2.045, 30: 2.042})
+WORLD_FIELDS = ("awake", "constraints", "pairs", "points", "touching_pairs", "colors")
+
 
 def world(tick):
-    a = tick["avian"]
-    colors = tuple(a["colors"]) if isinstance(a["colors"], list) else a["colors"]
-    return (tick["awake"], a["constraints"], a["pairs"], a["points"], a["touching_pairs"], colors)
+    return tuple(tick[name] if name == "awake" else tick["avian"][name] for name in WORLD_FIELDS)
+
+
+def is_late(tick):
+    return tick["tick_us"] > tick["dt_s"] * 1e6
 
 
 def brackets(tick):
@@ -386,16 +389,8 @@ def brackets(tick):
     return parts
 
 
-def mean(values):
-    values = list(values)
-    return sum(values) / len(values)
-
-
 def unit_prices(chosen: list[dict]) -> dict:
-    """DERIVED cost per measured world quantity. A zero denominator has no unit price.
-
-    Baseline-subtracted cost is omitted: there is no authored baseline price.
-    """
+    """DERIVED cost per measured world quantity. A zero denominator has no unit price."""
     a = [t["avian"] for t in chosen]
     awake = sum(t["awake"] for t in chosen)
     constraints = sum(x["constraints"] for x in a)
@@ -414,11 +409,11 @@ def unit_prices(chosen: list[dict]) -> dict:
 def difference_interval(session_means: list[float]) -> dict:
     """Two-sided 95% Student t interval over independent host-session means.
 
-    Above 31 sessions, t(30) is a conservative bound, stated in the result.
+    At or above 31 sessions, t(30) is a conservative bound, stated in the result.
     One session supplies no interval.
     """
     n = len(session_means)
-    center = mean(session_means)
+    center = statistics.fmean(session_means)
     half = T975[min(n - 1, 30)] * statistics.stdev(session_means) / math.sqrt(n) if n > 1 else None
     return {"mean": center, "low": center - half if half is not None else None,
             "high": center + half if half is not None else None, "sessions": n,
@@ -429,6 +424,13 @@ class SessionDrive:
     def __init__(self, folder: Path):
         self.folder = folder
         self.session = folder.parents[1].name
+        try:
+            self.read()
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise Invalid(f"{folder}: malformed session drive: {error}") from error
+
+    def read(self):
+        folder = self.folder
         self.result = json.loads((folder / "results.json").read_text())
         try:
             self.arm, self.round = self.result["arm"], self.result["round"]
@@ -436,6 +438,9 @@ class SessionDrive:
             raise Invalid(f"{folder}: results.json needs recorded arm and round; names cannot establish pairing") from error
         if not isinstance(self.arm, str) or type(self.round) is not int or self.round < 1:
             raise Invalid(f"{folder}: arm must be a string and round a positive integer")
+        fields = {"valid": bool, "invalid": list, "observe_s": (int, float), "tick_hz": (int, float)}
+        if any(not isinstance(self.result[name], kind) for name, kind in fields.items()):
+            raise Invalid(f"{folder}: results.json needs valid, invalid, observe_s and tick_hz of their recorded types")
         with gzip.open(folder / "ticks.json.gz", "rt") as file:
             lines = json.load(file)
         self.ticks = [tick for line in lines for tick in line["ticks"]
@@ -449,10 +454,10 @@ class SessionDrive:
 
 def price_ticks(ticks: list[dict], heavy_awake: int) -> dict:
     """Common-tick prices; heavy is world-defined, independent of any arm's timings."""
-    late = [t for t in ticks if t["tick_us"] > t["dt_s"] * 1e6]
+    late = [t for t in ticks if is_late(t)]
     sets = {"all": ticks, "loaded": [t for t in ticks if t["awake"] > 0],
             "heavy": [t for t in ticks if t["awake"] >= heavy_awake], "over_budget": late}
-    out = {"ticks": len(ticks), "awake_mean": mean(t["awake"] for t in ticks),
+    out = {"ticks": len(ticks), "awake_mean": statistics.fmean(t["awake"] for t in ticks),
            "awake_peak": max(t["awake"] for t in ticks), "awake_end": ticks[-1]["awake"],
            "cpus": sum(t["tick_cpu_us"] for t in ticks) / sum(t["tick_us"] for t in ticks),
            "budget_us": ticks[0]["dt_s"] * 1e6,
@@ -462,22 +467,22 @@ def price_ticks(ticks: list[dict], heavy_awake: int) -> dict:
     for label, chosen in sets.items():
         if chosen:
             rows = [brackets(t) for t in chosen]
-            out[label] = {name: mean(row[name] for row in rows) for name in rows[0]}
+            out[label] = {name: statistics.fmean(row[name] for row in rows) for name in rows[0]}
             out[label + "_unit"] = unit_prices(chosen)
     if late:
         # The split read: counters explain late work; CPU brackets are nested diagnostics,
         # separate from the additive wall brackets above.
-        out["over_budget_awake"] = mean(t["awake"] for t in late)
-        out["over_budget_world"] = {name: mean(t["avian"][name] for t in late)
+        out["over_budget_awake"] = statistics.fmean(t["awake"] for t in late)
+        out["over_budget_world"] = {name: statistics.fmean(t["avian"][name] for t in late)
                                     for name, value in late[0]["avian"].items() if type(value) in (int, float) and not name.endswith("_us")}
-        out["over_budget_cpu_us"] = {group: {name: mean(t[field][name] for t in late) for name in late[0][field]}
+        out["over_budget_cpu_us"] = {group: {name: statistics.fmean(t[field][name] for t in late) for name in late[0][field]}
                                       for group, field in (("phase", "phases_cpu_us"), ("stage", "stages_cpu_us"))}
-        out["over_budget_collector_us"] = mean(t["collector_us"] for t in late)
+        out["over_budget_collector_us"] = statistics.fmean(t["collector_us"] for t in late)
     return out
 
 
 def read_session(hosted: Path, workload: str, pairs: list[tuple[str, str]], heavy_awake: int) -> dict:
-    """Read kept drives, mark arm-world strays, then assert same-world round joins."""
+    """Read kept drives, mark arm-world strays, then refuse different-world round joins."""
     runs = [SessionDrive(p.parent) for p in sorted(hosted.glob(f"*/{workload}/*/results.json"))]
     if not runs:
         raise Invalid(f"no session drives for {workload}")
@@ -514,7 +519,6 @@ def read_session(hosted: Path, workload: str, pairs: list[tuple[str, str]], heav
         differences, excluded = {}, []
         for key, rx in left.items():
             ry = right[key]
-            assert rx.round == ry.round and rx.session == ry.session, "pairs join on recorded round and host session"
             if rx.key in refused or ry.key in refused or fingerprints[rx.key] != fingerprints[ry.key]:
                 excluded.append({"session": key[0], "round": key[1], "reason": "WORLD DIFFERS or invalid drive; refused"})
                 continue
@@ -531,13 +535,13 @@ def read_session(hosted: Path, workload: str, pairs: list[tuple[str, str]], heav
         comparisons.append({"pair": f"{x}:{y}", "excluded": excluded,
                             "paired_rounds": sum(map(len, differences.values())),
                             "differences": {
-                                metric: difference_interval([mean(row[metric] for row in rows) for rows in differences.values()])
+                                metric: difference_interval([statistics.fmean(row[metric] for row in rows) for rows in differences.values()])
                                 for metric in metrics}})
     return {"workload": workload, "common_ticks": n, "heavy_awake_at_least": heavy_awake,
             "interval_basis": "95% Student t over host-session means; rounds on one host pair are not independent; df capped at 30 conservatively",
             "baseline": "baseline-subtracted unit prices omitted",
             "over_budget": "each drive's own late ticks: diagnostic split only, excluded from paired comparisons",
-            "fingerprint": "per tick: awake, constraints, pairs, points, touching_pairs, colors",
+            "fingerprint": "per tick: " + ", ".join(WORLD_FIELDS),
             "refused": [{"key": list(k), "reason": v} for k, v in refused.items()],
             "drives": [{"key": list(k), "pairing_refused": k in refused,
                         "observation_tick_hz": by_key[k].result["tick_hz"], **v} for k, v in table.items()],
@@ -559,13 +563,17 @@ def cmd_session_read(args) -> int:
 # --------------------------------------------------------------------------------------- local
 
 
+def require_free_port():
+    if not port_free():
+        raise Invalid(f"UDP {PORT} is taken by another local run")
+
+
 def cmd_pose(args) -> int:
     """The planner's pose for one pass at a held speed, as a `spawn_poses` entry."""
     ram = json.loads(args.ram.read_text())
     ram.pop("contacts")
     ram["contact"] = {"Held": {"speed_m_s": args.speed_m_s, "within_m_s": args.within_m_s, "runup_margin": args.runup_margin}}
-    if not port_free():
-        raise Invalid(f"UDP {PORT} is taken by another local run")
+    require_free_port()
     env = dict(local_env(), OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_BOT="0", OVERMATCH_SERVER_STATS_S="1",
                OVERMATCH_RAM=json.dumps(ram, separators=(",", ":")))
     server = subprocess.Popen([str(args.bin / "overmatch-server")], cwd=ROOT, env=env, stdout=subprocess.PIPE,
@@ -588,8 +596,7 @@ def cmd_local(args) -> int:
     workload = load(args.workload)
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
-    if not port_free():
-        raise Invalid(f"UDP {PORT} is taken by another local run")
+    require_free_port()
     script = out / "server.harness.ron"
     script.write_text(workload["server_script"] + "\n")
     client_ron = out / "client.harness.ron"

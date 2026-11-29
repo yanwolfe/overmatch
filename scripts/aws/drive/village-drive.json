@@ -1,7 +1,6 @@
 {
   "what": "baseline: two tanks shuttle at 15 km/h on the open approaches to the village house and the hall, 20 m out and back on each 43 m approach, so neither hull comes within 20 m of a building",
   "clients": 2,
-  "bots": 0,
   "server_script": "(server_drives: true, drive: Shuttle(reach_m: 20, hold_m_s: 4.17), aim: Sweep(radius_m: 800, rate_rad_s: 1.28), spawn_poses: [(at: (107.833, -314.245), rot: (0.000000, 0.833028, 0.000000, -0.553232)), (at: (-402.840, 189.015), rot: (0.000000, 0.173648, 0.000000, -0.984808))])",
   "events": [
     {

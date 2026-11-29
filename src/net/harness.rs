@@ -519,8 +519,9 @@ const RUN_LEAD: u32 = 256;
 /// to hit an exact point would prevent the next leg.
 const SHUTTLE_ARRIVAL_M: f32 = 1.0;
 /// Resolution: outward travel past the nearest return point, m, before reversing a missed
-/// arrival. Separates renewed outward motion from the return leg's small pose jitter.
-const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
+/// arrival. Unknown: the authority's peak return-distance jitter has not been measured; this
+/// rejects excursions up to 0.5 m. A pose trace at the nearest return point would settle the bound.
+const SHUTTLE_OVERSHOOT_M: f32 = 0.5;
 
 /// A [`Drive::Shuttle`] hull's leg about `origin`, the hull's place at the lead's end.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -832,21 +833,21 @@ impl SimulateInput {
 
     /// Authority command order: turn the leg, write its demand, hold speed, then brake to a stop.
     fn drive_tick(&mut self, tick: u32, at: Vec3, speed: Option<f32>, command: &mut TankCommand) {
-        self.turn(tick, Some(at));
+        self.turn(tick, at);
         self.write(tick, false, command);
         self.hold(speed, command);
         self.stop(tick, speed, command);
     }
 
     /// A shuttle's leg from the authority's place `at` ([`Drive::Shuttle`]), before `write`
-    /// reads it. No place yet is no reading, and the leg stays as it was.
-    fn turn(&mut self, t: u32, at: Option<Vec3>) {
+    /// reads it.
+    fn turn(&mut self, t: u32, at: Vec3) {
         let Drive::Shuttle { reach_m, .. } = self.drive else {
             return;
         };
-        let Some(at) = at.filter(|_| t >= RUN_LEAD) else {
+        if t < RUN_LEAD {
             return;
-        };
+        }
         let leg = self.shuttle.get_or_insert(Shuttle {
             origin: at,
             returning: None,
@@ -903,12 +904,13 @@ impl SimulateInput {
 }
 
 /// The server's play of its script ([`Script::server_drives`]), after the input bridge has staged
-/// each link's command and before the Battle's hold. Tick zero is the first combat tick on which
-/// every pose's tank stands, the tick `net::loadtest` opens its recorder on; until then every
+/// each link's command and before the Battle's hold. With a recorder, tick zero reads its start;
+/// otherwise it opens when every pose's tank stands in combat. Until then every
 /// player's tank is held, so no client's own script moves a tank while another still connects.
 fn drive_from_server(
     mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,
+    recorder: Option<Res<super::loadtest::Loadtest>>,
     battles: Query<&BattleState>,
     mut tanks: Query<
         (
@@ -922,12 +924,15 @@ fn drive_from_server(
     >,
 ) {
     use crate::command::ParsedTankCommand;
-    let ServerDrive { drivers, owners } = &mut *drive;
     let combat = battles
         .single()
         .expect("server startup spawns exactly one Battle with its scoreboard")
         .is_combat();
-    if tick.is_none() && combat && tanks.iter().count() == drivers.len() {
+    let started = recorder.as_ref().map_or_else(
+        || combat && tanks.iter().count() == drive.drivers.len(),
+        |recorder| recorder.recording(),
+    );
+    if tick.is_none() && started {
         *tick = Some(0);
     }
     // Not every tank stands in combat yet: a state of the run, not a failure.
@@ -939,11 +944,7 @@ fn drive_from_server(
         return;
     };
     for (tank, velocity, position, mut raw, mut parsed) in &mut tanks {
-        let next = owners.len();
-        let index = *owners.entry(tank).or_insert(next);
-        let sim = drivers
-            .get_mut(index)
-            .expect("the admitted player population cannot exceed its script poses");
+        let sim = drive.driver(tank).unwrap_or_else(refuse_start);
         let mut command = TankCommand::default();
         let speed = Some(velocity.length());
         sim.drive_tick(*t, position.0, speed, &mut command);
@@ -959,6 +960,17 @@ fn drive_from_server(
 struct ServerDrive {
     drivers: Vec<SimulateInput>,
     owners: bevy::platform::collections::HashMap<Entity, usize>,
+}
+
+impl ServerDrive {
+    fn driver(&mut self, tank: Entity) -> Result<&mut SimulateInput, LeverError> {
+        let next = self.owners.len();
+        let index = *self.owners.entry(tank).or_insert(next);
+        // A new life or link changes the measured workload; retaining its driver would hide it.
+        self.drivers
+            .get_mut(index)
+            .ok_or(LeverError::ScriptedPopulationChanged)
+    }
 }
 
 /// Installs [`drive_from_server`] when this server's script asks for it.
@@ -1004,6 +1016,7 @@ fn mount_server_drive(app: &mut App, script: Script) {
         drive_from_server
             .after(super::input_arrival::InputBridge)
             .after(super::server::BattleCycle)
+            .after(super::loadtest::start)
             .before(crate::command::HoldCommands),
     );
 }
@@ -1051,10 +1064,11 @@ pub(crate) fn simulate_watchdog(
     }
 }
 
-/// Invalid operator input. Absence is separate from malformed input so a typo cannot select a
-/// default or silently disable an instrument.
+/// Invalid operator input at startup or during a scripted workload. Absence is separate from
+/// malformed input so a typo cannot select a default or silently disable an instrument.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LeverError {
+    ScriptedPopulationChanged,
     NotUnicode {
         name: String,
     },
@@ -1078,6 +1092,9 @@ impl LeverError {
 impl std::fmt::Display for LeverError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::ScriptedPopulationChanged => {
+                write!(f, "a scripted tank was replaced or an extra client joined")
+            }
             Self::NotUnicode { name } => write!(f, "{name}: value must be UTF-8"),
             Self::Invalid {
                 name,
@@ -1089,7 +1106,7 @@ impl std::fmt::Display for LeverError {
 }
 impl std::error::Error for LeverError {}
 
-/// Startup adapters refuse outside input visibly, with a failing process status, before running.
+/// Refuse outside input visibly with a failing process status.
 pub(crate) fn refuse_start<T>(error: impl std::fmt::Display) -> T {
     eprintln!("overmatch: fatal: {error}");
     std::process::exit(2)
@@ -1493,7 +1510,7 @@ mod tests {
         let mut sim = super::SimulateInput::new(&script);
         let mut at = |tick, along: f32, wide: f32, speed| {
             let mut command = crate::command::TankCommand::default();
-            sim.turn(tick, Some(Vec3::new(wide, 0.0, -along)));
+            sim.turn(tick, Vec3::new(wide, 0.0, -along));
             sim.write(tick, true, &mut command);
             sim.hold(Some(speed), &mut command);
             assert!(!command.fire_primary && !command.fire_secondary);
@@ -1511,12 +1528,12 @@ mod tests {
         assert_eq!(at(run + 2, 25.0, 0.0, 4.0 - 0.5 * band), (-0.5, 0.0));
         assert_eq!(at(run + 3, 5.0 + 1.5 * home, 0.0, 0.0), (-1.0, 0.0));
         assert_eq!(at(run + 4, 5.0 + home, 0.0, 0.0), (1.0, 0.0));
-        // A return that passes wide of the start turns once it is a home distance past its
-        // nearest point.
+        // A return that misses home turns only beyond the nearest distance plus overshoot.
         assert_eq!(at(run + 5, 25.0, 0.0, 0.0), (-1.0, 0.0));
         assert_eq!(at(run + 6, 5.0, 3.0, 0.0), (-1.0, 0.0));
-        assert_eq!(at(run + 7, 4.0, 3.0, 0.0), (-1.0, 0.0));
-        assert_eq!(at(run + 8, 0.0, 3.0, 0.0), (1.0, 0.0));
+        let overshoot = super::SHUTTLE_OVERSHOOT_M;
+        assert_eq!(at(run + 7, 5.0, 3.0 + overshoot, 0.0), (-1.0, 0.0));
+        assert_eq!(at(run + 8, 5.0, 3.0 + 1.01 * overshoot, 0.0), (1.0, 0.0));
     }
 
     use core::time::Duration;
@@ -1545,6 +1562,33 @@ mod tests {
         assert!(error.to_string().contains("server_drives"));
     }
 
+    /// Pricing keeps the initial lives: a replacement or extra link must refuse, while an
+    /// existing tank retains its driver. Reusing the first driver would hide a changed workload.
+    #[test]
+    fn a_new_scripted_tank_after_admission_is_operator_input() {
+        use bevy::prelude::*;
+        let mut world = World::new();
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        let mut drive = super::ServerDrive {
+            drivers: vec![SimulateInput::new(&Script::default())],
+            owners: default(),
+        };
+        assert!(drive.driver(first).is_ok());
+        assert!(drive.driver(first).is_ok());
+        assert!(matches!(
+            drive.driver(second),
+            Err(super::LeverError::ScriptedPopulationChanged)
+        ));
+        world.despawn(first);
+        let replacement = world.spawn_empty().id();
+        let error = drive.driver(replacement).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "a scripted tank was replaced or an extra client joined"
+        );
+    }
+
     /// A SERVER-DRIVEN SCRIPT OWNS EVERY PLAYER TANK'S COMMAND, FROM THE TICK ALL OF THEM STAND:
     /// the hosted pricing (`scripts/aws/drive/`) pairs two runs tick by tick, which holds only
     /// while no link's command reaches a tank and no tank moves before the last one stands. A
@@ -1567,6 +1611,7 @@ mod tests {
         .unwrap();
         let mut app = App::new();
         super::mount_server_drive(&mut app, script);
+        super::super::loadtest::admitted_fixture(&mut app, 2);
         app.add_systems(
             FixedUpdate,
             link_command.in_set(super::super::input_arrival::InputBridge),
@@ -1584,6 +1629,7 @@ mod tests {
             let owner = app.world_mut().spawn_empty().id();
             app.world_mut()
                 .spawn((
+                    crate::tank::Tank,
                     TankCommand::default(),
                     ParsedTankCommand::hold(),
                     avian3d::prelude::LinearVelocity::ZERO,
@@ -1607,6 +1653,15 @@ mod tests {
             .single_mut(app.world_mut())
             .unwrap() = super::super::battle::BattleState::default();
         let second = tank(&mut app);
+        // The recorder counts admitted Tank roots. Controlled slots alone cannot open the script.
+        app.world_mut()
+            .entity_mut(second)
+            .remove::<crate::tank::Tank>();
+        for _ in 0..=RUN_LEAD {
+            app.world_mut().run_schedule(FixedUpdate);
+            assert!(app.world().get::<ParsedTankCommand>(first).unwrap().held());
+        }
+        app.world_mut().entity_mut(second).insert(crate::tank::Tank);
         for _ in 0..RUN_LEAD {
             app.world_mut().run_schedule(FixedUpdate);
             for tank in [first, second] {
@@ -1728,7 +1783,10 @@ mod tests {
                 "spawn_poses",
             ),
             (
-                "(drive: Shuttle(reach_m: 2.0, hold_m_s: 4.0))",
+                &format!(
+                    "(drive: Shuttle(reach_m: {}, hold_m_s: 4.0))",
+                    super::SHUTTLE_ARRIVAL_M + super::SHUTTLE_OVERSHOOT_M
+                ),
                 "drive.reach_m",
             ),
             (

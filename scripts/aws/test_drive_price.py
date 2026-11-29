@@ -12,10 +12,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import drive_price  # noqa: E402
+import harness  # noqa: E402
 
 # Fixture data throughout: the timestep, the stage times and the counts are this file's own.
 DT_S = 0.01
-WORKLOAD = {"what": "fixture", "clients": 2, "bots": 0, "server_script": "(server_drives: true, drive: Idle, spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (1, 0), rot: (0, 0, 0, 1))])", "expect_falls": True, "observe_s": 10,
+WORKLOAD = {"what": "fixture", "clients": 2, "server_script": "(server_drives: true, drive: Idle, spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (1, 0), rot: (0, 0, 0, 1))])", "expect_falls": True, "observe_s": 10,
             "events": [{"at_s": 1.0e6, "instances": ["a", "b"]}]}
 LEAVES = ("intake_us", "structure_us", "refit_us", "publish_us", "contacts_us", "bound_us", "release_us", "crumble_us")
 
@@ -28,7 +29,7 @@ def tick(number: int, solve_us: float, bound_us: float, tanks: int = 2) -> dict:
             "tick_us": solve_us + bound_us + 100.0, "physics_us": solve_us, "sleep_us": 0.0, "collector_us": 0.0,
             "phases_us": phases, "phases_cpu_us": dict(phases), "stages_cpu_us": dict(leaves),
             "tick_cpu_us": sum(phases.values()) + sum(leaves.values()),
-            "avian": {"constraints": 2, "pairs": 3, "points": 4, "touching_pairs": 2, "colors": [1, 1], "narrow_phase_us": 0.0,
+            "avian": {"constraints": 2, "pairs": 3, "points": 4, "touching_pairs": 2, "colors": 2, "narrow_phase_us": 0.0,
                       **dict.fromkeys(drive_price.SOLVER, 0.0)},
             "contacts": {"kinds": {"piece_standing": {"points": 1}}}, **leaves}
 
@@ -114,63 +115,80 @@ class Reading(unittest.TestCase):
 
 
 class SessionReading(unittest.TestCase):
-    def keep(self, root, session, arm, round_number, name, delta=0.0, diverged=False):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def keep(self, root, session, arm, round_number, name, delta=0.0, diverged=False, heavy_delta=0.0):
         folder = root / session / "fixture" / name
         folder.mkdir(parents=True)
         ticks = quiet(1001)
         for row in ticks:
-            row["tick_us"] += delta
-            row["phases_us"]["driving_us"] += delta
+            difference = delta + (heavy_delta if row["awake"] >= 5 else 0)
+            row["tick_us"] += difference
+            row["phases_us"]["driving_us"] += difference
         if diverged:
             ticks[0]["awake"] += 1
         result = drive_price.analyse(log(ticks), WORKLOAD)
         result.update(arm=arm, round=round_number)
         (folder / "results.json").write_text(json.dumps(result))
         with gzip.open(folder / "ticks.json.gz", "wt") as out:
-            json.dump([{"ticks": ticks}], out)
+            out.write(harness.tick_record(log(ticks)))
 
     def test_round_join_ignores_offset_names_and_interval_clusters_by_host_session(self):
         """A reused output folder offsets names; the price still joins round peers and gives
         each independent host pair one vote, even with unequal rounds per host."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for session, deltas in (("one", [1.0, 3.0]), ("two", [4.0]), ("three", [6.0])):
-                for n, delta in enumerate(deltas, 1):
-                    self.keep(root, session, "a", n, f"a-{n + 5}", delta)
-                    self.keep(root, session, "b", n, f"b-{n + 9}")
-            result = drive_price.read_session(root, "fixture", [("a", "b")], 5)
-            comparison = result["comparisons"][0]
-            self.assertEqual(comparison["paired_rounds"], 4)
-            interval = comparison["differences"]["all.tick"]
-            self.assertEqual(interval["sessions"], 3)
-            self.assertAlmostEqual(interval["mean"], 4.0)
-            self.assertAlmostEqual(interval["high"] - 4, 4.303 * 2 / math.sqrt(3))
-            self.assertEqual(result["common_ticks"], 1000)  # elapsed 10.01 is outside observe_s.
-            self.assertAlmostEqual(result["drives"][0]["tick_hz"], 1 / DT_S)
+        root = self.root
+        for session, deltas in (("one", [1.0, 3.0]), ("two", [4.0]), ("three", [6.0])):
+            for n, delta in enumerate(deltas, 1):
+                baseline = n * 100.0
+                self.keep(root, session, "a", n, f"a-{n + 5}", baseline + delta)
+                self.keep(root, session, "b", n, f"b-{n + 9}", baseline)
+        result = drive_price.read_session(root, "fixture", [("a", "b")], 5)
+        comparison = result["comparisons"][0]
+        self.assertEqual(comparison["paired_rounds"], 4)
+        interval = comparison["differences"]["all.tick"]
+        self.assertEqual(interval["sessions"], 3)
+        self.assertAlmostEqual(interval["mean"], 4.0)
+        self.assertAlmostEqual(interval["high"] - 4, 4.303 * 2 / math.sqrt(3))
+        self.assertEqual(result["common_ticks"], 1000)  # elapsed 10.01 is outside observe_s.
+        self.assertAlmostEqual(result["drives"][0]["tick_hz"], 1 / DT_S)
+
+    def test_an_invalid_round_cannot_shift_its_peers_within_one_session(self):
+        """Round pairing matters even inside a host mean when one round is refused."""
+        for n in range(1, 4):
+            self.keep(self.root, "host", "a", n, f"a-{n}", n * 100 + 2)
+            self.keep(self.root, "host", "b", n, f"b-{n}", n * 100)
+        path = self.root / "host/fixture/a-2/results.json"
+        result = json.loads(path.read_text())
+        result.update(valid=False, invalid=["fixture admission refused"])
+        path.write_text(json.dumps(result))
+        comparison = drive_price.read_session(self.root, "fixture", [("a", "b")], 5)["comparisons"][0]
+        self.assertEqual(comparison["paired_rounds"], 2)
+        self.assertEqual(comparison["differences"]["all.tick"]["mean"], 2)
 
     def test_a_stray_world_is_marked_and_its_round_refused(self):
         """One late-joining drive cannot price a different world's work as an arm improvement."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for n in range(1, 4):
-                self.keep(root, "host", "a", n, f"a-{n}", diverged=n == 3)
-                self.keep(root, "host", "b", n, f"b-{n}")
-            result = drive_price.read_session(root, "fixture", [("a", "b")], 5)
-            self.assertEqual(len(result["refused"]), 1)
-            self.assertEqual(result["refused"][0]["key"], ["host", "a", 3])
-            self.assertEqual(result["comparisons"][0]["paired_rounds"], 2)
-            self.assertEqual(result["comparisons"][0]["excluded"][0]["round"], 3)
-            self.assertIsNone(result["comparisons"][0]["differences"]["all.tick"]["low"])
+        root = self.root
+        for n in range(1, 4):
+            self.keep(root, "host", "a", n, f"a-{n}", diverged=n == 3)
+            self.keep(root, "host", "b", n, f"b-{n}")
+        result = drive_price.read_session(root, "fixture", [("a", "b")], 5)
+        self.assertEqual(len(result["refused"]), 1)
+        self.assertEqual(result["refused"][0]["key"], ["host", "a", 3])
+        self.assertEqual(result["comparisons"][0]["paired_rounds"], 2)
+        self.assertEqual(result["comparisons"][0]["excluded"][0]["round"], 3)
+        self.assertIsNone(result["comparisons"][0]["differences"]["all.tick"]["low"])
 
     def test_two_arms_in_different_worlds_cannot_form_a_pair(self):
         """An arm may repeat its own changed world; pair refusal also checks across arms."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            self.keep(root, "host", "a", 1, "a-8")
-            self.keep(root, "host", "b", 1, "b-3", diverged=True)
-            result = drive_price.read_session(root, "fixture", [("a", "b")], 5)
-            self.assertEqual(result["comparisons"][0]["paired_rounds"], 0)
-            self.assertEqual(len(result["comparisons"][0]["excluded"]), 1)
+        root = self.root
+        self.keep(root, "host", "a", 1, "a-8")
+        self.keep(root, "host", "b", 1, "b-3", diverged=True)
+        result = drive_price.read_session(root, "fixture", [("a", "b")], 5)
+        self.assertEqual(result["comparisons"][0]["paired_rounds"], 0)
+        self.assertEqual(len(result["comparisons"][0]["excluded"]), 1)
 
     def test_known_difference_interval(self):
         """Fixture differences have mean two and sample variance one; use t with two df."""
@@ -184,24 +202,69 @@ class SessionReading(unittest.TestCase):
         ticks = quiet()
         ticks[0] = tick(1, 12000, 500)
         result = drive_price.price_ticks(ticks, 5)
-        faster = [tick(t["tick"], 100, 100) for t in ticks]
-        self.assertEqual(result["sets"]["heavy"], drive_price.price_ticks(faster, 5)["sets"]["heavy"])
+        # 1000 = 142 complete groups of seven + residues 1..6; residues 5 and 6 are heavy.
+        self.assertEqual(result["sets"]["heavy"], 142 * 2 + 2)
         self.assertEqual(result["budget_us"], DT_S * 1e6)
         self.assertEqual(result["over_budget_parts_us"]["physics_step"], 12000)
         self.assertEqual(drive_price.analyse(log(ticks), WORKLOAD)["over_budget_parts_us"], result["over_budget_parts_us"])
 
-    def test_load_refuses_two_start_gates_that_disagree(self):
-        """Python admission refuses a bot, missing authority script, or pose count mismatch."""
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "workload.json"
-            for workload in (WORKLOAD, WORKLOAD | {"bots": 1}, WORKLOAD | {"clients": 1},
-                             WORKLOAD | {"server_script": None}):
-                path.write_text(json.dumps(workload))
-                if workload == WORKLOAD:
-                    self.assertEqual(drive_price.load(path), workload)
-                else:
-                    with self.assertRaises(drive_price.Invalid):
-                        drive_price.load(path)
+    def test_unit_prices_divide_summed_cost_by_summed_world_counts(self):
+        """Hosted per-unit comparisons need ratios of totals, including unequal row counts."""
+        rows = [tick(1, 30, 12), tick(2, 90, 48)]
+        for row, count in zip(rows, (1, 3)):
+            row["awake"] = 2 * count
+            row["avian"].update(constraints=3 * count, pairs=4 * count, narrow_phase_us=10 * count,
+                                solve_constraints_us=18 * count)
+            row["contacts"]["kinds"]["piece_standing"]["points"] = 5 * count
+            row["phases_us"].update(publication_ecs_us=6 * count, construction_ecs_us=8 * count)
+        self.assertEqual(drive_price.unit_prices(rows), {
+            "solver_us_per_constraint": 72 / 12,
+            "narrow_us_per_pair": 40 / 16,
+            "bound_us_per_standing_point": 60 / 20,
+            "freeze_phases_us_per_awake": 56 / 8,
+            "step_phase_us_per_awake": 120 / 8,
+        })
+
+    def test_heavy_only_difference_uses_the_world_cohort(self):
+        """A timing change on residues 5/6 must price only those common heavy ticks."""
+        self.keep(self.root, "host", "a", 1, "a", heavy_delta=70)
+        self.keep(self.root, "host", "b", 1, "b")
+        result = drive_price.read_session(self.root, "fixture", [("a", "b")], 5)
+        changes = result["comparisons"][0]["differences"]
+        self.assertEqual(changes["heavy.tick"]["mean"], 70)
+        self.assertAlmostEqual(changes["all.tick"]["mean"], 70 * 286 / 1000)
+        self.assertAlmostEqual(changes["loaded.tick"]["mean"], 70 * 286 / 858)
+
+    def test_pairing_refuses_missing_keys_and_duplicate_recorded_identity(self):
+        """Folder names cannot conceal an unmatched round or two readings of one identity."""
+        self.keep(self.root, "host", "a", 1, "a")
+        self.keep(self.root, "host", "b", 2, "b")
+        with self.assertRaisesRegex(drive_price.Invalid, "same recorded session/round keys"):
+            drive_price.read_session(self.root, "fixture", [("a", "b")], 5)
+        self.keep(self.root, "host", "a", 1, "duplicate")
+        with self.assertRaisesRegex(drive_price.Invalid, "duplicate session/arm/round"):
+            drive_price.read_session(self.root, "fixture", [("a", "b")], 5)
+
+    def test_malformed_results_name_the_drive_folder(self):
+        self.keep(self.root, "host", "a", 1, "a")
+        folder = self.root / "host/fixture/a"
+        for contents in ("{", "[]", '{"arm": "a"}'):
+            (folder / "results.json").write_text(contents)
+            with self.assertRaises(drive_price.Invalid) as caught:
+                drive_price.SessionDrive(folder)
+            self.assertIn(str(folder), str(caught.exception))
+
+    def test_load_refuses_missing_authority_or_wrong_pose_count(self):
+        """Python admission requires authority playback and one spawn pose per client."""
+        path = self.root / "workload.json"
+        for workload in (WORKLOAD, WORKLOAD | {"clients": 1}, WORKLOAD | {"server_script": None},
+                         WORKLOAD | {"server_script": WORKLOAD["server_script"].replace("true", "false")}):
+            path.write_text(json.dumps(workload))
+            if workload == WORKLOAD:
+                self.assertEqual(drive_price.load(path), workload)
+            else:
+                with self.assertRaises(drive_price.Invalid):
+                    drive_price.load(path)
 
 
 if __name__ == "__main__":
