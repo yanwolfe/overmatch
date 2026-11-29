@@ -518,10 +518,10 @@ const RUN_LEAD: u32 = 256;
 /// Resolution: arrival radius, m. A returning hull may drift off the initial line; asking it
 /// to hit an exact point would prevent the next leg.
 const SHUTTLE_ARRIVAL_M: f32 = 1.0;
-/// Resolution: outward travel past the nearest return point, m, before reversing a missed
-/// arrival. Unknown: the authority's peak return-distance jitter has not been measured; this
-/// rejects excursions up to 0.5 m. A pose trace at the nearest return point would settle the bound.
-const SHUTTLE_OVERSHOOT_M: f32 = 0.5;
+/// Resolution: hysteresis margin, m, past the nearest return point before reversing a missed
+/// arrival. At the reach turn the hull still travels outward and overruns under braking, so
+/// braking overrun as well as pose jitter can cross this margin.
+const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 
 /// A [`Drive::Shuttle`] hull's leg about `origin`, the hull's place at the lead's end.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -904,14 +904,12 @@ impl SimulateInput {
 }
 
 /// The server's play of its script ([`Script::server_drives`]), after the input bridge has staged
-/// each link's command and before the Battle's hold. With a recorder, tick zero reads its start;
-/// otherwise it opens when every pose's tank stands in combat. Until then every
-/// player's tank is held, so no client's own script moves a tank while another still connects.
+/// each link's command and before the Battle's hold. Tick zero reads the recorder's start; until
+/// then every player's tank is held, so no client's own script moves a tank while another still connects.
 fn drive_from_server(
     mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,
-    recorder: Option<Res<super::loadtest::Loadtest>>,
-    battles: Query<&BattleState>,
+    recorder: Res<super::loadtest::Loadtest>,
     mut tanks: Query<
         (
             Entity,
@@ -924,15 +922,7 @@ fn drive_from_server(
     >,
 ) {
     use crate::command::ParsedTankCommand;
-    let combat = battles
-        .single()
-        .expect("server startup spawns exactly one Battle with its scoreboard")
-        .is_combat();
-    let started = recorder.as_ref().map_or_else(
-        || combat && tanks.iter().count() == drive.drivers.len(),
-        |recorder| recorder.recording(),
-    );
-    if tick.is_none() && started {
+    if tick.is_none() && recorder.recording() {
         *tick = Some(0);
     }
     // Not every tank stands in combat yet: a state of the run, not a failure.
@@ -976,14 +966,19 @@ impl ServerDrive {
 /// Installs [`drive_from_server`] when this server's script asks for it.
 pub(crate) fn install_server_drive(app: &mut App, bots: u32) {
     if let Some(script) = script().filter(|script| script.server_drives) {
-        validate_server_population(
-            script.spawn_poses.len(),
-            bots,
-            app.world()
-                .get_resource::<super::loadtest::Loadtest>()
-                .map(super::loadtest::Loadtest::tank_count),
-        )
-        .unwrap_or_else(refuse_start);
+        let recorder = app
+            .world()
+            .get_resource::<super::loadtest::Loadtest>()
+            .ok_or_else(|| {
+                LeverError::invalid(
+                    "OVERMATCH_LOADTEST",
+                    "unset",
+                    "set OVERMATCH_LOADTEST to a recorder recipe for a server_drives script",
+                )
+            })
+            .unwrap_or_else(refuse_start);
+        validate_server_population(script.spawn_poses.len(), bots, recorder.tank_count())
+            .unwrap_or_else(refuse_start);
         mount_server_drive(app, script.clone());
     }
 }
@@ -991,12 +986,12 @@ pub(crate) fn install_server_drive(app: &mut App, bots: u32) {
 fn validate_server_population(
     poses: usize,
     bots: u32,
-    recorded_tanks: Option<usize>,
+    recorded_tanks: usize,
 ) -> Result<(), LeverError> {
-    if bots != 0 || recorded_tanks.is_some_and(|count| count != poses) {
+    if bots != 0 || recorded_tanks != poses {
         return Err(LeverError::invalid(
             VARIABLE,
-            format!("{poses} poses, {bots} bots, recorder tanks {recorded_tanks:?}"),
+            format!("{poses} poses, {bots} bots, recorder tanks {recorded_tanks}"),
             "server_drives requires no bots and one pose per OVERMATCH_LOADTEST tank",
         ));
     }
@@ -1093,7 +1088,10 @@ impl std::fmt::Display for LeverError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ScriptedPopulationChanged => {
-                write!(f, "a scripted tank was replaced or an extra client joined")
+                write!(
+                    f,
+                    "OVERMATCH_HARNESS: a scripted tank was replaced or an extra client joined; the run must be restarted"
+                )
             }
             Self::NotUnicode { name } => write!(f, "{name}: value must be UTF-8"),
             Self::Invalid {
@@ -1552,9 +1550,8 @@ mod tests {
     /// startup, before either can wait forever on a count the other does not require.
     #[test]
     fn server_player_population_matches_the_recorder_without_bots() {
-        assert!(super::validate_server_population(2, 0, Some(2)).is_ok());
-        assert!(super::validate_server_population(2, 0, None).is_ok());
-        for (bots, recorded) in [(1, Some(2)), (0, Some(1)), (0, Some(3))] {
+        assert!(super::validate_server_population(2, 0, 2).is_ok());
+        for (bots, recorded) in [(1, 2), (0, 1), (0, 3)] {
             let error = super::validate_server_population(2, bots, recorded).unwrap_err();
             assert!(error.to_string().contains("OVERMATCH_LOADTEST"));
         }
@@ -1585,7 +1582,7 @@ mod tests {
         let error = drive.driver(replacement).err().unwrap();
         assert_eq!(
             error.to_string(),
-            "a scripted tank was replaced or an extra client joined"
+            "OVERMATCH_HARNESS: a scripted tank was replaced or an extra client joined; the run must be restarted"
         );
     }
 

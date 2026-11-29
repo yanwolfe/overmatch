@@ -241,6 +241,7 @@ fn install_value(app: &mut App, text: &str) -> Result<(), LeverError> {
             start
                 .after(super::server::BattleCycle)
                 .before(crate::command::HoldCommands),
+            // Declared intent: GameplaySet already implies both edges.
             drive
                 .in_set(GameplaySet)
                 .after(super::server::BattleCycle)

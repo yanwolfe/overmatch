@@ -1907,7 +1907,7 @@ def cmd_drive(s: Settings, out: Path | None) -> int:
     plan = preflight_drive(s)
     return with_teardown(
         lambda run_id, state: measure_drive(s, plan, run_id, state, out),
-        f"drive, {s.server_type} server, {s.client_type} client machine, {s.bots} bots, {s.clients} clients, "
+        f"drive, {s.server_type} server, {s.client_type} client machine, {s.clients} clients, "
         f"{s.workload['observe_s']} s observed, cap {cap_min(s)} min")
 
 

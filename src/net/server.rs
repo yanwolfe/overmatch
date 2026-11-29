@@ -1715,21 +1715,21 @@ fn drive_bot(clock: Res<crate::WeaponClock>, mut bots: Query<(&Bot, &mut TankCom
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
     /// The harness orders its script and recorder after BattleCycle. Mount the shipped install:
     /// moving cycle_battles out of that set must break their ordering contract.
     #[test]
     fn the_shipped_battle_clock_belongs_to_battle_cycle() {
         use bevy::ecs::schedule::{NodeId, SystemSet};
         let mut app = App::new();
-        super::install_battle(&mut app, BattleMode::shipped(), super::TICK);
+        install_battle(&mut app, BattleMode::shipped(), TICK);
         app.world_mut()
             .schedule_scope(FixedUpdate, |world, schedule| {
                 schedule.graph_mut().initialize(world);
                 let graph = schedule.graph();
-                let set = graph
-                    .system_sets
-                    .get_key(super::BattleCycle.intern())
-                    .unwrap();
+                let set = graph.system_sets.get_key(BattleCycle.intern()).unwrap();
                 let (cycle, ..) = graph
                     .systems
                     .iter()
@@ -1744,8 +1744,6 @@ mod tests {
             });
     }
 
-    use super::*;
-    use bevy::ecs::system::RunSystemOnce;
     // ASSUMED fixture body radius for pure placement-policy tests, unrelated to any vehicle.
     const FIXTURE_BODY_RADIUS_M: f32 = 3.0;
 

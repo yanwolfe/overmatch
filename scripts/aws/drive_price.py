@@ -57,6 +57,7 @@ import shlex
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -113,12 +114,8 @@ def load(path: Path) -> dict:
     return workload
 
 
-def tanks(workload: dict) -> int:
-    return workload["clients"]
-
-
 def recipe(workload: dict) -> dict:
-    return {"tanks": tanks(workload), "events": workload["events"]}
+    return {"tanks": workload["clients"], "events": workload["events"]}
 
 
 def targets(workload: dict) -> list[str]:
@@ -254,8 +251,8 @@ def analyse(text: str, workload: dict) -> dict:
 
     invalid = []
     population = sorted({tick["tanks"] for tick in ticks})
-    if population != [tanks(workload)]:
-        invalid.append(f"the tanks in play were {population}, not {tanks(workload)} throughout")
+    if population != [workload["clients"]]:
+        invalid.append(f"the tanks in play were {population}, not {workload['clients']} throughout")
     if any(point["clients"] != workload["clients"] or len(point["links"]) != workload["clients"]
            for point in series):
         invalid.append("a stats period without every client connected and sending")
@@ -272,7 +269,7 @@ def analyse(text: str, workload: dict) -> dict:
 
     return {
         "what": workload["what"], "valid": not invalid, "invalid": invalid,
-        "tanks": tanks(workload), "tanks_in_play": [population[0], population[-1]],
+        "tanks": workload["clients"], "tanks_in_play": [population[0], population[-1]],
         "clients": workload["clients"], "span_kernel_s": span,
         "observe_s": observe_s, "ticks": len(ticks), "tick_hz": (len(ticks) - 1) / wall_s,
         "budget_us": budget_us, "mean_target_us": MEAN_TARGET_SHARE * budget_us,
@@ -426,7 +423,7 @@ class SessionDrive:
         self.session = folder.parents[1].name
         try:
             self.read()
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError, KeyError, TypeError, EOFError, zlib.error) as error:
             raise Invalid(f"{folder}: malformed session drive: {error}") from error
 
     def read(self):
