@@ -39,6 +39,7 @@ use super::fracture::bound::{Push, Rationed, Scratch, Standing, Way, Yield, take
 use super::*;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use bevy::tasks::ParallelSliceMut;
+use bevy::utils::Parallel;
 
 /// One body's connected pressed cells on one construction, as the step priced them.
 #[derive(Debug, Clone)]
@@ -372,6 +373,7 @@ struct BoundContacts<'w, 's> {
     bounds: ResMut<'w, Bounds>,
     pressed: ResMut<'w, Pressed>,
     stages: Option<Res<'w, Stages>>,
+    scratch: Local<'s, Parallel<Scratch>>,
 }
 
 /// Resolution: owners are priced as tasks from this many; one owner has nothing to split. Not
@@ -521,6 +523,7 @@ fn bound_contacts(mut p: BoundContacts) {
         .collect();
     let (movers, gravity) = (&p.movers, p.gravity.0);
     let pool = ComputeTaskPool::get();
+    let scratch = &*p.scratch;
     let priced = per_owner(pool, &mut pressed, |(_, to_owner, owner, bodies)| {
         let pricing = Pricing {
             standing: standing(owner),
@@ -534,10 +537,11 @@ fn bound_contacts(mut p: BoundContacts) {
             bodies,
             |(_, touches)| touches.len(),
             |bodies| {
-                let mut scratch = Scratch::default();
-                (bodies.iter())
-                    .map(|(body, touches)| (*body, pricing.price(*body, touches, &mut scratch)))
-                    .collect()
+                scratch.scope(|scratch| {
+                    (bodies.iter())
+                        .map(|(body, touches)| (*body, pricing.price(*body, touches, scratch)))
+                        .collect()
+                })
             },
         )
     });
@@ -804,6 +808,7 @@ struct BoundBelts<'w, 's> {
     fixed: Res<'w, Time<Fixed>>,
     pressed: ResMut<'w, Pressed>,
     stages: Option<Res<'w, Stages>>,
+    scratch: Local<'s, Parallel<Scratch>>,
 }
 
 /// One belt body's forces on one owner, as staged: the cell each bears on, where (world), and
@@ -929,15 +934,17 @@ fn bound_belts(mut p: BoundBelts) {
             (root, to_owner, owner, belts)
         })
         .collect();
+    let scratch = &*p.scratch;
     let borne = per_owner(
         ComputeTaskPool::get(),
         &mut pressed,
         |(root, to_owner, owner, belts)| {
             let standing = standing(owner);
-            let mut scratch = Scratch::default();
-            let borne: Vec<Borne> = (belts.iter())
-                .flat_map(|belt| borne(standing, *to_owner, belt, dt, &mut scratch))
-                .collect();
+            let borne: Vec<Borne> = scratch.scope(|scratch| {
+                (belts.iter())
+                    .flat_map(|belt| borne(standing, *to_owner, belt, dt, scratch))
+                    .collect()
+            });
             (*root, borne)
         },
     );

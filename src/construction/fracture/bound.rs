@@ -153,9 +153,9 @@ impl std::fmt::Debug for Built {
     }
 }
 
-/// One task's storage for the walks it runs in a tick. DERIVED: after the task's first walk has
-/// sized the marks, a walk costs its plug, since it clears the marks it set by the cells it
-/// visited.
+/// One worker's reusable walk storage. DERIVED: once marks cover an owner's chunks, a walk
+/// costs its plug; it clears every mark it sets, even on a grounded exit. Borrowed only around
+/// pricing that dispatches nothing; a waiting pool thread runs other tasks.
 #[derive(Default)]
 pub(crate) struct Scratch {
     /// Per chunk: in the plug being walked. All false between walks.
@@ -163,9 +163,35 @@ pub(crate) struct Scratch {
     open: Vec<usize>,
     /// The plug walked last.
     cells: Vec<usize>,
+    /// The shear-out candidate, kept while sideways candidates are walked.
+    through: Vec<usize>,
     /// The cheapest plug a shed has found so far.
     least: Vec<usize>,
     sides: Vec<DVec3>,
+}
+
+impl Scratch {
+    /// The ordered plug left by a priced way, until that way is priced again or `ways` starts.
+    pub(crate) fn leaves(&self, way: Way) -> &[usize] {
+        let leaves = match way {
+            Way::ShearOut => &self.through,
+            Way::Shed => &self.least,
+        };
+        assert!(
+            !leaves.is_empty(),
+            "a priced way's plug holds its pressed cells, and connected yields no empty block"
+        );
+        leaves
+    }
+
+    fn given(&self, way: Way, push: Push, price: Price) -> Yield {
+        Yield {
+            way,
+            push,
+            price,
+            leaves: self.leaves(way).to_vec(),
+        }
+    }
 }
 
 /// What one way of giving holds, N, and the work it takes before it lets go, J.
@@ -330,7 +356,7 @@ impl Standing<'_> {
             cells,
             ..
         } = scratch;
-        inside.resize(self.structure.chunks.len(), false);
+        inside.resize(inside.len().max(self.structure.chunks.len()), false);
         cells.clear();
         open.clear();
         open.extend_from_slice(pressed);
@@ -386,16 +412,19 @@ impl Standing<'_> {
     /// What the plug behind `pressed` holds against leaving `along`, summed over the joints on
     /// its boundary: each opens at its tensile strength and slides at its cohesion plus the
     /// friction of its gravity preload (`bondsolve::JointStrength`), and spends its fracture
-    /// energy. Returned with the plug's cells (ordered), which leave. `None` when the push runs
-    /// into the ground or buried matter.
+    /// energy. Leaves the ordered plug in scratch. `None` when the push runs into the ground or
+    /// buried matter.
     pub(crate) fn shear_out(
         &self,
         pressed: &[usize],
         along: DVec3,
         scratch: &mut Scratch,
-    ) -> Option<(Price, Vec<usize>)> {
-        (self.parting(pressed, along, None, scratch))
-            .map(|(price, ..)| (price, scratch.cells.clone()))
+    ) -> Option<Price> {
+        self.parting(pressed, along, None, scratch)
+            .map(|(price, ..)| {
+                std::mem::swap(&mut scratch.cells, &mut scratch.through);
+                price
+            })
     }
 
     /// What `cells` (ordered, and marked in `inside`) hold against leaving along `slide`, summed
@@ -471,17 +500,17 @@ impl Standing<'_> {
         (price, closed, rough)
     }
 
-    /// What `pressed` hold against being shed sideways by a push `along`, and the cells that
-    /// leave: over the directions the push slides a pressed cell's face along, the cheapest
-    /// whose matter can move (its plug is not grounded). The joints the push closes rub under
-    /// the push itself, at their area-weighted friction (the push bears on them evenly), which
-    /// raises the price (the StandIn below). `None` when no side is open.
+    /// What `pressed` hold against being shed sideways by a push `along`, leaving the ordered
+    /// plug in scratch: the cheapest ungrounded direction along a pressed cell's face that the
+    /// push slides along. The joints the push closes rub under the push itself, at their
+    /// area-weighted friction (the push bears on them evenly), which raises the price (the
+    /// StandIn below). `None` when no side is open.
     pub(crate) fn shed(
         &self,
         pressed: &[usize],
         along: DVec3,
         scratch: &mut Scratch,
-    ) -> Option<(Price, Vec<usize>)> {
+    ) -> Option<Price> {
         let sides = &mut scratch.sides;
         sides.clear();
         for &c in pressed {
@@ -525,31 +554,27 @@ impl Standing<'_> {
                 std::mem::swap(&mut scratch.cells, &mut scratch.least);
             }
         }
-        least.map(|price| (price, scratch.least.clone()))
+        least
     }
 
-    /// The ways open for `pressed` (ordered) along `push`, shearing out first. None when the
-    /// push leans no part of a normal impulse its way ([`Push::lean`]).
+    /// Candidate prices in shear-out-first order; their cells stay in `through` and `least`
+    /// until selection. No candidate is open when the push leans no normal impulse its way.
     fn ways(
         &self,
         pressed: &[usize],
         push: Push,
         scratch: &mut Scratch,
-    ) -> impl Iterator<Item = Yield> {
+    ) -> impl Iterator<Item = (Way, Price)> + use<> {
+        scratch.through.clear();
+        scratch.least.clear();
         let open = (push.lean > 0.0).then(|| {
-            [
-                (Way::ShearOut, self.shear_out(pressed, push.along, scratch)),
-                (Way::Shed, self.shed(pressed, push.along, scratch)),
-            ]
+            let through = self.shear_out(pressed, push.along, scratch);
+            let shed = self.shed(pressed, push.along, scratch);
+            [(Way::ShearOut, through), (Way::Shed, shed)]
         });
-        (open.into_iter().flatten()).filter_map(move |(way, parting)| {
-            parting.map(|(price, leaves)| Yield {
-                way,
-                push,
-                price,
-                leaves,
-            })
-        })
+        open.into_iter()
+            .flatten()
+            .filter_map(|(way, price)| price.map(|price| (way, price)))
     }
 
     /// How `pressed` (ordered) give to a body pushing them along `push`: the way that holds
@@ -561,7 +586,9 @@ impl Standing<'_> {
         push: Push,
         scratch: &mut Scratch,
     ) -> Option<Yield> {
-        (self.ways(pressed, push, scratch)).min_by(|a, b| a.price.force.total_cmp(&b.price.force))
+        (self.ways(pressed, push, scratch))
+            .min_by(|(_, a), (_, b)| a.force.total_cmp(&b.force))
+            .map(|(way, price)| scratch.given(way, push, price))
     }
 
     /// How `pressed` (ordered) give to a belt pushing them along `push`: the way that returns
@@ -576,12 +603,13 @@ impl Standing<'_> {
     ) -> Option<Rationed> {
         let taken = taken(self.work, pressed);
         (self.ways(pressed, push, scratch))
-            .map(|given| Rationed {
-                impulse: reaction(given.price, taken, push.closing, dt),
-                crossing: crosses(given.price, taken, push.closing, dt),
-                given,
+            .map(|(way, price)| (way, price, reaction(price, taken, push.closing, dt)))
+            .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))
+            .map(|(way, price, impulse)| Rationed {
+                impulse,
+                crossing: crosses(price, taken, push.closing, dt),
+                given: scratch.given(way, push, price),
             })
-            .min_by(|a, b| a.impulse.total_cmp(&b.impulse))
     }
 }
 
