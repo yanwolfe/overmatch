@@ -17,6 +17,8 @@
 #             the release archive by explicit tag, checked against the checksum line the operator
 #             read from the release's own `.sha256`, unpacked into /opt/overmatch.
 #   started   (server) the server under systemd, unit `overmatch-server`.
+#             A harness machine with no ARCHIVE_URL skips the archive and the server: its operator
+#             delivers both afterwards (`drive-machine.sh`, a build of an unreleased commit).
 #   ready     the machine has nothing left to do at boot.
 #
 # COMMANDS (operator, over SSH):
@@ -154,6 +156,10 @@ boot() {
     mark updates
   fi
 
+  if [[ "$ROLE" != hosted && -z "$ARCHIVE_URL" ]]; then
+    mark ready
+    return
+  fi
   step=download
   local archive="$STATE/server.tar.gz"
   curl -fsSL --retry 3 -o "$archive" "$ARCHIVE_URL"
@@ -314,13 +320,14 @@ cmd_client_state() {
   [[ -z "$at" ]] || echo "slot $at"
 }
 
-# One line per second: `<boot s> <unit>=<cpu usec>,<rss kB> ... cpu <the /proc/stat cpu fields>`.
+# One line per second: `<boot s> <unit>=<cpu usec>,<rss kB> ... cpu <fields> cpu0 <fields> ...`.
 # Builtins only inside the loop, so the sampler's own cost stays out of what it samples.
 cmd_sample_loop() {
-  local units=("$@") pids=() unit line key value cpu rss stat
+  local units=("$@") pids=() unit line key value cpu rss stat word up _
   for unit in "${units[@]}"; do pids+=("$(systemctl show -p MainPID --value "$unit")"); done
   while :; do
-    line="$(uptime_s)"
+    read -r up _ </proc/uptime
+    line="$up"
     for i in "${!units[@]}"; do
       cpu=- rss=-
       while read -r key value; do
@@ -331,13 +338,19 @@ cmd_sample_loop() {
       done <"/proc/${pids[$i]}/status" || true
       line+=" ${units[$i]}=$cpu,$rss"
     done
-    read -r stat </proc/stat
-    printf '%s %s\n' "$line" "$stat" >>"$STATE/samples"
+    stat=''
+    while read -r word value; do
+      [[ "$word" == cpu* ]] || break
+      stat+=" $word $value"
+    done </proc/stat
+    printf '%s%s\n' "$line" "$stat" >>"$STATE/samples"
     sleep 1
   done
 }
 
 cmd_sample() {
+  systemctl stop om-sampler 2>/dev/null || true
+  systemctl reset-failed om-sampler 2>/dev/null || true
   systemd-run --quiet --unit om-sampler /usr/local/bin/om-harness sample-loop "$@"
 }
 

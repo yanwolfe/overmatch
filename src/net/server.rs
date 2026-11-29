@@ -161,6 +161,7 @@ pub fn run() {
         ),
     );
     install_fixed_input(&mut app);
+    harness::install_server_drive(&mut app, bot_count.0);
 
     let hosting = hosted
         .as_ref()
@@ -203,6 +204,10 @@ fn player_respawn_system() -> ScheduleConfigs<ScheduleSystem> {
         .before(ConsumeCommandEdges)
 }
 
+/// The Battle phase for this tick is committed before scripted inputs and the recorder read it.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct BattleCycle;
+
 /// Install the production Battle clock and score. The short-mode headless probe mounts this same
 /// composition, with the same netcode gate, rather than reproducing the phase machine in a test.
 pub(super) fn install_battle(app: &mut App, mode: BattleMode, tick: Duration) {
@@ -221,6 +226,7 @@ pub(super) fn install_battle(app: &mut App, mode: BattleMode, tick: Duration) {
     app.add_systems(
         FixedUpdate,
         cycle_battles
+            .in_set(BattleCycle)
             .after(super::protocol::publish_shot_clock)
             .before(HoldCommands)
             .before(GameplaySet),
@@ -677,6 +683,16 @@ impl std::fmt::Display for LaneUnavailable {
     }
 }
 
+/// Lane `lane`'s fixed spawn among `poses` (a ram recipe's one, a harness script's list;
+/// nonempty): its pose's point, the lane's place about that point, and the pose's turn. Lane `k`
+/// takes pose `k`; a lane past the list stands that many lanes further about the last pose, so
+/// one pose fans every link about it.
+fn lane_pose(poses: &[(Vec2, Quat)], lane: u32) -> (Vec2, u32, Quat) {
+    let own = (lane as usize).min(poses.len() - 1);
+    let (at, rot) = poses[own];
+    (at, lane - own as u32, rot)
+}
+
 /// Lane `lane`'s point about the fixed spawn point `at`, for bodies of `radius`, or why it has
 /// none. Fixed points come from operator levers, so every derived point is checked here, before
 /// the spawn rule, which treats a point outside the world span as a bug.
@@ -689,8 +705,8 @@ fn fixed_lane_xz(at: Vec2, lane: u32, radius: f32, limit: f32) -> Result<Vec2, L
 }
 
 /// The fixed spawns' operator levers, refused before play where a point they name lies outside the
-/// placeable square: the harness script's spawn point (its other lanes are checked as joins take
-/// them) and every bot's home.
+/// placeable square: the harness script's spawn points (the lanes about its last are checked as
+/// joins take them) and every bot's home.
 fn admit_spawn_levers(
     manifest: Res<crate::map::MapManifest>,
     template: Res<TankTemplate>,
@@ -698,11 +714,12 @@ fn admit_spawn_levers(
 ) {
     let limit = spawn_map::spawn_limit(manifest.extent.half_extent());
     let radius = template.contact_radius();
-    if let Some((at, _)) = harness::spawn_pose()
-        && let Err(unavailable) = fixed_lane_xz(at, 0, radius, limit)
+    if let Some(unavailable) = harness::spawn_poses()
+        .into_iter()
+        .find_map(|(at, _)| fixed_lane_xz(at, 0, radius, limit).err())
     {
         harness::refuse_start::<()>(format!(
-            "OVERMATCH_HARNESS: spawn_pose: {unavailable}; choose a point inside it"
+            "OVERMATCH_HARNESS: spawn_poses: {unavailable}; choose a point inside it"
         ));
     }
     let home = Vec2::from(bot_policy().home_xz.0);
@@ -952,26 +969,23 @@ fn spawn_pending_tanks(
     }
     let radius = template.contact_radius();
     let limit = spawn_map::spawn_limit(manifest.extent.half_extent());
-    // A ram recipe or a harness script names one spawn point and turn, which the lanes offset.
-    // Ordinary joins use map points. Either way Y is resolved from the authority's ground at the
-    // moment of spawn.
+    // A ram recipe names one spawn point and turn and a harness script one per lane
+    // (`lane_pose`). Ordinary joins use map points, unturned. Either way Y is resolved from the
+    // authority's ground at the moment of spawn.
     let fixed = if let Some(ram) = ram.as_deref_mut() {
         let (planned, rot) = ram.pose();
-        Some((planned.xz(), rot))
+        vec![(planned.xz(), rot)]
     } else {
-        harness::spawn_pose()
+        harness::spawn_poses()
     };
-    let spawn_rot = fixed.map_or(Quat::IDENTITY, |(_, rot)| rot);
-    // Every tank of the pass spawns at `spawn_rot`.
-    let stance = template.stance(spawn_rot);
     let mut live: Vec<Vec2> = tanks.iter().map(|position| position.0.xz()).collect();
     let mut queue = std::mem::take(&mut pending.0);
     // Joins take ground, lanes and identities in a declared priority, never arrival or query
     // order: one already waiting on occupancy first, then the lower client id. A join has no
     // combatant id until it spawns, so its key is the `PeerId` it connected with.
     queue.sort_by_key(|join| (!join.waiting, join.client_id));
-    let mut joins: Vec<(Entity, PeerId)> = Vec::new();
-    let mut points: Vec<Vec2> = Vec::new();
+    let mut joins: Vec<(Entity, PeerId, Quat)> = Vec::new();
+    let mut points: Vec<(Vec2, Stance)> = Vec::new();
     // Serial: each XZ choice reads earlier reservations in `live`.
     for join in queue {
         let PendingJoin {
@@ -981,15 +995,7 @@ fn spawn_pending_tanks(
             // A queued join may disconnect while every authored point is too close.
             continue;
         }
-        let xz = if let Some((at, _)) = fixed {
-            match fixed_lane_xz(at, lane.of(link), radius, limit) {
-                Ok(xz) => xz,
-                Err(unavailable) => {
-                    warn!("server: join of client {client_id} refused: its spawn {unavailable}");
-                    continue;
-                }
-            }
-        } else {
+        let (xz, rot) = if fixed.is_empty() {
             let Some(xz) = placement.choose(&manifest.spawn_points, &live, 2.0 * radius) else {
                 // All points are inside the minimum: keep this join queued until one is free.
                 pending.0.push(PendingJoin {
@@ -998,24 +1004,33 @@ fn spawn_pending_tanks(
                 });
                 continue;
             };
-            xz
+            (xz, Quat::IDENTITY)
+        } else {
+            let (at, lane, rot) = lane_pose(&fixed, lane.of(link));
+            match fixed_lane_xz(at, lane, radius, limit) {
+                Ok(xz) => (xz, rot),
+                Err(unavailable) => {
+                    warn!("server: join of client {client_id} refused: its spawn {unavailable}");
+                    continue;
+                }
+            }
         };
         // Commands are deferred: later clients in this pass must see the point already handed out.
         live.push(xz);
-        joins.push((link, client_id));
-        points.push(xz);
+        joins.push((link, client_id, rot));
+        points.push((xz, template.stance(rot)));
     }
-    let grounded = ground_spawns(height.as_deref(), &points, stance);
+    let grounded = ground_spawns(height.as_deref(), &points);
     // Pushed in pass order, the order identities are allocated in.
     spawns.0.extend(
         joins
             .into_iter()
             .zip(grounded)
-            .map(|((link, client_id), pos)| PlayerSpawn {
+            .map(|((link, client_id, rot), pos)| PlayerSpawn {
                 link,
                 client_id,
                 pos,
-                rot: spawn_rot,
+                rot,
                 life: PlayerLife::Join,
             }),
     );
@@ -1319,8 +1334,9 @@ fn spawn_bots(
     let bots: Vec<Bot> = (0..count.0)
         .map(|index| Bot::new(bot_home_xz(index, radius), index, count.0, cycle))
         .collect();
-    let homes: Vec<Vec2> = bots.iter().map(|bot| bot.home).collect();
-    let placed = ground_spawns(height.as_deref(), &homes, template.stance(BOT_SPAWN_TURN));
+    let stance = template.stance(BOT_SPAWN_TURN);
+    let homes: Vec<(Vec2, Stance)> = bots.iter().map(|bot| (bot.home, stance)).collect();
+    let placed = ground_spawns(height.as_deref(), &homes);
     // Pushed in bot order, the order identities are allocated in.
     spawns.0.extend(
         (0..)
@@ -1336,15 +1352,15 @@ fn spawn_bots(
 /// A bot's turn at spawn: none; its brain turns it from there.
 const BOT_SPAWN_TURN: Quat = Quat::IDENTITY;
 
-/// Each of `points` set on the ground under `stance`, in order. Each reads only the immutable
+/// Each of `points` set on the ground under its stance, in order. Each reads only the immutable
 /// height grid, so the batch is evaluated on the compute pool; the bot count is an operator lever.
-fn ground_spawns(grid: Option<&HeightGrid>, points: &[Vec2], stance: Stance) -> Vec<Vec3> {
+fn ground_spawns(grid: Option<&HeightGrid>, points: &[(Vec2, Stance)]) -> Vec<Vec3> {
     use bevy::tasks::{ComputeTaskPool, ParallelSlice};
     points
         .par_splat_map(ComputeTaskPool::get(), None, |_, chunk| {
             chunk
                 .iter()
-                .map(|&xz| spawn_pos(grid, xz, stance))
+                .map(|&(xz, stance)| spawn_pos(grid, xz, stance))
                 .collect::<Vec<_>>()
         })
         .into_iter()
@@ -1422,8 +1438,11 @@ fn respawn_dead_bots(
     if due.is_empty() {
         return;
     }
-    let homes: Vec<Vec2> = due.iter().map(|&(_, _, _, bot)| bot.home).collect();
-    let placed = ground_spawns(height.as_deref(), &homes, template.stance(BOT_SPAWN_TURN));
+    let stance = template.stance(BOT_SPAWN_TURN);
+    let homes: Vec<(Vec2, Stance)> = (due.iter())
+        .map(|&(_, _, _, bot)| (bot.home, stance))
+        .collect();
+    let placed = ground_spawns(height.as_deref(), &homes);
     // Pushed in query order: the bots' replacements commute, each its own combatant.
     spawns.0.extend(
         due.into_iter()
@@ -1557,12 +1576,8 @@ fn respawn_player_tanks(
     requests.sort_by_key(|&(_, _, _, combatant, state)| (!state.waiting, combatant.0));
     let radius = template.contact_radius();
     let limit = spawn_map::spawn_limit(manifest.extent.half_extent());
-    // A harness script's spawn point and turn hold for every life, as on initial join.
-    let harness_pose = harness::spawn_pose();
-    let spawn_rot = harness_pose.map_or(Quat::IDENTITY, |(_, rot)| rot);
-    let harness_at = harness_pose.map(|(at, _)| at);
-    // Every tank of the pass spawns at `spawn_rot`.
-    let stance = template.stance(spawn_rot);
+    // A harness script's spawn points and turns hold for every life, as on initial join.
+    let fixed = harness::spawn_poses();
     // Only successfully replaced roots leave occupancy: a crowded automatic spawn may wait.
     let mut sweeping: Vec<Entity> = Vec::new();
     let mut live: Vec<Vec2> = tanks
@@ -1575,7 +1590,8 @@ fn respawn_player_tanks(
     // Occupancy also includes the spots ALREADY HANDED OUT this pass: two clients respawning onto
     // the same click in the same tick would otherwise both read the pre-pass world and overlap.
     let mut placed_this_pass: Vec<Vec2> = Vec::new();
-    let mut accepted: Vec<(Entity, Entity, PeerId, CombatantId, RespawnState)> = Vec::new();
+    let mut points: Vec<(Vec2, Stance)> = Vec::new();
+    let mut accepted: Vec<(Entity, Entity, PeerId, CombatantId, RespawnState, Quat)> = Vec::new();
     let mut hold = |root: Entity, state: RespawnState| {
         *dead
             .get_mut(root)
@@ -1583,7 +1599,10 @@ fn respawn_player_tanks(
             .5 = state;
     };
     for request in requests {
-        let (root, link, client_id, _, previous) = request;
+        let (root, link, client_id, combatant, previous) = request;
+        // The link's own fixed pose; a picked point keeps that pose's turn.
+        let pose = (!fixed.is_empty()).then(|| lane_pose(&fixed, lane.of(link)));
+        let rot = pose.map_or(Quat::IDENTITY, |(_, _, rot)| rot);
         // Keep the player's spawn-map override and its occupancy nudge ahead of automatic choice.
         let override_xz = match overrides.0.get(&link) {
             Some(&xz) => {
@@ -1634,8 +1653,8 @@ fn respawn_player_tanks(
         };
         let xz = if let Some(spot) = override_xz {
             spot
-        } else if let Some(at) = harness_at {
-            match fixed_lane_xz(at, lane.of(link), radius, limit) {
+        } else if let Some((at, lane, _)) = pose {
+            match fixed_lane_xz(at, lane, radius, limit) {
                 Ok(xz) => xz,
                 Err(unavailable) => {
                     warn!("server: respawn of client {client_id} refused: its spawn {unavailable}");
@@ -1661,18 +1680,19 @@ fn respawn_player_tanks(
             xz
         };
         placed_this_pass.push(xz);
+        points.push((xz, template.stance(rot)));
         live.push(xz);
         sweeping.push(root);
-        accepted.push(request);
+        accepted.push((root, link, client_id, combatant, previous, rot));
     }
-    let grounded = ground_spawns(height.as_deref(), &placed_this_pass, stance);
+    let grounded = ground_spawns(height.as_deref(), &points);
     // Pushed in priority order, the order the commit replaces roots in.
     spawns.0.extend(accepted.into_iter().zip(grounded).map(
-        |((root, link, client_id, combatant, previous), pos)| PlayerSpawn {
+        |((root, link, client_id, combatant, previous, rot), pos)| PlayerSpawn {
             link,
             client_id,
             pos,
-            rot: spawn_rot,
+            rot,
             life: PlayerLife::Replaces {
                 root,
                 combatant,
@@ -1697,6 +1717,33 @@ fn drive_bot(clock: Res<crate::WeaponClock>, mut bots: Query<(&Bot, &mut TankCom
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// The harness orders its script and recorder after BattleCycle. Mount the shipped install:
+    /// moving cycle_battles out of that set must break their ordering contract.
+    #[test]
+    fn the_shipped_battle_clock_belongs_to_battle_cycle() {
+        use bevy::ecs::schedule::{NodeId, SystemSet};
+        let mut app = App::new();
+        install_battle(&mut app, BattleMode::shipped(), TICK);
+        app.world_mut()
+            .schedule_scope(FixedUpdate, |world, schedule| {
+                schedule.graph_mut().initialize(world);
+                let graph = schedule.graph();
+                let set = graph.system_sets.get_key(BattleCycle.intern()).unwrap();
+                let (cycle, ..) = graph
+                    .systems
+                    .iter()
+                    .find(|(_, system, _)| system.name().ends_with("::cycle_battles"))
+                    .expect("the shipped battle install mounts cycle_battles");
+                assert!(
+                    graph
+                        .hierarchy()
+                        .graph()
+                        .contains_edge(NodeId::Set(set), NodeId::System(cycle))
+                );
+            });
+    }
+
     // ASSUMED fixture body radius for pure placement-policy tests, unrelated to any vehicle.
     const FIXTURE_BODY_RADIUS_M: f32 = 3.0;
 
@@ -3491,6 +3538,20 @@ mod tests {
             ],
             [0, 1, 0, 0, 1]
         );
+        // A script's poses go to the lanes in order, each at its own turn, and the lanes past the
+        // list fan about the last: one pose still spawns every link about it.
+        let turned = Quat::from_rotation_y(1.0);
+        let poses = [(Vec2::ZERO, Quat::IDENTITY), (Vec2::splat(9.0), turned)];
+        assert_eq!(
+            [0, 1, 2, 3].map(|lane| lane_pose(&poses, lane)),
+            [
+                (Vec2::ZERO, 0, Quat::IDENTITY),
+                (Vec2::splat(9.0), 0, turned),
+                (Vec2::splat(9.0), 1, turned),
+                (Vec2::splat(9.0), 2, turned)
+            ]
+        );
+        assert_eq!(lane_pose(&poses[..1], 2), (Vec2::ZERO, 2, Quat::IDENTITY));
         const LIMIT_M: f32 = 20.0;
         assert_eq!(
             fixed_lane_xz(Vec2::ZERO, 1, FIXTURE_BODY_RADIUS_M, LIMIT_M),

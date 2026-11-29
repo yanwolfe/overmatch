@@ -604,7 +604,8 @@ def read_tick_samples(batches, tanks, ticks=None, sends=None):
         for tick in batch["ticks"]:
             if tick["tick"] != len(ticks) + 1:
                 raise RuntimeError("missing, duplicated or reordered instrument tick")
-            if tick["tanks"] != tanks:
+            # `tanks` None: a battle whose population a knockout may change (drive_price.py).
+            if tanks is not None and tick["tanks"] != tanks:
                 raise RuntimeError("tick population differs from requested tanks")
             required = {"tick_us", "physics_us", "sleep_us", "intake_us", "structure_us", "refit_us", "publish_us", "contacts_us", "bound_us", "release_us", "crumble_us", "collector_us", "dt_s", "phases_us", "phases_cpu_us", "stages_cpu_us", "tick_cpu_us"}
             if missing := required - tick.keys():
@@ -828,9 +829,12 @@ def ram_summary(text, recipe):
     if last is None:
         return None
     plan, impact = last["plan"], last["impact"]
-    least, most = plan["admitted_m_s"] if plan else (0, None)
-    if impact and not (least <= impact["speed_m_s"] and (most is None or impact["speed_m_s"] <= most)):
-        raise RuntimeError(f"ram met its instance outside the contact's admitted speeds: impact={impact}, plan={plan}")
+    if impact:
+        if plan is None:
+            raise RuntimeError("impact without a plan")
+        least, most = plan["admitted_m_s"]
+        if not (least <= impact["speed_m_s"] and (most is None or impact["speed_m_s"] <= most)):
+            raise RuntimeError(f"ram met its instance outside the contact's admitted speeds: impact={impact}, plan={plan}")
     if last["done"] is None:
         return None
     if last["done"] not in ("rest", "deadline"):
@@ -911,7 +915,7 @@ def run_ram(args, out, recipe):
         raise ValueError("ram duration exceeds harness tick representation")
     script = out / "ram.harness.ron"
     held = recipe["contact"].get("Held")
-    hold = f"Some({float(held['speed_m_s'])})" if held else "None"
+    hold = f"Hold({float(held['speed_m_s'])})" if held else "Full"
     script.write_text(f"(ticks: {ticks}, drive: Ram(throttle_ticks: {throttle_ticks}, hold_m_s: {hold}))\n")
     children, logs = [], []
     serverlog = out / "server.log"

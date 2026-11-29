@@ -42,91 +42,13 @@ runs:
       shell: bash
       run: bash scripts/ci/vendor-outside-root.sh
 
-    # THE ASSET SET IS AN ALLOWLIST, stated POSITIVELY: these are the paths `overmatch-server`
-    # OPENS, not `assets/` minus whatever seemed heavy. The server mounts `SimPlugin` and no client
-    # plugin, so it is a short list — and it is not derivable from the client's, which is why it is
-    # written down here with what opens each one:
-    #
-    #   maps/*/level.json, maps/*/*.png  crate::map::parse and terrain_grid's height decode
-    #                                    (src/world.rs, src/terrain_grid.rs), plus the handshake
-    #                                    content digest. EVERY map: the heightmap's file name is read
-    #                                    OUT of level.json, so it cannot be resolved at packaging
-    #                                    time. `derived/` is excluded — `map_ui.png` is
-    #                                    loaded only by `net::spawn_map`, a client plugin.
-    #                                    `view/` is excluded: authored client-only sky and outland.
-    #   maps/*/prototypes.ron            crate::map::read_prototypes, what each id a map places
-    #                                    means (a block's bounds or a construction asset), and the
-    #                                    content digest; `map::load` panics without it
-    #   constructions/**/*.construction.ron, *.dressing.ron
-    #                                    ConstructionLibrary::load and the content digest read the
-    #                                    admitted geometry and chunk-owned dressing on every peer.
-    #                                    trees/ contains generator sources only; no server reader.
-    #   <id>/<id>.sim.glb                the bake's consumer contract, the geometry_lod trio
-    #                                    fingerprint, and the track rig's marker read — the ONE
-    #                                    geometry artifact the server opens (ADR 0035)
-    #   <id>/<id>.lod.json               geometry_lod::load_certificate, which panics without it
-    #   <id>/<id>.tank.ron               the spec sheet, loaded through the AssetServer
-    #   terrain/ground_types.ron         crate::ground_types::GroundTypes::load_shipped, the friction
-    #                                    the terrain collider carries (world::spawn_environment);
-    #                                    it panics without it
-    #
-    # WHAT IS DELIBERATELY ABSENT, each proven client-only by the plugin that loads it: `<id>.glb`,
-    # the 64 MB view artifact (geometry_lod::view_plugin, mounted only by the client roots);
-    # `shell/shell.glb`, the main-gun round's model, loaded only by ballistics::view_plugin — the
-    # server mounts ballistics::sim_plugin, which spawns a bare projectile and opens nothing; the
-    # terrain KTX2 (behind `!windows.is_empty()`, and the server builds no primary window); the
-    # vfx atlases, the shaders and the fonts (vfx/render_scale/ui_font plugins, client roots only);
-    # and `materials/materials.ron` and the `ballistics/`, `guns/` and `rounds/` RON, which are
-    # `include_str!`d into the binary rather than read.
-    #
-    # The vehicles are DISCOVERED by the same trio rule the door and the hook use, so a second
-    # vehicle ships without a line here. A named path that is missing is a FAILURE, not a smaller
-    # tarball: the server would boot and panic on its host — so the check is here, before the
-    # twenty-minute build, rather than at `cp` time.
-    #
-    # ONE LIST, TWO CONSUMERS: the file written here is what the LFS pull hydrates AND what the tar
-    # packs. The `--include` list cannot drift from the tarball's contents because it IS the
-    # tarball's contents; the pointer check after the pull is the tripwire that says so.
+    # scripts/ci/server-assets.sh owns the allowlist and each path's server reader.
     - name: Resolve the server asset allowlist
       id: allowlist
       shell: bash
       run: |
         set -euo pipefail
-        stems=()
-        while IFS= read -r stem; do stems+=("$stem"); done < <(
-          git ls-files |
-          awk '
-            /\.blend$/     { blend[substr($0, 1, length($0) - 6)] = 1; next }
-            /\.tank\.ron$/ { sheet[substr($0, 1, length($0) - 9)] = 1; next }
-            /\.glb$/       { model[substr($0, 1, length($0) - 4)] = 1 }
-            END { for (stem in blend) if (stem in sheet && stem in model) print stem }
-          ' | LC_ALL=C sort
-        )
-        if [[ ${#stems[@]} -eq 0 ]]; then
-          echo "::error::No asset trio found — the server tarball would carry no vehicle"
-          exit 1
-        fi
-        paths=()
-        for stem in "${stems[@]}"; do
-          paths+=("${stem}.sim.glb" "${stem}.lod.json" "${stem}.tank.ron")
-        done
-        while IFS= read -r path; do paths+=("$path"); done < <(
-          {
-            find assets/maps -type f \( -name '*.json' -o -name '*.png' -o -name '*.ron' \) \
-              -not -path 'assets/maps/*/derived/*' \
-              -not -path 'assets/maps/*/view/*'
-            find assets/constructions -type f \( -name '*.construction.ron' -o -name '*.dressing.ron' \)
-            echo assets/terrain/ground_types.ron
-          } | LC_ALL=C sort
-        )
-        for path in "${paths[@]}"; do
-          if [[ ! -f "${path}" ]]; then
-            echo "::error::${path} is on the server's allowlist and is not in this checkout"
-            exit 1
-          fi
-        done
-        printf 'server asset: %s\n' "${paths[@]}"
-        printf '%s\n' "${paths[@]}" > "${RUNNER_TEMP}/server-assets.txt"
+        bash scripts/ci/server-assets.sh "${RUNNER_TEMP}/server-assets.txt"
         echo "file=${RUNNER_TEMP}/server-assets.txt" >> "${GITHUB_OUTPUT}"
 
     # LFS on R2 via the committed `.lfsconfig` (checkout `lfs: true` ignores it and hits GitHub, so
