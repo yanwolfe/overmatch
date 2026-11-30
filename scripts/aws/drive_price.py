@@ -70,6 +70,8 @@ from pile_park import ENDPOINT, local_env, port_free  # noqa: E402
 MEAN_TARGET_SHARE = 0.6
 # Resolution: wall seconds a local rehearsal allows from server start to the recorder's first row.
 LOCAL_ADMISSION_S = 90
+# Resolution: the server's stats period, s (`OVERMATCH_SERVER_STATS_S`): one line per period.
+STATS_PERIOD_S = 1
 PORT = ENDPOINT[1]
 
 # The report's rows, by the stage names `collapse.ram_parts` yields (src/net/server_stats.rs owns
@@ -132,7 +134,7 @@ def server_levers(workload: dict, script_path: str) -> dict[str, str]:
     """The server's levers for the workload, beside its bind address; `script_path` is where the
     runner put `server_script`."""
     return {"OVERMATCH_LOADTEST": json.dumps(recipe(workload), separators=(",", ":")),
-            "OVERMATCH_BOT": "0", "OVERMATCH_SERVER_STATS_S": "1",
+            "OVERMATCH_BOT": "0", "OVERMATCH_SERVER_STATS_S": str(STATS_PERIOD_S),
             "OVERMATCH_HARNESS": script_path}
 
 
@@ -258,8 +260,20 @@ def analyse(text: str, workload: dict) -> dict:
         invalid.append("a stats period without every client connected and sending")
     if any(len(rates) != len(series) for rates in links.values()):
         invalid.append("a link absent from a stats period")
-    if len(series) < observe_s - 2:
-        invalid.append(f"{len(series)} whole stats periods in a {observe_s} s observation")
+    # A period closes at the first frame at or after its length (`server_stats::Period`), so it
+    # overruns by at most the gap of the frame that closes it, and distinct periods close on
+    # distinct frames: n periods overrun by at most the n longest tick-to-tick gaps together. The
+    # observation's first whole period can open up to one period after the observation does.
+    gaps = sorted([ticks[0]["dt_s"]] + [b["elapsed_s"] - a["elapsed_s"] for a, b in zip(ticks, ticks[1:])],
+                  reverse=True)
+    fit, spanned = 0, 0.0
+    for gap in gaps:
+        if spanned + STATS_PERIOD_S + gap > observe_s:
+            break
+        fit, spanned = fit + 1, spanned + STATS_PERIOD_S + gap
+    least = fit - 1
+    if len(series) < least:
+        invalid.append(f"{len(series)} whole stats periods in a {observe_s} s observation, under {least}")
     falls = {name: series[-1]["targets"][name]["falls"] for name in targets(workload)} if series else {}
     if workload["expect_falls"] and not all(falls.values()):
         invalid.append(f"a named construction lost no chunk: {falls}")
@@ -571,7 +585,8 @@ def cmd_pose(args) -> int:
     ram.pop("contacts")
     ram["contact"] = {"Held": {"speed_m_s": args.speed_m_s, "within_m_s": args.within_m_s, "runup_margin": args.runup_margin}}
     require_free_port()
-    env = dict(local_env(), OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_BOT="0", OVERMATCH_SERVER_STATS_S="1",
+    env = dict(local_env(), OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_BOT="0",
+               OVERMATCH_SERVER_STATS_S=str(STATS_PERIOD_S),
                OVERMATCH_RAM=json.dumps(ram, separators=(",", ":")))
     server = subprocess.Popen([str(args.bin / "overmatch-server")], cwd=ROOT, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, text=True)

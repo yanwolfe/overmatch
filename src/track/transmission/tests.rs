@@ -324,7 +324,6 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
     let tp = lab_tp();
     let fp = lab_fp();
 
-    let half_tread_m = tp.steer_kappa[0].1 * tp.steer_radii_m[0].1;
     let top = tp.gears_fwd.len() - 1;
     let cruise_m = 0.999 * tp.governed_speed(false);
     let mut st = TransmissionState {
@@ -347,7 +346,10 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
     );
     let m = (rep.next_speeds[0] + rep.next_speeds[1]) / 2.0;
     let d = (rep.next_speeds[0] - rep.next_speeds[1]) / 2.0;
-    let expected_d = tp.steer_kappa[top].1 * m.abs();
+    // The steering member couples the differential to the crank (`Coupling::Steering`), not to the
+    // belts' mean, which the fixture's clutch does not hold to the crank within the tick. The radius
+    // that ratio makes is the table's, refused at load past its rounding share.
+    let expected_d = tp.steer_crank_ratio.1 * st.omega_e;
     assert!(
         rep.next_speeds[0] > tp.governed_speed(false),
         "top-gear WIDE outer belt must exceed the {limit} m/s mean-axis limit by its kinematic \
@@ -356,17 +358,12 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
         limit = tp.governed_speed(false),
     );
     let outer_excess = rep.next_speeds[0] - m;
+    // Resolution: f32 rounding of the end speeds.
     assert!(
-        (d - expected_d).abs() <= 0.02 * expected_d
-            && (outer_excess - expected_d).abs() <= 0.02 * expected_d,
-        "top-gear WIDE must preserve outer = m + d with d = kappa*m \
+        (d - expected_d).abs() <= 1e-4 * expected_d
+            && (outer_excess - expected_d).abs() <= 1e-4 * expected_d,
+        "top-gear WIDE must preserve outer = m + d with d coupled to the crank \
              (d {d}, outer excess {outer_excess}, expected {expected_d})"
-    );
-    let belt_radius = half_tread_m / (d / m.abs());
-    assert!(
-        (belt_radius - tp.steer_radii_m[top].1).abs() <= 0.02 * tp.steer_radii_m[top].1,
-        "top-gear WIDE belt-kinematic radius must stay within 2% of the authored wide radius \
-             (got {belt_radius})"
     );
 }
 
@@ -640,9 +637,9 @@ fn rev_match_across_upshift_is_continuous() {
 
 /// Service braking cannot snap the crank beyond clutch capacity. Feasibility uses the final
 /// belt state: a pre-brake `exact` decision could admit a snap that stop forces make infeasible.
-/// DERIVED Fixture counterexample: 120 kN / 8 t / 64 Hz drops the belt by about 0.23 m/s per
-/// tick; snapping the crank by about 20 rad/s would imply
-/// `τ_free − Δω·J/dt ≈ −550 − 20·4·64 ≈ −5.7 kN·m` through a 2.86 kN·m clutch.
+/// DERIVED Fixture counterexample: 120 kN / 8 t / 32 Hz drops the belt by about 0.47 m/s per
+/// tick; snapping the crank by about 40 rad/s would imply
+/// `τ_free − Δω·J/dt ≈ −550 − 40·4·32 ≈ −5.7 kN·m` through a 2.86 kN·m clutch.
 /// Each tick must instead obey `|Δω|·J/dt ≤ capacity + |τ_free|`; `engine_drag` supplies the
 /// warmed crank's motoring torque.
 #[test]
@@ -1920,6 +1917,45 @@ fn reversal_pause_and_cut_hold_a_grade_in_both_directions() {
             assert!(speed * command > park_engage_speed());
             assert!(state.gear <= tp.launch_gears);
         }
+    }
+}
+
+/// A cut with the pedal held opens the clutch, and the park latch holds a hull the cut brings to
+/// rest or back: the Driver judges a cut's landing no lower than rest (`driver.rs`, the landing),
+/// as the design states (`architecture.md`, "the park latch holds a hull the cut stops"). The latch
+/// reads a tick's starting speeds, so a belt passes rest by at most one tick's deceleration `a·dt`,
+/// covering at most `a·dt²`, before its latched stop arrests it against the grade at
+/// `d = (C − L/2)/J`, over at most `(a·dt)²/(2d)` (DERIVED: `a = L/(2J)`, `L` the grade's load,
+/// `C` a side's sliding rating, `J` a side's belt inertia, the fixture's only mass). A mutant
+/// leaving the hull unheld through the cut rolls back through the cut's second half. Fixture: a
+/// grade loading three quarters of the sliding rating, which holds a shipped tank's rated slope,
+/// entered at the speed the cut sheds in half its length.
+#[test]
+fn a_cut_on_a_grade_loses_no_ground_past_the_latch() {
+    for (fp, tp) in class_drivetrains() {
+        let load = 0.75 * 2.0 * tp.brake_capacity_n;
+        let a = load / (2.0 * fp.inertia);
+        let d = (tp.brake_capacity_n - load / 2.0) / fp.inertia;
+        let bound = a * DT * DT + (a * DT).powi(2) / (2.0 * d);
+        let mut state = TransmissionState {
+            launch: LaunchState::Locked,
+            ..fresh(&tp)
+        };
+        state.shift_ticks = tp.shift_ticks.get();
+        let mut speed = 0.5 * a * f32::from(tp.shift_ticks.get()) * DT;
+        let (mut travel, mut lowest) = (0.0_f32, 0.0_f32);
+        for _ in 0..u32::from(tp.shift_ticks.get()) + crate::sim_tick::seconds(1) {
+            let mut inp = driver_input(speed, load, 1.0);
+            inp.reactions = [load * 0.5; 2];
+            speed = step(&fp, &tp, &mut state, &inp).next_speeds[0];
+            travel += speed * DT;
+            lowest = lowest.min(travel);
+        }
+        assert!(
+            -lowest <= bound,
+            "the cut lost {} m against a bound of {bound} m",
+            -lowest
+        );
     }
 }
 

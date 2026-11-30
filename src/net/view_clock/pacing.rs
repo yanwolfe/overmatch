@@ -6,7 +6,7 @@
 use super::*;
 use bevy::time::TimeUpdateStrategy;
 
-// Fixture: a 120 Hz display, incommensurate with the 64 Hz authority.
+// Fixture: a 120 Hz display, incommensurate with the 32 Hz authority.
 const FRAME: Duration = Duration::from_nanos(8_333_333);
 // Fixture: constant one-way completion delay.
 const LINK_S: f64 = 0.040;

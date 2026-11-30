@@ -1259,7 +1259,10 @@ mod tests {
         app.add_plugins((MinimalPlugins, ReenabledPlugin));
         mount_in_production_order(&mut app);
         // DERIVED: a quarter of the simulation owner's fixed period.
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(
+        app.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
             crate::sim_tick::SIM_STEP.timestep / 4,
         ))
         .init_resource::<Steps>()

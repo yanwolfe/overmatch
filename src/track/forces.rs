@@ -110,8 +110,8 @@ pub(crate) fn ground_rolling_resistance(reference: f32, nominal_pressure_kpa: f3
 /// Hull contact-point speed (m/s, relative to support) below which rolling fades to zero.
 /// Resolution: regularize the sign change of Coulomb drag in the explicit hull step.
 /// DERIVED for uniform support: c*dt/M = rolling*g*dt/band, monotone below one and stable
-/// below two. No rolling damper acts directly on belt inertia. At 64 Hz on mud at nominal
-/// pressure 107 kPa, rolling is about .1715 and the ratio about .105 (DERIVED); this is no
+/// below two. No rolling damper acts directly on belt inertia. At 32 Hz on mud at nominal
+/// pressure 107 kPa, rolling is about .1715 and the ratio about .21 (DERIVED); this is no
 /// certificate for arbitrary pressure or coupled modes. The fade admits a flat crawl at
 /// band*min(engine pull, grip)/rolling_load. With locked belts on uniform support and brakes
 /// able to hold them, slopes between atan(mu) and atan(mu + rolling) creep at
@@ -191,6 +191,10 @@ impl GripParams {
     /// Patches on different supports compose, weighted by their share of the hull's weight, the
     /// footprint's load read as that weight; the margin to the stable bound absorbs the yaw term
     /// a footprint loaded at one end adds to κ (architecture section 5a).
+    ///
+    /// The floor follows the tick as dt²; the grip, the load and the ground's own shear length
+    /// do not. The floor per unit grip is logged at load. What it does at the owner's step is
+    /// MEASURED in `.agents/scratch/belt-32hz-measure-2026-12-01.md`.
     pub(crate) fn step_shear_on(&self, dt: f32, recipient_mobility: f32) -> f32 {
         let hull_mass = 2.0 * self.side_weight / super::derive::G;
         let kappa = self.hull_coupling + hull_mass * recipient_mobility;

@@ -184,7 +184,7 @@ impl ArmourPart {
 /// The collider history it replaces lerps and slerps each part's composed world pose instead. Both
 /// meet the same endpoint poses; between them a point differs by at most `max |w''| / 8` for the
 /// difference `w` of the two paths, the chord-to-arc gap of the links' turns (DERIVED): about
-/// `r θ² / 8` for a lever `r` turned `θ` in a tick, 0.09 mm at 3 m and 1 rad/s over 1/64 s.
+/// `r θ² / 8` for a lever `r` turned `θ` in a tick, 0.37 mm at 3 m and 1 rad/s over 1/32 s.
 #[derive(Clone, Copy)]
 pub(super) struct Composed<'a> {
     body: Poses,

@@ -790,10 +790,26 @@ impl TrackGear {
             crate::track::rig_geom::tank_ground_pressure_kpa(geom),
             crate::track::rig_geom::com_rest_height_m(&blueprint.geometry, geom),
         );
+        let floor_per_grip = grip.step_shear_per_grip_m(crate::sim_tick::SIM_STEP.dt());
+        // The grounds whose own shear length the step's floor replaces on the field.
+        let floored: Vec<String> = crate::ground_types::GroundTypes::load_shipped()
+            .types
+            .iter()
+            .filter(|(_, ground)| ground.grip.value * floor_per_grip > ground.shear_length_m.value)
+            .map(|(name, ground)| {
+                format!(
+                    "{name} {:.1} mm over its {:.1} mm",
+                    ground.grip.value * floor_per_grip * 1e3,
+                    ground.shear_length_m.value * 1e3,
+                )
+            })
+            .collect();
         info!(
-            "grip law: hull coupling {:.3}, shortest shear length {:.2} mm per unit grip at the fixed step",
+            "grip law: hull coupling {:.3}, shortest shear length {:.2} mm per unit grip at the fixed step; \
+             it governs on [{}]",
             grip.hull_coupling,
-            grip.step_shear_per_grip_m(crate::sim_tick::SIM_STEP.dt()) * 1e3,
+            floor_per_grip * 1e3,
+            floored.join(", "),
         );
         let construction = transmission::DriveConstruction::new(grip, inertia.0);
         Self {

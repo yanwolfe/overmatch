@@ -892,7 +892,7 @@ mod tests {
     /// A HOLE CROSSES THE WIRE WHOLE, IN A LATE JOINER'S SNAPSHOT TOO: a ledger holding hole
     /// entries, encoded as replicon encodes it (postcard) and decoded, is the same ledger; so is an
     /// entry sent alone as a diff, with its position. One hole entry costs 20 bytes for the fixture
-    /// cut (a chunk index past 127, millimetres past ±63, a tick past four minutes at 64 Hz) and 33
+    /// cut (a chunk index past 127, millimetres past ±63, a tick past eight minutes at 32 Hz) and 33
     /// at most; its position adds 3 from 16384 entries to 2097151. The replicas' holes are these
     /// entries, and [`crate::construction::breakage::HOLES_PER_CHUNK`] bounds the record by them.
     #[test]

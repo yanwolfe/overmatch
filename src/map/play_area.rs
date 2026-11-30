@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use crate::{provenance::Sourced, terrain_grid::TerrainExtent};
 
 /// Resolution: a thick solid for discrete collision detection; the reference case of 100 m/s
-/// at 64 Hz travels 1.5625 m per tick (DERIVED).
+/// at 32 Hz travels 3.125 m per tick (DERIVED).
 pub(crate) const WALL_THICKNESS_M: f32 = 20.0;
 
 #[derive(Debug, Clone, PartialEq)]

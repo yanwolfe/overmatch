@@ -1394,10 +1394,16 @@ pub(super) struct SeenShots {
 }
 
 impl SeenShots {
-    // Resolution: memory for 30 combatants x 2 weapons x ceil(750/60 rounds/s x
-    // 100/64 s catch-up) = 1,200 ids (DERIVED sizing example, not a vehicle law).
-    // The next power of two covers that horizon; overflow retires the oldest id.
-    const CAP: usize = 2_048;
+    // Resolution: memory for 30 combatants x 2 weapons x ceil(750/60 rounds/s over the catch-up
+    // window, `MAX_COSMETIC_CATCH_UP_TICKS` of the owner's step) ids, 2,400 at 32 Hz (DERIVED
+    // sizing example, not a vehicle law). The next power of two covers that horizon; overflow
+    // retires the oldest id.
+    const CAP: usize = {
+        let window_ns =
+            crate::sim_tick::SIM_STEP.timestep.as_nanos() * MAX_COSMETIC_CATCH_UP_TICKS as u128;
+        let per_weapon = (750 * window_ns).div_ceil(60 * 1_000_000_000);
+        (30 * 2 * per_weapon as usize).next_power_of_two()
+    };
     /// Record `shot`; return whether it was not already present.
     fn mark_new(&mut self, shot: ShotId) -> bool {
         if !self.set.insert(shot) {
@@ -1510,7 +1516,7 @@ impl FromWorld for PendingFireEvents {
 
 impl PendingFireEvents {
     // Resolution: 256 exceeds a 30-combatant x 2-weapon volley (60 fires, DERIVED),
-    // below the 2,048-id dedup allocation. Overflow visibly omits the oldest cosmetic.
+    // below the dedup allocation (`SeenShots::CAP`). Overflow visibly omits the oldest cosmetic.
     const CAP: usize = 256;
 
     /// Insert one unresolved fire. The return value is an older event evicted for bounded memory.
@@ -3388,10 +3394,10 @@ mod tests {
     }
 
     /// The game's damage-model presentation: fixture burst through production consume/release
-    /// gates, observing reconstructed `FireShell` events. DERIVED 768 rpm at 64 Hz (one every
+    /// gates, observing reconstructed `FireShell` events. DERIVED 384 rpm at 32 Hz (one every
     /// five ticks), plus sparse shots. Each event must be unique, tracer-enabled and under the
     /// flash age gate. Age zero gives DERIVED `catch_up · v · Δt = 0 m` muzzle offset, under
-    /// one flight tick (DERIVED 12.5 m at 800 m/s, 64 Hz). Redundant copies emit nothing;
+    /// one flight tick (DERIVED 25 m at 800 m/s, 32 Hz). Redundant copies emit nothing;
     /// actual sound/flash/tracer consumers are not mounted.
     #[test]
     fn released_burst_presents_every_consumed_round_exactly_once() {

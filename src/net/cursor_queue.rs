@@ -33,7 +33,8 @@ impl<T> Default for CursorQueue<T> {
 
 impl<T> CursorQueue<T> {
     /// Resolution: 256 exceeds a 30-combatant x 2-weapon volley (60 fires, DERIVED),
-    /// below the 2,048-id dedup allocation. Eviction visibly omits the oldest cosmetic.
+    /// below the dedup allocation (`client::SeenShots::CAP`). Eviction visibly omits the oldest
+    /// cosmetic.
     const CAP: usize = 256;
 
     /// Hold one announcement. Returns the oldest entry evicted when the bound is hit.

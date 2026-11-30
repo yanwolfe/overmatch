@@ -40,7 +40,8 @@ pub(crate) struct Compatibility {
     /// The crate version: a semantic version ([`is_version`]), so it renders within the UI font's
     /// coverage.
     version: String,
-    /// [`PROTOCOL_FINGERPRINT`]: the pinned wire manifest, [`PROTOCOL_REV`] and the crate version.
+    /// [`PROTOCOL_FINGERPRINT`]: the pinned wire manifest, [`PROTOCOL_REV`], the simulation step
+    /// and the crate version.
     wire: u64,
     /// Content each peer derives beside the wire, by key ([`is_content_key`]). Key order makes the
     /// text, and so the tag, a function of the set the records are compared as.
@@ -277,7 +278,8 @@ pub(crate) enum Incompatibility {
     Revision { client: u32, server: u32 },
     /// One revision, two releases.
     Version { client: String, server: String },
-    /// One revision and release, two wire manifests: a pin moved without a revision bump.
+    /// One revision and release, two wire terms: a pin moved without a revision bump, or the
+    /// builds run different simulation steps.
     Wire,
     /// One build, different content: these keys, in key order, differ or one side lacks them.
     Content(Vec<String>),

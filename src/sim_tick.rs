@@ -122,12 +122,15 @@ impl TickSpan {
     }
 }
 
-/// Resolution: the fixed simulation interval and its solver subdivision bound hosted work
-/// while resolving the drivetrain's explicit torque integration, which advances once per solver
-/// interval ([`SimStep::solver_interval`]). Every composition installs exactly this step
-/// (`net::physics::certify_step`).
+/// Resolution: 32 Hz, six solver substeps. The interval bounds hosted work, and the substeps
+/// resolve the drivetrain's explicit torque integration, which advances once per solver interval
+/// ([`SimStep::solver_interval`]). Playtest fork F22 holds the interval's measurements and
+/// `.agents/scratch/hz32-passes-hosted-2026-12-01.md` the substeps'. The interval is also the step
+/// at which contacts are made (`construction::breakage::bounded`). Every composition installs
+/// exactly this step (`net::physics::certify_step`), and peers at another step refuse each other at
+/// connect (`net::protocol::PROTOCOL_FINGERPRINT`).
 pub const SIM_STEP: SimStep = SimStep {
-    timestep: std::time::Duration::from_nanos(15_625_000),
+    timestep: std::time::Duration::from_nanos(31_250_000),
     substeps: std::num::NonZeroU32::new(6).expect("solver subdivision is positive"),
 };
 

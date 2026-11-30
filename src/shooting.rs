@@ -475,6 +475,9 @@ fn apply_recoil(
         let mut sim = sims.get_mut(root.0).expect(ROOT_HAS_SIM);
         let state = sim.weapons.get_mut(slot.0).expect(SLOT_IN_SIM);
         // Damped spring back to battery: offset'' = -k·offset - c·offset'.
+        // Resolution: semi-implicit Euler once per tick. The stepping takes energy as a damper
+        // would, more as √k·dt grows, so a kick's peak travel falls short of the continuous
+        // spring's and follows the tick (backlog sim-step-36).
         let accel =
             -params.stiffness * state.recoil_offset - params.damping * state.recoil_velocity;
         state.recoil_velocity += accel * dt;

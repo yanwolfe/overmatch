@@ -2269,7 +2269,7 @@ pub(crate) fn chunk_collider(kind: &ConstructionKind, c: usize, origin: Vec3) ->
 /// oblique round can cross two: the shipped house's 0.25 m walls are cut into chunks 0.225 to
 /// 0.26 m across (DERIVED from its construction file).
 /// Avian's minimum speculative margin retains a resting pair; support after release still needs
-/// the gravity cast to cross this gap: DERIVED 1.40 mm at 64 Hz with 6 substeps, against 1 mm.
+/// the gravity cast to cross this gap: DERIVED 5.6 mm at 32 Hz with 6 substeps, against 1 mm.
 /// Tick-rate or substep changes must recheck that reach.
 pub(crate) const LOOSE_GAP_M: f32 = 1e-3;
 

@@ -1556,9 +1556,10 @@ mod tests {
         app.update();
         let reads = &app.world().resource::<TickReads>().0;
         assert_eq!(reads.len(), TICKS_PER_FRAME as usize, "{reads:?}");
-        assert_eq!(
-            reads[0].throttle,
-            crate::track::drive::drive_feel().notch_step(),
+        // The held key's throttle by now depends on how long the frames held it (a notch inside
+        // the tap window, the full axis past it); the neutral command's is zero.
+        assert!(
+            reads[0].throttle > 0.0,
             "the latching tick read its command before the knockout: {reads:?}"
         );
         assert!(
