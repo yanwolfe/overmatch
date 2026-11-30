@@ -3461,11 +3461,13 @@ fn track_scorecard() {
 }
 
 /// Awake parked-slab observation with the shipped suspension and body, including its settling.
-/// Fixture: 15 and 30 degree rigid slabs, eight seconds, at several substep lengths.
+/// Fixture: 15 and 30 degree rigid slabs, eight seconds, at the owner's solver interval and a
+/// finer one.
 #[test]
 #[ignore = "parked-slab creep observation; run on demand"]
 fn parked_solver_slab_creep() {
-    for n in [3, 6, 12] {
+    let owner = crate::sim_tick::SIM_STEP.substeps.get();
+    for n in [owner, 2 * owner] {
         for degrees in [15.0_f32, 30.0] {
             let mut bed = Bed::on_ground(Some(base_ground()), flat());
             let rotation = Quat::from_rotation_x(degrees.to_radians());

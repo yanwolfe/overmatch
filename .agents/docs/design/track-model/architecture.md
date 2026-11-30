@@ -904,13 +904,23 @@ homogeneous in W; crank subtraction instead follows `J*omega_over/dt*max(G/r)`.
 
 DERIVED from the 524-sample span: 2.609375 N divided by the calibration rig's approximately
 33,567,936 N crank arithmetic scale is 0.00000007774. Rounding upward to one significant digit
-gives **0.0000001** of that scale. The production M is this crank term alone: the observer and
+gives 0.0000001 of that whole-tick scale, the first calibration; the shipped share is the
+solver-interval one below. The production M is this crank term alone: the observer and
 its W share retired with the modelled load. The coefficient does not come from a desired gear.
 The independent-weight instrument holds each engine fixed at 20 and 60 tonnes and checks the
 same-instant mechanical residual span against the crank term. These are finite fixture bounds,
 not a claim that every possible construction has been measured.
 The [gear continuation record](../../../scratch/research/law-drive-3b-gear-2026-11-02.md)
 owns the executed proof and remaining S4 work.
+
+**The scale's interval is the solver interval.** The crank integrates once per solver interval
+`h` (`SIM_STEP`'s timestep over its substeps), so its speed change is divided by `h` and the
+subtraction's scale is `J*omega_over/h*max(G/r)`, about 201,407,600 N on the calibration rig
+(DERIVED). MEASURED again at that scale by the same instrument (`drive_load`'s
+`sensed_resistance_and_landing_gaps` runs on the declared grounds and the course, 520 settled
+samples): residual -1.718750 to 1.343750 N. DERIVED span 3.062500 N over the scale is
+0.0000000152; rounded upward to one significant digit, **0.00000002**, which makes M 4.03 N on
+the rig (3.36 N at the whole-tick scale).
 
 **Rolling on flat ground costs nothing else.** `c_rr` is published motion resistance, which
 lumps in running-gear losses, so the contact law spends nothing else on steady flat travel.

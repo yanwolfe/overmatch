@@ -39,8 +39,8 @@ pub(crate) fn coast_equilibrium(
         && speed > 0.0
         && omega < (tp.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
         && torque < tp.clutch_capacity
-        && torque <= tp.engine_inertia * omega * FIXED_TICKS_PER_SECOND as f32)
-        .then_some(speed)
+        && torque <= tp.engine_inertia * omega / crate::sim_tick::SIM_STEP.solver_dt())
+    .then_some(speed)
 }
 
 struct Landing {

@@ -1199,7 +1199,6 @@ fn wake_driven_tanks(
     time: Res<Time>,
     gear: Option<Res<TrackGear>>,
     substeps: Res<SubstepCount>,
-    physics: Res<Time<avian3d::prelude::Physics>>,
     mut tanks: Query<
         (
             Entity,
@@ -1239,14 +1238,10 @@ fn wake_driven_tanks(
                     dt,
                 );
                 tick.warm = std::mem::take(&mut step.warm);
-                // Avian's upcoming physics interval, including its clock scale (schedule/mod.rs).
-                // FixedUpdate precedes that clock's advance, so its previous delta is stale.
-                use avian3d::prelude::PhysicsTime;
-                let h = time
-                    .delta()
-                    .mul_f64(physics.relative_speed_f64())
-                    .div_f64(f64::from(substeps.0))
-                    .as_secs_f32();
+                // The solver interval the upcoming physics step divides this tick into: the
+                // composition's physics clock is unscaled (`net::physics::certify_step`), and
+                // FixedUpdate precedes the substep clock's advance, so its own delta is stale.
+                let h = crate::sim_tick::solver_interval(time.delta(), substeps.0).as_secs_f32();
                 for _ in 0..substeps.0 {
                     tick.advance(&gear.construction, &gear.trans, h);
                 }
@@ -2141,8 +2136,13 @@ mod tests {
         let mut phase_allowance = [0.0_f64; 2];
         let mut previous = before.sides.map(|s| s.speed);
         let mut final_speeds = previous;
-        for impulses in [[400.0, -300.0], [-800.0, 700.0]] {
-            // Fixture: two distinct contact exchanges, N s.
+        let count = app.world().resource::<SubstepCount>().0;
+        // Fixture: two distinct contact exchanges, N s, alternating over the composition's loop.
+        for impulses in [[400.0, -300.0], [-800.0, 700.0]]
+            .into_iter()
+            .cycle()
+            .take(count as usize)
+        {
             app.world_mut()
                 .run_system_once(prepare_surface_speeds)
                 .unwrap();
@@ -2188,8 +2188,6 @@ mod tests {
                 "contact-only publication waits for the loop"
             );
         }
-        // Fixture: the two manual contact exchanges above constitute this synthetic loop.
-        app.insert_resource(SubstepCount(2));
         app.world_mut().run_schedule(DriveCommitTest);
         let after = app.world().get::<TrackDrive>(root).unwrap();
         assert_ne!(final_speeds, [0.0; 2], "the fixture must move the belts");
@@ -2265,9 +2263,11 @@ mod tests {
 
     /// The authority and resting trial rely on one call sequence, with no tick-rate speed
     /// landing. A skipped/extra advance, re-decided shift, changed duration or early publication
-    /// fails this exact-state witness on every construction. Fixture: substep counts, asymmetric
-    /// affine loads, moving belts, phase offsets, and a paid cut of two ticks. Contact-solved
-    /// speeds are inputs to the next motor call.
+    /// fails this exact-state witness on every construction. Fixture: the owner's substep count
+    /// and a finer one, the solver intervals a composition may install (a coarser count is
+    /// refused before play, `net::physics::certify_step`), asymmetric affine loads, moving belts,
+    /// phase offsets, and a paid cut of two ticks. Contact-solved speeds are inputs to the next
+    /// motor call.
     #[test]
     fn scheduled_substeps_replay_contact_prepare_finish_and_publish_only_after_the_loop() {
         use super::super::drive_fixture::{class_drivetrains, construction, input};
@@ -2281,7 +2281,8 @@ mod tests {
         };
         let mut contact_moved = false;
         for (fp, tp) in class_drivetrains() {
-            for n in [1, 6, 11] {
+            let owner = crate::sim_tick::SIM_STEP.substeps.get();
+            for n in [owner, 2 * owner - 1] {
                 let mut app = adapter_app_for(&fp, &tp);
                 let root = fixture_tank(&mut app, Vec3::Y * 100.0);
                 app.update();
@@ -2377,7 +2378,7 @@ mod tests {
                     .resource_mut::<Time<avian3d::prelude::Physics>>()
                     .advance_by(dt);
                 app.world_mut().run_schedule(PhysicsSchedule);
-                let h = dt.div_f64(f64::from(n)).as_secs_f32();
+                let h = crate::sim_tick::solver_interval(dt, n).as_secs_f32();
                 let observed = app.world().resource::<SubstepObservation>();
                 assert_eq!(observed.steps.len(), n as usize);
                 assert_eq!(observed.impulses.len(), n as usize);
@@ -2431,7 +2432,7 @@ mod tests {
 
     fn finish_adapter(app: &mut App) {
         let n = app.world().resource::<SubstepCount>().0;
-        let delta = app.world().resource::<Time>().delta().div_f64(f64::from(n));
+        let delta = crate::sim_tick::solver_interval(app.world().resource::<Time>().delta(), n);
         app.world_mut()
             .resource_mut::<Time<Substeps>>()
             .advance_by(delta);
@@ -2441,11 +2442,12 @@ mod tests {
         app.world_mut().run_schedule(DriveCommitTest);
     }
 
-    /// A holding brake must constrain the hull through rigid solver contacts at every substep
-    /// length, with cached friction or fresh contacts. A locked sphere isolates translation;
-    /// masses derive from each construction's brake rating, below and above static capacity.
+    /// A holding brake must constrain the hull through rigid solver contacts at the owner's
+    /// solver interval and a finer one, the lengths a composition may install, with cached
+    /// friction or fresh contacts. A locked sphere isolates translation; masses derive from each
+    /// construction's brake rating, below and above static capacity.
     #[test]
-    fn a_holding_brake_holds_on_a_solver_slab_at_any_substep_length() {
+    fn a_holding_brake_holds_on_a_solver_slab_at_any_admitted_substep_length() {
         use avian3d::prelude::*;
         fn clear_friction_cache(
             mut graph: ResMut<avian3d::dynamics::solver::constraint_graph::ConstraintGraph>,
@@ -2465,7 +2467,8 @@ mod tests {
         for (fp, tp) in super::super::drive_fixture::class_drivetrains() {
             for warm in [false, true] {
                 for overload in [false, true] {
-                    for n in [1, 3, 6, 12] {
+                    let owner = crate::sim_tick::SIM_STEP.substeps.get();
+                    for n in [owner, 2 * owner] {
                         for degrees in [15.0_f32, 30.0] {
                             let mut app = adapter_app_for(&fp, &tp);
                             let rotation = Quat::from_rotation_x(degrees.to_radians());
@@ -2527,7 +2530,7 @@ mod tests {
                             app.update();
                             app.insert_resource(Gravity(Vec3::NEG_Y * super::super::derive::G));
                             let dt = crate::sim_tick::SIM_STEP.timestep; // Fixture: one owner timestep.
-                            let h = dt.div_f64(f64::from(n)).as_secs_f32();
+                            let h = crate::sim_tick::solver_interval(dt, n).as_secs_f32();
                             let mut start = Vec3::ZERO;
                             let mut peak = 0.0_f32;
                             let mut slid = false;
@@ -2540,10 +2543,7 @@ mod tests {
                                     .resource_mut::<Time<avian3d::prelude::Physics>>()
                                     .advance_by(dt);
                                 // This arm exercises the awake Driver pass as play does.
-                                if warm
-                                    && n == crate::sim_tick::SIM_STEP.substeps.get()
-                                    && degrees == 30.0
-                                {
+                                if warm && n == owner && degrees == 30.0 {
                                     app.world_mut().run_schedule(DriveTest);
                                     assert!(
                                         app.world()
@@ -2643,9 +2643,7 @@ mod tests {
                 &inp,
             );
             let n = app.world().resource::<SubstepCount>().0;
-            let h = std::time::Duration::from_secs_f32(inp.dt)
-                .div_f64(f64::from(n))
-                .as_secs_f32();
+            let h = super::super::drive_fixture::solver_dt(&inp, n);
             for _ in 0..n {
                 tick.advance(&construction(&fp), &tp, h);
             }
@@ -2710,11 +2708,7 @@ mod tests {
                 &input(0.0, 0.0, [0.0; 2], [0.0; 2]),
             );
             let n = app.world().resource::<SubstepCount>().0;
-            let h = app
-                .world()
-                .resource::<Time>()
-                .delta()
-                .div_f64(f64::from(n))
+            let h = crate::sim_tick::solver_interval(app.world().resource::<Time>().delta(), n)
                 .as_secs_f32();
             for _ in 0..n {
                 tick.advance(&construction(&fp), &tp, h);
@@ -2795,8 +2789,7 @@ mod tests {
         dt: f32,
     ) {
         let n = super::super::drive_fixture::app_substeps();
-        let h = std::time::Duration::from_secs_f32(dt)
-            .div_f64(f64::from(n))
+        let h = crate::sim_tick::solver_interval(std::time::Duration::from_secs_f32(dt), n)
             .as_secs_f32();
         for _ in 0..n {
             tick.advance(&gear.construction, &gear.trans, h);

@@ -123,7 +123,9 @@ impl TickSpan {
 }
 
 /// Resolution: the fixed simulation interval and its solver subdivision bound hosted work
-/// while resolving the drivetrain's explicit torque integration. Every composition installs it.
+/// while resolving the drivetrain's explicit torque integration, which advances once per solver
+/// interval ([`SimStep::solver_interval`]). Every composition installs the timestep and at least
+/// these substeps (`net::physics::certify_step`).
 pub const SIM_STEP: SimStep = SimStep {
     timestep: std::time::Duration::from_nanos(15_625_000),
     substeps: std::num::NonZeroU32::new(6).expect("solver subdivision is positive"),
@@ -142,6 +144,21 @@ impl SimStep {
     pub const fn dt_f64(self) -> f64 {
         self.timestep.as_secs_f64()
     }
+    /// The solver interval: the longest one an admitted composition integrates the drivetrain
+    /// over, and the one its load gate certifies.
+    pub fn solver_interval(self) -> std::time::Duration {
+        solver_interval(self.timestep, self.substeps.get())
+    }
+    pub fn solver_dt(self) -> f32 {
+        self.solver_interval().as_secs_f32()
+    }
+}
+
+/// One of `substeps` equal solver intervals of `tick`, by the division Avian's schedule runner
+/// advances `Time<Substeps>` with (`schedule/mod.rs`, `run_physics_schedule`), so a caller outside
+/// the substep loop integrates the interval the loop does.
+pub fn solver_interval(tick: std::time::Duration, substeps: u32) -> std::time::Duration {
+    tick.div_f64(f64::from(substeps))
 }
 
 /// Quantize a code-owned duration to the owner's ticks, refusing horizon overflow as a bug.

@@ -87,37 +87,30 @@ pub(crate) fn construction(params: &FixtureConstruction) -> DriveConstruction {
     DriveConstruction::new(params.grip, params.inertia)
 }
 
+/// One Driver decision, then the drivetrain's intervals as play advances them: the shipped
+/// composition's substep count, each one solver interval of the input's tick.
 pub(crate) fn step(
     fp: &FixtureConstruction,
     tp: &TransmissionParams,
     state: &mut TransmissionState,
     input: &TransmissionInput,
 ) -> TransmissionReport {
-    let fp = construction(fp);
-    let orders = super::transmission::prepare_orders(&fp, tp, state, input);
-    let mut mechanical = super::transmission::DriveState {
-        transmission: *state,
-        speeds: input.speeds,
-        phases: [0.0; 2],
-    };
-    let report = super::transmission::advance(
-        &fp,
-        tp,
-        &mut mechanical,
-        &orders,
-        &mut super::block::WarmStart::default(),
-        input.dt,
-    );
-    *state = mechanical.transmission;
-    report
+    step_each(fp, tp, state, input, |_, _, _, _| {})
 }
 
-/// One Driver decision and the physics clock's substep call sequence, for tick-level invariants.
-pub(crate) fn substep_tick(
+/// [`step`], handing `each` interval's start and end states, its own report and its length (s)
+/// to a witness of a per-interval invariant.
+pub(crate) fn step_each(
     fp: &FixtureConstruction,
     tp: &TransmissionParams,
     state: &mut TransmissionState,
     input: &TransmissionInput,
+    mut each: impl FnMut(
+        &super::transmission::DriveState,
+        &super::transmission::DriveState,
+        &TransmissionReport,
+        f32,
+    ),
 ) -> TransmissionReport {
     let fp = construction(fp);
     let mut tick = super::transmission::DriveTick::new(
@@ -131,14 +124,20 @@ pub(crate) fn substep_tick(
         input,
     );
     let count = app_substeps();
-    let h = std::time::Duration::from_secs_f32(input.dt)
-        .div_f64(f64::from(count))
-        .as_secs_f32();
+    let h = solver_dt(input, count);
     for _ in 0..count {
+        let start = tick.state;
         tick.advance(&fp, tp, h);
+        each(&start, &tick.state, tick.last(), h);
     }
     *state = tick.state.transmission;
     tick.report(count)
+}
+
+/// One of `count` solver intervals of the input's tick (s), divided as play divides it.
+pub(crate) fn solver_dt(input: &TransmissionInput, count: u32) -> f32 {
+    crate::sim_tick::solver_interval(std::time::Duration::from_secs_f32(input.dt), count)
+        .as_secs_f32()
 }
 
 /// Fixture: a second torque curve and ladder, independent of the shipped vehicle.
