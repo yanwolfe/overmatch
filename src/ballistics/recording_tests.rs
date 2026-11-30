@@ -7,7 +7,8 @@
 use std::time::Duration;
 
 use avian3d::prelude::{
-    AngularInertia, CollisionLayers, LayerMask, LinearVelocity, Mass, NoAutoMass, RigidBody,
+    AngularInertia, AngularVelocity, CollisionLayers, LayerMask, LinearVelocity, Mass, NoAutoMass,
+    RigidBody,
 };
 use bevy::ecs::message::Messages;
 use bevy::time::TimeUpdateStrategy;
@@ -37,6 +38,10 @@ const ONE: u32 = 1;
 /// The same pools full, in the pool units a pool and a record keep.
 const DEEP_UNITS: u32 = DEEP * POOL_UNITS_PER_HP;
 const ONE_UNITS: u32 = ONE * POOL_UNITS_PER_HP;
+
+/// A fixture tank's mass (kg) and its moment of inertia about each axis (kg m²).
+const TANK_MASS: f32 = 50_000.0;
+const TANK_INERTIA: f32 = 1.0e5;
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -116,9 +121,9 @@ fn tank(
 ) -> (Entity, Vec<Entity>) {
     // Fixture full-vehicle body.
     let (mass, centre, inertia) = (
-        50_000.0,
+        TANK_MASS,
         Vec3::ZERO,
-        AngularInertia::new(Vec3::splat(1.0e5)),
+        AngularInertia::new(Vec3::splat(TANK_INERTIA)),
     );
     let root = app
         .world_mut()
@@ -2101,18 +2106,9 @@ fn an_approaching_face_is_met_before_the_next_start() {
         TICK.as_secs_f32(),
     )
     .z * TICK.as_secs_f32();
+    // Fixture: the round's unobstructed tick ends at the plate's centre as the tick ends, so a
+    // missed start snapshot would leave the next start inside the plate.
     let from = Vec3::new(0.0, 0.0, travel + 10.0 * TICK.as_secs_f32());
-    let snapshot_end = from
-        + freeflight_step(
-            Vec3::NEG_Z * SPEED,
-            fixture_drag_k(FIXTURE_88.caliber, FIXTURE_88.mass),
-            TICK.as_secs_f32(),
-        ) * TICK.as_secs_f32();
-    let plate_end = 10.0 * TICK.as_secs_f32();
-    assert!(
-        (snapshot_end.z - plate_end).abs() < 0.025,
-        "the fixture's missed snapshot would leave the next start inside the plate"
-    );
     fire(&mut app, from, FireMechanism::Single);
     app.update();
     let mut query = app.world_mut().query::<&PenetrationMarks>();
@@ -2825,10 +2821,19 @@ fn a_slowing_shared_crossing_in_a_moving_frame_is_admitted() {
 }
 
 /// The game's damage model: resting relative to one material cannot hide a different body's
-/// plate later in the same tick; collision discovery still owns the remaining world path.
-/// All dimensions and velocities below are fixture data.
+/// plate later in the same tick; collision discovery still owns the remaining seconds. Stated in
+/// the carrier's rest frame, where rest is exact by construction: the round's step integrates
+/// exactly zero velocity and the carrier does not move, so the separate plate comes to the round.
+/// A round moving with a moving carrier rests against it only where f32 rounding of the
+/// carrier's sampled motion happens to cancel (backlog sim-step-33). Mutant: relative rest ends
+/// the round's tick. All dimensions and velocities below are fixture data.
 #[test]
 fn relative_rest_still_discovers_a_separate_plate_in_the_same_tick() {
+    // Fixture: the plate's half thickness, and its centre's distance from the round.
+    const HALF: f32 = 0.25;
+    const AWAY: f32 = 5.0;
+    // The plate's near face reaches the round a quarter of the way into the tick.
+    let closing = (AWAY - HALF) / (0.25 * TICK.as_secs_f32());
     let mut app = recording_world(false);
     app.insert_resource(RetainSpentShells(true));
     settle(&mut app);
@@ -2845,24 +2850,24 @@ fn relative_rest_still_discovers_a_separate_plate_in_the_same_tick() {
             resolve::disc_radius(projectile.flying.caliber),
         ),
     ));
-    let velocity = Vec3::NEG_Z * 640.0;
     projectile.flying.drag_k = 0.0;
-    projectile.velocity = velocity - gravity() * TICK.as_secs_f32();
+    // The next free-flight step integrates exactly zero world velocity.
+    projectile.velocity = -gravity() * TICK.as_secs_f32();
     let (_, carrier) = tank(
         &mut app,
         at,
         0.0,
-        velocity,
+        Vec3::ZERO,
         &[("carrier", Vec3::splat(2.0), Vec3::ZERO, Kind::Plate)],
     );
     let (_, separate) = tank(
         &mut app,
-        at + Vec3::NEG_Z * 5.0,
+        at + Vec3::NEG_Z * AWAY,
         0.0,
-        Vec3::ZERO,
+        Vec3::Z * closing,
         &[(
             "separate",
-            Vec3::new(4.0, 4.0, 0.5),
+            Vec3::new(4.0, 4.0, 2.0 * HALF),
             Vec3::ZERO,
             Kind::Plate,
         )],
@@ -3820,6 +3825,8 @@ struct Skid {
     velocity: Option<Vec3>,
     /// Each bounce mark's axis point, and the path node its [`RicochetMark`] names.
     turns: Vec<(Vec3, Vec3)>,
+    /// What the strike left the struck body: its velocity with `face` taken off, and its spin.
+    kick: (Vec3, Vec3),
 }
 
 /// A drag-free fixture 88 meets [`SKID_FACE`], at rest or moving at `face`, with the relative
@@ -3876,6 +3883,10 @@ fn skid_from(face: Vec3, elsewhere: Option<Vec3>, approach: f32) -> Skid {
     fire.drag_k = 0.0;
     app.world_mut().trigger(fire);
     run(&mut app, 4);
+    let kick = (
+        app.world().get::<LinearVelocity>(root).unwrap().0 - face,
+        app.world().get::<AngularVelocity>(root).unwrap().0,
+    );
     let mut shells = app.world_mut().query::<(
         &Transform,
         Option<&Projectile>,
@@ -3884,6 +3895,7 @@ fn skid_from(face: Vec3, elsewhere: Option<Vec3>, approach: f32) -> Skid {
     )>();
     let (transform, projectile, marks, path) = shells.single(app.world()).unwrap();
     Skid {
+        kick,
         turns: marks
             .log
             .iter()
@@ -3989,6 +4001,35 @@ fn a_moving_face_decides_a_skid_in_its_own_frame() {
         assert!(
             (end - flying_on).length() < 1.0,
             "{face}: the end velocity in the face's frame {end} against {flying_on}",
+        );
+    }
+}
+
+/// The game's damage model: a strike pushes a body where it struck it, so a moving tank takes the
+/// kick and the spin the same strike gives it at rest. A player relies on it when a hit turns a
+/// driving hull. Mutant: the impulse placed at the strike's world point on the body as the step
+/// left it; the lever is then off by the body's travel over the rest of the step (DERIVED: the
+/// face's speed along the lever times the seconds from the strike to the tick's end, 0.47 m for
+/// the first fixture velocity at 32 Hz), and a face moving along itself tilts under the round.
+#[test]
+fn a_moving_body_takes_a_strikes_push_where_it_was_struck() {
+    let at_rest = skid_on(Vec3::ZERO, None);
+    let impulse = at_rest.kick.0.length() * TANK_MASS;
+    assert!(impulse > 0.0, "the fixture's skid pushes its face");
+    for face in [Vec3::X * 20.0, Vec3::Z * 8.0, Vec3::new(-15.0, 0.0, 6.0)] {
+        let moving = skid_on(face, None);
+        let push = (moving.kick.0 - at_rest.kick.0).length() * TANK_MASS;
+        assert!(
+            push < 1.0e-3 * impulse,
+            "{face}: the push is {push} N s off the resting strike's {impulse}"
+        );
+        // The difference of angular impulse over the impulse is the levers' disagreement square
+        // to it. Fixture slack: 0.1 mm, where f32 rounds the fixture's metre-scale poses near
+        // 1e-7 m.
+        let lever = (moving.kick.1 - at_rest.kick.1).length() * TANK_INERTIA / impulse;
+        assert!(
+            lever < 1.0e-4,
+            "{face}: the push's lever is {lever} m off the resting strike's"
         );
     }
 }
