@@ -23,9 +23,8 @@ use crate::spec::FireMechanism;
 /// DERIVED STARTING DEFAULT: the emission plus the next two send opportunities gives each
 /// automatic-fire visual three bounded chances without creating reliable cosmetic debt.
 pub(super) const VISUAL_COPIES: u8 = 3;
-/// DERIVED: sixteen 64 Hz ticks are 250 ms, matching the current client armor-outcome hold span.
-const VISUAL_TTL_TICKS: i32 =
-    crate::sim_tick::TickSpan::duration(std::time::Duration::from_millis(250)).raw() as i32;
+/// Resolution: retain automatic visual copies for 250 ms to bound cosmetic transport debt.
+const VISUAL_TTL_TICKS: i32 = crate::sim_tick::ticks(std::time::Duration::from_millis(250)) as i32;
 /// DERIVED from Lightyear 0.31.0's 1,162-byte unfragmented-message ceiling (the transport's fragment
 /// size at the 1,200-byte default MTU: 13 header bytes + 23 fragment-metadata bytes — a 4-byte
 /// channel id, 2-byte message id, two 8-byte fragment fields, 1 compression byte — then the

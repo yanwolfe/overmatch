@@ -66,8 +66,12 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import sys
 from pathlib import Path
+
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import positive
 
 import numpy as np
 
@@ -117,8 +121,7 @@ def load_run(path: Path):
         raise ValueError(f"{path}: no meta row")
     if meta.get("schema") != 3:
         raise ValueError(f"{path}: expected schema 3, got {meta.get('schema')}")
-    if isinstance(meta.get("fixed_dt"), bool) or not isinstance(meta.get("fixed_dt"), (int, float)) or not math.isfinite(meta["fixed_dt"]) or meta["fixed_dt"] <= 0:
-        raise ValueError(f"{path}: meta must carry positive fixed_dt")
+    positive(None if meta is None else meta.get("fixed_dt"), "fixed_dt")
     if not rows:
         raise ValueError(f"{path}: no k rows")
 
@@ -396,6 +399,7 @@ def check_turn(run, gates, start, stop):
 
 def check_slalom(run, gates, start, stop, exit_tick):
     meta = run["meta"]
+    settle = math.ceil(SETTLE_S / meta["fixed_dt"])
     steer, steer2 = meta["steer"], meta["steer2"]
     t2, end = int(meta["t2"]), min(run["n"], int(exit_tick))
 
@@ -407,7 +411,7 @@ def check_slalom(run, gates, start, stop, exit_tick):
         gate(gates, "slalom_reversal", False, {"error": "shaped steer never crossed zero after t2"})
         return
     cross = int(crossed[0])
-    w0 = min(cross + math.ceil(SETTLE_S / meta["fixed_dt"]), end)
+    w0 = min(cross + settle, end)
     yr2 = yawrate_body(run)[w0:end]
     frac = float(np.mean(np.sign(yr2) == -np.sign(steer2))) if len(yr2) else 0.0
     gate(
@@ -422,13 +426,13 @@ def check_slalom(run, gates, start, stop, exit_tick):
     # The per-half mean speed/yawrate are reported so an asymmetry can be told
     # apart: phase 1 starts from rest (spin-up) and the two halves sweep
     # different headings across the washboard.
-    half = min(t2 - start, end - (t2 + math.ceil(SETTLE_S / meta["fixed_dt"])))
+    half = min(t2 - start, end - (t2 + settle))
     if half < math.ceil(MIN_WINDOW_S / meta["fixed_dt"]):
         gate(gates, "slalom_net_heading", False, {"error": f"phase pairing too short ({half} ticks)"})
         return
     yaw = np.unwrap(run["yaw"])
     w1 = slice(start, start + half)
-    w2 = slice(t2 + math.ceil(SETTLE_S / meta["fixed_dt"]), t2 + math.ceil(SETTLE_S / meta["fixed_dt"]) + half)
+    w2 = slice(t2 + settle, t2 + settle + half)
     d1 = float(yaw[w1.stop - 1] - yaw[w1.start])
     d2 = float(yaw[w2.stop - 1] - yaw[w2.start])
     net = math.degrees(d1 + d2)

@@ -60,12 +60,16 @@ import json
 import math
 import os
 from pathlib import Path
+
+import sys
 import signal
 import socket
 import statistics
 import subprocess
-import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import positive as finite_positive
 
 from collapse import run_lead_seconds
 
@@ -203,8 +207,10 @@ def traces(path):
                 raise Refused(f"{where}: the record is not an object carrying a trace with ticks "
                               f"and awake_bodies; {REBUILD}")
             budget_us = record.get("budget_us")
-            if isinstance(budget_us, bool) or not isinstance(budget_us, (int, float)) or not math.isfinite(budget_us) or budget_us <= 0:
-                raise Refused(f"{where}: missing positive timestep budget_us metadata; {REBUILD}")
+            try:
+                finite_positive(budget_us, "budget_us")
+            except ValueError as error:
+                raise Refused(f"{where}: missing positive timestep budget_us metadata; {REBUILD}") from error
             yield where, dict(load, timestep_s=budget_us / 1e6)
 
 

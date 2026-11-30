@@ -1156,7 +1156,7 @@ mod ownership_tests {
     /// and request reversal immediately on a grade with no finite stopping distance.
     #[test]
     fn stopping_lookahead_uses_current_speed_and_braking_capability() {
-        let fixed_dt = crate::sim_tick::SIM_STEP.timestep.as_secs_f32(); // Fixture simulation tick.
+        let fixed_dt = crate::sim_tick::SIM_STEP.dt(); // Fixture simulation tick.
         let weak = stopping_advance(4.0, 1.0, fixed_dt);
         let strong = stopping_advance(4.0, 2.0, fixed_dt);
         assert!(strong < weak);

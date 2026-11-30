@@ -679,11 +679,7 @@ mod tests {
             let previous = app.world().resource::<Time<Real>>().elapsed_secs_f64();
             let mut clock = app.world_mut().resource_mut::<ViewClock>();
             assert!(clock.samples.is_empty());
-            clock.take_line(
-                previous,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
-                Tick(1).into(),
-            );
+            clock.take_line(previous, crate::sim_tick::SIM_STEP.dt_f64(), Tick(1).into());
             app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
                 frame_s,
             )));
@@ -756,7 +752,7 @@ mod tests {
                 .queue
                 .push_back((
                     checkpoint,
-                    stamp(f64::from(tick) * crate::sim_tick::SIM_STEP.timestep.as_secs_f64()),
+                    stamp(f64::from(tick) * crate::sim_tick::SIM_STEP.dt_f64()),
                 ));
             app.world_mut()
                 .write_message(MutateTickReceived { tick: checkpoint });
@@ -841,7 +837,7 @@ mod tests {
     /// D3 measures received production intervals, including missing ticks rather than a nominal T.
     #[test]
     fn stamp_intervals_include_the_gap_over_a_lost_tick() {
-        let tick_s = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
+        let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
         let mut clock = ViewClock::default();
         // Fixture: the middle stamp is lost; epoch offset is unchanged.
         clock.sample(Tick(1), stamp(0.0), 0.5, 0.25, tick_s);
@@ -875,7 +871,7 @@ mod tests {
                 stamp(start),
                 seen * timing.view_window_s,
                 start + x,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
+                crate::sim_tick::SIM_STEP.dt_f64(),
             );
         }
         assert_eq!(clock.target(&mut clock.intervals()), Some(8.125));
@@ -906,7 +902,7 @@ mod tests {
                     checkpoint,
                     f64::from(tick),
                     f64::from(tick),
-                    crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
+                    crate::sim_tick::SIM_STEP.dt_f64(),
                 );
             }
         }
@@ -928,7 +924,7 @@ mod tests {
     fn paced_delay_changes_keep_the_cursor_and_an_old_public_path_forward() {
         use crate::ballistics::path::Replica;
         let timing = Timing::view_fixture();
-        let tick_s = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
+        let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
         let cap_s = timing.admission_s;
         let mut clock = ViewClock::default();
         let mut path = Replica::born(0, Vec3::ZERO, Vec3::Z * 800.0); // Fixture velocity.
@@ -973,7 +969,7 @@ mod tests {
     #[test]
     fn a_link_outage_cuts_once_and_clock_origins_cancel() {
         let timing = Timing::view_fixture();
-        let tick_s = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
+        let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
         let admission_s = timing.admission_s;
         let mut cuts = Vec::new();
         for offset in [-10_000.0, 20_000.0] {
@@ -1042,7 +1038,7 @@ mod tests {
     /// stream before division/interpolation; loss and reordering of a consistent stream are legal.
     #[test]
     fn out_of_order_receipts_are_valid_but_reversed_time_is_refused() {
-        let tick_s = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
+        let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
         let mut clock = ViewClock::default();
         for tick in [1, 3, 2] {
             clock.sample(Tick(tick), stamp(f64::from(tick)), 4.0, 3.0, tick_s);
@@ -1063,7 +1059,7 @@ mod tests {
     #[test]
     fn a_stamp_interval_too_short_to_time_is_refused_before_pacing() {
         let timing = Timing::view_fixture();
-        let tick_s = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
+        let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
         let mut clock = ViewClock::default();
         // Fixture: two equal stamps, then the smallest positive one, all individually valid,
         // each with lateness 0.5 s. Admitted, the third would let the target point advance by
@@ -1128,7 +1124,7 @@ mod tests {
     #[test]
     fn oscillator_drift_is_bounded_by_the_lateness_window() {
         let timing = Timing::view_fixture();
-        let tick_s = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
+        let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
         // Fixture: +/-50 ppm oscillator error, arbitrary offset and a constant clean-link delay.
         for epsilon in [-50e-6_f64, 50e-6] {
             let mut clock = ViewClock::default();
@@ -1165,7 +1161,7 @@ mod tests {
     #[test]
     fn frame_start_lateness_covers_both_compute_and_link_work() {
         let timing = Timing::view_fixture();
-        let tick = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
+        let tick = crate::sim_tick::SIM_STEP.dt_f64();
         // Fixture: binary fractions make the missing compute term an exact counterexample.
         let (work, down, frame) = (tick / 4.0, tick / 4.0, tick / 8.0);
         let mut clock = ViewClock::default();

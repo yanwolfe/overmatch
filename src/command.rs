@@ -1280,14 +1280,9 @@ mod tests {
             let held = script.gather(feel.tap_window_s.0);
             assert_eq!(held.throttle, -sign);
             assert_eq!(
-                shape_drive(
-                    current,
-                    held,
-                    crate::sim_tick::SIM_STEP.timestep.as_secs_f32()
-                )
-                .throttle,
+                shape_drive(current, held, crate::sim_tick::SIM_STEP.dt()).throttle,
                 0.0
-            ); // Fixture tick.
+            );
             script.release(opposing);
             assert_eq!(script.gather(0.0).throttle, 0.0);
         }

@@ -254,7 +254,6 @@ mod tests {
         super::super::server::install_battle(
             &mut app,
             super::super::battle_mode::BattleMode::shipped(),
-            crate::sim_tick::SIM_STEP.timestep,
         );
         // Fixture operator recipe: finite shots, not an obligation on emergent piece counts.
         install_value(&mut app, Some("3:0.25")).unwrap();

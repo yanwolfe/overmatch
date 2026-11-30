@@ -264,9 +264,7 @@ impl Pair {
         }
     }
     fn over_ceiling(&self) -> usize {
-        (Timing::shipped().stale_ceil_s / crate::sim_tick::SIM_STEP.timestep.as_secs_f64()).ceil()
-            as usize
-            + 3
+        (Timing::shipped().stale_ceil_s / crate::sim_tick::SIM_STEP.dt_f64()).ceil() as usize + 3
     }
     fn shots(&self) -> usize {
         self.server.world().resource::<Observations>().shots
@@ -389,9 +387,7 @@ fn downlink_blackout_never_refuses_an_applied_click() {
     pair.blackout(false, true);
     pair.click();
     pair.steps(
-        (Timing::shipped().link_warning_s / crate::sim_tick::SIM_STEP.timestep.as_secs_f64()).ceil()
-            as usize
-            + 3,
+        (Timing::shipped().link_warning_s / crate::sim_tick::SIM_STEP.dt_f64()).ceil() as usize + 3,
     );
     assert_eq!(pair.shots(), 1);
     assert_eq!(pair.state().refused, 0);
@@ -420,18 +416,15 @@ fn held_trigger_stops_by_stale_threshold_and_resumes_without_a_physical_press() 
         .world()
         .get::<InputGap>(pair.up)
         .unwrap()
-        .threshold(
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
-            &Timing::shipped(),
-        );
+        .threshold(crate::sim_tick::SIM_STEP.dt_f64(), &Timing::shipped());
     pair.blackout(true, true);
     let mut stop_ticks = 0;
     while pair.server_input().answer.fire_secondary {
         pair.step();
         stop_ticks += 1;
         assert!(
-            stop_ticks as f64 * crate::sim_tick::SIM_STEP.timestep.as_secs_f64()
-                <= threshold + crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
+            stop_ticks as f64 * crate::sim_tick::SIM_STEP.dt_f64()
+                <= threshold + crate::sim_tick::SIM_STEP.dt_f64(),
             "held fire must release by S + T"
         );
     }
@@ -732,7 +725,7 @@ fn movement_holds_at_stale_and_brakes_at_input_loss_while_keepalives_continue() 
         1.0
     );
     let frames = (super::super::server::connection_timeout().as_secs_f64()
-        / crate::sim_tick::SIM_STEP.timestep.as_secs_f64())
+        / crate::sim_tick::SIM_STEP.dt_f64())
     .ceil() as usize
         + 4;
     pair.steps(frames);
@@ -1108,7 +1101,7 @@ fn repeated_malformed_input_goes_stale_then_lost_and_valid_input_clears_the_log_
         ..default()
     };
     let frames = (super::super::server::connection_timeout().as_secs_f64()
-        / crate::sim_tick::SIM_STEP.timestep.as_secs_f64())
+        / crate::sim_tick::SIM_STEP.dt_f64())
     .ceil() as usize
         + 4;
     for frame in 0..frames {

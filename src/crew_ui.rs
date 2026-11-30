@@ -651,7 +651,7 @@ mod tests {
         );
     }
     const AUTO: FireCycle = FireCycle::Automatic {
-        cyclic: crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(78_125)),
+        cyclic: crate::sim_tick::TickSpan::duration(std::time::Duration::from_millis(80)),
         belt_size: 150,
         swap: crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(3_500_000)),
         tracer_every: 5,

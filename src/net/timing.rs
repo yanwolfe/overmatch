@@ -112,12 +112,11 @@ impl Timing {
         }
         assert!(
             std::time::Duration::try_from_secs_f64(self.admission_s).is_ok()
-                && self.admission_s >= crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
+                && self.admission_s >= crate::sim_tick::SIM_STEP.dt_f64(),
             "{file}: admission_s must fit Duration and admit at least one authority tick"
         );
         assert!(
-            self.view_pending_s / crate::sim_tick::sim_timestep().as_secs_f64()
-                <= f64::from(i32::MAX),
+            self.view_pending_s / crate::sim_tick::SIM_STEP.dt_f64() <= f64::from(i32::MAX),
             "{file}: view_pending_s must fit the signed tick horizon; shorten cosmetic rig waiting"
         );
         assert!(

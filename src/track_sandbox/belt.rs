@@ -946,7 +946,7 @@ mod tests {
                 &input,
                 SideState::default(),
                 affine,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                crate::sim_tick::SIM_STEP.dt(),
                 &params,
                 &crate::track::envelope::FlatRest,
                 &RubbleBodies::default(),

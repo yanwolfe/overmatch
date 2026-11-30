@@ -35,11 +35,15 @@ import json
 import math
 import os
 from pathlib import Path
+
+import sys
 import re
 import signal
 import subprocess
-import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import tick_seconds
 
 from online_cost import ANSI
 
@@ -544,14 +548,6 @@ def ram_recipes(path, only=None):
     return {name: dict(value, contact=contact) for name, contact in contacts.items() if only in (None, name)}
 
 
-def tick_seconds(meta):
-    """Read trace timing metadata; an absent or malformed rate refuses analysis."""
-    hz = meta.get("tick_hz")
-    if isinstance(hz, bool) or not isinstance(hz, (int, float)) or not math.isfinite(hz) or hz <= 0:
-        raise RuntimeError("trace meta must carry positive tick_hz")
-    return 1 / hz
-
-
 def run_lead_seconds():
     """Read the harness's authored settling duration; scripts carry no simulation rate."""
     source = (ROOT / "src/net/harness.rs").read_text()
@@ -913,11 +909,10 @@ def run_ram(args, out, recipe):
     duration_s = wall_limit + 60
     # DERIVED: accepted contact is at most approach_s after capture starts, so observation
     # ends by approach_s + deadline_s, while that much throttle starts later, at driving.
-    throttle_s = drive_window_s
     script = out / "ram.harness.ron"
     held = recipe["contact"].get("Held")
     hold = f"Hold({float(held['speed_m_s'])})" if held else "Full"
-    script.write_text(f"(duration_s: {duration_s}, drive: Ram(throttle_s: {throttle_s}, hold_m_s: {hold}))\n")
+    script.write_text(f"(duration_s: {duration_s}, drive: Ram(throttle_s: {drive_window_s}, hold_m_s: {hold}))\n")
     children, logs = [], []
     serverlog = out / "server.log"
     snapshot = ServerLogs(serverlog, None if local else args.deployment).snapshot

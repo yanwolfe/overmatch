@@ -45,7 +45,7 @@ const TABLES_END: &str = "<!-- contact_classes tables end -->";
 
 /// The authority's fixed tick; its seconds are [`DT`].
 const TICK: Duration = crate::sim_tick::SIM_STEP.timestep;
-const DT: f32 = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
 /// Fixture data: the draw's seed.
 const SEED: u64 = 0x5eed_c0de_0260;
@@ -59,8 +59,7 @@ const PAIR_STEP: f32 = 5.0e-4;
 /// smallest are deliberately small: they bound the back-up [`resolve::at_first_touch`] may open.
 const PHASES: [f32; 7] = [0.001, 0.01, 0.05, 0.25, 0.5, 0.75, 0.95];
 /// Fixture data: ticks a shot is followed; a round still flying then is counted as flying on.
-const MAX_TICKS: usize =
-    crate::sim_tick::TickSpan::duration(Duration::from_millis(125)).raw() as usize;
+const MAX_TICKS: usize = crate::sim_tick::ticks(Duration::from_millis(125)) as usize;
 /// Fixture data: a third aim gets a phase series; the rest would cost its seven shots each.
 const PHASE_EVERY: usize = 3;
 /// Fixture data: the unrelated moving body's speed (m/s) and how far off the tank it stands (m).
@@ -2658,8 +2657,7 @@ const REACH_RANGES: [f32; 4] = [60.0, 150.0, 300.0, 600.0];
 const REACH_LINE: (usize, usize) = (6_000, 32);
 const REACH_DISC: (usize, usize) = (600, 12);
 /// Ticks a volley is followed: 3.1 s, past a 600 m flight and any skid off the hull. Fixture data.
-const REACH_TICKS: usize =
-    crate::sim_tick::TickSpan::duration(Duration::from_millis(3125)).raw() as usize;
+const REACH_TICKS: usize = crate::sim_tick::ticks(Duration::from_millis(3100)) as usize;
 /// A moving hull's speed, m/s, and yaw rate, rad/s: the top of each drawn range. Fixture data.
 const REACH_SPEED: f32 = 12.0;
 const REACH_YAW: f32 = 0.5;

@@ -1191,7 +1191,7 @@ both.
 - 2026-07-16 — **Step 19c: capture harness + directional field depth — plateau defect measured
   and fixed** (green: fmt/clippy clean). Yan's ask after 19b ("still reacts oddly — harness the
   sandbox so you can see what I see programmatically"): new **`harness.rs`** — `SANDBOX_HARNESS`
-  env var (`model=,z=,warmup=,ticks=,throttle=,out=`) runs a scripted scenario and writes JSONL
+  env var (`z=,warmup_s=,duration_s=,throttle=,out=`) runs a scripted scenario and writes JSONL
   (meta / field scans / per-tick: hull pose+vel, belt, every contact with load+slip+normal-y, the
   conformed chain), then exits; cursor-grab suppressed during captures; normal runs untouched.
   First captures (rest@z=−5 washboard + throttle-0.12 crawl, models 3 vs 4) diagnosed 19b's

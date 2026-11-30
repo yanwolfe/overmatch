@@ -572,7 +572,7 @@ mod easing_tests {
             // One fixed step's travel at the fixture's 10 m/s, plus rounding.
             let lag = position.x - drawn.translation.x;
             assert!(
-                lag > 0.0 && lag <= 10.0 * crate::sim_tick::SIM_STEP.timestep.as_secs_f32() + 1e-4,
+                lag > 0.0 && lag <= 10.0 * crate::sim_tick::SIM_STEP.dt() + 1e-4,
                 "the drawn pose must lie within one step behind the fixed pose (lag {lag} m)"
             );
             assert!(

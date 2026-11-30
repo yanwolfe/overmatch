@@ -7,7 +7,7 @@ use bevy::math::Vec3;
 use super::model::*;
 
 // Fixture numerical step, s, for direct law probes outside a running app.
-const STEP: f32 = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+const STEP: f32 = crate::sim_tick::SIM_STEP.dt();
 use super::{Charge, Deposit, View, Wall, WallControls, apply_deposit, blast_field, brick, layout};
 
 /// The 88 mm HE fixture burst (fixture data): 1.47 MJ, its charge the TNT that carries it, so its

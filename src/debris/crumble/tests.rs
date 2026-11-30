@@ -12,6 +12,8 @@ fn entity(raw: u32) -> Entity {
     Entity::from_raw_u32(raw).expect("a fixture id")
 }
 
+const DT: f32 = crate::sim_tick::SIM_STEP.dt();
+
 const GROUP: u32 = 1_000_000;
 const GROUND: u32 = 1_000_001;
 
@@ -290,22 +292,18 @@ fn a_landing_cracks_alike_at_any_physics_step() {
     let (mass, g) = (part.mass(), crate::physical_laws::gravity_mps2());
     let course = part.course();
     let share = mass / course.len() as f32;
-    let read: Vec<(Vec<usize>, f32, Vec3)> = [
-        1.0 / 32.0,
-        crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
-        1.0 / 128.0,
-    ]
-    .into_iter()
-    .map(|dt: f32| {
-        let points = course
-            .iter()
-            .map(|&i| part.point(i, speed, share, share * (speed + g * dt)))
-            .collect();
-        let (touches, energy) = part.read(&ContactTransfers::fixture(vec![points], dt));
-        let force = touches.iter().map(|touch| touch.force).sum::<Vec3>();
-        (part.crumble(&touches, energy).cracked, energy, force)
-    })
-    .collect();
+    let read: Vec<(Vec<usize>, f32, Vec3)> = [1.0 / 32.0, DT, 1.0 / 128.0]
+        .into_iter()
+        .map(|dt: f32| {
+            let points = course
+                .iter()
+                .map(|&i| part.point(i, speed, share, share * (speed + g * dt)))
+                .collect();
+            let (touches, energy) = part.read(&ContactTransfers::fixture(vec![points], dt));
+            let force = touches.iter().map(|touch| touch.force).sum::<Vec3>();
+            (part.crumble(&touches, energy).cracked, energy, force)
+        })
+        .collect();
     let (cracked, energy, force) = &read[0];
     assert!(!cracked.is_empty(), "the landing cracks");
     for (other, spent, pushed) in &read {
@@ -337,10 +335,7 @@ fn one_blow_cracks_alike_however_many_points_sample_it() {
                 point
             })
             .collect();
-        part.read(&ContactTransfers::fixture(
-            vec![points],
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
-        ))
+        part.read(&ContactTransfers::fixture(vec![points], DT))
     };
     let ((one, energy), (four, split)) = (read(1), read(4));
     let force = |touches: &[Touch]| touches.iter().map(|touch| touch.force).sum::<Vec3>();
@@ -384,7 +379,7 @@ fn two_groups_colliding_spend_one_collisions_energy() {
             vec![side(a, ca, b, cb, Vec3::X)],
             vec![side(b, cb, a, ca, Vec3::NEG_X)],
         ],
-        crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+        DT,
     );
     let landings = landings(&transfers, |body| (body == a || body == b).then_some(0.0));
     assert_eq!(landings.len(), 2, "each side lands");

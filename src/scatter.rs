@@ -606,7 +606,7 @@ mod tests {
                         &input,
                         SideState::default(),
                         Affine3A::from_rotation_translation(block.rotation, top),
-                        crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                        crate::sim_tick::SIM_STEP.dt(),
                         &params,
                         &field,
                         &pieces,

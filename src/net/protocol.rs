@@ -2175,10 +2175,7 @@ mod tests {
         assert_eq!(app.world().resource::<crate::WeaponClock>().0, waiting);
 
         // Fixture: completed authority stamps span several render frames of available view time.
-        for (tick, start) in [
-            (40, 0.0),
-            (44, 4.0 * crate::sim_tick::SIM_STEP.timestep.as_secs_f64()),
-        ] {
+        for (tick, start) in [(40, 0.0), (44, 4.0 * crate::sim_tick::SIM_STEP.dt_f64())] {
             let checkpoint = RepliconTick::new(tick);
             app.world_mut()
                 .resource_mut::<ReplicationCheckpointMap>()

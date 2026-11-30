@@ -2,9 +2,9 @@
 # The game's damage-model cost harness, game state only: headless server and scripted clients.
 # Usage: scripts/cost/run.sh [idle1|fire1|fire2|armor1|loft1 ...]
 # OUT selects the output directory; BIN the binary directory (default target/debug).
-# SERVER_BIN / CLIENT_BIN override BIN per role. DURATION_S defaults to 40; WARMUP to six seconds.
+# SERVER_BIN / CLIENT_BIN override BIN per role. DURATION_S defaults to 40; WARMUP_S to six seconds.
 # ASSUMED workload lengths. The runner creates SPIKE_WORKLOAD_READY after all clients have
-# input slots. Scripts start tick zero and recorders start their WARMUP seconds from that signal,
+# input slots. Scripts start tick zero and recorders start their WARMUP_S seconds from that signal,
 # independently of the already-running Battle. No partial-cohort tick enters the tables.
 # scripts/cost/analyze.py consumes the resulting streams.
 set -u
@@ -22,7 +22,7 @@ OUT="${OUT:-/tmp/mg-cost}"
 [[ "$OUT" == /* ]] || OUT="$PWD/$OUT"
 BIN="${BIN:-target/debug}"
 DURATION_S="${DURATION_S:-40}"
-WARMUP="${WARMUP:-6}"
+WARMUP_S="${WARMUP_S:-6}"
 SERVER="${SERVER_BIN:-$BIN}/overmatch-server"
 CLIENT="${CLIENT_BIN:-$BIN}/overmatch"
 [[ "$SERVER" == /* ]] || SERVER="$REPO/$SERVER"
@@ -57,7 +57,7 @@ start_server() {
   local base="$1" t
   READY="$OUT/$base.ready"
   rm -f "$READY" "$OUT/$base.server.jsonl" "$OUT/$base.server.log" || return 1
-  env SPIKE_WORKLOAD_READY="$READY" SPIKE_COST_TRACE="$OUT/$base.jsonl" SPIKE_COST_WARMUP_S="$WARMUP" \
+  env SPIKE_WORKLOAD_READY="$READY" SPIKE_COST_TRACE="$OUT/$base.jsonl" SPIKE_COST_WARMUP_S="$WARMUP_S" \
     "$SERVER" >"$OUT/$base.server.log" 2>&1 &
   SERVER_PID=$!
   # ASSUMED readiness allowance: 150 polls at 0.2 s = 30 s.
@@ -74,7 +74,7 @@ start_client() {
   local base="$1" duration_s="$2" fields="$3"
   printf '(duration_s: %s, %s)\n' "$duration_s" "$fields" >"$OUT/$base.harness.ron" || return 1
   env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_HARNESS="$OUT/$base.harness.ron" SPIKE_LATENCY_MS=80 SPIKE_JITTER_MS=10 \
-    SPIKE_COST_TRACE="$OUT/$base.jsonl" SPIKE_COST_WARMUP_S="$WARMUP" \
+    SPIKE_COST_TRACE="$OUT/$base.jsonl" SPIKE_COST_WARMUP_S="$WARMUP_S" \
     "$CLIENT" >"$OUT/$base.client.log" 2>&1 &
   CLIENT_PID=$!
 }

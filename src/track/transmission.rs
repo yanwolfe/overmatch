@@ -26,11 +26,6 @@ pub(crate) use advance::{DriveState, DriveTick, Orders};
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::TransmissionProbe;
 
-/// Construction countdowns use the shared simulation clock.
-fn fixed_step_s() -> f32 {
-    crate::sim_tick::sim_timestep().as_secs_f32()
-}
-
 /// StandIn: the slip guard substitutes for the missing over-rev engine outcome. Its width
 /// can set descent speed; the owner must choose that outcome before this guard is replaced.
 pub(crate) fn overrev_margin_rpm() -> f32 {
@@ -138,7 +133,8 @@ fn driver_actuation() -> &'static DriverActuation {
         assert!(
             data.reversal_hold_s.value.is_finite()
                 && data.reversal_hold_s.value > 0.0
-                && data.reversal_hold_s.value * (1.0 / fixed_step_s()) <= f32::from(u8::MAX)
+                && data.reversal_hold_s.value * (1.0 / crate::sim_tick::SIM_STEP.dt())
+                    <= f32::from(u8::MAX)
                 && matches!(
                     data.reversal_hold_s.label,
                     crate::provenance::Provenance::Taste(_)
@@ -394,7 +390,7 @@ impl TransmissionParams {
         }
 
         // The rounded countdown must fit its u8 state field.
-        let shift_ticks = Some(a.shift_secs * (1.0 / fixed_step_s()))
+        let shift_ticks = Some(a.shift_secs * (1.0 / crate::sim_tick::SIM_STEP.dt()))
             .filter(|ticks| ticks.is_finite() && ticks.round() <= f32::from(u8::MAX))
             .and_then(|ticks| NonZeroU8::new(ticks.round() as u8))
             .ok_or_else(|| -> BevyError {
@@ -854,7 +850,7 @@ impl TransmissionParams {
         self.engine_inertia
             * (self.engine.crank_limit_rpm + overrev_margin_rpm())
             * RPM_TO_RAD
-            * (1.0 / fixed_step_s())
+            * (1.0 / crate::sim_tick::SIM_STEP.dt())
     }
 
     /// [`Self::roundoff_torque_scale`] at the belt, through the largest admitted crank-to-belt
@@ -1351,7 +1347,7 @@ pub(super) fn candidate_pull(
         reactions: [load * 0.5; 2],
         reaction_slopes: [0.0; 2],
         sensed: None,
-        dt: fixed_step_s(),
+        dt: crate::sim_tick::SIM_STEP.dt(),
     };
     let controls = Controls {
         input,
@@ -1627,8 +1623,7 @@ fn coupling_budget(
 ) -> CouplingBudget {
     let inp = &controls.input;
     let dt = f64::from(inp.dt);
-    let crank_free =
-        f64::from(st.omega_e) + f64::from(tau_free) * dt / f64::from(tp.engine_inertia);
+    let crank_free = free_crank_speed(tp, st.omega_e, tau_free, inp.dt);
     let floor = if st.launch != LaunchState::Locked && controls.propulsive >= dead() {
         tp.launch_omega(controls.propulsive)
     } else {
@@ -1698,9 +1693,9 @@ fn prepare_rows(
         steering_capacity,
     } = coupling_budget(tp, st, controls, tau_free);
     let mut speeds = vec![Speed {
-        value: f64::from(st.omega_e),
+        value: free_crank_speed(tp, st.omega_e, tau_free, inp.dt),
         inertia: f64::from(tp.engine_inertia),
-        free_impulse: f64::from(tau_free) * dt,
+        free_impulse: 0.0,
     }];
     for i in 0..2 {
         let inertia = f64::from(fp.belt_inertia) + f64::from(inp.reaction_slopes[i]) * dt;
@@ -2086,6 +2081,14 @@ fn update_steer_detent(st: &mut TransmissionState, steer: f32) {
     } else {
         u8::from(a >= feel.wide_on.0)
     };
+}
+
+/// Negative free torque is construction drag; it cannot reverse a forward crank. Applying its
+/// stop in speed coordinates keeps the rounded f32 torque from leaving a negative residual.
+/// Coupling impulses are applied afterwards and may back-drive the crank in either direction.
+fn free_crank_speed(tp: &TransmissionParams, omega: f32, torque: f32, dt: f32) -> f64 {
+    let free = f64::from(omega) + f64::from(torque) * f64::from(dt) / f64::from(tp.engine_inertia);
+    if omega >= 0.0 { free.max(0.0) } else { free }
 }
 
 /// Construction drag alone cannot reverse a free crank within one tick; clutch work may

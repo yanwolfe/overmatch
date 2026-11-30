@@ -508,7 +508,7 @@ mod tests {
         use crate::sim_tick::{SimTick, TickSpan};
         use bevy::ecs::system::RunSystemOnce;
 
-        let timestep = crate::sim_tick::sim_timestep();
+        let timestep = crate::sim_tick::SIM_STEP.timestep;
         let (who, life) = (CombatantId(1), CombatantLife(2));
         // Fixture openings: immediate and delayed, both across tick wrap.
         for (wait, start) in [(0_u32, 0), (0, u32::MAX), (3, 0), (3, u32::MAX - 1)] {

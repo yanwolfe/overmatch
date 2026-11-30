@@ -156,10 +156,15 @@ pub(crate) struct RespawnWait {
 }
 
 impl RespawnWait {
-    /// `wait` in whole ticks of `tick`, rounded up so the respawn never opens early. Built while
+    /// `wait` in whole simulation ticks, rounded up so the respawn never opens early. Built while
     /// the server is: a wait longer than an opening can count ahead (`i32::MAX` ticks, the wrapped
     /// signed difference [`Scoreboard::opening`] reads) stops startup.
-    pub(crate) fn new(wait: Duration, tick: Duration) -> Self {
+    pub(crate) fn new(wait: Duration) -> Self {
+        Self::at_step(wait, crate::sim_tick::SIM_STEP.timestep)
+    }
+
+    // The rounding test varies the step to witness the ceiling independently of the owner.
+    fn at_step(wait: Duration, tick: Duration) -> Self {
         let ticks = TickSpan::from_duration(wait, tick).unwrap_or_else(|err| {
             panic!("assets/modes/battle.ron: respawn_wait_s: {err} — fix the mode data or timestep")
         });
@@ -395,7 +400,7 @@ mod tests {
         };
         install_server(
             &mut app,
-            RespawnWait::new(Duration::from_secs(1), Duration::from_millis(10)),
+            RespawnWait::at_step(Duration::from_secs(1), Duration::from_millis(10)),
             first,
         );
         assert_eq!(
@@ -497,7 +502,6 @@ mod tests {
         super::super::server::install_battle(
             &mut app,
             super::super::battle_mode::BattleMode::shipped(),
-            crate::sim_tick::SIM_STEP.timestep,
         );
         let board = app
             .world_mut()
@@ -556,7 +560,7 @@ mod tests {
         app.init_resource::<ShotClock>();
         mount(
             &mut app,
-            RespawnWait::new(Duration::from_secs(1), Duration::from_millis(10)),
+            RespawnWait::at_step(Duration::from_secs(1), Duration::from_millis(10)),
         );
         let board = app
             .world_mut()
@@ -710,15 +714,18 @@ mod tests {
     }
 
     /// The wait is whole ticks rounded up, so the respawn never opens before the mode's wait has
-    /// passed. Fixture waits on the simulation owner's tick.
+    /// passed. Fixture: a varied 10 ms step isolates the ceiling.
     #[test]
     fn the_wait_rounds_up_to_whole_ticks() {
-        let tick = crate::sim_tick::SIM_STEP.timestep;
+        let tick = Duration::from_millis(10);
         assert_eq!(
-            RespawnWait::new(tick + Duration::from_nanos(1), tick).ticks(),
+            RespawnWait::at_step(tick + Duration::from_nanos(1), tick).ticks(),
             2
         );
-        assert_eq!(RespawnWait::new(Duration::from_nanos(1), tick).ticks(), 1);
-        assert_eq!(RespawnWait::new(Duration::ZERO, tick).ticks(), 0);
+        assert_eq!(
+            RespawnWait::at_step(Duration::from_nanos(1), tick).ticks(),
+            1
+        );
+        assert_eq!(RespawnWait::at_step(Duration::ZERO, tick).ticks(), 0);
     }
 }

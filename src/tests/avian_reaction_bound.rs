@@ -600,11 +600,11 @@ fn a_body_at_rest_or_held_still_does_no_work() {
         } else {
             (body(&mut app, Shape::Four, 2_000.0, INTO, 0.0), 2_000.0)
         };
-        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
+        for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
             step(&mut app);
         }
         let settled = entry(&app, lower).done;
-        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
+        for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
             step(&mut app);
         }
         let entry = entry(&app, lower);
@@ -613,7 +613,7 @@ fn a_body_at_rest_or_held_still_does_no_work() {
         let allowed = rounding(
             &app,
             4,
-            crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() as usize,
+            crate::sim_tick::ticks(std::time::Duration::from_secs(1)) as usize,
         ) * weight
             * added
             * added;

@@ -189,7 +189,9 @@ pub fn client_plugin(app: &mut App) {
     };
     let resolved = role_path(&path, "client");
     let mut sink = JsonlSink::create(&resolved).unwrap_or_else(crate::refuse_start);
-    sink.write(&serde_json::json!({"k": "meta", "tick_hz": 1.0 / crate::sim_tick::SIM_STEP.timestep.as_secs_f64()}));
+    sink.write(
+        &serde_json::json!({"k": "meta", "tick_hz": 1.0 / crate::sim_tick::SIM_STEP.dt_f64()}),
+    );
     info!("frame_cost: recording rows to {}", resolved.display());
     app.insert_resource(FrameCost {
         sink,

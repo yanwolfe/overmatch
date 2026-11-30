@@ -400,12 +400,12 @@ fn install(app: &mut App, role: &'static str) -> bool {
     };
     let resolved = role_path(&path, role);
     let sink = JsonlSink::create(&resolved).unwrap_or_else(crate::refuse_start);
-    let warmup_s: f32 = crate::env_parse("SPIKE_COST_WARMUP_S")
+    let warmup_s: f64 = crate::env_parse("SPIKE_COST_WARMUP_S")
         .unwrap_or_else(crate::refuse_start)
         .unwrap_or(6.0);
     let warmup = u64::from(
         crate::sim_tick::TickSpan::from_secs(warmup_s)
-            .unwrap_or_else(crate::refuse_start)
+            .unwrap_or_else(|error| crate::refuse_start(format!("SPIKE_COST_WARMUP_S: {error}")))
             .raw(),
     );
     info!(

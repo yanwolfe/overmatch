@@ -191,10 +191,6 @@ for cond in "${CONDITIONS[@]}"; do
       grep -q "knocked out at" "$log" || invalid "$cond" "the player's tank was never knocked out (see $log)"
     fi
   else
-    # DERIVED: simulation seconds from the shared tool barrier; the measured client runs two
-    # seconds longer so it is still present for the opponent's last rounds (as the latency runner's
-    # first client is).
-    seconds=$run_s
     ready="$OUT/$cond.ready"
     rm -f "$ready"
     # The flat patch (scripts/harness/flat-patch.ron); lane 1 spawns 8 m along +x from lane 0.
@@ -221,7 +217,7 @@ for cond in "${CONDITIONS[@]}"; do
     grep -q "client connected" "$OUT/$cond.server.log" || invalid "$cond" "the measured client never connected (see $log)"
     # The opponent: lane 1, hidden (so unattended), its guns on the measured tank's front hull.
     printf '(drive: Fire(primary: true, secondary: true), fire_at_s: 7, fire_interval_s: 4, aim: Point((-8, 0.8, -2.2)), range_m: 12, duration_s: %s)\n' \
-      "$seconds" >"$OUT/$cond.opponent.harness.ron"
+      "$run_s" >"$OUT/$cond.opponent.harness.ron"
     env SPIKE_WORKLOAD_READY="$ready" OVERMATCH_WINDOW=hidden \
       OVERMATCH_HARNESS="$OUT/$cond.opponent.harness.ron" OVERMATCH_SERVER=127.0.0.1:5888 \
       "$CLIENT" >"$OUT/$cond.opponent.log" 2>&1 &

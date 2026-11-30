@@ -18,10 +18,7 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${OUT:-/tmp/connect-verify}"
 N=${1:-24}
 START=${2:-1}
-# The default script plays 9.375 seconds from combat release (src/net/harness.rs). A healthy run is
-# startup + 9.375 s; a wedged main loop never exits on its own.
-# DERIVED: the in-app watchdog's two bounds, the startup slack (20 s) and the script +
-# slack (20 s) after release, plus 10 s so the watchdog classifies a stall before this kill does.
+# Resolution: a minute bounds a wedged client while allowing the script watchdog to classify it.
 CLIENT_TIMEOUT=60
 
 mkdir -p "$OUT"

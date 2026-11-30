@@ -1056,8 +1056,8 @@ mod tests {
     #[test]
     fn the_time_left_counts_from_the_replicated_deadline() {
         let tick = crate::sim_tick::SIM_STEP.timestep;
-        let second = crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw();
-        let long = crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(900)).raw();
+        let second = crate::sim_tick::ticks(std::time::Duration::from_secs(1));
+        let long = crate::sim_tick::ticks(std::time::Duration::from_secs(900));
         assert_eq!(
             seconds_left(crate::sim_tick::SimTick::new(second + 10), 10, tick),
             1

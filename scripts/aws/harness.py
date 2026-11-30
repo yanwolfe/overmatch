@@ -585,6 +585,8 @@ def session_drives(arms: list[Arm], workloads: list[tuple[str, dict]], rounds: i
 
 
 def preflight_session(s: Settings, drives: list[Drive]) -> Plan:
+    if s.session_s > CLIENT_SECONDS:
+        raise Refused(f"session {s.session_s} s exceeds the client script cap {CLIENT_SECONDS} s")
     script = machine_script()
     aws("sts", "get-caller-identity")
     combat = min(fits_combat(drive.workload) for drive in drives)

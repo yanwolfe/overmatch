@@ -247,3 +247,52 @@ No hosted allocation, native archive-smoke game run, GPU/device capture, multipl
 external CI run or full-suite claim is made. The orchestrator's independent six-lens review is
 still required before landing. The deterministic comparison covers the existing bitprobe stimulus.
 The shipping rate is restored before commit. No push, merge, protocol-layout change or asset retuning occurs.
+
+## Review corrections
+The game's damage-model changes concern game state only. All T1–T5, B1–B6 and P1–P7 findings were verified in source and addressed; no disagreement.
+The arithmetic drivetrain fixture now uses the shipped six-substep composition and its rounded solver interval. The wide-turn fixture starts engaged, as a rolling drivetrain does. Reversal counts the Driver's own decrements exactly. Energy and crank-torque witnesses read each substep's state; the rev-match fixture feeds its integrated belts forward instead of resetting them each tick. The emptied free crank exposed a negative rounding residual: the existing drag stop now acts in free-speed coordinates before coupling impulses, which may still back-drive it. No acceptance bound was widened.
+`SIM_STEP.dt()`, `dt_f64()` and `sim_tick::ticks(Duration)` replace long reads; repeated test reads use local `DT`. Production battle/link constructors read the owner. `RespawnWait::at_step` remains for the 10 ms respawn arithmetic fixtures, which genuinely vary it. Authored seconds parse as f64, including script, weapon and sandbox edges.
+Cosmetic catch-up stays 100 evaluations per tick; freeze stays eight switches per tick, allowing one oversized island through alone. Their jobs bound work. The field-link period stays 0.515625 s: DERIVED from the MEASURED ~33 ticks at 64 Hz recorded in commit `6a9b80ee`, not a new measurement. Aim delivery/freezes stay discrete tick counts. Omitted Ram throttle means until session end; `fire_interval_s: None` polls readiness each tick.
+The Python readers share checked metadata; missing metadata refuses visibly. AWS session planning refuses beyond the client's one-day cap. Warmup refusal names `SPIKE_COST_WARMUP_S`. The old grammar docs and fourteen requested backlog rows are updated.
+### Duration decisions at 64 Hz
+DERIVED counts below use ceiling quantization. These are authored capture/fixture durations, not physical-law targets.
+| Use | Seconds before → after | Ticks before → after |
+|---|---|---|
+| default fire time / settle limit | 4.6875 → 5 | 300 → 320 |
+| default arc capture | 9.375 → 10 | 600 → 640 |
+| MG capture | 10.9375 → 11 | 700 → 704 |
+| Turret-cursor capture | 53.125 → 53 | 3400 → 3392 |
+| short settle | 0.46875 → 0.5 | 30 → 32 |
+| post-ground settle | 0.9375 → 1 | 60 → 64 |
+| contact/leave window | 0.3125 → 0.3 | 20 → 20 |
+| flight window | 3.125 → 3.1 | 200 → 199 |
+| view settle | 3.125 → 3 | 200 → 192 |
+| settle/checkpoint | 1.875 → 2 | 120 → 128 |
+| script fire | 3.4375 → 3.5 | 220 → 224 |
+| script steer end | 6.5625 → 6.5 | 420 → 416 |
+| drive window | 3.75 → 4 | 240 → 256 |
+| script span | 5.625 → 5.5 | 360 → 352 |
+| connect limit | 31.25 → 30 | 2000 → 1920 |
+| replication limit | 7.8125 → 8 | 500 → 512 |
+| tight steer settle | 6.25 → 6 | 400 → 384 |
+| UI/VFX cyclic fixture | 0.078125 → 0.08 | 5 → 6 |
+| observer delay / sandbox warmup | 0.1875 → 0.2 | 12 → 13 |
+| paused-work fixture | 0.15625 → 0.15 | 10 → 10 |
+| sandbox duration | 0.53125 → 0.5 | 34 → 32 |
+
+The turret-cursor fire cutoff retains ceiling quantization: DERIVED cutoff 3211 → 3212 at 64 Hz for its angular-clearance limit. The new final demand tick is 3211, still before the authored clearance instant. This is reported, rather than disguised as an unchanged window.
+
+### Review verification
+
+- `cargo fmt --all --check`: passed.
+- CI clippy (`--locked --workspace --all-targets --features dev_ui,bitprobe -- -D warnings` through `scripts/serial-cargo`): passed on the final Rust tree.
+- Broad module/reader selection: MEASURED 2,379 passed, 41 ignored, one failed. The failure witnessed the f64 sandbox parse path omitting the offending value from its refusal; the parser now reuses `parse_number`, preserving that value. The final affected selection passed all 15 checks: sandbox parsing, crumble readers, the two headless `DT` readers, and reversal. The twelve corrected solver/guard/deadline witnesses had also passed separately. Counts describe separate overlapping selections, not a combined suite total.
+- `scripts/serial-cargo check --no-default-features --bin overmatch-server`: passed; its existing two dead-code warnings remain.
+- Python: shot 45, performance 134, cost 14 and AWS 92 passed. The performance suite's final repeat held `scripts/build-lock`, after one unlocked repeat hit another bay's occupied port. Changed Python AST and shell syntax checks passed. Additional smoke checks imported both track readers with their declared NumPy dependency and verified metadata refusals, both turret readers' missing-meta refusals, and session-cap refusal before planning/network calls.
+- Built the final dump binary through `scripts/serial-cargo build --locked --features dev_ui,bitprobe --bin bitprobe`. A machine-locked, hidden, unattended, muted capture refused concurrent game/probe processes. Compared `/tmp/sim-step-review-after.gz` once against the preserved pre-lane `/tmp/sim-step-before.gz`: MEASURED raw-bit identical, 1,809 startup values and all 3,072 ticks in seven seams. The decompressed SHA-256 remains `0bd9886ea4e5e8f5f0a7254a1b0c552ca942816b3c8cc7eeea24fe75dec3dc46`. No recorded-output test was added.
+
+Logs: `/tmp/sim-step-review-{fmt,clippy,readers,final-tests,server,bitprobe-build,after}.log`, `/tmp/sim-step-review-python-{shot,perf,cost,aws}.log`, and `/tmp/sim-step-review-comparison.txt`.
+
+The broad selection was not repeated after the localized diagnostic and test-only corrections; the affected readers were. No new alternate-step sweep, hosted/device/player run or external CI result is claimed. The previously observed alternate-step failures remain explicit backlog work.
+
+MEASURED whole lane against `main` (`768b4c7e`): net +830 lines.

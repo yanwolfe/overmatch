@@ -7,7 +7,7 @@ use crate::construction::fracture::{Bond, Chunk, Joint, Material, Origin, Seam, 
 use bevy::math::Vec3;
 
 /// A fixture physics step, s: the simulation owner's tick.
-const STEP: f32 = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+const STEP: f32 = crate::sim_tick::SIM_STEP.dt();
 
 fn g() -> f64 {
     f64::from(crate::physical_laws::gravity_mps2())
@@ -1340,7 +1340,7 @@ fn settle(
     loads: impl Fn(&crate::construction::breakage::Live) -> Vec<Load>,
 ) -> (usize, BTreeMap<String, usize>, Vec<usize>) {
     let (mut causes, mut released) = (BTreeMap::new(), Vec::new());
-    for t in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(4)).raw() {
+    for t in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(4)) {
         let changes = crate::construction::breakage::run_laws(
             element_of,
             live,

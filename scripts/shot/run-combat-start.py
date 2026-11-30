@@ -9,12 +9,16 @@ import json
 import math
 import os
 from pathlib import Path
+
+import sys
 import re
 import signal
 import socket
 import subprocess
-import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import trace_step
 
 
 def match(pattern, text):
@@ -93,11 +97,11 @@ def main():
     release = match(r"harness: released script_tick=0 client_tick=(\d+) app_s=([\d.]+)", log)
     fire = match(r"harness: first fire input script_tick=0 client_tick=(\d+) app_s=([\d.]+)", log)
     complete = match(r"simulation script complete, exiting ticks=(\d+) app_s=([\d.]+)", log)
-    if release[1] != fire[1] or int(complete[1]) != math.ceil(duration_s * float(next(row["tick_hz"] for row in [json.loads(line) for line in (out / "server.server.jsonl").read_text().splitlines()] if row["k"] == "meta"))):
+    rows = [json.loads(line) for line in (out / "server.server.jsonl").read_text().splitlines()]
+    if release[1] != fire[1] or int(complete[1]) != math.ceil(duration_s / trace_step(rows)):
         raise RuntimeError("tick zero did not fire on release, or the script did not complete")
     authority_release = int(match(r"Combat \{[^\n]* at tick (\d+)",
                                   (out / "server.log").read_text())[1])
-    rows = [json.loads(line) for line in (out / "server.server.jsonl").read_text().splitlines()]
     fires = [row for row in rows if row["k"] == "fire"]
     if not fires or any((row["t"] - authority_release) % (1 << 32) >= (1 << 31) for row in fires):
         raise RuntimeError("the authority emitted no fire, or emitted during the hold")

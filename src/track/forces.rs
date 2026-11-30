@@ -237,7 +237,7 @@ const GRIP_ELEMENT_LEAVE_FRACTION: f32 = 2.5e-4;
 /// over a geometric departure test: one u8 per element, deterministic, and departure
 /// geometry is already implied by the load evidence the dwell counts down on.
 pub(crate) const GRIP_ELEMENT_LOSS_DWELL_TICKS: u8 = {
-    let ticks = crate::sim_tick::TickSpan::duration(std::time::Duration::from_millis(125)).raw();
+    let ticks = crate::sim_tick::ticks(std::time::Duration::from_millis(125));
     assert!(
         ticks <= u8::MAX as u32,
         "grip contact-loss duration must fit its per-element counter; widen the counter for this SIM_STEP"
@@ -1461,6 +1461,8 @@ fn emit_contact_forces(
 
 #[cfg(test)]
 mod tests {
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
+
     use super::*;
 
     /// Force traces reconstruct the support resultant from total load and mean normal.
@@ -1521,7 +1523,7 @@ mod tests {
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            DT,
             &rig_params(),
             &FlatGround { surface_y: 0.0 },
             &RubbleBodies::default(),
@@ -1616,7 +1618,7 @@ mod tests {
             &input,
             *state,
             Affine3A::IDENTITY,
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            DT,
             &rig_params(),
             &FlatGround { surface_y },
             &RubbleBodies::default(),
@@ -1666,7 +1668,7 @@ mod tests {
                     ..SideState::default()
                 },
                 Affine3A::IDENTITY,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                DT,
                 &rig_params(),
                 &oracle,
                 &RubbleBodies::default(),
@@ -1754,7 +1756,7 @@ mod tests {
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            DT,
             &params,
             &Ceiling { under_y: 0.55 },
             &RubbleBodies::default(),
@@ -1772,7 +1774,7 @@ mod tests {
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            DT,
             &params,
             &Ceiling { under_y: 0.51 },
             &RubbleBodies::default(),
@@ -1823,7 +1825,7 @@ mod tests {
             },
             SideState::default(),
             Affine3A::IDENTITY,
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            DT,
             &params,
             &RolledGround,
             &RubbleBodies::default(),
@@ -1879,7 +1881,7 @@ mod tests {
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            DT,
             &rig_params(),
             &NoQuery,
             &RubbleBodies::default(),
@@ -1911,7 +1913,7 @@ mod tests {
                 &input,
                 SideState::default(),
                 Affine3A::IDENTITY,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                DT,
                 &params,
                 &FlatGround { surface_y: 0.0 },
                 &RubbleBodies::default(),
@@ -2197,13 +2199,12 @@ mod tests {
             };
             let mut elems = GripElements::for_stations(input.count, 3);
             let (mut reaction, mut push, mut load, mut tilted) = (0.0, Vec3::ZERO, 0.0, 0);
-            for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw()
-            {
+            for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
                 let report = contact_side(
                     &input,
                     state,
                     affine,
-                    crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                    DT,
                     &params,
                     &crate::track::envelope::FlatRest,
                     &RubbleBodies::default(),
@@ -2217,7 +2218,7 @@ mod tests {
                         ..state
                     },
                     affine,
-                    crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                    DT,
                     &params,
                     &crate::track::envelope::FlatRest,
                     &RubbleBodies::default(),
@@ -2246,7 +2247,7 @@ mod tests {
                     .iter()
                     .filter(|c| c.point.z.abs() > 1.0)
                     .count();
-                state.phase += f64::from(speed * crate::sim_tick::SIM_STEP.timestep.as_secs_f32());
+                state.phase += f64::from(speed * DT);
             }
             println!(
                 "{speed} m/s: belt reaction {reaction:.3} N, horizontal push {:.3} N, load {load:.0} N, \
@@ -2303,7 +2304,7 @@ mod tests {
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            DT,
             &rig_params(),
             &field,
             &RubbleBodies::default(),
@@ -2357,7 +2358,7 @@ mod tests {
                 &input,
                 SideState::default(),
                 Affine3A::IDENTITY,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                DT,
                 &rig_params(),
                 &field,
                 &RubbleBodies::default(),
@@ -2405,7 +2406,7 @@ mod tests {
                 &input,
                 SideState::default(),
                 affine,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                DT,
                 &params,
                 &field,
                 &RubbleBodies::default(),
@@ -2472,7 +2473,7 @@ mod tests {
                 &input,
                 SideState::default(),
                 Affine3A::from_translation(Vec3::new(0.0, 0.15, z)),
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                DT,
                 &ForceParams {
                     grip: None,
                     ..rig_params()
@@ -2550,7 +2551,7 @@ mod tests {
                 &input,
                 SideState::default(),
                 Affine3A::IDENTITY,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                DT,
                 &ForceParams {
                     grip: None,
                     ..rig_params()
@@ -2625,7 +2626,7 @@ mod tests {
                     ..Default::default()
                 },
                 Affine3A::from_translation(Vec3::new(0.0, 0.15, z)),
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                DT,
                 &rig_params(),
                 &field,
                 &RubbleBodies::default(),
@@ -2690,7 +2691,7 @@ mod tests {
             &input,
             *state,
             Affine3A::IDENTITY,
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            DT,
             &rig_params(),
             oracle,
             &RubbleBodies::default(),
@@ -2723,7 +2724,7 @@ mod tests {
                     shear_length_m: 0.010,
                 },
             };
-            let dt = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+            let dt = DT;
             let inertia = 500.0; // Fixture reflected belt inertia, kg.
             let v0 = 3.0;
             let mut state = SideState {
@@ -2813,9 +2814,7 @@ mod tests {
             let mut peak = 0.0_f32;
             let mut reverse = 0.0_f32;
             let mut mass = 0.0;
-            for tick in
-                0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(20)).raw()
-            {
+            for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(20)) {
                 let report = if sideways {
                     let points = spring_pad(0.02);
                     contact_side(
@@ -2828,7 +2827,7 @@ mod tests {
                         },
                         state,
                         Affine3A::IDENTITY,
-                        crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                        DT,
                         &rig_params(),
                         &oracle,
                         &RubbleBodies::default(),
@@ -2853,14 +2852,10 @@ mod tests {
                         }
                     })
                     .sum();
-                if !sideways
-                    || tick
-                        >= crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(2))
-                            .raw()
-                {
-                    velocity += force / mass * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+                if !sideways || tick >= crate::sim_tick::ticks(std::time::Duration::from_secs(2)) {
+                    velocity += force / mass * DT;
                 }
-                distance += velocity * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+                distance += velocity * DT;
                 peak = peak.max(distance);
                 reverse = reverse.min(velocity);
             }
@@ -2876,7 +2871,7 @@ mod tests {
             let step = rig_params()
                 .grip
                 .expect("the rig runs grip")
-                .step_shear_per_grip_m(crate::sim_tick::SIM_STEP.timestep.as_secs_f32());
+                .step_shear_per_grip_m(DT);
             let k = ground.shear_length_m.max(ground.grip * step);
             // FIXTURE observation precision: f32 position accumulation permits 0.01% of K.
             assert!(
@@ -2894,16 +2889,9 @@ mod tests {
         let initial = Vec3::X * k * grip_law().breakaway_share.value / 2.0;
         let mut state = initial;
         // FIXTURE: 1 mm/s alternating slip, 64 Hz, 60 simulated seconds.
-        for tick in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(60)).raw()
-        {
+        for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(60)) {
             let slip = Vec3::X * if tick % 2 == 0 { 0.001 } else { -0.001 };
-            state = advance_element_strain(
-                state,
-                slip,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
-                k,
-            )
-            .0;
+            state = advance_element_strain(state, slip, DT, k).0;
         }
         println!(
             "MEASURED closed-dither holding share {} -> {}",
@@ -2965,9 +2953,7 @@ mod tests {
             let mut elements = GripElements::for_stations(50, 3);
             let mut moment = 0.0;
             let mut samples = 0;
-            for tick in
-                0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(20)).raw()
-            {
+            for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(20)) {
                 let report = contact_side(
                     &SideInput {
                         loop_pts: &points,
@@ -2978,18 +2964,15 @@ mod tests {
                     },
                     state,
                     Affine3A::IDENTITY,
-                    crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                    DT,
                     &rig_params(),
                     &oracle,
                     &RubbleBodies::default(),
                     |p| Vec3::Y.cross(p) * yaw,
                     &mut elements,
                 );
-                state.phase +=
-                    f64::from(state.speed * crate::sim_tick::SIM_STEP.timestep.as_secs_f32());
-                if tick
-                    >= crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(15)).raw()
-                {
+                state.phase += f64::from(state.speed * DT);
+                if tick >= crate::sim_tick::ticks(std::time::Duration::from_secs(15)) {
                     samples += 1;
                     moment -= report
                         .contacts
@@ -3035,14 +3018,12 @@ mod tests {
                 };
                 let mut elements = GripElements::for_stations(input.count, 3);
                 let mut report = SideReport::default();
-                for _ in
-                    0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(4)).raw()
-                {
+                for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(4)) {
                     report = contact_side(
                         &input,
                         SideState::default(),
                         Affine3A::IDENTITY,
-                        crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                        DT,
                         &params,
                         &oracle,
                         &RubbleBodies::default(),
@@ -3070,7 +3051,7 @@ mod tests {
     /// at full/half pressure; the pad is constrained to a plane and belts are locked.
     #[test]
     fn every_ground_holds_below_its_slope_limit_and_slides_above_at_both_pressures() {
-        let dt = crate::sim_tick::SIM_STEP.timestep.as_secs_f32(); // Fixture fixed step, matching the shipped contact integration.
+        let dt = DT; // Fixture fixed step, matching the shipped contact integration.
         for (name, ground) in crate::ground_types::GroundTypes::load_shipped().types {
             for scale in [1.0, 0.5] {
                 for sign in [-1.0, 1.0] {
@@ -3133,10 +3114,7 @@ mod tests {
                         0.0_f32,
                     );
                     let mut late_speed = 0.0_f32;
-                    for tick in
-                        0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(60))
-                            .raw()
-                    {
+                    for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(60)) {
                         let report = contact_side(
                             &input,
                             SideState::default(),
@@ -3151,12 +3129,7 @@ mod tests {
                         let resistance: f32 = report.apps.iter().map(|a| a.force.x).sum();
                         velocity += (pull + resistance) / mass * dt;
                         distance += velocity * dt;
-                        if tick
-                            >= crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(
-                                59,
-                            ))
-                            .raw()
-                        {
+                        if tick >= crate::sim_tick::ticks(std::time::Duration::from_secs(59)) {
                             late_distance += velocity * dt;
                             late_speed = late_speed.max(velocity.abs());
                         }
@@ -3270,7 +3243,7 @@ mod tests {
                         ..Default::default()
                     },
                     Affine3A::IDENTITY,
-                    crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                    DT,
                     &params,
                     &oracle,
                     &RubbleBodies::default(),
@@ -3327,7 +3300,7 @@ mod tests {
             let step = rig_params()
                 .grip
                 .expect("the rig runs grip")
-                .step_shear_per_grip_m(crate::sim_tick::SIM_STEP.timestep.as_secs_f32());
+                .step_shear_per_grip_m(DT);
             let shear = shear_length_m.max(oracle.ground.grip * step);
             let loop_pts = spring_pad(0.02);
             let input = SideInput {
@@ -3343,7 +3316,7 @@ mod tests {
                 &input,
                 SideState::default(),
                 Affine3A::IDENTITY,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                DT,
                 &rig_params(),
                 &oracle,
                 &RubbleBodies::default(),
@@ -3367,7 +3340,7 @@ mod tests {
     /// tenth of the elastic speed scale so the strain stays below breakaway.
     #[test]
     fn the_step_shear_length_leaves_no_half_rate_ringing() {
-        let dt = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+        let dt = DT;
         for mu in [0.3, 0.9] {
             let oracle = GroundedFlat {
                 surface_y: 0.0,
@@ -3393,9 +3366,7 @@ mod tests {
             let mut elements = GripElements::for_stations(input.count, 3);
             let kick = 0.1 * (mu * super::super::derive::G * shear).sqrt();
             let (mut velocity, mut mass, mut history) = (kick, 0.0, Vec::new());
-            for tick in
-                0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw()
-            {
+            for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
                 let report = contact_side(
                     &input,
                     SideState::default(),
@@ -3467,14 +3438,7 @@ mod tests {
             let cols = normals.map(|(normal, load)| patch(normal, load));
             let mut elements = GripElements::for_stations(1, 3);
             elements.strain[0] = Vec3::Z * 0.02; // FIXTURE elastic displacement.
-            let g = update_grip_elements(
-                &cols,
-                &[],
-                &mut elements,
-                &grip,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
-                3,
-            );
+            let g = update_grip_elements(&cols, &[], &mut elements, &grip, DT, 3);
             let flat = normals.iter().position(|(n, _)| *n == Vec3::Y).unwrap();
             results.push(g[flat].g);
         }
@@ -3515,15 +3479,7 @@ mod tests {
         let slides = |stored: f32| {
             let mut elements = GripElements::for_stations(1, 1);
             elements.strain[0] = Vec3::Z * stored;
-            update_grip_elements(
-                &[patch()],
-                &[],
-                &mut elements,
-                &grip,
-                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
-                1,
-            )[0]
-            .slides
+            update_grip_elements(&[patch()], &[], &mut elements, &grip, DT, 1)[0].slides
         };
         assert!(
             slides(1.0),

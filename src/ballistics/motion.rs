@@ -548,6 +548,8 @@ pub(super) fn sweep_collider(
 
 #[cfg(test)]
 mod tests {
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
+
     use super::*;
     use crate::avian_ext::child_poses::ReenabledPlugin;
 
@@ -571,7 +573,7 @@ mod tests {
             Sweep {
                 from: 0.0,
                 to: 1.0,
-                dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                dt: DT,
             },
             Entity::PLACEHOLDER,
             Entity::PLACEHOLDER,
@@ -585,8 +587,7 @@ mod tests {
         assert!((contact.fraction - 0.95 / 7.5).abs() < 1e-6);
         assert_eq!(
             contact.velocity,
-            (poses.to.position - poses.from.position)
-                / crate::sim_tick::SIM_STEP.timestep.as_secs_f32()
+            (poses.to.position - poses.from.position) / DT
         );
         assert_eq!(normal, Vec3::Z);
     }
@@ -607,7 +608,7 @@ mod tests {
             Sweep {
                 from: 0.0,
                 to: 1.0,
-                dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                dt: DT,
             },
             Entity::PLACEHOLDER,
             Entity::PLACEHOLDER,
@@ -637,7 +638,7 @@ mod tests {
                 world.sweep.set(Some(Sweep {
                     from: 1.0,
                     to: 1.0,
-                    dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                    dt: DT,
                 }));
                 let at = Vec3::new(0.0, 2.0, 0.0);
                 let Some(super::super::SegmentHit::Armor(hit)) = super::super::cast_disc_segment(
@@ -696,7 +697,7 @@ mod tests {
                     world.sweep.set(Some(Sweep {
                         from: 0.0,
                         to: 1.0,
-                        dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                        dt: DT,
                     }));
                     let found = super::super::cast_disc_segment(
                         &world,

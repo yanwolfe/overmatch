@@ -1014,7 +1014,7 @@ mod tests {
     const BARREL: usize = 3;
     const MANTLET: usize = 4;
     /// Fixture tick, s.
-    const DT: f32 = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
     /// The synthetic nodes' `(name, parent, rest pose, moves)`, parent first (fixture data).
     fn rest() -> [(&'static str, Option<usize>, Transform, bool); 6] {

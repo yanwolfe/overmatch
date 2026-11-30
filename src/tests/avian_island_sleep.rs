@@ -31,7 +31,7 @@ fn body(app: &mut App, position: Vec3) -> Entity {
 }
 
 fn until_asleep(app: &mut App, body: Entity) {
-    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(10)).raw() {
+    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(10)) {
         app.update();
         if app.world().get::<Sleeping>(body).is_some() {
             return;
@@ -58,7 +58,7 @@ fn stationary_contact_does_not_wake_a_resting_island() {
     slab(&mut app);
     let resting = body(&mut app, Vec3::Y * SIDE / 2.0);
     until_asleep(&mut app, resting);
-    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
+    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
         app.update();
         assert!(
             app.world().get::<Sleeping>(resting).is_some(),
@@ -204,7 +204,7 @@ fn a_woken_body_takes_only_its_first_steps_gravity() {
     app.update();
     app.update();
     app.world_mut().entity_mut(free).insert(Sleeping);
-    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
+    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
         app.update();
     }
     assert!(app.world().get::<Sleeping>(free).is_some());

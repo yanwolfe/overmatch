@@ -174,7 +174,7 @@ mod tests {
             .push_back((
                 checkpoint,
                 crate::net::tick_stamp::TickStamp::new(
-                    f64::from(tick) * crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
+                    f64::from(tick) * crate::sim_tick::SIM_STEP.dt_f64(),
                     0.0,
                 )
                 .unwrap(),
@@ -634,8 +634,7 @@ mod tests {
             let (cut_ticks, catch_up) = {
                 let timing = app.world().resource::<crate::net::timing::Timing>();
                 (
-                    timing.view_cut_s.max(timing.admission_s)
-                        / crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
+                    timing.view_cut_s.max(timing.admission_s) / crate::sim_tick::SIM_STEP.dt_f64(),
                     timing.view_rate,
                 )
             };

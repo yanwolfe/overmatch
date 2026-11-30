@@ -54,12 +54,8 @@ impl Default for Harness {
             pose: None,
             x: 0.0,
             z: 0.0,
-            warmup: u64::from(
-                crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(3)).raw(),
-            ),
-            ticks: u64::from(
-                crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(10)).raw(),
-            ),
+            warmup: u64::from(crate::sim_tick::ticks(std::time::Duration::from_secs(3))),
+            ticks: u64::from(crate::sim_tick::ticks(std::time::Duration::from_secs(10))),
             throttle: 0.0,
             steer: 0.0,
             t2: u64::MAX,
@@ -109,6 +105,12 @@ where
         .map_err(|err| format!("invalid value `{value}` for `{key}`: {err}"))
 }
 
+fn parse_ticks(key: &str, value: &str) -> Result<u64, String> {
+    crate::sim_tick::TickSpan::from_secs(parse_number(key, value)?)
+        .map(|span| u64::from(span.raw()))
+        .map_err(|error| format!("SANDBOX_HARNESS: {key}: {error}"))
+}
+
 fn parse_float(key: &str, value: &str) -> Result<f32, String> {
     let number: f32 = parse_number(key, value)?;
     if !number.is_finite() {
@@ -154,29 +156,11 @@ pub(super) fn parse_spec(spec: &str) -> Result<Harness, String> {
             }
             "x" => h.x = parse_float(key, value)?,
             "z" => h.z = parse_float(key, value)?,
-            "warmup_s" => {
-                h.warmup = u64::from(
-                    crate::sim_tick::TickSpan::from_secs(parse_float(key, value)?)
-                        .map_err(|error| format!("SANDBOX_HARNESS: {key}: {error}"))?
-                        .raw(),
-                )
-            }
-            "duration_s" => {
-                h.ticks = u64::from(
-                    crate::sim_tick::TickSpan::from_secs(parse_float(key, value)?)
-                        .map_err(|error| format!("SANDBOX_HARNESS: {key}: {error}"))?
-                        .raw(),
-                )
-            }
+            "warmup_s" => h.warmup = parse_ticks(key, value)?,
+            "duration_s" => h.ticks = parse_ticks(key, value)?,
             "throttle" => h.throttle = parse_float(key, value)?,
             "steer" => h.steer = parse_float(key, value)?,
-            "switch_at_s" => {
-                h.t2 = u64::from(
-                    crate::sim_tick::TickSpan::from_secs(parse_float(key, value)?)
-                        .map_err(|error| format!("SANDBOX_HARNESS: {key}: {error}"))?
-                        .raw(),
-                )
-            }
+            "switch_at_s" => h.t2 = parse_ticks(key, value)?,
             "throttle2" => h.throttle2 = parse_float(key, value)?,
             "steer2" => h.steer2 = parse_float(key, value)?,
             "out" if !value.is_empty() => h.out = value.to_string(),
@@ -491,7 +475,7 @@ mod tests {
         }
         assert!(parse_spec("throttle=1.1").is_err());
         assert!(parse_spec("duration_s=0.0").is_err());
-        assert!(parse_spec(&format!("warmup_s={},duration_s=0.015625", u64::MAX)).is_err());
+        assert!(parse_spec(&format!("warmup_s={},duration_s=0.1", u64::MAX)).is_err());
     }
 
     #[test]
@@ -512,8 +496,8 @@ mod tests {
     #[test]
     fn valid_scenario_keeps_its_authored_fields() {
         let parsed = parse_spec(
-            "pose=slope_left,z=-5.5,warmup_s=0.1875,duration_s=0.53125,throttle=0.25,steer=-0.4,\
-             switch_at_s=0.3125,throttle2=-1,steer2=0.75,\
+            "pose=slope_left,z=-5.5,warmup_s=0.2,duration_s=0.5,throttle=0.25,steer=-0.4,\
+             switch_at_s=0.3,throttle2=-1,steer2=0.75,\
              out=/tmp/capture.jsonl",
         )
         .unwrap();
@@ -523,11 +507,11 @@ mod tests {
                 pose: Some(std::f32::consts::FRAC_PI_2),
                 x: 0.0,
                 z: -5.5,
-                warmup: u64::from(crate::sim_tick::TickSpan::from_secs(0.1875).unwrap().raw()),
-                ticks: u64::from(crate::sim_tick::TickSpan::from_secs(0.53125).unwrap().raw()),
+                warmup: u64::from(crate::sim_tick::TickSpan::from_secs(0.2).unwrap().raw()),
+                ticks: u64::from(crate::sim_tick::TickSpan::from_secs(0.5).unwrap().raw()),
                 throttle: 0.25,
                 steer: -0.4,
-                t2: u64::from(crate::sim_tick::TickSpan::from_secs(0.3125).unwrap().raw()),
+                t2: u64::from(crate::sim_tick::TickSpan::from_secs(0.3).unwrap().raw()),
                 throttle2: -1.0,
                 steer2: 0.75,
                 runway: false,

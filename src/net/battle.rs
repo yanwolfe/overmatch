@@ -69,9 +69,9 @@ pub(super) struct CycleRules {
 }
 
 impl CycleRules {
-    pub(super) fn new(mode: &BattleMode, tick: Duration) -> Self {
+    pub(super) fn new(mode: &BattleMode) -> Self {
         let ticks = |field, span: Duration| {
-            TickSpan::from_duration(span, tick).unwrap_or_else(|err| {
+            TickSpan::from_duration(span, crate::sim_tick::SIM_STEP.timestep).unwrap_or_else(|err| {
                 panic!("assets/modes/battle.ron: {field}: {err} — reduce the duration or fix the timestep")
             })
         };
@@ -314,10 +314,8 @@ mod tests {
                 "results_s" => mode.results = too_long,
                 _ => unreachable!(),
             }
-            let failure = std::panic::catch_unwind(|| {
-                CycleRules::new(&mode, crate::sim_tick::SIM_STEP.timestep)
-            })
-            .expect_err("a mode span must fit the signed horizon");
+            let failure = std::panic::catch_unwind(|| CycleRules::new(&mode))
+                .expect_err("a mode span must fit the signed horizon");
             let message = failure.downcast_ref::<String>().unwrap();
             for word in ["assets/modes/battle.ron", field, "reduce"] {
                 assert!(message.contains(word), "{message}");
@@ -330,7 +328,7 @@ mod tests {
     #[test]
     fn empty_servers_wait_and_occupied_battles_start_on_that_tick() {
         let mode = BattleMode::shipped();
-        let rules = CycleRules::new(&mode, crate::sim_tick::SIM_STEP.timestep);
+        let rules = CycleRules::new(&mode);
         let score = Scoreboard::default();
         for occupied_next in [false, true] {
             let mut battle = BattleState::default();

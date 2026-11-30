@@ -16,7 +16,7 @@ const SPREAD_TICKS: f64 = 0.25;
 const MEASURE_S: f64 = 60.0;
 
 fn tick_s() -> f64 {
-    crate::sim_tick::SIM_STEP.timestep.as_secs_f64()
+    crate::sim_tick::SIM_STEP.dt_f64()
 }
 fn stamp(start_s: f64) -> TickStamp {
     TickStamp::new(start_s, 0.0).unwrap()

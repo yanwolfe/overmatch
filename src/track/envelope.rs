@@ -164,7 +164,7 @@ pub(crate) fn calibrate(
             &input,
             SideState::default(),
             affine,
-            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            crate::sim_tick::SIM_STEP.dt(),
             &probe,
             &FlatRest,
             &super::rubble::RubbleBodies::default(),

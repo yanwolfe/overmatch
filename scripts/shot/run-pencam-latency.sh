@@ -35,10 +35,8 @@ BIN="${BIN:-target/debug}"
 SERVER="$BIN/overmatch-server"
 CLIENT="$BIN/overmatch"
 READY="$OUT/workload.ready"
-# Run and capture lengths are authored in simulation seconds.
-RUN_SECONDS=$RUN_S
 # Resolution: both peers observe a bounded two-second quiet tail after trigger release.
-CAPTURE_SECONDS=$((RUN_SECONDS + 2))
+CAPTURE_SECONDS=$((RUN_S + 2))
 
 mkdir -p "$OUT"
 cd "$REPO"
@@ -79,7 +77,7 @@ grep -q "listening" "$OUT/server.log"
 # component, not the tank.
 client() {
   printf '(drive: Fire(primary: true, secondary: true), fire_at_s: %s, fire_interval_s: 4, fire_until_s: %s, aim: Point((%s)), range_m: 12, duration_s: %s)\n' \
-    "$3" "$RUN_SECONDS" "$2" "$CAPTURE_SECONDS" >"$OUT/$1.harness.ron"
+    "$3" "$RUN_S" "$2" "$CAPTURE_SECONDS" >"$OUT/$1.harness.ron"
   exec env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_WINDOW=hidden \
     OVERMATCH_HARNESS="$OUT/$1.harness.ron" OVERMATCH_SERVER=127.0.0.1:5888 \
     SPIKE_LATENCY_MS="$LAT" SPIKE_JITTER_MS="$JIT" SPIKE_JITTER_SEED="$SEED" \

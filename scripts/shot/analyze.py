@@ -14,10 +14,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import sys
 from collections import defaultdict
 from enum import StrEnum
 from pathlib import Path
+
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import positive, tick_seconds
 
 # Resolution: allow half a second for independently exiting clients and
 # the runner's server shutdown, including buffered view time. This is a view-coverage check;
@@ -119,9 +123,13 @@ def tick_diff(now: int, then: int) -> int:
 
 
 def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> dict:
-    hz = smeta.get("tick_hz")
-    if isinstance(hz, bool) or not isinstance(hz, (int, float)) or not math.isfinite(hz) or hz <= 0 or isinstance(cmeta.get("tick_hz"), bool) or cmeta.get("tick_hz") != hz:
-        raise TraceInputError("trace metadata must carry matching positive tick_hz")
+    try:
+        interval = tick_seconds(smeta)
+        if tick_seconds(cmeta) != interval:
+            raise ValueError("rates differ")
+    except (ValueError, RuntimeError) as error:
+        raise TraceInputError("trace metadata must carry matching positive tick_hz") from error
+    hz = 1 / interval
     # --- index every row by shot key -----------------------------------------------------
     server: dict[tuple[int, int, int], dict] = defaultdict(lambda: defaultdict(list))
     for r in srows:

@@ -579,8 +579,6 @@ mod tests {
         )
     }
 
-    /// The belt-fed test cycle at 64 Hz (DERIVED): 600 rpm's 0.1 s cyclic interval rounded up to
-    /// 7 ticks, a 2-round belt, a 1 s swap.
     use std::time::Duration;
 
     const CYCLIC: TickSpan = TickSpan::duration(Duration::from_millis(100));
@@ -592,7 +590,6 @@ mod tests {
         swap: SWAP,
         tracer_every: 5,
     };
-    /// A 0.5 s reload at 64 Hz (DERIVED).
     const MAIN_GUN_CYCLE: FireCycle = FireCycle::Single { reload: RELOAD };
 
     fn at(raw: u32) -> SimTick {
@@ -996,9 +993,9 @@ mod tests {
 
     fn test_world() -> World {
         let mut world = World::new();
-        let mut fixed = Time::<Fixed>::from_duration(crate::sim_tick::SIM_STEP.timestep);
-        fixed.set_timestep(crate::sim_tick::SIM_STEP.timestep);
-        world.insert_resource(fixed);
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         world.insert_resource(crate::WeaponClock(crate::sim_tick::SimTick::new(0)));
         world
     }
@@ -1472,10 +1469,9 @@ mod tests {
             .single_mut(&mut world)
             .unwrap()
             .load = vec![crate::damage::Group::Single(crate::damage::Part::Loader)];
-        let span = |seconds| TickSpan::from_secs(seconds).unwrap().raw();
-        let native_work = span(0.125);
-        let foreign_work = span(0.0625);
-        let paused = span(0.15625);
+        let native_work = crate::sim_tick::ticks(Duration::from_millis(125));
+        let foreign_work = crate::sim_tick::ticks(Duration::from_micros(62_500));
+        let paused = crate::sim_tick::ticks(Duration::from_millis(150));
         let foreign_rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
         world.run_system_once(fire).unwrap();
         advance(&mut world, native_work);

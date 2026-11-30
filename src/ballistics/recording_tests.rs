@@ -868,7 +868,7 @@ fn a_round_from_a_knocks_out_b_crediting_a_a_knockout_and_b_a_loss() {
     use crate::{CombatantId, CombatantLife, ShotId};
 
     let (a, b) = (CombatantId(1), CombatantId(2));
-    let wait = RespawnWait::new(Duration::from_secs(1), TICK);
+    let wait = RespawnWait::new(Duration::from_secs(1));
     let scored = |by: CombatantId| -> Vec<Standing> {
         let mut app = recording_world(false);
         crate::net::score::mount(&mut app, wait);
@@ -969,7 +969,7 @@ fn scoring_world() -> (App, Entity, Entity) {
     use crate::{CombatantId, CombatantLife};
 
     let mut app = recording_world(false);
-    crate::net::score::mount(&mut app, RespawnWait::new(Duration::from_secs(1), TICK));
+    crate::net::score::mount(&mut app, RespawnWait::new(Duration::from_secs(1)));
     app.init_resource::<crate::ShotClock>()
         .init_resource::<KnockoutFacts>()
         .add_observer(
@@ -1389,7 +1389,7 @@ fn hull() -> [Volume; 3] {
 /// Where a crossing test fires from, on the hull's axis along `-Z` (m from the near hull's centre).
 /// DERIVED: three free-flight steps plus fixture clearance place contact in the third tick.
 /// The approach distance follows the simulation interval.
-const FROM: f32 = 3.0 * SPEED * crate::sim_tick::SIM_STEP.timestep.as_secs_f32() + 0.3;
+const FROM: f32 = 3.0 * SPEED * crate::sim_tick::SIM_STEP.dt() + 0.3;
 
 /// The game's damage model: a fixture hull at rest, ready for motion on the test's interval.
 fn hull_tank(app: &mut App, at: Vec3) -> (Entity, Vec<Entity>) {
@@ -3530,9 +3530,7 @@ fn a_spent_round_trapped_in_a_closed_box_comes_to_rest() {
     app.world_mut().trigger(fire);
     let mut records = Vec::new();
     let mut ticks = 0;
-    while ticks < crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(10)).raw()
-        && records.is_empty()
-    {
+    while ticks < crate::sim_tick::ticks(std::time::Duration::from_secs(10)) && records.is_empty() {
         records.extend(run(&mut app, 1));
         ticks += 1;
     }

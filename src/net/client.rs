@@ -332,7 +332,7 @@ impl std::error::Error for EndpointError {}
 
 /// Reads `OVERMATCH_SERVER`, `OVERMATCH_API` and the `SPIKE_*` receive-conditioning
 /// knobs. A direct target that does not resolve is the error: the client has nowhere to connect.
-fn configure_link(simulate: bool, tick_duration: Duration) -> Result<LinkSetup, LinkSetupError> {
+fn configure_link(simulate: bool) -> Result<LinkSetup, LinkSetupError> {
     // A direct target is resolved once at startup. Raw socket addresses bypass DNS; hostnames
     // select their resolver's first IPv4 result because the UDP transport binds an IPv4 wildcard
     // (`ClientLinkTemplate::bundle`). The scripted harness has no menu to click, so it always
@@ -376,9 +376,9 @@ fn configure_link(simulate: bool, tick_duration: Duration) -> Result<LinkSetup, 
     let latency_ms: u64 = harness::env_parse("SPIKE_LATENCY_MS")?.unwrap_or(0);
     let jitter_ms: u64 = harness::env_parse("SPIKE_JITTER_MS")?.unwrap_or(0);
     let jitter_seed: Option<u64> = harness::env_parse("SPIKE_JITTER_SEED")?;
-    // Both burst knobs arm it; DERIVED field-link reproduction: 60 ms per 0.515625 s.
+    // Both burst levers arm the field-link reproduction documented in harness.
     let burst_ms: u64 = harness::env_parse("SPIKE_BURST_MS")?.unwrap_or(0);
-    let burst_period_s: f32 = harness::env_parse("SPIKE_BURST_PERIOD_S")?.unwrap_or(0.0);
+    let burst_period_s: f64 = harness::env_parse("SPIKE_BURST_PERIOD_S")?.unwrap_or(0.0);
     let burst_period_ticks = crate::sim_tick::TickSpan::from_secs(burst_period_s)
         .map_err(|_| {
             harness::LeverError::invalid(
@@ -388,7 +388,11 @@ fn configure_link(simulate: bool, tick_duration: Duration) -> Result<LinkSetup, 
             )
         })?
         .raw();
-    let burst = harness::Burst::parse(burst_ms, burst_period_ticks, tick_duration)?;
+    let burst = harness::Burst::parse(
+        burst_ms,
+        burst_period_ticks,
+        crate::sim_tick::SIM_STEP.timestep,
+    )?;
     // Lightyear's stock conditioner stores milliseconds and adds jitter in i32. Check before
     // its narrowing conversion so operator input cannot wrap or overflow inside the dependency.
     if latency_ms > i32::MAX as u64 || jitter_ms > i32::MAX as u64 - latency_ms {
@@ -555,7 +559,7 @@ pub fn run() -> AppExit {
     // cosmetic shell lifecycle, all keyed by stable `ShotId`. Idle unless `SPIKE_SHOT_TRACE` is set.
     app.add_plugins(crate::shot_trace::client_plugin);
 
-    let LinkSetup { target, template } = match configure_link(simulate, tick_duration) {
+    let LinkSetup { target, template } = match configure_link(simulate) {
         Ok(link) => link,
         Err(error) => harness::refuse_start(error),
     };
@@ -1501,7 +1505,7 @@ impl FromWorld for PendingFireEvents {
         world.init_resource::<super::timing::Timing>();
         let horizon = world.resource::<super::timing::Timing>().view_pending_s;
         Self {
-            ttl_ticks: (horizon / crate::sim_tick::sim_timestep().as_secs_f64()).ceil() as i32,
+            ttl_ticks: (horizon / crate::sim_tick::SIM_STEP.dt_f64()).ceil() as i32,
             order: default(),
             by_shot: default(),
         }
@@ -2305,6 +2309,7 @@ pub(super) mod match_exit;
 /// unavailable to external integration tests. Recoil probes exercise the local-spec derivation.
 #[cfg(test)]
 mod tests {
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
     /// Lightyear ownership can precede the body; the player's camera must survive that join gap.
     #[test]
@@ -3066,10 +3071,7 @@ mod tests {
             app.update();
         }
         assert!(app.world().resource::<SanctionedShots>().has_shot(shot));
-        let expired = 100
-            + (SanctionedShots::MAX_AGE_SECS / crate::sim_tick::SIM_STEP.timestep.as_secs_f32())
-                .ceil() as u32
-            + 1;
+        let expired = 100 + (SanctionedShots::MAX_AGE_SECS / DT).ceil() as u32 + 1;
         app.world_mut()
             .resource_mut::<ViewClock>()
             .set_now(Tick(expired).into());
@@ -3122,10 +3124,7 @@ mod tests {
             .resource_mut::<SanctionedShots>()
             .insert(crate::ballistics::path_fixture(old, 102));
         app.update();
-        let after = 100
-            + (SanctionedShots::MAX_AGE_SECS / crate::sim_tick::SIM_STEP.timestep.as_secs_f32())
-                .ceil() as u32
-            + 1;
+        let after = 100 + (SanctionedShots::MAX_AGE_SECS / DT).ceil() as u32 + 1;
         let fresh = ShotId {
             fire_tick: after,
             ..old
@@ -3764,7 +3763,7 @@ mod tests {
 
         // Fixture traffic envelope: 30 players, two weapons each, at most 750 RPM per weapon.
         // DERIVED count from the catch-up owner's window and the shipped timestep.
-        let ticks_per_second = 1.0 / crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
+        let ticks_per_second = 1.0 / crate::sim_tick::SIM_STEP.dt_f64();
         let per_weapon = (750.0 / 60.0 * f64::from(MAX_COSMETIC_CATCH_UP_TICKS) / ticks_per_second)
             .ceil() as u32;
         let accepted_horizon = 30 * 2 * per_weapon;

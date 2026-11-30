@@ -31,6 +31,10 @@ import json
 import math
 import statistics as st
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import positive
 
 
 def load(path):
@@ -44,8 +48,7 @@ def load(path):
             ks.append(r)
         elif t == "tr":
             trs[r["k"]] = r
-    if meta is None or isinstance(meta.get("fixed_dt"), bool) or not isinstance(meta.get("fixed_dt"), (int, float)) or not math.isfinite(meta["fixed_dt"]) or meta["fixed_dt"] <= 0:
-        raise ValueError(f"{path}: meta must carry positive fixed_dt")
+    positive(None if meta is None else meta.get("fixed_dt"), "fixed_dt")
     return meta, ks, trs
 
 

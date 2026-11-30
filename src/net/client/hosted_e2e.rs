@@ -169,11 +169,7 @@ fn ticketed_players_reach_the_match_over_real_udp() {
         .add_systems(Startup, crate::tank::load_tank_sim_assets)
         .add_systems(Update, open_gameplay_gate);
     crate::net::disclosure::install_server(&mut server_app);
-    server::install_battle(
-        &mut server_app,
-        BattleMode::shipped(),
-        crate::sim_tick::SIM_STEP.timestep,
-    );
+    server::install_battle(&mut server_app, BattleMode::shipped());
     server::install_client_spawns(&mut server_app);
     let endpoint = server_app
         .world_mut()

@@ -19,7 +19,8 @@ shift
 export OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden
 OUT="${OUT:-/tmp/overmatch-shot-mg}"
 BIN="${BIN:-target/debug}"
-DURATION_S="${DURATION_S:-10.9375}"
+# Resolution: bound the capture while sampling sustained automatic-fire delivery.
+DURATION_S="${DURATION_S:-11}"
 [[ "$BIN" == /* ]] || BIN="$REPO/$BIN"
 [[ "$OUT" == /* ]] || OUT="$PWD/$OUT"
 SERVER="$BIN/overmatch-server"

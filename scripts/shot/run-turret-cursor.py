@@ -21,17 +21,21 @@ import json
 import math
 import os
 from pathlib import Path
+
+import sys
 import signal
 import socket
 import subprocess
-import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import trace_step
 
 
 # Workload data. `fire`: the aim sweeps a point round the subject from dead ahead to the right
 # (Taste: 0.08 rad/s, 4.6 deg/s, under the powered traverse of the tank in play, so the turret
 # follows the sweep and each shot leaves mid-traverse at the rate the scenario sets). A click
-# waits for the gun to read ready (`fire_interval_s: 0.015625`), the first a second in. The observer
+# waits for the gun to read ready (`fire_interval_s: None`), the first a second in. The observer
 # stands at 270 degrees of the subject's hull (DERIVED: 8 m along -x, identity rotation,
 # `scripts/harness/flat-patch.ron`); clicks end OBSERVER_CLEAR_DEG of sweep before its bearing
 # (Taste: twice the ~20 degree half-width of a tank 8 m off), so no round is fired at it.
@@ -43,7 +47,7 @@ FIRST_CLICK = 1.0
 # Taste: seconds with no clicks after the fire window, to observe the last shot's delivery.
 TAIL = 2.5
 FIRE = "(drive: Fire(primary: true), aim: Sweep(radius_m: {radius_m}, rate_rad_s: {rate_rad_s}), " \
-       "range_m: 800.0, fire_at_s: {first}, fire_interval_s: 0.015625, fire_until_s: {until}, duration_s: {seconds})"
+       "range_m: 800.0, fire_at_s: {first}, fire_interval_s: None, fire_until_s: {until}, duration_s: {seconds})"
 # Taste: the comparison's coverage, in shots mid-traverse, whatever the tank's reload.
 SHOTS = 10
 # Resolution: a shot leaves mid-traverse when the server's bore turned faster than this.
@@ -126,9 +130,7 @@ def analyze_fire(out):
     if not fires:
         raise RuntimeError("the server recorded no fire")
     server_rows = jsonl(out / "server-ticks.server.jsonl")
-    hz = float(next(row["tick_hz"] for row in server_rows if row["k"] == "meta"))
-    if not math.isfinite(hz) or hz <= 0:
-        raise ValueError("server trace meta must carry positive tick_hz")
+    hz = 1 / trace_step(server_rows)
     tanks = server_bores(server_rows)
     first = fires[0]
     # The shooter's server root: the one whose bore before the fire tick is the fired bore.
@@ -298,9 +300,7 @@ def oscillation(series, window_s):
 
 def analyze_pivot(out):
     server_rows = jsonl(out / "server-ticks.server.jsonl")
-    hz = float(next(row["tick_hz"] for row in server_rows if row["k"] == "meta"))
-    if not math.isfinite(hz) or hz <= 0:
-        raise ValueError("server trace meta must carry positive tick_hz")
+    hz = 1 / trace_step(server_rows)
     tanks = server_bores(server_rows)
     # The pivoting root: the one whose hull turns furthest.
     def turned(rows):
@@ -456,7 +456,7 @@ def main():
     # Fixture lengths: `fire` spans the sweep's window to the observer and the tail; `pivot` the
     # 4 s lead and about 20 s of turn.
     if args.seconds is None:
-        args.seconds = 53.125 if args.scenario == "fire" else 25.0
+        args.seconds = 53.0 if args.scenario == "fire" else 25.0
     if args.scenario == "fire" and fire_until(args.seconds) <= FIRST_CLICK:
         parser.error(f"--seconds {args.seconds} leaves no fire window after tick {FIRST_CLICK}")
     root = Path(__file__).resolve().parents[2]

@@ -136,7 +136,7 @@ fn a_cell_returns_its_strength_for_no_longer_than_its_give() {
         work: 400.0,
     };
     let give = price.work / price.force;
-    let (dt, fast, slow) = (crate::sim_tick::SIM_STEP.timestep.as_secs_f64(), 10.0, 0.1);
+    let (dt, fast, slow) = (crate::sim_tick::SIM_STEP.dt_f64(), 10.0, 0.1);
     assert!(fast * dt / 2.0 > give && slow * dt < give);
     for step in [dt, dt / 2.0] {
         assert!(close(

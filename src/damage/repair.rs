@@ -193,7 +193,7 @@ mod tests {
     };
 
     /// Fixture fixed step (s), from the shared simulation owner.
-    const STEP: f64 = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
+    const STEP: f64 = crate::sim_tick::SIM_STEP.dt_f64();
 
     /// Fixture module capacities (HP); [`fixture`] empties each, so a repair owes all of it.
     const POOL_HP: [u32; 2] = [21, 40];

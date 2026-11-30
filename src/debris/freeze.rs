@@ -103,12 +103,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::DebrisPiece;
 use crate::cost::stages::{Stages, Work};
 
-/// Resolution: pieces switched to static per second, quantized to whole pieces each tick, so
-/// islands that settle together spread their switches over ticks; one island of any size passes alone, so none waits on its own size.
-const FREEZE_PIECES_PER_SECOND: usize = 512;
-const FREEZE_PIECE_BUDGET: usize = ((FREEZE_PIECES_PER_SECOND as u128
-    * crate::sim_tick::SIM_STEP.timestep.as_nanos())
-.div_ceil(1_000_000_000)) as usize;
+/// Resolution: switch at most eight pieces per tick to bound body-type rebuild work. An island
+/// passes alone regardless of size so its own size cannot starve it.
+const FREEZE_PIECE_BUDGET: usize = 8;
 
 /// The stats line's `live` count (`net::debris_stress`): awake dynamic loose pieces.
 #[derive(SystemParam)]
@@ -1268,21 +1265,19 @@ mod tests {
                 until_frozen(&mut app, &[rubble]);
                 let start = app.world().get::<Position>(rubble).unwrap().0;
                 app.world_mut().get_mut::<LinearVelocity>(body).unwrap().0 = Vec3::X * speed;
-                let first_touch =
-                    (0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1))
-                        .raw())
-                        .find(|update| {
-                            app.update();
-                            let world = app.world();
-                            let pair = world.resource::<ContactGraph>().get(body, rubble);
-                            if pair.is_some_and(|(_, pair)| !pair.manifolds.is_empty()) {
-                                assert!(
-                                    world.get::<RigidBody>(rubble).unwrap().is_dynamic(),
-                                    "update {update}: the step met the rubble static ({case})"
-                                );
-                            }
-                            pair.is_some_and(|(edge, _)| edge.is_touching())
-                        });
+                let first_touch = (0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)))
+                    .find(|update| {
+                        app.update();
+                        let world = app.world();
+                        let pair = world.resource::<ContactGraph>().get(body, rubble);
+                        if pair.is_some_and(|(_, pair)| !pair.manifolds.is_empty()) {
+                            assert!(
+                                world.get::<RigidBody>(rubble).unwrap().is_dynamic(),
+                                "update {update}: the step met the rubble static ({case})"
+                            );
+                        }
+                        pair.is_some_and(|(edge, _)| edge.is_touching())
+                    });
                 assert!(
                     first_touch.is_some(),
                     "the mover reached the rubble ({case})"
@@ -1350,19 +1345,18 @@ mod tests {
             let start = app.world().get::<Position>(rubble).unwrap().0;
             let body = spawn(&mut app);
             let first_touch =
-                (0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw())
-                    .find(|update| {
-                        app.update();
-                        let world = app.world();
-                        let pair = world.resource::<ContactGraph>().get(body, rubble);
-                        if pair.is_some_and(|(_, pair)| !pair.manifolds.is_empty()) {
-                            assert!(
-                                world.get::<RigidBody>(rubble).unwrap().is_dynamic(),
-                                "update {update}: the step met the rubble static ({case})"
-                            );
-                        }
-                        pair.is_some_and(|(edge, _)| edge.is_touching())
-                    });
+                (0..crate::sim_tick::ticks(std::time::Duration::from_secs(1))).find(|update| {
+                    app.update();
+                    let world = app.world();
+                    let pair = world.resource::<ContactGraph>().get(body, rubble);
+                    if pair.is_some_and(|(_, pair)| !pair.manifolds.is_empty()) {
+                        assert!(
+                            world.get::<RigidBody>(rubble).unwrap().is_dynamic(),
+                            "update {update}: the step met the rubble static ({case})"
+                        );
+                    }
+                    pair.is_some_and(|(edge, _)| edge.is_touching())
+                });
             assert!(first_touch.is_some(), "{case} reached the rubble");
             for _ in 0..16 {
                 app.update();

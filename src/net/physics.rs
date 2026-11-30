@@ -39,8 +39,6 @@ pub(crate) fn extensions(app: &mut App) {
         crate::sim_tick::SIM_STEP.substeps.get(),
     ))
     .add_systems(PreStartup, certify_step)
-    .add_systems(First, certify_step)
-    .add_systems(FixedFirst, certify_step)
     .add_systems(FixedPostUpdate, certify_step.before(PhysicsSystems::First))
     .insert_resource(avian3d::prelude::NarrowPhaseConfig {
         recycle_distance: 0.0,
@@ -57,7 +55,11 @@ fn certify_step(
     substeps: Res<avian3d::prelude::SubstepCount>,
 ) {
     use avian3d::prelude::PhysicsTime;
-    crate::sim_tick::assert_sim_timestep(time.timestep());
+    assert_eq!(
+        time.timestep(),
+        crate::sim_tick::SIM_STEP.timestep,
+        "composition Time<Fixed> must equal SIM_STEP.timestep; install the shared physics seam"
+    );
     assert_eq!(
         physics.relative_speed_f64(),
         1.0,
@@ -184,10 +186,20 @@ mod tests {
                         .resource_mut::<Time<avian3d::prelude::Physics>>()
                         .set_relative_speed(2.0);
                 }
-                assert!(
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update()))
-                        .is_err()
-                );
+                app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(1));
+                let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update()))
+                    .expect_err("the composition must refuse before physics");
+                let message = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .expect("composition guards panic with a diagnostic");
+                let guard = [
+                    "composition SubstepCount",
+                    "composition Time<Fixed>",
+                    "composition Time<Physics> speed",
+                ][invalid];
+                assert!(message.contains(guard), "{message}");
             }
         }
         let mut app = composed();

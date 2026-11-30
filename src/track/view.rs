@@ -1917,7 +1917,7 @@ mod tests {
                 let lift = wheel.sample(refresh, true, alpha, || RISE * presented);
                 let input = wrap::WrapInput {
                     // ASSUMED filter step: rising ground takes the belly ease's instant rise.
-                    dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                    dt: crate::sim_tick::SIM_STEP.dt(),
                     affine: Affine3A::from_translation(Vec3::Z * presented),
                     belt_len: 11.5,
                     count: 80,

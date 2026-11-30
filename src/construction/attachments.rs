@@ -706,7 +706,7 @@ mod tests {
                             &mut state,
                             &loads,
                             Vec3::ZERO,
-                            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+                            crate::sim_tick::SIM_STEP.dt(),
                             false,
                         );
                         assert_eq!(
