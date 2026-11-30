@@ -196,6 +196,32 @@ construction with a loose group is refused.
   at most 30 % of the worst junction tick (DERIVED from its rows), and shared plugs return 14 to
   29 % of the stall's load, each group far under its largest bound (MEASURED, checkpoint 6).
 
+### What the tick decides
+
+Per block the law holds no tick: its force, its work, its give and the energy a pressing body
+loses are the same at every rate (MEASURED, `.agents/scratch/hz32-impulse-2026-12-01.md`). What
+follows the step is how often contacts are made. The narrow phase finds them once per step, from
+the step's start poses; a spent block answers nothing for the rest of its step and leaves at rest
+after it, and the cells behind it are met at the next step. So a breach advances one generation of
+blocks per step, and cells freed per second, the time a spent block stays silent, a body's overlap
+with fresh fragments and the swept cut follow the tick: by 1 s at 20 km/h an entry wall frees 41
+to 56 cells at 32 Hz against 110 to 119 at 128 Hz, still unconverged there (MEASURED). The game
+runs this as a `Resolution` of the step (`construction::breakage::bounded`), and the step as
+playtest fork F22. Options weighed (`.agents/scratch/wall-yield-round2-design-2026-12-01.md`):
+
+- **A handoff between solve slices**: about 20 to 23 µs per awake piece per handoff (DERIVED);
+  following every event needs up to five a tick, 73 to 80 ms at the junction, and a fork exit from
+  the substep loop. Rejected.
+- **Finer steps for a presser's island**: Avian cannot step part of the world, and the island is
+  the whole pile. Rejected.
+- **A work ledger carried to the next layer**: a rule in disguise; the hull keeps its energy
+  through a silent block and spends it the next step, its loss the same at every rate (MEASURED).
+  Rejected.
+- **Parting inside the step** (`.agents/scratch/in-step-parting-design-2026-12-01.md`): a fix
+  reaching the 128 Hz yield adds 2.8 to 4.8 ms per ramming tank (DERIVED), over budget at the
+  junction before any machinery. Not built.
+- **Label it**: chosen.
+
 ### Known and accepted
 
 The hall junction does not cross at 20 km/h. At the hold the hull is lifted off the soil onto
@@ -406,6 +432,9 @@ Three honest readings of this table:
   3. release is by work done, not by a count of ticks.
   The slow branch is a force, which has no step either. What does scale with `dt` is the sinking,
   which costs no momentum.
+  **Corrected (2026-12-01, MEASURED):** this holds per block, not for the breach. Contacts are made
+  once per step, so a breach advances one generation of blocks per step and the cells freed per
+  second follow the tick; see "What the tick decides" under "As built".
 - **Test.** One wall fixture at two in-plane cuts and one and two layers through its thickness, at
   64 Hz × 6 and 128 Hz × 3, struck by one block at one speed: the block's momentum change within
   15 %, the freed volume within one coarse cell ring. Mutants: `J = F · dt`; each cell's own joints

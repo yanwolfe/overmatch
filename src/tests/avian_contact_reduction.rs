@@ -856,7 +856,10 @@ fn an_island_split_keeps_pairs_reduced_to_nothing() {
     let left = row(&mut app, -4.0);
     row(&mut app, 0.0);
     let right = row(&mut app, 4.0);
-    steps(&mut app, 20);
+    // Fixture: 0.3125 s, inside Avian's half-second time to sleep, so the slabs are awake and
+    // their pairs active when read.
+    let settle = crate::sim_tick::ticks(std::time::Duration::from_micros(312_500));
+    steps(&mut app, settle as usize);
     assert!(
         app.world()
             .resource::<ContactGraph>()

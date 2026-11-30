@@ -20,6 +20,7 @@ use crate::command::{DeviceClaim, ParsedTankCommand};
 use crate::damage::{CrewStation, Crewman, Dead, LaunchedTurret, PendingSwap, TankVolumes};
 use crate::damage_cam::wire::ShotExplanation;
 use crate::fingerprint::{fingerprint_field, fnv1a_64};
+use crate::sim_tick::{SIM_STEP, SimStep};
 use crate::state::GameplaySet;
 use crate::tank::{Rig, ServoCommand, ServoIndex, ServoSpec, TankServos, WeaponGate, WeaponLoads};
 use crate::track::sim::{
@@ -36,11 +37,14 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// replacement and departure derive from the admitted graph on each peer. The construction ledger
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
-/// history; the hull marks replicate whole.
-pub const PROTOCOL_REV: u32 = 108;
+/// history; the hull marks replicate whole. Every tick-stamped value counts ticks of
+/// [`SIM_STEP`]'s interval, 32 Hz.
+pub const PROTOCOL_REV: u32 = 109;
 
-/// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`] and the crate
-/// version.
+/// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
+/// simulation step and the crate version. The step is in it because every tick a peer sends or
+/// reads (shot clocks, deadlines, view stamps) means its count times the step's interval, and
+/// every law the server steps reads the step: peers built at different steps refuse each other.
 pub const PROTOCOL_FINGERPRINT: u64 = protocol_fingerprint_for(
     WIRE_SURFACE_HASH,
     WIRE_TYPES_HASH,
@@ -48,6 +52,7 @@ pub const PROTOCOL_FINGERPRINT: u64 = protocol_fingerprint_for(
     WIRE_DEP_LIGHTYEAR,
     WIRE_DEP_REPLICON,
     PROTOCOL_REV,
+    SIM_STEP,
     env!("CARGO_PKG_VERSION"),
 );
 
@@ -65,6 +70,7 @@ const fn wire_manifest_fingerprint(
     lightyear_version: &str,
     replicon_version: &str,
     protocol_rev: u32,
+    step: SimStep,
 ) -> u64 {
     let hash = fnv1a_64(
         0xcbf2_9ce4_8422_2325,
@@ -75,11 +81,21 @@ const fn wire_manifest_fingerprint(
     let hash = fingerprint_field(hash, b"avian3d", avian_version.as_bytes());
     let hash = fingerprint_field(hash, b"lightyear", lightyear_version.as_bytes());
     let hash = fingerprint_field(hash, b"bevy_replicon", replicon_version.as_bytes());
-    fingerprint_field(hash, b"protocol_rev", &protocol_rev.to_le_bytes())
+    let hash = fingerprint_field(hash, b"protocol_rev", &protocol_rev.to_le_bytes());
+    let hash = fingerprint_field(
+        hash,
+        b"sim_timestep_ns",
+        &(step.timestep.as_nanos() as u64).to_le_bytes(),
+    );
+    fingerprint_field(hash, b"sim_substeps", &step.substeps.get().to_le_bytes())
 }
 
 /// Fold the crate version last, preserving the single-fold byte order while exposing a
 /// version-independent prefix for pinning.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one input per term the handshake couples, each varied alone by the coupling test"
+)]
 const fn protocol_fingerprint_for(
     wire_surface_hash: u64,
     wire_types_hash: u64,
@@ -87,6 +103,7 @@ const fn protocol_fingerprint_for(
     lightyear_version: &str,
     replicon_version: &str,
     protocol_rev: u32,
+    step: SimStep,
     crate_version: &str,
 ) -> u64 {
     let hash = wire_manifest_fingerprint(
@@ -96,6 +113,7 @@ const fn protocol_fingerprint_for(
         lightyear_version,
         replicon_version,
         protocol_rev,
+        step,
     );
     fingerprint_field(hash, b"crate_version", crate_version.as_bytes())
 }
@@ -1965,6 +1983,7 @@ mod tests {
             WIRE_DEP_LIGHTYEAR,
             WIRE_DEP_REPLICON,
             PROTOCOL_REV,
+            SIM_STEP,
             env!("CARGO_PKG_VERSION"),
         );
         assert_eq!(
@@ -1980,6 +1999,7 @@ mod tests {
                 WIRE_DEP_LIGHTYEAR,
                 WIRE_DEP_REPLICON,
                 PROTOCOL_REV,
+                SIM_STEP,
                 env!("CARGO_PKG_VERSION"),
             ),
             "the ordered wire-surface pin must change the handshake",
@@ -1993,6 +2013,7 @@ mod tests {
                 WIRE_DEP_LIGHTYEAR,
                 WIRE_DEP_REPLICON,
                 PROTOCOL_REV,
+                SIM_STEP,
                 env!("CARGO_PKG_VERSION"),
             ),
             "the own-wire-type pin must change the handshake",
@@ -2006,6 +2027,7 @@ mod tests {
                 WIRE_DEP_LIGHTYEAR,
                 WIRE_DEP_REPLICON,
                 PROTOCOL_REV,
+                SIM_STEP,
                 env!("CARGO_PKG_VERSION"),
             ),
             "the avian wire dependency pin must change the handshake",
@@ -2019,6 +2041,7 @@ mod tests {
                 &changed_lightyear,
                 WIRE_DEP_REPLICON,
                 PROTOCOL_REV,
+                SIM_STEP,
                 env!("CARGO_PKG_VERSION"),
             ),
             "the lightyear wire dependency pin must change the handshake",
@@ -2032,6 +2055,7 @@ mod tests {
                 WIRE_DEP_LIGHTYEAR,
                 &changed_replicon,
                 PROTOCOL_REV,
+                SIM_STEP,
                 env!("CARGO_PKG_VERSION"),
             ),
             "the replicon wire dependency pin must change the handshake",
@@ -2045,10 +2069,35 @@ mod tests {
                 WIRE_DEP_LIGHTYEAR,
                 WIRE_DEP_REPLICON,
                 PROTOCOL_REV + 1,
+                SIM_STEP,
                 env!("CARGO_PKG_VERSION"),
             ),
             "the protocol revision must change the handshake",
         );
+        let finer = SimStep {
+            substeps: SIM_STEP.substeps.saturating_add(1),
+            ..SIM_STEP
+        };
+        let faster = SimStep {
+            timestep: SIM_STEP.timestep / 2,
+            ..SIM_STEP
+        };
+        for (step, what) in [(finer, "solver substeps"), (faster, "fixed timestep")] {
+            assert_ne!(
+                baseline,
+                protocol_fingerprint_for(
+                    WIRE_SURFACE_HASH,
+                    WIRE_TYPES_HASH,
+                    WIRE_DEP_AVIAN3D,
+                    WIRE_DEP_LIGHTYEAR,
+                    WIRE_DEP_REPLICON,
+                    PROTOCOL_REV,
+                    step,
+                    env!("CARGO_PKG_VERSION"),
+                ),
+                "the simulation's {what} must change the handshake",
+            );
+        }
         assert_ne!(
             baseline,
             protocol_fingerprint_for(
@@ -2058,6 +2107,7 @@ mod tests {
                 WIRE_DEP_LIGHTYEAR,
                 WIRE_DEP_REPLICON,
                 PROTOCOL_REV,
+                SIM_STEP,
                 &changed_crate,
             ),
             "the crate version must change the handshake",
@@ -2085,6 +2135,7 @@ mod tests {
                 WIRE_DEP_LIGHTYEAR,
                 WIRE_DEP_REPLICON,
                 rev,
+                SIM_STEP,
                 env!("CARGO_PKG_VERSION"),
             );
             assert_ne!(

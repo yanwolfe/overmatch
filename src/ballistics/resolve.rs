@@ -181,8 +181,8 @@ pub(crate) fn disc_radius(caliber: f32) -> f32 {
 /// an axis start a sweep reached uses [`Interior::laid`]; relative discovery reads material newly
 /// holding that start at its next scene boundary. A tick's gravity bend leaves the starts where the
 /// sweep reached them, because moving one takes it off the ray that certified it: a cursor then
-/// leans off the new axis by its length × the bend's sine (DERIVED: 51.7 µm, a 0.135 m cursor at
-/// 400 m/s and 64 Hz).
+/// leans off the new axis by its length × the bend's sine (DERIVED: 103 µm, a 0.135 m cursor at
+/// 400 m/s and 32 Hz).
 ///
 /// The origin and the seeds share one anchor so they agree to corridor-scale rounding wherever on
 /// the map the shot is. A resume point rebuilt in world f32 is quantized at the world's spacing

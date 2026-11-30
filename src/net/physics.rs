@@ -38,7 +38,7 @@ pub(crate) fn extensions(app: &mut App) {
     .insert_resource(avian3d::prelude::SubstepCount(
         crate::sim_tick::SIM_STEP.substeps.get(),
     ))
-    .add_systems(PreStartup, certify_step)
+    .add_systems(PreStartup, (certify_step, log_step).chain())
     .add_systems(FixedFirst, certify_step)
     .insert_resource(avian3d::prelude::NarrowPhaseConfig {
         recycle_distance: 0.0,
@@ -74,6 +74,17 @@ fn certify_step(
         physics.relative_speed_f64() == 1.0,
         "composition Time<Physics> relative speed {} must be 1; scale Time<Virtual> to slow or speed the simulation",
         physics.relative_speed_f64()
+    );
+}
+
+/// The certified step, once per process, read back from the resources the schedules run: hosted
+/// pricing reads it from every drive's journal to know which step it priced.
+fn log_step(time: Res<Time<Fixed>>, substeps: Res<avian3d::prelude::SubstepCount>) {
+    info!(
+        "sim step: fixed timestep {:.3} ms, {} solver substeps of {:.5} ms",
+        time.timestep().as_secs_f64() * 1e3,
+        substeps.0,
+        time.timestep().as_secs_f64() * 1e3 / f64::from(substeps.0),
     );
 }
 

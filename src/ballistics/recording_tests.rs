@@ -2300,9 +2300,10 @@ fn a_third_body_arriving_at_contact_uses_the_same_sampled_scene() {
             substance: "fixture".into(),
         });
     settle(&mut app);
+    // A metre a tick: over the round's disc at mid-tick, when the round meets the front plate.
     app.world_mut()
         .entity_mut(lateral)
-        .insert(LinearVelocity(Vec3::X * 64.0));
+        .insert(LinearVelocity(Vec3::X / TICK.as_secs_f32()));
     let stepped = freeflight_step(
         Vec3::NEG_Z * SPEED,
         fixture_drag_k(FIXTURE_88.caliber, FIXTURE_88.mass),
@@ -2987,15 +2988,15 @@ fn a_barrel_through_a_wall_still_meets_the_plate() {
 }
 
 /// The game's damage-model presentation: the replay includes the barrel-length prefix while the
-/// fire fact keeps the visual muzzle. Fixture data: five metres of bore path, a traced round and
-/// cursor fractions chosen on either side of the muzzle within the first tick.
+/// fire fact keeps the visual muzzle. Fixture data: a bore path of half the round's first tick, a
+/// traced round and cursor fractions on either side of the muzzle within that tick.
 #[test]
 fn the_presented_march_includes_the_birth_to_muzzle_prefix() {
     let mut app = recording_world(true);
     settle(&mut app);
     let birth = Vec3::new(0.0, 20.0, 0.0);
-    let muzzle = birth + Vec3::NEG_Z * 5.0;
     let round = crate::tank::WeaponRound::resolve("88mm_AP").unwrap().round;
+    let muzzle = birth + Vec3::NEG_Z * round.muzzle_speed * TICK.as_secs_f32() * 0.5;
     let mut fire = FireShell::of_round(
         &round,
         birth,
@@ -4049,11 +4050,17 @@ fn an_instant_contact_burst_moves_with_its_carrier_before_delivery() {
         let expected = SKID_FACE.z * 0.5 + carrier_speed * seconds;
         let error = (at.z - expected).abs();
 
-        // Fixture slack: the incoming disc's gravity tilt puts its first rim under 0.1 mm ahead
-        // of its axis; f32 pose/cast rounding fits within another 0.1 mm.
+        // Fixture slack: the incoming disc's gravity tilt, `g·dt / v` (the step applies a tick's
+        // gravity before it flies), puts its first rim up to the disc radius times that ahead of
+        // its axis (DERIVED: under 0.16 mm at 32 Hz); f32 pose/cast rounding fits within another
+        // 0.1 mm.
+        let tilt =
+            resolve::disc_radius(FIXTURE_88.caliber) * gravity().length() * TICK.as_secs_f32()
+                / velocity.length();
         assert!(
-            error < 0.0002,
-            "the world contact, not the earlier frozen frame, owns the burst"
+            error < tilt + 1e-4,
+            "the world contact, not the earlier frozen frame, owns the burst: {error} m off at \
+             {relative_speed} m/s relative"
         );
         assert_eq!(fields.burst.as_ref().unwrap().origin, at);
     }

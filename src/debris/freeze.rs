@@ -977,7 +977,7 @@ mod tests {
 
     /// Run until every one of `pieces` is frozen, at most 10 s; the updates it took.
     fn until_frozen(app: &mut App, pieces: &[Entity]) -> u32 {
-        1 + (0..640)
+        1 + (0..crate::sim_tick::seconds(10))
             .find(|_| {
                 app.update();
                 pieces.iter().all(|&piece| is_frozen(app, piece))
@@ -1231,9 +1231,11 @@ mod tests {
     /// step carries the mover through the piece.
     #[test]
     fn a_piece_within_reach_of_a_moving_body_is_awake_before_contact() {
-        // Fixture: a 3 cm gap; a slow push, and one whose step travels past the piece's whole side.
+        // Fixture: a 3 cm gap; a slow push, and one whose step carries the mover's front past the
+        // piece's far face by half the mover's width, so the two overlap at the step's end.
         let gap = 0.03;
-        for (speed, follows_through) in [(4.0, true), (40.0, false)] {
+        let fast = (gap + SIDE + MOVER_WIDTH / 2.0) / crate::sim_tick::SIM_STEP.dt();
+        for (speed, follows_through) in [(4.0, true), (fast, false)] {
             for mover_is_a_piece in [false, true] {
                 let case = format!("{speed} m/s, mover a piece: {mover_is_a_piece}");
                 let mut app = settling(GRAVITY);
@@ -1501,7 +1503,7 @@ mod tests {
                 };
                 // Fixture: 4 s for the stacks to settle and sleep, inside the bar's pass.
                 let mut slept = false;
-                for _ in 0..256 {
+                for _ in 0..crate::sim_tick::seconds(4) {
                     app.update();
                     let world = app.world();
                     for &piece in &pieces {
@@ -1716,7 +1718,7 @@ mod tests {
                 .after(PhysicsSystems::Writeback)
                 .before(freeze),
             );
-        (0..640)
+        (0..crate::sim_tick::seconds(10))
             .find(|_| {
                 app.update();
                 app.world().resource::<Push>().2
@@ -1828,14 +1830,19 @@ mod tests {
         slab(&mut app, 0.0);
         let frozen = piece(&mut app, Vec3::Y * (SIDE / 2.0));
         until_frozen(&mut app, &[frozen]);
-        // Fixture: 2 cm off the frozen piece's +x face and 0.1 m off the slab, between Avian's
-        // 5 mm contact tolerance and its 5 cm tree margin.
-        let gap = 0.02;
+        // Fixture: 1.5 times Avian's contact tolerance off the frozen piece's +x face, so the two
+        // make no contact until it grows, and 0.1 m off the slab.
+        let tolerance = app
+            .world()
+            .resource::<NarrowPhaseConfig>()
+            .contact_tolerance
+            * app.world().resource::<PhysicsLengthUnit>().0;
+        let gap = 1.5 * tolerance;
         let hovering = piece(&mut app, Vec3::new(SIDE + gap, SIDE / 2.0 + 0.1, 0.0));
         app.world_mut()
             .entity_mut(hovering)
             .insert(GravityScale(0.0));
-        (0..640)
+        (0..crate::sim_tick::seconds(10))
             .find(|_| {
                 app.update();
                 app.world().get::<Sleeping>(hovering).is_some()
@@ -1849,15 +1856,15 @@ mod tests {
             !is_frozen(&app, hovering),
             "a piece touching nothing stays asleep"
         );
-        // Fixture: the frozen piece 9 % wider along x, closing the gap to 2 mm, inside the contact
-        // tolerance. A stand-in for Avian's rescale of a frozen piece's collider (module doc):
-        // Avian applies a root collider's `Transform` scale as it applies a child collider's
-        // re-derived scale (`update_collider_scale`).
+        // Fixture: the frozen piece widened along x until the gap is half the contact tolerance.
+        // A stand-in for Avian's rescale of a frozen piece's collider (module doc): Avian applies
+        // a root collider's `Transform` scale as it applies a child collider's re-derived scale
+        // (`update_collider_scale`).
         app.world_mut()
             .get_mut::<Transform>(frozen)
             .unwrap()
             .scale
-            .x = 1.09;
+            .x = 1.0 + 2.0 * (gap - tolerance / 2.0) / SIDE;
         let touching = |app: &App| {
             app.world()
                 .resource::<ContactGraph>()
@@ -1876,7 +1883,7 @@ mod tests {
         );
         app.update();
         assert!(!is_frozen(&app, frozen), "the frozen piece it met thawed");
-        for update in 0..640 {
+        for update in 0..crate::sim_tick::seconds(10) {
             let world = app.world();
             let stuck = [(frozen, hovering), (hovering, frozen)]
                 .into_iter()
@@ -1923,7 +1930,7 @@ mod tests {
         loop {
             // Fixture: at most 10 s to rest and freeze.
             assert!(
-                trace.len() < 640,
+                trace.len() < crate::sim_tick::seconds(10) as usize,
                 "the stacks came to rest and froze within 10 s"
             );
             let (poses, frozen) = step(app);
@@ -1935,7 +1942,7 @@ mod tests {
         }
         mover(app, Vec3::new(-3.0, SIDE * 0.75, 0.0), 3.0)
             .insert(CollisionLayers::new([Layer::Vehicle], LayerMask::ALL));
-        trace.extend((0..320).map(|_| step(app)));
+        trace.extend((0..crate::sim_tick::seconds(5)).map(|_| step(app)));
         (pieces, trace)
     }
 

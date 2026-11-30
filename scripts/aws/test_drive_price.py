@@ -34,15 +34,17 @@ def tick(number: int, solve_us: float, bound_us: float, tanks: int = 2) -> dict:
             "contacts": {"kinds": {"piece_standing": {"points": 1}}}, **leaves}
 
 
-def log(ticks: list[dict], falls: tuple[int, int] = (3, 4), clients: int = 2, stamped: bool = False) -> str:
-    """The ticks as one `server_stats` line per second, each with both targets and both links."""
-    lines, per = [], round(1 / DT_S)
+def log(ticks: list[dict], falls: tuple[int, int] = (3, 4), clients: int = 2, stamped: bool = False,
+        per: int = round(1 / DT_S), period_s: float = 1.0) -> str:
+    """The ticks as one `server_stats` line per `per` ticks lasting `period_s`, each with both
+    targets and both links."""
+    lines = []
     for second, start in enumerate(range(0, len(ticks), per), 1):
-        row = {"period_s": 1.0, "tick_hz": per, "overruns": 0, "cpu_pct": 50.0, "clients": clients,
+        row = {"period_s": period_s, "tick_hz": per, "overruns": 0, "cpu_pct": 50.0, "clients": clients,
                "debris": {"live": 5, "sleeping": 1, "frozen": 2},
                "send_clients": [{"link": f"l{k}", "bytes_per_s": 1000.0 * (k + 1)} for k in range(clients)],
-               "loadtest": {"recipe": drive_price.recipe(WORKLOAD), "elapsed_s": float(second),
-                            "window_start_s": second - 1.0, "ticks": ticks[start:start + per],
+               "loadtest": {"recipe": drive_price.recipe(WORKLOAD), "elapsed_s": second * period_s,
+                            "window_start_s": (second - 1) * period_s, "ticks": ticks[start:start + per],
                             "sends": [{"tick": start + 1, "us": 10.0}],
                             "targets": [{"id": name, "falls": fallen, "awake": 1, "sleeping": 0, "frozen": 0}
                                         for name, fallen in zip("ab", falls)]}}
@@ -96,6 +98,16 @@ class Reading(unittest.TestCase):
         slow = drive_price.analyse(log([tick(n, 30000.0, 500.0) for n in range(1, 1001)]), WORKLOAD)
         self.assertTrue(slow["valid"], slow["invalid"])
         self.assertEqual(slow["over_budget"]["longest_run"], 1000)
+
+    def test_periods_that_close_a_frame_late_are_whole(self):
+        """A stats period closes at the first frame past its length, so every period of a 32 Hz
+        server can run 33 ticks: a 100 s drive then holds 96 whole periods, none missing. A bound
+        of one period a second marks that drive invalid."""
+        dt, per = 0.03125, 33  # Fixture: a 32 Hz tick; every period closes one frame late.
+        ticks = [tick(n, 3000.0, 500.0) | {"elapsed_s": n * dt, "dt_s": dt} for n in range(1, 98 * per + 1)]
+        result = drive_price.analyse(log(ticks, per=per, period_s=per * dt), WORKLOAD | {"observe_s": 100})
+        self.assertEqual(len(result["series"]), 96)
+        self.assertTrue(result["valid"], result["invalid"])
 
     def test_a_log_short_of_the_observation_is_incomplete_and_a_cut_record_is_refused(self):
         """A runner waits on `Incomplete` and stops on anything else: a line the journal cut is a

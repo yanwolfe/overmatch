@@ -199,6 +199,10 @@ pub(crate) fn fixture_drag_k(caliber: f32, mass: f32) -> f32 {
 /// One free-flight integration step shared by the live march and range table.
 ///
 /// Invariant: drag uses `v / (1 + k * v * dt)` so both paths produce identical velocity.
+///
+/// Resolution: one step per tick. The split of gravity before drag and the path's departure from
+/// the exact flight are first order in `dt`, so they follow the tick; the range table steps at the
+/// same `dt`, so the aim solution and the shell agree at any step. Gravity and the drag law do not.
 pub fn freeflight_step(velocity: Vec3, drag_k: f32, dt: f32) -> Vec3 {
     let v = velocity + gravity() * dt;
     let speed = v.length();
@@ -6686,7 +6690,7 @@ pub(crate) mod march_tests {
     /// The game's damage model spends a tick's seconds at the speed each stretch actually has.
     /// The consumer is open flight after a perforation: allocating initial-speed metres there
     /// runs ahead. DERIVED counterexample: a zero-length change from 1000 to 200 m/s halfway
-    /// through a 1/64 s tick runs ahead by (1000 - 200)/128 = 6.25 m. The fixture below includes
+    /// through a 1/32 s tick runs ahead by (1000 - 200)/64 = 12.5 m. The fixture below includes
     /// the plate's finite force-law time as well. All dimensions and speeds are fixture data.
     #[test]
     fn a_perforation_ends_the_tick_where_its_clock_says() {

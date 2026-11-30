@@ -819,3 +819,40 @@ satisfy it. Both stamp facts remain on the wire, so the flip needs no new field.
 **Lives in.** `src/net/view_clock.rs`, `src/net/view_clock/udp.rs`, `assets/net_timing.ron`;
 [the motion contract](../../docs/design/net-motion-contract.md) and
 [the slice report](../view-clock-slice-2.md).
+
+## F22 — A breach advances once per tick: the simulation at 32 Hz
+
+**Status:** open · default chosen 2026-12-01 for hosted cost
+
+Subject: the game's environment destruction model and driving, game state only.
+
+**Default — 32 Hz, six solver substeps** (`sim_tick::SIM_STEP`). Contacts are made once per
+step, so a body ramming a wall breaks one generation of blocks per step: by 1 s at 20 km/h an
+entry wall frees 41 to 56 cells at 32 Hz against 110 to 119 at 128 Hz (MEASURED,
+`.agents/scratch/hz32-impulse-2026-12-01.md`). Each block's force, work and give, and the energy
+the rammer loses, are the same at every rate (MEASURED, same). Hosted, the rubble drives run late
+on 13 % (junction) and 7 % (house-and-hall) of 31.25 ms ticks (MEASURED,
+`.agents/scratch/hz32-passes-hosted-2026-12-01.md`).
+
+**Preserved alternative — 64 Hz, six substeps.** Twice the breach rate per second, at its hosted
+price: the same drives ran late on 100 % and 91 % of 15.625 ms ticks, and the junction world ran
+at 0.6 of real time (MEASURED, `.agents/scratch/hz32s8-hosted-2026-12-01.md`). Capacity at budget
+304 and 240 awake pieces against 611 and 531 at the default (DERIVED, linear in awake pieces, each
+arm on its own pile). No arm is kept in code.
+
+**Why it's a playtest call.** The law holds per block; only how often the breach is sampled
+follows the step, and no rate up to 128 Hz converged. Ram the same wall at the same speed and
+watch for any of five things, each of which would overturn the default:
+
+1. the hull held at the wall face for several frames at speed;
+2. blocks appearing inside the hull's nose and squirting out;
+3. a hole narrower than the hull, with the hull wedged in it;
+4. a wall that stops a tank at 32 Hz but gives at 64 Hz;
+5. rubble packed ahead of the hull like a blade.
+
+**Revert cost.** One constant: `SIM_STEP`'s timestep back to 15.625 ms, with a `PROTOCOL_REV`
+bump. Every reader derives from the owner; fixtures read it.
+
+**Lives in.** `src/sim_tick.rs` (`SIM_STEP`), `src/construction/breakage/bounded.rs` (the
+`Resolution` paragraph), `.agents/scratch/strength-limited-contact-design-2026-11-21.md` ("What
+the tick decides"), `.agents/scratch/wall-yield-round2-design-2026-12-01.md`.

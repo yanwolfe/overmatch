@@ -53,9 +53,11 @@ const SAME_NORMAL_COS: f32 = 0.9397;
 /// Resolution: metres, in the length unit. A point bears when its separation, less what its
 /// closing speed covers in the step, is no more than this, or when it carried load last step. A
 /// point dropped as not bearing can overlap at the end of the step only by what the step's change
-/// in relative velocity adds beyond this margin (DERIVED: gravity alone adds `g·dt²/2`, 1.2 mm at
-/// 64 Hz, inside it), and it bears on the next step. The margin is about one step's closing at
-/// Avian's default rest speed, 0.15 m/s over a 64 Hz step being 2.3 mm.
+/// in relative velocity adds beyond this margin, and it bears on the next step. The margin is a
+/// length and does not follow the tick; what it is weighed against does. Gravity alone adds
+/// `g·dt²/2`, 4.8 mm at 32 Hz, so a point dropped under gravity alone can end its step up to
+/// 2.8 mm deep, and the margin is under one step's closing at Avian's default rest speed, 4.7 mm
+/// (DERIVED).
 pub const BEARING_GAP: f32 = 0.002;
 
 /// Resolution: metres, in the length unit. A hull vertex closer than this to the segment between

@@ -928,16 +928,17 @@ fn a_rearward_shot_uphill_reads_as_falling_resistance() {
     };
     let (baseline_resist, baseline_gears) = run(false);
     let (fired_resist, fired_gears) = run(true);
+    let shot = crate::sim_tick::seconds(1) as usize;
     let resist_change: Vec<f32> = baseline_resist
         .iter()
         .zip(&fired_resist)
-        .skip(64)
+        .skip(shot)
         .filter_map(|(a, b)| Some(b.as_ref()? - a.as_ref()?))
         .collect();
     println!(
         "MEASURED sensed rearward shot uphill: baseline R after the shot[{}] paired R change (fired - baseline)[{}]",
         summary(
-            &baseline_resist[64..]
+            &baseline_resist[shot..]
                 .iter()
                 .flatten()
                 .copied()
@@ -961,8 +962,8 @@ fn a_rearward_shot_uphill_reads_as_falling_resistance() {
         "MEASURED rearward shot uphill: gear changes baseline {} fired {}, last gear baseline {} fired {}",
         changes(&baseline_gears),
         changes(&fired_gears),
-        baseline_gears[127].0,
-        fired_gears[127].0
+        baseline_gears.last().expect("the run recorded its ticks").0,
+        fired_gears.last().expect("the run recorded its ticks").0
     );
 }
 

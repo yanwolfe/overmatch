@@ -22,6 +22,17 @@
 //! indices, and `Bounds` holds a step's impulses and groups only until the next step starts.
 //! [`bound_contacts`] asserts it.
 //!
+//! Resolution: the step ([`crate::sim_tick::SIM_STEP`]). Contacts are found once per step, from
+//! the step's start poses, so a block spent inside a step answers nothing for the rest of it and
+//! leaves at rest after it, and the cells behind it are met at the next step: a breach advances one
+//! generation of blocks per step. Cells freed per second, the time a spent block stays silent, a
+//! body's overlap with fresh fragments and the swept cut follow the tick, and had not converged by
+//! 128 Hz (MEASURED: by 1 s at 20 km/h an entry wall frees 41 to 56 cells at 32 Hz, 110 to 119 at
+//! 128 Hz). Each block's force, work and give, and the energy a pressing body loses, do not
+//! (MEASURED). The options and their prices are in
+//! `.agents/scratch/strength-limited-contact-design-2026-11-21.md`, "What the tick decides"; the
+//! step itself is playtest fork F22.
+//!
 //! The support check hears none of this: a freed owner is queued for it as changed, and it reads
 //! weights alone.
 

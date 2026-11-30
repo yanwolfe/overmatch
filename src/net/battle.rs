@@ -306,8 +306,8 @@ mod tests {
     fn mode_spans_outside_the_signed_horizon_are_refused_by_field() {
         for field in ["combat_s", "late_join_s", "results_s"] {
             let mut mode = BattleMode::parse(include_str!("fixtures/battle-short.ron"));
-            // DERIVED fixture: at the authority's default fixed step this exceeds half u32.
-            let too_long = Duration::from_secs(67_108_860);
+            // DERIVED fixture: one tick of the owner's step past the signed horizon.
+            let too_long = crate::sim_tick::SIM_STEP.timestep * (TickSpan::MAX + 1);
             match field {
                 "combat_s" => mode.combat = too_long,
                 "late_join_s" => mode.late_join = too_long,

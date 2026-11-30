@@ -1662,8 +1662,8 @@ pub(crate) mod tests {
         const PITCH_DEG: f32 = 10.0;
         // Fixture: how far the leading edge may stand off the surface either way, m: twice the
         // fixture's 5 mm drop, over a sliding contact's overlap (millimetres), and under the
-        // 1.2 cm an edge falls free in the three ticks a lost contact takes to show (DERIVED,
-        // g·t²/2 at 64 Hz).
+        // 4.3 cm an edge falls free in the three ticks a lost contact takes to show (DERIVED,
+        // g·t²/2 at 32 Hz).
         const GAP_M: f32 = 0.01;
         let extent = TerrainExtent {
             world_size_m: (SIZE - 1) as f32 * SPACING_M,

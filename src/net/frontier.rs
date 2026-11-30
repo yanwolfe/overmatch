@@ -101,7 +101,7 @@ impl Holds {
     }
 }
 
-/// Resolution: a tenth of a millisecond and a hundredth of a tick (DERIVED 0.16 ms at 64 Hz),
+/// Resolution: a tenth of a millisecond and a hundredth of a tick (DERIVED 0.31 ms at 32 Hz),
 /// below anything the line's readers compare; the line is read by eye as well as parsed.
 const MS_PLACES: f64 = 10.0;
 const TICK_PLACES: f64 = 100.0;

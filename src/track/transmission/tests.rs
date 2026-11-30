@@ -347,7 +347,12 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
     );
     let m = (rep.next_speeds[0] + rep.next_speeds[1]) / 2.0;
     let d = (rep.next_speeds[0] - rep.next_speeds[1]) / 2.0;
-    let expected_d = tp.steer_kappa[top].1 * m.abs();
+    // The steering member couples the differential to the crank (`Coupling::Steering`), not to the
+    // belts' mean, which the fixture's clutch (out at the tick's end) does not hold to the crank:
+    // the steering load slows the crank within the tick, so `κ·m` lags the coupled differential by
+    // a share that follows the tick (2.7 % at 32 Hz, MEASURED).
+    let expected_d = tp.steer_crank_ratio.1 * st.omega_e;
+    let crank_mean = st.omega_e * tp.sprocket_radius / tp.gears_fwd[top];
     assert!(
         rep.next_speeds[0] > tp.governed_speed(false),
         "top-gear WIDE outer belt must exceed the {limit} m/s mean-axis limit by its kinematic \
@@ -356,13 +361,14 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
         limit = tp.governed_speed(false),
     );
     let outer_excess = rep.next_speeds[0] - m;
+    // Resolution: f32 rounding of the end speeds.
     assert!(
-        (d - expected_d).abs() <= 0.02 * expected_d
-            && (outer_excess - expected_d).abs() <= 0.02 * expected_d,
-        "top-gear WIDE must preserve outer = m + d with d = kappa*m \
+        (d - expected_d).abs() <= 1e-4 * expected_d
+            && (outer_excess - expected_d).abs() <= 1e-4 * expected_d,
+        "top-gear WIDE must preserve outer = m + d with d coupled to the crank \
              (d {d}, outer excess {outer_excess}, expected {expected_d})"
     );
-    let belt_radius = half_tread_m / (d / m.abs());
+    let belt_radius = half_tread_m / (d / crank_mean);
     assert!(
         (belt_radius - tp.steer_radii_m[top].1).abs() <= 0.02 * tp.steer_radii_m[top].1,
         "top-gear WIDE belt-kinematic radius must stay within 2% of the authored wide radius \
@@ -640,9 +646,9 @@ fn rev_match_across_upshift_is_continuous() {
 
 /// Service braking cannot snap the crank beyond clutch capacity. Feasibility uses the final
 /// belt state: a pre-brake `exact` decision could admit a snap that stop forces make infeasible.
-/// DERIVED Fixture counterexample: 120 kN / 8 t / 64 Hz drops the belt by about 0.23 m/s per
-/// tick; snapping the crank by about 20 rad/s would imply
-/// `τ_free − Δω·J/dt ≈ −550 − 20·4·64 ≈ −5.7 kN·m` through a 2.86 kN·m clutch.
+/// DERIVED Fixture counterexample: 120 kN / 8 t / 32 Hz drops the belt by about 0.47 m/s per
+/// tick; snapping the crank by about 40 rad/s would imply
+/// `τ_free − Δω·J/dt ≈ −550 − 40·4·32 ≈ −5.7 kN·m` through a 2.86 kN·m clutch.
 /// Each tick must instead obey `|Δω|·J/dt ≤ capacity + |τ_free|`; `engine_drag` supplies the
 /// warmed crank's motoring torque.
 #[test]
