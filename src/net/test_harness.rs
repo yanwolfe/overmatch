@@ -8,9 +8,6 @@ use bevy::asset::AssetPlugin;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
-/// Fixed step shared by every real-loopback app.
-pub(super) const TICK: Duration = Duration::from_nanos(1_000_000_000 / 64);
-
 /// The real-UDP tests share loopback scheduling and open many sockets. Serializing them makes their
 /// measurements repeatable and prevents a many-receiver probe from contending with another harness
 /// test in the same binary.
@@ -50,7 +47,9 @@ fn base_app_with(physics: bevy::app::PluginGroupBuilder) -> App {
     .init_asset::<StandardMaterial>()
     .init_asset::<bevy::world_serialization::WorldAsset>()
     // One fixed tick per `update()` — the determinism the assertions rest on.
-    .insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
+    .insert_resource(TimeUpdateStrategy::ManualDuration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ))
     .add_plugins(physics);
     app
 }

@@ -85,9 +85,9 @@ STARTUP_GRACE_S="${STARTUP_GRACE_S:-90}"
 CLIENT_WORKLOAD="${CLIENT_WORKLOAD:-drive: Idle}"
 SERVER_ENV="${SERVER_ENV:-}"
 ADDR="127.0.0.1:5888"
-# The scripted client exits after its ticks (64 Hz, counted from combat release); the runner ends
+# The scripted client exits after its seconds (counted from combat release); the runner ends
 # it first, at the window's close, so the script must outlast the condition.
-SIM_TICKS=$(((WARMUP_S + DURATION_S + STARTUP_GRACE_S + 60) * 64))
+SIM_SECONDS=$((WARMUP_S + DURATION_S + STARTUP_GRACE_S + 60))
 INPUT_SLOT='— input slot'
 RELEASED='harness: released'
 
@@ -104,7 +104,7 @@ for exe in overmatch-server overmatch; do
   [[ -x "$BIN/$exe" ]] || { echo "no $exe at $BIN/$exe" >&2; exit 1; }
 done
 mkdir -p "$OUT"
-printf '(ticks: %s, %s)\n' "$SIM_TICKS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"
+printf '(duration_s: %s, %s)\n' "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"
 rm -f "$OUT"/*.server.json "$OUT"/*.marker "$OUT/conditions.tsv" "$OUT/summary.txt"
 
 SERVER_PID=""
@@ -136,7 +136,7 @@ caffeinate -ims -w $$ </dev/null >/dev/null 2>&1 &
 {
   echo "debris stress: $(hostname -s), $(date '+%F %H:%M %Z'), $(cd "$REPO" && git rev-parse --short HEAD)"
   echo "server: $BIN/overmatch-server  env [OVERMATCH_SERVER_BIND=127.0.0.1 OVERMATCH_SERVER_STATS_S=1 OVERMATCH_BOT=$BOTS $SERVER_ENV]"
-  echo "clients: $CLIENTS x GPU-less $BIN/overmatch, script (ticks: $SIM_TICKS, $CLIENT_WORKLOAD)"
+  echo "clients: $CLIENTS x GPU-less $BIN/overmatch, script (duration_s: $SIM_SECONDS, $CLIENT_WORKLOAD)"
   echo "window: WARMUP_S $WARMUP_S, DURATION_S $DURATION_S; conditions: ${CONDITIONS[*]}"
   [[ -n "$SMOKE" ]] && echo "SMOKE: plumbing only, every number fiction"
 } >"$OUT/manifest.txt"

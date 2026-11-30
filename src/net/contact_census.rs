@@ -987,6 +987,8 @@ impl ContactCensus<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
+
     use super::*;
     use avian3d::prelude::{Collider, Gravity};
 
@@ -1327,7 +1329,7 @@ mod tests {
                     closing_speed: 0.0,
                     friction: 0.0,
                 }]],
-                1.0 / 64.0,
+                DT,
             ));
             for pair in app
                 .world_mut()
@@ -1397,7 +1399,7 @@ mod tests {
 
     fn lift(app: &mut App, points: Vec<crate::contact_transfer::ContactTransfer>) -> PieceLift {
         app.world_mut()
-            .insert_resource(ContactTransfers::fixture(vec![points], 1.0 / 64.0));
+            .insert_resource(ContactTransfers::fixture(vec![points], DT));
         read_pairs(app).piece_lift
     }
 
@@ -1544,7 +1546,7 @@ mod tests {
                     closing_speed: rest * factor,
                     friction: 0.0,
                 }]],
-                1.0 / 64.0,
+                DT,
             ));
             read_pairs(&mut app);
             let records = app.world().resource::<PieceRecords>();

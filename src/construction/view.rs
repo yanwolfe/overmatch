@@ -2719,7 +2719,9 @@ mod tests {
         app.add_plugins(plugin);
         let world = app.world_mut();
         let shared = shared_look(world);
-        world.insert_resource(Time::<Fixed>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         world.init_resource::<Assets<StandardMaterial>>();
         world.insert_resource(Record {
             entries: causes

@@ -34,22 +34,20 @@ use crate::world::TerrainMap;
 
 const MAGIC: &[u8; 8] = b"OMBP\x01\r\n\0";
 const FORMAT_VERSION: u32 = 1;
-/// Resolution: fixed sampling rate bounds the probe's integration step independently of wall time.
-const TICK_HZ: f64 = 64.0;
+const TICK_HZ: f64 = 1.0 / crate::sim_tick::SIM_STEP.dt_f64();
 // Diagnostic scenario tastes stay inline because bitprobe has no scenario data owner.
-/// Taste: driving-probe coverage, through release after both steering holds
-/// (DERIVED: 48 s at TICK_HZ).
-const TICK_COUNT: u32 = 3_072;
+/// Taste: driving-probe coverage through release after both steering holds.
+const TICK_COUNT: u32 = crate::sim_tick::seconds(48);
 
 // Taste: driving-probe phase durations, chosen to exercise settle, ramp, climb, cruise and
 // both steering holds. DERIVED end ticks at TICK_HZ from successive durations 2, 2, 24, 8, 4, 4 s;
 // the remaining 4 s release steering. These are authored stimulus, never physical-law parameters.
-const SETTLE_END: u32 = 128;
-const RAMP_END: u32 = 256;
-const CLIMB_END: u32 = 1_792;
-const CRUISE_END: u32 = 2_304;
-const WIDE_END: u32 = 2_560;
-const TIGHT_END: u32 = 2_816;
+const SETTLE_END: u32 = crate::sim_tick::seconds(2);
+const RAMP_END: u32 = crate::sim_tick::seconds(4);
+const CLIMB_END: u32 = crate::sim_tick::seconds(28);
+const CRUISE_END: u32 = crate::sim_tick::seconds(36);
+const WIDE_END: u32 = crate::sim_tick::seconds(40);
+const TIGHT_END: u32 = crate::sim_tick::seconds(44);
 
 /// Taste: diagnostic placement in world metres, with a drop above the flat slab to exercise settling.
 const SPAWN_TRANSLATION: Vec3 = Vec3::new(100.0, 2.0, 100.0);
@@ -621,7 +619,7 @@ fn header(startup: &StartupBuilder) -> serde_json::Value {
         "startup": startup.entries,
         "scenario": [
             {"start": 0, "end_exclusive": SETTLE_END, "name": "settle", "throttle": "0", "steer": "0"},
-            {"start": SETTLE_END, "end_exclusive": RAMP_END, "name": "linear throttle ramp", "throttle": "1/128..1", "steer": "0"},
+            {"start": SETTLE_END, "end_exclusive": RAMP_END, "name": "linear throttle ramp", "throttle": format!("1/{}..1", RAMP_END - SETTLE_END), "steer": "0"},
             {"start": RAMP_END, "end_exclusive": CLIMB_END, "name": "full-throttle gear climb", "throttle": "1", "steer": "0"},
             {"start": CLIMB_END, "end_exclusive": CRUISE_END, "name": "straight cruise", "throttle": "1", "steer": "0"},
             {"start": CRUISE_END, "end_exclusive": WIDE_END, "name": "WIDE detent hold", "throttle": "1", "steer": "0.35"},
@@ -959,9 +957,6 @@ pub fn run_bitprobe() -> Result<(), BitprobeError> {
     let mut app = build_app();
     wait_for_plugins(&mut app)?;
     let tank = prepare_fixture(&mut app);
-    app.world_mut()
-        .resource_mut::<Time<Fixed>>()
-        .set_timestep_hz(TICK_HZ);
     app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
 
     let startup = startup_dump(&app, tank);
@@ -993,9 +988,6 @@ mod tests {
         let mut app = build_app();
         wait_for_plugins(&mut app).expect("the probe's plugins initialize");
         let tank = prepare_fixture(&mut app);
-        app.world_mut()
-            .resource_mut::<Time<Fixed>>()
-            .set_timestep_hz(TICK_HZ);
         app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
 
         for tick in 0..SETTLE_END {

@@ -1996,6 +1996,7 @@ pub(crate) fn sample_blocks(
 
 #[cfg(test)]
 mod tests {
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
     /// The game's environment destruction model requires a closed law boundary. A missing face
     /// can leave positive volume and several planes, but its exposed edges cannot enclose a solid.
@@ -2111,8 +2112,8 @@ mod tests {
         assert!(wedge(ON_PLANE / 2.0).is_none());
     }
 
-    /// A fixture physics step, s: the game's 64 Hz tick (fixture data).
-    const STEP: f32 = 1.0 / 64.0;
+    /// A fixture physics step, s: the simulation owner's tick (fixture data).
+    const STEP: f32 = DT;
 
     /// A row of `n` fixture chunks 0.2 m apart along x, each joined to the next and the first
     /// anchored: fixture geometry, the shipped brick's values.
@@ -2190,7 +2191,7 @@ mod tests {
             loads,
             Vec::new(),
             Vec3::ZERO,
-            1.0 / 64.0,
+            DT,
         );
         (live.state, changes)
     }
@@ -2506,7 +2507,7 @@ mod tests {
                     },
                     Vec::new(),
                     Vec3::Y * omega,
-                    1.0 / 64.0,
+                    DT,
                 );
                 assert_eq!(
                     live.state.cracked[0] || live.state.cracked[1],

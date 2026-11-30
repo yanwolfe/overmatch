@@ -113,7 +113,7 @@ fn work(app: &App, root: Entity) -> Vec<f64> {
 fn sent(mass: f32, speed: f32) -> (f32, f32, usize) {
     let (mut app, _, body) = wall_and_box(mass, START, speed);
     let mut freed = 0;
-    for _ in 0..160 {
+    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(2500)) {
         app.update();
         freed += app.world().resource::<BoundAccount>().freed.len();
     }
@@ -164,7 +164,7 @@ fn bonds_take_the_work_done_on_them_once_and_part_only_when_a_way_is_spent() {
         let entry = 0.5 * f64::from(mass) * f64::from(speed).powi(2);
         let mut before = work(&app, root);
         let mut parted = false;
-        for tick in 0..160 {
+        for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(2500)) {
             app.update();
             let now = work(&app, root);
             assert!(
@@ -216,7 +216,7 @@ fn a_cell_does_not_stand_in_a_body_past_its_give() {
     let (mut app, root, body) = wall_and_box(57_000.0, START, speed);
     let dt = step(&app);
     let mut give = 0.0_f64;
-    for tick in 0..160 {
+    for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(2500)) {
         app.update();
         let world = app.world();
         give = (world.resource::<BoundAccount>().blocks.iter())
@@ -266,7 +266,7 @@ fn cells_take_the_kinetic_energy_of_a_body_they_stop() {
             .as_dvec3()
     };
     let (mut before, mut taken) = (velocity(&app), 0.0);
-    for tick in 0..64 {
+    for tick in 0..crate::sim_tick::seconds(1) {
         app.update();
         let (after, now) = (velocity(&app), work(&app, root).iter().sum::<f64>());
         let advancing = (before + after).z > 0.0;
@@ -300,7 +300,7 @@ fn a_body_pushed_out_held_or_resting_does_no_work() {
     let face = -WALL.z / 2.0 - BOX.z / 2.0;
     let mass = 1000.0_f32;
     let (mut app, root, _) = wall_and_box(mass, Vec3::new(0.0, 1.0, face + 0.05), 0.0);
-    for _ in 0..64 {
+    for _ in 0..crate::sim_tick::seconds(1) {
         app.update();
         assert!(app.world().resource::<BoundAccount>().freed.is_empty());
     }
@@ -314,11 +314,11 @@ fn a_body_pushed_out_held_or_resting_does_no_work() {
         } else {
             (app.world_mut().entity_mut(body)).insert(ConstantForce(Vec3::Z * held * mass));
         }
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::seconds(1) {
             app.update();
         }
         let settled = work(&app, root).iter().sum::<f64>();
-        let steps = 384;
+        let steps = crate::sim_tick::seconds(6);
         for _ in 0..steps {
             app.update();
         }
@@ -601,7 +601,10 @@ fn cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work() {
         ..force
     });
     let due = least.work / (pressing * advance * dt);
-    assert!(due > 8.0, "fixture: the work takes several ticks, {due}");
+    assert!(
+        due > 1.0,
+        "fixture: work must span more than one integration interval, {due}"
+    );
     let mut ticks = 0.0;
     while app.world().resource::<BoundAccount>().freed.is_empty() {
         app.update();

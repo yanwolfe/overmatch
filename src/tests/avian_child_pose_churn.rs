@@ -17,8 +17,6 @@
 //! The poses, box dimensions and update counts below are fixture data: any off-origin, turned pose
 //! and any count of settling and observed updates exercise the same invariants.
 
-use std::time::Duration;
-
 use avian3d::prelude::*;
 use bevy::ecs::change_detection::Tick;
 use bevy::ecs::entity_disabling::Disabled;
@@ -29,8 +27,8 @@ use bevy::time::TimeUpdateStrategy;
 
 use crate::avian_ext::child_poses::{ReenabledPlugin, place_child_colliders};
 
-/// Avian's default plugins and the game's half of the fork, one 64 Hz step per `update`: the manual
-/// clock advances 15 625 µs per update, DERIVED as 1 s / 64. Contact recycling is off, as the game
+/// Avian's default plugins and the game's half of the fork, one owner timestep per `update`: the manual
+/// clock advances one owner timestep per update. Contact recycling is off, as the game
 /// composes physics (`net::physics`): a recycled pair keeps last step's contacts and skips the
 /// narrow phase's matching, cache and hooks.
 pub(super) fn physics_app() -> App {
@@ -52,9 +50,13 @@ pub(super) fn physics_app_on(mut app: App) -> App {
         ..default()
     })
     .init_asset::<Mesh>()
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-        15_625,
-    )));
+    .insert_resource(Time::<Fixed>::from_duration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ))
+    .insert_resource(SubstepCount(crate::sim_tick::SIM_STEP.substeps.get()))
+    .insert_resource(TimeUpdateStrategy::ManualDuration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ));
     crate::headless_test::finish_plugins(&mut app);
     app
 }
@@ -344,10 +346,10 @@ fn the_physics_step_carries_a_child_re_enabled_frames_before_the_next_step() {
     app.world_mut().entity_mut(child).insert(Disabled);
     app.world_mut().get_mut::<Position>(body).expect("pose").0 += Vec3::X;
     app.update();
-    // DERIVED: a quarter of the 64 Hz step, 15 625 us / 4.
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
-        3_906_250,
-    )))
+    // DERIVED: a quarter of the simulation owner's step.
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(
+        crate::sim_tick::SIM_STEP.timestep / 4,
+    ))
     .init_resource::<Steps>()
     .init_resource::<Enable>()
     .add_systems(FixedPostUpdate, |mut steps: ResMut<Steps>| steps.0 += 1)

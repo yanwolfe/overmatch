@@ -15,7 +15,7 @@ Conditions (default `pile flat rubble rubble flat pile`: each twice, as a palind
 linear in time cancels from each condition's mean). Each runs a fresh local server and one
 scripted client (`net::harness`), whose tank is the only one:
   pile    spawns --runup-m short of the map's `house_0001` on the heading of
-          `scripts/perf/ram.json`, holds full throttle for --throttle-ticks, brakes to a stop and
+          `scripts/perf/ram.json`, holds full throttle for --throttle-s, brakes to a stop and
           then has no demand (`Drive::Park`): it rams the house and parks in its rubble;
   flat    spawns on flat ground (--flat-pose, a patch of 20 cm relief over 40 m on the shipped
           heightmap) and never drives (`Drive::Idle`);
@@ -29,7 +29,7 @@ fixed tick from combat admission, with its stage and phase wall times, Avian's s
 the production work counts. Outside a rubble run its one event names a construction far from both
 spawns, at a time the run never reaches, so it fells nothing. The window is the trace's ticks
 whose `elapsed_s` lies in [lead + --settle-s, lead + --settle-s + --park-s], where lead is the
-throttle's end (the harness's lead-in, `RUN_LEAD`, plus --throttle-ticks, at the fixed tick) and
+throttle's end (the harness's lead-in, `RUN_LEAD`, plus --throttle-s, at the fixed tick) and
 --settle-s covers the braking; every condition uses the same window. `tick_us` includes the
 contact census leaf the trace adds (`contact_census_us`); `net_us` subtracts it. The collector runs outside `tick_us`.
 
@@ -60,14 +60,18 @@ import json
 import math
 import os
 from pathlib import Path
+
+import sys
 import signal
 import socket
 import statistics
 import subprocess
-import sys
 import time
 
-from collapse import run_lead_ticks, tick_seconds
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import positive as finite_positive
+
+from collapse import run_lead_seconds
 
 ROOT = Path(__file__).resolve().parents[2]
 # The server binds this host on the game's fixed port (src/net/client.rs, SERVER_PORT).
@@ -202,7 +206,12 @@ def traces(path):
                     or "awake_bodies" not in load:
                 raise Refused(f"{where}: the record is not an object carrying a trace with ticks "
                               f"and awake_bodies; {REBUILD}")
-            yield where, load
+            budget_us = record.get("budget_us")
+            try:
+                finite_positive(budget_us, "budget_us")
+            except ValueError as error:
+                raise Refused(f"{where}: missing positive timestep budget_us metadata; {REBUILD}") from error
+            yield where, dict(load, timestep_s=budget_us / 1e6)
 
 
 # The repair for a trace of another shape: the server and this script come from different checkouts.
@@ -262,15 +271,14 @@ def run(args, name, condition, pose, out):
 
 
 def measure(args, name, condition, pose, out, record):
-    drive = f"Park(throttle_ticks: {args.throttle_ticks}, hold_m_s: Full)" if condition == "pile" else "Idle"
+    drive = f"Park(throttle_s: {args.throttle_s}, hold_m_s: Full)" if condition == "pile" else "Idle"
     (at, rot) = pose
-    dt = tick_seconds()
-    lead_s = (run_lead_ticks() + args.throttle_ticks) * dt
+    lead_s = run_lead_seconds() + args.throttle_s
     start_s = lead_s + args.settle_s
     end_s = start_s + args.park_s
     script = out / f"{name}.harness.ron"
     script.write_text(
-        f"(ticks: {int((end_s + 60) / dt)}, drive: {drive}, "
+        f"(duration_s: {end_s + 60}, drive: {drive}, "
         f"spawn_poses: [(at: ({at[0]:.3f}, {at[1]:.3f}), "
         f"rot: ({rot[0]:.6f}, {rot[1]:.6f}, {rot[2]:.6f}, {rot[3]:.6f}))])\n")
     base = dict(local_env(), OVERMATCH_HARNESS=str(script))
@@ -332,7 +340,11 @@ def measure(args, name, condition, pose, out, record):
     if "invalid" in record:
         return record, []
     rows, flats, awake_bodies, settled = [], [], [], None
+    timestep_s = None
     for where, load in traces(server_log):
+        if timestep_s is not None and timestep_s != load["timestep_s"]:
+            raise Refused("timing metadata changed within the capture")
+        timestep_s = load["timestep_s"]
         in_window = False
         for row in load["ticks"]:
             cells = admit(row, where)
@@ -351,7 +363,9 @@ def measure(args, name, condition, pose, out, record):
     record["loadavg_after"] = os.getloadavg()
     record["awake_bodies_per_line"] = awake_bodies
     record["window"] = describe(flats)
-    expected = args.park_s / dt
+    if timestep_s is None:
+        raise Refused("missing timing metadata")
+    expected = args.park_s / timestep_s
     if settled is None:
         raise Refused(f"{server_log}: the settle span [{lead_s}, {start_s}) s holds no tick")
     lifted, lift_ns = (settled[k] for k in PIECE_LIFT)
@@ -412,7 +426,7 @@ def main():
     parser.add_argument("conditions", nargs="*",
                         default=["pile", "flat", "rubble", "rubble", "flat", "pile"])
     parser.add_argument("--runup-m", type=positive(float), default=30.0)
-    parser.add_argument("--throttle-ticks", type=positive(int), default=640)
+    parser.add_argument("--throttle-s", type=positive(float), default=10.0)
     parser.add_argument("--flat-pose", type=float, nargs=2, default=(680.0, -520.0),
                         metavar=("X", "Z"))
     parser.add_argument("--fell-at-s", type=positive(float), default=1.0)

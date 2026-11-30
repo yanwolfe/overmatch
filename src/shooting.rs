@@ -108,7 +108,6 @@ pub fn plugin(app: &mut App) {
     // `SimPhase` owns the cross-feature order: driving samples tick-start velocity before this
     // impulse changes it, then recoil integrates the new kick in the same tick.
     app.init_resource::<crate::WeaponClock>()
-        .add_systems(Startup, check_weapon_timestep)
         .add_systems(
             FixedLast,
             advance_weapon_clock
@@ -130,11 +129,6 @@ pub fn plugin(app: &mut App) {
             )
                 .in_set(GameplaySet),
         );
-}
-
-/// The composition must run at the timestep used by the asset duration parser, before play.
-fn check_weapon_timestep(time: Res<Time<Fixed>>) {
-    crate::sim_tick::assert_sim_timestep(time.timestep());
 }
 
 /// Advance the local-only fallback clock after a completed fixed tick. Network compositions
@@ -585,18 +579,18 @@ mod tests {
         )
     }
 
-    /// The belt-fed test cycle at 64 Hz (DERIVED): 600 rpm's 0.1 s cyclic interval rounded up to
-    /// 7 ticks, a 2-round belt, a 1 s swap.
+    use std::time::Duration;
+
+    const CYCLIC: TickSpan = TickSpan::duration(Duration::from_millis(100));
+    const SWAP: TickSpan = TickSpan::duration(Duration::from_secs(1));
+    const RELOAD: TickSpan = TickSpan::duration(Duration::from_millis(500));
     const MG_CYCLE: FireCycle = FireCycle::Automatic {
-        cyclic: TickSpan::of(7),
+        cyclic: CYCLIC,
         belt_size: 2,
-        swap: TickSpan::of(64),
+        swap: SWAP,
         tracer_every: 5,
     };
-    /// A 0.5 s reload at 64 Hz (DERIVED).
-    const MAIN_GUN_CYCLE: FireCycle = FireCycle::Single {
-        reload: TickSpan::of(32),
-    };
+    const MAIN_GUN_CYCLE: FireCycle = FireCycle::Single { reload: RELOAD };
 
     fn at(raw: u32) -> SimTick {
         SimTick::new(raw)
@@ -775,19 +769,6 @@ mod tests {
             app.world().resource::<crate::WeaponClock>().0,
             app.world().resource::<crate::ShotClock>().0
         );
-    }
-
-    /// The game's damage model: weapon eligibility assumes the asset parser's timestep.
-    /// Even an unarmed composition must refuse a mismatch at startup, before play.
-    #[test]
-    #[should_panic(expected = "every composition runs the fixed loop at the default timestep")]
-    fn a_nonstandard_weapon_timestep_is_refused_before_play() {
-        let mut app = App::new();
-        // FIXTURE DATA: a nondefault fixed rate, with a startup schedule even without the gate.
-        app.insert_resource(Time::<Fixed>::from_hz(60.0))
-            .init_schedule(Startup);
-        plugin(&mut app);
-        app.world_mut().run_schedule(Startup);
     }
 
     /// The game's damage model: deadline arming, crew-work pause/resume and the offline clock
@@ -1012,9 +993,9 @@ mod tests {
 
     fn test_world() -> World {
         let mut world = World::new();
-        let mut fixed = Time::<Fixed>::default();
-        fixed.set_timestep_hz(64.0);
-        world.insert_resource(fixed);
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         world.insert_resource(crate::WeaponClock(crate::sim_tick::SimTick::new(0)));
         world
     }
@@ -1080,7 +1061,7 @@ mod tests {
         plugin(&mut app);
         app.world_mut()
             .resource_mut::<Time<Fixed>>()
-            .set_timestep_hz(64.0);
+            .set_timestep(crate::sim_tick::SIM_STEP.timestep);
         app
     }
 
@@ -1242,8 +1223,8 @@ mod tests {
         assert_eq!((s.rounds_fired, gate.belt_remaining), (1, 1));
         assert_eq!(
             gate.ready_tick(),
-            Some(crate::sim_tick::SimTick::new(7)),
-            "0.1 s quantizes up to 7 ticks"
+            Some(crate::sim_tick::SimTick::new(CYCLIC.raw())),
+            "the mechanism interval quantizes at the owner"
         );
 
         // Held trigger inside the cyclic interval: no shot.
@@ -1252,15 +1233,15 @@ mod tests {
 
         // Interval elapses; round 2 empties the belt — the swap starts AUTOMATICALLY (timer
         // becomes belt_swap_secs, not the cyclic interval).
-        advance(&mut world, 7);
+        advance(&mut world, CYCLIC.raw());
         world.run_system_once(fire).unwrap();
         let s = weapon_state(&mut world, root);
         let gate = gate_state(&world, root);
         assert_eq!((s.rounds_fired, gate.belt_remaining), (2, 0));
         assert_eq!(
             gate.ready_tick(),
-            Some(crate::sim_tick::SimTick::new(71)),
-            "dry belt arms a 64-tick swap"
+            Some(crate::sim_tick::SimTick::new(CYCLIC.raw() + SWAP.raw())),
+            "dry belt arms the cycle's swap span"
         );
 
         // Dry belt blocks fire mid-swap.
@@ -1268,15 +1249,18 @@ mod tests {
         assert_eq!(weapon_state(&mut world, root).rounds_fired, 2);
 
         // Half the swap: still dry, still blocked.
-        advance(&mut world, 32);
+        advance(&mut world, RELOAD.raw());
         let gate = gate_state(&world, root);
         assert_eq!(gate.belt_remaining, 0);
-        assert_eq!(gate.remaining_ticks(at(39)), 32);
+        assert_eq!(
+            gate.remaining_ticks(at(CYCLIC.raw() + RELOAD.raw())),
+            SWAP.raw() - RELOAD.raw()
+        );
         world.run_system_once(fire).unwrap();
         assert_eq!(weapon_state(&mut world, root).rounds_fired, 2);
 
         // Swap completes: the belt refills to belt_size and fire resumes.
-        advance(&mut world, 32);
+        advance(&mut world, RELOAD.raw());
         let gate = gate_state(&world, root);
         assert_eq!(gate.belt_remaining, 2, "completed swap refills the belt");
         assert_eq!(gate.ready_tick(), None);
@@ -1290,7 +1274,7 @@ mod tests {
 
     /// The game's damage model: only belt-swap work uses loader competence; the mechanical
     /// cyclic interval stays fixed. A switch-only swap or scaled cyclic timer fails here.
-    /// Fixture: the two-round automatic rig, seven cyclic ticks, 64 base swap ticks.
+    /// Fixture: the two-round automatic rig, a 0.1 s mechanism interval and a 1 s swap.
     #[test]
     fn a_backfilled_loader_swaps_belts_at_its_competence() {
         let mut world = test_world();
@@ -1299,14 +1283,17 @@ mod tests {
             home: CrewStation::Driver,
         });
         world.run_system_once(fire).unwrap();
-        assert_eq!(gate_state(&world, root).ready_tick(), Some(at(7)));
-        advance(&mut world, 7);
-        world.run_system_once(fire).unwrap();
-        let rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
-        let swap_ticks = (64.0_f64 / f64::from(rate)).ceil() as u32;
         assert_eq!(
             gate_state(&world, root).ready_tick(),
-            Some(at(7 + swap_ticks))
+            Some(at(CYCLIC.raw()))
+        );
+        advance(&mut world, CYCLIC.raw());
+        world.run_system_once(fire).unwrap();
+        let rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
+        let swap_ticks = (f64::from(SWAP.raw()) / f64::from(rate)).ceil() as u32;
+        assert_eq!(
+            gate_state(&world, root).ready_tick(),
+            Some(at(CYCLIC.raw() + swap_ticks))
         );
         assert_eq!(gate_state(&world, root).belt_remaining, 0);
         advance(&mut world, swap_ticks - 1);
@@ -1325,12 +1312,12 @@ mod tests {
         world.run_system_once(fire).unwrap();
         assert_eq!(weapon_state(&mut world, root).rounds_fired, 1);
         let mut expected = WeaponGateState::default();
-        expected.arm_load(at(0), TickSpan::of(32), 1.0);
+        expected.arm_load(at(0), RELOAD, 1.0);
         assert_eq!(gate_state(&world, root), expected);
 
         world.run_system_once(fire).unwrap();
         assert_eq!(weapon_state(&mut world, root).rounds_fired, 1);
-        advance(&mut world, 32);
+        advance(&mut world, RELOAD.raw());
         assert_eq!(gate_state(&world, root).ready_tick(), None);
         world.run_system_once(fire).unwrap();
         assert_eq!(weapon_state(&mut world, root).rounds_fired, 2);
@@ -1356,7 +1343,7 @@ mod tests {
             .load = vec![crate::damage::Group::Single(crate::damage::Part::Loader)];
         world.run_system_once(fire).unwrap();
         let rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
-        let expected = (32.0_f64 / f64::from(rate)).ceil() as u32;
+        let expected = (f64::from(RELOAD.raw()) / f64::from(rate)).ceil() as u32;
         assert_eq!(gate_state(&world, root).ready_tick(), Some(at(expected)));
         advance(&mut world, expected - 1);
         assert!(!gate_state(&world, root).is_ready());
@@ -1482,28 +1469,41 @@ mod tests {
             .single_mut(&mut world)
             .unwrap()
             .load = vec![crate::damage::Group::Single(crate::damage::Part::Loader)];
+        let native_work = crate::sim_tick::ticks(Duration::from_millis(125));
+        let foreign_work = 4;
+        let paused = crate::sim_tick::ticks(Duration::from_millis(150));
+        let foreign_rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
         world.run_system_once(fire).unwrap();
-        advance(&mut world, 8);
+        advance(&mut world, native_work);
         world.entity_mut(loader).insert(Crewman {
             home: CrewStation::Driver,
         });
         world.run_system_once(tick_weapon_gate).unwrap();
         let deadline = gate_state(&world, root).ready_tick().unwrap();
-        assert_eq!(deadline, at(48));
-        advance(&mut world, 4);
+        let remaining =
+            (f64::from(RELOAD.raw() - native_work) / f64::from(foreign_rate)).ceil() as u32;
+        assert_eq!(deadline, at(native_work + remaining));
+        advance(&mut world, foreign_work);
         assert_eq!(gate_state(&world, root).ready_tick(), Some(deadline));
         world.entity_mut(loader).insert(Dead);
         world.run_system_once(tick_weapon_gate).unwrap();
         let frozen = gate_state(&world, root);
-        advance(&mut world, 10);
+        advance(&mut world, paused);
         assert_eq!(gate_state(&world, root), frozen);
         world.entity_mut(loader).remove::<Dead>().insert(Crewman {
             home: CrewStation::Loader,
         });
         world.run_system_once(tick_weapon_gate).unwrap();
-        // DERIVED: ceil(36 remaining ticks × foreign competence) = 22 native ticks.
-        assert_eq!(gate_state(&world, root).ready_tick(), Some(at(44)));
-        advance(&mut world, 21);
+        // DERIVED from work done at each rate; the final ceiling owes at most one tick.
+        let remaining = (f64::from(RELOAD.raw() - native_work)
+            - f64::from(foreign_work) * f64::from(foreign_rate))
+        .ceil() as u32;
+        let now = native_work + foreign_work + paused;
+        assert_eq!(
+            gate_state(&world, root).ready_tick(),
+            Some(at(now + remaining))
+        );
+        advance(&mut world, remaining - 1);
         assert!(!gate_state(&world, root).is_ready());
         advance(&mut world, 1);
         assert!(gate_state(&world, root).is_ready());
@@ -1555,21 +1555,24 @@ mod tests {
         app.world_mut().run_schedule(FixedLast);
         assert_eq!(
             gate_state(app.world(), root).ready_tick(),
-            Some(crate::sim_tick::SimTick::new(32))
+            Some(crate::sim_tick::SimTick::new(RELOAD.raw()))
         );
-        assert_frozen(app, root, 1, 64, 1, "reload");
+        assert_frozen(app, root, 1, SWAP.raw(), 1, "reload");
 
         let mut app = pause_test_app();
         let (root, _) = spawn_mg_rig(app.world_mut(), Vec::new());
         app.world_mut().run_schedule(FixedUpdate);
-        for _ in 0..7 {
+        for _ in 0..CYCLIC.raw() {
             app.world_mut().run_schedule(FixedLast);
             app.world_mut().run_schedule(FixedUpdate);
         }
         let gate = gate_state(app.world(), root);
         assert_eq!(gate.belt_remaining, 0);
-        assert_eq!(gate.ready_tick(), Some(crate::sim_tick::SimTick::new(71)));
-        assert_frozen(app, root, 7, 128, 2, "belt-swap");
+        assert_eq!(
+            gate.ready_tick(),
+            Some(crate::sim_tick::SimTick::new(CYCLIC.raw() + SWAP.raw()))
+        );
+        assert_frozen(app, root, CYCLIC.raw(), SWAP.raw() * 2, 2, "belt-swap");
     }
 
     /// The crew-gate split the redesign exists for: the CYCLIC interval ticks with the gun crew
@@ -1587,7 +1590,7 @@ mod tests {
         // Round 1 fires, and the cyclic interval ticks out DESPITE the dead loader.
         world.run_system_once(fire).unwrap();
         assert_eq!(gate_state(&world, root).belt_remaining, 1);
-        advance(&mut world, 7);
+        advance(&mut world, CYCLIC.raw());
         assert_eq!(
             gate_state(&world, root).ready_tick(),
             None,
@@ -1599,14 +1602,17 @@ mod tests {
         let s = weapon_state(&mut world, root);
         let gate = gate_state(&world, root);
         assert_eq!((s.rounds_fired, gate.belt_remaining), (2, 0));
-        assert_eq!(gate.ready_tick(), Some(crate::sim_tick::SimTick::new(71)));
+        assert_eq!(
+            gate.ready_tick(),
+            Some(crate::sim_tick::SimTick::new(CYCLIC.raw() + SWAP.raw()))
+        );
 
         // …and FREEZES: dead gun crew = no swap, however long we wait, and no fire.
         advance(&mut world, 1);
         let paused_gate = gate_state(&world, root);
         assert_eq!(
             paused_gate.paused_at_tick(),
-            Some(crate::sim_tick::SimTick::new(7))
+            Some(crate::sim_tick::SimTick::new(CYCLIC.raw()))
         );
         advance(&mut world, 255);
         let gate = gate_state(&world, root);
@@ -1615,9 +1621,9 @@ mod tests {
             "the replicated gate stays byte-identical throughout a crew-work pause"
         );
         assert_eq!(
-            gate.remaining_ticks(at(263)),
-            64,
-            "dead crew freezes the swap deadline"
+            gate.remaining_ticks(at(CYCLIC.raw() + 256)),
+            SWAP.raw(),
+            "out-of-action stations freeze the swap deadline"
         );
         assert_eq!(gate.belt_remaining, 0, "no refill while the swap is frozen");
         world.run_system_once(fire).unwrap();
@@ -1625,8 +1631,8 @@ mod tests {
 
         // Revive the loader (slice-2 backfill shape): the swap resumes, completes, fire returns.
         world.entity_mut(loader).remove::<Dead>();
-        // The first eligible tick resumes the frozen interval, then all 64 work ticks run.
-        advance(&mut world, 64);
+        // The first eligible tick resumes the frozen interval, then the full work span runs.
+        advance(&mut world, SWAP.raw());
         assert_eq!(gate_state(&world, root).belt_remaining, 0);
         advance(&mut world, 1);
         assert_eq!(
@@ -1806,13 +1812,13 @@ mod tests {
     /// barrel through it, and one that keeps the velocity at the stop leaves it moving there.
     #[test]
     fn rapid_kicks_never_carry_the_barrel_past_its_recoil_stop() {
-        // Fixture data: a stiff kick against a short stop, at the game's 64 Hz tick.
+        // Fixture data: a stiff kick against a short stop, at the simulation owner's tick.
         const KICK: f32 = 2.0;
         const STOP: f32 = 0.3;
         let rest = Vec3::new(0.0, 1.0, 2.0);
         let mut world = World::new();
         let mut time = Time::<()>::default();
-        time.advance_by(core::time::Duration::from_secs_f64(1.0 / 64.0));
+        time.advance_by(crate::sim_tick::SIM_STEP.timestep);
         world.insert_resource(time);
         let root = world
             .spawn(TankSim {

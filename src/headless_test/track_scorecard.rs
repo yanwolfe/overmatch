@@ -48,7 +48,7 @@ use crate::track::terrain::TrackField;
 /// Fixture: 513 samples over 750 m, so a cell is the shipped grid's 1500 m / 1024.
 const CARD_SAMPLES: usize = 513;
 const CARD_WORLD_M: f32 = 750.0;
-const DT: f32 = 1.0 / FIXED_TICKS_PER_SECOND as f32;
+const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 const TICKS: usize = FIXED_TICKS_PER_SECOND;
 /// The shipped material the card's static fixtures and pieces are made of.
 const FIXTURE_SUBSTANCE: &str = "Brick";

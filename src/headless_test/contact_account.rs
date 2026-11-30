@@ -244,14 +244,22 @@ fn contact_account_closes_momentum() {
     let gravity = app.world().resource::<Gravity>().0;
     let resting = |app: &App| app.world().get::<Sleeping>(tank).is_some();
     let mut max_error = 0.0_f32;
-    for tick in 0..256 {
+    for tick in 0..crate::sim_tick::seconds(4) {
         let before = app.world().get::<LinearVelocity>(tank).unwrap().0;
         let rested = resting(&app);
         drive_tick(
             &mut app,
             tank,
-            if tick < 64 { 0.0 } else { 1.0 },
-            if tick < 128 { 0.0 } else { 1.0 },
+            if tick < crate::sim_tick::seconds(1) {
+                0.0
+            } else {
+                1.0
+            },
+            if tick < crate::sim_tick::seconds(2) {
+                0.0
+            } else {
+                1.0
+            },
         );
         let after = app.world().get::<LinearVelocity>(tank).unwrap().0;
         if rested && resting(&app) {

@@ -26,11 +26,6 @@ pub(crate) use advance::{DriveState, DriveTick, Orders};
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::TransmissionProbe;
 
-/// Construction countdowns use the shared simulation clock.
-fn fixed_step_s() -> f32 {
-    crate::sim_tick::sim_timestep().as_secs_f32()
-}
-
 /// StandIn: the slip guard substitutes for the missing over-rev engine outcome. Its width
 /// can set descent speed; the owner must choose that outcome before this guard is replaced.
 pub(crate) fn overrev_margin_rpm() -> f32 {
@@ -138,7 +133,8 @@ fn driver_actuation() -> &'static DriverActuation {
         assert!(
             data.reversal_hold_s.value.is_finite()
                 && data.reversal_hold_s.value > 0.0
-                && data.reversal_hold_s.value * (1.0 / fixed_step_s()) <= f32::from(u8::MAX)
+                && data.reversal_hold_s.value * (1.0 / crate::sim_tick::SIM_STEP.dt())
+                    <= f32::from(u8::MAX)
                 && matches!(
                     data.reversal_hold_s.label,
                     crate::provenance::Provenance::Taste(_)
@@ -394,7 +390,7 @@ impl TransmissionParams {
         }
 
         // The rounded countdown must fit its u8 state field.
-        let shift_ticks = Some(a.shift_secs * (1.0 / fixed_step_s()))
+        let shift_ticks = Some(a.shift_secs * (1.0 / crate::sim_tick::SIM_STEP.dt()))
             .filter(|ticks| ticks.is_finite() && ticks.round() <= f32::from(u8::MAX))
             .and_then(|ticks| NonZeroU8::new(ticks.round() as u8))
             .ok_or_else(|| -> BevyError {
@@ -652,7 +648,7 @@ impl TransmissionParams {
         let loss_cut_slope = f64::from(engine_drag(self, cut_end * RPM_TO_RAD).abs())
             / f64::from(engine_control().governor_cut_rpm.value);
         let minimum_inertia = ((slope + loss_cut_slope).max(idle_slope) + drag_slope)
-            / (f64::from(1.0 / fixed_step_s()) * f64::from(RPM_TO_RAD));
+            / (f64::from(1.0 / crate::sim_tick::SIM_STEP.dt()) * f64::from(RPM_TO_RAD));
         if !minimum_inertia.is_finite() || f64::from(self.engine_inertia) < minimum_inertia {
             return Err("engine.inertia_kgm2 / torque_curve: fixed-tick torque slope is unresolved (torque_curve with governor_cut_rpm, idle_catch_droop_rpm and motoring drag); correct the curve or crank inertia from construction data, widen the named assets/driving/engine.ron control widths, or increase solver tick resolution".into());
         }
@@ -683,7 +679,7 @@ impl TransmissionParams {
         }
         // Full net torque bounds positive crank acceleration; a free tick can add T_peak*dt/J.
         let free_bound = (self.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
-            + self.peak_torque_nm / self.engine_inertia / (1.0 / fixed_step_s());
+            + self.peak_torque_nm / self.engine_inertia / (1.0 / crate::sim_tick::SIM_STEP.dt());
         let energy_bound = 0.5 * self.engine_inertia * free_bound * free_bound;
         if !energy_bound.is_finite() || energy_bound <= 0.0 {
             return Err(fail(
@@ -850,7 +846,7 @@ impl TransmissionParams {
         self.engine_inertia
             * (self.engine.crank_limit_rpm + overrev_margin_rpm())
             * RPM_TO_RAD
-            * (1.0 / fixed_step_s())
+            * (1.0 / crate::sim_tick::SIM_STEP.dt())
     }
 
     /// [`Self::roundoff_torque_scale`] at the belt, through the largest admitted crank-to-belt
@@ -1347,7 +1343,7 @@ pub(super) fn candidate_pull(
         reactions: [load * 0.5; 2],
         reaction_slopes: [0.0; 2],
         sensed: None,
-        dt: fixed_step_s(),
+        dt: crate::sim_tick::SIM_STEP.dt(),
     };
     let controls = Controls {
         input,

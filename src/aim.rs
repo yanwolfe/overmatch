@@ -743,12 +743,9 @@ pub(crate) mod tests {
     }
 
     /// Fixture: fixed integration step, seconds.
-    const TICK: f32 = 1.0 / 64.0;
-    /// Fixture gap, ticks: a synthetic three-tick uplink plus
-    /// authoring frame, without prediction (ADR-0037). Sim code cannot import netcode
-    /// (`src/net/tests/net_boundary.rs`); this copy only sets test stress, never an assertion's
-    /// expected answer, so drift cannot falsely pass a law.
-    const DELIVERY_TICKS: usize = 3 + 1;
+    const TICK: f32 = crate::sim_tick::SIM_STEP.dt();
+    /// Fixture: three ticks of uplink and one authoring frame without prediction (ADR-0037).
+    const DELIVERY_TICKS: usize = 4;
     /// Fixture hand rates: aiming tests exercise transport and reference frames, independently of engine power.
     const YAW_SPEED: f32 = 34.0;
     const PITCH_SPEED: f32 = 23.0;

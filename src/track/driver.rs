@@ -705,7 +705,7 @@ mod tests {
     /// Fixture: a 40 t point hull at the shipped tick, a 20-tick cut from tick 60, and a push of
     /// 45 kN before it and 60 kN after.
     const MASS: f32 = 40_000.0;
-    const DT: f32 = 1.0 / 64.0;
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
     const CUT: NonZeroU8 = NonZeroU8::new(20).expect("a fixture cut of twenty ticks");
     const CUT_START: usize = 60;
     /// Fixture: the hull's forward axis.
@@ -1671,7 +1671,7 @@ mod tests {
             let mut pushed = [0.0_f32; 2];
             let mut gears = vec![state.gear];
             // Fixture: ten seconds for every step down.
-            for _ in 0..64 * 10 {
+            for _ in 0..crate::sim_tick::seconds(10) {
                 let mut inp = input(1.0, 0.0, [0.0; 2], pushed);
                 let hard = pushed.map(|push| {
                     Some(HardReaction {
@@ -1752,7 +1752,7 @@ mod tests {
             };
             let mut speed = speed_at(top, governed);
             let mut gears = vec![top];
-            for tick in 0..64 * 60 {
+            for tick in 0..crate::sim_tick::seconds(60) {
                 let mut inp = driver_input(speed, load, 1.0);
                 // Each belt meets half the load and carries half the hull, which moves with it.
                 inp.reactions = [0.5 * load; 2];

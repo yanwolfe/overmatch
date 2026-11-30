@@ -51,7 +51,7 @@ class CollapseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "frames.jsonl"
             for step, healthy in [(0.01, True), (0.04, False)]:
-                path.write_text("".join(json.dumps(dict(t=i * step, frame_ms=step * 1000)) + "\n"
+                path.write_text(json.dumps(dict(k="meta", tick_hz=64)) + "\n" + "".join(json.dumps(dict(t=i * step, frame_ms=step * 1000)) + "\n"
                                         for i in range(int(10 / step))))
                 counts = collapse.client_frames(log, path, 10)
                 self.assertEqual(counts["keeping_up"], healthy)
@@ -66,7 +66,7 @@ class CollapseTests(unittest.TestCase):
         log = "client: connected (entity fixture)\nharness: released frame_s=0.000\n"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "frames.jsonl"
-            path.write_text("".join(json.dumps(dict(t=burst / 5 + i / 1000,
+            path.write_text(json.dumps(dict(k="meta", tick_hz=64)) + "\n" + "".join(json.dumps(dict(t=burst / 5 + i / 1000,
                 frame_ms=181 if i == 0 else 1)) + "\n" for burst in range(50) for i in range(20)))
             self.assertFalse(collapse.client_frames(log, path, 10)["keeping_up"])
 
@@ -175,7 +175,7 @@ class CollapseTests(unittest.TestCase):
             kwargs["stdout"].write("client: connected (entity fixture)\nharness: released frame_s=0.000\n")
             frame_path = Path(kwargs["env"]["SPIKE_FRAME_COST"])
             frame_hz = 25 if unfair == "client" else 100
-            frame_path.with_name(frame_path.stem + ".client.jsonl").write_text("".join(
+            frame_path.with_name(frame_path.stem + ".client.jsonl").write_text(json.dumps(dict(k="meta", tick_hz=64)) + "\n" + "".join(
                 json.dumps(dict(t=i / frame_hz, frame_ms=1000 / frame_hz)) + "\n"
                 for i in range(3 * frame_hz + 1)))
             kwargs["stdout"].flush()

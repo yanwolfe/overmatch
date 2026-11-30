@@ -745,7 +745,7 @@ mod tests {
     use super::*;
     use crate::net::compatibility::Compatibility;
     use crate::net::matchmaking::{ServerGone, printable};
-    use crate::net::test_harness::{TICK, base_app, finish, free_port, lock_real_udp_test};
+    use crate::net::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 
     fn contract(name: &str) -> serde_json::Value {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1539,13 +1539,15 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .add_message::<AppExit>()
             .init_resource::<JoinAdmission>()
-            .insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                crate::sim_tick::SIM_STEP.timestep,
+            ))
             .insert_resource(HostingLink {
                 shared: shared.clone(),
                 control,
                 listening: true,
                 // Fixture timeout: expires well before the fixture combat's deadline.
-                empty: EmptyTimer::new(TICK),
+                empty: EmptyTimer::new(crate::sim_tick::SIM_STEP.timestep),
             })
             .add_systems(Update, track_players);
         let battle = app.world_mut().spawn(BattleState::combat_fixture()).id();
@@ -1572,7 +1574,7 @@ mod tests {
     fn capped_server(port: u16, config: &HostedConfig) -> App {
         let mut app = base_app();
         app.add_plugins(ServerPlugins {
-            tick_duration: TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         crate::net::protocol::plugin(&mut app);
         let admission = JoinAdmission::default();
@@ -1596,9 +1598,11 @@ mod tests {
     /// A client whose token states `record`, through the shipped link constructor.
     fn client_stating(port: u16, client_id: u64, key: [u8; 32], record: Compatibility) -> App {
         let mut app = base_app();
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         app.add_plugins(ClientPlugins {
-            tick_duration: TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         crate::net::protocol::plugin(&mut app);
         let server_addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
@@ -1701,7 +1705,7 @@ mod tests {
         let mut server = capped_server(port, &config);
         let mode =
             crate::net::battle_mode::BattleMode::parse(include_str!("fixtures/battle-short.ron"));
-        crate::net::server::install_battle(&mut server, mode, TICK);
+        crate::net::server::install_battle(&mut server, mode);
         server.add_observer(crate::net::server::attach_replication_sender);
         let shared = Arc::new(Shared::default());
         let (control, _receiver) = mpsc::channel();

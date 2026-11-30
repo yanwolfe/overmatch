@@ -1,3 +1,5 @@
+const DT: f32 = crate::sim_tick::SIM_STEP.dt();
+
 use super::super::drive::DriveAxes;
 use super::super::drive_fixture::{step, *};
 use super::super::driver::Sensed;
@@ -55,7 +57,7 @@ fn readout_reports_crank_state() {
         ..fresh(&tp)
     };
     let mut rep = TransmissionReport::default();
-    for _ in 0..64 {
+    for _ in 0..crate::sim_tick::seconds(1) {
         rep = step(
             &fp,
             &tp,
@@ -81,7 +83,7 @@ fn readout_reports_crank_state() {
         launch: LaunchState::Locked,
         ..fresh(&tp)
     };
-    for _ in 0..64 {
+    for _ in 0..crate::sim_tick::seconds(1) {
         step(
             &fp,
             &tp,
@@ -178,7 +180,7 @@ fn steer_release_arrests_pivot() {
     let mut speeds = [0.0f32; 2];
     // Spin up a standstill pivot (zero reactions — the worst case: nothing external
     // ever damps the belts).
-    for _ in 0..64 {
+    for _ in 0..crate::sim_tick::seconds(1) {
         let rep = step(&fp, &tp, &mut st, &input(0.0, 1.0, speeds, [0.0, 0.0]));
         speeds = rep.next_speeds;
     }
@@ -246,7 +248,7 @@ fn l600_constraint_holds_geared_ratio() {
     let mut st = fresh(&tp);
     let mut speeds = [0.0f32; 2];
     let mut last = TransmissionReport::default();
-    for _ in 0..400 {
+    for _ in 0..crate::sim_tick::seconds(6) {
         let inp = felt_at_rest(input(0.5, 1.0, speeds, [0.0, 0.0]));
         last = step(&fp, &tp, &mut st, &inp);
         speeds = last.next_speeds;
@@ -452,7 +454,7 @@ fn parking_brake_stays_saturated_past_breach() {
     let r_breach = tp.brake_static_factor * tp.brake_capacity_n + breach_margin;
     let mut speeds = [0.0f32; 2];
     let mut last = TransmissionReport::default();
-    for _ in 0..30 {
+    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(500)) {
         let inp = input(0.0, 0.0, speeds, [r_breach, r_breach]);
         last = step(&fp, &tp, &mut st, &inp);
         assert!(!last.driving, "released clutch cannot supply drive");
@@ -521,7 +523,7 @@ fn coast_drag_reaches_belt_through_coupling() {
     let g3 = tp.gears_fwd[2];
     let v = 1_300.0 * RPM_TO_RAD * tp.sprocket_radius / g3;
     let mut rep = TransmissionReport::default();
-    for _ in 0..32 {
+    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(500)) {
         rep = step(&fp, &tp, &mut st, &input(0.0, 0.0, [v, v], [0.0, 0.0]));
     }
     assert_eq!(st.gear, 3, "mid-band coast must not shift");
@@ -571,7 +573,7 @@ fn rev_match_across_upshift_is_continuous() {
         ..fresh(&tp)
     };
     // Warm to the locked geared point below the up band.
-    for _ in 0..32 {
+    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(500)) {
         step(
             &fp,
             &tp,
@@ -585,7 +587,7 @@ fn rev_match_across_upshift_is_continuous() {
     let mut window_end_gap = None;
     let mut ticks_since_window = 0u32;
     let mut rep = TransmissionReport::default();
-    for tick in 0..96 {
+    for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(1500)) {
         let inp = input(1.0, 0.0, [v_up, v_up], [0.0, 0.0]);
         let before = st.omega_e;
         rep = step(&fp, &tp, &mut st, &inp);
@@ -639,10 +641,10 @@ fn rev_match_across_upshift_is_continuous() {
 #[test]
 fn braking_never_teleports_crank_past_clutch_capacity() {
     let (fp, tp) = (lab_fp(), lab_tp());
-    let dt = 1.0 / 64.0;
+    let dt = DT;
     let mut st = fresh(&tp);
     // Warm to a locked coast in gear 1 at m = 1.0 (held speeds).
-    for _ in 0..32 {
+    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(500)) {
         step(&fp, &tp, &mut st, &input(0.0, 0.0, [1.0, 1.0], [0.0, 0.0]));
     }
     assert!(
@@ -656,7 +658,7 @@ fn braking_never_teleports_crank_past_clutch_capacity() {
     let drag_max = engine_drag(&tp, st.omega_e);
     let slew_bound = (tp.clutch_capacity + drag_max) * dt / tp.engine_inertia + 0.1;
     let mut speeds = [1.0f32, 1.0];
-    for tick in 0..64 {
+    for tick in 0..crate::sim_tick::seconds(1) {
         let m_pre = (speeds[0] + speeds[1]) / 2.0;
         if m_pre < 0.5 {
             break; // swap/declutch territory — the teleport window is over.
@@ -720,7 +722,7 @@ fn reduced_supply_pulls_away_and_retains_full_service_brakes() {
     let speeds = [1.0, 0.5, reduced.task_rate].map(|rate| {
         let mut state = fresh(&tp);
         let mut speeds = [0.0; 2];
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::seconds(1) {
             let mut full = felt_at_rest(input(1.0, 0.0, speeds, [0.0; 2]));
             full.supply.task_rate = rate;
             let report = step(&fp, &tp, &mut state, &full);
@@ -902,7 +904,7 @@ fn a_pivot_without_combustion_spends_only_stored_crank_energy() {
         };
         let mut previous = energy(st.omega_e, speeds);
         let mut pivoted = false;
-        for _ in 0..64 * 5 {
+        for _ in 0..crate::sim_tick::seconds(5) {
             if rpm > 0.0 && st.omega_e < tp.peak_torque_rpm * RPM_TO_RAD {
                 break; // Below the rev target the Driver may fuel again.
             }
@@ -950,7 +952,7 @@ fn all_drive_modes_without_combustion_conserve_total_kinetic_energy() {
                     + 0.5 * fp.inertia * (speeds[0].powi(2) + speeds[1].powi(2))
             };
             let mut previous = energy(st.omega_e, speeds);
-            for _ in 0..64 {
+            for _ in 0..crate::sim_tick::seconds(1) {
                 let mut inp = input(throttle, steer, speeds, [0.0; 2]);
                 inp.supply.engine_in_action = false;
                 inp.supply.task_rate = 0.0;
@@ -1310,7 +1312,7 @@ fn zero_rate_catch_cannot_sustain_lug_or_pivot() {
 
             inp.supply.task_rate = 0.0;
             let mut last = TransmissionReport::default();
-            for _ in 0..64 * 4 {
+            for _ in 0..crate::sim_tick::seconds(4) {
                 last = step(&fp, &tp, &mut st, &inp);
             }
             #[cfg(feature = "bitprobe")]
@@ -1379,13 +1381,13 @@ fn driver_full_pedal_walks_to_the_top_on_firm_ground() {
         let mut speeds = [0.0; 2];
         let mut changes = 0;
         let mut last = state.gear;
-        for tick in 0..64 * 120 {
+        for tick in 0..crate::sim_tick::seconds(120) {
             // Fixture: include acceleration, then a settled final second.
             let mut inp = driver_input(speeds[0], load, 1.0);
             inp.speeds = speeds;
             inp.reactions = [load * 0.5; 2];
             speeds = step(&fp, &tp, &mut state, &inp).next_speeds;
-            if tick >= 64 * 119 {
+            if tick >= crate::sim_tick::seconds(119) {
                 changes += usize::from(state.gear != last);
             }
             last = state.gear;
@@ -1491,7 +1493,7 @@ fn free_spinning_belts_change_no_gear() {
             ..fresh(&tp)
         };
         let mut speeds = [0.0; 2];
-        for _ in 0..64 * 10 {
+        for _ in 0..crate::sim_tick::seconds(10) {
             let inp = felt_free_at_rest(input(1.0, 0.0, speeds, [0.0; 2]));
             let report = step(&fp, &tp, &mut state, &inp);
             assert!(
@@ -1521,7 +1523,7 @@ fn overrun_slip_guard_bounds_crank_at_top_gear() {
         let mut inp = input(0.0, 0.0, [speed; 2], [40_000.0; 2]);
         inp.supply.control_authority = false;
 
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::seconds(1) {
             report = step(&fp, &tp, &mut state, &inp);
             assert!(state.omega_e <= guard + 0.001);
             assert_eq!(state.gear, top);
@@ -1591,7 +1593,7 @@ fn capable_launches_gain_speed_against_a_supported_grade() {
         let mut speeds = [0.0; 2];
         let initial = driver_input(0.0, load, 1.0);
         assert!(affordable_launch(&tp, &initial, 1.0).is_some());
-        for _ in 0..64 * 10 {
+        for _ in 0..crate::sim_tick::seconds(10) {
             // Fixture: ten simulated seconds to include crank spool.
             let mut inp = driver_input((speeds[0] + speeds[1]) * 0.5, load, 1.0);
             inp.speeds = speeds;
@@ -1612,7 +1614,7 @@ fn reversal_release_during_hold_parks_without_a_direction_cut() {
     let (fp, tp) = (lab_fp(), lab_tp());
     let mut state = fresh(&tp);
     let mut speeds = [5.0; 2]; // Fixture: forward cruise.
-    for _ in 0..64 * 10 {
+    for _ in 0..crate::sim_tick::seconds(10) {
         let was_rest = speeds.iter().all(|v: &f32| v.abs() < park_engage_speed());
         let report = step(&fp, &tp, &mut state, &input(-1.0, 0.0, speeds, [0.0; 2]));
         assert!(
@@ -1625,7 +1627,7 @@ fn reversal_release_during_hold_parks_without_a_direction_cut() {
         }
     }
     assert!(speeds.iter().all(|v| v.abs() < park_engage_speed()));
-    for _ in 0..64 {
+    for _ in 0..crate::sim_tick::seconds(1) {
         speeds = step(&fp, &tp, &mut state, &input(0.0, 0.0, speeds, [0.0; 2])).next_speeds;
         assert!(!state.reverse);
         assert!(state.park);
@@ -1662,7 +1664,7 @@ fn part_pedal_launches_and_sustains_ordered_speed() {
                         > force_margin(&tp)
                 });
                 capable_notches += usize::from(capable);
-                for tick in 0..64 * 60 {
+                for tick in 0..crate::sim_tick::seconds(60) {
                     let mut inp = driver_input(speed, grade + rolling, command);
                     inp.reactions = [(grade
                         + rolling * (speed / forces::ROLLING_FADE_SPEED).clamp(-1.0, 1.0))
@@ -1672,7 +1674,7 @@ fn part_pedal_launches_and_sustains_ordered_speed() {
                         speed >= -park_engage_speed(),
                         "a supported notch cannot roll backward"
                     );
-                    if tick >= 64 * 59 {
+                    if tick >= crate::sim_tick::seconds(59) {
                         lo = lo.min(speed);
                         hi = hi.max(speed);
                     }
@@ -1722,7 +1724,7 @@ fn held_reversal_waits_at_rest_and_pays_exactly_one_cut() {
             let mut was_cut = false;
             let hold = (driver_actuation().reversal_hold_s.value / driver_input(0.0, 0.0, 0.0).dt)
                 .ceil() as u8;
-            for _ in 0..64 * 30 {
+            for _ in 0..crate::sim_tick::seconds(30) {
                 let at_rest = speeds.iter().all(|v| v.abs() < park_engage_speed());
                 if at_rest && state.reverse == reverse {
                     held_ticks += 1;
@@ -1792,7 +1794,7 @@ fn one_way_lever_launches_on_grade_without_rollback_or_a_launch_cut() {
         let mut cuts = 0;
         let mut last_cut = false;
         let mut minimum = 0.0_f32;
-        for tick in 0..64 * 20 {
+        for tick in 0..crate::sim_tick::seconds(20) {
             let mut inp = driver_input(speed, load, 1.0);
             inp.reactions = [load * 0.5; 2];
             let report = step(&fp, &tp, &mut state, &inp);
@@ -1834,15 +1836,14 @@ fn reversal_pause_and_cut_hold_a_grade_in_both_directions() {
             let mut state = TransmissionState {
                 reverse: command > 0.0,
                 park: true,
-                reversal_hold_ticks: (driver_actuation().reversal_hold_s.value
-                    * (1.0 / fixed_step_s()))
-                .ceil() as u8,
+                reversal_hold_ticks: (driver_actuation().reversal_hold_s.value * (1.0 / DT)).ceil()
+                    as u8,
                 ..fresh(&tp)
             };
             let mut speed = 0.0;
             let mut cuts = 0;
             let mut was_cut = false;
-            for _ in 0..128 {
+            for _ in 0..crate::sim_tick::seconds(2) {
                 let mut inp = driver_input(speed, load, command);
                 inp.reactions = [load * 0.5; 2];
                 let report = step(&fp, &tp, &mut state, &inp);
@@ -2002,7 +2003,7 @@ fn pending_reversal_does_not_power_rollback() {
             // band in one tick. The bound is independent of the solved clutch torque.
             let load = 2.0 * tp.brake_capacity_n * tp.brake_static_factor
                 + tp.clutch_capacity * ladder[0] / tp.sprocket_radius * 0.5
-                + 4.0 * park_engage_speed() * fp.inertia * (1.0 / fixed_step_s());
+                + 4.0 * park_engage_speed() * fp.inertia * (1.0 / DT);
             // Fixture: the same overload from latched and skipped-rest entries, plus the
             // modest overload from a moving reversal that can otherwise cycle through rest.
             for (entry, load) in [
@@ -2012,13 +2013,12 @@ fn pending_reversal_does_not_power_rollback() {
             ] {
                 let mut state = TransmissionState {
                     reverse,
-                    reversal_hold_ticks: (driver_actuation().reversal_hold_s.value
-                        * (1.0 / fixed_step_s()))
-                    .ceil() as u8,
+                    reversal_hold_ticks: (driver_actuation().reversal_hold_s.value * (1.0 / DT))
+                        .ceil() as u8,
                     ..fresh(&tp)
                 };
                 let mut speeds = [dir * entry; 2];
-                for tick in 0..(1.0 / fixed_step_s()) as usize * 5 {
+                for tick in 0..(1.0 / DT) as usize * 5 {
                     let mut inp = input(-dir, 0.0, speeds, [dir * load; 2]);
                     inp.sensed = driver_input(speeds[0], dir * 2.0 * load, -dir).sensed;
                     let report = step(&fp, &tp, &mut state, &inp);
@@ -2143,8 +2143,17 @@ fn zero_rate_steering_retains_park_on_a_supported_slope() {
             ..fresh(&tp)
         };
         let mut speeds = [0.0; 2];
-        for tick in 0..128 {
-            let mut inp = input(0.0, if tick < 64 { 1.0 } else { 0.0 }, speeds, [grade; 2]);
+        for tick in 0..crate::sim_tick::seconds(2) {
+            let mut inp = input(
+                0.0,
+                if tick < crate::sim_tick::seconds(1) {
+                    1.0
+                } else {
+                    0.0
+                },
+                speeds,
+                [grade; 2],
+            );
             inp.supply.task_rate = 0.0;
             inp.supply.engine_in_action = false;
             let report = step(&fp, &tp, &mut state, &inp);
@@ -2250,7 +2259,7 @@ fn construction_admits_finite_scales_and_refuses_unrepresentable_arithmetic() {
     a.brake_static_factor = 3.0;
     a.engine_inertia_kgm2 = (200000.0 / engine_control().idle_catch_droop_rpm.value
         + 200000.0 * a.drag_fraction * (1.0 - motoring_drag_base_share()) / 32500.0)
-        / ((1.0 / fixed_step_s()) * RPM_TO_RAD)
+        / ((1.0 / DT) * RPM_TO_RAD)
         * 1.001;
     a.clutch_capacity_nm = 100000.0;
     a.belt_inertia = 0.5;
@@ -2268,12 +2277,12 @@ fn construction_admits_finite_scales_and_refuses_unrepresentable_arithmetic() {
     assert!(TransmissionParams::from_authoring(&a).is_err());
     a.engine_inertia_kgm2 = (200000.0 / engine_control().idle_catch_droop_rpm.value
         + 200000.0 * a.drag_fraction * (1.0 - motoring_drag_base_share()) / 32500.0)
-        / ((1.0 / fixed_step_s()) * RPM_TO_RAD)
+        / ((1.0 / DT) * RPM_TO_RAD)
         * 1.001;
-    a.shift_secs = (f32::from(u8::MAX) + 1.0) / (1.0 / fixed_step_s());
+    a.shift_secs = (f32::from(u8::MAX) + 1.0) / (1.0 / DT);
     assert!(TransmissionParams::from_authoring(&a).is_err());
     // A cut that rounds to no tick would change gear with the clutch in, unfelt by the ledger.
-    a.shift_secs = 0.4 / (1.0 / fixed_step_s());
+    a.shift_secs = 0.4 / (1.0 / DT);
     assert!(TransmissionParams::from_authoring(&a).is_err());
     a.shift_secs = 3.5;
     a.belt_inertia = f32::MIN_POSITIVE;
@@ -2343,7 +2352,7 @@ fn unresolved_crank_inertia_is_refused() {
         cut_slope > raw_slope,
         "the fixture distinguishes raw slope from fuel cut"
     );
-    a.engine_inertia_kgm2 = (raw_slope + cut_slope) / (2.0 * (1.0 / fixed_step_s()) * RPM_TO_RAD);
+    a.engine_inertia_kgm2 = (raw_slope + cut_slope) / (2.0 * (1.0 / DT) * RPM_TO_RAD);
     assert!(TransmissionParams::from_authoring(&a).is_err());
 }
 
@@ -2494,15 +2503,15 @@ fn construction_refuses_an_unresolved_idle_catch() {
         idle_slope > cut_slope + loss_cut_slope,
         "fixture isolates the idle branch"
     );
-    let minimum = (idle_slope + drag_slope) / ((1.0 / fixed_step_s()) * RPM_TO_RAD);
+    let minimum = (idle_slope + drag_slope) / ((1.0 / DT) * RPM_TO_RAD);
     println!(
         "DERIVED compact inertia minimum={minimum:.8} without_idle={:.8} without_drag={:.8}",
-        (cut_slope + loss_cut_slope + drag_slope) / ((1.0 / fixed_step_s()) * RPM_TO_RAD),
-        idle_slope / ((1.0 / fixed_step_s()) * RPM_TO_RAD)
+        (cut_slope + loss_cut_slope + drag_slope) / ((1.0 / DT) * RPM_TO_RAD),
+        idle_slope / ((1.0 / DT) * RPM_TO_RAD)
     );
     for without in [cut_slope + loss_cut_slope + drag_slope, idle_slope] {
         // Midpoints isolate idle_catch and viscous drag independently of every other term.
-        params.engine_inertia = (minimum + without / ((1.0 / fixed_step_s()) * RPM_TO_RAD)) * 0.5;
+        params.engine_inertia = (minimum + without / ((1.0 / DT) * RPM_TO_RAD)) * 0.5;
         let error = params.check_derived(3000.0).unwrap_err().to_string();
         assert!(error.contains("idle_catch_droop_rpm") && error.contains("governor_cut_rpm"));
     }
@@ -2514,8 +2523,8 @@ fn construction_refuses_an_unresolved_idle_catch() {
     let net_slope = 800.0 / control.governor_cut_rpm.value;
     let loss_cut_slope =
         engine_drag(&params, cut_end * RPM_TO_RAD).abs() / control.governor_cut_rpm.value;
-    let without = (net_slope + drag_slope) / ((1.0 / fixed_step_s()) * RPM_TO_RAD);
-    let with = (net_slope + loss_cut_slope + drag_slope) / ((1.0 / fixed_step_s()) * RPM_TO_RAD);
+    let without = (net_slope + drag_slope) / ((1.0 / DT) * RPM_TO_RAD);
+    let with = (net_slope + loss_cut_slope + drag_slope) / ((1.0 / DT) * RPM_TO_RAD);
     println!("DERIVED fuel-cut fixture inertia minimum={with:.8} without_loss_cut={without:.8}");
     params.engine_inertia = (with + without) * 0.5;
     assert!(
@@ -2589,7 +2598,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                         let mut changes = 0;
                                         let mut phase = None;
                                         let mut direction_cuts = 0;
-                                        for _ in 0..320 {
+                                        for _ in 0..crate::sim_tick::seconds(5) {
                                             // Fixture: five seconds at the fixture clock.
                                             let mut inp = input(
                                                 command,
@@ -2731,7 +2740,7 @@ fn pivot_release_hands_static_load_to_side_stops_from_exact_rest() {
                     // Fixture: opposite belt motion at a resting mean, as a pivot's steer ramp ends.
                     let mut speeds = [0.018, -0.018];
                     let mut transferred = false;
-                    for _ in 0..16 {
+                    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(250)) {
                         let start = speeds;
                         let mut inp = input(0.0, if brake { 1.0 } else { 0.0 }, speeds, [load; 2]);
                         if brake {
@@ -2781,7 +2790,7 @@ fn no_fuel_or_external_work_cannot_raise_total_kinetic_energy() {
                     ..fresh(&tp)
                 };
                 let mut speeds = entry;
-                for _ in 0..128 {
+                for _ in 0..crate::sim_tick::seconds(2) {
                     let energy = |omega: f32, v: [f32; 2]| {
                         0.5 * f64::from(tp.engine_inertia) * f64::from(omega).powi(2)
                             + 0.5
@@ -2878,13 +2887,13 @@ fn clutch_and_brake_construction_drives_turns_and_stops_through_step() {
     let (fp, tp) = side_clutch_drivetrain();
     let mut st = fresh(&tp);
     let mut speeds = [0.0; 2];
-    for _ in 0..128 {
+    for _ in 0..crate::sim_tick::seconds(2) {
         let mut inp = input(1.0, 0.0, speeds, [0.0; 2]);
         inp.sensed = Some(Sensed::steady(0.0, 0.0, 0.0));
         speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
     }
     assert!(speeds[0] > 0.0 && speeds[1] > 0.0);
-    for _ in 0..64 {
+    for _ in 0..crate::sim_tick::seconds(1) {
         let mut inp = input(1.0, 1.0, speeds, [0.0; 2]);
         inp.sensed = Some(Sensed::steady(0.0, 0.0, 0.0));
         speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
@@ -2893,7 +2902,7 @@ fn clutch_and_brake_construction_drives_turns_and_stops_through_step() {
         speeds[0] > speeds[1] && speeds[1] == 0.0,
         "inner clutch releases and its brake holds"
     );
-    for _ in 0..128 {
+    for _ in 0..crate::sim_tick::seconds(2) {
         let mut inp = input(0.0, 0.0, speeds, [0.0; 2]);
         inp.intent = DriveIntent::Brake;
         speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
@@ -3120,13 +3129,15 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
                 let total = (800_000.0 - 80.0) * speeds[0] * 0.25;
                 let mut largest_coupled_load = 0.0_f32;
                 let mut parked = false;
-                for tick in 0..128 {
+                for tick in 0..crate::sim_tick::seconds(2) {
                     let wide = (super::super::drive::drive_feel().wide_on.0
                         + super::super::drive::drive_feel().tight_on.0)
                         * 0.5;
-                    let steer = if tick < 8 {
+                    let steer = if tick
+                        < crate::sim_tick::ticks(std::time::Duration::from_millis(125))
+                    {
                         1.0
-                    } else if tick < 16 {
+                    } else if tick < crate::sim_tick::ticks(std::time::Duration::from_millis(250)) {
                         wide
                     } else {
                         0.0
@@ -3134,7 +3145,7 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
                     let mut inp = input(0.0, steer, speeds, [0.45 * total, 0.55 * total]);
                     inp.supply.engine_in_action = false; // Fixture: no combustion during passive handover.
                     inp.reaction_slopes = [80.0, 800_000.0]; // Fixture: stiff unequal soil couples differential changes into mean load.
-                    if tick >= 16 {
+                    if tick >= crate::sim_tick::ticks(std::time::Duration::from_millis(250)) {
                         match path {
                             0 => {}
                             1 => inp.intent = DriveIntent::Brake,
@@ -3226,13 +3237,17 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                         ..fresh(&tp)
                     };
                     let mut speeds = [1.0, -0.5]; // Fixture incompatible crank/mean/difference entry.
-                    for tick in 0..48 {
+                    for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_millis(750)) {
                         let wide = (super::super::drive::drive_feel().wide_on.0
                             + super::super::drive::drive_feel().tight_on.0)
                             * 0.5;
-                        let steer = if tick < 16 {
+                        let steer = if tick
+                            < crate::sim_tick::ticks(std::time::Duration::from_millis(250))
+                        {
                             1.0
-                        } else if tick < 32 {
+                        } else if tick
+                            < crate::sim_tick::ticks(std::time::Duration::from_millis(500))
+                        {
                             wide
                         } else {
                             0.0
@@ -3494,7 +3509,7 @@ fn idle_settling_preserves_the_free_launch_choice() {
                 omega_e: crank,
                 ..fresh(&tp)
             };
-            for tick in 0..256 {
+            for tick in 0..crate::sim_tick::seconds(4) {
                 let mut idle = input(0.0, 0.0, speeds, [0.0; 2]);
                 idle.supply.engine_in_action = crank != 0.0 || tick >= 128;
                 let report = substep_tick(&fp, &tp, &mut state, &idle);

@@ -35,8 +35,8 @@ COMBAT_WARMUP_S="${COMBAT_WARMUP_S:-15}"; COMBAT_S="${COMBAT_S:-120}"
 mkdir -p "$OUT"
 TRACE="$OUT/$LABEL.trace.json"; SLOG="$OUT/$LABEL.server.log"; CLOG="$OUT/$LABEL.client.log"
 SCRIPT="$OUT/$LABEL.harness.ron"
-# The client parks for both warm-ups and the combat window, plus slack; 64 Hz fixed ticks.
-print "(drive: Idle, ticks: $(( (COMBAT_WARMUP_S + COMBAT_S + 60) * 64 )))" >"$SCRIPT"
+# The client parks for both warm-ups and the combat window, plus slack; simulation seconds.
+print "(drive: Idle, duration_s: $((COMBAT_WARMUP_S + COMBAT_S + 60)))" >"$SCRIPT"
 
 SPID= CPID=
 cleanup() {

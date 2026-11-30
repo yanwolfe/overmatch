@@ -635,6 +635,8 @@ pub fn shortest_angle(diff: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
+
     // Fixture angles, rates, time steps and tolerances below exercise generic mechanism invariants.
     use std::time::Duration;
 
@@ -754,7 +756,7 @@ mod tests {
         let step = |world: &mut World| {
             world
                 .resource_mut::<Time<()>>()
-                .advance_by(Duration::from_secs_f32(1.0 / 64.0));
+                .advance_by(crate::sim_tick::SIM_STEP.timestep);
             world.run_system_once(drive_servos).unwrap();
         };
         let alone = engine_shares.map(|share| {
@@ -825,7 +827,7 @@ mod tests {
         world.get_mut::<ServoCommand>(servo).unwrap().target = current + 2.9;
         world
             .resource_mut::<Time<()>>()
-            .advance_by(Duration::from_secs_f32(1.0 / 64.0));
+            .advance_by(crate::sim_tick::SIM_STEP.timestep);
         world.run_system_once(drive_servos).unwrap();
         world.get::<TankServos>(root).unwrap().states[0]
     }
@@ -842,7 +844,7 @@ mod tests {
         world.get_mut::<TankServos>(root).unwrap().states[0] =
             ServoState::test_new(PI - 0.05, PI - 0.05, 0.5);
         let mut last = PI - 0.05;
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::seconds(1) {
             let current = tick_servo(&mut world, root, servo).current;
             assert!(current >= last, "{current} folded back from {last}");
             last = current;
@@ -872,7 +874,7 @@ mod tests {
             let state = tick_servo(&mut world, root, servo);
             // Bearing friction alone is a lower bound on coast-down time; hand work can only
             // reduce that braking, never erase the stored momentum in the game's damage model.
-            assert!(state.velocity >= velocity - friction / inertia / 64.0);
+            assert!(state.velocity >= velocity - friction / inertia * DT);
             velocity = state.velocity;
         }
         assert!((velocity - hand_rate.0).abs() < hand_rate.0 * 0.001);
@@ -927,7 +929,7 @@ mod tests {
     fn a_constant_target_is_approached_within_angle_resolution() {
         // Fixture drive, inertia, target and solver steps, spanning the stall/power knee.
         let spec = powered_spec(1.0, 100.0, 20.0);
-        for dt in [1.0 / 32.0, 1.0 / 64.0, 1.0 / 128.0] {
+        for dt in [1.0 / 32.0, DT, 1.0 / 128.0] {
             for power in [0.0, 1.0, 10.0, 1000.0] {
                 for target in [-0.5_f32, 0.5] {
                     let mut state = ServoState::default();
@@ -961,7 +963,7 @@ mod tests {
         };
         for direction in [-1.0, 1.0] {
             let mut state = ServoState::test_new(direction * 0.499, 0.0, direction);
-            advance_servo(&mut state, &spec, direction, 1000.0, 1.0, 1.0 / 64.0);
+            advance_servo(&mut state, &spec, direction, 1000.0, 1.0, DT);
             assert_eq!(state.current, direction * 0.5);
             assert_eq!(state.velocity, 0.0);
         }
@@ -977,7 +979,7 @@ mod tests {
             let mut spec = world.get_mut::<ServoSpec>(servo).unwrap();
             *spec = with_inertia(spec.clone(), inertia);
             let state = tick_servo(&mut world, root, servo);
-            let expected = (100.0 - 20.0) / inertia / 64.0;
+            let expected = (100.0 - 20.0) / inertia * DT;
             assert!((state.velocity - expected).abs() < 1e-6);
             speeds.push(state.velocity);
         }
@@ -999,7 +1001,7 @@ mod tests {
         for fixed in [false, true] {
             let (mut world, root, servo, _) = powered_world(1.0);
             let (friction, inertia) = bearing_and_inertia(world.get::<ServoSpec>(servo).unwrap());
-            let braking = friction / inertia / 64.0;
+            let braking = friction / inertia * DT;
             let rest = (moving.velocity / braking).ceil() as usize;
             // Fixture commands: far ahead of the pose every tick, or fixed at the continuous
             // law's coast distance v0²·I/(2·Tf), beyond where the per-tick coast rests. A
@@ -1016,7 +1018,7 @@ mod tests {
                     command(state(&world).current);
                 world
                     .resource_mut::<Time<()>>()
-                    .advance_by(Duration::from_secs_f32(1.0 / 64.0));
+                    .advance_by(crate::sim_tick::SIM_STEP.timestep);
                 world.run_system_once(drive_servos).unwrap();
                 let now = state(&world);
                 // Fixture allowance: one f32 rounding of the speed subtraction.
@@ -1056,11 +1058,11 @@ mod tests {
         let spec = powered_spec(0.001, 100.0, 20.0);
         for operator in [1.0, 0.5] {
             let mut state = ServoState::default();
-            advance_servo(&mut state, &spec, 2.9, power, operator, 1.0 / 64.0);
-            assert_eq!(state.velocity, (100.0 - 20.0) / 10.0 / 64.0);
+            advance_servo(&mut state, &spec, 2.9, power, operator, DT);
+            assert_eq!(state.velocity, (100.0 - 20.0) / 10.0 * DT);
             for _ in 0..2048 {
                 let target = state.current + 2.9;
-                advance_servo(&mut state, &spec, target, power, operator, 1.0 / 64.0);
+                advance_servo(&mut state, &spec, target, power, operator, DT);
             }
             let expected = power * 0.001 * operator / 20.0;
             assert!((state.velocity - expected).abs() < expected * 0.001);
@@ -1073,7 +1075,7 @@ mod tests {
     fn a_command_jump_preserves_momentum_until_the_drive_can_brake_it() {
         // Fixture torque = 100 N m, bearing = 20 N m, I = 10 kg m²; Δω <= 12*dt rad/s.
         let spec = powered_spec(1.0, 100.0, 20.0);
-        let dt = 1.0 / 64.0;
+        let dt = DT;
         for target in [0.0, 0.001, -0.001] {
             let mut state = ServoState::test_new(0.0, 0.0, 1.0);
             advance_servo(&mut state, &spec, target, 1000.0, 1.0, dt);
@@ -1095,7 +1097,7 @@ mod tests {
         let mut state = ServoState::default();
         for target in [0.5, -0.5, 2.0, -2.0, 0.0] {
             for _ in 0..2048 {
-                advance_servo(&mut state, &spec, target, 1000.0, 1.0, 1.0 / 64.0);
+                advance_servo(&mut state, &spec, target, 1000.0, 1.0, DT);
                 assert!((-1.0..=1.0).contains(&state.current));
             }
             assert!((state.current - target.clamp(-1.0, 1.0)).abs() < 1e-6);
@@ -1111,7 +1113,7 @@ mod tests {
         let (mut world, root, servo, _) = powered_world(1.0);
         let spec = ServoSpec::test_limited(ServoRole::Yaw, 90.0, -20.0, 35.0);
         let (lo, hi) = spec.travel_limits().unwrap();
-        let dt = 1.0 / 64.0;
+        let dt = DT;
         world.entity_mut(servo).insert(spec);
         let mut seed = 0x2545_f491_u32;
         let mut next = move || {
@@ -1288,7 +1290,9 @@ mod tests {
     #[should_panic(expected = "ViewServo links a live sim servo")]
     fn interpolation_refuses_an_orphaned_binding() {
         let mut world = World::new();
-        world.insert_resource(Time::<Fixed>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         let source = world.spawn_empty().id();
         world.spawn((Transform::default(), ViewOf(source), ViewServo));
         world.run_system_once(interpolate_servos).unwrap();

@@ -55,7 +55,7 @@ def healthy(seconds: float = 6.0) -> list[dict]:
 
 def write_stream(directory: Path, name: str, rows: list[dict]) -> Path:
     path = directory / f"{name}.client.jsonl"
-    path.write_text("".join(json.dumps(row) + "\n" for row in sorted(rows, key=lambda r: r["t"])))
+    path.write_text("".join(json.dumps(row) + "\n" for row in sorted(rows, key=lambda r: float("-inf") if r.get("k") == "meta" else r["t"])))
     return path
 
 
@@ -93,7 +93,7 @@ class DisplayGateTests(GateTestCase):
     """The 60 Hz-external failure class: frames quantized by the panel, not by the workload."""
 
     def test_a_healthy_stream_passes_every_gate(self) -> None:
-        kept = self.check(healthy())
+        kept = self.check([{"k": "meta", "tick_hz": 50}, *healthy()])
         # 2 s of the 6 s warmup-discarded, at 120 Hz.
         self.assertGreater(len(kept), 400)
 

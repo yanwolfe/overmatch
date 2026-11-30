@@ -728,6 +728,8 @@ impl RoundRegistry {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
+
     use super::*;
 
     /// The fixture round-type table: a full-calibre type and a sub-calibre one. Fixture data.
@@ -1064,8 +1066,8 @@ pub(crate) mod tests {
     fn speed_at(round: &Round, speed: f32, range: f32) -> f32 {
         let (mut position, mut velocity) = (0.0, bevy::math::Vec3::X * speed);
         while position < range {
-            velocity = crate::ballistics::freeflight_step(velocity, round.drag_k, 1.0 / 64.0);
-            position += velocity.x / 64.0;
+            velocity = crate::ballistics::freeflight_step(velocity, round.drag_k, DT);
+            position += velocity.x * DT;
         }
         velocity.length()
     }

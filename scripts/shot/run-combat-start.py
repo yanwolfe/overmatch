@@ -9,12 +9,16 @@ import json
 import math
 import os
 from pathlib import Path
+
+import sys
 import re
 import signal
 import socket
 import subprocess
-import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import trace_step
 
 
 def match(pattern, text):
@@ -51,13 +55,13 @@ def main():
     env.update(OVERMATCH_SERVER_BIND="127.0.0.1",
                OVERMATCH_SERVER="127.0.0.1:5888")
     harness = out / "fire.ron"
-    # ASSUMED workload length: 256 combat ticks. The first click deliberately tests tick zero.
-    ticks = 256
-    harness.write_text(f"(drive: Fire(primary: true), fire_tick: 0, ticks: {ticks})\n")
+    # ASSUMED workload length: four combat seconds. The first click deliberately tests tick zero.
+    duration_s = 4.0
+    harness.write_text(f"(drive: Fire(primary: true), fire_at_s: 0.0, duration_s: {duration_s})\n")
     for role in ("client", "server"):
         (out / f"{role}.{role}.jsonl").unlink(missing_ok=True)
-    # DERIVED outer bound: ASSUMED 120 s load allowance + the 64 Hz script.
-    deadline = 120 + math.ceil(ticks / 64)
+    # DERIVED outer bound: ASSUMED 120 s load allowance + the script duration.
+    deadline = 120 + math.ceil(duration_s)
     children = []
     with (out / "server.log").open("w") as server_log, (out / "client.log").open("w") as client_log:
         try:
@@ -93,11 +97,11 @@ def main():
     release = match(r"harness: released script_tick=0 client_tick=(\d+) app_s=([\d.]+)", log)
     fire = match(r"harness: first fire input script_tick=0 client_tick=(\d+) app_s=([\d.]+)", log)
     complete = match(r"simulation script complete, exiting ticks=(\d+) app_s=([\d.]+)", log)
-    if release[1] != fire[1] or int(complete[1]) != ticks:
+    rows = [json.loads(line) for line in (out / "server.server.jsonl").read_text().splitlines()]
+    if release[1] != fire[1] or int(complete[1]) != math.ceil(duration_s / trace_step(rows)):
         raise RuntimeError("tick zero did not fire on release, or the script did not complete")
     authority_release = int(match(r"Combat \{[^\n]* at tick (\d+)",
                                   (out / "server.log").read_text())[1])
-    rows = [json.loads(line) for line in (out / "server.server.jsonl").read_text().splitlines()]
     fires = [row for row in rows if row["k"] == "fire"]
     if not fires or any((row["t"] - authority_release) % (1 << 32) >= (1 << 31) for row in fires):
         raise RuntimeError("the authority emitted no fire, or emitted during the hold")

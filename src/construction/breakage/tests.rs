@@ -13,8 +13,8 @@ use crate::construction::fracture::FIT_ONLY_PRODUCTS;
 use crate::construction::tests::{column_construction, shipped_house};
 use crate::scatter::MapInstance;
 
-/// A fixture physics step, s: the harness's 64 Hz tick (fixture data).
-const STEP: f32 = 1.0 / 64.0;
+/// A fixture physics step, s: the simulation owner's tick (fixture data).
+const STEP: f32 = crate::sim_tick::SIM_STEP.dt();
 
 /// The breakage sim on the offline physics with the solver's contact reading, the march probe,
 /// and the shipped house spawned at the origin (unit scale), one fixed tick per update. `replica`
@@ -45,9 +45,9 @@ fn composed_kind_with_physics(
     ))
     .init_asset::<Mesh>()
     .insert_resource(Gravity::ZERO)
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-        15_625,
-    )));
+    .insert_resource(TimeUpdateStrategy::ManualDuration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ));
     if replica {
         app.init_resource::<ClientReplica>();
     }
@@ -1899,7 +1899,7 @@ fn a_standing_structure_hears_no_contact() {
     }
     app.world_mut().entity_mut(pressed).insert(SleepingDisabled);
     let mut slept = false;
-    for tick in 0..640 {
+    for tick in 0..crate::sim_tick::seconds(10) {
         assert_eq!(run_laws(&mut app), gravity, "tick {tick}");
         let held = |cube| {
             (app.world()
@@ -2430,7 +2430,7 @@ fn drop_slab() -> (Vec<usize>, Vec<Piece>, Record) {
         );
         queue.apply(world);
     }
-    for _ in 0..192 {
+    for _ in 0..crate::sim_tick::seconds(3) {
         app.update();
     }
     let pieces = app
@@ -3352,7 +3352,7 @@ fn a_chunk_freed_in_place_takes_no_energy_from_its_neighbours() {
         for offset in [Vec3::ZERO, Vec3::splat(1000.0)] {
             let (mut app, (mass, inertia, _)) = freed_in_place(&[c], offset);
             let start_height = offset.y + structure.chunks[c].centroid.y;
-            for tick in 0..128 {
+            for tick in 0..crate::sim_tick::seconds(2) {
                 app.update();
                 let mut bodies = app.world_mut().query_filtered::<(
                     &Position,

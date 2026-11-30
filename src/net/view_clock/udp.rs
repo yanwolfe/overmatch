@@ -35,8 +35,8 @@ fn condition(real: Res<Time<Real>>, mut links: Query<(&mut Link, &mut Delay)>) {
             delay.packets += 1;
             let mut due = now + DOWN_S + jitter + delay.compute_s;
             if delay.burst {
-                // Fixture: the tracked burst lever's 60 ms blackout every 33 server ticks.
-                let period = 33.0 * super::super::server::TICK.as_secs_f64();
+                // Fixture: the field-link period documented in harness, in seconds.
+                let period = 0.515625;
                 let phase = due % period;
                 if phase < 0.060 {
                     due += 0.060 - phase;
@@ -127,7 +127,7 @@ impl Pair {
             server_epoch,
             departure,
             at_s: 0.0,
-            next_server_s: super::super::server::TICK.as_secs_f64(),
+            next_server_s: crate::sim_tick::SIM_STEP.dt_f64(),
             compute_samples: vec![COMPUTE_S],
             server_ticks: 0,
         }
@@ -158,7 +158,7 @@ impl Pair {
             .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
         while run_server && self.at_s >= self.next_server_s {
             self.server_at(self.next_server_s);
-            self.next_server_s += super::super::server::TICK.as_secs_f64();
+            self.next_server_s += crate::sim_tick::SIM_STEP.dt_f64();
         }
         self.client.update();
     }
@@ -223,7 +223,7 @@ fn bounded_eighty_ten_udp_has_no_settled_holds() {
     // ceil((work + down + jitter)/FRAME)*FRAME; x uses the preceding read. The socket
     // may slip one read phase. There is no extra server-tick or symmetric allowance.
     let peak_jitter = JITTER_S * (19.0 / 10.0 - 1.0);
-    let expected = super::super::server::TICK.as_secs_f64()
+    let expected = crate::sim_tick::SIM_STEP.dt_f64()
         + ((COMPUTE_S + DOWN_S + peak_jitter) / FRAME.as_secs_f64()).ceil() * FRAME.as_secs_f64()
         - FRAME.as_secs_f64();
     let allowance = FRAME.as_secs_f64();
@@ -347,19 +347,19 @@ fn shipped_timing_stall_and_delay_spike_playback_observations() {
             } else {
                 if server_stall && elapsed < pause + FRAME.as_secs_f64() {
                     pair.compute_samples = vec![pause];
-                    pair.server_at(start + super::super::server::TICK.as_secs_f64());
+                    pair.server_at(start + crate::sim_tick::SIM_STEP.dt_f64());
                     pair.compute_samples = vec![COMPUTE_S];
                     // Spend only admitted simulation debt, each tick gets its own send.
-                    let ticks = (pause.min(timing.admission_s)
-                        / super::super::server::TICK.as_secs_f64())
-                    .floor() as usize;
+                    let ticks = (pause.min(timing.admission_s) / crate::sim_tick::SIM_STEP.dt_f64())
+                        .floor() as usize;
                     for _ in 1..ticks {
                         pair.server_at(pair.at_s);
                     }
                     // The admitted remainder, not a render phase, determines the next deadline.
                     let debt = pair.server.world().resource::<Time<Fixed>>().overstep();
                     pair.next_server_s = pair.at_s
-                        + super::super::server::TICK
+                        + crate::sim_tick::SIM_STEP
+                            .timestep
                             .saturating_sub(debt)
                             .as_secs_f64();
                 }
@@ -372,7 +372,7 @@ fn shipped_timing_stall_and_delay_spike_playback_observations() {
                 now <= TickInstant::from(clock.newest().unwrap()),
                 "no extrapolation"
             );
-            let rate = f64::from((now - last).to_f32()) * super::super::server::TICK.as_secs_f64()
+            let rate = f64::from((now - last).to_f32()) * crate::sim_tick::SIM_STEP.dt_f64()
                 / FRAME.as_secs_f64();
             if clock.cuts > previous_cuts {
                 cut_times.push((pair.at_s - start, number(now) - number(last)));
@@ -400,8 +400,8 @@ fn shipped_timing_stall_and_delay_spike_playback_observations() {
                 .elapsed_secs_f64();
             let target = clock.inverse(real_s - delta).unwrap();
             // The cut gate's backlog: this frame's target over the previous cursor.
-            peak_backlog = peak_backlog
-                .max((target - number(last)) * super::super::server::TICK.as_secs_f64());
+            peak_backlog =
+                peak_backlog.max((target - number(last)) * crate::sim_tick::SIM_STEP.dt_f64());
             peak_delta = peak_delta.max(delta);
             if delta > baseline + 1e-6 {
                 last_above = pair.at_s - start;

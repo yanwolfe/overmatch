@@ -379,7 +379,7 @@ pub(crate) fn input(
         // Fixture: the Driver has felt nothing, so it neither chooses a gear nor engages one from
         // rest; a launch reads `felt_at_rest`, Driver policy `driver_input`.
         sensed: None,
-        dt: 1.0 / 64.0,
+        dt: crate::sim_tick::SIM_STEP.dt(),
     }
 }
 

@@ -32,11 +32,28 @@ pub(crate) fn plugin(app: &mut App) {
 /// bounds test before the geometry query relies on every collider's bounds holding the contact
 /// tolerance the query runs with.
 pub(crate) fn extensions(app: &mut App) {
-    app.insert_resource(avian3d::prelude::NarrowPhaseConfig {
+    app.insert_resource(Time::<Fixed>::from_duration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ))
+    .insert_resource(avian3d::prelude::SubstepCount(
+        crate::sim_tick::SIM_STEP.substeps.get(),
+    ))
+    .add_systems(PreStartup, certify_step)
+    .add_systems(FixedPostUpdate, certify_step.before(PhysicsSystems::First))
+    .insert_resource(avian3d::prelude::NarrowPhaseConfig {
         recycle_distance: 0.0,
         ..default()
     })
     .add_plugins(crate::avian_ext::plugin);
+}
+
+/// Every composition uses the simulation owner's fixed timestep, including after startup.
+fn certify_step(time: Res<Time<Fixed>>) {
+    assert_eq!(
+        time.timestep(),
+        crate::sim_tick::SIM_STEP.timestep,
+        "composition Time<Fixed> must equal SIM_STEP.timestep; install the shared physics seam"
+    );
 }
 
 /// Plugin set required by `LightyearAvianPlugin`: transform sync and interpolation belong to
@@ -110,6 +127,45 @@ mod tests {
     use avian3d::physics_transform::PhysicsTransformSystems;
     use bevy::ecs::schedule::{NodeId, SystemSet};
     use bevy::prelude::*;
+
+    fn composed() -> App {
+        let mut app = App::new();
+        app.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep * 2,
+        ));
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            super::physics_plugins(),
+        ));
+        app.init_asset::<Mesh>();
+        app.finish();
+        app.cleanup();
+        app
+    }
+
+    /// A composition changing the fixed step must refuse before physics reads it.
+    #[test]
+    fn the_shared_composition_refuses_another_fixed_step_before_simulating() {
+        for after_startup in [false, true] {
+            let mut app = composed();
+            if after_startup {
+                app.update();
+            }
+            app.world_mut()
+                .resource_mut::<Time<Fixed>>()
+                .set_timestep(crate::sim_tick::SIM_STEP.timestep * 2);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(1));
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update()))
+                .expect_err("the composition must refuse before physics");
+            let message = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .expect("composition guards panic with a diagnostic");
+            assert!(message.contains("composition Time<Fixed>"), "{message}");
+        }
+    }
 
     /// A recycled pair bypasses the belt filter and its wake. Every shared physics root must
     /// regenerate candidates so the driving pass's current band reaches the solver.

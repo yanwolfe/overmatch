@@ -2,9 +2,9 @@
 # The game's damage-model cost harness, game state only: headless server and scripted clients.
 # Usage: scripts/cost/run.sh [idle1|fire1|fire2|armor1|loft1 ...]
 # OUT selects the output directory; BIN the binary directory (default target/debug).
-# SERVER_BIN / CLIENT_BIN override BIN per role. TICKS defaults to 2560; WARMUP to 384.
+# SERVER_BIN / CLIENT_BIN override BIN per role. DURATION_S defaults to 40; WARMUP_S to six seconds.
 # ASSUMED workload lengths. The runner creates SPIKE_WORKLOAD_READY after all clients have
-# input slots. Scripts start tick zero and recorders start their WARMUP from that signal,
+# input slots. Scripts start tick zero and recorders start their WARMUP_S seconds from that signal,
 # independently of the already-running Battle. No partial-cohort tick enters the tables.
 # scripts/cost/analyze.py consumes the resulting streams.
 set -u
@@ -21,8 +21,8 @@ source "$REPO/scripts/lib/harness-start.zsh" || exit 1
 OUT="${OUT:-/tmp/mg-cost}"
 [[ "$OUT" == /* ]] || OUT="$PWD/$OUT"
 BIN="${BIN:-target/debug}"
-TICKS="${TICKS:-2560}"
-WARMUP="${WARMUP:-384}"
+DURATION_S="${DURATION_S:-40}"
+WARMUP_S="${WARMUP_S:-6}"
 SERVER="${SERVER_BIN:-$BIN}/overmatch-server"
 CLIENT="${CLIENT_BIN:-$BIN}/overmatch"
 [[ "$SERVER" == /* ]] || SERVER="$REPO/$SERVER"
@@ -57,7 +57,7 @@ start_server() {
   local base="$1" t
   READY="$OUT/$base.ready"
   rm -f "$READY" "$OUT/$base.server.jsonl" "$OUT/$base.server.log" || return 1
-  env SPIKE_WORKLOAD_READY="$READY" SPIKE_COST_TRACE="$OUT/$base.jsonl" SPIKE_COST_WARMUP="$WARMUP" \
+  env SPIKE_WORKLOAD_READY="$READY" SPIKE_COST_TRACE="$OUT/$base.jsonl" SPIKE_COST_WARMUP_S="$WARMUP_S" \
     "$SERVER" >"$OUT/$base.server.log" 2>&1 &
   SERVER_PID=$!
   # ASSUMED readiness allowance: 150 polls at 0.2 s = 30 s.
@@ -71,10 +71,10 @@ start_server() {
 
 # Start a direct child so cleanup owns the actual client PID, including the second client.
 start_client() {
-  local base="$1" ticks="$2" fields="$3"
-  printf '(ticks: %s, %s)\n' "$ticks" "$fields" >"$OUT/$base.harness.ron" || return 1
+  local base="$1" duration_s="$2" fields="$3"
+  printf '(duration_s: %s, %s)\n' "$duration_s" "$fields" >"$OUT/$base.harness.ron" || return 1
   env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_HARNESS="$OUT/$base.harness.ron" SPIKE_LATENCY_MS=80 SPIKE_JITTER_MS=10 \
-    SPIKE_COST_TRACE="$OUT/$base.jsonl" SPIKE_COST_WARMUP="$WARMUP" \
+    SPIKE_COST_TRACE="$OUT/$base.jsonl" SPIKE_COST_WARMUP_S="$WARMUP_S" \
     "$CLIENT" >"$OUT/$base.client.log" 2>&1 &
   CLIENT_PID=$!
 }
@@ -88,22 +88,22 @@ for scenario in "${SCENARIOS[@]}"; do
     cleanup
     continue
   fi
-  ticks="$TICKS"
+  duration_s="$DURATION_S"
   fields='drive: Fire(secondary: true)'
   second=
   case "$scenario" in
     idle1) fields='drive: Idle' ;;
     fire2) second='drive: Fire(secondary: true)' ;;
     armor1) second='drive: Idle'; fields='drive: Fire(secondary: true), aim: Point((-8, 0, 0)), range_m: 12' ;;
-    loft1) ticks=640; fields='drive: Fire(secondary: true), aim: Point((30, 50, -800)), range_m: 800' ;;
+    loft1) duration_s=10; fields='drive: Fire(secondary: true), aim: Point((30, 50, -800)), range_m: 800' ;;
   esac
   scenario_failed=0
   if [[ -n "$second" ]]; then
-    if start_client "${scenario}b" "$ticks" "$second"; then CB=$CLIENT_PID
+    if start_client "${scenario}b" "$duration_s" "$second"; then CB=$CLIENT_PID
     else scenario_failed=1; fi
     [[ "$scenario" != armor1 ]] || sleep 1 # ASSUMED target admission lead.
   fi
-  if start_client "$scenario" "$ticks" "$fields"; then CA=$CLIENT_PID
+  if start_client "$scenario" "$duration_s" "$fields"; then CA=$CLIENT_PID
   else scenario_failed=1; fi
   if [[ "$scenario_failed" -ne 0 ]] || ! await_harness_slots "$READY" "$CA" "$OUT/$scenario.client.log" "$CB" "$OUT/${scenario}b.client.log"; then
     failed=1

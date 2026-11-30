@@ -125,7 +125,7 @@ struct TickRunner<C>(C);
 impl<C: Clock> Plugin for TickRunner<C> {
     fn build(&self, app: &mut App) {
         app.add_plugins(ServerPlugins {
-            tick_duration: super::server::TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         })
         .init_resource::<UnadmittedWall>()
         .init_resource::<DiscardedWall>();
@@ -292,7 +292,7 @@ mod tests {
     /// tickless frames; sleeping a whole tick after work drifts into double-tick frames.
     #[test]
     fn each_normal_frame_receives_ticks_once_and_sends_only_when_due() {
-        let tick = super::super::server::TICK;
+        let tick = crate::sim_tick::SIM_STEP.timestep;
         // Fixture: varying sub-budget work and a small scheduler oversleep across many ticks.
         let clock = TestClock {
             now: Arc::new(Mutex::new(Instant::now())),
@@ -320,7 +320,7 @@ mod tests {
         use super::super::tick_stamp::TickStamp;
         use bevy_replicon::prelude::ServerSystems;
         use lightyear::prelude::LocalTimeline;
-        let tick = super::super::server::TICK;
+        let tick = crate::sim_tick::SIM_STEP.timestep;
         let clock = TestClock {
             now: Arc::new(Mutex::new(Instant::now())),
             sleeps: default(),
@@ -416,7 +416,7 @@ mod tests {
     /// debt remains would drop ticks Bevy's loop had already admitted.
     #[test]
     fn a_catch_up_frames_cost_is_admitted_after_the_batch_not_lost() {
-        let tick = super::super::server::TICK;
+        let tick = crate::sim_tick::SIM_STEP.timestep;
         let clock = TestClock {
             now: Arc::new(Mutex::new(Instant::now())),
             sleeps: default(),
@@ -441,7 +441,7 @@ mod tests {
     /// would grow it without limit and leave the world ever further behind.
     #[test]
     fn sustained_overload_keeps_the_debt_within_the_cap() {
-        let tick = super::super::server::TICK;
+        let tick = crate::sim_tick::SIM_STEP.timestep;
         let clock = TestClock {
             now: Arc::new(Mutex::new(Instant::now())),
             sleeps: default(),
@@ -455,7 +455,9 @@ mod tests {
         let frames = frames.0.lock().unwrap();
         assert!(frames.iter().all(|frame| frame.ticks == 1), "{frames:?}");
         let deepest = frames.iter().map(|frame| frame.overstep).max().unwrap();
-        assert!(deepest + tick <= admitted, "{deepest:?}");
+        // A newly admitted batch carries a remainder smaller than one tick, then spends
+        // one tick: remaining debt is strictly below the cap, even at a fractional cap.
+        assert!(deepest < admitted, "{deepest:?}");
         assert_wall_accounted(&frames);
     }
 
@@ -489,7 +491,7 @@ mod tests {
         const PROTOCOL: u64 = 0x5e4d;
         const TIMEOUT_SECS: i32 = 3;
         let stall = Duration::from_secs(4);
-        let tick = super::super::server::TICK;
+        let tick = crate::sim_tick::SIM_STEP.timestep;
         let port = super::super::test_harness::free_port();
         let server_addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
         let silent = Arc::new(AtomicBool::new(false));
@@ -594,7 +596,7 @@ mod tests {
     /// their view. Every missed tick still runs, back to back, each between receive and send.
     #[test]
     fn a_missed_tick_runs_in_its_own_frame_between_receive_and_send() {
-        let tick = super::super::server::TICK;
+        let tick = crate::sim_tick::SIM_STEP.timestep;
         let clock = TestClock {
             now: Arc::new(Mutex::new(Instant::now())),
             sleeps: default(),
@@ -624,7 +626,7 @@ mod tests {
     /// the configured cap. A whole-tick-only accounting mutant loses that remainder.
     #[test]
     fn a_fractional_cap_keeps_its_remainder_and_discards_only_excess_wall_time() {
-        let tick = super::super::server::TICK;
+        let tick = crate::sim_tick::SIM_STEP.timestep;
         let clock = TestClock {
             now: Arc::new(Mutex::new(Instant::now())),
             sleeps: default(),

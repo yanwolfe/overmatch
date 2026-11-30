@@ -52,9 +52,13 @@ import argparse
 import bisect
 import json
 import math
-import sys
 from collections import defaultdict
 from pathlib import Path
+
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import tick_seconds
 
 # The caliber (m) at and above which a round is the main gun's; `analyze.py` names the same split.
 MAIN_GUN_MIN_CALIBER = 0.02
@@ -121,7 +125,7 @@ def curve(values_ms: list[float], tick_ms: float) -> dict:
 
 def analyze(server_path: Path, client_paths: list[Path]) -> dict:
     smeta, srows = load(server_path)
-    hz = float(smeta.get("tick_hz") or 64)
+    hz = 1 / tick_seconds(smeta)
     tick_ms = 1000.0 / hz
 
     impact_us: dict[tuple, int] = {}

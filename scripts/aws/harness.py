@@ -188,9 +188,9 @@ BUILD_TIMEOUT_S = 150 * 60
 # Resolution: the builder's disk, GiB: the image's 8 do not hold a toolchain, two release builds
 # and their archives.
 BUILDER_DISK_GB = 40
-# The script's longest run (u32): a client plays until teardown ends its machine.
-CLIENT_TICKS = 2**32 - 1
-# Resolution: perf samples per second and CPU: a prime, so the sampling never locks to the 64 Hz
+# Resolution: a load client outlives the runner's observation and exits within a day if abandoned.
+CLIENT_SECONDS = 24 * 60 * 60
+# Resolution: perf samples per second and CPU: a prime, so the sampling never locks to the simulation
 # tick or the 1 Hz samplers; about 30,000 samples per CPU in a minute.
 PERF_HZ = 499
 # Resolution: perf's packages from the distribution's mirror.
@@ -585,6 +585,8 @@ def session_drives(arms: list[Arm], workloads: list[tuple[str, dict]], rounds: i
 
 
 def preflight_session(s: Settings, drives: list[Drive]) -> Plan:
+    if s.session_s > CLIENT_SECONDS:
+        raise Refused(f"session {s.session_s} s exceeds the client script cap {CLIENT_SECONDS} s")
     script = machine_script()
     aws("sts", "get-caller-identity")
     combat = min(fits_combat(drive.workload) for drive in drives)
@@ -910,7 +912,7 @@ def measure_boot_clock(machine: Machine) -> None:
 
 def start_clients(client: Machine, server: Machine, clients: int) -> None:
     for k in map(str, range(1, clients + 1)):
-        client.ssh("start-client", k, f"{server.private_ip}:{PORT}", str(CLIENT_TICKS))
+        client.ssh("start-client", k, f"{server.private_ip}:{PORT}", str(CLIENT_SECONDS))
         deadline = time.time() + SLOT_TIMEOUT_S
         while True:
             state = dict(line.split(maxsplit=1) for line in client.ssh("client-state", k).splitlines())

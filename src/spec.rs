@@ -326,14 +326,14 @@ impl NoseShape {
 pub enum FireMode {
     /// One round per trigger *edge* (the click), then a crew-gated reload of `reload_secs` — the
     /// 88's mechanism.
-    Single { reload_secs: f32 },
+    Single { reload_secs: f64 },
     /// Belt-fed fire on a held trigger *level*, at the gun's cyclic rate. The belt is finite
     /// (`belt_size` rounds, tracked as sim state in
     /// [`crate::tank::WeaponGateState::belt_remaining`]) over an INFINITE reserve (a stowage count
     /// is read by no reserve yet): running dry automatically starts a belt swap of
     /// `belt_swap_secs`, and the *swap* is what the weapon's `load` requirement gates, same as the
     /// 88's reload. The belt's tracer mix is the mount's [`WeaponSpecFile::tracer_every`].
-    Automatic { belt_size: u32, belt_swap_secs: f32 },
+    Automatic { belt_size: u32, belt_swap_secs: f64 },
 }
 
 /// A mount's fire mechanism joined with its gun's ([`WeaponSpec::fire_cycle`]): what the fire
@@ -657,7 +657,7 @@ impl WeaponSpecFile {
                 Mechanism::Automatic { cyclic_rpm },
                 Some(tracer_every),
             ) => Ok(FireCycle::Automatic {
-                cyclic: TickSpan::from_secs(60.0 / cyclic_rpm).map_err(|err| {
+                cyclic: TickSpan::from_secs(60.0 / f64::from(cyclic_rpm)).map_err(|err| {
                     format!(
                         "assets/guns/{}.gun.ron: Automatic.cyclic_rpm {cyclic_rpm} gives an interval \
                          that {err}; increase cyclic_rpm",
@@ -2742,7 +2742,7 @@ TankSpec(
         let (fire_mode, tracer_every) = match weapon.fire_cycle {
             FireCycle::Single { reload } => (
                 FireMode::Single {
-                    reload_secs: reload.secs(),
+                    reload_secs: f64::from(reload.secs()),
                 },
                 None,
             ),
@@ -2754,7 +2754,7 @@ TankSpec(
             } => (
                 FireMode::Automatic {
                     belt_size,
-                    belt_swap_secs: swap.secs(),
+                    belt_swap_secs: f64::from(swap.secs()),
                 },
                 Some(tracer_every),
             ),
@@ -2954,14 +2954,18 @@ TankSpec(
 
         // A single-shot reload or a belt swap that is no fixed-tick span: the sheet refuses each
         // by name where `TickSpan::from_secs` parses it.
+        // Fixture: the next representable seconds beyond the signed deadline horizon.
+        let outside_horizon = (crate::sim_tick::SIM_STEP.timestep
+            * (crate::sim_tick::TickSpan::MAX + 1))
+            .as_secs_f64()
+            .next_up();
         for secs in [
             -0.5,
-            f32::NAN,
-            f32::INFINITY,
-            f32::MAX,
-            100_000_000.0,
-            67_108_860.0,
-            33_554_432.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::MAX,
+            outside_horizon,
+            2.0 * outside_horizon,
         ] {
             for (base, mode, field) in [
                 (

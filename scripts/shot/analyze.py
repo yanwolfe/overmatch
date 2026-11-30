@@ -13,15 +13,20 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
+import math
 from collections import defaultdict
 from enum import StrEnum
 from pathlib import Path
 
-# Resolution: allow half a second at the shipped 64 Hz for independently exiting clients and
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import tick_seconds
+
+# Resolution: allow half a second for independently exiting clients and
 # the runner's server shutdown, including buffered view time. This is a view-coverage check;
 # delivery and playback checks never exclude shots in this overlap.
-TRACE_END_MAX_SKEW_TICKS = 32
+TRACE_END_MAX_SKEW_S = 0.5
 
 
 class TraceInputError(ValueError):
@@ -118,7 +123,10 @@ def tick_diff(now: int, then: int) -> int:
 
 
 def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> dict:
-    hz = float(cmeta.get("tick_hz") or smeta.get("tick_hz") or 64)
+    interval = tick_seconds(smeta, error=TraceInputError)
+    if tick_seconds(cmeta, error=TraceInputError) != interval:
+        raise TraceInputError("trace metadata must carry matching tick_hz")
+    hz = 1 / interval
     # --- index every row by shot key -----------------------------------------------------
     server: dict[tuple[int, int, int], dict] = defaultdict(lambda: defaultdict(list))
     for r in srows:
@@ -383,7 +391,7 @@ def verification_failures(summary: dict) -> list[str]:
             failures.append(f"{name}={count}")
 
     gap = summary["client_trace_end_gap_ticks"]
-    if gap is not None and gap > TRACE_END_MAX_SKEW_TICKS:
+    if gap is not None and gap / summary["hz"] > TRACE_END_MAX_SKEW_S:
         add("client_trace_ended_early_by_ticks", gap)
     add("lost_shots", summary["lost"])
     add("duplicate_shots", summary["multi_spawn"])

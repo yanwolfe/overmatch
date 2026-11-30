@@ -41,9 +41,6 @@ use crate::{CombatantId, CombatantLife, SimPlugin};
 
 const PORT: u16 = 5888;
 
-// Resolution: the authority evaluates gameplay at 64 Hz, shared with Lightyear's timeline.
-pub(super) const TICK: Duration = Duration::from_nanos(15_625_000);
-
 /// The client connect token owns link timeout (`src/net/client.rs::netcode_link`),
 /// which selects the pinned NetcodeConfig default. Hosting uses the same interval.
 pub(super) fn connection_timeout() -> Duration {
@@ -140,7 +137,7 @@ pub fn run() {
     // no textures, no rungs (ADR-0035); the walk's geometry arrives through `bake`'s extraction of
     // `<id>.sim.glb`.
     app.add_systems(Startup, load_tank_sim_assets);
-    install_battle(&mut app, BattleMode::shipped(), TICK);
+    install_battle(&mut app, BattleMode::shipped());
     app.insert_resource(bot_count).init_resource::<BotSpawns>();
     install_spawn_picks(&mut app);
     install_client_spawns(&mut app);
@@ -210,16 +207,16 @@ pub(super) struct BattleCycle;
 
 /// Install the production Battle clock and score. The short-mode headless probe mounts this same
 /// composition, with the same netcode gate, rather than reproducing the phase machine in a test.
-pub(super) fn install_battle(app: &mut App, mode: BattleMode, tick: Duration) {
+pub(super) fn install_battle(app: &mut App, mode: BattleMode) {
     app.init_resource::<PendingClients>()
         .init_resource::<SpawnLane>()
         .init_resource::<SpawnOverrides>()
         .init_resource::<CombatantIds>()
         .init_resource::<JoinAdmission>()
-        .insert_resource(CycleRules::new(&mode, tick));
+        .insert_resource(CycleRules::new(&mode));
     super::score::install_server(
         app,
-        RespawnWait::new(mode.respawn_wait, tick),
+        RespawnWait::new(mode.respawn_wait),
         BattleState::default(),
     );
     app.insert_resource(SpawnPlacement::new(mode.spawn));
@@ -1724,7 +1721,7 @@ mod tests {
     fn the_shipped_battle_clock_belongs_to_battle_cycle() {
         use bevy::ecs::schedule::{NodeId, SystemSet};
         let mut app = App::new();
-        install_battle(&mut app, BattleMode::shipped(), TICK);
+        install_battle(&mut app, BattleMode::shipped());
         app.world_mut()
             .schedule_scope(FixedUpdate, |world, schedule| {
                 schedule.graph_mut().initialize(world);
@@ -2164,7 +2161,7 @@ mod tests {
             .add_systems(Update, player_respawn_system().after(spawn_pending_tanks));
         install_client_spawns(&mut app);
         if let Some(mode) = mode {
-            install_battle(&mut app, mode, TICK);
+            install_battle(&mut app, mode);
         } else {
             // Narrow placement/respawn probes hold combat open without advancing the Battle clock.
             super::super::score::mount(&mut app, shipped_wait());
@@ -2181,7 +2178,7 @@ mod tests {
         let mut app = placement_app();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
         app.add_plugins(lightyear::prelude::client::ClientPlugins {
-            tick_duration: TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         app.register_message::<SetSpawnPoint>();
         app.add_channel::<super::super::protocol::SpawnChannel>(ChannelSettings::default());
@@ -2645,7 +2642,7 @@ mod tests {
         }
         let mut app = App::new();
         let mode = BattleMode::parse(include_str!("fixtures/battle-short.ron"));
-        install_battle(&mut app, mode, TICK);
+        install_battle(&mut app, mode);
         super::super::battle::install_hold(&mut app);
         app.init_resource::<crate::ShotClock>().add_systems(
             FixedUpdate,
@@ -2677,7 +2674,7 @@ mod tests {
 
     /// The shipped mode's respawn wait on the server's tick.
     fn shipped_wait() -> RespawnWait {
-        RespawnWait::new(BattleMode::shipped().respawn_wait, TICK)
+        RespawnWait::new(BattleMode::shipped().respawn_wait)
     }
 
     /// Knock `root` out as the authority's transition does: the label, then its scored fact, at
@@ -2742,7 +2739,7 @@ mod tests {
         #[derive(Resource, Default)]
         struct DrivingSnapshot(Vec<Entity>);
         // Fixture wait: positive, so the probe has a tick before the opening.
-        let wait = RespawnWait::new(Duration::from_secs(2), TICK);
+        let wait = RespawnWait::new(Duration::from_secs(2));
         let mut app = placement_app();
         app.insert_resource(wait);
         app.init_resource::<DrivingSnapshot>().add_systems(
@@ -2808,7 +2805,7 @@ mod tests {
     fn a_bot_respawns_at_its_scored_opening_and_never_before() {
         // Fixture waits, ms: positive, so each probe has a tick before the opening.
         for wait_ms in [1_500, 4_000] {
-            let wait = RespawnWait::new(Duration::from_millis(wait_ms), TICK);
+            let wait = RespawnWait::new(Duration::from_millis(wait_ms));
             let mut app = placement_app();
             app.insert_resource(wait)
                 .insert_resource(BotCount(1))

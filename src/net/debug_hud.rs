@@ -394,7 +394,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(State::new(Flow::Boot))
             .init_resource::<Time<Real>>()
-            .insert_resource(TickDuration(super::super::test_harness::TICK))
+            .insert_resource(TickDuration(crate::sim_tick::SIM_STEP.timestep))
             .add_plugins(plugin);
         let link = app
             .world_mut()

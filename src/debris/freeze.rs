@@ -103,8 +103,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::DebrisPiece;
 use crate::cost::stages::{Stages, Work};
 
-/// Resolution: whole pieces switched to static per tick, so islands that settle together spread
-/// their switches over ticks; one island of any size passes alone, so none waits on its own size.
+/// Resolution: switch at most eight pieces per tick to bound body-type rebuild work. An island
+/// passes alone regardless of size so its own size cannot starve it.
 const FREEZE_PIECE_BUDGET: usize = 8;
 
 /// The stats line's `live` count (`net::debris_stress`): awake dynamic loose pieces.
@@ -1265,7 +1265,7 @@ mod tests {
                 until_frozen(&mut app, &[rubble]);
                 let start = app.world().get::<Position>(rubble).unwrap().0;
                 app.world_mut().get_mut::<LinearVelocity>(body).unwrap().0 = Vec3::X * speed;
-                let first_touch = (0..64).find(|update| {
+                let first_touch = (0..crate::sim_tick::seconds(1)).find(|update| {
                     app.update();
                     let world = app.world();
                     let pair = world.resource::<ContactGraph>().get(body, rubble);
@@ -1343,7 +1343,7 @@ mod tests {
             until_frozen(&mut app, &[rubble]);
             let start = app.world().get::<Position>(rubble).unwrap().0;
             let body = spawn(&mut app);
-            let first_touch = (0..64).find(|update| {
+            let first_touch = (0..crate::sim_tick::seconds(1)).find(|update| {
                 app.update();
                 let world = app.world();
                 let pair = world.resource::<ContactGraph>().get(body, rubble);

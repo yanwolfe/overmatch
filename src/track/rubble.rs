@@ -682,9 +682,9 @@ mod tests {
     use crate::track::oracle::{BlockField, TerrainBlock, TerrainOracle};
 
     /// Fixture: one fixed tick (s).
-    const DT: f32 = 1.0 / 64.0;
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
-    /// Avian at 64 Hz, one fixed tick per update, under `gravity`.
+    /// Avian at the owner timestep, one fixed tick per update, under `gravity`.
     fn physics_with(gravity: Vec3) -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -697,9 +697,9 @@ mod tests {
         ))
         .init_asset::<Mesh>()
         .insert_resource(Gravity(gravity))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-            15_625,
-        )));
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -1810,7 +1810,7 @@ mod tests {
         let kick = 0.1 * (mu * G * mu * grip.step_shear_per_grip_m(DT)).sqrt();
         let (mut hull, mut under, mut history) = (kick, 0.0_f32, Vec::new());
         let mut elements = GripElements::for_stations(30, 3);
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::seconds(1) {
             app.world_mut().get_mut::<LinearVelocity>(slab).unwrap().0 = Vec3::X * under;
             let carried = elements.clone();
             let (force, carried) = app

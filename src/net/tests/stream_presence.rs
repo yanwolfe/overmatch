@@ -11,7 +11,7 @@ mod tests {
     use lightyear::prelude::{Interpolated, NetworkTimeline, Tick};
 
     use crate::net::protocol::ServoAngles;
-    use crate::net::test_harness::{TICK, finish, net_physics_app};
+    use crate::net::test_harness::{finish, net_physics_app};
 
     /// Fixture pose in the template's deterministic slot order; every additional laid mount
     /// moves at its own fixture rate so the proof witnesses every servo node.
@@ -54,7 +54,7 @@ mod tests {
         let mut app = net_physics_app();
         app.set_error_handler(bevy::ecs::error::panic);
         app.add_plugins(ClientPlugins {
-            tick_duration: TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         crate::net::protocol::plugin(&mut app);
         finish(&mut app);
@@ -173,8 +173,11 @@ mod tests {
             .queue
             .push_back((
                 checkpoint,
-                crate::net::tick_stamp::TickStamp::new(f64::from(tick) * TICK.as_secs_f64(), 0.0)
-                    .unwrap(),
+                crate::net::tick_stamp::TickStamp::new(
+                    f64::from(tick) * crate::sim_tick::SIM_STEP.dt_f64(),
+                    0.0,
+                )
+                .unwrap(),
             ));
         app.world_mut()
             .write_message(MutateTickReceived { tick: checkpoint });
@@ -191,7 +194,7 @@ mod tests {
             })
             .add_plugins((
                 ClientPlugins {
-                    tick_duration: TICK,
+                    tick_duration: crate::sim_tick::SIM_STEP.timestep,
                 },
                 crate::net::physics::physics_plugins(),
                 crate::net::plugin,
@@ -504,7 +507,9 @@ mod tests {
                 .resource::<AssetServer>()
                 .load(GltfAssetLabel::Scene(0).from_asset(crate::tank::TANK_GLB_PATH));
             app.world_mut().resource_mut::<PendingTankAssets>().scene = Some(scene);
-            app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK.mul_f64(FRAME)));
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(
+                crate::sim_tick::SIM_STEP.timestep.mul_f64(FRAME),
+            ));
             let at = Position(Vec3::new(0.0, 2.0, 0.0));
             let start = 100;
             let root = app
@@ -629,7 +634,7 @@ mod tests {
             let (cut_ticks, catch_up) = {
                 let timing = app.world().resource::<crate::net::timing::Timing>();
                 (
-                    timing.view_cut_s.max(timing.admission_s) / TICK.as_secs_f64(),
+                    timing.view_cut_s.max(timing.admission_s) / crate::sim_tick::SIM_STEP.dt_f64(),
                     timing.view_rate,
                 )
             };

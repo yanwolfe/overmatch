@@ -1,3 +1,4 @@
+//! `SIM_STEP` owns the fixed loop and solver resolution every composition installs.
 //! Session deadlines use wrapped signed differences. No numeric ordering is implemented:
 //! a tick near the start of the counter can follow one near its end. Authored spans must be
 //! strictly less than half the counter range (DERIVED), parsed into [`TickSpan`] at their data
@@ -39,7 +40,7 @@ pub struct TickSpan(u32);
 pub enum TickSpanError {
     OutsideHorizon(u128),
     /// Seconds that are no duration: negative, NaN or infinite.
-    NotADuration(f32),
+    NotADuration(f64),
 }
 
 impl std::fmt::Display for TickSpanError {
@@ -80,19 +81,19 @@ impl TickSpan {
     }
     /// The span's length at the sim's fixed timestep (s).
     pub fn secs(self) -> f32 {
-        (sim_timestep() * self.0).as_secs_f32()
+        (SIM_STEP.timestep * self.0).as_secs_f32()
     }
-    /// The span of `seconds` at the sim's fixed timestep ([`sim_timestep`]), rounded up to the
+    /// The span of `seconds` at the sim's fixed timestep ([`SIM_STEP`]), rounded up to the
     /// first tick at or after it. Integer nanoseconds keep the quantization free of a changing
     /// float. Data parses each authored duration here once, at its load gate.
-    pub fn from_secs(seconds: f32) -> Result<Self, TickSpanError> {
-        let duration = std::time::Duration::try_from_secs_f32(seconds)
+    pub fn from_secs(seconds: f64) -> Result<Self, TickSpanError> {
+        let duration = std::time::Duration::try_from_secs_f64(seconds)
             .map_err(|_| TickSpanError::NotADuration(seconds))?;
-        Self::from_duration(duration, sim_timestep())
+        Self::from_duration(duration, SIM_STEP.timestep)
     }
     /// Quantize a duration once at its composition's timestep, rounding up and refusing spans
     /// outside the signed deadline horizon. Battle and weapon load gates share this law.
-    pub fn from_duration(
+    pub const fn from_duration(
         duration: std::time::Duration,
         timestep: std::time::Duration,
     ) -> Result<Self, TickSpanError> {
@@ -101,8 +102,19 @@ impl TickSpan {
             "composition timesteps are positive code constants"
         );
         let ticks = duration.as_nanos().div_ceil(timestep.as_nanos());
-        let count = u32::try_from(ticks).map_err(|_| TickSpanError::OutsideHorizon(ticks))?;
-        Self::try_from(count)
+        if ticks > Self::MAX as u128 {
+            Err(TickSpanError::OutsideHorizon(ticks))
+        } else {
+            Ok(Self(ticks as u32))
+        }
+    }
+    /// Quantize a code-owned duration at its edge. Invalid code constants are bugs;
+    /// authored or outside input uses the fallible constructors.
+    pub const fn duration(duration: std::time::Duration) -> Self {
+        match Self::from_duration(duration, SIM_STEP.timestep) {
+            Ok(span) => span,
+            Err(_) => panic!("code-owned duration must fit the simulation deadline horizon"),
+        }
     }
     /// At least one tick: a deadline armed now cannot mature in the tick that armed it.
     pub const fn at_least_one(self) -> Self {
@@ -110,20 +122,36 @@ impl TickSpan {
     }
 }
 
-/// The sim's fixed timestep: Bevy's default, the one every composition runs its fixed loop at
-/// (none sets another). Spans parsed at load assume it; the weapon composition checks it at startup.
-pub fn sim_timestep() -> std::time::Duration {
-    bevy::time::Time::<bevy::time::Fixed>::default().timestep()
+/// Resolution: the fixed simulation interval and its solver subdivision bound hosted work
+/// while resolving the drivetrain's explicit torque integration. Every composition installs it.
+pub const SIM_STEP: SimStep = SimStep {
+    timestep: std::time::Duration::from_nanos(15_625_000),
+    substeps: std::num::NonZeroU32::new(6).expect("solver subdivision is positive"),
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct SimStep {
+    pub timestep: std::time::Duration,
+    pub substeps: std::num::NonZeroU32,
 }
 
-/// A bug outcome when a composition runs its fixed loop at another timestep than the one its
-/// data's spans were parsed at.
-pub fn assert_sim_timestep(timestep: std::time::Duration) {
-    assert_eq!(
-        timestep,
-        sim_timestep(),
-        "every composition runs the fixed loop at the default timestep its tick spans were parsed at"
-    );
+impl SimStep {
+    pub const fn dt(self) -> f32 {
+        self.timestep.as_secs_f32()
+    }
+    pub const fn dt_f64(self) -> f64 {
+        self.timestep.as_secs_f64()
+    }
+}
+
+/// Quantize a code-owned duration to the owner's ticks, refusing horizon overflow as a bug.
+pub const fn ticks(duration: std::time::Duration) -> u32 {
+    TickSpan::duration(duration).raw()
+}
+
+/// Whole seconds expressed in the simulation owner's ticks.
+pub const fn seconds(seconds: u64) -> u32 {
+    ticks(std::time::Duration::from_secs(seconds))
 }
 
 #[cfg(test)]
@@ -134,7 +162,7 @@ mod tests {
     #[test]
     fn every_duration_gate_uses_one_quantization_law() {
         use std::time::Duration;
-        for timestep in [sim_timestep(), Duration::from_millis(10)] {
+        for timestep in [SIM_STEP.timestep, Duration::from_millis(10)] {
             for count in [0, 1, 31, TickSpan::MAX] {
                 assert_eq!(
                     TickSpan::from_duration(timestep * count, timestep),

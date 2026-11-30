@@ -142,7 +142,7 @@ mod tests {
     use super::*;
 
     // Fixture: the simulation tick used to exercise pedal travel.
-    const DT: f32 = 1.0 / 64.0;
+    const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
     /// Pedal travel must obey its owner's rate and remain monotone without overshoot.
     /// Accumulated f32 error is bounded, rather than pinning an exact arrival tick.

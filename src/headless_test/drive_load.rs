@@ -146,7 +146,7 @@ impl Measurements {
             let speed = probe.sensed_speed
                 - probe.sensed_resistance_n
                     * f32::from(gear.trans().shift_ticks.get())
-                    * crate::sim_tick::sim_timestep().as_secs_f32()
+                    * crate::sim_tick::SIM_STEP.dt()
                     / gear.landing_mass();
             let price = price_driver_force(
                 gear.trans(),
@@ -376,7 +376,7 @@ fn settled_on_grade(angle: f32) -> (BootedSim, Entity, Quat) {
         .hull_rest_y;
     let position = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
     place(&mut app, tank, position, rotation, 0.0, 1);
-    for _ in 0..128 {
+    for _ in 0..crate::sim_tick::seconds(2) {
         drive_tick(&mut app, tank, 0.0, 0.0);
     }
     (app, tank, rotation)
@@ -565,7 +565,7 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
         let capable = angle.tan() < ground.grip - rolling && pull > expected;
         let mut measurements = Measurements::default();
         let mut parked = Vec::new();
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::seconds(1) {
             drive_tick(&mut app, tank, 0.0, 0.0);
             measurements.tick(&app, tank);
             parked.extend(sensed_resistance(&app, tank));
@@ -687,7 +687,7 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
         let uphill = rotation * Vec3::NEG_Z;
         let mut rolling_entry = Vec::new();
         let mut entry_cuts = Cuts::at(1.0);
-        for _ in 0..512 {
+        for _ in 0..crate::sim_tick::seconds(8) {
             drive_tick(&mut app, tank, 1.0, 0.0);
             measurements.tick(&app, tank);
             entry_cuts.tick(&app, tank);
@@ -861,11 +861,11 @@ fn a_rearward_shot_uphill_reads_as_falling_resistance() {
             Some(crate::command::AimIntent::HullLocal(Vec3::Z * 1000.0));
         let mut resist = Vec::new();
         let mut gears = Vec::new();
-        for tick in 0..128 {
+        for tick in 0..crate::sim_tick::seconds(2) {
             app.world_mut()
                 .get_mut::<TankCommand>(tank)
                 .unwrap()
-                .fire_primary = fire && tick == 64;
+                .fire_primary = fire && tick == crate::sim_tick::seconds(1);
             drive_tick(&mut app, tank, 0.4, 0.0);
             resist.push(sensed_resistance(&app, tank));
             let state = app.world().get::<TankTransmission>(tank).unwrap().0;
@@ -1122,7 +1122,7 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
             place(&mut app, tank, position, rotation, 0.0, 1);
             // The launch starts parked: the settle builds the grip strain and the Driver's ledger,
             // which a placement resets and play never does.
-            for _ in 0..128 {
+            for _ in 0..crate::sim_tick::seconds(2) {
                 drive_tick(&mut app, tank, 0.0, 0.0);
             }
             use bevy::ecs::system::RunSystemOnce;

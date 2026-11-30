@@ -492,7 +492,6 @@ mod tests {
     fn admitted_simultaneous_breaks_reach_the_production_ledger() {
         use avian3d::prelude::Gravity;
         use bevy::time::TimeUpdateStrategy;
-        use std::time::Duration;
 
         let mut app = App::new();
         app.add_plugins((
@@ -507,9 +506,9 @@ mod tests {
         ))
         .init_asset::<Mesh>()
         .insert_resource(Gravity::ZERO)
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-            15_625,
-        )));
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         install_value(
             &mut app,
             r#"{"tanks":1,"events":[{"at_s":0,"instances":["a","b"]}]}"#,

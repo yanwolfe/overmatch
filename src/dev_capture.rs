@@ -1148,9 +1148,9 @@ mod tests {
             crate::offline_physics(),
         ))
         .init_asset::<Mesh>()
-        // DERIVED: 1 s / 64, one physics step per update.
+        // One simulation step per update.
         .insert_resource(TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_micros(15_625),
+            crate::sim_tick::SIM_STEP.timestep,
         ))
         .init_resource::<Raised>()
         .add_observer(|impact: On<Impact>, mut raised: ResMut<Raised>| {

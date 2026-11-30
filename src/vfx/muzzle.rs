@@ -879,14 +879,13 @@ mod tests {
     use crate::sim_tick::TickSpan;
 
     /// FIXTURE DATA: a slow single-shot cycle and a rapid belt; no weapon identity is a rule.
-    /// At 64 Hz (DERIVED): a 1 s reload, a 0.078 s cyclic interval and a 1 s swap.
     const SLOW: FireCycle = FireCycle::Single {
-        reload: TickSpan::of(64),
+        reload: TickSpan::duration(std::time::Duration::from_secs(1)),
     };
     const BELT: FireCycle = FireCycle::Automatic {
-        cyclic: TickSpan::of(5),
+        cyclic: TickSpan::duration(std::time::Duration::from_millis(80)),
         belt_size: 100,
-        swap: TickSpan::of(64),
+        swap: TickSpan::duration(std::time::Duration::from_secs(1)),
         tracer_every: 1,
     };
 

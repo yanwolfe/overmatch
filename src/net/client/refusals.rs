@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::net::matchmaking::{ServerGone, printable};
-use crate::net::test_harness::{TICK, base_app, finish};
+use crate::net::test_harness::{base_app, finish};
 
 #[derive(Resource, Default)]
 struct Connects(usize);
@@ -14,7 +14,7 @@ fn count_connects(_: On<Connect>, mut connects: ResMut<Connects>) {
 pub(in crate::net) fn direct_app() -> App {
     let mut app = base_app();
     app.add_plugins(ClientPlugins {
-        tick_duration: TICK,
+        tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
     crate::net::protocol::plugin(&mut app);
     // The explicit direct-screen mount does not depend on Flow already being initialized.

@@ -16,16 +16,16 @@ no scenario flags: pivot / turn / slalom / straight are detected from the
 scripted commands.
 
 HARD GATES (every run, every tick):
-  - shaper      |Δshaped| per axis per tick ≤ slew/64, and shaped snaps exactly
+  - shaper      |Δshaped| per axis per tick ≤ slew × fixed_dt, and shaped snaps exactly
                 to raw once within one step (drive.rs `approach` semantics).
   - ellipse     per contact: force magnitude cannot exceed the recorded constitutive
                 capacity. Capacity is the contact coefficient times elastic normal load;
                 JSONL force/capacity quantization is included in the tolerance.
   - finite      every numeric field in every row is finite.
 
-SCENARIO GATES (settled window = tick ≥ warmup+64, before t2, trimmed at
+SCENARIO GATES (settled window = one second after warmup, before t2, trimmed at
 COURSE EXIT — the sandbox lane is finite, and a turning run eventually drives
-off the authored terrain: the first sustained span (≥8 ticks) where total
+off the authored terrain: the first sustained span (at least 0.125 s) where total
 support drops below 30% of weight or a side loses all contacts ends the
 analyzable window; everything after is falling/wedged off-course, not steering):
   - yaw-sign    sign(yawrate_body) == −sign(steer) for ≥95% of samples, where
@@ -49,7 +49,7 @@ analyzable window; everything after is falling/wedged off-course, not steering):
   - contacts    both sides grounded (≥1 contact) for ≥95% of the (trimmed)
                 window — else the run is marked INVALID (reported, steering
                 gates skipped, not counted as a gate failure). A window
-                trimmed below 128 ticks is likewise INVALID.
+                trimmed below two seconds is likewise INVALID.
 
 MULTI-RUN GATE: turn runs sharing a throttle must show fitted radius strictly
 decreasing in |steer| (more steer, tighter turn).
@@ -66,20 +66,23 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import sys
 from pathlib import Path
+
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_timing import duration_ticks, fixed_step
 
 import numpy as np
 
-TICK_HZ = 64.0  # the fixed tick both the harness and the shaper run on
-SETTLE_TICKS = 64  # command-onset transient skipped before scenario windows
+SETTLE_S = 1.0  # command-onset transient skipped before scenario windows
 YAW_SIGN_FRACTION = 0.95
 CONTACT_FRACTION = 0.95
-MIN_WINDOW = 128  # a course-exit trim leaving less than this is not analyzable
-# Course-exit detection: ≥ this many consecutive ticks with support below this
+MIN_WINDOW_S = 2.0  # a course-exit trim leaving less than this is not analyzable
+# Course-exit detection: this many consecutive seconds with support below this
 # fraction of vehicle weight (or a side fully airborne) means the tank left the
 # authored lane — single-tick washboard hops never last this long.
-EXIT_SPAN = 8
+EXIT_SPAN_S = 0.125
 EXIT_SUPPORT_FRACTION = 0.3
 # JSONL print quantization (harness.rs `arr` / contact row formats): worst-case
 # half-ulp of the printed precision, folded into the ellipse tolerance.
@@ -118,6 +121,7 @@ def load_run(path: Path):
         raise ValueError(f"{path}: no meta row")
     if meta.get("schema") != 3:
         raise ValueError(f"{path}: expected schema 3, got {meta.get('schema')}")
+    fixed_step(meta, path)
     if not rows:
         raise ValueError(f"{path}: no k rows")
 
@@ -203,7 +207,7 @@ def gate(gates, name, ok, value):
 
 def check_hard_gates(run, gates):
     meta = run["meta"]
-    step = meta["slew"] / TICK_HZ
+    step = meta["slew"] * meta["fixed_dt"]
 
     # (1) Shaper: per-tick slew bound + exact convergence within one step.
     shaped, raw = run["shaped"], run["raw"]
@@ -261,22 +265,23 @@ def course_exit_tick(run):
 
     The sandbox lane is finite: a turning run eventually drives off the authored
     terrain, after which the capture is falling/wedged geometry, not steering.
-    Single-tick washboard hops never sustain EXIT_SPAN consecutive ticks.
+    Single-tick washboard hops never sustain exit_span consecutive ticks.
     """
+    exit_span = duration_ticks(EXIT_SPAN_S, run["meta"])
     weight = run["meta"]["weight"]
     bad = (run["sup"] < EXIT_SUPPORT_FRACTION * weight) | (run["ncontacts"].min(axis=1) == 0)
     runlen = 0
     for i in range(run["n"]):
         runlen = runlen + 1 if bad[i] else 0
-        if runlen >= EXIT_SPAN:
-            return i - EXIT_SPAN + 1
+        if runlen >= exit_span:
+            return i - exit_span + 1
     return run["n"]
 
 
 def settled_window(run, exit_tick):
     """Index range [start, stop) of the settled, on-course first command phase."""
     meta = run["meta"]
-    start = meta["warmup"] + SETTLE_TICKS
+    start = meta["warmup"] + duration_ticks(SETTLE_S, meta)
     stop = min(meta["t2"], meta["warmup"] + meta["ticks"], run["n"], exit_tick)
     return int(start), int(stop)
 
@@ -284,7 +289,7 @@ def settled_window(run, exit_tick):
 def check_contact_validity(run, gates, start, stop):
     nc = run["ncontacts"][start:stop]
     frac = float(np.mean(np.all(nc >= 1, axis=1))) if len(nc) else 0.0
-    ok = frac >= CONTACT_FRACTION and (stop - start) >= MIN_WINDOW
+    ok = frac >= CONTACT_FRACTION and (stop - start) >= duration_ticks(MIN_WINDOW_S, run["meta"])
     gates["contacts"] = {
         "pass": bool(ok),
         "value": {"both_sides_fraction": frac, "window_ticks": stop - start},
@@ -327,7 +332,7 @@ def check_pivot(run, gates, start, stop):
 
     xz = run["hull"][start:stop][:, [0, 2]]
     drift = float(np.linalg.norm(xz[-1] - xz[0]))
-    duration = (stop - start) / TICK_HZ
+    duration = (stop - start) * meta["fixed_dt"]
     budget = 0.05 * ((al + ar) / 2.0) * duration
     gate(gates, "pivot_drift", drift < budget, {"drift_m": drift, "budget_m": budget})
 
@@ -351,7 +356,7 @@ def check_pivot(run, gates, start, stop):
             "limit_m": 0.25 * meta["half_tread"],
             "walk_loop_radius_m": loop_r,
             "walk_speed_mps": float(np.mean(speed)),
-            "spin_vs_orbit_rad_s": [float(np.mean(yr)), float((orbit[-1] - orbit[0]) / ((stop - start) / TICK_HZ))],
+            "spin_vs_orbit_rad_s": [float(np.mean(yr)), float((orbit[-1] - orbit[0]) / ((stop - start) * meta["fixed_dt"]))],
         },
     )
     return radius
@@ -394,6 +399,7 @@ def check_turn(run, gates, start, stop):
 
 def check_slalom(run, gates, start, stop, exit_tick):
     meta = run["meta"]
+    settle = duration_ticks(SETTLE_S, meta)
     steer, steer2 = meta["steer"], meta["steer2"]
     t2, end = int(meta["t2"]), min(run["n"], int(exit_tick))
 
@@ -405,7 +411,7 @@ def check_slalom(run, gates, start, stop, exit_tick):
         gate(gates, "slalom_reversal", False, {"error": "shaped steer never crossed zero after t2"})
         return
     cross = int(crossed[0])
-    w0 = min(cross + SETTLE_TICKS, end)
+    w0 = min(cross + settle, end)
     yr2 = yawrate_body(run)[w0:end]
     frac = float(np.mean(np.sign(yr2) == -np.sign(steer2))) if len(yr2) else 0.0
     gate(
@@ -420,13 +426,13 @@ def check_slalom(run, gates, start, stop, exit_tick):
     # The per-half mean speed/yawrate are reported so an asymmetry can be told
     # apart: phase 1 starts from rest (spin-up) and the two halves sweep
     # different headings across the washboard.
-    half = min(t2 - start, end - (t2 + SETTLE_TICKS))
-    if half < MIN_WINDOW:
+    half = min(t2 - start, end - (t2 + settle))
+    if half < duration_ticks(MIN_WINDOW_S, meta):
         gate(gates, "slalom_net_heading", False, {"error": f"phase pairing too short ({half} ticks)"})
         return
     yaw = np.unwrap(run["yaw"])
     w1 = slice(start, start + half)
-    w2 = slice(t2 + SETTLE_TICKS, t2 + SETTLE_TICKS + half)
+    w2 = slice(t2 + settle, t2 + settle + half)
     d1 = float(yaw[w1.stop - 1] - yaw[w1.start])
     d2 = float(yaw[w2.stop - 1] - yaw[w2.start])
     net = math.degrees(d1 + d2)

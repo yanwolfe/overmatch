@@ -1049,7 +1049,7 @@ mod tests {
 
         let mut app = crate::net::test_harness::net_physics_app();
         app.add_plugins(ClientPlugins {
-            tick_duration: crate::net::test_harness::TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         plugin(&mut app);
         let body = app
@@ -1177,7 +1177,7 @@ mod tests {
 
         let mut app = crate::net::test_harness::base_app();
         app.add_plugins(ClientPlugins {
-            tick_duration: crate::net::test_harness::TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         plugin(&mut app);
 
@@ -1272,7 +1272,7 @@ mod tests {
         use lightyear::prelude::client::ClientPlugins;
         let mut app = crate::net::test_harness::base_app();
         app.add_plugins(ClientPlugins {
-            tick_duration: crate::net::test_harness::TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         plugin(&mut app);
         let registry = app
@@ -1299,7 +1299,7 @@ mod tests {
 
         let mut app = crate::net::test_harness::base_app();
         app.add_plugins(ClientPlugins {
-            tick_duration: crate::net::test_harness::TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         plugin(&mut app);
         assert!(
@@ -2158,10 +2158,10 @@ mod tests {
             .init_resource::<ReplicationCheckpointMap>()
             .init_resource::<InterpolationTimeline>()
             .insert_resource(lightyear::core::tick::TickDuration(
-                super::super::server::TICK,
+                crate::sim_tick::SIM_STEP.timestep,
             ))
             .insert_resource(TimeUpdateStrategy::ManualDuration(
-                super::super::server::TICK,
+                crate::sim_tick::SIM_STEP.timestep,
             ))
             .add_message::<MutateTickReceived>();
         install_shot_clock(&mut app);
@@ -2175,10 +2175,7 @@ mod tests {
         assert_eq!(app.world().resource::<crate::WeaponClock>().0, waiting);
 
         // Fixture: completed authority stamps span several render frames of available view time.
-        for (tick, start) in [
-            (40, 0.0),
-            (44, 4.0 * super::super::server::TICK.as_secs_f64()),
-        ] {
+        for (tick, start) in [(40, 0.0), (44, 4.0 * crate::sim_tick::SIM_STEP.dt_f64())] {
             let checkpoint = RepliconTick::new(tick);
             app.world_mut()
                 .resource_mut::<ReplicationCheckpointMap>()

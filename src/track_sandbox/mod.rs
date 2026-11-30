@@ -354,7 +354,7 @@ fn mount_harness(app: &mut App, scenario: harness::Harness) {
         app.insert_resource(output)
             .insert_resource(scenario)
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-                std::time::Duration::from_micros(15_625), // exactly 1/64 s
+                crate::sim_tick::SIM_STEP.timestep, // one fixed step
             ))
             // Setup poses the hull once (`HarnessLog` latch). `after(build_rig)` forces a
             // flush so setup sees the hull in the build frame, before its first fixed tick

@@ -28,14 +28,20 @@ pub(crate) fn crew_line_unit(text: &str) -> Result<u64, String> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FireCues {
-    stale_fire_ticks: Sourced<u32>,
+    stale_fire_s: Sourced<f32>,
 }
 
-pub(crate) fn fire_cue_age(text: &str) -> Result<u32, String> {
+pub(crate) fn fire_cue_age(text: &str) -> Result<std::time::Duration, String> {
     let file: FireCues = from_shipped_str(FIRE_CUES_FILE, text).map_err(|error| {
-        format!("{error}; author stale_fire_ticks as a sourced nonnegative integer")
+        format!("{error}; author stale_fire_s as a sourced nonnegative seconds")
     })?;
-    Ok(file.stale_fire_ticks.0)
+    let duration = std::time::Duration::try_from_secs_f32(file.stale_fire_s.0).map_err(|_| format!(
+        "{FIRE_CUES_FILE}: stale_fire_s must be finite nonnegative seconds; correct the duration"
+    ))?;
+    u64::try_from(duration.as_nanos()).map_err(|_| {
+        format!("{FIRE_CUES_FILE}: stale_fire_s must fit u64 nanoseconds; reduce the duration")
+    })?;
+    Ok(duration)
 }
 
 #[cfg(test)]
@@ -51,8 +57,8 @@ mod tests {
             Ok(7)
         );
         assert_eq!(
-            fire_cue_age("(stale_fire_ticks: (0, Taste(\"fixture cues\")))"),
-            Ok(0)
+            fire_cue_age("(stale_fire_s: (0, Taste(\"fixture cues\")))"),
+            Ok(std::time::Duration::ZERO)
         );
         for (field, file, parse) in [
             (
@@ -60,8 +66,8 @@ mod tests {
                 CREW_LINE_FILE,
                 crew_line_unit as fn(&str) -> Result<u64, String>,
             ),
-            ("stale_fire_ticks", FIRE_CUES_FILE, |text| {
-                fire_cue_age(text).map(u64::from)
+            ("stale_fire_s", FIRE_CUES_FILE, |text| {
+                fire_cue_age(text).map(|duration| duration.as_secs())
             }),
         ] {
             for text in [

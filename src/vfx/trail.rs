@@ -50,7 +50,6 @@ pub(super) fn plugin(app: &mut App) {
 #[cfg(test)]
 pub(super) fn mount_loss_harness(app: &mut App) {
     app.init_resource::<TrailRing>()
-        .init_resource::<Time<Fixed>>()
         .init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<Image>>()
         .init_resource::<Assets<VfxTrailMaterial>>()
@@ -1132,7 +1131,9 @@ mod tests {
             .init_resource::<Assets<Image>>()
             .init_resource::<Assets<VfxTrailMaterial>>()
             .init_resource::<Time>()
-            .init_resource::<Time<Fixed>>()
+            .insert_resource(Time::<Fixed>::from_duration(
+                crate::sim_tick::SIM_STEP.timestep,
+            ))
             .insert_resource(ViewRng::seeded(9))
             .add_message::<TrailStationMeshEvidence>()
             .add_observer(attach_trail)

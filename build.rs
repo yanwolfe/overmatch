@@ -75,11 +75,12 @@ fn write_authored_data(manifest: &Path, out: &Path) {
         .unwrap_or_else(|error| panic!("{error}"));
     let age = authored::fire_cue_age(&read(authored::FIRE_CUES_FILE))
         .unwrap_or_else(|error| panic!("{error}"));
+    let age_ns = age.as_nanos();
     for (name, text) in [
         (
             "ballistics_authored.rs",
             format!(
-                "pub(super) const HP_PER_REFERENCE_MM: u64 = {hp};\npub(super) const STALE_FIRE_TICKS: u32 = {age};\n"
+                "pub(super) const HP_PER_REFERENCE_MM: u64 = {hp};\npub(super) const STALE_FIRE_DURATION: std::time::Duration = std::time::Duration::from_nanos({age_ns});\n"
             ),
         ),
         (

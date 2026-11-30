@@ -538,7 +538,7 @@ mod easing_tests {
         ))
         .init_asset::<Mesh>()
         .insert_resource(Gravity::ZERO)
-        // 10 ms frames against the 64 Hz fixed step: frames end between fixed steps.
+        // 10 ms frames against the simulation step: frames end between fixed steps.
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             10,
         )));
@@ -569,10 +569,10 @@ mod easing_tests {
                 world.get::<Position>(body).unwrap().0,
                 world.get::<Rotation>(body).unwrap().0,
             );
-            // One fixed step's travel at 10 m/s and 64 Hz, plus rounding.
+            // One fixed step's travel at the fixture's 10 m/s, plus rounding.
             let lag = position.x - drawn.translation.x;
             assert!(
-                lag > 0.0 && lag <= 10.0 / 64.0 + 1e-4,
+                lag > 0.0 && lag <= 10.0 * crate::sim_tick::SIM_STEP.dt() + 1e-4,
                 "the drawn pose must lie within one step behind the fixed pose (lag {lag} m)"
             );
             assert!(
@@ -977,7 +977,7 @@ pub fn run_offline() -> AppExit {
             ..default()
         },
     );
-    // Same policy as the net client: never drop below the 64 Hz tick when unfocused.
+    // Same policy as the net client: never drop below the simulation tick when unfocused.
     app.insert_resource(bevy::winit::WinitSettings::continuous());
     app.add_plugins(GamePlugin);
     // Documentation cues are inert without `OVERMATCH_CAPTURE`. Offline cues need both

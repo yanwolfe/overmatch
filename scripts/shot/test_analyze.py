@@ -39,6 +39,13 @@ def received_own(tick: int, combatant: int, fire_tick: int) -> list[dict]:
 
 
 class JoinIntegrityTests(unittest.TestCase):
+    def test_trace_timing_requires_matching_metadata(self):
+        # Outside trace input must not acquire a guessed simulation rate.
+        for missing in ({}, {"tick_hz": 0}, {"tick_hz": float("nan")}, {"tick_hz": 60}):
+            with self.subTest(meta=missing), self.assertRaises(TraceInputError):
+                analyze({"tick_hz": 50}, [], missing, [])
+        self.assertEqual(analyze({"tick_hz": 50}, [], {"tick_hz": 50}, [])["hz"], 50)
+
     def test_same_slot_same_tick_combatants_are_independent(self) -> None:
         # Two combatants fire the same slot on the same tick. Their stable ids make both joins exact.
         server = [
@@ -203,9 +210,9 @@ class StrictVerificationTests(unittest.TestCase):
             client = [row("fire_rx", 13, 100, 10), row("spawn", 13, 100, 10),
                       row("path_rx", 13, 100, 10, seq=0), {"k": "capture_end", "t": 20}]
             with self.subTest(impact=impact):
-                self.assertIn("pending_public_paths=1", verification_failures(analyze({}, client, {}, server)))
+                self.assertIn("pending_public_paths=1", verification_failures(analyze({"tick_hz": 64}, client, {"tick_hz": 64}, server)))
                 client.append(row("path_done", 15, 100, 10, seq=0))
-                self.assertEqual(verification_failures(analyze({}, client, {}, server)), [])
+                self.assertEqual(verification_failures(analyze({"tick_hz": 64}, client, {"tick_hz": 64}, server)), [])
 
     def test_smoke_choice_controls_ribbon_evidence_independently_of_calibre(self):
         for smoke, caliber, failures in [(True, 0.008, ["smoke_trail_failures=1"]),
@@ -216,7 +223,7 @@ class StrictVerificationTests(unittest.TestCase):
                       row("path_rx", 13, 100, 10, seq=0),
                       row("path_done", 15, 100, 10, seq=0)]
             with self.subTest(smoke=smoke):
-                self.assertEqual(verification_failures(analyze({}, client, {}, server)), failures)
+                self.assertEqual(verification_failures(analyze({"tick_hz": 64}, client, {"tick_hz": 64}, server)), failures)
 
     def test_strict_reports_every_lifecycle_failure_class(self) -> None:
         server = [
@@ -261,7 +268,7 @@ class OwnFireIdentityTests(unittest.TestCase):
             row("fire_rx", 12, 100, 10),
             row("spawn", 13, 100, 10, src="obs"),
         ]
-        result = analyze({}, client, {}, server)
+        result = analyze({"tick_hz": 64}, client, {"tick_hz": 64}, server)
         self.assertEqual(result["own_shots"], 1)
         self.assertEqual(result["damage"]["authored_expected"], 1)
         self.assertEqual(verification_failures(result), [
@@ -269,12 +276,12 @@ class OwnFireIdentityTests(unittest.TestCase):
 
     def test_mg_capture_refuses_empty_damage_and_missing_completion_evidence(self):
         # An armor runner must not certify a run that only exercised ground contacts.
-        result = analyze({}, [{"k": "controlled", "t": 1, "c": 100}], {}, [])
+        result = analyze({"tick_hz": 64}, [{"k": "controlled", "t": 1, "c": 100}], {"tick_hz": 64}, [])
         self.assertEqual(verification_failures(result),
                          ["incomplete_capture=1", "no_shooter_damage=1"])
 
     def test_declared_shooter_cannot_pass_without_controlled_identity(self):
-        result = analyze({}, [{"k": "capture_end", "t": 10, "shooter": True}], {}, [])
+        result = analyze({"tick_hz": 64}, [{"k": "capture_end", "t": 10, "shooter": True}], {"tick_hz": 64}, [])
         self.assertEqual(verification_failures(result),
                          ["missing_controlled_identity=1", "no_shooter_damage=1"])
 
@@ -282,12 +289,12 @@ class OwnFireIdentityTests(unittest.TestCase):
         # No prediction-era echo exemption may hide a missing spawn or a final lost shot.
         server = [row("fire", 10, 100, 10), row("fire", 10, 200, 10)]
         client = [{"k": "controlled", "t": 1, "c": 100}, row("fire_rx", 12, 100, 10)]
-        result = analyze({}, client, {}, server)
+        result = analyze({"tick_hz": 64}, client, {"tick_hz": 64}, server)
         self.assertEqual(verification_failures(result), ["lost_shots=1", "no_spawn_shots=1",
                                                                "incomplete_capture=1", "no_shooter_damage=1"])
 
     def test_strict_refuses_a_client_trace_that_ends_early(self):
-        result = analyze({}, [{"k": "capture_end", "t": 100}], {},
+        result = analyze({"tick_hz": 64}, [{"k": "capture_end", "t": 100}], {"tick_hz": 64},
                          [row("fire", 200, 100, 200)])
         self.assertIn("client_trace_ended_early_by_ticks=100", verification_failures(result))
 
@@ -295,14 +302,14 @@ class OwnFireIdentityTests(unittest.TestCase):
         server = [row("fire", 10, 100, 10), {"k": "reliable_outbox", "t": 90}]
         client = [row("fire_rx", 12, 100, 10), row("spawn", 13, 100, 10, src="obs"),
                   {"k": "capture_end", "t": 100}]
-        self.assertEqual(verification_failures(analyze({}, client, {}, server)), [])
+        self.assertEqual(verification_failures(analyze({"tick_hz": 64}, client, {"tick_hz": 64}, server)), [])
 
     def test_fire_with_no_connected_recipient_is_unaddressed_not_lost(self):
         server = [row("fire", 1, 100, 1),
                   {"k": "transport", "t": 1, "public_recipient_count": 0},
                   row("fire", 10, 100, 10),
                   {"k": "transport", "t": 10, "public_recipient_count": 1}]
-        result = analyze({}, [{"k": "capture_end", "t": 12}], {}, server)
+        result = analyze({"tick_hz": 64}, [{"k": "capture_end", "t": 12}], {"tick_hz": 64}, server)
         self.assertEqual(result["unaddressed"], 1)
         self.assertEqual(result["expected"], 1)
         self.assertEqual(verification_failures(result), ["lost_shots=1"])
@@ -441,12 +448,12 @@ class TransportCopyTests(unittest.TestCase):
         self.assertEqual(result["copies"]["visual"]["fire"], [1])
 
     def test_strict_cli_preserves_json_and_returns_nonzero_for_a_violation(self) -> None:
-        server = [row("fire", 10, 100, 10, cal=0.0079)]
+        server = [{"k": "meta", "tick_hz": 64}, row("fire", 10, 100, 10, cal=0.0079)]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             client_path = root / "client.jsonl"
             server_path = root / "server.jsonl"
-            client_path.write_text("")
+            client_path.write_text(json.dumps({"k": "meta", "tick_hz": 64}) + "\n")
             server_path.write_text("\n".join(json.dumps(item) for item in server) + "\n")
 
             run = subprocess.run(
@@ -549,7 +556,8 @@ class TraceInputTests(unittest.TestCase):
                     load(path)
             item["ordinal"] = 0
             path.write_text(json.dumps(fire) + "\n" + json.dumps(item) + "\n")
-            self.assertEqual(analyze({}, [], *load(path))["trail"], {"no_row": 1})
+            path.write_text(json.dumps({"k": "meta", "tick_hz": 64}) + "\n" + path.read_text())
+            self.assertEqual(analyze({"tick_hz": 64}, [], *load(path))["trail"], {"no_row": 1})
 
     def test_path_impact_cannot_silently_skip_smoke_verification(self):
         # The game's damage-model report must distinguish a checked non-bounce from missing evidence.
@@ -570,7 +578,8 @@ class TraceInputTests(unittest.TestCase):
                     del item["ordinal"]
                 path.write_text(json.dumps(fire) + "\n" + json.dumps(item) + "\n")
                 with self.subTest(impact=impact):
-                    result = analyze({}, [], *load(path))
+                    path.write_text(json.dumps({"k": "meta", "tick_hz": 64}) + "\n" + path.read_text())
+                    result = analyze({"tick_hz": 64}, [], *load(path))
                     self.assertEqual(result["trail"], {"no_row": 1} if impact == "bounce" else {})
 
 

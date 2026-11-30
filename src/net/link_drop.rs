@@ -10,12 +10,12 @@ use lightyear::prelude::server::{
 use lightyear::prelude::*;
 
 use super::protocol::protocol_id;
-use super::test_harness::{TICK, base_app};
+use super::test_harness::base_app;
 
 pub(super) fn build_server(port: u16) -> App {
     let mut app = base_app();
     app.add_plugins(ServerPlugins {
-        tick_duration: TICK,
+        tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
     super::protocol::plugin(&mut app);
     app.add_observer(super::server::attach_replication_sender);

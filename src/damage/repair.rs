@@ -192,8 +192,8 @@ mod tests {
         Capability, Group, Part, TankCapabilities, VolumeFacets, VolumeOf, requirement_met,
     };
 
-    /// Fixture fixed step (s), exact in binary so elapsed time sums without rounding.
-    const STEP: f64 = 1.0 / 64.0;
+    /// Fixture fixed step (s), from the shared simulation owner.
+    const STEP: f64 = crate::sim_tick::SIM_STEP.dt_f64();
 
     /// Fixture module capacities (HP); [`fixture`] empties each, so a repair owes all of it.
     const POOL_HP: [u32; 2] = [21, 40];

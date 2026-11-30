@@ -1052,24 +1052,26 @@ mod tests {
     /// rounded up, zero from the deadline on, and still counting across the tick counter's wrap.
     /// Mutants: rounding down (reading 0:00 a tick early), counting from the phase start, or an
     /// unsigned difference (a due deadline reading as ~2^32 ticks ahead) all fail. Fixture
-    /// deadlines on the game's 64 Hz tick.
+    /// deadlines on the simulation owner's tick.
     #[test]
     fn the_time_left_counts_from_the_replicated_deadline() {
-        let tick = Duration::from_nanos(15_625_000);
+        let tick = crate::sim_tick::SIM_STEP.timestep;
+        let second = crate::sim_tick::seconds(1);
+        let long = crate::sim_tick::seconds(900);
         assert_eq!(
-            seconds_left(crate::sim_tick::SimTick::new(100), 40, tick),
+            seconds_left(crate::sim_tick::SimTick::new(second + 10), 10, tick),
             1
         );
         assert_eq!(
-            seconds_left(crate::sim_tick::SimTick::new(64 * 900), 0, tick),
+            seconds_left(crate::sim_tick::SimTick::new(long), 0, tick),
             900
         );
         assert_eq!(
-            seconds_left(crate::sim_tick::SimTick::new(64 * 900), 1, tick),
+            seconds_left(crate::sim_tick::SimTick::new(long), 1, tick),
             900
         );
         assert_eq!(
-            seconds_left(crate::sim_tick::SimTick::new(64 * 900), 64, tick),
+            seconds_left(crate::sim_tick::SimTick::new(long), second, tick),
             899
         );
         assert_eq!(
@@ -1081,7 +1083,13 @@ mod tests {
             0
         );
         assert_eq!(
-            seconds_left(crate::sim_tick::SimTick::new(63), u32::MAX - 64, tick),
+            seconds_left(
+                crate::sim_tick::SimTick::new(u32::MAX - 1).after(
+                    crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(2))
+                ),
+                u32::MAX - 1,
+                tick
+            ),
             2
         );
         assert_eq!(clock(900), "15:00");
