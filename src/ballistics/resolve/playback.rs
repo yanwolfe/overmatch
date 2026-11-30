@@ -556,6 +556,10 @@ impl Playback {
 
     /// The game's damage model delivers due effects without reading geometry again. Returns
     /// seconds spent and whether the immutable crossing is completely played back.
+    ///
+    /// `seconds` is what the walked step has left. `push` takes a struck body, the impulse, the
+    /// world point struck at the effect's moment and how many seconds before the step's end that
+    /// moment is: the body has moved on by then, and its lever is the point's place on it.
     #[expect(
         clippy::too_many_arguments,
         reason = "playback writes health, forces, presentation and the delivered-line sink"
@@ -566,11 +570,12 @@ impl Playback {
         shell: &mut MarchingShell,
         terminal_emitted: &mut bool,
         health: &mut Query<&mut ComponentHealth>,
-        bodies: &mut Query<Forces>,
+        push: &mut dyn FnMut(Entity, Vec3, Vec3, f64),
         commands: &mut Commands,
         lines: &mut Vec<super::super::DeliveredLine>,
     ) -> (f64, bool, u64) {
-        let target = (self.elapsed + seconds).min(self.crossing.seconds);
+        let step_end = self.elapsed + seconds;
+        let target = step_end.min(self.crossing.seconds);
         let spent = target - self.elapsed;
         let mut removed = 0;
         while let Some((moment, effect)) = self.crossing.effects.get(self.next_effect) {
@@ -626,7 +631,7 @@ impl Playback {
                 } => {
                     let resolved = self.volume(*crossing);
                     if let Some(owner) = owner {
-                        apply_hit_impulse(bodies, *owner, *momentum, resolved.entry);
+                        push(*owner, *momentum, resolved.entry, step_end - *moment);
                     }
                     lines.push(super::super::DeliveredLine {
                         crossing: self.volume(*crossing),
@@ -684,7 +689,10 @@ impl Playback {
                 Effect::Finish => match &self.world_decision() {
                     Decision::Clear { .. } => {}
                     Decision::Bounce(bounce) => {
-                        apply_bounce(bounce, shell, terminal_emitted, bodies, commands);
+                        if let Some(owner) = bounce.owner {
+                            push(owner, bounce.impulse, bounce.position, step_end - *moment);
+                        }
+                        apply_bounce(bounce, shell, terminal_emitted, commands);
                         // Constructions and trunks read only lines. A skid does all its work at the
                         // face, so its line has no length and is all entrance.
                         lines.push(super::super::DeliveredLine {

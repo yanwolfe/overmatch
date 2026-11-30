@@ -1188,6 +1188,10 @@ impl Assessment {
     /// Per part: its sustained wrench (gravity and presses), then that plus each blow as its
     /// mean force over the step, capped by its stated peak. A free component's rigid
     /// acceleration is removed, its spin adding centrifugal and gyroscopic loading.
+    ///
+    /// StandIn: `step` stands in for the struck structure's response time, which no law here
+    /// states, so an uncapped blow's force follows the tick; the sustained wrench and a capped blow
+    /// do not. The law without the tick, and what the tick changes, is backlog destruction-47.
     fn loads_of(&self, sources: &[Load], spin: Vec3, step: f32) -> Vec<Wrench> {
         let parts = &self.graph.parts;
         let mut steady = vec![Wrench::default(); parts.len()];
@@ -1268,6 +1272,10 @@ impl Assessment {
     /// [`LOAD_TOLERANCE`], settle the contacts and judge the bonds ([`Self::settle`]), then solve
     /// the holes removal opened. A crack changes topology for the next tick. Returns the failures
     /// and the number of load columns solved.
+    ///
+    /// StandIn: one support stage per tick. The step paces a collapse's stages, standing in for the
+    /// structure's own response, which no law here states (backlog destruction-49); a stage's
+    /// verdict on the sustained loads does not read the tick (blows: `loads_of`).
     pub(crate) fn advance(
         &mut self,
         structure: &Structure,

@@ -43,7 +43,8 @@ use super::transmission::{
 };
 
 /// Resolution: the fewest driven ticks a reading spans, since one gives a mean but no sample
-/// standard error.
+/// standard error. A count of observations, not a duration: the first reading waits this many of
+/// the owner's ticks, so that wait follows the step.
 const MIN_SAMPLES: usize = 2;
 
 /// One driven tick of the ledger: the belts' traction on the hull along its heading through it,

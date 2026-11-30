@@ -3272,9 +3272,19 @@ fn a_direction_stops_where_its_whole_presence_does() {
 const CONVEX_SHOT_HEIGHT: f32 = 0.9;
 const CONVEX_RADIUS_AT_SHOT: f32 = 0.275;
 
-/// Fixture stand-offs cover a step's possible anchors, up to 800 m/s × 15.625 ms = 12.5 m
-/// (DERIVED). Their scale exercises the rounding of corridor parameters.
-const CONVEX_STANDOFFS: [f32; 5] = [0.5, 2.0, 5.3, 9.7, 12.3];
+/// Fixture stand-offs cover a step's possible anchors, at shares of the fixture round's flight in
+/// one step of the owner (`SPEED·dt`, DERIVED). Their scale exercises the rounding of corridor
+/// parameters.
+const CONVEX_STANDOFFS: [f32; 5] = {
+    let reach = SPEED * crate::sim_tick::SIM_STEP.dt();
+    [
+        0.04 * reach,
+        0.16 * reach,
+        0.424 * reach,
+        0.776 * reach,
+        0.984 * reach,
+    ]
+};
 
 /// The game's damage model crosses a convex solid with a positive chord at every disc offset
 /// and incidence that meets it. The inline frustum and low resistance are fixture data: the

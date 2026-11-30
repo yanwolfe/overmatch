@@ -199,6 +199,10 @@ pub(crate) fn fixture_drag_k(caliber: f32, mass: f32) -> f32 {
 /// One free-flight integration step shared by the live march and range table.
 ///
 /// Invariant: drag uses `v / (1 + k * v * dt)` so both paths produce identical velocity.
+///
+/// Resolution: one step per tick. The split of gravity before drag and the path's departure from
+/// the exact flight are first order in `dt`, so they follow the tick; the range table steps at the
+/// same `dt`, so the aim solution and the shell agree at any step. Gravity and the drag law do not.
 pub fn freeflight_step(velocity: Vec3, drag_k: f32, dt: f32) -> Vec3 {
     let v = velocity + gravity() * dt;
     let speed = v.length();
@@ -2102,6 +2106,8 @@ struct ProjectileMarchWorld<'w, 's> {
     motion: Option<Res<'w, motion::ColliderMotion>>,
     collider_bodies: Query<'w, 's, &'static avian3d::prelude::ColliderOf>,
     body_colliders: Query<'w, 's, &'static avian3d::prelude::RigidBodyColliders>,
+    // Which owners are rigid bodies, each of which the history poses ([`Self::struck_place`]).
+    rigid: Query<'w, 's, (), With<avian3d::prelude::RigidBody>>,
     // A body's or collider's live pose, where no interval history poses it (static fixtures, or
     // no moment): [`Self::placed`], [`Self::tank_box`].
     live: Query<'w, 's, (&'static Position, &'static Rotation)>,
@@ -2209,6 +2215,35 @@ impl ProjectileMarchWorld<'_, '_> {
     fn pose(&self, entity: Entity) -> Option<motion::Pose> {
         let fraction = self.moment.get()?;
         Some(self.interval(entity)?.at(fraction))
+    }
+
+    /// The game's damage model: the world point `point`, struck on `body` at the step fraction
+    /// `fraction`, where the walked step left that place on the body. A hit's impulse takes its
+    /// lever from the body's pose after the step (Avian's `apply_linear_impulse_at_point` reads the
+    /// live centre of mass), so the struck point goes there with the body. Left at the contact's
+    /// moment, the lever is off by the body's travel over the rest of the step, and a moving
+    /// body takes a spin a resting one does not (DERIVED: up to speed × step).
+    ///
+    /// A body that did not move over the step keeps the point as given, bit for bit. So does an
+    /// owner no interval poses: in a fixture with no history, or an owner that is no rigid body (a
+    /// fixture's bare owner, which takes no impulse).
+    fn struck_place(&self, body: Entity, point: Vec3, fraction: f32) -> Vec3 {
+        let Some(history) = self.motion.as_ref() else {
+            return point;
+        };
+        let Some(poses) = history.bodies.get(&body) else {
+            assert!(
+                !self.rigid.contains(body),
+                "game's damage model: every rigid body has captured endpoint poses once the history \
+                 exists (`motion::seed_births`)"
+            );
+            return point;
+        };
+        if poses.from == poses.to {
+            return point;
+        }
+        let then = poses.at(fraction);
+        poses.to.position + poses.to.rotation * (then.rotation.inverse() * (point - then.position))
     }
 
     /// The game's damage model: `entity`'s pose at this world's moment ([`Self::pose`]), or where
@@ -3091,7 +3126,11 @@ fn march_shell_step(
                 shell,
                 &mut terminal_emitted,
                 health,
-                bodies,
+                &mut |body, impulse, point, early| {
+                    let fraction = (1.0 - early as f32 / dt).clamp(0.0, 1.0);
+                    let point = world.struck_place(body, point, fraction);
+                    apply_hit_impulse(bodies, body, impulse, point);
+                },
                 tick.commands,
                 &mut lines,
             );
@@ -6686,7 +6725,7 @@ pub(crate) mod march_tests {
     /// The game's damage model spends a tick's seconds at the speed each stretch actually has.
     /// The consumer is open flight after a perforation: allocating initial-speed metres there
     /// runs ahead. DERIVED counterexample: a zero-length change from 1000 to 200 m/s halfway
-    /// through a 1/64 s tick runs ahead by (1000 - 200)/128 = 6.25 m. The fixture below includes
+    /// through a 1/32 s tick runs ahead by (1000 - 200)/64 = 12.5 m. The fixture below includes
     /// the plate's finite force-law time as well. All dimensions and speeds are fixture data.
     #[test]
     fn a_perforation_ends_the_tick_where_its_clock_says() {

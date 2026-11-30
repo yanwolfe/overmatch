@@ -55,7 +55,7 @@ use crate::tank::{Rig, Weapon, rig_world_pose};
 use crate::{ClientReplica, CombatantId, CombatantLife, ShotClock, ShotId};
 
 /// How far (m) a shell must be outside a struck tank's armour set's live box before its record is
-/// finished: DERIVED to cover the tank's travel in a tick (~0.17 m at 11 m/s and 64 Hz)
+/// finished: DERIVED to cover the tank's travel in a tick (~0.34 m at 11 m/s and 32 Hz)
 /// and the round's own radius, so a shell that ended a tick between two of the tank's plates is
 /// still inside.
 const CLEAR_MARGIN: f32 = 0.5;

@@ -524,8 +524,8 @@ fn advance_servo(
         // momentum runs down under bearing friction, the only stopping torque the construction
         // declares (no brake, no self-locking gear), and static friction holds it at rest.
         // Resolution limit: a decrement under half the speed's f32 ulp leaves it unchanged, so
-        // above about 2^24 * Tf/I * dt the coast stalls; DERIVED over 1e5 rad/s for the shipped
-        // moments at 64 Hz. Admission keeps Tf/I itself a normal f32.
+        // above about 2^24 * Tf/I * dt the coast stalls; DERIVED over 2e5 rad/s for the shipped
+        // moments at 32 Hz. Admission keeps Tf/I itself a normal f32.
         ServoDrive::Powered {
             bearing_friction,
             moving_inertia_kgm2,
@@ -563,6 +563,8 @@ fn advance_servo(
             };
             // Current torque is a lower bound on braking as speed falls. Reserve this tick's
             // travel as well as v²/(2a): v*dt + v²/(2a) <= |error|. Rationalize near arrival.
+            // Resolution: the mount is stepped once per tick, so the reserve's v*dt and the
+            // arrival speed |error|/dt follow the tick; its torques, stall and v²/(2a) do not.
             let brake_accel = (braking_torque + friction) / inertia;
             let step = f64::from(brake_accel) * f64::from(dt);
             let work = 2.0 * f64::from(brake_accel) * f64::from(error.abs());

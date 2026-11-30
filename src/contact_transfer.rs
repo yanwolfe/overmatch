@@ -590,7 +590,7 @@ mod tests {
 
     use super::*;
 
-    /// Avian at the game's fixed 64 Hz tick, one tick per update, no gravity, with the reading
+    /// Avian at the game's fixed tick, one tick per update, no gravity, with the reading
     /// mounted and the solver's warm start scaled by `warm_start` (fixture data).
     fn world(warm_start: f32) -> App {
         let mut app = App::new();

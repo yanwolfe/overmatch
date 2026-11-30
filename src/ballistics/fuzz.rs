@@ -692,11 +692,6 @@ pub(super) fn drive(
     direction: Vec3,
     length: f32,
 ) -> Result<Drive, DriveFailure> {
-    let fail = |error: WalkError, flight: &Flight| DriveFailure {
-        error,
-        origin: flight.sweep_origin(),
-        direction: Vec3::from(flight.direction),
-    };
     let bad = |reason| DriveFailure {
         error: WalkError::BadCorridor { sample: 0, reason },
         origin,
@@ -707,7 +702,7 @@ pub(super) fn drive(
         .ok_or_else(|| bad("the shot line has no usable sampling basis"))?;
     // The line never bends before its first crossing, so the sweep starts square to it, at the
     // origin, on a fresh disc whose membership [`Flight::settle`] establishes like any other.
-    let mut flight = Flight {
+    let flight = Flight {
         position: origin,
         direction,
         speed,
@@ -715,6 +710,24 @@ pub(super) fn drive(
         continuation: None,
         membership: resolve::Membership::Required,
     };
+    drive_from(context, body, preset, flight, length)
+}
+
+/// [`drive`] from `flight` as it stands, for at most `length` metres at its speed: a flight whose
+/// starts await their read ([`resolve::Membership::Required`]) has them read in this scene first.
+pub(super) fn drive_from(
+    context: &ResolveContext<'_, '_, '_>,
+    body: RoundBody,
+    preset: crate::rounds::ContactPreset,
+    mut flight: Flight,
+    length: f32,
+) -> Result<Drive, DriveFailure> {
+    let fail = |error: WalkError, flight: &Flight| DriveFailure {
+        error,
+        origin: flight.sweep_origin(),
+        direction: Vec3::from(flight.direction),
+    };
+    let speed = flight.speed;
     // The probe round's mechanism, bound as a fired shell's is at spawn.
     let round = super::bound(body);
     let radius = resolve::disc_radius(body.caliber);

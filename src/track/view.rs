@@ -82,7 +82,8 @@ pub fn view_plugin(app: &mut App) {
 /// Bounded from ABOVE by the artefact it exists to remove. Easing onto a staircase puts the
 /// staircase back into the drawn rate, scaled: a residual sawtooth of `speed × T_sample` entering a
 /// per-frame ease of `ω·Δt` ripples the drawn rate by at most `ω · T_sample / 2` of the belt's
-/// speed — at ω = 4, under 2 % across one 64 Hz sample (MEASURED, `worst_rate_error`), a few times
+/// speed — at ω = 4 and 120 fps, about 5 % across one 32 Hz sample (DERIVED: 0.20 m/s of 4 m/s at
+/// a four-frame gap, the bound `worst_rate_error` holds), a few times
 /// that across the multi-sample gaps jitter opens. Every factor faster is that much of the stutter
 /// back.
 ///
@@ -2089,7 +2090,7 @@ mod tests {
         );
     }
 
-    /// A 120 fps render frame — faster than the 64 Hz sample rate, which is the whole problem.
+    /// A 120 fps render frame — faster than the sim's sample rate, which is the whole problem.
     const DT: f32 = 1.0 / 120.0;
     const SPEED: f32 = 4.0;
 

@@ -1310,6 +1310,8 @@ mod tests {
     /// an idle core.
     #[test]
     fn the_line_is_a_prefix_then_one_json_object() {
+        // Fixture: a period of a 64 Hz server; the line reports the budget and counts it is given,
+        // whatever the game's step.
         let mut full = Snapshot {
             elapsed: Duration::from_secs(10),
             budget_us: 15_625.0,
