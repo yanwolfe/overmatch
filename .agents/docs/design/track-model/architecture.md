@@ -934,10 +934,10 @@ crank speed: the subtraction `J*(omega - omega_pre)/h` carries half an ulp of `o
 `J*k*ulp(omega)/(2h)` at the belt, and half an ulp is at most 2^-24 of the value, so the residual
 is at most 2^-24 of the scale. Rounded upward to one significant digit the share is
 **0.00000006**: M is 6.04 N at 32 Hz × 6 and 12.08 N at 64 Hz × 6 (DERIVED). MEASURED by the same
-instrument, every settled sample lies within its own `J*k*ulp(omega)/(2h)`: 300 at 32 Hz × 6, the
-largest at 0.96 of it, and 560 at 64 Hz × 6, the largest at 0.998. At 32 Hz × 6 the largest
-residual, 2.625 N at 257.09 rad/s in second gear, passed the 2.01 N that the span share
-0.00000002 gives there. A share read off a sample span sits wherever the samples fell inside the
+instrument (`residual_over_bound`), every settled sample lies within its own
+`J*k*ulp(omega)/(2h)`: 270 at 32 Hz × 6, the largest at 0.96 of it, and 560 at 64 Hz × 6, the
+largest at 0.998. At 32 Hz × 6 the largest residual, 2.594 N in second gear, passes the 2.01 N
+that the span share 0.00000002 gives there. A share read off a sample span sits wherever the samples fell inside the
 bound (the span share is a third of it), so it moves with the course and the interval; the bound
 does not.
 
