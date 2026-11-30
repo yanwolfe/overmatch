@@ -15,20 +15,17 @@
 //!   its posed normal rounds, and when it is, its upper edge adds corners at their own depths.
 //! - Its corners over a triangle T are the vertices of each lower face's plan clipped to T's closed
 //!   plan, lifted back onto the face: the face's vertices over T, its edges crossing T's edges, and
-//!   T's vertices under the face, lifted to a convex combination of the face's vertex heights. A
-//!   hull vertex or edge is the corner of its first lower face in face order; a T vertex is the
-//!   corner of the hull vertex standing on it, else of the first lower face over it with area in
-//!   plan there. A corner's depth is its signed distance to T's plane, negative below it.
+//!   T's vertices under the face, lifted to a convex combination of the face's vertex heights. Each
+//!   is one corner of T: a hull vertex or edge belongs to its first lower face in face order; a T
+//!   vertex a hull vertex stands on is that vertex's corner, and any other belongs to the first
+//!   lower face over it with area in plan there. A corner's depth is its signed distance to T's
+//!   plane, negative below it.
 //! - T is buried when a corner's depth is negative. Its points are its corners whose depth is
-//!   within the query's reach, each anchored at its corner and at the foot of its depth on T's
-//!   plane, along T's face normal (up).
-//! - A corner on an edge or a vertex that buried triangles of one plane share is one point, the
-//!   lowest-id triangle's (on an edge that is the triangle `HeightGrid::height_at` gives the edge);
-//!   at a crease, where the planes differ, each triangle gives its own. One plane is a fact of the
-//!   samples, decided exactly (`Facet::gradient`): the triangles' rounded normals differ from cell
-//!   to cell even on level ground. Samples not exactly coplanar are a crease.
-//! - Triangles of one gradient share one manifold, along its lowest-id triangle's normal, the
-//!   others have one each, after parry's, in triangle-id order.
+//!   within the query's reach, in a manifold of its own after parry's, in the field's walk order,
+//!   each anchored at its corner and at the foot of its depth on T's plane, along T's face normal
+//!   (up).
+//!   A corner on an edge or a vertex that buried triangles share is a point of each, as parry's own
+//!   manifolds are per triangle: the solver's passes share the push between them.
 //! - Every point's feature ids carry [`SUPPLEMENT`]: the terrain side is T's face, the body side its
 //!   corner's feature (vertex v; edge e crossing T's edge k as 3e + k; T's vertex w under face f as
 //!   N + 3f + w, N the body's vertex count). Unique in the pair in either order, so a point's warm
@@ -126,11 +123,11 @@ fn supplement(
         });
     // The plan up to the field's top: the field's walk skips a cell wholly over its box.
     let under = Aabb::new(low, Vec3::new(high.x, field.root_aabb().maxs.y, high.z));
-    let field_side = |manifold: &Raw| {
+    let triangle_of = |manifold: &Raw| {
         if flipped {
-            (manifold.subshape2, manifold.local_n2)
+            manifold.subshape2
         } else {
-            (manifold.subshape1, manifold.local_n1)
+            manifold.subshape1
         }
     };
     // Parry gives one manifold per triangle its own walk of the field visits, in that walk's order
@@ -147,13 +144,12 @@ fn supplement(
     };
     let parrys = raw.len();
     let mut next = 0;
-    let mut buried = Vec::new();
     field.map_elements_in_local_aabb(&under, &mut |id, _| {
-        while next < parrys && walked(field_side(&raw[next]).0) < walked(id) {
+        while next < parrys && walked(triangle_of(&raw[next])) < walked(id) {
             next += 1;
         }
         let answered =
-            next < parrys && field_side(&raw[next]).0 == id && !raw[next].points.is_empty();
+            next < parrys && triangle_of(&raw[next]) == id && !raw[next].points.is_empty();
         // The triangle as `triangle_at_id` builds it, a vertex bit-identical in every cell that
         // holds it: the walk builds a cell's far edge as its near edge plus a cell width, an ulp
         // off its neighbour's near edge.
@@ -163,7 +159,7 @@ fn supplement(
         if answered || low.y > triangle.a.y.max(triangle.b.y).max(triangle.c.y) {
             return;
         }
-        let facet = Facet::new(field, id, triangle);
+        let t = Facet::new(field, id, triangle);
         let deeper = &mut |corner: Corner| {
             if corner.depth < 0.0 {
                 ControlFlow::Break(())
@@ -171,56 +167,33 @@ fn supplement(
                 ControlFlow::Continue(())
             }
         };
-        if facet.corners(hull, pose, deeper).is_continue() {
+        if t.corners(hull, pose, deeper).is_continue() {
             return;
         }
-        let mut corners = Vec::new();
-        let _ = facet.corners(hull, pose, &mut |corner| {
-            corners.push(corner);
-            ControlFlow::Continue(())
-        });
-        buried.push((facet, corners));
-    });
-    buried.sort_unstable_by_key(|(t, _)| t.id);
-    // Each supplement manifold's gradient, by `raw[parrys..]`'s order.
-    let mut gradients = Vec::new();
-    for (k, (t, corners)) in buried.iter().enumerate() {
-        let given = |on| {
-            buried[..k]
-                .iter()
-                .any(|(u, _)| u.gradient == t.gradient && u.holds(on))
+        let (subshape1, subshape2) = if flipped { (0, id) } else { (id, 0) };
+        let mut manifold = Raw::with_data(subshape1, subshape2, ());
+        // The body's side: out of it, towards the field, in its own frame.
+        let body_normal = -(pose.rotation.inverse() * t.normal);
+        (manifold.local_n1, manifold.local_n2) = if flipped {
+            (body_normal, t.normal)
+        } else {
+            (t.normal, body_normal)
         };
-        let points = (corners.iter())
-            .filter(|c| c.depth <= reach && !given(c.on))
-            .map(|c| {
-                TrackedContact::flipped(
+        let _ = t.corners(hull, pose, &mut |c| {
+            if c.depth <= reach {
+                manifold.points.push(TrackedContact::flipped(
                     c.position - t.normal * c.depth,
                     pose.inverse_transform_point(c.position),
-                    PackedFeatureId::face(t.id | SUPPLEMENT),
+                    PackedFeatureId::face(id | SUPPLEMENT),
                     c.feature,
                     c.depth,
                     flipped,
-                )
-            });
-        let index = match gradients.iter().position(|&g| g == t.gradient) {
-            Some(index) => parrys + index,
-            None => {
-                let (subshape1, subshape2) = if flipped { (0, t.id) } else { (t.id, 0) };
-                let mut manifold = Raw::with_data(subshape1, subshape2, ());
-                // The body's side: out of it, towards the field, in its own frame.
-                let body_normal = -(pose.rotation.inverse() * t.normal);
-                (manifold.local_n1, manifold.local_n2) = if flipped {
-                    (body_normal, t.normal)
-                } else {
-                    (t.normal, body_normal)
-                };
-                raw.push(manifold);
-                gradients.push(t.gradient);
-                raw.len() - 1
+                ));
             }
-        };
-        raw[index].points.extend(points);
-    }
+            ControlFlow::Continue(())
+        });
+        raw.push(manifold);
+    });
 }
 
 /// A shape the law answers, in its own frame.
@@ -391,15 +364,6 @@ fn lift(len: usize, at: impl Fn(usize) -> Vec3, x: Vec3) -> Option<f32> {
     })
 }
 
-/// Where on its triangle a corner lies, by the triangle's node ids.
-#[derive(Clone, Copy)]
-enum Boundary {
-    Inside,
-    Edge([u32; 2]),
-    Node(u32),
-}
-
-#[derive(Clone, Copy)]
 struct Corner {
     /// In the field's frame.
     position: Vec3,
@@ -407,49 +371,27 @@ struct Corner {
     depth: f32,
     /// The body side's feature id.
     feature: PackedFeatureId,
-    on: Boundary,
 }
 
 /// A terrain triangle under a body.
 struct Facet {
-    id: u32,
     ends: [Vec3; 3],
     /// Its vertices' node ids.
     nodes: [u32; 3],
     /// Its face normal, up.
     normal: Vec3,
-    /// Its samples' height gradient over the grid, per sample along the rows and the columns: two
-    /// triangles sharing a point are one plane exactly when their gradients are equal. Exact in
-    /// `f64`, each component being a difference of two `f32` samples, while the samples' nonzero
-    /// exponents span at most 29 binades, and to `f64`'s rounding of the heights past that.
-    gradient: [f64; 2],
 }
 
 impl Facet {
     fn new(field: &HeightField, id: u32, triangle: Triangle) -> Self {
-        let nodes = field
-            .triangle_vids_at_id(id)
-            .expect("the field walks only its own triangles");
-        let rows = field.heights().nrows();
-        let [a, b, c] = nodes.map(|node| {
-            let (row, column) = (node as usize % rows, node as usize / rows);
-            let height = f64::from(field.heights()[(row, column)]);
-            [row as f64, column as f64, height]
-        });
-        let [d, e] = [b, c].map(|p| [p[0] - a[0], p[1] - a[1], p[2] - a[2]]);
-        // Unit steps across a cell: the triangle's plan area over the grid is a half, `det` ±1.
-        let det = d[0] * e[1] - e[0] * d[1];
         Self {
-            id,
             ends: [triangle.a, triangle.b, triangle.c],
-            nodes,
+            nodes: field
+                .triangle_vids_at_id(id)
+                .expect("the field walks only its own triangles"),
             normal: triangle
                 .normal()
                 .expect("a heightfield triangle has area in plan"),
-            gradient: [
-                (d[2] * e[1] - e[2] * d[1]) / det,
-                (d[0] * e[2] - e[0] * d[2]) / det,
-            ],
         }
     }
 
@@ -460,35 +402,9 @@ impl Facet {
         side(ends.map(|i| self.nodes[i]), ends.map(|i| self.ends[i]), x)
     }
 
-    fn edge(&self, k: usize) -> Boundary {
-        let [a, b] = [self.nodes[k], self.nodes[(k + 1) % 3]];
-        Boundary::Edge([a.min(b), a.max(b)])
-    }
-
-    /// Where `x` lies on the closed triangle in plan; `None` outside it.
-    fn boundary(&self, x: Vec3) -> Option<Boundary> {
-        let sides = [0, 1, 2].map(|k| self.inside(k, x));
-        if sides.iter().any(|&s| s < 0.0) {
-            return None;
-        }
-        Some(match sides.map(|s| s == 0.0) {
-            [true, true, _] => Boundary::Node(self.nodes[1]),
-            [_, true, true] => Boundary::Node(self.nodes[2]),
-            [true, _, true] => Boundary::Node(self.nodes[0]),
-            [true, false, false] => self.edge(0),
-            [false, true, false] => self.edge(1),
-            [false, false, true] => self.edge(2),
-            [false, false, false] => Boundary::Inside,
-        })
-    }
-
-    /// Whether this triangle has the edge or the vertex `on`.
-    fn holds(&self, on: Boundary) -> bool {
-        match on {
-            Boundary::Inside => false,
-            Boundary::Edge([a, b]) => self.nodes.contains(&a) && self.nodes.contains(&b),
-            Boundary::Node(w) => self.nodes.contains(&w),
-        }
+    /// Whether `x` lies on the closed triangle in plan.
+    fn covers(&self, x: Vec3) -> bool {
+        (0..3).all(|k| self.inside(k, x) >= 0.0)
     }
 
     /// Each corner of `hull` (posed by `pose`) over this triangle, once, to `emit` until it breaks.
@@ -501,20 +417,17 @@ impl Facet {
         let point = |v: u32| pose * hull.point(v);
         let lower = |f: u32| (pose.rotation * hull.face(f).0).y < 0.0;
         let faces = move || (0..hull.face_count()).filter(move |&f| lower(f));
-        let corner = |position: Vec3, feature, on| Corner {
+        let corner = |position: Vec3, feature| Corner {
             position,
             depth: (position - self.ends[0]).dot(self.normal),
             feature,
-            on,
         };
         for f in faces() {
             let (_, ring, edges) = hull.face(f);
             for (k, (&v, &e)) in ring.iter().zip(edges).enumerate() {
                 let at = point(v);
-                if hull.first_face_at(v, lower) == Some(f)
-                    && let Some(on) = self.boundary(at)
-                {
-                    emit(corner(at, PackedFeatureId::vertex(v | SUPPLEMENT), on))?;
+                if hull.first_face_at(v, lower) == Some(f) && self.covers(at) {
+                    emit(corner(at, PackedFeatureId::vertex(v | SUPPLEMENT)))?;
                 }
                 if hull.edge_faces(e).into_iter().filter(|&g| lower(g)).min() != Some(f) {
                     continue;
@@ -530,20 +443,19 @@ impl Facet {
                     {
                         let feature = PackedFeatureId::edge((3 * e + t as u32) | SUPPLEMENT);
                         let q = a + (b - a) * (at_a / (at_a - at_b));
-                        emit(corner(q, feature, self.edge(t)))?;
+                        emit(corner(q, feature))?;
                     }
                 }
             }
         }
-        for (w, (&node, &id)) in self.ends.iter().zip(&self.nodes).enumerate() {
-            // A node a hull vertex stands on is that vertex's corner.
-            if faces().any(|f| {
-                (hull.face(f).1.iter())
-                    .any(|&v| matches!(self.boundary(point(v)), Some(Boundary::Node(n)) if n == id))
-            }) {
+        for (w, &node) in self.ends.iter().enumerate() {
+            let stands = |v: &u32| {
+                let at = point(*v);
+                (at.x, at.z) == (node.x, node.z)
+            };
+            if faces().any(|f| hull.face(f).1.iter().any(stands)) {
                 continue;
             }
-            // A node under no lower face with area in plan there has no corner of its own.
             let Some((f, y)) = faces().find_map(|f| {
                 let ring = hull.face(f).1;
                 let len = ring.len();
@@ -553,15 +465,11 @@ impl Facet {
                 });
                 over.then(|| lift(len, |k| point(ring[k]), node).map(|y| (f, y)))?
             }) else {
-                continue;
+                continue; // Outside the body's plan.
             };
             let code = hull.vertex_count() + 3 * f + w as u32;
             let feature = PackedFeatureId::vertex(code | SUPPLEMENT);
-            emit(corner(
-                Vec3::new(node.x, y, node.z),
-                feature,
-                Boundary::Node(id),
-            ))?;
+            emit(corner(Vec3::new(node.x, y, node.z), feature))?;
         }
         ControlFlow::Continue(())
     }

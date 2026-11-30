@@ -6,7 +6,7 @@ Builds `.agents/scratch/solid-ground-design-r2-2026-12-01.md` on `lane/solid-gro
 
 ## Status
 
-Built and green after one fix round on the six lenses' review. The proof run on the fix commit:
+Built and green after two fix rounds on the six lenses' review. The proof run on the second:
 - `cargo fmt --all --check` and CI clippy (`--workspace --all-targets --features dev_ui,bitprobe
   -D warnings`): passed.
 - `check --no-default-features --bin overmatch-server`: passed. Its two dead-field warnings in
@@ -14,10 +14,12 @@ Built and green after one fix round on the six lenses' review. The proof run on 
 - Targeted tests (`avian_ext terrain_grid world debris track construction tests::avian_
   tests::parry tests::solid_ground`): 964 passed, 0 failed (MEASURED).
 - The drive-bed witness ran; its three digests equal the code commit's (`69e64e80`) bit for bit.
+- 964, not the code commit's 965: round one deleted the beam, sleeper and pressed-box tests and
+  added the sinking-box sweep and the skirt witness; round two added and deleted none.
 
 ## Mechanism
 
-The law, its ownership of shared corners and its ids: the module doc of
+The law, its corners and its ids: the module doc of
 `src/avian_ext/solid_ground.rs`. The skirt: `terrain_grid::heightfield_collider`'s doc. `world.rs`
 passes `map.play_area.floor_m()`; test fixtures pass `FIXTURE_FLOOR_M = −100`.
 
@@ -66,6 +68,22 @@ reach also adds the speculative margin, so these counts are a DERIVED estimate o
 prunes. Parry's own manifolds push pairs past four manifolds about 2000 times as often as the
 supplements do (56,012 against 26, MEASURED).
 
+The same probe and drives after fix round two, one manifold per buried triangle (all MEASURED):
+
+| | junction-and-house-rubble (2560 steps) | house-and-hall (3840 steps) |
+|---|---|---|
+| pairs with supplements | 91 | 35 |
+| supplemented triangles, = supplement manifolds | 103 (max 3 a step) | 47 (max 4) |
+| pairs over four manifolds, all | 53,482 (max 46 a step) | 17,605 (max 38) |
+| …pushed past four by supplements | 3 | 4 |
+| supplement points kept | 340 | 159 |
+| deepest supplement point / fastest rise | 0.487 m / 1.56 m/s | 0.539 m / 0.53 m/s |
+| retirement warnings, panics | 0, 0 | 0, 0 |
+
+Each drive's world parts differently, so the two tables compare one drive each, not the laws. The
+grouping can only change a pair holding two buried triangles of one plane; pairs pushed past four
+went from 26 and 1 to 3 and 4, inside the drive-to-drive spread.
+
 ### Drive-bed digest
 
 `heightfield_drive_bed`, one row per phase:
@@ -92,8 +110,9 @@ ring, not the law:
 - **The ring was kept, though the arithmetic could be kept exact.** Padding the grid with
   (n−1)/2 removed cells per side, at the floor, doubles the cells per axis and keeps every interior
   vertex bit-identical: 0 of 1025 coordinates differ on the shipped grid (DERIVED, f32 emulation).
-  It costs about 12.6 MB (DERIVED: 3,147,776 extra samples at 4 B, before the cells' status bytes). The ring stays because the collider and `HeightGrid` never agreed bit for
-  bit (the oracle test's 3 mm tolerance), so the old digest was not a fact to keep.
+  It costs about 12.6 MB (DERIVED: 3,147,776 extra samples at 4 B, before the cells' status
+  bytes). The ring stays because the collider and `HeightGrid` never agreed bit for bit (the oracle
+  test's 3 mm tolerance), so the old digest was not a fact to keep.
 - **Two triangle readings.** Parry's contact walk builds a cell's far vertex as `x0 + cw`;
   `triangle_at_id` builds it as `−0.5 + cw·(j+1)`. With the ring the two can differ by an ulp at a
   shared vertex (DERIVED). The law reads `triangle_at_id`, not the walk's triangle, so a vertex is
@@ -124,21 +143,21 @@ rise is what a free fall of 0.19 m gives (DERIVED, v²/2g). No piece was seen th
 ## Deviations
 
 1. **The drive-bed digest moved.** The cause is the ring's float arithmetic; see Measurements.
-2. **Ownership is the samples' plane, not a bit-equal normal (fix round).** Under bit-equal normals
-   the coincidence assert went red on the level field (MEASURED: corner (0, −0.9, −0.62) given by
-   two triangles, level box): the triangles' rounded normals differ from cell to cell. A shared
-   corner now belongs to the lowest-id triangle among those whose sample gradient over the grid is
-   equal, decided exactly in `f64` (`Facet::gradient`); manifolds group by that gradient. Samples
-   not exactly coplanar are a crease, and each triangle gives its own point there (DERIVED; most
-   real slopes).
-3. **The sloped fixture rises 0.0625 m/m, not 0.08.** 0.0625 is one plane in its f32 samples by
-   construction, which the coincidence assert's premise (a planar field) needs. At 0.08 the assert
-   also holds, over this footprint only, because its samples are symmetric about x = 0 (MEASURED: 0
-   coincident points at 0, 0.0625 and 0.08 for all four turns).
+   After both fix rounds its three digests still equal the code commit's (`69e64e80`) bit for bit:
+   no body is buried in the bed, so no change to the law can reach it.
+2. **No triangle owns a shared corner (fix round two).** Each buried triangle gives its whole
+   closed clip in a manifold of its own, so a corner neighbours share is a point of each, as at a
+   crease and as parry's per-triangle manifolds are. Both earlier ownership rules are gone. Under
+   bit-equal normals, the level field gave one corner, (0, −0.9, −0.62), from two triangles
+   (MEASURED, round one), because the rounded normals differ from cell to cell. Under the exact
+   sample plane, the structure turned on whether f32 samples were exactly coplanar, and the owner
+   changed as the lowest-id buried triangle did.
+3. **The sloped fixture is 0.08 m/m again.** Round one's 0.0625 served the exact-plane rule only.
 4. **Tests 5, 6 and 8 keep their box awake.** With sleep on, the box under the ridge came out,
    rocked on the ridge and slept mid-rock, 1.7 cm over the facets with ω = 0.32 rad/s (MEASURED).
    Its kinetic speed² was about 0.016 against the rest law's 0.0225 (DERIVED), which ignores the
-   potential energy a box on a ridge still has: a finding about `avian_ext::rest_test`, not this law.
+   potential energy a box on a ridge still has: a finding about `avian_ext::rest_test`, not this law
+   (destruction-45).
 5. **Test 2 compares the posed answer as holding, not equal.** A face vertical in the field's frame
    rounds into the lower envelope under some poses and adds corners at their own shallower depth: 20
    points against 18 (MEASURED, first build). Every unposed point is in the posed answer for every
@@ -152,10 +171,14 @@ rise is what a free fall of 0.19 m gives (DERIVED, v²/2g). No piece was seen th
 ## Tests (design number → test → invariant)
 
 1. `tests::solid_ground::a_buried_box_is_held_at_its_depth_under_each_triangle_along_its_normal`:
-   each lower corner, the grid node under the box and a bottom edge's crossing of a grid line hold
-   a point at their depth along the triangle's up normal; no corner is given twice on one plane;
-   across a crease each triangle gives its own; node and crossing ids have the forms N + 3f + w
-   and 3e + k.
+   for a box inside a cell and one wider than a cell, each lower corner, the grid node under the box
+   and a bottom edge's crossing of a grid line hold a point at their depth along the triangle's up
+   normal; each side of a crease holds its own point; a box corner standing bit-exactly on a grid
+   node is one point per triangle; no two of the pair's points share their two feature ids, and no
+   two of one triangle's points lie within 0.1 mm. Each body-side id form was flipped locally and
+   went red (MEASURED): `e + k` and `3e` for `3e + k` (the narrow box on a vertex, the level narrow
+   box), `N + 3f` for `N + 3f + w` (the wide level box), and the node-under-vertex skip removed (the
+   corner on a node).
 2. `…::the_answer_follows_pair_order_pose_scale_and_hull`: the reversed pair gives the normal
    negated and the ids exchanged; a scaled cuboid gives the same points and ids; the hull of its
    corners the same points; the posed answer holds every unposed point.
@@ -168,7 +191,8 @@ rise is what a free fall of 0.19 m gives (DERIVED, v²/2g). No piece was seen th
 9. Deleted (the sleeper): the source is stateless, so it tested Avian's sleep.
 10. `track::stop_contacts::tests::a_buried_stop_face_bears_its_supplements_with_the_grounds_grip`:
     now asserts some point exists.
-11. `…::a_resting_box_gets_no_supplement`: the force half is deleted (equilibrium makes it hold).
+11. `…::a_resting_box_gets_no_supplement`: the slope only; the force half is deleted (equilibrium
+    makes it hold), and the level field's static poses are test 3's.
 12. `terrain_grid::tests::a_frictionless_edge_slides_across_flat_terrain_at_speed`: unchanged.
 13. Replaced by `…::a_sinking_box_has_points_at_every_depth`: a box swept from resting to wholly
     under, in 1 mm steps, for every turn and both fields, has points at every depth.
@@ -187,8 +211,10 @@ reach the floor; a ray just inside the grid meets it and one just outside meets 
 - Main has since added a second row with the id destruction-30 (`src/debris.rs`), which this lane
   does not touch.
 - Added destruction-43 (a spawn-time refusal for any shape but a cuboid or a convex polyhedron on a
-  layer that meets the terrain; today a mid-round panic) and destruction-44 (the law's host cost is
-  unpriced).
+  layer that meets the terrain; today a mid-round panic), destruction-44 (the law's host cost is
+  unpriced, the dry `corners` pass on a slope included), destruction-45 (the rest law sleeps a box
+  rocking on a ridge) and destruction-46 (a non-finite hull extent, scale or reach reads as not
+  buried).
 
 ## What I could not verify
 
@@ -199,7 +225,7 @@ reach the floor; a ray just inside the grid meets it and one just outside meets 
 - **Cost.** Nothing was timed.
 - **Shapes other than a cuboid or a convex polyhedron against the terrain.** These panic by
   design.
-  - None was met in the two drives, the drive bed or the 965 targeted tests (MEASURED, 0 panics).
+  - None was met in the drives, the drive bed or the targeted tests (MEASURED, 0 panics).
   - The sandbox wall's compound chunks meet no heightfield (DERIVED, grep).
   - A future shape on the terrain must be one of the two kinds.
 - **The vertical-face rounding case** from deviation 5. Its effect on a resting or sliding body

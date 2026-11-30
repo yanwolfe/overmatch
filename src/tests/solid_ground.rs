@@ -4,7 +4,6 @@
 //! `track::stop_contacts::tests::a_buried_stop_face_bears_its_supplements_with_the_grounds_grip`.
 
 use avian3d::collision::collider::contact_query::{contact_manifolds, parry_contact_manifolds};
-use avian3d::collision::contact_types::PackedFeatureId;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
@@ -23,11 +22,14 @@ const AGREE_M: f32 = 1e-4;
 const REST_M: f32 = 0.01;
 /// Fixture: ground sample spacing, m: near a shipped map's 1.465 m.
 const SPACING_M: f32 = 1.5;
-/// Fixture: ground rise along x, m per metre: level and a slope of 3.6 degrees, each one plane in
-/// its samples (a sixteenth of a multiple of the spacing is exact in `f32`).
-const RISES: [f32; 2] = [0.0, 0.0625];
+/// Fixture: ground rise along x, m per metre: level and a slope of 4.6 degrees.
+const RISES: [f32; 2] = [0.0, 0.08];
 /// Fixture: a box 1.2 m by 0.4 m by 0.9 m, as half extents.
 const HALF: Vec3 = Vec3::new(0.6, 0.2, 0.45);
+/// Fixture: a box wider than a cell both ways, 2.6 m by 0.4 m by 2.2 m, as half extents: one
+/// triangle holds several grid nodes under one face, and one edge crosses two of a triangle's
+/// edges.
+const WIDE: Vec3 = Vec3::new(1.3, 0.2, 1.1);
 /// Fixture: where the box stands in plan, m: off the grid lines and the cells' diagonals.
 const PLAN: (f32, f32) = (0.31, -0.17);
 /// Fixture: how far ahead the query reports points, m: Avian passes its contact tolerance plus
@@ -150,125 +152,135 @@ fn ends(normal: Vec3, point: &ContactPoint) -> (Vec3, Vec3) {
     (point.point - half_depth, point.point + half_depth)
 }
 
-/// The body-side feature id's code with the supplement bit cleared, if the id is of `kind`.
-fn code(id: PackedFeatureId, kind: fn(u32) -> PackedFeatureId) -> Option<u32> {
-    let code = id.0 & (SUPPLEMENT - 1);
-    (kind(code | SUPPLEMENT) == id).then_some(code)
+/// Asserts what the warm start needs of an answer (`contact_match`): no two of the pair's points
+/// share their two feature ids, and no two points of one triangle's manifold lie within `AGREE_M`
+/// of each other.
+fn distinct(manifolds: &[ContactManifold], what: &str) {
+    let ids: Vec<_> = (points(manifolds))
+        .map(|(_, p)| (p.feature_id1, p.feature_id2))
+        .collect();
+    for (k, id) in ids.iter().enumerate() {
+        assert!(!ids[..k].contains(id), "{what}: two points share {id:?}");
+    }
+    for manifold in manifolds {
+        for (k, p) in manifold.points.iter().enumerate() {
+            assert!(
+                (manifold.points[..k].iter()).all(|q| q.point.distance(p.point) >= AGREE_M),
+                "{what}: one triangle gives the point at {} twice",
+                p.point
+            );
+        }
+    }
 }
 
 /// Pieces and hulls under the ground rely on this: a buried box is held by its depth under each
 /// triangle's plane, along the plane's upward normal, at every corner of its lower faces over the
 /// ground, at the grid node under it and where its lower edge crosses a grid line, each point's
-/// two ends on the box's surface and on the ground. Triangles of one plane give a corner they
-/// share once; across a crease each gives its own. The body side's id names the corner: a node
-/// under face f as N + 3f + w, an edge e crossing as 3e + k. Fails for a depth taken to a sample, a
-/// normal taken from the body, a lower corner, a node or a crossing dropped, a shared corner given
-/// twice on one plane or once across a crease, a corner lifted off its face, or an id of another
-/// form.
+/// two ends on the box's surface and on the ground; each side of a crease holds its own point; a
+/// box corner standing on a grid node is one point of each triangle there; and the answer is
+/// [`distinct`]. Fails for a depth taken to a sample, a normal taken from the body, a lower corner,
+/// a node or a crossing dropped, a corner lifted off its face, a node given again under the box
+/// corner standing on it, or a body-side id that drops a crossing's triangle edge, scales it with
+/// the hull edge, or drops a node's index in its triangle.
 #[test]
 fn a_buried_box_is_held_at_its_depth_under_each_triangle_along_its_normal() {
-    let body = cuboid(HALF);
-    for rise in RISES {
-        let grid = sloped(rise);
-        let field = heightfield_collider(&grid, FIXTURE_FLOOR_M);
-        let up = Vec3::new(-rise, 1.0, 0.0).normalize();
-        for turn in turns() {
-            let at = buried_at(&grid, HALF, turn, BURIED_M);
-            let manifolds = sourced(at_origin(&field), (&body, at, turn));
-            let mut held: Vec<(Vec3, Vec3)> = Vec::new();
-            for (normal, point) in points(&manifolds) {
-                assert!(supplemented(point), "parry answers nothing this deep");
-                assert!((normal - up).length() < AGREE_M, "{normal} is not {up}");
-                let (corner, ground) = ends(normal, point);
-                let off_ground = ground.y - grid.height_at(ground.x, ground.z);
-                assert!(off_ground.abs() < AGREE_M, "{ground} is off the ground");
-                let local = turn.inverse() * (corner - at);
-                assert!(
-                    (local.abs() - HALF).max_element().abs() < AGREE_M,
-                    "{corner} is off the box's surface"
-                );
-                assert!(
-                    (held.iter()).all(|&(n, h)| n != normal || h.distance(corner) >= AGREE_M),
-                    "rise {rise}, turn {turn}: triangles of one plane both give the corner \
-                     {corner}"
-                );
-                held.push((normal, corner));
+    for half in [HALF, WIDE] {
+        let body = cuboid(half);
+        for rise in RISES {
+            let grid = sloped(rise);
+            let field = heightfield_collider(&grid, FIXTURE_FLOOR_M);
+            let up = Vec3::new(-rise, 1.0, 0.0).normalize();
+            for turn in turns() {
+                let what = format!("box {half}, rise {rise}, turn {turn}");
+                let at = buried_at(&grid, half, turn, BURIED_M);
+                let manifolds = sourced(at_origin(&field), (&body, at, turn));
+                distinct(&manifolds, &what);
+                let mut held = Vec::new();
+                for (normal, point) in points(&manifolds) {
+                    assert!(supplemented(point), "parry answers nothing this deep");
+                    assert!((normal - up).length() < AGREE_M, "{normal} is not {up}");
+                    let (corner, ground) = ends(normal, point);
+                    let off_ground = ground.y - grid.height_at(ground.x, ground.z);
+                    assert!(off_ground.abs() < AGREE_M, "{ground} is off the ground");
+                    let local = turn.inverse() * (corner - at);
+                    assert!(
+                        (local.abs() - half).max_element().abs() < AGREE_M,
+                        "{what}: {corner} is off the box's surface"
+                    );
+                    held.push(corner);
+                }
+                for (v, corner) in corners(half).into_iter().enumerate() {
+                    let lower = [Vec3::X, Vec3::Y, Vec3::Z]
+                        .into_iter()
+                        .enumerate()
+                        .any(|(axis, normal)| (turn * (sign(v, axis) * normal)).y < 0.0);
+                    let corner = at + turn * corner;
+                    assert!(
+                        !lower || held.iter().any(|h| h.distance(corner) < AGREE_M),
+                        "{what}: the lower corner {corner} holds no point"
+                    );
+                }
             }
-            for (v, corner) in corners(HALF).into_iter().enumerate() {
-                let lower = [Vec3::X, Vec3::Y, Vec3::Z]
-                    .into_iter()
-                    .enumerate()
-                    .any(|(axis, normal)| (turn * (sign(v, axis) * normal)).y < 0.0);
-                let corner = at + turn * corner;
-                assert!(
-                    !lower || held.iter().any(|(_, h)| h.distance(corner) < AGREE_M),
-                    "rise {rise}, turn {turn}: the lower corner {corner} holds no point"
-                );
-            }
-        }
-        // The level box: the grid node nearest its centre lies under its bottom face (face 2, -y),
-        // and the grid line through that node crosses its -z bottom edge (edge 0).
-        let at = buried_at(&grid, HALF, Quat::IDENTITY, BURIED_M);
-        let node = Vec2::new(PLAN.0, PLAN.1) / SPACING_M;
-        let node = node.round() * SPACING_M;
-        assert!(
-            (node - Vec2::new(PLAN.0, PLAN.1))
-                .abs()
-                .cmplt(HALF.xz())
-                .all(),
-            "fixture: a node lies under the box"
-        );
-        let manifolds = sourced(at_origin(&field), (&body, at, Quat::IDENTITY));
-        let bottom = at.y - HALF.y;
-        // The body-side ids of the points at a corner of the bottom face; the one-normal check
-        // above holds them to one per normal.
-        let at_corner = |x: f32, z: f32| -> Vec<PackedFeatureId> {
-            (points(&manifolds))
-                .filter(|&(normal, point)| {
-                    let corner = ends(normal, point).0;
-                    corner.distance(Vec3::new(x, bottom, z)) < AGREE_M
-                })
-                .map(|(_, point)| point.feature_id2)
-                .collect()
-        };
-        let under_node = at_corner(node.x, node.y);
-        assert!(
-            !under_node.is_empty(),
-            "rise {rise}: the node holds no point"
-        );
-        for id in under_node {
-            let w = code(id, PackedFeatureId::vertex).map(|code| code.wrapping_sub(8 + 3 * 2));
+            // The level box: the grid node nearest its centre lies under it, and the grid line
+            // through that node crosses its -z bottom edge.
+            let at = buried_at(&grid, half, Quat::IDENTITY, BURIED_M);
+            let plan = Vec2::new(PLAN.0, PLAN.1);
+            let node = (plan / SPACING_M).round() * SPACING_M;
             assert!(
-                w.is_some_and(|w| w < 3),
-                "rise {rise}: the node's id {id:?} is not N + 3f + w"
+                (node - plan).abs().cmplt(half.xz()).all(),
+                "fixture: a node lies under the box"
             );
-        }
-        let crossing = at_corner(node.x, PLAN.1 - HALF.z);
-        assert!(
-            !crossing.is_empty(),
-            "rise {rise}: the crossing holds no point"
-        );
-        for id in crossing {
+            let manifolds = sourced(at_origin(&field), (&body, at, Quat::IDENTITY));
+            let holds = |x: f32, z: f32| {
+                let corner = Vec3::new(x, at.y - half.y, z);
+                points(&manifolds).any(|(n, p)| ends(n, p).0.distance(corner) < AGREE_M)
+            };
+            let what = format!("box {half}, rise {rise}");
+            assert!(holds(node.x, node.y), "{what}: the node holds no point");
             assert!(
-                code(id, PackedFeatureId::edge).is_some_and(|code| code < 3),
-                "rise {rise}: the crossing's id {id:?} is not 3e + k"
+                holds(node.x, PLAN.1 - half.z),
+                "{what}: the crossing holds no point"
             );
         }
     }
     // Across a valley's crease along x = 3 m, each triangle holds the level box's bottom edge where
     // it crosses the crease.
+    let body = cuboid(HALF);
     let grid = creased();
     let field = heightfield_collider(&grid, FIXTURE_FLOOR_M);
     let at = buried(&grid, HALF, Quat::IDENTITY, BURIED_M, (3.0, PLAN.1));
     let manifolds = sourced(at_origin(&field), (&body, at, Quat::IDENTITY));
+    distinct(&manifolds, "the crease");
     let crease = Vec3::new(3.0, at.y - HALF.y, PLAN.1 - HALF.z);
     let normals: Vec<Vec3> = (points(&manifolds))
         .filter(|&(normal, point)| ends(normal, point).0.distance(crease) < AGREE_M)
         .map(|(normal, _)| normal)
         .collect();
     assert!(
-        normals.len() == 2 && normals[0].x * normals[1].x < 0.0,
+        (normals.iter()).any(|n| n.x < 0.0) && normals.iter().any(|n| n.x > 0.0),
         "each side of the crease holds its own point at {crease}: {normals:?}"
+    );
+    // The yawed box's corner 0 stands on the grid node at the origin, where the field's arithmetic
+    // is exact (`-0.5 + 0.1 * 5`, times the span) and so is the box's (`turn * c + -(turn * c)`).
+    let grid = sloped(0.0);
+    let field = heightfield_collider(&grid, FIXTURE_FLOOR_M);
+    let turn = turns()[1];
+    let stand = turn * corners(HALF)[0];
+    let at = buried(&grid, HALF, turn, BURIED_M, (-stand.x, -stand.z));
+    let shape = field.shape_scaled().as_heightfield();
+    assert!(
+        (at + stand).xz() == Vec2::ZERO
+            && shape
+                .expect("the terrain is a heightfield")
+                .triangles()
+                .any(|t| { [t.a, t.b, t.c].iter().any(|p| (p.x, p.z) == (0.0, 0.0)) }),
+        "fixture: the box's corner stands on a grid node"
+    );
+    let manifolds = sourced(at_origin(&field), (&body, at, turn));
+    distinct(&manifolds, "the corner on a node");
+    assert!(
+        points(&manifolds).any(|(n, p)| ends(n, p).0.distance(at + stand) < AGREE_M),
+        "the corner on the node holds no point"
     );
 }
 
@@ -329,7 +341,7 @@ fn the_answer_follows_pair_order_pose_scale_and_hull() {
         let field = heightfield_collider(&sloped(rise), FIXTURE_FLOOR_M);
         for turn in turns() {
             let at = buried_at(&sloped(rise), HALF, turn, BURIED_M);
-            let ground = (&field, Vec3::ZERO, Quat::IDENTITY);
+            let ground = at_origin(&field);
             let answer = sourced(ground, (&body, at, turn));
             assert!(!answer.is_empty(), "fixture: the box is under the ground");
             let what = format!("rise {rise}, turn {turn}");
@@ -379,7 +391,7 @@ fn a_body_on_or_over_the_ground_gets_avians_own_answer() {
     for rise in RISES {
         let grid = sloped(rise);
         let field = heightfield_collider(&grid, FIXTURE_FLOOR_M);
-        let ground = (&field, Vec3::ZERO, Quat::IDENTITY);
+        let ground = at_origin(&field);
         // Fixture: the lowest corner's height over the ground under the box, m: touching, inside
         // the reach, and, level on level ground, a resting overlap.
         let level = rise == 0.0;
@@ -419,7 +431,7 @@ fn only_a_triangle_parry_leaves_unanswered_is_supplemented() {
     let turn = Quat::from_rotation_y(0.2) * Quat::from_rotation_z(0.25);
     let body = cuboid(half);
     let field = heightfield_collider(&sloped(0.0), FIXTURE_FLOOR_M);
-    let ground = (&field, Vec3::ZERO, Quat::IDENTITY);
+    let ground = at_origin(&field);
     let at = Vec3::new(PLAN.0, 0.0, PLAN.1);
     let mut raw = Vec::new();
     parry_contact_manifolds(
@@ -475,7 +487,7 @@ fn a_sinking_box_has_points_at_every_depth() {
             for k in 0..=steps {
                 let under = k as f32 * STEP_M - height;
                 let at = buried_at(&grid, HALF, turn, under);
-                let answer = sourced((&field, Vec3::ZERO, Quat::IDENTITY), (&body, at, turn));
+                let answer = sourced(at_origin(&field), (&body, at, turn));
                 assert!(
                     points(&answer).next().is_some(),
                     "rise {rise}, turn {turn}: no point with the box's top {under} m under the \
@@ -684,28 +696,28 @@ fn a_supplemented_point_keeps_its_own_warm_start() {
     );
 }
 
-/// Every body resting on the terrain relies on this: its support is the surface's alone, no
-/// supplement among its points at any step. Fails for a supplement given to a body parry already
-/// holds, which would bear its weight twice.
+/// Every body resting on a slope relies on this: its support is the surface's alone, no
+/// supplement among its points at any step, where the solver holds it a little into the ground.
+/// Fails for a supplement given to a body parry already holds, which would bear its weight twice.
+/// (Static poses on and over the ground: `a_body_on_or_over_the_ground_gets_avians_own_answer`.)
 #[test]
 fn a_resting_box_gets_no_supplement() {
-    for rise in RISES {
-        let grid = sloped(rise);
-        let (mut app, field) = on_ground(&grid);
-        let up = Vec3::new(-rise, 1.0, 0.0).normalize();
-        let on = Vec3::new(PLAN.0, grid.height_at(PLAN.0, PLAN.1), PLAN.1);
-        let turn = Quat::from_rotation_arc(Vec3::Y, up);
-        let body = box_at(&mut app, HALF, on + up * HALF.y, turn);
-        // The first update spawns, the next steps.
+    let rise = RISES[1];
+    let grid = sloped(rise);
+    let (mut app, field) = on_ground(&grid);
+    let up = Vec3::new(-rise, 1.0, 0.0).normalize();
+    let on = Vec3::new(PLAN.0, grid.height_at(PLAN.0, PLAN.1), PLAN.1);
+    let turn = Quat::from_rotation_arc(Vec3::Y, up);
+    let body = box_at(&mut app, HALF, on + up * HALF.y, turn);
+    // The first update spawns, the next steps.
+    app.update();
+    for _ in 0..crate::sim_tick::seconds(3) {
         app.update();
-        for _ in 0..crate::sim_tick::seconds(3) {
-            app.update();
-            let (_, pair) = (app.world().resource::<ContactGraph>().get(field, body))
-                .expect("a resting box keeps its ground pair");
-            assert!(
-                points(&pair.manifolds).all(|(_, p)| !supplemented(p)),
-                "rise {rise}: a resting box got a supplement"
-            );
-        }
+        let (_, pair) = (app.world().resource::<ContactGraph>().get(field, body))
+            .expect("a resting box keeps its ground pair");
+        assert!(
+            points(&pair.manifolds).all(|(_, p)| !supplemented(p)),
+            "a resting box got a supplement"
+        );
     }
 }
