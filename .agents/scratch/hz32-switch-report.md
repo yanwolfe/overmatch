@@ -125,27 +125,26 @@ have hidden the item: `relative_rest_…`, `a_moving_face_…` and `a_volley_…
 ## Real faults found
 
 The full library suite at 32 Hz × 6: 2,886 passed, 6 failed, 53 ignored (MEASURED). The six are
-reported here, not loosened; each stops on its item.
+reported here, not loosened; each stops on its item. Items 1 to 3 are diagnosed to root cause in
+"The failing tests" below, which corrects the first readings given here.
 
 1. **A body pushed out of a wall does work on it.**
    `construction::breakage::bounded::tests::a_body_pushed_out_held_or_resting_does_no_work`: a
    1 t box spawned 50 mm inside a wall face leaves at 0.076 m/s, and on ticks 3 and 4, while still
    9 to 5 mm deep, its speed rises on all three axes (kinetic energy 3.79 → 4.14 J) and the cells
-   are charged 0.026 J where the law says zero (MEASURED, a probe in this lane). The push-out's
-   sideways motion closes on side faces of the cells it overlaps. Rubble born overlapping
-   standing matter wears it. Backlog sim-step-03 saw the same at 50 Hz (0.0595 J).
+   are charged 0.026 J where the law says zero (MEASURED). Root cause: the box's spin, not a law
+   fault; fixed in the fixture.
 2. **A downshift landing on a steep grade delivers far past its price.**
    `headless_test::drive_load::sensed_resistance_and_landing_gaps_on_the_course`: on the 25.1°
    course, after a gear-3 launch that rolled back at 1.15 m/s, the gear-2 landing's first coupled
-   tick delivers 807 kN against a clutch-limited price of 487 kN, a same-instant residual of
-   −321 kN against an allowance of about 11 kN (MEASURED). That is no numerical residual.
-   Backlog sim-step-06 (50 Hz) stays open.
+   tick delivers 807 kN against a clutch-limited price of 487 kN (MEASURED). Root cause: the
+   instrument summed the side stops into the delivery, and M was a sample statistic; both fixed. The
+   roll-back behind it is a real fault, reported and left.
 3. **A reduced body rests deeper than the bearing margin.**
    `tests::avian_contact_reduction::a_reduced_body_rests_on_its_loaded_supports_and_sleeps`: the
    body ends 2.02 mm toward legs that stop 1.5 mm short (0.75 × `BEARING_GAP`), where the test
-   allows 0.75 mm (MEASURED). At 32 Hz the resting depth on reduced contacts reaches the 2 mm
-   margin, which is under one step's gravity (4.8 mm) and rest-speed closing (4.7 mm, DERIVED),
-   so a leg short by less than the margin takes load. No margin was tuned. Backlog sim-step-32.
+   allows 0.75 mm (MEASURED). Root cause: the reduction removes the loaded legs after a landing's
+   speculative impulse marks the short ones carried. A real fault, reported and left red.
 4. **A moving face changes what a skidding round keeps.**
    `ballistics::recording_tests::a_moving_face_decides_a_skid_in_its_own_frame`: with the face
    moving 20 m/s along itself, the round grazes it again near its far edge (x 20.3 m, zero shock)
@@ -220,17 +219,19 @@ headless, with the brief's environment (MEASURED, one run):
 ## Backlog rows naming files this lane edits
 
 Opened: destruction-47 (`blow / step`), destruction-48 (fast small pieces), sim-step-32 (reduced
-rest past the bearing margin), sim-step-33 (near-rest lodging). Rows sim-step-01, 02, 03 and 06 now
-carry their 32 Hz evidence, because 32 Hz is the shipping step. No row is closed: this lane edits
-the files the rows below name only for labels, restated comments and fixtures, and none of the
-rows' work is the step switch.
+rest past the bearing margin), sim-step-33 (near-rest lodging), sim-step-34 (a cut under drive
+holds nothing). Rows sim-step-01 and 02 carry their 32 Hz evidence, because 32 Hz is the shipping
+step. Closed by "The failing tests": sim-step-03 and sim-step-06. No other row is closed: this lane
+edits the files the rows below name only for labels, restated comments and fixtures, and none of
+the rows' work is the step switch.
 
 | Row | File edited here | Why it stays |
 |---|---|---|
 | sim-step-01 | none (the attempted change is reverted) | witness lost at 32 Hz, item 6 |
 | sim-step-02 | `recording_tests.rs` | fault, item 4 |
-| sim-step-03 | none | fault, item 1 |
-| sim-step-06 | `drive_load.rs` | fault, item 2 |
+| sim-step-32 | none | fault, item 3; its row now names the mechanism |
+| destruction-24 | `breakage/bounded/tests.rs` (the pushed-out arm) | the held arm's allowance, which the rotation lock does not touch |
+| sim-step-22 | `breakage/bounded/tests.rs` | the belt test's `due > 1` precondition, untouched |
 | sim-step-14, 19, 24, 26 | `sim_tick.rs` (`SIM_STEP` only) | about `TickSpan::from_secs`'s error arms and precision and `from_duration`'s parameter, which this lane does not touch |
 | sim-step-20, 30 | `transmission/tests.rs` | an activation-tick identity decision and an underived allowance in other tests |
 | sim-step-26 | `net/client.rs` | the burst period's parse, untouched |
@@ -245,3 +246,123 @@ rows' work is the step switch.
 
 sim-step-07, 08 and 09 (view clock over UDP) and 04 and 05 pass at 32 Hz. Their files are not
 edited here, so those rows are left for the owner of the rows to close.
+
+## The failing tests
+
+Items 1 to 3 of "Real faults found", taken to root cause with temporary probes. Each was run at
+32 Hz × 6 and 64 Hz × 6, and items 1 and 3 also at 32 Hz × 12, by editing `SIM_STEP` for the run.
+The probes are removed, and `SIM_STEP` is back at 32 Hz × 6. After the fixes, the targeted modules
+pass at 32 × 6 (`drive_load`, `bounded`, `avian_contact_reduction`, `track::transmission`,
+`track::driver`, `bitprobe`: 164 passed), except item 3, which is left red. The fixed tests also
+pass at 64 × 6 (MEASURED).
+
+### 1. A pushed-out body does no work: class (a), fixed
+
+- **Invariant and who relies on it.** A body pushed out of overlap, held against a face or resting
+  on it does no work on the cells. The law (`reaction_bound::account`) counts work only where a
+  contact point closes on the face. Bounded breakage relies on it: a cell leaves when its work is
+  spent, so rubble born overlapping or resting on standing construction must not wear it.
+- **The tick term.** Avian's contact frequency is `1.5 × min(1/(2 dt), 0.25/h)`, doubled against a
+  static side. It is bound by `dt` at 32 × 6, 64 × 6 and 32 × 12, so the push-out's stiffness, and
+  the speed at which it pushes the box out, halve at 32 Hz: DERIVED × 0.5, MEASURED × 0.48.
+  Avian's overlap recovery also sets the free box spinning (about 0.06 rad/s, MEASURED), and that
+  spin does not follow the frequency. A corner whose spin outruns the slower push-out closes on the
+  face, and the law rightly counts that work. MEASURED: 0.026 J at 32 × 6, 0.024 J at 32 × 12, and
+  none at 64 × 6. The step's `dt` is the term; the substep count is not, since 32 × 12 has the same
+  `dt` and twice the substeps.
+- **Class (a).** The fixture asserted that a free box spawned overlapping does no work. That is an
+  emergent race between spin and push-out speed, not the law. The invariant is that a pushed-out
+  body none of whose points advances does no work. The fixture now locks the box's rotation, and
+  the doc names why. No allowance changed.
+- **What a player meets.** Nothing: rubble born overlapping can charge a cell a few hundredths of a
+  joule (MEASURED 0.026 J).
+
+### 2. A landing delivers what it was priced: two class (a) fixes, and a class (c) behind them
+
+- **Invariant and who relies on it.** On every coupled landing, the force the Driver priced for the
+  gear (at the clutch, at the same instant) is the force the clutch delivers, within M. M is the
+  f32 rounding of the solved crank speed. The Driver relies on it: a gear is bought only when its
+  spare exceeds M (`driver.rs`, `pull > drive + M`). A residual past M would mean the Driver prices
+  a force the drivetrain does not deliver.
+- **First fix: the instrument summed rows no price claims (class a, no tick term).** It compared
+  the price with `delivered_force_n`, the sum of every row: the clutch, steering, the side stops
+  and the crank-speed ceiling. On the 25.1° course, the gear-3 launch rolled back through its cut,
+  and the one-way side stops caught it at their sliding rating, 320,726.8 N. The landing's first
+  coupled tick therefore delivered the clutch's 487 kN plus the stops' 321 kN, which is the 807 kN.
+  The price and the clutch row agreed to 0.1 N (MEASURED). The instrument now reads
+  `clutch_force_n`.
+- **Second fix: M was a sample statistic (class a: the share now has a derived bound).** With the
+  first fix in, one gear-2 sample left 2.625 N against M = 2.014 N.
+  - M is `share × J·ω_over/h·max(G/r)`. The share, 0.00000002, was a sample span (520 samples at
+    64 × 6) divided by the scale, labelled as if it were a bound.
+  - The residual is the rounding of the solved crank speed. For each sample it is bounded by
+    `J·k·ulp(ω)/(2h)`. MEASURED, every sample falls inside its own bound: 300 samples at 32 × 6, the
+    largest at 0.96 of it, and 560 at 64 × 6, the largest at 0.998. Over every admitted ω and k, the
+    worst case is 2⁻²⁴ of the scale.
+  - The old share was a third of that worst case. A run passed or failed by where its samples
+    happened to fall. The 32 Hz course put a gear-2 sample at ω = 257.09 rad/s, the top binade, at
+    0.85 of its own bound.
+  - The residual and M both scale as 1/h, so the step did not change their ratio. It changed which
+    samples fell.
+  - The share is now DERIVED: 2⁻²⁴ rounded upward to 0.00000006 (`driver.ron`; the design doc's
+    "The share is the rounding's bound"). M is 6.04 N at 32 × 6 and 12.08 N at 64 × 6.
+  - The pooled-span assertion that measured the old share is deleted. The span of a bounded residual
+    is a sample statistic, and the per-sample bound is the invariant.
+  - The Driver's upshift deadband grows from 2.01 N to 6.04 N at 32 × 6, against pulls of order
+    10⁵ N. The targeted transmission, Driver and drive-load tests pass.
+- **Behind it: a cut under drive holds nothing (class c, not patched; backlog sim-step-34).**
+  - **The fault.** Under drive the park latch is off: nothing sets it while the pedal is held on the
+    same ladder (`transmission.rs`, near 2000). The one-way stop is off while shifting:
+    `one_way: !brake && requested && !opposing && !shifting`. So through a cut with the pedal held,
+    nothing holds the hull. This contradicts two claims. The Driver's landing forecast says "A hull
+    the cut brings to rest is held there by the park latch, so no cut lands below rest"
+    (`driver.rs`, 607). The design lists "keeping the park latch off under drive" among its rejected
+    forms, because "the latch is what holds a hull at rest the tick a cut opens its clutch"; the
+    code keeps it off.
+  - **At 32 × 6 on 25.1°.** Gear 3's sensed hold drops from 337 kN to 237 kN, against a load of
+    259.7 kN, at 0.40 m/s (MEASURED, 0.84 s into the launch). The Driver cuts to gear 2. Through the
+    cut the hull rolls back 0.50 m over 1.06 s, the side stops catch it at their sliding rating, and
+    it climbs on in gear 2 at 1.0 m/s, where 64 × 6 climbs in gear 3 at 1.43 m/s (MEASURED).
+  - **What a player sees.** On a steep launch whose gear falls short, a half-metre roll-back and a
+    jolt, then a slower climb. On this course that happens only on the 25.1° grade, and only at
+    32 Hz.
+  - **Not isolated.** The gap is in the code at 64 Hz too; the course did not trigger it there. I
+    did not isolate which tick term moves gear 3's hold below the load at 32 Hz.
+  - **Proposed fix.** Make the forecast's claim true through a cut. Either latch park when the cut
+    brings the hull to rest, which is what the design states, or keep the one-way stop on while
+    shifting (drop `!shifting`: a cut opens the clutch, it does not release the stops a held pedal
+    asks for). Owner decision.
+
+### 3. A reduced body rests on its loaded supports: class (c), left red
+
+- **Invariant and who relies on it.** Contact reduction never changes which supports bear. A
+  reduced body rests on the supports it loads, as the whole body does, and sleeps. The whole body
+  rests 0.056 mm deep on its long legs (MEASURED). The server's broken construction relies on it:
+  its pieces rest on each other through reduced pairs.
+- **The tick term.** Avian's speculative contact gives a separated point an impulse when its
+  closing speed covers its gap within one solver substep: `−m_eff(v_n + s/h)` for `s > 0`.
+  - The substep `h` doubles at 32 × 6 (5.21 ms against 2.60 ms).
+  - The fixture's body lands at about 0.61 m/s (DERIVED from the measured fall). Its short legs,
+    1.5 mm short of the long ones, are well inside one substep's reach at 32 × 6 (3.2 mm) and only
+    at its edge at 64 × 6 and 32 × 12 (1.6 mm), DERIVED.
+  - MEASURED landing impulse on the short legs: 148.9 N·s of 714 N·s at 32 × 6, none at 64 × 6,
+    and 4.3 N·s at 32 × 12.
+- **The mechanism.**
+  - On the next tick the body is rebounding, so its group is reduced.
+  - The reduction counts a point as carried when its warm-start impulse is positive, so every
+    bearing point is now carried. The carried hull is built only when some bearing points are not
+    carried (`select`), so it adds nothing.
+  - The bearing hull keeps only the outer, short legs' points. The long legs are removed.
+  - The body drops 1.5 mm onto the short legs and rests 0.54 mm into them: the 2.02 mm (MEASURED).
+  - The first reading in item 3, a resting depth weighed against one step's gravity, is not the
+    mechanism. The body rests on the wrong legs, not deeper on the right ones.
+- **What a player sees.** Nothing directly. A rubble piece that lands on another piece, on supports
+  within the 2 mm bearing margin of each other, rests up to 2 mm lower on its outer supports, and
+  its load passes through points it does not stand on. This happens whenever the closing speed
+  times `h` exceeds the supports' height difference: for a 1 mm difference, at any closing speed
+  over 0.19 m/s at 32 × 6 (DERIVED). That is common in a settling pile.
+- **Proposed fix: the missing term.** A point separated at the start of a step cannot have carried
+  a resting load. "Carried" should require contact as well as a warm impulse (penetration ≥ 0), so
+  that a speculative impulse is never taken for load. The alternative is to keep a group whole for
+  the step after a landing, whose warm start is the landing's. Neither was tried. The test stays
+  red, and backlog sim-step-32 now names the mechanism.

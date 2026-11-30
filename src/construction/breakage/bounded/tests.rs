@@ -294,12 +294,16 @@ fn cells_take_the_kinetic_energy_of_a_body_they_stop() {
 /// step the force's impulse times half the speed it adds, `m a dt · a dt / 2`). Fixture: a 1 t
 /// box 50 mm inside the leaf's face and at rest; the same box touching the face under 5 kN, and
 /// under a gravity turned along +z, which makes the face its floor, each read over 6 s after
-/// 1 s to settle.
+/// 1 s to settle. The pushed-out box turns no way, so none of its points advances: Avian's
+/// overlap recovery leaves a free box spinning, and where a corner's spin outruns the push-out,
+/// which follows the contact frequency Avian caps at half the step's rate, that corner closes on
+/// the face and does the work the law counts.
 #[test]
 fn a_body_pushed_out_held_or_resting_does_no_work() {
     let face = -WALL.z / 2.0 - BOX.z / 2.0;
     let mass = 1000.0_f32;
-    let (mut app, root, _) = wall_and_box(mass, Vec3::new(0.0, 1.0, face + 0.05), 0.0);
+    let (mut app, root, body) = wall_and_box(mass, Vec3::new(0.0, 1.0, face + 0.05), 0.0);
+    (app.world_mut().entity_mut(body)).insert(LockedAxes::ROTATION_LOCKED);
     for _ in 0..crate::sim_tick::seconds(1) {
         app.update();
         assert!(app.world().resource::<BoundAccount>().freed.is_empty());

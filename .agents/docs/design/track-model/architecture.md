@@ -917,16 +917,29 @@ owns the executed proof and remaining S4 work.
 **The scale's interval is the solver interval.** The crank integrates once per solver interval
 `h` (`SIM_STEP`'s timestep over its substeps), so its speed change is divided by `h` and the
 subtraction's scale is `J*omega_over/h*max(G/r)`, about 201,407,600 N on the calibration rig
-(the shipped tank's drivetrain). That dependence on `h` is DERIVED from the subtraction's form;
-the residual was never measured at a second interval. MEASURED again at that scale by the same
+(the shipped tank's drivetrain). That dependence on `h` is DERIVED from the subtraction's form,
+and the next paragraph but one measures it at a second interval. MEASURED again at that scale by the same
 instrument (`drive_load`'s `sensed_resistance_and_landing_gaps` runs on the declared grounds and
 the course, 520 settled samples): residual -1.718750 to 1.343750 N. DERIVED span 3.062500 N over
-the scale is 0.0000000152; rounded upward to one significant digit, **0.00000002**, which makes
-M 4.03 N on the rig (3.36 N at the whole-tick scale).
+the scale is 0.0000000152; rounded upward to one significant digit, 0.00000002, a span share,
+which made M 4.03 N on the rig (3.36 N at the whole-tick scale); the rounding's bound below
+replaces it.
 
 The whole-tick calibration had already drifted: MEASURED on the last whole-tick tree (`11fb4102`)
 by the same instrument, 520 samples leave -1.562500 to 2.031250 N. DERIVED span 3.593750 N over
 33,567,936 N is 0.000000107, above the 0.0000001 it shipped.
+
+**The share is the rounding's bound.** The same-instant residual is the f32 rounding of the solved
+crank speed: the subtraction `J*(omega - omega_pre)/h` carries half an ulp of `omega`,
+`J*k*ulp(omega)/(2h)` at the belt, and half an ulp is at most 2^-24 of the value, so the residual
+is at most 2^-24 of the scale. Rounded upward to one significant digit the share is
+**0.00000006**: M is 6.04 N at 32 Hz × 6 and 12.08 N at 64 Hz × 6 (DERIVED). MEASURED by the same
+instrument, every settled sample lies within its own `J*k*ulp(omega)/(2h)`: 300 at 32 Hz × 6, the
+largest at 0.96 of it, and 560 at 64 Hz × 6, the largest at 0.998. At 32 Hz × 6 the largest
+residual, 2.625 N at 257.09 rad/s in second gear, passed the 2.01 N that the span share
+0.00000002 gives there. A share read off a sample span sits wherever the samples fell inside the
+bound (the span share is a third of it), so it moves with the course and the interval; the bound
+does not.
 
 **Rolling on flat ground costs nothing else.** `c_rr` is published motion resistance, which
 lumps in running-gear losses, so the contact law spends nothing else on steady flat travel.

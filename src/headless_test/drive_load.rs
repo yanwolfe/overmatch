@@ -173,8 +173,12 @@ impl Measurements {
                 landing.gear, state.gear,
                 "price and delivery must name the same landing gear"
             );
+            // The delivery a price prices is the clutch's. The probe's whole delivered force also
+            // carries the side stops and the crank-speed ceiling, rows no price claims: a landing
+            // the one-way stops catch rolling back delivers their sliding rating beside it.
+            let delivered = probe.clutch_force_n;
             if landing.first_delivery.is_none() {
-                landing.first_delivery = Some(probe.delivered_force_n);
+                landing.first_delivery = Some(delivered);
                 self.landing_speed_errors
                     .push(probe.shaft_speed - landing.speed);
             }
@@ -189,7 +193,7 @@ impl Measurements {
             // Resolution: one rpm distinguishes spool/lock transients from a settled coupling,
             // matching the public crank readout. Observe one whole interruption's coupled ticks.
             if (state.omega_e - target).abs() <= crate::track::transmission::RPM_TO_RAD {
-                landing.delivery.push(probe.delivered_force_n);
+                landing.delivery.push(delivered);
                 let tick_price = probe.priced_force_n;
                 let crank_price = probe.tau_free.min(tp.clutch_capacity) * probe.k;
                 let acceleration = (probe.omega_integrated - probe.omega_pre) / probe.dt;
@@ -199,19 +203,18 @@ impl Measurements {
                 println!(
                     "MEASURED instantaneous gear={} forecast_n={:.6} speed_n={:.6} crank_n={:.6} inertia_n={:.6} residual_n={:.6}",
                     landing.gear,
-                    landing.price - probe.delivered_force_n,
+                    landing.price - delivered,
                     landing.price - tick_price,
                     tick_price - crank_price,
                     crank_price - inertial_price,
-                    inertial_price - probe.delivered_force_n
+                    inertial_price - delivered
                 );
-                self.residuals
-                    .push(inertial_price - probe.delivered_force_n);
+                self.residuals.push(inertial_price - delivered);
                 landing.terms.push([
                     landing.price - tick_price,
                     tick_price - crank_price,
                     crank_price - inertial_price,
-                    inertial_price - probe.delivered_force_n,
+                    inertial_price - delivered,
                 ]);
             }
             if landing.delivery.len() >= usize::from(tp.shift_ticks.get()) {
@@ -228,7 +231,7 @@ impl Measurements {
         expected: f32,
         weight: f32,
         tp: &crate::track::transmission::TransmissionParams,
-        pooled: &mut Vec<f32>,
+        settled: &mut usize,
     ) {
         self.finish_landing();
         let margin = crate::track::transmission::DriverResolution::load().margin_n(tp);
@@ -236,9 +239,10 @@ impl Measurements {
             self.residuals
                 .iter()
                 .all(|gap| gap.is_finite() && gap.abs() < margin),
-            "the measured deadband must cover the same-instant numerical residual"
+            "the deadband M must cover the same-instant numerical residual"
         );
-        pooled.append(&mut self.residuals);
+        *settled += self.residuals.len();
+        self.residuals.clear();
         println!(
             "MEASURED landing {label}: weight_n={weight:.6} sustained_gap_n[{}] landing_speed_error_m_s[{}]",
             summary(&self.gaps),
@@ -251,29 +255,6 @@ impl Measurements {
             summary(&self.resist_cut)
         );
     }
-}
-
-/// The quantity `crank_roundoff_share`'s label measures: the same-instant residual's span over
-/// every drive of one instrument, inside M. An instrument that settled no sample measured nothing.
-fn assert_pooled_span(residuals: &[f32], tp: &crate::track::transmission::TransmissionParams) {
-    assert!(
-        !residuals.is_empty(),
-        "the instrument must settle same-instant samples"
-    );
-    let (low, high) = residuals
-        .iter()
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), gap| {
-            (low.min(*gap), high.max(*gap))
-        });
-    let margin = crate::track::transmission::DriverResolution::load().margin_n(tp);
-    println!(
-        "MEASURED pooled residual: samples={} low_n={low:.6} high_n={high:.6} margin_n={margin:.6}",
-        residuals.len()
-    );
-    assert!(
-        high - low < margin,
-        "the measured deadband must cover the pooled same-instant residual span"
-    );
 }
 
 /// Every paid cut of one drive, held to the rules its construction states (architecture §5a): a
@@ -466,14 +447,13 @@ pub(super) fn place(
 /// The Driver's ledger on each declared ground's flat, from rest and from top gear, printed beside
 /// nominal weight times the ground's rolling coefficient: the readings are observations of the
 /// ride, and the ledger's own arithmetic is held by `resistance_is_unchanged_through_a_paid_cut`.
-/// Every coupled landing's same-instant residual stays inside M, and so does the residuals' span
-/// pooled over every drive, the quantity M's share is measured as; no particular ground, vehicle
-/// or gear is a pass condition. Fixture: uniform flat ground, rest/top-gear entry, full command for
-/// 40 simulated seconds, last-second observation.
+/// Every coupled landing's same-instant residual, the f32 rounding of the solved crank speed, stays
+/// inside M, which is that rounding's bound; no particular ground, vehicle or gear is a pass
+/// condition. Fixture: uniform flat ground, rest/top-gear entry, full command for 40 simulated
+/// seconds, last-second observation.
 #[test]
 fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
-    let mut pooled = Vec::new();
-    let mut trans = None;
+    let mut settled = 0;
     for (name, ground) in crate::ground_types::GroundTypes::load_shipped().types {
         let (mut app, tank) = booted_offline_sim();
         {
@@ -552,12 +532,14 @@ fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
                 expected,
                 weight,
                 tp,
-                &mut pooled,
+                &mut settled,
             );
-            trans = Some(tp.clone());
         }
     }
-    assert_pooled_span(&pooled, &trans.expect("a ground is declared"));
+    assert!(
+        settled > 0,
+        "an instrument that settled no same-instant sample measured nothing"
+    );
 }
 
 /// The ledger closes on an incline: a rolling hull feels `W sin θ + c_rr W cos θ` along its
@@ -569,8 +551,7 @@ fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
 /// their support from the flat slab and short course crests.
 #[test]
 fn sensed_resistance_and_landing_gaps_on_the_course() {
-    let mut pooled = Vec::new();
-    let mut trans = None;
+    let mut settled = 0;
     // DERIVED: a launch is capable while grip carries the grade and the rolling load,
     // `tan θ < μ − r`; a fixture grade past that is no capable launch on this ground.
     let ground = crate::ground_types::GroundTypes::load_shipped()
@@ -760,11 +741,13 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
             expected,
             weight,
             tp,
-            &mut pooled,
+            &mut settled,
         );
-        trans = Some(tp.clone());
     }
-    assert_pooled_span(&pooled, &trans.expect("the course has a grade"));
+    assert!(
+        settled > 0,
+        "an instrument that settled no same-instant sample measured nothing"
+    );
 }
 
 /// The game's driving model, game state only: a gear its pedal cannot hold steps down. At part pedal
