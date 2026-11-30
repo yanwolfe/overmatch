@@ -764,13 +764,14 @@ pub(crate) fn heightfield_collider(grid: &HeightGrid, floor_m: f32) -> Collider 
             });
         }
     }
-    let lowest = heights.iter().copied().fold(f32::INFINITY, f32::min);
-    assert!(
-        floor_m <= lowest,
-        "the play-area floor {floor_m} m is over the terrain's lowest sample {lowest} m: the map \
-         load gate refuses a floor that is not under the height decode's offset"
-    );
+    // `HeightGrid::new` holds `n ≥ 2`.
     let span = grid.world_size() / (n - 1) as f32 * (side - 1) as f32;
+    let triangles = 2 * (side - 1) * (side - 1);
+    assert!(
+        triangles <= crate::avian_ext::solid_ground::SUPPLEMENT as usize,
+        "a terrain of {triangles} triangles: its ids reach the bit that marks the solid ground's \
+         supplemented contacts (`avian_ext::solid_ground::SUPPLEMENT`)"
+    );
     let mut field = HeightField::with_flags(
         Array2::new(side, side, heights),
         Vec3::new(span, 1.0, span),
@@ -1117,6 +1118,43 @@ pub(crate) mod tests {
             edges.into_iter().all(|seen| seen),
             "off-map agreement must cover all four edges"
         );
+    }
+
+    /// Bodies buried anywhere above the play-area floor rely on the field's bounds reaching it
+    /// (`avian_ext::solid_ground` pairs them), and the map's edge on its skirt being no ground: the
+    /// skirt is one spacing of removed cells at the floor around the grid, and a ray down onto it
+    /// meets nothing. Fails for a skirt whose cells are kept (a slope down to the floor around the
+    /// map) or bounds that stop at the lowest sample.
+    #[test]
+    fn the_skirt_reaches_the_floor_and_answers_nothing() {
+        let grid = noise_grid(&mut lcg(0x1319_8A2E_0370_7344));
+        let collider = heightfield_collider(&grid, FIXTURE_FLOOR_M);
+        let field =
+            (collider.shape_scaled().as_heightfield()).expect("the terrain is a heightfield");
+        assert_eq!(field.root_aabb().mins.y, FIXTURE_FLOOR_M);
+        let spacing = grid.world_size() / (grid.size() - 1) as f32;
+        let (inside, skirt) = (FIXTURE_HALF - 0.5 * spacing, FIXTURE_HALF + 0.5 * spacing);
+        for (x, z) in [
+            (1.0, 0.0),
+            (0.0, 1.0),
+            (-1.0, 0.0),
+            (0.0, -1.0),
+            (1.0, 1.0),
+            (-1.0, -1.0),
+        ] {
+            let down = |at: f32| {
+                let origin = Vec3::new(x * at, FIXTURE_SPAN + 100.0, z * at);
+                parry_cast(&collider, origin, Vec3::NEG_Y, 1.0e5)
+            };
+            assert!(
+                down(inside).is_some(),
+                "the grid's edge cell at ({x}, {z}) is ground"
+            );
+            assert!(
+                down(skirt).is_none(),
+                "the skirt at ({x}, {z}) is no ground"
+            );
+        }
     }
 
     /// The DIRECTIONAL pin: the exact caster vs a parry cast of the production collider over a
@@ -1622,7 +1660,7 @@ pub(crate) mod tests {
         const SPACING_M: f32 = 1.465;
         const SPEED: f32 = 4.0;
         const PITCH_DEG: f32 = 10.0;
-        // Resolution: how far the leading edge may stand off the surface either way, m: twice the
+        // Fixture: how far the leading edge may stand off the surface either way, m: twice the
         // fixture's 5 mm drop, over a sliding contact's overlap (millimetres), and under the
         // 1.2 cm an edge falls free in the three ticks a lost contact takes to show (DERIVED,
         // g·t²/2 at 64 Hz).

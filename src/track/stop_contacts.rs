@@ -975,7 +975,12 @@ mod tests {
         let (_, pair) = (app.world().resource::<ContactGraph>())
             .get(field, shoe)
             .expect("the buried stop is paired with the field");
-        assert!(!pair.manifolds.is_empty(), "the hook kept the supplements");
+        assert!(
+            pair.manifolds
+                .iter()
+                .any(|manifold| !manifold.points.is_empty()),
+            "the hook kept the supplements"
+        );
         for manifold in &pair.manifolds {
             assert_eq!(manifold.friction, GRIP);
             for point in &manifold.points {

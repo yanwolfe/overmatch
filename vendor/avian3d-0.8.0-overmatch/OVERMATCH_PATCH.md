@@ -837,21 +837,11 @@ parked-slab witnesses, and shared impulse-readback tests. Proposal, unsent:
 
 Subject: the game's server physics (loose pieces and hulls on the terrain), game state only.
 
-Form: **hook**, for a game divergence: the terrain is solid under its surface, where parry's
-heightfield answers a triangle from its front only. The law has one game-side owner,
-`src/avian_ext/solid_ground.rs`. The `ContactSource<C>` resource holds a function the narrow phase
-calls for a pair within reach in place of `AnyCollider::contact_manifolds_with_context`; it fills
-the pair's manifolds and returns `true`, or returns `false` and leaves the pair to Avian. The
-default declines every pair. Pruning, the speculative filter, the contact hooks and warm-start
-matching run on its manifolds as on Avian's own. `avian_ext::plugin` installs
-`solid_ground::contacts`, which declines every pair without a heightfield.
-
-Not game-side: `CollisionHooks::modify_contacts` never runs for a pair whose manifolds are empty,
-which a wholly buried body's are, and sees them converted and pruned. 31 fork lines (MEASURED: 17
-in the module for the resource and its registration, 14 in the system parameter for its field and
-the call). Guards: `src/tests/solid_ground.rs`;
+Form: **hook**, for a game divergence: the terrain is solid under its surface. Owner:
+`src/avian_ext/solid_ground.rs`, installed by `avian_ext::plugin`. 31 fork lines (MEASURED: 17 in
+the module, 14 in the system parameter). Guards: `src/tests/solid_ground.rs`;
 `track::stop_contacts::tests::a_buried_stop_face_bears_its_supplements_with_the_grounds_grip`.
-Proposal, unsent: `upstream/avian-contact-source.md`.
+What it does and why `CollisionHooks` cannot: `upstream/avian-contact-source.md` (unsent).
 
 ## Contact query and conversion (`src/collision/collider/parry/contact_query.rs`): kept
 

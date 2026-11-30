@@ -3256,8 +3256,9 @@ fn shipped_terrain_does_not_hide_armour_from_a_round() {
 /// Per variant it prints the root's peak upward speed and pitch rate and the largest single-tick
 /// hull-terrain impulse, with that contact's normal, depth and hull-frame point: a rigid hull
 /// backstop, the heightfield's internal-edge normals and the overlap push-out each leave a
-/// different signature. The variants that clear the collider's `FIX_INTERNAL_EDGES` rebuild the
-/// heightfield avian's own constructor builds. Fixture numbers (slope, ridge height, spawn) are
+/// different signature. The variants that clear the collider's `FIX_INTERNAL_EDGES` keep the rest
+/// of the shipped field, its skirt included (`terrain_grid::heightfield_collider`), so they are not
+/// the field Avian's own constructor builds. Fixture numbers (slope, ridge height, spawn) are
 /// fixture data.
 mod reverse_throw {
     use super::*;

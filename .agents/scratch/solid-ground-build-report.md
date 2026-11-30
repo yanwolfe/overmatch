@@ -6,59 +6,20 @@ Builds `.agents/scratch/solid-ground-design-r2-2026-12-01.md` on `lane/solid-gro
 
 ## Status
 
-Built and green. The proof run on the code commit:
-- `cargo fmt --all --check`: passed.
-- CI clippy (`--workspace --all-targets --features dev_ui,bitprobe -D warnings`): passed.
+Built and green after one fix round on the six lenses' review. The proof run on the fix commit:
+- `cargo fmt --all --check` and CI clippy (`--workspace --all-targets --features dev_ui,bitprobe
+  -D warnings`): passed.
 - `check --no-default-features --bin overmatch-server`: passed. Its two dead-field warnings in
   `src/tank/model.rs` were there before this lane.
 - Targeted tests (`avian_ext terrain_grid world debris track construction tests::avian_
-  tests::parry tests::solid_ground`): 965 passed, 0 failed (MEASURED).
-- The drive-bed witness ran.
+  tests::parry tests::solid_ground`): 964 passed, 0 failed (MEASURED).
+- The drive-bed witness ran; its three digests equal the code commit's (`69e64e80`) bit for bit.
 
-## Mechanism, step by step
+## Mechanism
 
-1. **The hook declines a pair without a heightfield.** `solid_ground::contacts` returns `false`, so
-   Avian runs its own query.
-2. **Surface contacts are parry's.** `parry_contact_manifolds` is the same call Avian makes, split
-   out of `contact_query::contact_manifolds`. Test 3 checks the two give the same answer bit for
-   bit.
-3. **Candidates.** `HeightField::map_elements_in_local_aabb` walks a box from the posed hull's low
-   corner to (its high x, the field's top, its high z). This defeats the cell skip for cells wholly
-   over the box.
-4. **What is skipped.** A triangle is skipped when a parry manifold with points carries its
-   field-side sub-shape id. It is also skipped when its highest corner is under the hull's lowest
-   point.
-5. **The lower envelope.** It is the faces whose posed normal has `y < 0`. The clip of each face's
-   plan against the triangle's closed plan is built from its vertices, which come in three kinds:
-   - a face vertex inside the triangle, with points on its boundary kept;
-   - a hull edge crossing a triangle edge strictly;
-   - a triangle vertex under a lower face, lifted onto that face.
-
-   The depth is the signed distance to the triangle's plane. A triangle counts as buried when some
-   corner has depth `< 0`. Every corner with depth `≤ reach` becomes a point. A cuboid and a convex
-   polyhedron go through one code path, `Hull` (the cuboid only supplies its vertex, edge and face
-   tables). Any other shape against the terrain panics, naming its type.
-6. **Normal and depth.** The normal is the triangle's face normal. The depth is to that
-   triangle's plane.
-7. **Anchors.** Each point is built with `TrackedContact::flipped`. On the field side it sits at
-   `q − d·n` on the plane; on the body side it is the corner in the body's frame. Avian's
-   conversion then runs unchanged (`convert_contact_manifolds`).
-8. **Shared edges.** A corner on an edge or node is emitted once when it is held by supplemented
-   triangles with bit-equal normals. The lowest-id triangle emits it. On a cell's diagonal that is
-   the left triangle, which is the one `HeightGrid::height_at` assigns the edge to. At a crease,
-   each triangle emits its own copy. Supplements are never deduplicated against parry's points.
-9. **Identities.** Every id sets `SUPPLEMENT = 1 << 29`.
-   - Terrain side: `face(T | bit)`.
-   - Body side: `vertex(v)` for a hull vertex; `edge(3e + k)` for a crossing; `vertex(N + 3f + w)`
-     for a triangle vertex under a face.
-   - The id < 2^29 bound is asserted for each triangle.
-10. **Combination.** Parry's manifolds come first, unchanged. Supplements follow in triangle-id
-    order, merged into one manifold for each bit-equal field-side normal.
-
-**The skirt.** `heightfield_collider(grid, floor_m)` puts one ring of samples at the floor around
-the grid and marks those cells `CELL_REMOVED`, with a span of `world/(n−1)·(n+1)`. It asserts
-`floor ≤ lowest sample`; the map load gate already refuses such a floor (`map/play_area.rs:106`).
-`world.rs` passes `map.play_area.floor_m()`. Test fixtures pass `FIXTURE_FLOOR_M = −100`.
+The law, its ownership of shared corners and its ids: the module doc of
+`src/avian_ext/solid_ground.rs`. The skirt: `terrain_grid::heightfield_collider`'s doc. `world.rs`
+passes `map.play_area.floor_m()`; test fixtures pass `FIXTURE_FLOOR_M = −100`.
 
 ## Fork lines
 
@@ -128,8 +89,16 @@ ring, not the law:
 - **The effect on the tank.** The difference grows to sub-millimetre end-pose differences
   (0.1 mm in x, 0.5 mm in z). During the settle the tank touches the ground at 59 points instead
   of 57 (MEASURED).
-- **The arithmetic cannot be kept exact without changing parry.** The design rules out a parry
-  change, so I kept the ring.
+- **The ring was kept, though the arithmetic could be kept exact.** Padding the grid with
+  (n−1)/2 removed cells per side, at the floor, doubles the cells per axis and keeps every interior
+  vertex bit-identical: 0 of 1025 coordinates differ on the shipped grid (DERIVED, f32 emulation).
+  It costs about 12.6 MB (DERIVED: 3,147,776 extra samples at 4 B, before the cells' status bytes). The ring stays because the collider and `HeightGrid` never agreed bit for
+  bit (the oracle test's 3 mm tolerance), so the old digest was not a fact to keep.
+- **Two triangle readings.** Parry's contact walk builds a cell's far vertex as `x0 + cw`;
+  `triangle_at_id` builds it as `−0.5 + cw·(j+1)`. With the ring the two can differ by an ulp at a
+  shared vertex (DERIVED). The law reads `triangle_at_id`, not the walk's triangle, so a vertex is
+  bit-identical in every cell that holds it; its points can sit an ulp off parry's own for the same
+  triangle, far under `AGREE_M`.
 
 ### Retirement warnings at 64 Hz × 6
 
@@ -155,76 +124,59 @@ rise is what a free fall of 0.19 m gives (DERIVED, v²/2g). No piece was seen th
 ## Deviations
 
 1. **The drive-bed digest moved.** The cause is the ring's float arithmetic; see Measurements.
-2. **Test 2 compares the posed field only for the box on a vertex.** For the level, yawed and
-   edge turns, the box has a face that is vertical in the field's frame. Posing the field off the
-   origin rounds that face's normal to a tiny negative `y`, which makes it a lower face. Its upper
-   edge then adds corners at their own shallower depth: 20 points against 18 (MEASURED).
-   - This is the design's sign rule as decided. There is no threshold, and the module doc states
-     the behaviour.
-   - The extra points carry the same normal and a smaller depth.
-   - Test 2 runs the reversed-order, scaled and hull comparisons for every turn.
-3. **Test 2 does not use child colliders.** It covers a scaled collider and an offset, turned field
-   through direct calls. The narrow phase passes each collider's own world pose, so an offset child
-   is a posed collider (DERIVED).
-4. **Test 8 asserts unique ids among supplemented points only.** Parry's own heightfield points
+2. **Ownership is the samples' plane, not a bit-equal normal (fix round).** Under bit-equal normals
+   the coincidence assert went red on the level field (MEASURED: corner (0, −0.9, −0.62) given by
+   two triangles, level box): the triangles' rounded normals differ from cell to cell. A shared
+   corner now belongs to the lowest-id triangle among those whose sample gradient over the grid is
+   equal, decided exactly in `f64` (`Facet::gradient`); manifolds group by that gradient. Samples
+   not exactly coplanar are a crease, and each triangle gives its own point there (DERIVED; most
+   real slopes).
+3. **The sloped fixture rises 0.0625 m/m, not 0.08.** 0.0625 is one plane in its f32 samples by
+   construction, which the coincidence assert's premise (a planar field) needs. At 0.08 the assert
+   also holds, over this footprint only, because its samples are symmetric about x = 0 (MEASURED: 0
+   coincident points at 0, 0.0625 and 0.08 for all four turns).
+4. **Tests 5, 6 and 8 keep their box awake.** With sleep on, the box under the ridge came out,
+   rocked on the ridge and slept mid-rock, 1.7 cm over the facets with ω = 0.32 rad/s (MEASURED).
+   Its kinetic speed² was about 0.016 against the rest law's 0.0225 (DERIVED), which ignores the
+   potential energy a box on a ridge still has: a finding about `avian_ext::rest_test`, not this law.
+5. **Test 2 compares the posed answer as holding, not equal.** A face vertical in the field's frame
+   rounds into the lower envelope under some poses and adds corners at their own shallower depth: 20
+   points against 18 (MEASURED, first build). Every unposed point is in the posed answer for every
+   turn. The hull is matched as a set, not by sorted coordinates.
+6. **Test 2 does not use child colliders.** The narrow phase passes each collider's own world pose,
+   so an offset child is a posed collider (DERIVED).
+7. **Test 8 asserts unique ids among supplemented points only.** Parry's own heightfield points
    repeat ids across a pair's manifolds; one pair showed (0xC000000B, 0x40000001) twice (MEASURED).
-   That behaviour predates this lane, and the matcher's anchor ranking handles it.
-5. **Test 11 reads the support from `warm_start_normal_impulse` per substep.**
-   - `normal_impulse` adds the accumulated impulse on every solve pass. It reads 8.64 N against a
-     4.24 N weight share, 2.04 times (MEASURED), as `contact_transfer.rs` already documents.
-   - With `warm_start_normal_impulse`, the 1 % agreement holds on the level and the slope.
-6. **Test 13 uses a load of 40,000 box weights.**
-   - At 20,000 the box rests 7.7 cm deep and never gets under (MEASURED).
-   - At 40,000 it sinks 46.7 m in one second and keeps its contact every step (MEASURED). That is
-     the soft contact giving way under the load.
-   - At 60,000 and above it tumbles sideways off the 12 m fixture grid (x = 6.76 m against a 6 m
-     half-width) and loses its ground over the removed ring, as it would at any map edge
-     (MEASURED / DERIVED).
-   - The test stops loading once the box is wholly under, then releases it.
-7. **Pairing is asserted after the first physics step.** Tests 5 and 10 run two updates, because
-   the first update spawns. The slide witness (test 12) requires touching from the first step
-   that pairs the box. At tick 0 the box stands 5 mm over the ground, which is the fixture's drop.
-8. **I added a fail-fast `floor ≤ lowest sample` assert to `heightfield_collider`.** The design
-   does not mention it.
+8. **Pairing is asserted after the first physics step.** The first update spawns.
 
 ## Tests (design number → test → invariant)
 
 1. `tests::solid_ground::a_buried_box_is_held_at_its_depth_under_each_triangle_along_its_normal`:
-   each envelope corner over a triangle is pushed along the triangle's up normal by its depth to
-   the plane, for a level, yawed, edge and vertex box on a flat and a sloped field.
+   each lower corner, the grid node under the box and a bottom edge's crossing of a grid line hold
+   a point at their depth along the triangle's up normal; no corner is given twice on one plane;
+   across a crease each triangle gives its own; node and crossing ids have the forms N + 3f + w
+   and 3e + k.
 2. `…::the_answer_follows_pair_order_pose_scale_and_hull`: the reversed pair gives the normal
-   negated and the ids swapped; a scaled cuboid and the hull of its corners give the same points;
-   the answer follows the field's pose.
-3. `…::a_body_on_or_over_the_ground_gets_avians_own_answer`: a body over, touching or 1 mm into the
-   ground gets Avian's manifolds bit for bit, in both orders.
-4. `…::only_a_triangle_parry_leaves_unanswered_is_supplemented`: parry's manifolds come first and
-   unchanged, and only the triangles parry dropped are supplemented.
-5. `…::a_body_under_the_lowest_sample_is_paired_and_comes_out_to_rest`: a body under the lowest
-   sample is paired in its first step and rests on the surface.
-6. `…::a_body_buried_under_a_ridge_or_a_valley_comes_out`: a body buried at a fold comes out and
-   rests.
-7. `…::a_beam_over_many_triangles_comes_out_level`: a beam is answered along its whole length.
-   Edge and vertex support are covered by test 1's turns.
-8. `…::a_supplemented_point_keeps_its_own_warm_start`: supplemented ids are unique in the pair and
-   stable, and a matched point carries its impulse forward.
-9. `…::a_buried_sleeper_comes_out_when_woken_and_sleeps_again`: a woken buried sleeper is pushed
-   out and sleeps on the surface.
+   negated and the ids exchanged; a scaled cuboid gives the same points and ids; the hull of its
+   corners the same points; the posed answer holds every unposed point.
+3. `…::a_body_on_or_over_the_ground_gets_avians_own_answer`: unchanged.
+4. `…::only_a_triangle_parry_leaves_unanswered_is_supplemented`: unchanged.
+5. `…::a_body_under_the_lowest_sample_is_paired_and_comes_out_to_rest`: unchanged but awake.
+6. `…::a_body_buried_under_a_ridge_or_a_valley_comes_out`: unchanged but awake.
+7. Deleted (the beam): test 1's node and crossing cover the corners it witnessed.
+8. `…::a_supplemented_point_keeps_its_own_warm_start`: unchanged but awake.
+9. Deleted (the sleeper): the source is stateless, so it tested Avian's sleep.
 10. `track::stop_contacts::tests::a_buried_stop_face_bears_its_supplements_with_the_grounds_grip`:
-    in the shipped composition, a buried belt face keeps its supplemented points through the belt
-    hook, with the ground's grip.
-11. `…::a_resting_box_bears_its_weight_on_the_surface_alone`: a resting box gets no supplement, and
-    its contact carries its weight's share across the slope.
-12. `terrain_grid::tests::a_frictionless_edge_slides_across_flat_terrain_at_speed`, strengthened:
-    the edge touches every step once paired, with a gap of at most 1 cm.
-13. `…::a_pressed_body_keeps_its_ground_and_returns_when_released`: a box pressed wholly under keeps
-    its contact every step, then comes out once released.
+    now asserts some point exists.
+11. `…::a_resting_box_gets_no_supplement`: the force half is deleted (equilibrium makes it hold).
+12. `terrain_grid::tests::a_frictionless_edge_slides_across_flat_terrain_at_speed`: unchanged.
+13. Replaced by `…::a_sinking_box_has_points_at_every_depth`: a box swept from resting to wholly
+    under, in 1 mm steps, for every turn and both fields, has points at every depth.
 
-One extra test: `tests::avian_narrow_phase::a_contact_inside_the_speculative_distance_is_found_past_the_bounds`.
-The bounds test that the source sits behind reaches as far as the query, speculative term included.
-It closes backlog destruction-30.
-
-Test share: 834 test lines against 460 lines of law (MEASURED, numstat). These are the 13 tests
-the design lists.
+Also: `terrain_grid::tests::the_skirt_reaches_the_floor_and_answers_nothing` (the field's bounds
+reach the floor; a ray just inside the grid meets it and one just outside meets nothing), and
+`tests::avian_narrow_phase::a_contact_inside_the_speculative_distance_is_found_past_the_bounds`
+(closes destruction-30).
 
 ## Backlog
 
@@ -234,6 +186,9 @@ the design lists.
   is only the mechanical signature migration.
 - Main has since added a second row with the id destruction-30 (`src/debris.rs`), which this lane
   does not touch.
+- Added destruction-43 (a spawn-time refusal for any shape but a cuboid or a convex polyhedron on a
+  layer that meets the terrain; today a mid-round panic) and destruction-44 (the law's host cost is
+  unpriced).
 
 ## What I could not verify
 
@@ -247,7 +202,7 @@ the design lists.
   - None was met in the two drives, the drive bed or the 965 targeted tests (MEASURED, 0 panics).
   - The sandbox wall's compound chunks meet no heightfield (DERIVED, grep).
   - A future shape on the terrain must be one of the two kinds.
-- **The vertical-face rounding case** from deviation 2. Its effect on a resting or sliding body
+- **The vertical-face rounding case** from deviation 5. Its effect on a resting or sliding body
   with a vertical face, posed off the field's frame, is not measured.
 - **Child colliders offset from their body,** in the ECS.
 - **Out of scope per the design:** the burial-release audit, the floor gate and hosted pricing.

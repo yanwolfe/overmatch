@@ -49,6 +49,7 @@ Guard: `src/tests/parry_manifold_witness.rs`. Mechanism and measurements:
 Not covered: a triangle has no inside. Where a body's shorter way out of a triangle is through its
 back, the projection discards the contact (`project_into_cone` returns `dot_face >= 0.0`), and a
 thin body over an edge meets that at overlaps under its own thickness: the draft's "Not covered".
+The game answers those bodies itself: `src/avian_ext/solid_ground.rs`.
 
 ## A hull's support face (`src/shape/polygonal_feature3d.rs`, `src/shape/convex_polyhedron.rs`): every corner, one plane
 
