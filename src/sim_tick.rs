@@ -124,8 +124,8 @@ impl TickSpan {
 
 /// Resolution: the fixed simulation interval and its solver subdivision bound hosted work
 /// while resolving the drivetrain's explicit torque integration, which advances once per solver
-/// interval ([`SimStep::solver_interval`]). Every composition installs the timestep and at least
-/// these substeps (`net::physics::certify_step`).
+/// interval ([`SimStep::solver_interval`]). Every composition installs exactly this step
+/// (`net::physics::certify_step`).
 pub const SIM_STEP: SimStep = SimStep {
     timestep: std::time::Duration::from_nanos(15_625_000),
     substeps: std::num::NonZeroU32::new(6).expect("solver subdivision is positive"),
@@ -144,8 +144,7 @@ impl SimStep {
     pub const fn dt_f64(self) -> f64 {
         self.timestep.as_secs_f64()
     }
-    /// The solver interval: the longest one an admitted composition integrates the drivetrain
-    /// over, and the one its load gate certifies.
+    /// The solver interval: the one the drivetrain integrates over and its load gate certifies.
     pub fn solver_interval(self) -> std::time::Duration {
         solver_interval(self.timestep, self.substeps.get())
     }

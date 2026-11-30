@@ -13,6 +13,16 @@ use super::super::driver::Sensed;
 use super::super::forces;
 use super::*;
 
+/// Crank plus belt kinetic energy, J.
+fn kinetic_energy(tp: &TransmissionParams, fp: &FixtureConstruction, state: &DriveState) -> f64 {
+    0.5 * f64::from(tp.engine_inertia) * f64::from(state.transmission.omega_e).powi(2)
+        + state
+            .speeds
+            .into_iter()
+            .map(|v| 0.5 * f64::from(fp.inertia) * f64::from(v).powi(2))
+            .sum::<f64>()
+}
+
 /// Fixture: the Driver has felt a hull at rest meeting nothing, on ground that grips beyond any
 /// gear's pull. From an open clutch it launches in its highest launch gear; once engaged, no gear
 /// launches with more than the one it holds, so no gear changes.
@@ -601,11 +611,13 @@ fn rev_match_across_upshift_is_continuous() {
             let before = start.transmission.omega_e;
             // Fuel at full pedal bounds the free torque's drive, and drag its loss.
             let [fuel, catch, drag] = engine_torques(&tp, inp.supply, before, 1.0);
-            let slew = (fuel + catch + drag + tp.clutch_capacity) * h / tp.engine_inertia;
-            // Resolution: the integration's f32 rounding at the crank's speed.
-            let rounding = 4.0 * f32::EPSILON * before.abs();
+            let slew = f64::from(fuel + catch + drag + tp.clutch_capacity) * f64::from(h)
+                / f64::from(tp.engine_inertia);
+            // Resolution, DERIVED: the solve is f64 and only the end speed is published to
+            // f32, within half an epsilon of its magnitude.
+            let rounding = 0.5 * f64::from(f32::EPSILON * end.transmission.omega_e.abs());
             assert!(
-                (end.transmission.omega_e - before).abs() <= slew + rounding,
+                (f64::from(end.transmission.omega_e) - f64::from(before)).abs() <= slew + rounding,
                 "tick {tick}: the crank moved {before} -> {} rad/s, past {slew} rad/s",
                 end.transmission.omega_e
             );
@@ -799,9 +811,11 @@ fn drag_release_and_driver_read_the_command() {
     let speed = st.omega_e * tp.sprocket_radius / ratio;
     let mut inp = input(1.0, 0.0, [speed; 2], [0.0; 2]);
     inp.supply.task_rate = 0.25;
+    #[cfg(feature = "bitprobe")]
     let mut first = None;
-    let rep = step_each(&fp, &tp, &mut st, &inp, |_, _, report, _| {
-        first.get_or_insert(*report);
+    let rep = step_each(&fp, &tp, &mut st, &inp, |_, _, _report, _| {
+        #[cfg(feature = "bitprobe")]
+        first.get_or_insert(_report.bitprobe);
     });
     let modeled = price_driver_force(&tp, inp.supply, speed, ratio, 1.0, ClutchState::In);
     let [induced, idle, drag] = engine_torques(&tp, inp.supply, 1550.0 * RPM_TO_RAD, 1.0);
@@ -816,12 +830,10 @@ fn drag_release_and_driver_read_the_command() {
     // The interval starting at the fixture's crank speed.
     #[cfg(feature = "bitprobe")]
     {
-        let first = first.expect("a tick has a first interval").bitprobe;
+        let first = first.expect("a tick has a first interval");
         assert_eq!(first.tau_drag, engine_drag(&tp, 1550.0 * RPM_TO_RAD));
         assert!((first.tau_free - (induced + idle - drag)).abs() < 1e-3);
     }
-    #[cfg(not(feature = "bitprobe"))]
-    let _ = first;
 }
 
 /// The game's damage model: a zero-capacity fixture clutch isolates service brakes from
@@ -890,29 +902,28 @@ fn an_unmanned_station_preserves_the_park_lever() {
 /// The game's driving model: above the Driver's rev target a running engine's pivot has no
 /// combustion. Steering must spend stored crank energy once: over every solver interval that
 /// starts at or above the target the fuel and catch are exactly zero and total belt-plus-crank
-/// energy cannot grow. An interval-start crank below the target ends the witness, since the
-/// rev-target policy may fuel from there. A whole-tick fuel decision, or a pivot that double
-/// counts crank energy, fails an interval.
+/// energy cannot grow. The first interval that starts below the target is fuelled, and ends the
+/// witness. Fixture: one seed starts at the target, where the first interval's drag carries the
+/// crank below it mid-tick; a fuel decision made once per tick leaves that interval unfuelled
+/// and fails there, and a pivot that double counts crank energy fails an earlier interval.
 #[test]
 fn a_pivot_without_combustion_spends_only_stored_crank_energy() {
     let (fp, tp) = (lab_fp(), lab_tp());
     // The steering rev target at full steer (`crank_free`).
     let target = tp.peak_torque_rpm * RPM_TO_RAD;
-    let energy = |state: &DriveState| {
-        0.5 * f64::from(tp.engine_inertia) * f64::from(state.transmission.omega_e).powi(2)
-            + state
-                .speeds
-                .into_iter()
-                .map(|v| 0.5 * f64::from(fp.inertia) * f64::from(v).powi(2))
-                .sum::<f64>()
-    };
-    for rpm in [0.0, tp.engine.governed_rpm, tp.engine.crank_limit_rpm] {
+    for rpm in [
+        0.0,
+        tp.peak_torque_rpm,
+        tp.engine.governed_rpm,
+        tp.engine.crank_limit_rpm,
+    ] {
         // Fixture initial energy states.
         let mut st = fresh(&tp);
         st.omega_e = rpm * RPM_TO_RAD;
         let mut speeds = [0.0; 2];
         let mut pivoted = false;
         let mut below_target = false;
+        let mut crossed_mid_tick = false;
         for _ in 0..crate::sim_tick::seconds(5) {
             if below_target {
                 break;
@@ -921,24 +932,46 @@ fn a_pivot_without_combustion_spends_only_stored_crank_energy() {
             if rpm == 0.0 {
                 inp.supply.task_rate = 0.0; // A stopped, unworked control is the zero-energy corner.
             }
-            let rep = step_each(&fp, &tp, &mut st, &inp, |start, end, report, _| {
-                below_target |= rpm > 0.0 && start.transmission.omega_e < target;
+            let mut tick_began_above = None;
+            let rep = step_each(&fp, &tp, &mut st, &inp, |start, end, _report, _| {
                 if below_target {
                     return;
                 }
+                let above = rpm == 0.0 || start.transmission.omega_e >= target;
+                let began_above = *tick_began_above.get_or_insert(above);
+                if !above {
+                    below_target = true;
+                    crossed_mid_tick = began_above;
+                    #[cfg(feature = "bitprobe")]
+                    assert!(
+                        _report.bitprobe.u_fuel > 0.0,
+                        "the first interval below the rev target is fuelled"
+                    );
+                    return;
+                }
                 #[cfg(feature = "bitprobe")]
-                assert_eq!(report.bitprobe.tau_induced + report.bitprobe.tau_idle, 0.0);
-                assert!(!report.driving);
-                let (before, after) = (energy(start), energy(end));
-                // Resolution, DERIVED: each published f32 speed rounds within half an epsilon,
-                // so its squared term within one epsilon; the zero-energy corner is exact.
+                assert_eq!(
+                    _report.bitprobe.tau_induced + _report.bitprobe.tau_idle,
+                    0.0
+                );
+                assert!(!_report.driving);
+                let (before, after) = (
+                    kinetic_energy(&tp, &fp, start),
+                    kinetic_energy(&tp, &fp, end),
+                );
+                // Resolution, DERIVED: with no source the f64 solve does not raise the energy
+                // (premise: its own 2^-53 rounding is below the pivot's losses); only the end
+                // state is then published to f32, each speed within half an epsilon, so each
+                // squared term within (1 + eps/2)^2. The zero-energy corner is exact.
+                let publication = (1.0 + 0.5 * f64::from(f32::EPSILON)).powi(2);
                 assert!(
-                    after <= before * (1.0 + 2.0 * f64::from(f32::EPSILON)),
+                    after <= before * publication,
                     "no source: energy rose from {before} to {after} J"
                 );
+                pivoted |=
+                    end.speeds[0] > park_engage_speed() && end.speeds[1] < -park_engage_speed();
             });
             speeds = rep.next_speeds;
-            pivoted |= speeds[0] > park_engage_speed() && speeds[1] < -park_engage_speed();
             if pivoted {
                 assert!(!st.park);
             }
@@ -946,8 +979,14 @@ fn a_pivot_without_combustion_spends_only_stored_crank_energy() {
         assert_eq!(
             pivoted,
             rpm > 0.0,
-            "every stored-energy seed must actually pivot"
+            "every stored-energy seed must pivot inside its unfuelled intervals"
         );
+        if rpm == tp.peak_torque_rpm {
+            assert!(
+                crossed_mid_tick,
+                "the seed at the target must cross it inside its first tick"
+            );
+        }
     }
 }
 
@@ -2123,7 +2162,7 @@ fn free_crank_drag_stops_without_crossing_zero() {
     for tp in [lab_tp(), tiger_tp()] {
         let mut inp = input(0.0, 0.0, [0.0; 2], [0.0; 2]);
         inp.supply.task_rate = 0.0;
-        inp.dt = solver_dt(&inp, app_substeps());
+        inp.dt = solver_dt(inp.dt);
         // Fixture: rest, and half and a third of one interval's Coulomb drag decrement on both
         // sides of it, so every moving case lies inside the stop.
         let coulomb = tp.peak_torque_nm * tp.drag_fraction * motoring_drag_base_share() * inp.dt
@@ -2843,7 +2882,8 @@ fn no_fuel_or_external_work_cannot_raise_total_kinetic_energy() {
                     // Resolution: each of N substeps rounds speeds to f32. Squared speed
                     // contributes at most gamma(2N) relative error, with epsilon used as a
                     // conservative unit roundoff; the zero-energy corner is exact.
-                    let rounding = 2.0 * f64::from(app_substeps()) * f64::from(f32::EPSILON);
+                    let substeps = crate::sim_tick::SIM_STEP.substeps.get();
+                    let rounding = 2.0 * f64::from(substeps) * f64::from(f32::EPSILON);
                     let allowance = rounding / (1.0 - rounding);
                     assert!(
                         after <= before * (1.0 + allowance),
@@ -3292,27 +3332,19 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                         inp.reaction_slopes = [80.0, 800_000.0]; // Fixture unequal affine contacts.
                         inp.supply.control_authority = staffed;
                         inp.supply.engine_in_action = false; // The game's damage model: no combustion or catch.
-                        let energy = |state: &DriveState| {
-                            0.5 * f64::from(tp.engine_inertia)
-                                * f64::from(state.transmission.omega_e).powi(2)
-                                + 0.5
-                                    * f64::from(fp.inertia)
-                                    * state
-                                        .speeds
-                                        .into_iter()
-                                        .map(|v| f64::from(v).powi(2))
-                                        .sum::<f64>()
-                        };
                         // The inequality holds over each solver interval at its own endpoint.
                         let report = step_each(&fp, &tp, &mut st, &inp, |start, end, _, h| {
-                            let (h, omega) = (f64::from(h), start.transmission.omega_e);
-                            let (before, after) = (energy(start), energy(end));
-                            // Drag's impulse, restated from its law: odd in crank speed and
-                            // stopped at rest, so at most the crank's momentum.
-                            let momentum = f64::from(tp.engine_inertia) * f64::from(omega).abs();
-                            let drag =
-                                (f64::from(engine_drag(&tp, omega)) * h).clamp(-momentum, momentum);
-                            let crank_work = -drag * f64::from(end.transmission.omega_e);
+                            let omega = start.transmission.omega_e;
+                            let (before, after) = (
+                                kinetic_energy(&tp, &fp, start),
+                                kinetic_energy(&tp, &fp, end),
+                            );
+                            // Applied input: the crank's free impulse from its owner, drag
+                            // alone. The dissipation inequality is this witness's own claim.
+                            let impulse =
+                                free_crank_impulse(&tp, omega, 0.0, engine_drag(&tp, omega), h);
+                            let crank_work = impulse * f64::from(end.transmission.omega_e);
+                            let h = f64::from(h);
                             // The sampled reaction is affine about the tick's reference speeds.
                             let ground_work: f64 = (0..2)
                                 .map(|i| {
@@ -3361,14 +3393,16 @@ fn unused_steering_rating_cannot_reduce_a_powered_launch() {
             ..fresh(&tp)
         };
         let inp = input(1.0, 1.0, [mean + d, mean - d], [0.0; 2]);
-        let controls = driver(&construction(&fp), &tp, &mut st, &inp);
+        let mut controls = driver(&construction(&fp), &tp, &mut st, &inp);
+        // The Driver decides over the tick; the rows solve one solver interval.
+        controls.input.dt = solver_dt(inp.dt);
         let [fuel, catch, drag] = engine_torques(&tp, inp.supply, omega, 1.0);
         let (report, _, steering) = advance_rows(
             &construction(&fp),
             &tp,
             &mut st,
             &controls,
-            free_crank_impulse(&tp, omega, fuel + catch, drag, inp.dt),
+            free_crank_impulse(&tp, omega, fuel + catch, drag, controls.input.dt),
             &mut WarmStart::default(),
         );
         assert!(
@@ -3492,10 +3526,9 @@ fn construction_refuses_consistent_but_unresolved_steering_rows() {
     );
 }
 
-/// Tick duration belongs to physics: the hull/contact consumers rely on F*t/I, independent of
-/// subdivision. This oracle derives the impulse without reading the integrator's equations.
-/// The sweep stays at and finer than the shipped composition's count, the solver intervals a
-/// composition may install; a duration read once per tick instead of per interval fails both.
+/// Tick duration belongs to physics: the hull/contact consumers rely on a tick's solver
+/// intervals summing to F*t/I. This oracle derives the impulse without reading the integrator's
+/// equations; an interval advanced for the whole tick's duration, or one skipped, fails it.
 #[test]
 fn free_belts_gain_force_times_tick_duration_over_inertia() {
     let mut fp = lab_fp();
@@ -3504,35 +3537,21 @@ fn free_belts_gain_force_times_tick_duration_over_inertia() {
     tp.couplings.clear(); // Fixture: free belts, no clutch, steering or stop rows.
     let force = [1024.0, 2048.0]; // Fixture constant applied forces, N.
     let inp = input(0.0, 0.0, [4.0, 5.0], force.map(|f| -f));
-    for n in [app_substeps(), 2 * app_substeps() - 1] {
-        let mut tick = DriveTick::new(
-            &construction(&fp),
-            &tp,
-            DriveState {
-                transmission: TransmissionState {
-                    park: false,
-                    launch: LaunchState::Locked,
-                    ..fresh(&tp)
-                },
-                speeds: inp.speeds,
-                phases: [0.0; 2],
-            },
-            &inp,
+    let mut state = TransmissionState {
+        park: false,
+        launch: LaunchState::Locked,
+        ..fresh(&tp)
+    };
+    let speeds = step(&fp, &tp, &mut state, &inp).next_speeds;
+    let n = crate::sim_tick::SIM_STEP.substeps.get();
+    for (i, force) in force.into_iter().enumerate() {
+        let expected =
+            f64::from(inp.speeds[i]) + f64::from(force) * f64::from(inp.dt) / f64::from(fp.inertia);
+        // Resolution, DERIVED: N f32 stores plus duration division; epsilon bounds each rounding.
+        let relative = (f64::from(n) + 1.0) * f64::from(f32::EPSILON);
+        assert!(
+            (f64::from(speeds[i]) - expected).abs() <= expected.abs() * relative / (1.0 - relative)
         );
-        let h = solver_dt(&inp, n);
-        for _ in 0..n {
-            tick.advance(&construction(&fp), &tp, h);
-        }
-        for (i, force) in force.into_iter().enumerate() {
-            let expected = f64::from(inp.speeds[i])
-                + f64::from(force) * f64::from(inp.dt) / f64::from(fp.inertia);
-            // Resolution, DERIVED: N f32 stores plus duration division; epsilon bounds each rounding.
-            let relative = (f64::from(n) + 1.0) * f64::from(f32::EPSILON);
-            assert!(
-                (f64::from(tick.state.speeds[i]) - expected).abs()
-                    <= expected.abs() * relative / (1.0 - relative)
-            );
-        }
     }
 }
 
@@ -3601,18 +3620,12 @@ fn redundant_stops_keep_held_and_driving_independent_of_the_warm_seed() {
             };
             let mut history = make();
             let orders = prepare_orders(&fp, &tp, &mut history.transmission, &inp);
-            advance(&fp, &tp, &mut history, &orders, &mut warm, inp.dt);
+            let h = solver_dt(inp.dt);
+            advance(&fp, &tp, &mut history, &orders, &mut warm, h);
             let mut hot = make();
             let mut cold = make();
-            let hot = advance(&fp, &tp, &mut hot, &orders, &mut warm, inp.dt);
-            let cold = advance(
-                &fp,
-                &tp,
-                &mut cold,
-                &orders,
-                &mut WarmStart::default(),
-                inp.dt,
-            );
+            let hot = advance(&fp, &tp, &mut hot, &orders, &mut warm, h);
+            let cold = advance(&fp, &tp, &mut cold, &orders, &mut WarmStart::default(), h);
             assert_eq!(hot.held, [true; 2]);
             assert_eq!(hot.held, cold.held);
             assert_eq!(hot.driving, cold.driving);

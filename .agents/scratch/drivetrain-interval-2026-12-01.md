@@ -13,8 +13,8 @@ substeps, divided as Avian's schedule runner divides it (`sim_tick::solver_inter
 | Load gate, `check_derived` torque slope and `free_bound` | whole tick | solver interval |
 | `roundoff_torque_scale` (the Driver's margin M) | whole tick | solver interval |
 | Driver's candidate price, `candidate_pull` | whole tick | solver interval |
-| Resting trial, `wake_driven_tanks` | tick x physics relative speed / installed count | `solver_interval(tick, installed count)` |
-| Arithmetic fixture, `drive_fixture::step` | whole tick | installed count x solver interval |
+| Resting trial, `wake_driven_tanks` | tick x physics relative speed / installed count | the owner's count and `SIM_STEP.solver_dt()` |
+| Arithmetic fixture, `drive_fixture::step` | whole tick | the owner's count x solver interval |
 
 Awake tanks already read `Time<Substeps>`; a test now holds that clock to the owner's interval.
 
@@ -41,25 +41,30 @@ crank resolves.
 `certify_step` (`src/net/physics.rs`) refuses, before startup and in `FixedFirst`:
 
 - a `Time<Fixed>` timestep other than the owner's (as before);
-- a `SubstepCount` below the owner's (finer is inside the certificate);
+- a `SubstepCount` other than the owner's, coarser or finer;
 - a `Time<Physics>` relative speed other than 1.
 
 It moved from `FixedPostUpdate` (before `PhysicsSystems::First`) to `FixedFirst`, because the
 resting trial reads the step in `FixedUpdate`, ahead of physics. The test counts runs of a
-`FixedPreUpdate` probe: zero in every refused arm, more than zero in the admitted finer arm.
+`FixedPreUpdate` probe: zero in every refused arm, more than zero for the unchanged composition.
 
-`wake_driven_tanks` no longer multiplies by the physics clock's relative speed; the certificate
-owns that fact.
+The first commit admitted a finer count. Review round one refused that, correctly: only tests
+installed one, the Driver's price and the roundoff scale stayed at the owner's interval while
+delivery ran at the finer one, and a count large enough rounds the interval to zero. The
+certificate is now exact, and `wake_driven_tanks` and `commit_drivetrains` read the owner, not
+the `SubstepCount` resource. `drive_fixture::app_substeps` is deleted.
 
-Substep sweeps that went below the owner's count:
+Substep sweeps. "Independent of the substep count" is no longer reachable in any composition, so
+no test installs a count; each is restated at the owner's:
 
-| Test | Was | Now | Still witnesses |
+| Test | On `main` | Now | Witnesses |
 |---|---|---|---|
-| `scheduled_substeps_replay_contact_prepare_finish_and_publish_only_after_the_loop` | 1, 6, 11 | 6, 11 | bit-exact replay of the motor call sequence at any admitted count |
-| `a_holding_brake_holds_on_a_solver_slab_at_any_admitted_substep_length` (renamed) | 1, 3, 6, 12 | 6, 12 | a held brake constrains the hull through solver contacts at the owner's interval and a finer one |
-| `free_belts_gain_force_times_tick_duration_over_inertia` | 1, 6, 11 at a 0.125 s fixture tick | 6, 11 at the owner's tick | free-belt impulse is `F*t/I` whatever the subdivision |
-| `an_unsampled_contact_exchange_publishes_only_after_the_loop` | inserted `SubstepCount(2)` | runs the installed count | publication waits for the loop |
-| `parked_solver_slab_creep` (ignored observation) | 3, 6, 12 | 6, 12 | observation only |
+| `scheduled_substeps_replay_contact_prepare_finish_and_publish_only_after_the_loop` | 1, 6, 11 | installed | bit-exact replay of the motor call sequence the substep loop runs |
+| `a_holding_brake_holds_on_a_solver_slab` (was `..._at_any_substep_length`) | 1, 3, 6, 12 | installed | a held brake constrains the hull through solver contacts, cached friction or fresh |
+| `free_belts_gain_force_times_tick_duration_over_inertia` | 1, 6, 11 at a 0.125 s fixture tick | `step` at the owner's tick | a tick's intervals sum to `F*t/I`; an interval advanced for the whole tick, or skipped, fails |
+| `an_unsampled_contact_exchange_publishes_only_after_the_loop` | inserted `SubstepCount(2)` | installed | publication waits for the loop |
+| `parked_solver_slab_creep` (ignored observation) | 3, 6, 12 | installed | observation only |
+| `the_shared_composition_refuses_an_uncertified_step_before_any_fixed_reader` | timestep only | timestep, coarser count, finer count, scaled clock, unchanged | the refusals and their order |
 
 ## The drag stop as built
 
@@ -148,15 +153,19 @@ Rewritten, with the invariant each now witnesses:
 
 - `a_pivot_without_combustion_spends_only_stored_crank_energy`: with a running engine, over every
   solver interval that starts at or above the steering rev target, fuel plus catch is exactly zero
-  and belt-plus-crank energy does not grow; the witness ends at the first interval that starts
-  below the target. Energy allowance `2*f32::EPSILON` relative (DERIVED from f32 publication of
-  each speed), where it was `1e-5` relative plus `1e-5` J. Closes sim-step-18.
+  and belt-plus-crank energy does not grow; the first interval that starts below the target is
+  fuelled. A seed at the target crosses it inside its first tick (asserted), which is the arm a
+  whole-tick fuel decision fails. The pivot check reads only checked intervals. Energy allowance
+  `(1 + eps/2)^2` (DERIVED: only the end state is published to f32; premise, the f64 solve's own
+  rounding is below the pivot's losses), where it was `1e-5` relative plus `1e-5` J. Closes
+  sim-step-18.
 - `held_reversal_waits_at_rest_and_pays_exactly_one_cut`: rest is the Driver's own exact belt rest;
   once stopped the belts stay stopped; the swap arrives after exactly `hold + 1` such ticks. It
   failed because the old proxy for rest was "below the park speed": on the compact fixture's 10
   degree grade one tick now starts below that speed with the belts still moving (34 against 33).
 - `rev_match_across_upshift_is_continuous`: belts carried from tick to tick instead of reset to
-  a held speed; the slew bound holds per solver interval from that interval's own torques; the
+  a held speed; the slew bound holds per solver interval from that interval's own torques, in
+  f64 with half an epsilon of the published end speed (DERIVED) as its only allowance; the
   closed clutch is locked through the last tick and the crank matches the belts to one
   `f32::EPSILON`. It failed because the fixture's per-tick belt reset needs about 12.9 kN m of
   clutch torque within one interval (DERIVED) against 2.86 kN m of capacity, so the first
@@ -164,8 +173,12 @@ Rewritten, with the invariant each now witnesses:
 - `free_crank_drag_stops_without_crossing_zero`: the solver's free speed is exactly zero from both
   sides of rest, at speeds derived to lie inside one interval's Coulomb drag.
 - `affine_ground_energy_account_covers_launch_staff_and_latched_states`: the dissipation
-  inequality per solver interval, with drag's impulse restated from its law instead of read from
-  the code under test.
+  inequality per solver interval. Drag's impulse is the applied input, taken from
+  `free_crank_impulse`; the inequality is the independent claim. Its `64*eps` allowance is not
+  derived (sim-step-30).
+- `unused_steering_rating_cannot_reduce_a_powered_launch` and
+  `redundant_stops_keep_held_and_driving_independent_of_the_warm_seed`: their raw row solves ran
+  a whole tick; they run one solver interval.
 - `drag_release_and_driver_read_the_command`: the probe assertions read the first interval, the
   one that starts at the fixture's crank speed.
 - `a_steep_torque_branch_is_refused_by_its_slope`: fixture knot derived from the gate.
@@ -175,7 +188,9 @@ Rewritten, with the invariant each now witnesses:
 - `the_shared_composition_refuses_an_uncertified_step_before_any_fixed_reader` (was
   `..._refuses_another_fixed_step_before_simulating`): three refusals, one admission, the order.
 - New: `the_substep_clock_advances_by_the_owners_solver_interval`.
-- The five sweeps in the table above.
+- The sweeps in the table above.
+- `drive_load`'s residual guard asserts the label's quantity, the residual span of a drive
+  against M, where it asserted each residual's magnitude.
 
 Deleted: none. `drive_fixture::substep_tick` is gone; `step` is the one stepping path, and
 `step_each` is `step` with a per-interval witness.
@@ -199,19 +214,43 @@ Left open in files this lane edits, each a separate decision or a separate body 
 - driving-19, 20, 21 (`track_scorecard.rs` oracles), driving-23, 24, 25 (`track/sim.rs` missing
   truths): this lane touched one ignored sweep and one interval read in those files.
 
-Added: sim-step-27, `TransmissionInput.dt` does two jobs.
+Added: sim-step-27, `TransmissionInput.dt` does two jobs; sim-step-28, the stop ignores fuel
+below Coulomb drag near rest; sim-step-29, the resting trial under a paused physics clock and two
+unwitnessed registrations; sim-step-30, the energy account's underived allowance.
+
+## Review round one
+
+Fixed as asked: the exact certificate and its wording at every site; the pivot test's mid-tick
+arm; the energy account's applied input; the derived allowances; the two whole-tick test
+advances; `free_bound` on `SIM_STEP.solver_dt()`; a named finite-crank assert before the stop's
+clamp; the lab fixture's stale minimum (about 0.83); the share's label (the interval dependence is
+DERIVED, the scale names its construction); the span guard; `main`'s re-measure and the
+historical independent-weight instrument in the design doc; one `kinetic_energy` test fn; the
+gated probe capture.
+
+The before/after drive was run again at this tip: its trace is byte-identical to the first
+tip's, and the residual instrument repeats (520 samples, -1.718750 to 1.343750 N). Nothing moved.
+
+One judgment differs in detail from the request: the pivot test's non-vacuity check stays
+"every running seed pivots", because the seed at the target does pivot inside its one unfuelled
+interval (MEASURED by the first run of the new arm).
 
 ## Not verified
+
+- The pivot test's new arm against a mutant: a once-per-tick fuel decision is not a one-line
+  change, so the arm's failure under it is argued, not run.
 
 - The stop, the new margin and the solver-interval price in a game session: the trace is a
   headless test and reached none of the three.
 - A 31.25 ms tick: the gate's figure for it is DERIVED, no test ran at that step.
-- The full suite; it runs on CI. Run here at the tip: the `track`, `net`, `headless_test`,
-  `tests`, `sandbox` and `sim_tick` filters (MEASURED 2843 passed, 0 failed, 43 ignored, 46
-  filtered out), CI clippy, the format check and the server check (two dead-code warnings in
-  `src/tank/model.rs`, a file this lane does not touch).
+- The full suite; it runs on CI. Run at the first commit: the `track`, `net`, `headless_test`,
+  `tests`, `sandbox` and `sim_tick` filters (MEASURED 2843 passed, 0 failed, 43 ignored). Run at
+  this tip: `track` and `net::physics` (398 passed), `headless_test::drive_load` and
+  `headless_test::track_scorecard` (23 passed, 11 ignored), CI clippy, the format check and the
+  server check (two dead-code warnings in `src/tank/model.rs`, a file this lane does not touch).
 - Timing isolation: another lane's capture launched game processes while the baseline trace, the
-  first tip trace and possibly the test run executed. Those runs are deterministic fixed-step
+  first tip trace and possibly the first commit's test run executed; the second round's runs
+  started with no game process alive. Those runs are deterministic fixed-step
   tests, and the tip residuals repeated exactly on a second run, so no reported number depends on
   wall time; the rule was still broken.
 - `parked_solver_slab_creep` is ignored and was not run.

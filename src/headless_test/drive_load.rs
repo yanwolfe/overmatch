@@ -231,11 +231,17 @@ impl Measurements {
     ) {
         self.finish_landing();
         let margin = crate::track::transmission::DriverResolution::load().margin_n(tp);
-        assert!(
+        // The share's label bounds the residual's span; this drive's samples lie inside it.
+        let (low, high) =
             self.residuals
                 .iter()
-                .all(|gap| gap.is_finite() && gap.abs() < margin),
-            "the measured deadband must cover the same-instant numerical residual"
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), gap| {
+                    assert!(gap.is_finite());
+                    (low.min(*gap), high.max(*gap))
+                });
+        assert!(
+            self.residuals.is_empty() || high - low < margin,
+            "the measured deadband must cover the same-instant numerical residual's span"
         );
         println!(
             "MEASURED landing {label}: weight_n={weight:.6} sustained_gap_n[{}] landing_speed_error_m_s[{}]",

@@ -859,7 +859,7 @@ MEASURED maximum absolute observer residual `0.406250 N`. DERIVED the bound is
 weight this is rounded strictly upward at one part per million to `0.469133` of nominal
 vehicle weight. `assets/driving/driver.ron` stores this dimensionless Resolution share, so
 `M = 0.469133 W` (DERIVED `262325.099610 N` on the measured rig). The old multiplication-only second-weight fixture did not test a numerical bound;
-the independent-weight instrument below replaces that claim.
+an independent-weight instrument replaced that claim (historical: it is no longer in the tree).
 
 This remains a large forecast-versus-delivery envelope: coupled crank acceleration and the
 speed gained while coupling settles change delivery after the original landing forecast.
@@ -907,20 +907,26 @@ DERIVED from the 524-sample span: 2.609375 N divided by the calibration rig's ap
 gives 0.0000001 of that whole-tick scale, the first calibration; the shipped share is the
 solver-interval one below. The production M is this crank term alone: the observer and
 its W share retired with the modelled load. The coefficient does not come from a desired gear.
-The independent-weight instrument holds each engine fixed at 20 and 60 tonnes and checks the
-same-instant mechanical residual span against the crank term. These are finite fixture bounds,
-not a claim that every possible construction has been measured.
+Historical: an independent-weight instrument held each engine fixed at 20 and 60 tonnes and
+checked the same-instant mechanical residual span against the crank term; it is no longer in the
+tree, and its record is the one linked below. These were finite fixture bounds, not a claim that
+every possible construction has been measured.
 The [gear continuation record](../../../scratch/research/law-drive-3b-gear-2026-11-02.md)
 owns the executed proof and remaining S4 work.
 
 **The scale's interval is the solver interval.** The crank integrates once per solver interval
 `h` (`SIM_STEP`'s timestep over its substeps), so its speed change is divided by `h` and the
 subtraction's scale is `J*omega_over/h*max(G/r)`, about 201,407,600 N on the calibration rig
-(DERIVED). MEASURED again at that scale by the same instrument (`drive_load`'s
-`sensed_resistance_and_landing_gaps` runs on the declared grounds and the course, 520 settled
-samples): residual -1.718750 to 1.343750 N. DERIVED span 3.062500 N over the scale is
-0.0000000152; rounded upward to one significant digit, **0.00000002**, which makes M 4.03 N on
-the rig (3.36 N at the whole-tick scale).
+(the shipped tank's drivetrain). That dependence on `h` is DERIVED from the subtraction's form;
+the residual was never measured at a second interval. MEASURED again at that scale by the same
+instrument (`drive_load`'s `sensed_resistance_and_landing_gaps` runs on the declared grounds and
+the course, 520 settled samples): residual -1.718750 to 1.343750 N. DERIVED span 3.062500 N over
+the scale is 0.0000000152; rounded upward to one significant digit, **0.00000002**, which makes
+M 4.03 N on the rig (3.36 N at the whole-tick scale).
+
+The whole-tick calibration had already drifted: MEASURED on the last whole-tick tree (`11fb4102`)
+by the same instrument, 520 samples leave -1.562500 to 2.031250 N. DERIVED span 3.593750 N over
+33,567,936 N is 0.000000107, above the 0.0000001 it shipped.
 
 **Rolling on flat ground costs nothing else.** `c_rr` is published motion resistance, which
 lumps in running-gear losses, so the contact law spends nothing else on steady flat travel.

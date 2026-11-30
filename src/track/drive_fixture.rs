@@ -87,8 +87,8 @@ pub(crate) fn construction(params: &FixtureConstruction) -> DriveConstruction {
     DriveConstruction::new(params.grip, params.inertia)
 }
 
-/// One Driver decision, then the drivetrain's intervals as play advances them: the shipped
-/// composition's substep count, each one solver interval of the input's tick.
+/// One Driver decision, then the drivetrain's intervals as play advances them: the owner's
+/// substep count, each one solver interval of the input's tick.
 pub(crate) fn step(
     fp: &FixtureConstruction,
     tp: &TransmissionParams,
@@ -123,8 +123,8 @@ pub(crate) fn step_each(
         },
         input,
     );
-    let count = app_substeps();
-    let h = solver_dt(input, count);
+    let count = crate::sim_tick::SIM_STEP.substeps.get();
+    let h = solver_dt(input.dt);
     for _ in 0..count {
         let start = tick.state;
         tick.advance(&fp, tp, h);
@@ -134,10 +134,10 @@ pub(crate) fn step_each(
     tick.report(count)
 }
 
-/// One of `count` solver intervals of the input's tick (s), divided as play divides it.
-pub(crate) fn solver_dt(input: &TransmissionInput, count: u32) -> f32 {
-    crate::sim_tick::solver_interval(std::time::Duration::from_secs_f32(input.dt), count)
-        .as_secs_f32()
+/// One solver interval of a tick of `dt` seconds, divided as play divides it.
+pub(crate) fn solver_dt(dt: f32) -> f32 {
+    let substeps = crate::sim_tick::SIM_STEP.substeps.get();
+    crate::sim_tick::solver_interval(std::time::Duration::from_secs_f32(dt), substeps).as_secs_f32()
 }
 
 /// Fixture: a second torque curve and ladder, independent of the shipped vehicle.
@@ -183,7 +183,7 @@ pub(crate) fn lab_authoring() -> TransmissionAuthoring<'static> {
         mean_hold_capacity_n: None,
         brake_static_factor: 1.6,
         drag_fraction: 0.25,
-        // Fixture: six kg m² resolves this curve's idle catch (DERIVED minimum about five).
+        // Fixture: six kg m² resolves this curve's idle catch (DERIVED minimum about 0.83).
         // Clutch capacity is about 1.3 times the fixture peak torque.
         engine_inertia_kgm2: 6.0,
         clutch_capacity_nm: 2860.0,
@@ -442,15 +442,4 @@ pub(crate) fn affordable_launch(
                 ClutchState::Slip,
             ) >= felt(inp).resistance
         })
-}
-
-/// Arithmetic fixtures read the same physics plugin's resource as the shipped app.
-pub(crate) fn app_substeps() -> u32 {
-    use bevy::prelude::*;
-    static COUNT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *COUNT.get_or_init(|| {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, crate::offline_physics()));
-        app.world().resource::<avian3d::prelude::SubstepCount>().0
-    })
 }

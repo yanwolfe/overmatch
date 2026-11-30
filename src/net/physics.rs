@@ -47,11 +47,10 @@ pub(crate) fn extensions(app: &mut App) {
     .add_plugins(crate::avian_ext::plugin);
 }
 
-/// Refuses a composition whose step the drivetrain's load gate did not certify
-/// (`track::transmission`, `check_derived`): the owner's fixed timestep, at least its substeps (a
-/// finer solver interval is inside the certificate, a coarser one is not), and an unscaled
-/// physics clock, which is what makes the solver interval the timestep over the substep count
-/// for the resting drivetrain trial as for Avian. It runs before startup and in `FixedFirst`,
+/// Refuses a composition whose step is not the owner's: its fixed timestep, exactly its substeps
+/// and an unscaled physics clock. The drivetrain's load gate, Driver price and resting trial read
+/// the owner's solver interval (`track::transmission`, `check_derived`); these three make it the
+/// interval Avian's substep loop runs. It runs before startup and in `FixedFirst`,
 /// ahead of both readers of the step in a fixed update: the resting trial in `FixedUpdate`
 /// (`track::sim`, `wake_driven_tanks`) and the physics step in `FixedPostUpdate`.
 fn certify_step(
@@ -66,11 +65,10 @@ fn certify_step(
         step.timestep,
         "composition Time<Fixed> must equal SIM_STEP.timestep; install the shared physics seam"
     );
-    assert!(
-        substeps.0 >= step.substeps.get(),
-        "composition SubstepCount {} is coarser than SIM_STEP.substeps {}; install the shared physics seam's count or a finer one",
+    assert_eq!(
         substeps.0,
-        step.substeps
+        step.substeps.get(),
+        "composition SubstepCount must equal SIM_STEP.substeps; install the shared physics seam"
     );
     assert!(
         physics.relative_speed_f64() == 1.0,
@@ -164,10 +162,10 @@ mod tests {
         app
     }
 
-    /// The drivetrain's load gate certifies one step; a composition leaving it must refuse before
-    /// anything in the fixed update reads the step, at startup and in play. A check dropped from
-    /// `certify_step`, or moved behind a reader, fails its arm. The finer count is admitted and
-    /// shows the probe runs when nothing refuses.
+    /// The drivetrain reads one step; a composition leaving it must refuse before anything in the
+    /// fixed update reads the step, at startup and in play. A check dropped from `certify_step`,
+    /// or moved behind a reader, fails its arm. The unchanged composition shows the probe runs
+    /// when nothing refuses.
     #[test]
     fn the_shared_composition_refuses_an_uncertified_step_before_any_fixed_reader() {
         use avian3d::prelude::{Physics, PhysicsTime, SubstepCount};
@@ -176,7 +174,7 @@ mod tests {
             atomic::{AtomicU32, Ordering},
         };
         type Change = fn(&mut World);
-        let cases: [(Change, Option<&str>); 4] = [
+        let cases: [(Change, Option<&str>); 5] = [
             (
                 |world| {
                     let doubled = crate::sim_tick::SIM_STEP.timestep * 2;
@@ -205,8 +203,9 @@ mod tests {
                     let finer = crate::sim_tick::SIM_STEP.substeps.get() + 1;
                     world.insert_resource(SubstepCount(finer));
                 },
-                None,
+                Some("composition SubstepCount"),
             ),
+            (|_| {}, None),
         ];
         for (change, refusal) in cases {
             for after_startup in [false, true] {
@@ -229,7 +228,7 @@ mod tests {
                     app.update();
                 }));
                 let Some(refusal) = refusal else {
-                    outcome.expect("a finer solver interval is inside the certificate");
+                    outcome.expect("the shared composition is the owner's step");
                     assert!(read.load(Ordering::Relaxed) > before);
                     continue;
                 };

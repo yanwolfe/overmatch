@@ -1,7 +1,6 @@
 //! The joint drivetrain integrates both belts and the crank from construction data.
 //! `prepare_orders` runs the Driver once per tick; `advance` solves its orders once per solver
-//! interval, the drivetrain's one interval: the load gate certifies it, the drag stop and the
-//! Driver's candidate price are stated over it, and its owner is `crate::sim_tick::SIM_STEP`.
+//! interval, the drivetrain's one interval (`crate::sim_tick::SIM_STEP`).
 //! `TransmissionState` is its mechanical state. The Driver's
 //! gear choice and the ledger it reads are [`super::driver`]; the pulls it judges gears by,
 //! [`viable_pull`], [`landing_pull`] and [`candidate_pull`], are the drivetrain's and live here.
@@ -626,11 +625,10 @@ impl TransmissionParams {
     /// force capacities overflow/underflow. Refuse those coupled outputs before publication.
     fn check_derived(&self, belt_inertia: f32) -> Result<(), BevyError> {
         // Resolution: h*max|dT/domega|/J <= 1 keeps a falling torque branch from reversing
-        // a crank-speed perturbation in one explicit interval. h is the owner's solver interval,
-        // the longest an admitted composition integrates (`net::physics::certify_step`), and the
-        // bound is monotone in h, so it covers every finer one. Fuel cut makes each span
-        // quadratic; its derivative is linear, so the largest magnitude occurs at a span endpoint.
-        let interval = crate::sim_tick::SIM_STEP.solver_interval().as_secs_f64();
+        // a crank-speed perturbation in one explicit interval, h the owner's solver interval.
+        // Fuel cut makes each span quadratic; its derivative is linear, so the largest magnitude
+        // occurs at a span endpoint.
+        let interval = crate::sim_tick::SIM_STEP.solver_dt();
         let slope = self
             .torque_spans()
             .into_iter()
@@ -651,7 +649,8 @@ impl TransmissionParams {
         let cut_end = self.engine.governed_rpm + engine_control().governor_cut_rpm.value;
         let loss_cut_slope = f64::from(engine_drag(self, cut_end * RPM_TO_RAD).abs())
             / f64::from(engine_control().governor_cut_rpm.value);
-        let minimum_inertia = ((slope + loss_cut_slope).max(idle_slope) + drag_slope) * interval
+        let minimum_inertia = ((slope + loss_cut_slope).max(idle_slope) + drag_slope)
+            * f64::from(interval)
             / f64::from(RPM_TO_RAD);
         if !minimum_inertia.is_finite() || f64::from(self.engine_inertia) < minimum_inertia {
             return Err("engine.inertia_kgm2 / torque_curve: solver-interval torque slope is unresolved (torque_curve with governor_cut_rpm, idle_catch_droop_rpm and motoring drag); correct the curve or crank inertia from construction data, widen the named assets/driving/engine.ron control widths, or raise SIM_STEP's solver resolution".into());
@@ -683,7 +682,7 @@ impl TransmissionParams {
         }
         // Full net torque bounds positive crank acceleration; a free interval can add T_peak*h/J.
         let free_bound = (self.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
-            + self.peak_torque_nm / self.engine_inertia * interval as f32;
+            + self.peak_torque_nm / self.engine_inertia * interval;
         let energy_bound = 0.5 * self.engine_inertia * free_bound * free_bound;
         if !energy_bound.is_finite() || energy_bound <= 0.0 {
             return Err(fail(
@@ -2096,6 +2095,10 @@ fn free_crank_impulse(tp: &TransmissionParams, omega: f32, fuel: f32, drag: f32,
         f64::from(omega),
         f64::from(tp.engine_inertia),
         f64::from(dt),
+    );
+    assert!(
+        omega.is_finite(),
+        "crank speed is finite: construction bounds its energy (`check_derived`)"
     );
     let decrement = (f64::from(drag) * dt / inertia).clamp(-omega.abs(), omega.abs());
     f64::from(fuel) * dt - inertia * decrement

@@ -3461,79 +3461,74 @@ fn track_scorecard() {
 }
 
 /// Awake parked-slab observation with the shipped suspension and body, including its settling.
-/// Fixture: 15 and 30 degree rigid slabs, eight seconds, at the owner's solver interval and a
-/// finer one.
+/// Fixture: 15 and 30 degree rigid slabs, eight seconds.
 #[test]
 #[ignore = "parked-slab creep observation; run on demand"]
 fn parked_solver_slab_creep() {
-    let owner = crate::sim_tick::SIM_STEP.substeps.get();
-    for n in [owner, 2 * owner] {
-        for degrees in [15.0_f32, 30.0] {
-            let mut bed = Bed::on_ground(Some(base_ground()), flat());
-            let rotation = Quat::from_rotation_x(degrees.to_radians());
-            let downhill = rotation * Vec3::Z;
-            let top = Vec3::Y * 10.0;
-            let slab = bed.spawn_body(
-                top - rotation * Vec3::Y * 0.2,
-                Vec3::new(30.0, 0.4, 30.0),
-                crate::construction::breakage::piece_layers(),
+    for degrees in [15.0_f32, 30.0] {
+        let mut bed = Bed::on_ground(Some(base_ground()), flat());
+        let rotation = Quat::from_rotation_x(degrees.to_radians());
+        let downhill = rotation * Vec3::Z;
+        let top = Vec3::Y * 10.0;
+        let slab = bed.spawn_body(
+            top - rotation * Vec3::Y * 0.2,
+            Vec3::new(30.0, 0.4, 30.0),
+            crate::construction::breakage::piece_layers(),
+        );
+        bed.app.world_mut().entity_mut(slab).insert((
+            RigidBody::Static,
+            Rotation(rotation),
+            Transform::from_translation(top - rotation * Vec3::Y * 0.2).with_rotation(rotation),
+        ));
+        bed.place(top + rotation * Vec3::Y * 0.002, rotation);
+        bed.app
+            .world_mut()
+            .entity_mut(bed.tank)
+            .insert(SleepingDisabled);
+        bed.start();
+        let mut frames = Vec::new();
+        for _ in 0..8 * TICKS {
+            bed.tick(0.0, 0.0);
+            assert!(
+                bed.spring_forces().is_empty(),
+                "slab witness requires solver-only support"
             );
-            bed.app.world_mut().entity_mut(slab).insert((
-                RigidBody::Static,
-                Rotation(rotation),
-                Transform::from_translation(top - rotation * Vec3::Y * 0.2).with_rotation(rotation),
+            let probe = bed
+                .app
+                .world()
+                .get::<crate::track::sim::TrackGripEffect>(bed.tank)
+                .unwrap()
+                .transmission_probe;
+            frames.push((
+                bed.hull(),
+                bed.center_of_mass(),
+                probe.next_speeds,
+                probe.brakes_slide,
             ));
-            bed.app.world_mut().insert_resource(SubstepCount(n));
-            bed.place(top + rotation * Vec3::Y * 0.002, rotation);
-            bed.app
-                .world_mut()
-                .entity_mut(bed.tank)
-                .insert(SleepingDisabled);
-            bed.start();
-            let mut frames = Vec::new();
-            for _ in 0..8 * TICKS {
-                bed.tick(0.0, 0.0);
-                assert!(
-                    bed.spring_forces().is_empty(),
-                    "slab witness requires solver-only support"
-                );
-                let probe = bed
-                    .app
-                    .world()
-                    .get::<crate::track::sim::TrackGripEffect>(bed.tank)
-                    .unwrap()
-                    .transmission_probe;
-                frames.push((
-                    bed.hull(),
-                    bed.center_of_mass(),
-                    probe.next_speeds,
-                    probe.brakes_slide,
-                ));
-            }
-            for (begin, end) in [(TICKS, 4 * TICKS), (5 * TICKS, 8 * TICKS)] {
-                let window = &frames[begin..end];
-                let first = window.first().unwrap();
-                let last = window.last().unwrap();
-                let speed = window
-                    .iter()
-                    .map(|f| f.0.velocity.dot(downhill))
-                    .sum::<f32>()
-                    / window.len() as f32;
-                let travel = (last.0.position - first.0.position).dot(downhill);
-                let com_travel = (last.1 - first.1).dot(downhill);
-                let belt_peak = window
-                    .iter()
-                    .flat_map(|f| f.2)
-                    .map(f32::abs)
-                    .fold(0.0, f32::max);
-                let sliding = window.iter().filter(|f| f.3).count();
-                println!(
-                    "MEASURED solver-slab {degrees} deg n={n}, window {}..{} s: mean speed {speed} m/s, origin travel {travel} m, COM travel {com_travel} m, end angular {:?} rad/s, belt peak {belt_peak} m/s, brake sliding ticks {sliding}",
-                    (begin + 1) as f32 * DT,
-                    end as f32 * DT,
-                    last.0.angular
-                );
-            }
+        }
+        for (begin, end) in [(TICKS, 4 * TICKS), (5 * TICKS, 8 * TICKS)] {
+            let window = &frames[begin..end];
+            let first = window.first().unwrap();
+            let last = window.last().unwrap();
+            let speed = window
+                .iter()
+                .map(|f| f.0.velocity.dot(downhill))
+                .sum::<f32>()
+                / window.len() as f32;
+            let travel = (last.0.position - first.0.position).dot(downhill);
+            let com_travel = (last.1 - first.1).dot(downhill);
+            let belt_peak = window
+                .iter()
+                .flat_map(|f| f.2)
+                .map(f32::abs)
+                .fold(0.0, f32::max);
+            let sliding = window.iter().filter(|f| f.3).count();
+            println!(
+                "MEASURED solver-slab {degrees} deg, window {}..{} s: mean speed {speed} m/s, origin travel {travel} m, COM travel {com_travel} m, end angular {:?} rad/s, belt peak {belt_peak} m/s, brake sliding ticks {sliding}",
+                (begin + 1) as f32 * DT,
+                end as f32 * DT,
+                last.0.angular
+            );
         }
     }
 }
