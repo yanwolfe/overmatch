@@ -2215,6 +2215,28 @@ impl ProjectileMarchWorld<'_, '_> {
         Some(self.interval(entity)?.at(fraction))
     }
 
+    /// The game's damage model: the world point `point`, struck on `body` at the step fraction
+    /// `fraction`, where the walked step left that place on the body. A hit's impulse takes its
+    /// lever from the body's pose after the step (Avian's `apply_linear_impulse_at_point` reads the
+    /// live centre of mass), so the struck point goes there with the body. Left at the contact's
+    /// moment, the lever is off by the body's travel over the rest of the step, and a moving
+    /// body takes a spin a resting one does not (DERIVED: up to speed × step).
+    ///
+    /// A body that did not move over the step keeps the point as given, bit for bit; one with no
+    /// captured interval is a static or non-rigid owner, or stands in a fixture with no history.
+    fn struck_place(&self, body: Entity, point: Vec3, fraction: f32) -> Vec3 {
+        let Some(poses) = self
+            .motion
+            .as_ref()
+            .and_then(|history| history.bodies.get(&body))
+            .filter(|poses| poses.from != poses.to)
+        else {
+            return point; // The body did not move over the step.
+        };
+        let then = poses.at(fraction);
+        poses.to.position + poses.to.rotation * (then.rotation.inverse() * (point - then.position))
+    }
+
     /// The game's damage model: `entity`'s pose at this world's moment ([`Self::pose`]), or where
     /// no interval history poses it there, its live pose: an armour part's composed from its set's
     /// live frames, any other collider's own.
@@ -3095,7 +3117,11 @@ fn march_shell_step(
                 shell,
                 &mut terminal_emitted,
                 health,
-                bodies,
+                &mut |body, impulse, point, early| {
+                    let fraction = (1.0 - early as f32 / dt).clamp(0.0, 1.0);
+                    let point = world.struck_place(body, point, fraction);
+                    apply_hit_impulse(bodies, body, impulse, point);
+                },
                 tick.commands,
                 &mut lines,
             );

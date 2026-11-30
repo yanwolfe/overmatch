@@ -44,7 +44,7 @@
 use std::cell::{OnceCell, RefCell};
 
 use avian3d::parry::shape::TypedShape;
-use avian3d::prelude::{ColliderAabb, Forces, SimpleCollider};
+use avian3d::prelude::{ColliderAabb, SimpleCollider};
 use bevy::prelude::*;
 
 #[cfg(any(feature = "dev_ui", test))]
@@ -58,7 +58,7 @@ use super::walk::{
 use super::{
     ArmourMark, ComponentHealth, CrossingEnd, Impact, ImpactOutcome, ImpactSurface, MARCH_EPS,
     MarchingShell, ProjectileMarchWorld, ShellRicochet, ShellStrike, ShellTerminal,
-    TerminalVerdict, Verdict, VolumeCrossing, apply_hit_impulse,
+    TerminalVerdict, Verdict, VolumeCrossing,
 };
 use crate::cost::stages::{Stage, Stages, Work};
 
@@ -2780,14 +2780,10 @@ fn apply_bounce(
     bounce: &Bounce,
     shell: &mut MarchingShell,
     terminal_emitted: &mut bool,
-    bodies: &mut Query<Forces>,
     commands: &mut Commands,
 ) {
     if bounce.shock > 0.0 {
         shell.dose.add_energy(bounce.struck, bounce.shock);
-    }
-    if let Some(owner) = bounce.owner {
-        apply_hit_impulse(bodies, owner, bounce.impulse, bounce.position);
     }
     let held = bounce.continuation.is_none();
     commands.trigger(Impact {
