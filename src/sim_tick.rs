@@ -122,16 +122,13 @@ impl TickSpan {
     }
 }
 
-/// Resolution: 32 Hz, six solver substeps. The interval bounds hosted work: on the two-core host
-/// the rubble drives ran late on up to 100 % of ticks at 64 Hz and on 13 to 27 % at 32 Hz
-/// (MEASURED, `.agents/scratch/hz32-passes-hosted-2026-12-01.md`). The substeps resolve the
-/// drivetrain's explicit torque integration, which advances once per solver interval
-/// ([`SimStep::solver_interval`]); six cost about 15 % less per awake piece than eight on a
-/// comparable pile (MEASURED, same report). The interval is also the step at which contacts are
-/// made: a body meets what it did not touch at the step's start only at the next step, so a
-/// breach advances one generation of blocks per step (`construction::breakage::bounded`). Every
-/// composition installs exactly this step (`net::physics::certify_step`), and peers at another
-/// step refuse each other at connect (`net::protocol::PROTOCOL_FINGERPRINT`).
+/// Resolution: 32 Hz, six solver substeps. The interval bounds hosted work, and the substeps
+/// resolve the drivetrain's explicit torque integration, which advances once per solver interval
+/// ([`SimStep::solver_interval`]). Playtest fork F22 holds the interval's measurements and
+/// `.agents/scratch/hz32-passes-hosted-2026-12-01.md` the substeps'. The interval is also the step
+/// at which contacts are made (`construction::breakage::bounded`). Every composition installs
+/// exactly this step (`net::physics::certify_step`), and peers at another step refuse each other at
+/// connect (`net::protocol::PROTOCOL_FINGERPRINT`).
 pub const SIM_STEP: SimStep = SimStep {
     timestep: std::time::Duration::from_nanos(31_250_000),
     substeps: std::num::NonZeroU32::new(6).expect("solver subdivision is positive"),

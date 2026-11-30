@@ -543,7 +543,7 @@ mod tests {
 
     /// Run until `body` sleeps, at most 10 s.
     fn until_asleep(app: &mut App, body: Entity) {
-        (0..640)
+        (0..crate::sim_tick::seconds(10))
             .find(|_| {
                 app.update();
                 app.world().get::<Sleeping>(body).is_some()

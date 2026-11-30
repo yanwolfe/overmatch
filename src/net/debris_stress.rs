@@ -988,7 +988,7 @@ mod tests {
                 piece_layers(),
             ))
             .id();
-        let frozen_at = (0..640)
+        let frozen_at = (0..crate::sim_tick::seconds(10))
             .find(|_| {
                 app.update();
                 app.world().get::<Frozen>(piece).is_some()

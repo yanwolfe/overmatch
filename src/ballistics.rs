@@ -2106,6 +2106,8 @@ struct ProjectileMarchWorld<'w, 's> {
     motion: Option<Res<'w, motion::ColliderMotion>>,
     collider_bodies: Query<'w, 's, &'static avian3d::prelude::ColliderOf>,
     body_colliders: Query<'w, 's, &'static avian3d::prelude::RigidBodyColliders>,
+    // Which owners are rigid bodies, each of which the history poses ([`Self::struck_place`]).
+    rigid: Query<'w, 's, (), With<avian3d::prelude::RigidBody>>,
     // A body's or collider's live pose, where no interval history poses it (static fixtures, or
     // no moment): [`Self::placed`], [`Self::tank_box`].
     live: Query<'w, 's, (&'static Position, &'static Rotation)>,
@@ -2222,17 +2224,24 @@ impl ProjectileMarchWorld<'_, '_> {
     /// moment, the lever is off by the body's travel over the rest of the step, and a moving
     /// body takes a spin a resting one does not (DERIVED: up to speed × step).
     ///
-    /// A body that did not move over the step keeps the point as given, bit for bit; one with no
-    /// captured interval is a static or non-rigid owner, or stands in a fixture with no history.
+    /// A body that did not move over the step keeps the point as given, bit for bit. So does an
+    /// owner no interval poses: in a fixture with no history, or an owner that is no rigid body (a
+    /// fixture's bare owner, which takes no impulse).
     fn struck_place(&self, body: Entity, point: Vec3, fraction: f32) -> Vec3 {
-        let Some(poses) = self
-            .motion
-            .as_ref()
-            .and_then(|history| history.bodies.get(&body))
-            .filter(|poses| poses.from != poses.to)
-        else {
-            return point; // The body did not move over the step.
+        let Some(history) = self.motion.as_ref() else {
+            return point;
         };
+        let Some(poses) = history.bodies.get(&body) else {
+            assert!(
+                !self.rigid.contains(body),
+                "game's damage model: every rigid body has captured endpoint poses once the history \
+                 exists (`motion::seed_births`)"
+            );
+            return point;
+        };
+        if poses.from == poses.to {
+            return point;
+        }
         let then = poses.at(fraction);
         poses.to.position + poses.to.rotation * (then.rotation.inverse() * (point - then.position))
     }

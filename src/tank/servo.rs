@@ -564,9 +564,7 @@ fn advance_servo(
             // Current torque is a lower bound on braking as speed falls. Reserve this tick's
             // travel as well as v²/(2a): v*dt + v²/(2a) <= |error|. Rationalize near arrival.
             // Resolution: the mount is stepped once per tick, so the reserve's v*dt and the
-            // arrival speed |error|/dt follow the tick (at 32 Hz a mount begins braking up to one
-            // tick's travel earlier and closes the last tick at half the speed); its torques,
-            // stall and v²/(2a) do not.
+            // arrival speed |error|/dt follow the tick; its torques, stall and v²/(2a) do not.
             let brake_accel = (braking_torque + friction) / inertia;
             let step = f64::from(brake_accel) * f64::from(dt);
             let work = 2.0 * f64::from(brake_accel) * f64::from(error.abs());

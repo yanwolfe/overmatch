@@ -918,8 +918,8 @@ owns the executed proof and remaining S4 work.
 `h` (`SIM_STEP`'s timestep over its substeps), so its speed change is divided by `h` and the
 subtraction's scale is `J*omega_over/h*max(G/r)`, about 201,407,600 N on the calibration rig
 (the shipped tank's drivetrain). That dependence on `h` is DERIVED from the subtraction's form,
-and the next paragraph but one measures it at a second interval. MEASURED again at that scale by the same
-instrument (`drive_load`'s `sensed_resistance_and_landing_gaps` runs on the declared grounds and
+and "The share is the rounding's bound", below, measures it at a second interval. MEASURED again
+at that scale by the same instrument (`drive_load`'s `sensed_resistance_and_landing_gaps` runs on the declared grounds and
 the course, 520 settled samples): residual -1.718750 to 1.343750 N. DERIVED span 3.062500 N over
 the scale is 0.0000000152; rounded upward to one significant digit, 0.00000002, a span share,
 which made M 4.03 N on the rig (3.36 N at the whole-tick scale); the rounding's bound below

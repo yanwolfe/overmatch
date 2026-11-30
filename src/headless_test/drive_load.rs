@@ -200,14 +200,20 @@ impl Measurements {
                 let inertial_price = (probe.tau_free - tp.engine_inertia * acceleration)
                     .min(tp.clutch_capacity)
                     * probe.k;
+                // The residual's own bound, the rounding of the solved crank speed at the belt:
+                // `J·k·ulp(ω)/(2h)` (`driver.ron`, `crank_roundoff_share`).
+                let omega = probe.omega_integrated.abs();
+                let ulp = f32::from_bits(omega.to_bits() + 1) - omega;
+                let bound = tp.engine_inertia * probe.k * ulp / (2.0 * probe.dt);
                 println!(
-                    "MEASURED instantaneous gear={} forecast_n={:.6} speed_n={:.6} crank_n={:.6} inertia_n={:.6} residual_n={:.6}",
+                    "MEASURED instantaneous gear={} forecast_n={:.6} speed_n={:.6} crank_n={:.6} inertia_n={:.6} residual_n={:.6} residual_over_bound={:.4}",
                     landing.gear,
                     landing.price - delivered,
                     landing.price - tick_price,
                     tick_price - crank_price,
                     crank_price - inertial_price,
-                    inertial_price - delivered
+                    inertial_price - delivered,
+                    (inertial_price - delivered).abs() / bound
                 );
                 self.residuals.push(inertial_price - delivered);
                 landing.terms.push([

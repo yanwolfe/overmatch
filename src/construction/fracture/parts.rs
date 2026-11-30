@@ -1189,13 +1189,9 @@ impl Assessment {
     /// mean force over the step, capped by its stated peak. A free component's rigid
     /// acceleration is removed, its spin adding centrifugal and gyroscopic loading.
     ///
-    /// Resolution: `step` stands in for the struck structure's response time, which no law here
-    /// states. An uncapped blow's force follows the tick (at 32 Hz half its 64 Hz value, its
-    /// pulse energy about a quarter where the pulse dominates); the sustained wrench and a capped
-    /// blow do not. MEASURED over 165 shots of the five shipped rounds on seven targets
-    /// (`.agents/scratch/blow-32hz-measure-2026-12-01.md`): 16 crack fewer bonds at 32 Hz, none
-    /// changes what falls or whether a round breaches. The law without the tick is backlog
-    /// destruction-47.
+    /// StandIn: `step` stands in for the struck structure's response time, which no law here
+    /// states, so an uncapped blow's force follows the tick; the sustained wrench and a capped blow
+    /// do not. The law without the tick, and what the tick changes, is backlog destruction-47.
     fn loads_of(&self, sources: &[Load], spin: Vec3, step: f32) -> Vec<Wrench> {
         let parts = &self.graph.parts;
         let mut steady = vec![Wrench::default(); parts.len()];
@@ -1277,8 +1273,8 @@ impl Assessment {
     /// the holes removal opened. A crack changes topology for the next tick. Returns the failures
     /// and the number of load columns solved.
     ///
-    /// Resolution: one support stage per tick. A collapse's stages are paced by the step (31.25 ms
-    /// apart at 32 Hz), not by the structure's own response, which no law here states; a stage's
+    /// StandIn: one support stage per tick. The step paces a collapse's stages, standing in for the
+    /// structure's own response, which no law here states (backlog destruction-49); a stage's
     /// verdict on the sustained loads does not read the tick (blows: `loads_of`).
     pub(crate) fn advance(
         &mut self,

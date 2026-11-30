@@ -831,11 +831,11 @@ step, so a body ramming a wall breaks one generation of blocks per step: by 1 s 
 entry wall frees 41 to 56 cells at 32 Hz against 110 to 119 at 128 Hz (MEASURED,
 `.agents/scratch/hz32-impulse-2026-12-01.md`). Each block's force, work and give, and the energy
 the rammer loses, are the same at every rate (MEASURED, same). Hosted, the rubble drives run late
-on 13 % (junction) and 7 % (house-and-hall) of 31.25 ms ticks (MEASURED,
+on 12.8 % (junction) and 7.1 % (house-and-hall) of 31.25 ms ticks (MEASURED,
 `.agents/scratch/hz32-passes-hosted-2026-12-01.md`).
 
 **Preserved alternative — 64 Hz, six substeps.** Twice the breach rate per second, at its hosted
-price: the same drives ran late on 100 % and 91 % of 15.625 ms ticks, and the junction world ran
+price: the same drives ran late on 100 % and 91.2 % of 15.625 ms ticks, and the junction world ran
 at 0.6 of real time (MEASURED, `.agents/scratch/hz32s8-hosted-2026-12-01.md`). Capacity at budget
 304 and 240 awake pieces against 611 and 531 at the default (DERIVED, linear in awake pieces, each
 arm on its own pile). No arm is kept in code.

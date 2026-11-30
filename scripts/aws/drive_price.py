@@ -261,10 +261,17 @@ def analyse(text: str, workload: dict) -> dict:
     if any(len(rates) != len(series) for rates in links.values()):
         invalid.append("a link absent from a stats period")
     # A period closes at the first frame at or after its length (`server_stats::Period`), so it
-    # overruns by at most one frame: one tick on time, the longest tick-to-tick gap when late. The
-    # observation's first whole period can open up to one such period after the observation does.
-    frame_s = max([ticks[0]["dt_s"]] + [b["elapsed_s"] - a["elapsed_s"] for a, b in zip(ticks, ticks[1:])])
-    least = math.floor(observe_s / (STATS_PERIOD_S + frame_s)) - 1
+    # overruns by at most the gap of the frame that closes it, and distinct periods close on
+    # distinct frames: n periods overrun by at most the n longest tick-to-tick gaps together. The
+    # observation's first whole period can open up to one period after the observation does.
+    gaps = sorted([ticks[0]["dt_s"]] + [b["elapsed_s"] - a["elapsed_s"] for a, b in zip(ticks, ticks[1:])],
+                  reverse=True)
+    fit, spanned = 0, 0.0
+    for gap in gaps:
+        if spanned + STATS_PERIOD_S + gap > observe_s:
+            break
+        fit, spanned = fit + 1, spanned + STATS_PERIOD_S + gap
+    least = fit - 1
     if len(series) < least:
         invalid.append(f"{len(series)} whole stats periods in a {observe_s} s observation, under {least}")
     falls = {name: series[-1]["targets"][name]["falls"] for name in targets(workload)} if series else {}

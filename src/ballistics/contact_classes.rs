@@ -2723,8 +2723,14 @@ impl Range {
         self.app.update();
     }
 
-    /// Fire `headings` from `muzzle` together: each shell spawns when the world next flushes.
-    fn fire(&mut self, round: &crate::rounds::Round, muzzle: Vec3, headings: &[Dir3]) {
+    /// Fly `headings` from `muzzle` together and read how many shells touched armour; a panic in the
+    /// march gives its message and how many flights it leaves counted, the rest lost with the world.
+    fn follow(
+        &mut self,
+        round: &crate::rounds::Round,
+        muzzle: Vec3,
+        headings: &[Dir3],
+    ) -> Result<(usize, usize), (String, usize)> {
         for &heading in headings {
             let fire = FireShell::of_round(
                 round,
@@ -2738,25 +2744,10 @@ impl Range {
             );
             self.app.world_mut().trigger(fire);
         }
-    }
-
-    /// Fly `headings` from `muzzle` together and read how many shells touched armour; a panic in the
-    /// march gives its message and how many flights it leaves counted, the rest lost with the world.
-    fn follow(
-        &mut self,
-        round: &crate::rounds::Round,
-        muzzle: Vec3,
-        headings: &[Dir3],
-    ) -> Result<(usize, usize), (String, usize)> {
-        self.fire(round, muzzle, headings);
         // A trigger queues its spawn: unflushed, the first flying count reads none and the volley
         // flies at wherever the next stance stands the hull.
         self.app.world_mut().flush();
-        self.fly_out(headings.len())
-    }
-
-    /// Follow every flying shell out, `fired` of them the latest: see [`Self::follow`].
-    fn fly_out(&mut self, fired: usize) -> Result<(usize, usize), (String, usize)> {
+        let fired = headings.len();
         for _ in 0..REACH_TICKS {
             let world = self.app.world_mut();
             let flying = world
@@ -3144,13 +3135,14 @@ const ALONG_A_LONG_FACE: AlongALongFace = AlongALongFace {
 };
 
 /// The game's damage model: a corridor's membership is the parity of crossings behind its start on
-/// its own line, so a perforation's next corridor never meets an exit with nothing open, however
-/// nearly its ray runs along a long face. A panic ends the server's whole match. The crossings are
-/// decided in one frozen scene, as the march decides a contact's chain, and no step is taken: the
-/// witness is the same at any tick. Mutant: the next starts' membership looked up on the rays the
-/// crossing walked, which reads the sample as out of the plate its own line is still in: the flight
-/// leaves with that start in material and no second crossing is decided. The exit met with nothing
-/// open comes when a later scene finds that plate's far face, which a frozen scene does not reach.
+/// its own line, however nearly its ray runs along a long face, so a ring sample still inside the
+/// plate decides its second crossing. The crossings are decided in one frozen scene, as the march
+/// decides a contact's chain, and no step is taken: the witness is the same at any tick. Mutant:
+/// the next starts' membership looked up on the rays the crossing walked, which reads the sample as
+/// out of the plate its own line is still in: the flight leaves with that start in material and no
+/// second crossing is decided. The march relies on it: a later scene would meet that plate's far
+/// face with nothing open, a panic that ends the server's match, which a frozen scene does not
+/// reach.
 #[test]
 fn a_ring_sample_along_a_long_face_restarts_on_its_own_line() {
     let round = crate::guns::GunRegistry::shipped()

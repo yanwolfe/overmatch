@@ -424,17 +424,16 @@ Three honest readings of this table:
   step. A board is wholly inside the hull by then and leaves through the nearest face. A small fast
   piece cannot skip a thin cell: Avian sweeps fast bodies against static matter (the fork's
   per-collider eligibility, `OVERMATCH_PATCH.md`, "Per-collider swept CCD eligibility").
-- **So "cells at least a tick's travel wide" is not needed.** What makes the outcome independent of
-  cell size and tick rate:
+- **So "cells at least a tick's travel wide" is not needed per block.** What makes a block's
+  outcome independent of cell size and tick rate:
   1. the fast branch of rule 1 holds no `dt`: `W / v`;
   2. `F` and `W` are sums over a block's boundary (rule 2), so the cut inside the block does not
      enter; through the thickness, the block runs to the free face;
   3. release is by work done, not by a count of ticks.
   The slow branch is a force, which has no step either. What does scale with `dt` is the sinking,
-  which costs no momentum.
-  **Corrected (2026-12-01, MEASURED):** this holds per block, not for the breach. Contacts are made
-  once per step, so a breach advances one generation of blocks per step and the cells freed per
-  second follow the tick; see "What the tick decides" under "As built".
+  which costs no momentum, and the breach: contacts are made once per step, so a breach advances
+  one generation of blocks per step and the cells freed per second follow the tick (MEASURED; "What
+  the tick decides" under "As built").
 - **Test.** One wall fixture at two in-plane cuts and one and two layers through its thickness, at
   64 Hz × 6 and 128 Hz × 3, struck by one block at one speed: the block's momentum change within
   15 %, the freed volume within one coarse cell ring. Mutants: `J = F · dt`; each cell's own joints

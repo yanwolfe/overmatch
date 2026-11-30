@@ -77,8 +77,9 @@ fn certify_step(
     );
 }
 
-/// The certified step, once per process, read back from the resources the schedules run: hosted
-/// pricing reads it from every drive's journal to know which step it priced.
+/// The certified step, once per process, read back from the resources the schedules run, so a
+/// run's journal names the step and substeps it ran. No script parses it: hosted pricing takes the
+/// timestep from each stats line's `dt_s` (`scripts/aws/drive_price.py`).
 fn log_step(time: Res<Time<Fixed>>, substeps: Res<avian3d::prelude::SubstepCount>) {
     info!(
         "sim step: fixed timestep {:.3} ms, {} solver substeps of {:.5} ms",

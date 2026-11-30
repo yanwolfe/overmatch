@@ -10,21 +10,20 @@ HP pools, knocked-out modules.
 
 | Disposition | Where |
 |---|---|
-| Step switched to 32 Hz × 6, with the reason the interval is what it is and that contacts are made once per step | `src/sim_tick.rs` `SIM_STEP` doc |
-| Peers at another step refuse each other: the step (timestep ns, substeps) is folded into the wire term of the compatibility record, the one seam the handshake tag reads; `PROTOCOL_REV` 108 → 109. A peer at another step at the same revision and version is refused as `Incompatibility::Wire` ("different builds of one version"). `WIRE_TYPES_HASH`/`WIRE_SURFACE_HASH` unchanged (no wire type changed); both coupling arms (substeps, timestep) witnessed in `fingerprint_couples_every_pinned_wire_manifest_value` | `src/net/protocol.rs` (`PROTOCOL_FINGERPRINT`, `wire_manifest_fingerprint`) |
-| The certified step logged once per process (`sim step: fixed timestep 31.250 ms, 6 solver substeps of 5.20833 ms`), read back from `Time<Fixed>` and `SubstepCount`, so the smoke and hosted journals name the step they ran | `src/net/physics.rs::log_step` |
-| Track belt law per tick; shear floor labelled `Resolution` with what follows the tick (dt²) and what does not, the grounds it overrides and the MEASURED consequences | `src/track/forces.rs::step_shear_on` doc |
-| Load-time log names the grounds the floor governs: `concrete 16.5 mm over its 0.0 mm, dirt 11.5 mm over its 10.0 mm, gravel 19.6 mm over its 10.0 mm, sandy loam 15.8 mm over its 10.0 mm` (MEASURED, test log). No ground data change, no refusal | `src/track/sim.rs::TrackGear::from_construction` |
-| Wall yield: `Resolution` paragraph in the module doc (a breach advances one generation of blocks per step; cells freed per second follow the tick; each block's force, work and give do not) | `src/construction/breakage/bounded.rs` module doc |
-| One line in the step owner's doc on contacts made once per step | `src/sim_tick.rs` |
-| The independence claim corrected in the narrative ("What the tick decides", and a correction note in §3) | `.agents/scratch/strength-limited-contact-design-2026-11-21.md` |
-| Playtest fork F22: default 32 Hz × 6, alternative 64 Hz × 6 at its hosted price, revert = one constant + a `PROTOCOL_REV` bump, five overturning symptoms | `.agents/scratch/playtest-forks/README.md` |
-| Structure law `blow / step` unchanged, labelled `Resolution` (an uncapped pulse's force halves at 32 Hz; 16 of 165 shots crack fewer bonds, none changes what falls, MEASURED `.agents/scratch/blow-32hz-measure-2026-12-01.md`); backlog destruction-47 points at both design documents | `src/construction/fracture/parts.rs::loads_of`; `.agents/lenses/backlog.md` |
-| Collapse pacing labelled `Resolution`: one support stage per tick, 31.25 ms apart | `src/construction/fracture/parts.rs::advance` |
+| Step 32 Hz × 6, its reason, and that contacts are made once per step | `src/sim_tick.rs` `SIM_STEP` doc |
+| Peers at another step refuse each other; `PROTOCOL_REV` 108 → 109 | `src/net/protocol.rs` (`PROTOCOL_FINGERPRINT`) |
+| The certified step logged once per process | `src/net/physics.rs::log_step` |
+| Track belt law per tick; the shear floor labelled `Resolution` | `src/track/forces.rs::step_shear_on` doc |
+| Load-time log of the grounds the floor governs | `src/track/sim.rs::TrackGear::from_construction` |
+| Wall yield: the `Resolution` paragraph | `src/construction/breakage/bounded.rs` module doc |
+| The independence claim restated per block | `.agents/scratch/strength-limited-contact-design-2026-11-21.md` ("What the tick decides", §3) |
+| Playtest fork F22 | `.agents/scratch/playtest-forks/README.md` |
+| Structure law `blow / step` labelled `StandIn`; backlog destruction-47 | `src/construction/fracture/parts.rs::loads_of` |
+| Collapse pacing labelled `StandIn`; backlog destruction-49 | `src/construction/fracture/parts.rs::advance` |
 | Contact softness: audit row only | below |
 | Fast small pieces against each other: backlog destruction-48, two 25 mm pieces miss each other above 1.6 m/s (DERIVED 0.05 m / 31.25 ms), pointing at `hz32-round2-review/verdict.md` | `.agents/lenses/backlog.md` |
-| Recoil: audit row; the two comments that stated a tick count and a 64 Hz peak restated | `assets/tiger_1/tiger_1.tank.ron` |
-| `drive_price.py`'s whole-period bound derived from the stats period and the longest frame | `scripts/aws/drive_price.py::analyse`, `STATS_PERIOD_S` |
+| Recoil: the integrator's `Resolution` line, backlog sim-step-36; no value changed | `src/shooting.rs::apply_recoil`, `assets/tiger_1/tiger_1.tank.ron` |
+| `drive_price.py`'s whole-period bound: the stats period plus the summed overruns of the frames that close the periods | `scripts/aws/drive_price.py::analyse`, `STATS_PERIOD_S` |
 
 ## Audit of tick readers
 
@@ -50,14 +49,14 @@ seconds through the owner; (c) a law whose outcome reads the tick, kept and labe
 | `src/track/forces.rs:119` `ROLLING_FADE_SPEED` | `rolling·g·dt/band` ratio | (c) comment restated: ratio about .21 at 32 Hz (DERIVED), still under one |
 | `src/track/forces.rs:250` `GRIP_ELEMENT_LOSS_DWELL_TICKS` | grip-loss dwell | (a) 125 ms → 4 ticks (DERIVED) |
 | `src/track/transmission.rs:394` `shift_secs` | rounds to the nearest tick | (a) through the owner; shipped 0.31 s → 0.3125 s at both rates (DERIVED); rounding direction is backlog sim-step-11 (file not edited here) |
-| `src/shooting.rs:479` `apply_recoil`; `assets/tiger_1/tiger_1.tank.ron:384,410` | recoil spring stepped per tick | audit row; comments restated: main gun's one-shot peak 0.53 → 0.40 m, MG sustained peak 0.113 → 0.070 m, a kick every 3 ticks (DERIVED, the same semi-implicit integration); both stay under their stops |
+| `src/shooting.rs:479` `apply_recoil`; `assets/tiger_1/tiger_1.tank.ron:384,410` | recoil spring stepped per tick | audit row; comments restated: main gun's one-shot peak 0.53 → 0.40 m, MG sustained peak 0.113 → 0.070 m, a kick every 3 ticks (DERIVED, the same semi-implicit integration); both stay under their stops. The continuous spring of the main gun's data peaks at 0.66 m at 0.116 s, past its 0.58 m stop; the MG's one kick at 0.098 m against 0.074 (64 Hz) and 0.049 (32 Hz) stepped (DERIVED, closed form). The tick does a damper's job: `Resolution` line at the integrator, backlog sim-step-36 |
 | `src/spec.rs:660` cyclic interval | `TickSpan::from_secs(60/rpm)` (ceiling) | (a); 750 rpm fires every 3 ticks = 93.75 ms = 640 rpm, the same as 6 ticks at 64 Hz (DERIVED) |
 | `src/debug_hud.rs` thresholds via `src/presentation_authored.rs`, `assets/ui/style.ron:12-13` | `net_warn_excess_ticks` 1, `net_alarm_excess_ticks` 2 | `Taste` in tick units: now 31.25 / 62.5 ms (DERIVED); left as authored tastes |
 | `assets/vfx/fire_cues.ron:3` `stale_fire_s` | seconds | (a) 0.25 s → 8 ticks |
 | `src/net/shot_transport.rs:27` `VISUAL_TTL_TICKS` | 250 ms | (a) 8 ticks |
 | `src/net/shot_transport.rs:25` `VISUAL_COPIES`, `:36` `VISUAL_TICK_WIRE_LIMIT` | per-tick counts | per tick by nature; the per-second wire capacity of visual batches halves (DERIVED) |
-| `src/ballistics.rs:255` `MAX_COSMETIC_CATCH_UP_TICKS` | 100 ticks of work | `Resolution`, a work bound: admits cues up to 3.125 s old at 32 Hz (DERIVED) |
-| `src/net/client.rs` `SeenShots::CAP` | sized from 100 ticks at 64 Hz | (b) now derived in a `const` from the owner and the catch-up bound: 2,400 ids → 4,096 (DERIVED). Found by `seen_shots_retains_the_full_accepted_thirty_player_fire_horizon`: at 2,048 a duplicate the catch-up gate still accepts fell out of the ring under the 30-player envelope |
+| `src/ballistics.rs:255` `MAX_COSMETIC_CATCH_UP_TICKS` | 100 ticks of work | `Resolution`, a work bound, and also the wire-cue age gate: admits cues up to 3.125 s old at 32 Hz (DERIVED). Splitting the two needs a chosen horizon at three sites: backlog sim-step-37 |
+| `src/net/client.rs` `SeenShots::CAP` | sized from 100 ticks at 64 Hz | (b) now derived in a `const` from the owner and the catch-up bound: 2,400 ids → 4,096 (DERIVED). Found by `seen_shots_retains_the_full_accepted_thirty_player_fire_horizon`: at 2,048 a duplicate the catch-up gate still accepts fell out of the ring under the 30-player envelope. Its 30, 2 and 750 have no owner in code: backlog sim-step-38 |
 | `src/net/client.rs` `PendingFireEvents::CAP`, `src/net/cursor_queue.rs` `CAP` | 256, compared with the dedup cap | comment points at `SeenShots::CAP` instead of a stale figure |
 | `src/shot_trace.rs:175`, `src/trace.rs:246`, `src/cost.rs:428`, `src/frame_cost.rs:193`, `src/bitprobe.rs:37` | trace meta `tick_hz` | (a) read `Time<Fixed>` or the owner |
 | `src/net/input_arrival.rs:602` | held controls at most once per fixed timestep | (a) |
@@ -76,7 +75,7 @@ seconds through the owner; (c) a law whose outcome reads the tick, kept and labe
 | `src/contact_transfer.rs`, `src/net/view_clock/pacing.rs`, `src/track/view.rs` test docs | "64 Hz" in fixture prose | comment |
 | `src/net/server_stats.rs` line test | 15625 µs, 640 ticks | fixture of a formatter, labelled as a 64 Hz server's period; the line reports what it is given |
 | `src/net/harness.rs:45`, `src/net/view_clock/udp.rs:39` | the field burst period, 0.52 s | seconds; a MEASURED field signature of its time; residue logged in backlog sim-step-25 |
-| `scripts/capture/**/*.ron` (19 plans) `step_s: 0.015625` | the capture's render frame | seconds, a render cadence, not the sim's; frames now alternate ticks |
+| `scripts/capture/**/*.ron` (19 plans) `step_s: 0.015625` | the capture's render frame | a render cadence, independent of the sim step: `dev_capture.rs` installs it as `TimeUpdateStrategy::ManualDuration`, the virtual clock's advance per update, which `Time<Fixed>` accumulates, so at 15.625 ms a tick runs every second frame. It need not equal the step; no finding |
 | `scripts/shot/pencam_latency.py`, `scripts/track/analyze_steer.py`, `scripts/shot/run-combat-start.py`, `scripts/perf/collapse.py`, `scripts/cost/analyze.py` | trace meta | (a) read `tick_hz`/`fixed_step` from each record |
 | `scripts/aws/test_harness.py:334,371`, `scripts/shot/test_*.py`, `scripts/cost/test_analyze.py` | 64 Hz fixtures | fixture data for readers that take the rate (or `bin_ms`) from the record |
 | `scripts/aws/drive_price.py:263` whole-period bound | `observe_s - 2` | (b) `floor(observe_s / (period + longest frame)) - 1` |
@@ -112,15 +111,14 @@ No cadence was tuned.
 | `debris::freeze::a_sleeping_island_in_a_movers_reach_does_not_freeze` | cause traced: its "4 s" settle loop counted 256 updates, 8 s at 32 Hz, past the bar's pass; now `seconds(4)` |
 | `headless_test::drive_load::a_rearward_shot_uphill_reads_as_falling_resistance` | fixture: the shot's index and the last gear read the owner, not 64 and 127 |
 | `net::battle::mode_spans_outside_the_signed_horizon_are_refused_by_field` | fixture: one tick of the owner's step past the horizon (67,108,860 s was past it only at 64 Hz) |
-| `track::transmission::top_gear_wide_steer_preserves_the_outer_belt_differential` | emergent pin restated: the differential equals the steering coupling's `steer_crank_ratio·ω_e` to f32 rounding; `κ·m` lags it by a share that follows the tick (2.7 % at 32 Hz, MEASURED) because the fixture's clutch does not hold the mean to the crank |
+| `track::transmission::top_gear_wide_steer_preserves_the_outer_belt_differential` | the exact assertion stays: the differential equals the steering coupling's `steer_crank_ratio·ω_e` to f32 rounding. The radius assertion is deleted. Read from the belts at one tick it reads the clutch's lag, which follows the tick. Read from the crank it is the table identity that admission already refuses past `radius_rounding_share` |
 | `tests::avian_contact_reduction::an_island_split_keeps_pairs_reduced_to_nothing` | fixture: settles 0.3125 s (inside Avian's 0.5 s time to sleep) instead of 20 ticks, which at 32 Hz put the slabs to sleep before the read |
 | `net::server_stats::the_line_is_a_prefix_then_one_json_object` | label only: its 64 Hz period is fixture data |
 | `scripts/aws/test_drive_price.py::test_periods_that_close_a_frame_late_are_whole` | new: 96 whole periods of 33 ticks in a 100 s 32 Hz drive are valid |
 | `debris::freeze::a_sleeping_island_that_meets_a_frozen_one_waits_for_its_thaw` | at six substeps and 32 Hz it passes, before and after its gap moved off the tolerance: the hovering piece sleeps, the grown collider touches it, the frozen piece thaws the next step, and the two end as one island or both dynamic |
 
-No test was deleted. The six failing tests are left exactly as on main. For three of them a
-fixture or restated invariant was tried and then reverted, because it did not pass and would only
-have hidden the item: `relative_rest_…`, `a_moving_face_…` and `a_volley_…` (see items 4–6 below).
+Assertions deleted: `drive_load`'s pooled-span assertion (item 2 below) and the top-gear radius
+assertion (row above). Items 4 to 6 are settled in `.agents/scratch/hz32-round-tests-2026-12-01.md`.
 
 ## Real faults found
 
@@ -147,27 +145,10 @@ reported here, not loosened; each stops on its item. Items 1 to 3 are diagnosed 
    allows 0.75 mm (MEASURED). Root cause: the reduction removes the loaded legs after a landing's
    speculative impulse marks the short ones carried. The proposed fix cures that cell and breaks
    others. The fault does not depend on the step, so the test is left red.
-4. **A moving face changes what a skidding round keeps.**
-   `ballistics::recording_tests::a_moving_face_decides_a_skid_in_its_own_frame`: with the face
-   moving 20 m/s along itself, the round grazes it again near its far edge (x 20.3 m, zero shock)
-   and ends at 633.8 m/s in the face's frame against 746.7 m/s at rest (MEASURED). The strike's
-   speed, way out and shock still match the resting face. Backlog sim-step-02's suggested fix
-   (assert the moving-frame invariant, not the bounce count) was tried. It hides nothing: the
-   end-velocity assertion still fails, so the count assertion stays as it was.
-5. **Relative rest is exact only by luck, and a near-rest round lodges in its carrier.**
-   `ballistics::recording_tests::relative_rest_still_discovers_a_separate_plate_in_the_same_tick`:
-   the fixture's round and carrier cancel exactly in f32 at 64 Hz only. At 32 Hz the round moves
-   1.2e-4 m/s against the carrier (2⁻¹³, one position ulp at 32 m per tick, DERIVED). The walk
-   reads that as a crossing that stops it, so the round rests in the carrier and the separate plate
-   5 m on is never met. Taking the carrier's velocity from `freeflight_step` itself did not restore
-   exact rest (tried, reverted). The law is discontinuous at exactly zero relative speed: exact rest
-   passes on, near-rest lodges. Backlog sim-step-33.
-6. **The volley replay no longer reaches its witness.**
-   `ballistics::contact_classes::a_volley_along_a_long_face_flies_out`: the volleys recorded at
-   64 Hz reach no membership disagreement at 32 Hz. Firing each heading from four muzzles set
-   back a quarter tick apart reached none either (tried, reverted). No march panics and the
-   volley still touches the hull: this is lost fixture reach, not an observed fault. Backlog
-   sim-step-01 (a cadence-independent witness) stays open.
+4. to 6. The three ballistics tests (`a_moving_face_decides_a_skid_in_its_own_frame`,
+   `relative_rest_still_discovers_a_separate_plate_in_the_same_tick`,
+   `a_volley_along_a_long_face_flies_out`) are settled by `lane/hz32-round-tests`, merged here:
+   `.agents/scratch/hz32-round-tests-2026-12-01.md`.
 
 Found and fixed: `SeenShots::CAP` (2,048) was sized for 100 catch-up ticks at 64 Hz. At 32 Hz the
 catch-up gate accepts 2,400 shots under the 30-player envelope (DERIVED), so a duplicate could have
@@ -175,7 +156,7 @@ been presented as a second shell. The cap is now derived from the owner (4,096).
 
 ## What could not be verified
 
-- The six items above.
+- Item 3 above.
 - Two live peers at different steps refusing each other. Only the fingerprint coupling test
   witnesses this; no paired run was made.
 - Hosted cost at 32 Hz. Fork F22's prices come from `.agents/scratch/hz32-passes-hosted-2026-12-01.md`,
@@ -306,25 +287,12 @@ After the merge, the full library suite at 32 × 6 gives 2,893 passed, 1 failed 
   coupled tick therefore delivered the clutch's 487 kN plus the stops' 321 kN, which is the 807 kN.
   The price and the clutch row agreed to 0.1 N (MEASURED). The instrument now reads
   `clutch_force_n`.
-- **Second fix: M was a sample statistic (class a: the share now has a derived bound).** With the
-  first fix in, one gear-2 sample left 2.625 N against M = 2.014 N.
-  - M is `share × J·ω_over/h·max(G/r)`. The share, 0.00000002, was a sample span (520 samples at
-    64 × 6) divided by the scale, labelled as if it were a bound.
-  - The residual is the rounding of the solved crank speed. For each sample it is bounded by
-    `J·k·ulp(ω)/(2h)`. MEASURED, every sample falls inside its own bound: 300 samples at 32 × 6, the
-    largest at 0.96 of it, and 560 at 64 × 6, the largest at 0.998. Over every admitted ω and k, the
-    worst case is 2⁻²⁴ of the scale.
-  - The old share was a third of that worst case. A run passed or failed by where its samples
-    happened to fall. The 32 Hz course put a gear-2 sample at ω = 257.09 rad/s, the top binade, at
-    0.85 of its own bound.
-  - The residual and M both scale as 1/h, so the step did not change their ratio. It changed which
-    samples fell.
-  - The share is now DERIVED: 2⁻²⁴ rounded upward to 0.00000006 (`driver.ron`; the design doc's
-    "The share is the rounding's bound"). M is 6.04 N at 32 × 6 and 12.08 N at 64 × 6.
-  - The pooled-span assertion that measured the old share is deleted. The span of a bounded residual
-    is a sample statistic, and the per-sample bound is the invariant.
-  - The Driver's upshift deadband grows from 2.01 N to 6.04 N at 32 × 6, against pulls of order
-    10⁵ N. The targeted transmission, Driver and drive-load tests pass.
+- **Second fix: M was a sample statistic (class a).** With the first fix in, one gear-2 sample
+  left 2.625 N against M = 2.014 N. The share is now the rounding's own bound, 0.00000006
+  (`driver.ron`). The derivation, the per-sample measurements and why the span share failed are in
+  `.agents/docs/design/track-model/architecture.md`, "The share is the rounding's bound". The
+  pooled-span assertion is deleted, because the span of a bounded residual is a sample statistic.
+  The Driver's upshift deadband grows from 2.01 N to 6.04 N at 32 × 6.
 - **Behind it: a cut under drive held nothing (class c): fixed, backlog sim-step-34 closed.**
   - **The fault.** Under drive nothing set the park latch while the pedal was held on the same
     ladder, and the one-way stop is off while shifting (`one_way: … && !shifting`). Through a cut

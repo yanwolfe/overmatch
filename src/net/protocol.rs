@@ -37,8 +37,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// replacement and departure derive from the admitted graph on each peer. The construction ledger
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
-/// history; the hull marks replicate whole. Every tick-stamped value counts ticks of
-/// [`SIM_STEP`]'s interval, 32 Hz.
+/// history; the hull marks replicate whole.
 pub const PROTOCOL_REV: u32 = 109;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
