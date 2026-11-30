@@ -265,6 +265,12 @@ not committed. After it, the full library suite at 32 × 6 gives 2,889 passed, 4
 ignored (MEASURED). The four failures are item 3 and items 4, 5 and 6, the ballistics tests another
 lane owns.
 
+Items 4, 5 and 6 are settled by that lane, `lane/hz32-round-tests`, which is merged here
+(`.agents/scratch/hz32-round-tests-2026-12-01.md`). It closes backlog sim-step-01 and 02 and
+rewrites 33. So the rows for sim-step-01 and 02 in the table above are superseded.
+After the merge, the full library suite at 32 × 6 gives 2,893 passed, 1 failed and 53 ignored
+(MEASURED). The one failure is item 3.
+
 ### 1. A pushed-out body does no work: class (a), fixed
 
 - **Invariant and who relies on it.** A body pushed out of overlap, held against a face or resting
@@ -370,9 +376,12 @@ lane owns.
     - **(i) The Driver's first verdict waits `MIN_SAMPLES` = 2 driven ticks** (`driver.rs:47`):
       62.5 ms at 32 Hz against 31.25 ms. The 5 → 3 cut therefore starts at 1.875 m/s against
       1.979 m/s (MEASURED, Δ 0.104).
-      - Classification (c): this is a sample count. That is the right unit for a statistic, since
-        a standard error needs two samples, and its latency follows the tick. No authored number is
-        owed to the step.
+      - Classification (c): a count, as decided. The constant's own label (`driver.rs:45-46`) gives
+        the reason: "the fewest driven ticks a reading spans, since one gives a mean but no sample
+        standard error". The module doc (`driver.rs:18-20`) adds that "a single-tick impulse must
+        not decide alone". Both are counts of observations, whatever their spacing. The label now
+        also says that it is not a duration and that the first reading's wait follows the step. No
+        authored number is owed to the step.
     - **(ii) The cut sheds more speed than steady deceleration accounts for:** 0.165 m/s more at
       32 Hz against 0.095 m/s at 64 Hz (MEASURED: the speed lost over the cut, less 0.137 m/s per
       31.25 ms of steady deceleration).
