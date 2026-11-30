@@ -284,7 +284,13 @@ struct FloorRetirement {
 
 /// The game's destruction model: no escaped piece falls forever. Independent bodies prepare
 /// their departures in parallel; ledger entries, carrier retirement and body removal commit
-/// together in entity order before collider snapshots can expose them to the next march.
+/// together in entity order.
+///
+/// Every law that reads a step's contacts sees the bodies that made them: the step's contact
+/// reading names a retiring piece's colliders, and a piece it struck is owed that side's material
+/// ([`crumble`]). So the commit follows the laws ([`sim_plugin`]), and a piece below the floor
+/// meets that tick's march and laws once more. It precedes the splits: a retiring piece the laws
+/// also split leaves no children, its chunks being dust here.
 fn retire_below_floor(
     map: Res<crate::map::MapManifest>,
     pieces: Query<
@@ -385,9 +391,14 @@ pub(crate) fn sim_plugin(app: &mut App) {
         )
         .add_systems(
             FixedPostUpdate,
-            (retire_below_floor, assert_tanks_above_floor)
+            (
+                assert_tanks_above_floor.before(crate::state::SimPhase::ColliderPoses),
+                // After the step too: a composition without the laws orders nothing by their sets.
+                retire_below_floor
+                    .after(crate::construction::breakage::LawSet)
+                    .before(crate::construction::breakage::SplitSet),
+            )
                 .after(PhysicsSystems::Writeback)
-                .before(crate::state::SimPhase::ColliderPoses)
                 .run_if(not(resource_exists::<crate::ClientReplica>)),
         );
 }

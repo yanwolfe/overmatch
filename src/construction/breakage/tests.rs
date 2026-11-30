@@ -2464,6 +2464,106 @@ fn a_released_part_lands_and_crumbles_into_bodies() {
     );
 }
 
+/// EVERY LAW THAT READS A STEP'S CONTACTS SEES THE BODIES THAT MADE THEM (the game's environment
+/// destruction, game state only), on the authority's shipped plugins and real Avian contacts: a
+/// loose group struck in the step that takes its partner below the play-area floor lands against
+/// that partner, which retires after the landing. The landing law relies on it: it reads each
+/// struck patch's far collider (`crumble::Contacts::other`) and holds a missing one a bug. A
+/// mutant that retires before [`LandingSet`] panics there; one that never retires keeps the
+/// partner. Fixture data: the speeds, the placement, the factor over the rest speed.
+#[test]
+fn a_group_struck_by_one_crossing_the_floor_lands_before_that_one_retires() {
+    /// The crossing group's fall, m/s.
+    const FALL: f32 = 2.0;
+    /// The struck group closes on it at this many of its own rest speeds.
+    const OVER_REST: f32 = 8.0;
+    let kind = column_construction();
+    let (mut app, _) = composed_kind(false, &kind);
+    crate::debris::crumble::sim_plugin(&mut app);
+    app.update(); // Bevy's first update has zero delta: no step.
+    let floor = (app.world().resource::<crate::map::MapManifest>())
+        .play_area
+        .floor_m();
+    let live = Live::new(&kind);
+    let chunks = &live.structure.chunks;
+    // By class: two chunks joined to each other and neither to the ground, the lower crossing.
+    let grounded = |c: usize| {
+        (live.structure.joints.iter()).any(|joint| joint.a == c && joint.b == Side::Ground)
+    };
+    let (crossing, struck) = (live.structure.joints.iter())
+        .find_map(|joint| match joint.b {
+            Side::Chunk(b) if !grounded(joint.a) && !grounded(b) => {
+                Some(if chunks[joint.a].centroid.y < chunks[b].centroid.y {
+                    (joint.a, b)
+                } else {
+                    (b, joint.a)
+                })
+            }
+            _ => None,
+        })
+        .expect("the fixture joins two chunks clear of the ground");
+    // Clear of the placed construction; the crossing group half a step's fall above the floor.
+    let root = Transform::from_xyz(
+        50.0,
+        floor + 0.5 * FALL * STEP - chunks[crossing].centroid.y,
+        0.0,
+    );
+    {
+        let world = app.world_mut();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, world);
+        for c in [crossing, struck] {
+            let launch = launch(&kind, &live.structure, &[c], &[]);
+            spawn_piece(&mut commands, &kind, (3, root), &[c], launch);
+        }
+        queue.apply(world);
+    }
+    let body = |app: &mut App, c: usize| {
+        (app.world_mut().query::<(Entity, &Piece)>())
+            .iter(app.world())
+            .find_map(|(entity, piece)| (piece.chunks == [c as u16]).then_some(entity))
+            .expect("each fixture chunk is one group")
+    };
+    let (crossing_body, struck_body) = (body(&mut app, crossing), body(&mut app, struck));
+    let rest = app
+        .world()
+        .get::<SleepThreshold>(struck_body)
+        .expect("a moving group's dynamic body carries its sleep threshold")
+        .linear
+        * app.world().resource::<PhysicsLengthUnit>().0;
+    let fall = Vec3::NEG_Y * FALL;
+    let onto = (chunks[crossing].centroid - chunks[struck].centroid).normalize();
+    (app.world_mut().entity_mut(crossing_body)).insert(LinearVelocity(fall));
+    (app.world_mut().entity_mut(struck_body))
+        .insert(LinearVelocity(fall + onto * OVER_REST * rest));
+    app.update();
+    let pair = [crossing_body, struck_body];
+    assert!(
+        (app.world().resource::<ContactTransfers>())
+            .solver_groups()
+            .flatten()
+            .any(|point| {
+                ([point.reference, point.other] == pair || [point.other, point.reference] == pair)
+                    && point.closing_speed > rest
+                    && point.impulse.dot(point.normal) != 0.0
+            }),
+        "the step struck the staying group against the crossing one"
+    );
+    assert!(
+        app.world().get_entity(struck_body).is_ok(),
+        "the struck group stays"
+    );
+    assert!(
+        app.world().get_entity(crossing_body).is_err(),
+        "the crossing group retired in the step it crossed"
+    );
+    assert!(
+        (app.world().resource::<Record>().entries.iter())
+            .any(|entry| entry.event == Event::Dust(crossing as u16)),
+        "its chunk is recorded as dust"
+    );
+}
+
 /// Splitting preserves the occupied collider mass, linear momentum, angular momentum and
 /// kinetic energy of the parent's rigid velocity field. No split may manufacture a launch.
 #[test]
