@@ -3187,8 +3187,9 @@ pub(crate) struct BeltSet;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct SplitSet;
 
-/// Inside [`LawSet`], after the deposits and before the refit: the step's contacts still name
-/// live colliders here, since the refit despawns the ones a deposit retired.
+/// Inside [`LawSet`], after the deposits: the step's contacts still name live colliders here. No
+/// system despawns a collider between the physics step and this set; the refit, the splits and
+/// the floor retirement (`debris::retire_below_floor`) follow it.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct LandingSet;
 
