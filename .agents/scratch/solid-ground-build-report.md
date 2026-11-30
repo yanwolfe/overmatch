@@ -81,8 +81,9 @@ The same probe and drives after fix round two, one manifold per buried triangle 
 | retirement warnings, panics | 0, 0 | 0, 0 |
 
 Each drive's world parts differently, so the two tables compare one drive each, not the laws. The
-grouping can only change a pair holding two buried triangles of one plane; pairs pushed past four
-went from 26 and 1 to 3 and 4, inside the drive-to-drive spread.
+deleted grouping by plane could only change a pair holding two buried triangles of one plane;
+pairs pushed past four went from 26 and 1 to 3 and 4, inside the drive-to-drive spread. Avian
+matches no warm start in a pair of more than four manifolds, which is why these rows are counted.
 
 ### Drive-bed digest
 
@@ -145,13 +146,11 @@ rise is what a free fall of 0.19 m gives (DERIVED, v²/2g). No piece was seen th
 1. **The drive-bed digest moved.** The cause is the ring's float arithmetic; see Measurements.
    After both fix rounds its three digests still equal the code commit's (`69e64e80`) bit for bit:
    no body is buried in the bed, so no change to the law can reach it.
-2. **No triangle owns a shared corner (fix round two).** Each buried triangle gives its whole
-   closed clip in a manifold of its own, so a corner neighbours share is a point of each, as at a
-   crease and as parry's per-triangle manifolds are. Both earlier ownership rules are gone. Under
-   bit-equal normals, the level field gave one corner, (0, −0.9, −0.62), from two triangles
-   (MEASURED, round one), because the rounded normals differ from cell to cell. Under the exact
-   sample plane, the structure turned on whether f32 samples were exactly coplanar, and the owner
-   changed as the lowest-id buried triangle did.
+2. **No triangle owns a shared corner (fix round two; the rule is the module doc's).** Both
+   earlier ownership rules are gone. Under bit-equal normals, the level field gave one corner,
+   (0, −0.9, −0.62), from two triangles (MEASURED, round one), because the rounded normals differ
+   from cell to cell. Under the exact sample plane, the structure turned on whether f32 samples
+   were exactly coplanar, and the owner changed as the lowest-id buried triangle did.
 3. **The sloped fixture is 0.08 m/m again.** Round one's 0.0625 served the exact-plane rule only.
 4. **Tests 5, 6 and 8 keep their box awake.** With sleep on, the box under the ridge came out,
    rocked on the ridge and slept mid-rock, 1.7 cm over the facets with ω = 0.32 rad/s (MEASURED).

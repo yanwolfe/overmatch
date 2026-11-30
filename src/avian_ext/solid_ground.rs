@@ -23,13 +23,16 @@
 //! - T is buried when a corner's depth is negative. Its points are its corners whose depth is
 //!   within the query's reach, in a manifold of its own after parry's, in the field's walk order,
 //!   each anchored at its corner and at the foot of its depth on T's plane, along T's face normal
-//!   (up).
-//!   A corner on an edge or a vertex that buried triangles share is a point of each, as parry's own
-//!   manifolds are per triangle: the solver's passes share the push between them.
+//!   (up). A corner on an edge or a vertex that buried triangles share is a point of each one the
+//!   field's walk visits, as parry's own manifolds are per triangle, and the solver's passes share
+//!   the push between them. The walk's range is half-open, so it skips a triangle the body meets
+//!   only at its bit-exact plan extreme; the visited side still gives the corner.
 //! - Every point's feature ids carry [`SUPPLEMENT`]: the terrain side is T's face, the body side its
 //!   corner's feature (vertex v; edge e crossing T's edge k as 3e + k; T's vertex w under face f as
 //!   N + 3f + w, N the body's vertex count). Unique in the pair in either order, so a point's warm
-//!   start follows it and no other (`contact_match`).
+//!   start follows it and no other (`contact_match`) where Avian matches: it skips a pair of more
+//!   than four manifolds, which one manifold per buried triangle can make, and every point of such a
+//!   pair starts cold.
 //!
 //! The depth is to T's own plane, not the solid's least way out: at a ridge each plane lies on or
 //! over the surface near it, and at a valley the solver's repeated passes reach the air between the
@@ -465,7 +468,7 @@ impl Facet {
                 });
                 over.then(|| lift(len, |k| point(ring[k]), node).map(|y| (f, y)))?
             }) else {
-                continue; // Outside the body's plan.
+                continue; // Outside the body's plan, or under faces with no area in plan there.
             };
             let code = hull.vertex_count() + 3 * f + w as u32;
             let feature = PackedFeatureId::vertex(code | SUPPLEMENT);

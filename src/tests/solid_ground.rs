@@ -14,7 +14,8 @@ use crate::terrain_grid::{FIXTURE_FLOOR_M, HeightGrid, heightfield_collider};
 
 /// Resolution: agreement between a reported point and the geometry, m: far over f32 rounding at
 /// these sizes (about 1e-6 m, DERIVED: a few operations on coordinates of metres at 1.2e-7
-/// relative) and far under every depth the fixtures use.
+/// relative) and far under every depth the fixtures use. Also the separation floor under which
+/// two points of one triangle count as one corner given twice ([`distinct`]).
 const AGREE_M: f32 = 1e-4;
 /// Resolution: the gap between a body resting on the ground and the surface, m, either way: over
 /// a resting contact's overlap (millimetres at these masses and the shipped step) and far under
@@ -38,7 +39,10 @@ const REACH_M: f32 = 0.05;
 /// Fixture: how far the highest point of a buried body lies under the ground, m: past `REACH_M`,
 /// so parry answers no triangle.
 const BURIED_M: f32 = 0.5;
-/// Fixture: the box's turns: level, yawed, on an edge, on a vertex.
+/// Fixture: the box's turns: level, yawed, on an edge, on a vertex. On a vertex, the box's +z face
+/// is lower and its two long edges (the law's edges 2 and 3) cross one triangle through T's edges
+/// k + 1 and k: test 1's only witness of a crossing id that leaves its hull edge unscaled (`e + k`
+/// makes the two one; MEASURED, by flipping it, for both boxes and both rises).
 fn turns() -> [Quat; 4] {
     [
         Quat::IDENTITY,
@@ -177,11 +181,11 @@ fn distinct(manifolds: &[ContactManifold], what: &str) {
 /// triangle's plane, along the plane's upward normal, at every corner of its lower faces over the
 /// ground, at the grid node under it and where its lower edge crosses a grid line, each point's
 /// two ends on the box's surface and on the ground; each side of a crease holds its own point; a
-/// box corner standing on a grid node is one point of each triangle there; and the answer is
-/// [`distinct`]. Fails for a depth taken to a sample, a normal taken from the body, a lower corner,
-/// a node or a crossing dropped, a corner lifted off its face, a node given again under the box
-/// corner standing on it, or a body-side id that drops a crossing's triangle edge, scales it with
-/// the hull edge, or drops a node's index in its triangle.
+/// box corner standing on a grid node holds a point, at most one in any triangle's manifold; and
+/// the answer is [`distinct`]. Fails for a depth taken to a sample, a normal taken from the body, a
+/// lower corner, a node or a crossing dropped, a corner lifted off its face, a node given again
+/// under the box corner standing on it, a crossing id that drops its triangle edge (`3e`) or leaves
+/// its hull edge unscaled (`e + k`), or a node id that drops its index in the triangle (`N + 3f`).
 #[test]
 fn a_buried_box_is_held_at_its_depth_under_each_triangle_along_its_normal() {
     for half in [HALF, WIDE] {
@@ -354,13 +358,9 @@ fn the_answer_follows_pair_order_pose_scale_and_hull() {
                 Ids::Equal,
                 &what,
             );
-            same(
-                &sourced(ground, (&hull, at, turn)),
-                &answer,
-                1.0,
-                Ids::Own,
-                &what,
-            );
+            let of_hull = sourced(ground, (&hull, at, turn));
+            distinct(&of_hull, &what);
+            same(&of_hull, &answer, 1.0, Ids::Own, &what);
             let posed = sourced(
                 (&field, offset, yaw),
                 (&body, offset + yaw * at, yaw * turn),
