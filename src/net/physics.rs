@@ -47,27 +47,12 @@ pub(crate) fn extensions(app: &mut App) {
     .add_plugins(crate::avian_ext::plugin);
 }
 
-/// Load gates certify the owner's solver interval. Finer subdivisions preserve that
-/// certificate; another outer step or a coarser solver invalidates it before simulation.
-fn certify_step(
-    time: Res<Time<Fixed>>,
-    physics: Res<Time<avian3d::prelude::Physics>>,
-    substeps: Res<avian3d::prelude::SubstepCount>,
-) {
-    use avian3d::prelude::PhysicsTime;
+/// Every composition uses the simulation owner's fixed timestep, including after startup.
+fn certify_step(time: Res<Time<Fixed>>) {
     assert_eq!(
         time.timestep(),
         crate::sim_tick::SIM_STEP.timestep,
         "composition Time<Fixed> must equal SIM_STEP.timestep; install the shared physics seam"
-    );
-    assert_eq!(
-        physics.relative_speed_f64(),
-        1.0,
-        "composition Time<Physics> speed must be unity; use Time<Virtual> for slow motion so SIM_STEP stays the certified interval"
-    );
-    assert!(
-        substeps.0 >= crate::sim_tick::SIM_STEP.substeps.get(),
-        "composition SubstepCount must be at least SIM_STEP.substeps; increase solver subdivision before play"
     );
 }
 
@@ -147,9 +132,6 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(Time::<Fixed>::from_duration(
             crate::sim_tick::SIM_STEP.timestep * 2,
-        ))
-        .insert_resource(avian3d::prelude::SubstepCount(
-            crate::sim_tick::SIM_STEP.substeps.get() - 1,
         ));
         app.add_plugins((
             MinimalPlugins,
@@ -162,51 +144,27 @@ mod tests {
         app
     }
 
-    /// The drivetrain load certificate protects every physics composition, including a
-    /// resource changed after startup. Finer integration retains the certificate.
+    /// A composition changing the fixed step must refuse before physics reads it.
     #[test]
-    fn the_shared_composition_refuses_invalid_steps_before_simulating() {
-        use crate::sim_tick::SIM_STEP;
-        use avian3d::prelude::SubstepCount;
+    fn the_shared_composition_refuses_another_fixed_step_before_simulating() {
         for after_startup in [false, true] {
-            for invalid in 0..3 {
-                let mut app = composed();
-                if after_startup {
-                    app.update();
-                }
-                if invalid == 1 {
-                    app.world_mut()
-                        .resource_mut::<Time<Fixed>>()
-                        .set_timestep(SIM_STEP.timestep * 2);
-                } else if invalid == 0 {
-                    app.insert_resource(SubstepCount(SIM_STEP.substeps.get() - 1));
-                } else {
-                    use avian3d::prelude::PhysicsTime;
-                    app.world_mut()
-                        .resource_mut::<Time<avian3d::prelude::Physics>>()
-                        .set_relative_speed(2.0);
-                }
-                app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(1));
-                let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update()))
-                    .expect_err("the composition must refuse before physics");
-                let message = panic
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| panic.downcast_ref::<&str>().copied())
-                    .expect("composition guards panic with a diagnostic");
-                let guard = [
-                    "composition SubstepCount",
-                    "composition Time<Fixed>",
-                    "composition Time<Physics> speed",
-                ][invalid];
-                assert!(message.contains(guard), "{message}");
+            let mut app = composed();
+            if after_startup {
+                app.update();
             }
+            app.world_mut()
+                .resource_mut::<Time<Fixed>>()
+                .set_timestep(crate::sim_tick::SIM_STEP.timestep * 2);
+            app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(1));
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update()))
+                .expect_err("the composition must refuse before physics");
+            let message = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .expect("composition guards panic with a diagnostic");
+            assert!(message.contains("composition Time<Fixed>"), "{message}");
         }
-        let mut app = composed();
-        app.insert_resource(SubstepCount(SIM_STEP.substeps.get() + 1));
-        app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(1));
-        app.update();
-        app.update();
     }
 
     /// A recycled pair bypasses the belt filter and its wake. Every shared physics root must

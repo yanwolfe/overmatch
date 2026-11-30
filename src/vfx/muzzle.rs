@@ -880,12 +880,12 @@ mod tests {
 
     /// FIXTURE DATA: a slow single-shot cycle and a rapid belt; no weapon identity is a rule.
     const SLOW: FireCycle = FireCycle::Single {
-        reload: TickSpan::duration(std::time::Duration::from_micros(1_000_000)),
+        reload: TickSpan::duration(std::time::Duration::from_secs(1)),
     };
     const BELT: FireCycle = FireCycle::Automatic {
         cyclic: TickSpan::duration(std::time::Duration::from_millis(80)),
         belt_size: 100,
-        swap: TickSpan::duration(std::time::Duration::from_micros(1_000_000)),
+        swap: TickSpan::duration(std::time::Duration::from_secs(1)),
         tracer_every: 1,
     };
 

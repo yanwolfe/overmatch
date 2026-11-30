@@ -60,8 +60,6 @@ pub(crate) fn ground() -> crate::ground_field::ContactGround {
     }
 }
 
-const DT: f32 = crate::sim_tick::SIM_STEP.dt();
-
 /// Fixture: what a drivetrain's contacts grip with and its belts' reflected inertia (kg).
 #[derive(Clone)]
 pub(crate) struct FixtureConstruction {
@@ -89,8 +87,33 @@ pub(crate) fn construction(params: &FixtureConstruction) -> DriveConstruction {
     DriveConstruction::new(params.grip, params.inertia)
 }
 
-/// One Driver decision and the shipped physics clock's substep sequence.
 pub(crate) fn step(
+    fp: &FixtureConstruction,
+    tp: &TransmissionParams,
+    state: &mut TransmissionState,
+    input: &TransmissionInput,
+) -> TransmissionReport {
+    let fp = construction(fp);
+    let orders = super::transmission::prepare_orders(&fp, tp, state, input);
+    let mut mechanical = super::transmission::DriveState {
+        transmission: *state,
+        speeds: input.speeds,
+        phases: [0.0; 2],
+    };
+    let report = super::transmission::advance(
+        &fp,
+        tp,
+        &mut mechanical,
+        &orders,
+        &mut super::block::WarmStart::default(),
+        input.dt,
+    );
+    *state = mechanical.transmission;
+    report
+}
+
+/// One Driver decision and the physics clock's substep call sequence, for tick-level invariants.
+pub(crate) fn substep_tick(
     fp: &FixtureConstruction,
     tp: &TransmissionParams,
     state: &mut TransmissionState,
@@ -108,8 +131,9 @@ pub(crate) fn step(
         input,
     );
     let count = app_substeps();
-    assert_eq!(input.dt, DT, "tick fixtures use the shipped clock");
-    let h = crate::sim_tick::SIM_STEP.solver_interval().as_secs_f32();
+    let h = std::time::Duration::from_secs_f32(input.dt)
+        .div_f64(f64::from(count))
+        .as_secs_f32();
     for _ in 0..count {
         tick.advance(&fp, tp, h);
     }
@@ -355,7 +379,7 @@ pub(crate) fn input(
         // Fixture: the Driver has felt nothing, so it neither chooses a gear nor engages one from
         // rest; a launch reads `felt_at_rest`, Driver policy `driver_input`.
         sensed: None,
-        dt: DT,
+        dt: crate::sim_tick::SIM_STEP.dt(),
     }
 }
 

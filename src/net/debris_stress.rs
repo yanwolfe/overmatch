@@ -1014,7 +1014,7 @@ mod tests {
             .get_ref::<DebrisPose>()
             .expect("carrier")
             .last_changed();
-        for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
+        for _ in 0..crate::sim_tick::seconds(1) {
             app.update();
         }
         assert!(app.world().get::<Frozen>(piece).is_some(), "still frozen");

@@ -71,7 +71,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from trace_timing import positive
+from trace_timing import duration_ticks, fixed_step
 
 import numpy as np
 
@@ -121,7 +121,7 @@ def load_run(path: Path):
         raise ValueError(f"{path}: no meta row")
     if meta.get("schema") != 3:
         raise ValueError(f"{path}: expected schema 3, got {meta.get('schema')}")
-    positive(None if meta is None else meta.get("fixed_dt"), "fixed_dt")
+    fixed_step(meta, path)
     if not rows:
         raise ValueError(f"{path}: no k rows")
 
@@ -267,7 +267,7 @@ def course_exit_tick(run):
     terrain, after which the capture is falling/wedged geometry, not steering.
     Single-tick washboard hops never sustain exit_span consecutive ticks.
     """
-    exit_span = math.ceil(EXIT_SPAN_S / run["meta"]["fixed_dt"])
+    exit_span = duration_ticks(EXIT_SPAN_S, run["meta"])
     weight = run["meta"]["weight"]
     bad = (run["sup"] < EXIT_SUPPORT_FRACTION * weight) | (run["ncontacts"].min(axis=1) == 0)
     runlen = 0
@@ -281,7 +281,7 @@ def course_exit_tick(run):
 def settled_window(run, exit_tick):
     """Index range [start, stop) of the settled, on-course first command phase."""
     meta = run["meta"]
-    start = meta["warmup"] + math.ceil(SETTLE_S / meta["fixed_dt"])
+    start = meta["warmup"] + duration_ticks(SETTLE_S, meta)
     stop = min(meta["t2"], meta["warmup"] + meta["ticks"], run["n"], exit_tick)
     return int(start), int(stop)
 
@@ -289,7 +289,7 @@ def settled_window(run, exit_tick):
 def check_contact_validity(run, gates, start, stop):
     nc = run["ncontacts"][start:stop]
     frac = float(np.mean(np.all(nc >= 1, axis=1))) if len(nc) else 0.0
-    ok = frac >= CONTACT_FRACTION and (stop - start) >= math.ceil(MIN_WINDOW_S / run["meta"]["fixed_dt"])
+    ok = frac >= CONTACT_FRACTION and (stop - start) >= duration_ticks(MIN_WINDOW_S, run["meta"])
     gates["contacts"] = {
         "pass": bool(ok),
         "value": {"both_sides_fraction": frac, "window_ticks": stop - start},
@@ -399,7 +399,7 @@ def check_turn(run, gates, start, stop):
 
 def check_slalom(run, gates, start, stop, exit_tick):
     meta = run["meta"]
-    settle = math.ceil(SETTLE_S / meta["fixed_dt"])
+    settle = duration_ticks(SETTLE_S, meta)
     steer, steer2 = meta["steer"], meta["steer2"]
     t2, end = int(meta["t2"]), min(run["n"], int(exit_tick))
 
@@ -427,7 +427,7 @@ def check_slalom(run, gates, start, stop, exit_tick):
     # apart: phase 1 starts from rest (spin-up) and the two halves sweep
     # different headings across the washboard.
     half = min(t2 - start, end - (t2 + settle))
-    if half < math.ceil(MIN_WINDOW_S / meta["fixed_dt"]):
+    if half < duration_ticks(MIN_WINDOW_S, meta):
         gate(gates, "slalom_net_heading", False, {"error": f"phase pairing too short ({half} ticks)"})
         return
     yaw = np.unwrap(run["yaw"])

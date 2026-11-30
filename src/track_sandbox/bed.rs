@@ -258,25 +258,25 @@ fn report(label: &str, run: &Run, from: usize) {
 #[test]
 #[ignore = "a measurement bed, run on demand"]
 fn friction_bed() {
-    const WARMUP: usize = crate::sim_tick::ticks(std::time::Duration::from_secs(3)) as usize;
+    const WARMUP: usize = crate::sim_tick::seconds(3) as usize;
     let flat = run(
         "pose=runway,warmup_s=3,duration_s=10,throttle=1.0,out=/dev/null",
-        WARMUP + crate::sim_tick::ticks(std::time::Duration::from_secs(10)) as usize,
+        WARMUP + crate::sim_tick::seconds(10) as usize,
     );
     report("flat runway, full throttle", &flat, WARMUP);
     let pile = run(
         "x=-13,z=1,warmup_s=3,duration_s=10,throttle=0.3,switch_at_s=7,throttle2=0.0,out=/dev/null",
-        WARMUP + crate::sim_tick::ticks(std::time::Duration::from_secs(10)) as usize,
+        WARMUP + crate::sim_tick::seconds(10) as usize,
     );
     report("rubble pile, 0.3 throttle 4 s then none", &pile, WARMUP);
     report(
         "rubble pile, at rest on it, the last 3 s",
         &pile,
-        WARMUP + crate::sim_tick::ticks(std::time::Duration::from_secs(7)) as usize,
+        WARMUP + crate::sim_tick::seconds(7) as usize,
     );
     let wall = run(
         "x=-18,z=1,warmup_s=3,duration_s=10,throttle=1.0,out=/dev/null",
-        WARMUP + crate::sim_tick::ticks(std::time::Duration::from_secs(10)) as usize,
+        WARMUP + crate::sim_tick::seconds(10) as usize,
     );
     report("standing wall, full throttle nose-first", &wall, WARMUP);
 }

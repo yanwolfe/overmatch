@@ -844,7 +844,7 @@ mod tests {
         world.get_mut::<TankServos>(root).unwrap().states[0] =
             ServoState::test_new(PI - 0.05, PI - 0.05, 0.5);
         let mut last = PI - 0.05;
-        for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
+        for _ in 0..crate::sim_tick::seconds(1) {
             let current = tick_servo(&mut world, root, servo).current;
             assert!(current >= last, "{current} folded back from {last}");
             last = current;

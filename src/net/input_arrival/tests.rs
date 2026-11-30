@@ -1161,7 +1161,9 @@ fn combat_release_sends_the_first_scripted_click_over_udp() {
                 secondary: false,
             },
             fire_tick: 0,
-            fire_interval: 2,
+            fire_interval: super::super::harness::FireInterval::Every(
+                std::num::NonZeroU32::new(2).unwrap(),
+            ),
             ticks: Some(2),
             ..default()
         }))

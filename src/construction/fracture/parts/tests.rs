@@ -1340,7 +1340,7 @@ fn settle(
     loads: impl Fn(&crate::construction::breakage::Live) -> Vec<Load>,
 ) -> (usize, BTreeMap<String, usize>, Vec<usize>) {
     let (mut causes, mut released) = (BTreeMap::new(), Vec::new());
-    for t in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(4)) {
+    for t in 0..crate::sim_tick::seconds(4) {
         let changes = crate::construction::breakage::run_laws(
             element_of,
             live,

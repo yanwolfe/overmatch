@@ -624,10 +624,8 @@ impl TransmissionParams {
     /// force capacities overflow/underflow. Refuse those coupled outputs before publication.
     fn check_derived(&self, belt_inertia: f32) -> Result<(), BevyError> {
         // Resolution: dt*max|dT/domega|/J <= 1 keeps a falling torque branch from reversing
-        // a crank-speed perturbation in one explicit interval. `prepare_surface_speeds`
-        // calls `DriveTick::prepare_contact` and `prepare_advance` with Time<Substeps>'s
-        // interval, for awake and resting drivetrains. The shared physics seam refuses
-        // coarser subdivisions than the interval certified here. Fuel cut makes each span quadratic;
+        // a crank-speed perturbation in one explicit interval. Certifying one whole tick
+        // admits every subdivision without tying construction to a particular substep count. Fuel cut makes each span quadratic;
         // its derivative is linear, so the largest magnitude occurs at a span endpoint.
         let slope = self
             .torque_spans()
@@ -650,10 +648,9 @@ impl TransmissionParams {
         let loss_cut_slope = f64::from(engine_drag(self, cut_end * RPM_TO_RAD).abs())
             / f64::from(engine_control().governor_cut_rpm.value);
         let minimum_inertia = ((slope + loss_cut_slope).max(idle_slope) + drag_slope)
-            * crate::sim_tick::SIM_STEP.solver_interval().as_secs_f64()
-            / f64::from(RPM_TO_RAD);
+            / (f64::from(1.0 / crate::sim_tick::SIM_STEP.dt()) * f64::from(RPM_TO_RAD));
         if !minimum_inertia.is_finite() || f64::from(self.engine_inertia) < minimum_inertia {
-            return Err("engine.inertia_kgm2 / torque_curve: solver-substep torque slope is unresolved (torque_curve with governor_cut_rpm, idle_catch_droop_rpm and motoring drag); correct the curve or crank inertia from construction data, widen the named assets/driving/engine.ron control widths, or increase solver tick resolution".into());
+            return Err("engine.inertia_kgm2 / torque_curve: fixed-tick torque slope is unresolved (torque_curve with governor_cut_rpm, idle_catch_droop_rpm and motoring drag); correct the curve or crank inertia from construction data, widen the named assets/driving/engine.ron control widths, or increase solver tick resolution".into());
         }
         let fail = |field: &str| {
             BevyError::from(format!(
@@ -680,10 +677,9 @@ impl TransmissionParams {
                 return Err(fail("steering curvature"));
             }
         }
-        // Full net torque bounds positive crank acceleration; a free solver interval can add T_peak*h/J.
+        // Full net torque bounds positive crank acceleration; a free tick can add T_peak*dt/J.
         let free_bound = (self.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
-            + self.peak_torque_nm / self.engine_inertia
-                * crate::sim_tick::SIM_STEP.solver_interval().as_secs_f32();
+            + self.peak_torque_nm / self.engine_inertia / (1.0 / crate::sim_tick::SIM_STEP.dt());
         let energy_bound = 0.5 * self.engine_inertia * free_bound * free_bound;
         if !energy_bound.is_finite() || energy_bound <= 0.0 {
             return Err(fail(
@@ -1623,7 +1619,8 @@ fn coupling_budget(
 ) -> CouplingBudget {
     let inp = &controls.input;
     let dt = f64::from(inp.dt);
-    let crank_free = free_crank_speed(tp, st.omega_e, tau_free, inp.dt);
+    let crank_free =
+        f64::from(st.omega_e) + f64::from(tau_free) * dt / f64::from(tp.engine_inertia);
     let floor = if st.launch != LaunchState::Locked && controls.propulsive >= dead() {
         tp.launch_omega(controls.propulsive)
     } else {
@@ -1693,9 +1690,9 @@ fn prepare_rows(
         steering_capacity,
     } = coupling_budget(tp, st, controls, tau_free);
     let mut speeds = vec![Speed {
-        value: free_crank_speed(tp, st.omega_e, tau_free, inp.dt),
+        value: f64::from(st.omega_e),
         inertia: f64::from(tp.engine_inertia),
-        free_impulse: 0.0,
+        free_impulse: f64::from(tau_free) * dt,
     }];
     for i in 0..2 {
         let inertia = f64::from(fp.belt_inertia) + f64::from(inp.reaction_slopes[i]) * dt;
@@ -2081,14 +2078,6 @@ fn update_steer_detent(st: &mut TransmissionState, steer: f32) {
     } else {
         u8::from(a >= feel.wide_on.0)
     };
-}
-
-/// Negative free torque is construction drag; it cannot reverse a forward crank. Applying its
-/// stop in speed coordinates keeps the rounded f32 torque from leaving a negative residual.
-/// Coupling impulses are applied afterwards and may back-drive the crank in either direction.
-fn free_crank_speed(tp: &TransmissionParams, omega: f32, torque: f32, dt: f32) -> f64 {
-    let free = f64::from(omega) + f64::from(torque) * f64::from(dt) / f64::from(tp.engine_inertia);
-    if omega >= 0.0 { free.max(0.0) } else { free }
 }
 
 /// Construction drag alone cannot reverse a free crank within one tick; clutch work may

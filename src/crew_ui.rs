@@ -653,11 +653,11 @@ mod tests {
     const AUTO: FireCycle = FireCycle::Automatic {
         cyclic: crate::sim_tick::TickSpan::duration(std::time::Duration::from_millis(80)),
         belt_size: 150,
-        swap: crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(3_500_000)),
+        swap: crate::sim_tick::TickSpan::duration(std::time::Duration::from_millis(3500)),
         tracer_every: 5,
     };
     const SINGLE: FireCycle = FireCycle::Single {
-        reload: crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(3_000_000)),
+        reload: crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(3)),
     };
 
     /// The crew-gate/no-fire state wins over every timer readout, in BOTH fire modes: a weapon that

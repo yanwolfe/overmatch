@@ -2199,7 +2199,7 @@ mod tests {
             };
             let mut elems = GripElements::for_stations(input.count, 3);
             let (mut reaction, mut push, mut load, mut tilted) = (0.0, Vec3::ZERO, 0.0, 0);
-            for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
+            for _ in 0..crate::sim_tick::seconds(1) {
                 let report = contact_side(
                     &input,
                     state,
@@ -2814,7 +2814,7 @@ mod tests {
             let mut peak = 0.0_f32;
             let mut reverse = 0.0_f32;
             let mut mass = 0.0;
-            for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(20)) {
+            for tick in 0..crate::sim_tick::seconds(20) {
                 let report = if sideways {
                     let points = spring_pad(0.02);
                     contact_side(
@@ -2852,7 +2852,7 @@ mod tests {
                         }
                     })
                     .sum();
-                if !sideways || tick >= crate::sim_tick::ticks(std::time::Duration::from_secs(2)) {
+                if !sideways || tick >= crate::sim_tick::seconds(2) {
                     velocity += force / mass * DT;
                 }
                 distance += velocity * DT;
@@ -2888,8 +2888,8 @@ mod tests {
         let k = super::super::drive_fixture::ground().shear_length_m;
         let initial = Vec3::X * k * grip_law().breakaway_share.value / 2.0;
         let mut state = initial;
-        // FIXTURE: 1 mm/s alternating slip, 64 Hz, 60 simulated seconds.
-        for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(60)) {
+        // FIXTURE: 1 mm/s alternating slip at the simulation step for 60 s.
+        for tick in 0..crate::sim_tick::seconds(60) {
             let slip = Vec3::X * if tick % 2 == 0 { 0.001 } else { -0.001 };
             state = advance_element_strain(state, slip, DT, k).0;
         }
@@ -2953,7 +2953,7 @@ mod tests {
             let mut elements = GripElements::for_stations(50, 3);
             let mut moment = 0.0;
             let mut samples = 0;
-            for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(20)) {
+            for tick in 0..crate::sim_tick::seconds(20) {
                 let report = contact_side(
                     &SideInput {
                         loop_pts: &points,
@@ -2972,7 +2972,7 @@ mod tests {
                     &mut elements,
                 );
                 state.phase += f64::from(state.speed * DT);
-                if tick >= crate::sim_tick::ticks(std::time::Duration::from_secs(15)) {
+                if tick >= crate::sim_tick::seconds(15) {
                     samples += 1;
                     moment -= report
                         .contacts
@@ -3018,7 +3018,7 @@ mod tests {
                 };
                 let mut elements = GripElements::for_stations(input.count, 3);
                 let mut report = SideReport::default();
-                for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(4)) {
+                for _ in 0..crate::sim_tick::seconds(4) {
                     report = contact_side(
                         &input,
                         SideState::default(),
@@ -3114,7 +3114,7 @@ mod tests {
                         0.0_f32,
                     );
                     let mut late_speed = 0.0_f32;
-                    for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(60)) {
+                    for tick in 0..crate::sim_tick::seconds(60) {
                         let report = contact_side(
                             &input,
                             SideState::default(),
@@ -3129,7 +3129,7 @@ mod tests {
                         let resistance: f32 = report.apps.iter().map(|a| a.force.x).sum();
                         velocity += (pull + resistance) / mass * dt;
                         distance += velocity * dt;
-                        if tick >= crate::sim_tick::ticks(std::time::Duration::from_secs(59)) {
+                        if tick >= crate::sim_tick::seconds(59) {
                             late_distance += velocity * dt;
                             late_speed = late_speed.max(velocity.abs());
                         }
@@ -3366,7 +3366,7 @@ mod tests {
             let mut elements = GripElements::for_stations(input.count, 3);
             let kick = 0.1 * (mu * super::super::derive::G * shear).sqrt();
             let (mut velocity, mut mass, mut history) = (kick, 0.0, Vec::new());
-            for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
+            for tick in 0..crate::sim_tick::seconds(1) {
                 let report = contact_side(
                     &input,
                     SideState::default(),

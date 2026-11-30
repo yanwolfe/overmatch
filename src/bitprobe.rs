@@ -34,22 +34,20 @@ use crate::world::TerrainMap;
 
 const MAGIC: &[u8; 8] = b"OMBP\x01\r\n\0";
 const FORMAT_VERSION: u32 = 1;
-/// Resolution: fixed sampling rate bounds the probe's integration step independently of wall time.
 const TICK_HZ: f64 = 1.0 / crate::sim_tick::SIM_STEP.dt_f64();
 // Diagnostic scenario tastes stay inline because bitprobe has no scenario data owner.
-/// Taste: driving-probe coverage, through release after both steering holds
-/// (DERIVED: 48 s at TICK_HZ).
-const TICK_COUNT: u32 = crate::sim_tick::ticks(Duration::from_secs(48));
+/// Taste: driving-probe coverage through release after both steering holds.
+const TICK_COUNT: u32 = crate::sim_tick::seconds(48);
 
 // Taste: driving-probe phase durations, chosen to exercise settle, ramp, climb, cruise and
 // both steering holds. DERIVED end ticks at TICK_HZ from successive durations 2, 2, 24, 8, 4, 4 s;
 // the remaining 4 s release steering. These are authored stimulus, never physical-law parameters.
-const SETTLE_END: u32 = crate::sim_tick::ticks(Duration::from_secs(2));
-const RAMP_END: u32 = crate::sim_tick::ticks(Duration::from_secs(4));
-const CLIMB_END: u32 = crate::sim_tick::ticks(Duration::from_secs(28));
-const CRUISE_END: u32 = crate::sim_tick::ticks(Duration::from_secs(36));
-const WIDE_END: u32 = crate::sim_tick::ticks(Duration::from_secs(40));
-const TIGHT_END: u32 = crate::sim_tick::ticks(Duration::from_secs(44));
+const SETTLE_END: u32 = crate::sim_tick::seconds(2);
+const RAMP_END: u32 = crate::sim_tick::seconds(4);
+const CLIMB_END: u32 = crate::sim_tick::seconds(28);
+const CRUISE_END: u32 = crate::sim_tick::seconds(36);
+const WIDE_END: u32 = crate::sim_tick::seconds(40);
+const TIGHT_END: u32 = crate::sim_tick::seconds(44);
 
 /// Taste: diagnostic placement in world metres, with a drop above the flat slab to exercise settling.
 const SPAWN_TRANSLATION: Vec3 = Vec3::new(100.0, 2.0, 100.0);

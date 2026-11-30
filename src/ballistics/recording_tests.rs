@@ -24,6 +24,8 @@ use crate::tank::Rig;
 const TICK: Duration = crate::sim_tick::SIM_STEP.timestep;
 /// Fixture muzzle speed (m/s).
 const SPEED: f32 = 800.0;
+/// DERIVED: fixture flight distance in one simulation tick (m).
+const TICK_DISTANCE: f32 = SPEED * TICK.as_secs_f32();
 /// Reference-mm per metre: steel, and a box's soft substance (fixture data).
 const STEEL: f32 = 1000.0;
 const SOFT: f32 = 10.0;
@@ -555,7 +557,7 @@ fn a_shared_crossing_opens_each_tank_when_the_round_reaches_it() {
     settle(&mut app);
     fire(
         &mut app,
-        Vec3::new(0.0, 0.0, 2.0 * SPEED * TICK.as_secs_f32() + 0.5),
+        Vec3::new(0.0, 0.0, 2.0 * TICK_DISTANCE + 0.5),
         FireMechanism::Single,
     );
     let mut recorded = run(&mut app, 2);
@@ -1389,7 +1391,7 @@ fn hull() -> [Volume; 3] {
 /// Where a crossing test fires from, on the hull's axis along `-Z` (m from the near hull's centre).
 /// DERIVED: three free-flight steps plus fixture clearance place contact in the third tick.
 /// The approach distance follows the simulation interval.
-const FROM: f32 = 3.0 * SPEED * crate::sim_tick::SIM_STEP.dt() + 0.3;
+const FROM: f32 = 3.0 * TICK_DISTANCE + 0.3;
 
 /// The game's damage model: a fixture hull at rest, ready for motion on the test's interval.
 fn hull_tank(app: &mut App, at: Vec3) -> (Entity, Vec<Entity>) {
@@ -2484,7 +2486,7 @@ fn a_slowed_impact_delay_bursts_where_its_seconds_run_out() {
     const SLAB: f32 = 0.12;
     let slab = ("slab", Vec3::new(3.0, 3.0, SLAB), Vec3::ZERO, Kind::Plate);
     // Contact about 0.92 of a tick after the shot (12.5 m per tick at the fixture speed).
-    let from = Vec3::new(0.0, 0.0, 0.5 * SLAB + 0.92 * SPEED * TICK.as_secs_f32());
+    let from = Vec3::new(0.0, 0.0, 0.5 * SLAB + 0.92 * TICK_DISTANCE);
     let marks_of = |app: &mut App| -> Vec<ArmourMark> {
         let mut query = app.world_mut().query::<&PenetrationMarks>();
         query
@@ -3258,7 +3260,7 @@ fn lagging_samples_clear_the_barrel(foreign_velocity: Vec3, across_tick: bool) {
                 0.2,
                 0.2,
                 if across_tick {
-                    SPEED * TICK.as_secs_f32() + 2.5
+                    TICK_DISTANCE + 2.5
                 } else {
                     3.0
                 },
@@ -3267,7 +3269,7 @@ fn lagging_samples_clear_the_barrel(foreign_velocity: Vec3, across_tick: bool) {
                 0.0,
                 0.0,
                 if across_tick {
-                    (SPEED * TICK.as_secs_f32() + 2.5) * 0.5 - 3.0
+                    (TICK_DISTANCE + 2.5) * 0.5 - 3.0
                 } else {
                     -1.5
                 },
@@ -3293,7 +3295,7 @@ fn lagging_samples_clear_the_barrel(foreign_velocity: Vec3, across_tick: bool) {
         0.0,
         0.0,
         if across_tick {
-            SPEED * TICK.as_secs_f32() - 3.007
+            TICK_DISTANCE - 3.007
         } else {
             -0.5
         },
@@ -3530,7 +3532,7 @@ fn a_spent_round_trapped_in_a_closed_box_comes_to_rest() {
     app.world_mut().trigger(fire);
     let mut records = Vec::new();
     let mut ticks = 0;
-    while ticks < crate::sim_tick::ticks(std::time::Duration::from_secs(10)) && records.is_empty() {
+    while ticks < crate::sim_tick::seconds(10) && records.is_empty() {
         records.extend(run(&mut app, 1));
         ticks += 1;
     }

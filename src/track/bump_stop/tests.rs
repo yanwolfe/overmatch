@@ -332,7 +332,7 @@ fn a_side_plate_presses_standing_construction_outward() {
         .entity_mut(tank)
         .insert(AngularVelocity(Vec3::Y * 0.2));
     let mut transferred = 0.0;
-    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
+    for _ in 0..crate::sim_tick::seconds(1) {
         // DERIVED: one second at the fixture clock.
         app.update();
         let world = app.world();

@@ -160,17 +160,17 @@ fn arm_fixture_weapons(add: On<Add<NetTank>>, mut commands: Commands) {
 /// Fixture: twelve automatic facts per tick stress batch rotation and reliable-slot isolation.
 const SUSTAINED_AUTOMATIC_FACTS_PER_TICK: usize = 12;
 /// Fixture: one second of sustained traffic.
-const SUSTAINED_STREAM_TICKS: u32 = crate::sim_tick::ticks(Duration::from_micros(1_000_000));
+const SUSTAINED_STREAM_TICKS: u32 = crate::sim_tick::seconds(1);
 /// The reliable single is injected while the automatic stream is active. Its slot must not be one
 /// of that tick's automatic slots, preserving the once-per-(combatant, weapon, tick) invariant.
 // Fixture: protocol-slot phase, not elapsed time: this index leaves the reliable
 // identity outside the rotating automatic slot block.
 const SUSTAINED_RELIABLE_TICK: u32 = 31;
 /// Fixture: one second for repair and ACK settlement, including a late duplicate.
-const SETTLEMENT_STEPS: u32 = crate::sim_tick::ticks(Duration::from_micros(1_000_000));
+const SETTLEMENT_STEPS: u32 = crate::sim_tick::seconds(1);
 
 /// Configured spacing between scripted shots.
-const FIRE_INTERVAL: u32 = crate::sim_tick::ticks(Duration::from_micros(125_000));
+const FIRE_INTERVAL: u32 = crate::sim_tick::ticks(Duration::from_millis(125));
 
 /// Fixed plate distance for this harness.
 const RANGE: f32 = 125.0;
@@ -179,7 +179,7 @@ const RANGE: f32 = 125.0;
 const OBSERVER_CATCH_UP_DELAY_TICKS: u32 = crate::sim_tick::ticks(Duration::from_millis(200));
 
 /// Fixture: two seconds of Link-level sampling.
-const MEASUREMENT_WINDOW_STEPS: u32 = crate::sim_tick::ticks(Duration::from_micros(2_000_000));
+const MEASUREMENT_WINDOW_STEPS: u32 = crate::sim_tick::seconds(2);
 
 // ---------------------------------------------------------------------------------------------
 // The seeded loss injector — our conditioning seam (see the module doc).

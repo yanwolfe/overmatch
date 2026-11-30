@@ -21,7 +21,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from trace_timing import positive, tick_seconds
+from trace_timing import tick_seconds
 
 # Resolution: allow half a second for independently exiting clients and
 # the runner's server shutdown, including buffered view time. This is a view-coverage check;
@@ -123,12 +123,9 @@ def tick_diff(now: int, then: int) -> int:
 
 
 def analyze(cmeta: dict, crows: list[dict], smeta: dict, srows: list[dict]) -> dict:
-    try:
-        interval = tick_seconds(smeta)
-        if tick_seconds(cmeta) != interval:
-            raise ValueError("rates differ")
-    except (ValueError, RuntimeError) as error:
-        raise TraceInputError("trace metadata must carry matching positive tick_hz") from error
+    interval = tick_seconds(smeta, error=TraceInputError)
+    if tick_seconds(cmeta, error=TraceInputError) != interval:
+        raise TraceInputError("trace metadata must carry matching tick_hz")
     hz = 1 / interval
     # --- index every row by shot key -----------------------------------------------------
     server: dict[tuple[int, int, int], dict] = defaultdict(lambda: defaultdict(list))

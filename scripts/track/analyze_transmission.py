@@ -28,13 +28,12 @@ weight), like scripts/track/analyze_steer.py's course-exit rule.
 """
 
 import json
-import math
 import statistics as st
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from trace_timing import positive
+from trace_timing import duration_ticks, fixed_step
 
 
 def load(path):
@@ -48,7 +47,7 @@ def load(path):
             ks.append(r)
         elif t == "tr":
             trs[r["k"]] = r
-    positive(None if meta is None else meta.get("fixed_dt"), "fixed_dt")
+    fixed_step(meta, path)
     return meta, ks, trs
 
 
@@ -57,7 +56,7 @@ def planar_speed(k):
 
 
 def on_course_window(meta, ks, settle_s):
-    start = meta["warmup"] + math.ceil(settle_s / meta["fixed_dt"])
+    start = meta["warmup"] + duration_ticks(settle_s, meta)
     end = len(ks)
     for i, k in enumerate(ks):
         if k["k"] > start and k["sup"] < 0.5 * meta["weight"]:
@@ -84,7 +83,7 @@ def hunting_pairs(seq):
 
 def cmd_straight(path, expect_top):
     meta, ks, trs = load(path)
-    tail = [k for k in ks if k["k"] >= ks[-1]["k"] - math.ceil(4.0 / meta["fixed_dt"])]
+    tail = [k for k in ks if k["k"] >= ks[-1]["k"] - duration_ticks(4.0, meta)]
     top = st.mean(planar_speed(k) for k in tail)
     err = 100.0 * (top - expect_top) / expect_top
     seq = gear_sequence(trs)
@@ -118,7 +117,7 @@ def cmd_turn(path, ref=None):
 
 def cmd_pivot(path, max_yaw=None):
     meta, ks, _ = load(path)
-    tail = [k for k in ks if k["k"] >= ks[-1]["k"] - math.ceil(6.0 / meta["fixed_dt"])]
+    tail = [k for k in ks if k["k"] >= ks[-1]["k"] - duration_ticks(6.0, meta)]
     w = [k["yawrate"] for k in tail]
     mean = st.mean(w)
     print(f"pivot yaw: mean {mean:.4f} rad/s (min {min(w):.4f}, max {max(w):.4f})")

@@ -3465,7 +3465,7 @@ fn track_scorecard() {
 #[test]
 #[ignore = "parked-slab creep observation; run on demand"]
 fn parked_solver_slab_creep() {
-    for n in [1, 2, 3].map(|factor| crate::sim_tick::SIM_STEP.substeps.get() * factor) {
+    for n in [3, 6, 12] {
         for degrees in [15.0_f32, 30.0] {
             let mut bed = Bed::on_ground(Some(base_ground()), flat());
             let rotation = Quat::from_rotation_x(degrees.to_radians());

@@ -1899,7 +1899,7 @@ fn a_standing_structure_hears_no_contact() {
     }
     app.world_mut().entity_mut(pressed).insert(SleepingDisabled);
     let mut slept = false;
-    for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(10)) {
+    for tick in 0..crate::sim_tick::seconds(10) {
         assert_eq!(run_laws(&mut app), gravity, "tick {tick}");
         let held = |cube| {
             (app.world()
@@ -2430,7 +2430,7 @@ fn drop_slab() -> (Vec<usize>, Vec<Piece>, Record) {
         );
         queue.apply(world);
     }
-    for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(3)) {
+    for _ in 0..crate::sim_tick::seconds(3) {
         app.update();
     }
     let pieces = app
@@ -3352,7 +3352,7 @@ fn a_chunk_freed_in_place_takes_no_energy_from_its_neighbours() {
         for offset in [Vec3::ZERO, Vec3::splat(1000.0)] {
             let (mut app, (mass, inertia, _)) = freed_in_place(&[c], offset);
             let start_height = offset.y + structure.chunks[c].centroid.y;
-            for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(2)) {
+            for tick in 0..crate::sim_tick::seconds(2) {
                 app.update();
                 let mut bodies = app.world_mut().query_filtered::<(
                     &Position,

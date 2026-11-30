@@ -1671,7 +1671,7 @@ mod tests {
             let mut pushed = [0.0_f32; 2];
             let mut gears = vec![state.gear];
             // Fixture: ten seconds for every step down.
-            for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(10)) {
+            for _ in 0..crate::sim_tick::seconds(10) {
                 let mut inp = input(1.0, 0.0, [0.0; 2], pushed);
                 let hard = pushed.map(|push| {
                     Some(HardReaction {
@@ -1752,7 +1752,7 @@ mod tests {
             };
             let mut speed = speed_at(top, governed);
             let mut gears = vec![top];
-            for tick in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(60)) {
+            for tick in 0..crate::sim_tick::seconds(60) {
                 let mut inp = driver_input(speed, load, 1.0);
                 // Each belt meets half the load and carries half the hull, which moves with it.
                 inp.reactions = [0.5 * load; 2];

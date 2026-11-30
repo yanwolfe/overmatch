@@ -32,8 +32,8 @@ use crate::flow::Flow;
 use crate::net::matchmaking::{LeaveMatch, MatchClosed, ReadyMatch};
 use crate::net::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 
-const CONNECT_STEPS: u32 = crate::sim_tick::ticks(std::time::Duration::from_secs(30));
-const REPLICATE_STEPS: u32 = crate::sim_tick::ticks(std::time::Duration::from_secs(8));
+const CONNECT_STEPS: u32 = crate::sim_tick::seconds(30);
+const REPLICATE_STEPS: u32 = crate::sim_tick::seconds(8);
 /// Frames after LEAVE MATCH by which the link is gone and the lobby is up.
 const LEAVE_FRAMES: u32 = 8;
 /// Resolution: a 0.3 s server window after LEAVE MATCH, shorter than the netcode timeout;

@@ -345,11 +345,7 @@ fn record_walk_world(
     mut trace: ResMut<ShotTrace>,
 ) {
     // Sample the census once per simulation second, quantized at the fixed-step edge.
-    if clock
-        .0
-        .raw()
-        .is_multiple_of(crate::sim_tick::ticks(std::time::Duration::from_secs(1)))
-    {
+    if clock.0.raw().is_multiple_of(crate::sim_tick::seconds(1)) {
         trace.global_row(
             "walk_world",
             clock.0.raw(),

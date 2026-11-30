@@ -388,11 +388,7 @@ fn configure_link(simulate: bool) -> Result<LinkSetup, LinkSetupError> {
             )
         })?
         .raw();
-    let burst = harness::Burst::parse(
-        burst_ms,
-        burst_period_ticks,
-        crate::sim_tick::SIM_STEP.timestep,
-    )?;
+    let burst = harness::Burst::parse(burst_ms, burst_period_ticks)?;
     // Lightyear's stock conditioner stores milliseconds and adds jitter in i32. Check before
     // its narrowing conversion so operator input cannot wrap or overflow inside the dependency.
     if latency_ms > i32::MAX as u64 || jitter_ms > i32::MAX as u64 - latency_ms {

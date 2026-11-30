@@ -1470,7 +1470,7 @@ mod tests {
             .unwrap()
             .load = vec![crate::damage::Group::Single(crate::damage::Part::Loader)];
         let native_work = crate::sim_tick::ticks(Duration::from_millis(125));
-        let foreign_work = crate::sim_tick::ticks(Duration::from_micros(62_500));
+        let foreign_work = 4;
         let paused = crate::sim_tick::ticks(Duration::from_millis(150));
         let foreign_rate = crate::damage::competence(CrewStation::Driver, CrewStation::Loader);
         world.run_system_once(fire).unwrap();
@@ -1812,7 +1812,7 @@ mod tests {
     /// barrel through it, and one that keeps the velocity at the stop leaves it moving there.
     #[test]
     fn rapid_kicks_never_carry_the_barrel_past_its_recoil_stop() {
-        // Fixture data: a stiff kick against a short stop, at the game's 64 Hz tick.
+        // Fixture data: a stiff kick against a short stop, at the simulation owner's tick.
         const KICK: f32 = 2.0;
         const STOP: f32 = 0.3;
         let rest = Vec3::new(0.0, 1.0, 2.0);

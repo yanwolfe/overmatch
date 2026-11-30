@@ -40,9 +40,9 @@
 //! protocol fingerprint. Without `SPIKE_JITTER_SEED`, the client keeps Lightyear's stock unseeded
 //! receive conditioner.
 //!
-//! The burst pair (`SPIKE_BURST_MS=60 SPIKE_BURST_PERIOD_S=0.515625`) reproduces the
+//! The burst pair (`SPIKE_BURST_MS=60 SPIKE_BURST_PERIOD_S=0.52`) reproduces the
 //! MEASURED field signature recorded in commit `6a9b80ee`: 60 ms stalls every ~33 ticks at
-//! 64 Hz, read by a ping EWMA as ~3 ms jitter. The period is DERIVED: 33 / 64 s. It activates
+//! 64 Hz (about 0.52 s), read by a ping EWMA as ~3 ms jitter. It activates
 //! the seeded conditioner on its own; latency, jitter and seed default to zero.
 
 use core::time::Duration;
@@ -78,8 +78,38 @@ fn optional_seconds<'de, D: serde::Deserializer<'de>>(
         .map_err(serde::de::Error::custom)
 }
 
-fn fire_spacing<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
-    optional_seconds(deserializer).map(|span| span.unwrap_or(crate::sim_tick::TickSpan::ONE.raw()))
+fn fire_spacing<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::num::NonZeroU32, D::Error> {
+    std::num::NonZeroU32::new(seconds(deserializer)?).ok_or_else(|| {
+        serde::de::Error::custom("Every spacing must be positive; use EveryTick or Off")
+    })
+}
+
+/// Primary-click demand: poll readiness each tick, space clicks in seconds, or stay off.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+pub(crate) enum FireInterval {
+    EveryTick,
+    Every(#[serde(deserialize_with = "fire_spacing")] std::num::NonZeroU32),
+    Off,
+}
+
+impl FireInterval {
+    fn ticks(self) -> Option<u32> {
+        match self {
+            Self::EveryTick => Some(1),
+            Self::Every(ticks) => Some(ticks.get()),
+            Self::Off => None,
+        }
+    }
+}
+
+impl Default for FireInterval {
+    fn default() -> Self {
+        Self::Every(
+            std::num::NonZeroU32::new(crate::sim_tick::seconds(4)).expect("four seconds has ticks"),
+        )
+    }
 }
 
 /// A scripted run must explicitly choose full throttle or a held speed in metres per second.
@@ -119,9 +149,7 @@ pub(crate) struct Script {
     #[serde(rename = "fire_at_s", deserialize_with = "seconds")]
     pub(crate) fire_tick: u32,
     /// Minimum spacing between a [`Drive::Fire`] primary's clicks. Default four seconds.
-    /// `None` polls readiness every tick; zero disables primary clicks.
-    #[serde(rename = "fire_interval_s", deserialize_with = "fire_spacing")]
-    pub(crate) fire_interval: u32,
+    pub(crate) fire_interval: FireInterval,
     /// Exclusive end of a Fire workload's triggers; later ticks keep aiming with no demand.
     /// Shot runners use this quiet part of the capture to observe delivery and cursor playback.
     #[serde(rename = "fire_until_s", deserialize_with = "optional_seconds")]
@@ -156,14 +184,14 @@ impl Default for Script {
             drive: Drive::Arc,
             aim: Aim::default(),
             range_m: 800.0,
-            fire_tick: crate::sim_tick::ticks(Duration::from_secs(5)),
-            fire_interval: crate::sim_tick::ticks(Duration::from_micros(4_000_000)),
+            fire_tick: crate::sim_tick::seconds(5),
+            fire_interval: FireInterval::default(),
             fire_until: None,
             spawn_poses: Vec::new(),
             server_drives: false,
-            arc_ticks: crate::sim_tick::ticks(Duration::from_micros(4_000_000)),
+            arc_ticks: crate::sim_tick::seconds(4),
             arc_steer: 0.3,
-            straight_ticks: crate::sim_tick::ticks(Duration::from_micros(15_000_000)),
+            straight_ticks: crate::sim_tick::seconds(15),
         }
     }
 }
@@ -337,9 +365,9 @@ impl Script {
         // 4 s lead + 15 s throttle + 1 s coast; otherwise 10 s covers the arc's
         // 4 s lead + 4 s throttle + 2 s coast (DERIVED). Runners author seconds.
         self.ticks.unwrap_or(if self.drive == Drive::Straight {
-            crate::sim_tick::ticks(Duration::from_secs(20))
+            crate::sim_tick::seconds(20)
         } else {
-            crate::sim_tick::ticks(Duration::from_secs(10))
+            crate::sim_tick::seconds(10)
         })
     }
 
@@ -417,7 +445,9 @@ impl Script {
             && (until >= self.total_ticks()
                 || !match self.drive {
                     Drive::Fire { primary, secondary } => {
-                        (primary && self.fire_interval != 0 && self.fire_tick < until)
+                        (primary
+                            && self.fire_interval != FireInterval::Off
+                            && self.fire_tick < until)
                             || (secondary && until > FIRE_WARMUP + 1)
                     }
                     _ => false,
@@ -522,7 +552,7 @@ pub(crate) struct SimulateInput {
     aim: Aim,
     range: f32,
     fire_tick: u32,
-    fire_interval: u32,
+    fire_interval: FireInterval,
     fire_until: Option<u32>,
     /// [`Drive::Fire`]'s primary: the earliest tick of its next click, and whether the weapon has
     /// read unready since the previous one. The tick is wider than a script tick, so no admitted
@@ -548,7 +578,7 @@ pub(crate) struct SimulateInput {
 /// window from it and `collapse.py` bounds a ram's throttle by it, both through
 /// `collapse.run_lead_seconds`, which reads this declaration.
 pub(crate) const RUN_LEAD_S: u64 = 4;
-const RUN_LEAD: u32 = crate::sim_tick::ticks(Duration::from_secs(RUN_LEAD_S));
+const RUN_LEAD: u32 = crate::sim_tick::seconds(RUN_LEAD_S);
 
 /// Resolution: arrival radius, m. A returning hull may drift off the initial line; asking it
 /// to hit an exact point would prevent the next leg.
@@ -599,7 +629,7 @@ const WATCHDOG_SLACK: Duration = Duration::from_secs(20);
 // Resolution: delay held fire by three seconds so fixture hulls can
 // settle (MEASURED: flat patch rests by tick 174 after admission). Aim keeps slewing
 // during firing; this is no guarantee of aim convergence.
-const FIRE_WARMUP: u32 = crate::sim_tick::ticks(Duration::from_secs(3));
+const FIRE_WARMUP: u32 = crate::sim_tick::seconds(3);
 
 impl SimulateInput {
     /// Called after `LogPlugin` has built, so the script it logs reaches the run's log.
@@ -684,15 +714,20 @@ impl SimulateInput {
 
     /// Whether the scripted [`Drive::Fire`] primary clicks on tick `t`, given whether the own
     /// tank's primary reads `ready`; a click starts the next spacing and waits for an unready
-    /// reading. Never when the interval is zero.
+    /// reading. Off never clicks.
     fn click_primary(&mut self, t: u32, ready: bool) -> bool {
         self.primary_cleared |= !ready;
-        let click = self.fire_interval != 0
+        let click = self.fire_interval != FireInterval::Off
             && u64::from(t) >= self.primary_next
             && self.primary_cleared
             && ready;
         if click {
-            self.primary_next = u64::from(t) + u64::from(self.fire_interval);
+            self.primary_next = u64::from(t)
+                + u64::from(
+                    self.fire_interval
+                        .ticks()
+                        .expect("an enabled primary interval has ticks"),
+                );
             self.primary_cleared = false;
         }
         click
@@ -1239,11 +1274,7 @@ pub(crate) struct Burst {
 }
 
 impl Burst {
-    pub(crate) fn parse(
-        burst_ms: u64,
-        period_ticks: u32,
-        tick: Duration,
-    ) -> Result<Option<Self>, LeverError> {
+    pub(crate) fn parse(burst_ms: u64, period_ticks: u32) -> Result<Option<Self>, LeverError> {
         if burst_ms == 0 && period_ticks == 0 {
             return Ok(None);
         }
@@ -1254,7 +1285,10 @@ impl Burst {
                 "both zero (off), or positive with burst shorter than its period",
             )
         };
-        let period = tick.checked_mul(period_ticks).ok_or_else(malformed)?;
+        let period = crate::sim_tick::SIM_STEP
+            .timestep
+            .checked_mul(period_ticks)
+            .ok_or_else(malformed)?;
         let duration = Duration::from_millis(burst_ms);
         if duration.is_zero() || duration >= period {
             return Err(malformed());
@@ -1450,16 +1484,16 @@ mod tests {
     #[test]
     fn ram_duration_and_never_fire_are_the_script_contract() {
         let script = super::Script::parse(
-            "(duration_s: 15.625, drive: Ram(throttle_s: 6.25, hold_m_s: Full), fire_at_s: 3.125)",
+            "(duration_s: 16.0, drive: Ram(throttle_s: 6.0, hold_m_s: Full), fire_at_s: 3.0)",
         )
         .unwrap();
         let mut sim = super::SimulateInput::new(&script);
         let mut command = crate::command::TankCommand::default();
-        for tick in 0..ticks(15.625) {
+        for tick in 0..ticks(16.0) {
             sim.write(tick, true, &mut command);
             assert_eq!(
                 command.throttle,
-                if (super::RUN_LEAD..super::RUN_LEAD + ticks(6.25)).contains(&tick) {
+                if (super::RUN_LEAD..super::RUN_LEAD + ticks(6.0)).contains(&tick) {
                     1.0
                 } else {
                     0.0
@@ -1468,11 +1502,22 @@ mod tests {
             assert_eq!(command.steer, 0.0);
             assert!(!command.fire_primary && !command.fire_secondary);
         }
+        // Omitted throttle lasts through the run; capture runners rely on no early release.
+        let script = Script::parse("(drive: Ram(hold_m_s: Full))").unwrap();
+        let mut sim = SimulateInput::new(&script);
+        for t in 0..sim.total {
+            sim.write(t, true, &mut command);
+            assert_eq!(
+                command.throttle,
+                if t >= super::RUN_LEAD { 1.0 } else { 0.0 }
+            );
+            assert!(!command.fire_primary && !command.fire_secondary);
+        }
         for drive in [
-            "Ram(throttle_s: 6.25)",
+            "Ram(throttle_s: 6.0)",
             "Ram(throttle_s: 0.0, hold_m_s: Full)",
             &format!("Ram(throttle_s: {}, hold_m_s: Full)", u32::MAX),
-            "Ram(throttle_s: 6.25, hold_m_s: Hold(0.0))",
+            "Ram(throttle_s: 6.0, hold_m_s: Hold(0.0))",
         ] {
             assert!(super::Script::parse(&format!("(drive: {drive})")).is_err());
         }
@@ -1487,7 +1532,7 @@ mod tests {
     fn a_held_ram_demands_less_the_nearer_its_speed() {
         let hold = 3.0; // Fixture: a held speed several bands wide.
         let script = super::Script::parse(&format!(
-            "(drive: Ram(throttle_s: 1.5625, hold_m_s: Hold({hold})))"
+            "(drive: Ram(throttle_s: 1.5, hold_m_s: Hold({hold})))"
         ))
         .unwrap();
         let mut sim = super::SimulateInput::new(&script);
@@ -1518,7 +1563,7 @@ mod tests {
     fn park_runs_then_brakes_to_a_stop_and_then_demands_nothing() {
         use crate::track::transmission::park_engage_speed;
         let script =
-            super::Script::parse("(drive: Park(throttle_s: 1.5625, hold_m_s: Full))").unwrap();
+            super::Script::parse("(drive: Park(throttle_s: 1.5, hold_m_s: Full))").unwrap();
         let mut sim = super::SimulateInput::new(&script);
         let (moving, stopped) = (
             Some(2.0 * park_engage_speed()),
@@ -1534,11 +1579,11 @@ mod tests {
         let run = super::RUN_LEAD;
         assert_eq!(at(run - 1, moving), 0.0);
         assert_eq!(at(run, stopped), 1.0);
-        assert_eq!(at(run + ticks(1.5625) - 1, stopped), 1.0);
-        assert_eq!(at(run + ticks(1.5625), moving), -1.0);
-        assert_eq!(at(run + ticks(1.5625) + 1, None), -1.0);
-        assert_eq!(at(run + ticks(1.5625) + 2, stopped), 0.0);
-        assert_eq!(at(run + ticks(1.5625) + 3, moving), 0.0);
+        assert_eq!(at(run + ticks(1.5) - 1, stopped), 1.0);
+        assert_eq!(at(run + ticks(1.5), moving), -1.0);
+        assert_eq!(at(run + ticks(1.5) + 1, None), -1.0);
+        assert_eq!(at(run + ticks(1.5) + 2, stopped), 0.0);
+        assert_eq!(at(run + ticks(1.5) + 3, moving), 0.0);
     }
 
     /// A SHUTTLE TURNS ON THE HULL'S PLACE, UNDER ITS HELD SPEED: the hosted pricing workloads
@@ -1586,8 +1631,8 @@ mod tests {
     use bevy::math::{Vec2, Vec3};
 
     use super::{
-        Aim, BurstSpec, Drive, RUN_LEAD, Script, ScriptTimeout, SeededRecvConditioner,
-        SimulateInput, SpawnPose, WATCHDOG_SLACK, parse_env_flag,
+        Aim, BurstSpec, Drive, FireInterval, RUN_LEAD, Script, ScriptTimeout,
+        SeededRecvConditioner, SimulateInput, SpawnPose, WATCHDOG_SLACK, parse_env_flag,
     };
     use crate::command::{AimIntent, TankCommand};
 
@@ -1731,7 +1776,7 @@ mod tests {
     fn a_full_script_parses_every_field() {
         let script = Script::parse(
             "(duration_s: Some(32.0), drive: Fire(primary: true, secondary: true), \
-             aim: Point((8, 1.2, -2)), range_m: 12, fire_at_s: 5.0, fire_interval_s: 2.0, fire_until_s: 28.125, \
+             aim: Point((8, 1.2, -2)), range_m: 12, fire_at_s: 5.0, fire_interval: Every(2.0), fire_until_s: 28.0, \
              spawn_poses: [(at: (149.3, 293.9), rot: (0, 0, 0, 1))])",
         )
         .expect("a valid script");
@@ -1746,8 +1791,8 @@ mod tests {
                 aim: Aim::Point((8.0, 1.2, -2.0)),
                 range_m: 12.0,
                 fire_tick: ticks(5.0),
-                fire_interval: ticks(2.0),
-                fire_until: Some(ticks(28.125)),
+                fire_interval: FireInterval::Every(std::num::NonZeroU32::new(ticks(2.0)).unwrap()),
+                fire_until: Some(ticks(28.0)),
                 spawn_poses: vec![SpawnPose {
                     at: Vec2::new(149.3, 293.9),
                     rot: bevy::math::Quat::IDENTITY,
@@ -1783,7 +1828,7 @@ mod tests {
         assert_eq!(script.aim, Aim::Point((200.0, 0.0, -800.0)));
         assert_eq!(
             (script.range_m, script.fire_tick, script.fire_interval),
-            (800.0, ticks(5.0), ticks(4.0))
+            (800.0, ticks(5.0), FireInterval::default())
         );
         assert_eq!((script.ticks, &script.spawn_poses), (None, &vec![]));
         assert_eq!(SimulateInput::new(&script).total, ticks(10.0));
@@ -1887,12 +1932,12 @@ mod tests {
     #[test]
     fn fire_window_leaves_a_neutral_observation_tail() {
         let mut sim = SimulateInput::new(&Script::parse(
-            "(drive: Fire(primary: true, secondary: true), fire_at_s: 0.0, fire_interval_s: None, fire_until_s: 3.90625, duration_s: 5.0)"
+            "(drive: Fire(primary: true, secondary: true), fire_at_s: 0.0, fire_interval: EveryTick, fire_until_s: 4.0, duration_s: 5.0)"
         ).unwrap()); // Fixture: both triggers would otherwise stay held.
         let mut command = crate::command::TankCommand::default();
-        sim.write(ticks(3.90625) - 1, true, &mut command);
+        sim.write(ticks(4.0) - 1, true, &mut command);
         assert!(command.fire_primary && command.fire_secondary);
-        for t in ticks(3.90625)..sim.total {
+        for t in ticks(4.0)..sim.total {
             sim.write(t, true, &mut command);
             assert!(!command.fire_primary && !command.fire_secondary);
             assert!(command.aim.is_some(), "the observation tail keeps its aim");
@@ -1909,12 +1954,12 @@ mod tests {
             f64::from(super::FIRE_WARMUP + 1) * crate::sim_tick::SIM_STEP.dt_f64()
         );
         for text in [
-            "(fire_until_s: 3.90625)",
+            "(fire_until_s: 4.0)",
             "(drive: Fire(secondary: true), fire_until_s: 0.0)",
-            "(drive: Fire(secondary: true), duration_s: 3.90625, fire_until_s: 3.90625)",
+            "(drive: Fire(secondary: true), duration_s: 4.0, fire_until_s: 4.0)",
             &last_warmup,
-            "(drive: Fire(primary: true), fire_at_s: 3.90625, fire_until_s: 3.90625)",
-            "(drive: Fire(primary: true), fire_at_s: 0.0, fire_interval_s: 0.0, fire_until_s: 3.90625)",
+            "(drive: Fire(primary: true), fire_at_s: 4.0, fire_until_s: 4.0)",
+            "(drive: Fire(primary: true), fire_at_s: 0.0, fire_interval: Off, fire_until_s: 4.0)",
         ] {
             let error = Script::parse(text).expect_err("an empty firing window is refused");
             assert!(error.to_string().contains("fire_until"), "{text}: {error}");
@@ -2120,7 +2165,7 @@ mod tests {
         let idle = at("(drive: Idle)", 300);
         assert_eq!((idle.throttle, idle.fire_primary), (0.0, false));
         let fire = "(drive: Fire(primary: true, secondary: true), fire_at_s: 5.0, \
-                    fire_interval_s: 4.0, aim: Point((8.0, 1.2, 2.2)))";
+                    fire_interval: Every(4.0), aim: Point((8.0, 1.2, 2.2)))";
         assert!(
             !at(fire, super::FIRE_WARMUP).fire_secondary
                 && at(fire, super::FIRE_WARMUP + 1).fire_secondary
@@ -2143,9 +2188,9 @@ mod tests {
     #[test]
     fn a_fire_primary_clicks_once_per_readiness() {
         // Fixture: spacing-limited and reload-limited fire, with an answer delay shorter than either.
-        for (interval_s, reload_s) in [(4.0, 3.0), (crate::sim_tick::SIM_STEP.dt_f64(), 5.0)] {
+        for (interval, reload_s) in [("Every(4.0)", 3.0), ("EveryTick", 0.25)] {
             let script = Script::parse(&format!(
-                "(drive: Fire(primary: true), fire_at_s: 1.5625, fire_interval_s: {interval_s}, duration_s: 15.625)"
+                "(drive: Fire(primary: true), fire_at_s: 1.5, fire_interval: {interval}, duration_s: 16.0)"
             )).unwrap();
             let mut sim = SimulateInput::new(&script);
             let reload = ticks(reload_s);
@@ -2166,16 +2211,25 @@ mod tests {
                 "fixture must exercise readiness after an answer"
             );
             assert_eq!(clicks[0], script.fire_tick);
-            let spacing = script.fire_interval.max(reload);
+            let spacing = if interval == "EveryTick" {
+                reload
+            } else {
+                ticks(4.0).max(reload)
+            };
             assert!(clicks.windows(2).all(|pair| pair[1] - pair[0] == spacing));
         }
         // The largest spacing must stay in widened arithmetic even beyond the session's horizon.
-        let script = Script::parse(&format!(
-            "(drive: Fire(primary: true), fire_at_s: 0.0, fire_interval_s: {})",
-            f64::from(crate::sim_tick::TickSpan::MAX) * crate::sim_tick::SIM_STEP.dt_f64()
-        ))
-        .unwrap();
-        assert_eq!(script.fire_interval, crate::sim_tick::TickSpan::MAX);
+        let script = Script {
+            drive: Drive::Fire {
+                primary: true,
+                secondary: false,
+            },
+            fire_tick: 0,
+            fire_interval: FireInterval::Every(
+                std::num::NonZeroU32::new(crate::sim_tick::TickSpan::MAX).unwrap(),
+            ),
+            ..Script::default()
+        };
         let mut sim = SimulateInput::new(&script);
         let mut command = TankCommand::default();
         sim.write(0, true, &mut command);
@@ -2187,7 +2241,7 @@ mod tests {
         assert!(command.fire_primary);
         assert!(
             Script::parse(&format!(
-                "(drive: Fire(primary: true), fire_interval_s: {}, duration_s: {})",
+                "(drive: Fire(primary: true), fire_interval: Every({}), duration_s: {})",
                 f32::MAX,
                 f32::MAX
             ))
@@ -2257,18 +2311,18 @@ mod tests {
     /// dividing by a zero recurrence. Fixture tick and periods are deliberately small.
     #[test]
     fn a_burst_requires_a_positive_open_interval() {
-        let tick = Duration::from_millis(10);
-        assert_eq!(super::Burst::parse(0, 0, tick).unwrap(), None);
+        let tick = crate::sim_tick::SIM_STEP.timestep;
+        assert_eq!(super::Burst::parse(0, 0).unwrap(), None);
         assert_eq!(
-            super::Burst::parse(60, 33, tick).unwrap(),
+            super::Burst::parse(60, 33).unwrap(),
             Some(super::Burst {
                 duration: Duration::from_millis(60),
-                period: Duration::from_millis(330),
+                period: tick * 33,
             })
         );
-        for (duration, period) in [(1, 0), (0, 1), (10, 1), (11, 1), (u64::MAX, 1)] {
+        for (duration, period) in [(1, 0), (0, 1), (100, 1), (101, 1), (u64::MAX, 1)] {
             assert!(
-                super::Burst::parse(duration, period, tick).is_err(),
+                super::Burst::parse(duration, period).is_err(),
                 "{duration}/{period}"
             );
         }

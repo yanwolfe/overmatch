@@ -29,13 +29,13 @@ import subprocess
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from trace_timing import trace_step
+from trace_timing import positive_seconds, trace_step
 
 
 # Workload data. `fire`: the aim sweeps a point round the subject from dead ahead to the right
 # (Taste: 0.08 rad/s, 4.6 deg/s, under the powered traverse of the tank in play, so the turret
 # follows the sweep and each shot leaves mid-traverse at the rate the scenario sets). A click
-# waits for the gun to read ready (`fire_interval_s: None`), the first a second in. The observer
+# waits for the gun to read ready (`fire_interval: EveryTick`), the first a second in. The observer
 # stands at 270 degrees of the subject's hull (DERIVED: 8 m along -x, identity rotation,
 # `scripts/harness/flat-patch.ron`); clicks end OBSERVER_CLEAR_DEG of sweep before its bearing
 # (Taste: twice the ~20 degree half-width of a tank 8 m off), so no round is fired at it.
@@ -47,7 +47,7 @@ FIRST_CLICK = 1.0
 # Taste: seconds with no clicks after the fire window, to observe the last shot's delivery.
 TAIL = 2.5
 FIRE = "(drive: Fire(primary: true), aim: Sweep(radius_m: {radius_m}, rate_rad_s: {rate_rad_s}), " \
-       "range_m: 800.0, fire_at_s: {first}, fire_interval_s: None, fire_until_s: {until}, duration_s: {seconds})"
+       "range_m: 800.0, fire_at_s: {first}, fire_interval: EveryTick, fire_until_s: {until}, duration_s: {seconds})"
 # Taste: the comparison's coverage, in shots mid-traverse, whatever the tank's reload.
 SHOTS = 10
 # Resolution: a shot leaves mid-traverse when the server's bore turned faster than this.
@@ -435,19 +435,12 @@ def summarize(args, out):
     print(text, flush=True)
 
 
-def positive(text):
-    seconds = float(text)
-    if not math.isfinite(seconds) or seconds <= 0:
-        raise argparse.ArgumentTypeError(f"{text} is not finite positive seconds")
-    return seconds
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=("fire", "pivot"))
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--seconds", type=positive, default=None)
+    parser.add_argument("--seconds", type=positive_seconds, default=None)
     # Fixture steer demand for `pivot`: full, the fastest turn in place (MEASURED 5.8 deg/s).
     parser.add_argument("--steer", type=float, default=1.0)
     parser.add_argument("--analyze-only", action="store_true")

@@ -221,7 +221,7 @@ fn record_edited(
 fn march_to_the_end(app: &mut App, tank: Entity, shell: Entity, scenario: &Scenario) {
     // 30 s of flight, far past a fall through any hull. A round neither resting nor leaving by
     // then is a bug.
-    let most_steps = crate::sim_tick::ticks(Duration::from_secs(30)) as usize;
+    let most_steps = crate::sim_tick::seconds(30) as usize;
     for _ in 0..most_steps {
         if !crate::damage_cam::recorder::round_inside(app.world(), tank, shell) {
             return;

@@ -1860,7 +1860,7 @@ mod tests {
     }
 
     /// One second (ASSUMED span) of render frames cycling the given frame durations in seconds,
-    /// each paired with the 64 Hz fixed clock as Bevy's `run_fixed_main_schedule` leaves it:
+    /// each paired with the simulation owner's fixed clock as Bevy's `run_fixed_main_schedule` leaves it:
     /// whole timesteps expended into `elapsed`, the remainder kept as overstep.
     fn render_frames(cycle: &[f64]) -> Vec<Time<Fixed>> {
         let mut fixed = Time::<Fixed>::from_duration(crate::sim_tick::SIM_STEP.timestep);

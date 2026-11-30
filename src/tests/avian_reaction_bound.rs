@@ -600,23 +600,18 @@ fn a_body_at_rest_or_held_still_does_no_work() {
         } else {
             (body(&mut app, Shape::Four, 2_000.0, INTO, 0.0), 2_000.0)
         };
-        for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
+        for _ in 0..crate::sim_tick::seconds(1) {
             step(&mut app);
         }
         let settled = entry(&app, lower).done;
-        for _ in 0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)) {
+        for _ in 0..crate::sim_tick::seconds(1) {
             step(&mut app);
         }
         let entry = entry(&app, lower);
         let step = app.world().resource::<Time<Fixed>>().timestep();
         let added = GRAVITY * step.as_secs_f32() * substep(&app);
-        let allowed = rounding(
-            &app,
-            4,
-            crate::sim_tick::ticks(std::time::Duration::from_secs(1)) as usize,
-        ) * weight
-            * added
-            * added;
+        let allowed =
+            rounding(&app, 4, crate::sim_tick::seconds(1) as usize) * weight * added * added;
         assert!(
             entry.done - settled < f64::from(allowed) && entry.reached.is_none(),
             "held {held}: the points did {} J over one second at rest, reached {:?}",

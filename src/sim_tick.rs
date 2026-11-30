@@ -142,16 +142,16 @@ impl SimStep {
     pub const fn dt_f64(self) -> f64 {
         self.timestep.as_secs_f64()
     }
-
-    /// Match Avian's rounded duration division when it advances `Time<Substeps>`.
-    pub fn solver_interval(self) -> std::time::Duration {
-        self.timestep.div_f64(f64::from(self.substeps.get()))
-    }
 }
 
 /// Quantize a code-owned duration to the owner's ticks, refusing horizon overflow as a bug.
 pub const fn ticks(duration: std::time::Duration) -> u32 {
     TickSpan::duration(duration).raw()
+}
+
+/// Whole seconds expressed in the simulation owner's ticks.
+pub const fn seconds(seconds: u64) -> u32 {
+    ticks(std::time::Duration::from_secs(seconds))
 }
 
 #[cfg(test)]

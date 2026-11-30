@@ -662,14 +662,13 @@ mod tests {
                 mover.insert(CollisionLayers::new([Layer::Vehicle], LayerMask::ALL));
             }
             let mover = mover.id();
-            let first_touch =
-                (0..crate::sim_tick::ticks(std::time::Duration::from_secs(1))).find(|_| {
-                    app.update();
-                    app.world()
-                        .resource::<ContactGraph>()
-                        .get(mover, rubble)
-                        .is_some_and(|(edge, _)| edge.is_touching())
-                });
+            let first_touch = (0..crate::sim_tick::seconds(1)).find(|_| {
+                app.update();
+                app.world()
+                    .resource::<ContactGraph>()
+                    .get(mover, rubble)
+                    .is_some_and(|(edge, _)| edge.is_touching())
+            });
             assert!(first_touch.is_some(), "the mover reached the rubble");
             assert!(
                 app.world().get::<Sleeping>(rubble).is_none(),

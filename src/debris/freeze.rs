@@ -1265,19 +1265,18 @@ mod tests {
                 until_frozen(&mut app, &[rubble]);
                 let start = app.world().get::<Position>(rubble).unwrap().0;
                 app.world_mut().get_mut::<LinearVelocity>(body).unwrap().0 = Vec3::X * speed;
-                let first_touch = (0..crate::sim_tick::ticks(std::time::Duration::from_secs(1)))
-                    .find(|update| {
-                        app.update();
-                        let world = app.world();
-                        let pair = world.resource::<ContactGraph>().get(body, rubble);
-                        if pair.is_some_and(|(_, pair)| !pair.manifolds.is_empty()) {
-                            assert!(
-                                world.get::<RigidBody>(rubble).unwrap().is_dynamic(),
-                                "update {update}: the step met the rubble static ({case})"
-                            );
-                        }
-                        pair.is_some_and(|(edge, _)| edge.is_touching())
-                    });
+                let first_touch = (0..crate::sim_tick::seconds(1)).find(|update| {
+                    app.update();
+                    let world = app.world();
+                    let pair = world.resource::<ContactGraph>().get(body, rubble);
+                    if pair.is_some_and(|(_, pair)| !pair.manifolds.is_empty()) {
+                        assert!(
+                            world.get::<RigidBody>(rubble).unwrap().is_dynamic(),
+                            "update {update}: the step met the rubble static ({case})"
+                        );
+                    }
+                    pair.is_some_and(|(edge, _)| edge.is_touching())
+                });
                 assert!(
                     first_touch.is_some(),
                     "the mover reached the rubble ({case})"
@@ -1344,19 +1343,18 @@ mod tests {
             until_frozen(&mut app, &[rubble]);
             let start = app.world().get::<Position>(rubble).unwrap().0;
             let body = spawn(&mut app);
-            let first_touch =
-                (0..crate::sim_tick::ticks(std::time::Duration::from_secs(1))).find(|update| {
-                    app.update();
-                    let world = app.world();
-                    let pair = world.resource::<ContactGraph>().get(body, rubble);
-                    if pair.is_some_and(|(_, pair)| !pair.manifolds.is_empty()) {
-                        assert!(
-                            world.get::<RigidBody>(rubble).unwrap().is_dynamic(),
-                            "update {update}: the step met the rubble static ({case})"
-                        );
-                    }
-                    pair.is_some_and(|(edge, _)| edge.is_touching())
-                });
+            let first_touch = (0..crate::sim_tick::seconds(1)).find(|update| {
+                app.update();
+                let world = app.world();
+                let pair = world.resource::<ContactGraph>().get(body, rubble);
+                if pair.is_some_and(|(_, pair)| !pair.manifolds.is_empty()) {
+                    assert!(
+                        world.get::<RigidBody>(rubble).unwrap().is_dynamic(),
+                        "update {update}: the step met the rubble static ({case})"
+                    );
+                }
+                pair.is_some_and(|(edge, _)| edge.is_touching())
+            });
             assert!(first_touch.is_some(), "{case} reached the rubble");
             for _ in 0..16 {
                 app.update();
