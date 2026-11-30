@@ -193,15 +193,8 @@ impl GripParams {
     /// a footprint loaded at one end adds to κ (architecture section 5a).
     ///
     /// The floor follows the tick as dt²; the grip, the load and the ground's own shear length
-    /// do not. At 32 Hz it is 27.5 mm per unit grip for the shipped tank on the field (DERIVED,
-    /// logged at load), above the 10 mm `Unknown` proxies of three grounds in
-    /// `assets/terrain/ground_types.ron` (dirt 11.5, gravel 19.6, sandy loam 15.8 mm, DERIVED),
-    /// so there the law builds grip over the floor, not the data. MEASURED at 32 Hz with the
-    /// belt law per tick (`.agents/scratch/belt-32hz-measure-2026-12-01.md`): no period-two hull
-    /// alternation at rest, parked, braked, kicked or driving (at most 0.017 mrad); a loose body
-    /// from 1 t up stays bounded under the track, an 0.5 t one is thrown out; while a track
-    /// mounts or leaves a loose 8 t slab the hull's roll alternates by about 0.3 mrad for about
-    /// 2 s.
+    /// do not. The floor per unit grip is logged at load. What it does at the owner's step is
+    /// MEASURED in `.agents/scratch/belt-32hz-measure-2026-12-01.md`.
     pub(crate) fn step_shear_on(&self, dt: f32, recipient_mobility: f32) -> f32 {
         let hull_mass = 2.0 * self.side_weight / super::derive::G;
         let kappa = self.hull_coupling + hull_mass * recipient_mobility;

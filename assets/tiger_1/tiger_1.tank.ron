@@ -406,9 +406,8 @@ TankSpec(
             ],
             fire_mode: Automatic(belt_size: 150, belt_swap_secs: 3.5),
             tracer_every: 5,
-            // The stop bounds the spring's peak in sustained fire at the gun's cyclic rate, 0.070 m
-            // (DERIVED, 32 Hz fixed-step integration, a kick every 3 ticks), so it holds the barrel
-            // only past that rate.
+            // The tick-stepped spring peaks short of the stop in sustained fire at the gun's cyclic
+            // rate, so the stop holds the barrel only past that rate (backlog sim-step-36).
             recoil: (kick: 3.0, stiffness: 240.0, damping: 18.0, max_length: (0.12,
                 Unknown("ASSUMED: no handbook figure for the MG 34's barrel travel in the repo;
                 0.12 m clears the spring's peak at the cyclic rate; settled by a cited handbook

@@ -28,7 +28,8 @@ HP pools, knocked-out modules.
 ## Audit of tick readers
 
 Dispositions: (a) already derives from the owner, in seconds; (b) a duration in ticks, restated in
-seconds through the owner; (c) a law whose outcome reads the tick, kept and labelled `Resolution`;
+seconds through the owner; (c) a law whose outcome reads the tick, kept and labelled `Resolution`, or `StandIn` where the
+step stands in for a time no law states;
 (d) a test fixture, made to read the owner. "Comment" marks a stale 64 Hz figure restated at 32 Hz.
 
 | file:line | reads | disposition |
@@ -42,14 +43,14 @@ seconds through the owner; (c) a law whose outcome reads the tick, kept and labe
 | `src/avian_ext/contact_reduction.rs:61` `BEARING_GAP` | a length weighed against per-step closing | (c) doc restated: 2 mm does not follow the tick; gravity adds 4.8 mm per step and the rest-speed closing is 4.7 mm at 32 Hz (DERIVED) |
 | `src/construction/fracture/bound.rs:245` `reaction` | force × dt, or give/closing | (c) the law is in force and work; only the sampling follows the step; audit row |
 | `src/avian_ext/reaction_bound.rs:558` `deal` | `group.most / substeps` | (c) per-substep share of a per-step budget; audit row |
-| `src/construction/fracture/parts.rs:1199` `loads_of` | `blow / step` | (c) labelled (above) |
-| `src/construction/fracture/parts.rs:1283` `advance` | one stage per tick | (c) labelled (above) |
+| `src/construction/fracture/parts.rs` `loads_of` | `blow / step` | (c) `StandIn` (above) |
+| `src/construction/fracture/parts.rs` `advance` | one stage per tick | (c) `StandIn` (above) |
 | `src/construction/breakage/bounded.rs` module doc | contacts once per step | (c) labelled (above) |
 | `src/track/forces.rs:205` `step_shear_on` | shear floor `G (dt/x)²` | (c) labelled (above) |
 | `src/track/forces.rs:119` `ROLLING_FADE_SPEED` | `rolling·g·dt/band` ratio | (c) comment restated: ratio about .21 at 32 Hz (DERIVED), still under one |
 | `src/track/forces.rs:250` `GRIP_ELEMENT_LOSS_DWELL_TICKS` | grip-loss dwell | (a) 125 ms → 4 ticks (DERIVED) |
 | `src/track/transmission.rs:394` `shift_secs` | rounds to the nearest tick | (a) through the owner; shipped 0.31 s → 0.3125 s at both rates (DERIVED); rounding direction is backlog sim-step-11 (file not edited here) |
-| `src/shooting.rs:479` `apply_recoil`; `assets/tiger_1/tiger_1.tank.ron:384,410` | recoil spring stepped per tick | audit row; comments restated: main gun's one-shot peak 0.53 → 0.40 m, MG sustained peak 0.113 → 0.070 m, a kick every 3 ticks (DERIVED, the same semi-implicit integration); both stay under their stops. The continuous spring of the main gun's data peaks at 0.66 m at 0.116 s, past its 0.58 m stop; the MG's one kick at 0.098 m against 0.074 (64 Hz) and 0.049 (32 Hz) stepped (DERIVED, closed form). The tick does a damper's job: `Resolution` line at the integrator, backlog sim-step-36 |
+| `src/shooting.rs` `apply_recoil`; `assets/tiger_1/tiger_1.tank.ron` recoil comments | recoil spring stepped per tick | (c) the tick damps the spring: backlog sim-step-36 |
 | `src/spec.rs:660` cyclic interval | `TickSpan::from_secs(60/rpm)` (ceiling) | (a); 750 rpm fires every 3 ticks = 93.75 ms = 640 rpm, the same as 6 ticks at 64 Hz (DERIVED) |
 | `src/debug_hud.rs` thresholds via `src/presentation_authored.rs`, `assets/ui/style.ron:12-13` | `net_warn_excess_ticks` 1, `net_alarm_excess_ticks` 2 | `Taste` in tick units: now 31.25 / 62.5 ms (DERIVED); left as authored tastes |
 | `assets/vfx/fire_cues.ron:3` `stale_fire_s` | seconds | (a) 0.25 s → 8 ticks |
@@ -71,14 +72,14 @@ seconds through the owner; (c) a law whose outcome reads the tick, kept and labe
 | `src/ballistics/resolve.rs` cursor lean | gravity bend per tick | comment: 103 µm (DERIVED) |
 | `src/net/construction.rs` hole wire test | varint tick range | comment: past eight minutes at 32 Hz (DERIVED 16,384 ticks = 512 s) |
 | `src/track/view.rs:85` phase heal | ripple across one sample | comment: about 5 % at a four-frame gap, 0.20 m/s of 4 m/s (DERIVED, the bound `worst_rate_error` holds) |
-| `src/terrain_grid.rs` fixture `GAP_M` | free fall over three ticks | comment: 4.3 cm at 32 Hz (DERIVED), still over the 1 cm gap |
+| `src/terrain_grid.rs` fixture `GAP_M` | free fall over three ticks | comment states `g·(3·dt)²/2` at the owner's step: 4.3 cm at 32 Hz (DERIVED), over the 1 cm gap |
 | `src/contact_transfer.rs`, `src/net/view_clock/pacing.rs`, `src/track/view.rs` test docs | "64 Hz" in fixture prose | comment |
 | `src/net/server_stats.rs` line test | 15625 µs, 640 ticks | fixture of a formatter, labelled as a 64 Hz server's period; the line reports what it is given |
 | `src/net/harness.rs:45`, `src/net/view_clock/udp.rs:39` | the field burst period, 0.52 s | seconds; a MEASURED field signature of its time; residue logged in backlog sim-step-25 |
 | `scripts/capture/**/*.ron` (19 plans) `step_s: 0.015625` | the capture's render frame | a render cadence, independent of the sim step: `dev_capture.rs` installs it as `TimeUpdateStrategy::ManualDuration`, the virtual clock's advance per update, which `Time<Fixed>` accumulates, so at 15.625 ms a tick runs every second frame. It need not equal the step; no finding |
 | `scripts/shot/pencam_latency.py`, `scripts/track/analyze_steer.py`, `scripts/shot/run-combat-start.py`, `scripts/perf/collapse.py`, `scripts/cost/analyze.py` | trace meta | (a) read `tick_hz`/`fixed_step` from each record |
 | `scripts/aws/test_harness.py:334,371`, `scripts/shot/test_*.py`, `scripts/cost/test_analyze.py` | 64 Hz fixtures | fixture data for readers that take the rate (or `bin_ms`) from the record |
-| `scripts/aws/drive_price.py:263` whole-period bound | `observe_s - 2` | (b) `floor(observe_s / (period + longest frame)) - 1` |
+| `scripts/aws/drive_price.py` whole-period bound | `observe_s - 2` | (b) as in the dispositions above |
 | contact softness (Avian's default contact spring) | stiffness relative to the substep | audit row only, per the brief |
 
 ## Netcode cadences (DERIVED, at 32 Hz)
@@ -122,9 +123,8 @@ assertion (row above). Items 4 to 6 are settled in `.agents/scratch/hz32-round-t
 
 ## Real faults found
 
-The full library suite at 32 Hz × 6: 2,886 passed, 6 failed, 53 ignored (MEASURED). The six are
-reported here, not loosened; each stops on its item. Items 1 to 3 are diagnosed to root cause in
-"The failing tests" below, which corrects the first readings given here.
+At the lane's end the full library suite at 32 Hz × 6 gives 2,893 passed, 1 failed (item 3) and
+53 ignored (MEASURED). Items 1 to 3 are taken to root cause in "The failing tests" below.
 
 1. **A body pushed out of a wall does work on it.**
    `construction::breakage::bounded::tests::a_body_pushed_out_held_or_resting_does_no_work`: a
@@ -201,17 +201,16 @@ headless, with the brief's environment (MEASURED, one run):
 
 ## Backlog rows naming files this lane edits
 
-Opened: destruction-47 (`blow / step`), destruction-48 (fast small pieces), sim-step-32 (reduced
-rest past the bearing margin), sim-step-33 (near-rest lodging), sim-step-34 (a cut under drive
-holds nothing). Rows sim-step-01 and 02 carry their 32 Hz evidence, because 32 Hz is the shipping
-step. Closed by "The failing tests": sim-step-03, sim-step-06 and sim-step-34. No other row is closed: this lane
-edits the files the rows below name only for labels, restated comments and fixtures, and none of
-the rows' work is the step switch.
+Opened: destruction-47 (`blow / step`), destruction-48 (fast small pieces), destruction-49
+(collapse pacing), sim-step-32 (reduced rest past the bearing margin), sim-step-33 (near-rest
+lodging), sim-step-35 (the free box born overlapping), sim-step-36 (recoil), sim-step-37 (the
+catch-up count's two jobs) and sim-step-38 (`SeenShots::CAP`'s literals). Closed: sim-step-03, 06
+and 34 by "The failing tests", sim-step-01 and 02 by the merged `lane/hz32-round-tests`. No other
+row is closed: this lane edits the files the rows below name only for labels, restated comments
+and fixtures, and none of the rows' work is the step switch.
 
 | Row | File edited here | Why it stays |
 |---|---|---|
-| sim-step-01 | none (the attempted change is reverted) | witness lost at 32 Hz, item 6 |
-| sim-step-02 | `recording_tests.rs` | fault, item 4 |
 | sim-step-32 | none (the built fix is not committed) | fault, item 3: step-independent; the row now carries the sweep and the proposed law |
 | sim-step-11, 27, 28 | `track/transmission.rs` (the park machine and the `park` doc) | the cut's timing contract, the Driver's `dt`, and the crank stop's clamp, none of which the latch touches |
 | destruction-24 | `breakage/bounded/tests.rs` (the pushed-out arm) | the held arm's allowance, which the rotation lock does not touch |
@@ -235,22 +234,9 @@ edited here, so those rows are left for the owner of the rows to close.
 
 Items 1 to 3 of "Real faults found", taken to root cause with temporary probes. Each was run at
 32 Hz × 6 and 64 Hz × 6, and items 1 and 3 also at 32 Hz × 12, by editing `SIM_STEP` for the run.
-The probes are removed, and `SIM_STEP` is back at 32 Hz × 6. After the fixes, the targeted modules
-pass at 32 × 6 (`drive_load`, `bounded`, `avian_contact_reduction`, `track::transmission`,
-`track::driver`, `bitprobe`: 164 passed), except item 3, which is left red. The fixed tests also
-pass at 64 × 6 (MEASURED).
-
-A second pass built the two fixes this section proposed. The cut's hold (item 2) is committed.
-Carried-requires-contact (item 3) was built and measured on a 16-cell sweep at both rates, and is
-not committed. After it, the full library suite at 32 × 6 gives 2,889 passed, 4 failed and 53
-ignored (MEASURED). The four failures are item 3 and items 4, 5 and 6, the ballistics tests another
-lane owns.
-
-Items 4, 5 and 6 are settled by that lane, `lane/hz32-round-tests`, which is merged here
-(`.agents/scratch/hz32-round-tests-2026-12-01.md`). It closes backlog sim-step-01 and 02 and
-rewrites 33. So the rows for sim-step-01 and 02 in the table above are superseded.
-After the merge, the full library suite at 32 × 6 gives 2,893 passed, 1 failed and 53 ignored
-(MEASURED). The one failure is item 3.
+The probes are removed, and `SIM_STEP` is at 32 Hz × 6. The fixed tests pass at both rates
+(MEASURED). The cut's hold (item 2) is committed. Carried-requires-contact (item 3) was built and
+measured on a 16-cell sweep at both rates, and is not committed.
 
 ### 1. A pushed-out body does no work: class (a), fixed
 
@@ -288,7 +274,7 @@ After the merge, the full library suite at 32 × 6 gives 2,893 passed, 1 failed 
   The price and the clutch row agreed to 0.1 N (MEASURED). The instrument now reads
   `clutch_force_n`.
 - **Second fix: M was a sample statistic (class a).** With the first fix in, one gear-2 sample
-  left 2.625 N against M = 2.014 N. The share is now the rounding's own bound, 0.00000006
+  left 2.594 N against M = 2.014 N. The share is now the rounding's own bound, 0.00000006
   (`driver.ron`). The derivation, the per-sample measurements and why the span share failed are in
   `.agents/docs/design/track-model/architecture.md`, "The share is the rounding's bound". The
   pooled-span assertion is deleted, because the span of a bounded residual is a sample statistic.
