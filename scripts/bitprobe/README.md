@@ -1,6 +1,6 @@
 # Cross-target bitprobe
 
-The bitprobe runs one fixed tracked-vehicle fixture for the DECLARED 3,072 ticks at 64 Hz and writes
+The bitprobe runs one fixed tracked-vehicle fixture for 48 simulation seconds at `sim_tick::SIM_STEP` and writes
 raw startup values plus raw per-tick payloads at seven simulation seams. It is a differential
 instrument: it identifies the first bit that differs between two builds, then shows when each
 downstream seam diverges and how its f32 error grows.

@@ -559,7 +559,7 @@ mod tests {
     use crate::ballistics::{SanctionedInsert, SanctionedShots, march_tests::FIXTURE_88};
     use std::time::Duration;
 
-    const DT: f32 = 1.0 / 64.0; // DERIVED from the shipping fixed clock.
+    const DT: f32 = crate::sim_tick::SIM_STEP.timestep.as_secs_f32(); // DERIVED from the shipping fixed clock.
 
     fn shot() -> ShotId {
         ShotId {

@@ -743,12 +743,15 @@ pub(crate) mod tests {
     }
 
     /// Fixture: fixed integration step, seconds.
-    const TICK: f32 = 1.0 / 64.0;
+    const TICK: f32 = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
     /// Fixture gap, ticks: a synthetic three-tick uplink plus
     /// authoring frame, without prediction (ADR-0037). Sim code cannot import netcode
     /// (`src/net/tests/net_boundary.rs`); this copy only sets test stress, never an assertion's
     /// expected answer, so drift cannot falsely pass a law.
-    const DELIVERY_TICKS: usize = 3 + 1;
+    const DELIVERY_TICKS: usize =
+        crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(46_875)).raw()
+            as usize
+            + 1;
     /// Fixture hand rates: aiming tests exercise transport and reference frames, independently of engine power.
     const YAW_SPEED: f32 = 34.0;
     const PITCH_SPEED: f32 = 23.0;
@@ -1071,7 +1074,8 @@ pub(crate) mod tests {
         /// The jitter stair's hull yaw rate (degrees/second).
         const OMEGA: f32 = 10.0;
         /// Ticks the interpolated hull holds still before it catches up in one jump.
-        const FREEZE_TICKS: u32 = 6;
+        const FREEZE_TICKS: u32 =
+            crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(93_750)).raw();
         let target = ROOT + Vec3::new(0.0, 0.0, -500.0);
 
         let mut rig = AimRig::new();
@@ -1413,7 +1417,8 @@ pub(crate) mod tests {
     #[test]
     fn the_optic_intent_crosses_the_delivery_gap_untouched() {
         const OMEGA: f32 = 10.0;
-        const FREEZE_TICKS: u32 = 6;
+        const FREEZE_TICKS: u32 =
+            crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(93_750)).raw();
         /// The bearing the gunner is holding, in the hull's frame.
         const HELD: Vec3 = Vec3::new(60.0, 0.0, -500.0);
 
@@ -1453,7 +1458,8 @@ pub(crate) mod tests {
     #[test]
     fn steering_the_sight_never_lets_the_rendered_hull_in() {
         const OMEGA: f32 = 10.0;
-        const FREEZE_TICKS: u32 = 6;
+        const FREEZE_TICKS: u32 =
+            crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(93_750)).raw();
         /// A steady mouse drag, in raw counts per frame — off-axis, so both servos move.
         const STEER: Vec2 = Vec2::new(3.0, -1.0);
         const RUN: u32 = 256;

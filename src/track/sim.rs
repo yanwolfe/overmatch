@@ -1837,7 +1837,7 @@ mod tests {
     }
 
     /// The production adapter's app with real data-derived running gear on a flat field (top
-    /// face y = 0), no gravity, one 64 Hz tick per update. Tests using `finish_adapter` claim only
+    /// face y = 0), no gravity, one owner timestep per update. Tests using `finish_adapter` claim only
     /// the force adapter; live contact sequencing has its own scheduled replay witness. Returns
     /// the fixture hull height at which a belt face presses y = 0.25 by 1 cm.
     fn adapter_app() -> (App, f32) {
@@ -1861,9 +1861,9 @@ mod tests {
         .add_systems(DriveCommitTest, commit_drivetrains)
         .init_resource::<crate::contact_transfer::ContactTransfers>()
         .insert_resource(Gravity::ZERO)
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-            15_625,
-        )))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ))
         .insert_resource(TrackField {
             revision: None,
             field: Some(super::super::oracle::BlockField::new(vec![
@@ -2186,6 +2186,7 @@ mod tests {
                 "contact-only publication waits for the loop"
             );
         }
+        // Fixture: the two manual contact exchanges above constitute this synthetic loop.
         app.insert_resource(SubstepCount(2));
         app.world_mut().run_schedule(DriveCommitTest);
         let after = app.world().get::<TrackDrive>(root).unwrap();
@@ -2278,7 +2279,11 @@ mod tests {
         };
         let mut contact_moved = false;
         for (fp, tp) in class_drivetrains() {
-            for n in [1, 6, 11] {
+            for n in [
+                crate::sim_tick::SIM_STEP.substeps.get(),
+                crate::sim_tick::SIM_STEP.substeps.get() + 5,
+                crate::sim_tick::SIM_STEP.substeps.get() + 10,
+            ] {
                 let mut app = adapter_app_for(&fp, &tp);
                 let root = fixture_tank(&mut app, Vec3::Y * 100.0);
                 app.update();
@@ -2462,7 +2467,9 @@ mod tests {
         for (fp, tp) in super::super::drive_fixture::class_drivetrains() {
             for warm in [false, true] {
                 for overload in [false, true] {
-                    for n in [1, 3, 6, 12] {
+                    for n in
+                        [1, 2, 3, 4].map(|factor| crate::sim_tick::SIM_STEP.substeps.get() * factor)
+                    {
                         for degrees in [15.0_f32, 30.0] {
                             let mut app = adapter_app_for(&fp, &tp);
                             let rotation = Quat::from_rotation_x(degrees.to_radians());
@@ -2523,21 +2530,33 @@ mod tests {
                             app.update();
                             app.update();
                             app.insert_resource(Gravity(Vec3::NEG_Y * super::super::derive::G));
-                            let dt = std::time::Duration::from_micros(15_625); // Fixture: one 64 Hz tick.
+                            let dt = crate::sim_tick::SIM_STEP.timestep; // Fixture: one owner timestep.
                             let h = dt.div_f64(f64::from(n)).as_secs_f32();
                             let mut start = Vec3::ZERO;
                             let mut peak = 0.0_f32;
                             let mut slid = false;
-                            for tick in 0..4 * 64 {
+                            for tick in 0..crate::sim_tick::TickSpan::duration(
+                                std::time::Duration::from_secs(4),
+                            )
+                            .raw()
+                            {
                                 // Fixture: one second to settle, three seconds held awake.
-                                if tick == 64 {
+                                if tick
+                                    == crate::sim_tick::TickSpan::duration(
+                                        std::time::Duration::from_secs(1),
+                                    )
+                                    .raw()
+                                {
                                     start = app.world().get::<Position>(root).unwrap().0;
                                 }
                                 app.world_mut()
                                     .resource_mut::<Time<avian3d::prelude::Physics>>()
                                     .advance_by(dt);
                                 // This arm exercises the awake Driver pass as play does.
-                                if warm && n == 6 && degrees == 30.0 {
+                                if warm
+                                    && n == crate::sim_tick::SIM_STEP.substeps.get()
+                                    && degrees == 30.0
+                                {
                                     app.world_mut().run_schedule(DriveTest);
                                     assert!(
                                         app.world()
@@ -2556,7 +2575,12 @@ mod tests {
                                     .unwrap()
                                     .transmission_probe
                                     .brakes_slide;
-                                if tick >= 64 {
+                                if tick
+                                    >= crate::sim_tick::TickSpan::duration(
+                                        std::time::Duration::from_secs(1),
+                                    )
+                                    .raw()
+                                {
                                     peak = peak.max(
                                         app.world()
                                             .get::<LinearVelocity>(root)
@@ -2809,7 +2833,7 @@ mod tests {
     /// their same-step exchange; billing them again can reverse an airborne belt.
     #[test]
     fn solver_contact_history_does_not_charge_a_belt_again() {
-        let step = 1.0 / 64.0; // Fixture transfer interval, s.
+        let step = crate::sim_tick::SIM_STEP.timestep.as_secs_f32(); // Fixture transfer interval, s.
         let run = |impulse: f32| {
             let mu = 0.712; // Fixture contact friction.
             let (mut app, _) = adapter_app();
@@ -2877,7 +2901,7 @@ mod tests {
     /// reads short.
     #[test]
     fn capacity_counts_the_grip_of_solver_belt_contacts() {
-        let step = 1.0 / 64.0; // Fixture transfer interval, s.
+        let step = crate::sim_tick::SIM_STEP.timestep.as_secs_f32(); // Fixture transfer interval, s.
         let mu = 0.712; // Fixture contact friction.
         let (mut app, _) = adapter_app();
         let root = fixture_tank(&mut app, Vec3::Y * 100.0); // Fixture: no spring support.
@@ -3574,12 +3598,15 @@ mod tests {
                 .unwrap()
                 .tangential_force
                 .z;
-            self.speed += (-traction + grade) / self.mass / 64.0;
-            self.distance += self.speed / 64.0;
+            self.speed +=
+                (-traction + grade) / self.mass * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+            self.distance += self.speed * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
         }
 
         fn drive_to(&mut self, speed: f32) {
-            for _ in 0..64 * 60 {
+            for _ in
+                0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(60)).raw()
+            {
                 if self.speed >= speed {
                     return;
                 }
@@ -3605,7 +3632,9 @@ mod tests {
             hull.distance = 0.0;
             let start = hull.speed;
             let mut stopped = None;
-            for tick in 0..64 * 20 {
+            for tick in
+                0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(20)).raw()
+            {
                 hull.tick(throttle, 0.0);
                 if stopped.is_none() && hull.speed <= 0.01 {
                     stopped = Some((tick, hull.distance));
@@ -3626,7 +3655,7 @@ mod tests {
         let mut served = DrivenHull::new();
         served.drive_to(5.0);
         served.distance = 0.0;
-        for _ in 0..64 * 20 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(20)).raw() {
             served.tick(-1.0, 0.0);
             if served.speed <= 0.01 {
                 break;
@@ -3661,12 +3690,15 @@ mod tests {
             let mut hull = DrivenHull::new();
             hull.engine_held(held);
             let mut trace = Vec::new();
-            for _ in 0..64 * 5 {
+            for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(5)).raw()
+            {
                 hull.tick(1.0, 0.0);
                 trace.push((hull.speed.to_bits(), hull.rpm().to_bits()));
             }
             let grade = hull.mass * super::super::derive::G * 10.0_f32.to_radians().sin();
-            for _ in 0..64 * 10 {
+            for _ in
+                0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(10)).raw()
+            {
                 hull.tick(0.0, grade);
                 trace.push((hull.speed.to_bits(), hull.rpm().to_bits()));
             }
@@ -3686,7 +3718,8 @@ mod tests {
             hull.drive_to(5.0); // Fixture rolling initial condition.
             hull.engine_held(0);
             hull.distance = 0.0;
-            for _ in 0..64 * 3 {
+            for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(3)).raw()
+            {
                 hull.tick(pedal, 0.0);
                 let probe = hull
                     .app
@@ -3724,7 +3757,7 @@ mod tests {
         let engine = &hull.app.world().resource::<TrackGear>().trans.engine;
         // Fixture: reach the upper operating band on the sheet's own rpm scale.
         let target_rpm = engine.idle_rpm + 0.95 * (engine.governed_rpm - engine.idle_rpm);
-        for _ in 0..64 * 60 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(60)).raw() {
             hull.tick(1.0, 0.0);
             if hull.rpm() >= target_rpm {
                 break;
@@ -3734,7 +3767,8 @@ mod tests {
         assert!(at >= target_rpm, "the fixture reached only {at} rpm");
         hull.engine_held(0);
         let mut trace = Vec::new();
-        for tick in 0..64 {
+        for tick in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw()
+        {
             hull.tick(1.0, 0.0);
             if tick % 16 == 15 {
                 trace.push(hull.rpm());
@@ -3764,7 +3798,7 @@ mod tests {
             / transmission::RPM_TO_RAD;
         hull.tick(1.0, 0.0);
         let first = hull.rpm();
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
             hull.tick(1.0, 0.0);
         }
         println!(
@@ -3793,7 +3827,7 @@ mod tests {
             .insert(crate::damage::Dead);
         let uphill = -grade.mass * 9.81 * 10.0_f32.to_radians().sin(); // Fixture 10 degree grade.
         let mut turned = false;
-        for _ in 0..64 * 20 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(20)).raw() {
             grade.tick(0.0, uphill);
             turned |= grade.speed < -0.1;
         }
@@ -3829,7 +3863,7 @@ mod tests {
         let mut angle = 0.0;
         let mut position = hull.app.world().get::<Position>(hull.root).unwrap().0;
         let mut velocity = Vec3::ZERO;
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
             hull.app.world_mut().entity_mut(hull.root).insert((
                 ParsedTankCommand::try_from(crate::command::TankCommand {
                     steer: 1.0,
@@ -3847,10 +3881,12 @@ mod tests {
             let effect = hull.app.world().get::<TrackGripEffect>(hull.root).unwrap();
             // Fixture yaw inertia is the 30,000 kg m² authored by fixture_tank. Translation
             // uses the same data-derived mass as the free longitudinal hull fixture.
-            yaw += effect.tangential_torque.y / 30_000.0 / 64.0;
-            velocity += effect.tangential_force / hull.mass / 64.0;
-            angle += yaw / 64.0;
-            position += velocity / 64.0;
+            yaw += effect.tangential_torque.y / 30_000.0
+                * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+            velocity += effect.tangential_force / hull.mass
+                * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+            angle += yaw * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+            position += velocity * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
         }
         println!("MEASURED empty stopped engine full steer after 1 s: {yaw} rad/s");
         assert_eq!(yaw, 0.0, "a stopped crank has no energy to give the belts");
@@ -3923,7 +3959,7 @@ mod tests {
                 },
             )
             .unwrap();
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
             hull.tick(1.0, 0.0);
         }
         assert_eq!(hull.speed, 0.0);
@@ -3976,7 +4012,8 @@ mod tests {
                     elapsed: repairing.then_some(0.0),
                 },
             );
-            for _ in 0..64 {
+            for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw()
+            {
                 hull.tick(0.0, 0.0);
             }
             hull.speed
@@ -3999,7 +4036,7 @@ mod tests {
             .world_mut()
             .entity_mut(hull.engine)
             .insert(crate::damage::repair::ModuleRepair { elapsed: Some(0.0) });
-        for _ in 0..64 * 5 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(5)).raw() {
             hull.tick(0.5, 0.0);
         }
         let signal = hull.app.world().get::<DriveSignal>(hull.root).unwrap();
@@ -4014,7 +4051,7 @@ mod tests {
             .unwrap()
             .elapsed = None;
         hull.engine_held(DrivenHull::POOL);
-        for _ in 0..64 * 5 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(5)).raw() {
             hull.tick(0.5, 0.0);
         }
         assert!(
@@ -4042,7 +4079,7 @@ mod tests {
             .entity_mut(hull.driver)
             .insert(crate::damage::Dead);
         let notch = super::super::drive::drive_feel().notch_step();
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
             hull.tick(notch, 0.0);
         }
         assert_eq!(
@@ -4057,7 +4094,7 @@ mod tests {
             .world_mut()
             .entity_mut(hull.driver)
             .remove::<crate::damage::Dead>();
-        for _ in 0..64 * 5 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(5)).raw() {
             hull.tick(notch, 0.0);
         }
         assert_eq!(
@@ -4211,14 +4248,15 @@ mod tests {
         let mut transmission = TransmissionState::from_spec(&gear.trans);
         let mut sense = super::super::driver::DriverSense::for_cut(gear.trans.shift_ticks);
         let pieces = RubbleBodies::default();
-        let dt = 1.0 / 64.0; // Fixture tick.
+        let dt = crate::sim_tick::SIM_STEP.timestep.as_secs_f32(); // Fixture tick.
         let weight = mass * super::super::derive::G;
         let mut speed = 0.0;
         let mut distance = 0.0;
         let mut final_lo = f32::INFINITY;
         let mut final_hi = f32::NEG_INFINITY;
         let (mut resisted, mut contact_load) = (Vec::new(), Vec::new());
-        for tick in 0..64 * 60 {
+        for tick in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(60)).raw()
+        {
             let (reports, tick_step, _) = belt_tick(
                 gear,
                 &field,
@@ -4282,7 +4320,8 @@ mod tests {
                 .sum();
             speed += (force - weight * angle.sin()) / mass * dt;
             distance += speed * dt;
-            if tick >= 64 * 59 {
+            if tick >= crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(59)).raw()
+            {
                 final_lo = final_lo.min(speed);
                 final_hi = final_hi.max(speed);
                 if let Some(sensed) = sense.reading {
@@ -4384,7 +4423,7 @@ mod tests {
             let mut state = TransmissionState::from_spec(&gear.trans);
             let mut sense = super::super::driver::DriverSense::for_cut(gear.trans.shift_ticks);
             let pieces = RubbleBodies::default();
-            let dt = 1.0 / 64.0; // Fixture fixed step.
+            let dt = crate::sim_tick::SIM_STEP.timestep.as_secs_f32(); // Fixture fixed step.
             let (mut speed, mut distance) = (ROLLING_FADE_SPEED, 0.0_f32);
             drive.sides.iter_mut().for_each(|side| side.speed = speed);
             // The flat fixture's full potential drag and grip at its own pressure.
@@ -4396,7 +4435,9 @@ mod tests {
             let mut late_drag = 0.0;
             let mut late_grip = 0.0;
             let mut full_drag_force = 0.0;
-            for tick in 0..64 * 60 {
+            for tick in
+                0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(60)).raw()
+            {
                 let (reports, tick_step, _) = belt_tick(
                     gear,
                     &field,
@@ -4434,10 +4475,12 @@ mod tests {
                     .flat_map(|r| &r.apps)
                     .map(|a| -a.force.z)
                     .sum();
-                if tick >= 64 * 59 {
+                if tick
+                    >= crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(59)).raw()
+                {
                     late_min = late_min.min(speed);
                     late_max = late_max.max(speed);
-                    late_force += force / 64.0;
+                    late_force += force * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
                     // DERIVED remove actual faded drag and apply the full potential at this
                     // same force state: a refused launch cannot deliver sustained surplus.
                     let rolling: f32 = reports
@@ -4445,9 +4488,11 @@ mod tests {
                         .flat_map(|r| &r.contacts)
                         .map(|c| c.rolling_force.z)
                         .sum();
-                    late_drag += rolling / 64.0;
-                    late_grip += reports.iter().map(|r| r.grip_budget).sum::<f32>() / 64.0;
-                    full_drag_force += (force + rolling - rolling_n) / 64.0;
+                    late_drag += rolling * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+                    late_grip += reports.iter().map(|r| r.grip_budget).sum::<f32>()
+                        * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+                    full_drag_force += (force + rolling - rolling_n)
+                        * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
                 }
                 speed += force / mass * dt;
                 distance += speed * dt;
@@ -4526,7 +4571,7 @@ mod tests {
         let mut reverse = 0.0_f32;
         let mut capacity = 0.0_f32;
         let mut peak_gap = 0.0_f32;
-        for _ in 0..64 * 20 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(20)).raw() {
             hull.app
                 .world_mut()
                 .entity_mut(hull.root)
@@ -4565,8 +4610,9 @@ mod tests {
                 "delivered braking exceeds the bots' forecast"
             );
             peak_gap = peak_gap.max(forecast - delivered);
-            hull.speed -= effect.tangential_force.z / hull.mass / 64.0;
-            hull.distance += hull.speed / 64.0;
+            hull.speed -= effect.tangential_force.z / hull.mass
+                * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
+            hull.distance += hull.speed * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
             peak = peak.max(hull.distance);
             reverse = reverse.min(hull.speed);
         }

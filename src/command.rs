@@ -1279,7 +1279,15 @@ mod tests {
             assert_eq!(script.gather(0.0).throttle, 0.0);
             let held = script.gather(feel.tap_window_s.0);
             assert_eq!(held.throttle, -sign);
-            assert_eq!(shape_drive(current, held, 1.0 / 64.0).throttle, 0.0); // Fixture tick.
+            assert_eq!(
+                shape_drive(
+                    current,
+                    held,
+                    crate::sim_tick::SIM_STEP.timestep.as_secs_f32()
+                )
+                .throttle,
+                0.0
+            ); // Fixture tick.
             script.release(opposing);
             assert_eq!(script.gather(0.0).throttle, 0.0);
         }
@@ -1519,8 +1527,11 @@ mod tests {
         const TICKS_PER_FRAME: u32 = 3;
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
+            .insert_resource(Time::<Fixed>::from_duration(
+                crate::sim_tick::SIM_STEP.timestep,
+            ))
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-                Time::<Fixed>::default().timestep() * TICKS_PER_FRAME,
+                crate::sim_tick::SIM_STEP.timestep * TICKS_PER_FRAME,
             ))
             .add_plugins((core_plugin, client_plugin))
             .init_resource::<ButtonInput<KeyCode>>()

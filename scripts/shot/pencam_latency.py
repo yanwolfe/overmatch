@@ -121,7 +121,9 @@ def curve(values_ms: list[float], tick_ms: float) -> dict:
 
 def analyze(server_path: Path, client_paths: list[Path]) -> dict:
     smeta, srows = load(server_path)
-    hz = float(smeta.get("tick_hz") or 64)
+    hz = smeta.get("tick_hz")
+    if isinstance(hz, bool) or not isinstance(hz, (int, float)) or not math.isfinite(hz) or hz <= 0:
+        raise ValueError("server trace meta must carry positive tick_hz")
     tick_ms = 1000.0 / hz
 
     impact_us: dict[tuple, int] = {}

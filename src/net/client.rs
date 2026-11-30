@@ -376,9 +376,18 @@ fn configure_link(simulate: bool, tick_duration: Duration) -> Result<LinkSetup, 
     let latency_ms: u64 = harness::env_parse("SPIKE_LATENCY_MS")?.unwrap_or(0);
     let jitter_ms: u64 = harness::env_parse("SPIKE_JITTER_MS")?.unwrap_or(0);
     let jitter_seed: Option<u64> = harness::env_parse("SPIKE_JITTER_SEED")?;
-    // Both burst knobs arm it; MEASURED field-link reproduction: `60 / 33`.
+    // Both burst knobs arm it; DERIVED field-link reproduction: 60 ms per 0.515625 s.
     let burst_ms: u64 = harness::env_parse("SPIKE_BURST_MS")?.unwrap_or(0);
-    let burst_period_ticks: u32 = harness::env_parse("SPIKE_BURST_PERIOD_TICKS")?.unwrap_or(0);
+    let burst_period_s: f32 = harness::env_parse("SPIKE_BURST_PERIOD_S")?.unwrap_or(0.0);
+    let burst_period_ticks = crate::sim_tick::TickSpan::from_secs(burst_period_s)
+        .map_err(|_| {
+            harness::LeverError::invalid(
+                "SPIKE_BURST_PERIOD_S",
+                burst_period_s.to_string(),
+                "finite nonnegative seconds within the simulation horizon",
+            )
+        })?
+        .raw();
     let burst = harness::Burst::parse(burst_ms, burst_period_ticks, tick_duration)?;
     // Lightyear's stock conditioner stores milliseconds and adds jitter in i32. Check before
     // its narrowing conversion so operator input cannot wrap or overflow inside the dependency.
@@ -482,7 +491,7 @@ pub fn run() -> AppExit {
                 ..default()
             },
         );
-        // `WinitSettings::game()` throttles unfocused windows to 60 Hz, below the 64 Hz tick;
+        // `WinitSettings::game()` throttles unfocused windows to 60 Hz; active simulation needs its own cadence;
         // clients drift behind and resync on refocus (lightyear #1113's jitter class). Hidden
         // clients also use `continuous()`: MEASURED warm-cache four-run catch-up p50 7–8 ticks,
         // fact lag 7, matching visible clients. Cost: free-running CPU, since an invisible
@@ -503,7 +512,7 @@ pub fn run() -> AppExit {
 
     // Register the shared protocol before creating the client link. The step lightyear publishes as
     // `TickDuration`, also the simulation-time unit for the view clock's pacing bound.
-    let tick_duration = crate::net::server::TICK;
+    let tick_duration = crate::sim_tick::SIM_STEP.timestep;
     // Transport labels free-run; arrival input and presentation never follow their estimate.
     app.add_plugins(ClientPlugins { tick_duration });
     app.add_plugins(super::plugin);
@@ -3036,7 +3045,7 @@ mod tests {
             .init_resource::<ViewClock>()
             .init_resource::<SanctionedShots>()
             .insert_resource(lightyear::core::tick::TickDuration(
-                super::super::server::TICK,
+                crate::sim_tick::SIM_STEP.timestep,
             ))
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                 Duration::from_secs(1),
@@ -3058,8 +3067,8 @@ mod tests {
         }
         assert!(app.world().resource::<SanctionedShots>().has_shot(shot));
         let expired = 100
-            + (SanctionedShots::MAX_AGE_SECS / super::super::server::TICK.as_secs_f32()).ceil()
-                as u32
+            + (SanctionedShots::MAX_AGE_SECS / crate::sim_tick::SIM_STEP.timestep.as_secs_f32())
+                .ceil() as u32
             + 1;
         app.world_mut()
             .resource_mut::<ViewClock>()
@@ -3087,7 +3096,7 @@ mod tests {
             .init_resource::<ViewClock>()
             .init_resource::<LocalTimeline>()
             .insert_resource(lightyear::core::tick::TickDuration(
-                super::super::server::TICK,
+                crate::sim_tick::SIM_STEP.timestep,
             ))
             .insert_resource(Arrival(None));
         install_fire_ingress(&mut app);
@@ -3114,8 +3123,8 @@ mod tests {
             .insert(crate::ballistics::path_fixture(old, 102));
         app.update();
         let after = 100
-            + (SanctionedShots::MAX_AGE_SECS / super::super::server::TICK.as_secs_f32()).ceil()
-                as u32
+            + (SanctionedShots::MAX_AGE_SECS / crate::sim_tick::SIM_STEP.timestep.as_secs_f32())
+                .ceil() as u32
             + 1;
         let fresh = ShotId {
             fire_tick: after,
@@ -3156,9 +3165,11 @@ mod tests {
                 app.insert_resource(crate::ClientReplica)
                     .init_resource::<SanctionedShots>()
                     .insert_resource(lightyear::core::tick::TickDuration(
-                        crate::net::test_harness::TICK,
+                        crate::sim_tick::SIM_STEP.timestep,
                     ))
-                    .insert_resource(Time::<Fixed>::from_duration(crate::net::test_harness::TICK));
+                    .insert_resource(Time::<Fixed>::from_duration(
+                        crate::sim_tick::SIM_STEP.timestep,
+                    ));
                 let mut local = LocalTimeline::default();
                 local.apply_delta(116);
                 app.insert_resource(local);
@@ -3753,7 +3764,7 @@ mod tests {
 
         // Fixture traffic envelope: 30 players, two weapons each, at most 750 RPM per weapon.
         // DERIVED count from the catch-up owner's window and the shipped timestep.
-        let ticks_per_second = 1.0 / crate::net::test_harness::TICK.as_secs_f64();
+        let ticks_per_second = 1.0 / crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
         let per_weapon = (750.0 / 60.0 * f64::from(MAX_COSMETIC_CATCH_UP_TICKS) / ticks_per_second)
             .ceil() as u32;
         let accepted_horizon = 30 * 2 * per_weapon;

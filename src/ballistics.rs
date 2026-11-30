@@ -248,7 +248,8 @@ fn elapsed_ticks(now: u32, then: u32) -> Option<u32> {
 /// Resolution: maximum fixed steps a cosmetic catch-up may evaluate, bounding per-shot work.
 /// The arrival-clock consumer also refuses older wire cues rather than inventing a shortened
 /// trajectory. Cursor release and the pre-sync arrival path share this work ceiling.
-pub(crate) const MAX_COSMETIC_CATCH_UP_TICKS: u32 = 100;
+pub(crate) const MAX_COSMETIC_CATCH_UP_TICKS: u32 =
+    crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(1_562_500)).raw();
 
 /// The registry's `Reference` facts (`assets/materials/materials.ron`), parsed once from embedded
 /// data and synchronously available wherever a round is bound.
@@ -1684,7 +1685,15 @@ pub struct SpallMarks {
 
 /// Catch-up age beyond which muzzle effects and fire audio are suppressed; authority dose is
 /// unaffected.
-pub(crate) const STALE_FIRE_TICKS: u32 = authored_constants::STALE_FIRE_TICKS;
+pub(crate) const STALE_FIRE_TICKS: u32 = match crate::sim_tick::TickSpan::from_duration(
+    authored_constants::STALE_FIRE_DURATION,
+    crate::sim_tick::SIM_STEP.timestep,
+) {
+    Ok(span) => span.raw(),
+    Err(_) => panic!(
+        "assets/vfx/fire_cues.ron: stale_fire_s exceeds the signed tick horizon; reduce the duration"
+    ),
+};
 
 /// This round carries a tracer — a fact of the BELT it came out of ([`FireShell::tracer`]), and so a
 /// simulation fact: it says what the round IS, not that anything is drawn. Flight and collision are
@@ -4947,7 +4956,7 @@ mod tests {
         let origin = Vec3::new(1.0, 50.0, -3.0);
         let v0 = Vec3::new(600.0, 20.0, 0.0);
         let k = fixture_drag_k(0.088, 10.2);
-        let dt = 1.0 / 64.0;
+        let dt = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
         for n in [0, 7] {
             let mut vel = v0;
             for _ in 0..n {
@@ -6683,7 +6692,7 @@ pub(crate) mod march_tests {
     #[test]
     fn a_perforation_ends_the_tick_where_its_clock_says() {
         use mechanism::Mechanism;
-        let dt = 1.0 / 64.0;
+        let dt = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
         let velocity = Vec3::NEG_Y * 1000.0;
         let speed = freeflight_step(
             velocity,

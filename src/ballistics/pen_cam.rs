@@ -219,17 +219,17 @@ fn record_edited(
 /// The game's damage model keeps the encounter open while the round flies inside the tank or
 /// carries a fuze that tank armed, matching `damage_cam::recorder::finish_records`.
 fn march_to_the_end(app: &mut App, tank: Entity, shell: Entity, scenario: &Scenario) {
-    /// 30 s of flight, far past a fall through any hull. A round neither resting nor leaving by
-    /// then is a bug.
-    const MOST_STEPS: usize = 30 * 64;
-    for _ in 0..MOST_STEPS {
+    // 30 s of flight, far past a fall through any hull. A round neither resting nor leaving by
+    // then is a bug.
+    let most_steps = crate::sim_tick::TickSpan::duration(Duration::from_secs(30)).raw() as usize;
+    for _ in 0..most_steps {
         if !crate::damage_cam::recorder::round_inside(app.world(), tank, shell) {
             return;
         }
         app.update();
     }
     panic!(
-        "{}: the round neither rested nor left in {MOST_STEPS} steps",
+        "{}: the round neither rested nor left in {most_steps} steps",
         scenario.name
     );
 }

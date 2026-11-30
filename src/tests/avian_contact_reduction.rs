@@ -14,9 +14,9 @@ use crate::avian_ext::contact_reduction::{
     ReductionCounts, ReductionStep, reduce_body_pair,
 };
 
-/// Fixture: Avian's default rest speed, m/s, and the game's 64 Hz step.
+/// Fixture: Avian's default rest speed, m/s, and the simulation owner's step.
 const REST: f32 = 0.15;
-const STEP_SECS: f32 = 1.0 / 64.0;
+const STEP_SECS: f32 = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
 
 /// The reducer's step: the fixture step, unit lengths and the engine's own overlap slop.
 fn step() -> ReductionStep {

@@ -568,7 +568,10 @@ fn composed() -> (App, Entity, Entity) {
         |_, _, _| {},
     );
     // The death screen's countdown reads the fixed timestep.
-    app.init_resource::<Time<Fixed>>().insert_resource(UiFonts {
+    app.insert_resource(Time::<Fixed>::from_duration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ))
+    .insert_resource(UiFonts {
         hud: Handle::default(),
         body: Handle::default(),
     });
@@ -709,7 +712,9 @@ fn mount_device(app: &mut App) {
         hud: Handle::default(),
         body: Handle::default(),
     })
-    .init_resource::<Time<Fixed>>()
+    .insert_resource(Time::<Fixed>::from_duration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ))
     .init_resource::<crate::WeaponClock>()
     .init_resource::<crate::firecontrol::Ranging>()
     .init_resource::<bevy::input::mouse::AccumulatedMouseMotion>();

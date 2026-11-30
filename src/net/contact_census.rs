@@ -1327,7 +1327,7 @@ mod tests {
                     closing_speed: 0.0,
                     friction: 0.0,
                 }]],
-                1.0 / 64.0,
+                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
             ));
             for pair in app
                 .world_mut()
@@ -1396,8 +1396,10 @@ mod tests {
     }
 
     fn lift(app: &mut App, points: Vec<crate::contact_transfer::ContactTransfer>) -> PieceLift {
-        app.world_mut()
-            .insert_resource(ContactTransfers::fixture(vec![points], 1.0 / 64.0));
+        app.world_mut().insert_resource(ContactTransfers::fixture(
+            vec![points],
+            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+        ));
         read_pairs(app).piece_lift
     }
 
@@ -1544,7 +1546,7 @@ mod tests {
                     closing_speed: rest * factor,
                     friction: 0.0,
                 }]],
-                1.0 / 64.0,
+                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
             ));
             read_pairs(&mut app);
             let records = app.world().resource::<PieceRecords>();

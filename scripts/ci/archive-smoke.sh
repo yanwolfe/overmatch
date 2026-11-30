@@ -26,9 +26,9 @@
 #   2. `— input slot`      — the server replicated a tank this client controls
 #   3. `simulation script complete` + exit status 0 — it played its script out and left cleanly
 # A wedged client is bounded twice: the in-app watchdog (`harness::simulate_watchdog`,
-# startup slack before synchronized combat, then script length / 64 + 20 s from release)
+# startup slack before synchronized combat, then script duration + 20 s from release)
 # and the wall-clock kill below. The outer bound is DERIVED: the 120 s load allowance +
-# ceil(script ticks / 64). The script length (256 ticks, DERIVED 4 s at 64 Hz), the bound
+# script duration. The script length (4 s, Resolution), the bound
 # and the log directory (a temp dir, both logs printed on any
 # failure) are fixed: nothing tracked sets them otherwise.
 #
@@ -48,7 +48,7 @@ fi
 
 server_bin=$1
 client_bin=$2
-ticks=256
+duration_s=4
 logs=$(mktemp -d)
 server_log="$logs/server.log"
 client_log="$logs/client.log"
@@ -76,7 +76,7 @@ if [ -n "${SMOKE_EXPECT_API:-}" ] && ! grep -q -a -F -- "$SMOKE_EXPECT_API" "$cl
     exit 1
 fi
 
-deadline=$((120 + (ticks + 63) / 64))
+deadline=$((120 + duration_s))
 
 # From here on, both logs on every failure — the runner is gone the moment this job ends, and a
 # failure whose evidence was not printed is a failure nobody can diagnose.
@@ -124,12 +124,12 @@ if ! grep -q "server: starting, listening" "$server_log" 2>/dev/null; then
 fi
 
 # The client, exactly as shipped except for the address and the scripted session: parked, never
-# firing, for `$ticks`. Started from its own directory for the same exe-relative asset reason as
+# firing, for `$duration_s` seconds. Started from its own directory for the same exe-relative asset reason as
 # the server, so the script's path is absolute — and a native Windows process reads it, so it is a
 # Windows path there (`pwd -W` is git-bash's translation of its own POSIX view; elsewhere `pwd`).
 harness="$(cd "$logs" && { pwd -W 2>/dev/null || pwd; })/harness.ron"
-printf '(drive: Idle, ticks: %s)\n' "$ticks" > "$logs/harness.ron"
-echo "smoke: running $client_bin against 127.0.0.1:5888 for $ticks ticks"
+printf '(drive: Idle, duration_s: %s)\n' "$duration_s" > "$logs/harness.ron"
+echo "smoke: running $client_bin against 127.0.0.1:5888 for $duration_s seconds"
 (
     cd "$(dirname "$client_bin")" || exit 1
     exec env OVERMATCH_SERVER=127.0.0.1:5888 \

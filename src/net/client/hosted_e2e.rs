@@ -92,7 +92,7 @@ fn client_app(api: &str, log: bool) -> App {
         bevy::image::CompressedImageFormats::ASTC_LDR,
     ));
 
-    let tick_duration = crate::net::server::TICK;
+    let tick_duration = crate::sim_tick::SIM_STEP.timestep;
     app.add_plugins(ClientPlugins { tick_duration });
     app.add_plugins(crate::net::plugin);
     app.add_plugins(physics::physics_plugins());
@@ -162,14 +162,18 @@ fn ticketed_players_reach_the_match_over_real_udp() {
     server_app
         .add_plugins(crate::server_plugin_floor().disable::<bevy::log::LogPlugin>())
         .add_plugins(ServerPlugins {
-            tick_duration: server::TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         })
         .add_plugins((crate::net::plugin, physics::physics_plugins(), SimPlugin))
         .add_observer(server::attach_replication_sender)
         .add_systems(Startup, crate::tank::load_tank_sim_assets)
         .add_systems(Update, open_gameplay_gate);
     crate::net::disclosure::install_server(&mut server_app);
-    server::install_battle(&mut server_app, BattleMode::shipped(), server::TICK);
+    server::install_battle(
+        &mut server_app,
+        BattleMode::shipped(),
+        crate::sim_tick::SIM_STEP.timestep,
+    );
     server::install_client_spawns(&mut server_app);
     let endpoint = server_app
         .world_mut()

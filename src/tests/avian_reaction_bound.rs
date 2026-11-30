@@ -575,7 +575,7 @@ const GRAVITY: f32 = 9.81;
 /// over many steps, and their budgets stand, however hard they press. The building model
 /// relies on it for everything that stands or lies on standing cells: rest never parts a
 /// block. Fixture: under gravity, a 2,000 kg box on the slab, and a 2 kg box under a 2,000 kg
-/// one; a budget of 100 J on the points on the slab, read over 64 steps after 64 to settle.
+/// one; a budget of 100 J on the points on the slab, read for one second after one to settle.
 /// The allowance: a substep's gravity adds `g dt / substeps` to the speed and the points take
 /// it back, each move rounding it ([`rounding`]), so a substep ends within that rounding of
 /// rest and its points, which return the weight's impulse `m g dt / substeps`, do at most
@@ -600,20 +600,26 @@ fn a_body_at_rest_or_held_still_does_no_work() {
         } else {
             (body(&mut app, Shape::Four, 2_000.0, INTO, 0.0), 2_000.0)
         };
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
             step(&mut app);
         }
         let settled = entry(&app, lower).done;
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
             step(&mut app);
         }
         let entry = entry(&app, lower);
         let step = app.world().resource::<Time<Fixed>>().timestep();
         let added = GRAVITY * step.as_secs_f32() * substep(&app);
-        let allowed = rounding(&app, 4, 64) * weight * added * added;
+        let allowed = rounding(
+            &app,
+            4,
+            crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() as usize,
+        ) * weight
+            * added
+            * added;
         assert!(
             entry.done - settled < f64::from(allowed) && entry.reached.is_none(),
-            "held {held}: the points did {} J in 64 steps at rest, reached {:?}",
+            "held {held}: the points did {} J over one second at rest, reached {:?}",
             entry.done - settled,
             entry.reached
         );

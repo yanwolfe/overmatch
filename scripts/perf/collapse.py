@@ -262,7 +262,7 @@ def client_frames(log, path, duration):
     # Resolution: omit two boundary seconds for admission skew and the buffered recorder's tail.
     margin = min(2, duration / 4)
     start, end = float(release[0]) + margin, float(release[0]) + duration - margin
-    step = tick_seconds()
+    step = None
     rows = []
     text = path.read_text()
     lines = text.splitlines()
@@ -274,10 +274,17 @@ def client_frames(log, path, duration):
             if number == len(lines) and not text.endswith("\n"):
                 break
             raise RuntimeError(f"{path}:{number}: malformed frame row") from error
+        if row.get("k") == "meta":
+            interval = tick_seconds(row)
+            if step is not None and interval != step:
+                raise RuntimeError(f"{path}:{number}: timing metadata changed within the capture")
+            step = interval
         if "frame_ms" in row and start <= row["t"] < end:
             if not math.isfinite(row["frame_ms"]) or row["frame_ms"] < 0:
                 raise RuntimeError(f"{path}:{number}: invalid frame duration")
             rows.append(row)
+    if step is None:
+        raise RuntimeError(f"{path}: no timing meta row")
     if len(rows) < 2 or rows[0]["t"] > start + 1 or rows[-1]["t"] < end - 1:
         raise RuntimeError(f"{path}: incomplete client frame coverage")
     span = rows[-1]["t"] - rows[0]["t"]
@@ -438,9 +445,9 @@ def run_match(args, out, recipe):
     (out / "rows.json").unlink(missing_ok=True)
     client_count = args.clients or args.tanks
     # DERIVED: the script outlives both admission and observation at the server's tick rate.
-    ticks = math.ceil((args.duration + 2 * args.startup_grace + 60) / tick_seconds())
+    duration_s = args.duration + 2 * args.startup_grace + 60
     script = out / "load.harness.ron"
-    script.write_text(f"(ticks: {ticks}, drive: Arc, aim: Sweep(radius_m: 800, rate_rad_s: 1.28), fire_tick: {ticks})\n")
+    script.write_text(f"(duration_s: {duration_s}, drive: Arc, aim: Sweep(radius_m: 800, rate_rad_s: 1.28), fire_at_s: {duration_s})\n")
     def spawn(binary, logpath, extra):
         log = logpath.open("w")
         logs.append(log)
@@ -537,22 +544,20 @@ def ram_recipes(path, only=None):
     return {name: dict(value, contact=contact) for name, contact in contacts.items() if only in (None, name)}
 
 
-def tick_seconds():
-    """Read the fixed-step owner's duration; refuse if its interface changes."""
-    source = (ROOT / "src/net/server.rs").read_text()
-    match = re.search(r"const TICK: Duration = Duration::from_nanos\(([\d_]+)\)", source)
-    if not match:
-        raise RuntimeError("fixed timestep declaration changed: update tick_seconds against its owner")
-    return int(match[1].replace("_", "")) / 1e9
+def tick_seconds(meta):
+    """Read trace timing metadata; an absent or malformed rate refuses analysis."""
+    hz = meta.get("tick_hz")
+    if isinstance(hz, bool) or not isinstance(hz, (int, float)) or not math.isfinite(hz) or hz <= 0:
+        raise RuntimeError("trace meta must carry positive tick_hz")
+    return 1 / hz
 
 
-def run_lead_ticks():
-    """Read the harness's ticks of no demand before a run's throttle; refuse if its interface
-    changes."""
+def run_lead_seconds():
+    """Read the harness's authored settling duration; scripts carry no simulation rate."""
     source = (ROOT / "src/net/harness.rs").read_text()
-    match = re.search(r"^const RUN_LEAD: u32 = ([\d_]+);$", source, re.MULTILINE)
+    match = re.search(r"const RUN_LEAD_S: u64 = ([\d_]+);", source)
     if not match:
-        raise RuntimeError("harness lead declaration changed: update run_lead_ticks against its owner")
+        raise RuntimeError("harness lead declaration changed: update run_lead_seconds")
     return int(match[1].replace("_", ""))
 
 
@@ -902,21 +907,17 @@ def run_ram(args, out, recipe):
     env.update(OVERMATCH_UNATTENDED="1", OVERMATCH_WINDOW="headless",
                NO_COLOR="1", OVERMATCH_RAM=json.dumps(recipe, separators=(",", ":")),
                OVERMATCH_BOT="0", OVERMATCH_SERVER_STATS_S="1")
-    dt = tick_seconds()
     # DERIVED: the client outlives approach, observation and both admission watchdog spans.
     drive_window_s = recipe["approach_s"] + recipe["deadline_s"]
     wall_limit = 2*args.startup_grace + drive_window_s
-    ticks = math.ceil((wall_limit + 60)/dt)
+    duration_s = wall_limit + 60
     # DERIVED: accepted contact is at most approach_s after capture starts, so observation
     # ends by approach_s + deadline_s, while that much throttle starts later, at driving.
-    throttle_ticks = math.ceil(drive_window_s/dt)
-    # The harness refuses a throttle its lead would carry past the tick representation.
-    if ticks > 2**32-1 or throttle_ticks > 2**32-1-run_lead_ticks():
-        raise ValueError("ram duration exceeds harness tick representation")
+    throttle_s = drive_window_s
     script = out / "ram.harness.ron"
     held = recipe["contact"].get("Held")
     hold = f"Hold({float(held['speed_m_s'])})" if held else "Full"
-    script.write_text(f"(ticks: {ticks}, drive: Ram(throttle_ticks: {throttle_ticks}, hold_m_s: {hold}))\n")
+    script.write_text(f"(duration_s: {duration_s}, drive: Ram(throttle_s: {throttle_s}, hold_m_s: {hold}))\n")
     children, logs = [], []
     serverlog = out / "server.log"
     snapshot = ServerLogs(serverlog, None if local else args.deployment).snapshot

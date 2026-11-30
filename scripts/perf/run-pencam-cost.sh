@@ -191,10 +191,10 @@ for cond in "${CONDITIONS[@]}"; do
       grep -q "knocked out at" "$log" || invalid "$cond" "the player's tank was never knocked out (see $log)"
     fi
   else
-    # DERIVED: 64 Hz fixed ticks from the shared tool barrier; the measured client runs 128
-    # ticks longer so it is still present for the opponent's last rounds (as the latency runner's
+    # DERIVED: simulation seconds from the shared tool barrier; the measured client runs two
+    # seconds longer so it is still present for the opponent's last rounds (as the latency runner's
     # first client is).
-    ticks=$((run_s * 64))
+    seconds=$run_s
     ready="$OUT/$cond.ready"
     rm -f "$ready"
     # The flat patch (scripts/harness/flat-patch.ron); lane 1 spawns 8 m along +x from lane 0.
@@ -207,8 +207,8 @@ for cond in "${CONDITIONS[@]}"; do
     done
     grep -q "listening" "$OUT/$cond.server.log" || invalid "$cond" "the server never listened"
     # The measured client: lane 0, visible, its guns on the opponent's engine bay.
-    printf '(drive: Fire(primary: true, secondary: true), fire_tick: 320, fire_interval: 256, aim: Point((8, 1.2, 2.2)), range_m: 12, ticks: %s)\n' \
-      "$((ticks + 128))" >"$OUT/$cond.harness.ron"
+    printf '(drive: Fire(primary: true, secondary: true), fire_at_s: 5, fire_interval_s: 4, aim: Point((8, 1.2, 2.2)), range_m: 12, duration_s: %s)\n' \
+      "$((seconds + 2))" >"$OUT/$cond.harness.ron"
     env SPIKE_WORKLOAD_READY="$ready" OVERMATCH_UNATTENDED=1 OVERMATCH_CONFIG_DIR="$cfg" \
       OVERMATCH_HARNESS="$OUT/$cond.harness.ron" OVERMATCH_WINDOW=visible OVERMATCH_SERVER=127.0.0.1:5888 \
       SPIKE_FRAME_COST="$OUT/$cond.jsonl" RUST_LOG="$LOG_FILTER" \
@@ -220,8 +220,8 @@ for cond in "${CONDITIONS[@]}"; do
     done
     grep -q "client connected" "$OUT/$cond.server.log" || invalid "$cond" "the measured client never connected (see $log)"
     # The opponent: lane 1, hidden (so unattended), its guns on the measured tank's front hull.
-    printf '(drive: Fire(primary: true, secondary: true), fire_tick: 448, fire_interval: 256, aim: Point((-8, 0.8, -2.2)), range_m: 12, ticks: %s)\n' \
-      "$ticks" >"$OUT/$cond.opponent.harness.ron"
+    printf '(drive: Fire(primary: true, secondary: true), fire_at_s: 7, fire_interval_s: 4, aim: Point((-8, 0.8, -2.2)), range_m: 12, duration_s: %s)\n' \
+      "$seconds" >"$OUT/$cond.opponent.harness.ron"
     env SPIKE_WORKLOAD_READY="$ready" OVERMATCH_WINDOW=hidden \
       OVERMATCH_HARNESS="$OUT/$cond.opponent.harness.ron" OVERMATCH_SERVER=127.0.0.1:5888 \
       "$CLIENT" >"$OUT/$cond.opponent.log" 2>&1 &
@@ -259,7 +259,7 @@ for cond in "${CONDITIONS[@]}"; do
       kill "$CLIENT_PID" 2>/dev/null || true; wait "$CLIENT_PID" 2>/dev/null || true
     fi
     CLIENT_PID=""
-    # The opponent's script, from the same tool barrier, is 128 ticks shorter than the measured
+    # The opponent's script, from the same tool barrier, is two seconds shorter than the measured
     # client's, so it has run its ticks and exited by the measured client's own exit; after a
     # `spanned` kill it finishes within those two seconds. Its status and its completion line
     # prove it supplied the schedule. Its process is this shell's child, so `wait` reads the status.

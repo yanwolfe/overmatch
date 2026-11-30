@@ -1266,7 +1266,9 @@ mod tests {
             field: Some(print_ground(vec![])),
         });
         world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         world.init_resource::<Writes>();
         let mut schedule = Schedule::default();
         schedule.add_systems((drive_track_views, count_writes).chain());
@@ -1442,7 +1444,9 @@ mod tests {
             field: Some(print_ground(vec![])),
         });
         world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         let mut schedule = Schedule::default();
         schedule.add_systems(drive_track_views);
         let bare = sample(world, &mut schedule, tank);
@@ -1536,7 +1540,9 @@ mod tests {
             field: Some(print_ground(vec![])),
         });
         world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         let mut schedule = Schedule::default();
         schedule.add_systems((attach_shadow_proxies, drive_track_views).chain());
         world.entity_mut(tank).insert(rig);
@@ -1857,7 +1863,7 @@ mod tests {
     /// each paired with the 64 Hz fixed clock as Bevy's `run_fixed_main_schedule` leaves it:
     /// whole timesteps expended into `elapsed`, the remainder kept as overstep.
     fn render_frames(cycle: &[f64]) -> Vec<Time<Fixed>> {
-        let mut fixed = Time::<Fixed>::default();
+        let mut fixed = Time::<Fixed>::from_duration(crate::sim_tick::SIM_STEP.timestep);
         let mut frames = vec![fixed];
         for &frame_s in cycle.iter().cycle() {
             fixed.accumulate_overstep(std::time::Duration::from_secs_f64(frame_s));
@@ -1911,7 +1917,7 @@ mod tests {
                 let lift = wheel.sample(refresh, true, alpha, || RISE * presented);
                 let input = wrap::WrapInput {
                     // ASSUMED filter step: rising ground takes the belly ease's instant rise.
-                    dt: 1.0 / 64.0,
+                    dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
                     affine: Affine3A::from_translation(Vec3::Z * presented),
                     belt_len: 11.5,
                     count: 80,

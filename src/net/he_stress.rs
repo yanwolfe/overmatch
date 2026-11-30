@@ -243,7 +243,7 @@ mod tests {
             .add_plugins(super::super::physics::physics_plugins())
             .add_plugins(crate::SimPlugin)
             .add_plugins(lightyear::prelude::server::ServerPlugins {
-                tick_duration: super::super::test_harness::TICK,
+                tick_duration: crate::sim_tick::SIM_STEP.timestep,
             })
             .add_plugins(super::super::plugin)
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -254,7 +254,7 @@ mod tests {
         super::super::server::install_battle(
             &mut app,
             super::super::battle_mode::BattleMode::shipped(),
-            super::super::test_harness::TICK,
+            crate::sim_tick::SIM_STEP.timestep,
         );
         // Fixture operator recipe: finite shots, not an obligation on emergent piece counts.
         install_value(&mut app, Some("3:0.25")).unwrap();
@@ -292,7 +292,7 @@ mod tests {
         }
         assert_eq!(app.world().resource::<HeStress>().fired, 0);
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            super::super::test_harness::TICK,
+            crate::sim_tick::SIM_STEP.timestep,
         ));
         for _ in 0..FLIGHT_UPDATES {
             app.update();

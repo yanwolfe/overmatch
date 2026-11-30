@@ -53,10 +53,10 @@ first = harness.name in ('target.harness.ron', 'a.harness.ron')
 if harness.name in ('a.harness.ron', 'b.harness.ron', 'shooter.harness.ron'):
     import re
     fields = dict(re.findall(r'(\w+): (\d+)', harness.read_text()))
-    assert 0 < int(fields['fire_until']) < int(fields['ticks']), 'the capture observes after release'
+    assert 0 < int(fields['fire_until_s']) < int(fields['duration_s']), 'the capture observes after release'
     if harness.name == 'b.harness.ron':
         peer = dict(re.findall(r'(\w+): (\d+)', (out / 'a.harness.ron').read_text()))
-        assert (fields['fire_until'], fields['ticks']) == (peer['fire_until'], peer['ticks']), 'the cohort has one capture window'
+        assert (fields['fire_until_s'], fields['duration_s']) == (peer['fire_until_s'], peer['duration_s']), 'the cohort has one capture window'
 role = 'first' if first else 'second'
 (out / (role + '.pid')).write_text(str(os.getpid()))
 ready = Path(os.environ['SPIKE_WORKLOAD_READY'])

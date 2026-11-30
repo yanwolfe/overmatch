@@ -18,11 +18,11 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${OUT:-/tmp/connect-verify}"
 N=${1:-24}
 START=${2:-1}
-# The default script plays 600 ticks from combat release (src/net/harness.rs). A healthy run is
-# startup + 600/64 s; a wedged main loop never exits on its own.
+# The default script plays 9.375 seconds from combat release (src/net/harness.rs). A healthy run is
+# startup + 9.375 s; a wedged main loop never exits on its own.
 # DERIVED: the in-app watchdog's two bounds, the startup slack (20 s) and the script +
 # slack (20 s) after release, plus 10 s so the watchdog classifies a stall before this kill does.
-CLIENT_TIMEOUT=$((20 + (600 + 63) / 64 + 20 + 10))
+CLIENT_TIMEOUT=60
 
 mkdir -p "$OUT"
 # The default scripted session (src/net/harness.rs): the arc drive with one primary click.

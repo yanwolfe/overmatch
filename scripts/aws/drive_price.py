@@ -62,7 +62,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "perf"))
-from collapse import percentile, ram_parts, read_tick_samples, tick_seconds
+from collapse import percentile, ram_parts, read_tick_samples
 from pile_park import ENDPOINT, local_env, port_free  # noqa: E402
 
 # The owner's mean-tick target as a share of the tick budget (the tick target the hosted server is
@@ -124,8 +124,8 @@ def targets(workload: dict) -> list[str]:
 
 def client_script(workload: dict, slack_s: float) -> str:
     """The client's script, long enough to outlast the observation by `slack_s`."""
-    ticks = math.ceil((workload["observe_s"] + slack_s) / tick_seconds())
-    return f"(ticks: {ticks}, drive: Idle)"
+    duration_s = workload["observe_s"] + slack_s
+    return f"(duration_s: {duration_s}, drive: Idle)"
 
 
 def server_levers(workload: dict, script_path: str) -> dict[str, str]:

@@ -604,9 +604,9 @@ mod tests {
         ))
         .init_asset::<Mesh>()
         .insert_resource(Gravity::ZERO)
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-            15_625,
-        )));
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(1));
         }

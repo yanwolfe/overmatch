@@ -31,14 +31,13 @@
 //! here.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::time::Duration;
 
 use avian3d::dynamics::solver::islands::{IslandPlugin, IslandSleepingPlugin};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
-/// Avian's default plugins without islands, one 64 Hz step per `update`.
+/// Avian's default plugins without islands, one owner timestep per `update`.
 fn physics_app() -> App {
     let mut app = App::new();
     app.add_plugins((
@@ -52,9 +51,9 @@ fn physics_app() -> App {
             .disable::<IslandPlugin>(),
     ))
     .init_asset::<Mesh>()
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-        15_625,
-    )));
+    .insert_resource(TimeUpdateStrategy::ManualDuration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ));
     crate::headless_test::finish_plugins(&mut app);
     app
 }

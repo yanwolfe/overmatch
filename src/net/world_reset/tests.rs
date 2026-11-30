@@ -8,7 +8,7 @@ use crate::construction::fracture::Fate;
 use crate::net::battle::BattlePhase;
 use crate::net::construction::Ledger;
 use crate::net::debris_stress::DebrisPose;
-use crate::net::test_harness::{TICK, base_app, finish, free_port, lock_real_udp_test};
+use crate::net::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 use crate::scatter::MapInstance;
 use avian3d::prelude::*;
 use lightyear::prelude::client::*;
@@ -303,7 +303,7 @@ fn reconstruction_constructs_only_the_environment_records_installed_at_startup()
             crate::net::battle_mode::BattleMode::parse(include_str!(
                 "../fixtures/battle-short.ron"
             )),
-            TICK,
+            crate::sim_tick::SIM_STEP.timestep,
         );
         finish(&mut server);
         server.update();
@@ -336,7 +336,7 @@ fn reconstruction_constructs_only_the_environment_records_installed_at_startup()
 fn network_client(port: u16, id: u64) -> App {
     let mut app = base_app();
     app.add_plugins(ClientPlugins {
-        tick_duration: TICK,
+        tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
     crate::net::protocol::plugin(&mut app);
     environment(&mut app);
@@ -529,7 +529,7 @@ fn a_destroyed_world_is_startup_again_at_next_battle_over_real_udp() {
     // Fixture: allow loopback peers to join throughout this combat window.
     mode.combat = std::time::Duration::from_secs(8);
     mode.late_join = mode.combat;
-    crate::net::server::install_battle(&mut server, mode, TICK);
+    crate::net::server::install_battle(&mut server, mode, crate::sim_tick::SIM_STEP.timestep);
     finish(&mut server);
     let mut clients = vec![network_client(port, 1)];
     let mut fresh = None;

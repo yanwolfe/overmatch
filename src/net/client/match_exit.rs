@@ -30,15 +30,18 @@ use lightyear::connection::client_of::ClientOf;
 use super::*;
 use crate::flow::Flow;
 use crate::net::matchmaking::{LeaveMatch, MatchClosed, ReadyMatch};
-use crate::net::test_harness::{TICK, base_app, finish, free_port, lock_real_udp_test};
+use crate::net::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 
-const CONNECT_STEPS: u32 = 2_000;
-const REPLICATE_STEPS: u32 = 500;
+const CONNECT_STEPS: u32 =
+    crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(31_250_000)).raw();
+const REPLICATE_STEPS: u32 =
+    crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(7_812_500)).raw();
 /// Frames after LEAVE MATCH by which the link is gone and the lobby is up.
 const LEAVE_FRAMES: u32 = 8;
-/// Server frames after LEAVE MATCH by which the server has dropped the client: 20 × 15.6 ms of
-/// server time, against netcode's 3 s timeout (DERIVED), so only a delivered disconnect does it.
-const SERVER_DROP_STEPS: u32 = 20;
+/// DERIVED: a 0.3125 s server window after LEAVE MATCH, shorter than the netcode timeout;
+/// only a delivered disconnect can remove the link this early.
+const SERVER_DROP_STEPS: u32 =
+    crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(312_500)).raw();
 /// A slow client frame.
 const SLOW_FRAME: Duration = Duration::from_secs(1);
 /// Slow frames of a server outage: past netcode's 3 s client timeout, so the link is down.
@@ -65,7 +68,7 @@ fn record_closed(mut closed: MessageReader<MatchClosed>, mut log: ResMut<Closed>
 pub(super) fn client_app() -> App {
     let mut app = base_app();
     app.add_plugins(ClientPlugins {
-        tick_duration: TICK,
+        tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
     crate::net::protocol::plugin(&mut app);
     crate::net::debris_stress::install_client(&mut app);
@@ -314,7 +317,9 @@ fn a_stall_past_the_give_up_over_a_live_server_reconnects_into_the_match() {
         2.0 * client_policy().reconnect_give_up_s.0,
     )));
     step(None, &mut client);
-    client.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
+    client.insert_resource(TimeUpdateStrategy::ManualDuration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ));
     let mut back = false;
     for _ in 0..CONNECT_STEPS {
         step(Some(&mut server), &mut client);
@@ -348,7 +353,9 @@ fn brief_stalls_and_three_second_hitches_keep_the_match() {
         let link = links(&mut client)[0];
         client.insert_resource(TimeUpdateStrategy::ManualDuration(outage));
         step(None, &mut client);
-        client.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
+        client.insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         let mut back = false;
         for _ in 0..CONNECT_STEPS {
             step(Some(&mut server), &mut client);

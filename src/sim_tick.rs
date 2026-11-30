@@ -1,3 +1,4 @@
+//! `SIM_STEP` owns the fixed loop and solver resolution every composition installs.
 //! Session deadlines use wrapped signed differences. No numeric ordering is implemented:
 //! a tick near the start of the counter can follow one near its end. Authored spans must be
 //! strictly less than half the counter range (DERIVED), parsed into [`TickSpan`] at their data
@@ -92,7 +93,7 @@ impl TickSpan {
     }
     /// Quantize a duration once at its composition's timestep, rounding up and refusing spans
     /// outside the signed deadline horizon. Battle and weapon load gates share this law.
-    pub fn from_duration(
+    pub const fn from_duration(
         duration: std::time::Duration,
         timestep: std::time::Duration,
     ) -> Result<Self, TickSpanError> {
@@ -101,8 +102,19 @@ impl TickSpan {
             "composition timesteps are positive code constants"
         );
         let ticks = duration.as_nanos().div_ceil(timestep.as_nanos());
-        let count = u32::try_from(ticks).map_err(|_| TickSpanError::OutsideHorizon(ticks))?;
-        Self::try_from(count)
+        if ticks > Self::MAX as u128 {
+            Err(TickSpanError::OutsideHorizon(ticks))
+        } else {
+            Ok(Self(ticks as u32))
+        }
+    }
+    /// Quantize a code-owned duration at its edge. Invalid code constants are bugs;
+    /// authored or outside input uses the fallible constructors.
+    pub const fn duration(duration: std::time::Duration) -> Self {
+        match Self::from_duration(duration, SIM_STEP.timestep) {
+            Ok(span) => span,
+            Err(_) => panic!("code-owned duration must fit the simulation deadline horizon"),
+        }
     }
     /// At least one tick: a deadline armed now cannot mature in the tick that armed it.
     pub const fn at_least_one(self) -> Self {
@@ -110,10 +122,29 @@ impl TickSpan {
     }
 }
 
-/// The sim's fixed timestep: Bevy's default, the one every composition runs its fixed loop at
-/// (none sets another). Spans parsed at load assume it; the weapon composition checks it at startup.
-pub fn sim_timestep() -> std::time::Duration {
-    bevy::time::Time::<bevy::time::Fixed>::default().timestep()
+/// Resolution: the fixed simulation interval and its solver subdivision bound hosted work
+/// while resolving the drivetrain's explicit torque integration. Every composition installs it.
+pub const SIM_STEP: SimStep = SimStep {
+    timestep: std::time::Duration::from_nanos(15_625_000),
+    substeps: std::num::NonZeroU32::new(6).expect("solver subdivision is positive"),
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct SimStep {
+    pub timestep: std::time::Duration,
+    pub substeps: std::num::NonZeroU32,
+}
+
+impl SimStep {
+    /// Match Avian's rounded duration division when it advances `Time<Substeps>`.
+    pub fn solver_interval(self) -> std::time::Duration {
+        self.timestep.div_f64(f64::from(self.substeps.get()))
+    }
+}
+
+/// The interval every duration gate and composition reads.
+pub const fn sim_timestep() -> std::time::Duration {
+    SIM_STEP.timestep
 }
 
 /// A bug outcome when a composition runs its fixed loop at another timestep than the one its
@@ -122,7 +153,7 @@ pub fn assert_sim_timestep(timestep: std::time::Duration) {
     assert_eq!(
         timestep,
         sim_timestep(),
-        "every composition runs the fixed loop at the default timestep its tick spans were parsed at"
+        "composition Time<Fixed> must equal SIM_STEP.timestep; install the shared physics seam"
     );
 }
 

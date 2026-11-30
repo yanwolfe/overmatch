@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn awaiting_first_arrival_records_no_silence_or_gap() {
         let timing = Timing::shipped();
-        let tick = super::super::server::TICK.as_secs_f64();
+        let tick = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
         let mut gap = InputGap::default();
         // Fixture: startup lasts far beyond the link ceiling.
         gap.receive(
@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn a_server_stall_charges_at_most_one_tick_of_silence() {
         let timing = Timing::shipped();
-        let tick = super::super::server::TICK.as_secs_f64();
+        let tick = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
         // Fixture: server frames much longer than the ceiling, with or without a queued message.
         for arrived in [false, true] {
             let mut gap = active(&timing, tick);
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn stale_threshold_has_a_floor_ceiling_and_cold_start() {
         let timing = Timing::shipped();
-        let tick = super::super::server::TICK.as_secs_f64();
+        let tick = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
         let mut gap = active(&timing, tick);
         assert_eq!(gap.threshold(tick, &timing), timing.stale_floor_s);
         // Fixture: a long silence eventually becomes stale, exactly once before recovery.
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn each_arrival_records_the_silence_then_resets_it() {
         let timing = Timing::shipped();
-        let tick = super::super::server::TICK.as_secs_f64();
+        let tick = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
         let mut gap = active(&timing, tick);
         // Fixture: two empty receives, the second a server stall, then an arrival.
         gap.receive(false, tick, tick, tick, &timing);
@@ -243,7 +243,7 @@ mod tests {
     /// The census counts stale arrivals before their own gaps can enlarge S and admit them.
     #[test]
     fn an_arrival_is_classified_before_its_gap_enters_the_window() {
-        let tick = super::super::server::TICK.as_secs_f64();
+        let tick = crate::sim_tick::SIM_STEP.timestep.as_secs_f64();
         // Fixture: the gap lies between the old and enlarged thresholds.
         let timing = Timing {
             stale_floor_s: 2.0 * tick,

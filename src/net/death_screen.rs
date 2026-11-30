@@ -515,7 +515,7 @@ mod tests {
             for elapsed in 0..=wait + 1 {
                 let mut world = World::new();
                 world.insert_resource(Time::<()>::default());
-                let mut fixed = Time::<Fixed>::default();
+                let mut fixed = Time::<Fixed>::from_duration(crate::sim_tick::SIM_STEP.timestep);
                 fixed.set_timestep(timestep);
                 world.insert_resource(fixed);
                 let mut view = ViewClock::default();
@@ -587,7 +587,9 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
         world.insert_resource(Time::<()>::default());
-        world.insert_resource(Time::<Fixed>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         world.insert_resource(ButtonInput::<KeyCode>::default());
         world.insert_resource(Overlays::default());
         world.resource_mut::<Overlays>().declare_in_match(true);
@@ -640,7 +642,9 @@ mod tests {
                 RESPAWN_TIMEOUT_SECS * 2.0,
             )); // Fixture past the local deadline.
             world.insert_resource(time);
-            world.insert_resource(Time::<Fixed>::default());
+            world.insert_resource(Time::<Fixed>::from_duration(
+                crate::sim_tick::SIM_STEP.timestep,
+            ));
             world.insert_resource(ButtonInput::<KeyCode>::default());
             world.insert_resource(Overlays::default());
             world.resource_mut::<Overlays>().declare_in_match(true);
@@ -716,7 +720,9 @@ mod tests {
         ] {
             let mut world = World::new();
             world.insert_resource(Time::<()>::default());
-            world.insert_resource(Time::<Fixed>::default());
+            world.insert_resource(Time::<Fixed>::from_duration(
+                crate::sim_tick::SIM_STEP.timestep,
+            ));
             world.insert_resource(ButtonInput::<KeyCode>::default());
             world.insert_resource(Overlays::default());
             world.resource_mut::<Overlays>().declare_in_match(true);

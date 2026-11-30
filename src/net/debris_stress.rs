@@ -933,7 +933,7 @@ mod tests {
         .init_asset::<Mesh>()
         // The network fixture clock advances the publication boundary once per update.
         .insert_resource(TimeUpdateStrategy::ManualDuration(
-            crate::net::test_harness::TICK,
+            crate::sim_tick::SIM_STEP.timestep,
         ));
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(1));
@@ -1014,7 +1014,7 @@ mod tests {
             .get_ref::<DebrisPose>()
             .expect("carrier")
             .last_changed();
-        for _ in 0..64 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
             app.update();
         }
         assert!(app.world().get::<Frozen>(piece).is_some(), "still frozen");

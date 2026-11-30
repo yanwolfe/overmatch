@@ -24,7 +24,7 @@ use super::disclosure::{CombatDisclosure, NetTankStatus};
 use super::hit_feel::LocalHitConfirmed;
 use super::protocol::{DamageReceipt, NetCrew, NetTank, VolumeSnapshot, protocol_id};
 use super::server::attach_replication_sender;
-use super::test_harness::{TICK, base_app, finish, free_port, lock_real_udp_test};
+use super::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 use crate::ballistics::{
     BallisticVolume, ComponentHealth, FireShell, FireShellOrigin, Impact, RoundBody, ShellDamage,
     Shot, ShotSource,
@@ -160,25 +160,32 @@ fn arm_fixture_weapons(add: On<Add<NetTank>>, mut commands: Commands) {
 /// DERIVED from the target firing envelope and 64 Hz authority tick.
 const SUSTAINED_AUTOMATIC_FACTS_PER_TICK: usize = 12;
 /// DERIVED: one second of sustained traffic at 64 Hz.
-const SUSTAINED_STREAM_TICKS: u32 = 64;
+const SUSTAINED_STREAM_TICKS: u32 =
+    crate::sim_tick::TickSpan::duration(Duration::from_micros(1_000_000)).raw();
 /// The reliable single is injected while the automatic stream is active. Its slot must not be one
 /// of that tick's automatic slots, preserving the once-per-(combatant, weapon, tick) invariant.
+// Fixture: protocol-slot phase, not elapsed time: this index leaves the reliable
+// identity outside the rotating automatic slot block.
 const SUSTAINED_RELIABLE_TICK: u32 = 31;
 /// DERIVED bounded repair and ACK-settlement window after a ledger fills: a late duplicate lands
 /// inside it.
-const SETTLEMENT_STEPS: u32 = 64;
+const SETTLEMENT_STEPS: u32 =
+    crate::sim_tick::TickSpan::duration(Duration::from_micros(1_000_000)).raw();
 
 /// Configured spacing between scripted shots.
-const FIRE_INTERVAL: u32 = 8;
+const FIRE_INTERVAL: u32 =
+    crate::sim_tick::TickSpan::duration(Duration::from_micros(125_000)).raw();
 
 /// Fixed plate distance for this harness.
 const RANGE: f32 = 125.0;
 
 /// Configured raw receive delay.
-const OBSERVER_CATCH_UP_DELAY_TICKS: u32 = 12;
+const OBSERVER_CATCH_UP_DELAY_TICKS: u32 =
+    crate::sim_tick::TickSpan::duration(Duration::from_micros(187_500)).raw();
 
 /// DERIVED: two-second Link-level sampling window at 64 Hz.
-const MEASUREMENT_WINDOW_STEPS: u32 = 128;
+const MEASUREMENT_WINDOW_STEPS: u32 =
+    crate::sim_tick::TickSpan::duration(Duration::from_micros(2_000_000)).raw();
 
 // ---------------------------------------------------------------------------------------------
 // The seeded loss injector — our conditioning seam (see the module doc).
@@ -732,7 +739,7 @@ fn spawn_plate(app: &mut App) {
 fn build_server(port: u16) -> App {
     let mut app = base_app();
     app.add_plugins(ServerPlugins {
-        tick_duration: TICK,
+        tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
     super::protocol::plugin(&mut app);
     app.world_mut().spawn((
@@ -796,7 +803,7 @@ enum HarnessClient {
 fn build_client(port: u16, client_id: u64, seed: u64, role: HarnessClient) -> App {
     let mut app = base_app();
     app.add_plugins(ClientPlugins {
-        tick_duration: TICK,
+        tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
     super::protocol::plugin(&mut app);
     super::view_clock::install(&mut app);

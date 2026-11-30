@@ -2111,8 +2111,8 @@ mod tests {
         assert!(wedge(ON_PLANE / 2.0).is_none());
     }
 
-    /// A fixture physics step, s: the game's 64 Hz tick (fixture data).
-    const STEP: f32 = 1.0 / 64.0;
+    /// A fixture physics step, s: the simulation owner's tick (fixture data).
+    const STEP: f32 = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
 
     /// A row of `n` fixture chunks 0.2 m apart along x, each joined to the next and the first
     /// anchored: fixture geometry, the shipped brick's values.
@@ -2190,7 +2190,7 @@ mod tests {
             loads,
             Vec::new(),
             Vec3::ZERO,
-            1.0 / 64.0,
+            crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
         );
         (live.state, changes)
     }
@@ -2506,7 +2506,7 @@ mod tests {
                     },
                     Vec::new(),
                     Vec3::Y * omega,
-                    1.0 / 64.0,
+                    crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
                 );
                 assert_eq!(
                     live.state.cracked[0] || live.state.cracked[1],

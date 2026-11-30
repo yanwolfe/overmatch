@@ -497,7 +497,9 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
         world.insert_resource(crate::WeaponClock(crate::sim_tick::SimTick::new(0)));
-        world.insert_resource(Time::<Fixed>::default());
+        world.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         // Fixture: capture hides the HUD root; showing its card must inherit that decision.
         let root = world.spawn(Visibility::Hidden).id();
         let panel = world
@@ -649,13 +651,13 @@ mod tests {
         );
     }
     const AUTO: FireCycle = FireCycle::Automatic {
-        cyclic: crate::sim_tick::TickSpan::of(5),
+        cyclic: crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(78_125)),
         belt_size: 150,
-        swap: crate::sim_tick::TickSpan::of(224),
+        swap: crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(3_500_000)),
         tracer_every: 5,
     };
     const SINGLE: FireCycle = FireCycle::Single {
-        reload: crate::sim_tick::TickSpan::of(192),
+        reload: crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(3_000_000)),
     };
 
     /// The crew-gate/no-fire state wins over every timer readout, in BOTH fire modes: a weapon that

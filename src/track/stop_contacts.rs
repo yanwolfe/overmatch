@@ -406,7 +406,9 @@ mod tests {
             ] {
                 for first in [false, true] {
                     let mut world = World::new();
-                    world.init_resource::<Time<Fixed>>();
+                    world.insert_resource(Time::<Fixed>::from_duration(
+                        crate::sim_tick::SIM_STEP.timestep,
+                    ));
                     let mut drive = TrackDrive::default();
                     drive.sides[Side::Left.index()].speed = 2.0; // Fixture surface speed, m/s.
                     let body = world
@@ -566,7 +568,9 @@ mod tests {
         for (outward, bears) in [(-Vec3::X, true), (Vec3::X, false), (-Vec3::Y, false)] {
             for first in [false, true] {
                 let mut world = World::new();
-                world.init_resource::<Time<Fixed>>();
+                world.insert_resource(Time::<Fixed>::from_duration(
+                    crate::sim_tick::SIM_STEP.timestep,
+                ));
                 let body = world
                     .spawn((
                         TrackDrive::default(),
@@ -655,7 +659,9 @@ mod tests {
                 ] {
                     for (first, speed) in [(false, 2.0), (true, 2.0), (true, -2.0)] {
                         let mut world = World::new();
-                        world.init_resource::<Time<Fixed>>();
+                        world.insert_resource(Time::<Fixed>::from_duration(
+                            crate::sim_tick::SIM_STEP.timestep,
+                        ));
                         let mut drive = TrackDrive::default();
                         drive.sides[side.index()].speed = speed; // Fixture belt speed, m/s.
                         let mut links = TrackRise::default();
@@ -755,7 +761,9 @@ mod tests {
             (cases.into_iter()).flat_map(|case| [(case, false), (case, true)])
         {
             let mut world = World::new();
-            world.init_resource::<Time<Fixed>>();
+            world.insert_resource(Time::<Fixed>::from_duration(
+                crate::sim_tick::SIM_STEP.timestep,
+            ));
             let spawned = (
                 TrackDrive::default(),
                 band([0.0, rise]),

@@ -2954,14 +2954,18 @@ TankSpec(
 
         // A single-shot reload or a belt swap that is no fixed-tick span: the sheet refuses each
         // by name where `TickSpan::from_secs` parses it.
+        // Fixture: the next representable seconds beyond the signed deadline horizon.
+        let outside_horizon = (crate::sim_tick::SIM_STEP.timestep
+            * (crate::sim_tick::TickSpan::MAX + 1))
+            .as_secs_f32()
+            .next_up();
         for secs in [
             -0.5,
             f32::NAN,
             f32::INFINITY,
             f32::MAX,
-            100_000_000.0,
-            67_108_860.0,
-            33_554_432.0,
+            outside_horizon,
+            2.0 * outside_horizon,
         ] {
             for (base, mode, field) in [
                 (

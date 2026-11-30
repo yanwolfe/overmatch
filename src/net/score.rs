@@ -497,7 +497,7 @@ mod tests {
         super::super::server::install_battle(
             &mut app,
             super::super::battle_mode::BattleMode::shipped(),
-            Time::<Fixed>::default().timestep(),
+            crate::sim_tick::SIM_STEP.timestep,
         );
         let board = app
             .world_mut()
@@ -710,12 +710,15 @@ mod tests {
     }
 
     /// The wait is whole ticks rounded up, so the respawn never opens before the mode's wait has
-    /// passed. Fixture waits on the game's 64 Hz tick.
+    /// passed. Fixture waits on the simulation owner's tick.
     #[test]
     fn the_wait_rounds_up_to_whole_ticks() {
-        let tick = Duration::from_nanos(15_625_000);
-        assert_eq!(RespawnWait::new(Duration::from_secs(10), tick).ticks(), 640);
-        assert_eq!(RespawnWait::new(Duration::from_millis(10), tick).ticks(), 1);
+        let tick = crate::sim_tick::SIM_STEP.timestep;
+        assert_eq!(
+            RespawnWait::new(tick + Duration::from_nanos(1), tick).ticks(),
+            2
+        );
+        assert_eq!(RespawnWait::new(Duration::from_nanos(1), tick).ticks(), 1);
         assert_eq!(RespawnWait::new(Duration::ZERO, tick).ticks(), 0);
     }
 }

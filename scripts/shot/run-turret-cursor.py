@@ -27,12 +27,11 @@ import subprocess
 import sys
 import time
 
-TICK_HZ = 64
 
 # Workload data. `fire`: the aim sweeps a point round the subject from dead ahead to the right
 # (Taste: 0.08 rad/s, 4.6 deg/s, under the powered traverse of the tank in play, so the turret
 # follows the sweep and each shot leaves mid-traverse at the rate the scenario sets). A click
-# waits for the gun to read ready (`fire_interval: 1`), the first a second in. The observer
+# waits for the gun to read ready (`fire_interval_s: 0.015625`), the first a second in. The observer
 # stands at 270 degrees of the subject's hull (DERIVED: 8 m along -x, identity rotation,
 # `scripts/harness/flat-patch.ron`); clicks end OBSERVER_CLEAR_DEG of sweep before its bearing
 # (Taste: twice the ~20 degree half-width of a tank 8 m off), so no round is fired at it.
@@ -40,25 +39,25 @@ TICK_HZ = 64
 SWEEP = {"radius_m": 800.0, "rate_rad_s": 0.08}
 OBSERVER_DEG = 270.0
 OBSERVER_CLEAR_DEG = 40.0
-FIRST_CLICK = 64
-# Taste: ticks with no clicks after the fire window, to observe the last shot's delivery.
-TAIL = 160
+FIRST_CLICK = 1.0
+# Taste: seconds with no clicks after the fire window, to observe the last shot's delivery.
+TAIL = 2.5
 FIRE = "(drive: Fire(primary: true), aim: Sweep(radius_m: {radius_m}, rate_rad_s: {rate_rad_s}), " \
-       "range_m: 800.0, fire_tick: {first}, fire_interval: 1, fire_until: {until}, ticks: {ticks})"
+       "range_m: 800.0, fire_at_s: {first}, fire_interval_s: 0.015625, fire_until_s: {until}, duration_s: {seconds})"
 # Taste: the comparison's coverage, in shots mid-traverse, whatever the tank's reload.
 SHOTS = 10
 # Resolution: a shot leaves mid-traverse when the server's bore turned faster than this.
 TRAVERSING_DEG_S = 1.0
-PIVOT = "(drive: Pivot(steer: {steer}), aim: World((688.0, 12.0, -920.0)), ticks: {ticks})"
-OBSERVE = "(drive: Idle, aim: Point((0.0, 0.0, -800.0)), ticks: {ticks})"
+PIVOT = "(drive: Pivot(steer: {steer}), aim: World((688.0, 12.0, -920.0)), duration_s: {seconds})"
+OBSERVE = "(drive: Idle, aim: Point((0.0, 0.0, -800.0)), duration_s: {seconds})"
 # The seeded receive conditioner every client runs through (`net::harness`).
 CONDITIONER = {"SPIKE_LATENCY_MS": "80", "SPIKE_JITTER_MS": "10"}
 
 
-def fire_until(ticks):
+def fire_until(seconds):
     """The fire window's end: the observation tail, or the sweep's clearance of the observer."""
-    clear = math.radians(OBSERVER_DEG - OBSERVER_CLEAR_DEG) / SWEEP["rate_rad_s"] * TICK_HZ
-    return min(ticks - TAIL, math.floor(clear))
+    clear = math.radians(OBSERVER_DEG - OBSERVER_CLEAR_DEG) / SWEEP["rate_rad_s"]
+    return min(seconds - TAIL, clear)
 
 
 def jsonl(path):
@@ -126,7 +125,11 @@ def analyze_fire(out):
     fires = [r for r in jsonl(out / "server-shots.server.jsonl") if r["k"] == "fire"]
     if not fires:
         raise RuntimeError("the server recorded no fire")
-    tanks = server_bores(jsonl(out / "server-ticks.server.jsonl"))
+    server_rows = jsonl(out / "server-ticks.server.jsonl")
+    hz = float(next(row["tick_hz"] for row in server_rows if row["k"] == "meta"))
+    if not math.isfinite(hz) or hz <= 0:
+        raise ValueError("server trace meta must carry positive tick_hz")
+    tanks = server_bores(server_rows)
     first = fires[0]
     # The shooter's server root: the one whose bore before the fire tick is the fired bore.
     shooter = min(tanks, key=lambda e: angle_deg(
@@ -141,7 +144,7 @@ def analyze_fire(out):
         per_view[view] = drawn
     for fire in fires:
         key = (fire["c"], fire["w"], fire["ft"])
-        rate = wrap(bearing[fire["t"]] - bearing[fire["t"] - 1]) * TICK_HZ \
+        rate = wrap(bearing[fire["t"]] - bearing[fire["t"] - 1]) * hz \
             if fire["t"] in bearing and fire["t"] - 1 in bearing else None
         shot = {"fire_tick": fire["t"], "traverse_deg_s": rate}
         for view, drawn in per_view.items():
@@ -294,7 +297,11 @@ def oscillation(series, window_s):
 
 
 def analyze_pivot(out):
-    tanks = server_bores(jsonl(out / "server-ticks.server.jsonl"))
+    server_rows = jsonl(out / "server-ticks.server.jsonl")
+    hz = float(next(row["tick_hz"] for row in server_rows if row["k"] == "meta"))
+    if not math.isfinite(hz) or hz <= 0:
+        raise ValueError("server trace meta must carry positive tick_hz")
+    tanks = server_bores(server_rows)
     # The pivoting root: the one whose hull turns furthest.
     def turned(rows):
         yaws = [bearing_deg(quat_forward(rows[k]["q"])) for k in sorted(rows)]
@@ -306,11 +313,11 @@ def analyze_pivot(out):
     ticks = sorted(hull_truth)
     # The steady turn: from 2 s after the hull starts turning to 1 s before the script ends.
     moving = [k for a, k in zip(ticks, ticks[1:])
-              if abs(wrap(hull_truth[k] - hull_truth[a])) * TICK_HZ > 1.0]
+              if abs(wrap(hull_truth[k] - hull_truth[a])) * hz > 1.0]
     if not moving:
         raise RuntimeError("the subject's hull never turned")
-    start, end = moving[0] + 2 * TICK_HZ, moving[-1] - TICK_HZ
-    rate = wrap(hull_truth[end] - hull_truth[start]) / ((end - start) / TICK_HZ)
+    start, end = moving[0] + math.ceil(2 * hz), moving[-1] - math.ceil(hz)
+    rate = wrap(hull_truth[end] - hull_truth[start]) / ((end - start) / hz)
     frames = [r for r in jsonl(out / "observer-ticks.client.jsonl")
               if r["k"] == "frame" and not r.get("ctl") and r.get("bore") and "itick" in r
               and start <= r["itick"] <= end]
@@ -348,12 +355,12 @@ def run(args, root, env):
     for stale in out.glob("*.jsonl"):
         stale.unlink()
     if args.scenario == "fire":
-        subject = FIRE.format(**SWEEP, first=FIRST_CLICK, until=fire_until(args.ticks),
-                              ticks=args.ticks)
+        subject = FIRE.format(**SWEEP, first=FIRST_CLICK, until=fire_until(args.seconds),
+                              seconds=args.seconds)
     else:
-        subject = PIVOT.format(steer=args.steer, ticks=args.ticks)
+        subject = PIVOT.format(steer=args.steer, seconds=args.seconds)
     (out / "subject.ron").write_text(subject + "\n")
-    (out / "observer.ron").write_text(OBSERVE.format(ticks=args.ticks) + "\n")
+    (out / "observer.ron").write_text(OBSERVE.format(seconds=args.seconds) + "\n")
     ready = out / "workload.ready"
     ready.unlink(missing_ok=True)
     children = []
@@ -393,8 +400,8 @@ def run(args, root, env):
         for name, child in (("observer", observer), ("subject", subject_child)):
             await_log(name, "harness: input slot", child, 60)
         ready.touch()
-        # DERIVED bound: the script at 64 Hz plus the harness watchdog's 20 s launch slack.
-        deadline = time.monotonic() + args.ticks / TICK_HZ + 60
+        # DERIVED bound: the script duration plus the harness watchdog's 20 s launch slack.
+        deadline = time.monotonic() + args.seconds + 60
         for name, child in (("subject", subject_child), ("observer", observer)):
             status = child.wait(timeout=max(1.0, deadline - time.monotonic()))
             if status != 0:
@@ -429,10 +436,10 @@ def summarize(args, out):
 
 
 def positive(text):
-    ticks = int(text)
-    if ticks <= 0:
-        raise argparse.ArgumentTypeError(f"{text} is not a positive tick count")
-    return ticks
+    seconds = float(text)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError(f"{text} is not finite positive seconds")
+    return seconds
 
 
 def main():
@@ -440,7 +447,7 @@ def main():
     parser.add_argument("scenario", choices=("fire", "pivot"))
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--ticks", type=positive, default=None)
+    parser.add_argument("--seconds", type=positive, default=None)
     # Fixture steer demand for `pivot`: full, the fastest turn in place (MEASURED 5.8 deg/s).
     parser.add_argument("--steer", type=float, default=1.0)
     parser.add_argument("--analyze-only", action="store_true")
@@ -448,10 +455,10 @@ def main():
     args = parser.parse_args()
     # Fixture lengths: `fire` spans the sweep's window to the observer and the tail; `pivot` the
     # 4 s lead and about 20 s of turn.
-    if args.ticks is None:
-        args.ticks = 3400 if args.scenario == "fire" else 1600
-    if args.scenario == "fire" and fire_until(args.ticks) <= FIRST_CLICK:
-        parser.error(f"--ticks {args.ticks} leaves no fire window after tick {FIRST_CLICK}")
+    if args.seconds is None:
+        args.seconds = 53.125 if args.scenario == "fire" else 25.0
+    if args.scenario == "fire" and fire_until(args.seconds) <= FIRST_CLICK:
+        parser.error(f"--seconds {args.seconds} leaves no fire window after tick {FIRST_CLICK}")
     root = Path(__file__).resolve().parents[2]
     if args.analyze_only:
         summarize(args, args.out.resolve())

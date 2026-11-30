@@ -48,7 +48,7 @@ use crate::track::terrain::TrackField;
 /// Fixture: 513 samples over 750 m, so a cell is the shipped grid's 1500 m / 1024.
 const CARD_SAMPLES: usize = 513;
 const CARD_WORLD_M: f32 = 750.0;
-const DT: f32 = 1.0 / FIXED_TICKS_PER_SECOND as f32;
+const DT: f32 = crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
 const TICKS: usize = FIXED_TICKS_PER_SECOND;
 /// The shipped material the card's static fixtures and pieces are made of.
 const FIXTURE_SUBSTANCE: &str = "Brick";
@@ -3465,7 +3465,7 @@ fn track_scorecard() {
 #[test]
 #[ignore = "parked-slab creep observation; run on demand"]
 fn parked_solver_slab_creep() {
-    for n in [3, 6, 12] {
+    for n in [1, 2, 3].map(|factor| crate::sim_tick::SIM_STEP.substeps.get() * factor) {
         for degrees in [15.0_f32, 30.0] {
             let mut bed = Bed::on_ground(Some(base_ground()), flat());
             let rotation = Quat::from_rotation_x(degrees.to_radians());

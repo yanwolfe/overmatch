@@ -19,7 +19,7 @@ shift
 export OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden
 OUT="${OUT:-/tmp/overmatch-shot-mg}"
 BIN="${BIN:-target/debug}"
-TICKS="${TICKS:-700}"
+DURATION_S="${DURATION_S:-10.9375}"
 [[ "$BIN" == /* ]] || BIN="$REPO/$BIN"
 [[ "$OUT" == /* ]] || OUT="$PWD/$OUT"
 SERVER="$BIN/overmatch-server"
@@ -62,14 +62,14 @@ grep -q "listening" "$OUT/server.log"
 
 # OVERMATCH_SERVER: the local server this script just started, named explicitly (a scripted
 # client with no target falls back to the same address).
-# Resolution: a fixed 128-tick observation tail avoids cross-process settlement plumbing
+# Resolution: a fixed two-second observation tail avoids cross-process settlement plumbing
 # just for this capture. MEASURED over three runs: last shooter receipt 22-47 ticks
 # after last trigger input, cursor lag at receipt 9.5-27.2 ticks. DERIVED conservative need:
 # ceil(47 + 27.2) = 75 ticks; 128 leaves 53 ticks of scheduling/retransmission margin.
 # Both clients keep the same script length. The watchdog bounds stalled execution; strict
 # analysis fails loudly if delivery or playback remains unfinished at the capture boundary.
-QUIET_TICKS=128
-printf '(drive: Idle, aim: Point((0, -160, -800)), range_m: 12, ticks: %s)\n' "$TICKS" >"$OUT/target.harness.ron"
+QUIET_S=2
+printf '(drive: Idle, aim: Point((0, -160, -800)), range_m: 12, duration_s: %s)\n' "$DURATION_S" >"$OUT/target.harness.ron"
 env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_HARNESS="$OUT/target.harness.ron" OVERMATCH_WINDOW=hidden OVERMATCH_SERVER=127.0.0.1:5888 \
   SPIKE_LATENCY_MS=80 SPIKE_JITTER_MS=10 SPIKE_SHOT_TRACE="$OUT/target" \
   "$CLIENT" >"$OUT/target.log" 2>&1 &
@@ -90,7 +90,7 @@ for _ in {1..150}; do
 done
 grep -q "client connected" "$OUT/server.log"
 
-printf '(drive: Fire(secondary: true), fire_until: %s, aim: Point((-8.5, 1.6, -8.5)), range_m: 12, ticks: %s)\n' "$((TICKS - QUIET_TICKS))" "$TICKS" \
+printf '(drive: Fire(secondary: true), fire_until_s: %s, aim: Point((-8.5, 1.6, -8.5)), range_m: 12, duration_s: %s)\n' "$((DURATION_S - QUIET_S))" "$DURATION_S" \
   >"$OUT/shooter.harness.ron"
 env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_HARNESS="$OUT/shooter.harness.ron" OVERMATCH_WINDOW=hidden OVERMATCH_SERVER=127.0.0.1:5888 \
   SPIKE_LATENCY_MS=80 SPIKE_JITTER_MS=10 \

@@ -67,8 +67,7 @@ mod tests {
     use bevy::prelude::*;
     use bevy::time::TimeUpdateStrategy;
 
-    /// Avian's default plugins, islands included, one 64 Hz step per `update` (15 625 µs, DERIVED
-    /// as 1 s / 64), with or without the rule.
+    /// Avian's default plugins, islands included, one simulation-owner step per `update`, with or without the rule.
     fn physics_app(rule: bool) -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -79,9 +78,9 @@ mod tests {
             crate::offline_physics(),
         ))
         .init_asset::<Mesh>()
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-            15_625,
-        )));
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         if rule {
             app.add_plugins(super::plugin);
         }

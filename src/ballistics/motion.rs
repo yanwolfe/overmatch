@@ -571,7 +571,7 @@ mod tests {
             Sweep {
                 from: 0.0,
                 to: 1.0,
-                dt: 0.015625,
+                dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
             },
             Entity::PLACEHOLDER,
             Entity::PLACEHOLDER,
@@ -583,7 +583,11 @@ mod tests {
         )
         .expect("overtaking contact");
         assert!((contact.fraction - 0.95 / 7.5).abs() < 1e-6);
-        assert_eq!(contact.velocity, Vec3::Z * 1280.0);
+        assert_eq!(
+            contact.velocity,
+            (poses.to.position - poses.from.position)
+                / crate::sim_tick::SIM_STEP.timestep.as_secs_f32()
+        );
         assert_eq!(normal, Vec3::Z);
     }
 
@@ -603,7 +607,7 @@ mod tests {
             Sweep {
                 from: 0.0,
                 to: 1.0,
-                dt: 0.015625,
+                dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
             },
             Entity::PLACEHOLDER,
             Entity::PLACEHOLDER,
@@ -633,7 +637,7 @@ mod tests {
                 world.sweep.set(Some(Sweep {
                     from: 1.0,
                     to: 1.0,
-                    dt: 0.015625,
+                    dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
                 }));
                 let at = Vec3::new(0.0, 2.0, 0.0);
                 let Some(super::super::SegmentHit::Armor(hit)) = super::super::cast_disc_segment(
@@ -692,7 +696,7 @@ mod tests {
                     world.sweep.set(Some(Sweep {
                         from: 0.0,
                         to: 1.0,
-                        dt: 0.015625,
+                        dt: crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
                     }));
                     let found = super::super::cast_disc_segment(
                         &world,
@@ -1253,9 +1257,9 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, ReenabledPlugin));
         mount_in_production_order(&mut app);
-        // DERIVED: a quarter of the default 64 Hz fixed period, 15 625 us / 4.
+        // DERIVED: a quarter of the simulation owner's fixed period.
         app.insert_resource(TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_nanos(3_906_250),
+            crate::sim_tick::SIM_STEP.timestep / 4,
         ))
         .init_resource::<Steps>()
         .init_resource::<Enable>()

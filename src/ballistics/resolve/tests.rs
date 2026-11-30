@@ -3543,7 +3543,7 @@ fn the_replayed_first_contact_stops_resolve() {
     for (index, (local, velocity)) in FIRST_CONTACT_REPLAYS.into_iter().enumerate() {
         let mut app = fuzz::probe_world().expect("the bound tank builds");
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-            std::time::Duration::from_micros(15_625),
+            crate::sim_tick::SIM_STEP.timestep,
         ))
         .insert_resource(RetainSpentShells(true))
         // Fixture: bounds enclose the analytical flight space independently of the selected map.

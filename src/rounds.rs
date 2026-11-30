@@ -1064,8 +1064,12 @@ pub(crate) mod tests {
     fn speed_at(round: &Round, speed: f32, range: f32) -> f32 {
         let (mut position, mut velocity) = (0.0, bevy::math::Vec3::X * speed);
         while position < range {
-            velocity = crate::ballistics::freeflight_step(velocity, round.drag_k, 1.0 / 64.0);
-            position += velocity.x / 64.0;
+            velocity = crate::ballistics::freeflight_step(
+                velocity,
+                round.drag_k,
+                crate::sim_tick::SIM_STEP.timestep.as_secs_f32(),
+            );
+            position += velocity.x * crate::sim_tick::SIM_STEP.timestep.as_secs_f32();
         }
         velocity.length()
     }

@@ -394,14 +394,13 @@ pub(crate) fn sim_plugin(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use bevy::time::TimeUpdateStrategy;
 
     use super::*;
     use crate::Layer;
 
-    /// The rule on avian, one fixed tick per update at 64 Hz, gravity `gravity`.
+    /// The rule on avian, one owner timestep per update, gravity `gravity`.
     pub(super) fn settling(gravity: Vec3) -> App {
         let mut app = App::new();
         // Fixture: bounds enclose the analytical bodies independently of the selected map.
@@ -415,9 +414,9 @@ mod tests {
         ))
         .init_asset::<Mesh>()
         .insert_resource(Gravity(gravity))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-            15_625,
-        )));
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
         crate::headless_test::finish_plugins(&mut app);
         app
     }
@@ -663,13 +662,15 @@ mod tests {
                 mover.insert(CollisionLayers::new([Layer::Vehicle], LayerMask::ALL));
             }
             let mover = mover.id();
-            let first_touch = (0..64).find(|_| {
-                app.update();
-                app.world()
-                    .resource::<ContactGraph>()
-                    .get(mover, rubble)
-                    .is_some_and(|(edge, _)| edge.is_touching())
-            });
+            let first_touch =
+                (0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw())
+                    .find(|_| {
+                        app.update();
+                        app.world()
+                            .resource::<ContactGraph>()
+                            .get(mover, rubble)
+                            .is_some_and(|(edge, _)| edge.is_touching())
+                    });
             assert!(first_touch.is_some(), "the mover reached the rubble");
             assert!(
                 app.world().get::<Sleeping>(rubble).is_none(),

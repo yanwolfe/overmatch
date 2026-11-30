@@ -18,7 +18,7 @@ use crate::damage_cam::delivery::tests::{SHOOTER, STRUCK, recorded, report, voca
 use crate::damage_cam::wire::{Audience, TankLife};
 use crate::net::protocol::protocol_id;
 use crate::net::server::attach_replication_sender;
-use crate::net::test_harness::{TICK, base_app, finish, free_port, lock_real_udp_test};
+use crate::net::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 
 const BYSTANDER: CombatantId = CombatantId(3);
 
@@ -49,7 +49,7 @@ fn spawn_player_tanks(
 fn build_server(port: u16, vocabulary: ShotVocabulary) -> App {
     let mut app = base_app();
     app.add_plugins(ServerPlugins {
-        tick_duration: TICK,
+        tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
     super::super::protocol::plugin(&mut app);
     install_server(&mut app);
@@ -75,7 +75,7 @@ fn build_server(port: u16, vocabulary: ShotVocabulary) -> App {
 fn build_client(port: u16, combatant: CombatantId, vocabulary: ShotVocabulary) -> App {
     let mut app = base_app();
     app.add_plugins(ClientPlugins {
-        tick_duration: TICK,
+        tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
     super::super::protocol::plugin(&mut app);
     install_client(&mut app);

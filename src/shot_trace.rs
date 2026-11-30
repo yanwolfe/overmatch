@@ -344,8 +344,10 @@ fn record_walk_world(
     record: Res<crate::construction::breakage::Record>,
     mut trace: ResMut<ShotTrace>,
 ) {
-    // DERIVED: the shipping fixed clock has 64 ticks per simulation second.
-    if clock.0.raw().is_multiple_of(64) {
+    // Sample the census once per simulation second, quantized at the fixed-step edge.
+    if clock.0.raw().is_multiple_of(
+        crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw(),
+    ) {
         trace.global_row(
             "walk_world",
             clock.0.raw(),

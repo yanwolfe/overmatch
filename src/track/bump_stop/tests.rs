@@ -21,9 +21,9 @@ fn physics(gravity: Vec3) -> App {
     ))
     .init_asset::<Mesh>()
     .insert_resource(Gravity(gravity))
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
-        15_625,
-    )));
+    .insert_resource(TimeUpdateStrategy::ManualDuration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ));
     while app.plugins_state() == bevy::app::PluginsState::Adding {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -332,7 +332,7 @@ fn a_side_plate_presses_standing_construction_outward() {
         .entity_mut(tank)
         .insert(AngularVelocity(Vec3::Y * 0.2));
     let mut transferred = 0.0;
-    for _ in 0..64 {
+    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
         // DERIVED: one second at the fixture clock.
         app.update();
         let world = app.world();

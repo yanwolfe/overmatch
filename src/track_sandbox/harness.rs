@@ -3,11 +3,11 @@
 //! numbers — model A/Bs, field validation, and artifact diagnosis become reproducible offline
 //! analysis instead of screenshot forensics.
 //!
-//! `SANDBOX_HARNESS="z=-5,warmup=192,ticks=640,throttle=0.25,steer=0.4,out=/tmp/run.jsonl"`
+//! `SANDBOX_HARNESS="z=-5,warmup_s=3.0,duration_s=10.0,throttle=0.25,steer=0.4,out=/tmp/run.jsonl"`
 //! - `pose` spawn preset: `lane` (default; uses `z`) or `slope_up`/`slope_down`/`slope_left`/
 //!   `slope_right` — parked on the 20° pad facing up/down/across the fall line,
 //! - `x`, `z` spawn lane position (`x` defaults to 0; the rubble yard's spot is `x=-13,z=1`),
-//!   `warmup` settle ticks at zero input, `ticks` recorded ticks after warmup, `throttle`/`steer` constant drive during the recorded window (`t2` +
+//!   `warmup_s` settle seconds at zero input, `duration_s` recorded seconds after warmup, `throttle`/`steer` constant drive during the recorded window (`switch_at_s` +
 //!   `throttle2`/`steer2` switch both at one tick: reversal slam, pivot entry, slalom flip),
 //!   `out` JSONL path. Unknown keys and values are errors.
 //!
@@ -54,8 +54,12 @@ impl Default for Harness {
             pose: None,
             x: 0.0,
             z: 0.0,
-            warmup: 192,
-            ticks: 640,
+            warmup: u64::from(
+                crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(3)).raw(),
+            ),
+            ticks: u64::from(
+                crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(10)).raw(),
+            ),
             throttle: 0.0,
             steer: 0.0,
             t2: u64::MAX,
@@ -150,11 +154,29 @@ pub(super) fn parse_spec(spec: &str) -> Result<Harness, String> {
             }
             "x" => h.x = parse_float(key, value)?,
             "z" => h.z = parse_float(key, value)?,
-            "warmup" => h.warmup = parse_number(key, value)?,
-            "ticks" => h.ticks = parse_number(key, value)?,
+            "warmup_s" => {
+                h.warmup = u64::from(
+                    crate::sim_tick::TickSpan::from_secs(parse_float(key, value)?)
+                        .map_err(|error| format!("SANDBOX_HARNESS: {key}: {error}"))?
+                        .raw(),
+                )
+            }
+            "duration_s" => {
+                h.ticks = u64::from(
+                    crate::sim_tick::TickSpan::from_secs(parse_float(key, value)?)
+                        .map_err(|error| format!("SANDBOX_HARNESS: {key}: {error}"))?
+                        .raw(),
+                )
+            }
             "throttle" => h.throttle = parse_float(key, value)?,
             "steer" => h.steer = parse_float(key, value)?,
-            "t2" => h.t2 = parse_number(key, value)?,
+            "switch_at_s" => {
+                h.t2 = u64::from(
+                    crate::sim_tick::TickSpan::from_secs(parse_float(key, value)?)
+                        .map_err(|error| format!("SANDBOX_HARNESS: {key}: {error}"))?
+                        .raw(),
+                )
+            }
             "throttle2" => h.throttle2 = parse_float(key, value)?,
             "steer2" => h.steer2 = parse_float(key, value)?,
             "out" if !value.is_empty() => h.out = value.to_string(),
@@ -468,14 +490,14 @@ mod tests {
             }
         }
         assert!(parse_spec("throttle=1.1").is_err());
-        assert!(parse_spec("ticks=0").is_err());
-        assert!(parse_spec(&format!("warmup={},ticks=1", u64::MAX)).is_err());
+        assert!(parse_spec("duration_s=0.0").is_err());
+        assert!(parse_spec(&format!("warmup_s={},duration_s=0.015625", u64::MAX)).is_err());
     }
 
     #[test]
     fn malformed_number_is_rejected() {
-        let err = parse_spec("ticks=many").unwrap_err();
-        assert!(err.contains("ticks") && err.contains("many"), "{err}");
+        let err = parse_spec("duration_s=many").unwrap_err();
+        assert!(err.contains("duration_s") && err.contains("many"), "{err}");
     }
 
     #[test]
@@ -490,8 +512,8 @@ mod tests {
     #[test]
     fn valid_scenario_keeps_its_authored_fields() {
         let parsed = parse_spec(
-            "pose=slope_left,z=-5.5,warmup=12,ticks=34,throttle=0.25,steer=-0.4,\
-             t2=20,throttle2=-1,steer2=0.75,\
+            "pose=slope_left,z=-5.5,warmup_s=0.1875,duration_s=0.53125,throttle=0.25,steer=-0.4,\
+             switch_at_s=0.3125,throttle2=-1,steer2=0.75,\
              out=/tmp/capture.jsonl",
         )
         .unwrap();
@@ -501,11 +523,11 @@ mod tests {
                 pose: Some(std::f32::consts::FRAC_PI_2),
                 x: 0.0,
                 z: -5.5,
-                warmup: 12,
-                ticks: 34,
+                warmup: u64::from(crate::sim_tick::TickSpan::from_secs(0.1875).unwrap().raw()),
+                ticks: u64::from(crate::sim_tick::TickSpan::from_secs(0.53125).unwrap().raw()),
                 throttle: 0.25,
                 steer: -0.4,
-                t2: 20,
+                t2: u64::from(crate::sim_tick::TickSpan::from_secs(0.3125).unwrap().raw()),
                 throttle2: -1.0,
                 steer2: 0.75,
                 runway: false,

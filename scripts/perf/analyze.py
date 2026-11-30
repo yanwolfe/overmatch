@@ -203,6 +203,8 @@ def parse_rows(
             continue
         try:
             row = json.loads(line)
+            if row.get("k") == "meta":
+                continue
             t = float(row["t"])
             # Key PRESENCE, not truthiness, selects the row shape: an occlusion row carries
             # `occluded: false` as often as `true`, and a monitor row's `monitor`/`refresh_mhz`

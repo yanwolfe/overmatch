@@ -628,8 +628,10 @@ impl TransmissionParams {
     /// force capacities overflow/underflow. Refuse those coupled outputs before publication.
     fn check_derived(&self, belt_inertia: f32) -> Result<(), BevyError> {
         // Resolution: dt*max|dT/domega|/J <= 1 keeps a falling torque branch from reversing
-        // a crank-speed perturbation in one explicit interval. Certifying one whole tick
-        // admits every subdivision without tying construction to a particular substep count. Fuel cut makes each span quadratic;
+        // a crank-speed perturbation in one explicit interval. `prepare_surface_speeds`
+        // calls `DriveTick::prepare_contact` and `prepare_advance` with Time<Substeps>'s
+        // interval, for awake and resting drivetrains. The shared physics seam refuses
+        // coarser subdivisions than the interval certified here. Fuel cut makes each span quadratic;
         // its derivative is linear, so the largest magnitude occurs at a span endpoint.
         let slope = self
             .torque_spans()
@@ -652,9 +654,10 @@ impl TransmissionParams {
         let loss_cut_slope = f64::from(engine_drag(self, cut_end * RPM_TO_RAD).abs())
             / f64::from(engine_control().governor_cut_rpm.value);
         let minimum_inertia = ((slope + loss_cut_slope).max(idle_slope) + drag_slope)
-            / (f64::from(1.0 / fixed_step_s()) * f64::from(RPM_TO_RAD));
+            * crate::sim_tick::SIM_STEP.solver_interval().as_secs_f64()
+            / f64::from(RPM_TO_RAD);
         if !minimum_inertia.is_finite() || f64::from(self.engine_inertia) < minimum_inertia {
-            return Err("engine.inertia_kgm2 / torque_curve: fixed-tick torque slope is unresolved (torque_curve with governor_cut_rpm, idle_catch_droop_rpm and motoring drag); correct the curve or crank inertia from construction data, widen the named assets/driving/engine.ron control widths, or increase solver tick resolution".into());
+            return Err("engine.inertia_kgm2 / torque_curve: solver-substep torque slope is unresolved (torque_curve with governor_cut_rpm, idle_catch_droop_rpm and motoring drag); correct the curve or crank inertia from construction data, widen the named assets/driving/engine.ron control widths, or increase solver tick resolution".into());
         }
         let fail = |field: &str| {
             BevyError::from(format!(
@@ -681,9 +684,10 @@ impl TransmissionParams {
                 return Err(fail("steering curvature"));
             }
         }
-        // Full net torque bounds positive crank acceleration; a free tick can add T_peak*dt/J.
+        // Full net torque bounds positive crank acceleration; a free solver interval can add T_peak*h/J.
         let free_bound = (self.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
-            + self.peak_torque_nm / self.engine_inertia / (1.0 / fixed_step_s());
+            + self.peak_torque_nm / self.engine_inertia
+                * crate::sim_tick::SIM_STEP.solver_interval().as_secs_f32();
         let energy_bound = 0.5 * self.engine_inertia * free_bound * free_bound;
         if !energy_bound.is_finite() || energy_bound <= 0.0 {
             return Err(fail(

@@ -198,7 +198,7 @@ fn client_ui_app() -> App {
     app.set_error_handler(bevy::ecs::error::panic);
     // What the sim, the link and winit provide on a live client.
     app.insert_resource(lightyear::core::tick::TickDuration(
-        std::time::Duration::from_secs_f64(1.0 / 64.0),
+        crate::sim_tick::SIM_STEP.timestep,
     ))
     .init_resource::<super::view_clock::ViewClock>()
     .init_resource::<crate::WeaponClock>()

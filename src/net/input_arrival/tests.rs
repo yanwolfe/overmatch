@@ -1,7 +1,7 @@
 //! The game's fire-control and damage-model input proofs concern game state only.
 //! The UDP fixture mounts the shared protocol and the shipped command and firing plugins.
 
-use super::super::test_harness::{TICK, base_app, finish, free_port, lock_real_udp_test};
+use super::super::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 use super::*;
 use crate::tank::{TankRoot, Weapon, WeaponLoads};
 use bevy::time::TimeUpdateStrategy;
@@ -89,7 +89,7 @@ impl Pair {
         let port = free_port();
         let mut server = base_app();
         server.add_plugins(ServerPlugins {
-            tick_duration: TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         server.add_plugins((
             super::super::protocol::plugin,
@@ -133,7 +133,7 @@ impl Pair {
             .trigger(Start { entity: endpoint });
         let mut client = base_app();
         client.add_plugins(ClientPlugins {
-            tick_duration: TICK,
+            tick_duration: crate::sim_tick::SIM_STEP.timestep,
         });
         client.add_plugins(super::super::protocol::plugin);
         client.insert_resource(crate::ClientReplica);
@@ -264,7 +264,9 @@ impl Pair {
         }
     }
     fn over_ceiling(&self) -> usize {
-        (Timing::shipped().stale_ceil_s / TICK.as_secs_f64()).ceil() as usize + 3
+        (Timing::shipped().stale_ceil_s / crate::sim_tick::SIM_STEP.timestep.as_secs_f64()).ceil()
+            as usize
+            + 3
     }
     fn shots(&self) -> usize {
         self.server.world().resource::<Observations>().shots
@@ -310,11 +312,13 @@ fn stalled_frame_plus_click_applies_exactly_one_shot() {
     pair.click();
     pair.client
         .insert_resource(TimeUpdateStrategy::ManualDuration(
-            TICK * stall_ticks as u32,
+            crate::sim_tick::SIM_STEP.timestep * stall_ticks as u32,
         ));
     pair.deliver_one_client_frame();
     pair.client
-        .insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
     pair.steps(40);
     assert_eq!(pair.shots(), 1);
     assert_eq!(pair.state().answer.resolved, 1);
@@ -384,7 +388,11 @@ fn downlink_blackout_never_refuses_an_applied_click() {
     let mut pair = Pair::new();
     pair.blackout(false, true);
     pair.click();
-    pair.steps((Timing::shipped().link_warning_s / TICK.as_secs_f64()).ceil() as usize + 3);
+    pair.steps(
+        (Timing::shipped().link_warning_s / crate::sim_tick::SIM_STEP.timestep.as_secs_f64()).ceil()
+            as usize
+            + 3,
+    );
     assert_eq!(pair.shots(), 1);
     assert_eq!(pair.state().refused, 0);
     assert!(!pair.state().pending.is_empty());
@@ -412,14 +420,18 @@ fn held_trigger_stops_by_stale_threshold_and_resumes_without_a_physical_press() 
         .world()
         .get::<InputGap>(pair.up)
         .unwrap()
-        .threshold(TICK.as_secs_f64(), &Timing::shipped());
+        .threshold(
+            crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
+            &Timing::shipped(),
+        );
     pair.blackout(true, true);
     let mut stop_ticks = 0;
     while pair.server_input().answer.fire_secondary {
         pair.step();
         stop_ticks += 1;
         assert!(
-            stop_ticks as f64 * TICK.as_secs_f64() <= threshold + TICK.as_secs_f64(),
+            stop_ticks as f64 * crate::sim_tick::SIM_STEP.timestep.as_secs_f64()
+                <= threshold + crate::sim_tick::SIM_STEP.timestep.as_secs_f64(),
             "held fire must release by S + T"
         );
     }
@@ -508,7 +520,9 @@ fn a_two_hundred_ms_server_stall_does_not_declare_a_live_client_stale() {
     );
     assert!(pair.server_input().answer.fire_secondary);
     pair.server
-        .insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
 }
 
 /// Relative selection steps are requests, so replay and coalescing would both change the result.
@@ -717,8 +731,9 @@ fn movement_holds_at_stale_and_brakes_at_input_loss_while_keepalives_continue() 
             .throttle,
         1.0
     );
-    let frames = (super::super::server::connection_timeout().as_secs_f64() / TICK.as_secs_f64())
-        .ceil() as usize
+    let frames = (super::super::server::connection_timeout().as_secs_f64()
+        / crate::sim_tick::SIM_STEP.timestep.as_secs_f64())
+    .ceil() as usize
         + 4;
     pair.steps(frames);
     assert!(
@@ -1034,7 +1049,9 @@ fn a_recovery_press_survives_the_authored_lost_or_superseded_copy_budget() {
         );
         if budget > 1 {
             pair.client
-                .insert_resource(TimeUpdateStrategy::ManualDuration(TICK / 4));
+                .insert_resource(TimeUpdateStrategy::ManualDuration(
+                    crate::sim_tick::SIM_STEP.timestep / 4,
+                ));
             pair.client
                 .world_mut()
                 .resource_mut::<FrameInput>()
@@ -1090,8 +1107,9 @@ fn repeated_malformed_input_goes_stale_then_lost_and_valid_input_clears_the_log_
         throttle: f32::NAN,
         ..default()
     };
-    let frames = (super::super::server::connection_timeout().as_secs_f64() / TICK.as_secs_f64())
-        .ceil() as usize
+    let frames = (super::super::server::connection_timeout().as_secs_f64()
+        / crate::sim_tick::SIM_STEP.timestep.as_secs_f64())
+    .ceil() as usize
         + 4;
     for frame in 0..frames {
         pair.step();

@@ -32,11 +32,41 @@ pub(crate) fn plugin(app: &mut App) {
 /// bounds test before the geometry query relies on every collider's bounds holding the contact
 /// tolerance the query runs with.
 pub(crate) fn extensions(app: &mut App) {
-    app.insert_resource(avian3d::prelude::NarrowPhaseConfig {
+    app.insert_resource(Time::<Fixed>::from_duration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ))
+    .insert_resource(avian3d::prelude::SubstepCount(
+        crate::sim_tick::SIM_STEP.substeps.get(),
+    ))
+    .add_systems(PreStartup, certify_step)
+    .add_systems(First, certify_step)
+    .add_systems(FixedFirst, certify_step)
+    .add_systems(FixedPostUpdate, certify_step.before(PhysicsSystems::First))
+    .insert_resource(avian3d::prelude::NarrowPhaseConfig {
         recycle_distance: 0.0,
         ..default()
     })
     .add_plugins(crate::avian_ext::plugin);
+}
+
+/// Load gates certify the owner's solver interval. Finer subdivisions preserve that
+/// certificate; another outer step or a coarser solver invalidates it before simulation.
+fn certify_step(
+    time: Res<Time<Fixed>>,
+    physics: Res<Time<avian3d::prelude::Physics>>,
+    substeps: Res<avian3d::prelude::SubstepCount>,
+) {
+    use avian3d::prelude::PhysicsTime;
+    crate::sim_tick::assert_sim_timestep(time.timestep());
+    assert_eq!(
+        physics.relative_speed_f64(),
+        1.0,
+        "composition Time<Physics> speed must be unity; use Time<Virtual> for slow motion so SIM_STEP stays the certified interval"
+    );
+    assert!(
+        substeps.0 >= crate::sim_tick::SIM_STEP.substeps.get(),
+        "composition SubstepCount must be at least SIM_STEP.substeps; increase solver subdivision before play"
+    );
 }
 
 /// Plugin set required by `LightyearAvianPlugin`: transform sync and interpolation belong to
@@ -110,6 +140,62 @@ mod tests {
     use avian3d::physics_transform::PhysicsTransformSystems;
     use bevy::ecs::schedule::{NodeId, SystemSet};
     use bevy::prelude::*;
+
+    fn composed() -> App {
+        let mut app = App::new();
+        app.insert_resource(Time::<Fixed>::from_duration(
+            crate::sim_tick::SIM_STEP.timestep * 2,
+        ))
+        .insert_resource(avian3d::prelude::SubstepCount(
+            crate::sim_tick::SIM_STEP.substeps.get() - 1,
+        ));
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            super::physics_plugins(),
+        ));
+        app.init_asset::<Mesh>();
+        app.finish();
+        app.cleanup();
+        app
+    }
+
+    /// The drivetrain load certificate protects every physics composition, including a
+    /// resource changed after startup. Finer integration retains the certificate.
+    #[test]
+    fn the_shared_composition_refuses_invalid_steps_before_simulating() {
+        use crate::sim_tick::SIM_STEP;
+        use avian3d::prelude::SubstepCount;
+        for after_startup in [false, true] {
+            for invalid in 0..3 {
+                let mut app = composed();
+                if after_startup {
+                    app.update();
+                }
+                if invalid == 1 {
+                    app.world_mut()
+                        .resource_mut::<Time<Fixed>>()
+                        .set_timestep(SIM_STEP.timestep * 2);
+                } else if invalid == 0 {
+                    app.insert_resource(SubstepCount(SIM_STEP.substeps.get() - 1));
+                } else {
+                    use avian3d::prelude::PhysicsTime;
+                    app.world_mut()
+                        .resource_mut::<Time<avian3d::prelude::Physics>>()
+                        .set_relative_speed(2.0);
+                }
+                assert!(
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update()))
+                        .is_err()
+                );
+            }
+        }
+        let mut app = composed();
+        app.insert_resource(SubstepCount(SIM_STEP.substeps.get() + 1));
+        app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(1));
+        app.update();
+        app.update();
+    }
 
     /// A recycled pair bypasses the belt filter and its wake. Every shared physics root must
     /// regenerate candidates so the driving pass's current band reaches the solver.

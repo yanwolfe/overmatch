@@ -35,10 +35,10 @@ BIN="${BIN:-target/debug}"
 SERVER="$BIN/overmatch-server"
 CLIENT="$BIN/overmatch"
 READY="$OUT/workload.ready"
-# DERIVED: 64 Hz fixed ticks.
-TICKS=$((RUN_S * 64))
-# Resolution: both peers observe a bounded 128-tick quiet tail after trigger release.
-CAPTURE_TICKS=$((TICKS + 128))
+# Run and capture lengths are authored in simulation seconds.
+RUN_SECONDS=$RUN_S
+# Resolution: both peers observe a bounded two-second quiet tail after trigger release.
+CAPTURE_SECONDS=$((RUN_SECONDS + 2))
 
 mkdir -p "$OUT"
 cd "$REPO"
@@ -78,8 +78,8 @@ grep -q "listening" "$OUT/server.log"
 # as the offline target-fires scenario lays it), b's at a's front hull, so a round costs a
 # component, not the tank.
 client() {
-  printf '(drive: Fire(primary: true, secondary: true), fire_tick: %s, fire_interval: 256, fire_until: %s, aim: Point((%s)), range_m: 12, ticks: %s)\n' \
-    "$3" "$TICKS" "$2" "$CAPTURE_TICKS" >"$OUT/$1.harness.ron"
+  printf '(drive: Fire(primary: true, secondary: true), fire_at_s: %s, fire_interval_s: 4, fire_until_s: %s, aim: Point((%s)), range_m: 12, duration_s: %s)\n' \
+    "$3" "$RUN_SECONDS" "$2" "$CAPTURE_SECONDS" >"$OUT/$1.harness.ron"
   exec env SPIKE_WORKLOAD_READY="$READY" OVERMATCH_WINDOW=hidden \
     OVERMATCH_HARNESS="$OUT/$1.harness.ron" OVERMATCH_SERVER=127.0.0.1:5888 \
     SPIKE_LATENCY_MS="$LAT" SPIKE_JITTER_MS="$JIT" SPIKE_JITTER_SEED="$SEED" \
@@ -93,9 +93,9 @@ client() {
 # lane on reconnect. The analyzer refuses such a run from the server trace's `link` rows (a
 # connect count other than one per client) and exits non-zero, which this script, its last
 # command, returns; a rerun is warm.
-# Both scripts share the barrier, trigger end and capture end. Their primaries are 128 ticks
+# Both scripts share the barrier, trigger end and capture end. Their primaries are two seconds
 # (half an interval, DERIVED) apart so the two main guns do not fire together.
-client a "8,1.2,2.2" 320 &
+client a "8,1.2,2.2" 5 &
 FIRST_PID=$!
 for _ in {1..150}; do
   grep -q "client connected" "$OUT/server.log" 2>/dev/null && break
@@ -103,7 +103,7 @@ for _ in {1..150}; do
 done
 grep -q "client connected" "$OUT/server.log"
 
-client b "-8,0.8,-2.2" 448 &
+client b "-8,0.8,-2.2" 7 &
 SECOND_PID=$!
 await_harness_slots "$READY" "$FIRST_PID" "$OUT/a.log" "$SECOND_PID" "$OUT/b.log" || exit 1
 wait "$SECOND_PID"

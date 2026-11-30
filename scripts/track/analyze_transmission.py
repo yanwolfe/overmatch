@@ -22,12 +22,13 @@ gates as numbers:
   hold FILE                        parked-slope drift (mm; JSONL quantization is 0.1 mm)
                                    and the frozen-phase check (belt speeds bit-zero).
 
-Windows: `straight`/`pivot` use the last 256/384 recorded ticks; `turn`/`fixed` start
-384 ticks after command onset (slew + spin-up) and end at course exit (support < 50% of
+Windows: `straight`/`pivot` use the last four/six recorded seconds; `turn`/`fixed` start
+six seconds after command onset (slew + spin-up) and end at course exit (support < 50% of
 weight), like scripts/track/analyze_steer.py's course-exit rule.
 """
 
 import json
+import math
 import statistics as st
 import sys
 
@@ -43,6 +44,8 @@ def load(path):
             ks.append(r)
         elif t == "tr":
             trs[r["k"]] = r
+    if meta is None or isinstance(meta.get("fixed_dt"), bool) or not isinstance(meta.get("fixed_dt"), (int, float)) or not math.isfinite(meta["fixed_dt"]) or meta["fixed_dt"] <= 0:
+        raise ValueError(f"{path}: meta must carry positive fixed_dt")
     return meta, ks, trs
 
 
@@ -50,8 +53,8 @@ def planar_speed(k):
     return (k["vel"][0] ** 2 + k["vel"][2] ** 2) ** 0.5
 
 
-def on_course_window(meta, ks, settle):
-    start = meta["warmup"] + settle
+def on_course_window(meta, ks, settle_s):
+    start = meta["warmup"] + math.ceil(settle_s / meta["fixed_dt"])
     end = len(ks)
     for i, k in enumerate(ks):
         if k["k"] > start and k["sup"] < 0.5 * meta["weight"]:
@@ -78,7 +81,7 @@ def hunting_pairs(seq):
 
 def cmd_straight(path, expect_top):
     meta, ks, trs = load(path)
-    tail = [k for k in ks if k["k"] >= ks[-1]["k"] - 256]
+    tail = [k for k in ks if k["k"] >= ks[-1]["k"] - math.ceil(4.0 / meta["fixed_dt"])]
     top = st.mean(planar_speed(k) for k in tail)
     err = 100.0 * (top - expect_top) / expect_top
     seq = gear_sequence(trs)
@@ -90,9 +93,9 @@ def cmd_straight(path, expect_top):
     return ok
 
 
-def steady_radius(path, settle=384):
+def steady_radius(path, settle_s=6.0):
     meta, ks, _ = load(path)
-    win = on_course_window(meta, ks, settle)
+    win = on_course_window(meta, ks, settle_s)
     v = st.mean(planar_speed(k) for k in win)
     w = st.mean(abs(k["yawrate"]) for k in win)
     return v, w, v / w, len(win)
@@ -112,7 +115,7 @@ def cmd_turn(path, ref=None):
 
 def cmd_pivot(path, max_yaw=None):
     meta, ks, _ = load(path)
-    tail = [k for k in ks if k["k"] >= ks[-1]["k"] - 384]
+    tail = [k for k in ks if k["k"] >= ks[-1]["k"] - math.ceil(6.0 / meta["fixed_dt"])]
     w = [k["yawrate"] for k in tail]
     mean = st.mean(w)
     print(f"pivot yaw: mean {mean:.4f} rad/s (min {min(w):.4f}, max {max(w):.4f})")
@@ -125,7 +128,7 @@ def cmd_pivot(path, max_yaw=None):
 
 def cmd_fixed(path, radii):
     meta, ks, trs = load(path)
-    win = on_course_window(meta, ks, settle=384)
+    win = on_course_window(meta, ks, settle_s=6.0)
     win = [k for k in win if k["k"] in trs]
     from collections import Counter
 

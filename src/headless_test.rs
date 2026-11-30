@@ -22,7 +22,8 @@ pub(crate) const BOOT_DEADLINE: Duration = Duration::from_secs(60);
 
 /// The simulation clock configured by the netcode composition. Fixtures advance it by one exact
 /// fixed loop per [`App::update`], so every bound and elapsed-time report is stated in ticks.
-pub(crate) const FIXED_TICKS_PER_SECOND: usize = 64;
+pub(crate) const FIXED_TICKS_PER_SECOND: usize =
+    crate::sim_tick::TickSpan::duration(Duration::from_secs(1)).raw() as usize;
 
 pub(crate) fn start_fixed_clock(app: &mut App) {
     // One `App::update` runs exactly one fixed loop (bevy_time 0.20.1,
@@ -391,7 +392,8 @@ fn booted_sim_on_map(
 fn booted_sp_app() -> BootedSim {
     let mut sim = booted_sim();
     start_fixed_clock(&mut sim);
-    for _ in 0..30 {
+    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(468_750)).raw()
+    {
         sim.update();
     }
     sim
@@ -557,7 +559,9 @@ fn a_server_composition_dresses_no_round_at_all() {
         .expect("one controlled tank");
     // FIXTURE DATA: a bounded wait for the manual clock to consume the command. Weapons spawn
     // loaded (WeaponGateState::for_cycle); this is no per-weapon reload or calibre requirement.
-    for _ in 0..200 {
+    for _ in
+        0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(3_125_000)).raw()
+    {
         if app.world().resource::<ServerRoundSamples>().seen {
             break;
         }
@@ -631,7 +635,9 @@ fn booted_offline_sim() -> (BootedSim, Entity) {
     let mut app = booted_sim();
     start_fixed_clock(&mut app);
     let mut grounded = 0;
-    for _ in 0..300 {
+    for _ in
+        0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(4_687_500)).raw()
+    {
         app.update();
         let world = app.world_mut();
         grounded = world
@@ -644,7 +650,8 @@ fn booted_offline_sim() -> (BootedSim, Entity) {
         }
     }
     assert!(grounded >= 4, "the belt field never grounded headless");
-    for _ in 0..60 {
+    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(937_500)).raw()
+    {
         app.update();
     }
     let mut tank_q = app
@@ -720,7 +727,9 @@ fn face_positive_z(app: &mut App, tank: Entity) {
         e.get_mut::<avian3d::prelude::LinearVelocity>().unwrap().0 = Vec3::ZERO;
         e.get_mut::<avian3d::prelude::AngularVelocity>().unwrap().0 = Vec3::ZERO;
     }
-    for _ in 0..120 {
+    for _ in
+        0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(1_875_000)).raw()
+    {
         app.update();
     }
 }
@@ -739,9 +748,9 @@ fn neutral_pivot_gate(app: &mut App, tank: Entity) {
     let mut ceiling_sum = 0.0;
     let mut yaw_sum = 0.0f32;
     let mut samples = 0u32;
-    for tick in 0..320 {
+    for tick in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(5)).raw() {
         drive_tick(app, tank, 0.0, 1.0);
-        if tick >= 256 {
+        if tick >= crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(4)).raw() {
             yaw_sum += yaw_rate(app, tank);
             let omega = app
                 .world()
@@ -1891,7 +1900,9 @@ fn contact_law_forward_step_trace() {
         e.get_mut::<LinearVelocity>().unwrap().0 = Vec3::ZERO;
         e.get_mut::<AngularVelocity>().unwrap().0 = Vec3::ZERO;
     }
-    for _ in 0..120 {
+    for _ in
+        0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(1_875_000)).raw()
+    {
         app.update();
     }
     let initial_y = app.world().get::<Position>(tank).unwrap().0.y;
@@ -2402,7 +2413,7 @@ fn capture_scripted_determinism_tick(
         let budget = c.mu * c.load_elastic;
         budget > 0.0 && c.f_long.hypot(c.f_lat) >= budget * (1.0 - 1e-4)
     });
-    run.saw_steering_slip |= (300..=379).contains(&tick)
+    run.saw_steering_slip |= (SCRIPT_CHECKPOINTS[1] + 1..=SCRIPT_CHECKPOINTS[2]).contains(&tick)
         && signal.steer.abs() > f32::EPSILON
         && loaded_contact_is_slipping;
     run.saw_shot |= sim.weapons.iter().any(|weapon| weapon.rounds_fired > 0);
@@ -2410,7 +2421,7 @@ fn capture_scripted_determinism_tick(
     run.saw_projectile_march |= projectiles.iter().any(|path| path.points.len() > 1);
     // The steered pose is taken before the hull reaches the duel's other tank, parked in its
     // path: MEASURED, it meets it near tick 413.
-    if matches!(tick, 119 | 299 | 379) {
+    if SCRIPT_CHECKPOINTS.contains(&tick) {
         run.checkpoints.push(ScriptedPose {
             tick,
             position,
@@ -2502,9 +2513,17 @@ fn assert_mutators_are_ordered(
     );
 }
 
-const SCRIPT_TICKS: usize = 600;
+// Fixture: seconds at the ends of settling, straight drive and steered drive.
+const SCRIPT_CHECKPOINTS: [usize; 3] = [
+    crate::sim_tick::TickSpan::duration(Duration::from_millis(1875)).raw() as usize - 1,
+    crate::sim_tick::TickSpan::duration(Duration::from_micros(4_687_500)).raw() as usize - 1,
+    crate::sim_tick::TickSpan::duration(Duration::from_micros(5_937_500)).raw() as usize - 1,
+];
+const SCRIPT_TICKS: usize =
+    crate::sim_tick::TickSpan::duration(Duration::from_millis(9375)).raw() as usize;
 /// Ticks of the slope segment that follows the flat script.
-const SLOPE_TICKS: usize = 512;
+const SLOPE_TICKS: usize =
+    crate::sim_tick::TickSpan::duration(Duration::from_secs(8)).raw() as usize;
 
 fn scripted_determinism_run() -> ScriptedDeterminismRun {
     let mut app = booted_sim();
@@ -2534,10 +2553,30 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
                 .expect("controlled tank carries TankCommand");
             // The steering-slip witness needs enough run-up for the tight detent to scrub
             // its loaded contacts past the slip band.
-            command.throttle = if (120..480).contains(&tick) { 1.0 } else { 0.0 };
-            command.steer = if (300..480).contains(&tick) { 0.7 } else { 0.0 };
-            command.fire_primary = tick == 220;
-            command.fire_secondary = (360..420).contains(&tick);
+            command.throttle = if (SCRIPT_CHECKPOINTS[0] + 1
+                ..crate::sim_tick::TickSpan::duration(Duration::from_millis(7500)).raw() as usize)
+                .contains(&tick)
+            {
+                1.0
+            } else {
+                0.0
+            };
+            command.steer = if (SCRIPT_CHECKPOINTS[1] + 1
+                ..crate::sim_tick::TickSpan::duration(Duration::from_millis(7500)).raw() as usize)
+                .contains(&tick)
+            {
+                0.7
+            } else {
+                0.0
+            };
+            command.fire_primary = tick
+                == crate::sim_tick::TickSpan::duration(Duration::from_micros(3_437_500)).raw()
+                    as usize;
+            command.fire_secondary =
+                (crate::sim_tick::TickSpan::duration(Duration::from_millis(5625)).raw() as usize
+                    ..crate::sim_tick::TickSpan::duration(Duration::from_micros(6_562_500)).raw()
+                        as usize)
+                    .contains(&tick);
         }
         app.update();
         if tick == 0 {
@@ -2686,7 +2725,7 @@ fn assert_scripted_determinism_witnesses(run: &ScriptedDeterminismRun, label: &s
     };
     assert_eq!(
         [settled.tick, powered.tick, steered.tick],
-        [119, 299, 379],
+        SCRIPT_CHECKPOINTS,
         "{label} driving checkpoint ticks moved",
     );
 
@@ -3133,7 +3172,9 @@ fn shipped_terrain_does_not_hide_armour_from_a_round() {
         let mut sim = booted_sim_on(Some(grid));
         start_fixed_clock(&mut sim);
         // Let both tanks settle onto the terrain before anything is fired at them.
-        for _ in 0..30 {
+        for _ in
+            0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(468_750)).raw()
+        {
             sim.update();
         }
         sim
@@ -3211,7 +3252,8 @@ fn shipped_terrain_does_not_hide_armour_from_a_round() {
     });
     // Generous: the round covers the ~17 m gap inside one 64 Hz tick, and the interior march and
     // spall resolve within a few more.
-    for _ in 0..20 {
+    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(312_500)).raw()
+    {
         app.update();
     }
 
@@ -3427,7 +3469,9 @@ mod reverse_throw {
         place(&mut app, other, Vec3::new(50.0, 3.0, 40.0), Quat::IDENTITY);
         // The ride height on flat ground, read rather than assumed.
         place(&mut app, tank, Vec3::new(0.0, 3.0, 40.0), Quat::IDENTITY);
-        for _ in 0..240 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(3_750_000))
+            .raw()
+        {
             app.update();
         }
         let rest = app.world().get::<Position>(tank).unwrap().0.y - ground.height_at(0.0, 40.0);
@@ -3435,7 +3479,9 @@ mod reverse_throw {
         let pitch = Quat::from_rotation_x(v.slope_deg.to_radians());
         let start = Vec3::new(0.0, ground.height_at(0.0, SPAWN_Z) + rest + 0.3, SPAWN_Z);
         place(&mut app, tank, start, pitch);
-        for _ in 0..120 {
+        for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_micros(1_875_000))
+            .raw()
+        {
             app.update();
         }
 
@@ -3634,7 +3680,7 @@ fn a_server_composition_builds_no_track_prints() {
     let grid = crate::terrain_grid::tests::shipped_grid();
     let mut app = booted_sim_on(Some(grid));
     start_fixed_clock(&mut app);
-    for _ in 0..64 {
+    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(1)).raw() {
         let world = app.world_mut();
         for mut command in world
             .query_filtered::<&mut TankCommand, With<Controlled>>()
@@ -3773,7 +3819,7 @@ fn a_shipped_data_hull_push_reports_environment_release_groups() {
     use crate::construction::breakage::Piece;
     use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
     let (mut app, tank) = booted_offline_sim();
-    for _ in 0..128 {
+    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(2)).raw() {
         app.update();
     }
     let y = app.world().get::<Position>(tank).unwrap().y;
@@ -3798,7 +3844,7 @@ fn a_shipped_data_hull_push_reports_environment_release_groups() {
         LinearVelocity(Vec3::X * 1.2),
         AngularVelocity::ZERO,
     ));
-    for _ in 0..512 {
+    for _ in 0..crate::sim_tick::TickSpan::duration(std::time::Duration::from_secs(8)).raw() {
         drive_tick(&mut app, tank, 1.0, 0.0);
     }
     let groups: Vec<usize> = app
