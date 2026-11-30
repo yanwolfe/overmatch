@@ -5,7 +5,8 @@ Subject: the game's server physics, contacts between bodies; game state only.
 Lane `lane/agent-a4d6f477dfa267c66` (bay-3), from main 68fc73ce. Brief: `.agents/scratch/contact-reduction-build/prompt.md`. Design and its ten amendments: `.agents/scratch/contact-reduction-lower-hull-design-2026-12-01.md` (main checkout). Commits:
 - 76be8a2b: the law, its tests and counters, and the patch account
 - 4dea40a1: the seam fixture made non-round in floating point
-- this report
+- 5d961a3c: this report
+- 093e3249: main merged (the 32 Hz step, ec6dceba); see "At 32 Hz"
 
 ## Result
 
@@ -177,15 +178,81 @@ The after runs went further:
 
 So "time until the pile sleeps" is not observed: more than 23.6 s (hall) and 23.0 s (junction) before the change, and more than 41.9 s and 26.7 s after.
 
+## At 32 Hz
+
+Main's step became 32 Hz × 6 (ec6dceba), merged here as 093e3249. In the merge, the lower-hull law and its world test won: main had restated the `BEARING_GAP` doc and the old sink test, and both are gone. Main's other change to the test file (the island-split fixture's settle time) merged cleanly. The merge touched none of the mutant-killing tests, so the five mutants were not re-run.
+
+**τ_g.** The tests read the owner's step through Avian's resources: `physics_app` installs `SIM_STEP`, and `owner_tolerance` reads `Gravity`, `ContactSoftnessCoefficients` and `Time<Substeps>`. At 32 Hz × 6 it reads τ_g = 0.4314 mm (MEASURED). That matches 0.43 mm DERIVED from ω = 2π·1.5·min(1/(2dt), 0.25/h).
+
+**Proof:**
+- `cargo fmt --all --check`, CI clippy, and the server check without default features: all clean.
+- Targeted tests of every reader: 972 passed.
+- Whole library suite (`scripts/serial-cargo test --lib --features dev_ui,bitprobe`): 2896 passed, 0 failed, 53 ignored.
+
+All MEASURED.
+
+**The 16-cell matrix at 32 Hz × 6 (MEASURED).** The fixture and columns are as above. All 16 cells bear on the four long legs, matching the unmarked twin, and every body sleeps. The worst |Δrigid| is 0.006 mm, against τ_g = 0.43 mm.
+
+| offset m | drop m | reduced: legs, rigid mm | whole: legs, rigid mm | Δrigid mm | sink mm, reduced / whole | points, reduced / whole |
+|---|---|---|---|---|---|---|
+| 0 | 0 | 11110000, 0.004 | 11110000, 0.000 | +0.004 | 0.208 / 0.011 | 8 / 128 |
+| 0 | 0.002 | 11110000, 0.002 | 11110000, -0.000 | +0.002 | 0.217 / 0.000 | 8 / 128 |
+| 0 | 0.005 | 11110000, 0.002 | 11110000, -0.001 | +0.003 | 0.220 / 0.012 | 8 / 128 |
+| 0 | 0.01 | 11110000, 0.003 | 11110000, -0.001 | +0.004 | 0.216 / 0.004 | 8 / 128 |
+| 0 | 0.02 | 11110000, 0.003 | 11110000, -0.002 | +0.005 | 0.212 / 0.007 | 8 / 128 |
+| 0 | 0.04 | 11110000, 0.002 | 11110000, -0.001 | +0.003 | 0.220 / 0.000 | 8 / 128 |
+| 0 | 0.08 | 11110000, 0.002 | 11110000, 0.000 | +0.002 | 0.217 / 0.008 | 8 / 128 |
+| 0 | 0.16 | 11110000, -0.091 | 11110000, -0.085 | -0.006 | 0.475 / 0.340 | 8 / 128 |
+| 0.3 | 0 | 11110000, 0.001 | 11110000, 0.001 | +0.000 | 0.226 / 0.051 | 8 / 32 |
+| 0.3 | 0.002 | 11110000, 0.001 | 11110000, 0.000 | +0.001 | 0.227 / 0.053 | 8 / 32 |
+| 0.3 | 0.005 | 11110000, 0.001 | 11110000, 0.001 | +0.000 | 0.225 / 0.052 | 8 / 32 |
+| 0.3 | 0.01 | 11110000, 0.002 | 11110000, 0.002 | +0.000 | 0.221 / 0.049 | 8 / 32 |
+| 0.3 | 0.02 | 11110000, 0.003 | 11110000, 0.000 | +0.003 | 0.209 / 0.056 | 8 / 32 |
+| 0.3 | 0.04 | 11110000, 0.002 | 11110000, 0.002 | +0.000 | 0.219 / 0.049 | 8 / 32 |
+| 0.3 | 0.08 | 11110000, 0.002 | 11110000, -0.001 | +0.003 | 0.216 / 0.058 | 8 / 32 |
+| 0.3 | 0.16 | 11110000, -0.119 | 11110000, -0.114 | -0.005 | 0.583 / 0.367 | 8 / 32 |
+
+The reduced sink, about 0.21 mm, is soft compression on 8 points. The finding counted 6 of 16 cells failing on the old rule at 32 Hz. At the 0.16 m drop, both bodies read a negative rigid pose at their last awake step: their loaded points overlap more than their origins sank. That is the same in both bodies, so it comes from the fixture, not from reduction (an observation).
+
+**Drives at 32 Hz (MEASURED, observations).** These compare merged main (ec6dceba, old rule) with this branch (093e3249), on local dev builds over ticks 1 to N, the span both runs reached. The workloads diverge as pieces move differently.
+
+| | house-and-hall, main → branch | junction rubble, main → branch |
+|---|---|---|
+| ticks compared | 1–1901 (59.4 s sim) | 1–1142 (35.7 s sim) |
+| points/tick: mean, p95, max | 722, 3321, 3678 → 823, 3723, 4787 | 4796, 8570, 8863 → 4113, 7181, 7865 |
+| manifolds/tick: mean, p95, max | 220, 985, 1097 → 250, 1113, 1439 | 1437, 2558, 2644 → 1268, 2186, 2389 |
+| piece–piece points/tick, mean | 307 → 371 | 2077 → 1702 |
+| groups offered | 8,683 → 30,308 | 70,295 → 47,317 |
+| landing whole | 496 → 393 | 2,434 → 1,634 |
+| `relief_kept` (main: `overlap_whole`) | 0 → 286 | 0 → 718 |
+| warm points removed | 898 → 3,620 | 7,307 → 9,031 |
+| cold points kept | 6,485 → 106,600 | 90,847 → 117,468 |
+| awake piece-ticks | 160,034 → 134,482 | 429,397 → 386,136 |
+| awake peak | 366 → 311 | 713 → 629 |
+| awake at tick N | 65 → 56 | 672 → 537 |
+
+Neither pile sleeps within the observation.
+
+The hall settles by about 30 s sim in both runs to a plateau that never sleeps: 64 to 68 awake pieces on main, 56 on the branch, about 450 points in both.
+
+The junction rams again and again: 672 pieces awake at 35.7 s on main, and 567 at 37.8 s on the branch.
+
+**Surprise:** at 32 Hz the hall keeps more points on the branch than on main: mean +14 %, max +30 %. At 64 Hz the change gave −27 %.
+- The excess sits in the collapse transient. At 25 s sim the branch has 3,980 points in 142 groups against main's 2,966 points in 17 groups.
+- The branch was offered 3.5× the groups and kept 16× the cold points.
+- A likely reading, not verified: the law keeps every outline vertex whatever its gap. The old rule dropped open points beyond 2 mm. At 32 Hz the speculative margin is wider, so more open outline points exist.
+- The junction keeps 14 % fewer points on the branch. Awake piece-ticks fall in both scenarios.
+
 ## Backlog
 
 - **destruction-40** (`src/net/ram.rs`, the `retired` count) stays. This lane's edit to that file is a one-line rename of a forwarded counter. The row asks for a trace of floor-retirement ordering against the solver-time readout, which is untouched here.
-- **sim-step-32** lives only on `lane/agent-aa6ffe1bab82f9db3`, and its fault is the one removed here. Once both have landed, delete it, citing the matrix above. It is not in this bay's backlog.
+- **sim-step-32** arrived with main and is deleted in the merge commit 093e3249. Its fault (reduction reading last step's impulse and an absolute gap as load) is the rule this lane removes. Its witness, the drop sweep, passes at 32 Hz in all 16 cells (above).
 
 ## Not verified
 
 - **Cost:** pass and solver time, local or hosted. The brief says time nothing.
-- **32 Hz:** the matrix was run at 64 Hz only. τ_g follows the step through the engine's resources; 0.43 mm at 32 Hz is DERIVED.
+- **The hall's extra points at 32 Hz:** the cause (open outline vertices under the wider speculative margin) is a reading, not measured.
+- **Mutants at 32 Hz:** the merge touched none of their tests, so they were not re-run at the new step.
 - **The `non_dynamic` tolerance:** it was read from source, but no test drives a reducible pair whose dominances differ. The game's reducible bodies are dynamic today.
 - **Redundant warm vertices:** whether one occurs in play. It is conservative where it does.
 - **Hosted counts:** the three-arm hosted comparison in the design (main, lower hull, no reduction) is the orchestrator's.
