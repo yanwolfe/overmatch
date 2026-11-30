@@ -1929,6 +1929,45 @@ fn reversal_pause_and_cut_hold_a_grade_in_both_directions() {
     }
 }
 
+/// A cut with the pedal held opens the clutch, and the park latch holds a hull the cut brings to
+/// rest or back: the Driver judges a cut's landing no lower than rest (`driver.rs`, the landing),
+/// as the design states (`architecture.md`, "the park latch holds a hull the cut stops"). The latch
+/// reads a tick's starting speeds, so a belt passes rest by at most one tick's deceleration `a·dt`,
+/// covering at most `a·dt²`, before its latched stop arrests it against the grade at
+/// `d = (C − L/2)/J`, over at most `(a·dt)²/(2d)` (DERIVED: `a = L/(2J)`, `L` the grade's load,
+/// `C` a side's sliding rating, `J` a side's belt inertia, the fixture's only mass). A mutant
+/// leaving the hull unheld through the cut rolls back through the cut's second half. Fixture: a
+/// grade loading three quarters of the sliding rating, which holds a shipped tank's rated slope,
+/// entered at the speed the cut sheds in half its length.
+#[test]
+fn a_cut_on_a_grade_loses_no_ground_past_the_latch() {
+    for (fp, tp) in class_drivetrains() {
+        let load = 0.75 * 2.0 * tp.brake_capacity_n;
+        let a = load / (2.0 * fp.inertia);
+        let d = (tp.brake_capacity_n - load / 2.0) / fp.inertia;
+        let bound = a * DT * DT + (a * DT).powi(2) / (2.0 * d);
+        let mut state = TransmissionState {
+            launch: LaunchState::Locked,
+            ..fresh(&tp)
+        };
+        state.shift_ticks = tp.shift_ticks.get();
+        let mut speed = 0.5 * a * f32::from(tp.shift_ticks.get()) * DT;
+        let (mut travel, mut lowest) = (0.0_f32, 0.0_f32);
+        for _ in 0..u32::from(tp.shift_ticks.get()) + crate::sim_tick::seconds(1) {
+            let mut inp = driver_input(speed, load, 1.0);
+            inp.reactions = [load * 0.5; 2];
+            speed = step(&fp, &tp, &mut state, &inp).next_speeds[0];
+            travel += speed * DT;
+            lowest = lowest.min(travel);
+        }
+        assert!(
+            -lowest <= bound,
+            "the cut lost {} m against a bound of {bound} m",
+            -lowest
+        );
+    }
+}
+
 /// Releasing between solver rest and first-gear idle must stop and park. Removing the
 /// construction-derived stop clause leaves this moving entry unlatched.
 #[test]

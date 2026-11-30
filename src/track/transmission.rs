@@ -895,8 +895,9 @@ pub struct TransmissionState {
     /// Which ladder is engaged (reverse uses the R ladder).
     pub reverse: bool,
     /// Park lever: set at rest and while braking released motion against the gear outside a
-    /// neutral pivot, or by a released sub-idle stop along it. It holds both ways during
-    /// reversal pause/cut and without intent; launch carries only the rollback shortfall.
+    /// neutral pivot, by a released sub-idle stop along it, or by a cut that brings the hull to
+    /// rest or back. It holds both ways during reversal pause/cut, through such a cut and without
+    /// intent; launch carries only the rollback shortfall.
     /// A breached lever retains its dynamic brake capacity.
     pub park: bool,
     /// Engine crank speed ω_e (rad/s). Initialized explicitly from
@@ -2004,6 +2005,10 @@ fn driver(
             }
             if !requests_other_ladder(command, st.reverse) && st.shift_ticks == 0 {
                 st.park = false;
+            }
+            // A cut opens the clutch: the latch holds a hull the cut brings to rest or back.
+            if st.shift_ticks != 0 && (input.speeds == [0.0; 2] || mean * dir < 0.0) {
+                st.park = true;
             }
         } else if steer_only {
             if tp.has_mean_hold()
