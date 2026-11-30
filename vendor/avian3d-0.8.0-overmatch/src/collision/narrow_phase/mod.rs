@@ -93,7 +93,8 @@ where
             .init_resource::<ContactStatusChangeQueue>()
             .init_resource::<DefaultFriction>()
             .init_resource::<DefaultRestitution>()
-            .init_resource::<ContactMatcher>(); // OVERMATCH PATCH
+            .init_resource::<ContactMatcher>() // OVERMATCH PATCH
+            .init_resource::<ContactSource<C>>(); // OVERMATCH PATCH
 
         #[cfg(feature = "parallel")]
         app.init_resource::<NarrowPhaseThreadLocals>();
@@ -251,6 +252,22 @@ impl Default for ContactMatcher {
                 }
             }
         })
+    }
+}
+
+// OVERMATCH PATCH: the contact source, a hook.
+/// Computes a pair's contact manifolds in place of [`AnyCollider::contact_manifolds_with_context`],
+/// or declines with `false`, leaving them to it. The narrow phase calls it with both colliders,
+/// their poses, the query's reach and the manifolds to fill, for a pair within reach. The default
+/// declines every pair.
+#[derive(Resource)]
+pub struct ContactSource<C: AnyCollider>(
+    pub fn(&C, RVector, Rot, &C, RVector, Rot, f32, &mut Vec<ContactManifold>) -> bool,
+);
+
+impl<C: AnyCollider> Default for ContactSource<C> {
+    fn default() -> Self {
+        Self(|_, _, _, _, _, _, _, _| false)
     }
 }
 

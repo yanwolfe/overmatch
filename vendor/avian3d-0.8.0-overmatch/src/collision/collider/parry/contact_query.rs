@@ -176,13 +176,15 @@ pub fn contact_manifolds(
     // TODO: Reuse manifolds from previous frame to improve performance
     let mut new_manifolds =
         Vec::<parry::query::ContactManifold<(), ()>>::with_capacity(manifolds.len());
-    let result = parry::query::DefaultQueryDispatcher.contact_manifolds(
-        &isometry12,
-        collider1.shape_scaled().0.as_ref(),
-        collider2.shape_scaled().0.as_ref(),
-        prediction_distance.real(),
+    let result = parry_contact_manifolds(
+        collider1,
+        position1.0,
+        rotation1,
+        collider2,
+        position2.0,
+        rotation2,
+        prediction_distance,
         &mut new_manifolds,
-        &mut None,
     );
 
     // Clear the old manifolds.
@@ -226,7 +228,52 @@ pub fn contact_manifolds(
         manifolds.push(ContactManifold::new(points, normal));
     }
 
-    manifolds.extend(new_manifolds.iter().filter_map(|manifold| {
+    convert_contact_manifolds(
+        &new_manifolds,
+        position1.0,
+        rotation1,
+        position2.0,
+        manifolds,
+    );
+}
+
+// OVERMATCH PATCH: `contact_manifolds` split into its query and its conversion, unchanged.
+/// Parry's contact manifolds between two [`Collider`]s, each in the first collider's local space,
+/// as [`contact_manifolds`] queries them; an error when parry supports neither shape pair.
+pub fn parry_contact_manifolds(
+    collider1: &Collider,
+    position1: RVector,
+    rotation1: impl Into<Rot>,
+    collider2: &Collider,
+    position2: RVector,
+    rotation2: impl Into<Rot>,
+    prediction_distance: f32,
+    manifolds: &mut Vec<parry::query::ContactManifold<(), ()>>,
+) -> Result<(), UnsupportedShape> {
+    let isometry12 = make_pose(position1, rotation1).inv_mul(&make_pose(position2, rotation2));
+    parry::query::DefaultQueryDispatcher.contact_manifolds(
+        &isometry12,
+        collider1.shape_scaled().0.as_ref(),
+        collider2.shape_scaled().0.as_ref(),
+        prediction_distance.real(),
+        manifolds,
+        &mut None,
+    )
+}
+
+/// Appends parry's non-empty `parry_manifolds` to `manifolds` as [`contact_manifolds`] converts
+/// them: world-space normals, midpoint anchors relative to each collider's position.
+pub fn convert_contact_manifolds(
+    parry_manifolds: &[parry::query::ContactManifold<(), ()>],
+    position1: RVector,
+    rotation1: impl Into<Rot>,
+    position2: RVector,
+    manifolds: &mut Vec<ContactManifold>,
+) {
+    let position1: Position = position1.into();
+    let position2: Position = position2.into();
+    let rotation1: Rot = rotation1.into();
+    manifolds.extend(parry_manifolds.iter().filter_map(|manifold| {
         // Skip empty manifolds.
         if manifold.contacts().is_empty() {
             return None;

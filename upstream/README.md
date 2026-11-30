@@ -36,18 +36,21 @@ a public seam and has no crate patch to retire.
 | [lightyear-avian-child-collider-pose-churn.md](lightyear-avian-child-collider-pose-churn.md) | lightyear_avian3d 0.31.0 | bug fix | 0 | not sent |
 | [avian-ccd-sensors-swept-and-counted.md](avian-ccd-sensors-swept-and-counted.md) | avian3d 0.8.0 | bug fix | 7 | not sent; query ships, observer/thickness proposal compile-only |
 | [avian-ccd-decide-per-collider.md](avian-ccd-decide-per-collider.md) | avian3d 0.8.0 | bug fix | 15 | not sent; includes the small lazy-shape patch |
+| [avian-contact-manifold-split.md](avian-contact-manifold-split.md) | avian3d 0.8.0 | API gap | 61 | not sent |
 | [parry-normal-constraints-drop-deepest-contact.md](parry-normal-constraints-drop-deepest-contact.md) | parry3d 0.31.1 | bug fix | 8 | not sent; the fork applies its overlap clause alone |
 | [parry-support-face-first-four-corners.md](parry-support-face-first-four-corners.md) | parry3d 0.31.1 | bug fix | 231 | not sent; the field types change, a breaking change upstream |
 
-MEASURED index census: 22 current draft rows, 16 targeting Avian.
+MEASURED index census: 23 current draft rows, 17 targeting Avian.
 
 Historical mechanism pointers beside these drafts keep current source citations usable. Their
 investigations live under `.agents/scratch/fork-moves-history-2026-11-16/`; they are outside this
 proposal queue. Obsolete proposals without a current source or patch-record consumer were removed.
 
 Current complete fork deltas, MEASURED again against the cached published archives with
-`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **875**,
-bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1081**.
+`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **1209**,
+bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1415**. The avian3d
+figure was measured again with the contact source; the bevy_pbr and lightyear_netcode figures are
+the last census's (their published archives were not at hand to measure again).
 The per-proposal rows above exclude game divergences and the diagnostic-only lines listed here.
 The [latest merged-tree census](../.agents/scratch/swept-ccd-controlled-fork-lines.json) reproduces
 these totals after the controlled collapse experiment and its instrumentation cleanup.

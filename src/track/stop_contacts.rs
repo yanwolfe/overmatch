@@ -900,4 +900,93 @@ mod tests {
                 .unwrap();
         }
     }
+
+    /// The terrain's solid ground (`avian_ext::solid_ground`) reaches a belt as parry's terrain
+    /// contacts do: in the shipped composition a stop face buried under the field keeps its
+    /// supplemented points through this hook's filter, and bears them with the ground's grip.
+    /// Fails for a source that answers after the hooks or outside them, or supplements the face
+    /// refuses.
+    #[test]
+    fn a_buried_stop_face_bears_its_supplements_with_the_grounds_grip() {
+        use crate::terrain_grid::{FIXTURE_EXTENT, HeightGrid, TerrainExtent};
+        use avian3d::prelude::{Collider, ContactGraph};
+        use bevy::time::TimeUpdateStrategy;
+        const GRIP: f32 = 0.37; // Fixture ground grip.
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::transform::TransformPlugin,
+            AssetPlugin::default(),
+            crate::offline_physics(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
+        crate::headless_test::finish_plugins(&mut app);
+        app.insert_resource(TrackField {
+            revision: None,
+            field: Some(
+                super::super::oracle::BlockField::new(vec![]).with_ground(Some(
+                    // Fixture ground.
+                    crate::ground_field::GroundField::uniform(crate::ground_field::ContactGround {
+                        grip: GRIP,
+                        rolling_resistance: 0.0,
+                        shear_length_m: 0.010,
+                    }),
+                )),
+            ),
+        });
+        // Fixture: level ground of nine samples a side, 1.5 m apart.
+        let extent = TerrainExtent {
+            world_size_m: 12.0,
+            ..FIXTURE_EXTENT
+        };
+        let grid = HeightGrid::new(vec![0.0; 81].into(), 9, extent);
+        let field = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                crate::terrain_grid::heightfield_collider(
+                    &grid,
+                    crate::terrain_grid::FIXTURE_FLOOR_M,
+                ),
+                FieldSurface,
+            ))
+            .id();
+        // Fixture: a stop 0.4 m deep, its top 0.5 m under the ground.
+        let at = Vec3::new(0.31, -0.7, -0.17);
+        let shoe = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                TrackRise::default(),
+                face(Side::Left, Bearing::Whole),
+                Collider::cuboid(1.2, 0.4, 0.9),
+                Position(at),
+                Rotation::default(),
+                Transform::from_translation(at),
+            ))
+            .id();
+        // The first update spawns, the next steps.
+        for _ in 0..2 {
+            app.update();
+        }
+        let (_, pair) = (app.world().resource::<ContactGraph>())
+            .get(field, shoe)
+            .expect("the buried stop is paired with the field");
+        assert!(
+            pair.manifolds
+                .iter()
+                .any(|manifold| !manifold.points.is_empty()),
+            "the hook kept the supplements"
+        );
+        for manifold in &pair.manifolds {
+            assert_eq!(manifold.friction, GRIP);
+            for point in &manifold.points {
+                let ids = point.feature_id1.0 | point.feature_id2.0;
+                assert!(ids & crate::avian_ext::solid_ground::SUPPLEMENT != 0);
+            }
+        }
+    }
 }

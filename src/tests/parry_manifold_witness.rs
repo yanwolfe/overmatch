@@ -14,7 +14,9 @@ use avian3d::parry::shape::{HeightFieldFlags, SharedShape};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use crate::terrain_grid::{FIXTURE_EXTENT, HeightGrid, TerrainExtent, heightfield_collider};
+use crate::terrain_grid::{
+    FIXTURE_EXTENT, FIXTURE_FLOOR_M, HeightGrid, TerrainExtent, heightfield_collider,
+};
 
 /// Fixture: how deep the upper hull's face lies in the lower's, m: far under either hull's
 /// reach sideways, so the shorter way out is up.
@@ -141,7 +143,7 @@ const ROOF_AGREE_M: f32 = 0.5 * ROOF_SAG_M + AGREE_M;
 const BOX_ON_ROOF_M: f32 = 2.0;
 
 /// Ground of `spacing` m between samples, its height a function of the sample's column and x.
-fn ground_of(spacing: f32, height: impl Fn(usize, f32) -> f32) -> HeightGrid {
+pub(super) fn ground_of(spacing: f32, height: impl Fn(usize, f32) -> f32) -> HeightGrid {
     const SIDE: usize = 9;
     let extent = TerrainExtent {
         world_size_m: (SIDE - 1) as f32 * spacing,
@@ -233,7 +235,7 @@ fn an_overlap_a_triangle_reports_from_its_front_survives_the_normal_correction()
     let mut premise_held = false;
     for rise in RISES {
         let grid = ground(rise, EDGE_SPACING_M);
-        let field = heightfield_collider(&grid);
+        let field = heightfield_collider(&grid, FIXTURE_FLOOR_M);
         let alone = uncorrected(&field);
         let up = Vec3::new(-rise, 1.0, 0.0).normalize();
         for (tilt, heading) in TILTS_DEG
@@ -292,7 +294,7 @@ fn beside_a_crease_every_reported_point_lies_on_the_ground() {
         let from_ridge = (from_valley as f32 - CREASE_HALF_PERIOD as f32).abs();
         -CREASE_RISE * CREASE_SPACING_M * from_ridge
     });
-    let field = heightfield_collider(&grid);
+    let field = heightfield_collider(&grid, FIXTURE_FLOOR_M);
     let turn = Quat::from_rotation_y(ON_AN_EDGE.0) * Quat::from_rotation_x(ON_AN_EDGE.1);
     let reach = (BOX.iter()).fold(0.0_f32, |reach, &corner| reach.max((turn * corner).x.abs()));
     let span = CREASE_HALF_PERIOD as f32 * CREASE_SPACING_M;

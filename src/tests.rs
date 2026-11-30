@@ -35,6 +35,7 @@ mod doc_citations;
 mod flow_boundary;
 mod gpu_layout;
 mod parry_manifold_witness;
+mod solid_ground;
 mod ui_ascii;
 
 /// Open view gates for controlled-rig fixtures; commander framing stays owned by camera data.

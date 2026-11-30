@@ -79,6 +79,10 @@ pub(crate) const FIXTURE_EXTENT: TerrainExtent = TerrainExtent {
     height_span_m: 100.0,
 };
 
+/// FIXTURE: the play-area floor under every fixture grid, m: under each one's lowest sample.
+#[cfg(test)]
+pub(crate) const FIXTURE_FLOOR_M: f32 = -100.0;
+
 /// Grid extent, or the flat slab's when absent, for spawn-map UVs and authority spawn bounds.
 pub(crate) fn world_extent(grid: Option<&HeightGrid>) -> TerrainExtent {
     grid.map_or(FIXTURE_EXTENT, HeightGrid::extent)
@@ -735,23 +739,51 @@ pub(crate) fn downsample(grid: &HeightGrid, target: u32) -> HeightGrid {
 /// inside the triangle/neighbour cone. Continuous-surface edges then push along the surface,
 /// rather than back off the edge (`a_frictionless_edge_slides_across_flat_terrain_at_speed`).
 /// Only contact manifolds read the flag; ray, shape and point queries are unchanged.
-pub(crate) fn heightfield_collider(grid: &HeightGrid) -> Collider {
-    use avian3d::parry::shape::{HeightFieldFlags, SharedShape};
+///
+/// The samples stand inside one ring of samples at `floor_m`, the play-area floor, whose cells are
+/// removed: the field's bounds reach the floor, so a body buried anywhere above it pairs with the
+/// field (`avian_ext::solid_ground`), and a removed cell gives no triangle to a contact, ray, cast
+/// or projection. An edge triangle's normal cone reads a removed neighbour as a missing one, as at
+/// the field's edge.
+pub(crate) fn heightfield_collider(grid: &HeightGrid, floor_m: f32) -> Collider {
+    use avian3d::parry::shape::{
+        HeightField, HeightFieldCellStatus, HeightFieldFlags, SharedShape,
+    };
     use avian3d::parry::utils::Array2;
 
     let n = grid.size() as usize;
-    let mut heights = Vec::with_capacity(n * n);
-    for i in 0..n {
-        for j in 0..n {
-            heights.push(grid.sample(i, j));
+    let side = n + 2;
+    let mut heights = Vec::with_capacity(side * side);
+    for i in 0..side {
+        for j in 0..side {
+            let interior = (1..=n).contains(&i) && (1..=n).contains(&j);
+            heights.push(if interior {
+                grid.sample(i - 1, j - 1)
+            } else {
+                floor_m
+            });
         }
     }
-    let world = grid.world_size();
-    Collider::from(SharedShape::heightfield_with_flags(
-        Array2::new(n, n, heights),
-        Vec3::new(world, 1.0, world),
+    // `HeightGrid::new` holds `n ≥ 2`.
+    let span = grid.world_size() / (n - 1) as f32 * (side - 1) as f32;
+    let triangles = 2 * (side - 1) * (side - 1);
+    assert!(
+        triangles <= crate::avian_ext::solid_ground::SUPPLEMENT as usize,
+        "a terrain of {triangles} triangles: its ids reach the bit that marks the solid ground's \
+         supplemented contacts (`avian_ext::solid_ground::SUPPLEMENT`)"
+    );
+    let mut field = HeightField::with_flags(
+        Array2::new(side, side, heights),
+        Vec3::new(span, 1.0, span),
         HeightFieldFlags::FIX_INTERNAL_EDGES,
-    ))
+    );
+    let last = side - 2;
+    for k in 0..=last {
+        for (i, j) in [(0, k), (last, k), (k, 0), (k, last)] {
+            field.set_cell_status(i, j, HeightFieldCellStatus::CELL_REMOVED);
+        }
+    }
+    Collider::from(SharedShape::new(field))
 }
 
 /// Render-only storage for every terrain level. Static vertices have no CPU reader: collider
@@ -1013,7 +1045,7 @@ pub(crate) mod tests {
     fn oracle_matches_collider_at_seeded_points() {
         let mut next = lcg(0x243F_6A88_85A3_08D3);
         let grid = noise_grid(&mut next);
-        let collider = heightfield_collider(&grid);
+        let collider = heightfield_collider(&grid, FIXTURE_FLOOR_M);
         let mut worst = 0.0f32;
         let mut quadrants = [false; 4];
         for k in 0..512 {
@@ -1088,6 +1120,43 @@ pub(crate) mod tests {
         );
     }
 
+    /// Bodies buried anywhere above the play-area floor rely on the field's bounds reaching it
+    /// (`avian_ext::solid_ground` pairs them), and the map's edge on its skirt being no ground: the
+    /// skirt is one spacing of removed cells at the floor around the grid, and a ray down onto it
+    /// meets nothing. Fails for a skirt whose cells are kept (a slope down to the floor around the
+    /// map) or bounds that stop at the lowest sample.
+    #[test]
+    fn the_skirt_reaches_the_floor_and_answers_nothing() {
+        let grid = noise_grid(&mut lcg(0x1319_8A2E_0370_7344));
+        let collider = heightfield_collider(&grid, FIXTURE_FLOOR_M);
+        let field =
+            (collider.shape_scaled().as_heightfield()).expect("the terrain is a heightfield");
+        assert_eq!(field.root_aabb().mins.y, FIXTURE_FLOOR_M);
+        let spacing = grid.world_size() / (grid.size() - 1) as f32;
+        let (inside, skirt) = (FIXTURE_HALF - 0.5 * spacing, FIXTURE_HALF + 0.5 * spacing);
+        for (x, z) in [
+            (1.0, 0.0),
+            (0.0, 1.0),
+            (-1.0, 0.0),
+            (0.0, -1.0),
+            (1.0, 1.0),
+            (-1.0, -1.0),
+        ] {
+            let down = |at: f32| {
+                let origin = Vec3::new(x * at, FIXTURE_SPAN + 100.0, z * at);
+                parry_cast(&collider, origin, Vec3::NEG_Y, 1.0e5)
+            };
+            assert!(
+                down(inside).is_some(),
+                "the grid's edge cell at ({x}, {z}) is ground"
+            );
+            assert!(
+                down(skirt).is_none(),
+                "the skirt at ({x}, {z}) is no ground"
+            );
+        }
+    }
+
     /// The DIRECTIONAL pin: the exact caster vs a parry cast of the production collider over a
     /// seeded sweep covering every origin quadrant and horizontal direction quadrant.
     /// Both must agree on hit/no-hit at those probes, and on the hit parameter within the
@@ -1098,7 +1167,7 @@ pub(crate) mod tests {
     fn oracle_cast_matches_collider_cast_for_seeded_directions() {
         let mut next = lcg(0x452_821E_638D_0137);
         let grid = noise_grid(&mut next);
-        let collider = heightfield_collider(&grid);
+        let collider = heightfield_collider(&grid, FIXTURE_FLOOR_M);
         let t_max = 4_000.0_f32; // beyond the world diagonal: range never truncates a hit
         let mut worst = 0.0f32;
         let mut hits = 0u32;
@@ -1576,10 +1645,11 @@ pub(crate) mod tests {
     }
 
     /// A frictionless box, pitched and rotation-locked with its leading bottom edge lowest, must
-    /// retain horizontal +Z speed across flat grid lines. Without `FIX_INTERNAL_EDGES`, a
-    /// triangle-edge normal tilts horizontally and stops it within a tick, as with a hull's rear
-    /// edge reversing off a slope. Every terrain-supported dynamic body relies on this.
-    /// Box, pitch, speed and DERIVED 1.465 m shipped-map spacing are FIXTURE data.
+    /// retain horizontal +Z speed across flat grid lines, touching the terrain every tick with its
+    /// edge on the surface. Without `FIX_INTERNAL_EDGES`, a triangle-edge normal tilts
+    /// horizontally and stops it within a tick, as with a hull's rear edge reversing off a slope;
+    /// a contact the terrain drops lets the edge fall through. Every terrain-supported dynamic body
+    /// relies on this. Box, pitch, speed and DERIVED 1.465 m shipped-map spacing are FIXTURE data.
     #[test]
     fn a_frictionless_edge_slides_across_flat_terrain_at_speed() {
         use avian3d::prelude::{LinearVelocity, LockedAxes, Position, RigidBody, Rotation};
@@ -1590,6 +1660,11 @@ pub(crate) mod tests {
         const SPACING_M: f32 = 1.465;
         const SPEED: f32 = 4.0;
         const PITCH_DEG: f32 = 10.0;
+        // Fixture: how far the leading edge may stand off the surface either way, m: twice the
+        // fixture's 5 mm drop, over a sliding contact's overlap (millimetres), and under the
+        // 1.2 cm an edge falls free in the three ticks a lost contact takes to show (DERIVED,
+        // g·t²/2 at 64 Hz).
+        const GAP_M: f32 = 0.01;
         let extent = TerrainExtent {
             world_size_m: (SIZE - 1) as f32 * SPACING_M,
             ..FIXTURE_EXTENT
@@ -1619,8 +1694,13 @@ pub(crate) mod tests {
             0.0,
             "the terrain edge witness uses the shipped no-recycling contact policy",
         );
-        app.world_mut()
-            .spawn((RigidBody::Static, heightfield_collider(&grid)));
+        let field = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                heightfield_collider(&grid, FIXTURE_FLOOR_M),
+            ))
+            .id();
         // Pitched about +X, the box's +Z bottom edge is its lowest point: that edge leads.
         let half = Vec3::new(1.0, 0.25, 1.5);
         let pitch = Quat::from_rotation_x(PITCH_DEG.to_radians());
@@ -1640,12 +1720,27 @@ pub(crate) mod tests {
         let mut slowest = SPEED;
         let mut grid_lines = 0.0;
         let start = app.world().get::<Position>(body).unwrap().0.z;
-        for _ in 0..128 {
+        let mut touched = false;
+        for tick in 0..128 {
             app.update();
             let v = app.world().get::<LinearVelocity>(body).unwrap().0;
             slowest = slowest.min(v.z);
-            grid_lines = (app.world().get::<Position>(body).unwrap().0.z - start) / SPACING_M;
+            let at = app.world().get::<Position>(body).unwrap().0;
+            grid_lines = (at.z - start) / SPACING_M;
+            let touching = (app.world())
+                .resource::<avian3d::prelude::ContactGraph>()
+                .get(field, body)
+                .is_some_and(|(edge, _)| edge.is_touching());
+            let gap = at.y + lowest;
+            // Touching from the first step that pairs the box, every step after.
+            touched |= touching;
+            assert!(
+                touching == touched && gap.abs() <= GAP_M,
+                "tick {tick}, {grid_lines:.1} grid lines: the leading edge stands {gap} m off \
+                 the surface, touching {touching}",
+            );
         }
+        assert!(touched, "the box never touched the terrain");
         assert!(
             slowest > 0.95 * SPEED,
             "a frictionless box on flat terrain fell from {SPEED} m/s to {slowest:.2} m/s after \

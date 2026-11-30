@@ -14,6 +14,7 @@ pub mod island_wake;
 pub mod reaction_bound;
 pub mod required_state;
 pub mod rest_test;
+pub mod solid_ground;
 pub mod solver_cost;
 pub mod surface_motion;
 
@@ -31,6 +32,9 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(avian3d::collision::narrow_phase::ContactMatcher(
         contact_match::match_pair,
     ));
+    app.insert_resource(avian3d::collision::narrow_phase::ContactSource::<
+        avian3d::prelude::Collider,
+    >(solid_ground::contacts));
     app.add_plugins(child_poses::PhysicsPlacementPlugin);
     contact_reduction::plugin(app);
     island_wake::plugin(app);
