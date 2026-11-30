@@ -477,21 +477,28 @@ fn the_kept_set_ignores_tilt_turn_and_closing_speed() {
 
 /// Exact predicates make a tie exact: on a tilted seam whose points are coplanar, two equal dimples
 /// tie and the one of lesser identity is kept, in every frame. Fixture: a 5×5 grid on the quantum
-/// lattice, tilted by whole quanta per row, two neighbouring interior points 1.5τ deeper; whichever
-/// goes in first leaves the other within the tolerance, so one is kept. Turned by quarter turns
-/// and mirrored, all exact, the pair keeps the same points. Who relies on it: warm-start
-/// continuity, as above; a selection that rounding decides moves with the bodies' pose. A mutant
-/// with floating-point predicates breaks it.
+/// lattice at about 0.3 m, tilted by whole quanta per step, so its points are exactly coplanar while
+/// their products are not round in floating point; two interior points a diagonal step apart, 1.5τ
+/// deeper; whichever goes in first leaves the other 0.75τ below the surface, so one is kept.
+/// Turned by quarter turns and mirrored, all exact, which moves the triangle each dimple is
+/// measured in, the pair keeps the same points. Who relies on it: warm-start continuity, as above;
+/// a selection that rounding decides moves with the bodies' pose. A mutant with floating-point
+/// predicates breaks it.
 #[test]
 fn a_near_coplanar_seam_selects_alike_in_every_frame() {
     let deep = snap(1.5 * owner_tolerance());
+    let step = snap(0.3);
+    let rise = [7919.0 * QUANTUM, -3803.0 * QUANTUM];
     let build = |frame: fn(f32, f32) -> (f32, f32)| {
         let points: Vec<ContactPoint> = (0..25)
             .map(|i| {
                 let (column, row) = ((i % 5) as f32 - 2.0, (i / 5) as f32 - 2.0);
-                let (x, z) = frame(column * 0.25, row * 0.25);
-                let dimple = if i == 11 || i == 12 { deep } else { 0.0 };
-                point(Vec3::new(x, 0.0, z), column / 128.0 - row / 256.0 + dimple)
+                let (x, z) = frame(column * step, row * step);
+                let dimple = if i == 11 || i == 17 { deep } else { 0.0 };
+                point(
+                    Vec3::new(x, 0.0, z),
+                    column * rise[0] + row * rise[1] + dimple,
+                )
             })
             .collect();
         let mut pairs = lone_pairs(&points);
