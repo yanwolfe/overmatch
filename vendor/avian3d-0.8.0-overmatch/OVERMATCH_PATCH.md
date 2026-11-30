@@ -772,13 +772,12 @@ one manifold per hull pair. The game reduces them in a pass on stock Avian
 (`avian_ext::contact_reduction`, `reduce_contacts` in `NarrowPhaseSystems::Last`): after the narrow
 phase has regenerated, matched and queued every pair, before the solver drains the queue. It groups
 the touching, constraint-generating, hook-free pairs of each two non-static `ReducibleContacts`
-bodies, clusters their contacts by support normal and keeps, per normal, the vertices of the hull of
-the points that bear and of the hull of the points that carried load last step, each to within
-`HULL_TOLERANCE`. A group stays whole for the step when a point closes faster than the slower body's
-`SleepThreshold::linear` (a landing), when it spans more than `MAX_NORMALS`, or when a point it would
-remove overlaps deeper than the deepest kept point of its normal by more than the contact tolerance.
-The law, its numbers and its measured account are the 0.7 fork's, moved unchanged but for the math
-types (`f32`, `Vec3`, `Vec2`); the module states what the code holds.
+bodies, clusters their contacts by support normal and keeps, per normal, the vertices of the lower
+convex hull of the points' gaps over their positions across the normal. The law, its tolerances and
+what it does not bound are the module's doc. Its gap tolerance follows the step through three
+engine values: gravity, the substep, and the soft-contact coefficients the pair solves with
+(`ContactSoftnessCoefficients`, `dynamic` or `non_dynamic` as `ContactConstraint::generate` picks by
+dominance).
 
 The pass puts the kept manifolds back and corrects the solver's queue: a pair whose count it changed
 has its change folded into Avian's queued `ManifoldCountChanged` (dropped at zero), or a new entry
@@ -797,14 +796,11 @@ starts touching and unlinks it when it stops, whatever its manifold count. The s
 counters leave `CollisionDiagnostics` for the game's `ReductionCounts` resource, the last step's
 totals.
 
-0 fork lines. Guards: `src/tests/avian_contact_reduction.rs`, 24 tests, all green: the 21 of the
-0.7 fork (15 of the law alone, and six world-level, among them a body held by its fifth corner, a
-reduced body resting on its loaded supports and sleeping, and only marked non-static pairs
-reducing), and three for the pass: one constraint per kept manifold through settling, a lift and a
-drop, with enough groups for the parallel path (a mutant queueing beside Avian's entry, or none,
-trips Avian's `push_manifold` assertion, MEASURED); a landing judged at the slower body's rest speed
-(judged at the faster one it fails, MEASURED); and a recycled pair regenerated after reduction (the
-sink above).
+0 fork lines. Guards: `src/tests/avian_contact_reduction.rs`. Of the pass: one constraint per kept
+manifold through settling, a lift and a drop, with enough groups for the parallel path (a mutant
+queueing beside Avian's entry, or none, trips Avian's `push_manifold` assertion, MEASURED); a
+landing judged at the slower body's rest speed (judged at the faster one it fails, MEASURED); and a
+recycled pair regenerated after reduction (the sink above).
 
 ## Solver contact visits: game-side
 

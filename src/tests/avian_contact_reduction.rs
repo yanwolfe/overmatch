@@ -1,30 +1,53 @@
 //! Guards for body-pair contact reduction, the game's pass on Avian
 //! (`crate::avian_ext::contact_reduction`; fork: `OVERMATCH_PATCH.md`, "Body-pair contact
 //! reduction"). The game's environment destruction relies on it to keep two pieces' many hull pairs
-//! from each costing the solver a manifold; game state only. The grids, boxes and poses are fixture
-//! data: any spread of hull pairs exercises the same laws.
+//! from each costing the solver a manifold, and its piles to rest and sleep on what it keeps; game
+//! state only. The grids, boxes, legs and poses are fixture data: any spread of hull pairs
+//! exercises the same law.
+
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use avian3d::collision::contact_types::{ContactId, PackedFeatureId};
+use avian3d::dynamics::solver::ContactSoftnessCoefficients;
 use avian3d::dynamics::solver::constraint_graph::ConstraintGraph;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::avian_ext::contact_reduction::{
-    BEARING_GAP, HULL_TOLERANCE, MAX_NORMALS, PARALLEL_GROUPS, PairManifolds, ReducibleContacts,
-    ReductionCounts, ReductionStep, reduce_body_pair,
+    HULL_TOLERANCE, MAX_NORMALS, PARALLEL_GROUPS, PairManifolds, QUANTUM, ReducibleContacts,
+    ReductionCounts, ReductionStep, gap_tolerance, reduce_body_pair,
 };
 
-/// Fixture: Avian's default rest speed, m/s, and the simulation owner's step.
+/// Fixture: Avian's default rest speed, m/s.
 const REST: f32 = 0.15;
-const STEP_SECS: f32 = crate::sim_tick::SIM_STEP.dt();
 
-/// The reducer's step: the fixture step, unit lengths and the engine's own overlap slop.
-fn step() -> ReductionStep {
+/// The owner's gap tolerance between two dynamic bodies: [`gap_tolerance`] over the soft-contact
+/// coefficients, gravity and substep of a physics app at the owner's step.
+fn owner_tolerance() -> f32 {
+    static TOLERANCE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *TOLERANCE.get_or_init(|| {
+        let mut app = app();
+        steps(&mut app, 2);
+        let world = app.world();
+        gap_tolerance(
+            world.resource::<Gravity>().0.length(),
+            world.resource::<ContactSoftnessCoefficients>().dynamic,
+            world.resource::<Time<Substeps>>().delta_secs(),
+        )
+    })
+}
+
+/// The reducer's step in unit lengths at `gap_tolerance`.
+fn at_tolerance(gap_tolerance: f32) -> ReductionStep {
     ReductionStep {
-        delta_secs: STEP_SECS,
         length_unit: 1.0,
-        overlap_slop: NarrowPhaseConfig::default().contact_tolerance,
+        gap_tolerance,
     }
+}
+
+/// The reducer's step at the owner's gap tolerance.
+fn step() -> ReductionStep {
+    at_tolerance(owner_tolerance())
 }
 
 fn point(at: Vec3, depth: f32) -> ContactPoint {
@@ -66,6 +89,15 @@ fn pairs_of(manifolds: impl IntoIterator<Item = ContactManifold>) -> Vec<PairMan
         .collect()
 }
 
+/// One collider pair per point, each a lone upward contact.
+fn lone_pairs(points: &[ContactPoint]) -> Vec<PairManifolds> {
+    pairs_of(
+        points
+            .iter()
+            .map(|&point| ContactManifold::new([point], Vec3::Y)),
+    )
+}
+
 fn reduce(pairs: &mut [PairManifolds]) {
     reduce_body_pair(pairs, REST, step());
 }
@@ -92,6 +124,17 @@ fn kept_at(pairs: &[PairManifolds], at: Vec3) -> bool {
     kept(pairs).any(|p| p.point == at)
 }
 
+/// The first collider of every pair that kept a point, in order.
+fn holders(pairs: &[PairManifolds]) -> Vec<Entity> {
+    let mut held: Vec<Entity> = pairs
+        .iter()
+        .filter(|pair| !pair.manifolds.is_empty())
+        .map(|pair| pair.colliders.0)
+        .collect();
+    held.sort();
+    held
+}
+
 /// Sets every point of `manifold` as having carried load last step.
 fn carried(manifold: ContactManifold) -> ContactManifold {
     carrying(manifold, 1.0)
@@ -105,27 +148,436 @@ fn carrying(mut manifold: ContactManifold, impulse: f32) -> ContactManifold {
     manifold
 }
 
-/// A flat seam of many hull pairs costs the solver only the corners of its footprint: the
-/// interior, a point deeper by less than the overlap slop included, and the points along an edge
-/// add no support. A mutant keeping any interior or edge point, or losing a corner a body could
-/// tip about, breaks it.
+/// Quanta a bar may exceed its tolerance by: the reducer rounds each half bar to the nearest
+/// quantum.
+const SLACK: f64 = 1.0;
+
+/// `length` moved to the nearest point of the quantum lattice.
+fn snap(length: f32) -> f32 {
+    (length / QUANTUM).round() * QUANTUM
+}
+
+/// A point in quanta: x and z across the normal, then its gap, −penetration.
+type Lattice = [i64; 3];
+
+/// `point` in quanta. The fixtures put every point on the quantum lattice, so this is exact and the
+/// checker reads the very geometry the reducer selects on.
+fn lattice(point: &ContactPoint) -> Lattice {
+    let quanta = |length: f32| {
+        let quanta = length / QUANTUM;
+        assert_eq!(
+            quanta,
+            quanta.round(),
+            "fixture: {length} m lies on the lattice"
+        );
+        quanta as i64
+    };
+    [
+        quanta(point.point.x),
+        quanta(point.point.z),
+        quanta(-point.penetration),
+    ]
+}
+
+/// Twice the signed area of `a`, `b`, `c` across the normal: positive counter-clockwise.
+fn area(a: Lattice, b: Lattice, c: Lattice) -> i128 {
+    i128::from(b[0] - a[0]) * i128::from(c[1] - a[1])
+        - i128::from(b[1] - a[1]) * i128::from(c[0] - a[0])
+}
+
+/// How far `q` lies below the plane through `facet` (counter-clockwise), in quanta, times twice
+/// the facet's area: its corners' gaps less `q`'s, weighted by `q`'s barycentric areas.
+fn below(facet: [Lattice; 3], q: Lattice) -> i128 {
+    let [a, b, c] = facet;
+    let rise = |p: Lattice| i128::from(p[2] - q[2]);
+    rise(a) * area(q, b, c) + rise(b) * area(a, q, c) + rise(c) * area(a, b, q)
+}
+
+/// A kept set's lower hull, read independently of the reducer and exactly: its outline, and as
+/// facets every counter-clockwise triple of kept points whose plane has all of them on or above
+/// it, never the reducer's own triangulation.
+struct LowerHull {
+    kept: Vec<Lattice>,
+    outline: Vec<Lattice>,
+    facets: Vec<[Lattice; 3]>,
+}
+
+impl LowerHull {
+    fn of(kept: Vec<Lattice>) -> Self {
+        let mut sorted = kept.clone();
+        sorted.sort_unstable();
+        let mut outline: Vec<Lattice> = Vec::new();
+        for chain in [sorted.clone(), sorted.iter().rev().copied().collect()] {
+            let start = outline.len();
+            for p in chain {
+                while outline.len() >= start + 2
+                    && area(outline[outline.len() - 2], outline[outline.len() - 1], p) <= 0
+                {
+                    outline.pop();
+                }
+                outline.push(p);
+            }
+            outline.pop();
+        }
+        if outline.is_empty() {
+            outline = kept.clone();
+        }
+        let mut facets = Vec::new();
+        for (i, &a) in kept.iter().enumerate() {
+            for (j, &b) in kept.iter().enumerate().skip(i + 1) {
+                for &c in &kept[j + 1..] {
+                    let facet = match area(a, b, c).cmp(&0) {
+                        core::cmp::Ordering::Greater => [a, b, c],
+                        core::cmp::Ordering::Less => [a, c, b],
+                        core::cmp::Ordering::Equal => continue,
+                    };
+                    if kept.iter().all(|&q| below(facet, q) <= 0) {
+                        facets.push(facet);
+                    }
+                }
+            }
+        }
+        Self {
+            kept,
+            outline,
+            facets,
+        }
+    }
+
+    /// How far `q` lies outside the kept outline, and below the kept lower hull at the outline's
+    /// nearest point, both in quanta.
+    fn measure(&self, q: Lattice) -> (f64, f64) {
+        let n = self.outline.len();
+        if n >= 3 && (0..n).all(|k| area(self.outline[k], self.outline[(k + 1) % n], q) >= 0) {
+            let under = self
+                .facets
+                .iter()
+                .map(|&facet| below(facet, q) as f64 / area(facet[0], facet[1], facet[2]) as f64)
+                .fold(f64::MIN, f64::max);
+            return (0.0, under);
+        }
+        (0..n)
+            .map(|k| self.along_edge(self.outline[k], self.outline[(k + 1) % n], q))
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .expect("a kept set holds a point")
+    }
+
+    /// `q` against the outline edge from `a` to `b`: how far it lies from the edge, and how far
+    /// below the lower hull of the kept points on the edge at the edge's nearest point.
+    fn along_edge(&self, a: Lattice, b: Lattice, q: Lattice) -> (f64, f64) {
+        let place = |p: Lattice| {
+            i128::from(p[0] - a[0]) * i128::from(b[0] - a[0])
+                + i128::from(p[1] - a[1]) * i128::from(b[1] - a[1])
+        };
+        let length_squared = place(b);
+        let on: Vec<(i128, i128)> = self
+            .kept
+            .iter()
+            .filter(|&&p| area(a, b, p) == 0 && (0..=length_squared).contains(&place(p)))
+            .map(|&p| (place(p), i128::from(p[2])))
+            .collect();
+        let at = place(q).clamp(0, length_squared);
+        let t = if length_squared == 0 {
+            0.0
+        } else {
+            at as f64 / length_squared as f64
+        };
+        let nearest = [0, 1].map(|axis| a[axis] as f64 + t * (b[axis] - a[axis]) as f64);
+        let across = (nearest[0] - q[0] as f64).hypot(nearest[1] - q[1] as f64);
+        // The highest line through two of them with all of them on or above it.
+        let mut hull = if on.len() == 1 {
+            on[0].1 as f64
+        } else {
+            f64::MIN
+        };
+        for (i, &(s0, g0)) in on.iter().enumerate() {
+            for &(s1, g1) in &on[i + 1..] {
+                let ((s0, g0), (s1, g1)) = if s0 < s1 {
+                    ((s0, g0), (s1, g1))
+                } else {
+                    ((s1, g1), (s0, g0))
+                };
+                if on
+                    .iter()
+                    .all(|&(s, g)| (g - g0) * (s1 - s0) >= (g1 - g0) * (s - s0))
+                {
+                    let line = g0 as f64 + (g1 - g0) as f64 * (at - s0) as f64 / (s1 - s0) as f64;
+                    hull = hull.max(line);
+                }
+            }
+        }
+        (across, hull - q[2] as f64)
+    }
+}
+
+/// Asserts the law's bound over `pairs`, reduced from `all` (normal +Y): every point lies within
+/// [`HULL_TOLERANCE`] of the kept outline and no further than `along` below the kept lower hull at
+/// the outline's nearest point.
+fn assert_within(all: &[ContactPoint], pairs: &[PairManifolds], along: f32, case: &str) {
+    let hull = LowerHull::of(kept(pairs).map(lattice).collect());
+    let quantum = f64::from(QUANTUM);
+    for point in all {
+        let (across, under) = hull.measure(lattice(point));
+        assert!(
+            across <= f64::from(HULL_TOLERANCE) / quantum + SLACK,
+            "{case}: {} lies {} m outside the kept outline",
+            point.point,
+            across * quantum
+        );
+        assert!(
+            under <= f64::from(along) / quantum + SLACK,
+            "{case}: {} lies {} m below the kept hull",
+            point.point,
+            under * quantum
+        );
+    }
+}
+
+/// Fixture: a cheap deterministic spread over `n` choices.
+fn pick(i: usize, salt: usize, n: usize) -> usize {
+    ((i.wrapping_mul(2_654_435_761) ^ salt.wrapping_mul(0x9E37_79B9)).wrapping_mul(2_246_822_519)
+        >> 7)
+        % n
+}
+
+/// Fixture: lone upward contacts on an `nx` by `nz` grid at `spacing` about the origin, each its
+/// own collider pair: gaps spread over 0, ±τ/2 and ±2τ (`salt` picks), tilted by `tilt` (gap change
+/// per metre along x and z), the grid turned `twist` about the normal, about a third of the points
+/// warm, and every point closing or opening at a rigid rock of `rock` rad/s about the z axis;
+/// positions and gaps snapped to the quantum lattice.
+#[derive(Clone, Copy, Debug)]
+struct Grid {
+    nx: usize,
+    nz: usize,
+    spacing: f32,
+    salt: usize,
+    tilt: [f32; 2],
+    twist: f32,
+    rock: f32,
+}
+
+impl Grid {
+    fn points(self, tolerance: f32) -> Vec<ContactPoint> {
+        let heights = [0.0, 0.5, -0.5, 2.0, -2.0];
+        let turn = Quat::from_rotation_y(self.twist);
+        let centred = |i: usize, n: usize| (i as f32 - (n - 1) as f32 / 2.0) * self.spacing;
+        (0..self.nx * self.nz)
+            .map(|i| {
+                let (x, z) = (centred(i % self.nx, self.nx), centred(i / self.nx, self.nz));
+                let depth = heights[pick(i, self.salt, heights.len())] * tolerance
+                    + self.tilt[0] * x
+                    + self.tilt[1] * z;
+                let at = turn * Vec3::new(x, 0.0, z);
+                let mut contact = point(Vec3::new(snap(at.x), 0.0, snap(at.z)), snap(depth));
+                contact.normal_speed = self.rock * x;
+                if pick(i, self.salt + 1, 3) == 0 {
+                    contact.warm_start_normal_impulse = 1.0;
+                }
+                contact
+            })
+            .collect()
+    }
+}
+
+/// Whatever a cluster's shape, tilt, turn, warm set and rocking, every point lies within
+/// [`HULL_TOLERANCE`] of the kept outline and within the gap tolerance below the kept lower hull,
+/// read independently of the reducer; at zero gravity, below it by no more than rounding. The grid
+/// of one row reduces along its line. Who relies on it: a pile on reduced pairs rests where it
+/// would on all of them, to within what the solver resolves. A mutant dropping a lower-hull vertex,
+/// keeping only the outline, or building the hull on gaps advanced by their closing speed breaks
+/// it.
 #[test]
-fn a_flat_many_hull_seam_keeps_only_its_footprint_corners() {
-    let mut manifolds: Vec<ContactManifold> = (-2..=2)
-        .flat_map(|x| {
-            (-2..=2).map(move |z| flat_patch(Vec3::new(x as f32, 0.0, z as f32), 0.4, 0.0))
-        })
-        .collect();
-    manifolds[11].points[1].penetration = 0.5 * step().overlap_slop;
-    let mut pairs = pairs_of(manifolds);
-    reduce(&mut pairs);
-    assert_eq!(count(&pairs), 4);
+fn every_point_lies_within_the_tolerances_of_the_kept_hull() {
+    for tolerance in [owner_tolerance(), 0.0] {
+        for (nx, nz, spacing) in [(4, 4, 0.5), (7, 7, 0.3), (12, 3, 0.2), (12, 1, 0.25)] {
+            // A turned row is a thin outline, which the reducer measures along its line and the
+            // checker across it too; the row stays straight and the strips cover thin outlines.
+            let twists: &[f32] = if nz == 1 { &[0.0] } else { &[0.0, 0.37] };
+            for salt in 0..3 {
+                for tilt in [[0.0, 0.0], [0.03, -0.02]] {
+                    for &twist in twists {
+                        for rock in [0.0, 0.1] {
+                            let grid = Grid {
+                                nx,
+                                nz,
+                                spacing,
+                                salt,
+                                tilt,
+                                twist,
+                                rock,
+                            };
+                            let all = grid.points(tolerance);
+                            let mut pairs = lone_pairs(&all);
+                            reduce_body_pair(&mut pairs, REST, at_tolerance(tolerance));
+                            assert_within(
+                                &all,
+                                &pairs,
+                                tolerance,
+                                &format!("{grid:?} at {tolerance} m"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The kept set is a function of the contacts' shape alone: tilting the pair (an affine change of
+/// every gap), turning it about the normal, or rocking it (the closing speeds of a rigid motion,
+/// opening on one side) keeps the same points. Fixture: a flat 6×6 grid with two interior points 3τ
+/// deeper and two 3τ higher, every point past or short of its bar by at least τ, so rounding
+/// decides nothing. Who relies on it: warm-start continuity, which a pile needs to sleep; a kept
+/// set that moved with a sway would hand the solver cold points every step. A mutant reading
+/// closing speed breaks the rocking cases.
+#[test]
+fn the_kept_set_ignores_tilt_turn_and_closing_speed() {
+    let tolerance = owner_tolerance();
+    let build = |tilt: [f32; 2], twist: f32, rock: f32| {
+        let turn = Quat::from_rotation_y(twist);
+        let points: Vec<ContactPoint> = (0..36)
+            .map(|i| {
+                let (x, z) = ((i % 6) as f32 * 0.4 - 1.0, (i / 6) as f32 * 0.4 - 1.0);
+                let relief = match i {
+                    7 | 22 => 3.0,
+                    14 | 27 => -3.0,
+                    _ => 0.0,
+                };
+                let depth = relief * tolerance + tilt[0] * x + tilt[1] * z;
+                let mut contact = point(turn * Vec3::new(x, 0.0, z), depth);
+                contact.normal_speed = rock * x;
+                contact
+            })
+            .collect();
+        let mut pairs = lone_pairs(&points);
+        reduce(&mut pairs);
+        holders(&pairs)
+    };
+    let still = build([0.0, 0.0], 0.0, 0.0);
+    assert_eq!(
+        still.len(),
+        6,
+        "fixture: four corners and the two deeper points"
+    );
+    for (tilt, twist, rock) in [
+        ([0.03, -0.02], 0.0, 0.0),
+        ([0.0, 0.0], FRAC_PI_2, 0.0),
+        ([0.0, 0.0], PI, 0.0),
+        ([0.0, 0.0], 0.37, 0.0),
+        ([0.0, 0.0], 0.0, 0.1),
+        ([0.03, -0.02], 0.37, 0.1),
+    ] {
+        assert_eq!(
+            build(tilt, twist, rock),
+            still,
+            "tilt {tilt:?}, turn {twist} rad, rock {rock} rad/s"
+        );
+    }
+}
+
+/// Exact predicates make a tie exact: on a tilted seam whose points are coplanar, two equal dimples
+/// tie and the one of lesser identity is kept, in every frame. Fixture: a 5×5 grid on the quantum
+/// lattice, tilted by whole quanta per row, two neighbouring interior points 1.5τ deeper; whichever
+/// goes in first leaves the other within the tolerance, so one is kept. Turned by quarter turns
+/// and mirrored, all exact, the pair keeps the same points. Who relies on it: warm-start
+/// continuity, as above; a selection that rounding decides moves with the bodies' pose. A mutant
+/// with floating-point predicates breaks it.
+#[test]
+fn a_near_coplanar_seam_selects_alike_in_every_frame() {
+    let deep = snap(1.5 * owner_tolerance());
+    let build = |frame: fn(f32, f32) -> (f32, f32)| {
+        let points: Vec<ContactPoint> = (0..25)
+            .map(|i| {
+                let (column, row) = ((i % 5) as f32 - 2.0, (i / 5) as f32 - 2.0);
+                let (x, z) = frame(column * 0.25, row * 0.25);
+                let dimple = if i == 11 || i == 12 { deep } else { 0.0 };
+                point(Vec3::new(x, 0.0, z), column / 128.0 - row / 256.0 + dimple)
+            })
+            .collect();
+        let mut pairs = lone_pairs(&points);
+        reduce(&mut pairs);
+        holders(&pairs)
+    };
+    let frames: [fn(f32, f32) -> (f32, f32); 8] = [
+        |x, z| (x, z),
+        |x, z| (z, -x),
+        |x, z| (-x, -z),
+        |x, z| (-z, x),
+        |x, z| (-x, z),
+        |x, z| (z, x),
+        |x, z| (x, -z),
+        |x, z| (-z, -x),
+    ];
+    let still = build(frames[0]);
+    assert_eq!(still.len(), 5, "fixture: the corners and one dimple");
+    for (k, &frame) in frames.iter().enumerate().skip(1) {
+        assert_eq!(build(frame), still, "frame {k}");
+    }
+}
+
+/// Last step's impulse is hysteresis and nothing else: a warm point enters at half the gap
+/// tolerance below the kept surface, a cold one at the whole, and outside that band warmth
+/// changes nothing. Fixture: one interior point of a flat square, at depths below, in and above
+/// the band. Who relies on it: the solver's warm start, held where noise would trade a point back
+/// and forth, while load alone never keeps a point the shape does not need. A mutant keeping every
+/// warm point, or letting warmth lower the bar to nothing, breaks the cases outside the band; one
+/// without the half breaks the band.
+#[test]
+fn warmth_moves_only_a_point_inside_the_band() {
+    let tolerance = owner_tolerance();
+    let inner = Vec3::new(0.2, 0.0, -0.1);
+    let kept_at_depth = |depth: f32, warm: bool| {
+        let probe = lone(inner, depth * tolerance);
+        let probe = if warm { carried(probe) } else { probe };
+        let mut pairs = pairs_of(corners(1.0).chain([probe]));
+        reduce(&mut pairs);
+        kept_at(&pairs, inner)
+    };
+    for depth in [0.0, 0.25, 1.5] {
+        assert_eq!(
+            kept_at_depth(depth, true),
+            kept_at_depth(depth, false),
+            "warmth changed the choice at {depth} τ"
+        );
+    }
+    assert!(kept_at_depth(1.5, false), "a point past the tolerance went");
+    assert!(
+        kept_at_depth(0.75, true) && !kept_at_depth(0.75, false),
+        "inside the band, only a warm point stays"
+    );
+}
+
+/// A flat seam of many hull pairs costs the solver the corners of its footprint and the points
+/// lying below the corners' plane past the gap tolerance; the points along an edge, and an interior
+/// point within the tolerance, add no support. Fixture: one interior point 10 mm deeper, then the
+/// same point within half the tolerance. A mutant keeping any edge point, losing a corner a body
+/// could tip about, or dropping the deep point breaks it.
+#[test]
+fn a_flat_many_hull_seam_keeps_its_corners_and_what_lies_below_them() {
+    let build = |depth: f32| {
+        let mut manifolds: Vec<ContactManifold> = (-2..=2)
+            .flat_map(|x| {
+                (-2..=2).map(move |z| flat_patch(Vec3::new(x as f32, 0.0, z as f32), 0.4, 0.0))
+            })
+            .collect();
+        manifolds[11].points[1].penetration = depth;
+        let mut pairs = pairs_of(manifolds);
+        reduce(&mut pairs);
+        pairs
+    };
+    let deep = build(0.01);
+    assert_eq!(count(&deep), 5);
+    assert!(
+        kept_at(&deep, Vec3::new(0.4, 0.0, -1.4)),
+        "the deep point was lost"
+    );
     for corner in [(2.4, 2.4), (2.4, -2.4), (-2.4, -2.4), (-2.4, 2.4)] {
         assert!(
-            kept_at(&pairs, Vec3::new(corner.0, 0.0, corner.1)),
+            kept_at(&deep, Vec3::new(corner.0, 0.0, corner.1)),
             "{corner:?} was lost"
         );
     }
+    assert_eq!(count(&build(0.5 * owner_tolerance())), 4);
 }
 
 /// The footprint of a compound body is not four-sided in general. Five small coplanar patches
@@ -264,41 +716,27 @@ fn a_landing_point_leaves_the_whole_pair_whole() {
     assert_eq!(count(&pairs), 6 * 4, "a landing pair lost a point");
 }
 
-/// A point that neither touches nor carried load bears nothing, so it must not widen the
-/// footprint; a point that carried load last step bears however far it has opened. A mutant
-/// treating every point as bearing, or every carried gap as idle, breaks one side.
+/// A point outside the footprint is an outline vertex, which some tilt meets first: it is kept
+/// open, touching or loaded alike, so a body tipping that way finds its support already in the
+/// solver. A mutant that drops an open point because it carries nothing yet breaks it.
 #[test]
-fn only_points_that_bear_shape_the_footprint() {
-    let open = -2.0 * BEARING_GAP;
-    let build = |gap: ContactManifold| {
-        let mut pairs = pairs_of(
-            [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
-                .map(|(x, z)| lone(Vec3::new(x, 0.0, z), 0.0))
-                .into_iter()
-                .chain([gap]),
-        );
-        reduce(&mut pairs);
-        pairs
-    };
+fn an_outline_vertex_is_kept_whatever_its_gap() {
     let outside = Vec3::new(2.0, 0.0, 0.0);
-    assert!(
-        !kept_at(&build(lone(outside, open)), outside),
-        "a gap point widened the footprint"
-    );
-    assert!(
-        kept_at(&build(carried(lone(outside, open))), outside),
-        "a loaded point was dropped"
-    );
-    let touching = -0.5 * BEARING_GAP;
-    assert!(
-        kept_at(&build(lone(outside, touching)), outside),
-        "a touching point did not bear"
-    );
+    for vertex in [
+        lone(outside, -0.004),
+        lone(outside, 0.0),
+        carried(lone(outside, -0.004)),
+    ] {
+        let mut pairs = pairs_of(corners(1.0).chain([vertex]));
+        reduce(&mut pairs);
+        assert!(kept_at(&pairs, outside), "an outline vertex went");
+    }
 }
 
-/// The tolerance is applied after the loaded preference, so a loaded vertex leaves only at half
-/// the distance a cold one enters at. Without that a vertex near the limit flips each step and
-/// loses its warm start. A mutant comparing the raw reach first drops the loaded one here.
+/// Across the normal as along it, a loaded vertex enters the outline at half the distance a cold
+/// one needs, and inside half it goes like any other. Without the half a vertex near the limit
+/// flips each step and loses its warm start. A mutant comparing the raw reach drops the loaded one
+/// in the band; one keeping every loaded vertex keeps the one inside half.
 #[test]
 fn a_loaded_vertex_holds_inside_the_tolerance_a_cold_one_cannot_pass() {
     let build = |reach: f32, load: bool| {
@@ -322,6 +760,11 @@ fn a_loaded_vertex_holds_inside_the_tolerance_a_cold_one_cannot_pass() {
         kept_at(&build(inside, true), vertex(inside)),
         "a loaded vertex left inside its band"
     );
+    let within = 0.25 * HULL_TOLERANCE;
+    assert!(
+        !kept_at(&build(within, true), vertex(within)),
+        "a loaded vertex inside half the tolerance stayed"
+    );
     let beyond = 1.5 * HULL_TOLERANCE;
     assert!(
         kept_at(&build(beyond, false), vertex(beyond)),
@@ -329,16 +772,16 @@ fn a_loaded_vertex_holds_inside_the_tolerance_a_cold_one_cannot_pass() {
     );
 }
 
-/// A point that only nears contact carries nothing yet: it may widen the footprint, and must not
-/// take a loaded vertex out of it, or the solver loses the support the body stands on and the body
-/// drops onto the newcomer; the sleep rule relies on a resting piece staying at rest. Any impulse
-/// above zero is load, and a kept point hands the solver the impulse it came with. Loaded points
-/// enclosed by loaded points still go. A mutant taking one hull of every bearing point removes
-/// the loaded corners, as does one with a load threshold; one clearing kept warm starts fails the
-/// impulses; one keeping every loaded point keeps the enclosed four.
+/// Points outside a loaded footprint that stop short of contact widen the outline and never evict
+/// the loaded points inside it, which lie below the outline's surface: the body stands on them,
+/// and the sleep rule relies on a resting piece staying at rest. A kept point hands the solver the
+/// impulse it came with. On a flat seam, loaded points enclosed by loaded points still go. Fixture:
+/// the outer points 1 mm short. A mutant taking the outline alone removes the loaded corners; one
+/// clearing kept warm starts fails the impulses; one keeping every loaded point keeps the enclosed
+/// four.
 #[test]
 fn an_unloaded_point_does_not_evict_a_loaded_vertex() {
-    let near = -0.5 * BEARING_GAP;
+    let near = -0.001;
     let outer = || {
         [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
             .into_iter()
@@ -354,7 +797,7 @@ fn an_unloaded_point_does_not_evict_a_loaded_vertex() {
     let mut pairs = pairs_of(loaded().chain(outer().map(|at| lone(at, near))));
     let counts = reduce_body_pair(&mut pairs, REST, step());
     assert_eq!(counts.warm_removed, 0, "a loaded vertex was evicted");
-    assert_eq!(count(&pairs), 8, "the near points bear and stay too");
+    assert_eq!(count(&pairs), 8, "the outline and the points below it stay");
     let mut handed: Vec<f32> = kept(&pairs)
         .map(|point| point.warm_start_normal_impulse)
         .filter(|&impulse| impulse > 0.0)
@@ -409,7 +852,8 @@ fn a_selection_ignores_the_order_of_its_pairs() {
 /// 19 and 38 degrees make two clusters when the 0-degree manifold seeds first and one when the
 /// 19-degree does, so a seed that follows depth reselects whenever depths trade places. In two
 /// clusters one end patch is a hull of its own and keeps its four corners; merged, each end lies
-/// at the far end of one hull and keeps two. A mutant seeding by depth breaks it.
+/// at the far end of one hull and keeps two. Fixture: the deepest patch 1 mm deeper. A mutant
+/// seeding by depth breaks it.
 #[test]
 fn cluster_seeds_do_not_follow_depth() {
     let tilted = |degrees: f32, x: f32, depth: f32| {
@@ -419,7 +863,7 @@ fn cluster_seeds_do_not_follow_depth() {
         manifold
     };
     for deep in 0..3 {
-        let depth = |n: usize| if n == deep { 0.5 * BEARING_GAP } else { 0.0 };
+        let depth = |n: usize| if n == deep { 0.001 } else { 0.0 };
         let mut pairs = pairs_of([
             tilted(0.0, -3.0, depth(0)),
             tilted(19.0, 0.0, depth(1)),
@@ -450,50 +894,6 @@ fn a_vertex_past_a_kept_end_is_measured_to_the_segment() {
     ]);
     reduce(&mut pairs);
     assert!(kept_at(&pairs, off), "a vertex off the outline was dropped");
-}
-
-/// A cold point whose opening its closing speed covers within the step bears, or the solver loses
-/// a support it would meet this step; the same point holding still does not. Fixture: 2.2 mm open
-/// and closing at 0.145 m/s, under the landing speed. A mutant ignoring the closing speed drops it.
-#[test]
-fn a_point_closing_within_the_step_bears() {
-    let outside = Vec3::new(2.0, 0.0, 0.0);
-    let build = |closing: f32| {
-        let mut opening = lone(outside, -0.0022);
-        opening.points[0].normal_speed = -closing;
-        let mut pairs = pairs_of(corners(1.0).chain([opening]));
-        reduce(&mut pairs);
-        pairs
-    };
-    assert!(
-        kept_at(&build(0.145), outside),
-        "a closing point did not bear"
-    );
-    assert!(!kept_at(&build(0.0), outside), "a still, open point bore");
-}
-
-/// A point inside the outline that overlaps deeper than the kept ones by more than the engine's
-/// slop leaves the whole group whole, since nothing kept would correct that overlap; one within
-/// the slop is removed. A mutant without the bypass, or bypassing at any depth, breaks one side.
-#[test]
-fn an_interior_overlap_past_the_slop_keeps_the_group_whole() {
-    let slop = step().overlap_slop;
-    let build = |depth: f32| {
-        let mut pairs = pairs_of(corners(1.0).chain([lone(Vec3::new(0.2, 0.0, 0.1), depth)]));
-        reduce(&mut pairs);
-        count(&pairs)
-    };
-    assert_eq!(
-        build(0.1),
-        5,
-        "a 0.1 m interior overlap was left uncorrected"
-    );
-    assert_eq!(build(2.0 * slop), 5, "an overlap past the slop was removed");
-    assert_eq!(
-        build(0.5 * slop),
-        4,
-        "an overlap within the slop kept the group whole"
-    );
 }
 
 /// Within one collider pair, manifolds seed in the order of their features, not the order the
@@ -766,60 +1166,123 @@ fn a_body_held_by_its_fifth_corner_stays_up() {
     stays_over_its_outline(&mut world, body, extra, 40);
 }
 
-/// Steps `app` until `body` sleeps, for at most `seconds`; returns the pair, manifold and point
-/// counts of its last awake step, the contact set it went to rest on.
-fn rests(app: &mut App, body: Entity, seconds: f32) -> (usize, usize, usize) {
-    let mut last = (0, 0, 0);
-    for _ in 0..(seconds / STEP_SECS) as usize {
-        app.update();
-        if app.world().get::<Sleeping>(body).is_some() {
-            return last;
-        }
-        last = contact_counts(&body_pairs(app, body));
-    }
-    panic!(
-        "the body stayed awake, {} m/s",
-        app.world().get::<LinearVelocity>(body).unwrap().length()
-    );
+/// Fixture: the sweep that found reduction resting bodies on legs that stop short: drops above
+/// rest (m), horizontal offsets of the body over the base's hull seams (m), and how far short of
+/// the base the four outer legs stop (m).
+const DROPS: [f32; 8] = [0.0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08, 0.16];
+const OFFSETS: [f32; 2] = [0.0, 0.3];
+const SHORT: f32 = 0.0015;
+
+/// How a legged body came to rest, at its last awake step: its sink (how far its long legs' ends
+/// lie below the base's top, read from the two bodies' poses), the soft compression of its
+/// contacts (the mean overlap of the points that carried impulse), which of its eight legs carried
+/// impulse, and how many points it touched through.
+struct Rest {
+    sink: f32,
+    compression: f32,
+    bearing: [bool; 8],
+    points: usize,
 }
 
-/// A body that has come to rest on reduced contacts stays where its loaded supports hold it and
-/// falls asleep there: the game's rubble cost ends only when a pile sleeps. Four legs carry the
-/// body; four more, outside them, stop short of the base by less than [`BEARING_GAP`], so their
-/// points bear without load. A selection that lets those evict the loaded legs drops the body onto
-/// the short ones; one that reduces nothing leaves each leg its four points.
-#[test]
-fn a_reduced_body_rests_on_its_loaded_supports_and_sleeps() {
-    let short = 0.75 * BEARING_GAP;
+/// A body on the marked base standing on four long legs at (±1, ±1), with four more at (±2, ±2)
+/// that stop [`SHORT`] above the base, released `drop` above rest at `offset` and stepped until it
+/// sleeps; panics if it stays awake.
+fn legged_rest(reducible: bool, drop: f32, offset: f32) -> Rest {
     let mut world = app();
     floor_of(&mut world, 14);
     let base = wide_base(&mut world);
-    // Fixture: released 2 cm up, so the landing loads the long legs before reduction selects.
-    let body = body_at(&mut world, Vec3::new(0.3, 1.52, 0.3), true, Vec3::ZERO);
-    for (reach, height) in [(1.0, 1.0), (2.0, 1.0 - 2.0 * short)] {
-        for (x, z) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-            world.world_mut().spawn((
-                ChildOf(body),
-                Collider::cuboid(0.1, height, 0.1),
-                Transform::from_xyz(x * reach, 0.0, z * reach),
-            ));
+    let body = body_at(
+        &mut world,
+        Vec3::new(offset, 1.5 + drop, offset),
+        reducible,
+        Vec3::ZERO,
+    );
+    let legs: Vec<Entity> = [(1.0, 1.0), (2.0, 1.0 - 2.0 * SHORT)]
+        .into_iter()
+        .flat_map(|(reach, height)| {
+            [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
+                .map(|(x, z)| (Vec3::new(x * reach, 0.0, z * reach), height))
+        })
+        .map(|(at, height)| {
+            world
+                .world_mut()
+                .spawn((
+                    ChildOf(body),
+                    Collider::cuboid(0.1, height, 0.1),
+                    Transform::from_translation(at),
+                ))
+                .id()
+        })
+        .collect();
+    let mut last = None;
+    for _ in 0..crate::sim_tick::seconds(4) {
+        world.update();
+        if world.world().get::<Sleeping>(body).is_some() {
+            return last.expect("fixture: the body is awake on its first step");
+        }
+        let height = |entity| world.world().get::<Position>(entity).unwrap().0.y;
+        let mut rest = Rest {
+            // The long legs' ends sit half a metre under the body's origin, the base's top half a
+            // metre over its own.
+            sink: 1.0 - (height(body) - height(base)),
+            compression: 0.0,
+            bearing: [false; 8],
+            points: 0,
+        };
+        let mut loaded = 0;
+        for pair in body_pairs(&world, body) {
+            let leg = legs
+                .iter()
+                .position(|&leg| leg == pair.collider1 || leg == pair.collider2)
+                .expect("fixture: the body touches through its legs");
+            for point in pair.manifolds.iter().flat_map(|manifold| &manifold.points) {
+                rest.points += 1;
+                if point.warm_start_normal_impulse > 0.0 {
+                    rest.bearing[leg] = true;
+                    rest.compression += point.penetration;
+                    loaded += 1;
+                }
+            }
+        }
+        rest.compression /= loaded.max(1) as f32;
+        last = Some(rest);
+    }
+    panic!(
+        "the body stayed awake (reduced {reducible}, dropped {drop} m at {offset} m), {} m/s",
+        world.world().get::<LinearVelocity>(body).unwrap().length()
+    );
+}
+
+/// A reduced body comes to rest where the whole body does and falls asleep there, from any drop:
+/// the same legs carry it, and its rigid rest pose (its sink less the soft compression of its
+/// points, which fewer kept points deepen) lies within the gap tolerance of the whole body's. Who
+/// relies on it: the server's rubble, whose piles rest and sleep on reduced pairs. Fixture: the
+/// sixteen cells of [`DROPS`] by [`OFFSETS`] at the owner's step, the outer legs stopping
+/// [`SHORT`] above the base. A selection that lets the outer legs enclose the touching ones, or
+/// that reads last step's impulse as load, rests the body on short legs in some cells.
+#[test]
+fn a_reduced_body_rests_where_the_whole_one_does_and_sleeps() {
+    let tolerance = owner_tolerance();
+    for offset in OFFSETS {
+        for drop in DROPS {
+            let reduced = legged_rest(true, drop, offset);
+            let whole = legged_rest(false, drop, offset);
+            let cell = format!("dropped {drop} m at {offset} m");
+            assert!(
+                reduced.points < whole.points,
+                "fixture, {cell}: {} points reduced from {}",
+                reduced.points,
+                whole.points
+            );
+            assert_eq!(reduced.bearing, whole.bearing, "{cell}: other legs bear");
+            let rigid = |rest: &Rest| rest.sink - rest.compression;
+            assert!(
+                (rigid(&reduced) - rigid(&whole)).abs() <= tolerance,
+                "{cell}: the reduced body rests {} m from the whole one's rigid pose",
+                rigid(&reduced) - rigid(&whole)
+            );
         }
     }
-    let (pairs, _, points) = rests(&mut world, body, 3.0);
-    assert_eq!(pairs, 8, "fixture: each leg is one hull pair on the base");
-    // A leg's end on the base is a face of four points until reduction takes the interior ones.
-    assert!(
-        points < 4 * pairs,
-        "nothing was reduced: {points} points over {pairs} pairs"
-    );
-    let at = |entity| world.world().get::<Position>(entity).unwrap().0.y;
-    // The long legs' ends sit half a metre under the body's origin, the base's top half a metre
-    // over its own.
-    let sunk = 1.0 - (at(body) - at(base));
-    assert!(
-        sunk < 0.5 * short,
-        "the body sank {sunk} m toward its short legs"
-    );
 }
 
 /// Two bodies resting reduced touch through pairs left with no manifold; those pairs stay in the

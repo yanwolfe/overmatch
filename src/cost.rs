@@ -89,13 +89,14 @@ pub(crate) struct AvianStep {
     pub(crate) stationary_non_touching_queries: u32,
     /// Reused narrow-phase pairs; zero while the shared physics policy disables recycling.
     pub(crate) recycled_pairs: u32,
-    /// Body-pair reduction: groups offered, those left whole for a landing, the normal ceiling or
-    /// an overlap; then the warm-start selection counters, points that held a warm start and were
+    /// Body-pair reduction: groups offered, those left whole for a landing or the normal ceiling,
+    /// and points kept by relief (inside their cluster's outline, below its surface past their
+    /// tolerance); then the warm-start selection counters, points that held a warm start and were
     /// removed and points kept with none.
     pub(crate) reduction_groups: u32,
     pub(crate) reduction_landing_whole: u32,
     pub(crate) reduction_ceiling_whole: u32,
-    pub(crate) reduction_overlap_whole: u32,
+    pub(crate) reduction_relief_kept: u32,
     pub(crate) reduction_warm_points_removed: u32,
     pub(crate) reduction_cold_points_kept: u32,
 }
@@ -149,7 +150,7 @@ impl TickSample {
                 reduction_groups: 0,
                 reduction_landing_whole: 0,
                 reduction_ceiling_whole: 0,
-                reduction_overlap_whole: 0,
+                reduction_relief_kept: 0,
                 reduction_warm_points_removed: 0,
                 reduction_cold_points_kept: 0,
             },
