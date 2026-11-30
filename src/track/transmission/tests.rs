@@ -909,7 +909,10 @@ fn an_unmanned_station_preserves_the_park_lever() {
 #[test]
 fn a_pivot_without_combustion_spends_only_stored_crank_energy() {
     let (fp, tp) = (lab_fp(), lab_tp());
-    // The steering rev target at full steer (`crank_free`).
+    // The steering rev target at full steer (`crank_free`). Premise of the seed at the target:
+    // the law's `idle + (peak - idle)` is exactly this value, which holds while peak is at most
+    // twice idle (the f32 difference is then exact); otherwise that seed's first interval is
+    // fuelled and fails its zero-fuel assert.
     let target = tp.peak_torque_rpm * RPM_TO_RAD;
     for rpm in [
         0.0,
@@ -933,7 +936,7 @@ fn a_pivot_without_combustion_spends_only_stored_crank_energy() {
                 inp.supply.task_rate = 0.0; // A stopped, unworked control is the zero-energy corner.
             }
             let mut tick_began_above = None;
-            let rep = step_each(&fp, &tp, &mut st, &inp, |start, end, _report, _| {
+            let rep = step_each(&fp, &tp, &mut st, &inp, |start, end, report, _| {
                 if below_target {
                     return;
                 }
@@ -944,17 +947,14 @@ fn a_pivot_without_combustion_spends_only_stored_crank_energy() {
                     crossed_mid_tick = began_above;
                     #[cfg(feature = "bitprobe")]
                     assert!(
-                        _report.bitprobe.u_fuel > 0.0,
+                        report.bitprobe.u_fuel > 0.0,
                         "the first interval below the rev target is fuelled"
                     );
                     return;
                 }
                 #[cfg(feature = "bitprobe")]
-                assert_eq!(
-                    _report.bitprobe.tau_induced + _report.bitprobe.tau_idle,
-                    0.0
-                );
-                assert!(!_report.driving);
+                assert_eq!(report.bitprobe.tau_induced + report.bitprobe.tau_idle, 0.0);
+                assert!(!report.driving);
                 let (before, after) = (
                     kinetic_energy(&tp, &fp, start),
                     kinetic_energy(&tp, &fp, end),
@@ -984,7 +984,7 @@ fn a_pivot_without_combustion_spends_only_stored_crank_energy() {
         if rpm == tp.peak_torque_rpm {
             assert!(
                 crossed_mid_tick,
-                "the seed at the target must cross it inside its first tick"
+                "the seed at the target must cross it inside a tick that began above it"
             );
         }
     }
@@ -2162,7 +2162,7 @@ fn free_crank_drag_stops_without_crossing_zero() {
     for tp in [lab_tp(), tiger_tp()] {
         let mut inp = input(0.0, 0.0, [0.0; 2], [0.0; 2]);
         inp.supply.task_rate = 0.0;
-        inp.dt = solver_dt(inp.dt);
+        inp.dt = crate::sim_tick::SIM_STEP.solver_dt();
         // Fixture: rest, and half and a third of one interval's Coulomb drag decrement on both
         // sides of it, so every moving case lies inside the stop.
         let coulomb = tp.peak_torque_nm * tp.drag_fraction * motoring_drag_base_share() * inp.dt
@@ -3395,7 +3395,7 @@ fn unused_steering_rating_cannot_reduce_a_powered_launch() {
         let inp = input(1.0, 1.0, [mean + d, mean - d], [0.0; 2]);
         let mut controls = driver(&construction(&fp), &tp, &mut st, &inp);
         // The Driver decides over the tick; the rows solve one solver interval.
-        controls.input.dt = solver_dt(inp.dt);
+        controls.input.dt = crate::sim_tick::SIM_STEP.solver_dt();
         let [fuel, catch, drag] = engine_torques(&tp, inp.supply, omega, 1.0);
         let (report, _, steering) = advance_rows(
             &construction(&fp),
@@ -3620,7 +3620,7 @@ fn redundant_stops_keep_held_and_driving_independent_of_the_warm_seed() {
             };
             let mut history = make();
             let orders = prepare_orders(&fp, &tp, &mut history.transmission, &inp);
-            let h = solver_dt(inp.dt);
+            let h = crate::sim_tick::SIM_STEP.solver_dt();
             advance(&fp, &tp, &mut history, &orders, &mut warm, h);
             let mut hot = make();
             let mut cold = make();

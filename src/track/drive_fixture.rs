@@ -88,7 +88,7 @@ pub(crate) fn construction(params: &FixtureConstruction) -> DriveConstruction {
 }
 
 /// One Driver decision, then the drivetrain's intervals as play advances them: the owner's
-/// substep count, each one solver interval of the input's tick.
+/// substep count and solver interval.
 pub(crate) fn step(
     fp: &FixtureConstruction,
     tp: &TransmissionParams,
@@ -124,7 +124,7 @@ pub(crate) fn step_each(
         input,
     );
     let count = crate::sim_tick::SIM_STEP.substeps.get();
-    let h = solver_dt(input.dt);
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
     for _ in 0..count {
         let start = tick.state;
         tick.advance(&fp, tp, h);
@@ -132,12 +132,6 @@ pub(crate) fn step_each(
     }
     *state = tick.state.transmission;
     tick.report(count)
-}
-
-/// One solver interval of a tick of `dt` seconds, divided as play divides it.
-pub(crate) fn solver_dt(dt: f32) -> f32 {
-    let substeps = crate::sim_tick::SIM_STEP.substeps.get();
-    crate::sim_tick::solver_interval(std::time::Duration::from_secs_f32(dt), substeps).as_secs_f32()
 }
 
 /// Fixture: a second torque curve and ladder, independent of the shipped vehicle.

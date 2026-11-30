@@ -429,12 +429,7 @@ fn collect_surface_speeds(
         );
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the sandbox commits its one owner's mechanical state and telemetry"
-)]
 fn commit_drivetrain(
-    substeps: Res<avian3d::prelude::SubstepCount>,
     mut pending: ResMut<PendingDrivetrain>,
     mut state: ResMut<TransState>,
     mut telemetry: ResMut<TransTelemetry>,
@@ -448,7 +443,7 @@ fn commit_drivetrain(
     }; // No physics interval ran.
     let sampled = matches!(prepared.kind, DriveKind::Awake);
     let tick = prepared.tick;
-    let report = tick.report(substeps.0);
+    let report = tick.report(crate::sim_tick::SIM_STEP.substeps.get());
     pending.1 = tick.warm;
     state.0 = tick.state.transmission;
     if sampled {

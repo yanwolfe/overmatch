@@ -228,21 +228,17 @@ impl Measurements {
         expected: f32,
         weight: f32,
         tp: &crate::track::transmission::TransmissionParams,
+        pooled: &mut Vec<f32>,
     ) {
         self.finish_landing();
         let margin = crate::track::transmission::DriverResolution::load().margin_n(tp);
-        // The share's label bounds the residual's span; this drive's samples lie inside it.
-        let (low, high) =
+        assert!(
             self.residuals
                 .iter()
-                .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), gap| {
-                    assert!(gap.is_finite());
-                    (low.min(*gap), high.max(*gap))
-                });
-        assert!(
-            self.residuals.is_empty() || high - low < margin,
-            "the measured deadband must cover the same-instant numerical residual's span"
+                .all(|gap| gap.is_finite() && gap.abs() < margin),
+            "the measured deadband must cover the same-instant numerical residual"
         );
+        pooled.append(&mut self.residuals);
         println!(
             "MEASURED landing {label}: weight_n={weight:.6} sustained_gap_n[{}] landing_speed_error_m_s[{}]",
             summary(&self.gaps),
@@ -255,6 +251,29 @@ impl Measurements {
             summary(&self.resist_cut)
         );
     }
+}
+
+/// The quantity `crank_roundoff_share`'s label measures: the same-instant residual's span over
+/// every drive of one instrument, inside M. An instrument that settled no sample measured nothing.
+fn assert_pooled_span(residuals: &[f32], tp: &crate::track::transmission::TransmissionParams) {
+    assert!(
+        !residuals.is_empty(),
+        "the instrument must settle same-instant samples"
+    );
+    let (low, high) = residuals
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), gap| {
+            (low.min(*gap), high.max(*gap))
+        });
+    let margin = crate::track::transmission::DriverResolution::load().margin_n(tp);
+    println!(
+        "MEASURED pooled residual: samples={} low_n={low:.6} high_n={high:.6} margin_n={margin:.6}",
+        residuals.len()
+    );
+    assert!(
+        high - low < margin,
+        "the measured deadband must cover the pooled same-instant residual span"
+    );
 }
 
 /// Every paid cut of one drive, held to the rules its construction states (architecture §5a): a
@@ -447,11 +466,14 @@ pub(super) fn place(
 /// The Driver's ledger on each declared ground's flat, from rest and from top gear, printed beside
 /// nominal weight times the ground's rolling coefficient: the readings are observations of the
 /// ride, and the ledger's own arithmetic is held by `resistance_is_unchanged_through_a_paid_cut`.
-/// Every coupled landing's same-instant residual stays inside M; no particular ground, vehicle or
-/// gear is a pass condition. Fixture: uniform flat ground, rest/top-gear entry, full command for
+/// Every coupled landing's same-instant residual stays inside M, and so does the residuals' span
+/// pooled over every drive, the quantity M's share is measured as; no particular ground, vehicle
+/// or gear is a pass condition. Fixture: uniform flat ground, rest/top-gear entry, full command for
 /// 40 simulated seconds, last-second observation.
 #[test]
 fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
+    let mut pooled = Vec::new();
+    let mut trans = None;
     for (name, ground) in crate::ground_types::GroundTypes::load_shipped().types {
         let (mut app, tank) = booted_offline_sim();
         {
@@ -521,16 +543,21 @@ fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
                 );
             }
             let expected = ground.contact().rolling_at(nominal_pressure(&app)) * weight;
+            let tp = app
+                .world()
+                .resource::<crate::track::sim::TrackGear>()
+                .trans();
             measurements.report(
                 &format!("{name} rolling={rolling}"),
                 expected,
                 weight,
-                app.world()
-                    .resource::<crate::track::sim::TrackGear>()
-                    .trans(),
+                tp,
+                &mut pooled,
             );
+            trans = Some(tp.clone());
         }
     }
+    assert_pooled_span(&pooled, &trans.expect("a ground is declared"));
 }
 
 /// The ledger closes on an incline: a rolling hull feels `W sin θ + c_rr W cos θ` along its
@@ -542,6 +569,8 @@ fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
 /// their support from the flat slab and short course crests.
 #[test]
 fn sensed_resistance_and_landing_gaps_on_the_course() {
+    let mut pooled = Vec::new();
+    let mut trans = None;
     // DERIVED: a launch is capable while grip carries the grade and the rolling load,
     // `tan θ < μ − r`; a fixture grade past that is no capable launch on this ground.
     let ground = crate::ground_types::GroundTypes::load_shipped()
@@ -722,15 +751,20 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
             median.abs() < allowance,
             "a rolling hull must feel its incline whatever its acceleration: off by {median} of {expected}"
         );
+        let tp = app
+            .world()
+            .resource::<crate::track::sim::TrackGear>()
+            .trans();
         measurements.report(
             &format!("course {degrees} degrees"),
             expected,
             weight,
-            app.world()
-                .resource::<crate::track::sim::TrackGear>()
-                .trans(),
+            tp,
+            &mut pooled,
         );
+        trans = Some(tp.clone());
     }
+    assert_pooled_span(&pooled, &trans.expect("the course has a grade"));
 }
 
 /// The game's driving model, game state only: a gear its pedal cannot hold steps down. At part pedal

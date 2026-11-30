@@ -859,7 +859,7 @@ MEASURED maximum absolute observer residual `0.406250 N`. DERIVED the bound is
 weight this is rounded strictly upward at one part per million to `0.469133` of nominal
 vehicle weight. `assets/driving/driver.ron` stores this dimensionless Resolution share, so
 `M = 0.469133 W` (DERIVED `262325.099610 N` on the measured rig). The old multiplication-only second-weight fixture did not test a numerical bound;
-an independent-weight instrument replaced that claim (historical: it is no longer in the tree).
+the independent-weight instrument described below replaced that claim.
 
 This remains a large forecast-versus-delivery envelope: coupled crank acceleration and the
 speed gained while coupling settles change delivery after the original landing forecast.

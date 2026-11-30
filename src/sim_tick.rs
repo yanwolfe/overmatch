@@ -145,19 +145,15 @@ impl SimStep {
         self.timestep.as_secs_f64()
     }
     /// The solver interval: the one the drivetrain integrates over and its load gate certifies.
+    /// The division is the one Avian's schedule runner advances `Time<Substeps>` with
+    /// (`schedule/mod.rs`, `run_physics_schedule`), so a reader outside the substep loop
+    /// integrates the interval the loop does.
     pub fn solver_interval(self) -> std::time::Duration {
-        solver_interval(self.timestep, self.substeps.get())
+        self.timestep.div_f64(f64::from(self.substeps.get()))
     }
     pub fn solver_dt(self) -> f32 {
         self.solver_interval().as_secs_f32()
     }
-}
-
-/// One of `substeps` equal solver intervals of `tick`, by the division Avian's schedule runner
-/// advances `Time<Substeps>` with (`schedule/mod.rs`, `run_physics_schedule`), so a caller outside
-/// the substep loop integrates the interval the loop does.
-pub fn solver_interval(tick: std::time::Duration, substeps: u32) -> std::time::Duration {
-    tick.div_f64(f64::from(substeps))
 }
 
 /// Quantize a code-owned duration to the owner's ticks, refusing horizon overflow as a bug.

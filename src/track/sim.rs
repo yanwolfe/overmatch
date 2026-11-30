@@ -2129,7 +2129,7 @@ mod tests {
         app.world_mut().get_mut::<LastPass>(root).unwrap().at_rest = true;
         app.world_mut().get_mut::<SleepTimer>(root).unwrap().0 = 1.0;
         let index = *app.world().get::<SolverBodyIndex>(root).unwrap();
-        let h = app.world().resource::<Time<Substeps>>().delta_secs();
+        let h = crate::sim_tick::SIM_STEP.solver_dt();
         let mut expected_phases = before.sides.map(|s| s.phase);
         let mut phase_allowance = [0.0_f64; 2];
         let mut previous = before.sides.map(|s| s.speed);
@@ -2372,7 +2372,7 @@ mod tests {
                 .resource_mut::<Time<avian3d::prelude::Physics>>()
                 .advance_by(dt);
             app.world_mut().run_schedule(PhysicsSchedule);
-            let h = super::super::drive_fixture::solver_dt(inp.dt);
+            let h = crate::sim_tick::SIM_STEP.solver_dt();
             let observed = app.world().resource::<SubstepObservation>();
             assert_eq!(observed.steps.len(), n as usize);
             assert_eq!(observed.impulses.len(), n as usize);
@@ -2413,7 +2413,7 @@ mod tests {
             );
             assert_eq!(
                 expected.transmission.shift_ticks, 1,
-                "a paid window consumes one tick, independently of substep count"
+                "a paid window consumes one tick, once per tick and not per interval"
             );
         }
         assert!(
@@ -2424,7 +2424,7 @@ mod tests {
 
     fn finish_adapter(app: &mut App) {
         let n = crate::sim_tick::SIM_STEP.substeps.get();
-        let delta = crate::sim_tick::solver_interval(app.world().resource::<Time>().delta(), n);
+        let delta = crate::sim_tick::SIM_STEP.solver_interval();
         app.world_mut()
             .resource_mut::<Time<Substeps>>()
             .advance_by(delta);
@@ -2628,7 +2628,7 @@ mod tests {
                 &inp,
             );
             let n = crate::sim_tick::SIM_STEP.substeps.get();
-            let h = super::super::drive_fixture::solver_dt(inp.dt);
+            let h = crate::sim_tick::SIM_STEP.solver_dt();
             for _ in 0..n {
                 tick.advance(&construction(&fp), &tp, h);
             }
@@ -2693,8 +2693,7 @@ mod tests {
                 &input(0.0, 0.0, [0.0; 2], [0.0; 2]),
             );
             let n = crate::sim_tick::SIM_STEP.substeps.get();
-            let h = crate::sim_tick::solver_interval(app.world().resource::<Time>().delta(), n)
-                .as_secs_f32();
+            let h = crate::sim_tick::SIM_STEP.solver_dt();
             for _ in 0..n {
                 tick.advance(&construction(&fp), &tp, h);
             }
@@ -2771,10 +2770,9 @@ mod tests {
         drive: &mut TrackDrive,
         transmission: &mut TransmissionState,
         sense: &mut super::super::driver::DriverSense,
-        dt: f32,
     ) {
         let n = crate::sim_tick::SIM_STEP.substeps.get();
-        let h = super::super::drive_fixture::solver_dt(dt);
+        let h = crate::sim_tick::SIM_STEP.solver_dt();
         for _ in 0..n {
             tick.advance(&gear.construction, &gear.trans, h);
         }
@@ -4236,14 +4234,7 @@ mod tests {
                     hard_reactions: [None; 2],
                 },
             );
-            finish_tick(
-                gear,
-                tick_step,
-                &mut drive,
-                &mut transmission,
-                &mut sense,
-                dt,
-            );
+            finish_tick(gear, tick_step, &mut drive, &mut transmission, &mut sense);
             assert!(reports.iter().any(|r| !r.contacts.is_empty()));
             let expected_mu = ground().grip;
             assert!(
@@ -4411,7 +4402,7 @@ mod tests {
                         hard_reactions: [None; 2],
                     },
                 );
-                finish_tick(gear, tick_step, &mut drive, &mut state, &mut sense, dt);
+                finish_tick(gear, tick_step, &mut drive, &mut state, &mut sense);
                 let force: f32 = reports
                     .iter()
                     .flat_map(|r| &r.apps)

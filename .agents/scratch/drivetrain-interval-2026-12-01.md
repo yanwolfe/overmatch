@@ -5,7 +5,7 @@ Lane `drivetrain-interval`, branch off `main` at `11fb4102`. A deliberate behavi
 ## What states the interval
 
 `SIM_STEP` (`src/sim_tick.rs`) owns it: `SimStep::solver_interval()` is the timestep over the
-substeps, divided as Avian's schedule runner divides it (`sim_tick::solver_interval`,
+substeps, divided as Avian's schedule runner divides it (`SimStep::solver_interval`,
 `Duration::div_f64`). At 64 Hz x 6 it is 2,604,167 ns (DERIVED). Five readers, no other source:
 
 | Reader | Before | Now |
@@ -234,6 +234,25 @@ tip's, and the residual instrument repeats (520 samples, -1.718750 to 1.343750 N
 One judgment differs in detail from the request: the pivot test's non-vacuity check stays
 "every running seed pivots", because the seed at the target does pivot inside its one unfuelled
 interval (MEASURED by the first run of the new arm).
+
+## Review round two
+
+- `drive_load` asserts both guards: every same-instant residual's magnitude inside M (as on
+  `main`), and the label's quantity, the span pooled over every drive of each
+  `sensed_resistance_and_landing_gaps` instrument, inside M, once, with a non-zero sample count.
+  MEASURED at this tip, M 4.03 N (DERIVED): declared grounds 480 samples, pooled span 2.500000 N,
+  largest magnitude 1.265625 N; the course 40 samples, span 3.062500 N, largest magnitude
+  1.718750 N. Both guards hold on both instruments. The label's 520 samples are the two
+  instruments together; they are separate tests, so no one assertion pools all 520.
+- `check_derived`'s interval went from the f64 seconds of the `Duration` to the f32
+  `SIM_STEP.solver_dt()` widened, the value the drivetrain integrates with. DERIVED: the
+  threshold moves by at most half an f32 ulp, about 6e-8 relative; no shipped or fixture verdict
+  is that close.
+- `drive_fixture::solver_dt` and the free `sim_tick::solver_interval` are deleted: every caller
+  passed the owner's tick, so each reads `SIM_STEP.solver_dt()` or `SIM_STEP.solver_interval()`.
+  `finish_tick` lost its threaded `dt`; the sandbox's `commit_drivetrain` reads the owner's count
+  as its production twin does.
+- Added sim-step-31, the brake test's underived 64-ulp allowances.
 
 ## Not verified
 
