@@ -301,7 +301,7 @@ pub(crate) fn spawn_environment(
         commands.spawn((
             Transform::IDENTITY,
             RigidBody::Static,
-            crate::terrain_grid::heightfield_collider(&grid),
+            crate::terrain_grid::heightfield_collider(&grid, map.play_area.floor_m()),
             crate::track::terrain::FieldSurface,
             CollisionLayers::new([Layer::Terrain], LayerMask::ALL),
             crate::ground_types::GroundTypes::load_shipped().terrain_friction(),

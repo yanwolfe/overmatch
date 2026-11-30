@@ -23,7 +23,7 @@ Each patch takes one form, named in its section:
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1117 in all (MEASURED), 1039 in upstream files and 78 in the
+of `src/` against the published crate: 1209 in all (MEASURED), 1131 in upstream files and 78 in the
 fork-only `src/collision/narrow_phase/stationary_miss.rs`.
 
 Guards run as the game's own tests, each named in its patch's section.
@@ -832,3 +832,34 @@ accumulator contract. No work tally or drivetrain law lives in the fork.
 Guards: native finite-surface energy and momentum witnesses, the production scheduling and
 parked-slab witnesses, and shared impulse-readback tests. Proposal, unsent:
 `upstream/avian-finite-moving-surfaces.md`.
+
+## Contact source (`src/collision/narrow_phase/mod.rs`, `src/collision/narrow_phase/system_param.rs`): hook
+
+Subject: the game's server physics (loose pieces and hulls on the terrain), game state only.
+
+Form: **hook**, for a game divergence: the terrain is solid under its surface, where parry's
+heightfield answers a triangle from its front only. The law has one game-side owner,
+`src/avian_ext/solid_ground.rs`. The `ContactSource<C>` resource holds a function the narrow phase
+calls for a pair within reach in place of `AnyCollider::contact_manifolds_with_context`; it fills
+the pair's manifolds and returns `true`, or returns `false` and leaves the pair to Avian. The
+default declines every pair. Pruning, the speculative filter, the contact hooks and warm-start
+matching run on its manifolds as on Avian's own. `avian_ext::plugin` installs
+`solid_ground::contacts`, which declines every pair without a heightfield.
+
+Not game-side: `CollisionHooks::modify_contacts` never runs for a pair whose manifolds are empty,
+which a wholly buried body's are, and sees them converted and pruned. 31 fork lines (MEASURED: 17
+in the module for the resource and its registration, 14 in the system parameter for its field and
+the call). Guards: `src/tests/solid_ground.rs`;
+`track::stop_contacts::tests::a_buried_stop_face_bears_its_supplements_with_the_grounds_grip`.
+Proposal, unsent: `upstream/avian-contact-source.md`.
+
+## Contact query and conversion (`src/collision/collider/parry/contact_query.rs`): kept
+
+Form: **kept**, an upstream-adoptable API gap. `contact_manifolds` is split, unchanged, into
+`parry_contact_manifolds` (parry's manifolds, sub-shape ids included) and
+`convert_contact_manifolds` (Avian's conversion of them), and calls both. The contact source reads
+parry's sub-shape ids to tell which triangles parry answered, and converts its own manifolds as
+Avian converts parry's. 61 fork lines (MEASURED). Guard:
+`src/tests/solid_ground.rs`, `a_body_on_or_over_the_ground_gets_avians_own_answer` (the source's
+composition of the two equals `contact_manifolds` bit for bit). Proposal, unsent:
+`upstream/avian-contact-manifold-split.md`.

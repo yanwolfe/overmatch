@@ -86,6 +86,7 @@ pub struct NarrowPhase<'w, 's, C: AnyCollider> {
     default_restitution: Res<'w, DefaultRestitution>,
     length_unit: Res<'w, PhysicsLengthUnit>,
     contact_matcher: Res<'w, super::ContactMatcher>, // OVERMATCH PATCH
+    contact_source: Res<'w, super::ContactSource<C>>, // OVERMATCH PATCH
     miss_work: Local<'s, stationary_miss::MissWork>, // OVERMATCH PATCH
 }
 
@@ -868,16 +869,29 @@ impl<C: AnyCollider> NarrowPhase<'_, '_, C> {
                 );
                 if within_reach {
                     self.miss_work.count(false, still); // OVERMATCH PATCH
-                    collider1.shape.contact_manifolds_with_context(
-                        &*collider2.shape,
+                    // OVERMATCH PATCH: the contact source answers first.
+                    let sourced = (self.contact_source.0)(
+                        &*collider1.shape,
                         collider1.position.0,
-                        *collider1.rotation,
+                        Rot::from(*collider1.rotation),
+                        &*collider2.shape,
                         collider2.position.0,
-                        *collider2.rotation,
+                        Rot::from(*collider2.rotation),
                         max_contact_distance,
                         &mut contacts.manifolds,
-                        context,
                     );
+                    if !sourced {
+                        collider1.shape.contact_manifolds_with_context(
+                            &*collider2.shape,
+                            collider1.position.0,
+                            *collider1.rotation,
+                            collider2.position.0,
+                            *collider2.rotation,
+                            max_contact_distance,
+                            &mut contacts.manifolds,
+                            context,
+                        );
+                    }
                 } else {
                     contacts.manifolds.clear();
                 }

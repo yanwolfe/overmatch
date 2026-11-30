@@ -470,6 +470,59 @@ fn a_contact_inside_a_margin_the_dynamic_body_lends_is_found_past_the_bounds() {
     a_contact_at_the_edge_of_a_lent_margin_is_found(1);
 }
 
+/// Every speculative contact relies on the bounds test before the geometry query reaching as far
+/// as the query does, its speculative term included: with no margins, a body moving across the
+/// gap asks for a speculative distance that its bounds, swept along its own travel, do not cover.
+/// A test that grows the bounds by the margins alone drops this contact.
+/// Fixture: unit spheres, touching, then parted along x by 3.5 tolerances while the dynamic one
+/// moves along z ten tolerances a step.
+#[test]
+fn a_contact_inside_the_speculative_distance_is_found_past_the_bounds() {
+    let mut app = physics_app();
+    crate::headless_test::start_fixed_clock(&mut app);
+    app.insert_resource(Gravity::ZERO);
+    let fixed = app
+        .world_mut()
+        .spawn((
+            RigidBody::Static,
+            Transform::IDENTITY,
+            Collider::sphere(1.0),
+        ))
+        .id();
+    let moving = app
+        .world_mut()
+        .spawn((
+            RigidBody::Dynamic,
+            Sensor,
+            SpeculativeCcd::default(),
+            Transform::from_xyz(2.0, 0.0, 0.0),
+            Collider::sphere(1.0),
+        ))
+        .id();
+    for _ in 0..3 {
+        app.update();
+    }
+    let tolerance = tolerance(&app);
+    let step = app
+        .world()
+        .resource::<Time<Fixed>>()
+        .timestep()
+        .as_secs_f32();
+    app.world_mut().get_mut::<Position>(moving).unwrap().0.x += 3.5 * tolerance;
+    app.world_mut().get_mut::<LinearVelocity>(moving).unwrap().0 =
+        Vec3::Z * 10.0 * tolerance / step;
+    app.update();
+    let bounds = |entity| *app.world().get::<ColliderAabb>(entity).unwrap();
+    assert!(
+        !bounds(fixed).intersects(&bounds(moving)),
+        "fixture: the stored bounds are apart"
+    );
+    let (_, pair) = (app.world().resource::<ContactGraph>())
+        .get(fixed, moving)
+        .expect("fixture: the enlarged bounds hold the pair");
+    assert!(pair.is_touching() && !pair.manifolds.is_empty());
+}
+
 /// The solver and every contact reader rely on a pair the bounds test skips ending the step as
 /// the query's miss leaves it: no manifold, not touching. A skip that leaves the pair as it was
 /// keeps last step's contact on shapes that have parted.

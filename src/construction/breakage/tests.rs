@@ -826,7 +826,7 @@ fn settled_freed_matter_rests_within_avians_rest_window() {
     app.world_mut().spawn((
         RigidBody::Static,
         Position(bed),
-        crate::terrain_grid::heightfield_collider(&grid),
+        crate::terrain_grid::heightfield_collider(&grid, crate::terrain_grid::FIXTURE_FLOOR_M),
         crate::ground_types::GroundTypes::load_shipped().terrain_friction(),
         CollisionLayers::new([Layer::Terrain], LayerMask::ALL),
     ));
