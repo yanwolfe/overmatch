@@ -1514,7 +1514,7 @@ inertia: it holds at once and otherwise keeps its kinematic, operator-scaled han
 
 The game's damage model: a Driver out of action on a stopped tank no longer supplies the
 Driver-operated idle catch (`idle_catch_capacity` reads `DriveSupply::served_task_rate`).
-The crank runs down under construction drag (`crank_free_torque`), reducing powered traverse
+The crank runs down under construction drag (`free_crank_impulse`), reducing powered traverse
 to hand work even with engine and Gunner whole. The missing independent foot actuation is a
 `StandIn` in the driving model; this drive consumes its resulting crank speed unchanged.
 

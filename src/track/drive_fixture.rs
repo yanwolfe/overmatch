@@ -87,37 +87,30 @@ pub(crate) fn construction(params: &FixtureConstruction) -> DriveConstruction {
     DriveConstruction::new(params.grip, params.inertia)
 }
 
+/// One Driver decision, then the drivetrain's intervals as play advances them: the owner's
+/// substep count and solver interval.
 pub(crate) fn step(
     fp: &FixtureConstruction,
     tp: &TransmissionParams,
     state: &mut TransmissionState,
     input: &TransmissionInput,
 ) -> TransmissionReport {
-    let fp = construction(fp);
-    let orders = super::transmission::prepare_orders(&fp, tp, state, input);
-    let mut mechanical = super::transmission::DriveState {
-        transmission: *state,
-        speeds: input.speeds,
-        phases: [0.0; 2],
-    };
-    let report = super::transmission::advance(
-        &fp,
-        tp,
-        &mut mechanical,
-        &orders,
-        &mut super::block::WarmStart::default(),
-        input.dt,
-    );
-    *state = mechanical.transmission;
-    report
+    step_each(fp, tp, state, input, |_, _, _, _| {})
 }
 
-/// One Driver decision and the physics clock's substep call sequence, for tick-level invariants.
-pub(crate) fn substep_tick(
+/// [`step`], handing `each` interval's start and end states, its own report and its length (s)
+/// to a witness of a per-interval invariant.
+pub(crate) fn step_each(
     fp: &FixtureConstruction,
     tp: &TransmissionParams,
     state: &mut TransmissionState,
     input: &TransmissionInput,
+    mut each: impl FnMut(
+        &super::transmission::DriveState,
+        &super::transmission::DriveState,
+        &TransmissionReport,
+        f32,
+    ),
 ) -> TransmissionReport {
     let fp = construction(fp);
     let mut tick = super::transmission::DriveTick::new(
@@ -130,12 +123,12 @@ pub(crate) fn substep_tick(
         },
         input,
     );
-    let count = app_substeps();
-    let h = std::time::Duration::from_secs_f32(input.dt)
-        .div_f64(f64::from(count))
-        .as_secs_f32();
+    let count = crate::sim_tick::SIM_STEP.substeps.get();
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
     for _ in 0..count {
+        let start = tick.state;
         tick.advance(&fp, tp, h);
+        each(&start, &tick.state, tick.last(), h);
     }
     *state = tick.state.transmission;
     tick.report(count)
@@ -184,7 +177,7 @@ pub(crate) fn lab_authoring() -> TransmissionAuthoring<'static> {
         mean_hold_capacity_n: None,
         brake_static_factor: 1.6,
         drag_fraction: 0.25,
-        // Fixture: six kg m² resolves this curve's idle catch (DERIVED minimum about five).
+        // Fixture: six kg m² resolves this curve's idle catch (DERIVED minimum about 0.83).
         // Clutch capacity is about 1.3 times the fixture peak torque.
         engine_inertia_kgm2: 6.0,
         clutch_capacity_nm: 2860.0,
@@ -443,15 +436,4 @@ pub(crate) fn affordable_launch(
                 ClutchState::Slip,
             ) >= felt(inp).resistance
         })
-}
-
-/// Arithmetic fixtures read the same physics plugin's resource as the shipped app.
-pub(crate) fn app_substeps() -> u32 {
-    use bevy::prelude::*;
-    static COUNT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *COUNT.get_or_init(|| {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, crate::offline_physics()));
-        app.world().resource::<avian3d::prelude::SubstepCount>().0
-    })
 }

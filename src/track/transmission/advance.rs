@@ -213,6 +213,14 @@ impl DriveTick {
         &self.orders.controls.input
     }
 
+    /// The latest interval's own report.
+    #[cfg(test)]
+    pub(crate) fn last(&self) -> &TransmissionReport {
+        self.last
+            .as_ref()
+            .expect("an advanced drivetrain has a latest interval")
+    }
+
     pub fn report(&self, substeps: u32) -> TransmissionReport {
         assert_eq!(
             self.steps, substeps,

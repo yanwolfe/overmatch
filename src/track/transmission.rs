@@ -1,5 +1,6 @@
 //! The joint drivetrain integrates both belts and the crank from construction data.
-//! `prepare_orders` runs the Driver once per tick; `advance` solves its orders per substep.
+//! `prepare_orders` runs the Driver once per tick; `advance` solves its orders once per solver
+//! interval, the drivetrain's one interval (`crate::sim_tick::SIM_STEP`).
 //! `TransmissionState` is its mechanical state. The Driver's
 //! gear choice and the ledger it reads are [`super::driver`]; the pulls it judges gears by,
 //! [`viable_pull`], [`landing_pull`] and [`candidate_pull`], are the drivetrain's and live here.
@@ -623,10 +624,11 @@ impl TransmissionParams {
     /// The authored scalars can each be finite while their ratios, squared coupling terms or
     /// force capacities overflow/underflow. Refuse those coupled outputs before publication.
     fn check_derived(&self, belt_inertia: f32) -> Result<(), BevyError> {
-        // Resolution: dt*max|dT/domega|/J <= 1 keeps a falling torque branch from reversing
-        // a crank-speed perturbation in one explicit interval. Certifying one whole tick
-        // admits every subdivision without tying construction to a particular substep count. Fuel cut makes each span quadratic;
-        // its derivative is linear, so the largest magnitude occurs at a span endpoint.
+        // Resolution: h*max|dT/domega|/J <= 1 keeps a falling torque branch from reversing
+        // a crank-speed perturbation in one explicit interval, h the owner's solver interval.
+        // Fuel cut makes each span quadratic; its derivative is linear, so the largest magnitude
+        // occurs at a span endpoint.
+        let interval = crate::sim_tick::SIM_STEP.solver_dt();
         let slope = self
             .torque_spans()
             .into_iter()
@@ -648,9 +650,10 @@ impl TransmissionParams {
         let loss_cut_slope = f64::from(engine_drag(self, cut_end * RPM_TO_RAD).abs())
             / f64::from(engine_control().governor_cut_rpm.value);
         let minimum_inertia = ((slope + loss_cut_slope).max(idle_slope) + drag_slope)
-            / (f64::from(1.0 / crate::sim_tick::SIM_STEP.dt()) * f64::from(RPM_TO_RAD));
+            * f64::from(interval)
+            / f64::from(RPM_TO_RAD);
         if !minimum_inertia.is_finite() || f64::from(self.engine_inertia) < minimum_inertia {
-            return Err("engine.inertia_kgm2 / torque_curve: fixed-tick torque slope is unresolved (torque_curve with governor_cut_rpm, idle_catch_droop_rpm and motoring drag); correct the curve or crank inertia from construction data, widen the named assets/driving/engine.ron control widths, or increase solver tick resolution".into());
+            return Err("engine.inertia_kgm2 / torque_curve: solver-interval torque slope is unresolved (torque_curve with governor_cut_rpm, idle_catch_droop_rpm and motoring drag); correct the curve or crank inertia from construction data, widen the named assets/driving/engine.ron control widths, or raise SIM_STEP's solver resolution".into());
         }
         let fail = |field: &str| {
             BevyError::from(format!(
@@ -677,9 +680,9 @@ impl TransmissionParams {
                 return Err(fail("steering curvature"));
             }
         }
-        // Full net torque bounds positive crank acceleration; a free tick can add T_peak*dt/J.
+        // Full net torque bounds positive crank acceleration; a free interval can add T_peak*h/J.
         let free_bound = (self.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
-            + self.peak_torque_nm / self.engine_inertia / (1.0 / crate::sim_tick::SIM_STEP.dt());
+            + self.peak_torque_nm / self.engine_inertia * interval;
         let energy_bound = 0.5 * self.engine_inertia * free_bound * free_bound;
         if !energy_bound.is_finite() || energy_bound <= 0.0 {
             return Err(fail(
@@ -840,13 +843,12 @@ impl TransmissionParams {
             * RPM_TO_RAD
     }
 
-    /// Torque scale of the crank-acceleration subtraction, J*omega/dt at the over-rev bound. Its
-    /// f32 roundoff follows construction, not hull weight.
+    /// Torque scale of the crank-acceleration subtraction, J*omega/h at the over-rev bound, over
+    /// the solver interval h the load gate certifies ([`Self::check_derived`]): the interval the
+    /// crank's speed change is divided by. Its f32 roundoff follows construction, not hull weight.
     pub(crate) fn roundoff_torque_scale(&self) -> f32 {
-        self.engine_inertia
-            * (self.engine.crank_limit_rpm + overrev_margin_rpm())
-            * RPM_TO_RAD
-            * (1.0 / crate::sim_tick::SIM_STEP.dt())
+        self.engine_inertia * (self.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
+            / crate::sim_tick::SIM_STEP.solver_dt()
     }
 
     /// [`Self::roundoff_torque_scale`] at the belt, through the largest admitted crank-to-belt
@@ -1127,7 +1129,8 @@ pub(super) fn drag_throttle_release() -> f32 {
 
 /// The game's damage model: construction motoring drag at the crank (N m), independent of
 /// pedal and combustion. Its authored mid-band anchor is `drag_fraction × peak torque`;
-/// the affine Coulomb/viscous shape rises with speed. The discrete free-crank stop bounds drag at zero.
+/// the affine Coulomb/viscous shape rises with speed, odd in crank speed. [`free_crank_impulse`]
+/// stops it at rest.
 /// Combustion reconstructs the gross torque behind the authored net curve (`engine_torques`).
 fn engine_drag(tp: &TransmissionParams, omega_e: f32) -> f32 {
     let omega_mid = (tp.engine.idle_rpm + tp.engine.governed_rpm) * 0.5 * RPM_TO_RAD;
@@ -1251,7 +1254,7 @@ pub(crate) fn coupled_mass(fp: &DriveConstruction) -> f32 {
 }
 
 /// The Driver's force comparison resolution: cancellation in the crank acceleration follows
-/// `J·ω/dt` reflected through the gearbox, independently of weight.
+/// `J·ω/h` over the solver interval, reflected through the gearbox, independently of weight.
 #[derive(bevy::prelude::Resource, Clone, Copy)]
 pub(crate) struct DriverResolution {
     pub(crate) crank_roundoff_share: f32,
@@ -1295,8 +1298,9 @@ pub(super) fn force_margin(tp: &TransmissionParams) -> f32 {
     DriverResolution::load().margin_n(tp)
 }
 
-/// Candidate acceleration price with the hull carried in the belt inertia. The physical row
-/// assembly owns delivery; candidate pricing supplies a hypothetical starting operating point.
+/// Candidate acceleration price with the hull carried in the belt inertia, over one solver
+/// interval as delivery is. The physical row assembly owns delivery; candidate pricing supplies a
+/// hypothetical starting operating point.
 #[expect(
     clippy::too_many_arguments,
     reason = "the force law reads construction, supply, shaft speed, ratio, command, load and clutch"
@@ -1343,7 +1347,7 @@ pub(super) fn candidate_pull(
         reactions: [load * 0.5; 2],
         reaction_slopes: [0.0; 2],
         sensed: None,
-        dt: crate::sim_tick::SIM_STEP.dt(),
+        dt: crate::sim_tick::SIM_STEP.solver_dt(),
     };
     let controls = Controls {
         input,
@@ -1359,13 +1363,12 @@ pub(super) fn candidate_pull(
         ratio,
     };
     let [fuel, catch, drag] = engine_torques(tp, supply, omega, command);
-    let drag = bounded_drag(tp, omega, input.dt, drag);
     let (report, _, _) = advance_rows(
         &price_construction,
         tp,
         &mut state,
         &controls,
-        fuel + catch - drag,
+        free_crank_impulse(tp, omega, fuel + catch, drag, input.dt),
         &mut WarmStart::default(),
     );
     report.forces.iter().sum()
@@ -1615,12 +1618,11 @@ fn coupling_budget(
     tp: &TransmissionParams,
     st: &TransmissionState,
     controls: &Controls,
-    tau_free: f32,
+    crank_impulse: f64,
 ) -> CouplingBudget {
     let inp = &controls.input;
     let dt = f64::from(inp.dt);
-    let crank_free =
-        f64::from(st.omega_e) + f64::from(tau_free) * dt / f64::from(tp.engine_inertia);
+    let crank_free = f64::from(st.omega_e) + crank_impulse / f64::from(tp.engine_inertia);
     let floor = if st.launch != LaunchState::Locked && controls.propulsive >= dead() {
         tp.launch_omega(controls.propulsive)
     } else {
@@ -1676,7 +1678,7 @@ fn prepare_rows(
     tp: &TransmissionParams,
     st: &TransmissionState,
     controls: &Controls,
-    tau_free: f32,
+    crank_impulse: f64,
 ) -> MechanicalRows {
     use super::block::{Bounds, ImpulseLimit, Row, Speed};
     let inp = &controls.input;
@@ -1688,11 +1690,11 @@ fn prepare_rows(
         over_impulse,
         signed_steer,
         steering_capacity,
-    } = coupling_budget(tp, st, controls, tau_free);
+    } = coupling_budget(tp, st, controls, crank_impulse);
     let mut speeds = vec![Speed {
         value: f64::from(st.omega_e),
         inertia: f64::from(tp.engine_inertia),
-        free_impulse: f64::from(tau_free) * dt,
+        free_impulse: crank_impulse,
     }];
     for i in 0..2 {
         let inertia = f64::from(fp.belt_inertia) + f64::from(inp.reaction_slopes[i]) * dt;
@@ -1907,10 +1909,10 @@ fn advance_rows(
     tp: &TransmissionParams,
     st: &mut TransmissionState,
     controls: &Controls,
-    tau_free: f32,
+    crank_impulse: f64,
     warm: &mut WarmStart,
 ) -> (TransmissionReport, f32, f32) {
-    let mechanical = prepare_rows(fp, tp, st, controls, tau_free);
+    let mechanical = prepare_rows(fp, tp, st, controls, crank_impulse);
     let solved = mechanical.solve([0.0; 2], warm);
     finish_rows(st, controls, &mechanical, &solved)
 }
@@ -2080,20 +2082,36 @@ fn update_steer_detent(st: &mut TransmissionState, steer: f32) {
     };
 }
 
-/// Construction drag alone cannot reverse a free crank within one tick; clutch work may
-/// still back-drive the settled crank in either direction.
-fn bounded_drag(tp: &TransmissionParams, omega: f32, dt: f32, drag: f32) -> f32 {
-    let bound = tp.engine_inertia * omega.abs() / dt;
-    drag.clamp(-bound, bound)
+/// The crank's free impulse over one interval of `dt` (N m s): `fuel` torque whole, construction
+/// `drag` stopped at rest. The stop is stated in speed: drag takes `drag·dt/J` off the crank,
+/// clamped to ±|ω|. Motoring drag is odd in ω ([`engine_drag`]), so the one clamp serves a crank
+/// turning either way and leaves nothing at ω = 0: drag alone never carries a free crank across
+/// rest, while clutch work may still back-drive it. `J·ω` of two f32 values is exact in f64 (48
+/// significant bits), so with no fuel a stopped crank's free speed `ω − (J·ω)/J` is exactly zero.
+/// The solver keeps ω as its interval-start speed (`block::Speed::value`) for its stick/slide
+/// test; the stop reaches it only through this impulse.
+fn free_crank_impulse(tp: &TransmissionParams, omega: f32, fuel: f32, drag: f32, dt: f32) -> f64 {
+    let (omega, inertia, dt) = (
+        f64::from(omega),
+        f64::from(tp.engine_inertia),
+        f64::from(dt),
+    );
+    assert!(
+        omega.is_finite(),
+        "crank speed is finite: construction bounds its energy (`check_derived`)"
+    );
+    let decrement = (f64::from(drag) * dt / inertia).clamp(-omega.abs(), omega.abs());
+    f64::from(fuel) * dt - inertia * decrement
 }
 
-/// Engine force law at the starting crank speed. Pedal, steering and shift matching request
-/// one fuel rack; idle catch and construction drag retain their own data-owned laws.
+/// Engine force law at the starting crank speed: the crank's free impulse (N m s) and the
+/// combustion power available (W). Pedal, steering and shift matching request one fuel rack; idle
+/// catch and construction drag retain their own data-owned laws.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the free-torque law's inputs: params, input, engagement, throttle, belt speed, ratio and both crank speeds"
+    reason = "the free-impulse law's inputs: params, input, engagement, throttle, belt speed, ratio and both crank speeds"
 )]
-fn crank_free_torque(
+fn crank_free(
     tp: &TransmissionParams,
     inp: &TransmissionInput,
     engaged: bool,
@@ -2104,7 +2122,7 @@ fn crank_free_torque(
     omega_e: f32,
     omega_idle: f32,
     #[cfg(feature = "bitprobe")] probe: &mut TransmissionProbe,
-) -> (f32, f32) {
+) -> (f64, f32) {
     let omega_match = if shifting {
         (m * k).max(tp.launch_omega(propulsive))
     } else {
@@ -2128,7 +2146,7 @@ fn crank_free_torque(
     let supply = inp.supply;
     let rpm = omega_e / RPM_TO_RAD;
     let [tau_ind, tau_idle, tau_drag] = engine_torques(tp, supply, omega_e, u_fuel);
-    let tau_free = tau_ind + tau_idle - bounded_drag(tp, omega_e, inp.dt, tau_drag);
+    let impulse = free_crank_impulse(tp, omega_e, tau_ind + tau_idle, tau_drag, inp.dt);
 
     let p_avail = if supply.engine_in_action {
         tp.torque_at(rpm) * omega_e.max(0.0)
@@ -2142,10 +2160,10 @@ fn crank_free_torque(
         probe.tau_idle = tau_idle;
         probe.tau_induced = tau_ind;
         probe.tau_drag = tau_drag;
-        probe.tau_free = tau_free;
+        probe.tau_free = (impulse / f64::from(inp.dt)) as f32;
         probe.power_available = p_avail;
     }
-    (tau_free, p_avail)
+    (impulse, p_avail)
 }
 
 /// The locked-clutch turn price: signed belt half-difference per mean speed this tick
@@ -2278,7 +2296,7 @@ pub(crate) fn prepare_advance(
     let k = ratio / tp.sprocket_radius;
     #[cfg(feature = "bitprobe")]
     let omega_pre = st.omega_e;
-    let (torque, power) = crank_free_torque(
+    let (impulse, power) = crank_free(
         tp,
         &controls.input,
         !controls.clutch_open,
@@ -2291,7 +2309,7 @@ pub(crate) fn prepare_advance(
         #[cfg(feature = "bitprobe")]
         &mut probe,
     );
-    let mechanical = prepare_rows(fp, tp, st, &controls, torque);
+    let mechanical = prepare_rows(fp, tp, st, &controls, impulse);
     PreparedDrive {
         mechanical,
         controls,

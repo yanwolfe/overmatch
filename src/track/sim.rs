@@ -25,7 +25,7 @@ use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
 use avian3d::prelude::{
     ComputedAngularInertia, ComputedCenterOfMass, ComputedMass, Forces, Gravity, PhysicsSchedule,
     Position, ReadRigidBodyForces, RigidBody, Rotation, SleepTimer, Sleeping, SolverSystems,
-    SubstepCount, SubstepSchedule, Substeps, WriteRigidBodyForces,
+    SubstepSchedule, Substeps, WriteRigidBodyForces,
 };
 use bevy::ecs::query::QueryData;
 use bevy::ecs::schedule::ScheduleConfigs;
@@ -1198,8 +1198,6 @@ fn demand(command: &ParsedTankCommand, drive: &TrackDrive) -> bool {
 fn wake_driven_tanks(
     time: Res<Time>,
     gear: Option<Res<TrackGear>>,
-    substeps: Res<SubstepCount>,
-    physics: Res<Time<avian3d::prelude::Physics>>,
     mut tanks: Query<
         (
             Entity,
@@ -1239,18 +1237,14 @@ fn wake_driven_tanks(
                     dt,
                 );
                 tick.warm = std::mem::take(&mut step.warm);
-                // Avian's upcoming physics interval, including its clock scale (schedule/mod.rs).
-                // FixedUpdate precedes that clock's advance, so its previous delta is stale.
-                use avian3d::prelude::PhysicsTime;
-                let h = time
-                    .delta()
-                    .mul_f64(physics.relative_speed_f64())
-                    .div_f64(f64::from(substeps.0))
-                    .as_secs_f32();
-                for _ in 0..substeps.0 {
-                    tick.advance(&gear.construction, &gear.trans, h);
+                // The intervals the upcoming physics step runs: the composition's step is the
+                // owner's (`net::physics::certify_step`), and FixedUpdate precedes the substep
+                // clock's advance, so that clock's own delta is stale.
+                let owner = crate::sim_tick::SIM_STEP;
+                for _ in 0..owner.substeps.get() {
+                    tick.advance(&gear.construction, &gear.trans, owner.solver_dt());
                 }
-                let report = tick.report(substeps.0);
+                let report = tick.report(owner.substeps.get());
                 if report.held == [true; 2] && !report.brakes_slide {
                     step.pending = Some(PendingDrive {
                         tick,
@@ -1395,7 +1389,6 @@ fn collect_surface_speeds(
 /// Avian 0.8.0's PostSubstep is after the whole substep loop, before island sleeping.
 /// Mechanical state becomes public atomically here; the sleep timer reads the whole tick's verdict.
 fn commit_drivetrains(
-    substeps: Res<SubstepCount>,
     #[cfg(feature = "bitprobe")] mut capture: Option<ResMut<BitprobeCapture>>,
     mut tanks: Query<
         (
@@ -1453,7 +1446,7 @@ fn commit_drivetrains(
                 signal.set_if_neq(staged);
             }
             let tick = prepared.tick;
-            let report = tick.report(substeps.0);
+            let report = tick.report(crate::sim_tick::SIM_STEP.substeps.get());
             if sampled {
                 sense.drove(&report);
             }
@@ -2136,13 +2129,18 @@ mod tests {
         app.world_mut().get_mut::<LastPass>(root).unwrap().at_rest = true;
         app.world_mut().get_mut::<SleepTimer>(root).unwrap().0 = 1.0;
         let index = *app.world().get::<SolverBodyIndex>(root).unwrap();
-        let h = app.world().resource::<Time<Substeps>>().delta_secs();
+        let h = crate::sim_tick::SIM_STEP.solver_dt();
         let mut expected_phases = before.sides.map(|s| s.phase);
         let mut phase_allowance = [0.0_f64; 2];
         let mut previous = before.sides.map(|s| s.speed);
         let mut final_speeds = previous;
-        for impulses in [[400.0, -300.0], [-800.0, 700.0]] {
-            // Fixture: two distinct contact exchanges, N s.
+        let count = crate::sim_tick::SIM_STEP.substeps.get();
+        // Fixture: two distinct contact exchanges, N s, alternating over the composition's loop.
+        for impulses in [[400.0, -300.0], [-800.0, 700.0]]
+            .into_iter()
+            .cycle()
+            .take(count as usize)
+        {
             app.world_mut()
                 .run_system_once(prepare_surface_speeds)
                 .unwrap();
@@ -2188,8 +2186,6 @@ mod tests {
                 "contact-only publication waits for the loop"
             );
         }
-        // Fixture: the two manual contact exchanges above constitute this synthetic loop.
-        app.insert_resource(SubstepCount(2));
         app.world_mut().run_schedule(DriveCommitTest);
         let after = app.world().get::<TrackDrive>(root).unwrap();
         assert_ne!(final_speeds, [0.0; 2], "the fixture must move the belts");
@@ -2265,9 +2261,9 @@ mod tests {
 
     /// The authority and resting trial rely on one call sequence, with no tick-rate speed
     /// landing. A skipped/extra advance, re-decided shift, changed duration or early publication
-    /// fails this exact-state witness on every construction. Fixture: substep counts, asymmetric
-    /// affine loads, moving belts, phase offsets, and a paid cut of two ticks. Contact-solved
-    /// speeds are inputs to the next motor call.
+    /// fails this exact-state witness on every construction. Fixture: asymmetric affine loads,
+    /// moving belts, phase offsets, and a paid cut of two ticks. Contact-solved speeds are inputs
+    /// to the next motor call.
     #[test]
     fn scheduled_substeps_replay_contact_prepare_finish_and_publish_only_after_the_loop() {
         use super::super::drive_fixture::{class_drivetrains, construction, input};
@@ -2281,147 +2277,144 @@ mod tests {
         };
         let mut contact_moved = false;
         for (fp, tp) in class_drivetrains() {
-            for n in [1, 6, 11] {
-                let mut app = adapter_app_for(&fp, &tp);
-                let root = fixture_tank(&mut app, Vec3::Y * 100.0);
-                app.update();
-                app.update();
-                let mut inp = input(1.0, 1.0, [0.7, -0.2], [1200.0, -900.0]);
-                inp.reaction_slopes = [3000.0, 7000.0];
-                let before = DriveState {
-                    transmission: TransmissionState {
-                        shift_ticks: 2,
-                        park: false,
-                        ..TransmissionState::from_spec(&tp)
-                    },
-                    speeds: inp.speeds,
-                    phases: [0.3, -0.9],
-                };
-                let tick = DriveTick::new(&construction(&fp), &tp, before, &inp);
-                let mut expected = DriveTick::new(&construction(&fp), &tp, before, &inp);
-                app.insert_resource(SubstepCount(n));
-                app.insert_resource(SubstepObservation {
-                    root,
-                    before,
-                    steps: Vec::new(),
-                    impulses: Vec::new(),
-                    contact_moved: false,
-                });
-                assert_substep_dependencies(app.get_schedule(SubstepSchedule).unwrap());
-                app.add_systems(
-                    SubstepSchedule,
-                    (
-                        observe_substep
-                            .after(prepare_surface_speeds)
-                            .before(crate::avian_ext::reaction_bound::deal)
-                            .before(SubstepSolverSystems::WarmStart),
-                        observe_surface_exchange
-                            .after(collect_surface_speeds)
-                            .before(
+            let n = crate::sim_tick::SIM_STEP.substeps.get();
+            let mut app = adapter_app_for(&fp, &tp);
+            let root = fixture_tank(&mut app, Vec3::Y * 100.0);
+            app.update();
+            app.update();
+            let mut inp = input(1.0, 1.0, [0.7, -0.2], [1200.0, -900.0]);
+            inp.reaction_slopes = [3000.0, 7000.0];
+            let before = DriveState {
+                transmission: TransmissionState {
+                    shift_ticks: 2,
+                    park: false,
+                    ..TransmissionState::from_spec(&tp)
+                },
+                speeds: inp.speeds,
+                phases: [0.3, -0.9],
+            };
+            let tick = DriveTick::new(&construction(&fp), &tp, before, &inp);
+            let mut expected = DriveTick::new(&construction(&fp), &tp, before, &inp);
+            app.insert_resource(SubstepObservation {
+                root,
+                before,
+                steps: Vec::new(),
+                impulses: Vec::new(),
+                contact_moved: false,
+            });
+            assert_substep_dependencies(app.get_schedule(SubstepSchedule).unwrap());
+            app.add_systems(
+                SubstepSchedule,
+                (
+                    observe_substep
+                        .after(prepare_surface_speeds)
+                        .before(crate::avian_ext::reaction_bound::deal)
+                        .before(SubstepSolverSystems::WarmStart),
+                    observe_surface_exchange
+                        .after(collect_surface_speeds)
+                        .before(
                             avian3d::dynamics::solver::xpbd::XpbdSolverSystems::SolveConstraints,
                         ),
-                    ),
-                );
-                {
-                    let mut entity = app.world_mut().entity_mut(root);
-                    entity.insert((
-                        TrackDrive {
-                            sides: [0, 1].map(|i| TrackDriveSide {
-                                speed: before.speeds[i],
-                                phase: before.phases[i],
-                            }),
-                        },
-                        TankTransmission(before.transmission),
-                        DrivetrainStep {
-                            pending: Some(PendingDrive {
-                                tick,
-                                kind: DriveKind::Awake,
-                            }),
-                            ..default()
-                        },
-                    ));
-                }
-                app.world_mut()
-                    .entity_mut(root)
-                    .insert(square_face(Side::Left));
-                let y = app.world().get::<Position>(root).unwrap().0.y;
-                app.world_mut().spawn((
-                    RigidBody::Static,
-                    Position(Vec3::Y * (y - 0.74)),
-                    Rotation::default(),
-                    avian3d::prelude::Collider::cuboid(20.0, 1.0, 20.0),
+                ),
+            );
+            {
+                let mut entity = app.world_mut().entity_mut(root);
+                entity.insert((
+                    TrackDrive {
+                        sides: [0, 1].map(|i| TrackDriveSide {
+                            speed: before.speeds[i],
+                            phase: before.phases[i],
+                        }),
+                    },
+                    TankTransmission(before.transmission),
+                    DrivetrainStep {
+                        pending: Some(PendingDrive {
+                            tick,
+                            kind: DriveKind::Awake,
+                        }),
+                        ..default()
+                    },
                 ));
-                // Open the real ledger without introducing a second Driver decision.
-                app.world_mut()
-                    .run_system_once(
-                        move |mut senses: Query<&mut super::super::driver::DriverSense>| {
-                            senses.get_mut(root).unwrap().tick(
-                                Vec3::ZERO,
-                                Vec3::NEG_Z,
-                                0.0,
-                                1.0,
-                                super::super::driver::Contacts {
-                                    soft: [Vec3::ZERO; 2],
-                                    grip: 0.0,
-                                    rolling: Vec3::ZERO,
-                                    rolling_budget: Vec3::ZERO,
-                                    hard: [None; 2],
-                                },
-                                inp.dt,
-                            );
-                        },
-                    )
-                    .unwrap();
-                let dt = std::time::Duration::from_secs_f32(inp.dt);
-                app.world_mut()
-                    .resource_mut::<Time<avian3d::prelude::Physics>>()
-                    .advance_by(dt);
-                app.world_mut().run_schedule(PhysicsSchedule);
-                let h = dt.div_f64(f64::from(n)).as_secs_f32();
-                let observed = app.world().resource::<SubstepObservation>();
-                assert_eq!(observed.steps.len(), n as usize);
-                assert_eq!(observed.impulses.len(), n as usize);
-                contact_moved |= observed.contact_moved;
-                for (actual, impulses) in observed.steps.iter().zip(&observed.impulses) {
-                    let mut coordinates =
-                        expected.prepare_contact(&construction(&fp), &tp, h, false);
-                    coordinates.add_impulses(*impulses);
-                    expected.finish_contact(&tp, &coordinates, h);
-                    assert_eq!(*actual, expected.state);
-                    assert_eq!(
-                        bits(*actual),
-                        bits(expected.state),
-                        "the motor call sequence retains every bit after contact exchange"
-                    );
-                }
-                let expected = expected.state;
+            }
+            app.world_mut()
+                .entity_mut(root)
+                .insert(square_face(Side::Left));
+            let y = app.world().get::<Position>(root).unwrap().0.y;
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Position(Vec3::Y * (y - 0.74)),
+                Rotation::default(),
+                avian3d::prelude::Collider::cuboid(20.0, 1.0, 20.0),
+            ));
+            // Open the real ledger without introducing a second Driver decision.
+            app.world_mut()
+                .run_system_once(
+                    move |mut senses: Query<&mut super::super::driver::DriverSense>| {
+                        senses.get_mut(root).unwrap().tick(
+                            Vec3::ZERO,
+                            Vec3::NEG_Z,
+                            0.0,
+                            1.0,
+                            super::super::driver::Contacts {
+                                soft: [Vec3::ZERO; 2],
+                                grip: 0.0,
+                                rolling: Vec3::ZERO,
+                                rolling_budget: Vec3::ZERO,
+                                hard: [None; 2],
+                            },
+                            inp.dt,
+                        );
+                    },
+                )
+                .unwrap();
+            let dt = std::time::Duration::from_secs_f32(inp.dt);
+            app.world_mut()
+                .resource_mut::<Time<avian3d::prelude::Physics>>()
+                .advance_by(dt);
+            app.world_mut().run_schedule(PhysicsSchedule);
+            let h = crate::sim_tick::SIM_STEP.solver_dt();
+            let observed = app.world().resource::<SubstepObservation>();
+            assert_eq!(observed.steps.len(), n as usize);
+            assert_eq!(observed.impulses.len(), n as usize);
+            contact_moved |= observed.contact_moved;
+            for (actual, impulses) in observed.steps.iter().zip(&observed.impulses) {
+                let mut coordinates = expected.prepare_contact(&construction(&fp), &tp, h, false);
+                coordinates.add_impulses(*impulses);
+                expected.finish_contact(&tp, &coordinates, h);
+                assert_eq!(*actual, expected.state);
                 assert_eq!(
-                    app.world().get::<TankTransmission>(root).unwrap().0,
-                    expected.transmission
-                );
-                let drive = app.world().get::<TrackDrive>(root).unwrap();
-                assert_eq!(
-                    drive.sides.map(|side| side.speed.to_bits()),
-                    expected.speeds.map(f32::to_bits)
-                );
-                assert_eq!(
-                    drive.sides.map(|side| side.phase.to_bits()),
-                    expected.phases.map(f64::to_bits)
-                );
-                assert_eq!(
-                    app.world()
-                        .get::<TankTransmission>(root)
-                        .unwrap()
-                        .0
-                        .omega_e
-                        .to_bits(),
-                    expected.transmission.omega_e.to_bits()
-                );
-                assert_eq!(
-                    expected.transmission.shift_ticks, 1,
-                    "a paid window consumes one tick, independently of substep count"
+                    bits(*actual),
+                    bits(expected.state),
+                    "the motor call sequence retains every bit after contact exchange"
                 );
             }
+            let expected = expected.state;
+            assert_eq!(
+                app.world().get::<TankTransmission>(root).unwrap().0,
+                expected.transmission
+            );
+            let drive = app.world().get::<TrackDrive>(root).unwrap();
+            assert_eq!(
+                drive.sides.map(|side| side.speed.to_bits()),
+                expected.speeds.map(f32::to_bits)
+            );
+            assert_eq!(
+                drive.sides.map(|side| side.phase.to_bits()),
+                expected.phases.map(f64::to_bits)
+            );
+            assert_eq!(
+                app.world()
+                    .get::<TankTransmission>(root)
+                    .unwrap()
+                    .0
+                    .omega_e
+                    .to_bits(),
+                expected.transmission.omega_e.to_bits()
+            );
+            assert_eq!(
+                expected.transmission.shift_ticks, 1,
+                "a paid window consumes one tick, once per tick and not per interval"
+            );
         }
         assert!(
             contact_moved,
@@ -2430,8 +2423,8 @@ mod tests {
     }
 
     fn finish_adapter(app: &mut App) {
-        let n = app.world().resource::<SubstepCount>().0;
-        let delta = app.world().resource::<Time>().delta().div_f64(f64::from(n));
+        let n = crate::sim_tick::SIM_STEP.substeps.get();
+        let delta = crate::sim_tick::SIM_STEP.solver_interval();
         app.world_mut()
             .resource_mut::<Time<Substeps>>()
             .advance_by(delta);
@@ -2441,11 +2434,11 @@ mod tests {
         app.world_mut().run_schedule(DriveCommitTest);
     }
 
-    /// A holding brake must constrain the hull through rigid solver contacts at every substep
-    /// length, with cached friction or fresh contacts. A locked sphere isolates translation;
-    /// masses derive from each construction's brake rating, below and above static capacity.
+    /// A holding brake must constrain the hull through rigid solver contacts, with cached
+    /// friction or fresh contacts. A locked sphere isolates translation; masses derive from each
+    /// construction's brake rating, below and above static capacity.
     #[test]
-    fn a_holding_brake_holds_on_a_solver_slab_at_any_substep_length() {
+    fn a_holding_brake_holds_on_a_solver_slab() {
         use avian3d::prelude::*;
         fn clear_friction_cache(
             mut graph: ResMut<avian3d::dynamics::solver::constraint_graph::ConstraintGraph>,
@@ -2465,150 +2458,142 @@ mod tests {
         for (fp, tp) in super::super::drive_fixture::class_drivetrains() {
             for warm in [false, true] {
                 for overload in [false, true] {
-                    for n in [1, 3, 6, 12] {
-                        for degrees in [15.0_f32, 30.0] {
-                            let mut app = adapter_app_for(&fp, &tp);
-                            let rotation = Quat::from_rotation_x(degrees.to_radians());
-                            let downhill = rotation * Vec3::Z;
-                            let top = Vec3::Y * 10.0; // Fixture slab datum, m.
-                            let root = fixture_tank(&mut app, Vec3::ZERO);
-                            let radius = app
-                                .world()
-                                .get::<Collider>(root)
-                                .unwrap()
-                                .shape()
-                                .as_cuboid()
-                                .expect("the fixture hull is a box")
-                                .half_extents
-                                .y;
-                            let gear = app.world().resource::<TrackGear>();
-                            // DERIVED fixture: downhill demand is half or twice this side stop's static rating.
-                            let demand = if overload { 2.0 } else { 0.5 };
-                            let mass = demand
-                                * gear.trans.brake_capacity_n
-                                * gear.trans.brake_static_factor
+                    for degrees in [15.0_f32, 30.0] {
+                        let mut app = adapter_app_for(&fp, &tp);
+                        let rotation = Quat::from_rotation_x(degrees.to_radians());
+                        let downhill = rotation * Vec3::Z;
+                        let top = Vec3::Y * 10.0; // Fixture slab datum, m.
+                        let root = fixture_tank(&mut app, Vec3::ZERO);
+                        let radius = app
+                            .world()
+                            .get::<Collider>(root)
+                            .unwrap()
+                            .shape()
+                            .as_cuboid()
+                            .expect("the fixture hull is a box")
+                            .half_extents
+                            .y;
+                        let gear = app.world().resource::<TrackGear>();
+                        // DERIVED fixture: downhill demand is half or twice this side stop's static rating.
+                        let demand = if overload { 2.0 } else { 0.5 };
+                        let mass =
+                            demand * gear.trans.brake_capacity_n * gear.trans.brake_static_factor
                                 / (super::super::derive::G * degrees.to_radians().sin());
-                            let at = top + rotation * Vec3::Y * radius;
-                            app.world_mut().entity_mut(root).insert((
-                                Collider::sphere(radius),
-                                Mass(mass),
-                                Position(at),
-                                Rotation(rotation),
-                                Transform::from_translation(at).with_rotation(rotation),
-                                SleepingDisabled,
-                                LockedAxes::ROTATION_LOCKED,
-                                Friction::new(1.0), // Fixture grip exceeds tan(30 degrees).
-                                square_face(Side::Left),
-                            ));
-                            let size = Vec3::new(20.0, 1.0, 20.0); // Fixture slab dimensions, m.
-                            let centre = top - rotation * Vec3::Y * size.y * 0.5;
-                            app.world_mut().spawn((
-                                RigidBody::Static,
-                                Position(centre),
-                                Rotation(rotation),
-                                Transform::from_translation(centre).with_rotation(rotation),
-                                Collider::cuboid(size.x, size.y, size.z),
-                                Friction::new(1.0),
-                            ));
-                            app.insert_resource(SubstepCount(n));
-                            // Fixture: no cached friction can hold the hull before integration. Retain
-                            // Avian's normal warm start so this witness isolates tangential constraint.
-                            if !warm {
-                                app.add_systems(
-                                    SubstepSchedule,
-                                    clear_friction_cache
-                                        .after(prepare_surface_speeds)
-                                        .before(crate::avian_ext::reaction_bound::deal)
-                                        .before(SubstepSolverSystems::WarmStart),
-                                );
-                            }
-
-                            app.update();
-                            app.update();
-                            app.insert_resource(Gravity(Vec3::NEG_Y * super::super::derive::G));
-                            let dt = crate::sim_tick::SIM_STEP.timestep; // Fixture: one owner timestep.
-                            let h = dt.div_f64(f64::from(n)).as_secs_f32();
-                            let mut start = Vec3::ZERO;
-                            let mut peak = 0.0_f32;
-                            let mut slid = false;
-                            for tick in 0..crate::sim_tick::seconds(4) {
-                                // Fixture: one second to settle, three seconds held awake.
-                                if tick == crate::sim_tick::seconds(1) {
-                                    start = app.world().get::<Position>(root).unwrap().0;
-                                }
-                                app.world_mut()
-                                    .resource_mut::<Time<avian3d::prelude::Physics>>()
-                                    .advance_by(dt);
-                                // This arm exercises the awake Driver pass as play does.
-                                if warm
-                                    && n == crate::sim_tick::SIM_STEP.substeps.get()
-                                    && degrees == 30.0
-                                {
-                                    app.world_mut().run_schedule(DriveTest);
-                                    assert!(
-                                        app.world()
-                                            .get::<DrivetrainStep>(root)
-                                            .unwrap()
-                                            .pending
-                                            .as_ref()
-                                            .is_some_and(|p| matches!(p.kind, DriveKind::Awake)),
-                                        "this arm must run the awake driving pass"
-                                    );
-                                }
-                                app.world_mut().run_schedule(PhysicsSchedule);
-                                slid |= app
-                                    .world()
-                                    .get::<TrackGripEffect>(root)
-                                    .unwrap()
-                                    .transmission_probe
-                                    .brakes_slide;
-                                if tick >= crate::sim_tick::seconds(1) {
-                                    peak = peak.max(
-                                        app.world()
-                                            .get::<LinearVelocity>(root)
-                                            .unwrap()
-                                            .0
-                                            .dot(downhill)
-                                            .abs(),
-                                    );
-                                    if !overload {
-                                        assert_eq!(
-                                            app.world()
-                                                .get::<TrackDrive>(root)
-                                                .unwrap()
-                                                .sides
-                                                .map(|s| s.speed),
-                                            [0.0; 2],
-                                            "the brake must remain held"
-                                        );
-                                    }
-                                }
-                            }
-                            let end = app.world().get::<Position>(root).unwrap().0;
-                            let travel = (end - start).dot(downhill);
-                            // Resolution: f32 gravity/warm impulses and tangent updates, at most 64 ulps of
-                            // the gravitational velocity increment; world pose assembly has its own units.
-                            let velocity_rounding =
-                                64.0 * f32::EPSILON * super::super::derive::G * h;
-                            let position_rounding = 64.0 * f32::EPSILON * end.length();
-                            println!(
-                                "MEASURED rigid brake hold {degrees} deg n={n} warm={warm} overload={overload}: peak speed {peak} m/s, travel {travel} m"
+                        let at = top + rotation * Vec3::Y * radius;
+                        app.world_mut().entity_mut(root).insert((
+                            Collider::sphere(radius),
+                            Mass(mass),
+                            Position(at),
+                            Rotation(rotation),
+                            Transform::from_translation(at).with_rotation(rotation),
+                            SleepingDisabled,
+                            LockedAxes::ROTATION_LOCKED,
+                            Friction::new(1.0), // Fixture grip exceeds tan(30 degrees).
+                            square_face(Side::Left),
+                        ));
+                        let size = Vec3::new(20.0, 1.0, 20.0); // Fixture slab dimensions, m.
+                        let centre = top - rotation * Vec3::Y * size.y * 0.5;
+                        app.world_mut().spawn((
+                            RigidBody::Static,
+                            Position(centre),
+                            Rotation(rotation),
+                            Transform::from_translation(centre).with_rotation(rotation),
+                            Collider::cuboid(size.x, size.y, size.z),
+                            Friction::new(1.0),
+                        ));
+                        // Fixture: no cached friction can hold the hull before integration. Retain
+                        // Avian's normal warm start so this witness isolates tangential constraint.
+                        if !warm {
+                            app.add_systems(
+                                SubstepSchedule,
+                                clear_friction_cache
+                                    .after(prepare_surface_speeds)
+                                    .before(crate::avian_ext::reaction_bound::deal)
+                                    .before(SubstepSolverSystems::WarmStart),
                             );
-                            if overload {
+                        }
+
+                        app.update();
+                        app.update();
+                        app.insert_resource(Gravity(Vec3::NEG_Y * super::super::derive::G));
+                        let dt = crate::sim_tick::SIM_STEP.timestep; // Fixture: one owner timestep.
+                        let h = crate::sim_tick::SIM_STEP.solver_dt();
+                        let mut start = Vec3::ZERO;
+                        let mut peak = 0.0_f32;
+                        let mut slid = false;
+                        for tick in 0..crate::sim_tick::seconds(4) {
+                            // Fixture: one second to settle, three seconds held awake.
+                            if tick == crate::sim_tick::seconds(1) {
+                                start = app.world().get::<Position>(root).unwrap().0;
+                            }
+                            app.world_mut()
+                                .resource_mut::<Time<avian3d::prelude::Physics>>()
+                                .advance_by(dt);
+                            // This arm exercises the awake Driver pass as play does.
+                            if warm && degrees == 30.0 {
+                                app.world_mut().run_schedule(DriveTest);
                                 assert!(
-                                    slid && travel > position_rounding,
-                                    "over-capacity demand must release the brake and move downhill: travel={travel}, sliding={slid}"
-                                );
-                            } else {
-                                assert!(
-                                    !slid && peak <= velocity_rounding,
-                                    "held hull speed {peak}, f32 allowance {velocity_rounding}"
-                                );
-                                assert!(
-                                    travel.abs() <= position_rounding,
-                                    "held hull travel {travel}, f32 allowance {position_rounding}"
+                                    app.world()
+                                        .get::<DrivetrainStep>(root)
+                                        .unwrap()
+                                        .pending
+                                        .as_ref()
+                                        .is_some_and(|p| matches!(p.kind, DriveKind::Awake)),
+                                    "this arm must run the awake driving pass"
                                 );
                             }
+                            app.world_mut().run_schedule(PhysicsSchedule);
+                            slid |= app
+                                .world()
+                                .get::<TrackGripEffect>(root)
+                                .unwrap()
+                                .transmission_probe
+                                .brakes_slide;
+                            if tick >= crate::sim_tick::seconds(1) {
+                                peak = peak.max(
+                                    app.world()
+                                        .get::<LinearVelocity>(root)
+                                        .unwrap()
+                                        .0
+                                        .dot(downhill)
+                                        .abs(),
+                                );
+                                if !overload {
+                                    assert_eq!(
+                                        app.world()
+                                            .get::<TrackDrive>(root)
+                                            .unwrap()
+                                            .sides
+                                            .map(|s| s.speed),
+                                        [0.0; 2],
+                                        "the brake must remain held"
+                                    );
+                                }
+                            }
+                        }
+                        let end = app.world().get::<Position>(root).unwrap().0;
+                        let travel = (end - start).dot(downhill);
+                        // Resolution: f32 gravity/warm impulses and tangent updates, at most 64 ulps of
+                        // the gravitational velocity increment; world pose assembly has its own units.
+                        let velocity_rounding = 64.0 * f32::EPSILON * super::super::derive::G * h;
+                        let position_rounding = 64.0 * f32::EPSILON * end.length();
+                        println!(
+                            "MEASURED rigid brake hold {degrees} deg warm={warm} overload={overload}: peak speed {peak} m/s, travel {travel} m"
+                        );
+                        if overload {
+                            assert!(
+                                slid && travel > position_rounding,
+                                "over-capacity demand must release the brake and move downhill: travel={travel}, sliding={slid}"
+                            );
+                        } else {
+                            assert!(
+                                !slid && peak <= velocity_rounding,
+                                "held hull speed {peak}, f32 allowance {velocity_rounding}"
+                            );
+                            assert!(
+                                travel.abs() <= position_rounding,
+                                "held hull travel {travel}, f32 allowance {position_rounding}"
+                            );
                         }
                     }
                 }
@@ -2642,10 +2627,8 @@ mod tests {
                 },
                 &inp,
             );
-            let n = app.world().resource::<SubstepCount>().0;
-            let h = std::time::Duration::from_secs_f32(inp.dt)
-                .div_f64(f64::from(n))
-                .as_secs_f32();
+            let n = crate::sim_tick::SIM_STEP.substeps.get();
+            let h = crate::sim_tick::SIM_STEP.solver_dt();
             for _ in 0..n {
                 tick.advance(&construction(&fp), &tp, h);
             }
@@ -2709,13 +2692,8 @@ mod tests {
                 },
                 &input(0.0, 0.0, [0.0; 2], [0.0; 2]),
             );
-            let n = app.world().resource::<SubstepCount>().0;
-            let h = app
-                .world()
-                .resource::<Time>()
-                .delta()
-                .div_f64(f64::from(n))
-                .as_secs_f32();
+            let n = crate::sim_tick::SIM_STEP.substeps.get();
+            let h = crate::sim_tick::SIM_STEP.solver_dt();
             for _ in 0..n {
                 tick.advance(&construction(&fp), &tp, h);
             }
@@ -2792,12 +2770,9 @@ mod tests {
         drive: &mut TrackDrive,
         transmission: &mut TransmissionState,
         sense: &mut super::super::driver::DriverSense,
-        dt: f32,
     ) {
-        let n = super::super::drive_fixture::app_substeps();
-        let h = std::time::Duration::from_secs_f32(dt)
-            .div_f64(f64::from(n))
-            .as_secs_f32();
+        let n = crate::sim_tick::SIM_STEP.substeps.get();
+        let h = crate::sim_tick::SIM_STEP.solver_dt();
         for _ in 0..n {
             tick.advance(&gear.construction, &gear.trans, h);
         }
@@ -4259,14 +4234,7 @@ mod tests {
                     hard_reactions: [None; 2],
                 },
             );
-            finish_tick(
-                gear,
-                tick_step,
-                &mut drive,
-                &mut transmission,
-                &mut sense,
-                dt,
-            );
+            finish_tick(gear, tick_step, &mut drive, &mut transmission, &mut sense);
             assert!(reports.iter().any(|r| !r.contacts.is_empty()));
             let expected_mu = ground().grip;
             assert!(
@@ -4434,7 +4402,7 @@ mod tests {
                         hard_reactions: [None; 2],
                     },
                 );
-                finish_tick(gear, tick_step, &mut drive, &mut state, &mut sense, dt);
+                finish_tick(gear, tick_step, &mut drive, &mut state, &mut sense);
                 let force: f32 = reports
                     .iter()
                     .flat_map(|r| &r.apps)

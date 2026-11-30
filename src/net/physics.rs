@@ -39,7 +39,7 @@ pub(crate) fn extensions(app: &mut App) {
         crate::sim_tick::SIM_STEP.substeps.get(),
     ))
     .add_systems(PreStartup, certify_step)
-    .add_systems(FixedPostUpdate, certify_step.before(PhysicsSystems::First))
+    .add_systems(FixedFirst, certify_step)
     .insert_resource(avian3d::prelude::NarrowPhaseConfig {
         recycle_distance: 0.0,
         ..default()
@@ -47,12 +47,33 @@ pub(crate) fn extensions(app: &mut App) {
     .add_plugins(crate::avian_ext::plugin);
 }
 
-/// Every composition uses the simulation owner's fixed timestep, including after startup.
-fn certify_step(time: Res<Time<Fixed>>) {
+/// Refuses a composition whose step is not the owner's: its fixed timestep, exactly its substeps
+/// and an unscaled physics clock. The drivetrain's load gate, Driver price and resting trial read
+/// the owner's solver interval (`track::transmission`, `check_derived`); these three make it the
+/// interval Avian's substep loop runs. It runs before startup and in `FixedFirst`,
+/// ahead of both readers of the step in a fixed update: the resting trial in `FixedUpdate`
+/// (`track::sim`, `wake_driven_tanks`) and the physics step in `FixedPostUpdate`.
+fn certify_step(
+    time: Res<Time<Fixed>>,
+    substeps: Res<avian3d::prelude::SubstepCount>,
+    physics: Res<Time<avian3d::prelude::Physics>>,
+) {
+    use avian3d::prelude::PhysicsTime;
+    let step = crate::sim_tick::SIM_STEP;
     assert_eq!(
         time.timestep(),
-        crate::sim_tick::SIM_STEP.timestep,
+        step.timestep,
         "composition Time<Fixed> must equal SIM_STEP.timestep; install the shared physics seam"
+    );
+    assert_eq!(
+        substeps.0,
+        step.substeps.get(),
+        "composition SubstepCount must equal SIM_STEP.substeps; install the shared physics seam"
+    );
+    assert!(
+        physics.relative_speed_f64() == 1.0,
+        "composition Time<Physics> relative speed {} must be 1; scale Time<Virtual> to slow or speed the simulation",
+        physics.relative_speed_f64()
     );
 }
 
@@ -130,9 +151,6 @@ mod tests {
 
     fn composed() -> App {
         let mut app = App::new();
-        app.insert_resource(Time::<Fixed>::from_duration(
-            crate::sim_tick::SIM_STEP.timestep * 2,
-        ));
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin::default(),
@@ -144,27 +162,109 @@ mod tests {
         app
     }
 
-    /// A composition changing the fixed step must refuse before physics reads it.
+    /// The drivetrain reads one step; a composition leaving it must refuse before anything in the
+    /// fixed update reads the step, at startup and in play. A check dropped from `certify_step`,
+    /// or moved behind a reader, fails its arm. The unchanged composition shows the probe runs
+    /// when nothing refuses.
     #[test]
-    fn the_shared_composition_refuses_another_fixed_step_before_simulating() {
-        for after_startup in [false, true] {
-            let mut app = composed();
-            if after_startup {
-                app.update();
+    fn the_shared_composition_refuses_an_uncertified_step_before_any_fixed_reader() {
+        use avian3d::prelude::{Physics, PhysicsTime, SubstepCount};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU32, Ordering},
+        };
+        type Change = fn(&mut World);
+        let cases: [(Change, Option<&str>); 5] = [
+            (
+                |world| {
+                    let doubled = crate::sim_tick::SIM_STEP.timestep * 2;
+                    world.resource_mut::<Time<Fixed>>().set_timestep(doubled);
+                },
+                Some("composition Time<Fixed>"),
+            ),
+            (
+                |world| {
+                    let coarser = crate::sim_tick::SIM_STEP.substeps.get() - 1;
+                    world.insert_resource(SubstepCount(coarser));
+                },
+                Some("composition SubstepCount"),
+            ),
+            (
+                |world| {
+                    // Fixture: any scale but one.
+                    world
+                        .resource_mut::<Time<Physics>>()
+                        .set_relative_speed(0.5);
+                },
+                Some("composition Time<Physics>"),
+            ),
+            (
+                |world| {
+                    let finer = crate::sim_tick::SIM_STEP.substeps.get() + 1;
+                    world.insert_resource(SubstepCount(finer));
+                },
+                Some("composition SubstepCount"),
+            ),
+            (|_| {}, None),
+        ];
+        for (change, refusal) in cases {
+            for after_startup in [false, true] {
+                let mut app = composed();
+                let read = Arc::new(AtomicU32::new(0));
+                let reader = read.clone();
+                app.add_systems(FixedPreUpdate, move || {
+                    reader.fetch_add(1, Ordering::Relaxed);
+                });
+                if after_startup {
+                    app.update();
+                }
+                change(app.world_mut());
+                // Fixture: one fixed update per frame, of the fixed clock's own length.
+                let tick = app.world().resource::<Time<Fixed>>().timestep();
+                app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(tick));
+                let before = read.load(Ordering::Relaxed);
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    app.update();
+                    app.update();
+                }));
+                let Some(refusal) = refusal else {
+                    outcome.expect("the shared composition is the owner's step");
+                    assert!(read.load(Ordering::Relaxed) > before);
+                    continue;
+                };
+                let panic = outcome.expect_err("the composition must refuse");
+                let message = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .expect("composition guards panic with a diagnostic");
+                assert!(message.contains(refusal), "{message}");
+                assert_eq!(
+                    read.load(Ordering::Relaxed),
+                    before,
+                    "the refusal precedes every fixed-update reader"
+                );
             }
-            app.world_mut()
-                .resource_mut::<Time<Fixed>>()
-                .set_timestep(crate::sim_tick::SIM_STEP.timestep * 2);
-            app.insert_resource(bevy::time::TimeUpdateStrategy::FixedTimesteps(1));
-            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.update()))
-                .expect_err("the composition must refuse before physics");
-            let message = panic
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| panic.downcast_ref::<&str>().copied())
-                .expect("composition guards panic with a diagnostic");
-            assert!(message.contains("composition Time<Fixed>"), "{message}");
         }
+    }
+
+    /// The resting drivetrain trial (`track::sim`, `wake_driven_tanks`) and the load gate read the
+    /// owner's solver interval; awake tanks read Avian's substep clock. One interval for both is
+    /// what lets a woken tank replay its trial.
+    #[test]
+    fn the_substep_clock_advances_by_the_owners_solver_interval() {
+        let mut app = composed();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep,
+        ));
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Time<avian3d::prelude::Substeps>>()
+                .delta(),
+            crate::sim_tick::SIM_STEP.solver_interval()
+        );
     }
 
     /// A recycled pair bypasses the belt filter and its wake. Every shared physics root must
