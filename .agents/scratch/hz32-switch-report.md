@@ -139,12 +139,14 @@ reported here, not loosened; each stops on its item. Items 1 to 3 are diagnosed 
    course, after a gear-3 launch that rolled back at 1.15 m/s, the gear-2 landing's first coupled
    tick delivers 807 kN against a clutch-limited price of 487 kN (MEASURED). Root cause: the
    instrument summed the side stops into the delivery, and M was a sample statistic; both fixed. The
-   roll-back behind it is a real fault, reported and left.
+   roll-back behind it was a real fault. It is now fixed: the park latch holds a hull that a cut
+   brings to rest, as the design states.
 3. **A reduced body rests deeper than the bearing margin.**
    `tests::avian_contact_reduction::a_reduced_body_rests_on_its_loaded_supports_and_sleeps`: the
    body ends 2.02 mm toward legs that stop 1.5 mm short (0.75 × `BEARING_GAP`), where the test
    allows 0.75 mm (MEASURED). Root cause: the reduction removes the loaded legs after a landing's
-   speculative impulse marks the short ones carried. A real fault, reported and left red.
+   speculative impulse marks the short ones carried. The proposed fix cures that cell and breaks
+   others. The fault does not depend on the step, so the test is left red.
 4. **A moving face changes what a skidding round keeps.**
    `ballistics::recording_tests::a_moving_face_decides_a_skid_in_its_own_frame`: with the face
    moving 20 m/s along itself, the round grazes it again near its far edge (x 20.3 m, zero shock)
@@ -221,7 +223,7 @@ headless, with the brief's environment (MEASURED, one run):
 Opened: destruction-47 (`blow / step`), destruction-48 (fast small pieces), sim-step-32 (reduced
 rest past the bearing margin), sim-step-33 (near-rest lodging), sim-step-34 (a cut under drive
 holds nothing). Rows sim-step-01 and 02 carry their 32 Hz evidence, because 32 Hz is the shipping
-step. Closed by "The failing tests": sim-step-03 and sim-step-06. No other row is closed: this lane
+step. Closed by "The failing tests": sim-step-03, sim-step-06 and sim-step-34. No other row is closed: this lane
 edits the files the rows below name only for labels, restated comments and fixtures, and none of
 the rows' work is the step switch.
 
@@ -229,7 +231,8 @@ the rows' work is the step switch.
 |---|---|---|
 | sim-step-01 | none (the attempted change is reverted) | witness lost at 32 Hz, item 6 |
 | sim-step-02 | `recording_tests.rs` | fault, item 4 |
-| sim-step-32 | none | fault, item 3; its row now names the mechanism |
+| sim-step-32 | none (the built fix is not committed) | fault, item 3: step-independent; the row now carries the sweep and the proposed law |
+| sim-step-11, 27, 28 | `track/transmission.rs` (the park machine and the `park` doc) | the cut's timing contract, the Driver's `dt`, and the crank stop's clamp, none of which the latch touches |
 | destruction-24 | `breakage/bounded/tests.rs` (the pushed-out arm) | the held arm's allowance, which the rotation lock does not touch |
 | sim-step-22 | `breakage/bounded/tests.rs` | the belt test's `due > 1` precondition, untouched |
 | sim-step-14, 19, 24, 26 | `sim_tick.rs` (`SIM_STEP` only) | about `TickSpan::from_secs`'s error arms and precision and `from_duration`'s parameter, which this lane does not touch |
@@ -255,6 +258,12 @@ The probes are removed, and `SIM_STEP` is back at 32 Hz × 6. After the fixes, t
 pass at 32 × 6 (`drive_load`, `bounded`, `avian_contact_reduction`, `track::transmission`,
 `track::driver`, `bitprobe`: 164 passed), except item 3, which is left red. The fixed tests also
 pass at 64 × 6 (MEASURED).
+
+A second pass built the two fixes this section proposed. The cut's hold (item 2) is committed.
+Carried-requires-contact (item 3) was built and measured on a 16-cell sweep at both rates, and is
+not committed. After it, the full library suite at 32 × 6 gives 2,889 passed, 4 failed and 53
+ignored (MEASURED). The four failures are item 3 and items 4, 5 and 6, the ballistics tests another
+lane owns.
 
 ### 1. A pushed-out body does no work: class (a), fixed
 
@@ -310,59 +319,134 @@ pass at 64 × 6 (MEASURED).
     is a sample statistic, and the per-sample bound is the invariant.
   - The Driver's upshift deadband grows from 2.01 N to 6.04 N at 32 × 6, against pulls of order
     10⁵ N. The targeted transmission, Driver and drive-load tests pass.
-- **Behind it: a cut under drive holds nothing (class c, not patched; backlog sim-step-34).**
-  - **The fault.** Under drive the park latch is off: nothing sets it while the pedal is held on the
-    same ladder (`transmission.rs`, near 2000). The one-way stop is off while shifting:
-    `one_way: !brake && requested && !opposing && !shifting`. So through a cut with the pedal held,
-    nothing holds the hull. This contradicts two claims. The Driver's landing forecast says "A hull
-    the cut brings to rest is held there by the park latch, so no cut lands below rest"
-    (`driver.rs`, 607). The design lists "keeping the park latch off under drive" among its rejected
-    forms, because "the latch is what holds a hull at rest the tick a cut opens its clutch"; the
-    code keeps it off.
-  - **At 32 × 6 on 25.1°.** Gear 3's sensed hold drops from 337 kN to 237 kN, against a load of
-    259.7 kN, at 0.40 m/s (MEASURED, 0.84 s into the launch). The Driver cuts to gear 2. Through the
-    cut the hull rolls back 0.50 m over 1.06 s, the side stops catch it at their sliding rating, and
-    it climbs on in gear 2 at 1.0 m/s, where 64 × 6 climbs in gear 3 at 1.43 m/s (MEASURED).
-  - **What a player sees.** On a steep launch whose gear falls short, a half-metre roll-back and a
-    jolt, then a slower climb. On this course that happens only on the 25.1° grade, and only at
-    32 Hz.
-  - **Not isolated.** The gap is in the code at 64 Hz too; the course did not trigger it there. I
-    did not isolate which tick term moves gear 3's hold below the load at 32 Hz.
-  - **Proposed fix.** Make the forecast's claim true through a cut. Either latch park when the cut
-    brings the hull to rest, which is what the design states, or keep the one-way stop on while
-    shifting (drop `!shifting`: a cut opens the clutch, it does not release the stops a held pedal
-    asks for). Owner decision.
+- **Behind it: a cut under drive held nothing (class c): fixed, backlog sim-step-34 closed.**
+  - **The fault.** Under drive nothing set the park latch while the pedal was held on the same
+    ladder, and the one-way stop is off while shifting (`one_way: … && !shifting`). Through a cut
+    with the pedal held, nothing held the hull. At 32 × 6 on 25.1° the hull rolled back 0.50 m over
+    1.06 s until the side stops caught it at their sliding rating (MEASURED).
+  - **What the design decided: one statement, said three times, and no source says otherwise.**
+    - `.agents/docs/design/track-model/architecture.md:580-581`: any other gear "is judged where
+      the cut lands, `v − R t_cut / M_c` and no lower than rest (the park latch holds a hull the
+      cut stops)".
+    - `architecture.md:783-784`, among the rejected forms: "*Keeping the park latch off under
+      drive*: the one-way lever already carries rollback there, and the latch is what holds a hull
+      at rest the tick a cut opens its clutch."
+    - `src/track/driver.rs:607`, the Driver's landing forecast: "A hull the cut brings to rest is
+      held there by the park latch, so no cut lands below rest."
+    - Consistent with them: `transmission-design.md:936-937` ("A stop latch survives speed changes;
+      only intent can release it") and the `park` field's doc in `transmission.rs`. `GLOSSARY.md:270`
+      (the one-way lever, at launch) and the ADRs say nothing about a cut. No source keeps the
+      one-way stop on through a cut, so that alternative is not the decision.
+  - **The law, at its one place.** The park machine in `transmission.rs::driver`, in its
+    pedal-held branch, now latches park while a cut is in flight and the belts are at rest or
+    moving against the gear: the same rest-or-back reading the released branch already uses. The
+    latch holds both ways through the cut. The cut's end hands over to the one-way lever, as
+    before. `one_way` keeps `!shifting`, since the reversal cut must hold both ways
+    (`reversal_pause_and_cut_hold_a_grade_in_both_directions`). It adds no timer, threshold or
+    number. The `park` field's doc names the new setter.
+  - **Witness.** `track::transmission::tests::a_cut_on_a_grade_loses_no_ground_past_the_latch`
+    runs on all four class drivetrains at the owner's step. Fixture: a grade loading three quarters
+    of the side stops' sliding rating (which, on a shipped tank, holds its rated slope), entered at
+    the speed the cut sheds in half its length.
+    - Bound, DERIVED: the latch reads a tick's starting speeds, so a belt passes rest by at most
+      `a·dt` and covers at most `a·dt²`. The latched stop then arrests it against the grade at
+      `d = (C − L/2)/J`, over at most `(a·dt)²/(2d)`. Here `a = L/(2J)`, `L` is the grade's load,
+      `C` is a side's sliding rating and `J` is a side's belt inertia, the fixture's only mass.
+    - With the latch disabled, the test fails: the lab drivetrain loses 0.109 m against a bound of
+      0.027 m (MEASURED, verified once).
+  - **On the course, MEASURED.**
+    - At 32 × 6 the latch sets one tick after the belts pass rest. The hull gives back 17.7 mm
+      against 0.50 m before, holds until the cut ends, and gear 2 climbs.
+    - At 64 × 6 the course gives back nothing: its cut lands in gear 3 while still moving.
+- **Why the Driver lands gear 2 and not gear 3 at 32 Hz: independent tick terms, not the
+  roll-back.**
+  - **The roll-back came after the decision.** The 3 → 2 cut is decided at tick 32 at 0.48 m/s
+    forward, before any roll-back. With the hold in, the same tick decides the same gear
+    (MEASURED), so the hold changes the roll-back, not the gear.
+  - **What decides it.** Gear 3's verdict at its clutch lock. There the hull crawls at 0.40 m/s
+    (0.58 m/s at 64 Hz), where gear 3's sensed hold is 237 kN against a 259.7 kN load (MEASURED).
+  - **Why the hull is slower there.** The 5 → 3 cut lands at 0.340 m/s against 0.538 m/s
+    (MEASURED, Δ 0.198). Two tick terms account for it.
+    - **(i) The Driver's first verdict waits `MIN_SAMPLES` = 2 driven ticks** (`driver.rs:47`):
+      62.5 ms at 32 Hz against 31.25 ms. The 5 → 3 cut therefore starts at 1.875 m/s against
+      1.979 m/s (MEASURED, Δ 0.104).
+      - Classification (c): this is a sample count. That is the right unit for a statistic, since
+        a standard error needs two samples, and its latency follows the tick. No authored number is
+        owed to the step.
+    - **(ii) The cut sheds more speed than steady deceleration accounts for:** 0.165 m/s more at
+      32 Hz against 0.095 m/s at 64 Hz (MEASURED: the speed lost over the cut, less 0.137 m/s per
+      31.25 ms of steady deceleration).
+      - The cause is the belt-to-hull grip mode, which the clutch opening kicks. The grip law steps
+        once per tick, with a shear floor that follows `dt²` (`forces.rs::step_shear_on`).
+      - On the course's sandy loam the floor sets the mode at 32 Hz: 15.8 mm per unit grip, above
+        the ground's own 10 mm. At 64 Hz the ground's 10 mm sets it, since the floor there is
+        3.95 mm (both DERIVED from that doc).
+      - The mode decays at a fixed rate per tick, so it settles over twice the time at 32 Hz.
+      - Classification (c): a labelled `Resolution` term whose outcome reads the tick. It is not a
+        fault. No 32 × 12 run separated it further.
+  - **Disposition.** An emergent outcome at a decision boundary: the Driver judges gear 3
+    correctly at the speed the hull reaches. Reported for the owner's feel check, not pinned.
 
-### 3. A reduced body rests on its loaded supports: class (c), left red
+### 3. A reduced body rests on its loaded supports: class (c), step-independent, left red
 
 - **Invariant and who relies on it.** Contact reduction never changes which supports bear. A
   reduced body rests on the supports it loads, as the whole body does, and sleeps. The whole body
-  rests 0.056 mm deep on its long legs (MEASURED). The server's broken construction relies on it:
-  its pieces rest on each other through reduced pairs.
-- **The tick term.** Avian's speculative contact gives a separated point an impulse when its
-  closing speed covers its gap within one solver substep: `−m_eff(v_n + s/h)` for `s > 0`.
-  - The substep `h` doubles at 32 × 6 (5.21 ms against 2.60 ms).
-  - The fixture's body lands at about 0.61 m/s (DERIVED from the measured fall). Its short legs,
-    1.5 mm short of the long ones, are well inside one substep's reach at 32 × 6 (3.2 mm) and only
-    at its edge at 64 × 6 and 32 × 12 (1.6 mm), DERIVED.
-  - MEASURED landing impulse on the short legs: 148.9 N·s of 714 N·s at 32 × 6, none at 64 × 6,
-    and 4.3 N·s at 32 × 12.
-- **The mechanism.**
-  - On the next tick the body is rebounding, so its group is reduced.
-  - The reduction counts a point as carried when its warm-start impulse is positive, so every
-    bearing point is now carried. The carried hull is built only when some bearing points are not
-    carried (`select`), so it adds nothing.
-  - The bearing hull keeps only the outer, short legs' points. The long legs are removed.
-  - The body drops 1.5 mm onto the short legs and rests 0.54 mm into them: the 2.02 mm (MEASURED).
-  - The first reading in item 3, a resting depth weighed against one step's gravity, is not the
-    mechanism. The body rests on the wrong legs, not deeper on the right ones.
-- **What a player sees.** Nothing directly. A rubble piece that lands on another piece, on supports
-  within the 2 mm bearing margin of each other, rests up to 2 mm lower on its outer supports, and
-  its load passes through points it does not stand on. This happens whenever the closing speed
-  times `h` exceeds the supports' height difference: for a 1 mm difference, at any closing speed
-  over 0.19 m/s at 32 × 6 (DERIVED). That is common in a settling pile.
-- **Proposed fix: the missing term.** A point separated at the start of a step cannot have carried
-  a resting load. "Carried" should require contact as well as a warm impulse (penetration ≥ 0), so
-  that a speculative impulse is never taken for load. The alternative is to keep a group whole for
-  the step after a landing, whose warm start is the landing's. Neither was tried. The test stays
-  red, and backlog sim-step-32 now names the mechanism.
+  rests 0.056 mm deep on its long legs at 64 × 6. At 32 × 6 it rests 0.22 mm deep, four times as
+  far, because the contact frequency halves (DERIVED; MEASURED 0.19 to 0.23 mm in the sweep's
+  passing cells). The server's broken construction relies on the invariant: its pieces rest on
+  each other through reduced pairs.
+- **The mechanism in the test's cell, corrected.** The first reading used step totals. Read from
+  the warm starts instead (the last substep's impulse, which is what the reduction reads):
+  - On the landing tick, the short legs (1.5 mm short) end 1.5 mm open, holding warm impulses of
+    26 to 46 N·s. These are speculative stops, taken while the long legs stopped the body.
+  - One corner per leg holds the impulse, not every bearing point. The carried hull is therefore
+    the short legs' corners. It encloses the long legs, and the long legs are removed.
+- **The proposed fix, built and measured.** Carried requires contact.
+  - **Strict form** (penetration ≥ 0): still red at 32 × 6, 0.779 mm (MEASURED). Two of the four
+    loaded long legs read 0.4 µm open after the landing's rocking, so they lose their carried mark.
+  - **Reach form** (open by no more than one solver interval at the point's normal speed,
+    `|v_n|·h`): the test passes, at 0.214 mm at 32 × 6 and 0.553 mm at 64 × 6.
+- **A sweep shows that neither form is the fix.** Same fixture, dropped from 0 to 0.16 m at
+  offsets 0 and 0.3 m: 16 cells. Resting depth in mm, MEASURED, offset 0 / offset 0.3:
+
+  | drop (m) | 32 Hz, old rule | 32 Hz, reach | 64 Hz, old rule | 64 Hz, reach |
+  |---|---|---|---|---|
+  | 0 | 2.035 / 2.040 | 2.035 / 2.040 | 1.642 / 1.641 | 1.642 / 1.641 |
+  | 0.002 | 0.223 / 0.225 | 0.440 / 0.440 | 0.057 / 0.057 | 0.114 / 0.057 |
+  | 0.005 | 0.190 / 0.223 | 0.190 / 0.223 | 0.674 / 0.669 | 0.674 / 0.669 |
+  | 0.01 | 0.229 / 0.224 | 0.353 / 0.417 | 0.048 / 0.058 | 0.053 / **1.641** |
+  | 0.02 | 0.222 / 2.022 (the test) | 0.222 / 0.214 | 0.055 / 0.110 | 0.055 / **0.553** |
+  | 0.04 | 0.314 / 0.806 | 0.336 / 0.780 | 0.661 / 0.578 | 0.661 / 0.574 |
+  | 0.08 | 0.192 / 0.204 | 0.192 / 0.298 | 0.042 / 0.115 | **0.645** / 0.115 |
+  | 0.16 | 2.460 / 2.463 | 2.460 / 2.463 | 0.042 / 0.628 | 0.048 / 0.673 |
+
+  - The reach form fixes exactly the test's cell. It moves five other 32 Hz cells deeper (to
+    0.30 to 0.44 mm) and three 64 Hz cells onto the short legs (bold). A loaded leg that has opened
+    by more than its present speed covers in an interval loses its mark, so the reach rule still
+    misreads load.
+  - Under either rule the invariant fails at both rates. Cells that sit on the short legs, fully or
+    tilted (0.55 mm or deeper): under the old rule, 6 of 16 at 32 Hz and 7 at 64 Hz; under the
+    reach rule, 5 and 10.
+- **Why each failing cell fails**, read per candidate at 32 × 6:
+  - **From rest:** on the first step no point holds a warm impulse, so there is no carried hull.
+    The bearing hull's outer near points, the short legs within the 2 mm margin, enclose the
+    touching long legs.
+  - **Dropped 0.04 m:** two long legs touch (0.003 mm deep) but took no impulse in the last
+    substep, because the body rocked. They are not carried, so they are removed.
+  - **Dropped 0.16 m:** every leg lands 11 to 17 mm deep and carries load. The outer legs enclose
+    the inner ones, which are 2 mm deeper, within the 20 mm overlap slop, so they are removed.
+- **Classification: (c), step-independent.** The reduction reads "loaded" from the last substep's
+  warm impulse. That evidence neither marks every point that bears this step nor marks only those
+  points. The defect is in the law of which points may enclose which, not in a tick term. 32 Hz
+  moved the test's cell from passing to failing; it did not create the fault.
+- **Proposed law (owner choice, not built).** A rigid body meets first the supports on the lower
+  convex hull of its points' gaps, taking position across the normal and gap along it. An interior
+  point nearer contact than the hull points around it is a support the body meets before them.
+  - The rule would keep the lower hull's vertices: within the hull tolerance across the normal,
+    and within a stated gap tolerance along it.
+  - The warm preference stays, for hysteresis.
+  - This is the base truth the warm-start proxy stands in for, and it would replace the carried
+    hull.
+- **Decision.** The fix is not committed. The reach form turns the test green while the invariant
+  the test names still fails, and it regresses three 64 Hz cells. It would be a rule on a proxy, of
+  the kind the lenses reject. The test stays red. Backlog sim-step-32 is rewritten.
