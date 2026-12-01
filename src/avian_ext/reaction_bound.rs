@@ -4,8 +4,8 @@
 //! contact, which returns whatever impulse stops the approach. A writer names groups and budgets
 //! in [`Bounds`] after the narrow phase and before Avian prepares the step's contact constraints
 //! (`SolverSystems::PrepareContactConstraints`). The store is cleared at the start of every
-//! physics step, so nothing named outlives its step; what each point returned and did over the
-//! step ([`Bounds::impulse`], [`Bounds::work`]) reads until the next step starts.
+//! physics step, so nothing named outlives its step; what the points returned and did over the
+//! step ([`Bounds::returned`], [`Bounds::work`]) reads until the next step starts.
 //!
 //! **Impulse.** The solve bounds one point at a time: the fork's `ContactNormalPart::max_impulse`
 //! (its `OVERMATCH_PATCH.md`, "Bounded contact") holds a point's accumulated impulse, which is
@@ -52,6 +52,7 @@ use avian3d::prelude::*;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
+use std::ops::Range;
 
 /// One contact point: its contact pair, manifold and point.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,9 +70,19 @@ pub struct Member {
     pub lean: f32,
 }
 
+/// A read point by index: its manifold's place in [`Bounds::manifolds`] and its point there.
+/// Both hold until the next step's [`clear_bounds`]: read manifolds are only appended until
+/// then, and a manifold that grows moves its records, not its place.
+#[derive(Debug, Clone, Copy)]
+struct Located {
+    manifold: usize,
+    point: usize,
+}
+
 #[derive(Debug)]
 struct Group {
-    members: Vec<Member>,
+    /// Its members and their leans, in [`Bounds::members`].
+    members: Range<usize>,
     /// The most its points return between them over the step, each times its lean, N·s.
     most: f32,
 }
@@ -80,7 +91,8 @@ struct Group {
 #[derive(Debug)]
 struct Budget {
     body: Entity,
-    points: Vec<At>,
+    /// Its points, in [`Bounds::budgeted`].
+    points: Range<usize>,
     work: f32,
 }
 
@@ -106,24 +118,20 @@ struct Manifold {
 }
 
 impl Manifold {
-    /// The read manifold `at` is a point of.
-    fn of(manifolds: &HashMap<(u32, usize), Manifold>, at: At) -> &Manifold {
-        (manifolds.get(&(at.contact.0, at.manifold))).expect(READ)
-    }
-
-    fn records(&self) -> std::ops::Range<usize> {
+    fn records(&self) -> Range<usize> {
         self.first..self.first + self.len
     }
 
-    /// Where the record of its point `at` is in [`Bounds::points`].
-    fn record(&self, at: At) -> usize {
-        assert!(at.point < self.len, "{READ}");
-        self.first + at.point
+    /// Where the record of its point `point` is in [`Bounds::points`].
+    fn record(&self, point: usize) -> usize {
+        assert!(point < self.len, "{READ}");
+        self.first + point
     }
 
     fn constraint<'a>(&self, constraints: &'a ConstraintGraph) -> Option<&'a ContactConstraint> {
         let (color, index) = self.slot?;
-        Some(&constraints.colors[color].contact_constraints[index])
+        let color = constraints.colors.get(color).expect(PREPARED);
+        Some(color.contact_constraints.get(index).expect(PREPARED))
     }
 
     fn constraint_mut<'a>(
@@ -131,39 +139,82 @@ impl Manifold {
         constraints: &'a mut ConstraintGraph,
     ) -> Option<&'a mut ContactConstraint> {
         let (color, index) = self.slot?;
-        Some(&mut constraints.colors[color].contact_constraints[index])
+        let color = constraints.colors.get_mut(color).expect(PREPARED);
+        Some(color.contact_constraints.get_mut(index).expect(PREPARED))
     }
 }
 
+/// A slot [`locate`] found names its constraint until the step ends: Avian pushes the step's
+/// contact constraints only in `prepare_contact_constraints`
+/// (`vendor/avian3d-0.8.0-overmatch/src/dynamics/solver/plugin.rs:662-750`), before [`locate`],
+/// and every writer after it edits them in place.
+const PREPARED: &str =
+    "a contact constraint keeps its slot from its preparation to the next step's";
+
+/// How far the step has come: its points are named, then [`locate`] finds their constraints,
+/// then [`account`] opens the first substep and [`deal`] deals it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Naming,
+    Located,
+    Opened,
+    Dealt,
+}
+
 /// This step's groups and budgets, in the order their writers named them, and every point it
-/// reads. The storage is kept from step to step.
+/// reads. A named point is held by index ([`Located`]), so the systems inside the step reach
+/// its constraint and its record without a lookup. The storage is kept from step to step.
 #[derive(Resource, Default, Debug)]
 pub struct Bounds {
     groups: Vec<Group>,
     budgets: Vec<Budget>,
-    manifolds: HashMap<(u32, usize), Manifold>,
+    /// Every group's members and their leans, group by group in the order named.
+    members: Vec<(Located, f32)>,
+    /// Every budget's points, budget by budget in the order named.
+    budgeted: Vec<Located>,
+    /// Each read manifold's place in `manifolds`, by its contact pair's id and its index there.
+    places: HashMap<(u32, usize), usize>,
+    /// The read manifolds, in the order first read.
+    manifolds: Vec<Manifold>,
     points: Vec<Record>,
-    /// Whether this step's first substep was dealt.
-    dealt: bool,
-    /// Whether this step's first substep was opened ([`account`]).
-    opened: bool,
+    phase: Phase,
 }
 
 /// A point is read by the step that names it and until the next step starts.
 const READ: &str = "the point was read in the last physics step";
 
 impl Bounds {
-    /// Reads what `at` returns and does over the step ([`Self::impulse`], [`Self::work`]); it
-    /// stays rigid unless a group or a budget bounds it.
+    /// Reads what `at` returns and does over the step (its groups' [`Self::returned`],
+    /// [`Self::work`]); it stays rigid unless a group or a budget bounds it.
     pub fn read(&mut self, at: At) {
-        let records = &mut self.points;
-        let manifold = (self.manifolds)
+        self.place(at);
+    }
+
+    /// Reads `at` ([`Self::read`]) and returns where it is.
+    fn place(&mut self, at: At) -> Located {
+        assert!(
+            self.phase == Phase::Naming,
+            "a point is named before `locate` finds the step's constraints: {at:?}, named later, \
+             would find none and stay rigid"
+        );
+        let Self {
+            places,
+            manifolds,
+            points: records,
+            ..
+        } = self;
+        let place = *places
             .entry((at.contact.0, at.manifold))
-            .or_insert(Manifold {
-                slot: None,
-                first: records.len(),
-                len: 0,
+            .or_insert_with(|| {
+                manifolds.push(Manifold {
+                    slot: None,
+                    first: records.len(),
+                    len: 0,
+                });
+                manifolds.len() - 1
             });
+        let manifold = &mut manifolds[place];
         if manifold.len <= at.point {
             if manifold.records().end != records.len() {
                 // Another manifold's records follow: this one's move to the end to grow.
@@ -181,6 +232,10 @@ impl Bounds {
                 },
             );
         }
+        Located {
+            manifold: place,
+            point: at.point,
+        }
     }
 
     /// Bounds the sum of `members`' normal impulses, each times its lean, at `most` N·s over the
@@ -195,39 +250,52 @@ impl Bounds {
             members.iter().all(|member| member.lean > 0.0),
             "a group's members lean its way: {members:?}"
         );
-        for member in &members {
-            self.read(member.at);
+        let first = self.members.len();
+        for Member { at, lean } in members {
+            let located = self.place(at);
+            self.members.push((located, lean));
         }
-        self.groups.push(Group { members, most });
+        self.groups.push(Group {
+            members: first..self.members.len(),
+            most,
+        });
         self.groups.len() - 1
     }
 
     /// Bounds the work `points`, all of dynamic body `body`, do between them over the step at
     /// `work` J, and reads each ([`Self::read`]). A point is in one budget.
-    pub fn budget(&mut self, body: Entity, points: Vec<At>, work: f32) {
+    pub fn budget(&mut self, body: Entity, points: impl IntoIterator<Item = At>, work: f32) {
         assert!(
             work >= 0.0 && work.is_finite(),
             "a budget of {work} J is negative, NaN or infinite"
         );
-        for &at in &points {
-            self.read(at);
-            let record = Manifold::of(&self.manifolds, at).record(at);
+        let first = self.budgeted.len();
+        for at in points {
+            let located = self.place(at);
+            let record = self.manifolds[located.manifold].record(at.point);
             assert!(
                 !std::mem::replace(&mut self.points[record].budgeted, true),
                 "a point is in one budget: {at:?} is in a second, {body:?}'s"
             );
+            self.budgeted.push(located);
         }
-        (self.budgets).push(Budget { body, points, work });
+        self.budgets.push(Budget {
+            body,
+            points: first..self.budgeted.len(),
+            work,
+        });
+    }
+
+    fn record_of(&self, located: Located) -> &Record {
+        &self.points[self.manifolds[located.manifold].record(located.point)]
     }
 
     fn record(&self, at: At) -> &Record {
-        &self.points[Manifold::of(&self.manifolds, at).record(at)]
-    }
-
-    /// The normal impulse a read point returned over the last step, N·s: the sum of what each
-    /// substep applied through it, and restitution's increment.
-    pub fn impulse(&self, at: At) -> f32 {
-        self.record(at).returned
+        let &manifold = (self.places.get(&(at.contact.0, at.manifold))).expect(READ);
+        self.record_of(Located {
+            manifold,
+            point: at.point,
+        })
     }
 
     /// A budget's point's share of the work its budget's points did over the last step on the
@@ -241,8 +309,8 @@ impl Bounds {
     /// What group `group`'s points returned between them over the last step, each times its
     /// lean, N·s: the operator's reading.
     pub fn returned(&self, group: usize) -> f32 {
-        (self.groups[group].members.iter())
-            .map(|member| self.impulse(member.at) * member.lean)
+        (self.members[self.groups[group].members.clone()].iter())
+            .map(|&(located, lean)| self.record_of(located).returned * lean)
             .sum()
     }
 }
@@ -281,10 +349,12 @@ pub(super) fn plugin(app: &mut App) {
 fn clear_bounds(mut bounds: ResMut<Bounds>) {
     bounds.groups.clear();
     bounds.budgets.clear();
+    bounds.members.clear();
+    bounds.budgeted.clear();
+    bounds.places.clear();
     bounds.manifolds.clear();
     bounds.points.clear();
-    bounds.dealt = false;
-    bounds.opened = false;
+    bounds.phase = Phase::Naming;
 }
 
 /// The floats a budget keeps on its solver body (`SolverBody::limit_scratch`): the work it has
@@ -294,52 +364,59 @@ const CELL: usize = 2;
 /// Finds each read manifold's prepared constraint, bounded or not, and gives each budget its
 /// cell on its body and each of its points the cell's token: the cell's index on the body, and
 /// in the low bit which of the constraint's bodies holds it. A body's cells are this step's
-/// from its first budget on, appended in the order its budgets were named; a body no budget
-/// names keeps floats no token points at. The budgets are walked on one thread, each appending
-/// to its body (backlog destruction-13).
+/// from its first budget on, appended on one thread in the order its budgets were named (a walk
+/// of the size [`account`] bounds), so each of a body's budgets has a cell of its own; a body no
+/// budget names keeps floats no token points at.
 fn locate(
     mut bounds: ResMut<Bounds>,
     mut constraints: ResMut<ConstraintGraph>,
     mut bodies: ResMut<SolverBodies>,
     mut named: Local<HashSet<SolverBodyIndex>>,
 ) {
+    bounds.phase = Phase::Located;
     if bounds.manifolds.is_empty() {
         return;
     }
     named.clear();
-    let manifolds = &bounds.manifolds;
+    let Bounds {
+        places, manifolds, ..
+    } = &*bounds;
     let colors: Vec<(usize, &_)> = constraints.colors.iter().enumerate().collect();
     let found = colors.par_splat_map(ComputeTaskPool::get(), None, |_, colors| {
         let mut found = Vec::new();
         for &(color, constraints) in colors {
             for (index, constraint) in constraints.contact_constraints.iter().enumerate() {
                 let key = (constraint.contact_id.0, constraint.manifold_index);
-                if let Some(manifold) = manifolds.get(&key) {
+                if let Some(&place) = places.get(&key) {
                     assert!(
-                        manifold.len <= constraint.points.len(),
-                        "a writer bounds points its manifold holds"
+                        manifolds[place].len <= constraint.points.len(),
+                        "a writer bounds points its manifold holds: manifold {} of {:?} holds {}, \
+                         {} were read",
+                        constraint.manifold_index,
+                        constraint.contact_id,
+                        constraint.points.len(),
+                        manifolds[place].len
                     );
-                    found.push((key, (color, index)));
+                    found.push((place, (color, index)));
                 }
             }
         }
         found
     });
-    for (key, slot) in found.into_iter().flatten() {
-        bounds
-            .manifolds
-            .get_mut(&key)
-            .expect("the key was read from this store")
-            .slot = Some(slot);
+    for (place, slot) in found.into_iter().flatten() {
+        bounds.manifolds[place].slot = Some(slot);
     }
     let Bounds {
-        budgets, manifolds, ..
+        budgets,
+        budgeted,
+        manifolds,
+        ..
     } = &*bounds;
     for budget in budgets {
         // The cell's index on its body, once a point's constraint has named the body.
         let mut cell = None;
-        for &at in &budget.points {
-            let Some(constraint) = Manifold::of(manifolds, at).constraint_mut(&mut constraints)
+        for &located in &budgeted[budget.points.clone()] {
+            let Some(constraint) = manifolds[located.manifold].constraint_mut(&mut constraints)
             else {
                 continue; // No constraint: the point returns nothing.
             };
@@ -357,10 +434,14 @@ fn locate(
                 scratch.extend([budget.work, 0.0]);
                 scratch.len() / CELL - 1
             });
-            let part = &mut constraint.points[at.point].normal_part;
+            let part = &mut constraint.points[located.point].normal_part;
             // A point of no effective mass moves nothing and does no work.
             if part.effective_mass > 0.0 {
-                part.limit = (cell << 1 | side) as u32;
+                // `u32::MAX` names no limiter (`ContactNormalPart::limit`).
+                part.limit = u32::try_from(cell << 1 | side)
+                    .ok()
+                    .filter(|&token| token < u32::MAX)
+                    .expect("a body has at most 2^31 - 1 cells, one per budget naming it");
             }
         }
     }
@@ -430,9 +511,22 @@ fn closing(constraint: &ContactConstraint, at: usize, bodies: &SolverBodies) -> 
 /// substep that ended (the module doc), takes the count from the budget and gives it to the
 /// points; then opens the next substep, each point at its closing speed before the substep's
 /// forces and at the work its carried impulse does if the bodies keep that speed, which its
-/// first solve corrects. The budgets are walked on one thread for their size alone: dealing,
-/// accounting and locating together took about 0.7 ms of a 19-24 ms mean tick under hosted rubble
-/// (MEASURED 2026-11-29, `.agents/scratch/second-core-2026-11-29.md`; backlog destruction-13).
+/// first solve corrects. Each budget commits to its own cell alone ([`locate`]), so two budgets
+/// of one body commit in either order.
+///
+/// The budgets are walked on one thread. A body's budgets share its `limit_scratch` (a body
+/// pressing several blocks holds a budget for each, `breakage::bounded`), so a split is by body;
+/// and a call is small. In the junction rubble on the two-core host, a form of this module that
+/// found each point by lookup cost 1.16 to 1.31 ms (DERIVED from a 3.5 to 3.7 % share MEASURED
+/// by sampling) of a 25.6 to 26.2 ms tick (MEASURED by the recorder;
+/// `.agents/scratch/hosted-profile-32hz-2026-12-01.md`), which bounds this one (DERIVED): about
+/// 0.1 ms a call over its 13 calls a step, six substeps giving six of [`deal`] and seven of this
+/// (DERIVED). A call of this walks about 740 points against [`deal`]'s 4,882 group members
+/// (means in the junction rubble on the local drive, MEASURED,
+/// `.agents/scratch/reaction-bound-table-report.md`), so it is under the mean: about 50 µs a core
+/// at most, split over two (DERIVED), the size of region the idle-core design gives as not
+/// paying for its wake there, 16 to 50 µs (DERIVED,
+/// `.agents/scratch/idle-core-design-2026-12-01.md`).
 fn account(
     mut bounds: ResMut<Bounds>,
     mut constraints: ResMut<ConstraintGraph>,
@@ -441,20 +535,38 @@ fn account(
 ) {
     let Bounds {
         budgets,
+        budgeted,
         manifolds,
         points,
-        opened,
+        phase,
         ..
     } = &mut *bounds;
+    let opened = match *phase {
+        // The step's first substep: no solve yet to count.
+        Phase::Located => {
+            *phase = Phase::Opened;
+            false
+        }
+        Phase::Dealt => true,
+        Phase::Naming | Phase::Opened => panic!(
+            "a step's first `account` follows `locate`, and each later one a `deal`: found \
+             {phase:?}"
+        ),
+    };
     for budget in budgets.iter() {
         // Each point's record and the work it did over the substep that ended, signed.
         works.clear();
         let (mut did, mut drawn) = (0.0, 0.0);
         let mut cell = None;
-        for &at in &budget.points {
-            let manifold = Manifold::of(manifolds, at);
+        for &located in &budgeted[budget.points.clone()] {
+            let manifold = &manifolds[located.manifold];
             let Some(constraint) = manifold.constraint_mut(&mut constraints) else {
                 continue; // No constraint: the point returned nothing.
+            };
+            let at = At {
+                contact: constraint.contact_id,
+                manifold: constraint.manifold_index,
+                point: located.point,
             };
             let speed = closing(constraint, at.point, &bodies);
             assert!(
@@ -466,13 +578,13 @@ fn account(
             if part.limit == u32::MAX {
                 continue; // No effective mass: no work.
             }
-            if *opened {
+            if opened {
                 let work = part.impulse * 0.5 * (part.limit_state[0] + speed);
                 assert!(
                     work.is_finite(),
                     "a point's work is finite: {at:?} did {work} J"
                 );
-                works.push((manifold.record(at), work));
+                works.push((manifold.record(located.point), work));
                 did += work;
             }
             let carried = part.impulse * speed.max(0.0);
@@ -500,7 +612,6 @@ fn account(
         scratch[0] -= count;
         scratch[1] = drawn;
     }
-    *opened = true;
 }
 
 /// Each point's share of a group's bound, given what each carries against it (a point's
@@ -553,27 +664,43 @@ fn add_returned(manifold: &Manifold, records: &mut [Record], constraints: &Const
 /// Before each substep's solve: deals every group's bound over one substep to its points (the
 /// module doc) and cuts what a point carries to its bound. Another writer of the substep's
 /// constraints orders itself against this system. A point in several groups takes the least of
-/// their deals, which no order of the groups changes; the groups are walked on one thread for
-/// their size alone (backlog destruction-13).
+/// their deals, which no order of the groups changes.
+///
+/// The groups are walked on one thread. Only that least ties them: a split would deal each group
+/// apart and take the least per point after, and whether it pays is open. A call walks about
+/// 4,882 group members and 1,358 constraint points (means in the junction rubble, MEASURED,
+/// `.agents/scratch/reaction-bound-table-report.md`); were the module's whole price there
+/// ([`account`]) this system's six calls a step, a call would take up to 0.22 ms, about 110 µs a
+/// core split over two (DERIVED), above the region size [`account`] cites as not paying. Its
+/// hosted price per call is not measured (backlog destruction-13).
 pub(crate) fn deal(
     mut bounds: ResMut<Bounds>,
     mut constraints: ResMut<ConstraintGraph>,
     substeps: Res<SubstepCount>,
     mut carried: Local<Vec<(f32, bool)>>,
 ) {
+    let dealt = match bounds.phase {
+        Phase::Opened => false,
+        Phase::Dealt => true,
+        Phase::Naming | Phase::Located => panic!(
+            "`deal` runs after `account` opens the substep: found {:?}",
+            bounds.phase
+        ),
+    };
+    bounds.phase = Phase::Dealt;
     if bounds.manifolds.is_empty() {
         return;
     }
     let Bounds {
         groups,
+        members,
         manifolds,
         points,
-        dealt,
         ..
     } = &mut *bounds;
     let substep = (substeps.0 as f32).recip();
-    if *dealt {
-        for manifold in manifolds.values() {
+    if dealt {
+        for manifold in manifolds.iter() {
             add_returned(manifold, points, &constraints); // What the last substep applied.
         }
     }
@@ -581,23 +708,22 @@ pub(crate) fn deal(
         record.bound = f32::INFINITY;
     }
     for group in groups.iter() {
+        let members = &members[group.members.clone()];
         carried.clear();
         // A member whose manifold has no constraint this step carries and wants nothing.
-        carried.extend(group.members.iter().map(|member| {
-            (Manifold::of(manifolds, member.at).constraint(&constraints))
-                .map(|constraint| &constraint.points[member.at.point].normal_part)
-                .map_or((0.0, false), |part| {
-                    (part.impulse * member.lean, part.clamped)
-                })
+        carried.extend(members.iter().map(|&(located, lean)| {
+            (manifolds[located.manifold].constraint(&constraints))
+                .map(|constraint| &constraint.points[located.point].normal_part)
+                .map_or((0.0, false), |part| (part.impulse * lean, part.clamped))
         }));
         let impulse = group.most * substep;
-        for (member, share) in group.members.iter().zip(shares(&carried, !*dealt, impulse)) {
-            let bound = &mut points[Manifold::of(manifolds, member.at).record(member.at)].bound;
-            *bound = bound.min(impulse * share / member.lean);
+        for (&(located, lean), share) in members.iter().zip(shares(&carried, !dealt, impulse)) {
+            let record = manifolds[located.manifold].record(located.point);
+            let bound = &mut points[record].bound;
+            *bound = bound.min(impulse * share / lean);
         }
     }
-    *dealt = true;
-    for manifold in manifolds.values() {
+    for manifold in manifolds.iter() {
         let Some(constraint) = manifold.constraint_mut(&mut constraints) else {
             continue;
         };
@@ -609,19 +735,105 @@ pub(crate) fn deal(
 }
 
 /// After the step's last solve: what the last substep and restitution applied
-/// ([`Bounds::impulse`]).
+/// ([`Bounds::returned`]). One walk a step of the read manifolds' points, the walk [`deal`] makes
+/// twice a call (once in the step's first).
 fn read_bounds(mut bounds: ResMut<Bounds>, constraints: Res<ConstraintGraph>) {
     let Bounds {
         manifolds, points, ..
     } = &mut *bounds;
-    for manifold in manifolds.values() {
+    for manifold in manifolds.iter() {
         add_returned(manifold, points, &constraints);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::shares;
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// A group reads, and a budget holds, exactly the points its writer named, however groups
+    /// and budgets interleave and wherever a growing manifold moves its records: the systems
+    /// inside the step reach a group's or a budget's points by its range alone, so a stray range
+    /// deals one block's bound to another's points or counts another's work against it (the
+    /// game's building model, `breakage::bounded`). Fixture: two contact pairs; a group on the
+    /// first, a budget on the second, then a group on both whose point grows the first pair's
+    /// manifold past the second's records, so its records move, then a second budget; each point
+    /// returns a distinct power of two. Mutants: a group's range counted from after its points;
+    /// a budget's range counted in the groups' members; a budget's range counted from the start.
+    #[test]
+    fn each_group_and_budget_holds_the_points_its_writer_named() {
+        let at = |contact, point| At {
+            contact: ContactId(contact),
+            manifold: 0,
+            point,
+        };
+        let member = |at, lean| Member { at, lean };
+        let mut bounds = Bounds::default();
+        let first = bounds.group(vec![member(at(1, 0), 1.0), member(at(1, 1), 0.5)], 1.0);
+        bounds.budget(Entity::PLACEHOLDER, [at(2, 0), at(2, 1)], 1.0);
+        let second = bounds.group(vec![member(at(2, 1), 1.0), member(at(1, 3), 0.25)], 1.0);
+        bounds.budget(Entity::PLACEHOLDER, [at(1, 2)], 1.0);
+        let returns = |n: u32| (1_u32 << n) as f32;
+        let points = [at(1, 0), at(1, 1), at(1, 2), at(1, 3), at(2, 0), at(2, 1)];
+        for (n, at) in (0..).zip(points) {
+            let place = bounds.places[&(at.contact.0, at.manifold)];
+            let record = bounds.manifolds[place].record(at.point);
+            bounds.points[record].returned = returns(n);
+        }
+        assert_eq!(bounds.returned(first), returns(0) + 0.5 * returns(1));
+        assert_eq!(bounds.returned(second), returns(5) + 0.25 * returns(3));
+        let budgeted = |budget: usize| -> Vec<f32> {
+            (bounds.budgeted[bounds.budgets[budget].points.clone()].iter())
+                .map(|&located| bounds.record_of(located).returned)
+                .collect()
+        };
+        assert_eq!(budgeted(0), [returns(4), returns(5)]);
+        assert_eq!(budgeted(1), [returns(2)]);
+    }
+
+    /// A point is named before [`locate`] finds the step's constraints: one named after has no
+    /// slot, so it would stay rigid with no failure, and the block it bounds would return more
+    /// than its bonds (the game's building model). Fixture: `locate` run over a store with
+    /// nothing named, then a point named. Mutant: `locate` setting its phase only once it has
+    /// points.
+    #[test]
+    #[should_panic(expected = "before `locate`")]
+    fn a_point_named_after_locate_is_a_bug() {
+        let mut world = World::new();
+        world.init_resource::<Bounds>();
+        world.init_resource::<ConstraintGraph>();
+        world.init_resource::<SolverBodies>();
+        world.run_system_once(locate).unwrap();
+        world.resource_mut::<Bounds>().read(At {
+            contact: ContactId(1),
+            manifold: 0,
+            point: 0,
+        });
+    }
+
+    /// A slot [`locate`] found that the constraint graph no longer holds is a bug, never a
+    /// point with no constraint: a point so skipped is never dealt its bound, so its block
+    /// returns more than its bonds unseen (the game's building model). Fixture: a group
+    /// of one point whose manifold was found at a slot of an empty graph. Mutant: an unresolved
+    /// slot read as no constraint.
+    #[test]
+    #[should_panic(expected = "keeps its slot")]
+    fn a_slot_the_graph_no_longer_holds_is_a_bug() {
+        let mut bounds = Bounds::default();
+        let at = At {
+            contact: ContactId(1),
+            manifold: 0,
+            point: 0,
+        };
+        bounds.group(vec![Member { at, lean: 1.0 }], 1.0);
+        bounds.manifolds[0].slot = Some((0, 0));
+        bounds.phase = Phase::Opened;
+        let mut world = World::new();
+        world.insert_resource(bounds);
+        world.init_resource::<ConstraintGraph>();
+        world.insert_resource(SubstepCount(6));
+        world.run_system_once(deal).unwrap();
+    }
 
     /// The points' bounds sum to the group's, whatever the split, so a group never returns
     /// more than its bound in a substep; and a point is never dealt less than it carries while
