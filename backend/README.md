@@ -279,10 +279,12 @@ calls the real Edgegap API, so a join there starts a billed deployment.
    it needs the `EDGEGAP_TOKEN` repository secret.
 
    On the first production deployment, check `server_host::log_startup`'s `server: host` line for
-   `available_parallelism=2 pools(compute/async_compute/io)=2/1/1 cpu_quota=2.00 cpus` (expected
-   from the allocation; MEASURED on the earlier two-vCPU profiling host in
+   `available_parallelism=2 pools(compute/async_compute/io)=2/1/1` and `cpu_quota=2.00 cpus`
+   (expected from the allocation; MEASURED on the earlier two-vCPU profiling host in
    `.agents/scratch/perf-2026-10-31/`). The server sizes pools from the quota-aware usable core
-   count; no thread-count override is needed.
+   count; no thread-count override is needed. The same line's `compute_policy=batch` says the
+   container let the compute workers take `SCHED_BATCH`; a refusal names its error there and in a
+   warning (`src/net/server_host.rs` module doc).
 
 ## Built now, deferred behind a seam
 

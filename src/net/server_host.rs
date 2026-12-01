@@ -42,16 +42,17 @@
 //!
 //! Each compute worker puts itself under Linux's `SCHED_BATCH` as it starts. The physics schedule
 //! runs on the main thread, which joins every parallel region it opens; a woken worker of the
-//! normal class preempts it, a batch one never does (kernel `fair.c`: "BATCH and IDLE tasks do not
-//! preempt others"). On the two-core host main's preemptions fell from 43.5 to 1.2 a tick and the
-//! junction tick by 0.83 ms (95 % -1.56 to -0.09) (MEASURED,
-//! `.agents/scratch/sched-batch-measure-2026-12-01.md`). Async compute and IO never preempted main
-//! there, so they and the main thread keep the inherited policy. The policy is a Linux scheduler
-//! class: other hosts keep their default.
+//! normal class can preempt it (about 43 of some 540 worker wake-ups a tick did), a batch one never
+//! does (kernel `fair.c`: "BATCH and IDLE tasks do not preempt others"). On the two-core host
+//! main's preemptions fell from 43.5 to 1.2 a tick, its wait for a CPU by 0.24 ms and the junction
+//! tick by 0.83 ms (95 % -1.56 to -0.09); the cause of the rest is DERIVED there, as fewer context
+//! switches (MEASURED, `.agents/scratch/sched-batch-measure-2026-12-01.md`). Async compute and IO
+//! never preempted main there, so they and the main thread keep the inherited policy. The policy is
+//! a Linux scheduler class: other hosts keep their default.
 //!
 //! The OS may refuse the call (a container's syscall filter, for one): the worker keeps its
-//! inherited policy and the host line names the refusal. A refusal costs the measured gain, never
-//! correctness, so the server still starts.
+//! inherited policy, the host line names the refusal and a warning says what it costs. A refusal
+//! costs the measured gain, never correctness, so the server still starts.
 
 use core::num::NonZero;
 
@@ -81,15 +82,60 @@ fn task_pool_options(cores: NonZero<usize>) -> TaskPoolOptions {
     options
 }
 
+/// The compute workers' scheduling policy (module doc), as the host line reports it.
+enum ComputePolicy {
+    /// Every compute worker runs under `SCHED_BATCH`.
+    #[cfg(target_os = "linux")]
+    Batch,
+    /// The OS refused `SCHED_BATCH` on `refused` of the `workers`, which keep their inherited
+    /// policy; `error` is the first refusal's.
+    #[cfg(target_os = "linux")]
+    Refused {
+        refused: usize,
+        workers: usize,
+        error: std::io::Error,
+    },
+    /// Not Linux: the workers keep the host's default policy.
+    #[cfg(not(target_os = "linux"))]
+    NotLinux,
+}
+
+impl core::fmt::Display for ComputePolicy {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Batch => f.write_str("batch"),
+            #[cfg(target_os = "linux")]
+            Self::Refused {
+                refused,
+                workers,
+                error,
+            } => write!(f, "refused on {refused}/{workers} ({error})"),
+            #[cfg(not(target_os = "linux"))]
+            Self::NotLinux => f.write_str("not_linux"),
+        }
+    }
+}
+
 /// The compute workers' `SCHED_BATCH` request and its outcomes (module doc).
 #[cfg(target_os = "linux")]
 mod batch {
     use std::io;
     use std::sync::{Condvar, Mutex};
+    use std::time::Duration;
+
+    use super::ComputePolicy;
 
     /// One outcome per compute worker, pushed by [`enter`] as the worker starts.
     static OUTCOMES: (Mutex<Vec<io::Result<()>>>, Condvar) =
         (Mutex::new(Vec::new()), Condvar::new());
+
+    const UNPOISONED: &str = "no holder of the outcome list panics";
+
+    /// Resolution: how long [`outcome`] waits for every worker's report. A worker starts and makes
+    /// one syscall in microseconds; the bound only turns a broken invariant into a startup panic
+    /// instead of a silent hang before the host line.
+    const REPORT_BOUND: Duration = Duration::from_secs(10);
 
     /// Every compute worker's `on_thread_spawn`: puts the calling thread under `SCHED_BATCH`.
     pub(super) fn enter() {
@@ -104,30 +150,39 @@ mod batch {
             Err(io::Error::last_os_error())
         };
         let (outcomes, reported) = &OUTCOMES;
-        outcomes
-            .lock()
-            .expect("no holder of the outcome list panics")
-            .push(outcome);
+        outcomes.lock().expect(UNPOISONED).push(outcome);
         reported.notify_all();
     }
 
-    /// The host line's `compute_policy` once all `workers` have reported: `batch`, or the refusal.
-    /// Every one of them reports: the server's one App mounts [`super::host_task_pools`] before any
-    /// pool exists, so each compute worker runs [`enter`] before its first task.
-    pub(super) fn describe(workers: usize) -> String {
+    /// The compute workers' policy once all `workers` have reported. Every one of them reports:
+    /// the server's one App mounts [`super::host_task_pools`] before any pool exists, and Bevy's
+    /// `multi_threaded` task pool runs `on_thread_spawn` on each worker as it starts. Called once.
+    pub(super) fn outcome(workers: usize) -> ComputePolicy {
         let (outcomes, reported) = &OUTCOMES;
-        let outcomes = reported
-            .wait_while(
-                outcomes
-                    .lock()
-                    .expect("no holder of the outcome list panics"),
+        let (mut outcomes, wait) = reported
+            .wait_timeout_while(
+                outcomes.lock().expect(UNPOISONED),
+                REPORT_BOUND,
                 |outcomes| outcomes.len() < workers,
             )
-            .expect("no holder of the outcome list panics");
-        let mut refused = outcomes.iter().filter_map(|outcome| outcome.as_ref().err());
+            .expect(UNPOISONED);
+        assert!(
+            !wait.timed_out(),
+            "{} of {workers} compute workers reported their policy within {REPORT_BOUND:?}: every \
+             worker runs `batch::enter` only if `host_task_pools` built the compute pool, with \
+             Bevy's multi_threaded task pool",
+            outcomes.len()
+        );
+        let mut refused = std::mem::take(&mut *outcomes)
+            .into_iter()
+            .filter_map(Result::err);
         match refused.next() {
-            None => "batch".to_owned(),
-            Some(error) => format!("refused on {}/{workers} ({error})", 1 + refused.count()),
+            None => ComputePolicy::Batch,
+            Some(error) => ComputePolicy::Refused {
+                refused: 1 + refused.count(),
+                workers,
+                error,
+            },
         }
     }
 }
@@ -277,28 +332,42 @@ pub(super) fn read_throttle() -> Option<Throttle> {
         .or_else(|| Throttle::parse(&read("/sys/fs/cgroup/cpu/cpu.stat")?))
 }
 
-/// The one startup line. Call after the plugins are built, so the task pools exist; on Linux it
-/// waits until every compute worker has reported its policy.
+/// The one startup line, and a warning when the OS refused the compute workers' policy. Call after
+/// the plugins are built, so the task pools exist; on Linux it waits until every compute worker has
+/// reported its policy.
 pub(super) fn log_startup() {
-    let pool =
-        |threads: Option<usize>| threads.map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+    let threads = |count: Option<usize>| {
+        count.expect("log_startup runs after host_task_pools' plugin built the task pools")
+    };
     let parallelism = std::thread::available_parallelism()
         .map_or_else(|err| format!("unknown ({err})"), |n| n.to_string());
-    let compute = ComputeTaskPool::try_get().map(|p| p.thread_num());
+    let compute = threads(ComputeTaskPool::try_get().map(|p| p.thread_num()));
     #[cfg(target_os = "linux")]
-    let compute_policy = compute.map_or_else(|| "unknown".to_owned(), batch::describe);
+    let compute_policy = batch::outcome(compute);
     #[cfg(not(target_os = "linux"))]
-    let compute_policy = "default";
+    let compute_policy = ComputePolicy::NotLinux;
     info!(
         "server: host available_parallelism={parallelism} \
-         pools(compute/async_compute/io)={}/{}/{} compute_policy={compute_policy} cpu_quota={} \
-         cpuset={}",
-        pool(compute),
-        pool(AsyncComputeTaskPool::try_get().map(|p| p.thread_num())),
-        pool(IoTaskPool::try_get().map(|p| p.thread_num())),
+         pools(compute/async_compute/io)={compute}/{}/{} compute_policy={compute_policy} \
+         cpu_quota={} cpuset={}",
+        threads(AsyncComputeTaskPool::try_get().map(|p| p.thread_num())),
+        threads(IoTaskPool::try_get().map(|p| p.thread_num())),
         cpu_max().map_or_else(|| "unknown".to_owned(), |q| q.describe()),
         cpuset().as_deref().unwrap_or("unknown"),
     );
+    #[cfg(target_os = "linux")]
+    if let ComputePolicy::Refused {
+        refused,
+        workers,
+        error,
+    } = &compute_policy
+    {
+        warn!(
+            "server: host SCHED_BATCH refused on {refused}/{workers} compute workers ({error}): \
+             they keep their inherited policy and may preempt the main thread, losing the tick \
+             gain measured in the net::server_host module doc"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -327,9 +396,8 @@ mod tests {
         }
     }
 
-    /// Only the compute workers ask for `SCHED_BATCH`, and only on Linux (module doc): they are the
-    /// threads that preempted main on the host; async compute and IO never did, and the policy is a
-    /// Linux scheduler class. The host's measured tick gain relies on it.
+    /// Only the compute workers ask for `SCHED_BATCH`, and only on Linux: they are the threads that
+    /// preempted main (module doc).
     #[test]
     fn only_the_compute_workers_ask_for_batch_on_linux() {
         let options = task_pool_options(NonZero::new(2).unwrap());

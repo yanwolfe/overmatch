@@ -8,9 +8,8 @@ Game server scheduling only: no world, contact or solve changes. Brief:
 - **SCHED_BATCH compute workers** (`src/net/server_host.rs`). On Linux, `task_pool_options` gives
   the compute pool an `on_thread_spawn` (verified in `bevy_app` 0.20.1 `task_pool_plugin.rs:55`;
   it runs on the new worker, before its executor loop, in `bevy_tasks` 0.20.1 `task_pool.rs:196-201`).
-  The callback, `batch::enter`, calls `libc::sched_setscheduler(0, SCHED_BATCH, {0})` on the calling
-  thread. `libc` is already a direct dependency, and the `unsafe` is one block with a SAFETY comment.
-  Async compute, IO and the main thread are untouched. Off Linux nothing is set, behind a
+  The callback is `batch::enter`, through the existing `libc` dependency. Async compute, IO and the
+  main thread are untouched. Off Linux nothing is set, behind a
   `cfg(target_os = "linux")` platform seam with its reason in the module doc. There is no setting,
   env var or flag.
 - **jemalloc on the Linux server** (`src/bin/overmatch-server.rs`). A `#[global_allocator]`
@@ -19,14 +18,15 @@ Game server scheduling only: no world, contact or solve changes. Brief:
 - **`Cargo.toml` / `Cargo.lock`**: `tikv-jemallocator = "0.5.4"` as a Linux target dependency. The
   lockfile gains one line (the edge from `overmatch`). `--locked` clippy passes.
 
-## The OS refusal: named in the host line, the server starts
+## The OS refusal: a typed outcome and a warning, the server starts
 
-Each worker's outcome is a `std::io::Error` read from errno right after the call (the OS's typed
-error). The worker pushes it to a static list with a `Condvar`. `log_startup` waits for one outcome
-per compute worker, then prints `compute_policy=batch`, or `refused on n/m (<error>)` with the
-first error. Off Linux it prints `compute_policy=default`. The wait relies on one invariant, named
-beside it: the server's one App mounts `host_task_pools` before any pool exists, so every compute
-worker runs the callback.
+The outcome is the enum `ComputePolicy` (`Batch`, `Refused { refused, workers, error }`, and
+`NotLinux` off Linux), built by `batch::outcome` and rendered as the host line's `compute_policy`
+field. A `Refused` also emits a `warn!` naming the errno, n/m and the cost. The wait for every
+worker's report is bounded by `REPORT_BOUND` (10 s, a `Resolution`); past it the server panics
+naming the invariant, since a worker that never reports is a bug (a pool built before the floor, or
+Bevy without `multi_threaded`). A missing task pool in `log_startup` is a bug too and panics; it no
+longer logs `unknown`. All in `src/net/server_host.rs`.
 
 Why not refuse to start: a refused call costs the measured 0.8 ms of tick, never correctness. The
 likely refusers are hosts that filter the syscall (a sandbox or seccomp profile). On such a host a
@@ -34,20 +34,19 @@ refusal to start turns a performance lever into an outage, and the release smoke
 runners, so it would surface first in production. This is also the decision of the design's second
 review: "a failed syscall named in the `server: host` line; never a lever".
 
-The bitprobe fixture mounts the same floor (`server_plugin_floor`), so on Linux its compute workers
-take the policy too. It prints no host line, so nobody reads its outcomes there. Its results are
-bits, which no scheduling policy changes.
+Three more apps mount the same floor (`server_plugin_floor`): the bitprobe fixture and two
+`cfg(test)` fixtures (`src/net/client/hosted_e2e.rs:163`, `src/net/he_stress.rs:242`). On Linux,
+whichever builds the process's compute pool first gives its workers the policy too. None of them
+calls `log_startup`, so nobody reads their outcomes. Their results are bits and assertions, which no
+scheduling policy changes.
 
 ## Dependency, licence, deny
 
 - `tikv-jemallocator` 0.5.4 and `tikv-jemalloc-sys` 0.5.4+5.3.0-patched, both MIT OR Apache-2.0
   (bundled jemalloc 5.3.0). This is TiKV's maintained fork of the original `jemallocator`.
-- **Version: 0.5.4, not the current 0.7.0.** `rdst` 0.20.14 (avian3d → `obvhs` → `rdst`, in the
-  physics engine) names `tikv-jemallocator` 0.5.4 behind its own `cfg(tuning)`. That entry is in
-  the lockfile but never built. A graph holds one `links = "jemalloc"`, so adding 0.7 made cargo
-  downgrade rdst to 0.20.11, which would have changed compiled sim code. I reverted that and took
-  0.5.4, which adds no new package. Its jemalloc release (5.3.0) is also the one measured (Ubuntu's
-  5.3.0-4).
+- **Version: 0.5.4, not the current 0.7.0**, for the reason in the `Cargo.toml` comment: 0.7 would
+  have downgraded `rdst`, which would have changed compiled physics code. 0.5.4 adds no new
+  package. Its jemalloc release (5.3.0) is also the one measured (Ubuntu's 5.3.0-4).
 - `cargo deny --locked check -W unmaintained`, run locally with cargo-deny 0.20.2 (CI's pin):
   **advisories ok, bans ok, licenses ok, sources ok**. Four warnings, all pre-existing and none
   about jemalloc: unmaintained `ttf-parser` and `chrono`, yanked `async-executor` and
@@ -57,9 +56,8 @@ bits, which no scheduling policy changes.
 
 jemalloc-sys runs its shipped `configure` with `sh`, then `make`. The compiler comes from the `cc`
 crate, `--disable-cxx` means no C++, and it is a static lib (`--enable-shared=no`). The new needs
-are a C compiler and `make`; there is no autoconf and no new runtime library. Every Linux build of
-the package compiles it, because dependencies belong to the package, not to one binary. Only the
-server binary names it, so only the server links it.
+are a C compiler and `make`; there is no autoconf and no new runtime library. Which builds compile
+it and which binary links it: the `Cargo.toml` comment.
 
 | path | builds | has C + make |
 |---|---|---|
@@ -88,13 +86,17 @@ policy, or the allocator's effect: that is the host measurement's job.
 - Dev build of `overmatch` and `overmatch-server`: ok.
 - `drive_price.py local` on house-and-hall with `OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden
   OVERMATCH_MUTE=1`: **VALID**. The host line read `compute_policy=default`, and both constructions
-  lost chunks. Untimed.
+  lost chunks. Untimed. This ran before the review fix; off Linux the field now reads `not_linux`.
+- Review fix round: fmt, CI clippy `--locked`, the same 19 tests, the server check: all ok.
+  `scripts/perf/test_collapse.py`, whose fixture now carries `compute_policy=` and a refusal form
+  (nested parentheses and a slash before the quota's `(a/b us)`): 46 ok, so the parser's regexes
+  still read the line.
 
 ## Not verified off Linux
 
 - **The Linux arm has not compiled here.** This Mac has no Linux std, and jemalloc-sys and libudev
-  need a Linux C toolchain. I type-checked and linted the `batch` module and the `Arc` coercion in a
-  scratch crate, against a stand-in with libc 0.2.189's linux-gnu declarations (`sched_setscheduler`,
+  need a Linux C toolchain. I type-checked and linted the `batch` module, `ComputePolicy`, the
+  statement-level `cfg` on the warning and the `Arc` coercion in a scratch crate, against a stand-in with libc 0.2.189's linux-gnu declarations (`sched_setscheduler`,
   `sched_param`, `SCHED_BATCH`, all read from source), under clippy `-D warnings` with the
   workspace's lints. CI's Ubuntu clippy and tests are the first real compile of that arm and of
   jemalloc's C build.

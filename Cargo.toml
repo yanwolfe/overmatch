@@ -119,12 +119,11 @@ objc2-app-kit = { version = "0.2.2", features = [
 ] }
 objc2-foundation = { version = "0.2.2", features = ["NSThread", "NSValue"] }
 
-# The dedicated server's global allocator on Linux, the platform it was measured on
-# (`src/bin/overmatch-server.rs`). A package dependency, so every Linux build of the package compiles
-# jemalloc's C (a C compiler and `make`); only the server binary names it, so only it links it.
-# 0.5.4 is the version already locked through avian3d's `obvhs` -> `rdst` (behind rdst's own `tuning`
-# cfg): a graph holds one `links = "jemalloc"`, and 0.7 resolved only by downgrading rdst 0.20.14 to
-# 0.20.11.
+# The dedicated server's global allocator on Linux (`src/bin/overmatch-server.rs`). A package
+# dependency, so every Linux build of the package compiles jemalloc's C (a C compiler and `make`);
+# only the server binary names it, so only it links it. 0.5.4 is the version already locked through
+# avian3d's `obvhs` -> `rdst` (behind rdst's own `tuning` cfg): a graph holds one
+# `links = "jemalloc"`, and 0.7 resolved only by downgrading rdst 0.20.14 to 0.20.11.
 [target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = "0.5.4"
 
