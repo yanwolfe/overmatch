@@ -1508,8 +1508,12 @@ fn commit_bot_spawns(
                 let life = combatants.life(combatant);
                 let root =
                     spawn_bot_entity(&mut commands, &assets, &template, bot, combatant, life, pos);
+                let brain = match bot.brain {
+                    BotBrain::Circling { .. } => "circling",
+                    BotBrain::Scripted => "scripted",
+                };
                 info!(
-                    "server: spawned circling bot {index} tank {root} (OVERMATCH_BOT) at ({:.1}, {:.1}, {:.1})",
+                    "server: spawned {brain} bot {index} tank {root} (OVERMATCH_BOT) at ({:.1}, {:.1}, {:.1})",
                     pos.x, pos.y, pos.z
                 );
             }
