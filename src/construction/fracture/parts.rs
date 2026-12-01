@@ -517,6 +517,17 @@ fn count_factor(work: crate::cost::stages::Work, count: u64) {
     });
 }
 
+/// Counts one `work` when `happened`, which only a recorder evaluates.
+fn count_factor_when(work: crate::cost::stages::Work, happened: impl FnOnce() -> bool) {
+    FACTOR_RECORDER.with(|slot| {
+        if let Some(stages) = &*slot.borrow()
+            && happened()
+        {
+            stages.add(work, 1);
+        }
+    });
+}
+
 impl FactorPattern {
     fn prepare(&mut self, factor: &mut Factor, nodes: &[Node], edges: &[Edge]) {
         let mut graph = vec![std::collections::BTreeSet::new(); nodes.len()];
@@ -735,6 +746,7 @@ impl FactorPattern {
             count_factor(crate::cost::stages::Work::FactorFailedOps, ops);
             return Err(mechanisms);
         }
+        count_factor(crate::cost::stages::Work::FactorOps, ops);
         factor.ops = ops;
         Ok(())
     }
@@ -1100,7 +1112,13 @@ impl Assessment {
     /// it without a tangential hold or, where it reaches none, the joints its free motion moves
     /// ([`Mechanism::carriers`]); returns those failures.
     fn rebuild(&mut self, structure: &Structure, state: &mut State) -> Vec<Failure> {
-        self.graph = Graph::of(structure, state, &self.slipping);
+        let graph = Graph::of(structure, state, &self.slipping);
+        // Every factorization ends on the graph it passed, so an initialized `graph` is the
+        // one the factor was last built on.
+        count_factor_when(crate::cost::stages::Work::SameGraphRebuilds, || {
+            self.initialized && graph == self.graph
+        });
+        self.graph = graph;
         self.refactor(structure, state)
     }
 

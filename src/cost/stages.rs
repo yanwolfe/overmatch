@@ -159,6 +159,16 @@ labelled!(
         ReachMovers = "reach_movers",
         ReachQueries = "reach_queries",
         ReachFinds = "reach_finds",
+        // The building model's seam pricing (`construction::breakage::bounded`): its (block,
+        // push) units, the owners they are on, and the units of the owner with most, a tick's
+        // largest rather than a sum ([`Stages::most`]).
+        SeamUnits = "seam_units",
+        SeamOwners = "seam_owners",
+        SeamOwnerUnitsMost = "seam_owner_units_most",
+        // The structure solve: the operations of factorizations that passed, and the part-graph
+        // rebuilds whose graph equals the one the factor was last built on.
+        FactorOps = "factor_ops",
+        SameGraphRebuilds = "same_graph_rebuilds",
     }
 );
 
@@ -254,6 +264,11 @@ impl Stages {
 
     pub(crate) fn add(&self, work: Work, count: u64) {
         self.1[work as usize].fetch_add(count, Ordering::Relaxed);
+    }
+
+    /// Raises `work`'s count to `count`: a count that is the most of a tick's, not their sum.
+    pub(crate) fn most(&self, work: Work, count: u64) {
+        self.1[work as usize].fetch_max(count, Ordering::Relaxed);
     }
 
     pub(crate) fn take_counts(&self) -> NamedCounts {

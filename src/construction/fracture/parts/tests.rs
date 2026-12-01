@@ -1904,7 +1904,8 @@ fn a_design_kernel_is_current_only_on_its_own_intact_chunks() {
 }
 
 /// The game's scenery recorder needs every factor entry, including failed attempts, while sparse
-/// ordering is counted only when rebuilt. A singular second pivot exercises partial numeric work.
+/// ordering is counted only when rebuilt, and the operations of factorizations that pass apart
+/// from those that fail. A singular second pivot exercises partial numeric work.
 #[test]
 fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     use crate::cost::stages::Stages;
@@ -1923,8 +1924,8 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     );
     let graph = Graph::of(&structure, &State::new(&structure), &BTreeMap::new());
     let stages = Stages::default();
-    record_factors(Some(&stages), || {
-        Factor::new(&graph.nodes, &graph.edges).unwrap();
+    let passed = record_factors(Some(&stages), || {
+        let passed = Factor::new(&graph.nodes, &graph.edges).unwrap().ops;
         let mut factor = Factor::default();
         let mut pattern = FactorPattern::default();
         pattern
@@ -1937,6 +1938,7 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
         edge.shear_stiffness = 0.0;
         let (failed, mechanisms) = Factor::new(&graph.nodes, &[edge]).unwrap_err();
         failed.mode(mechanisms[0].column);
+        passed
     });
     // Outside the owner scope, factors do not contribute to a recorder from an earlier task.
     Factor::new(&graph.nodes, &graph.edges).unwrap();
@@ -1945,6 +1947,8 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     assert_eq!(counts["factor_new_calls"], 2);
     assert_eq!(counts["factor_failures"], 1);
     assert_eq!(counts["factor_ordering_builds"], 3);
+    // Three factorizations of one graph pass, each with the same operations.
+    assert_eq!(counts["factor_ops"], 3 * passed);
     // DERIVED, the fixture's elimination to its last column: the first (x) passes, 6 rows; the
     // Y, Z and X-rotation pivots fall and are held, the two bending rotations pass (2 + 1 rows),
     // and each column updates its rows from every column before it (4 operations per row). The
@@ -1982,4 +1986,46 @@ fn kernel_counts_name_the_input_population_once() {
     assert_eq!(counts["factor_new_calls"], 1);
     assert_eq!(counts["factor_attempts"], 1);
     assert_eq!(counts["factor_failures"], 0);
+}
+
+/// The game's scenery recorder counts a rebuild as same-graph exactly when the part graph it
+/// builds is the one its factor was last built on: whether a same-graph rebuild may skip its
+/// factorization is decided from this count. Mutants: every rebuild counted (the cracked one
+/// counts), the first build counted (`at_rest` counts), the graph compared once replaced (both
+/// advances count). Fixture: two cubes of one element bonded on a buried one.
+#[test]
+fn same_graph_rebuilds_count_only_an_unchanged_graph() {
+    use crate::cost::stages::Stages;
+    let bond = Bond::Bonded(seam(1e6, 1e6));
+    let structure = structure(
+        vec![
+            cube(Vec3::ZERO, 1.0, true),
+            cube(Vec3::Y, 1.0, false),
+            cube(Vec3::Y * 2.0, 1.0, false),
+        ],
+        vec![0, 0, 0],
+        vec![
+            joint(1, Side::Chunk(0), Vec3::Y * 0.5, Vec3::Y, 1.0, bond),
+            joint(2, Side::Chunk(1), Vec3::Y * 1.5, Vec3::Y, 1.0, bond),
+        ],
+    );
+    let stages = Stages::default();
+    let same =
+        || serde_json::to_value(stages.take_counts()).unwrap()["same_graph_rebuilds"].clone();
+    let mut live = record_factors(Some(&stages), || Assessment::at_rest(&structure));
+    assert_eq!(same(), 0, "the first build has no graph before it");
+    let mut state = State::new(&structure);
+    let mut rebuild = |state: &mut State| {
+        record_factors(Some(&stages), || {
+            live.advance(&structure, state, &[], Vec3::ZERO, STEP, true)
+        });
+        same()
+    };
+    assert_eq!(rebuild(&mut state), 1, "nothing changed");
+    state.cracked[1] = true;
+    assert_eq!(
+        rebuild(&mut state),
+        0,
+        "the upper cube is a part of its own"
+    );
 }
