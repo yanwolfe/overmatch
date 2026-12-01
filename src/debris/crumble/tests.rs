@@ -129,10 +129,18 @@ impl Part {
 
     /// A flat landing on `against` at `speed` m/s, as the solver reads a plastic stop: the part's
     /// momentum `M v` as one blow, shared by its lowest course ([`Self::course`]) at their lowest
-    /// points, upward, through the landing's force law ([`landing_force`]). With the kinetic
-    /// energy it dissipates, `½ M v²`.
+    /// points, upward, through the landing's force law ([`landing_force`]). With the energy the
+    /// part may spend: of the `½ M v²` it dissipates, each course chunk's blow's part times that
+    /// chunk's compliance share against `against`, `c / (c + c_other)` (the law [`touches`] reads).
     fn landing_on(&self, speed: f32, against: Contactor) -> (Vec<Touch>, f32) {
         let course = self.course();
+        let share = |i: usize| {
+            let own = Contactor::chunk(&self.structure, self.group[i]).compliance;
+            (own / (own + against.compliance)) as f32
+        };
+        let energy =
+            0.5 * self.mass() * speed * speed * course.iter().map(|&i| share(i)).sum::<f32>()
+                / course.len() as f32;
         let blow = Vec3::Y * self.mass() * speed / course.len() as f32;
         let touches = course
             .iter()
@@ -146,7 +154,7 @@ impl Part {
                 }
             })
             .collect();
-        (touches, 0.5 * self.mass() * speed * speed)
+        (touches, energy)
     }
 
     fn crumble(&self, touches: &[Touch], energy: f32) -> Crumble {
@@ -346,22 +354,26 @@ fn one_blow_cracks_alike_however_many_points_sample_it() {
     assert_eq!(cracked, part.crumble(&four, split).cracked);
 }
 
-/// ONE COLLISION, ONE BUDGET: two equal moving groups closing on each other each read the
-/// collision from their own side, with its one effective mass `μ` and closing speed `v`; together
-/// they may spend at most the energy it dissipated, `½ μ v²`, each its compliance's share, half.
-/// A mutant giving each side the whole budget spends it twice. Fixture: the part's first chunk on
-/// both sides, `μ` half the part's mass (two equal bodies), closing at 3 m/s.
+/// A chunk of `structure` whose compliance differs from chunk `c`'s.
+fn unlike(structure: &Structure, c: usize) -> usize {
+    let own = Contactor::chunk(structure, c).compliance;
+    (0..structure.chunks.len())
+        .find(|&d| Contactor::chunk(structure, d).compliance != own)
+        .expect("the house holds chunks of more than one material")
+}
+
+/// ONE COLLISION, ONE BUDGET: two moving groups closing on each other each read the collision
+/// from their own side, with its one effective mass `μ` and closing speed `v`; each may spend its
+/// own compliance's share of the energy it dissipated, `½ μ v²`, and the two shares sum to it. A
+/// mutant giving each side the whole spends it twice; one giving each the other's share spends it
+/// once, each side the wrong part. Fixture: two chunks of unequal compliance, `μ` half the part's
+/// mass, closing at 3 m/s.
 #[test]
 fn two_groups_colliding_spend_one_collisions_energy() {
     let part = released_part();
-    let c = part.group[0];
+    let (c, d) = (part.group[0], unlike(&part.structure, part.group[0]));
     let (mass, speed) = (0.5 * part.mass(), 3.0);
-    let (a, b, ca, cb) = (
-        entity(GROUP),
-        entity(GROUND),
-        collider(c),
-        entity(GROUND + 1),
-    );
+    let (a, b) = (entity(GROUP), entity(GROUND));
     let side = |structure, own, body, theirs, normal: Vec3| ContactTransfer {
         reference: structure,
         reference_collider: own,
@@ -376,34 +388,90 @@ fn two_groups_colliding_spend_one_collisions_energy() {
     };
     let transfers = ContactTransfers::fixture(
         vec![
-            vec![side(a, ca, b, cb, Vec3::X)],
-            vec![side(b, cb, a, ca, Vec3::NEG_X)],
+            vec![side(a, collider(c), b, collider(d), Vec3::X)],
+            vec![side(b, collider(d), a, collider(c), Vec3::NEG_X)],
         ],
         DT,
     );
     let landings = landings(&transfers, |body| (body == a || body == b).then_some(0.0));
     assert_eq!(landings.len(), 2, "each side lands");
-    let spent: Vec<f32> = landings
-        .values()
-        .map(|landing| {
-            let chunk = Contactor::chunk(&part.structure, c);
-            touches(
-                &part.structure,
-                Transform::IDENTITY,
-                landing,
-                |_| c,
-                |_| chunk,
-            )
-            .1
-        })
-        .collect();
+    let compliance = |chunk: usize| Contactor::chunk(&part.structure, chunk).compliance;
+    let spent = |body: Entity, own: usize, theirs: usize| {
+        let against = Contactor::chunk(&part.structure, theirs);
+        let energy = touches(
+            &part.structure,
+            Transform::IDENTITY,
+            &landings[&body],
+            |_| own,
+            |_| against,
+        )
+        .1;
+        (energy, compliance(own) / (compliance(c) + compliance(d)))
+    };
     let dissipated = 0.5 * mass * speed * speed;
-    assert!(spent.iter().sum::<f32>() <= dissipated * (1.0 + 1e-5));
-    assert!(
-        spent
-            .iter()
-            .all(|e| (e - 0.5 * dissipated).abs() <= 1e-4 * dissipated)
-    );
+    let sides = [spent(a, c, d), spent(b, d, c)];
+    for (energy, share) in sides {
+        assert!((energy - dissipated * share as f32).abs() <= 1e-4 * dissipated);
+    }
+    let total: f32 = sides.iter().map(|side| side.0).sum();
+    assert!((total - dissipated).abs() <= 1e-4 * dissipated);
+}
+
+/// A GROUP SPENDS ITS COMPLIANCE SHARE AGAINST ANY SIDE: a patch's `½ J v` leaves the group
+/// `c / (c + c_other)` of it, `c_other` being whatever compliance the side it meets shows
+/// ([`meets`]): the ground's data, a placed element's face, a moving group's chunk, or a hull's
+/// rigid stand-in, whose zero compliance leaves it the whole. Whether the other side is a moving
+/// group enters nowhere. The landing's crack budget relies on it: a mutant giving the whole
+/// against a side that is no moving group spends energy the ground or the element took; one giving
+/// the other side's share spends the wrong part. Fixture: the part's first chunk struck once with
+/// its own mass at 3 m/s.
+#[test]
+fn a_group_spends_its_compliance_share_against_any_side() {
+    let part = released_part();
+    let breakage = Breakage::new(shipped_house(), 1);
+    let c = part.group[0];
+    let own = Contactor::chunk(&part.structure, c).compliance;
+    let element = (0..breakage.kind.asset.elements.len())
+        .find(|&k| breakage.kind.element_face(k).compliance != own)
+        .expect("the house holds elements of more than one material");
+    let element = Element(u16::try_from(element).unwrap());
+    let chunk = ChunkCollider(u16::try_from(unlike(&part.structure, c)).unwrap());
+    let (mass, speed) = (part.structure.chunks[c].mass, 3.0);
+    let whole = 0.5 * mass * speed * speed;
+    let sides = [
+        ("the ground", meets(None, None, true, None), false),
+        ("a hull", meets(None, None, false, None), false),
+        (
+            "a placed element",
+            meets(None, Some(&element), true, Some(&breakage)),
+            false,
+        ),
+        (
+            "a moving group's chunk",
+            meets(Some(&chunk), None, false, Some(&breakage)),
+            true,
+        ),
+    ];
+    for (name, against, moving) in sides {
+        let point = part.point(0, speed, mass, mass * speed);
+        let other = point.other;
+        let transfers = ContactTransfers::fixture(vec![vec![point]], DT);
+        let landings = landings(&transfers, |body| {
+            (body == entity(GROUP) || moving && body == other).then_some(0.0)
+        });
+        let (_, energy) = touches(
+            &part.structure,
+            Transform::IDENTITY,
+            &landings[&entity(GROUP)],
+            |_| c,
+            |_| against,
+        );
+        let share = own / (own + against.compliance);
+        assert!(
+            (energy - whole * share as f32).abs() <= 1e-5 * whole,
+            "{name}: spent {energy} J of {whole} J, its share {share}"
+        );
+    }
 }
 
 /// A LANDING ON AN ELEMENT THAT NEVER BREAKS meets its substance's face, read from the admitted
@@ -427,8 +495,9 @@ fn a_landing_on_an_element_that_never_breaks_meets_its_substance() {
 
 /// SOFT GROUND CRACKS LESS: the Hertz peak scales as `E*^(2/5)` (DERIVED), and the ground's
 /// stiffness data is below a rigid body's, so its onset speed ([`Part::threshold`]) lies above the
-/// rigid floor's; a landing between the two, their geometric mean, cracks bonds on the rigid floor
-/// and none on the ground. A mutant ignoring the other side's stiffness cracks both alike.
+/// rigid floor's; a landing between the two, their geometric mean, given the rigid floor's whole
+/// budget on both, cracks bonds on the rigid floor and none on the ground. A mutant ignoring the
+/// other side's stiffness in the force cracks both alike.
 #[test]
 fn a_landing_on_soft_ground_cracks_less_than_on_stiff() {
     let part = released_part();

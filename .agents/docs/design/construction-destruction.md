@@ -947,16 +947,16 @@ Energy is conserved, not capped. A crack absorbs its fracture work `G × A`: its
 energy in the failing mode (`fracture_energy`, mode I, for tension; `shear.energy`, mode II, for
 shear; material data with their own labels) over the joint's area. A parting holds by no cohesion
 and costs nothing, so a parting commits whatever energy is left, at either level. All cracks
-together never absorb more than the kinetic energy the landing
-dissipated, `E = ½ Σ |J_i| v_i` over its blows and closing speeds (DERIVED, a plastic impact).
-When the other side is a moving group crumbling from the same collision, each side reads that one
-collision with its one effective mass and closing speed, so each spends only its own compliance's
-share of it, `c_self / (c_self + c_other)` with `c = (1 − ν²)/E`: under one force each side's
-approach, and so the work done on it, is in proportion to its compliance (DERIVED from Hertz), and
-the two together spend the collision's energy once. Against a side that spends none (the ground, a
-hull, a placed construction, whose contact loads carry no energy) the group may spend all of it.
-Past that they are taken most overloaded first, and the landing stops at the first crack the
-energy left cannot pay; what it does not spend stays in the solver's contact dissipation. What
+together never absorb more than the group's share of the kinetic energy the landing dissipated,
+`E = ½ Σ |J_i| v_i` over its blows and closing speeds (DERIVED, a plastic impact). Each patch's
+share is its chunk's compliance against whatever it meets, `c_self / (c_self + c_other)` with
+`c = (1 − ν²)/E`: under one force each side's approach, and so the work done on it, is in
+proportion to its compliance (DERIVED from Hertz). The other side's compliance is the one its
+force law reads (above), whatever the side is: the ground's data takes most of a brick chunk's
+blow, a rigid hull (StandIn) none, and two moving groups reading one collision, each with its one
+effective mass and closing speed, spend its energy once between them. Past that the cracks are
+taken most overloaded first, and the landing stops at the first crack the energy left cannot pay;
+what it does not spend stays in the solver's contact dissipation. What
 stays connected over the joints that did not part is a fragment. The crumble moves nothing: every
 fragment leaves with the parent's rigid field `v + ω × r`.
 
