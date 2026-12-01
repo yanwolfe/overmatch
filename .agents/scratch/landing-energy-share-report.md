@@ -54,13 +54,8 @@ Two sides carry a stand-in, not their own number:
     drive reaches it.
 
 **No case is swallowed.** A chunk or element collider whose owner carries no `Breakage` panics in
-`meets`. Verified unreachable first: a placed root carries `Breakage` from spawn
-(`construction.rs`), a piece from the command that attaches its colliders (`spawn_prepared`, which
-inserts the body before either collider batch), no code removes it, a despawn takes its children,
-and the refit that rehomes or despawns colliders runs after the landing (`LandingSet`). The only
-owner-less chunk colliders, a `track::rubble` test fixture and the track sandbox's yard wall, are
-in apps that do not mount the crumble. The brief named only the chunk collider; the element case
-rests on the same facts, so it panics too.
+`meets`, checked unreachable first; the panic's message says why. The element case rests on the
+same facts as the chunk case the brief named, so it panics too.
 
 **Two moving groups** spend `c_a/(c_a+c_b) + c_b/(c_a+c_b) = 1` of one collision's energy. A test
 witnesses each side's share and their sum with brick against wood
@@ -73,7 +68,7 @@ A group landing on standing cells is charged for one contact's energy by two law
 point did on the body (`Bounds::work`: `p · ½(c0 + c1)`, `avian_ext::reaction_bound`), and the
 landing law gives the group its share of `½ J v` for the same patch. Between them the contact's
 energy is spent `1 + share` times (verified in the source): brick on brick 1.5, wood on brick 1.99,
-brick on wood 1.01. On main it was 2. Cells the bounded law leaves rigid (an unbreakable element, a
+brick on wood 1.01, against 2 on main (DERIVED from the shares above). Cells the bounded law leaves rigid (an unbreakable element, a
 buried cell, a face slid along) take nothing. The fix belongs to the bounded law, which this lane
 does not edit.
 

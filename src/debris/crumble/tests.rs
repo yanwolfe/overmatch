@@ -417,15 +417,14 @@ fn two_groups_colliding_spend_one_collisions_energy() {
 }
 
 /// A GROUP SPENDS ITS COMPLIANCE SHARE AGAINST ANY SIDE: a patch's `½ J v` leaves the group its
-/// struck chunk's [`share`] against what that side shows ([`meets`]), read from the side's owner:
-/// the ground's data for anything on the `Terrain` layer, a placed element's face, a moving
-/// group's chunk, or a hull's rigid stand-in, whose zero compliance leaves it the whole. The
-/// landing's crack budget relies on it: a mutant reading a side by the wrong owner (the ground as
-/// rigid, an element as the ground) fails that side's row; one giving the whole against a side
-/// that is no moving group, or the other side's share, spends the wrong part; one taking one
-/// chunk's compliance for a whole landing misprices the unlike patch. Fixture: the part's first
-/// chunk struck once with its own mass at 3 m/s, an element and a moving chunk of the house's two
-/// materials apart; then that chunk and one of the other material struck together on the ground.
+/// struck chunk's [`share`] against the side it meets, each side [`meets`] names read from its
+/// owner; a rigid side's zero compliance leaves it the whole. The landing's crack budget relies
+/// on it: a mutant reading a side by the wrong owner (the ground as rigid, an element as the
+/// ground) fails that side's row; one giving the whole against a side that is no moving group, or
+/// the other side's share, spends the wrong part; one taking one chunk's compliance for a whole
+/// landing misprices the unlike patch. Fixture: the part's first chunk struck once with its own
+/// mass at 3 m/s, an element and a moving chunk of the house's two materials apart; then that
+/// chunk and one of the other material struck together on the ground.
 #[test]
 fn a_group_spends_its_compliance_share_against_any_side() {
     let part = released_part();

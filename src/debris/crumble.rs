@@ -442,8 +442,8 @@ impl Contacts<'_, '_> {
 
 /// What a landing meets on a collider standing for `chunk` or `element` of `breakage`'s
 /// construction, or on the `Terrain` layer (`terrain`): a chunk curved, by its material; a whole
-/// element flat, by its substance's stiffness, whether or not it breaks; anything else on the
-/// `Terrain` layer (the terrain, the edge wall, a map block) as the ground, by its data; any other
+/// element flat, by its substance's stiffness, whether or not it breaks; anything else on that
+/// layer (the terrain, the edge wall, a map block) as the ground, by its data; any other
 /// body (a hull, a turret, a belt run) as [`Contactor::RIGID`].
 fn meets(
     chunk: Option<&ChunkCollider>,
@@ -457,9 +457,9 @@ fn meets(
         }
         (None, Some(&Element(e)), Some(breakage)) => breakage.kind.element_face(usize::from(e)),
         (Some(_), _, None) | (None, Some(_), None) => panic!(
-            "a construction's collider has an owner carrying Breakage: a root carries it from \
-             spawn, a piece from the command that gives it its colliders, nothing removes it, and \
-             the refit that rehomes colliders runs after the landing"
+            "a construction's collider the landing law meets has an owner carrying Breakage: a \
+             placed root carries it from spawn, a piece gets it in the command that attaches its \
+             colliders, and nothing removes it"
         ),
         _ if terrain => Contactor::ground(),
         _ => Contactor::RIGID,
