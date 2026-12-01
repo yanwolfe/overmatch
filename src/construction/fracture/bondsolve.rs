@@ -479,7 +479,16 @@ impl JointStrength {
         } else {
             (bearing + preload).max(0.0)
         };
-        normal_force * opening.abs() + shear * area * sliding
+        let resistance = normal_force * opening.abs() + shear * area * sliding;
+        // Seam pricing drops a way once its partial sum of these passes the least found
+        // (`bound::Standing::holding`), which is exact only while none is negative.
+        assert!(
+            resistance >= 0.0,
+            "a joint resists a translation and never drives it: {resistance} N at area {area} m² \
+             and shear limit {shear} Pa; the load gates refuse a negative strength, friction or \
+             area"
+        );
+        resistance
     }
 }
 
