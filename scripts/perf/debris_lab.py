@@ -49,6 +49,10 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+# The server's one startup host line (`net::server_host::log_startup`).
+HOST_MARKER = "server: host "
+
+
 def one_line(text, marker, log):
     lines = [line for line in text.splitlines() if marker in line]
     if len(lines) != 1:
@@ -70,7 +74,7 @@ def provenance(out, result):
         build=builds["server"],
         recipe=result["recipe"],
         plan_sha256=sha256(PLAN),
-        host="UNPRICED LOCAL REHEARSAL: " + one_line(server, "server: host ", "server.log"),
+        host="UNPRICED LOCAL REHEARSAL: " + one_line(server, HOST_MARKER, "server.log"),
         timing=TIMING,
     )
 

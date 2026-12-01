@@ -121,8 +121,11 @@ class CollapseTests(unittest.TestCase):
 
     def test_only_kernel_allocation_evidence_admits_two_vcpu(self):
         # Fixture: a wide cpuset with a two-core quota is the hosted contract, not pool sizing.
-        line = "server: host available_parallelism=2 pools(compute/async_compute/io)=2/1/1 cpu_quota=2.00 cpus (200000/100000 us) cpuset=0-15"
+        line = "server: host available_parallelism=2 pools(compute/async_compute/io)=2/1/1 compute_policy=batch cpu_quota=2.00 cpus (200000/100000 us) cpuset=0-15"
         self.assertEqual(collapse.allocation(line), line)
+        # A refusal puts nested parentheses and a slash before the quota's own `(a/b us)`.
+        refused = line.replace("compute_policy=batch", "compute_policy=refused on 2/2 (Operation not permitted (os error 1))")
+        self.assertEqual(collapse.allocation(refused), refused)
         for bad in ["", line + "\n" + line, line.replace("200000", "100000"),
                     line.replace("available_parallelism=2", "available_parallelism=10"),
                     line.replace("2.00 cpus (200000/100000 us)", "unknown"),
