@@ -1990,9 +1990,9 @@ fn kernel_counts_name_the_input_population_once() {
 
 /// The game's scenery recorder counts a rebuild as same-graph exactly when the part graph it
 /// builds is the one its factor was last built on: whether a same-graph rebuild may skip its
-/// factorization is decided from this count. Mutants: every rebuild counted (the cracked one
-/// counts), the first build counted (`at_rest` counts), the graph compared once replaced (both
-/// advances count). Fixture: two cubes of one element bonded on a buried one.
+/// factorization is decided from this count. Mutants: every rebuild counted (`at_rest` counts),
+/// the graph compared once replaced (the cracked rebuild counts). Fixture: two cubes of one
+/// element bonded on a buried one.
 #[test]
 fn same_graph_rebuilds_count_only_an_unchanged_graph() {
     use crate::cost::stages::Stages;
