@@ -5,11 +5,11 @@
 //! state only. The grids, boxes, legs and poses are fixture data: any spread of hull pairs
 //! exercises the same law.
 
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use avian3d::collision::contact_types::{ContactId, PackedFeatureId};
-use avian3d::dynamics::solver::ContactSoftnessCoefficients;
 use avian3d::dynamics::solver::constraint_graph::ConstraintGraph;
+use avian3d::dynamics::solver::{ContactSoftnessCoefficients, SolverConfig};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
@@ -91,10 +91,15 @@ fn pairs_of(manifolds: impl IntoIterator<Item = ContactManifold>) -> Vec<PairMan
 
 /// One collider pair per point, each a lone upward contact.
 fn lone_pairs(points: &[ContactPoint]) -> Vec<PairManifolds> {
+    lone_pairs_along(points, Vec3::Y)
+}
+
+/// One collider pair per point, as [`pairs_of`] numbers them, each a lone contact along `normal`.
+fn lone_pairs_along(points: &[ContactPoint], normal: Vec3) -> Vec<PairManifolds> {
     pairs_of(
         points
             .iter()
-            .map(|&point| ContactManifold::new([point], Vec3::Y)),
+            .map(|&point| ContactManifold::new([point], normal)),
     )
 }
 
@@ -151,6 +156,12 @@ fn carrying(mut manifold: ContactManifold, impulse: f32) -> ContactManifold {
 /// Quanta a bar may exceed its tolerance by: the reducer rounds each half bar to the nearest
 /// quantum.
 const SLACK: f64 = 1.0;
+
+/// Quanta a cluster turned off +Y may exceed its tolerances by, read on the unturned lattice:
+/// [`SLACK`], and the reducer's projection into its own frame, which rounds each position to the
+/// nearest quantum (0.71 at most) after an `f32` turn and an `f32` frame (under a quantum within
+/// 2 m of the origin), so a point and an outline edge's ends each move by under two (DERIVED).
+const TURNED_SLACK: f64 = SLACK + 4.0;
 
 /// `length` moved to the nearest point of the quantum lattice.
 fn snap(length: f32) -> f32 {
@@ -310,22 +321,40 @@ impl LowerHull {
     }
 }
 
-/// Asserts the law's bound over `pairs`, reduced from `all` (normal +Y): every point lies within
-/// [`HULL_TOLERANCE`] of the kept outline and no further than `along` below the kept lower hull at
-/// the outline's nearest point.
-fn assert_within(all: &[ContactPoint], pairs: &[PairManifolds], along: f32, case: &str) {
-    let hull = LowerHull::of(kept(pairs).map(lattice).collect());
+/// Asserts the law's bound over `pairs`, made by [`lone_pairs_along`] from `all` (normal +Y) or
+/// from a turned copy and reduced: every point lies within [`HULL_TOLERANCE`] of the kept outline
+/// and no further than `along` below the kept lower hull at the outline's nearest point, read on
+/// `all`'s lattice, give or take `slack` quanta.
+fn assert_within(
+    all: &[ContactPoint],
+    pairs: &[PairManifolds],
+    along: f32,
+    slack: f64,
+    case: &str,
+) {
+    // Point `n`'s pair is the one of collider `n + 1`; reduction reorders the pairs.
+    let held = |n: usize| {
+        pairs
+            .iter()
+            .any(|pair| pair.colliders.0 == entity(n as u32 + 1) && !pair.manifolds.is_empty())
+    };
+    let hull = LowerHull::of(
+        (0..all.len())
+            .filter(|&n| held(n))
+            .map(|n| lattice(&all[n]))
+            .collect(),
+    );
     let quantum = f64::from(QUANTUM);
     for point in all {
         let (across, under) = hull.measure(lattice(point));
         assert!(
-            across <= f64::from(HULL_TOLERANCE) / quantum + SLACK,
+            across <= f64::from(HULL_TOLERANCE) / quantum + slack,
             "{case}: {} lies {} m outside the kept outline",
             point.point,
             across * quantum
         );
         assert!(
-            under <= f64::from(along) / quantum + SLACK,
+            under <= f64::from(along) / quantum + slack,
             "{case}: {} lies {} m below the kept hull",
             point.point,
             under * quantum
@@ -382,12 +411,15 @@ impl Grid {
 /// Whatever a cluster's shape, tilt, turn, warm set and rocking, every point lies within
 /// [`HULL_TOLERANCE`] of the kept outline and within the gap tolerance below the kept lower hull,
 /// read independently of the reducer; at zero gravity, below it by no more than rounding. The grid
-/// of one row reduces along its line. Who relies on it: a pile on reduced pairs rests where it
-/// would on all of them, to within what the solver resolves. A mutant dropping a lower-hull vertex,
-/// keeping only the outline, or building the hull on gaps advanced by their closing speed breaks
-/// it.
+/// of one row reduces along its line. Each untwisted grid is also reduced turned onto a normal off
+/// every axis (fixture), which puts the reducer's projection into its own frame and its rounding
+/// under the checker, read on the unturned lattice. Who relies on it: a pile on reduced pairs rests
+/// where it would on all of them, to within what the solver resolves. A mutant dropping a
+/// lower-hull vertex, keeping only the outline, or building the hull on gaps advanced by their
+/// closing speed breaks it.
 #[test]
 fn every_point_lies_within_the_tolerances_of_the_kept_hull() {
+    let tilted = Vec3::new(0.3, 0.9, -0.2).normalize();
     for tolerance in [owner_tolerance(), 0.0] {
         for (nx, nz, spacing) in [(4, 4, 0.5), (7, 7, 0.3), (12, 3, 0.2), (12, 1, 0.25)] {
             // A turned row is a thin outline, which the reducer measures along its line and the
@@ -407,14 +439,35 @@ fn every_point_lies_within_the_tolerances_of_the_kept_hull() {
                                 rock,
                             };
                             let all = grid.points(tolerance);
-                            let mut pairs = lone_pairs(&all);
-                            reduce_body_pair(&mut pairs, REST, at_tolerance(tolerance));
-                            assert_within(
-                                &all,
-                                &pairs,
-                                tolerance,
-                                &format!("{grid:?} at {tolerance} m"),
-                            );
+                            // An untwisted grid's rows are exactly straight on the lattice, so the
+                            // checker's outline holds every kept point the reducer's rounding put
+                            // on it. A twisted grid's snapped rows are straight only to a quantum,
+                            // where the lower hull jumps under a quantum's move: there the two
+                            // lattices may disagree about the boundary, not about the law.
+                            let arms: &[(Vec3, f64)] = if twist == 0.0 {
+                                &[(Vec3::Y, SLACK), (tilted, TURNED_SLACK)]
+                            } else {
+                                &[(Vec3::Y, SLACK)]
+                            };
+                            for &(normal, slack) in arms {
+                                let turn = Quat::from_rotation_arc(Vec3::Y, normal);
+                                let turned: Vec<ContactPoint> = all
+                                    .iter()
+                                    .map(|&point| ContactPoint {
+                                        point: turn * point.point,
+                                        ..point
+                                    })
+                                    .collect();
+                                let mut pairs = lone_pairs_along(&turned, normal);
+                                reduce_body_pair(&mut pairs, REST, at_tolerance(tolerance));
+                                assert_within(
+                                    &all,
+                                    &pairs,
+                                    tolerance,
+                                    slack,
+                                    &format!("{grid:?} along {normal} at {tolerance} m"),
+                                );
+                            }
                         }
                     }
                 }
@@ -425,22 +478,31 @@ fn every_point_lies_within_the_tolerances_of_the_kept_hull() {
 
 /// The kept set is a function of the contacts' shape alone: tilting the pair (an affine change of
 /// every gap), turning it about the normal, or rocking it (the closing speeds of a rigid motion,
-/// opening on one side) keeps the same points. Fixture: a flat 6×6 grid with two interior points 3τ
-/// deeper and two 3τ higher, every point past or short of its bar by at least τ, so rounding
-/// decides nothing. Who relies on it: warm-start continuity, which a pile needs to sleep; a kept
-/// set that moved with a sway would hand the solver cold points every step. A mutant reading
-/// closing speed breaks the rocking cases.
+/// opening on one side) keeps the same points. Fixture: a flat 5×5 grid 2 m across with one point
+/// on the rock's zero line 2τ deeper and two points 3τ higher, every point past or short of its
+/// bar by at least τ, so rounding decides nothing. Who relies on it: warm-start continuity, which
+/// a pile needs to sleep; a kept set that moved with a sway would hand the solver cold points
+/// every step. A mutant building the hull on gaps advanced by a step of closing speed lowers the
+/// surface at the zero line by half the closing edge's advance, more than τ by the asserted
+/// precondition, and drops the deep point in the rocking cases.
 #[test]
 fn the_kept_set_ignores_tilt_turn_and_closing_speed() {
     let tolerance = owner_tolerance();
+    // Fixture: the rock's rate, rad/s about the grid's z axis, and the grid's half width, m.
+    let (rocking, half) = (0.1, 1.0);
+    let hidden = rocking * half * crate::sim_tick::SIM_STEP.dt() / 2.0;
+    assert!(
+        hidden > tolerance,
+        "fixture: a step of rocking hides {hidden} m at the zero line, within τ = {tolerance} m"
+    );
     let build = |tilt: [f32; 2], twist: f32, rock: f32| {
         let turn = Quat::from_rotation_y(twist);
-        let points: Vec<ContactPoint> = (0..36)
+        let points: Vec<ContactPoint> = (0..25)
             .map(|i| {
-                let (x, z) = ((i % 6) as f32 * 0.4 - 1.0, (i / 6) as f32 * 0.4 - 1.0);
+                let (x, z) = ((i % 5) as f32 * 0.5 - half, (i / 5) as f32 * 0.5 - half);
                 let relief = match i {
-                    7 | 22 => 3.0,
-                    14 | 27 => -3.0,
+                    17 => 2.0,
+                    6 | 13 => -3.0,
                     _ => 0.0,
                 };
                 let depth = relief * tolerance + tilt[0] * x + tilt[1] * z;
@@ -454,18 +516,14 @@ fn the_kept_set_ignores_tilt_turn_and_closing_speed() {
         holders(&pairs)
     };
     let still = build([0.0, 0.0], 0.0, 0.0);
-    assert_eq!(
-        still.len(),
-        6,
-        "fixture: four corners and the two deeper points"
-    );
+    assert_eq!(still.len(), 5, "fixture: four corners and the deep point");
     for (tilt, twist, rock) in [
         ([0.03, -0.02], 0.0, 0.0),
         ([0.0, 0.0], FRAC_PI_2, 0.0),
         ([0.0, 0.0], PI, 0.0),
         ([0.0, 0.0], 0.37, 0.0),
-        ([0.0, 0.0], 0.0, 0.1),
-        ([0.03, -0.02], 0.37, 0.1),
+        ([0.0, 0.0], 0.0, rocking),
+        ([0.03, -0.02], 0.37, rocking),
     ] {
         assert_eq!(
             build(tilt, twist, rock),
@@ -748,12 +806,7 @@ fn an_outline_vertex_is_kept_whatever_its_gap() {
 fn a_loaded_vertex_holds_inside_the_tolerance_a_cold_one_cannot_pass() {
     let build = |reach: f32, load: bool| {
         let vertex = lone(Vec3::new(0.0, 0.0, 5.0 + reach), 0.0);
-        let mut pairs = pairs_of(
-            [(-5.0, -5.0), (-5.0, 5.0), (5.0, -5.0), (5.0, 5.0)]
-                .map(|(x, z)| lone(Vec3::new(x, 0.0, z), 0.0))
-                .into_iter()
-                .chain([if load { carried(vertex) } else { vertex }]),
-        );
+        let mut pairs = pairs_of(corners(5.0).chain([if load { carried(vertex) } else { vertex }]));
         reduce(&mut pairs);
         pairs
     };
@@ -1173,17 +1226,17 @@ fn a_body_held_by_its_fifth_corner_stays_up() {
     stays_over_its_outline(&mut world, body, extra, 40);
 }
 
-/// Fixture: the sweep that found reduction resting bodies on legs that stop short: drops above
-/// rest (m), horizontal offsets of the body over the base's hull seams (m), and how far short of
-/// the base the four outer legs stop (m).
+/// Fixture: drops above rest (m), horizontal offsets of the body over the base's hull seams (m),
+/// and how far short of the base the four outer legs stop (m).
 const DROPS: [f32; 8] = [0.0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08, 0.16];
 const OFFSETS: [f32; 2] = [0.0, 0.3];
 const SHORT: f32 = 0.0015;
 
 /// How a legged body came to rest, at its last awake step: its sink (how far its long legs' ends
-/// lie below the base's top, read from the two bodies' poses), the soft compression of its
-/// contacts (the mean overlap of the points that carried impulse), which of its eight legs carried
-/// impulse, and how many points it touched through.
+/// lie below the base's top, read from the two bodies' poses), the soft compression its loaded
+/// points hold by the solver's own law (the mean over the points that carried impulse of
+/// δ = F/(m_eff·ω²), from each point's solved impulse, effective mass and soft-contact
+/// coefficients), which of its eight legs carried impulse, and how many points it touched through.
 struct Rest {
     sink: f32,
     compression: f32,
@@ -1236,22 +1289,36 @@ fn legged_rest(reducible: bool, drop: f32, offset: f32) -> Rest {
             bearing: [false; 8],
             points: 0,
         };
-        let mut loaded = 0;
-        for pair in body_pairs(&world, body) {
+        let pairs = body_pairs(&world, body);
+        for pair in &pairs {
             let leg = legs
                 .iter()
                 .position(|&leg| leg == pair.collider1 || leg == pair.collider2)
                 .expect("fixture: the body touches through its legs");
             for point in pair.manifolds.iter().flat_map(|manifold| &manifold.points) {
                 rest.points += 1;
-                if point.warm_start_normal_impulse > 0.0 {
-                    rest.bearing[leg] = true;
-                    rest.compression += point.penetration;
-                    loaded += 1;
-                }
+                rest.bearing[leg] |= point.warm_start_normal_impulse > 0.0;
             }
         }
-        rest.compression /= loaded.max(1) as f32;
+        // A soft contact at rest holds its accumulated impulse λ over a substep where its bias
+        // cancels it: m_s·m_eff·b·δ = i_s·λ, which is δ = F/(m_eff·ω²) with F = λ/h.
+        let ids: Vec<ContactId> = pairs.iter().map(|pair| pair.contact_id).collect();
+        let deltas: Vec<f32> = world
+            .world()
+            .resource::<ConstraintGraph>()
+            .colors
+            .iter()
+            .flat_map(|color| &color.contact_constraints)
+            .filter(|constraint| ids.contains(&constraint.contact_id))
+            .flat_map(|constraint| &constraint.points)
+            .map(|point| &point.normal_part)
+            .filter(|part| part.impulse > 0.0)
+            .map(|part| {
+                part.impulse * part.softness.impulse_scale
+                    / (part.softness.mass_scale * part.softness.bias * part.effective_mass)
+            })
+            .collect();
+        rest.compression = deltas.iter().sum::<f32>() / deltas.len().max(1) as f32;
         last = Some(rest);
     }
     panic!(
@@ -1261,9 +1328,11 @@ fn legged_rest(reducible: bool, drop: f32, offset: f32) -> Rest {
 }
 
 /// A reduced body comes to rest where the whole body does and falls asleep there, from any drop:
-/// the same legs carry it, and its rigid rest pose (its sink less the soft compression of its
-/// points, which fewer kept points deepen) lies within the gap tolerance of the whole body's. Who
-/// relies on it: the server's rubble, whose piles rest and sleep on reduced pairs. Fixture: the
+/// the same legs carry it, and its rigid rest pose lies within the gap tolerance of the whole
+/// body's. The rigid pose is the sink, read from the poses, less the compression the solver's law
+/// gives its loaded points from their solved impulses (fewer kept points carry more each and
+/// compress deeper): a body on legs that stop short sinks further than that compression explains.
+/// Who relies on it: the server's rubble, whose piles rest and sleep on reduced pairs. Fixture: the
 /// sixteen cells of [`DROPS`] by [`OFFSETS`] at the owner's step, the outer legs stopping
 /// [`SHORT`] above the base. A selection that lets the outer legs enclose the touching ones, or
 /// that reads last step's impulse as load, rests the body on short legs in some cells.
@@ -1490,6 +1559,93 @@ fn a_landing_is_judged_at_the_slower_bodys_rest_speed() {
             "base rest speed {base_rest} m/s: {landings} landing steps"
         );
     }
+}
+
+/// The gap tolerance is the depth at which Avian's soft contact holds a point's own weight, g/ω²,
+/// with ω worked by hand from Avian's solver settings at the owner's step; and a pair against a
+/// kinematic body reduces at its own stiffer contacts' tolerance, a quarter of the dynamic one.
+/// Fixture: a body standing on a middle leg 3τ/8 longer than its four corner legs, on a base that
+/// is kinematic, then dynamic. The middle leg's points lie past the kinematic pair's bars (τ/4
+/// cold, τ/8 warm) and within the dynamic pair's (τ, τ/2), so one stays against the kinematic base
+/// and none against the dynamic one. Who relies on it: every bound the law states is in this
+/// tolerance, and a marked body on a kinematic one (none spawns in the game today) is reduced at
+/// the stiffness it is solved with. A mutant in the tolerance's formula fails the hand value; one
+/// reading the dynamic coefficients for every pair, or the kinematic ones, keeps the wrong count
+/// on one base.
+#[test]
+fn the_gap_tolerance_is_avians_compliance_at_each_pairs_stiffness() {
+    let mut owner = app();
+    steps(&mut owner, 2);
+    let world = owner.world();
+    let gravity = world.resource::<Gravity>().0.length();
+    let dt = crate::sim_tick::SIM_STEP.dt();
+    let substep = dt / crate::sim_tick::SIM_STEP.substeps.get() as f32;
+    let factor = world.resource::<SolverConfig>().contact_frequency_factor;
+    let omega = TAU * factor * (0.5 / dt).min(0.25 / substep);
+    let by_hand = |omega: f32| gravity / (omega * omega);
+    let (dynamic, kinematic) = (by_hand(omega), by_hand(2.0 * omega));
+    let coefficients = world.resource::<ContactSoftnessCoefficients>();
+    for (hand, softness, pair) in [
+        (dynamic, coefficients.dynamic, "dynamic"),
+        (kinematic, coefficients.non_dynamic, "kinematic"),
+    ] {
+        let tolerance = gap_tolerance(
+            gravity,
+            softness,
+            world.resource::<Time<Substeps>>().delta_secs(),
+        );
+        // Resolution: f32 rounding through Avian's coefficients and the hand value, a few dozen
+        // operations at 6e-8 each.
+        assert!(
+            (tolerance - hand).abs() <= 1e-5 * hand,
+            "{pair}: {tolerance} m against {hand} m by hand"
+        );
+    }
+
+    let reach = 3.0 / 8.0 * dynamic;
+    assert!(
+        kinematic < reach && reach < dynamic / 2.0,
+        "fixture: the middle leg's {reach} m lies past the kinematic pair's cold bar, {kinematic} \
+         m, and within the dynamic pair's warm one, {} m",
+        dynamic / 2.0
+    );
+    let kept = |kinematic_base: bool| {
+        let mut app = app();
+        floor_of(&mut app, 14);
+        let base = wide_base(&mut app);
+        if kinematic_base {
+            app.world_mut()
+                .entity_mut(base)
+                .insert(RigidBody::Kinematic);
+        }
+        // Over the base's hull centres; the middle leg touches, the corner legs hover by `reach`.
+        let body = body_at(&mut app, Vec3::new(0.5, 1.5 + reach, 0.5), true, Vec3::ZERO);
+        for (x, z, height) in [
+            (-1.0, -1.0, 1.0),
+            (-1.0, 1.0, 1.0),
+            (1.0, -1.0, 1.0),
+            (1.0, 1.0, 1.0),
+            (0.0, 0.0, 1.0 + 2.0 * reach),
+        ] {
+            app.world_mut().spawn((
+                ChildOf(body),
+                Collider::cuboid(0.1, height, 0.1),
+                Transform::from_xyz(x, 0.0, z),
+            ));
+        }
+        steps(&mut app, 10);
+        contact_counts(&body_pairs(&app, body)).2
+    };
+    assert_eq!(
+        kept(true),
+        5,
+        "against a kinematic base: the outline's corners and one point of the middle leg"
+    );
+    assert_eq!(
+        kept(false),
+        4,
+        "against a dynamic base: the outline's corners alone"
+    );
 }
 
 /// Recycling must not keep a reduced set past the step that reduced it: a taken pair loses its

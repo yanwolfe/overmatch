@@ -11,13 +11,15 @@
 //! hull of the others' (Farkas' lemma): the vertices of that lower hull are what a rigid body meets
 //! first, for any tilt. Each cluster keeps them, to within [`HULL_TOLERANCE`] across the normal and
 //! [`gap_tolerance`] along it: every removed point lies within the first of the kept outline and
-//! no further than the second below the kept surface. Closing speeds of a rigid motion are affine
-//! in position too, so they move no hull and are not read. Last step's impulse is read only as
-//! hysteresis: a point that carried load enters at half of each tolerance, so a choice that
+//! no further than the second below the kept surface. The selection reads no closing speed: those
+//! of a rigid motion are affine in position too, so they move no hull. Last step's impulse is read
+//! only as hysteresis: a point that carried load enters at half of each tolerance, so a choice that
 //! sub-tolerance noise decides holds from step to step.
 //!
-//! The selection runs in exact integer arithmetic on positions and gaps in [`QUANTUM`]s, so a tie
-//! is exact, coplanar points score alike whichever diagonal joins them, and the result does not
+//! The selection runs in integer arithmetic on positions and gaps in [`QUANTUM`]s: every predicate
+//! is exact, and the two rankings that choose among valid outlines (the seeds and the vertex an arc
+//! splits at) compare whole quanta, ties to the lesser identity. So a tie is decided alike in every
+//! frame, coplanar points score alike whichever diagonal joins them, and the result does not
 //! depend on the order the points arrive in. Per cluster: the strict convex hull of the positions;
 //! Douglas–Peucker reduces it to the kept outline, splitting an arc while one of its vertices lies
 //! beyond a tolerance of its chord or any point beyond the chord lies below it past the gap
@@ -75,16 +77,18 @@ pub const MAX_NORMALS: usize = 12;
 /// merges a wedge's two faces; narrower keeps every facet of a fractured seam separate.
 const SAME_NORMAL_COS: f32 = 0.9397;
 
-/// Resolution: metres, in the length unit. A removed point lies within this of the kept outline,
-/// across the normal; a point that carried load enters the outline at half of it, so noise about
-/// the limit does not reselect it.
+/// Unknown: metres, in the length unit, how far across the normal a removed point may lie from the
+/// kept outline. Missing: the outline error a resting or tipping body tolerates before a player
+/// sees it, against the points it saves; settled by sweeping this over the drives' piles, their
+/// kept points against how they rest and tip, judged by eye (backlog destruction-50).
 pub const HULL_TOLERANCE: f32 = 0.01;
 
 /// Resolution: metres, in the length unit, 2⁻²⁰ m. The selection's positions and gaps are
-/// integers of this size, so its predicates are exact. It is far finer than any tolerance a gap
-/// is compared with (the warm half of [`gap_tolerance`] is 54 µm at 64 Hz × 6, DERIVED) and
-/// about the resolution of an `f32` coordinate 8 m from the world origin, so it adds no error a
-/// world position does not already carry further out.
+/// integers of this size, so its predicates are exact. The least bar a gap meets, a warm point's
+/// against a kinematic body, is at least g·dt²/(18π²) for a step `dt` (DERIVED: Avian caps contact
+/// frequency at 1.5/(2dt), doubled against a kinematic body), so a quantum is under a tenth of it
+/// at any step over 15 ms. It is about the resolution of an `f32` coordinate 8 m from the world
+/// origin, so it adds no error a world position does not already carry further out.
 pub const QUANTUM: f32 = 1.0 / 1_048_576.0;
 
 /// Positions and gaps within one cluster stay under this many quanta (512 m at [`QUANTUM`]), the
@@ -92,21 +96,19 @@ pub const QUANTUM: f32 = 1.0 / 1_048_576.0;
 /// squared determinant, stays under 2¹²² and fits an `i128`.
 const SPAN: i64 = 1 << 29;
 
-/// Resolution: world length, the gap tolerance τ_g: the depth at which a soft contact holds a
-/// point's own effective weight, |g|/ω², with ω² = bias·mass_scale/(impulse_scale·h) from the
-/// pair's own soft-contact coefficients over the substep `h` (Avian's
-/// `SoftnessParameters::compute_coefficients`). It follows Avian's contact softness, which follows
-/// the step: ω = 2π·1.5·min(1/(2dt), 0.25/h) between two dynamic bodies and twice that against a
-/// kinematic or more dominant one (`update_contact_softness`), so between dynamic bodies 0.11 mm
-/// at 64 Hz × 6 and 0.43 mm at 32 Hz × 6 (DERIVED). A gap differing from the kept surface by less
-/// is one the solver's compliance does not resolve under a point's own weight. Zero gravity makes
-/// it zero: every point below the kept surface is then kept.
+/// Resolution: world length, the gap tolerance τ_g = |g|/ω²: the depth at which a soft contact
+/// holds a point's own effective weight, with ω² = bias·mass_scale/(impulse_scale·h) from the
+/// soft-contact coefficients a pair solves with over the substep `h` (Avian's
+/// `SoftnessParameters::compute_coefficients`). A gap differing from the kept surface by less is
+/// one the solver's compliance does not resolve under a point's own weight. Zero gravity makes it
+/// zero: every point below the kept surface is then kept.
 pub fn gap_tolerance(gravity: f32, softness: SoftnessCoefficients, substep_secs: f32) -> f32 {
     let tolerance =
         gravity * softness.impulse_scale * substep_secs / (softness.bias * softness.mass_scale);
     assert!(
         tolerance.is_finite() && tolerance >= 0.0,
-        "a soft contact has stiffness and a step: {softness:?} over {substep_secs} s"
+        "a soft contact has stiffness and a step: {softness:?} over {substep_secs} s under \
+         {gravity} m/s²"
     );
     tolerance
 }
@@ -194,9 +196,20 @@ pub fn reduce_body_pair<T: BorrowMut<PairManifolds>>(
         groups: 1,
         ..default()
     };
+    assert!(
+        rest_speed.is_finite(),
+        "a rest speed is a body's finite sleep threshold: {rest_speed} m/s"
+    );
+    // The game's crumble law reads every press of a landing, so a landing group keeps them all.
     if manifolds
         .flat_map(|manifold| &manifold.points)
-        .any(|point| point.normal_speed < -rest_speed)
+        .any(|point| {
+            assert!(
+                point.normal_speed.is_finite(),
+                "the narrow phase measures a finite closing speed: {point:?}"
+            );
+            point.normal_speed < -rest_speed
+        })
     {
         counts.landing_whole = 1;
         return counts;
@@ -249,6 +262,10 @@ pub fn reduce_body_pair<T: BorrowMut<PairManifolds>>(
         for (m, manifold) in pair.borrow().manifolds.iter().enumerate() {
             let (normal, rank) = seeded[p][m];
             for (index, point) in manifold.points.iter().enumerate() {
+                assert!(
+                    point.warm_start_normal_impulse.is_finite(),
+                    "the solver stores a finite impulse: {point:?}"
+                );
                 candidates.push(Candidate {
                     identity: [
                         p as u32,
@@ -290,7 +307,10 @@ pub fn reduce_body_pair<T: BorrowMut<PairManifolds>>(
     counts
 }
 
-/// The tolerances in quanta, halved: a warm point's bar is one half, a cold point's two.
+/// The tolerances in quanta, halved. Resolution: a warm point's bar is half its tolerance, a cold
+/// point's the whole, so a choice that noise decided changes only when the noise moves it by half
+/// a tolerance: among near-coplanar points the first pick falls to micron noise, and the band
+/// holds it from step to step. A removed point stays within the whole tolerance.
 #[derive(Clone, Copy)]
 struct Bars {
     quantum: f64,
@@ -323,7 +343,8 @@ fn quantise(length: f64, quantum: f64) -> i64 {
     let quanta = (length / quantum).round();
     assert!(
         quanta.abs() < SPAN as f64,
-        "a cluster's positions, gaps and tolerances lie within {SPAN} quanta: {length} m"
+        "a cluster lies within two touching bodies, each far under 512 m across, and its \
+         tolerances are millimetres, so within {SPAN} quanta of its origin: {length} m"
     );
     quanta as i64
 }
@@ -353,6 +374,11 @@ fn dot(a: [i64; 2], b: [i64; 2], c: [i64; 2], d: [i64; 2]) -> i128 {
 /// Orders `n₁ / d₁` against `n₂ / d₂`, both denominators positive, exactly: whole parts first,
 /// then the remainders, whose cross products stay under the product of the denominators.
 fn ratio_order((n1, d1): (i128, i128), (n2, d2): (i128, i128)) -> Ordering {
+    assert!(
+        d1 > 0 && d2 > 0,
+        "a depth is measured over a triangle's doubled area or a span's length, both positive: \
+         {d1}, {d2}"
+    );
     n1.div_euclid(d1)
         .cmp(&n2.div_euclid(d2))
         .then_with(|| (n1.rem_euclid(d1) * d2).cmp(&(n2.rem_euclid(d2) * d1)))
@@ -495,14 +521,15 @@ impl Chord {
         self.below.0 > i128::from(bars.along(warm)) * self.below.1
     }
 
-    /// How far past its bars `q` lies, the larger of across over the across tolerance and along
-    /// over the gap tolerance, both multiplied by the two tolerances so a zero gap tolerance
-    /// divides nothing. A ranking only: which vertex an arc splits at, never whether it splits.
-    fn score(&self, bars: Bars, warm: bool) -> f64 {
-        let ratio = |(n, d): (i128, i128)| n as f64 / d as f64;
-        let across = ratio(self.across_squared).sqrt() - bars.across(warm) as f64;
-        let along = ratio(self.below) - bars.along(warm) as f64;
-        (across * (2 * bars.along) as f64).max(along * (2 * bars.across) as f64)
+    /// How far past its bars `q` lies, in whole quanta: the larger of across over the across
+    /// tolerance and along over the gap tolerance, both multiplied by the two tolerances so a zero
+    /// gap tolerance divides nothing. A ranking only: which vertex an arc splits at, never whether
+    /// it splits.
+    fn score(&self, bars: Bars, warm: bool) -> i128 {
+        let across =
+            (self.across_squared.0 / self.across_squared.1).isqrt() - i128::from(bars.across(warm));
+        let along = self.below.0.div_euclid(self.below.1) - i128::from(bars.along(warm));
+        (across * i128::from(2 * bars.along)).max(along * i128::from(2 * bars.across))
     }
 }
 
@@ -520,34 +547,32 @@ fn outline(
 ) -> (SmallVec<[usize; 16]>, SmallVec<[usize; 32]>) {
     let n = hull.len();
     let site = |k: usize| &sites[hull[k % n]];
-    let best = |a: &(usize, f64), b: &(usize, f64)| {
-        a.1.total_cmp(&b.1)
+    let best = |a: &(usize, i128), b: &(usize, i128)| {
+        a.1.cmp(&b.1)
             .then(site(b.0).identity.cmp(&site(a.0).identity))
     };
-    let bonus = |k: usize| {
-        if site(k).warm {
-            bars.across as f64
-        } else {
-            0.0
-        }
-    };
-    let farthest = |from: [f64; 2], skip: Option<usize>| {
+    // A warm vertex's lead: half the across tolerance, in whole quanta like the distances.
+    let bonus = |k: usize| i128::from(if site(k).warm { bars.across } else { 0 });
+    let farthest = |from: [i64; 2], skip: Option<usize>| {
         (0..n)
             .filter(|&k| Some(k) != skip)
             .map(|k| {
-                let [x, y] = site(k).at.map(|c| c as f64);
-                let (dx, dy) = (x - from[0], y - from[1]);
-                (k, (dx * dx + dy * dy).sqrt() + bonus(k))
+                let [dx, dy] = [0, 1].map(|axis| i128::from(site(k).at[axis] - from[axis]));
+                (k, (dx * dx + dy * dy).isqrt() + bonus(k))
             })
             .max_by(best)
             .expect("a hull has at least three vertices")
             .0
     };
-    let sum = hull.iter().fold([0, 0], |sum, &i| {
-        [sum[0] + sites[i].at[0], sum[1] + sites[i].at[1]]
-    });
-    let first = farthest(sum.map(|c| c as f64 / n as f64), None);
-    let second = farthest(site(first).at.map(|c| c as f64), Some(first));
+    // The vertices' centroid, rounded half away from zero, so a mirrored hull's mirrors it.
+    let centroid = hull
+        .iter()
+        .fold([0, 0], |sum, &i| {
+            [sum[0] + sites[i].at[0], sum[1] + sites[i].at[1]]
+        })
+        .map(|sum| (2 * sum + sum.signum() * n as i64) / (2 * n as i64));
+    let first = farthest(centroid, None);
+    let second = farthest(site(first).at, Some(first));
 
     let mut on_hull: SmallVec<[bool; 32]> = smallvec![false; sites.len()];
     for &i in hull {
@@ -617,22 +642,30 @@ struct Deeper {
     d: i128,
 }
 
-/// The candidate furthest past its bar, ties to the lesser identity.
+/// Of the candidate lists, the candidate furthest past its bar, as its list and its slot there;
+/// ties to the lesser identity.
 fn deepest<'a>(
     sites: &[Site],
     bars: Bars,
-    candidates: impl Iterator<Item = (usize, usize, &'a Deeper)>,
+    lists: impl Iterator<Item = &'a SmallVec<[Deeper; 4]>>,
 ) -> Option<(usize, usize)> {
     let past = |deeper: &Deeper| {
         let bar = i128::from(bars.along(sites[deeper.site].warm));
         (deeper.n - bar * deeper.d, deeper.d)
     };
-    candidates
+    lists
+        .enumerate()
+        .flat_map(|(list, deeper)| {
+            deeper
+                .iter()
+                .enumerate()
+                .map(move |(slot, deeper)| (list, slot, deeper))
+        })
         .max_by(|x, y| {
             ratio_order(past(x.2), past(y.2))
                 .then(sites[y.2.site].identity.cmp(&sites[x.2.site].identity))
         })
-        .map(|(cell, slot, _)| (cell, slot))
+        .map(|(list, slot, _)| (list, slot))
 }
 
 /// Relief along the line from `a` to `b`, the kept ends, over `on`, the sites on it between them:
@@ -656,14 +689,7 @@ fn line(
     let mut stations: SmallVec<[usize; 16]> = smallvec![a, b];
     let mut spans: SmallVec<[SmallVec<[Deeper; 4]>; 8]> =
         smallvec![on.filter_map(|q| depth(a, b, q)).collect()];
-    while let Some((span, slot)) = deepest(
-        sites,
-        bars,
-        spans
-            .iter()
-            .enumerate()
-            .flat_map(|(k, span)| span.iter().enumerate().map(move |(s, d)| (k, s, d))),
-    ) {
+    while let Some((span, slot)) = deepest(sites, bars, spans.iter()) {
         let p = spans[span].swap_remove(slot).site;
         stations.insert(span + 1, p);
         let (low, high) = (stations[span], stations[span + 2]);
@@ -741,11 +767,7 @@ fn surface(
     while let Some((t, slot)) = deepest(
         sites,
         bars,
-        surface
-            .triangles
-            .iter()
-            .enumerate()
-            .flat_map(|(t, tri)| tri.deeper.iter().enumerate().map(move |(s, d)| (t, s, d))),
+        surface.triangles.iter().map(|triangle| &triangle.deeper),
     ) {
         let p = surface.triangles[t].deeper.swap_remove(slot).site;
         kept.push(p);
@@ -799,14 +821,28 @@ impl Surface<'_> {
         }
     }
 
+    /// The slot of `u`'s edge that it shares with `t`.
+    fn slot(&self, u: usize, t: usize) -> usize {
+        self.triangles[u]
+            .across
+            .iter()
+            .position(|&across| across == Some(t))
+            .expect("neighbours link both ways")
+    }
+
+    /// Across the edge `t` shares with `u`: `u`'s corner opposite it, then its neighbours across
+    /// its other two edges, in [`rotate`]'s order from that corner.
+    fn opposite(&self, u: usize, t: usize) -> (usize, Option<usize>, Option<usize>) {
+        let j = self.slot(u, t);
+        let [d, _, _] = rotate(self.triangles[u].corners, j);
+        let [_, m_b, m_a] = rotate(self.triangles[u].across, j);
+        (d, m_b, m_a)
+    }
+
     /// Points `n`'s neighbour link from `old` to `new`.
     fn repoint(&mut self, n: Option<usize>, old: usize, new: usize) {
         if let Some(n) = n {
-            let slot = self.triangles[n]
-                .across
-                .iter()
-                .position(|&across| across == Some(old))
-                .expect("neighbours link both ways");
+            let slot = self.slot(n, old);
             self.triangles[n].across[slot] = Some(new);
         }
     }
@@ -842,8 +878,11 @@ impl Surface<'_> {
             Some(i) => self.split_edge(t, i, p),
         };
         self.settle(edges);
-        let touched = core::mem::take(&mut self.touched);
-        for q in core::mem::take(&mut self.pool) {
+        let (mut touched, mut pool) = (
+            core::mem::take(&mut self.touched),
+            core::mem::take(&mut self.pool),
+        );
+        for q in pool.drain(..) {
             let t = touched
                 .iter()
                 .copied()
@@ -851,6 +890,9 @@ impl Surface<'_> {
                 .expect("a candidate lies in the triangles that replaced its own");
             self.judge(t, q);
         }
+        touched.clear();
+        // Back for the next insertion, their buffers kept.
+        (self.touched, self.pool) = (touched, pool);
     }
 
     /// Splits `t` at `p`, inside it, into three; returns their edges opposite `p`.
@@ -880,13 +922,7 @@ impl Surface<'_> {
             return smallvec![(t, 2), (tb, 1)];
         };
         self.touch(u);
-        let j = self.triangles[u]
-            .across
-            .iter()
-            .position(|&across| across == Some(t))
-            .expect("neighbours link both ways");
-        let [d, _, _] = rotate(self.triangles[u].corners, j);
-        let [_, m_b, m_a] = rotate(self.triangles[u].across, j);
+        let (d, m_b, m_a) = self.opposite(u, t);
         let ua = tb + 1;
         self.set(t, [c, a, p], [Some(ua), Some(tb), n_b]);
         self.push([c, p, b], [Some(u), n_a, Some(t)]);
@@ -916,13 +952,7 @@ impl Surface<'_> {
         let u = self.triangles[t].across[i]?;
         let [c, a, b] = rotate(self.triangles[t].corners, i);
         let [_, n_a, n_b] = rotate(self.triangles[t].across, i);
-        let j = self.triangles[u]
-            .across
-            .iter()
-            .position(|&across| across == Some(t))
-            .expect("neighbours link both ways");
-        let [d, _, _] = rotate(self.triangles[u].corners, j);
-        let [_, m_b, m_a] = rotate(self.triangles[u].across, j);
+        let (d, m_b, m_a) = self.opposite(u, t);
         if self.below([c, a, b], d) <= 0
             || orient(self.at(c), self.at(a), self.at(d)) <= 0
             || orient(self.at(d), self.at(b), self.at(c)) <= 0
@@ -983,7 +1013,9 @@ impl BorrowMut<PairManifolds> for Taken {
 /// Each group's gap tolerance follows the soft-contact coefficients its pair solves with: Avian's
 /// `non_dynamic` ones where the two bodies' dominance differs, a kinematic body's counting as above
 /// every dynamic one (`SolverBodyInertia::new`, `ContactConstraint::generate`), its `dynamic` ones
-/// otherwise.
+/// otherwise. Those follow the step: ω = 2π·1.5·min(1/(2dt), 0.25/h), doubled for `non_dynamic`
+/// (`update_contact_softness`), so between dynamic bodies τ_g is 0.11 mm at 64 Hz × 6 and 0.43 mm
+/// at 32 Hz × 6, and a quarter of that against a kinematic body (DERIVED).
 ///
 /// The queue correction: Avian queued each touching pair's manifold count change against last
 /// step's reduced count. A pair whose count the pass changed has its change folded into that
@@ -1013,6 +1045,9 @@ pub(crate) fn reduce_contacts(
             .ok()
             .filter(|(rigid_body, ..)| !rigid_body.is_static())
             .map(|(rigid_body, threshold, dominance)| {
+                // As Avian reads it: an absent `Dominance` is 0 on a dynamic body, any other body
+                // `i8::MAX + 1` (`prepare_solver_bodies`, `SolverBodyInertia::new`, in the fork's
+                // `src/dynamics/solver/solver_body/`).
                 let dominance = if rigid_body.is_dynamic() {
                     i16::from(dominance.map_or(0, |dominance| dominance.0))
                 } else {

@@ -774,10 +774,8 @@ phase has regenerated, matched and queued every pair, before the solver drains t
 the touching, constraint-generating, hook-free pairs of each two non-static `ReducibleContacts`
 bodies, clusters their contacts by support normal and keeps, per normal, the vertices of the lower
 convex hull of the points' gaps over their positions across the normal. The law, its tolerances and
-what it does not bound are the module's doc. Its gap tolerance follows the step through three
-engine values: gravity, the substep, and the soft-contact coefficients the pair solves with
-(`ContactSoftnessCoefficients`, `dynamic` or `non_dynamic` as `ContactConstraint::generate` picks by
-dominance).
+what it does not bound are the module's doc. Its gap tolerance reads three engine values:
+`Gravity`, `Time<Substeps>` and `ContactSoftnessCoefficients`.
 
 The pass puts the kept manifolds back and corrects the solver's queue: a pair whose count it changed
 has its change folded into Avian's queued `ManifoldCountChanged` (dropped at zero), or a new entry

@@ -90,9 +90,8 @@ pub(crate) struct AvianStep {
     /// Reused narrow-phase pairs; zero while the shared physics policy disables recycling.
     pub(crate) recycled_pairs: u32,
     /// Body-pair reduction: groups offered, those left whole for a landing or the normal ceiling,
-    /// and points kept by relief (inside their cluster's outline, below its surface past their
-    /// tolerance); then the warm-start selection counters, points that held a warm start and were
-    /// removed and points kept with none.
+    /// and points kept by relief; then the warm-start selection counters, points that held a warm
+    /// start and were removed and points kept with none.
     pub(crate) reduction_groups: u32,
     pub(crate) reduction_landing_whole: u32,
     pub(crate) reduction_ceiling_whole: u32,
