@@ -387,3 +387,37 @@ push it (`construction::breakage` `moving_near` admits a frozen body); a support
   copy.
 - **`collider_tree/update.rs` patch comment, "a standing collider costs its four tick reads …
   unmeasured".** Still unmeasured, and the system runs twice a tick, so eight.
+
+---
+
+# After the hosted stage rows and a code reader (decided; these override the text above)
+
+**The stage rows** (MEASURED, `capacity-runs-2026-12-01.md`, "Quiet windows by stage"): per frozen
+piece, `construction_ecs_us` 0.175 µs (41–45 % of the growth, on one core), `physics_prepare_us`
+0.102 µs (22–26 %, on both cores), `physics_step_us` 0.051, collider poses with writeback 0.037,
+`physics_mass_us` 0.018, `bound_ecs_us` 0.007. The table above gave `construction_ecs_us` two
+cheap passes and predicted it would barely move, so it missed a pass.
+
+**The missed pass** (read in source, unmeasured per system): the early-out at the top of
+`construction::breakage::apply_deposits`. Before its `Intake` stage opens it scans every `Breakage`
+owner; a frozen piece keeps `Piece` and `Breakage` and nothing filters `Frozen`. Per piece,
+serially: the boxed `Live`, its shared `Assessment`, then `owner_motion`, which fetches
+`(Forces, &RigidBody)` and the computed centre of mass by entity, for a spin that is zero. It is
+the only serial per-owner loop of the phase outside a stage bracket, and the phase follows pieces,
+not houses (MEASURED: one more house and 19 more pieces leave the phase flat). On a tick that is
+not quiet the same function builds a frame map over every owner again.
+
+**Other systems in the phase's bracket, in order:** `bounded::release` (pressed owners),
+`apply_deposits`, `debris::crumble::crumble_landings` (the step's contacts),
+`breakage::reconcile` (`Without<Piece>`), the run conditions `resource_exists::<ColliderTrees>`
+and `any_match_filter::<Changed<Breakage>>` (one tick read per owner), `debris::retire_below_floor`
+(`par_iter` over every piece's height), `breakage::split_groups` (needs `PendingSplit`);
+`debris::freeze::freeze` and `damage::repair::advance_repairs` are unordered against the closing
+boundary and visit no frozen piece. The recorder's rows run after the tick closes, so production
+pays this cost.
+
+**First lane, class exact: the scan keeps its verdict and stops paying per owner.** Not
+`Without<Frozen>`: that drops two evaluations today's code makes (the tick after a freeze, which
+writes zero over a sleeper's residual spin; and the follow-up ticks of a frozen piece that took a
+deposit without moving). The second lane is the prepare phase's walk
+(`propagate_collider_transforms`), which the rows put at a quarter of the growth and on both cores.
