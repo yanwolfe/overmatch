@@ -103,6 +103,11 @@ fn lone_pairs_along(points: &[ContactPoint], normal: Vec3) -> Vec<PairManifolds>
     )
 }
 
+/// Fixture: a normal off every axis, about 22° off +Y.
+fn off_axis() -> Vec3 {
+    Vec3::new(0.3, 0.9, -0.2).normalize()
+}
+
 fn reduce(pairs: &mut [PairManifolds]) {
     reduce_body_pair(pairs, REST, step());
 }
@@ -214,8 +219,7 @@ fn nearest(a: Lattice, b: Lattice, q: Lattice) -> (f64, Place) {
 }
 
 /// A kept set's lower hull, read independently of the reducer and exactly: its outline, and its
-/// height at a place as the highest there of a plane with every kept point on or above it, never
-/// the reducer's own triangulation.
+/// height ([`LowerHull::height`]), never the reducer's own triangulation.
 struct LowerHull {
     kept: Vec<Lattice>,
     outline: Vec<Lattice>,
@@ -433,7 +437,6 @@ impl Grid {
 /// closing speed breaks it.
 #[test]
 fn every_point_lies_within_the_tolerances_of_the_kept_hull() {
-    let tilted = Vec3::new(0.3, 0.9, -0.2).normalize();
     for tolerance in [owner_tolerance(), 0.0] {
         for (nx, nz, spacing) in [(4, 4, 0.5), (7, 7, 0.3), (12, 3, 0.2), (12, 1, 0.25)] {
             // A turned row is a thin outline, which the reducer measures along its line and the
@@ -453,7 +456,7 @@ fn every_point_lies_within_the_tolerances_of_the_kept_hull() {
                                 rock,
                             };
                             let all = grid.points(tolerance);
-                            for (normal, drift) in [(Vec3::Y, 0), (tilted, DRIFT)] {
+                            for (normal, drift) in [(Vec3::Y, 0), (off_axis(), DRIFT)] {
                                 let turn = Quat::from_rotation_arc(Vec3::Y, normal);
                                 let turned: Vec<ContactPoint> = all
                                     .iter()
@@ -719,7 +722,7 @@ fn distinct_support_normals_each_survive() {
 #[test]
 fn past_the_normal_ceiling_a_group_stays_whole() {
     let spokes = (0..=MAX_NORMALS).map(|i| {
-        let turn = i as f32 * std::f32::consts::TAU / (MAX_NORMALS + 1) as f32;
+        let turn = i as f32 * TAU / (MAX_NORMALS + 1) as f32;
         Vec3::new(turn.cos(), 0.3, turn.sin()).normalize()
     });
     let mut pairs = pairs_of(spokes.flat_map(|normal| {
@@ -946,18 +949,22 @@ fn cluster_seeds_do_not_follow_depth() {
 
 /// The tolerance is measured to the kept segment, not its line: a vertex past a kept end lies off
 /// the outline by more than its distance to the line. Loaded A seeds beside B, and P beyond A's
-/// end lies 0.99 of the tolerance from line AB but 1.1 from the segment. A mutant measuring to the
-/// line drops P.
+/// end lies 0.99 of the tolerance from line AB but 1.1 from the segment. Turned onto a normal off
+/// every axis, the reducer's projection into its own frame keeps that metric: one shrinking
+/// distances by a tenth drops P. A mutant measuring to the line drops P.
 #[test]
 fn a_vertex_past_a_kept_end_is_measured_to_the_segment() {
     let off = Vec3::new(-0.49, 0.0, 0.99) * HULL_TOLERANCE;
-    let mut pairs = pairs_of([
-        carried(lone(Vec3::ZERO, 0.0)),
-        lone(Vec3::X, 0.0),
-        lone(off, 0.0),
-    ]);
-    reduce(&mut pairs);
-    assert!(kept_at(&pairs, off), "a vertex off the outline was dropped");
+    for normal in [Vec3::Y, off_axis()] {
+        let turn = Quat::from_rotation_arc(Vec3::Y, normal);
+        let at = |position: Vec3| ContactManifold::new([point(turn * position, 0.0)], normal);
+        let mut pairs = pairs_of([carried(at(Vec3::ZERO)), at(Vec3::X), at(off)]);
+        reduce(&mut pairs);
+        assert!(
+            kept_at(&pairs, turn * off),
+            "along {normal}: a vertex off the outline was dropped"
+        );
+    }
 }
 
 /// Within one collider pair, manifolds seed in the order of their features, not the order the

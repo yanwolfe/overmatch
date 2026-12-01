@@ -49,7 +49,7 @@ Amendments:
 2. Degenerate clusters: `line`, and `outline`'s doc. Every comparison is `n > bar·d`, so τ_g = 0 divides nothing.
 3. Exact predicates: the module doc, `QUANTUM` (its reason, now a bound with no rate) and `SPAN`.
 4. Hysteresis: `Bars` (the warm half, a `Resolution`). Points rank by s − bar: a ratio would divide by τ_g = 0.
-5. τ_g: `gap_tolerance` and `reduce_contacts`. ω = 2π·1.5·min(1/(2dt), 0.25/h) is `vendor/avian3d-0.8.0-overmatch/src/dynamics/solver/plugin.rs::update_contact_softness`; a pair whose dominances differ solves with `non_dynamic` (`dynamics/solver/contact/mod.rs::ContactConstraint::generate`). Now witnessed by a test.
+5. τ_g: `gap_tolerance` and `reduce_contacts`, whose doc owns ω and cites Avian's sources. Witnessed by `the_gap_tolerance_is_avians_compliance_at_each_pairs_stiffness`.
 6. Clusters: the module doc.
 7. World test: `a_reduced_body_rests_where_the_whole_one_does_and_sleeps`. The same legs carry impulse; \|(sink − δ)_reduced − (sink − δ)_whole\| ≤ τ_g with δ from that run's solved impulses; the reduced body sleeps.
 8. Cost: per-triangle candidate lists. Kept points are an observation, with no 1.3× expectation.
@@ -125,6 +125,12 @@ The failing case: `Grid { nx: 12, nz: 3, spacing: 0.2, salt: 2, tilt: [0, 0], tw
 - **Coverage.** n28 now reads 549.8 quanta above. Every grid runs on both arms, twisted ones included.
 - **Module doc.** It gains one sentence: the tolerances hold on the quantum lattice. Off it, beside an outline edge straight to within a quantum, a point is within τ_g of the surface's least height a few quanta about it.
 - **Mutants.** The five mutants were rerun against the rewritten checker. Each has the same reds as the table below: closing 2, warm 5, drop 8, outline 8, float 1 (MEASURED).
+
+**Last pass (coordinator message 4), comments and one test arm.**
+- **One owner for each fact.** The hysteresis reason lives at `Bars`, and the module doc points there. `QUANTUM` cites `reduce_contacts`' doc for ω. The dominance fact and its citations live only in `reduce_contacts`' doc. The module doc states the real-space error once: about two quanta past each tolerance, from rounding positions (0.71), gaps and bars (0.5 each) (DERIVED). The gap bound holds there against the least height within a few quanta.
+- **Tests.** The supporting plane is defined only at `LowerHull::height`. `TAU` comes from the import. One fixture, `off_axis`, serves both turned arms.
+- **New arm.** `a_vertex_past_a_kept_end_is_measured_to_the_segment` also runs on `off_axis`. It passed first time (MEASURED).
+- **Proof.** fmt and CI clippy are clean. The targeted readers: 973 passed, 0 failed, 18 ignored, with the 27 reduction tests among them. The module changed in comments only, so the full suite was not rerun.
 
 ## Tests and the mutants that kill them (32 Hz × 6)
 

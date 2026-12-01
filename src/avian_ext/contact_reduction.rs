@@ -13,8 +13,7 @@
 //! [`gap_tolerance`] along it: every removed point lies within the first of the kept outline and
 //! no further than the second below the kept surface. The selection reads no closing speed: those
 //! of a rigid motion are affine in position too, so they move no hull. Last step's impulse is read
-//! only as hysteresis: a point that carried load enters at half of each tolerance, so a choice that
-//! sub-tolerance noise decides holds from step to step.
+//! only as hysteresis, the band `Bars` sets.
 //!
 //! The selection runs in integer arithmetic on positions and gaps in [`QUANTUM`]s: every predicate
 //! is exact, and the two rankings that choose among valid outlines (the seeds and the vertex an arc
@@ -28,9 +27,10 @@
 //! inserted and the surface flipped again, until none is. Insertion and lower flips only lower the
 //! surface, so a point once within its tolerance stays within it and leaves its triangle's list of
 //! candidates for good. An outline of two vertices is reduced along its line the same way. The
-//! tolerances hold on the quantum lattice; off it, beside an outline edge straight to within a
-//! quantum, a point is within the gap tolerance of the kept surface's least height a few quanta
-//! about it, since there the height jumps under a sub-quantum move.
+//! tolerances hold exactly on the quantum lattice. In real space each holds to about two quanta
+//! more, from rounding positions (0.71 at most), gaps and bars (0.5 each) (DERIVED); the gap
+//! tolerance against the kept surface's least height within a few quanta of the point, since
+//! beside an outline edge straight to within a quantum that height jumps under a sub-quantum move.
 //!
 //! Not bounded by the law: soft contacts. Each kept point compresses by its share of the load, so
 //! a body on fewer kept points rests deeper than on all of them, and a stack by many gap
@@ -88,10 +88,10 @@ pub const HULL_TOLERANCE: f32 = 0.01;
 
 /// Resolution: metres, in the length unit, 2⁻²⁰ m. The selection's positions and gaps are
 /// integers of this size, so its predicates are exact. The least bar a gap meets, a warm point's
-/// against a kinematic body, is at least g·dt²/(18π²) for a step `dt` (DERIVED: Avian caps contact
-/// frequency at 1.5/(2dt), doubled against a kinematic body), so a quantum is under a tenth of it
-/// at any step over 15 ms. It is about the resolution of an `f32` coordinate 8 m from the world
-/// origin, so it adds no error a world position does not already carry further out.
+/// against a kinematic body, is at least g·dt²/(18π²) for a step `dt` (DERIVED from the stiffness
+/// in `reduce_contacts`' doc), so a quantum is under a tenth of it at any step over 15 ms. It is
+/// about the resolution of an `f32` coordinate 8 m from the world origin, so it adds no error a
+/// world position does not already carry further out.
 pub const QUANTUM: f32 = 1.0 / 1_048_576.0;
 
 /// Positions and gaps within one cluster stay under this many quanta (512 m at [`QUANTUM`]), the
@@ -313,7 +313,7 @@ pub fn reduce_body_pair<T: BorrowMut<PairManifolds>>(
 /// The tolerances in quanta, halved. Resolution: a warm point's bar is half its tolerance, a cold
 /// point's the whole, so a choice that noise decided changes only when the noise moves it by half
 /// a tolerance: among near-coplanar points the first pick falls to micron noise, and the band
-/// holds it from step to step. A removed point stays within the whole tolerance.
+/// holds it from step to step.
 #[derive(Clone, Copy)]
 struct Bars {
     quantum: f64,
@@ -1014,11 +1014,13 @@ impl BorrowMut<PairManifolds> for Taken {
 /// their effects (the manifolds put back, the queue corrections) commit in pair order.
 ///
 /// Each group's gap tolerance follows the soft-contact coefficients its pair solves with: Avian's
-/// `non_dynamic` ones where the two bodies' dominance differs, a kinematic body's counting as above
-/// every dynamic one (`SolverBodyInertia::new`, `ContactConstraint::generate`), its `dynamic` ones
-/// otherwise. Those follow the step: ω = 2π·1.5·min(1/(2dt), 0.25/h), doubled for `non_dynamic`
-/// (`update_contact_softness`), so between dynamic bodies τ_g is 0.11 mm at 64 Hz × 6 and 0.43 mm
-/// at 32 Hz × 6, and a quarter of that against a kinematic body (DERIVED).
+/// `non_dynamic` ones where the two bodies' dominance differs, its `dynamic` ones otherwise
+/// (`ContactConstraint::generate`). Avian ranks a dynamic body by its `Dominance`, 0 when absent,
+/// and any other body above every dynamic one (`prepare_solver_bodies`, `SolverBodyInertia::new`,
+/// in the fork's `src/dynamics/solver/solver_body/`). Those coefficients follow the step:
+/// ω = 2π·1.5·min(1/(2dt), 0.25/h), doubled for `non_dynamic` (`update_contact_softness`), so
+/// between dynamic bodies τ_g is 0.11 mm at 64 Hz × 6 and 0.43 mm at 32 Hz × 6, and a quarter of
+/// that against a kinematic body (DERIVED).
 ///
 /// The queue correction: Avian queued each touching pair's manifold count change against last
 /// step's reduced count. A pair whose count the pass changed has its change folded into that
@@ -1048,9 +1050,6 @@ pub(crate) fn reduce_contacts(
             .ok()
             .filter(|(rigid_body, ..)| !rigid_body.is_static())
             .map(|(rigid_body, threshold, dominance)| {
-                // As Avian reads it: an absent `Dominance` is 0 on a dynamic body, any other body
-                // `i8::MAX + 1` (`prepare_solver_bodies`, `SolverBodyInertia::new`, in the fork's
-                // `src/dynamics/solver/solver_body/`).
                 let dominance = if rigid_body.is_dynamic() {
                     i16::from(dominance.map_or(0, |dominance| dominance.0))
                 } else {
