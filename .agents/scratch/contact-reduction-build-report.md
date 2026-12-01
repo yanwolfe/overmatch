@@ -9,7 +9,8 @@ Lane `lane/agent-a4d6f477dfa267c66` (bay-3), from main 68fc73ce. Brief: `.agents
 - 093e3249: main merged (the 32 Hz step, ec6dceba); see "At 32 Hz"
 - 018d22ce: the report's "At 32 Hz"
 - ea5680ae: the lens fix round; see "Lens fix round"
-- the commit after it: this report's fix-round update
+- a67efb28: this report's fix-round update
+- the commit after it: the twisted tilted arm restored, with its cause; see "The twisted tilted arm"
 
 ## Result
 
@@ -19,15 +20,13 @@ At 32 Hz × 6, on the sixteen-cell legged drop matrix, the reduced body rests on
 
 All five named mutants, and two tolerance mutants, were flipped at 32 Hz and seen red (table below).
 
-Proof at the fix-round commit (all MEASURED):
+Proof at the twisted-tilted-arm commit (all MEASURED):
 - `cargo fmt --all --check`: clean.
 - CI clippy (`--locked --workspace --all-targets --features dev_ui,bitprobe -- -D warnings`): clean.
 - Targeted tests (`avian_ext tests::avian_ debris construction track cost net::ram net::contact_census net::server_stats`): 973 passed, 0 failed, 18 ignored.
 - `tests::avian_contact_reduction`: 27 passed.
 - `check --no-default-features --bin overmatch-server`: finished; its two dead-field warnings are in audio code this lane does not touch.
 - Whole library suite (`scripts/serial-cargo test --lib --features dev_ui,bitprobe`): 2897 passed, 0 failed, 53 ignored.
-
-A module-doc sentence was reworded after the suite (no code), then checked by fmt and clippy.
 
 ## Built against the design
 
@@ -63,7 +62,7 @@ Amendments:
 - **A redundant warm vertex stays.** A warm point inserted ahead of a deeper cold one can end above the hull the cold one completes. Removing it needs 3-to-1 flips, which the design lacks. More points are kept, never fewer (module doc). With equal bars this cannot happen (DERIVED from convexity).
 - **A flip whose quadrilateral is not strictly convex is skipped,** which is conservative in the same way.
 - **Seeds and split rank in whole quanta.** The design scored Douglas–Peucker in reals. Exact real comparison of these scores overflows `i128` (a surd against a rational of 2¹²² magnitude, DERIVED), so the code ranks the floor of each exact distance and ratio in quanta, ties to the lesser identity. The ranking only chooses among valid outlines.
-- **The test checker reads the reducer's lattice.** Fixtures sit on the quantum lattice and the checker is an exact brute-force lower hull in integers. A float checker failed by 0.2 τ_g on a twisted grid: facets through three points 10⁻⁸ m off a line have slopes near 10⁴ (failure MEASURED, cause DERIVED). The tilted-normal arm, which cannot share the reducer's lattice, runs on untwisted grids only (fix round, item 3).
+- **The test checker reads the reducer's lattice.** Fixtures sit on the quantum lattice, and the checker's hull height is exact: by duality, the highest plane under every kept point, over every slope it can peak at, in integers. A float checker failed by 0.2 τ_g on a twisted grid: facets through three points 10⁻⁸ m off a line have slopes near 10⁴ (failure MEASURED, cause DERIVED). The tilted-normal arm cannot share the reducer's lattice. It reads the height at its least within 8 quanta, which is derived in "The twisted tilted arm".
 
 ## Lens fix round
 
@@ -72,7 +71,7 @@ Coordinator message 2, in this bay, commit ea5680ae.
 **Testing.**
 1. `the_kept_set_ignores_tilt_turn_and_closing_speed`: the fixture is now a 5×5 grid 2 m across with one point on the rock's zero line 2τ deeper. A mutant reading one step of closing speed lowers the surface there by half the closing edge's advance: rock · half width · dt / 2 = 1.56 mm at 32 Hz, against τ_g = 0.431 mm (DERIVED, asserted in the test from `SIM_STEP.dt()`). The old fixture hid 0.67 mm at 32 Hz.
 2. `the_gap_tolerance_is_avians_compliance_at_each_pairs_stiffness`: τ by hand from `SolverConfig::contact_frequency_factor` and `SIM_STEP` (g/ω², ω doubled against a kinematic body) equals `gap_tolerance` over Avian's coefficients to 1e-5. A body on a middle leg 3τ/8 longer than its corner legs keeps 5 points on a kinematic base and 4 on a dynamic one, through `reduce_contacts`.
-3. `every_point_lies_within_the_tolerances_of_the_kept_hull` gains an arm on a normal about 22° off +Y, read on the unturned lattice with 5 quanta of slack (DERIVED in `TURNED_SLACK`). It runs on untwisted grids only. On a twisted 12×3 grid it failed by 0.647 mm (MEASURED). That grid's snapped rows are straight only to a quantum, so the two lattices disagree about which kept points lie on the outline, and the lower hull jumps there (DERIVED; the +Y arm passes the same grid). That is a disagreement about the boundary, not about the law.
+3. `every_point_lies_within_the_tolerances_of_the_kept_hull` gains an arm on a normal about 22° off +Y, read on the unturned lattice. In this round it ran on untwisted grids only, because on a twisted 12×3 grid it failed by 0.647 mm (MEASURED). The cause given here then was a guess, and it was wrong about the mechanism: the two outlines agree. "The twisted tilted arm" has the evidence and the restored arm.
 
 **Base truths.**
 
@@ -95,6 +94,37 @@ Coordinator message 2, in this bay, commit ea5680ae.
 - This report's design rows point at the code.
 
 **Parallel work.** An insertion now takes its two buffers and puts them back cleared, so their capacity is kept. Before, `mem::take` dropped a spilled buffer at every insertion. This was the three-line change.
+
+## The twisted tilted arm
+
+Coordinator message 3, in this bay.
+
+The failing case: `Grid { nx: 12, nz: 3, spacing: 0.2, salt: 2, tilt: [0, 0], twist: 0.37, rock: 0 }` at τ_g = 0.4314 mm (452.4 quanta), turned onto (0.309, 0.928, −0.206). A temporary print in `select` and a temporary test reproduced it. Neither was committed.
+
+**Evidence (all MEASURED).**
+- **Frame.** The reducer's (u, v) is `any_orthonormal_pair` of the cluster normal. Against the f64 basis of the f64 normal, u·u₆₄ and v·v₆₄ are 1 + 1.5·10⁻⁸. Its origin is the corner point n35: it has the least identity because Bevy orders entities with the index inverted, which makes it the highest collider. Each reducer position lies within 0.64 quanta (u) and 0.53 quanta (v) of the exact f64 projection of the unturned point. The reducer's frame is the checker's, mirrored and translated.
+- **Gaps.** The integers are identical in both frames: the gap is the penetration, and no turn touches it.
+- **Kept set.** 10 of 36 points: n0, n6, n11, n12, n23, n24, n27, n32, n34, n35. The outline is the same five vertices in both frames: n0, n11, n35, n32, n24.
+- **Reducer's own lattice.** Every point lies within τ_g. The worst is n1, 328.4 quanta below, against τ_g = 452.4.
+- **Checker's lattice.** One point fails: n28, 678.5 quanta (0.647 mm) below.
+
+**The cause: (b), amplified about 10⁴ times.**
+- n28 is the exact midpoint of the kept n24 and n32 on the unturned lattice, because the grid is point-symmetric and its rows snap alike. So it lies exactly on the outline edge n24–n32. The kept n27, at gap −905 quanta, lies 0.143 quanta inside that edge.
+- At a point exactly on an outline edge, the lower hull is the hull of the kept points on that edge. Here that is the chord n24–n32, at 452.5 quanta. n28's gap is −226, so it reads 678.5 below.
+- In the reducer's frame, n28 lies 0.090 quanta inside the edge and n27 lies 0.112 inside. So n28 falls on n27's side of the segment n27–n32, by 0.0003 quanta. The chord there is −724, and n28 lies 498 quanta above the hull.
+- A move of about 0.1 quanta therefore changes the hull's height at n28 by 1176 quanta. The sliver facet n24–n27–n32 rises (565.6 + 905)/0.143 ≈ 1.0·10⁴ quanta of gap per quantum across the edge (DERIVED from the numbers above).
+- **(a) is ruled out** by the frame and gap rows: the same normal, the same gaps, positions within a quantum.
+- **(c) is ruled out** by the reducer's own lattice, where every point is within τ_g.
+- **Derived bounds.** Positions disagree by at most `DRIFT` = 2 quanta: rounding 0.71, plus under one for the f32 turn and frame. MEASURED: 0.64 per axis. Gaps disagree by 0. At one place, no multiple of `QUANTUM` bounds the gap disagreement: it is the gaps' spread over the sliver's width, and rounding can leave a sliver as thin as it likes.
+- **Physical meaning.** For a rigid motion to meet n28 before n27, the gap would have to change by 10⁴ per unit across the edge. That is a near-vertical relative tilt, not the small rigid motion the law assumes.
+
+**What changed.**
+- **Exact height by duality.** The checker's hull height is the most that a plane under every kept point reaches at the place. That is concave and piecewise linear in the plane's slope, so it peaks at one of three kinds of slope: through three kept points, through two and flat along an axis, or flat. All are enumerated in integers. With no shift this is the old exact hull: on this case it reproduces the old readings to the digit (263.500, 678.500, 96.714 …). The facet list and the edge-by-edge line hull are gone.
+- **The tilted arm's shift.** It reads the height at its least within 4·`DRIFT` = 8 quanta (7.6 µm) each way, which is a slope penalty of 8 quanta times the slope's sizes. `assert_within`'s doc derives it: the kept combination the reducer measured a point against moves by DRIFT, the point by DRIFT, and its nearest place in the outline by up to 2·DRIFT more.
+- **Bounds on the tilted arm.** Across: τ_x + 1 + 2·DRIFT = τ_x + 5 quanta, as before. Along: τ_g + 1 quantum, down from τ_g + 5, because the gaps do not move and so need no lattice term. The +Y arm reads exactly, as before.
+- **Coverage.** n28 now reads 549.8 quanta above. Every grid runs on both arms, twisted ones included.
+- **Module doc.** It gains one sentence: the tolerances hold on the quantum lattice. Off it, beside an outline edge straight to within a quantum, a point is within τ_g of the surface's least height a few quanta about it.
+- **Mutants.** The five mutants were rerun against the rewritten checker. Each has the same reds as the table below: closing 2, warm 5, drop 8, outline 8, float 1 (MEASURED).
 
 ## Tests and the mutants that kill them (32 Hz × 6)
 

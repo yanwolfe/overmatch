@@ -27,7 +27,10 @@
 //! of the points inside it lying below the surface past their tolerance, the one furthest past is
 //! inserted and the surface flipped again, until none is. Insertion and lower flips only lower the
 //! surface, so a point once within its tolerance stays within it and leaves its triangle's list of
-//! candidates for good. An outline of two vertices is reduced along its line the same way.
+//! candidates for good. An outline of two vertices is reduced along its line the same way. The
+//! tolerances hold on the quantum lattice; off it, beside an outline edge straight to within a
+//! quantum, a point is within the gap tolerance of the kept surface's least height a few quanta
+//! about it, since there the height jumps under a sub-quantum move.
 //!
 //! Not bounded by the law: soft contacts. Each kept point compresses by its share of the load, so
 //! a body on fewer kept points rests deeper than on all of them, and a stack by many gap

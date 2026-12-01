@@ -157,11 +157,11 @@ fn carrying(mut manifold: ContactManifold, impulse: f32) -> ContactManifold {
 /// quantum.
 const SLACK: f64 = 1.0;
 
-/// Quanta a cluster turned off +Y may exceed its tolerances by, read on the unturned lattice:
-/// [`SLACK`], and the reducer's projection into its own frame, which rounds each position to the
-/// nearest quantum (0.71 at most) after an `f32` turn and an `f32` frame (under a quantum within
-/// 2 m of the origin), so a point and an outline edge's ends each move by under two (DERIVED).
-const TURNED_SLACK: f64 = SLACK + 4.0;
+/// Quanta a point of a cluster turned off +Y lies, in the reducer's frame, from where the unturned
+/// lattice puts it: the reducer rounds each position to the nearest quantum (0.71 at most) after an
+/// `f32` turn and an `f32` frame (under a quantum within 2 m of the origin) (DERIVED). Gaps do not
+/// move.
+const DRIFT: i64 = 2;
 
 /// `length` moved to the nearest point of the quantum lattice.
 fn snap(length: f32) -> f32 {
@@ -196,21 +196,32 @@ fn area(a: Lattice, b: Lattice, c: Lattice) -> i128 {
         - i128::from(b[1] - a[1]) * i128::from(c[0] - a[0])
 }
 
-/// How far `q` lies below the plane through `facet` (counter-clockwise), in quanta, times twice
-/// the facet's area: its corners' gaps less `q`'s, weighted by `q`'s barycentric areas.
-fn below(facet: [Lattice; 3], q: Lattice) -> i128 {
-    let [a, b, c] = facet;
-    let rise = |p: Lattice| i128::from(p[2] - q[2]);
-    rise(a) * area(q, b, c) + rise(b) * area(a, q, c) + rise(c) * area(a, b, q)
+/// A place across the normal, exactly: `x / over` quanta.
+#[derive(Clone, Copy)]
+struct Place {
+    x: [i128; 2],
+    over: i128,
 }
 
-/// A kept set's lower hull, read independently of the reducer and exactly: its outline, and as
-/// facets every counter-clockwise triple of kept points whose plane has all of them on or above
-/// it, never the reducer's own triangulation.
+/// How far `q` lies from the segment from `a` to `b`, in quanta, and the segment's nearest place.
+fn nearest(a: Lattice, b: Lattice, q: Lattice) -> (f64, Place) {
+    let ab = [0, 1].map(|axis| i128::from(b[axis] - a[axis]));
+    let over = (ab[0] * ab[0] + ab[1] * ab[1]).max(1);
+    let along = (i128::from(q[0] - a[0]) * ab[0] + i128::from(q[1] - a[1]) * ab[1]).clamp(0, over);
+    let x = [0, 1].map(|axis| i128::from(a[axis]) * over + along * ab[axis]);
+    let [dx, dz] = [0, 1].map(|axis| x[axis] as f64 / over as f64 - q[axis] as f64);
+    (dx.hypot(dz), Place { x, over })
+}
+
+/// A kept set's lower hull, read independently of the reducer and exactly: its outline, and its
+/// height at a place as the highest there of a plane with every kept point on or above it, never
+/// the reducer's own triangulation.
 struct LowerHull {
     kept: Vec<Lattice>,
     outline: Vec<Lattice>,
-    facets: Vec<[Lattice; 3]>,
+    /// The slopes at which [`LowerHull::height`] can peak, each `[n₀, n₁] / over`: of a plane
+    /// through three kept points, of one through two and flat along an axis, and flat.
+    slopes: Vec<([i128; 2], i128)>,
 }
 
 impl LowerHull {
@@ -233,17 +244,26 @@ impl LowerHull {
         if outline.is_empty() {
             outline = kept.clone();
         }
-        let mut facets = Vec::new();
+        let mut slopes = vec![([0, 0], 1)];
         for (i, &a) in kept.iter().enumerate() {
             for (j, &b) in kept.iter().enumerate().skip(i + 1) {
+                let rise = i128::from(b[2] - a[2]);
+                for axis in 0..2 {
+                    let run = i128::from(b[axis] - a[axis]);
+                    if run != 0 {
+                        let mut n = [0, 0];
+                        n[axis] = rise * run.signum();
+                        slopes.push((n, run.abs()));
+                    }
+                }
                 for &c in &kept[j + 1..] {
-                    let facet = match area(a, b, c).cmp(&0) {
-                        core::cmp::Ordering::Greater => [a, b, c],
-                        core::cmp::Ordering::Less => [a, c, b],
-                        core::cmp::Ordering::Equal => continue,
-                    };
-                    if kept.iter().all(|&q| below(facet, q) <= 0) {
-                        facets.push(facet);
+                    let det = area(a, b, c);
+                    if det != 0 {
+                        let [rb, rc] = [b, c].map(|p| i128::from(p[2] - a[2]));
+                        let [db, dc] =
+                            [b, c].map(|p| [0, 1].map(|axis| i128::from(p[axis] - a[axis])));
+                        let n = [rb * dc[1] - rc * db[1], db[0] * rc - dc[0] * rb];
+                        slopes.push((n.map(|n| n * det.signum()), det.abs()));
                     }
                 }
             }
@@ -251,85 +271,79 @@ impl LowerHull {
         Self {
             kept,
             outline,
-            facets,
+            slopes,
         }
     }
 
     /// How far `q` lies outside the kept outline, and below the kept lower hull at the outline's
-    /// nearest point, both in quanta.
-    fn measure(&self, q: Lattice) -> (f64, f64) {
+    /// nearest place, read at its least within `shift` quanta each way; both in quanta.
+    fn measure(&self, q: Lattice, shift: i64) -> (f64, f64) {
         let n = self.outline.len();
-        if n >= 3 && (0..n).all(|k| area(self.outline[k], self.outline[(k + 1) % n], q) >= 0) {
-            let under = self
-                .facets
-                .iter()
-                .map(|&facet| below(facet, q) as f64 / area(facet[0], facet[1], facet[2]) as f64)
-                .fold(f64::MIN, f64::max);
-            return (0.0, under);
-        }
-        (0..n)
-            .map(|k| self.along_edge(self.outline[k], self.outline[(k + 1) % n], q))
-            .min_by(|x, y| x.0.total_cmp(&y.0))
-            .expect("a kept set holds a point")
+        let edge = |k: usize| (self.outline[k], self.outline[(k + 1) % n]);
+        let (across, at) = if n >= 3
+            && (0..n).all(|k| {
+                let (a, b) = edge(k);
+                area(a, b, q) >= 0
+            }) {
+            let x = [q[0], q[1]].map(i128::from);
+            (0.0, Place { x, over: 1 })
+        } else {
+            (0..n)
+                .map(|k| {
+                    let (a, b) = edge(k);
+                    nearest(a, b, q)
+                })
+                .min_by(|x, y| x.0.total_cmp(&y.0))
+                .expect("a kept set holds a point")
+        };
+        (across, self.height(at, shift) - q[2] as f64)
     }
 
-    /// `q` against the outline edge from `a` to `b`: how far it lies from the edge, and how far
-    /// below the lower hull of the kept points on the edge at the edge's nearest point.
-    fn along_edge(&self, a: Lattice, b: Lattice, q: Lattice) -> (f64, f64) {
-        let place = |p: Lattice| {
-            i128::from(p[0] - a[0]) * i128::from(b[0] - a[0])
-                + i128::from(p[1] - a[1]) * i128::from(b[1] - a[1])
-        };
-        let length_squared = place(b);
-        let on: Vec<(i128, i128)> = self
-            .kept
+    /// The hull's least height within `shift` quanta each way of `at`, a place in the outline: by
+    /// duality, the most that a plane with every kept point on or above it reaches at `at`, less
+    /// `shift` times the sizes of its two slopes. That is concave and piecewise linear in the
+    /// slope, so it peaks at one of [`LowerHull::slopes`].
+    fn height(&self, at: Place, shift: i64) -> f64 {
+        self.slopes
             .iter()
-            .filter(|&&p| area(a, b, p) == 0 && (0..=length_squared).contains(&place(p)))
-            .map(|&p| (place(p), i128::from(p[2])))
-            .collect();
-        let at = place(q).clamp(0, length_squared);
-        let t = if length_squared == 0 {
-            0.0
-        } else {
-            at as f64 / length_squared as f64
-        };
-        let nearest = [0, 1].map(|axis| a[axis] as f64 + t * (b[axis] - a[axis]) as f64);
-        let across = (nearest[0] - q[0] as f64).hypot(nearest[1] - q[1] as f64);
-        // The highest line through two of them with all of them on or above it.
-        let mut hull = if on.len() == 1 {
-            on[0].1 as f64
-        } else {
-            f64::MIN
-        };
-        for (i, &(s0, g0)) in on.iter().enumerate() {
-            for &(s1, g1) in &on[i + 1..] {
-                let ((s0, g0), (s1, g1)) = if s0 < s1 {
-                    ((s0, g0), (s1, g1))
-                } else {
-                    ((s1, g1), (s0, g0))
-                };
-                if on
+            .map(|&(n, over)| {
+                // The plane at `at`, times `scale`: its lowest through any kept point.
+                let scale = over * at.over;
+                let lowest = self
+                    .kept
                     .iter()
-                    .all(|&(s, g)| (g - g0) * (s1 - s0) >= (g1 - g0) * (s - s0))
-                {
-                    let line = g0 as f64 + (g1 - g0) as f64 * (at - s0) as f64 / (s1 - s0) as f64;
-                    hull = hull.max(line);
-                }
-            }
-        }
-        (across, hull - q[2] as f64)
+                    .map(|&p| {
+                        let run = |axis: usize| at.x[axis] - i128::from(p[axis]) * at.over;
+                        i128::from(p[2]) * scale + n[0] * run(0) + n[1] * run(1)
+                    })
+                    .min()
+                    .expect("a kept set holds a point");
+                let tilt = i128::from(shift) * (n[0].abs() + n[1].abs()) * at.over;
+                (lowest - tilt) as f64 / scale as f64
+            })
+            .fold(f64::MIN, f64::max)
     }
 }
 
 /// Asserts the law's bound over `pairs`, made by [`lone_pairs_along`] from `all` (normal +Y) or
 /// from a turned copy and reduced: every point lies within [`HULL_TOLERANCE`] of the kept outline
-/// and no further than `along` below the kept lower hull at the outline's nearest point, read on
-/// `all`'s lattice, give or take `slack` quanta.
+/// and no further than `along` below the kept lower hull at the outline's nearest place, read on
+/// `all`'s lattice, give or take [`SLACK`].
+///
+/// A turned copy reaches the reducer up to `drift` quanta off that lattice, gaps unmoved. Across,
+/// a point and the chord the reducer measured it from each move by `drift`. Along, the hull's
+/// height is not continuous in the kept positions: at an outline edge with a kept point a fraction
+/// of a quantum inside it, the height is the edge's chord, and that fraction inward it falls to
+/// the point's gap, so a sub-quantum move can shift it by the gaps' whole spread. So the height is
+/// read at its least within `4 * drift` each way: the combination of kept points the reducer
+/// holds a point within `along` of moves by `drift`, the point by `drift`, and the point's nearest
+/// place in the outline by up to `2 * drift` more (DERIVED, for outline edges far longer than the
+/// across tolerance).
 fn assert_within(
     all: &[ContactPoint],
     pairs: &[PairManifolds],
     along: f32,
-    slack: f64,
+    drift: i64,
     case: &str,
 ) {
     // Point `n`'s pair is the one of collider `n + 1`; reduction reorders the pairs.
@@ -346,15 +360,15 @@ fn assert_within(
     );
     let quantum = f64::from(QUANTUM);
     for point in all {
-        let (across, under) = hull.measure(lattice(point));
+        let (across, under) = hull.measure(lattice(point), 4 * drift);
         assert!(
-            across <= f64::from(HULL_TOLERANCE) / quantum + slack,
+            across <= f64::from(HULL_TOLERANCE) / quantum + SLACK + 2.0 * drift as f64,
             "{case}: {} lies {} m outside the kept outline",
             point.point,
             across * quantum
         );
         assert!(
-            under <= f64::from(along) / quantum + slack,
+            under <= f64::from(along) / quantum + SLACK,
             "{case}: {} lies {} m below the kept hull",
             point.point,
             under * quantum
@@ -411,9 +425,9 @@ impl Grid {
 /// Whatever a cluster's shape, tilt, turn, warm set and rocking, every point lies within
 /// [`HULL_TOLERANCE`] of the kept outline and within the gap tolerance below the kept lower hull,
 /// read independently of the reducer; at zero gravity, below it by no more than rounding. The grid
-/// of one row reduces along its line. Each untwisted grid is also reduced turned onto a normal off
-/// every axis (fixture), which puts the reducer's projection into its own frame and its rounding
-/// under the checker, read on the unturned lattice. Who relies on it: a pile on reduced pairs rests
+/// of one row reduces along its line. Each grid is also reduced turned onto a normal off every axis
+/// (fixture), which puts the reducer's projection into its own frame and its rounding under the
+/// checker, read on the unturned lattice. Who relies on it: a pile on reduced pairs rests
 /// where it would on all of them, to within what the solver resolves. A mutant dropping a
 /// lower-hull vertex, keeping only the outline, or building the hull on gaps advanced by their
 /// closing speed breaks it.
@@ -439,17 +453,7 @@ fn every_point_lies_within_the_tolerances_of_the_kept_hull() {
                                 rock,
                             };
                             let all = grid.points(tolerance);
-                            // An untwisted grid's rows are exactly straight on the lattice, so the
-                            // checker's outline holds every kept point the reducer's rounding put
-                            // on it. A twisted grid's snapped rows are straight only to a quantum,
-                            // where the lower hull jumps under a quantum's move: there the two
-                            // lattices may disagree about the boundary, not about the law.
-                            let arms: &[(Vec3, f64)] = if twist == 0.0 {
-                                &[(Vec3::Y, SLACK), (tilted, TURNED_SLACK)]
-                            } else {
-                                &[(Vec3::Y, SLACK)]
-                            };
-                            for &(normal, slack) in arms {
+                            for (normal, drift) in [(Vec3::Y, 0), (tilted, DRIFT)] {
                                 let turn = Quat::from_rotation_arc(Vec3::Y, normal);
                                 let turned: Vec<ContactPoint> = all
                                     .iter()
@@ -464,7 +468,7 @@ fn every_point_lies_within_the_tolerances_of_the_kept_hull() {
                                     &all,
                                     &pairs,
                                     tolerance,
-                                    slack,
+                                    drift,
                                     &format!("{grid:?} along {normal} at {tolerance} m"),
                                 );
                             }
@@ -535,10 +539,10 @@ fn the_kept_set_ignores_tilt_turn_and_closing_speed() {
 
 /// Exact predicates make a tie exact: on a tilted seam whose points are coplanar, two equal dimples
 /// tie and the one of lesser identity is kept, in every frame. Fixture: a 5×5 grid on the quantum
-/// lattice at about 0.3 m, tilted by whole quanta per step, so its points are exactly coplanar while
-/// their products are not round in floating point; two interior points a diagonal step apart, 1.5τ
-/// deeper; whichever goes in first leaves the other 0.75τ below the surface, so one is kept.
-/// Turned by quarter turns and mirrored, all exact, which moves the triangle each dimple is
+/// lattice at about 0.3 m, tilted by whole quanta per step, so its points are exactly coplanar
+/// while their products are not round in floating point; two interior points a diagonal step
+/// apart, 1.5τ deeper; whichever goes in first leaves the other 0.75τ below the surface, so one is
+/// kept. Turned by quarter turns and mirrored, all exact, which moves the triangle each dimple is
 /// measured in, the pair keeps the same points. Who relies on it: warm-start continuity, as above;
 /// a selection that rounding decides moves with the bodies' pose. A mutant with floating-point
 /// predicates breaks it.
