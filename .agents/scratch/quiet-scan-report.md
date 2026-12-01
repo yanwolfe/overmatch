@@ -28,9 +28,11 @@ The owners' bodies (`Forces` with `RigidBody`) are read and pushed only through 
   `Live` 400 B, `Assessed` 24 B.
 - DERIVED: the boxed `Breakage` was 424 − 400 + 8 = 32 B, so each owner's row is 392 B larger
   (424 − 32).
-- Where the larger row is paid: every archetype move copies it. By the review's reading of the code
-  (not counted here), a freeze moves a piece's row four times and each sleep or wake moves it once.
-  This cost is unpriced on the host.
+- Where the larger row is paid: every archetype move copies it. The row moves on every sleep, wake,
+  freeze and thaw, and this is unpriced on the host.
+  - A sleep or a wake moves the row twice: once for `Sleeping`, then once for `SolverBodyIndex`,
+    which the observers in the vendored `solver_body/plugin.rs` remove or add. Read in source.
+  - Freezes and thaws were not counted.
 
 ## All-owner passes in `apply_deposits` and their fate
 
@@ -55,38 +57,49 @@ The other systems in the phase's bracket are untouched.
 
 Method:
 
-- Unmodified main (99de116b0) against the lane at the first commit, both built `dev
-  --features dev_ui,bitprobe`.
+- Unmodified main (99de116b0) against the lane, all built `dev --features dev_ui,bitprobe`.
 - Rows were paired by tick, and every field except timings (`*_us`, `dt_s`, `elapsed_s`,
   `phases_*`, `stages_cpu_us`) was compared.
+- Main's rows were taken once and reused for every comparison.
 
-| Drive | main rows | lane rows | compared | rows that differ | the field that differs |
-|---|---|---|---|---|---|
-| `e1-fell-6.json` | 4,456 | 4,372 | 4,372 | 2,327 | `work.process_cpu_reads`: −2 |
-| `house-and-hall.json` | 2,006 | 1,973 | 1,973 | 1,460 | `work.process_cpu_reads`: −2 |
+| Drive | Lane commit | main rows | lane rows | compared | rows that differ | the field that differs |
+|---|---|---|---|---|---|---|
+| `e1-fell-6.json` | 7beca98c0 (tip) | 4,456 | 3,855 | 3,855 | 2,327 | `work.process_cpu_reads`: −2 |
+| `house-and-hall.json` | 7beca98c0 (tip), second run | 2,006 | 1,945 | 1,945 | 1,432 | `work.process_cpu_reads`: −2 |
+| `e1-fell-6.json` | dbb9756fb | 4,456 | 4,372 | 4,372 | 2,327 | `work.process_cpu_reads`: −2 |
+| `house-and-hall.json` | dbb9756fb | 2,006 | 1,973 | 1,973 | 1,460 | `work.process_cpu_reads`: −2 |
 
-All counts are MEASURED. **Every other non-timing field is equal on every compared row.**
+All counts are MEASURED. **On every compared row of these four runs, every other non-timing field
+is equal.**
 
 - **`process_cpu_reads`** is an instrument count. The differing rows are exactly the ticks that are
   not quiet (2,327 on e1 in the oracle run, MEASURED). On those ticks the deleted frame map's
   `Intake` bracket no longer reads the process clock twice.
+- **The tip's first house-and-hall run** compared 1,986 rows, and 1,513 differed.
+  - Besides `process_cpu_reads`, 40 rows differed in startup fields (`colliders_added` at tick 1, a
+    tank's belt samples at ticks 42 to 51, broad-phase pair counts), all within ticks 1 to 150.
+  - The tip's second run differs from its first on exactly those 40 rows, with the same binary.
+  - So this is connection-time variance between runs, not the change. Every row after tick 150 was
+    equal (MEASURED).
 - **End-of-run targets.**
   - On e1 they are equal.
-  - On house-and-hall the runs stop at different ticks. Main's stats line at the lane's final tick
-    (1,973) reads `house_0046` 45 awake and 258 frozen, the same as the lane's final line. Main's own
-    final line (tick 2,006) reads 43 and 260 (MEASURED).
+  - On house-and-hall the runs stop at different ticks. For the dbb9756fb run, main's stats line at
+    that run's final tick (1,973) reads `house_0046` 45 awake and 258 frozen, the same as the lane's.
+  - For the tip run, main has no stats line at tick 1,945, so no comparison is shown.
 - **The assert build** against main on e1: 4,456 rows compared, the same single field differing
   (MEASURED).
-- **What neither drive exercises:** rays or blasts, so `owner_geometry`'s frames and the turning of
-  field blows into world terms go unexercised. The one deposit tick on e1 built its 6 frames in
+- **What no drive exercises:** rays or blasts, so `owner_geometry`'s frames and the turning of field
+  blows into world terms go unexercised. The one deposit tick on e1 built its 6 frames in
   `take_lines`.
   - Equality there rests on reading: the same expressions over the same pose, which nothing moves
     between the top of the system and the law run.
   - The construction unit tests that deposit rays and blasts pass unchanged.
-
-The review round changes no result. The law run now takes the spin from `group_spin` instead of
-computing a rigid field whose velocity and centre it never read, and that spin is bit-equal by the
-same pose. The drives were not repeated after it.
+- **The motion's velocity and centre on the parent commit** (b5cc56021). `evaluate_owner` read only
+  `motion.spin`, passing it to `construction_spin`.
+  - `ReleasedMotion::velocity` and `ReleasedMotion::centre`, as `owner_motion` built them, were read
+    by nothing.
+  - `PendingSplit::prepare` does read a `ReleasedMotion`'s velocity and centre, but `split_groups`
+    builds that one from the parent body's own components.
 
 ### The temporary oracle
 
@@ -167,8 +180,8 @@ and the rubble-climb probes are `#[ignore]` beds; they compile under `--all-targ
 - **Quiet windows.** `construction_ecs_us` per frozen piece was 0.175 µs (MEASURED,
   `capacity-runs-2026-12-01.md`) and should fall. No number is predicted, because this Mac is not
   the host.
-- **Ticks that freeze, thaw or spawn pieces.** The larger row is paid at each archetype move, so
-  read the phase that holds the command flush on those ticks.
+- **Ticks where pieces spawn, sleep, wake, freeze or thaw.** The larger row is paid at each
+  archetype move, so read the phase that holds the command flush on those ticks.
 - **Ticks that are not quiet.**
   - `intake_us` no longer holds the frame map;
   - `process_cpu_reads` drops by 2.
@@ -184,6 +197,11 @@ and the rubble-climb probes are `#[ignore]` beds; they compile under `--all-targ
   Unpriced.
 - **Server check warnings.** Two dead-code warnings in `tank::model` (`Weapon::report_clips` and
   `EngineSound`'s fields).
+- **Stale citation, for the lane that builds that design.**
+  `.agents/scratch/structure-beside-step-design-2026-12-02.md` names `owner_motion`, which this lane
+  deleted. It does so in three places: its stage table's `LawSet` row, the paragraph on the placed
+  owner's row, and its list of what the law run reads. The law run now reads `group_spin`, or a zero
+  spin for a placed owner.
 - **Backlog rows.** destruction-02, -04, -05, -07, -10, -11, -14, -16, -17, -26, -28, -35, -42, -47
   and -49 name files this lane edits. They are left, because the lane promises no behaviour change.
   destruction-14 still holds for the inline `Live`.
