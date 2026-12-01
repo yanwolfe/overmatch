@@ -710,11 +710,6 @@ mod assessed {
         pub(crate) fn spin_changed(&self, spin: Vec3) -> bool {
             self.spin != spin
         }
-
-        #[cfg(test)]
-        pub(crate) fn shared(&self) -> &Arc<Assessment> {
-            &self.shared
-        }
     }
 
     impl Default for Assessed {
@@ -742,7 +737,8 @@ pub(crate) struct Breakage {
     pub(crate) kind: Arc<ConstructionKind>,
     /// Stable source identity, shared by placed matter and every group it releases.
     pub(crate) construction: u16,
-    /// Inline in the owner's row: [`apply_deposits`] reads its assessment every tick.
+    /// Inline in the owner's row, so [`apply_deposits`] reads its assessment every tick through no
+    /// pointer; the price is a larger row, moved with every archetype change.
     pub(crate) live: Live,
     /// The body's origin in the construction frame; zero for a placed construction.
     origin: Vec3,
@@ -993,16 +989,6 @@ pub(crate) struct ReleasedMotion {
     pub(crate) centre: Vec3,
 }
 
-impl ReleasedMotion {
-    pub(crate) fn at_rest(centre: Vec3) -> Self {
-        Self {
-            velocity: Vec3::ZERO,
-            spin: Vec3::ZERO,
-            centre,
-        }
-    }
-}
-
 /// AUTHORITY: a charge set off at `at` (world), its blast fed to the blast field at the next
 /// deposits, as a burst's is.
 #[derive(Event, Debug, Clone, Copy)]
@@ -1118,7 +1104,6 @@ impl Frame {
         }
     }
 
-    /// The frame of `breakage`'s owner at its solver `pose`.
     fn of(breakage: &Breakage, pose: (&Position, &Rotation)) -> Self {
         Self::new(&breakage.physics_frame(pose), breakage.kind.bounds())
     }
@@ -1205,8 +1190,7 @@ struct DepositParam<'w, 's> {
     stages: Option<Res<'w, Stages>>,
     queue: ResMut<'w, Queue>,
     volumes: Colliders<'w, 's>,
-    /// Every owner and its body: a moving group's is read ([`owner_motion`]) and pushed here, never
-    /// through [`Self::bodies`].
+    /// Every owner, with its body: a moving group's is read and pushed here.
     constructions: Query<
         'w,
         's,
@@ -1215,7 +1199,7 @@ struct DepositParam<'w, 's> {
             (&'static Position, &'static Rotation),
             &'static mut Breakage,
             Option<&'static Piece>,
-            Option<Forces>,
+            Option<(Forces, &'static RigidBody)>,
         ),
     >,
     clock: Option<Res<'w, ShotClock>>,
@@ -1228,9 +1212,9 @@ struct DepositParam<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     chunk_entities: ChunkChildren<'w, 's>,
     aabbs: Query<'w, 's, &'static ColliderAabb>,
-    /// The bodies of everything but the owners: a blast's rays push them ([`moving_near`]).
+    /// Every body but the owners', which [`Self::constructions`] holds: a blast's rays push them
+    /// ([`moving_near`]).
     bodies: Query<'w, 's, (Forces, &'static RigidBody), Without<Breakage>>,
-    centres: Query<'w, 's, &'static avian3d::prelude::ComputedCenterOfMass>,
     /// Every push here on a body that may be frozen reports to the thaw.
     loads: crate::debris::freeze::Loads<'w, 's>,
 }
@@ -1268,34 +1252,11 @@ fn moving_near(p: &DepositParam, origin: Vec3, reach: f32) -> Vec<Entity> {
     near
 }
 
-/// The rigid field of the owner at `root`, whose body is `body`, in world terms, its construction
-/// frame at `origin`: a moving group's body's; a placed construction's is at rest, so its groups
-/// come loose at rest.
-fn owner_motion(
-    body: Option<&impl ReadRigidBodyForces>,
-    centres: &Query<&avian3d::prelude::ComputedCenterOfMass>,
-    root: Entity,
-    origin: Vec3,
-    moving: bool,
-) -> ReleasedMotion {
-    if !moving {
-        return ReleasedMotion::at_rest(origin);
-    }
-    let body = body.expect("a moving chunk group is a physics body");
-    let centre = centres
-        .get(root)
-        .expect("a physics body has its computed COM");
-    ReleasedMotion {
-        velocity: body.linear_velocity(),
-        spin: body.angular_velocity(),
-        centre: body.position() + body.rotation() * centre.0,
-    }
-}
-
-/// The spin `run_laws` reads of a world `spin`, in its construction frame turned by `rotation`
-/// (rad/s).
-fn construction_spin(spin: Vec3, rotation: Quat) -> Vec3 {
-    rotation.inverse() * spin
+/// A moving group's spin in its construction frame, rad/s. The laws run at it and the scan in
+/// [`apply_deposits`] compares it with the spin they last ran at, so both read it here, bit-equal.
+fn group_spin(body: Option<&(impl ReadRigidBodyForces, &RigidBody)>, rotation: &Rotation) -> Vec3 {
+    let (body, _) = body.expect("a moving chunk group is a physics body");
+    rotation.0.inverse() * body.angular_velocity()
 }
 
 /// The field loads whose blow moves a moving group's body once the laws have run on `state`: a
@@ -1509,8 +1470,8 @@ struct OwnerInputs<'a> {
     pool: &'a TaskPool,
     reusable: &'a ReusableColliders,
     taken: &'a Taken,
-    /// The owner body's rigid field in world terms; placed matter is at rest.
-    motion: ReleasedMotion,
+    /// The owner's spin in its construction frame, rad/s ([`group_spin`]); placed matter is at rest.
+    spin: Vec3,
     tick: u32,
     step: f32,
 }
@@ -1526,11 +1487,10 @@ fn evaluate_owner(
         pool,
         reusable,
         taken,
-        motion,
+        spin,
         tick,
         step,
     } = inputs;
-    let spin = construction_spin(motion.spin, construction_pose.rotation);
     let kind = breakage.kind.clone();
     let construction = breakage.construction;
     let live = &mut breakage.live;
@@ -1627,22 +1587,16 @@ fn evaluate_owner(
 /// AUTHORITY: run the tick's deposits through the laws (module doc), record every change and spawn
 /// a body per loose group.
 fn apply_deposits(mut p: DepositParam) {
-    // The owners whose laws run without a deposit, read from their rows alone: an assessment that
-    // needs a tick, or a moving group whose spin in its frame is not the spin its laws last ran at.
-    // Intake pushes no owner ([`DepositParam::bodies`]), so the set holds through it.
+    // The owners whose laws run without a deposit, read from their rows alone, serially: a visit
+    // reads the row's need and, for a moving group, its rotation and angular velocity. Intake
+    // pushes no owner ([`DepositParam::bodies`]), so the set holds through it.
     let mut taken: BTreeMap<Entity, Taken> = p
         .constructions
         .iter()
         .filter(|(_, (_, rotation), breakage, piece, body)| {
             let assessment = &breakage.live.assessment;
             assessment.needs_tick()
-                || (piece.is_some()
-                    && assessment.spin_changed(construction_spin(
-                        body.as_ref()
-                            .expect("a moving chunk group is a physics body")
-                            .angular_velocity(),
-                        rotation.0,
-                    )))
+                || (piece.is_some() && assessment.spin_changed(group_spin(body.as_ref(), rotation)))
         })
         .map(|(root, ..)| (root, Taken::default()))
         .collect();
@@ -1703,7 +1657,6 @@ fn apply_deposits(mut p: DepositParam) {
             let mut effects = bevy::utils::Parallel::<Vec<OwnerEffects>>::default();
             let children = &p.children;
             let chunk_entities = &p.chunk_entities;
-            let centres = &p.centres;
             let stages = p.stages.as_deref();
             // One owner per task: an owner's laws scale with the chunks its loads reach, from one
             // to hundreds, so contiguous batches of owners cannot balance them.
@@ -1716,13 +1669,10 @@ fn apply_deposits(mut p: DepositParam) {
                     );
                     let taken = &batch[&root];
                     let construction = breakage.physics_frame(transform);
-                    let motion = owner_motion(
-                        body.as_ref(),
-                        centres,
-                        root,
-                        construction.translation,
-                        piece.is_some(),
-                    );
+                    let spin = match piece {
+                        Some(_) => group_spin(body.as_ref(), transform.1),
+                        None => Vec3::ZERO,
+                    };
                     let reusable = match piece {
                         // Moving owners transfer their colliders in split_groups; their laws
                         // prepare no departure that would read these.
@@ -1740,7 +1690,7 @@ fn apply_deposits(mut p: DepositParam) {
                                 pool: ComputeTaskPool::get(),
                                 reusable: &reusable,
                                 taken,
-                                motion,
+                                spin,
                                 tick,
                                 step,
                             },
@@ -1772,7 +1722,7 @@ fn apply_deposits(mut p: DepositParam) {
                         .constructions
                         .get_mut(effect.root)
                         .expect("an owner whose laws ran this tick is still live");
-                    let mut body = body.expect("a moving chunk group is a physics body");
+                    let (mut body, _) = body.expect("a moving chunk group is a physics body");
                     for (impulse, at) in effect.fields {
                         body.apply_linear_impulse_at_point(impulse, at);
                     }

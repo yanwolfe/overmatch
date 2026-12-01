@@ -3864,11 +3864,7 @@ fn owner_laws_and_prepared_groups_do_not_depend_on_worker_assignment() {
                                 reusable: &ReusableColliders::Standing(BTreeMap::new()),
                                 taken,
                                 // Fixture spin, 4 rad/s about the construction's Z.
-                                motion: ReleasedMotion {
-                                    velocity: Vec3::ZERO,
-                                    spin: pose.rotation * Vec3::Z * 4.0,
-                                    centre: Vec3::ZERO,
-                                },
+                                spin: Vec3::Z * 4.0,
                                 tick: 1,
                             },
                         );
@@ -4278,10 +4274,7 @@ fn owners_share_initial_equilibrium_until_their_first_changed_load() {
     let kind = column_construction();
     let mut first = Live::new(&kind);
     let second = Live::new(&kind);
-    assert!(Arc::ptr_eq(
-        first.assessment.shared(),
-        second.assessment.shared()
-    ));
+    assert!(std::ptr::eq(&*first.assessment, &*second.assessment));
     assert!(
         !first.assessment.needs_tick(),
         "the supported column is at rest"
@@ -4305,11 +4298,8 @@ fn owners_share_initial_equilibrium_until_their_first_changed_load() {
         Vec3::ZERO,
         STEP,
     );
-    assert!(!Arc::ptr_eq(
-        first.assessment.shared(),
-        second.assessment.shared()
-    ));
-    assert!(Arc::ptr_eq(second.assessment.shared(), &kind.equilibrium));
+    assert!(!std::ptr::eq(&*first.assessment, &*second.assessment));
+    assert!(std::ptr::eq(&*second.assessment, &*kind.equilibrium));
     assert!(!second.assessment.needs_tick());
 }
 
@@ -4317,13 +4307,13 @@ fn owners_share_initial_equilibrium_until_their_first_changed_load() {
 /// exactly when they need a tick, or when a moving group's spin in its own frame is not the spin
 /// they last ran at; a frozen group's too. The structure check relies on the first (a turning
 /// group's loads follow its spin) and settled rubble's tick on the second (nothing reruns at
-/// rest). Mutants: the need or the spin not refreshed by a law run, the spin read in the world
-/// frame, a frozen group skipped. Fixture spin and turn.
+/// rest). Mutants: the need unset, unread or not refreshed by a law run, the spin not stored, the
+/// spin read in the world frame, a frozen group skipped. Fixture spin and turn.
 #[test]
 fn the_deposits_scan_runs_exactly_the_laws_an_owner_needs() {
     use bevy::ecs::system::RunSystemOnce;
     let kind = column_construction();
-    let (mut app, _) = composed_kind(false, &kind);
+    let (mut app, column) = composed_kind(false, &kind);
     app.world_mut().init_resource::<Stages>();
     let structure = &Live::new(&kind).structure;
     let free = (0..structure.chunks.len())
@@ -4343,14 +4333,18 @@ fn the_deposits_scan_runs_exactly_the_laws_an_owner_needs() {
         .query_filtered::<Entity, With<Piece>>()
         .single(app.world())
         .expect("one piece");
-    // The group's first tick builds its assessment; the column stands at rest.
-    app.update();
-    app.update();
-    let assessed = |app: &mut App| {
-        app.world().resource::<Stages>().take_counts();
-        app.world_mut().run_system_once(apply_deposits).unwrap();
+    let counted = |app: &App| {
         app.world().resource::<Stages>().take_counts().values[Work::AssessedOwners as usize]
     };
+    let assessed = |app: &mut App| {
+        counted(app);
+        app.world_mut().run_system_once(apply_deposits).unwrap();
+        counted(app)
+    };
+    counted(&app);
+    app.update();
+    app.update();
+    assert_eq!(counted(&app), 1, "a new group's assessment, built once");
     assert_eq!(assessed(&mut app), 0, "every owner rests");
     app.world_mut()
         .entity_mut(piece)
@@ -4362,13 +4356,27 @@ fn the_deposits_scan_runs_exactly_the_laws_an_owner_needs() {
         .entity_mut(piece)
         .insert(Rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)));
     assert_eq!(assessed(&mut app), 1, "a spin read in the group's frame");
-    // A freeze zeroes a group's velocity.
+    assert_eq!(
+        assessed(&mut app),
+        0,
+        "the spin they ran at, in the group's frame"
+    );
+    // A freeze makes a group static and zeroes its velocity.
     app.world_mut().entity_mut(piece).insert((
-        crate::debris::freeze::Frozen::fixture(),
+        RigidBody::Static,
+        LinearVelocity::ZERO,
         AngularVelocity::ZERO,
+        crate::debris::freeze::Frozen::fixture(),
     ));
     assert_eq!(assessed(&mut app), 1, "a frozen group's zeroed spin");
     assert_eq!(assessed(&mut app), 0, "a frozen group at rest");
+    // A ledger reset leaves a standing owner's assessment to rebuild.
+    let mut standing = app
+        .world_mut()
+        .get_mut::<Breakage>(column)
+        .expect("the column");
+    standing.live.reset();
+    assert_eq!(assessed(&mut app), 1, "a standing owner's need");
 }
 
 /// Fixture: a column scaled uniformly, with geometry, mass and joint areas kept consistent.
