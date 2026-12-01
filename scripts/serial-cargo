@@ -7,7 +7,9 @@
 # 2026-10-24) on a 16 GB box, and two builds at once each run slower than alone. Callers queue on
 # one `lockf` lock file and the next starts the moment the holder exits. Inside the lock, a rustc
 # started without this script (a build in the owner's terminal) is waited out first; a game left
-# running under `cargo run` holds no rustc and does not block.
+# running under `cargo run` holds no rustc and does not block. Then, while the kernel reports
+# critical memory pressure (work outside this queue can cause it with no rustc to wait for), cargo
+# waits for it to fall. Warning only logs: nothing yet shows how often builds start under it.
 #
 # In a linked worktree with no target/, the first caller warms it from the main checkout
 # (`scripts/disk/warm-target.sh`) inside the lock, so the clone never copies a build in flight.
@@ -16,7 +18,8 @@
 # edit loop shares one build of the crate. scripts/build-lock owns the lock and its wait timeout.
 #
 # Each run appends one line to ~/.cache/overmatch/cargo-queue.tsv: queued, started and finished
-# epoch seconds, exit status, worktree, cargo arguments. Started minus queued is the queue wait.
+# epoch seconds, exit status, worktree, cargo arguments, memory pressure level read as cargo started
+# (`read_pressure`). Started minus queued is the queue wait.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -28,7 +31,23 @@ if [[ "${1:-}" == "--holding-lock" ]]; then
         "$(git rev-parse --path-format=absolute --git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]]; then
     (cd "$top" && "$here/disk/warm-target.sh")
   fi
-  while pgrep -f '^[^ ]*rustc( |$)' >/dev/null; do sleep 2; done
+  # Resolution: how soon a wait in the lock sees its condition clear. It delays a start by at most
+  # 2 s against a median cargo run of 32 s (DERIVED: the 13,109 runs in this machine's queue log,
+  # 2026-11-02 to 2026-12-02), and a poll costs one process spawn.
+  poll_s=2
+  while pgrep -f '^[^ ]*rustc( |$)' >/dev/null; do sleep "$poll_s"; done
+  # xnu's sysctl_memorystatus_vm_pressure_level returns libdispatch's levels
+  # (DISPATCH_MEMORYPRESSURE_* in <dispatch/source.h>): 1 normal, 2 warning, 4 critical. A failed
+  # read or another value stops before cargo. The script runs only on macOS (build-lock's
+  # /usr/bin/lockf), where the key exists.
+  read_pressure() {
+    level=$(sysctl -n kern.memorystatus_vm_pressure_level) && [[ $level =~ ^[124]$ ]] && return
+    echo "serial-cargo: \`sysctl -n kern.memorystatus_vm_pressure_level\` failed or printed '$level', not 1, 2 or 4; cargo did not start" >&2
+    exit 1
+  }
+  read_pressure
+  [[ $level != 4 ]] || echo "serial-cargo: memory pressure is critical; cargo starts when it falls to warning or normal" >&2
+  while [[ $level == 4 ]]; do sleep "$poll_s"; read_pressure; done
   if [[ "${1:-}" == "test" ]] && ! printf '%s\n' "$@" | grep -qE '^(--profile|--release|-r)(=|$)'; then
     set -- test --profile edit "${@:2}"
   fi
@@ -36,8 +55,8 @@ if [[ "${1:-}" == "--holding-lock" ]]; then
   status=0
   cargo "$@" || status=$?
   { mkdir -p "$HOME/.cache/overmatch" &&
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$OVERMATCH_CARGO_QUEUED_AT" "$started" "$(date +%s)" "$status" \
-      "$(basename "$top")" "$*" >>"$HOME/.cache/overmatch/cargo-queue.tsv"; } 2>/dev/null ||
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$OVERMATCH_CARGO_QUEUED_AT" "$started" "$(date +%s)" "$status" \
+      "$(basename "$top")" "$*" "$level" >>"$HOME/.cache/overmatch/cargo-queue.tsv"; } 2>/dev/null ||
     echo "serial-cargo: could not append to ~/.cache/overmatch/cargo-queue.tsv; the build's status stands" >&2
   exit "$status"
 fi

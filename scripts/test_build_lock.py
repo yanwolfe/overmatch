@@ -1,11 +1,27 @@
-"""The build queue refuses malformed operator input and serializes its callers."""
+"""The build queue refuses malformed operator input, serializes its callers and holds cargo under
+critical memory pressure."""
 
+import contextlib
 import os
 from pathlib import Path
+import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+
+SCRIPTS = Path(__file__).parent
+
+
+def copy_build_lock(root):
+    """The production build-lock, locking a file under `root` so a test never contends with live builds."""
+    script = root / "build-lock"
+    source = (SCRIPTS / "build-lock").read_text()
+    script.write_text(source.replace("/tmp/overmatch-cargo.lock", str(root / "build.lock")))
+    script.chmod(0o755)
+    return script
 
 
 class BuildLockTests(unittest.TestCase):
@@ -13,11 +29,7 @@ class BuildLockTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
-        self.script = self.root / "build-lock"
-        source = Path(__file__).with_name("build-lock").read_text()
-        # Exercise the production script without contending with live builds.
-        self.script.write_text(source.replace("/tmp/overmatch-cargo.lock", str(self.root / "build.lock")))
-        self.script.chmod(0o755)
+        self.script = copy_build_lock(self.root)
         self.env = os.environ.copy()
         self.env.pop("OVERMATCH_CARGO_LOCK_WAIT_S", None)
         self.marker = self.root / "ran"
@@ -67,6 +79,130 @@ class BuildLockTests(unittest.TestCase):
         _, stderr = queued.communicate(timeout=5)
         self.assertEqual(queued.returncode, 0, stderr)
         self.assertTrue(self.marker.is_file())
+
+
+class SerialCargoPressureTests(unittest.TestCase):
+    """serial-cargo with stand-in `sysctl`, `cargo` and `pgrep` first on PATH and HOME in scratch: it
+    reads no machine state, compiles nothing and writes only under scratch."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        copy_build_lock(self.root)
+        source = (SCRIPTS / "serial-cargo").read_text()
+        poll_s = int(re.search(r"^\s*poll_s=(\d+)$", source, re.MULTILINE).group(1))
+        self.patience_s = 3 * poll_s  # two of the script's polls, with one to spare
+        self.script = self.root / "serial-cargo"
+        self.script.write_text(source)
+        self.script.chmod(0o755)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.level = self.root / "level"
+        self.reads = self.root / "reads"
+        self.marker = self.root / "cargo-ran"
+        self.log = self.root / ".cache/overmatch/cargo-queue.tsv"
+        self.stand_in("cargo", f'touch "{self.marker}"')
+        self.stand_in("pgrep", "exit 1")
+        # Answers only the kernel's pressure query, so a read of any other key fails the build.
+        self.stand_in("sysctl", f'[ "$*" = "-n kern.memorystatus_vm_pressure_level" ] || exit 2\n'
+                                f'echo >>"{self.reads}"\nexec cat "{self.level}"')
+        self.env = {**os.environ, "HOME": str(self.root), "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+        self.env.pop("OVERMATCH_CARGO_LOCK_WAIT_S", None)
+        self.repo = self.root / "repo"
+        subprocess.run(["git", "init", "-q", str(self.repo)], env=self.env, check=True)
+
+    def stand_in(self, name, body):
+        path = self.bin / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    def set_level(self, level):
+        """Replaces the level file whole, so a concurrent read never sees it half written."""
+        staged = self.root / "level.staged"
+        staged.write_text(f"{level}\n")
+        os.replace(staged, self.level)
+
+    def read_count(self):
+        return len(self.reads.read_text().splitlines()) if self.reads.exists() else 0
+
+    def start(self):
+        build = subprocess.Popen(
+            [str(self.script), "build"], cwd=self.repo, env=self.env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True,
+        )
+        self.addCleanup(self.stop, build)
+        return build
+
+    def stop(self, build):
+        """Kills the whole session: the lock holder is a child of lockf, which a plain kill leaves running.
+        A group already gone is ESRCH, or EPERM on macOS while its exited leader is unreaped."""
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(build.pid, signal.SIGKILL)
+        build.communicate()
+
+    def finish(self, build):
+        _, stderr = build.communicate(timeout=self.patience_s)
+        return stderr
+
+    def logged_tail(self):
+        """Worktree, cargo arguments and pressure level: the last three columns of the one logged run."""
+        (line,) = self.log.read_text().splitlines()
+        return line.split("\t")[4:]
+
+    def test_critical_pressure_holds_cargo_until_the_level_falls(self):
+        # Invariant: no compile starts while the kernel reports critical pressure; everything sharing
+        # the 16 GB machine relies on the queue not adding a compile to it.
+        # Mutant killed: the critical wait removed (cargo starts after the first read).
+        self.set_level(4)
+        build = self.start()
+        deadline = time.monotonic() + self.patience_s
+        while self.read_count() < 2:
+            self.assertLess(time.monotonic(), deadline, "serial-cargo did not read the level again under critical")
+            time.sleep(0.05)
+        self.assertFalse(self.marker.exists(), "cargo started under critical memory pressure")
+        self.set_level(2)
+        stderr = self.finish(build)
+        self.assertEqual(build.returncode, 0, stderr)
+        self.assertTrue(self.marker.is_file(), "cargo did not start once the level left critical")
+        self.assertEqual(len(stderr.splitlines()), 1, f"one line when the wait begins, none per poll: {stderr!r}")
+        self.assertIn("critical", stderr)
+        self.assertEqual(self.logged_tail(), ["repo", "build", "2"], "the log holds the level cargo started under")
+
+    def test_normal_or_warning_starts_cargo_after_one_read_and_logs_the_level(self):
+        # Invariant: only critical waits, and the queue log's last column is the level cargo started
+        # under; the owner reads that column to decide whether warning should wait too.
+        # Mutants killed: waiting on warning as well (the warning build never finishes); dropping the
+        # column (the logged tail loses the level).
+        for level in (1, 2):
+            with self.subTest(level=level):
+                for path in (self.marker, self.log, self.reads):
+                    path.unlink(missing_ok=True)
+                self.set_level(level)
+                build = self.start()
+                stderr = self.finish(build)
+                self.assertEqual(build.returncode, 0, stderr)
+                self.assertTrue(self.marker.is_file())
+                self.assertEqual(self.read_count(), 1, "the level was polled, so the build waited")
+                self.assertEqual(stderr, "")
+                self.assertEqual(self.logged_tail(), ["repo", "build", str(level)])
+
+    def test_an_unreadable_level_stops_before_cargo_naming_the_read(self):
+        # Invariant: a build never starts on a level nobody read, and the operator's message names the
+        # command that failed. Mutant killed: a default standing in for a failed or unknown read.
+        cases = {
+            "read fails": "echo \"sysctl: unknown oid 'kern.memorystatus_vm_pressure_level'\" >&2; exit 1",
+            "unknown level": "echo 3",
+        }
+        for case, body in cases.items():
+            with self.subTest(case):
+                self.stand_in("sysctl", body)
+                build = self.start()
+                stderr = self.finish(build)
+                self.assertNotEqual(build.returncode, 0)
+                self.assertIn("`sysctl -n kern.memorystatus_vm_pressure_level`", stderr)
+                self.assertFalse(self.marker.exists())
+                self.assertFalse(self.log.exists())
 
 
 if __name__ == "__main__":
