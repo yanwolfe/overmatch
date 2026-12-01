@@ -1904,7 +1904,8 @@ fn a_design_kernel_is_current_only_on_its_own_intact_chunks() {
 }
 
 /// The game's scenery recorder needs every factor entry, including failed attempts, while sparse
-/// ordering is counted only when rebuilt. A singular second pivot exercises partial numeric work.
+/// ordering is counted only when rebuilt, and the operations of factorizations that pass apart
+/// from those that fail. A singular second pivot exercises partial numeric work.
 #[test]
 fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     use crate::cost::stages::Stages;
@@ -1923,8 +1924,8 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     );
     let graph = Graph::of(&structure, &State::new(&structure), &BTreeMap::new());
     let stages = Stages::default();
-    record_factors(Some(&stages), || {
-        Factor::new(&graph.nodes, &graph.edges).unwrap();
+    let passed = record_factors(Some(&stages), || {
+        let passed = Factor::new(&graph.nodes, &graph.edges).unwrap().ops;
         let mut factor = Factor::default();
         let mut pattern = FactorPattern::default();
         pattern
@@ -1937,6 +1938,7 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
         edge.shear_stiffness = 0.0;
         let (failed, mechanisms) = Factor::new(&graph.nodes, &[edge]).unwrap_err();
         failed.mode(mechanisms[0].column);
+        passed
     });
     // Outside the owner scope, factors do not contribute to a recorder from an earlier task.
     Factor::new(&graph.nodes, &graph.edges).unwrap();
@@ -1945,6 +1947,8 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     assert_eq!(counts["factor_new_calls"], 2);
     assert_eq!(counts["factor_failures"], 1);
     assert_eq!(counts["factor_ordering_builds"], 3);
+    // Three factorizations of one graph pass, each with the same operations.
+    assert_eq!(counts["factor_ops"], 3 * passed);
     // DERIVED, the fixture's elimination to its last column: the first (x) passes, 6 rows; the
     // Y, Z and X-rotation pivots fall and are held, the two bending rotations pass (2 + 1 rows),
     // and each column updates its rows from every column before it (4 operations per row). The

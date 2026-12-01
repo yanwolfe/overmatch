@@ -159,6 +159,11 @@ labelled!(
         ReachMovers = "reach_movers",
         ReachQueries = "reach_queries",
         ReachFinds = "reach_finds",
+        // The building model's seam pricing (`construction::breakage::bounded`): its (block,
+        // push) units.
+        SeamUnits = "seam_units",
+        // The structure solve: the operations of factorizations that passed.
+        FactorOps = "factor_ops",
     }
 );
 

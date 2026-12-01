@@ -627,43 +627,272 @@ fn cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work() {
     );
 }
 
-/// Invariant: a split returns every item's result once, in the items' order, wherever its runs
-/// are cut: `bound_contacts` hands the bounds to the solver in body order, and a body left out
-/// would press unbounded. Mutants: an item dropped or doubled at a cut, the last run lost.
-/// Fixture weights, in shares' least weight: one point short of two shares, which is one run,
-/// and from two shares up, which is several wherever the pool is cut into more than one share:
-/// an item of two shares before or after light ones, and a point over two shares, whose last
-/// run is short.
+/// Invariant: every unit's result comes back once, in the units' order, whichever worker claimed
+/// which. [`bound`] hands the bounds to the solver in the units' order, so a result out of place
+/// bounds one block's points at another's price. Mutants: results committed in the order the
+/// workers claimed them, a unit dropped or priced twice. Fixture: [`PARALLEL_UNITS`] units, so
+/// every pool of two or more threads opens a region, each waiting until the next has started,
+/// so no worker claims two in a row and the workers' claims interleave.
 #[test]
-fn a_split_returns_every_result_in_order() {
-    let heavy = 2 * SHARE_POINTS;
-    let light = || std::iter::repeat_n(1, SHARE_POINTS);
-    for threads in [1, 2, 5] {
+fn claimed_units_come_back_in_their_order_on_any_pool() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+    let units: Vec<usize> = (0..PARALLEL_UNITS).collect();
+    for threads in [1, 2, 4] {
         let pool = bevy::tasks::TaskPoolBuilder::new()
             .num_threads(threads)
             .build();
-        for (weights, split) in [
-            (vec![1; heavy - 1], false),
-            (vec![1; heavy], true),
-            (vec![1; heavy + 1], true),
-            (std::iter::once(heavy).chain(light()).collect(), true),
-            (light().chain([heavy]).collect(), true),
-        ] {
-            let items: Vec<(usize, usize)> = weights.into_iter().enumerate().collect();
-            let runs = std::sync::atomic::AtomicUsize::new(0);
-            let done = in_shares(
-                &pool,
-                &items,
-                |&(_, weight)| weight,
-                |run| {
-                    runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    run.iter().map(|&(index, _)| index).collect()
-                },
-            );
-            let all: Vec<usize> = (0..items.len()).collect();
-            assert_eq!(done, all, "{threads} threads, {items:?}");
-            let split = split && threads * SHARES_PER_WORKER >= 2;
-            assert_eq!(runs.into_inner() > 1, split, "{threads} threads, {items:?}");
-        }
+        let started: Vec<AtomicBool> = units.iter().map(|_| AtomicBool::new(false)).collect();
+        let priced = std::sync::atomic::AtomicUsize::new(0);
+        let done = claimed(&pool, &units, &Parallel::default(), |&unit, _| {
+            started[unit].store(true, Ordering::SeqCst);
+            priced.fetch_add(1, Ordering::SeqCst);
+            if threads > 1 && unit + 1 < units.len() {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !started[unit + 1].load(Ordering::SeqCst) {
+                    assert!(
+                        Instant::now() < deadline,
+                        "fixture: another worker claims unit {}",
+                        unit + 1
+                    );
+                    std::thread::yield_now();
+                }
+            }
+            unit
+        });
+        assert_eq!(done, units, "{threads} threads");
+        assert_eq!(priced.into_inner(), units.len(), "{threads} threads");
     }
+}
+
+/// Fixture: the fixture wall (owner one) and a second at 10 m along x (owner two), each pressed
+/// by bodies of 50 kg moving into it at 0.3 m/s with a sideways drift and held to it by 100 N
+/// with a sideways part, so a block is pushed along its travel, its force and its face: on the
+/// first, a body of two 0.4 m cubes in the second and fifth columns of cells (two blocks), a box
+/// over two cells of the top course and a 0.4 m cube on the first column's third course; on the
+/// second, two 0.6 m boxes; and a ball off the
+/// second wall's top corner, 46 mm clear of it, whose bounds meet the wall's. Returns the app
+/// after four ticks and the two owners.
+fn pressed_walls() -> (App, [Entity; 2]) {
+    let kind = wall_construction(WALL, [6, 4, 1], "Brick");
+    let (mut app, first) = composed_kind(false, &kind);
+    let second = {
+        let world = app.world_mut();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, world);
+        let root = crate::construction::spawn(
+            &mut commands,
+            &kind,
+            crate::scatter::MapInstance {
+                id: "house_0002".to_owned(),
+                ordinal: 4,
+            },
+            Isometry3d::from_translation(Vec3::X * 10.0),
+            Site::Level,
+        );
+        queue.apply(world);
+        root
+    };
+    for _ in 0..3 {
+        app.update();
+    }
+    let cube = |side: f32| Collider::cuboid(side, side, side);
+    let face = -WALL.z / 2.0;
+    let bodies = [
+        (
+            Collider::compound(vec![
+                (Vec3::X * -1.5, Quat::IDENTITY, cube(0.4)),
+                (Vec3::X * 1.5, Quat::IDENTITY, cube(0.4)),
+            ]),
+            Vec3::new(0.0, 0.9, face - 0.195),
+            Vec3::new(0.1, 0.05, 0.3),
+            Vec3::new(-40.0, 0.0, 100.0),
+        ),
+        (
+            Collider::cuboid(0.8, 0.4, 0.4),
+            Vec3::new(0.0, 2.0, face - 0.195),
+            Vec3::new(-0.1, 0.0, 0.3),
+            Vec3::new(30.0, 0.0, 100.0),
+        ),
+        (
+            cube(0.4),
+            Vec3::new(-2.5, 1.5, face - 0.195),
+            Vec3::new(0.05, -0.05, 0.3),
+            Vec3::new(25.0, 10.0, 100.0),
+        ),
+        (
+            cube(0.6),
+            Vec3::new(9.0, 0.9, face - 0.295),
+            Vec3::new(0.05, 0.1, 0.3),
+            Vec3::new(0.0, -30.0, 100.0),
+        ),
+        (
+            cube(0.6),
+            Vec3::new(11.5, 1.6, face - 0.295),
+            Vec3::new(-0.1, 0.0, 0.3),
+            Vec3::new(20.0, 20.0, 100.0),
+        ),
+        (
+            Collider::sphere(0.3),
+            Vec3::new(13.2, WALL.y + 0.2, face - 0.2),
+            Vec3::ZERO,
+            Vec3::ZERO,
+        ),
+    ];
+    for (collider, at, velocity, force) in bodies {
+        app.world_mut().spawn((
+            RigidBody::Dynamic,
+            Position(at),
+            Rotation::default(),
+            collider,
+            Mass(50.0),
+            NoAutoMass,
+            piece_layers(),
+            LinearVelocity(velocity),
+            ConstantForce(force),
+            SleepingDisabled,
+        ));
+    }
+    for _ in 0..4 {
+        app.update();
+    }
+    (app, [first, second])
+}
+
+/// Invariant: walking only the touching pairs meets every point on a standing cell that walking
+/// every active pair meets, in the same order: an active pair that does not touch holds no
+/// manifold. Every bound the step hands the solver relies on it: a point the gather misses
+/// stays rigid under a body its cells cannot stop. Mutant: the gather dropping a touching pair,
+/// or reading a flag set on fewer pairs than touch. Fixture: [`pressed_walls`], whose ball
+/// holds an active pair that does not touch.
+#[test]
+fn the_gather_meets_every_touch_walking_every_active_pair_meets() {
+    let (mut app, owners) = pressed_walls();
+    let (gathered, walked, untouched) = (app.world_mut())
+        .run_system_once(|p: BoundContacts| {
+            let mut walked = Touched::new();
+            for pair in p.contacts.iter_active() {
+                p.meet(pair, &mut walked);
+            }
+            let untouched = (p.contacts.iter_active())
+                .filter(|pair| {
+                    let mut bodies = [pair.body1, pair.body2].into_iter().flatten();
+                    !pair.is_touching() && bodies.any(|body| p.owners.contains(body))
+                })
+                .count();
+            (p.gather(), walked, untouched)
+        })
+        .unwrap();
+    assert!(
+        untouched > 0 && owners.iter().all(|owner| gathered.contains_key(owner)),
+        "fixture: an owner's active pair does not touch ({untouched}), and both owners are \
+         pressed: {:?}",
+        gathered.keys()
+    );
+    assert_eq!(gathered, walked);
+}
+
+/// The stage run once on `app` on a fresh `Pressed`, `Bounds` and `Stages`, on a pool of
+/// `threads`: returns how many units it priced.
+fn bound_once(app: &mut App, threads: usize) -> u64 {
+    let pool = bevy::tasks::TaskPoolBuilder::new()
+        .num_threads(threads)
+        .build();
+    let world = app.world_mut();
+    world.insert_resource(Pressed::default());
+    world.insert_resource(Bounds::default());
+    world.insert_resource(Stages::default());
+    (world.run_system_once(move |mut p: BoundContacts| bound(&mut p, &pool))).unwrap();
+    let counts = serde_json::to_value(world.resource::<Stages>().take_counts()).unwrap();
+    counts["seam_units"].as_u64().unwrap()
+}
+
+/// Invariant: what the stage writes, the points and blocks each owner is pressed by (`Pressed`)
+/// and the groups and budgets the solver bounds them by (`Bounds`), is the same bit for bit on
+/// any pool ([`bound`] says why). The solve, `release` and its account read them; same law, same
+/// answer on a host of any core count. Mutant: results committed in the order workers claimed
+/// them, whenever two workers share the units (`claimed_units_come_back_in_their_order_on_any_pool`
+/// forces it). Fixture: [`pressed_walls`], read in Debug form, which writes every float exactly;
+/// the shape it promises, and units enough to open a region, are asserted.
+#[test]
+fn the_seam_writes_the_same_on_any_pool() {
+    let (mut app, _) = pressed_walls();
+    let mut written = Vec::new();
+    for threads in [1, 2, 4] {
+        let units = bound_once(&mut app, threads);
+        assert!(
+            units >= PARALLEL_UNITS as u64,
+            "fixture: {units} units open no region"
+        );
+        let world = app.world();
+        let pressed = world.resource::<Pressed>();
+        let blocks = || pressed.0.values().flat_map(|press| &press.blocks);
+        let bodies_on = |press: &Press| {
+            let bodies: BTreeSet<Entity> = press.blocks.iter().map(|block| block.body).collect();
+            bodies.len()
+        };
+        let blocks_of = |press: &Press, body: Entity| {
+            (press.blocks.iter())
+                .filter(|block| block.body == body)
+                .count()
+        };
+        assert!(
+            pressed.0.len() == 2
+                && pressed.0.values().any(|press| bodies_on(press) >= 2)
+                && (pressed.0.values())
+                    .any(|press| (press.blocks.iter()).any(|b| blocks_of(press, b.body) >= 2))
+                && blocks().any(|block| block.gives.len() >= 2),
+            "fixture: two owners, one pressed by two bodies, a body on two blocks, a block giving \
+             along two pushes: {pressed:?}"
+        );
+        written.push(format!("{pressed:?}\n{:?}", world.resource::<Bounds>()));
+    }
+    assert!(
+        written.iter().all(|one| *one == written[0]),
+        "the pools of 1, 2 and 4 threads wrote:\n{}",
+        written.join("\n\n")
+    );
+}
+
+/// Invariant: every give the stage writes on a block is what that block's own cells give along
+/// the give's push. [`bound`] pairs results with blocks by position alone, its unit list and its
+/// commit walk each in the units' order; the solver bounds a block's points at its gives, so a
+/// list and a walk that disagree bound one block at another's price. Mutant: the unit list
+/// walking a body's blocks in another order than the commit. Fixture: [`pressed_walls`] on a
+/// pool of two, with a body on two written blocks (asserted), which that mutant swaps.
+#[test]
+fn each_written_block_holds_the_gives_of_its_own_cells() {
+    let (mut app, _) = pressed_walls();
+    bound_once(&mut app, 2);
+    let world = app.world_mut();
+    let pressed = world.remove_resource::<Pressed>().unwrap();
+    assert!(
+        (pressed.0.values()).any(|press| {
+            let on = |body| press.blocks.iter().filter(move |block| block.body == body);
+            (press.blocks.iter()).any(|block| on(block.body).count() >= 2)
+        }),
+        "fixture: a body on two written blocks: {pressed:?}"
+    );
+    let misplaced = (world.run_system_once(move |mut owners: Query<&mut Breakage>| {
+        let mut scratch = Scratch::default();
+        let mut misplaced = Vec::new();
+        for (&root, press) in &pressed.0 {
+            let mut owner = owners.get_mut(root).unwrap();
+            let standing = standing(&mut owner);
+            for block in &press.blocks {
+                for (given, _) in &block.gives {
+                    let own = standing.give_along(&block.cells, given.push, &mut scratch);
+                    if own.as_ref() != Some(given) {
+                        misplaced.push((block.body, block.cells.clone(), given.clone()));
+                    }
+                }
+            }
+        }
+        misplaced
+    }))
+    .unwrap();
+    assert!(
+        misplaced.is_empty(),
+        "gives written on blocks whose cells give otherwise: {misplaced:?}"
+    );
 }

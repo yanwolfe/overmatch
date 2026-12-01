@@ -340,7 +340,7 @@ fn a_group_returns_its_bound_over_the_step_whatever_the_split() {
 /// A group's bound is on its points' impulses times their leans: members at lean one half
 /// return twice the bound between them, and the group reads its bound. The building model
 /// relies on it for points that meet a way of giving at an angle
-/// (`breakage::bounded::Pricing::price`): the way holds its strength along the push, not
+/// (`breakage::bounded::Unpriced::give`): the way holds its strength along the push, not
 /// along each point's normal. Fixture: a 2,000 kg body at 4 m/s on four points, one group of
 /// 100 N·s at lean 0.5; a step takes 200 N·s. Mutant: the lean's division dropped from the
 /// deal (a step takes 100 N·s and the group reads 50).

@@ -735,6 +735,7 @@ impl FactorPattern {
             count_factor(crate::cost::stages::Work::FactorFailedOps, ops);
             return Err(mechanisms);
         }
+        count_factor(crate::cost::stages::Work::FactorOps, ops);
         factor.ops = ops;
         Ok(())
     }
