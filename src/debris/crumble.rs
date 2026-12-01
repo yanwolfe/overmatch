@@ -13,11 +13,11 @@
 //! bond past its strength cracks, and the field is solved again on what is left until it holds.
 //! Cracks therefore lie where the force runs. Energy conserves: the cracks absorb their fracture
 //! work, each bond's fracture energy in its failing mode over its area ([`crack_work`]), and all
-//! of them together never more than the kinetic energy the landing dissipated,
-//! `E = ½ Σ |J_i| v_i` over its blows and closing speeds (DERIVED, a plastic impact), shared with
-//! a moving group on the other side by compliance ([`touches`]). Past that, the most overloaded
-//! crack first, it stops at the first the energy left cannot pay. What stays connected over the
-//! joints that did not part is a fragment, and every fragment stays a server body
+//! of them together never more than the group's compliance share, against whatever it meets, of
+//! the kinetic energy the landing dissipated, `E = ½ Σ |J_i| v_i` over its blows and closing
+//! speeds (DERIVED, a plastic impact; [`touches`]). Past that, the most overloaded crack first, it
+//! stops at the first the energy left cannot pay. What stays connected over the joints that did
+//! not part is a fragment, and every fragment stays a server body
 //! ([`crate::construction::breakage::PendingSplit`]).
 
 use std::collections::BTreeMap;
@@ -50,7 +50,7 @@ pub(crate) struct Crumble {
     pub(crate) cracked: Vec<usize>,
     /// The joints it parted, ascending.
     pub(crate) separated: Vec<usize>,
-    /// The cracks' fracture work, J: never more than the landing dissipated.
+    /// The cracks' fracture work, J: never more than the landing's `energy` ([`crumble`]).
     pub(crate) spent: f32,
     /// What stays connected over the joints that did not part, each ascending, ordered by its
     /// first chunk.
@@ -150,8 +150,8 @@ pub(crate) fn fragments(structure: &Structure, state: &State, group: &[usize]) -
     fragments.into_values().collect()
 }
 
-/// The landing `touches` on `group` (ascending, owned by `state`), which dissipated `energy` J
-/// (module doc), on its design's `kernels`: the field is solved again after each pass's failures,
+/// The landing `touches` on `group` (ascending, owned by `state`), with `energy` J to spend
+/// ([`touches`]), on its design's `kernels`: the field is solved again after each pass's failures,
 /// the cracked bonds bearing only push, until it holds, the energy is spent or [`PASSES`] end.
 /// Once a joint parts, a touched fragment takes only its share `m_f / M` of the landing's force:
 /// the momentum a plastic stop of that fragment alone needs (DERIVED).
@@ -238,8 +238,7 @@ pub(crate) fn crumble(
 /// over the step, summed over every point the narrow phase sampled it with,
 /// at their blow-weighted centre and closing at their blow-weighted speed (m/s), so its force law
 /// sees one blow however many points sampled it. `struck` is the momentum its points struck with
-/// (N·s), and `shared` says whether the other side is a moving group crumbling from the same
-/// collision.
+/// (N·s).
 struct Patch {
     collider: Entity,
     other: Entity,
@@ -247,7 +246,6 @@ struct Patch {
     blow: Vec3,
     struck: f32,
     closing: f32,
-    shared: bool,
 }
 
 /// What a point held through the step rather than struck: its press (N) on the group's collider
@@ -314,7 +312,6 @@ fn landings(
                         blow: Vec3::ZERO,
                         struck: 0.0,
                         closing: 0.0,
-                        shared: rest_speed(point.other).is_some(),
                     });
                     landing.patches.last_mut().expect("the patch just pushed")
                 }
@@ -338,12 +335,13 @@ fn landings(
 
 /// `landing`'s touches on its group's chunks (`chunk` of each of its colliders), in the
 /// construction frame `frame`, and the energy its blows dissipated that the group may spend (J):
-/// `½ J v` per patch, the whole of it against a side that spends none (the ground, a hull, a
-/// placed construction), and against a moving group
-/// crumbling from the same collision its own compliance's share (DERIVED from Hertz: under one
-/// force each side's approach, and so the work done on it, is in proportion to its compliance;
-/// K. L. Johnson, *Contact Mechanics*, §4.2), so the two spend one collision's energy between
-/// them. `other` is what each patch meets ([`Contacts::other`]).
+/// per patch, its chunk's compliance share of `½ J v` against whatever it meets,
+/// `c / (c + c_other)` (DERIVED from Hertz: under one force each side's approach, and so the work
+/// done on it, is in proportion to its compliance; K. L. Johnson, *Contact Mechanics*, §4.2). The
+/// rest is done on the other side: a rigid one (compliance zero) leaves the group the whole, and
+/// two moving groups spend one collision's energy between them. A chunk's compliance is positive
+/// ([`crate::substances::Compliance`]), so the share is defined against any side. `other` is what
+/// each patch meets ([`Contacts::other`]).
 fn touches(
     structure: &Structure,
     frame: Transform,
@@ -365,11 +363,7 @@ fn touches(
     for patch in &landing.patches {
         let c = chunk(patch.collider);
         let (own, against) = (Contactor::chunk(structure, c), other(patch.other));
-        let share = if patch.shared {
-            own.compliance / (own.compliance + against.compliance)
-        } else {
-            1.0
-        };
+        let share = own.compliance / (own.compliance + against.compliance);
         energy += 0.5 * patch.struck * patch.closing * share as f32;
         let blow = (patch.blow, Vec3::ZERO, patch.closing);
         touches.push(local(
@@ -447,9 +441,10 @@ impl Contacts<'_, '_> {
 }
 
 /// What a landing meets on a collider standing for `chunk` or `element` of `breakage`'s
-/// construction, or on the ground (`terrain`): a chunk curved, by its material; a whole element
-/// flat, by its substance's stiffness, whether or not it breaks; the ground by its data; any other
-/// body (a hull) as [`Contactor::RIGID`].
+/// construction, or on the `Terrain` layer (`terrain`): a chunk curved, by its material; a whole
+/// element flat, by its substance's stiffness, whether or not it breaks; anything else on that
+/// layer (the terrain, the edge wall, a map block) as the ground, by its data; any other
+/// body (a hull, a turret, a belt run) as [`Contactor::RIGID`].
 fn meets(
     chunk: Option<&ChunkCollider>,
     element: Option<&Element>,
@@ -461,6 +456,11 @@ fn meets(
             Contactor::chunk(&breakage.live.structure, usize::from(c))
         }
         (None, Some(&Element(e)), Some(breakage)) => breakage.kind.element_face(usize::from(e)),
+        (Some(_), _, None) | (None, Some(_), None) => panic!(
+            "a construction's collider the landing law meets has an owner carrying Breakage: a \
+             placed root carries it from spawn, a piece gets it in the command that attaches its \
+             colliders, and nothing removes it"
+        ),
         _ if terrain => Contactor::ground(),
         _ => Contactor::RIGID,
     }
