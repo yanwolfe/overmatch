@@ -10,8 +10,7 @@ done its bonds' work. Brief: `.agents/scratch/reaction-bound-table/prompt.md`; d
 - **Points held by index** (`Located`, `Bounds::members`, `Bounds::budgeted`, `Bounds::places`;
   their docs say how). `account`, `deal`, `read_bounds` and `Bounds::returned` make no map
   lookup; `locate` makes one per prepared constraint once a step, on the pool, as main's did; the
-  naming calls and the per-point readers (`Bounds::work`, the test-only `Bounds::impulse`) make
-  one per point. Same law, same arithmetic, same order of every sum and every `min`.
+  naming calls and the per-point reader `Bounds::work` make one per point. Same law, same arithmetic, same order of every sum and every `min`.
 - **Where the table is built: a decision against the brief's letter.** The brief puts the table in
   `locate`; it is built while naming instead, and `locate` keeps finding each read manifold's
   slot. A point's record is reached through its manifold at use, so no record position is copied:
@@ -25,24 +24,34 @@ done its bonds' work. Brief: `.agents/scratch/reaction-bound-table/prompt.md`; d
 - **Two budgets on one body**, and **the serial reasons**: the docs of `locate`, `account` and
   `deal`. A body pressing several blocks holds a budget for each (`breakage::bounded::bound`).
 
-## Fix round after the lenses
+## Fix rounds after the lenses
 
 - The serial reasons are stated per system, in the docs of `account` and `deal`. **`deal` is
-  bound by neither of `account`'s:** it never touches `limit_scratch`, and its derived bound per
-  call is above the break-even. Only the least of a shared point's deals ties its groups, and its
-  hosted price per call is unmeasured: backlog destruction-13 is restored for that alone.
-- **Naming after `locate`** now panics (`Phase`, which replaces the flags `dealt` and `opened`).
-  Checked: the one shipped namer, `breakage::bounded::bound_contacts`, runs before
-  `PrepareContactConstraints` and `locate` after it; the guard tests' namer runs before the
-  solver. No legitimate late namer exists.
-- `Bounds::budget` takes an iterator, so `breakage::bounded::bound` no longer collects a `Vec`.
+  bound by neither of `account`'s**; destruction-13 restored, narrowed to `deal`.
+- **Naming after `locate`** panics (`Phase`). Checked: the one shipped namer,
+  `breakage::bounded::bound_contacts`, runs before `PrepareContactConstraints` and `locate` after
+  it; the guard tests' namer runs before the solver. No legitimate late namer exists.
+- **`Phase` against the flags it replaces**, for the same bounds: `(opened, dealt)` read
+  `(false, false)` before a step's first `account`, `(true, false)` between it and the first
+  `deal`, `(true, true)` after; those are `Naming` or `Located`, then `Opened`, then `Dealt`.
+  `(false, true)` is unreachable: `account` precedes `deal` in every substep. `account` and `deal`
+  match the phase exhaustively and panic on the orders the schedule never makes. One move: `deal`
+  marks the substep dealt before it returns on a step that read nothing, where the flag stayed
+  unset; that step has no budget for `account` to count and nothing to deal, so no value changes.
+- `Bounds::budget` takes an iterator, and `breakage::bounded::bound` no longer collects a `Vec`:
+  `budget`'s loop and its callers' point order are unchanged.
 - The token a budget's point carries is checked to fit under `u32::MAX`, which names no limiter.
-  `account`'s asserts print the contact's `At`.
-- The sameness proof below covers the first commit. This round's code changes (`Phase`, the
-  iterator) keep every value and order; the module's, the guard tests' and the building model's
-  tests check them.
-- Editing `breakage/bounded.rs` meets destruction-05, -07, -16, -28 and -35. They are left, as a
-  change that promises the same bounds.
+  The asserts on a point print its contact.
+- **`Bounds::impulse` is deleted.** No shipped code reads a point's own impulse: the work account
+  (`breakage::bounded::settle`) reads every point on a standing cell through `Bounds::work`, in a
+  budget or not, and a block's returned impulse through `Bounds::returned`. The guard test of a
+  lone point now witnesses `work` for a point in no budget beside budgeted points of its manifold
+  (`a_point_read_in_no_budget_reads_no_work`); the test that read per-point impulses reads each
+  point's own group through `Bounds::returned`. Backlog destruction-52 is deleted.
+- Editing `breakage/bounded.rs` meets destruction-05, -07, -16, -28 and -35, and editing
+  `src/tests/avian_reaction_bound.rs` meets destruction-22 (waits on destruction-21's law) and
+  sim-step-04 (a rounding bound or a law). They are left, as a change that promises the same
+  bounds.
 
 ## Counts (counted, not timed)
 
@@ -118,7 +127,10 @@ Mutants seen red, each against the test whose doc names it (`avian_ext::reaction
   its points; a budget's range counted in the members' list; a budget's range counted from the
   start.
 - `a_slot_the_graph_no_longer_holds_is_a_bug`: an unresolved slot read as no constraint.
-- `a_point_named_after_locate_is_a_bug`: `locate` leaving the store in its naming phase.
+- `a_point_named_after_locate_is_a_bug`: `locate` setting its phase only once it has points.
+- `tests::avian_reaction_bound::a_point_read_in_no_budget_reads_no_work`: a point's share of
+  its budget's count given to its manifold's first record. `Bounds::read` registering nothing
+  survives this fixture: the budget's points grow the manifold over the points read alone.
 - A point in two groups taking the lesser bound in either order is already witnessed by
   `tests::avian_reaction_bound::a_point_in_two_groups_returns_the_lesser_deal`. No test is left
   behind for sameness.
@@ -130,10 +142,8 @@ The whole library suite last ran on the first commit: 2,911 passed, 0 failed, 53
 
 ## Backlog
 
-- destruction-13 is narrowed to `deal`'s unmeasured hosted price per call; destruction-52 is new
-  (`Bounds::impulse` is test-only, and its guard test names `settle`, which reads `work`).
 - Met and left, as a change that promises the same bounds: destruction-11, -17, -19, -20 and -21
-  (each changes what the count or the bounds are), and the rows on `breakage/bounded.rs` above.
+  (each changes what the count or the bounds are), and the rows the fix rounds list above.
 
 ## Unverified
 

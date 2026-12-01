@@ -298,13 +298,6 @@ impl Bounds {
         })
     }
 
-    /// The normal impulse a read point returned over the last step, N·s: the sum of what each
-    /// substep applied through it, and restitution's increment.
-    #[cfg(test)]
-    pub fn impulse(&self, at: At) -> f32 {
-        self.record(at).returned
-    }
-
     /// A budget's point's share of the work its budget's points did over the last step on the
     /// bodies closing through them, J, never negative (the module doc): the shares of a budget's
     /// points sum to its count. Nothing for a point in no budget. Restitution's increment, which
@@ -371,9 +364,9 @@ const CELL: usize = 2;
 /// Finds each read manifold's prepared constraint, bounded or not, and gives each budget its
 /// cell on its body and each of its points the cell's token: the cell's index on the body, and
 /// in the low bit which of the constraint's bodies holds it. A body's cells are this step's
-/// from its first budget on, appended on one thread in the order its budgets were named, so
-/// each of a body's budgets has a cell of its own; a body no budget names keeps floats no token
-/// points at.
+/// from its first budget on, appended on one thread in the order its budgets were named (a walk
+/// of the size [`account`] bounds), so each of a body's budgets has a cell of its own; a body no
+/// budget names keeps floats no token points at.
 fn locate(
     mut bounds: ResMut<Bounds>,
     mut constraints: ResMut<ConstraintGraph>,
@@ -397,7 +390,12 @@ fn locate(
                 if let Some(&place) = places.get(&key) {
                     assert!(
                         manifolds[place].len <= constraint.points.len(),
-                        "a writer bounds points its manifold holds"
+                        "a writer bounds points its manifold holds: manifold {} of {:?} holds {}, \
+                         {} were read",
+                        constraint.manifold_index,
+                        constraint.contact_id,
+                        constraint.points.len(),
+                        manifolds[place].len
                     );
                     found.push((place, (color, index)));
                 }
@@ -443,7 +441,7 @@ fn locate(
                 part.limit = u32::try_from(cell << 1 | side)
                     .ok()
                     .filter(|&token| token < u32::MAX)
-                    .expect("a body has fewer than 2^31 - 1 cells, one per budget naming it");
+                    .expect("a body has at most 2^31 - 1 cells, one per budget naming it");
             }
         }
     }
@@ -518,13 +516,14 @@ fn closing(constraint: &ContactConstraint, at: usize, bodies: &SolverBodies) -> 
 ///
 /// The budgets are walked on one thread. A body's budgets share its `limit_scratch` (a body
 /// pressing several blocks holds a budget for each, `breakage::bounded`), so a split is by body;
-/// and a call is small. In the junction rubble on the two-core host the whole module costs at
-/// most 1.31 ms of a 25.6 to 26.2 ms tick (MEASURED 1.16 to 1.31 ms,
-/// `.agents/scratch/hosted-profile-32hz-2026-12-01.md`): a mean of at most 0.1 ms over its 13
-/// calls a step, six substeps giving six of [`deal`] and seven of this (DERIVED). A call of this
-/// walks about 740 points against [`deal`]'s 4,882 group members (means there, counted on the
-/// local drive), so it is under the mean, at most 50 µs a core split over two (DERIVED): within
-/// the 16 to 50 µs a region must exceed to pay for its wake there (DERIVED,
+/// and a call is small. In the junction rubble on the two-core host, a form of this module that
+/// found each point by lookup cost 1.16 to 1.31 ms of a 25.6 to 26.2 ms tick (MEASURED,
+/// `.agents/scratch/hosted-profile-32hz-2026-12-01.md`), which bounds this one (DERIVED): about
+/// 0.1 ms a call over its 13 calls a step, six substeps giving six of [`deal`] and seven of this
+/// (DERIVED). A call of this walks about 740 points against [`deal`]'s 4,882 group members
+/// (means there, MEASURED, `.agents/scratch/reaction-bound-table-report.md`), so it is under the
+/// mean: about 50 µs a core at most, split over two (DERIVED), the size of region the idle-core
+/// design gives as not paying for its wake there, 16 to 50 µs (DERIVED,
 /// `.agents/scratch/idle-core-design-2026-12-01.md`).
 fn account(
     mut bounds: ResMut<Bounds>,
@@ -540,7 +539,18 @@ fn account(
         phase,
         ..
     } = &mut *bounds;
-    let opened = *phase >= Phase::Opened;
+    let opened = match *phase {
+        // The step's first substep: no solve yet to count.
+        Phase::Located => {
+            *phase = Phase::Opened;
+            false
+        }
+        Phase::Dealt => true,
+        Phase::Naming | Phase::Opened => panic!(
+            "`account` runs after `locate`, and after `deal` from the step's first substep on: \
+             found {phase:?}"
+        ),
+    };
     for budget in budgets.iter() {
         // Each point's record and the work it did over the substep that ended, signed.
         works.clear();
@@ -600,7 +610,6 @@ fn account(
         scratch[0] -= count;
         scratch[1] = drawn;
     }
-    *phase = (*phase).max(Phase::Opened);
 }
 
 /// Each point's share of a group's bound, given what each carries against it (a point's
@@ -657,17 +666,26 @@ fn add_returned(manifold: &Manifold, records: &mut [Record], constraints: &Const
 ///
 /// The groups are walked on one thread. Only that least ties them: a split would deal each group
 /// apart and take the least per point after, and whether it pays is open. A call walks about
-/// 4,882 group members and 1,358 constraint points (means in the junction rubble, counted on the
-/// local drive); were the module's whole price there ([`account`]) this system's six calls a
-/// step, a call would take up to 0.22 ms, about 110 µs a core split over two (DERIVED), above
-/// the break-even [`account`] states. Its hosted price per call is not measured (backlog
-/// destruction-13).
+/// 4,882 group members and 1,358 constraint points (means in the junction rubble, MEASURED,
+/// `.agents/scratch/reaction-bound-table-report.md`); were the module's whole price there
+/// ([`account`]) this system's six calls a step, a call would take up to 0.22 ms, about 110 µs a
+/// core split over two (DERIVED), above the region size [`account`] cites as not paying. Its
+/// hosted price per call is not measured (backlog destruction-13).
 pub(crate) fn deal(
     mut bounds: ResMut<Bounds>,
     mut constraints: ResMut<ConstraintGraph>,
     substeps: Res<SubstepCount>,
     mut carried: Local<Vec<(f32, bool)>>,
 ) {
+    let dealt = match bounds.phase {
+        Phase::Opened => false,
+        Phase::Dealt => true,
+        Phase::Naming | Phase::Located => panic!(
+            "`deal` runs after `account` opens the substep: found {:?}",
+            bounds.phase
+        ),
+    };
+    bounds.phase = Phase::Dealt;
     if bounds.manifolds.is_empty() {
         return;
     }
@@ -676,11 +694,9 @@ pub(crate) fn deal(
         members,
         manifolds,
         points,
-        phase,
         ..
     } = &mut *bounds;
     let substep = (substeps.0 as f32).recip();
-    let dealt = *phase == Phase::Dealt;
     if dealt {
         for manifold in manifolds.iter() {
             add_returned(manifold, points, &constraints); // What the last substep applied.
@@ -705,7 +721,6 @@ pub(crate) fn deal(
             *bound = bound.min(impulse * share / lean);
         }
     }
-    *phase = Phase::Dealt;
     for manifold in manifolds.iter() {
         let Some(constraint) = manifold.constraint_mut(&mut constraints) else {
             continue;
@@ -775,24 +790,22 @@ mod tests {
 
     /// A point is named before [`locate`] finds the step's constraints: one named after has no
     /// slot, so it would stay rigid with no failure, and the block it bounds would return more
-    /// than its bonds (the game's building model). Fixture: a point named, `locate` run over an
-    /// empty graph, a second point named. Mutant: `locate` leaving the store in its naming phase.
+    /// than its bonds (the game's building model). Fixture: `locate` run over a store with
+    /// nothing named, then a point named. Mutant: `locate` setting its phase only once it has
+    /// points.
     #[test]
     #[should_panic(expected = "before `locate`")]
     fn a_point_named_after_locate_is_a_bug() {
-        let at = |point| At {
-            contact: ContactId(1),
-            manifold: 0,
-            point,
-        };
-        ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         let mut world = World::new();
         world.init_resource::<Bounds>();
         world.init_resource::<ConstraintGraph>();
         world.init_resource::<SolverBodies>();
-        world.resource_mut::<Bounds>().read(at(0));
         world.run_system_once(locate).unwrap();
-        world.resource_mut::<Bounds>().read(at(1));
+        world.resource_mut::<Bounds>().read(At {
+            contact: ContactId(1),
+            manifold: 0,
+            point: 0,
+        });
     }
 
     /// A slot [`locate`] found that the constraint graph no longer holds is a bug, never a
@@ -811,6 +824,7 @@ mod tests {
         };
         bounds.group(vec![Member { at, lean: 1.0 }], 1.0);
         bounds.manifolds[0].slot = Some((0, 0));
+        bounds.phase = Phase::Opened;
         let mut world = World::new();
         world.insert_resource(bounds);
         world.init_resource::<ConstraintGraph>();

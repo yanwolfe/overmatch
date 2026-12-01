@@ -26,13 +26,18 @@ struct Hands {
     lean: Option<f32>,
     /// All its points one budget, of this work less what the points have done, J.
     work: Option<f32>,
+    /// How many of its first points the budget leaves out, read alone; none when not set.
+    alone: Option<usize>,
 }
 
 /// One body's points on the slab as last handed, and their account since the fixture began.
 #[derive(Default)]
 struct Entry {
     points: Vec<At>,
-    /// What its points returned over the last step, N·s.
+    /// Its points' own groups ([`Hands::each`]).
+    each: Vec<usize>,
+    /// What those groups returned over the last step by the seam's own reading
+    /// (`Bounds::returned`), N·s.
     returned: f32,
     /// Its group of all its points, and what that returned over the last step by the seam's
     /// own reading (`Bounds::returned`), N·s.
@@ -64,6 +69,7 @@ fn hand_over(
 ) {
     for entry in ledger.bodies.values_mut() {
         entry.points.clear();
+        entry.each.clear();
     }
     for pair in graph.iter_active() {
         let body = match (pair.body1, pair.body2) {
@@ -84,7 +90,9 @@ fn hand_over(
         for &at in &entry.points {
             bounds.read(at);
             if let Some(most) = hands.each {
-                bounds.group(vec![Member { at, lean: 1.0 }], most);
+                entry
+                    .each
+                    .push(bounds.group(vec![Member { at, lean: 1.0 }], most));
             }
         }
         let lean = hands.lean.unwrap_or(1.0);
@@ -93,7 +101,7 @@ fn hand_over(
         if let Some(work) = hands.work.filter(|_| entry.reached.is_none()) {
             bounds.budget(
                 body,
-                entry.points.clone(),
+                entry.points.iter().copied().skip(hands.alone.unwrap_or(0)),
                 (f64::from(work) - entry.done) as f32,
             );
         }
@@ -105,7 +113,7 @@ fn settle(bounds: Res<Bounds>, hands: Res<Hands>, mut ledger: ResMut<Ledger>) {
     ledger.steps += 1;
     let step = ledger.steps;
     for entry in ledger.bodies.values_mut() {
-        entry.returned = entry.points.iter().map(|&at| bounds.impulse(at)).sum();
+        entry.returned = entry.each.iter().map(|&group| bounds.returned(group)).sum();
         entry.group_returned = entry.group.map_or(0.0, |group| bounds.returned(group));
         entry.done += (entry.points.iter())
             .map(|&at| f64::from(bounds.work(at)))
@@ -241,21 +249,31 @@ fn rounding(app: &App, points: usize, steps: usize) -> f32 {
     f32::EPSILON * (points * steps) as f32 / substep(app)
 }
 
-/// A point read in no group and no budget returns what Avian's rigid contact does, and reads
-/// it. The building model's work account (`breakage::bounded::settle`) reads every point on a
-/// standing cell, in a bounded block or not. Fixture: a 2 kg box at 1 m/s, which the slab stops.
-/// Mutant: the seam's systems skipped on a step with no group (the points read nothing).
+/// A point read in no budget reads no work, though a budget holds the other points of its
+/// manifold: the building model's work account (`breakage::bounded::settle`) reads every point
+/// on a standing cell through `Bounds::work`, in a bounded block or not, and adds what it reads
+/// to that point's cell. Fixture: a 2 kg box at 1 m/s onto the slab, the last two of its face's
+/// four points, one manifold, in a budget of 100 J, more than the box has; the first two read
+/// alone. Mutant: a point's share of its budget's count given to its manifold's first record.
 #[test]
-fn a_point_read_in_no_group_reads_what_it_returned() {
-    let (mass, approach) = (2.0_f32, 1.0);
-    let mut app = world(Hands::default());
-    let cube = body(&mut app, Shape::Four, mass, INTO, approach);
+fn a_point_read_in_no_budget_reads_no_work() {
+    let mut app = world(Hands {
+        work: Some(100.0),
+        alone: Some(2),
+        ..default()
+    });
+    let cube = body(&mut app, Shape::Four, 2.0, INTO, 1.0);
     step(&mut app);
-    let lost = (approach - down(&app, cube)) * mass;
-    let read = entry(&app, cube).returned;
+    let (bounds, points) = (app.world().resource::<Bounds>(), &entry(&app, cube).points);
+    let works: Vec<f32> = points.iter().map(|&at| bounds.work(at)).collect();
+    let manifold = |at: &At| (at.contact, at.manifold);
     assert!(
-        lost > 0.5 * mass * approach && (read - lost).abs() < rounding(&app, 4, 1) * lost,
-        "the box lost {lost} N·s in the step and its points read {read}"
+        points.len() == 4 && points.iter().all(|at| manifold(at) == manifold(&points[0])),
+        "the box's face is one manifold of four points: {points:?}"
+    );
+    assert!(
+        works[..2] == [0.0, 0.0] && works[2..].iter().sum::<f32>() > 0.0,
+        "the points read alone read no work and the budget's read the box's: {works:?}"
     );
 }
 
