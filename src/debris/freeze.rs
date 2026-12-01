@@ -28,10 +28,9 @@
 //!
 //! THAW ([`thaw`], in Avian's step after it places child colliders and before its broad phase: the
 //! last system before the narrow phase reads poses and velocities, after everything else a tick
-//! changes). A frozen island turns dynamic whole. Avian zeroes a body's rest
-//! timer as it rejoins an island (`dynamics/solver/islands/sleeping.rs`,
-//! `wake_on_enable_rigid_body`), so the island rests a full `TimeToSleep` again before it can sleep
-//! and freeze. Three causes:
+//! changes). A frozen island turns dynamic whole. Avian zeroes a body's rest timer as it rejoins
+//! an island (`dynamics/solver/islands/sleeping.rs`, `wake_on_enable_rigid_body`), so the island
+//! rests a full `TimeToSleep` again before it can sleep and freeze. Three causes:
 //! - reach: a mover (an awake body that is not static, and each piece this thaw frees) with a
 //!   collider with mutual layer permission that could contact a frozen piece in this step. Avian
 //!   makes contacts once per step, in the narrow phase, from the poses and linear velocities the
