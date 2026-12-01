@@ -15,51 +15,50 @@
 //! tank, a launched turret) stays asleep, and so does one touching nothing (a piece asleep in zero
 //! gravity). Each piece takes [`RigidBody::Static`], zero velocity and [`Frozen`], and loses
 //! `Sleeping`. The island depends on its pieces' colliders and on every collider they touched as it
-//! froze ([`FrozenIslands`]): Avian's sleep under gravity is the evidence that those held it.
+//! froze, a frozen piece's included ([`FrozenIslands`]): Avian's sleep under gravity is the
+//! evidence that those held it. The freeze queues no thaw, so it ends no rest.
 //!
 //! NO MOVER MEETS A FROZEN PIECE. Touching bodies that are not static share an Avian island, and
 //! Avian makes a contact only in the narrow phase, from the poses and velocities the thaw has just
 //! read: a body that comes to touch a frozen piece is a mover whose reach met it, and thawed it,
 //! before the step that made the contact. A sleeping island can still come to touch a frozen one
 //! without moving, as Avian's rescale grows a frozen piece's collider by a float step (support,
-//! below); the freeze leaves that island unfrozen and thaws the frozen one ([`freeze`]). So what
-//! an island touches as it freezes is fixed matter.
+//! below); a contact between sides at rest wakes neither (`avian_ext::island_wake`), and the
+//! island freezes on the frozen piece. So what an island touches as it freezes is fixed matter.
 //!
 //! THAW ([`thaw`], in Avian's step after it places child colliders and before its broad phase: the
 //! last system before the narrow phase reads poses and velocities, after everything else a tick
 //! changes). A frozen island turns dynamic whole. Avian zeroes a body's rest
 //! timer as it rejoins an island (`dynamics/solver/islands/sleeping.rs`,
 //! `wake_on_enable_rigid_body`), so the island rests a full `TimeToSleep` again before it can sleep
-//! and freeze. Four causes:
+//! and freeze. Three causes:
 //! - reach: a mover (an awake body that is not static, and each piece this thaw frees) with a
 //!   collider with mutual layer permission that could contact a frozen piece in this step. Avian
 //!   makes contacts once per step, in the narrow phase, from the poses and linear velocities the
 //!   step starts with, between colliders closer than `max(dt |Δv|, contact tolerance)` plus their
-//!   collision margins (`collision/narrow_phase/system_param.rs`, `update_contacts`). A frozen
-//!   piece's bounds hold its shape grown by the tolerance and its collider's margin
-//!   (`collider_tree/update.rs`, `update_moved_collider_aabbs`; no piece carries a body margin,
-//!   which those bounds would leave out), so a mover collider's shape bounds at its pose, grown by
-//!   `dt |v|` and its margin, meet every frozen collider it could touch. Rotation and acceleration
-//!   add nothing: they act in the substeps, after the step's contacts are made, and a body they
-//!   carry into a frozen piece meets it at the next step's thaw, which reads the pose it reached;
+//!   collision margins, each a collider's own or else its body's
+//!   (`collision/narrow_phase/system_param.rs`, `update_contacts`). A frozen piece's bounds hold
+//!   its shape grown by the tolerance and its collider's own margin (`collider_tree/update.rs`,
+//!   `update_moved_collider_aabbs`), and the freeze refuses a piece whose body margin its colliders
+//!   lack, so a mover collider's shape bounds at its pose, grown by `dt |v|` and its margin, meet
+//!   every frozen collider it could touch. Rotation and acceleration add nothing: they act in the
+//!   substeps, after the step's contacts are made, and a body they carry into a frozen piece meets
+//!   it at the next step's thaw, which reads the pose it reached;
 //! - load: game code pushed a frozen piece (Avian's `Forces` writes a static body's velocity as any
 //!   other's) and said so where it pushed ([`Loads`]), as a velocity written onto a sleeping body
 //!   wakes its island (`dynamics/solver/islands/sleeping.rs`, `wake_on_changed`);
-//! - met: the freeze found a sleeping island touching it. Turned dynamic, its pieces lose their
-//!   contacts (`collision/narrow_phase/mod.rs`, `remove_body_on`), and each touch made anew with an
-//!   awake body that is not static links and wakes the island touched
-//!   (`dynamics/solver/plugin.rs`, `apply_contact_status_changes` at solver start), so the two rest
-//!   and freeze as one;
 //! - support: a collider the island depends on goes, leaves its body, is disabled, turns sensor,
 //!   or is re-posed, reshaped or re-layered in place (`super::wake_on_static_moved` notes those);
-//!   or its body goes, stops being static or is disabled. A collider with no body is never a
-//!   support: Avian builds it no contact constraint, and the freeze counts only pairs that build
-//!   one. A frozen piece's own collider changed in place holds while the piece's pose keeps the
-//!   bits it froze at ([`Frozen`]): Avian rewrites a pose with the value it holds (placing child
-//!   colliders, syncing transforms) and rescales a body's colliders by the rounding of its pose
-//!   whenever it re-derives their transforms (`update_collider_scale`, at each body type switch
-//!   among others), no game code edits a loose piece's collider in place, and anything else that
-//!   writes a pose moves the piece.
+//!   or its body goes, stops being static or is disabled. A frozen piece is such a body: the thaw
+//!   that frees it frees what froze on it too, by reach, as the two touched within the tolerance a
+//!   frozen collider's bounds are grown by, or else by its type switch at the next thaw. A collider
+//!   with no body is never a support: Avian builds it no contact constraint, and the freeze counts
+//!   only pairs that build one. A frozen piece's own collider changed in place holds while the
+//!   piece's pose keeps the bits it froze at ([`Frozen`]): Avian rewrites a pose with the value it
+//!   holds (placing child colliders, syncing transforms) and rescales a body's colliders by the
+//!   rounding of its pose whenever it re-derives their transforms (`update_collider_scale`, at each
+//!   body type switch among others), no game code edits a loose piece's collider in place, and
+//!   anything else that writes a pose moves the piece.
 //!
 //! A frozen piece presses standing construction as a sleeping one does: no law reads a resting
 //! contact (`contact_transfer`).
@@ -172,8 +171,6 @@ pub(crate) struct FrozenIslands {
     changed: Vec<(Entity, Change)>,
     /// Islands game code pushed a piece of ([`Loads`]).
     loaded: Vec<u64>,
-    /// Islands a sleeping island was found touching ([`freeze`]).
-    met: Vec<u64>,
 }
 
 impl FrozenIslands {
@@ -580,8 +577,9 @@ struct Freeze<'w, 's> {
         ),
         (With<DebrisPiece>, With<Sleeping>, Without<Frozen>),
     >,
-    frozen: Query<'w, 's, &'static Frozen>,
-    children: Query<'w, 's, (), With<ChildOf>>,
+    /// Whether a piece or one of its colliders, a disabled one included, has `ChildOf` and a
+    /// `CollisionMargin` of its own.
+    links: Query<'w, 's, (Has<ChildOf>, Has<CollisionMargin>), Allow<Disabled>>,
     physics: Res<'w, PhysicsIslands>,
     graph: Res<'w, ContactGraph>,
     islands: ResMut<'w, FrozenIslands>,
@@ -602,8 +600,6 @@ struct Gathered {
 
 /// What [`freeze`] found holding one candidate island.
 enum Support {
-    /// It touches these frozen islands.
-    Meets(BTreeSet<u64>),
     /// Nothing held it: no evidence of support.
     Nothing,
     /// Its pieces' colliders, and the colliders holding them, sorted and deduplicated.
@@ -620,8 +616,7 @@ enum Support {
 fn freeze(p: Freeze, mut commands: Commands) {
     let Freeze {
         sleeping,
-        frozen,
-        children,
+        links,
         physics,
         graph,
         mut islands,
@@ -669,14 +664,24 @@ fn freeze(p: Freeze, mut commands: Commands) {
     let support = |island: &mut Gathered| {
         let pieces = &mut island.pieces;
         pieces.sort_unstable();
-        let (mut own, mut touched, mut frozen_touched) = (Vec::new(), Vec::new(), BTreeSet::new());
+        let (mut own, mut touched) = (Vec::new(), Vec::new());
         for &piece in pieces.iter() {
             let (_, _, colliders, ..) = sleeping.get(piece).expect("a sleeping island's piece");
+            let (_, body_margin) = links.get(piece).expect("a sleeping island's piece");
             for collider in colliders.iter() {
+                let (child, margin) = links.get(collider).expect("a body's collider exists");
                 assert!(
-                    collider == piece || children.contains(collider),
-                    "a piece's collider must be itself or have ChildOf so Avian re-inserts \
-                     ColliderOf on body type changes and support thaws it before static-only reach"
+                    collider == piece || child,
+                    "a piece's collider is the piece itself (`net::debris_stress`) or its child \
+                     (`construction::breakage::spawn_prepared` gives fresh and rehomed colliders \
+                     alike `ChildOf`), so Avian re-inserts ColliderOf at each body type switch and \
+                     the support thaw sees it before the static-only reach (`Reach::frozen`)"
+                );
+                assert!(
+                    margin || !body_margin,
+                    "a piece's body CollisionMargin is on each of its colliders too: Avian grows a \
+                     collider's bounds, which the reach tests a kept piece by, by the collider's \
+                     own margin alone (module doc, reach)"
                 );
                 if let Some(solid) = reach.solid(collider) {
                     island.solids.push(solid);
@@ -692,19 +697,12 @@ fn freeze(p: Freeze, mut commands: Commands) {
                         (pair.collider1, pair.body1)
                     };
                     if body.is_none_or(|body| pieces.binary_search(&body).is_err()) {
-                        match body.map(|body| frozen.get(body)) {
-                            Some(Ok(piece)) => {
-                                frozen_touched.insert(piece.island);
-                            }
-                            Some(Err(_)) | None => touched.push(other), // Not a frozen piece.
-                        }
+                        touched.push(other);
                     }
                 }
             }
         }
-        if !frozen_touched.is_empty() {
-            Support::Meets(frozen_touched)
-        } else if touched.is_empty() {
+        if touched.is_empty() {
             Support::Nothing
         } else {
             touched.sort_unstable();
@@ -747,7 +745,7 @@ fn freeze(p: Freeze, mut commands: Commands) {
         visits += movers.len() as u64;
         reach.islands(&movers, reachable)
     };
-    let (mut froze, mut met) = (0, 0);
+    let mut froze = 0;
     let mut switches = Vec::new();
     for ((id, island), support) in candidates.into_iter().zip(supports.into_iter().flatten()) {
         if reached.contains(&id) {
@@ -757,21 +755,7 @@ fn freeze(p: Freeze, mut commands: Commands) {
         if froze > 0 && froze + pieces.len() > FREEZE_PIECE_BUDGET {
             break;
         }
-        // A SLEEPING ISLAND MEETS A FROZEN ONE. As a body switches type, Avian re-derives its
-        // colliders' transforms (`collision/collider/collider_hierarchy/plugin.rs:109-110` and
-        // `mod.rs:107-111`, through Bevy's `GlobalTransform::reparented_to`) and rescales them to
-        // the rounded scale (`collision/collider/backend.rs:487-491`), which no propagation
-        // rewrites while the body stays put. So a piece's collider can grow by a float step as it
-        // freezes (MEASURED on the frozen-rubble bed: about half of frozen pieces' rescales grew an
-        // axis from 1 to 1 + 2^-23), into a sleeping neighbour, with no awake body to wake either
-        // (`collision/narrow_phase/system_param.rs:482-500`). This island waits; the one it
-        // touches thaws at the next step (module doc, met).
         let (own, touched) = match support {
-            Support::Meets(frozen_touched) => {
-                met += 1;
-                islands.met.extend(frozen_touched);
-                continue;
-            }
             Support::Nothing => continue,
             Support::Held { own, touched } => (own, touched),
         };
@@ -811,7 +795,6 @@ fn freeze(p: Freeze, mut commands: Commands) {
     }
     if let Some(stages) = stages.as_deref() {
         stages.add(Work::FrozePieces, froze as u64);
-        stages.add(Work::FreezeMet, met);
         stages.add(Work::FreezeVisits, visits);
         tally.report(stages);
     }
@@ -844,11 +827,10 @@ fn thaw(p: Thaw, mut commands: Commands) {
     } = p;
     let changed = std::mem::take(&mut islands.changed);
     let loaded = std::mem::take(&mut islands.loaded);
-    let met = std::mem::take(&mut islands.met);
     if islands.islands.is_empty() {
         return;
     }
-    let mut visits = (changed.len() + loaded.len() + met.len()) as u64;
+    let mut visits = (changed.len() + loaded.len()) as u64;
     let mut tally = Tally::default();
     let holds = |collider: Entity, change: Change| match change {
         Change::Lost => false,
@@ -879,7 +861,6 @@ fn thaw(p: Thaw, mut commands: Commands) {
             by_load += 1;
         }
     }
-    thawing.extend(met); // Counted where the freeze met them.
     let island_of = |piece: Entity| frozen.get(piece).expect("a reached frozen piece").0.island;
     let movers = reach.movers();
     visits += movers.len() as u64;
@@ -1009,11 +990,15 @@ mod tests {
         ))
     }
 
-    /// A [`mover`] `gap` m to −x of a piece centred on the y axis on a slab topped at 0, its
-    /// bottom 0.25 m over the slab (fixture data).
+    /// Where a [`mover`] stands `gap` m to −x of a piece centred on the y axis on a slab topped at
+    /// 0, its bottom 0.25 m over the slab (fixture data).
+    fn beside(gap: f32) -> Vec3 {
+        Vec3::new(-(SIDE / 2.0 + gap + MOVER_WIDTH / 2.0), 0.45, 0.0)
+    }
+
+    /// A [`mover`] at [`beside`].
     fn mover_beside(app: &mut App, gap: f32, speed: f32) -> EntityWorldMut<'_> {
-        let x = -(SIDE / 2.0 + gap + MOVER_WIDTH / 2.0);
-        mover(app, Vec3::new(x, 0.45, 0.0), speed)
+        mover(app, beside(gap), speed)
     }
 
     /// Every frozen island touched something as it froze, and all of it stands: it exists, is
@@ -1441,6 +1426,64 @@ mod tests {
         );
     }
 
+    /// A MOVER REACHES BY ITS COLLISION MARGIN: a hovering body at rest beside a piece frozen on a
+    /// slab, off it by more than Avian's contact tolerance and less than the tolerance and the
+    /// body's margin together, touches it in the next update and finds it thawed, whether the
+    /// margin is its collider's own or its body's over a child collider with none. Avian's contact
+    /// reaches across a margin (module doc, reach): a reach that dropped the margin, or the body's
+    /// where the collider has none, leaves the piece static as the contact is made.
+    #[test]
+    fn a_mover_reaches_by_its_collision_margin() {
+        for on_body in [false, true] {
+            let mut app = settling(GRAVITY);
+            slab(&mut app, 0.0);
+            let rubble = piece(&mut app, Vec3::Y * (SIDE / 2.0));
+            until_frozen(&mut app, &[rubble]);
+            let world = app.world();
+            let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
+                * world.resource::<PhysicsLengthUnit>().0;
+            // Fixture: a gap of twice the tolerance and a margin of twice the gap.
+            let gap = 2.0 * tolerance;
+            let margin = CollisionMargin(2.0 * gap);
+            let layers = CollisionLayers::new([Layer::Vehicle], LayerMask::ALL);
+            let body = if on_body {
+                let at = beside(gap);
+                let body = (app.world_mut())
+                    .spawn((
+                        Transform::from_translation(at),
+                        Position(at),
+                        Rotation::default(),
+                        RigidBody::Dynamic,
+                        GravityScale(0.0),
+                        margin,
+                    ))
+                    .id();
+                app.world_mut().spawn((
+                    ChildOf(body),
+                    Transform::IDENTITY,
+                    Collider::cuboid(MOVER_WIDTH, 0.4, MOVER_WIDTH),
+                    ColliderDensity(1000.0),
+                    layers,
+                ));
+                body
+            } else {
+                mover_beside(&mut app, gap, 0.0)
+                    .insert((margin, layers))
+                    .id()
+            };
+            app.update();
+            let case = if on_body { "the body's" } else { "its own" };
+            let touching = (app.world().resource::<ContactGraph>())
+                .contact_edges_with(rubble)
+                .any(|edge| edge.is_touching() && [edge.body1, edge.body2].contains(&Some(body)));
+            assert!(
+                touching,
+                "premise: Avian's contact reaches across {case} margin"
+            );
+            assert!(!is_frozen(&app, rubble), "{case} margin reached the piece");
+        }
+    }
+
     /// A SLEEPING ISLAND IN A MOVER'S REACH DOES NOT FREEZE: two stacks of two pieces asleep on a
     /// slab, an island each, beside a hovering bar gliding along its own length, level with the
     /// lower pieces or the upper ones and clear of the others by more than a step's travel and the
@@ -1817,15 +1860,17 @@ mod tests {
         );
     }
 
-    /// A SLEEPING ISLAND THAT MEETS A FROZEN ONE WAITS FOR ITS THAW: a hovering piece asleep beside
-    /// a piece frozen on a slab, touching nothing, comes to touch it as the frozen piece's collider
-    /// grows in place, with no body awake. The sleeping island waits; the frozen piece thaws at
-    /// the next step, and from then on no update holds one of the two frozen and the other asleep against
-    /// it; they end frozen as one island or both dynamic. A freeze that took the frozen piece for
-    /// support would freeze the hovering piece as an island of its own; one that only passed over
-    /// it would leave the pair static against asleep for good.
+    /// A SLEEPING ISLAND THAT MEETS A FROZEN ONE FREEZES ON IT: a hovering piece asleep beside a
+    /// piece frozen on a slab, touching nothing, comes to touch it as the frozen piece's collider
+    /// grows in place, with no body awake. From the touch on, in every update, the frozen piece
+    /// stays frozen and the hovering one asleep or frozen; it freezes on the frozen piece, whose
+    /// collider then holds it: despawned, the hovering piece is dynamic in the next update. The
+    /// freeze ends no rest, as the server's tick and `avian_ext::island_wake`'s ruling rely on. A
+    /// freeze that thawed the frozen piece it met wakes the pair; one that passed over a meeting
+    /// island never freezes it; one that froze it without the frozen collider among those it
+    /// depends on leaves it resting on nothing, and static once its support is gone.
     #[test]
-    fn a_sleeping_island_that_meets_a_frozen_one_waits_for_its_thaw() {
+    fn a_sleeping_island_that_meets_a_frozen_one_freezes_on_it() {
         let mut app = settling(GRAVITY);
         slab(&mut app, 0.0);
         let frozen = piece(&mut app, Vec3::Y * (SIDE / 2.0));
@@ -1857,52 +1902,39 @@ mod tests {
             "a piece touching nothing stays asleep"
         );
         // Fixture: the frozen piece widened along x until the gap is half the contact tolerance.
-        // A stand-in for Avian's rescale of a frozen piece's collider (module doc): Avian applies
-        // a root collider's `Transform` scale as it applies a child collider's re-derived scale
+        // A stand-in for any cause of the touch, which the rule does not read: Avian applies a
+        // root collider's `Transform` scale as it applies a child collider's re-derived scale
         // (`update_collider_scale`).
         app.world_mut()
             .get_mut::<Transform>(frozen)
             .unwrap()
             .scale
             .x = 1.0 + 2.0 * (gap - tolerance / 2.0) / SIDE;
-        let touching = |app: &App| {
-            app.world()
-                .resource::<ContactGraph>()
-                .get(frozen, hovering)
-                .is_some_and(|(edge, _)| edge.is_touching())
-        };
-        app.update();
-        assert!(!is_frozen(&app, hovering), "the sleeping island waits");
-        assert!(
-            touching(&app),
-            "the grown collider touches the sleeping piece"
-        );
-        assert!(
-            app.world().get::<Sleeping>(hovering).is_some(),
-            "no awake body woke it"
-        );
-        app.update();
-        assert!(!is_frozen(&app, frozen), "the frozen piece it met thawed");
-        for update in 0..crate::sim_tick::seconds(10) {
-            let world = app.world();
-            let stuck = [(frozen, hovering), (hovering, frozen)]
-                .into_iter()
-                .any(|(a, b)| is_frozen(&app, a) && world.get::<Sleeping>(b).is_some());
-            assert!(
-                !(stuck && touching(&app)),
-                "update {update}: a frozen piece against a sleeping one"
-            );
-            if is_frozen(&app, frozen) && is_frozen(&app, hovering) {
-                break;
-            }
+        // Fixture: a second from the touch. The hovering piece touches nothing else, so it can
+        // freeze only on the frozen piece, and its freeze drops the pair (`remove_body_on`).
+        for update in 0..crate::sim_tick::seconds(1) {
             app.update();
+            assert!(
+                is_frozen(&app, frozen),
+                "update {update}: the frozen piece stays frozen"
+            );
+            assert!(
+                is_frozen(&app, hovering) || app.world().get::<Sleeping>(hovering).is_some(),
+                "update {update}: nothing woke the hovering piece"
+            );
         }
-        let island = |piece| app.world().get::<Frozen>(piece).map(|piece| piece.island);
-        match (island(frozen), island(hovering)) {
-            (Some(a), Some(b)) => assert_eq!(a, b, "the two froze as one island"),
-            (None, None) => {}
-            ends => panic!("one froze without the other: {ends:?}"),
-        }
+        assert!(
+            is_frozen(&app, hovering),
+            "the hovering piece froze on the frozen one"
+        );
+        assert_supported(&app);
+        app.world_mut().despawn(frozen);
+        app.update();
+        assert!(
+            !is_frozen(&app, hovering),
+            "the hovering piece thawed as its support went"
+        );
+        assert!(app.world().get::<RigidBody>(hovering).unwrap().is_dynamic());
     }
 
     /// Three stacks of three side by side, settling and freezing on a slab as one island, then a

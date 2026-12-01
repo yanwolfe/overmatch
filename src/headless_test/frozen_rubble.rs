@@ -2,9 +2,9 @@
 //! felled on the flat world at its ground supports (`construction::breakage::felling`), its rubble
 //! left to rest and freeze (`debris::freeze`), then driven into by the shipped tank or reached by
 //! a fixture charge. Every tick it checks the freeze against the world itself: no touching pair
-//! joins a frozen piece to a body that is not static, the tank's belt never stands on a frozen
-//! piece, and every frozen island's support stands. It prints counts, pins none of them, and runs
-//! on demand.
+//! joins a frozen piece to an awake body that is not static (a sleeping island may rest on one),
+//! the tank's belt never stands on a frozen piece, and every frozen island's support stands. It
+//! prints counts, pins none of them, and runs on demand.
 
 use super::*;
 use crate::ballistics::BallisticVolume;
@@ -74,7 +74,6 @@ struct Log {
     by_reach: u64,
     by_load: u64,
     by_support: u64,
-    met: u64,
     touched_frozen: u32,
     first_touched_frozen: Option<String>,
     belt_on_frozen: u32,
@@ -122,6 +121,7 @@ fn observe(app: &mut App, tank: Entity, stages: &Stages, log: &mut Log) -> Censu
             .get::<RigidBody>(body)
             .is_some_and(RigidBody::is_static)
     };
+    let moving = |body: Entity| !is_static(body) && world.get::<Sleeping>(body).is_none();
     let in_pile = |body: Entity| {
         world
             .get::<Piece>(body)
@@ -138,7 +138,7 @@ fn observe(app: &mut App, tank: Entity, stages: &Stages, log: &mut Log) -> Censu
             continue; // A collider without a body is no piece.
         };
         for (piece, other) in [(body1, body2), (body2, body1)] {
-            if is_frozen(piece) && !is_static(other) {
+            if is_frozen(piece) && moving(other) {
                 log.touched_frozen += 1;
                 log.first_touched_frozen.get_or_insert_with(|| {
                     format!("tick {}: frozen {piece} touches {other}", log.tick)
@@ -188,7 +188,6 @@ fn observe(app: &mut App, tank: Entity, stages: &Stages, log: &mut Log) -> Censu
     log.by_reach += work(Work::ThawReach);
     log.by_load += work(Work::ThawLoad);
     log.by_support += work(Work::ThawSupport);
-    log.met += work(Work::FreezeMet);
     if let Some(digests) = &mut log.digests {
         let tank_pose = pose_bits(
             world.get::<Position>(tank).unwrap(),
@@ -391,8 +390,8 @@ fn report(name: &str, outcome: &Result<Log, String>) {
         "MEASURED frozen rubble, {name}: rested {:?} with {} frozen, {} sleeping, {} awake; \
          first contact {:?} (tick, speed m/s, tank z, frozen then); first thaw {:?} with {} \
          frozen the tick before; froze {} pieces, thawed {} pieces (islands: {} by reach, {} by \
-         load, {} by support), refroze {} after the first thaw; sleeping islands that met a \
-         frozen one: {}; ticks a moving body touched a frozen piece: {} ({:?}); ticks the belt stood on one: {}; ticks an island lacked \
+         load, {} by support), refroze {} after the first thaw; ticks a moving body touched a \
+         frozen piece: {} ({:?}); ticks the belt stood on one: {}; ticks an island lacked \
          support: {} ({:?}); at the end {} frozen, {} sleeping, {} awake",
         seconds(log.rested),
         log.at_rest.frozen,
@@ -407,7 +406,6 @@ fn report(name: &str, outcome: &Result<Log, String>) {
         log.by_load,
         log.by_support,
         log.refroze,
-        log.met,
         log.touched_frozen,
         log.first_touched_frozen,
         log.belt_on_frozen,

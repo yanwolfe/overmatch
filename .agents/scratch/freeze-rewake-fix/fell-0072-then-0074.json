@@ -1,0 +1,22 @@
+{
+  "what": "Shattering-sites diagnosis, game state only: the order test; house_0072 felled at 8 s, then house_0074 (42 m away) at 10 s, no tank near; two tanks shuttle 20 m out and back at 15 km/h on open ground 117 m or more from any map object",
+  "clients": 2,
+  "bots": 0,
+  "server_script": "(server_drives: true, drive: Shuttle(reach_m: 20, hold_m_s: 4.17), aim: Sweep(radius_m: 800, rate_rad_s: 1.28), spawn_poses: [(at: (-154.000, 290.000), rot: (0.000000, 0.000000, 0.000000, 1.000000)), (at: (-142.000, 290.000), rot: (0.000000, 0.000000, 0.000000, 1.000000))])",
+  "events": [
+    {
+      "at_s": 8.0,
+      "instances": [
+        "house_0072"
+      ]
+    },
+    {
+      "at_s": 10.0,
+      "instances": [
+        "house_0074"
+      ]
+    }
+  ],
+  "expect_falls": true,
+  "observe_s": 150
+}
