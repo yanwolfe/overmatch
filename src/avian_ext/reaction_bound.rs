@@ -146,8 +146,8 @@ impl Manifold {
 
 /// A slot [`locate`] found names its constraint until the step ends: Avian pushes the step's
 /// contact constraints only in `prepare_contact_constraints`
-/// (`vendor/avian3d-0.8.0-overmatch/src/dynamics/solver/plugin.rs:662-750`), before [`locate`],
-/// and every writer after it edits them in place.
+/// (`vendor/avian3d-0.8.0-overmatch/src/dynamics/solver/plugin.rs`), before [`locate`], and every
+/// writer after it edits them in place.
 const PREPARED: &str =
     "a contact constraint keeps its slot from its preparation to the next step's";
 
