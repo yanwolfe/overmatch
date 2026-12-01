@@ -50,6 +50,7 @@ use avian3d::parry::query::TrackedContact;
 use avian3d::parry::shape::{ConvexPolyhedron, HeightField, PackedFeatureId, Shape, Triangle};
 use avian3d::prelude::{Collider, ContactManifold};
 use bevy::math::{Quat, Vec3};
+use smallvec::SmallVec;
 
 /// The bit every supplemented feature id sets: bit 29 of parry's 30-bit feature code, over every
 /// terrain triangle id (`terrain_grid::heightfield_collider`) and hull code ([`Hull::of`]).
@@ -110,7 +111,8 @@ pub fn contacts(
 }
 
 /// Appends to parry's `raw` manifolds the supplements of `hull`, posed in the field's frame by
-/// `pose`. Allocates nothing unless a triangle is buried.
+/// `pose`. Allocates nothing unless a triangle is buried or a hull whose [`Posed`] store spills
+/// reaches the corner test.
 fn supplement(
     field: &HeightField,
     hull: &Hull,
@@ -147,22 +149,28 @@ fn supplement(
     };
     let parrys = raw.len();
     let mut next = 0;
+    // Filled at the first corner test, so a pair that reaches none pays nothing for it.
+    let mut posed = None;
     field.map_elements_in_local_aabb(&under, &mut |id, _| {
         while next < parrys && walked(triangle_of(&raw[next])) < walked(id) {
             next += 1;
         }
         let answered =
             next < parrys && triangle_of(&raw[next]) == id && !raw[next].points.is_empty();
+        if answered {
+            return;
+        }
         // The triangle as `triangle_at_id` builds it, a vertex bit-identical in every cell that
         // holds it: the walk builds a cell's far edge as its near edge plus a cell width, an ulp
         // off its neighbour's near edge.
         let triangle = field
             .triangle_at_id(id)
             .expect("the field walks only its own triangles");
-        if answered || low.y > triangle.a.y.max(triangle.b.y).max(triangle.c.y) {
+        if low.y > triangle.a.y.max(triangle.b.y).max(triangle.c.y) {
             return;
         }
         let t = Facet::new(field, id, triangle);
+        let posed = posed.get_or_insert_with(|| Posed::of(hull, pose));
         let deeper = &mut |corner: Corner| {
             if corner.depth < 0.0 {
                 ControlFlow::Break(())
@@ -170,7 +178,7 @@ fn supplement(
                 ControlFlow::Continue(())
             }
         };
-        if t.corners(hull, pose, deeper).is_continue() {
+        if t.corners(hull, posed, deeper).is_continue() {
             return;
         }
         let (subshape1, subshape2) = if flipped { (0, id) } else { (id, 0) };
@@ -182,7 +190,7 @@ fn supplement(
         } else {
             (t.normal, body_normal)
         };
-        let _ = t.corners(hull, pose, &mut |c| {
+        let _ = t.corners(hull, posed, &mut |c| {
             if c.depth <= reach {
                 manifold.points.push(TrackedContact::flipped(
                     c.position - t.normal * c.depth,
@@ -319,6 +327,35 @@ impl<'a> Hull<'a> {
     }
 }
 
+/// Resolution: the vertices a [`Posed`] store holds inline, for cost alone: a hull with more
+/// spills to the heap once per pair and gets the same contacts. Every hull the two rehearsal
+/// drives tested at its corners fits; the largest has 72 (MEASURED,
+/// `.agents/scratch/terrain-pose-once-report.md`).
+const POSED_VERTICES: usize = 72;
+/// Resolution: the faces a [`Posed`] store holds inline, as [`POSED_VERTICES`]; the most those
+/// hulls have is 41.
+const POSED_FACES: usize = 41;
+
+/// A hull posed in the field's frame, once per pair, for every corner test to read: each vertex
+/// as the bounds fold poses it, and whether each face is lower (its posed normal points down).
+struct Posed {
+    points: SmallVec<[Vec3; POSED_VERTICES]>,
+    lower: SmallVec<[bool; POSED_FACES]>,
+}
+
+impl Posed {
+    fn of(hull: &Hull, pose: &Pose) -> Self {
+        Self {
+            points: (0..hull.vertex_count())
+                .map(|v| pose * hull.point(v))
+                .collect(),
+            lower: (0..hull.face_count())
+                .map(|f| (pose.rotation * hull.face(f).0).y < 0.0)
+                .collect(),
+        }
+    }
+}
+
 /// The vertical component of `(b − a) × (x − a)`: positive left of `a → b` seen from above.
 fn cross(a: Vec3, b: Vec3, x: Vec3) -> f32 {
     let (edge, to_x) = (b - a, x - a);
@@ -410,15 +447,15 @@ impl Facet {
         (0..3).all(|k| self.inside(k, x) >= 0.0)
     }
 
-    /// Each corner of `hull` (posed by `pose`) over this triangle, once, to `emit` until it breaks.
+    /// Each corner of `hull` (posed as `posed`) over this triangle, once, to `emit` until it breaks.
     fn corners(
         &self,
         hull: &Hull,
-        pose: &Pose,
+        posed: &Posed,
         emit: &mut impl FnMut(Corner) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
-        let point = |v: u32| pose * hull.point(v);
-        let lower = |f: u32| (pose.rotation * hull.face(f).0).y < 0.0;
+        let point = |v: u32| posed.points[v as usize];
+        let lower = |f: u32| posed.lower[f as usize];
         let faces = move || (0..hull.face_count()).filter(move |&f| lower(f));
         let corner = |position: Vec3, feature| Corner {
             position,
