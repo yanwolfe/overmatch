@@ -7,39 +7,42 @@ done its bonds' work. Brief: `.agents/scratch/reaction-bound-table/prompt.md`; d
 
 ## What changed
 
-- **Points held by index.** Each named point is a `Located`: the place of its manifold in a
-  dense list of the step's read manifolds, and its point there. Groups and budgets hold
-  contiguous ranges into two flat per-step lists (`Bounds::members` with their leans,
-  `Bounds::budgeted`), in naming order. One `HashMap` (`places`: contact pair and manifold to
-  place) is used only while naming and by the per-point readers (`Bounds::work`, and
-  `Bounds::impulse`, now `#[cfg(test)]` because its one shipped reader was `returned`). `locate`,
-  `account`, `deal`, `read_bounds` and `Bounds::returned` reach every constraint and record by
-  index: no `HashMap` lookup, no entity lookup, no allocation per call. Same law, same arithmetic,
-  same order of every sum and every `min`.
+- **Points held by index** (`Located`, `Bounds::members`, `Bounds::budgeted`, `Bounds::places`;
+  their docs say how). `account`, `deal`, `read_bounds` and `Bounds::returned` make no map
+  lookup; `locate` makes one per prepared constraint once a step, on the pool, as main's did; the
+  naming calls and the per-point readers (`Bounds::work`, the test-only `Bounds::impulse`) make
+  one per point. Same law, same arithmetic, same order of every sum and every `min`.
 - **Where the table is built: a decision against the brief's letter.** The brief puts the table in
-  `locate`. It is built while naming instead (`Bounds::group`, `Bounds::budget`), and `locate` keeps
-  doing what it did: it finds each read manifold's constraint slot once a step. Why: a manifold's
-  place never moves within a step (the list is only appended to until `clear_bounds`), and a
-  point's record is read through its manifold at use (`first + point`), so no slot or record
-  position is ever copied. A table built in `locate` would copy record positions, and a `read`
-  after `locate` that grows a manifold moves its records, leaving the copies stale with no failure.
-  Building at naming also halves the naming lookups of a budget's point (two to one).
-- **What keeps a slot valid through the step** (`PREPARED`, at `Manifold::constraint`): Avian
-  clears and pushes contact constraints only in `prepare_contact_constraints`
-  (`vendor/avian3d-0.8.0-overmatch/src/dynamics/solver/plugin.rs:662-750`), before `locate`; every
-  later writer in the step edits them in place (the solve and relax passes, warm start,
-  restitution and impulse storage; the game's `compliance::apply_laws`, `track::stop_contacts`,
-  `contact_transfer`). `ConstraintGraph::clear` has no caller in the fork; manifold handles that
-  change in the step (`apply_contact_status_changes`, sleeping) do not touch the constraint
-  vectors. A slot that does not resolve panics with that reason where today's indexing panicked.
-- **Two budgets on one body.** `locate` appends each budget's cell to its body's `limit_scratch` in
-  naming order, so each budget has its own cell; `account` commits only to its own, so two
-  budgets of one body commit in either order. Stated at both sites.
-- **The serial reason** (doc of `account`, which `deal` points to) is restated from the hosted
-  price: the module took 1.16 to 1.31 ms of the junction tick on the two-core host (MEASURED,
-  `.agents/scratch/hosted-profile-32hz-2026-12-01.md`), at most about 0.1 ms a call over its 13
-  calls a step (DERIVED); the review found regions of that size do not pay for a wake there. The
-  stale 0.7 ms figure is gone. No parallel region, no new system, no new number.
+  `locate`; it is built while naming instead, and `locate` keeps finding each read manifold's
+  slot. A point's record is reached through its manifold at use, so no record position is copied:
+  a table built in `locate` would copy them, and a later growth of a manifold would leave the
+  copies stale with no failure. Naming a budget's point also takes one lookup where main took two.
+- **A slot holds through the step** (`PREPARED` says why, with the vendor lines). Checked: every
+  writer of the constraints after `locate` edits them in place: the solver's passes, warm start,
+  restitution and impulse storage, and the game's `track::stop_contacts::prepare_belt_surfaces`
+  (in `SolverSystems::PreSubstep`). `compliance::apply_laws` runs before `locate`, and
+  `contact_transfer` only reads. `ConstraintGraph::clear` has no caller in the fork.
+- **Two budgets on one body**, and **the serial reasons**: the docs of `locate`, `account` and
+  `deal`. A body pressing several blocks holds a budget for each (`breakage::bounded::bound`).
+
+## Fix round after the lenses
+
+- The serial reasons are stated per system, in the docs of `account` and `deal`. **`deal` is
+  bound by neither of `account`'s:** it never touches `limit_scratch`, and its derived bound per
+  call is above the break-even. Only the least of a shared point's deals ties its groups, and its
+  hosted price per call is unmeasured: backlog destruction-13 is restored for that alone.
+- **Naming after `locate`** now panics (`Phase`, which replaces the flags `dealt` and `opened`).
+  Checked: the one shipped namer, `breakage::bounded::bound_contacts`, runs before
+  `PrepareContactConstraints` and `locate` after it; the guard tests' namer runs before the
+  solver. No legitimate late namer exists.
+- `Bounds::budget` takes an iterator, so `breakage::bounded::bound` no longer collects a `Vec`.
+- The token a budget's point carries is checked to fit under `u32::MAX`, which names no limiter.
+  `account`'s asserts print the contact's `At`.
+- The sameness proof below covers the first commit. This round's code changes (`Phase`, the
+  iterator) keep every value and order; the module's, the guard tests' and the building model's
+  tests check them.
+- Editing `breakage/bounded.rs` meets destruction-05, -07, -16, -28 and -35. They are left, as a
+  change that promises the same bounds.
 
 ## Counts (counted, not timed)
 
@@ -109,30 +112,28 @@ dump and the comparison deleted afterwards.
 
 ## Tests
 
-- `avian_ext::reaction_bound::tests::each_group_and_budget_holds_the_points_its_writer_named`:
-  groups and budgets interleaved, a point in two groups, and a growth that moves a manifold's
-  records; each record returns a distinct power of two. Mutants seen red: a group's range counted
-  from after its points; a budget's range counted in the members' list.
-- `avian_ext::reaction_bound::tests::a_slot_the_graph_no_longer_holds_is_a_bug`: a slot the graph
-  no longer holds panics with `PREPARED`. Mutant seen red: an unresolved slot read as no
-  constraint.
-- "A point in two groups takes the lesser bound whatever the order": already witnessed by
-  `tests::avian_reaction_bound::a_point_in_two_groups_returns_the_lesser_deal`, whose two arms put
-  the smaller group first and second. No test added for it.
-- No test left behind for sameness.
-- Readers (`avian_ext::reaction_bound`, `tests::avian_reaction_bound`, `construction::breakage`,
-  `track`, `debris`): 609 passed, 16 ignored. The whole lib suite: 2,911 passed, 0 failed, 53
-  ignored. CI clippy, `cargo fmt --all --check` and the server's no-default-features check are
-  clean.
+Mutants seen red, each against the test whose doc names it (`avian_ext::reaction_bound::tests`):
+
+- `each_group_and_budget_holds_the_points_its_writer_named`: a group's range counted from after
+  its points; a budget's range counted in the members' list; a budget's range counted from the
+  start.
+- `a_slot_the_graph_no_longer_holds_is_a_bug`: an unresolved slot read as no constraint.
+- `a_point_named_after_locate_is_a_bug`: `locate` leaving the store in its naming phase.
+- A point in two groups taking the lesser bound in either order is already witnessed by
+  `tests::avian_reaction_bound::a_point_in_two_groups_returns_the_lesser_deal`. No test is left
+  behind for sameness.
+
+Gates of the last commit: the readers' tests (`avian_ext::reaction_bound`,
+`tests::avian_reaction_bound`, `construction::breakage`, `track`, `debris`) 610 passed, 16
+ignored; CI clippy, `cargo fmt --all --check` and the server's no-default-features check clean.
+The whole library suite last ran on the first commit: 2,911 passed, 0 failed, 53 ignored.
 
 ## Backlog
 
-- Closed: destruction-13 (the hosted calls are measured and the serial reason states the wake it
-  would have to beat).
-- Met and left, as a change that promises the same bounds: destruction-11 (a hull's pose against
-  its velocity under standing cells), -17 (friction's work), -19 (restitution's increment), -20 (a
-  push through a light piece) and -21 (the floor's grain per substep). Each changes what the
-  count or the bounds are, which this lane's bit-identity rules out.
+- destruction-13 is narrowed to `deal`'s unmeasured hosted price per call; destruction-52 is new
+  (`Bounds::impulse` is test-only, and its guard test names `settle`, which reads `work`).
+- Met and left, as a change that promises the same bounds: destruction-11, -17, -19, -20 and -21
+  (each changes what the count or the bounds are), and the rows on `breakage/bounded.rs` above.
 
 ## Unverified
 

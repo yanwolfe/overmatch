@@ -641,7 +641,7 @@ fn bound(p: &mut BoundContacts, pool: &TaskPool) {
                     let gives = (given.into_iter())
                         .map(|(given, members, most)| (given, p.bounds.group(members, most)))
                         .collect();
-                    let points = block.on.iter().map(|touch| touch.point).collect();
+                    let points = block.on.iter().map(|touch| touch.point);
                     p.bounds.budget(body, points, left as f32);
                     press.blocks.push(Block {
                         body,
