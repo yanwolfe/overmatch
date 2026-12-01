@@ -703,7 +703,7 @@ fn fixed_lane_xz(at: Vec2, lane: u32, radius: f32, limit: f32) -> Result<Vec2, L
 
 /// The fixed spawns' operator levers, refused before play where a point they name lies outside the
 /// placeable square: the harness script's spawn points (the lanes about its last are checked as
-/// joins take them) and every bot's home.
+/// joins take them) and every circling bot's home; a scripted bot stands at a script point.
 fn admit_spawn_levers(
     manifest: Res<crate::map::MapManifest>,
     template: Res<TankTemplate>,
@@ -720,8 +720,9 @@ fn admit_spawn_levers(
         ));
     }
     let home = Vec2::from(bot_policy().home_xz.0);
-    if let Some(unavailable) =
-        (0..bots.0).find_map(|bot| fixed_lane_xz(home, bot, radius, limit).err())
+    if harness::scripted_bot_poses(bots.0).is_none()
+        && let Some(unavailable) =
+            (0..bots.0).find_map(|bot| fixed_lane_xz(home, bot, radius, limit).err())
     {
         harness::refuse_start::<()>(format!(
             "OVERMATCH_BOT={}: a bot's home {unavailable}; ask for fewer bots",
@@ -1206,19 +1207,33 @@ pub(crate) fn install_fixed_input(app: &mut App) {
     );
 }
 
-/// An ownerless tank whose device commands come from [`drive_bot`]. Its home and primary-fire
-/// cadence survive respawn; both are derived before the initial complete tank spawn.
+/// An ownerless tank. Its home, turn and brain survive respawn; all are derived before the
+/// initial complete tank spawn.
 #[derive(Component, Clone, Copy)]
 struct Bot {
     home: Vec2,
-    fire_period: crate::sim_tick::TickSpan,
-    fire_phase: u32,
+    turn: Quat,
+    brain: BotBrain,
+}
+
+/// What commands a [`Bot`].
+#[derive(Clone, Copy)]
+enum BotBrain {
+    /// [`drive_bot`]: the authored circling demand, and a primary click in the bot's identity slot
+    /// of the primary cycle.
+    Circling {
+        fire_period: crate::sim_tick::TickSpan,
+        fire_phase: u32,
+    },
+    /// The server's harness script, as it drives every tank under it
+    /// (`harness::Script::server_drives`); it never fires.
+    Scripted,
 }
 
 impl Bot {
     /// Uniform identity slots over the primary cycle prevent a simultaneous spawn/combat release
     /// from inventing a volley. A zero-duration mechanism still fires at most once per tick.
-    fn new(home: Vec2, index: u32, count: u32, cycle: crate::spec::FireCycle) -> Self {
+    fn circling(home: Vec2, index: u32, count: u32, cycle: crate::spec::FireCycle) -> Self {
         assert!(index < count, "a bot index belongs to its spawn cohort");
         let fire_period = match cycle {
             crate::spec::FireCycle::Single { reload } => reload,
@@ -1227,8 +1242,12 @@ impl Bot {
         .at_least_one();
         Self {
             home,
-            fire_period,
-            fire_phase: (u64::from(index) * u64::from(fire_period.raw()) / u64::from(count)) as u32,
+            turn: BOT_SPAWN_TURN,
+            brain: BotBrain::Circling {
+                fire_period,
+                fire_phase: (u64::from(index) * u64::from(fire_period.raw()) / u64::from(count))
+                    as u32,
+            },
         }
     }
 }
@@ -1269,7 +1288,8 @@ fn bot_home_xz(index: u32, radius: f32) -> Vec2 {
 }
 
 /// Operator bot count: unset means none; a u32 requests that many. The tracked load runners
-/// `scripts/perf/run-online-cost.sh` and `scripts/perf/run-debris-stress.sh` set numeric counts.
+/// `scripts/perf/run-online-cost.sh` and `scripts/perf/run-debris-stress.sh` set numeric counts,
+/// and `scripts/aws/drive_price.py` a workload's `bots`, which its server script drives.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 struct BotCount(u32);
 
@@ -1309,7 +1329,8 @@ enum BotLife {
     },
 }
 
-/// Evaluate the [`BotCount`] ownerless bots once, each at its own [`bot_home_xz`].
+/// Evaluate the [`BotCount`] ownerless bots once: each scripted at its harness pose
+/// ([`harness::scripted_bot_poses`]), or else circling from its own [`bot_home_xz`].
 fn spawn_bots(
     bots: Query<(), With<Bot>>,
     count: Res<BotCount>,
@@ -1320,19 +1341,31 @@ fn spawn_bots(
     if !bots.is_empty() || count.0 == 0 {
         return;
     }
-    let cycle = template
-        .spec()
-        .weapons
-        .values()
-        .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
-        .expect("the tank load gate requires exactly one primary weapon")
-        .fire_cycle;
-    let radius = template.contact_radius();
-    let bots: Vec<Bot> = (0..count.0)
-        .map(|index| Bot::new(bot_home_xz(index, radius), index, count.0, cycle))
+    let bots: Vec<Bot> = match harness::scripted_bot_poses(count.0) {
+        Some(poses) => (poses.into_iter())
+            .map(|(home, turn)| Bot {
+                home,
+                turn,
+                brain: BotBrain::Scripted,
+            })
+            .collect(),
+        None => {
+            let cycle = template
+                .spec()
+                .weapons
+                .values()
+                .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
+                .expect("the tank load gate requires exactly one primary weapon")
+                .fire_cycle;
+            let radius = template.contact_radius();
+            (0..count.0)
+                .map(|index| Bot::circling(bot_home_xz(index, radius), index, count.0, cycle))
+                .collect()
+        }
+    };
+    let homes: Vec<(Vec2, Stance)> = (bots.iter())
+        .map(|bot| (bot.home, template.stance(bot.turn)))
         .collect();
-    let stance = template.stance(BOT_SPAWN_TURN);
-    let homes: Vec<(Vec2, Stance)> = bots.iter().map(|bot| (bot.home, stance)).collect();
     let placed = ground_spawns(height.as_deref(), &homes);
     // Pushed in bot order, the order identities are allocated in.
     spawns.0.extend(
@@ -1346,7 +1379,7 @@ fn spawn_bots(
     );
 }
 
-/// A bot's turn at spawn: none; its brain turns it from there.
+/// A circling bot's turn at spawn: none; its brain turns it from there.
 const BOT_SPAWN_TURN: Quat = Quat::IDENTITY;
 
 /// Each of `points` set on the ground under its stance, in order. Each reads only the immutable
@@ -1367,7 +1400,7 @@ fn ground_spawns(grid: Option<&HeightGrid>, points: &[(Vec2, Stance)]) -> Vec<Ve
 
 /// Construct an ownerless bot, for both initial spawn and respawn. `spawn_pos` is `bot.home`
 /// grounded by [`ground_spawns`] in both evaluating systems, under the tank's stance at
-/// [`BOT_SPAWN_TURN`] — never a constant.
+/// `bot.turn` — never a constant.
 fn spawn_bot_entity(
     commands: &mut Commands,
     assets: &PendingTankAssets,
@@ -1393,7 +1426,7 @@ fn spawn_bot_entity(
                 Transform::default(),
                 RigidBody::Dynamic,
                 Position(spawn_pos),
-                Rotation(BOT_SPAWN_TURN),
+                Rotation(bot.turn),
                 ServoAngles(template.initial_servo_angles()),
                 NetCrew::default(),
             ),
@@ -1435,9 +1468,8 @@ fn respawn_dead_bots(
     if due.is_empty() {
         return;
     }
-    let stance = template.stance(BOT_SPAWN_TURN);
     let homes: Vec<(Vec2, Stance)> = (due.iter())
-        .map(|&(_, _, _, bot)| (bot.home, stance))
+        .map(|&(_, _, _, bot)| (bot.home, template.stance(bot.turn)))
         .collect();
     let placed = ground_spawns(height.as_deref(), &homes);
     // Pushed in query order: the bots' replacements commute, each its own combatant.
@@ -1699,15 +1731,24 @@ fn respawn_player_tanks(
     ));
 }
 
-/// Bots author device commands before parsing and the Battle's hold. Primary clicks occupy the
-/// spawn-derived identity slots in [`Bot::new`]; the weapon's ordinary readiness gate still applies.
+/// Circling bots author device commands before parsing and the Battle's hold. Primary clicks
+/// occupy the spawn-derived identity slots in [`Bot::circling`]; the weapon's ordinary readiness
+/// gate still applies.
 fn drive_bot(clock: Res<crate::WeaponClock>, mut bots: Query<(&Bot, &mut TankCommand)>) {
     let policy = bot_policy();
-    bots.par_iter_mut().for_each(|(bot, mut command)| {
-        command.throttle = policy.throttle.0;
-        command.steer = policy.steer.0;
-        command.fire_primary = clock.0.raw() % bot.fire_period.raw() == bot.fire_phase;
-    });
+    bots.par_iter_mut()
+        .for_each(|(bot, mut command)| match bot.brain {
+            BotBrain::Circling {
+                fire_period,
+                fire_phase,
+            } => {
+                command.throttle = policy.throttle.0;
+                command.steer = policy.steer.0;
+                command.fire_primary = clock.0.raw() % fire_period.raw() == fire_phase;
+            }
+            // The harness script writes it after the input bridge.
+            BotBrain::Scripted => {}
+        });
 }
 
 #[cfg(test)]
@@ -1893,6 +1934,17 @@ mod tests {
         }
     }
 
+    /// A circling bot's primary period and identity slot, in ticks.
+    fn cadence(bot: &Bot) -> (u32, u32) {
+        match bot.brain {
+            BotBrain::Circling {
+                fire_period,
+                fire_phase,
+            } => (fire_period.raw(), fire_phase),
+            BotBrain::Scripted => panic!("a scripted bot has no fire cadence"),
+        }
+    }
+
     fn assert_cyclic_spread(period: u32, slots: &[u32]) {
         let mut slots = slots.to_vec();
         slots.sort_unstable();
@@ -1931,9 +1983,12 @@ mod tests {
         let bots: Vec<_> = (0..count)
             .map(|index| {
                 let root = crate::shooting::spawn_bot_gate_fixture(app.world_mut(), cycle);
-                app.world_mut()
-                    .entity_mut(root)
-                    .insert(Bot::new(Vec2::ZERO, index, count, cycle));
+                app.world_mut().entity_mut(root).insert(Bot::circling(
+                    Vec2::ZERO,
+                    index,
+                    count,
+                    cycle,
+                ));
                 root
             })
             .collect();
@@ -1974,7 +2029,7 @@ mod tests {
                     .add_systems(Update, drive_bot);
                 for index in 0..count {
                     app.world_mut().spawn((
-                        Bot::new(
+                        Bot::circling(
                             Vec2::ZERO,
                             index,
                             count,
@@ -1990,7 +2045,7 @@ mod tests {
                     .world_mut()
                     .query::<&Bot>()
                     .iter(app.world())
-                    .map(|b| b.fire_phase)
+                    .map(|bot| cadence(bot).1)
                     .collect();
                 assert_cyclic_spread(ticks, &slots);
                 let mut total = 0;
@@ -2043,21 +2098,17 @@ mod tests {
             .run_system_once(|template: Res<TankTemplate>| template.contact_radius())
             .unwrap();
         let world = app.world_mut();
-        let cadence: Vec<_> = world
-            .query::<&Bot>()
-            .iter(world)
-            .map(|bot| (bot.fire_period.raw(), bot.fire_phase))
-            .collect();
-        let period = cadence[0].0;
-        assert!(cadence.iter().all(|&(ticks, _)| ticks == period));
+        let cadences: Vec<_> = world.query::<&Bot>().iter(world).map(cadence).collect();
+        let period = cadences[0].0;
+        assert!(cadences.iter().all(|&(ticks, _)| ticks == period));
         assert_cyclic_spread(
             period,
-            &cadence.iter().map(|&(_, phase)| phase).collect::<Vec<_>>(),
+            &cadences.iter().map(|&(_, phase)| phase).collect::<Vec<_>>(),
         );
         for tick in 0..period {
             assert!(
-                cadence.iter().filter(|&&(_, phase)| phase == tick).count()
-                    <= (cadence.len() as u32).div_ceil(period) as usize,
+                cadences.iter().filter(|&&(_, phase)| phase == tick).count()
+                    <= (cadences.len() as u32).div_ceil(period) as usize,
                 "the production spawn path must assign distinct identity slots at tick resolution"
             );
         }
