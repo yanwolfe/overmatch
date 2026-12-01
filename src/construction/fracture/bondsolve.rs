@@ -480,13 +480,12 @@ impl JointStrength {
             (bearing + preload).max(0.0)
         };
         let resistance = normal_force * opening.abs() + shear * area * sliding;
-        // Seam pricing drops a way once its partial sum of these passes the least found
-        // (`bound::Standing::holding`), which is exact only while none is negative.
+        // `bound::Standing::holding` drops a way early, exactly only while no term is negative.
         assert!(
-            resistance >= 0.0,
-            "a joint resists a translation and never drives it: {resistance} N at area {area} m² \
-             and shear limit {shear} Pa; the load gates refuse a negative strength, friction or \
-             area"
+            resistance.is_finite() && resistance >= 0.0,
+            "a joint resists a translation with a finite, non-negative force: {resistance} N at \
+             area {area} m², preload {preload} N and shear limit {shear} Pa (the load gates \
+             refuse a negative strength, friction or area)"
         );
         resistance
     }

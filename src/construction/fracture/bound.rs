@@ -161,7 +161,7 @@ struct Plug {
     /// Its boundary: indices into its structure's faces ([`Joints`]), in the order its force
     /// summed them.
     faces: Vec<usize>,
-    /// Unit: the way it leaves.
+    /// The way it leaves: unit once walked, zero before.
     slide: DVec3,
 }
 
@@ -183,7 +183,8 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
-    /// The ordered plug left by a priced way, until that way is priced again or a giving starts.
+    /// The ordered plug left by a priced way, until that way is priced again or a giving starts
+    /// ([`Self::opens`]).
     pub(crate) fn leaves(&self, way: Way) -> &[usize] {
         let leaves = match way {
             Way::ShearOut => &self.through.cells,
@@ -194,6 +195,14 @@ impl Scratch {
             "a priced way's plug holds its pressed cells, and connected yields no empty block"
         );
         leaves
+    }
+
+    /// Starts a giving to `push`, forgetting the last one's plugs: whether any way is open, which
+    /// none is when the push leans no normal impulse its way.
+    fn opens(&mut self, push: Push) -> bool {
+        self.through.cells.clear();
+        self.least.cells.clear();
+        push.lean > 0.0
     }
 
     fn given(&self, way: Way, push: Push, price: Price) -> Yield {
@@ -429,16 +438,16 @@ impl Standing<'_> {
     /// What `plug`'s cells (ordered, and marked in `inside`) hold against leaving along its slide,
     /// N, summed over the joints on their boundary, whose faces it keeps in that order: each opens
     /// at its tensile strength and slides at its cohesion plus the friction of its gravity preload
-    /// (`bondsolve::JointStrength`). With `push`, the cells leave sideways from it and the joints
-    /// it closes rub under it (the StandIn below); `None` where they hold whatever it pushes with.
-    /// `None` too once the sum passes `bound`: the way holds more than one already found.
+    /// (`bondsolve::JointStrength`). With `push`, the cells leave sideways from it, and the joints
+    /// it closes rub under it at their area-weighted friction (the push bears on them evenly; the
+    /// StandIn below); `None` where they hold whatever it pushes with.
     ///
-    /// That early `None` is exact, never a tolerance. Every term is non-negative
-    /// (`JointStrength::translation_resistance` asserts it) and the terms are added in one order
-    /// whether or not the sum stops, so under IEEE rounding no partial sum exceeds the whole; the
-    /// division by `1 - μ` below, `μ` in `[0, 1)`, only raises it. A way past `bound` would hold
-    /// more than one met before it, and a later way displaces an earlier only by holding strictly
-    /// less ([`Self::least_side`]): it could not have been chosen.
+    /// `None` too once the sum passes `bound`, the least of the ways met before, and exactly so:
+    /// every term is non-negative (`JointStrength::translation_resistance` asserts it) and the
+    /// terms are added in one order whether or not the sum stops, so under IEEE rounding no
+    /// partial sum exceeds the whole, and the division by `1 - μ` below, `μ` in `[0, 1)`, only
+    /// raises it. Such a way could not have been chosen, since a later way displaces an earlier
+    /// only by holding strictly less ([`Self::least_side`]).
     fn holding(
         &self,
         plug: &mut Plug,
@@ -491,8 +500,8 @@ impl Standing<'_> {
             let friction = rough / closed;
             assert!(
                 friction >= 0.0,
-                "a pair's friction is not negative (the substance gate refuses one that is), so \
-                 the division below raises the sum the early drop compared: {friction}"
+                "a pair's friction is not negative: the substance gate refuses one that is \
+                 ({friction})"
             );
             // StandIn for the law of how a push `P` on a block divides: the part `κ P` that
             // turns sideways, by the block's geometry and what backs it. Here `κ = 1`, the
@@ -512,9 +521,10 @@ impl Standing<'_> {
         Some(force)
     }
 
-    /// The work `plug`'s bonds take before it leaves, J, summed over its boundary in the order its
-    /// force was ([`Self::holding`]): each joint spends its seam's fracture energy.
-    fn work(&self, plug: &Plug) -> f64 {
+    /// The price of `plug`, which holds `force` ([`Self::holding`]): that force, and the work its
+    /// bonds take before it leaves, J, summed over its boundary in the order its force was: each
+    /// joint spends its seam's fracture energy.
+    fn price(&self, plug: &Plug, force: f64) -> Price {
         let slide = plug.slide;
         let reach =
             |c: &usize| (self.shapes[*c].points.iter()).map(|point| point.as_dvec3().dot(slide));
@@ -550,7 +560,7 @@ impl Standing<'_> {
                 "a joint's bonds take a finite work: joint {j} brings the boundary's to {work} J"
             );
         }
-        work
+        Price { force, work }
     }
 
     /// The shear-out's force ([`Self::shear_out`]), its plug left in `scratch.through`.
@@ -561,7 +571,7 @@ impl Standing<'_> {
     }
 
     /// What the plug behind `pressed` holds against leaving `along` ([`Self::holding`],
-    /// [`Self::work`]), leaving the ordered plug in scratch. `None` when the push runs into the
+    /// [`Self::price`]), leaving the ordered plug in scratch. `None` when the push runs into the
     /// ground or buried matter.
     pub(crate) fn shear_out(
         &self,
@@ -570,10 +580,7 @@ impl Standing<'_> {
         scratch: &mut Scratch,
     ) -> Option<Price> {
         let force = self.through(pressed, along, scratch)?;
-        Some(Price {
-            force,
-            work: self.work(&scratch.through),
-        })
+        Some(self.price(&scratch.through, force))
     }
 
     /// The directions a push `along` may shed `pressed` in, into `sides`: along each pressed
@@ -596,9 +603,8 @@ impl Standing<'_> {
 
     /// The first side of least force a push `along` may shed `pressed` through
     /// ([`Self::sides`]), if it holds less than `bound`: its force, its plug left in
-    /// `scratch.least`. A side is dropped once its sum passes the least so far, and displaces it
-    /// only by holding strictly less, so the first of equals stays; a force is finite and never
-    /// -0 (its sum starts at +0), so `<` orders forces totally.
+    /// `scratch.least`. A side displaces the least so far only by holding strictly less: the
+    /// first of equals stays.
     fn least_side(
         &self,
         pressed: &[usize],
@@ -631,24 +637,18 @@ impl Standing<'_> {
         scratch: &mut Scratch,
     ) -> Option<Price> {
         let force = self.least_side(pressed, along, f64::INFINITY, scratch)?;
-        Some(Price {
-            force,
-            work: self.work(&scratch.least),
-        })
+        Some(self.price(&scratch.least, force))
     }
 
     /// Candidate prices in shear-out-first order, each priced in full; their cells stay in
-    /// `through` and `least` until selection. No candidate is open when the push leans no normal
-    /// impulse its way.
+    /// `through` and `least` until selection.
     fn ways(
         &self,
         pressed: &[usize],
         push: Push,
         scratch: &mut Scratch,
     ) -> impl Iterator<Item = (Way, Price)> + use<> {
-        scratch.through.cells.clear();
-        scratch.least.cells.clear();
-        let open = (push.lean > 0.0).then(|| {
+        let open = scratch.opens(push).then(|| {
             let through = self.shear_out(pressed, push.along, scratch);
             let shed = self.shed(pressed, push.along, scratch);
             [(Way::ShearOut, through), (Way::Shed, shed)]
@@ -668,21 +668,16 @@ impl Standing<'_> {
         push: Push,
         scratch: &mut Scratch,
     ) -> Option<Yield> {
-        scratch.through.cells.clear();
-        scratch.least.cells.clear();
-        // No way is open to a push that leans no normal impulse its way.
-        let through = (push.lean > 0.0).then(|| self.through(pressed, push.along, scratch))?;
+        let through = scratch
+            .opens(push)
+            .then(|| self.through(pressed, push.along, scratch))?;
         // The sides come after the shear-out, so a side is first only if it holds less.
         let bound = through.unwrap_or(f64::INFINITY);
         let (way, force, plug) = match self.least_side(pressed, push.along, bound, scratch) {
             Some(force) => (Way::Shed, force, &scratch.least),
             None => (Way::ShearOut, through?, &scratch.through),
         };
-        let price = Price {
-            force,
-            work: self.work(plug),
-        };
-        Some(scratch.given(way, push, price))
+        Some(scratch.given(way, push, self.price(plug, force)))
     }
 
     /// How `pressed` (ordered) give to a belt pushing them along `push`: the way that returns

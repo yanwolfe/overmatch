@@ -16,7 +16,6 @@ struct Owner {
 }
 
 impl Owner {
-    /// A brick wall ([`wall_construction`]).
     fn wall(size: Vec3, cells: [usize; 3]) -> Self {
         Self::of(wall_construction(size, cells, "Brick"))
     }
@@ -384,11 +383,11 @@ fn a_shed_returns_the_cells_of_the_side_it_prices() {
             ]
             .map(|(side, count)| {
                 let push = Some(DVec3::NEG_Y);
-                (standing.parting(&top, side, push, f64::INFINITY, scratch))
+                let force = (standing.parting(&top, side, push, f64::INFINITY, scratch))
                     .expect("every side is a free face");
                 let plug = &scratch.walked;
                 assert_eq!(plug.cells.len(), count, "toward {side}");
-                (standing.work(plug), plug.cells.clone())
+                (standing.price(plug, force).work, plug.cells.clone())
             });
             for (i, (work, _)) in sides.iter().enumerate() {
                 assert!(
@@ -444,6 +443,53 @@ fn a_winning_shear_out_keeps_its_own_cells_after_pricing_shed() {
     assert_eq!(given.leaves, leaves);
 }
 
+/// Invariant: a plug's price is the sum over its boundary faces of each face's own strength and
+/// energy times its area: tension and fracture energy where the face opens, cohesion and shear
+/// energy where it slides. Relied on by `breakage::bounded`, which bounds a body by that force and
+/// parts the block at that work, and by the tests above, which compare prices with one another.
+/// Mutants: a boundary face missing (the price falls short by its share); the opening and shear
+/// energies swapped (the work moves between the faces). Fixture: a brick wall one cell thick with
+/// no preload, its four top-course cells pushed up: their bed opens and the head joint at each end
+/// slides; nothing is above them or in front of and behind them.
+#[test]
+fn a_plugs_price_is_its_boundary_faces_strengths_and_energies() {
+    let mut wall = Owner::wall(WALL, [16, 12, 1]);
+    wall.preload.fill(0.0);
+    let top = wall.within(Vec3::new(-0.5, 2.2, -1.0), Vec3::new(0.5, 2.4, 1.0));
+    assert_eq!(top.len(), 4, "fixture: four top-course cells");
+    let seams: Vec<_> = (wall.kind.structure.joints.iter())
+        .filter(|joint| matches!(joint.b, Side::Chunk(_)))
+        .map(|joint| joint.seam().expect("fixture: cells are joined by seams"))
+        .collect();
+    let seam = seams[0];
+    assert!(
+        seams.iter().all(|other| *other == seam),
+        "fixture: one seam"
+    );
+    assert_ne!(
+        seam.fracture_energy, seam.shear.energy,
+        "fixture: the two energies differ"
+    );
+    // Fixture: the bed under the four cells, 1 m long and 0.25 m thick, and a head joint at each
+    // end, one 0.2 m course high, m².
+    let (opens, slides) = (1.0 * 0.25, 2.0 * 0.2 * 0.25);
+    let expected = Price {
+        force: f64::from(seam.tensile) * opens + f64::from(seam.shear.cohesion) * slides,
+        work: f64::from(seam.fracture_energy) * opens + f64::from(seam.shear.energy) * slides,
+    };
+    let scratch = &mut Scratch::default();
+    let price = (wall.standing().shear_out(&top, DVec3::Y, scratch))
+        .expect("nothing stands above the top course");
+    assert_eq!(scratch.leaves(Way::ShearOut), top);
+    // Resolution: the fixture's head areas are f32 (2.4 m, over 12 courses, by 0.25 m), each
+    // rounding at most half an f32 epsilon from the decimal; the f64 sums add nothing near it.
+    let rounding = 2.0 * f64::from(f32::EPSILON);
+    assert!(
+        close(price.force, expected.force, rounding) && close(price.work, expected.work, rounding),
+        "{price:?} against {expected:?}"
+    );
+}
+
 /// Fixture: a reproducible stream (xorshift64*), so a failure names the same push every run.
 struct Stream(u64);
 
@@ -469,7 +515,7 @@ impl Stream {
 /// wood, mortared, nailed and resting joints) intact under its weight; the same with a quarter of
 /// its joints cracked, some separated, some cells fallen and work taken; the same with every joint
 /// cracked and no preload, where every way holds nothing and all of them tie; and a regular brick
-/// wall with no preload, whose mirrored ways tie at the same nonzero force.
+/// wall with no preload.
 fn owners() -> Vec<Owner> {
     let house = crate::construction::tests::shipped_house;
     let mut worn = Owner::of(house());
@@ -575,10 +621,7 @@ fn in_full(
         .chain((sides.into_iter()).map(|side| (Way::Shed, side, Some(push.along))));
     ways.filter_map(|(way, slide, sideways)| {
         let force = standing.parting(pressed, slide, sideways, f64::INFINITY, scratch)?;
-        let price = Price {
-            force,
-            work: standing.work(&scratch.walked),
-        };
+        let price = standing.price(&scratch.walked, force);
         let leaves = scratch.walked.cells.clone();
         Some(Yield {
             way,
@@ -614,7 +657,7 @@ fn bits(given: &Yield) -> (Way, [u64; 2], &[usize]) {
 /// cheaper one); a side kept as the least for surviving its bound rather than for holding less
 /// (one of equal force, or one that passes the bound only once divided by `1 - μ`, displaces the
 /// first of least); the winner's work read from the plug walked last. Fixture: [`owners`] and
-/// [`presses`], which must hold exact ties, ways to drop, and belts shed by work.
+/// [`presses`], which must hold ties at the least force, ways to drop, and belts shed by work.
 #[test]
 fn dropping_a_dearer_way_early_changes_no_yield() {
     let dt = crate::sim_tick::SIM_STEP.dt_f64();
@@ -625,10 +668,11 @@ fn dropping_a_dearer_way_early_changes_no_yield() {
         for (cells, push) in presses(owner, &mut Stream(0xB10C_0000 + o as u64), 300) {
             let ways = in_full(&standing, &cells, push, full);
             let force = |way: &Yield| way.price.force;
+            let least = first_least(&ways, force);
             let given = standing.give_along(&cells, push, scratch);
             assert_eq!(
                 given.as_ref().map(bits),
-                first_least(&ways, force).map(bits),
+                least.map(bits),
                 "owner {o}: {cells:?} pushed {push:?}"
             );
             let taken = taken(standing.work, &cells);
@@ -645,13 +689,13 @@ fn dropping_a_dearer_way_early_changes_no_yield() {
                 }),
                 "owner {o}: {cells:?} borne along {push:?}"
             );
-            let earlier = |i: usize| ways[..i].iter();
-            ties += usize::from((ways.iter().enumerate()).any(|(i, a)| {
-                earlier(i).any(|b| a.price.force == b.price.force && bits(a) != bits(b))
+            ties += usize::from(least.is_some_and(|least| {
+                (ways.iter())
+                    .any(|way| way.price.force == least.price.force && bits(way) != bits(least))
             }));
             dearer += usize::from(
                 (ways.iter().enumerate())
-                    .any(|(i, a)| earlier(i).any(|b| b.price.force < a.price.force)),
+                    .any(|(i, a)| ways[..i].iter().any(|b| b.price.force < a.price.force)),
             );
             by_work += usize::from(belt.is_some_and(|way| {
                 way.way == Way::Shed
@@ -661,7 +705,7 @@ fn dropping_a_dearer_way_early_changes_no_yield() {
     }
     assert!(
         ties > 0 && dearer > 0 && by_work > 0,
-        "fixture: {ties} pushes with exact ties, {dearer} with ways to drop, {by_work} belts shed \
-         by work"
+        "fixture: {ties} pushes with ties at the least force, {dearer} with ways to drop, \
+         {by_work} belts shed by work"
     );
 }

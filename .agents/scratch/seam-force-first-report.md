@@ -8,26 +8,13 @@ shape (`give_along`, `give_to_belt`, `shear_out`, `shed`, `Scratch::leaves` unch
 
 ## Built, against the design and each amendment
 
-- **Force first, dropped early.** A way is walked as before (`Standing::walk`), then its force is
-  summed over its boundary in the old order (`Standing::holding`), which keeps the faces it summed
-  (`Plug::faces`) and returns `None` the moment the partial sum is strictly above `bound`. The
-  bound is a parameter of the one per-way pricing (`Standing::parting`): selection passes the
-  least so far; the shear-out and every way a test prices in full get `f64::INFINITY`. No flag,
-  no twin evaluator.
-- **Depth and work for the winner only** (`Standing::work`), from the kept face list in the order
-  the force was summed; no second boundary walk. The fold, the two energy terms and the StandIn
-  friction term are the old expressions, term for term.
-- **Contacts** (`give_along`): the shear-out's force, then the sides bounded by it, each side then
-  bounded by the least side so far (`Standing::least_side`); one depth fold and one work sum, for
-  the first of least.
-- **Belts** (`give_to_belt`, amendment): the sides compete by force with the drop (`shed` seeds
-  infinity); the shear-out does not seed them; the shear-out and the least side both get depth
-  and work, which the reaction reads.
-- **Invariants named and asserted** (amendment): `holding`'s doc names all four (non-negative
-  terms, fixed order, `/(1 - μ)` only raises, a later way displaces only by holding strictly
-  less). Non-negativity is asserted where each term is formed
-  (`JointStrength::translation_resistance`, every build, with why it holds: the load gates refuse a
-  negative strength, friction or area), and `μ >= 0` where the division is formed.
+Each piece's doc owns its account; this names where each amendment lives.
+
+- Force first, dropped early, the bound a parameter of the one per-way pricing:
+  `Standing::parting`, `Standing::holding` (with the four invariants that make the drop exact).
+- Depth and work for the winner only, from the kept face list: `Standing::price`, `Plug::faces`.
+- Contacts: `Standing::give_along`, `Standing::least_side`. Belts: `Standing::give_to_belt`.
+- Non-negative terms asserted where each is formed: `JointStrength::translation_resistance`.
 
 ## Deviations, and where the design is wrong about the code
 
@@ -45,8 +32,7 @@ shape (`give_along`, `give_to_belt`, `shear_out`, `shed`, `Scratch::leaves` unch
    at or above it and cannot displace it. The non-strict mutant is equivalent (flipped: green in
    the test and in both comparisons below). Kept `>` as decided.
 3. **`give_along` selects by `<` where it used `total_cmp`.** Identical on forces, which are
-   finite (asserted) and never -0 (each sum starts at +0, and +0 + -0 = +0); stated in
-   `least_side`'s doc.
+   finite (asserted) and never -0 (each sum starts at +0, and +0 + -0 = +0).
 4. The test fixture `Wall` is renamed `Owner`: it now also holds the shipped house.
 
 Every file:line claim the design and amendments make about `bound.rs`, `bondsolve.rs` and
@@ -65,13 +51,9 @@ Every file:line claim the design and amendments make about `bound.rs`, `bondsolv
 
 ## Tests
 
-`dropping_a_dearer_way_early_changes_no_yield` (`bound/tests.rs`). Invariant: pricing by force and
-dropping a way once its sum passes the least so far yields, bit for bit, what pricing every way in
-full yields (force, work, way, cells; to a belt also impulse and crossing). Relied on by
-`breakage::bounded`. Fixture: the four states above, 300 blocks each of one to four cells, pushed
-along a random direction, the six axes and two face normals, random speeds and leans; it asserts
-it holds exact ties (2,402 pushes), ways to drop (6,680) and belts shed by work (941). Mutants,
-each flipped locally:
+`dropping_a_dearer_way_early_changes_no_yield` (`bound/tests.rs`; its doc states the invariant
+and fixture). On the fixture it meets ties at the least force (2,364 pushes), ways to drop (6,680)
+and belts shed by work (941). Mutants, each flipped locally:
 
 | mutant | test | before/after |
 |---|---|---|
@@ -83,9 +65,14 @@ each flipped locally:
 | a non-strict drop (`>=`) | green | green: equivalent |
 
 The face-order mutant is invisible to the kept test by construction: both arms sum work through
-the one `Standing::work`, and "no twin evaluator" leaves no other route. Only the one-time
+the one `Standing::price`, and "no twin evaluator" leaves no other route. Only the one-time
 comparison sees it, and after landing the order is no contract (a moved rounding would be an
 observation). `a_shed_returns_the_cells_of_the_side_it_prices` is updated to the per-way API.
+
+`a_plugs_price_is_its_boundary_faces_strengths_and_energies` (added in the polish pass) is the
+independent witness the comparison above cannot be: a price worked by hand from the seam's own
+data. Red under a boundary face skipped (145,875 N against 189,000 N) and under the opening and
+shear energies swapped (8.10 J against 5.34 J).
 
 ## Work done, observed (counts on the test fixture, not time)
 
@@ -100,14 +87,33 @@ walked. Taken with a temporary counter, now removed. Host time is the orchestrat
 dev_ui,bitprobe -D warnings`) clean; targeted tests (`construction`, `debris`,
 `avian_ext::reaction_bound`, `track`, `cost`, `net::ram`) 806 passed, 0 failed, 18 ignored;
 `check --no-default-features --bin overmatch-server` finishes, with two dead-field warnings in
-`src/spec.rs`'s engine sound (`report_clips`; `clip`, `clip_pop_hz`, ...) that no file of this
-lane touches; the whole library suite 2,898 passed, 0 failed, 53 ignored.
+`src/tank/model.rs` (`report_clips`; `clip`, `clip_pop_hz`, ...) that no file of this lane
+touches; the whole library suite 2,898 passed, 0 failed, 53 ignored.
+
+After the polish: fmt and CI clippy clean; the server check as above; the whole library suite
+(covering the targeted readers) 2,899 passed, 0 failed, 53 ignored.
+
+## Polish (after the six lenses)
+
+- `Standing::work` became `Standing::price(plug, force) -> Price`: one assembly, no clash with the
+  `Standing::work` field.
+- `Scratch::opens` owns the reset and the lean gate for `ways` and `give_along`.
+- `Plug::slide` documents its zero before the walk.
+- `translation_resistance` asserts finite as well as non-negative, with a message true for NaN.
+- The `ties` count is now ties at the least force (two ways of equal least force, different
+  yields), the case selection's first-of-equals decides.
+- The reviewer's witness formula was right: the four top-course cells pushed up open their 1 m by
+  0.25 m bed in tension and slide their two 0.2 m by 0.25 m end heads; the walk takes no other
+  cell (nothing above, and an up slide does not close a head joint).
+- `.agents/lenses/backlog.md` gains `destruction-51` (below).
+- Before and after compared again on the house and hall pushes: identical. Harness deleted.
 
 ## Backlog
 
 `destruction-23` (`bound.rs::Price::spent`: the exact comparison has no witness) stays: this lane
 promises no behaviour change and does not touch `Price::spent`; the witness fixture is its own
-testing task. No row names `bondsolve.rs` or `bound/tests.rs`.
+testing task. `destruction-51` is added: `translation_resistance`'s `bearing` has one caller,
+passing `0.0` (pre-existing, logged and left).
 
 ## Unverified
 
