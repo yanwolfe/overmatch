@@ -1,11 +1,11 @@
 //! What the dedicated server's host gives it: the CPU it may use and the threads it starts.
 //!
-//! - [`host_task_pools`] sizes Bevy's task pools for this host by the rule below;
-//!   `server_plugin_floor` mounts it, so the server and the bitprobe fixture follow the same
-//!   sizing rule.
+//! - [`host_task_pools`] sizes Bevy's task pools for this host and sets the compute workers'
+//!   scheduling policy by the rules below; `server_plugin_floor` mounts it, so the server and the
+//!   bitprobe fixture follow the same rules.
 //! - [`log_startup`] prints one `server: host` line at startup: `available_parallelism`, each Bevy task
-//!   pool's thread count, and (Linux) the container's cgroup CPU quota and cpuset. An unreadable
-//!   value logs as `unknown`.
+//!   pool's thread count, the compute workers' policy, and (Linux) the container's cgroup CPU quota
+//!   and cpuset. An unreadable value logs as `unknown`.
 //! - [`read_throttle`] reads the cgroup's cumulative throttle counters for `server_stats`.
 //!
 //! The cgroup parsers take the file's text, so they are tested from fixtures. Off Linux the files
@@ -37,13 +37,29 @@
 //! `.agents/scratch/second-core-2026-11-29.md`): fewer threads than cores leaves the narrow phase
 //! on one core, more than cores slows the contact passes.
 //! Provenance of the retired thread-count lever is in the same folder.
+//!
+//! # Compute workers under `SCHED_BATCH` (Linux)
+//!
+//! Each compute worker puts itself under Linux's `SCHED_BATCH` as it starts. The physics schedule
+//! runs on the main thread, which joins every parallel region it opens; a woken worker of the
+//! normal class preempts it, a batch one never does (kernel `fair.c`: "BATCH and IDLE tasks do not
+//! preempt others"). On the two-core host main's preemptions fell from 43.5 to 1.2 a tick and the
+//! junction tick by 0.83 ms (95 % -1.56 to -0.09) (MEASURED,
+//! `.agents/scratch/sched-batch-measure-2026-12-01.md`). Async compute and IO never preempted main
+//! there, so they and the main thread keep the inherited policy. The policy is a Linux scheduler
+//! class: other hosts keep their default.
+//!
+//! The OS may refuse the call (a container's syscall filter, for one): the worker keeps its
+//! inherited policy and the host line names the refusal. A refusal costs the measured gain, never
+//! correctness, so the server still starts.
 
 use core::num::NonZero;
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool};
 
-/// The task-pool sizing (module doc) for a host of `cores` usable cores.
+/// The task-pool sizing and the compute workers' policy (module doc) for a host of `cores` usable
+/// cores.
 ///
 /// Each pool's policy pins `min_threads == max_threads`: Bevy clamps its proportional count into
 /// that range (`TaskPoolThreadAssignmentPolicy::get_number_of_threads`, bevy_app 0.20.1), so the pin
@@ -58,10 +74,65 @@ fn task_pool_options(cores: NonZero<usize>) -> TaskPoolOptions {
         policy.min_threads = threads;
         policy.max_threads = threads;
     }
+    #[cfg(target_os = "linux")]
+    {
+        options.compute.on_thread_spawn = Some(bevy::platform::sync::Arc::new(batch::enter));
+    }
     options
 }
 
-/// The task pools [`task_pool_options`] gives this host; an OS failure refuses startup.
+/// The compute workers' `SCHED_BATCH` request and its outcomes (module doc).
+#[cfg(target_os = "linux")]
+mod batch {
+    use std::io;
+    use std::sync::{Condvar, Mutex};
+
+    /// One outcome per compute worker, pushed by [`enter`] as the worker starts.
+    static OUTCOMES: (Mutex<Vec<io::Result<()>>>, Condvar) =
+        (Mutex::new(Vec::new()), Condvar::new());
+
+    /// Every compute worker's `on_thread_spawn`: puts the calling thread under `SCHED_BATCH`.
+    pub(super) fn enter() {
+        // A non-real-time policy takes static priority 0.
+        let param = libc::sched_param { sched_priority: 0 };
+        // SAFETY: `param` is an initialized `sched_param` that outlives the call, and pid 0 names
+        // the calling thread, so the kernel reads only memory this frame owns.
+        let status = unsafe { libc::sched_setscheduler(0, libc::SCHED_BATCH, &param) };
+        let outcome = if status == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        };
+        let (outcomes, reported) = &OUTCOMES;
+        outcomes
+            .lock()
+            .expect("no holder of the outcome list panics")
+            .push(outcome);
+        reported.notify_all();
+    }
+
+    /// The host line's `compute_policy` once all `workers` have reported: `batch`, or the refusal.
+    /// Every one of them reports: the server's one App mounts [`super::host_task_pools`] before any
+    /// pool exists, so each compute worker runs [`enter`] before its first task.
+    pub(super) fn describe(workers: usize) -> String {
+        let (outcomes, reported) = &OUTCOMES;
+        let outcomes = reported
+            .wait_while(
+                outcomes
+                    .lock()
+                    .expect("no holder of the outcome list panics"),
+                |outcomes| outcomes.len() < workers,
+            )
+            .expect("no holder of the outcome list panics");
+        let mut refused = outcomes.iter().filter_map(|outcome| outcome.as_ref().err());
+        match refused.next() {
+            None => "batch".to_owned(),
+            Some(error) => format!("refused on {}/{workers} ({error})", 1 + refused.count()),
+        }
+    }
+}
+
+/// The task pools [`task_pool_options`] gives this host; an unreadable core count refuses startup.
 pub(crate) fn host_task_pools() -> TaskPoolPlugin {
     let cores = std::thread::available_parallelism().unwrap_or_else(crate::refuse_start);
     TaskPoolPlugin {
@@ -206,16 +277,23 @@ pub(super) fn read_throttle() -> Option<Throttle> {
         .or_else(|| Throttle::parse(&read("/sys/fs/cgroup/cpu/cpu.stat")?))
 }
 
-/// The one startup line. Call after the plugins are built, so the task pools exist.
+/// The one startup line. Call after the plugins are built, so the task pools exist; on Linux it
+/// waits until every compute worker has reported its policy.
 pub(super) fn log_startup() {
     let pool =
         |threads: Option<usize>| threads.map_or_else(|| "unknown".to_owned(), |n| n.to_string());
     let parallelism = std::thread::available_parallelism()
         .map_or_else(|err| format!("unknown ({err})"), |n| n.to_string());
+    let compute = ComputeTaskPool::try_get().map(|p| p.thread_num());
+    #[cfg(target_os = "linux")]
+    let compute_policy = compute.map_or_else(|| "unknown".to_owned(), batch::describe);
+    #[cfg(not(target_os = "linux"))]
+    let compute_policy = "default";
     info!(
         "server: host available_parallelism={parallelism} \
-         pools(compute/async_compute/io)={}/{}/{} cpu_quota={} cpuset={}",
-        pool(ComputeTaskPool::try_get().map(|p| p.thread_num())),
+         pools(compute/async_compute/io)={}/{}/{} compute_policy={compute_policy} cpu_quota={} \
+         cpuset={}",
+        pool(compute),
         pool(AsyncComputeTaskPool::try_get().map(|p| p.thread_num())),
         pool(IoTaskPool::try_get().map(|p| p.thread_num())),
         cpu_max().map_or_else(|| "unknown".to_owned(), |q| q.describe()),
@@ -246,6 +324,21 @@ mod tests {
                     "{pool} on {cores} cores"
                 );
             }
+        }
+    }
+
+    /// Only the compute workers ask for `SCHED_BATCH`, and only on Linux (module doc): they are the
+    /// threads that preempted main on the host; async compute and IO never did, and the policy is a
+    /// Linux scheduler class. The host's measured tick gain relies on it.
+    #[test]
+    fn only_the_compute_workers_ask_for_batch_on_linux() {
+        let options = task_pool_options(NonZero::new(2).unwrap());
+        for (pool, policy, asks) in [
+            ("compute", &options.compute, cfg!(target_os = "linux")),
+            ("async_compute", &options.async_compute, false),
+            ("io", &options.io, false),
+        ] {
+            assert_eq!(policy.on_thread_spawn.is_some(), asks, "{pool}");
         }
     }
 
