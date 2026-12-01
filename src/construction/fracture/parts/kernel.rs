@@ -17,6 +17,7 @@ use bevy::math::{DMat3, DVec3};
 
 use super::super::bondsolve::{Edge, Node, Wrench, accelerating_frame, joint_edge};
 use super::super::{Cause, Failure, Side, State, Structure};
+use super::stiffness::{Assembled, StiffnessCache};
 use super::{Factor, IDLE};
 
 /// One part's chunk graph and its factor.
@@ -56,8 +57,14 @@ pub(crate) struct Hold {
 }
 
 impl Kernel {
-    /// The chunk graph of `chunks`, standing chunks of one owner, under `state`.
-    pub(crate) fn of(structure: &Structure, state: &State, chunks: &[usize]) -> Self {
+    /// The chunk graph of `chunks`, standing chunks of one owner, under `state`, with the edge
+    /// stiffnesses its factorizations took from `cache` or computed, for the cache's owner to keep.
+    pub(crate) fn of(
+        structure: &Structure,
+        state: &State,
+        chunks: &[usize],
+        cache: &StiffnessCache,
+    ) -> (Self, Assembled) {
         super::count_factor(crate::cost::stages::Work::KernelOfCalls, 1);
         super::count_factor(
             crate::cost::stages::Work::KernelOfChunks,
@@ -122,6 +129,7 @@ impl Kernel {
         }
         let buried: Vec<bool> = nodes.iter().map(|n| n.fixed).collect();
         let mut loose = Vec::new();
+        let mut assembled = Assembled::default();
         let (factor, free) = loop {
             let mut anchored = buried.clone();
             let mut neighbours = vec![Vec::new(); nodes.len()];
@@ -161,7 +169,7 @@ impl Kernel {
                     free.push(group);
                 }
             }
-            match Factor::new(&nodes, &edges) {
+            match Factor::new(&nodes, &edges, &joints, cache, &mut assembled) {
                 Ok(factor) => break (factor, free),
                 Err((failed, mechanisms)) => {
                     // Loose chunks: the joints their free motion moves part, and the rest is
@@ -180,7 +188,7 @@ impl Kernel {
             }
         };
         loose.sort_unstable();
-        Self {
+        let kernel = Self {
             masses: chunks
                 .iter()
                 .map(|&c| f64::from(structure.chunks[c].mass))
@@ -200,7 +208,8 @@ impl Kernel {
             factor,
             #[cfg(test)]
             joint_visits,
-        }
+        };
+        (kernel, assembled)
     }
 
     /// Whether this kernel still states `chunks`' stiffness under `state`: the same chunks, every

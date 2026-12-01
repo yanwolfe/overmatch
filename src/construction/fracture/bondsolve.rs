@@ -40,6 +40,24 @@ pub(crate) struct Node {
     pub fixed: bool,
 }
 
+/// Whether `a` and `b` hold the same bits: negative zero never stands for zero, nor one NaN
+/// payload for another.
+fn same_floats(a: &[f64], b: &[f64]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+fn same_vector(a: DVec3, b: DVec3) -> bool {
+    same_floats(&a.to_array(), &b.to_array())
+}
+
+impl Node {
+    /// Whether `other` is this node bit for bit.
+    pub(crate) fn same_bits(&self, other: &Self) -> bool {
+        let Self { centre, fixed } = *self;
+        same_vector(centre, other.centre) && fixed == other.fixed
+    }
+}
+
 /// Area moments and boundary of one authored contact face, in the construction frame.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Patch {
@@ -218,6 +236,174 @@ pub(crate) struct Friction {
 }
 
 impl Edge {
+    /// Whether `other` is this edge bit for bit but for its node indices, which only name its
+    /// nodes: the caller compares those ([`Node::same_bits`]). Every field is destructured, so a
+    /// field added to an edge or its patch cannot go uncompared.
+    pub(crate) fn same_bits(&self, other: &Self) -> bool {
+        let Self {
+            a: _,
+            b,
+            centre,
+            normal,
+            area,
+            patch,
+            normal_stiffness,
+            shear_stiffness,
+            push,
+            friction,
+        } = self;
+        let Patch {
+            centre: patch_centre,
+            bending,
+            polar,
+            rim,
+        } = patch;
+        b.is_some() == other.b.is_some()
+            && same_vector(*centre, other.centre)
+            && same_vector(*normal, other.normal)
+            && same_floats(
+                &[*area, *polar, *normal_stiffness, *shear_stiffness],
+                &[
+                    other.area,
+                    other.patch.polar,
+                    other.normal_stiffness,
+                    other.shear_stiffness,
+                ],
+            )
+            && same_vector(*patch_centre, other.patch.centre)
+            && same_floats(
+                &bending.to_cols_array(),
+                &other.patch.bending.to_cols_array(),
+            )
+            && same_floats(push.as_slice(), other.push.as_slice())
+            && match (rim, &other.patch.rim) {
+                (Rim::Circle(r), Rim::Circle(s)) => same_floats(&[*r], &[*s]),
+                (Rim::Polygon(p), Rim::Polygon(q)) => {
+                    p.len() == q.len() && p.iter().zip(q.iter()).all(|(&x, &y)| same_vector(x, y))
+                }
+                (Rim::Circle(_), Rim::Polygon(_)) | (Rim::Polygon(_), Rim::Circle(_)) => false,
+            }
+            && match (friction, &other.friction) {
+                (Some(Friction { force, twist }), Some(theirs)) => {
+                    same_vector(*force, theirs.force) && same_vector(*twist, theirs.twist)
+                }
+                (None, None) => true,
+                (Some(_), None) | (None, Some(_)) => false,
+            }
+    }
+
+    /// This edge once for each of its scalars, node indices aside, with that scalar's lowest bit
+    /// flipped, and once for each of its options turned the other way: every one-field change
+    /// [`Self::same_bits`] must see. Destructured like it, so a new field fails to compile here too.
+    #[cfg(test)]
+    pub(crate) fn one_bit_apart(&self) -> Vec<(String, Self)> {
+        let Self {
+            a: _,
+            b: _,
+            centre: _,
+            normal: _,
+            area: _,
+            patch:
+                Patch {
+                    centre: _,
+                    bending: _,
+                    polar: _,
+                    rim,
+                },
+            normal_stiffness: _,
+            shear_stiffness: _,
+            push,
+            friction,
+        } = self;
+        let flipped = |x: f64| f64::from_bits(x.to_bits() ^ 1);
+        let mut apart = Vec::new();
+        let mut with = |name: String, change: &dyn Fn(&mut Self)| {
+            let mut edge = self.clone();
+            change(&mut edge);
+            apart.push((name, edge));
+        };
+        for i in 0..3 {
+            with(format!("centre[{i}]"), &|e| {
+                e.centre[i] = flipped(e.centre[i])
+            });
+            with(format!("normal[{i}]"), &|e| {
+                e.normal[i] = flipped(e.normal[i])
+            });
+            with(format!("patch.centre[{i}]"), &|e| {
+                e.patch.centre[i] = flipped(e.patch.centre[i]);
+            });
+            for j in 0..3 {
+                with(format!("patch.bending[{i}][{j}]"), &|e| {
+                    let column = e.patch.bending.col_mut(i);
+                    column[j] = flipped(column[j]);
+                });
+            }
+        }
+        with("area".into(), &|e| e.area = flipped(e.area));
+        with("patch.polar".into(), &|e| {
+            e.patch.polar = flipped(e.patch.polar)
+        });
+        with("normal_stiffness".into(), &|e| {
+            e.normal_stiffness = flipped(e.normal_stiffness);
+        });
+        with("shear_stiffness".into(), &|e| {
+            e.shear_stiffness = flipped(e.shear_stiffness);
+        });
+        match rim {
+            Rim::Circle(radius) => with("patch.rim radius".into(), &|e| {
+                e.patch.rim = Rim::Circle(flipped(*radius));
+            }),
+            Rim::Polygon(corners) => {
+                for k in 0..corners.len() {
+                    for i in 0..3 {
+                        with(format!("patch.rim[{k}][{i}]"), &|e| {
+                            let mut moved = corners.to_vec();
+                            moved[k][i] = flipped(moved[k][i]);
+                            e.patch.rim = Rim::Polygon(moved.into());
+                        });
+                    }
+                }
+            }
+        }
+        match *push {
+            Some(mu) => {
+                with("push".into(), &|e| e.push = Some(flipped(mu)));
+                with("push absent".into(), &|e| e.push = None);
+            }
+            None => with("push present".into(), &|e| e.push = Some(0.0)),
+        }
+        match *friction {
+            Some(Friction { force, twist }) => {
+                for i in 0..3 {
+                    let mut moved = force;
+                    moved[i] = flipped(moved[i]);
+                    with(format!("friction.force[{i}]"), &|e| {
+                        e.friction = Some(Friction {
+                            force: moved,
+                            twist,
+                        });
+                    });
+                    let mut moved = twist;
+                    moved[i] = flipped(moved[i]);
+                    with(format!("friction.twist[{i}]"), &|e| {
+                        e.friction = Some(Friction {
+                            force,
+                            twist: moved,
+                        });
+                    });
+                }
+                with("friction absent".into(), &|e| e.friction = None);
+            }
+            None => with("friction present".into(), &|e| {
+                e.friction = Some(Friction {
+                    force: DVec3::ZERO,
+                    twist: DVec3::ZERO,
+                });
+            }),
+        }
+        apart
+    }
+
     fn force(&self, displacement: DVec3) -> DVec3 {
         let normal = self.normal * self.normal.dot(displacement);
         normal * self.normal_stiffness + (displacement - normal) * self.shear_stiffness
@@ -461,15 +647,15 @@ impl JointStrength {
     }
 
     /// Resistance to a unit rigid translation, N: normal and sliding traction work add
-    /// (Yastrebov 2013, Eq. 4.53 and Eq. 4.56; design "Bodies in contact"). `bearing`
-    /// is unloaded bulk capacity; `preload` is positive in tension and stays fixed.
+    /// (Yastrebov 2013, Eq. 4.53 and Eq. 4.56; design "Bodies in contact"). `preload` is
+    /// positive in tension and stays fixed. A face the translation closes is slid along and
+    /// resists by its preload alone: the matter behind it bears the closing.
     pub(crate) fn translation_resistance(
         &self,
         area: f64,
         normal: DVec3,
         direction: DVec3,
         preload: f64,
-        bearing: f64,
     ) -> f64 {
         let opening = direction.dot(normal);
         let sliding = direction.cross(normal).length();
@@ -477,7 +663,7 @@ impl JointStrength {
         let normal_force = if opening > 0.0 {
             (tensile * area - preload).max(0.0)
         } else {
-            (bearing + preload).max(0.0)
+            preload.max(0.0)
         };
         let resistance = normal_force * opening.abs() + shear * area * sliding;
         // `bound::Standing::holding` drops a way early, exactly only while no term is negative.
