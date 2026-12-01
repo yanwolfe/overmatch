@@ -18,8 +18,8 @@
 //!
 //! The selection runs in integer arithmetic on positions and gaps in [`QUANTUM`]s: every predicate
 //! is exact, and the two rankings that choose among valid outlines (the seeds and the vertex an arc
-//! splits at) compare whole quanta, ties to the lesser identity. So a tie is decided alike in every
-//! frame, coplanar points score alike whichever diagonal joins them, and the result does not
+//! splits at) compare whole quanta, ties to the lesser identity. So a tie goes by identity, never
+//! by rounding, coplanar points score alike whichever diagonal joins them, and the result does not
 //! depend on the order the points arrive in. Per cluster: the strict convex hull of the positions;
 //! Douglas–Peucker reduces it to the kept outline, splitting an arc while one of its vertices lies
 //! beyond a tolerance of its chord or any point beyond the chord lies below it past the gap
