@@ -11,12 +11,11 @@ No fork line.
 
 - `Posed` and its two inline sizes, `POSED_VERTICES` and `POSED_FACES`: their docs say what they
   hold and why. `Facet::corners` reads them where it posed each vertex and face normal itself.
-- `supplement` fills the store at the first triangle that reaches the corner test, so a pair that
-  reaches none pays nothing for it. Its doc line on allocation now covers a store that spills.
+- `supplement` fills the store at the first triangle that reaches the corner test. Its doc line on
+  allocation now covers a store that spills.
 - An answered triangle returns before `triangle_at_id` runs (design, candidate (c), item 3).
-- Unchanged: the bounds fold, the walk and its box, the cursor, the lowest-point test, every float
-  expression, the order of faces, ring entries, edges and nodes, the feature ids, and
-  `pose.inverse_transform_point`.
+- Unchanged: everything the design's candidate (c) lists under "Nothing else moves", and the bounds
+  fold.
 
 ## The comparison as run
 
@@ -61,8 +60,8 @@ The harness was temporary and is not in any commit. It held:
 - **Depth and reach.** The body runs from its bottom 5 cm over the highest ground under its vertices
   to its top 0.5 m under the lowest. The reach is uniform in 0 to 0.1 m.
 
-During the proof the inline sizes were 8 and 6. Inline or spilled, the store holds the same values;
-the final sizes change only where it lives.
+The comparison ran at inline sizes 8 and 6, so it compared the spill path too; the shipped 72 and 41
+ran the gates, which is sound because a size changes only the store's storage.
 
 | Yield | Pairs |
 |---|---:|
@@ -97,13 +96,12 @@ Each mutant was a runtime arm of the temporary harness, so one build served all 
 | 4 | `lower` from a rotation matrix | green | 4,806 | green |
 | 5 | posed points from a matrix | red, 7 tests | 114,474 | red: `a_buried_box_is_held_…`, the corner on a node (the point given twice: an ulp off the node, the node is lifted too) |
 | 6 | `lower` of the unposed hull | red, 7 tests | 71,870 | red: `a_buried_box_is_held_…` (a lower corner holds no point) |
-| 7 | wrong index: point `v` read at `v + 1` | red, 7 tests | 121,218 | red: `a_buried_box_is_held_…`, `a_supplemented_point_keeps_its_own_warm_start` |
-| 8 | wrong index: `lower` of `f` read at `f + 1` | red, 7 tests | 118,590 | red: `a_buried_box_is_held_…`, `the_answer_follows_…`, `a_supplemented_point_keeps_its_own_warm_start` |
+| 7 | wrong index: point `v` read at `v + 1`, the last at 0 | red, 7 tests | 121,218 | red: `a_buried_box_is_held_…`, `a_supplemented_point_keeps_its_own_warm_start` |
+| 8 | wrong index: `lower` of `f` read at `f + 1`, the last at 0 | red, 7 tests | 118,590 | red: `a_buried_box_is_held_…`, `the_answer_follows_…`, `a_supplemented_point_keeps_its_own_warm_start` |
 
 - The amendments' three are red under the standing tests: mutant 5, mutant 6 and a wrong index
   (both 7 and 8).
 - Mutants 2 and 3 are orders the standing tests do not pin; only the differential sees them.
-- Mutant 4 is red only in the sweep.
 
 ## Inline sizes
 
@@ -126,7 +124,7 @@ every 5,000 calls, so it trails the final count slightly.
 - The two largest hulls are 0.3 % of the junction's corner-tested pairs and 16 % of the hall's
   (DERIVED).
 - The sizes are 72 and 41, so every hull the drives tested stays on the stack. That costs about
-  0.9 kB of stack a pair (DERIVED). A larger hull spills once per pair, with no cap.
+  0.9 kB of stack a pair (DERIVED).
 
 ## Gates
 
@@ -141,8 +139,7 @@ every 5,000 calls, so it trails the final count slightly.
 
 This lane promises no behaviour change, so it fixes nothing it meets.
 - `destruction-43`: the shape panic in `contacts` is a late check.
-- `destruction-44`: the supplement's cost on the host is unpriced. This lane is the design's answer
-  to its dry-pass finding, and the orchestrator closes the row on the two hosted prices.
+- `destruction-44`: the supplement's cost on the host is unpriced.
 - `destruction-46`: only the poses are asserted finite.
 - The design's two named items:
   - the lowest-point test is exact for a vertex corner only (the amendments' counterexample);
@@ -154,12 +151,5 @@ This lane promises no behaviour change, so it fixes nothing it meets.
   out of D′, and a reserve is Lane E's allocation question.
 - **The world-level row comparison** (the design's "second line"). The amendments make the raw list
   the binding comparison and say the row method needs rewriting. That is not this lane.
-- **Timings.** None were taken: this machine is not the host.
-
-## What remains: the hosted price
-
-- **The revert rule** (amendments): profile the parent `1620f8ca0` and this lane in one hosted
-  session, two runs each. Revert `440f5a63f` if the `solid-ground supplement` row falls by less
-  than 0.17 CPU ms a junction tick.
-- **The saving** is DERIVED: 0.3 to 0.8 CPU ms a junction tick, per the amendments. Nothing here
-  measures it.
+- **Timings.** None were taken: this machine is not the host; the amendments' revert rule prices
+  `440f5a63f` against its parent on main.

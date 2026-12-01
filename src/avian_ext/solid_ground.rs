@@ -328,16 +328,16 @@ impl<'a> Hull<'a> {
 }
 
 /// Resolution: the vertices a [`Posed`] store holds inline, for cost alone: a hull with more
-/// spills to the heap once per pair and gets the same contacts. Every hull the two rehearsal
-/// drives tested at its corners fits; the largest has 72 (MEASURED,
+/// spills to the heap once per pair and gets the same contacts. Every hull counted at a corner
+/// test in the two rehearsal drives fits; the largest has 72 (MEASURED,
 /// `.agents/scratch/terrain-pose-once-report.md`).
 const POSED_VERTICES: usize = 72;
 /// Resolution: the faces a [`Posed`] store holds inline, as [`POSED_VERTICES`]; the most those
-/// hulls have is 41.
+/// hulls have is 41 (MEASURED, same report).
 const POSED_FACES: usize = 41;
 
 /// A hull posed in the field's frame, once per pair, for every corner test to read: each vertex
-/// as the bounds fold poses it, and whether each face is lower (its posed normal points down).
+/// as the bounds fold poses it, and whether each face is lower.
 struct Posed {
     points: SmallVec<[Vec3; POSED_VERTICES]>,
     lower: SmallVec<[bool; POSED_FACES]>,
