@@ -266,9 +266,8 @@ struct Unpriced {
 type Give = (Yield, Vec<Member>, f32);
 
 impl Unpriced {
-    /// How the block of `standing` gives along `push`, over a step of `dt` s: one unit of the
-    /// pricing, a function of the owner's structure and this block alone. `None` when no way is
-    /// open along it.
+    /// How the block of `standing` gives along `push`, over a step of `dt` s: one unit of
+    /// [`bound`]'s pricing. `None` when no way is open along it.
     fn give(&self, standing: Standing, push: Push, dt: f64, scratch: &mut Scratch) -> Option<Give> {
         let given = standing.give_along(&self.cells, push, scratch)?;
         // Every push bounds the points that lean its way, between them, at what the cells hold
@@ -287,76 +286,69 @@ impl Unpriced {
     }
 }
 
-/// One owner as [`bound_contacts`] finds the blocks of the bodies on it.
-#[derive(Clone, Copy)]
-struct Pricing<'a, 'w, 's> {
-    standing: Standing<'a>,
-    /// The world's rotation into the owner's frame.
+/// The blocks `body` presses at `touches` on the owner `standing` reads, and the pushes each is
+/// priced along; `to_owner` turns the world into the owner's frame.
+fn pressing(
+    standing: Standing,
     to_owner: Quat,
-    movers: &'a Movers<'w, 's>,
+    movers: &Movers,
     gravity: Vec3,
-}
-
-impl Pricing<'_, '_, '_> {
-    /// The blocks `body` presses at `touches`, and the pushes each is priced along.
-    fn pressing(&self, body: Entity, touches: &[Touch]) -> Pressing {
-        let Self {
-            standing, to_owner, ..
-        } = *self;
-        // The velocities are the step's start: Avian adds a step's forces to its solver bodies
-        // inside the substep (`integrate_velocities`) and writes them back to these components
-        // after the solve.
-        let (_, at, facing, linear, angular, centre, increment, local, scale, constant) =
-            (self.movers.get(body)).expect("the body was read from this query");
-        let (mass, force, local_force, steady, local_steady) = constant;
-        let centre = at.0 + facing.0 * centre.0;
-        // What Avian integrates before its contact solve: the forces applied to the body, its
-        // constant ones and gravity (`pre_process_velocity_increments`).
-        let acceleration = increment.linear_increment
-            + force.map_or(Vec3::ZERO, |force| force.0 * mass.inverse())
-            + steady.map_or(Vec3::ZERO, |steady| steady.0)
-            + facing.0
-                * (local.map_or(Vec3::ZERO, |local| local.linear)
-                    + local_force.map_or(Vec3::ZERO, |force| force.0 * mass.inverse())
-                    + local_steady.map_or(Vec3::ZERO, |steady| steady.0))
-            + self.gravity * scale.map_or(1.0, |scale| scale.0);
-        // Every point on a standing cell is read, in a bounded block or not.
-        let points = (touches.iter())
-            .map(|touch| Point::Solved {
-                cell: touch.cell,
-                at: touch.point,
-            })
-            .collect();
-        let mut cells: Vec<usize> = touches.iter().map(|touch| touch.cell).collect();
-        cells.sort_unstable();
-        cells.dedup();
-        let blocks = (standing.connected(&cells).into_iter())
-            .map(|cells| {
-                let on: Vec<Touch> = (touches.iter())
-                    .filter(|touch| cells.binary_search(&touch.cell).is_ok())
-                    .copied()
-                    .collect();
-                let met = on.iter().map(|touch| touch.at).sum::<Vec3>() / on.len() as f32;
-                let velocity = linear.0 + angular.0.cross(met - centre);
-                let pushes = pushes(
-                    (to_owner * velocity).as_dvec3(),
-                    (to_owner * acceleration).as_dvec3(),
-                    &on,
-                );
-                let done = taken(standing.work, &cells);
-                Unpriced {
-                    cells,
-                    on,
-                    pushes,
-                    done,
-                }
-            })
-            .collect();
-        Pressing {
-            body,
-            points,
-            blocks,
-        }
+    body: Entity,
+    touches: &[Touch],
+) -> Pressing {
+    // The velocities are the step's start: Avian adds a step's forces to its solver bodies
+    // inside the substep (`integrate_velocities`) and writes them back to these components
+    // after the solve.
+    let (_, at, facing, linear, angular, centre, increment, local, scale, constant) =
+        (movers.get(body)).expect("the body was read from this query");
+    let (mass, force, local_force, steady, local_steady) = constant;
+    let centre = at.0 + facing.0 * centre.0;
+    // What Avian integrates before its contact solve: the forces applied to the body, its
+    // constant ones and gravity (`pre_process_velocity_increments`).
+    let acceleration = increment.linear_increment
+        + force.map_or(Vec3::ZERO, |force| force.0 * mass.inverse())
+        + steady.map_or(Vec3::ZERO, |steady| steady.0)
+        + facing.0
+            * (local.map_or(Vec3::ZERO, |local| local.linear)
+                + local_force.map_or(Vec3::ZERO, |force| force.0 * mass.inverse())
+                + local_steady.map_or(Vec3::ZERO, |steady| steady.0))
+        + gravity * scale.map_or(1.0, |scale| scale.0);
+    // Every point on a standing cell is read, in a bounded block or not.
+    let points = (touches.iter())
+        .map(|touch| Point::Solved {
+            cell: touch.cell,
+            at: touch.point,
+        })
+        .collect();
+    let mut cells: Vec<usize> = touches.iter().map(|touch| touch.cell).collect();
+    cells.sort_unstable();
+    cells.dedup();
+    let blocks = (standing.connected(&cells).into_iter())
+        .map(|cells| {
+            let on: Vec<Touch> = (touches.iter())
+                .filter(|touch| cells.binary_search(&touch.cell).is_ok())
+                .copied()
+                .collect();
+            let met = on.iter().map(|touch| touch.at).sum::<Vec3>() / on.len() as f32;
+            let velocity = linear.0 + angular.0.cross(met - centre);
+            let pushes = pushes(
+                (to_owner * velocity).as_dvec3(),
+                (to_owner * acceleration).as_dvec3(),
+                &on,
+            );
+            let done = taken(standing.work, &cells);
+            Unpriced {
+                cells,
+                on,
+                pushes,
+                done,
+            }
+        })
+        .collect();
+    Pressing {
+        body,
+        points,
+        blocks,
     }
 }
 
@@ -390,7 +382,9 @@ struct BoundContacts<'w, 's> {
     scratch: Local<'s, Parallel<Scratch>>,
 }
 
-/// Resolution: owners are worked as tasks from this many, the least count that splits anything.
+/// Resolution: owners' prefixes are tasks from this many; one owner has nothing to split. Not
+/// measured: a higher floor waits on the prefixes' wall time on a hosted step (backlog
+/// destruction-07).
 const PARALLEL_OWNERS: usize = 2;
 
 /// `work` on each of `owners`, in their order whichever of `pool`'s workers takes which. An
@@ -411,14 +405,23 @@ fn per_owner<T: Send, R: Send + 'static>(
 
 /// Resolution: the units of pricing a worker claims at a time. One: a unit's cost follows the
 /// plug behind its cells, which no count taken before pricing shows, so the finest claim
-/// balances best; a claim is one atomic increment beside at least one plug walk and its boundary
-/// (DERIVED from the code, not timed). A step's units are counted (`seam_units`,
-/// `cost::stages`).
+/// balances best. It costs a tick's units in atomic increments, one each; a step's units are
+/// counted (`seam_units`, `cost::stages`).
 const CLAIM: usize = 1;
 
+/// Resolution: the fewest units that open a region; fewer are priced inline. A unit costs 6.3 to
+/// 9.7 µs on the host (DERIVED: the hosted seam pricing's 2.83 to 2.92 CPU ms a tick in the
+/// junction rubble, `.agents/scratch/hosted-profile-32hz-2026-12-01.md`, over the local junction
+/// drive's 300 to 450 units a tick). A region is taken to pay once each of two workers' halves
+/// outlasts 50 µs, the top of the 20 to 50 µs at which one site's scopes recur, each paying a 9 to
+/// 10 µs wake-up (both MEASURED, `.agents/scratch/sched-batch-measure-2026-12-01.md`): 2 × 50 µs /
+/// 6.3 µs is 16 units. DERIVED; hosted not measured.
+const PARALLEL_UNITS: usize = 16;
+
 /// `work` on each of `units`, claimed [`CLAIM`] at a time from one cursor by as many of `pool`'s
-/// workers as there are claims, up to its threads: the results in the units' order, whichever
-/// worker took which. A worker holds its scratch around its claims, which dispatch nothing.
+/// workers as there are claims, up to its threads, from [`PARALLEL_UNITS`] units: the results in
+/// the units' order, whichever worker took which. A worker holds its scratch around its claims,
+/// which dispatch nothing.
 fn claimed<U: Sync, R: Send + 'static>(
     pool: &TaskPool,
     units: &[U],
@@ -426,7 +429,7 @@ fn claimed<U: Sync, R: Send + 'static>(
     work: impl Fn(&U, &mut Scratch) -> R + Sync,
 ) -> Vec<R> {
     let workers = pool.thread_num().min(units.len().div_ceil(CLAIM));
-    if workers < 2 {
+    if units.len() < PARALLEL_UNITS || workers < 2 {
         return scratch.scope(|scratch| units.iter().map(|unit| work(unit, scratch)).collect());
     }
     let next = AtomicUsize::new(0);
@@ -452,11 +455,11 @@ fn claimed<U: Sync, R: Send + 'static>(
     for (i, result) in claims.into_iter().flatten() {
         assert!(
             results[i].replace(result).is_none(),
-            "a unit is claimed once"
+            "the cursor hands each index to one worker"
         );
     }
     (results.into_iter())
-        .map(|result| result.expect("the workers claim every unit"))
+        .map(|result| result.expect("each worker claims until the cursor passes the end"))
         .collect()
 }
 
@@ -513,7 +516,10 @@ impl BoundContacts<'_, '_> {
     /// does not touch holds no manifold: Avian's narrow phase sets `TOUCHING` from a non-empty
     /// manifold list and clears the list when a hook refuses the pair
     /// (`collision/narrow_phase/system_param.rs`), and the game's contact reduction rewrites only
-    /// touching pairs (`avian_ext::contact_reduction`).
+    /// touching pairs (`avian_ext::contact_reduction`). Serial: one walk of a few lookups a pair,
+    /// over about 1,486 pairs a tick in the hosted junction rubble (6,850 active less 5,364 that
+    /// do not touch, MEASURED, `.agents/scratch/hosted-profile-32hz-2026-12-01.md`); whether it
+    /// pays a region is not measured (backlog destruction-07).
     fn gather(&self) -> Touched {
         let mut touches = Touched::new();
         for pair in self.contacts.iter_active_touching() {
@@ -533,17 +539,16 @@ struct Prefix<'a> {
 }
 
 impl Prefix<'_> {
+    /// The owner's bodies' blocks are found here, serially: a body's units are its blocks'
+    /// pushes, so they exist only once its blocks do. Finding them walks the body's touches and
+    /// its pressed cells' faces ([`Standing::connected`]), where a unit walks a plug; whether the
+    /// prefix of an owner holding most of a tick's units needs splitting is not measured
+    /// (backlog destruction-07).
     fn run(&mut self, movers: &Movers, gravity: Vec3) {
         let (owner, to_owner, bodies) = self.pressed.take().expect("an owner's prefix runs once");
         let standing = standing(owner);
-        let pricing = Pricing {
-            standing,
-            to_owner,
-            movers,
-            gravity,
-        };
         let bodies = (bodies.iter())
-            .map(|(body, touches)| pricing.pressing(*body, touches))
+            .map(|(body, touches)| pressing(standing, to_owner, movers, gravity, *body, touches))
             .collect();
         self.ready = Some((standing, bodies));
     }
@@ -593,16 +598,6 @@ fn bound(p: &mut BoundContacts, pool: &TaskPool) {
             (prefix.root, standing, bodies)
         })
         .collect();
-    if let Some(stages) = p.stages.as_deref() {
-        let units = (ready.iter()).map(|(_, _, bodies)| {
-            let blocks = bodies.iter().flat_map(|body| &body.blocks);
-            blocks.map(|block| block.pushes.len()).sum::<usize>()
-        });
-        let (all, most) = units.fold((0, 0), |(all, most), units| (all + units, most.max(units)));
-        stages.add(Work::SeamUnits, all as u64);
-        stages.add(Work::SeamOwners, ready.len() as u64);
-        stages.most(Work::SeamOwnerUnitsMost, most as u64);
-    }
     let gives = {
         let units: Vec<(Standing, &Unpriced, Push)> = (ready.iter())
             .flat_map(|(_, standing, bodies)| {
@@ -612,6 +607,9 @@ fn bound(p: &mut BoundContacts, pool: &TaskPool) {
                 })
             })
             .collect();
+        if let Some(stages) = p.stages.as_deref() {
+            stages.add(Work::SeamUnits, units.len() as u64);
+        }
         claimed(
             pool,
             &units,
@@ -660,6 +658,7 @@ fn bound(p: &mut BoundContacts, pool: &TaskPool) {
             }
         }
     }
+    assert!(gives.next().is_none(), "every unit is one push of a block");
 }
 
 /// `plug` (ordered) parted from `breakage`'s standing matter: the joints on its boundary
@@ -808,7 +807,7 @@ fn settle(
         let taken = taken(work, &block.cells);
         let (given, group) = (block.gives.iter())
             .min_by(|(a, _), (b, _)| a.price.work.total_cmp(&b.price.work))
-            .expect("`Pricing::price` drops a block no way is open for");
+            .expect("`bound` keeps only a block some way is open for");
         rows.push(BlockRow {
             body: block.body,
             cells: block.cells.len(),
