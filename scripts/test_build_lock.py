@@ -19,6 +19,7 @@ def copy_build_lock(root):
     """The production build-lock, locking a file under `root` so a test never contends with live builds."""
     script = root / "build-lock"
     source = (SCRIPTS / "build-lock").read_text()
+    assert "/tmp/overmatch-cargo.lock" in source, "build-lock's lock path moved; the copy would take the real lock"
     script.write_text(source.replace("/tmp/overmatch-cargo.lock", str(root / "build.lock")))
     script.chmod(0o755)
     return script
@@ -106,7 +107,7 @@ class SerialCargoPressureTests(unittest.TestCase):
         self.stand_in("pgrep", "exit 1")
         # Answers only the kernel's pressure query, so a read of any other key fails the build.
         self.stand_in("sysctl", f'[ "$*" = "-n kern.memorystatus_vm_pressure_level" ] || exit 2\n'
-                                f'echo >>"{self.reads}"\nexec cat "{self.level}"')
+                                f'level=$(cat "{self.level}")\necho >>"{self.reads}"\necho "$level"')
         self.env = {**os.environ, "HOME": str(self.root), "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
         self.env.pop("OVERMATCH_CARGO_LOCK_WAIT_S", None)
         self.repo = self.root / "repo"
@@ -141,10 +142,6 @@ class SerialCargoPressureTests(unittest.TestCase):
             os.killpg(build.pid, signal.SIGKILL)
         build.communicate()
 
-    def finish(self, build):
-        _, stderr = build.communicate(timeout=self.patience_s)
-        return stderr
-
     def logged_tail(self):
         """Worktree, cargo arguments and pressure level: the last three columns of the one logged run."""
         (line,) = self.log.read_text().splitlines()
@@ -152,8 +149,10 @@ class SerialCargoPressureTests(unittest.TestCase):
 
     def test_critical_pressure_holds_cargo_until_the_level_falls(self):
         # Invariant: no compile starts while the kernel reports critical pressure; everything sharing
-        # the 16 GB machine relies on the queue not adding a compile to it.
-        # Mutant killed: the critical wait removed (cargo starts after the first read).
+        # the 16 GB machine relies on the queue not adding a compile to it. The log keeps the level on
+        # arrival, so the owner sees the hold.
+        # Mutants killed: the critical wait removed (cargo starts after the first read); logging the
+        # level at cargo's start (the hold leaves no record).
         self.set_level(4)
         build = self.start()
         deadline = time.monotonic() + self.patience_s
@@ -162,16 +161,16 @@ class SerialCargoPressureTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(self.marker.exists(), "cargo started under critical memory pressure")
         self.set_level(2)
-        stderr = self.finish(build)
+        _, stderr = build.communicate(timeout=self.patience_s)
         self.assertEqual(build.returncode, 0, stderr)
         self.assertTrue(self.marker.is_file(), "cargo did not start once the level left critical")
         self.assertEqual(len(stderr.splitlines()), 1, f"one line when the wait begins, none per poll: {stderr!r}")
         self.assertIn("critical", stderr)
-        self.assertEqual(self.logged_tail(), ["repo", "build", "2"], "the log holds the level cargo started under")
+        self.assertEqual(self.logged_tail(), ["repo", "build", "4"], "the log holds the level on arrival")
 
     def test_normal_or_warning_starts_cargo_after_one_read_and_logs_the_level(self):
-        # Invariant: only critical waits, and the queue log's last column is the level cargo started
-        # under; the owner reads that column to decide whether warning should wait too.
+        # Invariant: only critical waits, and the queue log's last column is the level on arrival; the
+        # owner reads that column to decide whether warning should wait too.
         # Mutants killed: waiting on warning as well (the warning build never finishes); dropping the
         # column (the logged tail loses the level).
         for level in (1, 2):
@@ -180,7 +179,7 @@ class SerialCargoPressureTests(unittest.TestCase):
                     path.unlink(missing_ok=True)
                 self.set_level(level)
                 build = self.start()
-                stderr = self.finish(build)
+                _, stderr = build.communicate(timeout=self.patience_s)
                 self.assertEqual(build.returncode, 0, stderr)
                 self.assertTrue(self.marker.is_file())
                 self.assertEqual(self.read_count(), 1, "the level was polled, so the build waited")
@@ -188,18 +187,15 @@ class SerialCargoPressureTests(unittest.TestCase):
                 self.assertEqual(self.logged_tail(), ["repo", "build", str(level)])
 
     def test_an_unreadable_level_stops_before_cargo_naming_the_read(self):
-        # Invariant: a build never starts on a level nobody read, and the operator's message names the
-        # command that failed. Mutant killed: a default standing in for a failed or unknown read.
-        cases = {
-            "read fails": "echo \"sysctl: unknown oid 'kern.memorystatus_vm_pressure_level'\" >&2; exit 1",
-            "unknown level": "echo 3",
-        }
-        for case, body in cases.items():
+        # Invariant: a build never starts on a level nobody read; the operator's message names the
+        # command that failed, and the OS-error status 71 tells a caller it from a failed build.
+        # Mutant killed: a default standing in for a failed or unknown read.
+        for case, body in {"read fails": "exit 1", "unknown level": "echo 3"}.items():
             with self.subTest(case):
                 self.stand_in("sysctl", body)
                 build = self.start()
-                stderr = self.finish(build)
-                self.assertNotEqual(build.returncode, 0)
+                _, stderr = build.communicate(timeout=self.patience_s)
+                self.assertEqual(build.returncode, 71, stderr)
                 self.assertIn("`sysctl -n kern.memorystatus_vm_pressure_level`", stderr)
                 self.assertFalse(self.marker.exists())
                 self.assertFalse(self.log.exists())
