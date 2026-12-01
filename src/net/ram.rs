@@ -753,7 +753,7 @@ impl AvianDiagnostics<'_, '_> {
             reduction_groups: self.reduction.groups,
             reduction_landing_whole: self.reduction.landing_whole,
             reduction_ceiling_whole: self.reduction.ceiling_whole,
-            reduction_overlap_whole: self.reduction.overlap_whole,
+            reduction_relief_kept: self.reduction.relief_kept,
             reduction_warm_points_removed: self.reduction.warm_removed,
             reduction_cold_points_kept: self.reduction.cold_kept,
         }
