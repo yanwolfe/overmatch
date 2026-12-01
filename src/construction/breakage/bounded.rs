@@ -403,23 +403,18 @@ fn per_owner<T: Send, R: Send + 'static>(
     done.into_iter().flatten().collect()
 }
 
-/// Resolution: the units of pricing a worker claims at a time. One: a unit's cost follows the
-/// plug behind its cells, which no count taken before pricing shows, so the finest claim
-/// balances best. It costs a tick's units in atomic increments, one each; a step's units are
-/// counted (`seam_units`, `cost::stages`).
-const CLAIM: usize = 1;
+/// Resolution: the fewest units that open a region; fewer are priced inline. Premise: a region
+/// pays once each of two workers' halves holds 50 µs of work. Input: a unit costs 9.2 to 9.5 µs,
+/// the whole stage's 2.83 to 2.92 CPU ms a tick in the hosted junction rubble before force-first
+/// pricing (`.agents/scratch/hosted-profile-32hz-2026-12-01.md`) over the local junction drive's
+/// mean of 307 units, so it overstates today's unit. 2 × 50 / 9.2 rounds up to 11. DERIVED,
+/// hosted not measured (backlog destruction-07).
+const PARALLEL_UNITS: usize = 11;
 
-/// Resolution: the fewest units that open a region; fewer are priced inline. A unit costs 6.3 to
-/// 9.7 µs on the host (DERIVED: the hosted seam pricing's 2.83 to 2.92 CPU ms a tick in the
-/// junction rubble, `.agents/scratch/hosted-profile-32hz-2026-12-01.md`, over the local junction
-/// drive's 300 to 450 units a tick). A region is taken to pay once each of two workers' halves
-/// outlasts 50 µs, the top of the 20 to 50 µs at which one site's scopes recur, each paying a 9 to
-/// 10 µs wake-up (both MEASURED, `.agents/scratch/sched-batch-measure-2026-12-01.md`): 2 × 50 µs /
-/// 6.3 µs is 16 units. DERIVED; hosted not measured.
-const PARALLEL_UNITS: usize = 16;
-
-/// `work` on each of `units`, claimed [`CLAIM`] at a time from one cursor by as many of `pool`'s
-/// workers as there are claims, up to its threads, from [`PARALLEL_UNITS`] units: the results in
+/// `work` on each of `units`, from [`PARALLEL_UNITS`] units by as many of `pool`'s workers as it
+/// has threads, each claiming one index at a time from one cursor: a unit's cost follows the plug
+/// behind its cells, which no count taken before pricing shows, so the finest claim balances
+/// best, at one atomic increment a unit (`seam_units` counts a step's). The results come back in
 /// the units' order, whichever worker took which. A worker holds its scratch around its claims,
 /// which dispatch nothing.
 fn claimed<U: Sync, R: Send + 'static>(
@@ -428,7 +423,7 @@ fn claimed<U: Sync, R: Send + 'static>(
     scratch: &Parallel<Scratch>,
     work: impl Fn(&U, &mut Scratch) -> R + Sync,
 ) -> Vec<R> {
-    let workers = pool.thread_num().min(units.len().div_ceil(CLAIM));
+    let workers = pool.thread_num().min(units.len());
     if units.len() < PARALLEL_UNITS || workers < 2 {
         return scratch.scope(|scratch| units.iter().map(|unit| work(unit, scratch)).collect());
     }
@@ -440,12 +435,11 @@ fn claimed<U: Sync, R: Send + 'static>(
                 scratch.scope(|scratch| {
                     let mut done = Vec::new();
                     loop {
-                        let first = next.fetch_add(CLAIM, Ordering::Relaxed);
-                        if first >= units.len() {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= units.len() {
                             return done;
                         }
-                        let claim = first..(first + CLAIM).min(units.len());
-                        done.extend(claim.map(|i| (i, work(&units[i], scratch))));
+                        done.push((i, work(&units[i], scratch)));
                     }
                 })
             });

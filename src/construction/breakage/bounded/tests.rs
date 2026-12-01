@@ -628,17 +628,16 @@ fn cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work() {
 }
 
 /// Invariant: every unit's result comes back once, in the units' order, whichever worker claimed
-/// which. [`bound`] walks the results in owner, body, block and push order to hand the bounds
-/// to the solver, so a result out of place bounds one block's points at another's price.
-/// Mutants: results committed in the order the workers claimed them, a unit dropped or priced
-/// twice. Fixture: nine claims or [`PARALLEL_UNITS`] units, whichever is more, so every pool of
-/// two or more threads opens a region; a claim's last unit waits until the next claim has
-/// started, so no worker takes two claims in a row and the workers' claims interleave.
+/// which. [`bound`] hands the bounds to the solver in the units' order, so a result out of place
+/// bounds one block's points at another's price. Mutants: results committed in the order the
+/// workers claimed them, a unit dropped or priced twice. Fixture: [`PARALLEL_UNITS`] units, so
+/// every pool of two or more threads opens a region, each waiting until the next has started,
+/// so no worker claims two in a row and the workers' claims interleave.
 #[test]
 fn claimed_units_come_back_in_their_order_on_any_pool() {
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
-    let units: Vec<usize> = (0..(9 * CLAIM).max(PARALLEL_UNITS)).collect();
+    let units: Vec<usize> = (0..PARALLEL_UNITS).collect();
     for threads in [1, 2, 4] {
         let pool = bevy::tasks::TaskPoolBuilder::new()
             .num_threads(threads)
@@ -648,8 +647,7 @@ fn claimed_units_come_back_in_their_order_on_any_pool() {
         let done = claimed(&pool, &units, &Parallel::default(), |&unit, _| {
             started[unit].store(true, Ordering::SeqCst);
             priced.fetch_add(1, Ordering::SeqCst);
-            let last_of_claim = (unit + 1).is_multiple_of(CLAIM);
-            if threads > 1 && last_of_claim && unit + 1 < units.len() {
+            if threads > 1 && unit + 1 < units.len() {
                 let deadline = Instant::now() + Duration::from_secs(10);
                 while !started[unit + 1].load(Ordering::SeqCst) {
                     assert!(
@@ -858,25 +856,31 @@ fn the_seam_writes_the_same_on_any_pool() {
 
 /// Invariant: every give the stage writes on a block is what that block's own cells give along
 /// the give's push. [`bound`] pairs results with blocks by position alone, its unit list and its
-/// commit walk each going owner, body, block and push; the solver bounds a block's points at
-/// its gives, so a list and a walk that disagree bound one block at another's price. Mutant: the
-/// unit list walking a body's blocks in another order than the commit. Fixture:
-/// [`pressed_walls`] on a pool of two, whose body on two blocks makes a misplaced give visible.
+/// commit walk each in the units' order; the solver bounds a block's points at its gives, so a
+/// list and a walk that disagree bound one block at another's price. Mutant: the unit list
+/// walking a body's blocks in another order than the commit. Fixture: [`pressed_walls`] on a
+/// pool of two, with a body on two written blocks (asserted), which that mutant swaps.
 #[test]
 fn each_written_block_holds_the_gives_of_its_own_cells() {
     let (mut app, _) = pressed_walls();
     bound_once(&mut app, 2);
     let world = app.world_mut();
     let pressed = world.remove_resource::<Pressed>().unwrap();
-    let (gives, misplaced) = (world.run_system_once(move |mut owners: Query<&mut Breakage>| {
+    assert!(
+        (pressed.0.values()).any(|press| {
+            let on = |body| press.blocks.iter().filter(move |block| block.body == body);
+            (press.blocks.iter()).any(|block| on(block.body).count() >= 2)
+        }),
+        "fixture: a body on two written blocks: {pressed:?}"
+    );
+    let misplaced = (world.run_system_once(move |mut owners: Query<&mut Breakage>| {
         let mut scratch = Scratch::default();
-        let (mut gives, mut misplaced) = (0, Vec::new());
+        let mut misplaced = Vec::new();
         for (&root, press) in &pressed.0 {
             let mut owner = owners.get_mut(root).unwrap();
             let standing = standing(&mut owner);
             for block in &press.blocks {
                 for (given, _) in &block.gives {
-                    gives += 1;
                     let own = standing.give_along(&block.cells, given.push, &mut scratch);
                     if own.as_ref() != Some(given) {
                         misplaced.push((block.body, block.cells.clone(), given.clone()));
@@ -884,10 +888,9 @@ fn each_written_block_holds_the_gives_of_its_own_cells() {
                 }
             }
         }
-        (gives, misplaced)
+        misplaced
     }))
     .unwrap();
-    assert!(gives >= 2, "fixture: {gives} gives written");
     assert!(
         misplaced.is_empty(),
         "gives written on blocks whose cells give otherwise: {misplaced:?}"

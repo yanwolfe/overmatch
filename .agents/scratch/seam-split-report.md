@@ -3,7 +3,7 @@
 This lane covers the building model's seam pricing: the gather, the split into (block, push)
 units, and a structure-solve counter. It follows the brief `.agents/scratch/seam-cost-build/lane2.md`
 and the design `destruction-law-cost-design-2026-12-01.md`, Plan item 2 with the Lane 2 amendments.
-One review round followed.
+Two review rounds followed.
 
 ## Status
 
@@ -14,6 +14,9 @@ The work is done on `lane/agent-a0a171d91e3e87b26` and nothing is pushed. It hol
 - `79e4e4c3`: the review round.
 - `2bc30f39`: main merged in, at `14dbbc36` (seam pricing by force first). The merge had no
   conflicts.
+- The second round: `CLAIM` deleted, the floor re-derived to 11, the witness's fixture guard.
+  Proof for it: fmt, clippy, the server check and the `construction::breakage` tests (76 passed,
+  0 failed, 1 ignored); the order test and the witness seen red again under their mutants.
 
 Proof on the merged tree, all green:
 
@@ -38,9 +41,9 @@ Before the review round, a one-off comparison ran outside the suite. The stage's
 
    This closes the original destruction-07. Its narrowed successor is below.
 2. **Pricing split into (block, push) units.** See `bounded.rs::bound` (the split and its
-   order), `Prefix` and `Prefix::run` (the per-owner prefix), `claimed` (the cursor, and the
-   floor below which units are priced inline), `CLAIM` and `PARALLEL_UNITS` (the two
-   `Resolution`s).
+   order), `Prefix` and `Prefix::run` (the per-owner prefix), `claimed` (one index a claim
+   from one cursor, and why), `PARALLEL_UNITS` (the floor below which units are priced inline,
+   a `Resolution` with its derivation).
    - Deleted: `in_shares`, `SHARE_POINTS`, `SHARES_PER_WORKER`, `PricedBlock`, `Priced` and
      `Pricing` (now the free function `pressing`).
    - A unit cannot read another owner's preload early. Units are built only from the finished
@@ -54,24 +57,12 @@ Before the review round, a one-off comparison ran outside the suite. The stage's
    the players' server, not only on profiled runs. The first report said otherwise, and was
    wrong.
 
-### The floor, `PARALLEL_UNITS = 16`
+### The floor, `PARALLEL_UNITS = 11`
 
-The arithmetic is checked: 2 × 50 µs / 6.3 µs = 15.9, which rounds up to 16. The inputs:
-
-- **A unit costs 6.3 to 9.7 µs.** DERIVED: the hosted seam pricing takes 2.83 to 2.92 CPU ms a
-  tick in the junction rubble (`hosted-profile-32hz-2026-12-01.md`, every tick from 9 to 30 s).
-  Spread over the local junction drive's 300 to 450 units a tick (mean to p95), that is
-  2.83 / 450 to 2.92 / 300.
-- **A wake-up costs 9 to 10 µs.** MEASURED, `sched-batch-measure-2026-12-01.md`: main's wait
-  after its own sleeps, 2.26 ms over 243 wake-ups.
-- **Scopes at one site recur 20 to 50 µs apart.** MEASURED, same document.
-
-That doc does not measure that a region whose halves are under 50 µs fails to pay. The floor
-*takes* each worker's half outlasting 50 µs as the point where a region pays. The comment says so,
-and labels the floor DERIVED, hosted not measured.
-
-Below the floor, the same `work` closure runs inline. In the local drives the units per tick ran
-from 3 to 707. So both arms run in play.
+Its premise, inputs and arithmetic are in its doc. The premise (50 µs of work a half pays for a
+region) is taken, not measured, and the unit cost behind it overstates today's unit; backlog
+destruction-07 names what settles it. In the local drives the units per tick ran from 3 to 707,
+so both arms run in play.
 
 ## Deviations
 
@@ -92,13 +83,13 @@ Each mutant was flipped locally and seen red, then restored.
 
 | Test | Invariant | Mutant seen red |
 |---|---|---|
-| `bounded::tests::claimed_units_come_back_in_their_order_on_any_pool` | `claimed` returns results in unit order. The fixture is `(9 * CLAIM).max(PARALLEL_UNITS)` units on pools of 1, 2 and 4. A claim's last unit waits for the next claim's first. | Commit in claim order, with 16 units: `left: [0, 2, 4, …, 14, 1, 3, …, 15]` on 2 threads |
+| `bounded::tests::claimed_units_come_back_in_their_order_on_any_pool` | `claimed` returns results in unit order. The fixture is `PARALLEL_UNITS` units on pools of 1, 2 and 4, each waiting for the next to start. | Commit in claim order: on 2 threads the workers' claims come back as evens then odds |
 | `bounded::tests::the_seam_writes_the_same_on_any_pool` | `Pressed` and `Bounds` are bit-identical on pools of 1, 2 and 4. Asserted on the fixture: two owners, a body on two blocks, a block giving along two pushes, and at least `PARALLEL_UNITS` units read from `seam_units`. | Commit in claim order |
-| `bounded::tests::each_written_block_holds_the_gives_of_its_own_cells` (new) | Each written give equals what its block's own cells give along its push, re-priced through the current `Standing::give_along`. | The unit list walking a body's blocks in reverse. Red on both the pre-merge and the merged tree; the pool test stays green under this mutant. |
+| `bounded::tests::each_written_block_holds_the_gives_of_its_own_cells` (new) | Each written give equals what its block's own cells give along its push, re-priced through the current `Standing::give_along`. The fixture is asserted to hold a body on two written blocks. | The unit list walking a body's blocks in reverse. Red on both the pre-merge and the merged tree; the pool test stays green under this mutant. |
 | `bounded::tests::the_gather_meets_every_touch_walking_every_active_pair_meets` | `gather` equals `meet` over every active pair. The fixture holds an active pair that does not touch. | Gather `.skip(1)` |
 | `parts::tests::factor_counts_include_failure_and_distinguish_reused_ordering` (extended) | `factor_ops` is three passing factorizations' operations; a failing one adds nothing. | Failed operations counted: 632 against 483 |
 
-The `pressed_walls` fixture gained a sixth body so that its units (at least 16) open a region.
+The `pressed_walls` fixture gained a sixth body so that its units (asserted at least `PARALLEL_UNITS`) open a region.
 `a_split_returns_every_result_in_order` went with `in_shares`.
 
 ## Unit counts per tick (two local drives, lane build before the review round)
