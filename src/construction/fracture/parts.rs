@@ -1037,7 +1037,6 @@ pub(crate) struct Assessment {
     scale: (f64, f64),
     topology_changed: bool,
     initialized: bool,
-    last_spin: Vec3,
     impulsive: bool,
     /// Gravity overloads compiled at load await the first authoritative failure stage.
     initial_verdict: Vec<Failure>,
@@ -1074,10 +1073,6 @@ impl Assessment {
             || !self.initial_verdict.is_empty()
             || self.topology_changed
             || self.impulsive
-    }
-
-    pub(crate) fn spin_changed(&self, spin: Vec3) -> bool {
-        self.last_spin != spin
     }
 
     /// Factor and settle initial gravity once per construction asset, slips included; instances
@@ -1319,7 +1314,6 @@ impl Assessment {
             "the part solve has a positive numerical tick"
         );
         let pending = !std::mem::take(&mut self.initial_verdict).is_empty();
-        self.last_spin = spin;
         self.work = 0;
         let topology = !self.initialized
             || self.topology_changed

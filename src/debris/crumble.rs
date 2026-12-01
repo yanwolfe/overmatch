@@ -533,7 +533,7 @@ fn crumble_landings(
             let (energy, touches) = &landings[&entity];
             let owned: Vec<usize> = piece.chunks.iter().map(|&c| usize::from(c)).collect();
             let kernels = breakage.kind.equilibrium.kernels.clone();
-            let live = breakage.live.as_mut();
+            let live = &mut breakage.live;
             let solve_bracket = Stages::detail(stages.as_deref(), Detail::CrumbleSolve);
             let result =
                 crate::construction::fracture::parts::record_factors(stages.as_deref(), || {

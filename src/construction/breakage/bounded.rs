@@ -355,7 +355,7 @@ fn pressing(
 /// `owner`'s structure as the law reads it. The gravity field it fills is a cache of the
 /// state, so the caller passes the owner past change detection.
 fn standing(owner: &mut Breakage) -> Standing<'_> {
-    let live = &mut *owner.live;
+    let live = &mut owner.live;
     Standing {
         structure: &live.structure,
         state: &live.state,
@@ -665,7 +665,7 @@ pub(super) fn cut(
     entries: &mut Vec<Entry>,
 ) -> Vec<Vec<usize>> {
     let kind = &breakage.kind;
-    let live = &mut *breakage.live;
+    let live = &mut breakage.live;
     let inside = |c: usize| plug.binary_search(&c).is_ok();
     // A boundary joint has one side inside, so a plug's ordered cells meet it once.
     let boundary: Vec<usize> = (plug.iter())

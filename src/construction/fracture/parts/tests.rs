@@ -1403,7 +1403,7 @@ fn live_of(kind: &crate::construction::ConstructionKind) -> crate::construction:
         Structure::clone(&kind.structure),
         kind.layout.elements.len(),
     );
-    live.assessment = kind.equilibrium.clone();
+    live.assessment = crate::construction::breakage::Assessed::new(kind.equilibrium.clone());
     live
 }
 

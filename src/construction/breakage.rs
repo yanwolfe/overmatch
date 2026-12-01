@@ -567,7 +567,7 @@ pub(crate) struct Live {
     pub(crate) structure: Arc<fracture::bound::Built>,
     pub(crate) state: State,
     pub(crate) swapped: Vec<bool>,
-    pub(crate) assessment: Arc<fracture::parts::Assessment>,
+    pub(crate) assessment: Assessed,
     pub(crate) gravity: fracture::parts::Gravity,
     /// Per law chunk: its holes, in record order (module doc).
     pub(crate) holes: Vec<Vec<Hole>>,
@@ -595,13 +595,13 @@ impl Live {
             .all(|(chunk, &buried)| chunk.buried == buried);
         if shared {
             let mut live = Self::from_shared(kind.structure.clone(), kind.layout.elements.len());
-            live.assessment = kind.equilibrium.clone();
+            live.assessment = Assessed::new(kind.equilibrium.clone());
             return live;
         }
         let structure = Arc::new(kind.structure.buried(&buried));
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
         let mut live = Self::from_shared(structure, kind.layout.elements.len());
-        live.assessment = equilibrium;
+        live.assessment = Assessed::new(equilibrium);
         live
     }
 
@@ -615,7 +615,7 @@ impl Live {
         Self {
             state: State::new(&structure),
             swapped: vec![false; elements],
-            assessment: Arc::new(fracture::parts::Assessment::default()),
+            assessment: Assessed::default(),
             gravity: fracture::parts::Gravity::default(),
             holes: vec![Vec::new(); structure.chunks.len()],
             work: vec![0.0; structure.chunks.len()],
@@ -634,7 +634,7 @@ impl Live {
             structure: self.structure.clone(),
             state: self.state.clone(),
             swapped: vec![true; self.swapped.len()],
-            assessment: Arc::new(fracture::parts::Assessment::default()),
+            assessment: Assessed::default(),
             gravity: fracture::parts::Gravity::default(),
             holes: self.holes.clone(),
             work: Vec::new(),
@@ -654,6 +654,80 @@ impl Live {
     }
 }
 
+pub(crate) use assessed::Assessed;
+
+mod assessed {
+    use std::sync::Arc;
+
+    use bevy::math::Vec3;
+
+    use super::fracture::{Failure, Load, State, Structure, parts::Assessment};
+
+    /// An owner's [`Assessment`] with the two facts [`super::apply_deposits`] reads of it every
+    /// tick, held inline so that read follows no pointer: whether it needs a tick, and the spin its
+    /// laws last ran at. Only [`Self::advance`] changes the assessment, and it writes both with it.
+    #[derive(Clone)]
+    pub(crate) struct Assessed {
+        /// Shared with every owner built from it until this owner's first law run copies it.
+        shared: Arc<Assessment>,
+        /// `shared`'s [`Assessment::needs_tick`].
+        needs: bool,
+        /// In the construction frame, rad/s; zero before the first run.
+        spin: Vec3,
+    }
+
+    impl Assessed {
+        /// `shared`, which no law has run on for this owner.
+        pub(crate) fn new(shared: Arc<Assessment>) -> Self {
+            Self {
+                needs: shared.needs_tick(),
+                spin: Vec3::ZERO,
+                shared,
+            }
+        }
+
+        /// [`Assessment::advance`] at `spin`, on this owner's own copy.
+        pub(crate) fn advance(
+            &mut self,
+            structure: &Structure,
+            state: &mut State,
+            sources: &[Load],
+            spin: Vec3,
+            step: f32,
+            changed: bool,
+        ) -> (Vec<Failure>, usize) {
+            let verdict = Arc::make_mut(&mut self.shared)
+                .advance(structure, state, sources, spin, step, changed);
+            self.needs = self.shared.needs_tick();
+            self.spin = spin;
+            verdict
+        }
+
+        pub(crate) fn needs_tick(&self) -> bool {
+            self.needs
+        }
+
+        pub(crate) fn spin_changed(&self, spin: Vec3) -> bool {
+            self.spin != spin
+        }
+    }
+
+    impl Default for Assessed {
+        /// An assessment no law has built yet.
+        fn default() -> Self {
+            Self::new(Arc::default())
+        }
+    }
+
+    impl std::ops::Deref for Assessed {
+        type Target = Assessment;
+
+        fn deref(&self) -> &Assessment {
+            &self.shared
+        }
+    }
+}
+
 /// The game's environment destruction state, complete at spawn from admitted construction data.
 /// Every group retains its source construction's ordinal and chunk/joint addresses; splitting
 /// changes ownership and body origin, never the indices the record and presentation read.
@@ -663,7 +737,9 @@ pub(crate) struct Breakage {
     pub(crate) kind: Arc<ConstructionKind>,
     /// Stable source identity, shared by placed matter and every group it releases.
     pub(crate) construction: u16,
-    pub(crate) live: Box<Live>,
+    /// Inline in the owner's row, so [`apply_deposits`] reads its assessment every tick through no
+    /// pointer; the price is a larger row, moved with every archetype change.
+    pub(crate) live: Live,
     /// The body's origin in the construction frame; zero for a placed construction.
     origin: Vec3,
 }
@@ -676,7 +752,7 @@ impl Breakage {
     }
 
     pub(crate) fn sited(kind: Arc<ConstructionKind>, construction: u16, site: Site) -> Self {
-        let live = Box::new(Live::sited(&kind, site));
+        let live = Live::sited(&kind, site);
         Self {
             kind,
             construction,
@@ -913,16 +989,6 @@ pub(crate) struct ReleasedMotion {
     pub(crate) centre: Vec3,
 }
 
-impl ReleasedMotion {
-    pub(crate) fn at_rest(centre: Vec3) -> Self {
-        Self {
-            velocity: Vec3::ZERO,
-            spin: Vec3::ZERO,
-            centre,
-        }
-    }
-}
-
 /// AUTHORITY: a charge set off at `at` (world), its blast fed to the blast field at the next
 /// deposits, as a burst's is.
 #[derive(Event, Debug, Clone, Copy)]
@@ -1038,6 +1104,10 @@ impl Frame {
         }
     }
 
+    fn of(breakage: &Breakage, pose: (&Position, &Rotation)) -> Self {
+        Self::new(&breakage.physics_frame(pose), breakage.kind.bounds())
+    }
+
     /// Whether the ray from `origin` along `dir` (world) can meet the construction's bounds: false only
     /// when it passes clear of the ball, which holds the bounds with room to spare, so every ray
     /// the bounds' own test ([`Block::span`] in the construction frame) accepts is kept.
@@ -1120,6 +1190,7 @@ struct DepositParam<'w, 's> {
     stages: Option<Res<'w, Stages>>,
     queue: ResMut<'w, Queue>,
     volumes: Colliders<'w, 's>,
+    /// Every owner, with its body: a moving group's is read and pushed here.
     constructions: Query<
         'w,
         's,
@@ -1128,6 +1199,7 @@ struct DepositParam<'w, 's> {
             (&'static Position, &'static Rotation),
             &'static mut Breakage,
             Option<&'static Piece>,
+            Option<(Forces, &'static RigidBody)>,
         ),
     >,
     clock: Option<Res<'w, ShotClock>>,
@@ -1140,8 +1212,9 @@ struct DepositParam<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     chunk_entities: ChunkChildren<'w, 's>,
     aabbs: Query<'w, 's, &'static ColliderAabb>,
-    bodies: Query<'w, 's, (Forces, &'static RigidBody)>,
-    centres: Query<'w, 's, &'static avian3d::prelude::ComputedCenterOfMass>,
+    /// Every body but the owners', which [`Self::constructions`] holds: a blast's rays push them
+    /// ([`moving_near`]).
+    bodies: Query<'w, 's, (Forces, &'static RigidBody), Without<Breakage>>,
     /// Every push here on a body that may be frozen reports to the thaw.
     loads: crate::debris::freeze::Loads<'w, 's>,
 }
@@ -1169,7 +1242,6 @@ fn moving_near(p: &DepositParam, origin: Vec3, reach: f32) -> Vec<Entity> {
                 p.bodies
                     .get(of.body)
                     .is_ok_and(|(_, body)| body.is_dynamic() || p.loads.is_frozen(of.body))
-                    && !p.constructions.contains(of.body)
             }) {
                 near.push(collider);
             }
@@ -1180,34 +1252,11 @@ fn moving_near(p: &DepositParam, origin: Vec3, reach: f32) -> Vec<Entity> {
     near
 }
 
-/// The rigid field of the owner at `root` in world terms, its construction frame at `origin`: a
-/// moving group's body's; a placed construction's is at rest, so its groups come loose at rest.
-fn owner_motion(
-    bodies: &Query<(Forces, &RigidBody)>,
-    centres: &Query<&avian3d::prelude::ComputedCenterOfMass>,
-    root: Entity,
-    origin: Vec3,
-    moving: bool,
-) -> ReleasedMotion {
-    if !moving {
-        return ReleasedMotion::at_rest(origin);
-    }
-    let (body, _) = bodies
-        .get(root)
-        .expect("a moving chunk group is a physics body");
-    let centre = centres
-        .get(root)
-        .expect("a physics body has its computed COM");
-    ReleasedMotion {
-        velocity: body.linear_velocity(),
-        spin: body.angular_velocity(),
-        centre: body.position() + body.rotation() * centre.0,
-    }
-}
-
-/// The spin `run_laws` reads of `motion`, in its construction frame turned by `rotation` (rad/s).
-fn construction_spin(motion: &ReleasedMotion, rotation: Quat) -> Vec3 {
-    rotation.inverse() * motion.spin
+/// A moving group's spin in its construction frame, rad/s. The laws run at it and the scan in
+/// [`apply_deposits`] compares it with the spin they last ran at, so both read it here, bit-equal.
+fn group_spin(body: Option<&(impl ReadRigidBodyForces, &RigidBody)>, rotation: &Rotation) -> Vec3 {
+    let (body, _) = body.expect("a moving chunk group is a physics body");
+    rotation.0.inverse() * body.angular_velocity()
 }
 
 /// The field loads whose blow moves a moving group's body once the laws have run on `state`: a
@@ -1240,7 +1289,6 @@ struct LineInput<'a> {
 fn take_lines(
     pool: &TaskPool,
     p: &DepositParam,
-    frames: &BTreeMap<Entity, Frame>,
     deposit: &RawDeposit,
     taken: &mut BTreeMap<Entity, Taken>,
 ) {
@@ -1257,12 +1305,12 @@ fn take_lines(
     }
     let mut evaluated = pool.scope(|scope| {
         for (root, lines) in owners {
-            let (_, _, breakage, _) = p
+            let (_, pose, breakage, ..) = p
                 .constructions
                 .get(root)
                 .expect("every construction collider belongs to its live owner");
             let layout = &breakage.kind.layout;
-            let frame = frames[&root];
+            let frame = Frame::of(breakage, pose);
             scope.spawn(async move { (root, take_owner_lines(layout, frame, &lines)) });
         }
     });
@@ -1409,7 +1457,8 @@ pub(crate) fn resolved_line_loads(
 struct OwnerEffects {
     root: Entity,
     construction: u16,
-    fields: Vec<Load>,
+    /// A moving group's surviving field blows ([`field_blows`]): world impulse, world point.
+    fields: Vec<(Vec3, Vec3)>,
     events: Vec<Event>,
     split: Option<PendingSplit>,
     departures: Vec<PreparedDeparture>,
@@ -1421,8 +1470,8 @@ struct OwnerInputs<'a> {
     pool: &'a TaskPool,
     reusable: &'a ReusableColliders,
     taken: &'a Taken,
-    /// The owner body's rigid field in world terms; placed matter is at rest.
-    motion: ReleasedMotion,
+    /// The owner's spin in its construction frame, rad/s ([`group_spin`]); placed matter is at rest.
+    spin: Vec3,
     tick: u32,
     step: f32,
 }
@@ -1438,14 +1487,13 @@ fn evaluate_owner(
         pool,
         reusable,
         taken,
-        motion,
+        spin,
         tick,
         step,
     } = inputs;
-    let spin = construction_spin(&motion, construction_pose.rotation);
     let kind = breakage.kind.clone();
     let construction = breakage.construction;
-    let live = breakage.live.as_mut();
+    let live = &mut breakage.live;
     let (blast, scabs) = blast_loads(&kind, &taken.blast, live);
     let holes = holes_of(&kind, &taken.lines, &scabs);
     let loads: Vec<Load> = taken
@@ -1465,7 +1513,15 @@ fn evaluate_owner(
     });
     // Moving matter already has a carrier; only surviving field loads push it.
     let fields = if moving.is_some() {
-        field_blows(&loads, &live.state).copied().collect()
+        let turn = construction_pose.rotation;
+        field_blows(&loads, &live.state)
+            .map(|load| {
+                (
+                    turn * load.blow,
+                    construction_pose.translation + turn * load.at,
+                )
+            })
+            .collect()
     } else {
         Vec::new()
     };
@@ -1531,37 +1587,27 @@ fn evaluate_owner(
 /// AUTHORITY: run the tick's deposits through the laws (module doc), record every change and spawn
 /// a body per loose group.
 fn apply_deposits(mut p: DepositParam) {
-    if p.queue.0.is_empty()
-        && !p.constructions.iter().any(|(root, pose, breakage, piece)| {
-            let frame = breakage.physics_frame(pose);
-            breakage.live.assessment.needs_tick()
-                || (piece.is_some()
-                    && breakage.live.assessment.spin_changed(construction_spin(
-                        &owner_motion(&p.bodies, &p.centres, root, frame.translation, true),
-                        frame.rotation,
-                    )))
-        })
-    {
-        return;
-    } // No changed load, topology, unfinished solve or moving-frame acceleration.
-    let intake = Stages::start(p.stages.as_deref(), Stage::Intake);
-    let tick = p.clock.as_deref().map_or(0, |clock| clock.0.raw());
-    let frames: BTreeMap<Entity, Frame> = p
+    // The owners whose laws run without a deposit, read from their rows alone, serially: a visit
+    // reads the row's need and, for a moving group, its rotation and angular velocity. Intake
+    // pushes no owner ([`DepositParam::bodies`]), so the set holds through it.
+    let mut taken: BTreeMap<Entity, Taken> = p
         .constructions
         .iter()
-        .map(|(root, transform, breakage, _)| {
-            (
-                root,
-                Frame::new(&breakage.physics_frame(transform), breakage.kind.bounds()),
-            )
+        .filter(|(_, (_, rotation), breakage, piece, body)| {
+            let assessment = &breakage.live.assessment;
+            assessment.needs_tick()
+                || (piece.is_some() && assessment.spin_changed(group_spin(body.as_ref(), rotation)))
         })
+        .map(|(root, ..)| (root, Taken::default()))
         .collect();
-    drop(intake);
+    if p.queue.0.is_empty() && taken.is_empty() {
+        return;
+    } // No changed load, topology, unfinished solve or moving-frame acceleration.
+    let tick = p.clock.as_deref().map_or(0, |clock| clock.0.raw());
     let step = p.fixed.timestep().as_secs_f32();
-    let mut taken: BTreeMap<Entity, Taken> = BTreeMap::new();
     for deposit in std::mem::take(&mut p.queue.0) {
         let mut intake = Stages::start(p.stages.as_deref(), Stage::Intake);
-        take_lines(ComputeTaskPool::get(), &p, &frames, &deposit, &mut taken);
+        take_lines(ComputeTaskPool::get(), &p, &deposit, &mut taken);
         // All deposits read the tick's intake geometry. Each owner keeps ray order;
         // nearest-stop reduction keeps source-entity order, independent of worker completion.
         if !deposit.rays.is_empty() || deposit.blast.is_some() {
@@ -1569,10 +1615,10 @@ fn apply_deposits(mut p: DepositParam) {
             let stages = p.stages.as_deref();
             p.constructions
                 .par_iter()
-                .for_each(|(root, _, breakage, piece)| {
+                .for_each(|(root, pose, breakage, piece, _)| {
                     let result = owner_geometry(
                         root,
-                        frames[&root],
+                        Frame::of(breakage, pose),
                         breakage,
                         piece.is_none(),
                         &deposit,
@@ -1600,20 +1646,6 @@ fn apply_deposits(mut p: DepositParam) {
         }
         drop(intake);
     }
-    for (root, _, breakage, piece) in p.constructions.iter() {
-        let frame = frames[&root];
-        let motion = owner_motion(
-            &p.bodies,
-            &p.centres,
-            root,
-            frame.translation,
-            piece.is_some(),
-        );
-        let spin = construction_spin(&motion, frame.rotation);
-        if breakage.live.assessment.needs_tick() || breakage.live.assessment.spin_changed(spin) {
-            taken.entry(root).or_default();
-        }
-    }
     if taken.is_empty() {
         return;
     } // Every owner is equilibrated and received no changed loads.
@@ -1625,7 +1657,6 @@ fn apply_deposits(mut p: DepositParam) {
             let mut effects = bevy::utils::Parallel::<Vec<OwnerEffects>>::default();
             let children = &p.children;
             let chunk_entities = &p.chunk_entities;
-            let (bodies, centres) = (&p.bodies, &p.centres);
             let stages = p.stages.as_deref();
             // One owner per task: an owner's laws scale with the chunks its loads reach, from one
             // to hundreds, so contiguous batches of owners cannot balance them.
@@ -1633,18 +1664,15 @@ fn apply_deposits(mut p: DepositParam) {
                 .par_iter_many_unique_mut(batch.keys())
                 .batching_strategy(bevy::ecs::batching::BatchingStrategy::fixed(1))
                 .for_each(|candidate| {
-                    let (root, transform, mut breakage, piece) = candidate.expect(
+                    let (root, transform, mut breakage, piece, body) = candidate.expect(
                         "a root is queued as changed for LawSet in the same tick, before retirement",
                     );
                     let taken = &batch[&root];
                     let construction = breakage.physics_frame(transform);
-                    let motion = owner_motion(
-                        bodies,
-                        centres,
-                        root,
-                        construction.translation,
-                        piece.is_some(),
-                    );
+                    let spin = match piece {
+                        Some(_) => group_spin(body.as_ref(), transform.1),
+                        None => Vec3::ZERO,
+                    };
                     let reusable = match piece {
                         // Moving owners transfer their colliders in split_groups; their laws
                         // prepare no departure that would read these.
@@ -1662,7 +1690,7 @@ fn apply_deposits(mut p: DepositParam) {
                                 pool: ComputeTaskPool::get(),
                                 reusable: &reusable,
                                 taken,
-                                motion,
+                                spin,
                                 tick,
                                 step,
                             },
@@ -1689,17 +1717,14 @@ fn apply_deposits(mut p: DepositParam) {
             // Records, source impulses and carrier creation keep source-entity order,
             // independent of worker completion. Every owner commits once after tick intake.
             for effect in effects {
-                let frame = frames[&effect.root];
                 if !effect.fields.is_empty() {
-                    let (mut body, _) = p
-                        .bodies
+                    let (.., body) = p
+                        .constructions
                         .get_mut(effect.root)
-                        .expect("a moving chunk group is a physics body");
-                    for load in effect.fields {
-                        body.apply_linear_impulse_at_point(
-                            frame.rotation * load.blow,
-                            frame.translation + frame.rotation * load.at,
-                        );
+                        .expect("an owner whose laws ran this tick is still live");
+                    let (mut body, _) = body.expect("a moving chunk group is a physics body");
+                    for (impulse, at) in effect.fields {
+                        body.apply_linear_impulse_at_point(impulse, at);
                     }
                     p.loads.pushed(effect.root);
                 }
@@ -2096,7 +2121,7 @@ pub(crate) fn run_laws(
         .copied()
         .collect();
     let changed = !struck.dusted.is_empty() || !struck.cracked.is_empty();
-    let (failures, solves) = Arc::make_mut(&mut live.assessment).advance(
+    let (failures, solves) = live.assessment.advance(
         &live.structure,
         &mut live.state,
         &loads,
@@ -2738,7 +2763,7 @@ fn spawn_prepared(commands: &mut Commands, prepared: PreparedDeparture) {
         Breakage {
             kind,
             construction,
-            live: Box::new(live),
+            live,
             origin,
         },
         (
@@ -3003,7 +3028,7 @@ fn derive_from_record(
             continue;
         };
         let kind = breakage.kind.clone();
-        let live = breakage.live.as_mut();
+        let live = &mut breakage.live;
         let mut shape = live.shape();
         for event in events {
             shape.apply(event, &kind.layout);

@@ -554,7 +554,7 @@ fn a_chunk_gone_never_blocks_as_the_intact_element() {
     );
     {
         let mut breakage = app.world_mut().get_mut::<Breakage>(root).unwrap();
-        let live = breakage.live.as_mut();
+        let live = &mut breakage.live;
         live.swapped[e] = true;
         live.state.fate[dusted] = Fate::Dust;
         live.state.fate[fallen] = Fate::Fallen;
@@ -1732,7 +1732,7 @@ fn the_ground_stops_a_blast_and_a_body_holding_the_burst_shades_nothing() {
         Blast::of(CRUSHING_BLAST_J, 1e-3, FIT_ONLY_PRODUCTS),
     );
     let breakage = app.world().get::<Breakage>(root).unwrap();
-    let live = breakage.live.as_ref();
+    let live = &breakage.live;
     assert!(
         live.state.pool[c] < fracture::full_pool(&live.structure.chunks[c]),
         "the body holding the burst shades nothing"
@@ -2074,7 +2074,7 @@ fn a_burst_touching_a_face_crushes_it_from_its_filler_center() {
     assert_eq!(queued.0[0].blast, Some((field_origin, blast)));
     app.update();
     app.update();
-    let live = app.world().get::<Breakage>(root).unwrap().live.as_ref();
+    let live = &app.world().get::<Breakage>(root).unwrap().live;
     assert!(
         live.state.pool[chunk] < fracture::full_pool(&live.structure.chunks[chunk]),
         "a contacting burst crushes the face above its material threshold"
@@ -2391,7 +2391,7 @@ fn drop_slab() -> (Vec<usize>, Vec<Piece>, Record) {
             .world_mut()
             .get_mut::<Breakage>(construction)
             .expect("the fixture's placed root");
-        let live = fixed.live.as_mut();
+        let live = &mut fixed.live;
         for &c in &group {
             live.state.fate[c] = Fate::Fallen;
             live.swapped[usize::from(kind.layout.element_of[c])] = true;
@@ -2619,7 +2619,7 @@ fn split_children_inherit_the_parents_rigid_momentum() {
     let breakage = app.world().get::<Breakage>(entity).unwrap();
     let exact = launch(
         &kind,
-        &breakage.live.as_ref().structure,
+        &breakage.live.structure,
         &app.world()
             .get::<Piece>(entity)
             .unwrap()
@@ -2652,7 +2652,7 @@ fn split_children_inherit_the_parents_rigid_momentum() {
         .iter(world)
     {
         let group: Vec<_> = piece.chunks.iter().map(|&c| usize::from(c)).collect();
-        let geometry = launch(&kind, &breakage.live.as_ref().structure, &group, &[]);
+        let geometry = launch(&kind, &breakage.live.structure, &group, &[]);
         let r = Mat3::from_quat(rotation.0);
         let inertia =
             r * geometry.mass_properties.angular_inertia_tensor().to_mat3() * r.transpose();
@@ -2914,7 +2914,9 @@ fn marched_line(
     use crate::ballistics::{DeliveredLine, VolumeCrossing};
     use bevy::ecs::system::RunSystemOnce;
     app.world_mut().get_mut::<Breakage>(root).unwrap().kind = Arc::new(kind.clone());
-    let frame = Frame::new(&Transform::from_rotation(rotation), kind.bounds());
+    app.world_mut()
+        .entity_mut(root)
+        .insert((Position(Vec3::ZERO), Rotation(rotation)));
     let volume = app
         .world_mut()
         .query::<(Entity, &Element, &ChildOf)>()
@@ -2966,13 +2968,7 @@ fn marched_line(
                 .last()
                 .expect("the shipped shell observer queues its line");
             let mut taken = BTreeMap::new();
-            take_lines(
-                ComputeTaskPool::get(),
-                &p,
-                &BTreeMap::from([(root, frame)]),
-                deposit,
-                &mut taken,
-            );
+            take_lines(ComputeTaskPool::get(), &p, deposit, &mut taken);
             taken.remove(&root)
         })
         .unwrap()
@@ -3177,18 +3173,14 @@ fn a_far_collapsed_axis_reads_surviving_contacts_before_its_point() {
             }],
             ..default()
         };
-        let frame = Frame::new(&Transform::from_xyz(0.0, 0.0, 1000.0), kind.bounds());
+        app.world_mut()
+            .entity_mut(root)
+            .insert((Position(Vec3::Z * 1000.0), Rotation::IDENTITY));
         let taken = app
             .world_mut()
             .run_system_once(move |p: DepositParam| {
                 let mut taken = BTreeMap::new();
-                take_lines(
-                    ComputeTaskPool::get(),
-                    &p,
-                    &BTreeMap::from([(root, frame)]),
-                    &deposit,
-                    &mut taken,
-                );
+                take_lines(ComputeTaskPool::get(), &p, &deposit, &mut taken);
                 taken
                     .remove(&root)
                     .expect("a collapsed line retains its exchange")
@@ -3354,7 +3346,7 @@ fn freed_in_place(group: &[usize], offset: Vec3) -> (App, (f32, Mat3, Vec3)) {
     }
     let live = {
         let mut fixed = app.world_mut().get_mut::<Breakage>(root).unwrap();
-        let live = fixed.live.as_mut();
+        let live = &mut fixed.live;
         for &c in group {
             live.state.fate[c] = Fate::Fallen;
             live.swapped[usize::from(kind.layout.element_of[c])] = true;
@@ -3827,7 +3819,7 @@ fn owner_laws_and_prepared_groups_do_not_depend_on_worker_assignment() {
                 };
                 if let Some(owned) = &owned {
                     let group: Vec<_> = owned.iter().map(|&c| usize::from(c)).collect();
-                    breakage.live = Box::new(breakage.live.group(&group));
+                    breakage.live = breakage.live.group(&group);
                 }
                 // Fixture separated partitions exercise launches and splits without a strength calibration.
                 if i < 2 {
@@ -3872,11 +3864,7 @@ fn owner_laws_and_prepared_groups_do_not_depend_on_worker_assignment() {
                                 reusable: &ReusableColliders::Standing(BTreeMap::new()),
                                 taken,
                                 // Fixture spin, 4 rad/s about the construction's Z.
-                                motion: ReleasedMotion {
-                                    velocity: Vec3::ZERO,
-                                    spin: pose.rotation * Vec3::Z * 4.0,
-                                    centre: Vec3::ZERO,
-                                },
+                                spin: Vec3::Z * 4.0,
                                 tick: 1,
                             },
                         );
@@ -4286,7 +4274,7 @@ fn owners_share_initial_equilibrium_until_their_first_changed_load() {
     let kind = column_construction();
     let mut first = Live::new(&kind);
     let second = Live::new(&kind);
-    assert!(Arc::ptr_eq(&first.assessment, &second.assessment));
+    assert!(std::ptr::eq(&*first.assessment, &*second.assessment));
     assert!(
         !first.assessment.needs_tick(),
         "the supported column is at rest"
@@ -4310,9 +4298,85 @@ fn owners_share_initial_equilibrium_until_their_first_changed_load() {
         Vec3::ZERO,
         STEP,
     );
-    assert!(!Arc::ptr_eq(&first.assessment, &second.assessment));
-    assert!(Arc::ptr_eq(&second.assessment, &kind.equilibrium));
+    assert!(!std::ptr::eq(&*first.assessment, &*second.assessment));
+    assert!(std::ptr::eq(&*second.assessment, &*kind.equilibrium));
     assert!(!second.assessment.needs_tick());
+}
+
+/// The deposits' every-tick scan ([`apply_deposits`]) runs an owner's laws without a deposit
+/// exactly when they need a tick, or when a moving group's spin in its own frame is not the spin
+/// they last ran at; a frozen group's too. The structure check relies on the first (a turning
+/// group's loads follow its spin) and settled rubble's tick on the second (nothing reruns at
+/// rest). Mutants: the need unset, unread or not refreshed by a law run, the spin not stored, the
+/// spin read in the world frame, a frozen group skipped. Fixture spin and turn.
+#[test]
+fn the_deposits_scan_runs_exactly_the_laws_an_owner_needs() {
+    use bevy::ecs::system::RunSystemOnce;
+    let kind = column_construction();
+    let (mut app, column) = composed_kind(false, &kind);
+    app.world_mut().init_resource::<Stages>();
+    let structure = &Live::new(&kind).structure;
+    let free = (0..structure.chunks.len())
+        .find(|&c| !(structure.joints.iter()).any(|j| j.a == c && matches!(j.b, Side::Ground)))
+        .expect("a column chunk off the ground");
+    {
+        let world = app.world_mut();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, world);
+        let at = Transform::from_xyz(30.0, 0.0, 0.0);
+        let still = launch(&kind, structure, &[free], &[]);
+        spawn_piece(&mut commands, &kind, (3, at), &[free], still);
+        queue.apply(world);
+    }
+    let piece = app
+        .world_mut()
+        .query_filtered::<Entity, With<Piece>>()
+        .single(app.world())
+        .expect("one piece");
+    let counted = |app: &App| {
+        app.world().resource::<Stages>().take_counts().values[Work::AssessedOwners as usize]
+    };
+    let assessed = |app: &mut App| {
+        counted(app);
+        app.world_mut().run_system_once(apply_deposits).unwrap();
+        counted(app)
+    };
+    counted(&app);
+    app.update();
+    app.update();
+    assert_eq!(counted(&app), 1, "a new group's assessment, built once");
+    assert_eq!(assessed(&mut app), 0, "every owner rests");
+    app.world_mut()
+        .entity_mut(piece)
+        .insert(AngularVelocity(Vec3::Z * 2.0));
+    assert_eq!(assessed(&mut app), 1, "a spin its laws have not run at");
+    assert_eq!(assessed(&mut app), 0, "the spin they last ran at");
+    // Turned, its world spin unchanged: its spin in its frame changed.
+    app.world_mut()
+        .entity_mut(piece)
+        .insert(Rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)));
+    assert_eq!(assessed(&mut app), 1, "a spin read in the group's frame");
+    assert_eq!(
+        assessed(&mut app),
+        0,
+        "the spin they ran at, in the group's frame"
+    );
+    // A freeze makes a group static and zeroes its velocity.
+    app.world_mut().entity_mut(piece).insert((
+        RigidBody::Static,
+        LinearVelocity::ZERO,
+        AngularVelocity::ZERO,
+        crate::debris::freeze::Frozen::fixture(),
+    ));
+    assert_eq!(assessed(&mut app), 1, "a frozen group's zeroed spin");
+    assert_eq!(assessed(&mut app), 0, "a frozen group at rest");
+    // A ledger reset leaves a standing owner's assessment to rebuild.
+    let mut standing = app
+        .world_mut()
+        .get_mut::<Breakage>(column)
+        .expect("the column");
+    standing.live.reset();
+    assert_eq!(assessed(&mut app), 1, "a standing owner's need");
 }
 
 /// Fixture: a column scaled uniformly, with geometry, mass and joint areas kept consistent.
