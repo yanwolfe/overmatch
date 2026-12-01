@@ -25,8 +25,9 @@ fn probed(a: &Node, b: Option<&Node>) -> impl Iterator<Item = usize> {
 /// One edge's stiffness, computed from its argument by probing: a unit motion of each free end
 /// along each of its six axes, the probe `6 end + axis`.
 pub(super) struct EdgeStiffness {
-    /// The argument: the edge with its ends renumbered `0` and `1` (its indices only name its
-    /// nodes), and those nodes.
+    /// The argument: the edge with its ends renumbered `0` and `1`, and those nodes. Renumbering
+    /// moves no value because an edge's two ends are distinct nodes: `ConstructionAsset::check`
+    /// refuses a joint unless `a < b`, and `Graph::of` skips a joint inside one part.
     edge: Edge,
     a: Node,
     b: Option<Node>,
@@ -38,7 +39,6 @@ pub(super) struct EdgeStiffness {
 }
 
 impl EdgeStiffness {
-    /// Probe `edge`, whose ends are the nodes `a` and `b`. Reads nothing else.
     fn of(edge: &Edge, a: Node, b: Option<Node>) -> Self {
         let edge = Edge {
             a: 0,
@@ -175,7 +175,8 @@ impl StiffnessCache {
     /// Keep what each of `assembled` computed, in order, and drop the stiffness of every joint
     /// that no longer bears in `state`: separated, or with an end gone from the owner. Joints
     /// only part, so what is dropped is never asked for again; what is kept is bounded by the
-    /// owner's bearing joints.
+    /// owner's bearing joints. The drop walks every kept stiffness, so each commit costs one
+    /// visit per kept joint whatever it assembled, a cost not yet priced on the host.
     pub(super) fn keep(
         &mut self,
         assembled: impl IntoIterator<Item = Assembled>,

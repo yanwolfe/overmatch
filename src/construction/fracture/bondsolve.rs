@@ -50,6 +50,16 @@ fn same_vector(a: DVec3, b: DVec3) -> bool {
     same_floats(&a.to_array(), &b.to_array())
 }
 
+/// `x` changed in one bit: its lowest, and for a zero its sign, which `==` cannot see.
+#[cfg(test)]
+pub(crate) fn bits_apart(x: f64) -> Vec<(&'static str, f64)> {
+    let mut apart = vec![("lowest bit", f64::from_bits(x.to_bits() ^ 1))];
+    if x == 0.0 {
+        apart.push(("sign of zero", -x));
+    }
+    apart
+}
+
 impl Node {
     /// Whether `other` is this node bit for bit.
     pub(crate) fn same_bits(&self, other: &Self) -> bool {
@@ -236,9 +246,9 @@ pub(crate) struct Friction {
 }
 
 impl Edge {
-    /// Whether `other` is this edge bit for bit but for its node indices, which only name its
-    /// nodes: the caller compares those ([`Node::same_bits`]). Every field is destructured, so a
-    /// field added to an edge or its patch cannot go uncompared.
+    /// Whether `other` is this edge bit for bit but for its node indices: the caller compares the
+    /// nodes they name ([`Node::same_bits`]). Every field is destructured, so a field added to an
+    /// edge or its patch cannot go uncompared.
     pub(crate) fn same_bits(&self, other: &Self) -> bool {
         let Self {
             a: _,
@@ -292,115 +302,90 @@ impl Edge {
             }
     }
 
-    /// This edge once for each of its scalars, node indices aside, with that scalar's lowest bit
-    /// flipped, and once for each of its options turned the other way: every one-field change
-    /// [`Self::same_bits`] must see. Destructured like it, so a new field fails to compile here too.
+    /// Every scalar of this edge but its node indices, named. Every field is destructured, so a
+    /// field added to an edge or its patch fails to compile here until it is listed or ignored.
     #[cfg(test)]
-    pub(crate) fn one_bit_apart(&self) -> Vec<(String, Self)> {
+    fn scalars(&mut self) -> Vec<(String, &mut f64)> {
+        fn components<'a>(name: &str, v: &'a mut DVec3) -> [(String, &'a mut f64); 3] {
+            let DVec3 { x, y, z } = v;
+            [("x", x), ("y", y), ("z", z)].map(|(axis, c)| (format!("{name}.{axis}"), c))
+        }
         let Self {
             a: _,
             b: _,
-            centre: _,
-            normal: _,
-            area: _,
+            centre,
+            normal,
+            area,
             patch:
                 Patch {
-                    centre: _,
-                    bending: _,
-                    polar: _,
+                    centre: patch_centre,
+                    bending,
+                    polar,
                     rim,
                 },
-            normal_stiffness: _,
-            shear_stiffness: _,
+            normal_stiffness,
+            shear_stiffness,
             push,
             friction,
         } = self;
-        let flipped = |x: f64| f64::from_bits(x.to_bits() ^ 1);
-        let mut apart = Vec::new();
-        let mut with = |name: String, change: &dyn Fn(&mut Self)| {
-            let mut edge = self.clone();
-            change(&mut edge);
-            apart.push((name, edge));
-        };
-        for i in 0..3 {
-            with(format!("centre[{i}]"), &|e| {
-                e.centre[i] = flipped(e.centre[i])
-            });
-            with(format!("normal[{i}]"), &|e| {
-                e.normal[i] = flipped(e.normal[i])
-            });
-            with(format!("patch.centre[{i}]"), &|e| {
-                e.patch.centre[i] = flipped(e.patch.centre[i]);
-            });
-            for j in 0..3 {
-                with(format!("patch.bending[{i}][{j}]"), &|e| {
-                    let column = e.patch.bending.col_mut(i);
-                    column[j] = flipped(column[j]);
-                });
-            }
+        let mut all: Vec<(String, &mut f64)> = vec![
+            ("area".into(), area),
+            ("patch.polar".into(), polar),
+            ("normal_stiffness".into(), normal_stiffness),
+            ("shear_stiffness".into(), shear_stiffness),
+        ];
+        all.extend(push.as_mut().map(|mu| ("push".into(), mu)));
+        all.extend(components("centre", centre));
+        all.extend(components("normal", normal));
+        all.extend(components("patch.centre", patch_centre));
+        let DMat3 {
+            x_axis,
+            y_axis,
+            z_axis,
+        } = bending;
+        for (axis, column) in [("x", x_axis), ("y", y_axis), ("z", z_axis)] {
+            all.extend(components(&format!("patch.bending.{axis}_axis"), column));
         }
-        with("area".into(), &|e| e.area = flipped(e.area));
-        with("patch.polar".into(), &|e| {
-            e.patch.polar = flipped(e.patch.polar)
-        });
-        with("normal_stiffness".into(), &|e| {
-            e.normal_stiffness = flipped(e.normal_stiffness);
-        });
-        with("shear_stiffness".into(), &|e| {
-            e.shear_stiffness = flipped(e.shear_stiffness);
-        });
         match rim {
-            Rim::Circle(radius) => with("patch.rim radius".into(), &|e| {
-                e.patch.rim = Rim::Circle(flipped(*radius));
-            }),
+            Rim::Circle(radius) => all.push(("patch.rim radius".into(), radius)),
             Rim::Polygon(corners) => {
-                for k in 0..corners.len() {
-                    for i in 0..3 {
-                        with(format!("patch.rim[{k}][{i}]"), &|e| {
-                            let mut moved = corners.to_vec();
-                            moved[k][i] = flipped(moved[k][i]);
-                            e.patch.rim = Rim::Polygon(moved.into());
-                        });
-                    }
+                *corners = corners.to_vec().into();
+                let corners = std::sync::Arc::get_mut(corners).expect("a fresh copy is unique");
+                for (k, corner) in corners.iter_mut().enumerate() {
+                    all.extend(components(&format!("patch.rim[{k}]"), corner));
                 }
             }
         }
-        match *push {
-            Some(mu) => {
-                with("push".into(), &|e| e.push = Some(flipped(mu)));
-                with("push absent".into(), &|e| e.push = None);
-            }
-            None => with("push present".into(), &|e| e.push = Some(0.0)),
+        if let Some(Friction { force, twist }) = friction {
+            all.extend(components("friction.force", force));
+            all.extend(components("friction.twist", twist));
         }
-        match *friction {
-            Some(Friction { force, twist }) => {
-                for i in 0..3 {
-                    let mut moved = force;
-                    moved[i] = flipped(moved[i]);
-                    with(format!("friction.force[{i}]"), &|e| {
-                        e.friction = Some(Friction {
-                            force: moved,
-                            twist,
-                        });
-                    });
-                    let mut moved = twist;
-                    moved[i] = flipped(moved[i]);
-                    with(format!("friction.twist[{i}]"), &|e| {
-                        e.friction = Some(Friction {
-                            force,
-                            twist: moved,
-                        });
-                    });
-                }
-                with("friction absent".into(), &|e| e.friction = None);
+        all
+    }
+
+    /// This edge once for each one-bit change of each of its scalars ([`bits_apart`]), and once
+    /// for each of its options turned the other way: the changes [`Self::same_bits`] must see.
+    #[cfg(test)]
+    pub(crate) fn one_bit_apart(&self) -> Vec<(String, Self)> {
+        let mut apart = Vec::new();
+        for k in 0..self.clone().scalars().len() {
+            let mut read = self.clone();
+            let (name, x) = read.scalars().swap_remove(k);
+            for (change, value) in bits_apart(*x) {
+                let mut edge = self.clone();
+                *edge.scalars().swap_remove(k).1 = value;
+                apart.push((format!("{name} {change}"), edge));
             }
-            None => with("friction present".into(), &|e| {
-                e.friction = Some(Friction {
-                    force: DVec3::ZERO,
-                    twist: DVec3::ZERO,
-                });
-            }),
         }
+        let mut edge = self.clone();
+        edge.push = self.push.xor(Some(0.0));
+        apart.push(("push presence".into(), edge));
+        let mut edge = self.clone();
+        edge.friction = self.friction.xor(Some(Friction {
+            force: DVec3::ZERO,
+            twist: DVec3::ZERO,
+        }));
+        apart.push(("friction presence".into(), edge));
         apart
     }
 

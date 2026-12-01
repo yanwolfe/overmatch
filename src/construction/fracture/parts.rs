@@ -474,8 +474,7 @@ impl Mechanism {
 }
 
 /// Sparse ordering depends only on free-node adjacency and the fixed-node set. Contact
-/// settling reuses it and its coefficient buffers; every refactor reassembles all coefficients,
-/// from the edge stiffnesses its cache keeps and those it computes ([`StiffnessCache`]).
+/// settling reuses it and its coefficient buffers; every refactor reassembles all coefficients.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct FactorPattern {
     adjacency: Vec<std::collections::BTreeSet<usize>>,
@@ -645,10 +644,13 @@ impl FactorPattern {
         let mut elastic = vec![0.0; n];
         for (e, &joint) in edges.iter().zip(joints) {
             let Some(stiffness) = cache.get(joint, e, nodes, assembled) else {
-                continue; // No free end: it stiffens no unknown.
+                continue; // An edge with no free end.
             };
             let node = |end: usize| {
-                [Some(e.a), e.b][end].expect("a probed end is one of the edge's nodes")
+                [Some(e.a), e.b][end].expect(
+                    "end 1 is probed only on an edge with a far node: `probed` reads the far node, \
+                     and a kept stiffness's argument matched this edge's",
+                )
             };
             for end in stiffness.probed() {
                 let base = map[node(end)].expect("a free node is ordered");
@@ -1094,6 +1096,8 @@ impl Assessment {
         }
         // The authority's first tick commits them on the instance's own state.
         assessment.initial_verdict = verdict;
+        // A design assessment keeps no cache: every owner's first factorization is cold.
+        assessment.stiffness = StiffnessCache::default();
         let mut elements = vec![Vec::new(); structure.part_of.iter().max().map_or(0, |&e| e + 1)];
         for (c, chunk) in structure.chunks.iter().enumerate() {
             if !chunk.buried {
