@@ -32,7 +32,7 @@ use crate::state::{GameplaySet, SimPhase};
 use crate::tank::{
     PendingTankAssets, Rig, TankTemplate, load_tank_sim_assets, spawn_complete_tank,
 };
-use crate::terrain_grid::{HeightGrid, Stance, spawn_pos};
+use crate::terrain_grid::{HeightGrid, spawn_pos};
 // The spawn selector reads the world's standing geometry through the SAME encoding the analytic
 // track field is built from (`world::TerrainMap` blocks → `TerrainBlock`), so the two cannot drift.
 use crate::track::oracle::TerrainBlock;
@@ -65,7 +65,7 @@ pub fn run() {
     let bind = harness::env_text("OVERMATCH_SERVER_BIND")
         .and_then(|value| bind_ip(value.as_deref()))
         .unwrap_or_else(harness::refuse_start);
-    let bot_count = harness::env_text("OVERMATCH_BOT")
+    let bot_count = harness::env_text(BOT_LEVER)
         .and_then(|value| BotCount::from_value(value.as_deref()))
         .unwrap_or_else(harness::refuse_start);
     let mut app = App::new();
@@ -708,6 +708,7 @@ fn admit_spawn_levers(
     manifest: Res<crate::map::MapManifest>,
     template: Res<TankTemplate>,
     bots: Res<BotCount>,
+    scripted: Option<Res<harness::ScriptedBotPoses>>,
 ) {
     let limit = spawn_map::spawn_limit(manifest.extent.half_extent());
     let radius = template.contact_radius();
@@ -720,12 +721,12 @@ fn admit_spawn_levers(
         ));
     }
     let home = Vec2::from(bot_policy().home_xz.0);
-    if harness::scripted_bot_poses(bots.0).is_none()
+    if scripted.is_none()
         && let Some(unavailable) =
             (0..bots.0).find_map(|bot| fixed_lane_xz(home, bot, radius, limit).err())
     {
         harness::refuse_start::<()>(format!(
-            "OVERMATCH_BOT={}: a bot's home {unavailable}; ask for fewer bots",
+            "{BOT_LEVER}={}: a bot's home {unavailable}; ask for fewer bots",
             bots.0
         ));
     }
@@ -983,7 +984,7 @@ fn spawn_pending_tanks(
     // combatant id until it spawns, so its key is the `PeerId` it connected with.
     queue.sort_by_key(|join| (!join.waiting, join.client_id));
     let mut joins: Vec<(Entity, PeerId, Quat)> = Vec::new();
-    let mut points: Vec<(Vec2, Stance)> = Vec::new();
+    let mut points: Vec<(Vec2, Quat)> = Vec::new();
     // Serial: each XZ choice reads earlier reservations in `live`.
     for join in queue {
         let PendingJoin {
@@ -1016,9 +1017,9 @@ fn spawn_pending_tanks(
         // Commands are deferred: later clients in this pass must see the point already handed out.
         live.push(xz);
         joins.push((link, client_id, rot));
-        points.push((xz, template.stance(rot)));
+        points.push((xz, rot));
     }
-    let grounded = ground_spawns(height.as_deref(), &points);
+    let grounded = ground_spawns(height.as_deref(), &template, &points);
     // Pushed in pass order, the order identities are allocated in.
     spawns.0.extend(
         joins
@@ -1287,6 +1288,9 @@ fn bot_home_xz(index: u32, radius: f32) -> Vec2 {
     lane_spawn_xz(Vec2::from(bot_policy().home_xz.0), index, radius)
 }
 
+/// The bot count's lever ([`BotCount`]).
+pub(super) const BOT_LEVER: &str = "OVERMATCH_BOT";
+
 /// Operator bot count: unset means none; a u32 requests that many. The tracked load runners
 /// `scripts/perf/run-online-cost.sh` and `scripts/perf/run-debris-stress.sh` set numeric counts,
 /// and `scripts/aws/drive_price.py` a workload's `bots`, which its server script drives.
@@ -1300,7 +1304,7 @@ impl BotCount {
             Some(value) => value
                 .parse()
                 .map(Self)
-                .map_err(|_| harness::LeverError::invalid("OVERMATCH_BOT", value, "a u32 count")),
+                .map_err(|_| harness::LeverError::invalid(BOT_LEVER, value, "a u32 count")),
         }
     }
 }
@@ -1330,10 +1334,11 @@ enum BotLife {
 }
 
 /// Evaluate the [`BotCount`] ownerless bots once: each scripted at its harness pose
-/// ([`harness::scripted_bot_poses`]), or else circling from its own [`bot_home_xz`].
+/// ([`harness::ScriptedBotPoses`]), or else circling from its own [`bot_home_xz`].
 fn spawn_bots(
     bots: Query<(), With<Bot>>,
     count: Res<BotCount>,
+    scripted: Option<Res<harness::ScriptedBotPoses>>,
     template: Res<TankTemplate>,
     height: Option<Res<crate::terrain_grid::HeightGrid>>,
     mut spawns: ResMut<BotSpawns>,
@@ -1341,9 +1346,9 @@ fn spawn_bots(
     if !bots.is_empty() || count.0 == 0 {
         return;
     }
-    let bots: Vec<Bot> = match harness::scripted_bot_poses(count.0) {
-        Some(poses) => (poses.into_iter())
-            .map(|(home, turn)| Bot {
+    let bots: Vec<Bot> = match scripted {
+        Some(scripted) => (scripted.poses().iter())
+            .map(|&(home, turn)| Bot {
                 home,
                 turn,
                 brain: BotBrain::Scripted,
@@ -1363,10 +1368,8 @@ fn spawn_bots(
                 .collect()
         }
     };
-    let homes: Vec<(Vec2, Stance)> = (bots.iter())
-        .map(|bot| (bot.home, template.stance(bot.turn)))
-        .collect();
-    let placed = ground_spawns(height.as_deref(), &homes);
+    let homes: Vec<(Vec2, Quat)> = bots.iter().map(|bot| (bot.home, bot.turn)).collect();
+    let placed = ground_spawns(height.as_deref(), &template, &homes);
     // Pushed in bot order, the order identities are allocated in.
     spawns.0.extend(
         (0..)
@@ -1382,15 +1385,20 @@ fn spawn_bots(
 /// A circling bot's turn at spawn: none; its brain turns it from there.
 const BOT_SPAWN_TURN: Quat = Quat::IDENTITY;
 
-/// Each of `points` set on the ground under its stance, in order. Each reads only the immutable
-/// height grid, so the batch is evaluated on the compute pool; the bot count is an operator lever.
-fn ground_spawns(grid: Option<&HeightGrid>, points: &[(Vec2, Stance)]) -> Vec<Vec3> {
+/// Each of `points` set on the ground under the tank's stance at its turn, in order. Each reads
+/// only the immutable height grid and template, so the batch, stances included, is evaluated on
+/// the compute pool; the bot count is an operator lever.
+fn ground_spawns(
+    grid: Option<&HeightGrid>,
+    template: &TankTemplate,
+    points: &[(Vec2, Quat)],
+) -> Vec<Vec3> {
     use bevy::tasks::{ComputeTaskPool, ParallelSlice};
     points
         .par_splat_map(ComputeTaskPool::get(), None, |_, chunk| {
             chunk
                 .iter()
-                .map(|&(xz, stance)| spawn_pos(grid, xz, stance))
+                .map(|&(xz, turn)| spawn_pos(grid, xz, template.stance(turn)))
                 .collect::<Vec<_>>()
         })
         .into_iter()
@@ -1468,10 +1476,10 @@ fn respawn_dead_bots(
     if due.is_empty() {
         return;
     }
-    let homes: Vec<(Vec2, Stance)> = (due.iter())
-        .map(|&(_, _, _, bot)| (bot.home, template.stance(bot.turn)))
+    let homes: Vec<(Vec2, Quat)> = (due.iter())
+        .map(|&(_, _, _, bot)| (bot.home, bot.turn))
         .collect();
-    let placed = ground_spawns(height.as_deref(), &homes);
+    let placed = ground_spawns(height.as_deref(), &template, &homes);
     // Pushed in query order: the bots' replacements commute, each its own combatant.
     spawns.0.extend(
         due.into_iter()
@@ -1513,7 +1521,7 @@ fn commit_bot_spawns(
                     BotBrain::Scripted => "scripted",
                 };
                 info!(
-                    "server: spawned {brain} bot {index} tank {root} (OVERMATCH_BOT) at ({:.1}, {:.1}, {:.1})",
+                    "server: spawned {brain} bot {index} tank {root} ({BOT_LEVER}) at ({:.1}, {:.1}, {:.1})",
                     pos.x, pos.y, pos.z
                 );
             }
@@ -1623,7 +1631,7 @@ fn respawn_player_tanks(
     // Occupancy also includes the spots ALREADY HANDED OUT this pass: two clients respawning onto
     // the same click in the same tick would otherwise both read the pre-pass world and overlap.
     let mut placed_this_pass: Vec<Vec2> = Vec::new();
-    let mut points: Vec<(Vec2, Stance)> = Vec::new();
+    let mut points: Vec<(Vec2, Quat)> = Vec::new();
     let mut accepted: Vec<(Entity, Entity, PeerId, CombatantId, RespawnState, Quat)> = Vec::new();
     let mut hold = |root: Entity, state: RespawnState| {
         *dead
@@ -1713,12 +1721,12 @@ fn respawn_player_tanks(
             xz
         };
         placed_this_pass.push(xz);
-        points.push((xz, template.stance(rot)));
+        points.push((xz, rot));
         live.push(xz);
         sweeping.push(root);
         accepted.push((root, link, client_id, combatant, previous, rot));
     }
-    let grounded = ground_spawns(height.as_deref(), &points);
+    let grounded = ground_spawns(height.as_deref(), &template, &points);
     // Pushed in priority order, the order the commit replaces roots in.
     spawns.0.extend(accepted.into_iter().zip(grounded).map(
         |((root, link, client_id, combatant, previous, rot), pos)| PlayerSpawn {
@@ -1820,7 +1828,7 @@ mod tests {
             .env(CHILD, "1")
             .env("OVERMATCH_HE_STRESS", "invalid")
             .env("OVERMATCH_DEBRIS_STRESS", "off")
-            .env("OVERMATCH_BOT", "0")
+            .env(BOT_LEVER, "0")
             .env("OVERMATCH_SERVER_BIND", "127.0.0.1")
             .env("OVERMATCH_UNATTENDED", "1")
             .env("OVERMATCH_WINDOW", "headless")

@@ -7,10 +7,8 @@ Nothing here was measured on a cloud host. Every local figure is a rehearsal on 
 
 ## Built, per item
 
-1. **Scripted server tanks.** Under a `server_drives` script, `OVERMATCH_BOT=n` spawns n bots at
-   the script's last n poses, and the script drives them exactly as it drives a client's tank
-   (`src/net/harness.rs`, `src/net/server.rs`). They never fire, because a server-driven drive is
-   refused if it can fire. No new spawn path, no new flag.
+1. **Scripted server tanks** (`src/net/harness.rs`, `src/net/server.rs`), entering the player
+   path as the next section describes. No new spawn path, no new flag.
 2. **`bots` in workloads** (`scripts/aws/drive_price.py`). `load` needs one pose per client and per
    bot. The recipe's `tanks`, the validity check on tanks in play, and the result's `tanks` are all
    `clients + bots`. `server_levers` sets `OVERMATCH_BOT` to the workload's `bots`. The four
@@ -18,20 +16,9 @@ Nothing here was measured on a cloud host. Every local figure is a rehearsal on 
 3. **`Islands.awake_pieces_with_tank`** (`src/net/contact_census.rs`): the awake pieces in the
    islands that hold a tank, each island counted once however many tanks share it. It only counts.
 4. **Kept per-second records** (`scripts/aws/harness.py`, `tick_record`). `ticks.json.gz` now holds
-   each stats line's `targets` and `pieces` next to its tick rows.
-   - Pieces are renumbered by first appearance, one number per piece across lines. A piece's raw
-     entity bits can have twelve digits, which the scrub masks as `<account>`; that would merge
-     pieces.
-   - Measured: a 150 s 60-tank drive keeps 2.3 MB gzipped with 0 masks; a 40 s park-on cut keeps
-     1.0 MB with 458 pieces.
-5. **Seventeen scenario files** under `scripts/aws/drive/` (listed below). They follow the
-   owner's target of 15 against 15:
-   - The open-ground curve is 2, 4, 8, 16, 30 and 60 tanks. 30 replaces the plan's 32 and is the
-     target; 60 is the stretch.
-   - The headline loaded run is 30 tanks with three houses felled at once. The 60-tank version
-     stays as the stretch.
-   - Each E4 file's statement says whether it is the target, the stretch, or a point below the
-     target.
+   each stats line's `targets` and `pieces` next to its tick rows. MEASURED: a 150 s 60-tank drive
+   keeps 2.3 MB gzipped with 0 masks; a 40 s park-on cut keeps 1.0 MB with 458 pieces.
+5. **Seventeen scenario files** under `scripts/aws/drive/` (listed below).
 
 One change outside the five items: **`OVERMATCH_LOADTEST` events now fire on the recorder's tick
 clock** (`src/net/loadtest.rs`; reason under Deviations).
@@ -44,18 +31,18 @@ clock** (`src/net/loadtest.rs`; reason under Deviations).
 - A bot under a script gets `BotBrain::Scripted`, which writes nothing (`drive_bot`). The
   circling brain, with its fire cadence, is the other variant of an enum, so a scripted bot cannot
   carry a fire schedule.
+- `install_server_drive` parses the population once, at startup, into the resource
+  `harness::ScriptedBotPoses`: the script's last poses, one per bot. Its only constructor refuses a
+  missing recorder, a pose count off the recorder's, or bots that leave no pose to a client.
+  `spawn_bots` and `admit_spawn_levers` read that resource; without it, bots circle.
 - Spawn reuses `spawn_bots` → `ground_spawns` → `commit_bot_spawns` → `spawn_bot_entity`, which
-  now take the bot's own turn.
-- `harness::scripted_bot_poses` hands bots the last poses; clients take the first through
-  `lane_pose`.
-- `validate_server_population` now requires poses = recorder tanks, and fewer bots than poses,
-  because combat opens only on a connected client.
+  now take the bot's own turn; `ground_spawns` builds each stance on the compute pool.
 - Tick zero is the recorder start for every tank. Until then every tank is held.
 
 ## Scenario files and how they were chosen
 
 Every file has 2 clients (the plan's c7a.large pair). Each file's `what` states the curve it
-measures.
+measures and, for E4, whether it is the 30-tank target, the 60-tank stretch, or a point below.
 
 | File | Tanks (bots) | Felled | Observed |
 |---|---|---|---|
@@ -78,15 +65,18 @@ measures.
   - A centre was kept if the grid's swept box (plus a 5 m hull margin and 25 m of lane) stands
     more than 40 m from every authored instance (houses, hall, trees, proving walls), and the
     slope sampled every 0.5 m along each 25 m lane stays under 6°.
-- *Chosen:* centre (−100, 290). Closest pair 12 m. Hull-to-hull gap along a column is about 11 m
-  at full reach. Steepest lane slope 5.4°. Ground 24.5–35.7 m. Nearest instance 117 m
-  (wall_brick_double_0001). All DERIVED from map data.
+- *Chosen:* centre (−100, 290). All DERIVED from map data:
+  - closest pair 12 m;
+  - hull-to-hull gap along a column about 11 m at full reach;
+  - steepest lane slope 5.4°;
+  - ground 24.5–35.7 m;
+  - nearest map object 117 m (wall_brick_double_0001), which the files' statements carry.
 - *Assignment:* a count of N takes the first N poses, row-major from the +Z row. The clients take
   poses 0 and 1.
 - *Startup check:* the server accepted all 60 poses within the placeable square, and every bot
   spawned at its pose (server log).
 
-**Houses.**
+**Houses.** Distances below are DERIVED from `level.json` instance positions.
 - *Pool:* `house_proxy` instances (house_1, 4 × 6 m) with no other house within 15 m.
 - *Method:* greedy compact sets where every chosen pair is at least 38 m apart. The three-house
   set is the most compact three of the six; the one house is the three's middle.
@@ -104,22 +94,23 @@ measures.
 **E3.**
 - `park-off` and `junction-shuttle` reuse house-and-hall-park's and junction-and-house-rubble's
   planner poses, observed 600 s.
-- `park-on` brakes after 14 s of driving instead of 28. It was checked in a 40 s local cut:
+- `park-on` brakes after 14 s of driving instead of 28. It was checked in a 40 s local cut
+  (MEASURED):
   - Both tanks rest on rubble from 16 s on (`piece_lift.tanks` = 2), with 99–252 awake pieces
     in their islands.
   - The hall's island slept at about 30 s and the house's at about 38.7 s.
-  - MEASURED, local.
 
 ## Local runs
 
 All runs used `drive_price.py local` with `OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden
-OVERMATCH_MUTE=1`, after checking with `pgrep`. Tick times are the server's own measurement on this
+OVERMATCH_MUTE=1`, after checking with `pgrep`. Every figure is MEASURED by the server on this
 machine.
 
 | Run | Valid | Tanks in play (bots) | Ticks | Tick mean / p99 ms | Peak awake | Felled chunks |
 |---|---|---|---|---|---|---|
 | e4-shuttle-4, run 1 | yes | 4 (2) | 1926 | 3.17 / 8.25 | 0 | 0 |
 | e4-shuttle-4, run 2 | yes | 4 (2) | 1926 | 2.92 / 5.61 | 0 | 0 |
+| e4-shuttle-4, after the poses became a startup resource | yes | 4 (2) | 1926 | 2.54 / 3.36 | 0 | 0 |
 | e1-fell-3 (3 houses at once) | yes | 2 (0) | 4806 | 3.08 / 6.62 | 46 | 922, 894, 917 |
 | e4-shuttle-30 (target) | yes | 30 (28) | 1925 | 5.25 / 16.11 | 0 | 0 |
 | e4-shuttle-60 (stretch) | yes | 60 (58) | 1926 | 11.69 / 30.46 | 0 | 0 |
@@ -139,7 +130,8 @@ The server logs no tank pose, so these counts are the strongest pose witness it 
 
 | Pair | World fingerprint and census | Work counts |
 |---|---|---|
-| e4-shuttle-4 | identical on all 1926 ticks | identical on every tick |
+| e4-shuttle-4, runs 1 and 2 | identical on all 1926 ticks | identical on every tick |
+| e4-shuttle-4, run 1 and the run after the poses became a startup resource | identical on all 1926 ticks; bots spawned at the same points | identical on every tick |
 | e4-shuttle-60-fell-3 | identical on all 4785 common ticks, through the felling (awake 0–46, event on row 321 in both) | identical from tick 54 on |
 
 In the 60-tank pair, ticks 1–53 differ in belt and pose counts: a client's resting hull falls
@@ -153,18 +145,19 @@ reaches the world fingerprint.
 - the recorder start with `tanks: 30` or `tanks: 60`;
 - no warning, except one pre-existing headless `ClearColor` extract error, which every run has.
 
-Bytes per link: 57.5 kB/s with 30 tanks (60.0 with the felling) and 113–117 kB/s with 60, against
-10.8 kB/s with 4. The headline run fired its event on row 321, as the 60-tank pair did; its peak of
-47 awake pieces against 46 at 2 and 60 tanks is an observation, not compared tick by tick.
+Bytes per link, MEASURED: 57.5 kB/s with 30 tanks (60.0 with the felling) and 113–117 kB/s with
+60, against 10.8 kB/s with 4. The headline run fired its event on row 321, as the 60-tank pair
+did; its peak of 47 awake pieces against 46 at 2 and 60 tanks is an observation, not compared tick
+by tick.
 
 **Two runs failed, and both were handled correctly.** The first e4-shuttle-4 attempt and the first
 e4-shuttle-30 attempt each ran beside another lane's compile (load 16–33):
-1. The clients' first frame after connect took 3.1–4.0 s.
+1. The clients' first frame after connect took 3.1–4.0 s (MEASURED).
 2. Netcode timed out and the clients reconnected.
 3. The server refused the run: `a scripted tank was replaced or an extra client joined`.
 
 On a quieter machine the same frame took 1.4–1.5 s (4 and 60 tanks) and 2.1–2.3 s (30 tanks at
-load 14), and the reruns were valid.
+load 14), MEASURED, and the reruns were valid.
 
 ## Deviations
 
@@ -179,10 +172,9 @@ load 14), and the reruns were valid.
     fires the event on that recorder tick. Its log line adds `row`.
   - The files use whole seconds; 10 s is exactly tick 320, row 321.
   - For `collapse.py --schedule` and `pile_park.py`, `at_s` now means recorder tick time, which
-    equals wall time while the server keeps its rate.
+    equals wall time while the server keeps its rate; their docs say so.
 - **At least one client.** The plan implied bots could replace clients. Combat opens only on a
-  connected client, so a workload needs a client and `validate_server_population` refuses
-  bots ≥ poses.
+  connected client, so a workload needs a client and `ScriptedBotPoses` refuses bots ≥ poses.
 - **Plan line claims checked against main (14dbbc36).** They hold, with two exceptions:
   - `contact_census.rs:213-242` records contacts and islands but no thaw causes.
   - "a CPU per client" (`harness.py:1489-1493`) is the comment's own MEASURED statement about
@@ -191,21 +183,18 @@ load 14), and the reruns were valid.
 - **30 tanks, not 32.** On the owner's decision (15 against 15), the curve takes 30 where the plan
   had 32, and `e4-shuttle-30-fell-3` is added as the headline loaded run. 60 and
   `e4-shuttle-60-fell-3` stay as the stretch.
-
-## Not built
-
-All five items were built; nothing in the brief was blocked.
+- **Backlog.** Row dev-26 is closed: lever names are read from their owners, the unrecorded-script
+  refusal reads "OVERMATCH_LOADTEST unset: expected a recorder recipe …" and has a witness, the
+  ineffective `BattleState` reset is gone, and the unit-price fixture kills both a mean-of-ratios
+  mutant and a one-solver-term mutant (checked). Row dev-25 (`SimulateInput::turn`) stays open:
+  its fix changes the shuttle's path, so it belongs to a lane that reprices the shuttle drives.
 
 ## Still not measurable
 
-- The send cost of 60 real links: two clients receive all 60 tanks, so bytes per link are read,
-  not 60 links' sends.
-- Rounds and hits: no scripted tank fires.
 - Pieces riding a moving tank: `awake_pieces_with_tank` counts every awake piece in a tank's
   island, which does not tell a riding piece from one the tank pushes.
 - Hosted admission: the event tick is now exact, but whether a hosted client's first frame after
   connect stays under the netcode timeout with 28 or 58 bots already in the world is untested.
-  Locally it took 1.4–2.3 s and timed out under load at 3.1–4.0 s.
 - Kept size: a 600 s E3 drive will keep roughly 10 MB of gzipped tick records (DERIVED from the
   40 s cut). Stats lines reach 0.38 MB (MEASURED, park-on cut); `drive-machine.sh` lifts
   journald's line limit for this.
@@ -216,19 +205,11 @@ All five items were built; nothing in the brief was blocked.
 - CI clippy (`--workspace --all-targets --features dev_ui,bitprobe -D warnings`): clean.
 - Targeted lib tests (`net::harness`, `net::server`, `net::contact_census`, `net::loadtest`,
   `cost`): 130 passed.
-- Full lib suite, once at the end: 2902 passed, 0 failed, 53 ignored.
-- Python tests `test_drive_price` and `test_harness`: 70 passed.
+- Full lib suite: 2902 passed, 0 failed, 53 ignored.
+- Python tests: `scripts/aws` `test_drive_price` and `test_harness`, 70 passed; `scripts/perf`,
+  134 passed.
 - `check --no-default-features --bin overmatch-server`: clean, with two pre-existing dead-field
   warnings in `src/tank/model.rs`.
-
-New tests, each named for the invariant it holds:
-- a server-driven script replaces every tank's command, a bot's included, once every tank stands;
-- scripted bots take the last poses;
-- the population check;
-- the census count equals a brute-force ECS count on a fixture where two tanks share one island;
-- events fire on the first recorder tick at or after their time;
-- the `bots` field reaches the recipe, the lever and validity;
-- the kept record holds targets and one number per piece.
 
 Three mutants, applied together, made their own tests fail; all three were then reverted:
 - the driver queried `With<ControlledBy>` again;

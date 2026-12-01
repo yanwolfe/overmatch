@@ -38,7 +38,8 @@ use crate::{
     tank::Tank,
 };
 
-const LEVER: &str = "OVERMATCH_LOADTEST";
+/// The recorder's lever.
+pub(super) const LEVER: &str = "OVERMATCH_LOADTEST";
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -85,7 +86,15 @@ impl Recipe {
             return Err(invalid());
         }
         let ticks = (recipe.events.iter())
-            .map(|event| TickSpan::from_secs(event.at_s).map_err(|_| invalid()))
+            .map(|event| {
+                TickSpan::from_secs(event.at_s).map_err(|error| {
+                    LeverError::invalid(
+                        LEVER,
+                        text,
+                        format!("every at_s on the recorder's tick clock, but {error}"),
+                    )
+                })
+            })
             .collect::<Result<_, _>>()?;
         Ok((recipe, ticks))
     }
@@ -501,9 +510,14 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         // Fixture: one time inside the first tick and one on the second tick's start.
+        let dt = crate::sim_tick::SIM_STEP.dt_f64();
         install_value(
             &mut app,
-            r#"{"tanks":1,"events":[{"at_s":0.01,"instances":["a"]},{"at_s":0.0625,"instances":["b"]}]}"#,
+            &format!(
+                r#"{{"tanks":1,"events":[{{"at_s":{},"instances":["a"]}},{{"at_s":{},"instances":["b"]}}]}}"#,
+                0.3 * dt,
+                2.0 * dt
+            ),
         )
         .unwrap();
         app.init_resource::<Record>();
@@ -536,7 +550,8 @@ mod tests {
     }
 
     /// Operators rely on an exact recipe: malformed timing, reused targets and unknown fields
-    /// must refuse instead of silently changing the requested concurrency.
+    /// must refuse instead of silently changing the requested concurrency, and a time the tick
+    /// clock cannot count is refused with the clock's own reason.
     #[test]
     fn recipes_refuse_ambiguous_or_malformed_workloads() {
         let good = r#"{"tanks":6,"events":[{"at_s":1,"instances":["a","b"]}]}"#;
@@ -544,12 +559,16 @@ mod tests {
         for bad in [
             good.replace("\"tanks\":6", "\"tanks\":0"),
             good.replace("\"at_s\":1", "\"at_s\":-1"),
-            good.replace("\"at_s\":1", "\"at_s\":1e12"),
             good.replace("\"a\",\"b\"", "\"a\",\"a\""),
             good.replace("\"tanks\":6", "\"tanks\":6,\"typo\":1"),
         ] {
             assert!(Recipe::parse(&bad).is_err(), "{bad}");
         }
+        let horizon = Recipe::parse(&good.replace("\"at_s\":1", "\"at_s\":1e12"))
+            .unwrap_err()
+            .to_string();
+        let cause = TickSpan::from_secs(1e12).unwrap_err().to_string();
+        assert!(horizon.contains(&cause), "{horizon}");
     }
 
     /// The game's destruction instrument must wait for population and combat, then feed the

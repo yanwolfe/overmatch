@@ -42,14 +42,12 @@ def tick(number: int, solve_us: float, bound_us: float, tanks: int = 2) -> dict:
 
 
 def log(ticks: list[dict], falls: tuple[int, int] = (3, 4), clients: int = 2, stamped: bool = False,
-        per: int = round(1 / DT_S), period_s: float = 1.0, workload: dict = WORKLOAD,
-        pieces: list[list[dict]] | None = None) -> str:
+        per: int = round(1 / DT_S), period_s: float = 1.0, workload: dict = WORKLOAD) -> str:
     """The ticks as one `server_stats` line per `per` ticks lasting `period_s`, each with both
-    targets, both links and that second's piece records (`pieces[second - 1]`, else none)."""
+    targets and both links."""
     lines = []
     for second, start in enumerate(range(0, len(ticks), per), 1):
-        records = pieces[second - 1] if pieces else []
-        row = {"period_s": period_s, "tick_hz": per, "overruns": 0, "cpu_pct": 50.0, "clients": clients,
+        row ={"period_s": period_s, "tick_hz": per, "overruns": 0, "cpu_pct": 50.0, "clients": clients,
                "debris": {"live": 5, "sleeping": 1, "frozen": 2},
                "send_clients": [{"link": f"l{k}", "bytes_per_s": 1000.0 * (k + 1)} for k in range(clients)],
                "loadtest": {"recipe": drive_price.recipe(workload), "elapsed_s": second * period_s,
@@ -57,7 +55,7 @@ def log(ticks: list[dict], falls: tuple[int, int] = (3, 4), clients: int = 2, st
                             "sends": [{"tick": start + 1, "us": 10.0}],
                             "targets": [{"id": name, "falls": fallen, "awake": 1, "sleeping": 0, "frozen": 0}
                                         for name, fallen in zip("ab", falls)],
-                            "pieces": {"thresholds": None, "records": records, "episodes": records[:1],
+                            "pieces": {"thresholds": None, "records": [], "episodes": [],
                                        "lifecycle_outside_tick_us": 0.0}}}
         lines.append((f"[{100 + second:12.6f}] host server[1]: " if stamped else "") + "server_stats " + json.dumps(row))
     return "\n".join(lines) + "\n"
@@ -247,20 +245,25 @@ class SessionReading(unittest.TestCase):
         self.assertEqual(drive_price.analyse(log(ticks), WORKLOAD)["over_budget_parts_us"], result["over_budget_parts_us"])
 
     def test_unit_prices_divide_summed_cost_by_summed_world_counts(self):
-        """Hosted per-unit comparisons need ratios of totals, including unequal row counts."""
+        """Hosted per-unit comparisons need ratios of totals over every solver term. The rows'
+        costs are not proportional to their counts, so a mean of per-row ratios misprices every
+        unit, and three solver terms carry cost, so pricing one term misprices the solver."""
         rows = [tick(1, 30, 12), tick(2, 90, 48)]
-        for row, count in zip(rows, (1, 3)):
-            row["awake"] = 2 * count
-            row["avian"].update(constraints=3 * count, pairs=4 * count, narrow_phase_us=10 * count,
-                                solve_constraints_us=18 * count)
-            row["contacts"]["kinds"]["piece_standing"]["points"] = 5 * count
-            row["phases_us"].update(publication_ecs_us=6 * count, construction_ecs_us=8 * count)
+        # Fixture: (awake, constraints, pairs, narrow us, three solver terms' us, standing points,
+        # publication us, construction us) per row.
+        counts = ((2, 3, 4, 10, (5, 18, 1), 5, 6, 8), (10, 7, 20, 15, (2, 30, 4), 3, 30, 2))
+        solver = ("prepare_constraints_us", "solve_constraints_us", "store_impulses_us")
+        for row, (awake, constraints, pairs, narrow, terms, standing, publication, construction) in zip(rows, counts):
+            row["awake"] = awake
+            row["avian"].update(constraints=constraints, pairs=pairs, narrow_phase_us=narrow, **dict(zip(solver, terms)))
+            row["contacts"]["kinds"]["piece_standing"]["points"] = standing
+            row["phases_us"].update(publication_ecs_us=publication, construction_ecs_us=construction)
         self.assertEqual(drive_price.unit_prices(rows), {
-            "solver_us_per_constraint": 72 / 12,
-            "narrow_us_per_pair": 40 / 16,
-            "bound_us_per_standing_point": 60 / 20,
-            "freeze_phases_us_per_awake": 56 / 8,
-            "step_phase_us_per_awake": 120 / 8,
+            "solver_us_per_constraint": 60 / 10,
+            "narrow_us_per_pair": 25 / 24,
+            "bound_us_per_standing_point": 60 / 8,
+            "freeze_phases_us_per_awake": 46 / 12,
+            "step_phase_us_per_awake": 120 / 12,
         })
 
     def test_heavy_only_difference_uses_the_world_cohort(self):
@@ -295,15 +298,15 @@ class SessionReading(unittest.TestCase):
     def test_load_refuses_missing_authority_or_wrong_pose_count(self):
         """Python admission requires authority playback and one spawn pose per client and per
         scripted bot, the same population the server's own startup check refuses otherwise
-        (`validate_server_population`, src/net/harness.rs)."""
+        (`ScriptedBotPoses::admit`, src/net/harness.rs). Each refused case breaks one rule."""
         path = self.root / "workload.json"
         with_bots = WORKLOAD | {"bots": 3, "server_script": server_script(5)}
         bare = dict(WORKLOAD)
         del bare["bots"]
         for workload in (WORKLOAD, with_bots, WORKLOAD | {"clients": 1}, WORKLOAD | {"server_script": None},
                          WORKLOAD | {"server_script": WORKLOAD["server_script"].replace("true", "false")},
-                         WORKLOAD | {"bots": 1}, with_bots | {"bots": 2}, WORKLOAD | {"bots": -1},
-                         WORKLOAD | {"bots": True}, bare):
+                         WORKLOAD | {"bots": 1}, with_bots | {"bots": 2}, WORKLOAD | {"bots": -1, "server_script": server_script(1)},
+                         WORKLOAD | {"bots": True, "server_script": server_script(3)}, bare):
             path.write_text(json.dumps(workload))
             if workload in (WORKLOAD, with_bots):
                 self.assertEqual(drive_price.load(path), workload)

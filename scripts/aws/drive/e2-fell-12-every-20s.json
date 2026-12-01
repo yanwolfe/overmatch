@@ -1,5 +1,5 @@
 {
-  "what": "E2, accumulation: twelve village houses about 40 m apart felled one every 20 s from 10 s, then 170 s more; two tanks shuttle 20 m out and back at 15 km/h on open ground with no building within 120 m",
+  "what": "E2, accumulation: twelve village houses about 40 m apart felled one every 20 s from 10 s, then 170 s more; two tanks shuttle 20 m out and back at 15 km/h on open ground 117 m or more from any map object",
   "clients": 2,
   "bots": 0,
   "server_script": "(server_drives: true, drive: Shuttle(reach_m: 20, hold_m_s: 4.17), aim: Sweep(radius_m: 800, rate_rad_s: 1.28), spawn_poses: [(at: (-154.000, 290.000), rot: (0.000000, 0.000000, 0.000000, 1.000000)), (at: (-142.000, 290.000), rot: (0.000000, 0.000000, 0.000000, 1.000000))])",

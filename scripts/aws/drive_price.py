@@ -14,10 +14,11 @@ workloads under `scripts/aws/drive/`, read from one server's `server_stats` line
     scripts/aws/drive_price.py pose scripts/perf/ram-house-face.json --speed-m-s 4.17 --runup-margin 4 --within-m-s 0.5
 
 A WORKLOAD is one JSON object (`load` owns the fields): how many scripted clients, how many
-scripted server-side tanks (`bots`: the server's own bots, standing at the last spawn poses and
-driven by its script as it drives a client's tank), the server's harness script (the drive, aim
-and every tank's spawn pose, the clients' first), the `OVERMATCH_LOADTEST` events, and the seconds
-observed. The loadtest recorder is the instrument:
+scripted server-side tanks (`bots`: the server's own bots, driven by its script as it drives a
+client's tank), the server's harness script (the drive, aim and every tank's spawn pose, the
+clients' first), the `OVERMATCH_LOADTEST` events, and the wall seconds observed. An event's
+`at_s` is on the recorder's tick clock (the first tick at or after it), so a server under its
+rate fells later in wall time. The loadtest recorder is the instrument:
 from its admitted start, shared with the server script, it prints a row per fixed tick, and its `targets` are
 the constructions the workload reads. A workload whose tanks do the breaking names its
 constructions in one event far past the observation (as `pile_park.py` does), so they

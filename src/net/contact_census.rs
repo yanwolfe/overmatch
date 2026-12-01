@@ -1214,7 +1214,7 @@ mod tests {
     /// (`scripts/aws/drive/`) read as the solver work tanks bring into rubble: every awake piece
     /// whose island holds a tank, each once however many tanks share its island, and no free
     /// piece. Two touching tanks share one island here, so summing per tank instead of per island
-    /// breaks it, as does counting every awake piece or every tank island's pieces.
+    /// breaks it, as does counting every awake piece.
     #[test]
     fn awake_pieces_with_tank_counts_each_tank_islands_awake_pieces_once() {
         let mut app = app(Vec3::ZERO);
