@@ -42,13 +42,14 @@
 //!
 //! Each compute worker puts itself under Linux's `SCHED_BATCH` as it starts. The physics schedule
 //! runs on the main thread, which joins every parallel region it opens; a woken worker of the
-//! normal class can preempt it (about 43 of some 540 worker wake-ups a tick did), a batch one never
-//! does (kernel `fair.c`: "BATCH and IDLE tasks do not preempt others"). On the two-core host
-//! main's preemptions fell from 43.5 to 1.2 a tick, its wait for a CPU by 0.24 ms and the junction
-//! tick by 0.83 ms (95 % -1.56 to -0.09); the cause of the rest is DERIVED there, as fewer context
-//! switches (MEASURED, `.agents/scratch/sched-batch-measure-2026-12-01.md`). Async compute and IO
-//! never preempted main there, so they and the main thread keep the inherited policy. The policy is
-//! a Linux scheduler class: other hosts keep their default.
+//! normal class can preempt it, a batch one never does (kernel `fair.c`: "BATCH and IDLE tasks do
+//! not preempt others"). On the two-core host main was preempted 43.5 times a tick, of some 540
+//! worker wake-ups, and 1.2 times under batch; its wait for a CPU fell by 0.24 ms and the junction
+//! tick by 0.83 ms (95 % -1.56 to -0.09) (MEASURED,
+//! `.agents/scratch/sched-batch-measure-2026-12-01.md`, which DERIVES the rest of the gain from
+//! fewer context switches). Async compute and IO never preempted main there, so they and the main
+//! thread keep the inherited policy. The policy is a Linux scheduler class: other hosts keep their
+//! default.
 //!
 //! The OS may refuse the call (a container's syscall filter, for one): the worker keeps its
 //! inherited policy, the host line names the refusal and a warning says what it costs. A refusal
@@ -87,15 +88,13 @@ enum ComputePolicy {
     /// Every compute worker runs under `SCHED_BATCH`.
     #[cfg(target_os = "linux")]
     Batch,
-    /// The OS refused `SCHED_BATCH` on `refused` of the `workers`, which keep their inherited
-    /// policy; `error` is the first refusal's.
+    /// The OS refused `SCHED_BATCH` on `refused` of the `workers`; `error` is the first refusal's.
     #[cfg(target_os = "linux")]
     Refused {
         refused: usize,
         workers: usize,
         error: std::io::Error,
     },
-    /// Not Linux: the workers keep the host's default policy.
     #[cfg(not(target_os = "linux"))]
     NotLinux,
 }
@@ -154,9 +153,8 @@ mod batch {
         reported.notify_all();
     }
 
-    /// The compute workers' policy once all `workers` have reported. Every one of them reports:
-    /// the server's one App mounts [`super::host_task_pools`] before any pool exists, and Bevy's
-    /// `multi_threaded` task pool runs `on_thread_spawn` on each worker as it starts. Called once.
+    /// The compute workers' policy once all `workers` have reported, within [`REPORT_BOUND`]; the
+    /// panic past it names the invariant that makes every one report. Called once.
     pub(super) fn outcome(workers: usize) -> ComputePolicy {
         let (outcomes, reported) = &OUTCOMES;
         let (mut outcomes, wait) = reported
@@ -166,13 +164,16 @@ mod batch {
                 |outcomes| outcomes.len() < workers,
             )
             .expect(UNPOISONED);
-        assert!(
-            !wait.timed_out(),
-            "{} of {workers} compute workers reported their policy within {REPORT_BOUND:?}: every \
-             worker runs `batch::enter` only if `host_task_pools` built the compute pool, with \
-             Bevy's multi_threaded task pool",
-            outcomes.len()
-        );
+        if wait.timed_out() {
+            let count = outcomes.len();
+            // Unlocked first, so a late worker's push still finds the list unpoisoned.
+            drop(outcomes);
+            panic!(
+                "{count} of {workers} compute workers reported their policy within \
+                 {REPORT_BOUND:?}: every worker runs `batch::enter` only if `host_task_pools` \
+                 built the compute pool, before any other, with Bevy's multi_threaded task pool"
+            );
+        }
         let mut refused = std::mem::take(&mut *outcomes)
             .into_iter()
             .filter_map(Result::err);
@@ -355,17 +356,12 @@ pub(super) fn log_startup() {
         cpu_max().map_or_else(|| "unknown".to_owned(), |q| q.describe()),
         cpuset().as_deref().unwrap_or("unknown"),
     );
+    // Not the host line's marker: log readers take exactly one `server: host ` line.
     #[cfg(target_os = "linux")]
-    if let ComputePolicy::Refused {
-        refused,
-        workers,
-        error,
-    } = &compute_policy
-    {
+    if matches!(compute_policy, ComputePolicy::Refused { .. }) {
         warn!(
-            "server: host SCHED_BATCH refused on {refused}/{workers} compute workers ({error}): \
-             they keep their inherited policy and may preempt the main thread, losing the tick \
-             gain measured in the net::server_host module doc"
+            "server: compute workers: SCHED_BATCH {compute_policy}: they may preempt the main \
+             thread, losing the tick gain measured in the net::server_host module doc"
         );
     }
 }

@@ -75,5 +75,23 @@ class CompareTests(unittest.TestCase):
                          dict(verdict="state differs", after_onset=2, field="construction 4 chunk 8", onsets=[3, 3]))
 
 
+class ProvenanceTests(unittest.TestCase):
+    def test_the_host_line_stands_alone_beside_a_refusal_warning(self):
+        """`provenance` takes the server's one host line by its marker. On a host that refuses the
+        compute workers' SCHED_BATCH the server logs a warning beside that line; a warning carrying
+        the marker makes every run on that host refuse with "found 2"."""
+        # Fixture: the two lines `net::server_host::log_startup` prints on a refusal, in its log format.
+        policy = "refused on 2/2 (Operation not permitted (os error 1))"
+        host = ("available_parallelism=2 pools(compute/async_compute/io)=2/1/1 "
+                f"compute_policy={policy} cpu_quota=2.00 cpus (200000/100000 us) cpuset=0-15")
+        log = "\n".join([
+            f"2026-12-01T09:04:58.221996Z  INFO overmatch::net::server_host: {debris_lab.HOST_MARKER}{host}",
+            "2026-12-01T09:04:58.222004Z  WARN overmatch::net::server_host: server: compute workers: "
+            f"SCHED_BATCH {policy}: they may preempt the main thread, losing the tick gain measured "
+            "in the net::server_host module doc",
+        ])
+        self.assertEqual(debris_lab.one_line(log, debris_lab.HOST_MARKER, "server.log"), host)
+
+
 if __name__ == "__main__":
     unittest.main()

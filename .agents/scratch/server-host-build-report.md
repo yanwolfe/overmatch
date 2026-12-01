@@ -22,7 +22,10 @@ Game server scheduling only: no world, contact or solve changes. Brief:
 
 The outcome is the enum `ComputePolicy` (`Batch`, `Refused { refused, workers, error }`, and
 `NotLinux` off Linux), built by `batch::outcome` and rendered as the host line's `compute_policy`
-field. A `Refused` also emits a `warn!` naming the errno, n/m and the cost. The wait for every
+field. A `Refused` also emits a `warn!` naming the errno, n/m and the cost, worded
+`server: compute workers: SCHED_BATCH refused on n/m (...)`. It must not carry the host line's
+`server: host ` marker, because `debris_lab.py`'s `provenance` takes exactly one such line;
+`test_debris_lab.py` holds that case. The wait for every
 worker's report is bounded by `REPORT_BOUND` (10 s, a `Resolution`); past it the server panics
 naming the invariant, since a worker that never reports is a bug (a pool built before the floor, or
 Bevy without `multi_threaded`). A missing task pool in `log_startup` is a bug too and panics; it no
@@ -91,6 +94,9 @@ policy, or the allocator's effect: that is the host measurement's job.
   `scripts/perf/test_collapse.py`, whose fixture now carries `compute_policy=` and a refusal form
   (nested parentheses and a slash before the quota's `(a/b us)`): 46 ok, so the parser's regexes
   still read the line.
+- Second fix round: fmt, CI clippy `--locked`, the `net::server_host` tests, the server check, and
+  `test_debris_lab.py` with `test_collapse.py` (50 ok). The new debris-lab case goes red on the
+  old `server: host SCHED_BATCH …` wording ("found 2").
 
 ## Not verified off Linux
 
