@@ -128,7 +128,7 @@ fn observe(app: &mut App, tank: Entity, stages: &Stages, log: &mut Log) -> Censu
             .is_some_and(|piece| piece.construction == ORDINAL)
     };
     let graph = world.resource::<ContactGraph>();
-    let mut contact = false;
+    let (mut contact, mut touched_frozen) = (false, false);
     for pair in graph
         .iter_active_touching()
         .chain(graph.iter_sleeping_touching())
@@ -139,7 +139,7 @@ fn observe(app: &mut App, tank: Entity, stages: &Stages, log: &mut Log) -> Censu
         };
         for (piece, other) in [(body1, body2), (body2, body1)] {
             if is_frozen(piece) && moving(other) {
-                log.touched_frozen += 1;
+                touched_frozen = true;
                 log.first_touched_frozen.get_or_insert_with(|| {
                     format!("tick {}: frozen {piece} touches {other}", log.tick)
                 });
@@ -147,6 +147,7 @@ fn observe(app: &mut App, tank: Entity, stages: &Stages, log: &mut Log) -> Censu
             contact |= in_pile(piece) && !is_static(other) && !in_pile(other);
         }
     }
+    log.touched_frozen += u32::from(touched_frozen);
     let belt = world
         .get::<crate::track::sim::TrackContacts>(tank)
         .expect("the tank has belt contacts");

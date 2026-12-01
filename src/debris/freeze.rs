@@ -18,13 +18,16 @@
 //! froze, a frozen piece's included ([`FrozenIslands`]): Avian's sleep under gravity is the
 //! evidence that those held it. The freeze queues no thaw, so it ends no rest.
 //!
-//! NO MOVER MEETS A FROZEN PIECE. Touching bodies that are not static share an Avian island, and
-//! Avian makes a contact only in the narrow phase, from the poses and velocities the thaw has just
-//! read: a body that comes to touch a frozen piece is a mover whose reach met it, and thawed it,
-//! before the step that made the contact. A sleeping island can still come to touch a frozen one
-//! without moving, as Avian's rescale grows a frozen piece's collider by a float step (support,
-//! below); a contact between sides at rest wakes neither (`avian_ext::island_wake`), and the
-//! island freezes on the frozen piece. So what an island touches as it freezes is fixed matter.
+//! NO MOVER MEETS A FROZEN PIECE, BUT A FREED SUPPORT FOR ONE STEP. Touching bodies that are not
+//! static share an Avian island, and Avian makes a contact only in the narrow phase, from the poses
+//! and velocities the thaw has just read: a body that comes to touch a frozen piece is a mover
+//! whose reach met it, and thawed it, before the step that made the contact. The one exception: a
+//! thaw that frees a frozen piece may leave what froze on it frozen until the next thaw (support,
+//! below). A sleeping island can still come to touch a frozen one without moving, as the body type
+//! switch that froze a piece re-derives its collider's transform, scale and placement, by a float
+//! step (support, below; which of the two tips a pair is undetermined); a contact between sides at
+//! rest wakes neither (`avian_ext::island_wake`), and the island freezes on the frozen piece. So
+//! what an island touches as it freezes is fixed matter.
 //!
 //! THAW ([`thaw`], in Avian's step after it places child colliders and before its broad phase: the
 //! last system before the narrow phase reads poses and velocities, after everything else a tick
@@ -66,8 +69,9 @@
 //! order the bodies switched (`collider_tree/update.rs`, `MovedProxies`: insertion order). Freeze
 //! and thaw each switch a tick's pieces in the order of their pose bits as they froze
 //! ([`Frozen`]), the entity only breaking a tie: an entity id follows a run's allocation history,
-//! which two runs of one scene need not share. Which islands a tick's budget freezes follows
-//! Avian's island order.
+//! which two runs of one scene need not share. The budget walks candidate islands by ascending
+//! Avian `IslandId`, a slot in Avian's `StableVec` of islands (`data_structures/stable_vec.rs`)
+//! that follows the run's island history, not entity or hash order.
 //!
 //! COST, OPEN; unmeasured on the hosted allocation. By the code (DERIVED): the thaw evaluates each
 //! awake body that is not static and each piece it frees, one static-tree query per body with a
@@ -576,8 +580,6 @@ struct Freeze<'w, 's> {
         ),
         (With<DebrisPiece>, With<Sleeping>, Without<Frozen>),
     >,
-    /// Whether a piece or one of its colliders, a disabled one included, has `ChildOf` and a
-    /// `CollisionMargin` of its own.
     links: Query<'w, 's, (Has<ChildOf>, Has<CollisionMargin>), Allow<Disabled>>,
     physics: Res<'w, PhysicsIslands>,
     graph: Res<'w, ContactGraph>,
@@ -671,16 +673,18 @@ fn freeze(p: Freeze, mut commands: Commands) {
                 let (child, margin) = links.get(collider).expect("a body's collider exists");
                 assert!(
                     collider == piece || child,
-                    "a piece's collider is the piece itself (`net::debris_stress`) or its child \
+                    "a piece's collider is the piece itself \
+                     (`net::debris_stress::release_breaches`) or its child \
                      (`construction::breakage::spawn_prepared` gives fresh and rehomed colliders \
                      alike `ChildOf`), so Avian re-inserts ColliderOf at each body type switch and \
                      the support thaw sees it before the static-only reach (`Reach::frozen`)"
                 );
                 assert!(
                     margin || !body_margin,
-                    "a piece's body CollisionMargin is on each of its colliders too: Avian grows a \
-                     collider's bounds, which the reach tests a kept piece by, by the collider's \
-                     own margin alone (module doc, reach)"
+                    "a piece's body carries no CollisionMargin its colliders lack: neither piece \
+                     spawn (`construction::breakage::spawn_prepared`, \
+                     `net::debris_stress::release_breaches`) gives a piece a margin, and the reach \
+                     tests a kept piece by its colliders' own (module doc, reach)"
                 );
                 if let Some(solid) = reach.solid(collider) {
                     island.solids.push(solid);
@@ -955,6 +959,13 @@ mod tests {
         app.world().get::<Frozen>(piece).is_some()
     }
 
+    /// Avian's contact tolerance, m.
+    fn tolerance(app: &App) -> f32 {
+        let world = app.world();
+        world.resource::<NarrowPhaseConfig>().contact_tolerance
+            * world.resource::<PhysicsLengthUnit>().0
+    }
+
     /// Run until every one of `pieces` is frozen, at most 10 s; the updates it took.
     fn until_frozen(app: &mut App, pieces: &[Entity]) -> u32 {
         1 + (0..crate::sim_tick::seconds(10))
@@ -975,16 +986,22 @@ mod tests {
     /// [`mover`]'s width and depth, m (fixture data).
     const MOVER_WIDTH: f32 = 0.6;
 
-    /// A hovering box body [`MOVER_WIDTH`] wide and deep and 0.4 m tall at `at`, sliding along +x
-    /// at `speed` (fixture data).
+    /// A box [`MOVER_WIDTH`] wide and deep and 0.4 m tall, 1000 kg/m³ dense (fixture data).
+    fn mover_box() -> (Collider, ColliderDensity) {
+        (
+            Collider::cuboid(MOVER_WIDTH, 0.4, MOVER_WIDTH),
+            ColliderDensity(1000.0),
+        )
+    }
+
+    /// A hovering [`mover_box`] body at `at`, sliding along +x at `speed`.
     fn mover(app: &mut App, at: Vec3, speed: f32) -> EntityWorldMut<'_> {
         app.world_mut().spawn((
             Position(at),
             Rotation::default(),
             RigidBody::Dynamic,
             GravityScale(0.0),
-            Collider::cuboid(MOVER_WIDTH, 0.4, MOVER_WIDTH),
-            ColliderDensity(1000.0),
+            mover_box(),
             LinearVelocity(Vec3::X * speed),
         ))
     }
@@ -1223,10 +1240,12 @@ mod tests {
             for mover_is_a_piece in [false, true] {
                 let case = format!("{speed} m/s, mover a piece: {mover_is_a_piece}");
                 let mut app = settling(GRAVITY);
-                let world = app.world();
-                let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
-                    * world.resource::<PhysicsLengthUnit>().0;
-                let dt = world.resource::<Time<Fixed>>().timestep().as_secs_f32();
+                let tolerance = tolerance(&app);
+                let dt = app
+                    .world()
+                    .resource::<Time<Fixed>>()
+                    .timestep()
+                    .as_secs_f32();
                 assert!(
                     tolerance < gap && gap < speed * dt,
                     "premise: the gap is past the contact tolerance and inside the step's travel"
@@ -1375,10 +1394,12 @@ mod tests {
         until_frozen(&mut app, &pieces);
         // A gap over the pieces' tops of twice Avian's contact tolerance, which a body at rest does
         // not reach, and a speed that travels twice the gap in one step.
-        let world = app.world();
-        let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
-            * world.resource::<PhysicsLengthUnit>().0;
-        let dt = world.resource::<Time<Fixed>>().timestep().as_secs_f32();
+        let tolerance = tolerance(&app);
+        let dt = app
+            .world()
+            .resource::<Time<Fixed>>()
+            .timestep()
+            .as_secs_f32();
         let gap = 2.0 * tolerance;
         let speed = 2.0 * gap / dt;
         let at = Vec3::Y * (SIDE + gap + SIDE / 2.0);
@@ -1426,11 +1447,11 @@ mod tests {
     }
 
     /// A MOVER REACHES BY ITS COLLISION MARGIN: a hovering body at rest beside a piece frozen on a
-    /// slab, off it by more than Avian's contact tolerance and less than the tolerance and the
-    /// body's margin together, touches it in the next update and finds it thawed, whether the
-    /// margin is its collider's own or its body's over a child collider with none. Avian's contact
-    /// reaches across a margin (module doc, reach): a reach that dropped the margin, or the body's
-    /// where the collider has none, leaves the piece static as the contact is made.
+    /// slab, its one collider a child, off the piece by more than Avian's contact tolerance and
+    /// less than the tolerance and a margin together, touches it in the next update and finds it
+    /// thawed, whether the margin is the child collider's own or its body's. Avian's contact
+    /// reaches across either (module doc, reach): a reach that dropped the margin, or read only
+    /// the collider's or only the body's, leaves the piece static as the contact is made.
     #[test]
     fn a_mover_reaches_by_its_collision_margin() {
         for on_body in [false, true] {
@@ -1438,40 +1459,35 @@ mod tests {
             slab(&mut app, 0.0);
             let rubble = piece(&mut app, Vec3::Y * (SIDE / 2.0));
             until_frozen(&mut app, &[rubble]);
-            let world = app.world();
-            let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
-                * world.resource::<PhysicsLengthUnit>().0;
             // Fixture: a gap of twice the tolerance and a margin of twice the gap.
-            let gap = 2.0 * tolerance;
-            let margin = CollisionMargin(2.0 * gap);
-            let layers = CollisionLayers::new([Layer::Vehicle], LayerMask::ALL);
-            let body = if on_body {
-                let at = beside(gap);
-                let body = (app.world_mut())
-                    .spawn((
-                        Transform::from_translation(at),
-                        Position(at),
-                        Rotation::default(),
-                        RigidBody::Dynamic,
-                        GravityScale(0.0),
-                        margin,
-                    ))
-                    .id();
-                app.world_mut().spawn((
+            let gap = 2.0 * tolerance(&app);
+            let at = beside(gap);
+            let body = (app.world_mut())
+                .spawn((
+                    Transform::from_translation(at),
+                    Position(at),
+                    Rotation::default(),
+                    RigidBody::Dynamic,
+                    GravityScale(0.0),
+                ))
+                .id();
+            let collider = (app.world_mut())
+                .spawn((
                     ChildOf(body),
                     Transform::IDENTITY,
-                    Collider::cuboid(MOVER_WIDTH, 0.4, MOVER_WIDTH),
-                    ColliderDensity(1000.0),
-                    layers,
-                ));
-                body
-            } else {
-                mover_beside(&mut app, gap, 0.0)
-                    .insert((margin, layers))
-                    .id()
-            };
+                    mover_box(),
+                    CollisionLayers::new([Layer::Vehicle], LayerMask::ALL),
+                ))
+                .id();
+            (app.world_mut())
+                .entity_mut(if on_body { body } else { collider })
+                .insert(CollisionMargin(2.0 * gap));
             app.update();
-            let case = if on_body { "the body's" } else { "its own" };
+            let case = if on_body {
+                "the body's"
+            } else {
+                "the collider's own"
+            };
             let touching = (app.world().resource::<ContactGraph>())
                 .contact_edges_with(rubble)
                 .any(|edge| edge.is_touching() && [edge.body1, edge.body2].contains(&Some(body)));
@@ -1513,10 +1529,12 @@ mod tests {
                     .flat_map(|z| [0.5, 1.5].map(|y| Vec3::new(0.0, SIDE * y, z)))
                     .map(|at| piece(&mut app, at))
                     .collect();
-                let world = app.world();
-                let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
-                    * world.resource::<PhysicsLengthUnit>().0;
-                let dt = world.resource::<Time<Fixed>>().timestep().as_secs_f32();
+                let tolerance = tolerance(&app);
+                let dt = app
+                    .world()
+                    .resource::<Time<Fixed>>()
+                    .timestep()
+                    .as_secs_f32();
                 // A gap twice the tolerance, which a step at the bar's speed travels twice.
                 let gap = 2.0 * tolerance;
                 let speed = 2.0 * gap / dt;
@@ -1526,10 +1544,9 @@ mod tests {
                 );
                 // Fixture: a bar long enough to stay beside both stacks for 7 s.
                 let half_length = 8.0 * speed;
-                let x = -(SIDE / 2.0 + gap + MOVER_WIDTH / 2.0);
                 let bar = (app.world_mut())
                     .spawn((
-                        Position(Vec3::new(x, SIDE * (level + 0.5), 0.0)),
+                        Position(Vec3::new(beside(gap).x, SIDE * (level + 0.5), 0.0)),
                         Rotation::default(),
                         RigidBody::Dynamic,
                         GravityScale(0.0),
@@ -1539,7 +1556,7 @@ mod tests {
                         layers,
                     ))
                     .id();
-                let beside = |app: &App| {
+                let passing = |app: &App| {
                     let back = app.world().get::<Position>(bar).unwrap().0.z - half_length;
                     back < stacks[0] - SIDE / 2.0
                 };
@@ -1561,7 +1578,7 @@ mod tests {
                     }
                 }
                 if reaches {
-                    assert!(beside(&app), "{case}: the bar is still beside the stacks");
+                    assert!(passing(&app), "{case}: the bar is still beside the stacks");
                     for &piece in &pieces {
                         assert!(
                             !is_frozen(&app, piece),
@@ -1573,7 +1590,7 @@ mod tests {
                     until_frozen(&mut app, &pieces);
                 } else {
                     until_frozen(&mut app, &pieces);
-                    assert!(beside(&app), "{case}: the stacks froze beside the bar");
+                    assert!(passing(&app), "{case}: the stacks froze beside the bar");
                 }
             }
         }
@@ -1702,10 +1719,12 @@ mod tests {
     fn a_piece_a_thaw_frees_reaches_in_the_same_thaw() {
         let mut app = settling(GRAVITY);
         slab(&mut app, 0.0);
-        let world = app.world();
-        let tolerance = world.resource::<NarrowPhaseConfig>().contact_tolerance
-            * world.resource::<PhysicsLengthUnit>().0;
-        let dt = world.resource::<Time<Fixed>>().timestep().as_secs_f32();
+        let tolerance = tolerance(&app);
+        let dt = app
+            .world()
+            .resource::<Time<Fixed>>()
+            .timestep()
+            .as_secs_f32();
         let gap = 2.0 * tolerance;
         let speed = 2.0 * gap / dt;
         let [pushed, met] = [-1.0, 1.0].map(|side| {
@@ -1876,11 +1895,7 @@ mod tests {
         until_frozen(&mut app, &[frozen]);
         // Fixture: 1.5 times Avian's contact tolerance off the frozen piece's +x face, so the two
         // make no contact until it grows, and 0.1 m off the slab.
-        let tolerance = app
-            .world()
-            .resource::<NarrowPhaseConfig>()
-            .contact_tolerance
-            * app.world().resource::<PhysicsLengthUnit>().0;
+        let tolerance = tolerance(&app);
         let gap = 1.5 * tolerance;
         let hovering = piece(&mut app, Vec3::new(SIDE + gap, SIDE / 2.0 + 0.1, 0.0));
         app.world_mut()

@@ -5,31 +5,21 @@ Subject: the game's building-destruction model, game state only. This lane built
 pile. The drive recipe and the two row readers (`rows.py`, `compare.py`) are in
 `.agents/scratch/freeze-rewake-fix/`.
 
-## The rule as it now stands
+## The rule and the deletion
 
-A frozen piece is fixed matter to the freeze: a sleeping island of pieces that touches one freezes
-like any other, with that piece's collider among the colliders it depends on. The freeze turns
-sleeping pieces static and queues no thaw, so it ends no rest.
-
-## Deleted
-
-The met thaw cause, everything on the design's list: `FrozenIslands::met`, `Support::Meets`,
-`Freeze`'s `frozen` query, the met arm of `freeze`, the met line of `thaw` (its take, its share of
-`visits`, its `thawing.extend`), `Work::FreezeMet` (`freeze_met`, `src/cost/stages.rs`), the bed's
-`met` count and its printed clause (`src/headless_test/frozen_rubble.rs`), the module doc's met
-bullet ("Four causes" is now three), the "A SLEEPING ISLAND MEETS A FROZEN ONE" comment with its
-line-number citations into `vendor/`, and the old test `a_sleeping_island_that_meets_a_frozen_one_waits_for_its_thaw`,
-rewritten in place as `a_sleeping_island_that_meets_a_frozen_one_freezes_on_it`. No reader of
-`freeze_met` remained in `scripts/` or `tools/` (grep). The bed's `touched_frozen` now counts
-only a frozen piece touching an awake body that is not static.
+Both are as the design's path (b) and its deletion list state them, built whole. No reader of
+`freeze_met` remained in `src/`, `scripts/` or `tools/` (grep). The bed's `touched_frozen` now
+counts ticks on which a frozen piece touches an awake body that is not static.
 
 ## The drive
 
 The order test (`fell-0072-then-0074.json`, copied from `lane/agent-ab0550d2283ed4c27`) through
 `scripts/aws/drive_price.py local`, dev-profile binaries built with `--features dev_ui,bitprobe`:
 once on the lane's base (`345200156`, the same source as the diagnosis's base `926b42df1`), twice
-on the fix. Rows read with `rows.py` and compared with `compare.py` (this lane's folder). All three
-runs were valid by the script's own checks. The recorder ticks at 1/32 s; house_0074 fell at
+on the fix. Rows read with `rows.py` and compared with `compare.py` (this lane's folder), which
+read the log through `drive_price.stats_rows` and `read_tick_samples` and fingerprint the world by
+`drive_price.world`. `rows.py`'s `freeze_met` column reads the base run alone; the fix's rows
+print `-`. All three runs were valid by the script's own checks. The recorder ticks at 1/32 s; house_0074 fell at
 recorder tick 321 (where `events_fired` turns 2). Seconds after the felling below are DERIVED:
 (tick − 321) / 32.
 
@@ -42,7 +32,7 @@ recorder tick 321 (where `events_fired` turns 2). Seconds after the felling belo
 | 3181 | thawed 1; awake 790 | froze 2 | |
 | 3182 | thawed 30 (`thaw_reach` 22); awake 820 | nothing | `thawed_pieces` 0 to the end |
 | 3348 | thawed 4 by reach | nothing | |
-| pile asleep for good | 3596 (awake 794 → 4), 102.34 s; last awake body 3611 | 3180, 89.34 s; last awake body 3179 | |
+| the pile at rest | asleep at 3171 (awake 802 → 13), 89.06 s; re-woken at 3181; asleep again at 3596 (awake 794 → 4), 102.34 s; last awake body 3611 | asleep at 3171, the same; froze whole at 3180, 89.34 s, never re-woken; last awake body 3179 | |
 | whole run | froze 940 over 64 ticks, thawed 85 over 39; 855 frozen at the end | froze 905 over 55, thawed 50 over 36, none after 2731; 855 frozen at the end | `awake` back to its pre-felling 0 and flat |
 
 - **Before matches the diagnosis exactly.** Rows 3171–3182 reproduce section 4's table, and its
@@ -53,8 +43,8 @@ recorder tick 321 (where `events_fired` turns 2). Seconds after the felling belo
   (`frame_pose_writes`, `colliders_added`, `pose_inserts_other`, `belt_terrain_samples`,
   `belt_near_colliders`). They differ the same way between the two fix runs, so they come from
   client-connect timing, as the diagnosis found for its pre-felling rows.
-- **The two fix runs are identical.** All 71 compared fields match in every tick, those five
-  connect-timing counts aside (3970 ticks compared).
+- **The two fix runs are identical.** All 71 compared fields match in each of the 3970 ticks the
+  second run's log holds, the shorter of the two logs, those five connect-timing counts aside.
 - **The pile froze at the meeting row itself.** The design expected this row or the next.
 - **Where the result differs from the design's derivation.**
   - The 2 satellite pieces the base froze at 3180 froze at 3181. The 789-piece island came first
@@ -62,7 +52,8 @@ recorder tick 321 (where `events_fired` turns 2). Seconds after the felling belo
     alone whatever its size).
   - The sleeping pile held 789 pieces, not 790: base's 790 awake at 3181 is those 789 plus the
     thawed frozen piece (DERIVED from 3180's `froze_pieces` 789).
-  - So the pile spends 13.0 s less awake (DERIVED: 102.34 − 89.34).
+  - So the base's re-woken spell, ticks 3181–3595, does not happen: 12.97 s less awake (DERIVED:
+    415 ticks / 32).
 - **Final poses.** The recorder carries no poses, so how the pile's final poses moved was not
   observed.
 - **Thaws after the meeting.** No thaw happened after tick 2731 in either fix run, so no thaw
@@ -70,9 +61,8 @@ recorder tick 321 (where `events_fired` turns 2). Seconds after the felling belo
   identical in base and fix.
 - **Other processes.** I checked that no game process ran before each drive started. Bay-2's
   server and clients were found running after the second fix run ended; when they started is not
-  known. The second run's ticks match the first's in every compared field. It recorded fewer
-  ticks in its 150 s (3892 against 4256), as a shared CPU would cause. No wall-clock number here
-  is a result.
+  known. The second run's ticks match the first's in every compared field. Its log holds fewer
+  ticks (3970 against 4315), as a shared CPU would cause. No wall-clock number here is a result.
 
 ## The bed
 
@@ -101,6 +91,9 @@ in 171 s. All counts are MEASURED, from the bed's printed lines.
   one-step-later support path, and none was left unsupported for a tick.
 - **The end counts are observations.** The bed's settle phase ends while most strikes' rubble is
   still awake.
+- **Counting per tick.** `touched_frozen` counted touching pairs in this run and now counts ticks,
+  as `belt_on_frozen` does. The bed was not re-run for that change: zero pairs means zero ticks
+  (DERIVED).
 
 ## Mutants (each run against the finished tests, then reverted from a saved copy)
 
@@ -109,8 +102,9 @@ in 171 s. All counts are MEASURED, from the bed's printed lines.
 | The old rule: a sleeping island touching a frozen piece queues that island's thaw and waits | `a_sleeping_island_that_meets_a_frozen_one_freezes_on_it`: "update 1: the frozen piece stays frozen" |
 | Passing over a meeting island (it waits, nothing thaws) | the same test: "the hovering piece froze on the frozen one" |
 | The frozen collider counted for `Held` but left out of `touched` | the same test, `assert_supported`: "it rests on nothing"; with that check removed, "the hovering piece thawed as its support went" |
-| `Reach::swept` grows by travel only, dropping the margin | `a_mover_reaches_by_its_collision_margin`: "its own margin reached the piece" (the only red test of 16) |
-| `Reach::swept` drops the body's margin where the collider has none | the same test: "the body's margin reached the piece" |
+| `Reach::swept` reads only the body's margin | `a_mover_reaches_by_its_collision_margin`: "the collider's own margin reached the piece" (the only red test of 16) |
+| `Reach::swept` reads only the collider's own margin | the same test: "the body's margin reached the piece" (the only red test of 16) |
+| `Reach::swept` grows by travel only, dropping the margin | not re-run on the rebuilt fixture. It computes the same zero margin as the body-only mutant in the collider's own case, where the body carries none, so it reds the same assertion (DERIVED). On the earlier fixture it was red at "its own margin reached the piece" |
 
 Unwitnessed:
 - Deleting the new body-margin refusal leaves every test green, since no fixture gives a piece a
@@ -136,12 +130,13 @@ Closed and deleted from `.agents/lenses/backlog.md`:
   - The refusal sits where the freeze takes a piece in, not at spawn. A spawn-time refusal would
     need an observer pair in `src/debris.rs`, and the freeze is the first reader that relies on it.
 - **destruction-34** (no witness for the mover's margin). Added
-  `a_mover_reaches_by_its_collision_margin`, which covers a margin on the collider itself and one
-  on the body over a marginless child collider. Its premise asserts that Avian's contact reaches
-  across the margin in that update.
+  `a_mover_reaches_by_its_collision_margin`. Both of its cases use one body with one child
+  collider: the margin on the child, then on the body. Its premise asserts that Avian's contact
+  reaches across the margin in that update.
 - **destruction-39** (the hierarchy assert). The query now reads with `Allow<Disabled>`, and its
-  message names the upholders: `net::debris_stress` (the collider is the piece) and
-  `construction::breakage::spawn_prepared` (fresh and rehomed colliders alike take `ChildOf`).
+  message names the upholders: `net::debris_stress::release_breaches` (the collider is the piece)
+  and `construction::breakage::spawn_prepared` (fresh and rehomed colliders alike take `ChildOf`).
+  The margin refusal's message names the same two spawns, neither of which gives a piece a margin.
 
 Left in place, assigned to the next hosted pricing session:
 
@@ -152,10 +147,18 @@ Left in place, assigned to the next hosted pricing session:
   where the serial pass stops winning. It must also read the time of the `Reach::islands` index
   build (`Bvh::from_iter`) per tick against the candidate count. No bracket times these today, so
   that session adds one.
+  - The session must also add the counters itself, beside the bracket: candidate islands, rejected
+    islands, and pieces per candidate. `freeze_visits` cannot stand in for them, because it sums
+    the freeze's sleeping members and movers with the thaw's notes.
 - **destruction-38** (support before reach). The session must read the wall time of the `freeze`
   system on the two-core host, as shipped (support, then reach) and with reach first. Each arm
   must include the gather, the dispatches, and the support work spent on islands the reach then
-  rejects, read against each tick's candidate and rejected-island counts.
+  rejects, read against each tick's candidate and rejected-island counts. Those counters are the
+  ones destruction-36's session adds.
+  - The session must also read the tick on which a lone large island freezes whole.
+    `FREEZE_PIECE_BUDGET` does not bound a single island: this drive switched 789 pieces in one
+    tick (MEASURED, tick 3180). That tick is unpriced on the host, and the rule behind it is
+    unchanged from main.
   - This lane changed the support pass's work. The `ChildOf` check per collider became a `links`
     read (two `Has`), one more such read was added per piece, and the `Frozen` lookup per touching
     outside pair is gone. That change is unmeasured and falls under this row.
@@ -183,10 +186,6 @@ Left in place, assigned to the next hosted pricing session:
 
 - **`src/headless_test/frozen_rubble.rs::pose_bits`** repeats `debris::freeze::pose_bits` (brevity:
   knowledge stated twice). That item is untouched here.
-- **`debris::freeze::tests::a_sleeping_island_in_a_movers_reach_does_not_freeze`** states the
-  mover's x again (`-(SIDE / 2.0 + gap + MOVER_WIDTH / 2.0)`). The new `beside` helper states the
-  same x; it was split out of `mover_beside`, which held it inline before. That test is untouched
-  here, and it places its bar at its own height.
 - **`freeze`'s budget check runs before the `Nothing` arm.** An island with no support that would
   overrun the budget still ends the tick's walk, delaying later islands by a tick. It is not a lens
   finding. Changing it would move freeze timing, which this change's comparison relies on staying

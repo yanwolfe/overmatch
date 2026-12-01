@@ -6,26 +6,21 @@ work counts, around the rows that matter, then where awake bodies last appear.
     python3 -I .agents/scratch/freeze-rewake-fix/rows.py SERVER_LOG [FIRST LAST]
 """
 
-import json
 import sys
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "aws"))
+import drive_price  # noqa: E402
+
+# `freeze_met` is read from the base run alone: the fix deletes the count.
 COUNTS = ("froze_pieces", "thawed_pieces", "thaw_reach", "thaw_support", "thaw_load", "freeze_met")
 
 
 def ticks(path):
-    rows = []
-    for line in open(path, errors="replace"):
-        at = line.find("server_stats {")
-        if at < 0:
-            continue
-        row = json.loads(line[at + len("server_stats "):])
-        load = row.get("loadtest")
-        if not load or load.get("elapsed_s") is None:
-            continue
-        rows.extend(load["ticks"])
-    for i, tick in enumerate(rows, 1):
-        assert tick["tick"] == i, "the recorder's ticks are unbroken"
-    return rows
+    """Every recorder tick the log holds, read as `drive_price.analyse` reads them, unbroken."""
+    running = [row["loadtest"] for _, row in drive_price.stats_rows(Path(path).read_text(errors="replace"))
+               if "loadtest" in row and row["loadtest"]["elapsed_s"] is not None]
+    return drive_price.read_tick_samples(running, None)[0]
 
 
 def main():
