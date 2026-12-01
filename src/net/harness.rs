@@ -1664,8 +1664,8 @@ mod tests {
 
     /// ONCE THE REACH TURN IS COMMANDED, THE SHUTTLE STAYS IN REVERSE WHILE THE HULL BRAKES PAST
     /// ITS REACH: a forward hull keeps travelling outward after the turn, and the hosted pricing
-    /// (`scripts/aws/drive/`) counts on one turn per leg. The old rule read an overrun past the
-    /// hysteresis margin as a missed arrival and drove outward again for a tick. Fixture reach and
+    /// (`scripts/aws/drive/`) counts on one turn per leg. A mutant reading an overrun past the
+    /// hysteresis margin as a missed arrival drives outward again for a tick. Fixture reach and
     /// places; the margin is the driver's.
     #[test]
     fn a_shuttle_braking_past_its_reach_keeps_its_return() {
@@ -1692,7 +1692,7 @@ mod tests {
                 "{overrun}"
             );
         }
-        // Back inside the reach, then home: the return closes as before.
+        // Back inside the reach, then home: the return closes.
         assert_eq!(throttle(RUN_LEAD + 6, 19.0), -1.0);
         assert_eq!(throttle(RUN_LEAD + 7, super::SHUTTLE_ARRIVAL_M), 1.0);
     }

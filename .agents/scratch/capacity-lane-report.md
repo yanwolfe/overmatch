@@ -219,8 +219,7 @@ rehearsal and prices nothing.
 
 ## Authored seconds against tick boundaries (sim-step-19)
 
-The contract now stated at `TickSpan::from_secs`: authored seconds are f64, taken to the nearest
-whole nanosecond (ties to even), then divided by the timestep's nanoseconds, rounded up.
+The contract is stated once, at `TickSpan::from_secs`.
 
 The audit read 120 tracked authored values in 39 files through that rule at 32 Hz, comparing each
 with the tick count of its exact decimal:
