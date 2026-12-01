@@ -479,7 +479,15 @@ impl JointStrength {
         } else {
             (bearing + preload).max(0.0)
         };
-        normal_force * opening.abs() + shear * area * sliding
+        let resistance = normal_force * opening.abs() + shear * area * sliding;
+        // `bound::Standing::holding` drops a way early, exactly only while no term is negative.
+        assert!(
+            resistance.is_finite() && resistance >= 0.0,
+            "a joint resists a translation with a finite, non-negative force: {resistance} N at \
+             area {area} m², preload {preload} N and shear limit {shear} Pa (the load gates \
+             refuse a negative strength, friction or area)"
+        );
+        resistance
     }
 }
 

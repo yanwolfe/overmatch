@@ -153,6 +153,18 @@ impl std::fmt::Debug for Built {
     }
 }
 
+/// The matter one way of giving moves, as its force was summed.
+#[derive(Default)]
+struct Plug {
+    /// Ordered once walked ([`Standing::parting`]).
+    cells: Vec<usize>,
+    /// Its boundary: indices into its structure's faces ([`Joints`]), in the order its force
+    /// summed them.
+    faces: Vec<usize>,
+    /// The way it leaves: unit once walked, zero before.
+    slide: DVec3,
+}
+
 /// One worker's reusable walk storage. DERIVED: once marks cover an owner's chunks, a walk
 /// costs its plug; it clears every mark it sets, even on a grounded exit. Borrowed only around
 /// pricing that dispatches nothing; a waiting pool thread runs other tasks.
@@ -162,26 +174,35 @@ pub(crate) struct Scratch {
     inside: Vec<bool>,
     open: Vec<usize>,
     /// The plug walked last.
-    cells: Vec<usize>,
+    walked: Plug,
     /// The shear-out candidate, kept while sideways candidates are walked.
-    through: Vec<usize>,
-    /// The cheapest plug a shed has found so far.
-    least: Vec<usize>,
+    through: Plug,
+    /// The side of least force a shed has found so far.
+    least: Plug,
     sides: Vec<DVec3>,
 }
 
 impl Scratch {
-    /// The ordered plug left by a priced way, until that way is priced again or `ways` starts.
+    /// The ordered plug left by a priced way, until that way is priced again or a giving starts
+    /// ([`Self::opens`]).
     pub(crate) fn leaves(&self, way: Way) -> &[usize] {
         let leaves = match way {
-            Way::ShearOut => &self.through,
-            Way::Shed => &self.least,
+            Way::ShearOut => &self.through.cells,
+            Way::Shed => &self.least.cells,
         };
         assert!(
             !leaves.is_empty(),
             "a priced way's plug holds its pressed cells, and connected yields no empty block"
         );
         leaves
+    }
+
+    /// Starts a giving to `push`, forgetting the last one's plugs: whether any way is open, which
+    /// none is when the push leans no normal impulse its way.
+    fn opens(&mut self, push: Push) -> bool {
+        self.through.cells.clear();
+        self.least.cells.clear();
+        push.lean > 0.0
     }
 
     fn given(&self, way: Way, push: Push, price: Price) -> Yield {
@@ -345,7 +366,7 @@ impl Standing<'_> {
         blocks
     }
 
-    /// Walks the matter a push `along` on `pressed` moves into `scratch.cells`, unordered, and
+    /// Walks the matter a push `along` on `pressed` moves into `scratch.walked`, unordered, and
     /// marks it in `scratch.inside`: joints between cells pressed together carry nothing, so the
     /// cells behind go with them, up to a free face. False when the push runs into the ground or
     /// buried matter, where the walk ends: nothing leaves that way.
@@ -353,7 +374,7 @@ impl Standing<'_> {
         let Scratch {
             inside,
             open,
-            cells,
+            walked: Plug { cells, .. },
             ..
         } = scratch;
         inside.resize(inside.len().max(self.structure.chunks.len()), false);
@@ -389,68 +410,57 @@ impl Standing<'_> {
         true
     }
 
-    /// The plug behind `pressed` along `slide`, left ordered in `scratch.cells`, and what it
-    /// holds against leaving that way ([`Self::boundary`]). `None` when the slide runs into the
-    /// ground or buried matter.
+    /// The plug behind `pressed` along `slide`, left ordered in `scratch.walked`, and the force it
+    /// holds against leaving that way ([`Self::holding`]). `None` when the slide runs into the
+    /// ground or buried matter, and where [`Self::holding`] returns none.
     fn parting(
         &self,
         pressed: &[usize],
         slide: DVec3,
         push: Option<DVec3>,
+        bound: f64,
         scratch: &mut Scratch,
-    ) -> Option<(Price, f64, f64)> {
-        let held = self.walk(pressed, slide, scratch).then(|| {
-            scratch.cells.sort_unstable();
-            self.boundary(&scratch.cells, &scratch.inside, slide, push)
-        });
-        for &c in &scratch.cells {
+    ) -> Option<f64> {
+        let held = if self.walk(pressed, slide, scratch) {
+            let Scratch { inside, walked, .. } = &mut *scratch;
+            walked.cells.sort_unstable();
+            walked.slide = slide;
+            self.holding(walked, inside, push, bound)
+        } else {
+            None
+        };
+        for &c in &scratch.walked.cells {
             scratch.inside[c] = false;
         }
         held
     }
 
-    /// What the plug behind `pressed` holds against leaving `along`, summed over the joints on
-    /// its boundary: each opens at its tensile strength and slides at its cohesion plus the
-    /// friction of its gravity preload (`bondsolve::JointStrength`), and spends its fracture
-    /// energy. Leaves the ordered plug in scratch. `None` when the push runs into the ground or
-    /// buried matter.
-    pub(crate) fn shear_out(
+    /// What `plug`'s cells (ordered, and marked in `inside`) hold against leaving along its slide,
+    /// N, summed over the joints on their boundary, whose faces it keeps in that order: each opens
+    /// at its tensile strength and slides at its cohesion plus the friction of its gravity preload
+    /// (`bondsolve::JointStrength`). With `push`, the cells leave sideways from it, and the joints
+    /// it closes rub under it at their area-weighted friction (the push bears on them evenly; the
+    /// StandIn below); `None` where they hold whatever it pushes with.
+    ///
+    /// `None` too once the sum passes `bound`, the least of the ways met before, and exactly so:
+    /// every term is non-negative (`JointStrength::translation_resistance` asserts it) and the
+    /// terms are added in one order whether or not the sum stops, so under IEEE rounding no
+    /// partial sum exceeds the whole, and the division by `1 - μ` below, `μ` in `[0, 1)`, only
+    /// raises it. Such a way could not have been chosen, since a later way displaces an earlier
+    /// only by holding strictly less ([`Self::least_side`]).
+    fn holding(
         &self,
-        pressed: &[usize],
-        along: DVec3,
-        scratch: &mut Scratch,
-    ) -> Option<Price> {
-        self.parting(pressed, along, None, scratch)
-            .map(|(price, ..)| {
-                std::mem::swap(&mut scratch.cells, &mut scratch.through);
-                price
-            })
-    }
-
-    /// What `cells` (ordered, and marked in `inside`) hold against leaving along `slide`, summed
-    /// over the joints on their boundary, and of those joints the ones a push along `push`
-    /// closes: their area, m², and that area weighted by their friction.
-    fn boundary(
-        &self,
-        cells: &[usize],
+        plug: &mut Plug,
         inside: &[bool],
-        slide: DVec3,
         push: Option<DVec3>,
-    ) -> (Price, f64, f64) {
-        let reach =
-            |c: &usize| (self.shapes[*c].points.iter()).map(|point| point.as_dvec3().dot(slide));
-        let (near, far) = (cells.iter().flat_map(reach))
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), at| {
-                (lo.min(at), hi.max(at))
-            });
-        let depth = far - near;
-        let mut price = Price {
-            force: 0.0,
-            work: 0.0,
-        };
+        bound: f64,
+    ) -> Option<f64> {
+        let facts = &*self.structure.facts;
+        let mut force = 0.0;
         let (mut closed, mut rough) = (0.0, 0.0);
-        for &c in cells {
-            for face in self.structure.facts.faces(c) {
+        plug.faces.clear();
+        for &c in &plug.cells {
+            for (f, face) in (facts.first[c]..).zip(facts.faces(c)) {
                 let internal = face.across.is_some_and(|d| inside[d]);
                 if internal || !self.pressing(face) {
                     continue;
@@ -460,58 +470,122 @@ impl Standing<'_> {
                     area,
                     friction,
                     ref strength,
-                    energy,
-                } = self.structure.facts.bonds[j];
+                    ..
+                } = facts.bonds[j];
                 if push.is_some_and(|push| -normal.dot(push) > BEHIND) {
                     closed += area;
                     rough += area * friction;
                 }
-                let cracked = self.state.cracked[j];
                 // No bearing term: a boundary joint the slide closes is slid along, and the
                 // closing part is borne by the matter behind it.
-                price.force += strength[usize::from(cracked)].translation_resistance(
+                force += strength[usize::from(self.state.cracked[j])].translation_resistance(
                     area,
                     normal,
-                    slide,
+                    plug.slide,
                     self.preload[j],
                     0.0,
                 );
-                let opening = normal.dot(slide).max(0.0);
-                let sliding = normal.cross(slide).length();
-                if let Some([fracture, shear]) = energy.filter(|_| !cracked) {
-                    price.work += area * (fracture * opening + shear * sliding);
-                }
-                // StandIn for the law of what a standing neighbour bears on a plug sliding past
-                // it, which the solver does not carry (a static neighbour bears on nothing): the
-                // preload's friction over the plug's depth along the slide. What replaces it:
-                // the normal force a rough joint returns against slip while its neighbours
-                // confine it (a direct-shear test of the joint held at constant normal
-                // stiffness), or a solve that carries the neighbours' bearing.
-                price.work += friction * (-self.preload[j]).max(0.0) * sliding * depth;
                 assert!(
-                    price.force.is_finite() && price.work.is_finite() && price.work >= 0.0,
-                    "a joint's bonds hold a finite force and take a finite work: joint {j} of \
-                     cell {c} brings the boundary's to {} N, {} J",
-                    price.force,
-                    price.work
+                    force.is_finite(),
+                    "a joint's bonds hold a finite force: joint {j} of cell {c} brings the \
+                     boundary's to {force} N"
                 );
+                plug.faces.push(f);
+                if force > bound {
+                    return None;
+                }
             }
         }
-        (price, closed, rough)
+        if closed > 0.0 {
+            let friction = rough / closed;
+            assert!(
+                friction >= 0.0,
+                "a pair's friction is not negative: the substance gate refuses one that is \
+                 ({friction})"
+            );
+            // StandIn for the law of how a push `P` on a block divides: the part `κ P` that
+            // turns sideways, by the block's geometry and what backs it. Here `κ = 1`, the
+            // whole push, which the closed joints rub at `μ P`, so the bonds' `R` is passed
+            // at `P = R + μ P`, `R / (1 - μ)`. Past `μ = 1` this way is shut. What replaces
+            // it: the statics of the pressed block on its backing (the contact's line of
+            // action against the closed joints' reactions), which gives `κ` per block.
+            if friction >= 1.0 {
+                return None;
+            }
+            force /= 1.0 - friction;
+            assert!(
+                force.is_finite(),
+                "a side's joints hold a finite force at friction {friction}"
+            );
+        }
+        Some(force)
     }
 
-    /// What `pressed` hold against being shed sideways by a push `along`, leaving the ordered
-    /// plug in scratch: the cheapest ungrounded direction along a pressed cell's face that the
-    /// push slides along. The joints the push closes rub under the push itself, at their
-    /// area-weighted friction (the push bears on them evenly), which raises the price (the
-    /// StandIn below). `None` when no side is open.
-    pub(crate) fn shed(
+    /// The price of `plug`, which holds `force` ([`Self::holding`]): that force, and the work its
+    /// bonds take before it leaves, J, summed over its boundary in the order its force was: each
+    /// joint spends its seam's fracture energy.
+    fn price(&self, plug: &Plug, force: f64) -> Price {
+        let slide = plug.slide;
+        let reach =
+            |c: &usize| (self.shapes[*c].points.iter()).map(|point| point.as_dvec3().dot(slide));
+        let (near, far) = (plug.cells.iter().flat_map(reach))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), at| {
+                (lo.min(at), hi.max(at))
+            });
+        let depth = far - near;
+        let mut work = 0.0;
+        for &f in &plug.faces {
+            let face = &self.structure.facts.faces[f];
+            let (j, normal) = (face.joint, face.toward);
+            let Bond {
+                area,
+                friction,
+                energy,
+                ..
+            } = self.structure.facts.bonds[j];
+            let opening = normal.dot(slide).max(0.0);
+            let sliding = normal.cross(slide).length();
+            if let Some([fracture, shear]) = energy.filter(|_| !self.state.cracked[j]) {
+                work += area * (fracture * opening + shear * sliding);
+            }
+            // StandIn for the law of what a standing neighbour bears on a plug sliding past
+            // it, which the solver does not carry (a static neighbour bears on nothing): the
+            // preload's friction over the plug's depth along the slide. What replaces it:
+            // the normal force a rough joint returns against slip while its neighbours
+            // confine it (a direct-shear test of the joint held at constant normal
+            // stiffness), or a solve that carries the neighbours' bearing.
+            work += friction * (-self.preload[j]).max(0.0) * sliding * depth;
+            assert!(
+                work.is_finite() && work >= 0.0,
+                "a joint's bonds take a finite work: joint {j} brings the boundary's to {work} J"
+            );
+        }
+        Price { force, work }
+    }
+
+    /// The shear-out's force ([`Self::shear_out`]), its plug left in `scratch.through`.
+    fn through(&self, pressed: &[usize], along: DVec3, scratch: &mut Scratch) -> Option<f64> {
+        let force = self.parting(pressed, along, None, f64::INFINITY, scratch)?;
+        std::mem::swap(&mut scratch.walked, &mut scratch.through);
+        Some(force)
+    }
+
+    /// What the plug behind `pressed` holds against leaving `along` ([`Self::holding`],
+    /// [`Self::price`]), leaving the ordered plug in scratch. `None` when the push runs into the
+    /// ground or buried matter.
+    pub(crate) fn shear_out(
         &self,
         pressed: &[usize],
         along: DVec3,
         scratch: &mut Scratch,
     ) -> Option<Price> {
-        let sides = &mut scratch.sides;
+        let force = self.through(pressed, along, scratch)?;
+        Some(self.price(&scratch.through, force))
+    }
+
+    /// The directions a push `along` may shed `pressed` in, into `sides`: along each pressed
+    /// cell's face the push slides along, those within [`SAME_SIDE`] of one another as one.
+    fn sides(&self, pressed: &[usize], along: DVec3, sides: &mut Vec<DVec3>) {
         sides.clear();
         for &c in pressed {
             for &(normal, _) in &self.shapes[c].planes {
@@ -525,49 +599,56 @@ impl Standing<'_> {
                 }
             }
         }
-        let mut least: Option<Price> = None;
+    }
+
+    /// The first side of least force a push `along` may shed `pressed` through
+    /// ([`Self::sides`]), if it holds less than `bound`: its force, its plug left in
+    /// `scratch.least`. A side displaces the least so far only by holding strictly less: the
+    /// first of equals stays.
+    fn least_side(
+        &self,
+        pressed: &[usize],
+        along: DVec3,
+        bound: f64,
+        scratch: &mut Scratch,
+    ) -> Option<f64> {
+        self.sides(pressed, along, &mut scratch.sides);
+        let mut least = None;
         for side in 0..scratch.sides.len() {
-            let Some((mut price, closed, rough)) =
-                self.parting(pressed, scratch.sides[side], Some(along), scratch)
-            else {
-                continue;
-            };
-            if closed > 0.0 {
-                let friction = rough / closed;
-                // StandIn for the law of how a push `P` on a block divides: the part `κ P` that
-                // turns sideways, by the block's geometry and what backs it. Here `κ = 1`, the
-                // whole push, which the closed joints rub at `μ P`, so the bonds' `R` is passed
-                // at `P = R + μ P`, `R / (1 - μ)`. Past `μ = 1` this way is shut. What replaces
-                // it: the statics of the pressed block on its backing (the contact's line of
-                // action against the closed joints' reactions), which gives `κ` per block.
-                if friction >= 1.0 {
-                    continue;
-                }
-                price.force /= 1.0 - friction;
-                assert!(
-                    price.force.is_finite(),
-                    "a side's joints hold a finite force at friction {friction}"
-                );
-            }
-            if least.is_none_or(|least| price.force < least.force) {
-                least = Some(price);
-                std::mem::swap(&mut scratch.cells, &mut scratch.least);
+            let below = least.unwrap_or(bound);
+            if let Some(force) =
+                self.parting(pressed, scratch.sides[side], Some(along), below, scratch)
+                && force < below
+            {
+                least = Some(force);
+                std::mem::swap(&mut scratch.walked, &mut scratch.least);
             }
         }
         least
     }
 
-    /// Candidate prices in shear-out-first order; their cells stay in `through` and `least`
-    /// until selection. No candidate is open when the push leans no normal impulse its way.
+    /// What `pressed` hold against being shed sideways by a push `along`, leaving the ordered
+    /// plug in scratch: the first side of least force ([`Self::least_side`]), the joints the push
+    /// closes rubbing under it ([`Self::holding`]). `None` when no side is open.
+    pub(crate) fn shed(
+        &self,
+        pressed: &[usize],
+        along: DVec3,
+        scratch: &mut Scratch,
+    ) -> Option<Price> {
+        let force = self.least_side(pressed, along, f64::INFINITY, scratch)?;
+        Some(self.price(&scratch.least, force))
+    }
+
+    /// Candidate prices in shear-out-first order, each priced in full; their cells stay in
+    /// `through` and `least` until selection.
     fn ways(
         &self,
         pressed: &[usize],
         push: Push,
         scratch: &mut Scratch,
     ) -> impl Iterator<Item = (Way, Price)> + use<> {
-        scratch.through.clear();
-        scratch.least.clear();
-        let open = (push.lean > 0.0).then(|| {
+        let open = scratch.opens(push).then(|| {
             let through = self.shear_out(pressed, push.along, scratch);
             let shed = self.shed(pressed, push.along, scratch);
             [(Way::ShearOut, through), (Way::Shed, shed)]
@@ -578,22 +659,32 @@ impl Standing<'_> {
     }
 
     /// How `pressed` (ordered) give to a body pushing them along `push`: the way that holds
-    /// least, the first a rising force moves; the first of equals. `None` when no way is open
-    /// along it.
+    /// least, the first a rising force moves; the first of equals. A body reads that way's work
+    /// alone, so the others are priced by force until they pass the least so far
+    /// ([`Self::holding`]). `None` when no way is open along it.
     pub(crate) fn give_along(
         &self,
         pressed: &[usize],
         push: Push,
         scratch: &mut Scratch,
     ) -> Option<Yield> {
-        (self.ways(pressed, push, scratch))
-            .min_by(|(_, a), (_, b)| a.force.total_cmp(&b.force))
-            .map(|(way, price)| scratch.given(way, push, price))
+        let through = scratch
+            .opens(push)
+            .then(|| self.through(pressed, push.along, scratch))?;
+        // The sides come after the shear-out, so a side is first only if it holds less.
+        let bound = through.unwrap_or(f64::INFINITY);
+        let (way, force, plug) = match self.least_side(pressed, push.along, bound, scratch) {
+            Some(force) => (Way::Shed, force, &scratch.least),
+            None => (Way::ShearOut, through?, &scratch.through),
+        };
+        Some(scratch.given(way, push, self.price(plug, force)))
     }
 
     /// How `pressed` (ordered) give to a belt pushing them along `push`: the way that returns
     /// the belt least this step ([`reaction`]), after the work their bonds have taken
-    /// ([`taken`]); the first of equals. `None` when no way is open along it.
+    /// ([`taken`]); the first of equals. A reaction reads work, so the shear-out and the least
+    /// side are both priced in full; only the sides drop one another ([`Self::shed`]). `None` when
+    /// no way is open along it.
     pub(crate) fn give_to_belt(
         &self,
         pressed: &[usize],
