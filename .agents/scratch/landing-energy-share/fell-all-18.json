@@ -1,0 +1,18 @@
+{
+  "what": "Shattering-sites diagnosis, game state only: the eighteen hosted sites (seven that shattered, eleven that did not) felled together at 10 s, no tank near; two tanks shuttle 20 m out and back at 15 km/h on open ground 117 m or more from any map object",
+  "clients": 2,
+  "bots": 0,
+  "server_script": "(server_drives: true, drive: Shuttle(reach_m: 20, hold_m_s: 4.17), aim: Sweep(radius_m: 800, rate_rad_s: 1.28), spawn_poses: [(at: (-154.000, 290.000), rot: (0.000000, 0.000000, 0.000000, 1.000000)), (at: (-142.000, 290.000), rot: (0.000000, 0.000000, 0.000000, 1.000000))])",
+  "events": [
+    {
+      "at_s": 10.0,
+      "instances": [
+        "house_0074", "house_0004", "house_0012", "house_0015", "house_0019", "house_0021", "house_0025",
+        "house_0071", "house_0072", "house_0064", "house_0073", "house_0062", "house_0005", "house_0001",
+        "house_0003", "house_0010", "house_0016", "house_0026"
+      ]
+    }
+  ],
+  "expect_falls": true,
+  "observe_s": 60
+}

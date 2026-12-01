@@ -949,7 +949,7 @@ shear; material data with their own labels) over the joint's area. A parting hol
 and costs nothing, so a parting commits whatever energy is left, at either level. All cracks
 together never absorb more than the group's share of the kinetic energy the landing dissipated,
 `E = ½ Σ |J_i| v_i` over its blows and closing speeds (DERIVED, a plastic impact). Each patch's
-share is its chunk's compliance against whatever it meets, `c_self / (c_self + c_other)` with
+share is its chunk's compliance share against whatever it meets, `c_self / (c_self + c_other)` with
 `c = (1 − ν²)/E`: under one force each side's approach, and so the work done on it, is in
 proportion to its compliance (DERIVED from Hertz). The other side's compliance is the one its
 force law reads (above), whatever the side is: the ground's data takes most of a brick chunk's
