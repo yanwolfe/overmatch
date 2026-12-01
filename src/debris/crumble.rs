@@ -50,8 +50,7 @@ pub(crate) struct Crumble {
     pub(crate) cracked: Vec<usize>,
     /// The joints it parted, ascending.
     pub(crate) separated: Vec<usize>,
-    /// The cracks' fracture work, J: never more than the group's share of what the landing
-    /// dissipated.
+    /// The cracks' fracture work, J: never more than the landing's `energy` ([`crumble`]).
     pub(crate) spent: f32,
     /// What stays connected over the joints that did not part, each ascending, ordered by its
     /// first chunk.
@@ -151,10 +150,9 @@ pub(crate) fn fragments(structure: &Structure, state: &State, group: &[usize]) -
     fragments.into_values().collect()
 }
 
-/// The landing `touches` on `group` (ascending, owned by `state`), with `energy` J of what it
-/// dissipated the group's to spend (module doc), on its design's `kernels`: the field is solved
-/// again after each pass's failures, the cracked bonds bearing only push, until it holds, the
-/// energy is spent or [`PASSES`] end.
+/// The landing `touches` on `group` (ascending, owned by `state`), with `energy` J to spend
+/// ([`touches`]), on its design's `kernels`: the field is solved again after each pass's failures,
+/// the cracked bonds bearing only push, until it holds, the energy is spent or [`PASSES`] end.
 /// Once a joint parts, a touched fragment takes only its share `m_f / M` of the landing's force:
 /// the momentum a plastic stop of that fragment alone needs (DERIVED).
 pub(crate) fn crumble(
@@ -443,9 +441,10 @@ impl Contacts<'_, '_> {
 }
 
 /// What a landing meets on a collider standing for `chunk` or `element` of `breakage`'s
-/// construction, or on the ground (`terrain`): a chunk curved, by its material; a whole element
-/// flat, by its substance's stiffness, whether or not it breaks; the ground by its data; any other
-/// body (a hull) as [`Contactor::RIGID`].
+/// construction, or on the `Terrain` layer (`terrain`): a chunk curved, by its material; a whole
+/// element flat, by its substance's stiffness, whether or not it breaks; anything else on the
+/// `Terrain` layer (the terrain, the edge wall, a map block) as the ground, by its data; any other
+/// body (a hull, a turret, a belt run) as [`Contactor::RIGID`].
 fn meets(
     chunk: Option<&ChunkCollider>,
     element: Option<&Element>,
@@ -457,6 +456,11 @@ fn meets(
             Contactor::chunk(&breakage.live.structure, usize::from(c))
         }
         (None, Some(&Element(e)), Some(breakage)) => breakage.kind.element_face(usize::from(e)),
+        (Some(_), _, None) | (None, Some(_), None) => panic!(
+            "a construction's collider has an owner carrying Breakage: a root carries it from \
+             spawn, a piece from the command that gives it its colliders, nothing removes it, and \
+             the refit that rehomes colliders runs after the landing"
+        ),
         _ if terrain => Contactor::ground(),
         _ => Contactor::RIGID,
     }

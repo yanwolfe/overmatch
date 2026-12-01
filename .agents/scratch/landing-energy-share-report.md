@@ -6,27 +6,12 @@ dissipated energy. This lane changes how much of that energy the group may spend
 
 ## What changed
 
-**The law now.** Each patch of a landing leaves the group its chunk's compliance share of `½ J v`,
-`c / (c + c_other)` (DERIVED from Hertz, K. L. Johnson §4.2), where `c_other` is whatever compliance
-the side it meets shows, with no branch on what kind of thing that side is. A rigid side
-(compliance zero) leaves the group the whole; two moving groups in one collision spend its energy
-once between them.
+The law is `touches`' doc: each patch leaves the group its chunk's compliance share of `½ J v`
+against whatever it meets (commit `0ba5cc84d`, then one review round).
 
 **Before.** The group got the whole `½ J v` unless the other side was a moving group free to
 crumble (`Patch::shared`, set from `rest_speed(point.other)`). The ground, a hull, a placed
 construction and a moving group with a pending split all gave it everything.
-
-**Code changes** (commit `0ba5cc84d`):
-
-- `touches` applies one share to every patch. `Patch::shared` and the `rest_speed(point.other)`
-  call that set it are deleted (nothing else read them).
-- The module doc, `touches`', `crumble`'s, `Patch`'s and `Crumble::spent`'s docs state the law
-  as it now stands.
-- The design doc's "Crumble on landing" energy paragraph says the same.
-- Tests:
-  - new `a_group_spends_its_compliance_share_against_any_side`;
-  - `two_groups_colliding_spend_one_collisions_energy` now uses two chunks of unequal compliance;
-  - the `landing_on` fixture returns the group's share instead of the whole `½ M v²`.
 
 ## The share against each kind of side
 
@@ -52,30 +37,45 @@ message under a mutant (MEASURED).
 | A hull, a launched turret, a belt's soft run, an operator stress piece, any other collider off the Terrain layer | `Contactor::RIGID` | 0 | 100 % | 100 % |
 | A graybox block, or the play area's edge wall (Terrain layer, no chunk or element) | `Contactor::ground()` | 3.03e-8 | 0.358 % | 20.7 % |
 
-Three sides carry a stand-in, not their own number:
+Two sides carry a stand-in, not their own number:
 
 - **Zero: a hull and every other body.** `Contactor::RIGID` is a code constant whose doc labels it
   `StandIn` ("the body's material stiffness, which no body data carries"). No data holds it, and
   it predates this lane.
   - The truthful option: read the hull's armour substance. RHA (`E` 205 GPa, `ν` 0.29, both
     `Unknown` in `materials.ron`) would leave a brick chunk 96.1 % instead of 100 % (DERIVED).
-- **Missing: a graybox block.** Its compliance is missing rather than zero. A `Prototype::Block`
-  names a substance in data (`church_proxy`: `"Brick"`), but `meets` sees only its Terrain layer
-  and reads soil.
-  - Under the new law, a brick chunk landing on a brick block spends 0.36 % instead of 50 %.
+- **Soil: a graybox block and the edge wall.** `meets` sees only their Terrain layer. A
+  `Prototype::Block` names a substance in data (`church_proxy`: `"Brick"`), so its compliance is
+  missing rather than soil's.
+  - GitHub issue #304, "Debris strikes read the struck collider's material, not soil", owns this
+    route. This lane's law now reads it for the energy as well as the force: a brick chunk landing
+    on a brick block spends 0.36 % instead of 50 %.
   - No block is placed on the shipped map (`church_proxy` has 0 instances in `level.json`), so no
-    drive reaches it. I stopped at that seam.
-  - The smallest truthful option: at spawn (`scatter.rs`), build the block's face from its
-    substance, as `ConstructionKind::faces` builds an element's, and have `meets` read it before
-    the terrain flag.
-- **The play area's edge wall.** It is matter-less, and the ground's data stands in for it. That
-  is truthful enough for an invisible boundary; nothing is proposed.
+    drive reaches it.
 
-Nothing returns no compliance: `meets` maps every collider to one of the rows above.
+**No case is swallowed.** A chunk or element collider whose owner carries no `Breakage` panics in
+`meets`. Verified unreachable first: a placed root carries `Breakage` from spawn
+(`construction.rs`), a piece from the command that attaches its colliders (`spawn_prepared`, which
+inserts the body before either collider batch), no code removes it, a despawn takes its children,
+and the refit that rehomes or despawns colliders runs after the landing (`LandingSet`). The only
+owner-less chunk colliders, a `track::rubble` test fixture and the track sandbox's yard wall, are
+in apps that do not mount the crumble. The brief named only the chunk collider; the element case
+rests on the same facts, so it panics too.
 
 **Two moving groups** spend `c_a/(c_a+c_b) + c_b/(c_a+c_b) = 1` of one collision's energy. A test
 witnesses each side's share and their sum with brick against wood
 (`two_groups_colliding_spend_one_collisions_energy`).
+
+## A pre-existing finding, left (base-truths)
+
+A group landing on standing cells is charged for one contact's energy by two laws.
+`construction::breakage::bounded::settle` adds to each pressed cell the whole work its contact
+point did on the body (`Bounds::work`: `p · ½(c0 + c1)`, `avian_ext::reaction_bound`), and the
+landing law gives the group its share of `½ J v` for the same patch. Between them the contact's
+energy is spent `1 + share` times (verified in the source): brick on brick 1.5, wood on brick 1.99,
+brick on wood 1.01. On main it was 2. Cells the bounded law leaves rigid (an unbreakable element, a
+buried cell, a face slid along) take nothing. The fix belongs to the bounded law, which this lane
+does not edit.
 
 ## Method
 
@@ -89,9 +89,9 @@ each run.
 - **The probe.** It is never committed. It prints one line per landing: the group's chunks, its
   ground patches and their closing speed, the energy it may spend, cracks, partings and
   fragments.
-- **Drives.** `fell-all-18.json` (copied unchanged from the diagnosis lane into
-  `.agents/scratch/landing-energy-share/`), `house-and-hall.json` and
-  `junction-and-house-rubble.json`. Each ran twice on the probed build.
+- **Drives.** `fell-all-18.json` (copied unchanged into `.agents/scratch/landing-energy-share/`
+  from the diagnosis, `.agents/scratch/shattering-sites-diagnosis-2026-12-02.md`),
+  `house-and-hall.json` and `junction-and-house-rubble.json`. Each ran twice on the probed build.
 - **Determinism and neutrality.** MEASURED by comparing each tick's world fingerprint (awake,
   constraints, pairs, points, touching pairs, colours) and every work counter over the runs'
   common ticks:
@@ -159,32 +159,21 @@ The whole run, MEASURED:
   | `landing_passes` | 142,012 | 23,676 |
   | `landing_ops` | 1,268,518,302 | 1,125,860,176 |
 
-**What moved.**
-
-- **Six of the eight sites that shattered now come down like the others.** house_0004, 0012,
-  0015, 0019, 0021 and 0071 come down as 15–19 pieces (main: 862–892), with none awake by
-  0.8–4.2 s. The shell's first ground touch at 0.15–0.37 m/s now cracks 0–13 joints, against
-  4–740 on main.
-- **house_0025 and house_0074 still shatter** (748 and 769 pieces), by a different path: see
-  below.
-- **house_0005's toppled east wall now arrives whole and still breaks up**, giving 208 pieces
-  against 184.
-- **The nine other sites are unchanged** within one piece (house_0062: 15 → 16).
-- **Operation counts.** Owner assessments, solve columns, factor attempts and landings fall four to
-  six times, and kernel calls 2.6 times. `factor_ops` and `landing_ops` fall only 11 %, because the
-  pieces that remain are larger.
+**What moved.** Six of the eight sites that shattered (house_0004, 0012, 0015, 0019, 0021, 0071)
+now come down as 15–19 pieces (main: 862–892), none awake by 0.8–4.2 s. house_0025 and house_0074
+still shatter, and house_0005 gives 208 pieces against 184 (both under "The believable range").
+The nine other sites move by at most one piece. Owner assessments, solve columns, factor attempts
+and landings fall four to six times, kernel calls 2.6 times; `factor_ops` and `landing_ops` fall
+only 11 %, because the pieces that remain are larger.
 
 ## House-and-hall and junction drives
 
-MEASURED, run a (run b repeats every tick over the common span).
-
-**Tank-driven drives.** The tanks do the breaking, so both drives count from the recorder's
-start.
+MEASURED, run a (run b repeats every tick over the common span). The tanks do the breaking, so
+both drives count from the recorder's start.
 
 | Drive, build | Peak awake | Pieces at end (house_0046 + hall) | Frozen at end | `assessed_owners` | `structure_solve_columns` | `factor_attempts` | `factor_ops` | `kernel_of_calls` | `landings` | `landing_passes` | `landing_ops` |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| house-and-hall, main | 311 | 494 (303 + 191) | 441 | 128,854 | 672 | 12,216 | 677,014,013 | 992 | 10,188 | 10,344 | 2,461,341 |
-| house-and-hall, lane | 311 | 494 (303 + 191) | 441 | 128,854 | 672 | 12,216 | 677,014,013 | 992 | 10,188 | 10,344 | 2,461,341 |
+| house-and-hall, main and lane alike | 311 | 494 (303 + 191) | 441 | 128,854 | 672 | 12,216 | 677,014,013 | 992 | 10,188 | 10,344 | 2,461,341 |
 | junction, main | 719 | 872 (450 + 422) | 52 | 751,242 | 4,546 | 67,671 | 528,941,394 | 5,012 | 60,537 | 60,919 | 6,903,438 |
 | junction, lane | 666 | 794 (366 + 428) | 95 | 727,667 | 1,330 | 61,430 | 650,322,999 | 4,070 | 55,511 | 55,867 | 4,329,109 |
 
@@ -240,20 +229,27 @@ from 424 kJ to 275 kJ, but never bound an outcome in this drive.
 
 ## Mutants
 
-Each was run against the lane's tests, then reverted.
+Each was run against the final tests, then reverted. Every red is in
+`a_group_spends_its_compliance_share_against_any_side` unless named.
 
-| Mutant | Red | Assertion |
-|---|---|---|
-| A: main's law back (`Patch::shared`: whole unless the other side is a moving group) | `a_group_spends_its_compliance_share_against_any_side` | "the ground: spent 92.62259 J of 92.62259 J, its share 0.0035809…" |
-| B: the other side's share, `c_other / (c + c_other)` | `a_group_spends_…` (ground: 92.29 J); `two_groups_colliding_spend_one_collisions_energy` | Per-side `energy ≈ dissipated × share`. The sum-to-one assertion alone would have passed. |
-| C: the whole against every side | both of the above | the same assertions |
+| Mutant | Assertion it turns red |
+|---|---|
+| `meets`' terrain arm returns `Contactor::RIGID` | the ground row's `meets` equality: left `RIGID` (0.0), right the ground (3.03e-8) |
+| `meets`' element arm yields to the terrain flag (an element read as the ground) | the placed element row's `meets` equality: left 3.03e-8, right brick 1.09e-10 |
+| One chunk's compliance for the whole landing (the first patch's) | "two unlike chunks: spent 0.6633483 J of 19.526485 J" |
+| Main's law back: the whole unless the other side is a chunk | "the ground: spent 92.62259 J of 92.62259 J, its share 0.33167416 J" |
+| The other side's share, `c_other / (c + c_other)` | the ground row (92.29 J), and `two_groups_…`'s per-side `energy ≈ dissipated × share` (its sum-to-one assertion alone would pass) |
+| The whole against every side | the ground row, and `two_groups_…`'s per-side assertion |
 
-Under mutant A, `two_groups_…` stays green, as it should: the old law already shared between two
+Under main's law `two_groups_…` stays green, as it should: the old law already shared between two
 moving groups.
 
 ## Tests and gates
 
-All passed on `0ba5cc84d`.
+The `landing_on` fixture hands the drop tests an explicit `½ M v²` budget, as on main, so they test
+the force path alone; the share is pinned by the two tests above.
+
+All passed on the review round's commit:
 
 - `cargo fmt --all --check`.
 - CI clippy: `--locked --workspace --all-targets --features dev_ui,bitprobe -D warnings`.
@@ -268,12 +264,13 @@ All passed on `0ba5cc84d`.
   - `tests::avian_contact_reduction` and `net::contact_census`, which read the landing's
     rest-speed gate;
   - the tree guards `tests::doc_citations` and `tests::flow_boundary`.
-- **Who reads what.** `touches`, `Patch` and `landings` are private to `crumble.rs`. `Contactor`
-  is also read by `construction.rs` and `contact_law.rs`. No rendered string changed, so
-  `tests::ui_ascii` was not run.
-- **Backlog.** Of the rows naming `crumble.rs`, destruction-26 (parked by the owner) and
-  destruction-35 (an ascending-group newtype) are not resolved by this change. None was closed and
-  none added.
+- **Who reads what.** `touches`, `Patch`, `landings` and `meets` are private to `crumble.rs`.
+  `Contactor` is also read by `construction.rs` and `contact_law.rs`. No rendered string changed,
+  so `tests::ui_ascii` was not run.
+- **Backlog.** Of the rows naming `crumble.rs`, destruction-26 (parked by the owner) is untouched.
+  destruction-35 (an ascending-group newtype) is left: its fix spans `fracture.rs`
+  (`retain_group`, `loose_groups`) and `bounded.rs::cut`, files this lane does not edit. None was
+  closed and none added.
 
 ## Client and wire
 
@@ -293,12 +290,3 @@ the pieces. No client derives state from the energy, and no replicated type chan
   question about house_0071.
 - **Junction drive.** Why the hall gains six pieces while the house loses 84 was not traced. The
   divergence starts at tick 272.
-
-## Files
-
-- `src/debris/crumble.rs`, `src/debris/crumble/tests.rs` and
-  `.agents/docs/design/construction-destruction.md`: the change.
-- `.agents/scratch/landing-energy-share/fell-all-18.json`: the all-18 drive, byte-identical to
-  the diagnosis lane's.
-- The probe, the run logs (up to 130 MB each) and the analysis scripts stayed outside the
-  repository.
