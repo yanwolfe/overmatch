@@ -102,8 +102,7 @@ system depends on multiple authority frames per tick:
   elapsed time too. Receive opportunities are tick-paced, as the owner chose.
 - `server_stats` closes wall-clock periods in `Last`, with the existing possible
   one-frame overshoot; its tick and send summaries do not require tickless frames.
-- `loadtest::drive` runs in `FixedUpdate`, scheduling on its own tick count: an event fires on
-  the first tick at or after its time, so a server under its rate fells later in wall time.
+- `loadtest::drive` runs in `FixedUpdate`, scheduling on its own tick count (its module doc).
 - Bot commands run in `FixedUpdate`; spawn and respawn eligibility is checked in
   `Update`. Neither counts intervening frames.
 - `world_reset::start_next` reconstructs synchronously at the Battle's command flush;

@@ -171,8 +171,9 @@ load 14), MEASURED, and the reruns were valid.
   - The recorder now parses each `at_s` once to a tick (`TickSpan::from_secs`, rounded up) and
     fires the event on that recorder tick. Its log line adds `row`.
   - The files use whole seconds; 10 s is exactly tick 320, row 321.
-  - For `collapse.py --schedule` and `pile_park.py`, `at_s` now means recorder tick time, which
-    equals wall time while the server keeps its rate; their docs say so.
+  - For `collapse.py --schedule` and `pile_park.py --fell-at-s`, `at_s` now means recorder tick
+    time, which equals wall time while the server keeps its rate; their docs point at the
+    recorder's module doc, which owns the rule.
 - **At least one client.** The plan implied bots could replace clients. Combat opens only on a
   connected client, so a workload needs a client and `ScriptedBotPoses` refuses bots ≥ poses.
 - **Plan line claims checked against main (14dbbc36).** They hold, with two exceptions:
@@ -183,11 +184,59 @@ load 14), MEASURED, and the reruns were valid.
 - **30 tanks, not 32.** On the owner's decision (15 against 15), the curve takes 30 where the plan
   had 32, and `e4-shuttle-30-fell-3` is added as the headline loaded run. 60 and
   `e4-shuttle-60-fell-3` stay as the stretch.
-- **Backlog.** Row dev-26 is closed: lever names are read from their owners, the unrecorded-script
-  refusal reads "OVERMATCH_LOADTEST unset: expected a recorder recipe …" and has a witness, the
-  ineffective `BattleState` reset is gone, and the unit-price fixture kills both a mean-of-ratios
-  mutant and a one-solver-term mutant (checked). Row dev-25 (`SimulateInput::turn`) stays open:
-  its fix changes the shuttle's path, so it belongs to a lane that reprices the shuttle drives.
+- **Backlog.** Four rows are closed:
+  - dev-26: lever names are read from their owners, the unrecorded-script refusal reads
+    "OVERMATCH_LOADTEST unset: expected a recorder recipe …" and has a witness, the ineffective
+    `BattleState` reset is gone, and the unit-price fixture kills both a mean-of-ratios mutant and
+    a one-solver-term mutant (checked).
+  - dev-25, the shuttle's reach turn (below).
+  - sim-step-19: `TickSpan::from_secs` states the authored-precision contract (audit below).
+  - sim-step-14: a finite positive time past `Duration`'s range is refused as outside the tick
+    horizon, not as "no duration".
+
+## The shuttle's reach turn (dev-25)
+
+A return leg used to end as a missed arrival once the hull stood more than
+`SHUTTLE_OVERSHOOT_M` past the nearest point of its return. At the reach turn the hull still
+travels outward while it brakes, so an overrun past that margin flipped the command outward for a
+tick, then back. The missed-arrival rule now applies only once the return has brought the hull
+back inside its reach (`nearest < reach_m`); outside it, a growing distance is the turn's overrun.
+The rule uses only state the script already holds (the leg, the nearest return distance, the reach)
+and adds no number. Its test goes red on the old rule.
+
+Every shuttle's path changes from its first reach turn whose overrun passes 1 m. Local runs after
+the fix (MEASURED; observations, compared with this lane's earlier runs where one exists):
+
+| Workload | Valid | First differing row against the earlier run | Felled chunks |
+|---|---|---|---|
+| e4-shuttle-4 | yes | 386 (12.0 s, about the first reach turn) in the world fingerprint and work counts; identical before it | 0, as before |
+| e4-shuttle-30-fell-3 | yes | 383 in the world fingerprint, after the felling at row 321; work counts differ from row 1, as any two runs' startups do | 922, 894, 917, as before; peak 47 awake, as before |
+| junction-and-house-rubble (shuttle) | yes | no earlier run on this machine | house_0046 482, village_hall_0001 401 |
+| house-and-hall (Ram, not a shuttle) | yes | path unaffected by this rule | house_0046 412, village_hall_0001 293 |
+
+The junction run held 24.0 Hz against 32 (mean tick 27.2 ms) at machine load 15–20; it is a
+rehearsal and prices nothing.
+
+## Authored seconds against tick boundaries (sim-step-19)
+
+The contract now stated at `TickSpan::from_secs`: authored seconds are f64, taken to the nearest
+whole nanosecond (ties to even), then divided by the timestep's nanoseconds, rounded up.
+
+The audit read 120 tracked authored values in 39 files through that rule at 32 Hz, comparing each
+with the tick count of its exact decimal:
+- script seconds (`duration_s`, `fire_at_s`, `fire_until_s`, `throttle_s`): 36;
+- `Every(s)` fire spacing: 6;
+- recipe `at_s`: 58;
+- spec `reload_secs` and `belt_swap_secs`: 17;
+- guns' `60 / cyclic_rpm`: 2;
+- one lever value in a tracked script.
+
+It also checked the Python runners' defaults that become authored seconds (`pile_park.py`'s
+`--fell-at-s 1.0` and `--throttle-s 10.0`, `collapse.py`'s whole-second script durations, and the
+ram recipes' `approach_s` 45 and `deadline_s` 10).
+
+Every value lies exactly on a tick boundary or more than 0.15 tick from one (DERIVED), and every
+one resolves to the tick count of its exact decimal. No data needed a fix.
 
 ## Still not measurable
 
@@ -204,14 +253,18 @@ load 14), MEASURED, and the reruns were valid.
 - `cargo fmt --all --check`: clean.
 - CI clippy (`--workspace --all-targets --features dev_ui,bitprobe -D warnings`): clean.
 - Targeted lib tests (`net::harness`, `net::server`, `net::contact_census`, `net::loadtest`,
-  `cost`): 130 passed.
-- Full lib suite: 2902 passed, 0 failed, 53 ignored.
+  `sim_tick`, `spec`, `cost`): 208 passed. In one run under another lane's compile,
+  `dedicated_server_refuses_bad_he_before_running` missed its 5 s wall-clock startup bound; it
+  passed alone and in the rerun.
+- Full lib suite: 2905 passed, 0 failed, 53 ignored.
 - Python tests: `scripts/aws` `test_drive_price` and `test_harness`, 70 passed; `scripts/perf`,
   134 passed.
 - `check --no-default-features --bin overmatch-server`: clean, with two pre-existing dead-field
   warnings in `src/tank/model.rs`.
 
-Three mutants, applied together, made their own tests fail; all three were then reverted:
+Mutants, each run and reverted, made their own tests fail:
 - the driver queried `With<ControlledBy>` again;
 - the census summed per tank instead of per island, giving 8 against 5;
-- events read the wall clock, giving `[2, 2, 2, 2]` against `[0, 1, 2, 2]`.
+- events read the wall clock, giving `[2, 2, 2, 2]` against `[0, 1, 2, 2]`;
+- the shuttle's old missed-arrival rule;
+- the old "no duration" refusal for a time past `Duration`'s range.

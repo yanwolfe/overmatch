@@ -1,7 +1,8 @@
 //! The video game's destruction workload, game state only. `scripts/perf/collapse.sh --schedule`
 //! owns `OVERMATCH_LOADTEST`: JSON naming map instances and times after combat admission, read on
 //! the recorder's tick clock: an event fires on the first recorder tick at or after its time
-//! ([`TickSpan::from_secs`]), so two runs fell a target on the same tick. The wall clock's phase
+//! ([`TickSpan::from_secs`]), so two runs fell a target on the same tick, and a server under its
+//! rate fells it later in wall time. The wall clock's phase
 //! against the tick grid is set by the catch-up after the start, and moved an event's tick
 //! between two runs (MEASURED, `.agents/scratch/capacity-lane-report.md`).
 //! Support-removal work is derived from each construction's own volume pools. The ordinary
@@ -38,7 +39,6 @@ use crate::{
     tank::Tank,
 };
 
-/// The recorder's lever.
 pub(super) const LEVER: &str = "OVERMATCH_LOADTEST";
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]

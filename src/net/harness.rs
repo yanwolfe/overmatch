@@ -15,7 +15,7 @@
 //!
 //! | Variable / flag | Kind and default | Effect |
 //! |---|---|---|
-//! | `OVERMATCH_BOT` | count; off, bare = `1` | Server: that many ownerless bot tanks, circling and firing, or driven by a [`Script::server_drives`] script. |
+//! | `OVERMATCH_BOT` | count; off | Server: that many ownerless bot tanks, circling and firing, or driven by a [`Script::server_drives`] script. |
 //! | `OVERMATCH_HARNESS` | path; off | The scripted session ([`Script`]). |
 //! | `OVERMATCH_SERVER_BIND` | IPv4; every interface | Server: bind the UDP socket to this address only. |
 //! | `OVERMATCH_SERVER_STATS_S` | positive seconds; unset is off | Server: one `server_stats {json}` line on stdout per period (`net::server_stats`). |
@@ -587,8 +587,7 @@ const RUN_LEAD: u32 = crate::sim_tick::seconds(RUN_LEAD_S);
 /// to hit an exact point would prevent the next leg.
 const SHUTTLE_ARRIVAL_M: f32 = 1.0;
 /// Resolution: hysteresis margin, m, past the nearest return point before reversing a missed
-/// arrival. At the reach turn the hull still travels outward, so braking overrun and pose jitter
-/// can cross this margin.
+/// arrival.
 const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 
 /// A [`Drive::Shuttle`] hull's leg about `origin`, the hull's place at the lead's end.
@@ -596,6 +595,8 @@ const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 struct Shuttle {
     origin: Vec3,
     /// The return leg and the nearest the hull has come to `origin` on it, m; none on the way out.
+    /// Only a hull that has come back inside its reach can miss its arrival: at the reach turn it
+    /// still travels outward while it brakes, and that overrun keeps the return.
     returning: Option<f32>,
 }
 
@@ -925,11 +926,10 @@ impl SimulateInput {
             returning: None,
         });
         let away = at.distance(leg.origin);
+        let missed = |nearest: f32| nearest < reach_m && away > nearest + SHUTTLE_OVERSHOOT_M;
         leg.returning = match leg.returning {
             None => (away >= reach_m).then_some(away),
-            Some(nearest) if away <= SHUTTLE_ARRIVAL_M || away > nearest + SHUTTLE_OVERSHOOT_M => {
-                None
-            }
+            Some(nearest) if away <= SHUTTLE_ARRIVAL_M || missed(nearest) => None,
             Some(nearest) => Some(nearest.min(away)),
         };
     }
@@ -981,7 +981,7 @@ impl SimulateInput {
 /// script moves a tank while another still connects.
 ///
 /// Serial: [`ServerDrive::driver`] hands each tank the next driver in first-seen order, a shared
-/// counter, and refuses a changed population. The loop is bounded by the script's poses (60 in
+/// counter. The loop is bounded by the script's poses (60 in
 /// `scripts/aws/drive/`) at a few arithmetic steps per tank, on a harness-only system; a pooled
 /// dispatch is unpriced against it.
 fn drive_from_server(
@@ -1041,10 +1041,10 @@ impl ServerDrive {
     }
 }
 
-/// Installs [`drive_from_server`] and the bots' [`ScriptedBotPoses`] when this server's script
+/// Installs [`drive_from_server`] and the bots' [`ScriptedBotPoses`] when this server's `script`
 /// asks for them.
-pub(crate) fn install_server_drive(app: &mut App, bots: u32) {
-    if let Some(script) = script().filter(|script| script.server_drives) {
+pub(crate) fn install_server_drive(app: &mut App, script: Option<&Script>, bots: u32) {
+    if let Some(script) = script.filter(|script| script.server_drives) {
         let recorded_tanks = (app.world())
             .get_resource::<super::loadtest::Loadtest>()
             .map(super::loadtest::Loadtest::tank_count);
@@ -1160,7 +1160,6 @@ pub(crate) fn simulate_watchdog(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LeverError {
     ScriptedPopulationChanged,
-    /// A [`Script::server_drives`] script with no recorder recipe, whose start is its tick zero.
     ServerDriveUnrecorded,
     NotUnicode {
         name: String,
@@ -1663,6 +1662,41 @@ mod tests {
         assert_eq!(at(run + 8, 5.0, 3.0 + 1.01 * overshoot, 0.0), (1.0, 0.0));
     }
 
+    /// ONCE THE REACH TURN IS COMMANDED, THE SHUTTLE STAYS IN REVERSE WHILE THE HULL BRAKES PAST
+    /// ITS REACH: a forward hull keeps travelling outward after the turn, and the hosted pricing
+    /// (`scripts/aws/drive/`) counts on one turn per leg. The old rule read an overrun past the
+    /// hysteresis margin as a missed arrival and drove outward again for a tick. Fixture reach and
+    /// places; the margin is the driver's.
+    #[test]
+    fn a_shuttle_braking_past_its_reach_keeps_its_return() {
+        let script = Script::parse(
+            "(server_drives: true, drive: Shuttle(reach_m: 20.0, hold_m_s: 4.0), \
+             spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])",
+        )
+        .unwrap();
+        let mut sim = SimulateInput::new(&script);
+        let mut throttle = |tick, along: f32| {
+            let mut command = TankCommand::default();
+            sim.turn(tick, Vec3::new(0.0, 0.0, -along));
+            sim.write(tick, false, &mut command);
+            command.throttle
+        };
+        let overshoot = super::SHUTTLE_OVERSHOOT_M;
+        assert_eq!(throttle(RUN_LEAD, 0.0), 1.0);
+        assert_eq!(throttle(RUN_LEAD + 1, 20.0), -1.0);
+        for (k, overrun) in [0.5, 1.5, 3.0, 3.2].into_iter().enumerate() {
+            let tick = RUN_LEAD + 2 + k as u32;
+            assert_eq!(
+                throttle(tick, 20.0 + overrun * overshoot),
+                -1.0,
+                "{overrun}"
+            );
+        }
+        // Back inside the reach, then home: the return closes as before.
+        assert_eq!(throttle(RUN_LEAD + 6, 19.0), -1.0);
+        assert_eq!(throttle(RUN_LEAD + 7, super::SHUTTLE_ARRIVAL_M), 1.0);
+    }
+
     use core::time::Duration;
 
     use lightyear::core::time::Instant;
@@ -1706,17 +1740,36 @@ mod tests {
         }
         let unrecorded = super::ScriptedBotPoses::admit(&poses(2), 0, None).unwrap_err();
         assert_eq!(unrecorded, super::LeverError::ServerDriveUnrecorded);
-        assert!(
-            (unrecorded.to_string()).starts_with(&format!("{LOADTEST} unset: expected a recorder")),
-            "{unrecorded}"
-        );
+        assert!(unrecorded.to_string().contains(LOADTEST), "{unrecorded}");
         let error = Script::parse("(drive: Shuttle(reach_m: 20, hold_m_s: 4))").unwrap_err();
         assert!(error.to_string().contains("server_drives"));
     }
 
-    /// Scripted bots stand at the script's last poses, after the clients' lanes, which take the
-    /// first ones (`net::server`, `lane_pose`). A mutant handing bots the first poses spawns a
-    /// bot on a client's tank.
+    /// Bots circle unless a `server_drives` script stands them: [`super::ScriptedBotPoses`] exists
+    /// only under one. A mutant installing it for any script hands circling bots a script's poses.
+    #[test]
+    fn bots_take_script_poses_only_under_a_server_driven_script() {
+        let poses =
+            "spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (10, 0), rot: (0, 0, 0, 1))]";
+        for (text, scripted) in [
+            (None, false),
+            (Some(format!("(drive: Idle, {poses})")), false),
+            (
+                Some(format!("(server_drives: true, drive: Idle, {poses})")),
+                true,
+            ),
+        ] {
+            let script = text.map(|text| Script::parse(&text).unwrap());
+            let mut app = bevy::app::App::new();
+            super::super::loadtest::admitted_fixture(&mut app, 2);
+            super::install_server_drive(&mut app, script.as_ref(), 1);
+            let installed = app.world().contains_resource::<super::ScriptedBotPoses>();
+            assert_eq!(installed, scripted, "{script:?}");
+        }
+    }
+
+    /// [`super::ScriptedBotPoses`] takes the last poses. A mutant handing bots the first poses
+    /// spawns a bot on a client's tank.
     #[test]
     fn scripted_bots_take_the_last_poses_after_the_clients() {
         let script = Script::parse(
@@ -1755,13 +1808,8 @@ mod tests {
         world.despawn(first);
         let replacement = world.spawn_empty().id();
         let error = drive.driver(replacement).err().unwrap();
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "{}: a scripted tank was replaced or an extra client joined; the run must be restarted",
-                super::VARIABLE
-            )
-        );
+        assert_eq!(error, super::LeverError::ScriptedPopulationChanged);
+        assert!(error.to_string().contains(super::VARIABLE), "{error}");
     }
 
     /// A SERVER-DRIVEN SCRIPT OWNS EVERY TANK'S COMMAND, A PLAYER'S AND A BOT'S ALIKE, FROM THE

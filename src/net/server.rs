@@ -158,7 +158,7 @@ pub fn run() {
         ),
     );
     install_fixed_input(&mut app);
-    harness::install_server_drive(&mut app, bot_count.0);
+    harness::install_server_drive(&mut app, harness::script(), bot_count.0);
 
     let hosting = hosted
         .as_ref()
@@ -1288,7 +1288,6 @@ fn bot_home_xz(index: u32, radius: f32) -> Vec2 {
     lane_spawn_xz(Vec2::from(bot_policy().home_xz.0), index, radius)
 }
 
-/// The bot count's lever ([`BotCount`]).
 pub(super) const BOT_LEVER: &str = "OVERMATCH_BOT";
 
 /// Operator bot count: unset means none; a u32 requests that many. The tracked load runners
