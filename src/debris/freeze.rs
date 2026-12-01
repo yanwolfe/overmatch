@@ -25,9 +25,9 @@
 //! thaw that frees a frozen piece may leave what froze on it frozen until the next thaw (support,
 //! below). A sleeping island can still come to touch a frozen one without moving, as the body type
 //! switch that froze a piece re-derives its collider's transform, scale and placement, by a float
-//! step (support, below; which of the two tips a pair is undetermined); a contact between sides at
-//! rest wakes neither (`avian_ext::island_wake`), and the island freezes on the frozen piece. So
-//! what an island touches as it freezes is fixed matter.
+//! step (support, below); a contact between sides at rest wakes neither (`avian_ext::island_wake`),
+//! and the island freezes on the frozen piece. So what an island touches as it freezes is fixed
+//! matter.
 //!
 //! THAW ([`thaw`], in Avian's step after it places child colliders and before its broad phase: the
 //! last system before the narrow phase reads poses and velocities, after everything else a tick
