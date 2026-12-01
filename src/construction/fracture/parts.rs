@@ -29,6 +29,8 @@ use super::{Cause, Failure, Load, Side, State, Structure};
 
 mod kernel;
 pub(crate) use kernel::Kernel;
+mod stiffness;
+use stiffness::{Assembled, StiffnessCache};
 
 #[cfg(test)]
 mod tests;
@@ -603,13 +605,18 @@ impl FactorPattern {
     /// mechanism the held coordinates leave free, and a shattered group's independent ones cost
     /// one failed factorization together. Under a slip's nonsymmetric stiffness a hold can report
     /// a node that cuts made in turn would keep, a limit the construction design states. On
-    /// `Err`, `factor` serves only [`Factor::mode`].
+    /// `Err`, `factor` serves only [`Factor::mode`]. Each edge's stiffness, `joints` naming its
+    /// joint, is `cache`'s or computed into `assembled`.
     fn refactor(
         &mut self,
         factor: &mut Factor,
         nodes: &[Node],
         edges: &[Edge],
+        joints: &[usize],
+        cache: &StiffnessCache,
+        assembled: &mut Assembled,
     ) -> Result<(), Vec<Mechanism>> {
+        assert_eq!(edges.len(), joints.len(), "every edge names its joint");
         // One attempt per numeric factorization; Factor::new delegates here.
         count_factor(crate::cost::stages::Work::FactorAttempts, 1);
         self.prepare(factor, nodes, edges);
@@ -635,35 +642,25 @@ impl FactorPattern {
         // against. Friction's non-symmetric term can lower a diagonal to zero or below, where
         // a relative test on it would pass a vanishing pivot.
         let mut elastic = vec![0.0; n];
-        let mut input = vec![Wrench::default(); nodes.len()];
-        for e in edges {
-            let bare = e.friction.map(|_| Edge {
-                friction: None,
-                ..e.clone()
-            });
-            let ends: Vec<_> = [Some(e.a), e.b]
-                .into_iter()
-                .flatten()
-                .filter(|&a| !nodes[a].fixed)
-                .collect();
-            for &a in &ends {
+        for (e, &joint) in edges.iter().zip(joints) {
+            let Some(stiffness) = cache.get(joint, e, nodes, assembled) else {
+                continue; // An edge with no free end.
+            };
+            let node = |end: usize| {
+                [Some(e.a), e.b][end].expect(
+                    "end 1 is probed only on an edge with a far node: `probed` reads the far node, \
+                     and a kept stiffness's argument matched this edge's",
+                )
+            };
+            for end in stiffness.probed() {
+                let base = map[node(end)].expect("a free node is ordered");
                 for axis in 0..6 {
-                    let mut unit = [0.0; 6];
-                    unit[axis] = 1.0;
-                    input[a] = wrench(&unit);
-                    let carried = e.resultant(nodes, &input);
-                    let stiff = bare
-                        .as_ref()
-                        .map_or(carried, |b| b.resultant(nodes, &input));
-                    input[a] = Wrench::default();
-                    let column = map[a].expect("a free node is ordered") + axis;
-                    elastic[column] += coordinates(at_node(e, nodes, stiff, a))[axis];
-                    for &b in &ends {
-                        let base = map[b].expect("a free node is ordered");
-                        for (dof, value) in coordinates(at_node(e, nodes, carried, b))
-                            .into_iter()
-                            .enumerate()
-                        {
+                    let column = base + axis;
+                    elastic[column] += stiffness.elastic(end, axis);
+                    for far in stiffness.probed() {
+                        let base = map[node(far)].expect("a free node is ordered");
+                        for dof in 0..6 {
+                            let value = stiffness.carried(end, axis, far, dof);
                             // `K[row][column]`: below the diagonal `L`'s column, above it `U`'s
                             // row; the pivot is both.
                             let row = base + dof;
@@ -742,11 +739,19 @@ impl FactorPattern {
 }
 
 impl Factor {
-    /// The factor, or the failed factorization and every mechanism it found.
-    fn new(nodes: &[Node], edges: &[Edge]) -> Result<Self, (Self, Vec<Mechanism>)> {
+    /// The factor, or the failed factorization and every mechanism it found; its edge
+    /// stiffnesses as [`FactorPattern::refactor`] takes them.
+    fn new(
+        nodes: &[Node],
+        edges: &[Edge],
+        joints: &[usize],
+        cache: &StiffnessCache,
+        assembled: &mut Assembled,
+    ) -> Result<Self, (Self, Vec<Mechanism>)> {
         count_factor(crate::cost::stages::Work::FactorNewCalls, 1);
         let mut factor = Self::default();
-        match FactorPattern::default().refactor(&mut factor, nodes, edges) {
+        match FactorPattern::default().refactor(&mut factor, nodes, edges, joints, cache, assembled)
+        {
             Ok(()) => Ok(factor),
             Err(mechanisms) => Err((factor, mechanisms)),
         }
@@ -862,6 +867,8 @@ impl Signature {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Gravity {
     cached: Option<((u64, Signature), Vec<f64>)>,
+    /// The edge stiffnesses of the kernels it builds, at chunk scale.
+    stiffness: StiffnessCache,
     #[cfg(test)]
     work: PreloadWork,
 }
@@ -880,6 +887,8 @@ struct PreloadWork {
 #[derive(Default)]
 struct PartPreload {
     normal: Vec<(usize, f64)>,
+    /// Its kernel's edge stiffnesses, when it built one.
+    assembled: Assembled,
     #[cfg(test)]
     visits: usize,
     #[cfg(test)]
@@ -910,8 +919,9 @@ impl Gravity {
                 normal[j] = carried.linear.dot(edge.normal);
             });
             // A part's kernel reads its own joints and writes only its internal ones: the parts
-            // solve in parallel, and their preloads commit in part order. A part's fallen chunks
-            // left with their joints, so its kernel holds only what stands.
+            // solve in parallel, reading the stiffness cache, and their preloads and computed
+            // stiffnesses commit in part order. A part's fallen chunks left with their joints, so
+            // its kernel holds only what stands.
             let free: Vec<(usize, Vec<usize>)> = (0..graph.parts.len())
                 .filter(|&p| !graph.parts[p].node.fixed)
                 .map(|p| {
@@ -922,6 +932,7 @@ impl Gravity {
                 .collect();
             // Worker-sized batches bound dispatch for tiny parts; results retain part order.
             let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
+            let cache = &self.stiffness;
             let solved = free.par_splat_map(ComputeTaskPool::get(), None, |_, parts| {
                 parts
                     .iter()
@@ -943,8 +954,8 @@ impl Gravity {
                         let kernel = if let Some(kernel) = intact {
                             kernel
                         } else {
-                            changed = record_factors(recorder.as_ref(), || {
-                                Kernel::of(structure, state, chunks)
+                            (changed, solved.assembled) = record_factors(recorder.as_ref(), || {
+                                Kernel::of(structure, state, chunks, cache)
                             });
                             #[cfg(test)]
                             {
@@ -974,6 +985,7 @@ impl Gravity {
                     })
                     .collect::<Vec<_>>()
             });
+            let mut assembled = Vec::new();
             for part in solved.into_iter().flatten() {
                 #[cfg(test)]
                 {
@@ -987,7 +999,9 @@ impl Gravity {
                 for (j, preload) in part.normal {
                     normal[j] = preload;
                 }
+                assembled.push(part.assembled);
             }
+            self.stiffness.keep(assembled, structure, state);
             assert!(
                 normal.iter().all(|p| p.is_finite()),
                 "a factor that passed the mechanism pivot test solves a finite gravity field"
@@ -1008,6 +1022,9 @@ pub(crate) struct Assessment {
     pub(crate) graph: Graph,
     pub(crate) factor: Factor,
     ordering: FactorPattern,
+    /// The part graph's edge stiffnesses, and its holes' kernels' at chunk scale.
+    stiffness: StiffnessCache,
+    hole_stiffness: StiffnessCache,
     signature: Signature,
     /// The solved loads per part: sustained, then sustained plus this tick's pulse.
     loads: Vec<Wrench>,
@@ -1079,16 +1096,20 @@ impl Assessment {
         }
         // The authority's first tick commits them on the instance's own state.
         assessment.initial_verdict = verdict;
+        // A design assessment keeps no cache: every owner's first factorization is cold.
+        assessment.stiffness = StiffnessCache::default();
         let mut elements = vec![Vec::new(); structure.part_of.iter().max().map_or(0, |&e| e + 1)];
         for (c, chunk) in structure.chunks.iter().enumerate() {
             if !chunk.buried {
                 elements[structure.part_of[c]].push(c);
             } // Buried chunks are the soil's: a kernel's anchors.
         }
+        // Each design kernel is built once: no cache outlives it.
+        let cold = StiffnessCache::default();
         assessment.kernels = std::sync::Arc::new(
             elements
                 .iter()
-                .map(|chunks| Kernel::of(structure, &pristine, chunks))
+                .map(|chunks| Kernel::of(structure, &pristine, chunks, &cold).0)
                 .collect(),
         );
         assessment.support = super::loose_groups(structure, &pristine);
@@ -1113,9 +1134,16 @@ impl Assessment {
         self.slipping
             .retain(|&j, _| !state.separated[j] && state.live(&structure.joints[j]));
         loop {
-            let refactored =
-                self.ordering
-                    .refactor(&mut self.factor, &self.graph.nodes, &self.graph.edges);
+            let mut assembled = Assembled::default();
+            let refactored = self.ordering.refactor(
+                &mut self.factor,
+                &self.graph.nodes,
+                &self.graph.edges,
+                &self.graph.joints,
+                &self.stiffness,
+                &mut assembled,
+            );
+            self.stiffness.keep([assembled], structure, state);
             match refactored {
                 Ok(()) => break,
                 Err(mechanisms) => {
@@ -1418,8 +1446,10 @@ impl Assessment {
             .filter(|part| part.chunks.len() > 1)
             .collect();
         // A part's kernel reads only its own chunks: the parts solve apart, in worker-sized
-        // batches, and their verdicts commit in part order.
+        // batches, and their verdicts commit in part order. A pass builds each part's kernel
+        // once: no stiffness cache outlives it.
         let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
+        let cold = StiffnessCache::default();
         let holds = parts.par_splat_map(
             ComputeTaskPool::get_or_init(TaskPool::default),
             None,
@@ -1435,7 +1465,7 @@ impl Assessment {
                             (design, 0)
                         } else {
                             changed = record_factors(recorder.as_ref(), || {
-                                Kernel::of(structure, field, &part.chunks)
+                                Kernel::of(structure, field, &part.chunks, &cold).0
                             });
                             (&changed, changed.factor.ops)
                         };
@@ -1477,7 +1507,8 @@ impl Assessment {
             ); // A neighbour outside this owner or fallen has no part.
         }
         // A part holds no buried chunk, so each joint is an edge of one part's kernel at most: the
-        // parts are solved apart, in parallel, and their verdicts commit in part order.
+        // parts are solved apart, in parallel, reading the owner's chunk-scale stiffness cache,
+        // and their verdicts and computed stiffnesses commit in part order.
         let steady = &self.answer[..self.graph.parts.len()];
         let chunk_loads = self.chunk_loads(structure, steady, sources);
         let parts: Vec<(Vec<usize>, Vec<Wrench>)> = beside
@@ -1494,16 +1525,19 @@ impl Assessment {
         let mut open: Vec<usize> = (0..parts.len()).collect();
         let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
         while !open.is_empty() {
-            let field: &State = state;
+            let (field, cache): (&State, _) = (state, &self.hole_stiffness);
             let holds = open.par_chunk_map(pool, 1, |_, part| {
                 let (chunks, loads) = &parts[part[0]];
-                let kernel =
-                    record_factors(recorder.as_ref(), || Kernel::of(structure, field, chunks));
+                let (kernel, assembled) = record_factors(recorder.as_ref(), || {
+                    Kernel::of(structure, field, chunks, cache)
+                });
                 let hold = kernel.hold(structure, loads);
-                (kernel.factor.ops, hold)
+                (kernel.factor.ops, hold, assembled)
             });
             let mut still = Vec::new();
-            for (&part, (ops, hold)) in open.iter().zip(holds) {
+            let mut assembled = Vec::new();
+            for (&part, (ops, hold, kernel)) in open.iter().zip(holds) {
+                assembled.push(kernel);
                 self.work += ops + hold.work;
                 if hold.failures.is_empty() {
                     continue; // It holds.
@@ -1517,6 +1551,7 @@ impl Assessment {
                 failures[part].extend(hold.failures);
                 still.push(part);
             }
+            self.hole_stiffness.keep(assembled, structure, state);
             open = still;
         }
         failures.concat()

@@ -100,6 +100,32 @@ fn close(actual: f64, expected: f64, what: &str) {
     );
 }
 
+/// `pattern`'s factorization of `edges`, each edge computing its stiffness afresh.
+fn refactor_cold(
+    pattern: &mut FactorPattern,
+    factor: &mut Factor,
+    nodes: &[Node],
+    edges: &[Edge],
+) -> Result<(), Vec<Mechanism>> {
+    let joints: Vec<usize> = (0..edges.len()).collect();
+    let cold = StiffnessCache::default();
+    pattern.refactor(
+        factor,
+        nodes,
+        edges,
+        &joints,
+        &cold,
+        &mut Assembled::default(),
+    )
+}
+
+/// The factor of `edges`, each edge computing its stiffness afresh.
+fn factor_cold(nodes: &[Node], edges: &[Edge]) -> Result<Factor, (Factor, Vec<Mechanism>)> {
+    let joints: Vec<usize> = (0..edges.len()).collect();
+    let cold = StiffnessCache::default();
+    Factor::new(nodes, edges, &joints, &cold, &mut Assembled::default())
+}
+
 /// A LINTEL ON TWO PIERS SHARES ITS LOAD BY THE LEVER OF ITS TWO JOINTS. The piers are buried
 /// parts; the lintel is one rigid part on two equal disk joints at x = ±s. DERIVED: vertical
 /// equilibrium gives each joint P/2 from the centred weight; a point load P at x = a adds
@@ -1200,7 +1226,7 @@ fn a_kernel_hung_on_a_sliver_parts_the_sliver() {
     for (sliver, loose) in SLIVERS {
         let structure = hung(sliver);
         let state = State::new(&structure);
-        let kernel = Kernel::of(&structure, &state, &[1, 2]);
+        let kernel = Kernel::of(&structure, &state, &[1, 2], &StiffnessCache::default()).0;
         let hold = kernel.hold(&structure, &[Wrench::default(); 2]);
         let parted: Vec<_> = hold
             .failures
@@ -1280,7 +1306,7 @@ fn a_friction_lowered_diagonal_still_finds_the_mechanism() {
     let slipping = BTreeMap::from([(0, slip(up)), (1, slip(DVec3::X))]);
     let graph = Graph::of(&structure, &State::new(&structure), &slipping);
     let (failed, mechanisms) =
-        Factor::new(&graph.nodes, &graph.edges).expect_err("the block is free along t");
+        factor_cold(&graph.nodes, &graph.edges).expect_err("the block is free along t");
     let motion = failed.mode(mechanisms[0].column)[0].linear;
     let normal = graph.edges[0].normal;
     assert!(
@@ -1720,14 +1746,10 @@ fn a_reused_pattern_reassembles_stiffness_and_tracks_anchors() {
     let mut factor = Factor::default();
     let mut ordering = FactorPattern::default();
     let loads = [Wrench::at(DVec3::NEG_Y, DVec3::ZERO)];
-    ordering
-        .refactor(&mut factor, &graph.nodes, &graph.edges)
-        .unwrap();
+    refactor_cold(&mut ordering, &mut factor, &graph.nodes, &graph.edges).unwrap();
     let before = factor.solve(&loads);
     graph.edges[0].normal_stiffness *= 2.0;
-    ordering
-        .refactor(&mut factor, &graph.nodes, &graph.edges)
-        .unwrap();
+    refactor_cold(&mut ordering, &mut factor, &graph.nodes, &graph.edges).unwrap();
     let after = factor.solve(&loads);
     close(
         after[0].linear.y / before[0].linear.y,
@@ -1744,9 +1766,7 @@ fn a_reused_pattern_reassembles_stiffness_and_tracks_anchors() {
         "unchanged adjacency reuses its ordering"
     );
     graph.nodes[0].fixed = true;
-    ordering
-        .refactor(&mut factor, &graph.nodes, &graph.edges)
-        .unwrap();
+    refactor_cold(&mut ordering, &mut factor, &graph.nodes, &graph.edges).unwrap();
     assert_eq!(
         ordering.builds, 2,
         "a newly fixed node changes the ordering"
@@ -1778,17 +1798,13 @@ fn a_new_interface_invalidates_the_factor_pattern() {
     let mut ordering = FactorPattern::default();
     let mut factor = Factor::default();
     let loads = [Wrench::at(DVec3::NEG_Y, DVec3::ZERO), Wrench::default()];
-    ordering
-        .refactor(&mut factor, &graph.nodes, &graph.edges[..2])
-        .unwrap();
+    refactor_cold(&mut ordering, &mut factor, &graph.nodes, &graph.edges[..2]).unwrap();
     assert_eq!(
         factor.solve(&loads)[1],
         Wrench::default(),
         "no interface carries the other part's load"
     );
-    ordering
-        .refactor(&mut factor, &graph.nodes, &graph.edges)
-        .unwrap();
+    refactor_cold(&mut ordering, &mut factor, &graph.nodes, &graph.edges).unwrap();
     let answer = factor.solve(&loads);
     assert_eq!(
         ordering.builds, 2,
@@ -1892,7 +1908,7 @@ fn a_landing_with_no_energy_parts_a_rest_and_cracks_no_bond() {
 fn a_design_kernel_is_current_only_on_its_own_intact_chunks() {
     let (structure, _) = free_chain(Bond::Bonded(seam(1e12, 1e12)));
     let pristine = State::new(&structure);
-    let design = Kernel::of(&structure, &pristine, &[0, 1]);
+    let design = Kernel::of(&structure, &pristine, &[0, 1], &StiffnessCache::default()).0;
     assert!(design.current(&structure, &pristine, &[0, 1]));
     assert!(!design.current(&structure, &pristine, &[2, 3]));
     let mut cracked = pristine.clone();
@@ -1925,23 +1941,19 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     let graph = Graph::of(&structure, &State::new(&structure), &BTreeMap::new());
     let stages = Stages::default();
     let passed = record_factors(Some(&stages), || {
-        let passed = Factor::new(&graph.nodes, &graph.edges).unwrap().ops;
+        let passed = factor_cold(&graph.nodes, &graph.edges).unwrap().ops;
         let mut factor = Factor::default();
         let mut pattern = FactorPattern::default();
-        pattern
-            .refactor(&mut factor, &graph.nodes, &graph.edges)
-            .unwrap();
-        pattern
-            .refactor(&mut factor, &graph.nodes, &graph.edges)
-            .unwrap();
+        refactor_cold(&mut pattern, &mut factor, &graph.nodes, &graph.edges).unwrap();
+        refactor_cold(&mut pattern, &mut factor, &graph.nodes, &graph.edges).unwrap();
         let mut edge = graph.edges[0].clone();
         edge.shear_stiffness = 0.0;
-        let (failed, mechanisms) = Factor::new(&graph.nodes, &[edge]).unwrap_err();
+        let (failed, mechanisms) = factor_cold(&graph.nodes, &[edge]).unwrap_err();
         failed.mode(mechanisms[0].column);
         passed
     });
     // Outside the owner scope, factors do not contribute to a recorder from an earlier task.
-    Factor::new(&graph.nodes, &graph.edges).unwrap();
+    factor_cold(&graph.nodes, &graph.edges).unwrap();
     let counts = serde_json::to_value(stages.take_counts()).unwrap();
     assert_eq!(counts["factor_attempts"], 4);
     assert_eq!(counts["factor_new_calls"], 2);
@@ -1978,7 +1990,12 @@ fn kernel_counts_name_the_input_population_once() {
     );
     let stages = Stages::default();
     record_factors(Some(&stages), || {
-        Kernel::of(&structure, &State::new(&structure), &[0, 1]);
+        Kernel::of(
+            &structure,
+            &State::new(&structure),
+            &[0, 1],
+            &StiffnessCache::default(),
+        );
     });
     let counts = serde_json::to_value(stages.take_counts()).unwrap();
     assert_eq!(counts["kernel_of_calls"], 1);
@@ -1986,4 +2003,203 @@ fn kernel_counts_name_the_input_population_once() {
     assert_eq!(counts["factor_new_calls"], 1);
     assert_eq!(counts["factor_attempts"], 1);
     assert_eq!(counts["factor_failures"], 0);
+}
+
+/// Fixture: four cubes stacked on the ground, the lower two one bonded element, each joint of its
+/// own square area: three parts, whose three edges (one to the ground, one a rest) all differ.
+fn stack() -> Structure {
+    let bond = Bond::Bonded(seam(1e9, 1e9));
+    let at = |y: f32| Vec3::new(0.0, y, 0.0);
+    let chunks = vec![
+        cube(at(0.5), 1.0, false),
+        cube(at(1.4), 0.8, false),
+        cube(at(2.1), 0.6, false),
+        cube(at(2.6), 0.4, false),
+    ];
+    let joints = vec![
+        joint(0, Side::Ground, at(0.0), Vec3::Y, 0.81, bond),
+        joint(1, Side::Chunk(0), at(1.0), Vec3::Y, 0.49, bond),
+        joint(2, Side::Chunk(1), at(1.8), Vec3::Y, 0.25, bond),
+        joint(3, Side::Chunk(2), at(2.4), Vec3::Y, 0.1225, Bond::Resting),
+    ];
+    structure(chunks, vec![0, 0, 1, 2], joints)
+}
+
+/// Fixture: [`stack`] with each joint's patch a square face of its area, as baked contacts are.
+fn faced_stack() -> Structure {
+    let mut structure = stack();
+    let patches = (structure.joints.iter())
+        .map(|joint| {
+            let half = joint.area.sqrt() / 2.0;
+            let face = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .map(|(x, z)| joint.centroid + Vec3::new(x, 0.0, z) * half);
+            bondsolve::Patch::face(joint, &face).expect("a square face of its joint's area")
+        })
+        .collect();
+    structure.geometry = bondsolve::Geometry::Faces(patches);
+    structure
+}
+
+/// A factorization's outcome, and its factor's pattern, coefficients as bits, and operations.
+type FactorBits = (
+    Result<(), Vec<Mechanism>>,
+    Vec<Option<usize>>,
+    Vec<(Vec<usize>, Vec<u64>, Vec<u64>)>,
+    u64,
+);
+
+/// One factorization of `edges`, `joints` naming each one's joint, between `nodes`, through
+/// `cache`, which keeps what it computed under `state`. Returns the factorization, and the
+/// stiffnesses the cache answered and those computed, as the cost recorder counts them.
+fn through(
+    cache: &mut StiffnessCache,
+    structure: &Structure,
+    state: &State,
+    (nodes, edges, joints): (&[Node], &[Edge], &[usize]),
+) -> (FactorBits, [u64; 2]) {
+    let stages = crate::cost::stages::Stages::default();
+    let mut factor = Factor::default();
+    let outcome = record_factors(Some(&stages), || {
+        let mut assembled = Assembled::default();
+        let outcome = FactorPattern::default().refactor(
+            &mut factor,
+            nodes,
+            edges,
+            joints,
+            cache,
+            &mut assembled,
+        );
+        cache.keep([assembled], structure, state);
+        outcome
+    });
+    let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect();
+    let columns = (factor.columns.iter())
+        .map(|c| (c.rows.clone(), bits(&c.values), bits(&c.upper)))
+        .collect();
+    let counts = serde_json::to_value(stages.take_counts()).unwrap();
+    let count = |name: &str| counts[name].as_u64().expect("a work count");
+    (
+        (outcome, factor.map.clone(), columns, factor.ops),
+        [
+            count("edge_stiffness_reused"),
+            count("edge_stiffness_computed"),
+        ],
+    )
+}
+
+/// Invariant: a factor assembled from kept edge stiffnesses is, bit for bit, the factor assembled
+/// with none kept, and a stiffness is kept for exactly its whole argument: any one bit of an edge
+/// or an end node changed, that edge's is computed again and only its. Relied on by every owner's
+/// structure solve and preload (each result stays the one computing afresh gives), and by a law
+/// that comes to read a field the stiffness does not read today. Mutants: the argument compared
+/// without one field, a friction or a polygon rim among them (that field's change reused); floats
+/// compared by `==` (a zero's sign change reused); polygon rims never equal (a kept face never
+/// answers); a hit answering with another joint's stiffness (the factor differs). Fixture
+/// structures: [`stack`] on disks, and [`faced_stack`] on faces with its rest slipping.
+#[test]
+fn a_kept_stiffness_answers_only_its_whole_argument() {
+    let slip = Slip {
+        force: DVec3::X,
+        twist: DVec3::ZERO,
+    };
+    let bases = [
+        (stack(), BTreeMap::new()),
+        (faced_stack(), BTreeMap::from([(3, slip)])),
+    ];
+    for (base, (structure, slipping)) in bases.iter().enumerate() {
+        let state = State::new(structure);
+        let graph = Graph::of(structure, &state, slipping);
+        if base == 1 {
+            assert!(graph.edges.iter().all(|e| e.corners().len() == 4), "faces");
+            assert!(graph.edges.iter().any(|e| e.friction.is_some()), "a slip");
+        }
+        let free = |e: &Edge, nodes: &[Node]| {
+            [Some(e.a), e.b]
+                .into_iter()
+                .flatten()
+                .any(|n| !nodes[n].fixed)
+        };
+        // Every one-field variant: its nodes and edges, and per edge whether the change reaches it.
+        let mut variants: Vec<(String, Vec<Node>, Vec<Edge>, Vec<bool>)> = Vec::new();
+        for (k, edge) in graph.edges.iter().enumerate() {
+            for (field, apart) in edge.one_bit_apart() {
+                let mut edges = graph.edges.clone();
+                edges[k] = apart;
+                let changed = (0..edges.len()).map(|e| e == k).collect();
+                let name = format!("base {base} edge {k} {field}");
+                variants.push((name, graph.nodes.clone(), edges, changed));
+            }
+        }
+        for (n, &node) in graph.nodes.iter().enumerate() {
+            let touching: Vec<bool> = (graph.edges.iter())
+                .map(|e| e.a == n || e.b == Some(n))
+                .collect();
+            let mut variant = |field: String, node: Node| {
+                let mut nodes = graph.nodes.clone();
+                nodes[n] = node;
+                let name = format!("base {base} node {n} {field}");
+                variants.push((name, nodes, graph.edges.clone(), touching.clone()));
+            };
+            for (i, axis) in ["x", "y", "z"].into_iter().enumerate() {
+                for (change, value) in bondsolve::bits_apart(node.centre[i]) {
+                    let mut moved = node;
+                    moved.centre[i] = value;
+                    variant(format!("centre.{axis} {change}"), moved);
+                }
+            }
+            let fixed = !node.fixed;
+            variant("fixed".into(), Node { fixed, ..node });
+        }
+        let whole = (&graph.nodes[..], &graph.edges[..], &graph.joints[..]);
+        for (name, nodes, edges, changed) in &variants {
+            let variant = (&nodes[..], &edges[..], &graph.joints[..]);
+            let assembled: Vec<_> = edges.iter().map(|e| free(e, nodes)).collect();
+            let misses = (assembled.iter().zip(changed))
+                .filter(|&(&assembled, &changed)| assembled && changed)
+                .count() as u64;
+            let edges = assembled.iter().filter(|&&a| a).count() as u64;
+            let (cold, _) = through(&mut StiffnessCache::default(), structure, &state, variant);
+            let mut warm = StiffnessCache::default();
+            let _ = through(&mut warm, structure, &state, whole);
+            let (factor, counts) = through(&mut warm, structure, &state, variant);
+            assert_eq!(factor, cold, "{name}: the factor through kept stiffnesses");
+            assert_eq!(counts, [edges - misses, misses], "{name}: [kept, computed]");
+            let (factor, counts) = through(&mut warm, structure, &state, variant);
+            assert_eq!(
+                factor, cold,
+                "{name}: the factor through its own stiffnesses"
+            );
+            assert_eq!(counts, [edges, 0], "{name}: [kept, computed]");
+        }
+    }
+}
+
+/// Invariant: a part graph rebuilt over a change takes a kept stiffness wherever its edge and end
+/// nodes held, under whatever part numbers, assembles the factor that computing afresh does, and
+/// the cache drops the stiffness of a joint that separated. Relied on by the owner's structure
+/// solve, which renumbers its parts on every rebuild, and by the cache's bound (one stiffness per
+/// bearing joint). Mutants: the argument compared with its node indices (the renumbered edge
+/// computed again), a separated joint's stiffness kept, a hit answering with another joint's
+/// stiffness. Fixture structure ([`stack`]).
+#[test]
+fn a_rebuilt_part_graph_reuses_what_held_and_drops_what_parted() {
+    let structure = stack();
+    let mut state = State::new(&structure);
+    let mut cache = StiffnessCache::default();
+    let rebuilt = |cache: &mut StiffnessCache, state: &State| {
+        let graph = Graph::of(&structure, state, &BTreeMap::new());
+        let parts = (&graph.nodes[..], &graph.edges[..], &graph.joints[..]);
+        let (cold, _) = through(&mut StiffnessCache::default(), &structure, state, parts);
+        let (warm, counts) = through(cache, &structure, state, parts);
+        assert_eq!(warm, cold, "the factor through kept stiffnesses");
+        counts
+    };
+    assert_eq!(rebuilt(&mut cache, &state), [0, 3]);
+    // The lower element's bond cracks: it is two parts, and those above are renumbered. Only the
+    // rest between the top two keeps its ends' centres.
+    state.cracked[1] = true;
+    assert_eq!(rebuilt(&mut cache, &state), [1, 3]);
+    state.separated[3] = true;
+    assert_eq!(rebuilt(&mut cache, &state), [3, 0]);
+    assert_eq!(cache.joints(), [0, 1, 2], "the rest that parted is dropped");
 }

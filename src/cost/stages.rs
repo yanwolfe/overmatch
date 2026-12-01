@@ -164,6 +164,11 @@ labelled!(
         SeamUnits = "seam_units",
         // The structure solve: the operations of factorizations that passed.
         FactorOps = "factor_ops",
+        // The structure solve's edge stiffnesses an owner's cache answered, and those computed
+        // into it (`construction::fracture::parts::stiffness`). Every site with a cache counts
+        // where a recorder is mounted: the structure stage, and a landing's part law.
+        EdgeStiffnessReused = "edge_stiffness_reused",
+        EdgeStiffnessComputed = "edge_stiffness_computed",
     }
 );
 

@@ -476,14 +476,11 @@ impl Standing<'_> {
                     closed += area;
                     rough += area * friction;
                 }
-                // No bearing term: a boundary joint the slide closes is slid along, and the
-                // closing part is borne by the matter behind it.
                 force += strength[usize::from(self.state.cracked[j])].translation_resistance(
                     area,
                     normal,
                     plug.slide,
                     self.preload[j],
-                    0.0,
                 );
                 assert!(
                     force.is_finite(),

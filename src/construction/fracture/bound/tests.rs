@@ -164,6 +164,25 @@ fn a_cell_returns_its_strength_for_no_longer_than_its_give() {
     assert_eq!(reaction(price, price.work, 0.0, dt), price.force * dt);
 }
 
+/// Invariant: bonds are spent when the work they have taken reaches theirs, compared as kept, so
+/// a count short of it by less than half an f32 step still stands and the paying body's next
+/// step closes the remainder. Relied on by the seam's parting (`breakage::bounded`: a block parts
+/// on the step its count reaches its way's work, never a step early). Mutant: the comparison read
+/// at f32, which spends this count. Fixture price.
+#[test]
+fn bonds_short_of_their_work_by_less_than_an_f32_step_are_not_spent() {
+    let price = Price {
+        force: 36_000.0,
+        work: 400.0,
+    };
+    // DERIVED: an f32 step at 400 J is 2^(8 − 23) J, so a count 2^−17 J short rounds to the work.
+    let short = price.work - 2.0_f64.powi(-17);
+    assert_eq!(short as f32, price.work as f32);
+    assert!(!price.spent(short));
+    assert!(price.left(short) > 0.0);
+    assert!(price.spent(price.work));
+}
+
 /// Invariant: a leaf pressed along its own length sheds the cells pressed, through its face, at
 /// a price that is theirs alone: no dearer for the wall that stands behind them along the push.
 /// Relied on by a body, or a piece a body pins, meeting a wall end-on (`breakage::bounded`).
