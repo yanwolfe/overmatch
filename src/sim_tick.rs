@@ -83,12 +83,21 @@ impl TickSpan {
     pub fn secs(self) -> f32 {
         (SIM_STEP.timestep * self.0).as_secs_f32()
     }
-    /// The span of `seconds` at the sim's fixed timestep ([`SIM_STEP`]), rounded up to the
-    /// first tick at or after it. Integer nanoseconds keep the quantization free of a changing
-    /// float. Data parses each authored duration here once, at its load gate.
+    /// The span of `seconds` at the sim's fixed timestep ([`SIM_STEP`]). The authored-precision
+    /// contract: authored seconds are f64, taken to the nearest whole nanosecond (ties to even,
+    /// `Duration::try_from_secs_f64`), and that count is divided by the timestep's nanoseconds,
+    /// rounded up. A time on a tick boundary counts that tick; one past it by more than half a
+    /// nanosecond counts the next; a positive time under half a nanosecond is zero ticks. Data
+    /// parses each authored duration here once, at its load gate.
     pub fn from_secs(seconds: f64) -> Result<Self, TickSpanError> {
-        let duration = std::time::Duration::try_from_secs_f64(seconds)
-            .map_err(|_| TickSpanError::NotADuration(seconds))?;
+        let duration = std::time::Duration::try_from_secs_f64(seconds).map_err(|_| {
+            if seconds.is_finite() && seconds > 0.0 {
+                // Past `Duration`'s range, so far past the horizon; the count is the f64's.
+                TickSpanError::OutsideHorizon((seconds / SIM_STEP.dt_f64()).ceil() as u128)
+            } else {
+                TickSpanError::NotADuration(seconds)
+            }
+        })?;
         Self::from_duration(duration, SIM_STEP.timestep)
     }
     /// Quantize a duration once at its composition's timestep, rounding up and refusing spans
@@ -191,6 +200,23 @@ mod tests {
             assert!(matches!(
                 TickSpan::from_duration(timestep * (TickSpan::MAX + 1), timestep),
                 Err(TickSpanError::OutsideHorizon(_))
+            ));
+        }
+    }
+
+    /// Authored seconds are refused with the right cause: an operator told "a duration >= 0 s"
+    /// for a positive time too long for any clock would have nothing to fix. FIXTURE DATA:
+    /// a time past `Duration`'s range, and three that are no duration.
+    #[test]
+    fn authored_seconds_past_every_clock_are_outside_the_horizon() {
+        assert!(matches!(
+            TickSpan::from_secs(1e20),
+            Err(TickSpanError::OutsideHorizon(_))
+        ));
+        for seconds in [-1.0, f64::NAN, f64::INFINITY] {
+            assert!(matches!(
+                TickSpan::from_secs(seconds),
+                Err(TickSpanError::NotADuration(_))
             ));
         }
     }

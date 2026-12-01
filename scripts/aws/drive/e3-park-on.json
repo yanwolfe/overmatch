@@ -1,0 +1,17 @@
+{
+  "what": "E3, settling with tanks on the pile: e3-park-off's two tanks and runs, braked after 14 s of driving so each hull stops in its breach on the rubble, and parked there for 600 s",
+  "clients": 2,
+  "bots": 0,
+  "server_script": "(server_drives: true, drive: Park(throttle_s: 14.0, hold_m_s: Hold(4.17)), aim: Sweep(radius_m: 800, rate_rad_s: 1.28), spawn_poses: [(at: (107.833, -314.245), rot: (0.000000, 0.833028, 0.000000, -0.553232)), (at: (-402.840, 189.015), rot: (0.000000, 0.173648, 0.000000, -0.984808))])",
+  "events": [
+    {
+      "at_s": 1000000.0,
+      "instances": [
+        "house_0046",
+        "village_hall_0001"
+      ]
+    }
+  ],
+  "expect_falls": true,
+  "observe_s": 600
+}

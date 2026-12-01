@@ -43,8 +43,9 @@ SESSION prices builds against each other: every `--arm` (a name and a BUILD's fo
 `--workload`, `--rounds` times, one drive after another on one pair of machines, so the arms of a
 round share a host and whatever that host's neighbours do. The order of the arms turns by one each
 workload and each round, so no arm always runs first. Each drive is DRIVE's, on a fresh server
-process and fresh clients, and lands in `OUT/<workload>/<arm>-<n>/` with its tick rows
-(`ticks.json.gz`): a workload whose server drives its tanks (`server_drives`, src/net/harness.rs)
+process and fresh clients, and lands in `OUT/<workload>/<arm>-<n>/` with its tick rows and each
+second's constructions and loose-piece records (`ticks.json.gz`, `tick_record`): a workload whose
+server drives its tanks (`server_drives`, src/net/harness.rs)
 steps the same world in every arm that changes no result, so two drives are compared tick by tick.
 A drive that fails is reported and the session goes on; teardown follows the last. Its user is the
 hosted re-price, `.agents/scratch/hosted-reprice-2026-11-30.md`.
@@ -1666,12 +1667,26 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
 
 
 def tick_record(journal: str) -> str:
-    """What places a profile's samples on the recorder's clock and inside a tick: each stats line's
-    monotonic stamp and recorder time, and its tick rows. Six decimals: a tick is placed to the
-    microsecond, and a longer fraction's digits read as an account number to the scrub."""
-    lines = [{"stamp_s": stamp, "elapsed_s": row["loadtest"]["elapsed_s"], "ticks": row["loadtest"]["ticks"]}
-             for stamp, row in drive_price.stats_rows(journal)
-             if "loadtest" in row and row["loadtest"]["elapsed_s"] is not None]
+    """What places a profile's samples on the recorder's clock and inside a tick, and what the world
+    held each second: each stats line's monotonic stamp and recorder time, its tick rows, its named
+    constructions (`targets`) and its loose-piece records (`pieces`). Six decimals: a tick is placed
+    to the microsecond, and a longer fraction's digits read as an account number to the scrub; so
+    would a piece's entity bits, so each piece is renumbered by first appearance, one number per
+    piece across the lines."""
+    numbers: dict[int, int] = {}
+
+    def renumbered(records: list[dict]) -> list[dict]:
+        return [record | {"piece": numbers.setdefault(record["piece"], len(numbers))} for record in records]
+
+    lines = []
+    for stamp, row in drive_price.stats_rows(journal):
+        load = row.get("loadtest")
+        if load is None or load["elapsed_s"] is None:
+            continue
+        pieces = load["pieces"]
+        lines.append({"stamp_s": stamp, "elapsed_s": load["elapsed_s"], "ticks": load["ticks"],
+                      "targets": load["targets"],
+                      "pieces": pieces | {key: renumbered(pieces[key]) for key in ("records", "episodes")}})
     return json.dumps(rounded(lines, 6))
 
 
@@ -1910,7 +1925,7 @@ def cmd_drive(s: Settings, out: Path | None) -> int:
     return with_teardown(
         lambda run_id, state: measure_drive(s, plan, run_id, state, out),
         f"drive, {s.server_type} server, {s.client_type} client machine, {s.clients} clients, "
-        f"{s.workload['observe_s']} s observed, cap {cap_min(s)} min")
+        f"{s.workload['bots']} scripted server tanks, {s.workload['observe_s']} s observed, cap {cap_min(s)} min")
 
 
 def cmd_session(s: Settings, drives: list[Drive]) -> int:

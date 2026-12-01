@@ -16,8 +16,15 @@ import harness  # noqa: E402
 
 # Fixture data throughout: the timestep, the stage times and the counts are this file's own.
 DT_S = 0.01
-WORKLOAD = {"what": "fixture", "clients": 2, "server_script": "(server_drives: true, drive: Idle, spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (1, 0), rot: (0, 0, 0, 1))])", "expect_falls": True, "observe_s": 10,
-            "events": [{"at_s": 1.0e6, "instances": ["a", "b"]}]}
+
+
+def server_script(poses: int) -> str:
+    spawn = ", ".join(f"(at: ({k}, 0), rot: (0, 0, 0, 1))" for k in range(poses))
+    return f"(server_drives: true, drive: Idle, spawn_poses: [{spawn}])"
+
+
+WORKLOAD = {"what": "fixture", "clients": 2, "bots": 0, "server_script": server_script(2), "expect_falls": True,
+            "observe_s": 10, "events": [{"at_s": 1.0e6, "instances": ["a", "b"]}]}
 LEAVES = ("intake_us", "structure_us", "refit_us", "publish_us", "contacts_us", "bound_us", "release_us", "crumble_us")
 
 
@@ -35,19 +42,21 @@ def tick(number: int, solve_us: float, bound_us: float, tanks: int = 2) -> dict:
 
 
 def log(ticks: list[dict], falls: tuple[int, int] = (3, 4), clients: int = 2, stamped: bool = False,
-        per: int = round(1 / DT_S), period_s: float = 1.0) -> str:
+        per: int = round(1 / DT_S), period_s: float = 1.0, workload: dict = WORKLOAD) -> str:
     """The ticks as one `server_stats` line per `per` ticks lasting `period_s`, each with both
     targets and both links."""
     lines = []
     for second, start in enumerate(range(0, len(ticks), per), 1):
-        row = {"period_s": period_s, "tick_hz": per, "overruns": 0, "cpu_pct": 50.0, "clients": clients,
+        row ={"period_s": period_s, "tick_hz": per, "overruns": 0, "cpu_pct": 50.0, "clients": clients,
                "debris": {"live": 5, "sleeping": 1, "frozen": 2},
                "send_clients": [{"link": f"l{k}", "bytes_per_s": 1000.0 * (k + 1)} for k in range(clients)],
-               "loadtest": {"recipe": drive_price.recipe(WORKLOAD), "elapsed_s": second * period_s,
+               "loadtest": {"recipe": drive_price.recipe(workload), "elapsed_s": second * period_s,
                             "window_start_s": (second - 1) * period_s, "ticks": ticks[start:start + per],
                             "sends": [{"tick": start + 1, "us": 10.0}],
                             "targets": [{"id": name, "falls": fallen, "awake": 1, "sleeping": 0, "frozen": 0}
-                                        for name, fallen in zip("ab", falls)]}}
+                                        for name, fallen in zip("ab", falls)],
+                            "pieces": {"thresholds": None, "records": [], "episodes": [],
+                                       "lifecycle_outside_tick_us": 0.0}}}
         lines.append((f"[{100 + second:12.6f}] host server[1]: " if stamped else "") + "server_stats " + json.dumps(row))
     return "\n".join(lines) + "\n"
 
@@ -117,6 +126,21 @@ class Reading(unittest.TestCase):
         cut = log(quiet()).replace('"targets"', '"targets', 1)
         with self.assertRaisesRegex(drive_price.Invalid, "not JSON"):
             drive_price.analyse(cut, WORKLOAD)
+
+    def test_scripted_tanks_count_in_play_beside_the_clients(self):
+        """A workload's scripted server tanks are tanks in play: the recorder waits for clients
+        plus bots, so a run is valid when every tick holds them all, and invalid when only the
+        clients' stand. The hosted capacity curve (`scripts/aws/drive/e4-*`) reads its tank count
+        off this."""
+        workload = WORKLOAD | {"bots": 3, "server_script": server_script(5)}
+        ticks = [tick(n, 3000.0, 500.0, tanks=5) for n in range(1, 1001)]
+        result = drive_price.analyse(log(ticks, workload=workload), workload)
+        self.assertTrue(result["valid"], result["invalid"])
+        self.assertEqual((result["tanks"], result["clients"], result["bots"]), (5, 2, 3))
+        self.assertIn("3 scripted server tanks", drive_price.render(result))
+        clients_only = drive_price.analyse(log(quiet(), workload=workload), workload)
+        self.assertFalse(clients_only["valid"])
+        self.assertIn("tanks in play", "; ".join(clients_only["invalid"]))
 
     def test_a_journal_gives_the_observation_on_the_machines_clock(self):
         """The machine's sampler is read over this span, so it starts a period before the first
@@ -221,20 +245,25 @@ class SessionReading(unittest.TestCase):
         self.assertEqual(drive_price.analyse(log(ticks), WORKLOAD)["over_budget_parts_us"], result["over_budget_parts_us"])
 
     def test_unit_prices_divide_summed_cost_by_summed_world_counts(self):
-        """Hosted per-unit comparisons need ratios of totals, including unequal row counts."""
+        """Hosted per-unit comparisons need ratios of totals over every solver term. The rows'
+        costs are not proportional to their counts, so a mean of per-row ratios misprices every
+        unit, and three solver terms carry cost, so pricing one term misprices the solver."""
         rows = [tick(1, 30, 12), tick(2, 90, 48)]
-        for row, count in zip(rows, (1, 3)):
-            row["awake"] = 2 * count
-            row["avian"].update(constraints=3 * count, pairs=4 * count, narrow_phase_us=10 * count,
-                                solve_constraints_us=18 * count)
-            row["contacts"]["kinds"]["piece_standing"]["points"] = 5 * count
-            row["phases_us"].update(publication_ecs_us=6 * count, construction_ecs_us=8 * count)
+        # Fixture: (awake, constraints, pairs, narrow us, three solver terms' us, standing points,
+        # publication us, construction us) per row.
+        counts = ((2, 3, 4, 10, (5, 18, 1), 5, 6, 8), (10, 7, 20, 15, (2, 30, 4), 3, 30, 2))
+        solver = ("prepare_constraints_us", "solve_constraints_us", "store_impulses_us")
+        for row, (awake, constraints, pairs, narrow, terms, standing, publication, construction) in zip(rows, counts):
+            row["awake"] = awake
+            row["avian"].update(constraints=constraints, pairs=pairs, narrow_phase_us=narrow, **dict(zip(solver, terms)))
+            row["contacts"]["kinds"]["piece_standing"]["points"] = standing
+            row["phases_us"].update(publication_ecs_us=publication, construction_ecs_us=construction)
         self.assertEqual(drive_price.unit_prices(rows), {
-            "solver_us_per_constraint": 72 / 12,
-            "narrow_us_per_pair": 40 / 16,
-            "bound_us_per_standing_point": 60 / 20,
-            "freeze_phases_us_per_awake": 56 / 8,
-            "step_phase_us_per_awake": 120 / 8,
+            "solver_us_per_constraint": 60 / 10,
+            "narrow_us_per_pair": 25 / 24,
+            "bound_us_per_standing_point": 60 / 8,
+            "freeze_phases_us_per_awake": 46 / 12,
+            "step_phase_us_per_awake": 120 / 12,
         })
 
     def test_heavy_only_difference_uses_the_world_cohort(self):
@@ -267,16 +296,32 @@ class SessionReading(unittest.TestCase):
             self.assertIn(str(folder), str(caught.exception))
 
     def test_load_refuses_missing_authority_or_wrong_pose_count(self):
-        """Python admission requires authority playback and one spawn pose per client."""
+        """Python admission requires authority playback and one spawn pose per client and per
+        scripted bot, the same population the server's own startup check refuses otherwise
+        (`ScriptedBotPoses::admit`, src/net/harness.rs). Each refused case breaks one rule."""
         path = self.root / "workload.json"
-        for workload in (WORKLOAD, WORKLOAD | {"clients": 1}, WORKLOAD | {"server_script": None},
-                         WORKLOAD | {"server_script": WORKLOAD["server_script"].replace("true", "false")}):
+        with_bots = WORKLOAD | {"bots": 3, "server_script": server_script(5)}
+        bare = dict(WORKLOAD)
+        del bare["bots"]
+        for workload in (WORKLOAD, with_bots, WORKLOAD | {"clients": 1}, WORKLOAD | {"server_script": None},
+                         WORKLOAD | {"server_script": WORKLOAD["server_script"].replace("true", "false")},
+                         WORKLOAD | {"bots": 1}, with_bots | {"bots": 2}, WORKLOAD | {"bots": -1, "server_script": server_script(1)},
+                         WORKLOAD | {"bots": True, "server_script": server_script(3)}, bare):
             path.write_text(json.dumps(workload))
-            if workload == WORKLOAD:
+            if workload in (WORKLOAD, with_bots):
                 self.assertEqual(drive_price.load(path), workload)
             else:
-                with self.assertRaises(drive_price.Invalid):
+                with self.assertRaises(drive_price.Invalid, msg=json.dumps(workload)):
                     drive_price.load(path)
+
+    def test_scripted_bots_reach_the_server_as_its_bot_lever_and_the_recorders_tanks(self):
+        """The server spawns the workload's bots from `OVERMATCH_BOT` and its recorder admits
+        `tanks`; both hold the bots, or the recorder waits for a tank that never stands."""
+        workload = WORKLOAD | {"bots": 3, "server_script": server_script(5)}
+        levers = drive_price.server_levers(workload, "fixture.ron")
+        self.assertEqual(levers["OVERMATCH_BOT"], "3")
+        self.assertEqual(json.loads(levers["OVERMATCH_LOADTEST"])["tanks"], 5)
+        self.assertEqual(drive_price.server_levers(WORKLOAD, "fixture.ron")["OVERMATCH_BOT"], "0")
 
 
 if __name__ == "__main__":

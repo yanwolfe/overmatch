@@ -217,6 +217,8 @@ pub(crate) struct Islands {
     largest_awake_pieces: u32,
     /// Of `with_awake_piece`, those that also hold a tank.
     with_tank: u32,
+    /// The awake pieces of the islands in `with_tank`.
+    awake_pieces_with_tank: u32,
 }
 
 /// Tanks that loose pieces hold up through their soft runs, each as of its latest awake step: a
@@ -977,6 +979,7 @@ impl ContactCensus<'_, '_> {
                 awake_islands.contains_key(&id) && tank_islands.insert(id)
             })
             .count() as u32;
+        row.islands.awake_pieces_with_tank = tank_islands.iter().map(|id| awake_islands[id]).sum();
         row.piece_lift = piece_lift;
 
         *self.workers = workers;
@@ -1205,6 +1208,50 @@ mod tests {
         assert_eq!(row.islands.with_awake_piece, 3, "a-b-c, d with the tank, e");
         assert_eq!(row.islands.largest_awake_pieces, 3);
         assert_eq!(row.islands.with_tank, 1);
+    }
+
+    /// The awake pieces a tank's island carries, which the capacity drives
+    /// (`scripts/aws/drive/`) read as the solver work tanks bring into rubble: every awake piece
+    /// whose island holds a tank, each once however many tanks share its island, and no free
+    /// piece. Two touching tanks share one island here, so summing per tank instead of per island
+    /// breaks it, as does counting every awake piece.
+    #[test]
+    fn awake_pieces_with_tank_counts_each_tank_islands_awake_pieces_once() {
+        let mut app = app(Vec3::ZERO);
+        ground(&mut app);
+        let tank = |app: &mut App, x: f32| {
+            app.world_mut()
+                .spawn((RigidBody::Dynamic, Tank, cube_at(x, 5.5)));
+        };
+        tank(&mut app, 10.0);
+        piece(&mut app, 10.0, 6.5);
+        piece(&mut app, 10.0, 7.5);
+        tank(&mut app, 20.0);
+        tank(&mut app, 21.0); // Touches the tank at 20: one island of two tanks.
+        for y in [6.5, 7.5, 8.5] {
+            piece(&mut app, 20.0, y);
+        }
+        tank(&mut app, 40.0); // A tank island with no piece.
+        piece(&mut app, 30.0, 5.5);
+        piece(&mut app, 50.0, 5.5);
+        piece(&mut app, 50.0, 6.5);
+        let row = step(&mut app, 4);
+
+        let world = app.world_mut();
+        let tank_islands: HashSet<u32> = world
+            .query_filtered::<&BodyIslandNode, With<Tank>>()
+            .iter(world)
+            .map(|island| island.island_id().0)
+            .collect();
+        let brute = world
+            .query_filtered::<(&BodyIslandNode, Has<Sleeping>), With<DebrisPiece>>()
+            .iter(world)
+            .filter(|(island, sleeping)| !sleeping && tank_islands.contains(&island.island_id().0))
+            .count() as u32;
+        assert_eq!(row.airborne.awake_pieces, 8, "every fixture piece is awake");
+        assert_eq!(row.islands.with_tank, 2);
+        assert_eq!(row.islands.awake_pieces_with_tank, brute);
+        assert_eq!(brute, 5, "two on the lone tank, three on the pair");
     }
 
     /// The piece record must carry the rest history the rest summary relies on: landing before

@@ -1,5 +1,10 @@
 //! The video game's destruction workload, game state only. `scripts/perf/collapse.sh --schedule`
-//! owns `OVERMATCH_LOADTEST`: JSON naming map instances and wall times after combat admission.
+//! owns `OVERMATCH_LOADTEST`: JSON naming map instances and times after combat admission, read on
+//! the recorder's tick clock: an event fires on the first recorder tick at or after its time
+//! ([`TickSpan::from_secs`]), so two runs fell a target on the same tick, and a server under its
+//! rate fells it later in wall time. The wall clock's phase
+//! against the tick grid is set by the catch-up after the start, and moved an event's tick
+//! between two runs (MEASURED, `.agents/scratch/capacity-lane-report.md`).
 //! Support-removal work is derived from each construction's own volume pools. The ordinary
 //! deposit, law, launch and replication paths perform the break; this is an instrument, not fire.
 
@@ -29,11 +34,12 @@ use crate::{
     },
     cost::{TickSample, Trace, stages::NamedCounts},
     scatter::MapInstance,
+    sim_tick::TickSpan,
     state::GameplaySet,
     tank::Tank,
 };
 
-const LEVER: &str = "OVERMATCH_LOADTEST";
+pub(super) const LEVER: &str = "OVERMATCH_LOADTEST";
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -50,7 +56,8 @@ struct Break {
 }
 
 impl Recipe {
-    fn parse(text: &str) -> Result<Self, LeverError> {
+    /// The recipe and each event's recorder tick, rounded up to the first at or after its time.
+    fn parse(text: &str) -> Result<(Self, Vec<TickSpan>), LeverError> {
         let invalid = || {
             LeverError::invalid(
                 LEVER,
@@ -78,13 +85,26 @@ impl Recipe {
         {
             return Err(invalid());
         }
-        Ok(recipe)
+        let ticks = (recipe.events.iter())
+            .map(|event| {
+                TickSpan::from_secs(event.at_s).map_err(|error| {
+                    LeverError::invalid(
+                        LEVER,
+                        text,
+                        format!("every at_s on the recorder's tick clock, but {error}"),
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((recipe, ticks))
     }
 }
 
 #[derive(Resource)]
 pub(super) struct Loadtest {
     recipe: Recipe,
+    /// Each event's recorder tick, in recipe order.
+    event_ticks: Vec<TickSpan>,
     state: RunState,
     pub(super) trace: Trace<MatchTick>,
 }
@@ -108,6 +128,8 @@ enum RunState {
         /// Checked targets retain recipe event order; IDs are resolved only at admission.
         targets: Vec<Vec<Target>>,
         next: usize,
+        /// Recorder ticks since the start; the start's own tick is zero.
+        tick: u32,
     },
 }
 
@@ -229,9 +251,10 @@ pub(super) fn install(app: &mut App) -> Result<(), LeverError> {
 }
 
 fn install_value(app: &mut App, text: &str) -> Result<(), LeverError> {
-    let recipe = Recipe::parse(text)?;
+    let (recipe, event_ticks) = Recipe::parse(text)?;
     app.insert_resource(Loadtest {
         recipe,
+        event_ticks,
         state: RunState::AwaitingAdmission,
         trace: Trace::default(),
     })
@@ -283,6 +306,7 @@ pub(super) fn start(
             started: Instant::now(),
             targets: std::mem::take(targets),
             next: 0,
+            tick: 0,
         };
         println!("loadtest {}", json!({"started": true, "recipe": recipe}));
     }
@@ -296,7 +320,12 @@ fn drive(
     record: Res<Record>,
     mut commands: Commands,
 ) {
-    let Loadtest { recipe, state, .. } = &mut *load;
+    let Loadtest {
+        recipe,
+        event_ticks,
+        state,
+        ..
+    } = &mut *load;
     if matches!(state, RunState::AwaitingAdmission) {
         // GameplaySet opens only after map admission: resolve operator IDs at its first tick.
         let mut targets = Vec::with_capacity(recipe.events.len());
@@ -355,13 +384,14 @@ fn drive(
         started,
         targets,
         next,
+        tick,
     } = state
     else {
         unreachable!("pending admission returns before event dispatch");
     };
     let elapsed = started.elapsed().as_secs_f64();
     while let Some(event) = recipe.events.get(*next) {
-        if elapsed < event.at_s {
+        if *tick < event_ticks[*next].raw() {
             break;
         }
         // File order defines the cross-owner effect order. Every event due now is queued before
@@ -385,10 +415,11 @@ fn drive(
         }
         println!(
             "loadtest {}",
-            json!({"event": next, "at_s": event.at_s, "actual_s": elapsed, "instances": event.instances})
+            json!({"event": next, "at_s": event.at_s, "row": *tick + 1, "actual_s": elapsed, "instances": event.instances})
         );
         *next += 1;
     }
+    *tick += 1;
 }
 
 #[cfg(test)]
@@ -456,6 +487,7 @@ mod tests {
             started: Instant::now(),
             targets: Vec::new(),
             next: 1,
+            tick: 0,
         };
         assert!(
             load.record(TickSample::idle(), counts(), contacts)
@@ -469,12 +501,61 @@ mod tests {
         assert!(sends.is_empty());
     }
 
+    /// Two drives of one workload fell a target on the same tick only if its time is read on the
+    /// recorder's tick clock: `scripts/aws/drive_price.py session-read` pairs drives tick by
+    /// tick and refuses a pair whose worlds differ. The wall clock here runs far ahead of the
+    /// ticks, as a start's catch-up leaves it behind them; reading it fires both events at once.
+    #[test]
+    fn events_fire_on_the_first_recorder_tick_at_or_after_their_time() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        // Fixture: one time inside the first tick and one on the second tick's start.
+        let dt = crate::sim_tick::SIM_STEP.dt_f64();
+        install_value(
+            &mut app,
+            &format!(
+                r#"{{"tanks":1,"events":[{{"at_s":{},"instances":["a"]}},{{"at_s":{},"instances":["b"]}}]}}"#,
+                0.3 * dt,
+                2.0 * dt
+            ),
+        )
+        .unwrap();
+        app.init_resource::<Record>();
+        app.world_mut().spawn(BattleState {
+            number: 1,
+            phase: BattlePhase::Combat {
+                ends_at: crate::sim_tick::SimTick::new(1000),
+                late_join: super::super::battle::LateJoin::Closed,
+            },
+        });
+        app.world_mut().resource_mut::<Loadtest>().state = RunState::Running {
+            started: Instant::now()
+                .checked_sub(std::time::Duration::from_secs(10))
+                .expect("a clock ten seconds into its epoch"),
+            targets: vec![Vec::new(), Vec::new()],
+            next: 0,
+            tick: 0,
+        };
+        let fired: Vec<usize> = (0..4)
+            .map(|_| {
+                app.world_mut().run_system_once(drive).unwrap();
+                let RunState::Running { next, .. } = app.world().resource::<Loadtest>().state
+                else {
+                    panic!("a running workload stays running");
+                };
+                next
+            })
+            .collect();
+        assert_eq!(fired, [0, 1, 2, 2]);
+    }
+
     /// Operators rely on an exact recipe: malformed timing, reused targets and unknown fields
-    /// must refuse instead of silently changing the requested concurrency.
+    /// must refuse instead of silently changing the requested concurrency, and a time the tick
+    /// clock cannot count is refused with the clock's own reason.
     #[test]
     fn recipes_refuse_ambiguous_or_malformed_workloads() {
         let good = r#"{"tanks":6,"events":[{"at_s":1,"instances":["a","b"]}]}"#;
-        assert_eq!(Recipe::parse(good).unwrap().events[0].instances.len(), 2);
+        assert_eq!(Recipe::parse(good).unwrap().0.events[0].instances.len(), 2);
         for bad in [
             good.replace("\"tanks\":6", "\"tanks\":0"),
             good.replace("\"at_s\":1", "\"at_s\":-1"),
@@ -483,6 +564,11 @@ mod tests {
         ] {
             assert!(Recipe::parse(&bad).is_err(), "{bad}");
         }
+        let horizon = Recipe::parse(&good.replace("\"at_s\":1", "\"at_s\":1e12"))
+            .unwrap_err()
+            .to_string();
+        let cause = TickSpan::from_secs(1e12).unwrap_err().to_string();
+        assert!(horizon.contains(&cause), "{horizon}");
     }
 
     /// The game's destruction instrument must wait for population and combat, then feed the

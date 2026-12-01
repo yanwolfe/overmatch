@@ -15,7 +15,7 @@
 //!
 //! | Variable / flag | Kind and default | Effect |
 //! |---|---|---|
-//! | `OVERMATCH_BOT` | count; off, bare = `1` | Server: that many ownerless circling, firing bot tanks. |
+//! | `OVERMATCH_BOT` | count; off | Server: that many ownerless bot tanks, circling and firing, or driven by a [`Script::server_drives`] script. |
 //! | `OVERMATCH_HARNESS` | path; off | The scripted session ([`Script`]). |
 //! | `OVERMATCH_SERVER_BIND` | IPv4; every interface | Server: bind the UDP socket to this address only. |
 //! | `OVERMATCH_SERVER_STATS_S` | positive seconds; unset is off | Server: one `server_stats {json}` line on stdout per period (`net::server_stats`). |
@@ -156,14 +156,17 @@ pub(crate) struct Script {
     pub(crate) fire_until: Option<u32>,
     /// The server's spawned tanks start at these points and turns instead of map points
     /// ([`SpawnPose`]): the link in lane `k` takes pose `k`, and each lane past the list stands
-    /// one lane step further about the last pose, so one pose serves any number of tanks.
+    /// one lane step further about the last pose, so one pose serves any number of tanks. Under
+    /// [`Self::server_drives`] the `OVERMATCH_BOT` bots take the last poses instead
+    /// ([`ScriptedBotPoses`]).
     pub(crate) spawn_poses: Vec<SpawnPose>,
-    /// The server plays `drive` and `aim` on every player's tank itself, in place of that link's
-    /// command ([`drive_from_server`]): tick `t`'s command is then a function of the tick count
-    /// and the server's own state, where a client's arrives when its link delivers it and holds a
-    /// speed it read some ticks late. Two runs of one script on one build then step one world;
-    /// a client-driven pair does not (`.agents/scratch/hosted-reprice-2026-11-30.md`). Wants a
-    /// pose per tank and a drive that never fires. Default false.
+    /// The server plays `drive` and `aim` on every tank itself ([`drive_from_server`]): on a
+    /// player's, in place of that link's command, and on each `OVERMATCH_BOT` bot, which has no
+    /// brain of its own. Tick `t`'s command is then a function of the tick count and the server's
+    /// own state, where a client's arrives when its link delivers it and holds a speed it read
+    /// some ticks late. Two runs of one script on one build then step
+    /// one world; a client-driven pair does not (`.agents/scratch/hosted-reprice-2026-11-30.md`).
+    /// Wants a pose per tank and a drive that never fires. Default false.
     pub(crate) server_drives: bool,
     /// [`Drive::Arc`]'s ticks at full throttle after the lead. This field, [`Self::arc_steer`] and
     /// [`Self::straight_ticks`] belong to their courses, not to the grammar: no script sets them.
@@ -584,8 +587,7 @@ const RUN_LEAD: u32 = crate::sim_tick::seconds(RUN_LEAD_S);
 /// to hit an exact point would prevent the next leg.
 const SHUTTLE_ARRIVAL_M: f32 = 1.0;
 /// Resolution: hysteresis margin, m, past the nearest return point before reversing a missed
-/// arrival. At the reach turn the hull still travels outward, so braking overrun and pose jitter
-/// can cross this margin.
+/// arrival.
 const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 
 /// A [`Drive::Shuttle`] hull's leg about `origin`, the hull's place at the lead's end.
@@ -593,6 +595,8 @@ const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 struct Shuttle {
     origin: Vec3,
     /// The return leg and the nearest the hull has come to `origin` on it, m; none on the way out.
+    /// Only a hull that has come back inside its reach can miss its arrival: at the reach turn it
+    /// still travels outward while it brakes, and that overrun keeps the return.
     returning: Option<f32>,
 }
 
@@ -922,11 +926,10 @@ impl SimulateInput {
             returning: None,
         });
         let away = at.distance(leg.origin);
+        let missed = |nearest: f32| nearest < reach_m && away > nearest + SHUTTLE_OVERSHOOT_M;
         leg.returning = match leg.returning {
             None => (away >= reach_m).then_some(away),
-            Some(nearest) if away <= SHUTTLE_ARRIVAL_M || away > nearest + SHUTTLE_OVERSHOOT_M => {
-                None
-            }
+            Some(nearest) if away <= SHUTTLE_ARRIVAL_M || missed(nearest) => None,
             Some(nearest) => Some(nearest.min(away)),
         };
     }
@@ -972,9 +975,15 @@ impl SimulateInput {
     }
 }
 
-/// The server's play of its script ([`Script::server_drives`]), after the input bridge has staged
-/// each link's command and before the Battle's hold. Tick zero reads the recorder's start; until
-/// then every player's tank is held, so no client's own script moves a tank while another still connects.
+/// The server's play of its script ([`Script::server_drives`]) on every tank, a player's and a
+/// bot's alike, after the input bridge has staged each link's command and before the Battle's
+/// hold. Tick zero reads the recorder's start; until then every tank is held, so no client's own
+/// script moves a tank while another still connects.
+///
+/// Serial: [`ServerDrive::driver`] hands each tank the next driver in first-seen order, a shared
+/// counter. The loop is bounded by the script's poses (60 in
+/// `scripts/aws/drive/`) at a few arithmetic steps per tank, on a harness-only system; a pooled
+/// dispatch is unpriced against it.
 fn drive_from_server(
     mut drive: ResMut<ServerDrive>,
     mut tick: Local<Option<u32>>,
@@ -987,7 +996,7 @@ fn drive_from_server(
             &mut TankCommand,
             &mut crate::command::ParsedTankCommand,
         ),
-        With<lightyear::prelude::ControlledBy>,
+        With<crate::tank::Tank>,
     >,
 ) {
     use crate::command::ParsedTankCommand;
@@ -1032,39 +1041,57 @@ impl ServerDrive {
     }
 }
 
-/// Installs [`drive_from_server`] when this server's script asks for it.
-pub(crate) fn install_server_drive(app: &mut App, bots: u32) {
-    if let Some(script) = script().filter(|script| script.server_drives) {
-        let recorder = app
-            .world()
+/// Installs [`drive_from_server`] and the bots' [`ScriptedBotPoses`] when this server's `script`
+/// asks for them.
+pub(crate) fn install_server_drive(app: &mut App, script: Option<&Script>, bots: u32) {
+    if let Some(script) = script.filter(|script| script.server_drives) {
+        let recorded_tanks = (app.world())
             .get_resource::<super::loadtest::Loadtest>()
-            .ok_or_else(|| {
-                LeverError::invalid(
-                    "OVERMATCH_LOADTEST",
-                    "unset",
-                    "set OVERMATCH_LOADTEST to a recorder recipe for a server_drives script",
-                )
-            })
+            .map(super::loadtest::Loadtest::tank_count);
+        let bot_poses = ScriptedBotPoses::admit(&script.spawn_poses, bots, recorded_tanks)
             .unwrap_or_else(refuse_start);
-        validate_server_population(script.spawn_poses.len(), bots, recorder.tank_count())
-            .unwrap_or_else(refuse_start);
+        app.insert_resource(bot_poses);
         mount_server_drive(app, script.clone());
     }
 }
 
-fn validate_server_population(
-    poses: usize,
-    bots: u32,
-    recorded_tanks: usize,
-) -> Result<(), LeverError> {
-    if bots != 0 || recorded_tanks != poses {
-        return Err(LeverError::invalid(
-            VARIABLE,
-            format!("{poses} poses, {bots} bots, recorder tanks {recorded_tanks}"),
-            "server_drives requires no bots and one pose per OVERMATCH_LOADTEST tank",
-        ));
+/// Where the server's `OVERMATCH_BOT` bots stand under a [`Script::server_drives`] script: the
+/// script's last poses, one per bot, after the clients' lanes, which take the first ones
+/// (`net::server`, `lane_pose`). Without it the bots circle from their own homes.
+#[derive(Resource, Debug)]
+pub(crate) struct ScriptedBotPoses(Vec<(Vec2, Quat)>);
+
+impl ScriptedBotPoses {
+    /// The only constructor: one pose per recorded tank, and at least one left to a client, as
+    /// combat opens only on a connected client.
+    fn admit(
+        poses: &[SpawnPose],
+        bots: u32,
+        recorded_tanks: Option<usize>,
+    ) -> Result<Self, LeverError> {
+        let recorded_tanks = recorded_tanks.ok_or(LeverError::ServerDriveUnrecorded)?;
+        let clients = (poses.len().checked_sub(bots as usize))
+            .filter(|&clients| clients > 0 && recorded_tanks == poses.len())
+            .ok_or_else(|| {
+                LeverError::invalid(
+                    VARIABLE,
+                    format!(
+                        "{} poses, {bots} bots, recorder tanks {recorded_tanks}",
+                        poses.len()
+                    ),
+                    format!(
+                        "one pose per {} tank and fewer {} bots than poses",
+                        super::loadtest::LEVER,
+                        super::server::BOT_LEVER
+                    ),
+                )
+            })?;
+        Ok(Self(pose_pairs(&poses[clients..])))
     }
-    Ok(())
+
+    pub(crate) fn poses(&self) -> &[(Vec2, Quat)] {
+        &self.0
+    }
 }
 
 fn mount_server_drive(app: &mut App, script: Script) {
@@ -1133,22 +1160,27 @@ pub(crate) fn simulate_watchdog(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LeverError {
     ScriptedPopulationChanged,
+    ServerDriveUnrecorded,
     NotUnicode {
         name: String,
     },
     Invalid {
         name: String,
         value: String,
-        expected: &'static str,
+        expected: std::borrow::Cow<'static, str>,
     },
 }
 
 impl LeverError {
-    pub(crate) fn invalid(name: &str, value: impl Into<String>, expected: &'static str) -> Self {
+    pub(crate) fn invalid(
+        name: &str,
+        value: impl Into<String>,
+        expected: impl Into<std::borrow::Cow<'static, str>>,
+    ) -> Self {
         Self::Invalid {
             name: name.into(),
             value: value.into(),
-            expected,
+            expected: expected.into(),
         }
     }
 }
@@ -1159,9 +1191,14 @@ impl std::fmt::Display for LeverError {
             Self::ScriptedPopulationChanged => {
                 write!(
                     f,
-                    "OVERMATCH_HARNESS: a scripted tank was replaced or an extra client joined; the run must be restarted"
+                    "{VARIABLE}: a scripted tank was replaced or an extra client joined; the run must be restarted"
                 )
             }
+            Self::ServerDriveUnrecorded => write!(
+                f,
+                "{} unset: expected a recorder recipe, which a {VARIABLE} server_drives script starts on",
+                super::loadtest::LEVER
+            ),
             Self::NotUnicode { name } => write!(f, "{name}: value must be UTF-8"),
             Self::Invalid {
                 name,
@@ -1436,13 +1473,14 @@ fn seeded_delay_ms(seed: u64, packet_index: u64, latency_ms: u64, jitter_ms: u64
 /// The server's spawn-point overrides ([`Script::spawn_poses`]), each a point and a turn, applied
 /// where players spawn (`net::server`, `lane_pose`); empty without a script or a pose.
 pub(crate) fn spawn_poses() -> Vec<(Vec2, Quat)> {
-    script().map_or_else(Vec::new, |script| {
-        script
-            .spawn_poses
-            .iter()
-            .map(|&SpawnPose { at, rot }| (at, rot))
-            .collect()
-    })
+    script().map_or_else(Vec::new, |script| pose_pairs(&script.spawn_poses))
+}
+
+fn pose_pairs(poses: &[SpawnPose]) -> Vec<(Vec2, Quat)> {
+    poses
+        .iter()
+        .map(|&SpawnPose { at, rot }| (at, rot))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1624,11 +1662,46 @@ mod tests {
         assert_eq!(at(run + 8, 5.0, 3.0 + 1.01 * overshoot, 0.0), (1.0, 0.0));
     }
 
+    /// ONCE THE REACH TURN IS COMMANDED, THE SHUTTLE STAYS IN REVERSE WHILE THE HULL BRAKES PAST
+    /// ITS REACH: a forward hull keeps travelling outward after the turn, and the hosted pricing
+    /// (`scripts/aws/drive/`) counts on one turn per leg. A mutant reading an overrun past the
+    /// hysteresis margin as a missed arrival drives outward again for a tick. Fixture reach and
+    /// places; the margin is the driver's.
+    #[test]
+    fn a_shuttle_braking_past_its_reach_keeps_its_return() {
+        let script = Script::parse(
+            "(server_drives: true, drive: Shuttle(reach_m: 20.0, hold_m_s: 4.0), \
+             spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])",
+        )
+        .unwrap();
+        let mut sim = SimulateInput::new(&script);
+        let mut throttle = |tick, along: f32| {
+            let mut command = TankCommand::default();
+            sim.turn(tick, Vec3::new(0.0, 0.0, -along));
+            sim.write(tick, false, &mut command);
+            command.throttle
+        };
+        let overshoot = super::SHUTTLE_OVERSHOOT_M;
+        assert_eq!(throttle(RUN_LEAD, 0.0), 1.0);
+        assert_eq!(throttle(RUN_LEAD + 1, 20.0), -1.0);
+        for (k, overrun) in [0.5, 1.5, 3.0, 3.2].into_iter().enumerate() {
+            let tick = RUN_LEAD + 2 + k as u32;
+            assert_eq!(
+                throttle(tick, 20.0 + overrun * overshoot),
+                -1.0,
+                "{overrun}"
+            );
+        }
+        // Back inside the reach, then home: the return closes.
+        assert_eq!(throttle(RUN_LEAD + 6, 19.0), -1.0);
+        assert_eq!(throttle(RUN_LEAD + 7, super::SHUTTLE_ARRIVAL_M), 1.0);
+    }
+
     use core::time::Duration;
 
     use lightyear::core::time::Instant;
 
-    use bevy::math::{Vec2, Vec3};
+    use bevy::math::{Quat, Vec2, Vec3};
 
     use super::{
         Aim, BurstSpec, Drive, FireInterval, RUN_LEAD, Script, ScriptTimeout,
@@ -1636,17 +1709,82 @@ mod tests {
     };
     use crate::command::{AimIntent, TankCommand};
 
-    /// Both server player and recorder must open on the same population. Refuse at startup a
-    /// pose count that differs from the recorder's.
+    /// The server's player and its recorder open on one population, a pose per tank, clients'
+    /// and scripted bots' together (`scripts/aws/drive_price.py` counts both), and combat opens
+    /// only on a client: refuse at startup a script with no recorder, a pose count off the
+    /// recorder's, or one that leaves no pose to a client, naming the levers to change.
     #[test]
-    fn server_player_population_matches_the_recorder_without_bots() {
-        assert!(super::validate_server_population(2, 0, 2).is_ok());
-        for (bots, recorded) in [(1, 2), (0, 1), (0, 3)] {
-            let error = super::validate_server_population(2, bots, recorded).unwrap_err();
-            assert!(error.to_string().contains("OVERMATCH_LOADTEST"));
+    fn server_population_is_a_pose_per_recorded_tank_with_one_left_to_a_client() {
+        use super::super::{loadtest::LEVER as LOADTEST, server::BOT_LEVER};
+        let pose = SpawnPose {
+            at: Vec2::ZERO,
+            rot: Quat::IDENTITY,
+        };
+        let poses = |count| vec![pose; count];
+        for (count, bots, recorded) in [(2, 0, 2), (2, 1, 2), (60, 58, 60)] {
+            let admitted = super::ScriptedBotPoses::admit(&poses(count), bots, Some(recorded));
+            assert_eq!(admitted.unwrap().poses().len(), bots as usize);
         }
+        for (count, bots, recorded) in [(2, 2, 2), (2, 3, 2), (2, 0, 1), (2, 0, 3), (60, 58, 58)] {
+            let error = super::ScriptedBotPoses::admit(&poses(count), bots, Some(recorded))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.starts_with(&format!("{}=", super::VARIABLE)),
+                "{error}"
+            );
+            assert!(
+                error.contains(LOADTEST) && error.contains(BOT_LEVER),
+                "{error}"
+            );
+        }
+        let unrecorded = super::ScriptedBotPoses::admit(&poses(2), 0, None).unwrap_err();
+        assert_eq!(unrecorded, super::LeverError::ServerDriveUnrecorded);
+        assert!(unrecorded.to_string().contains(LOADTEST), "{unrecorded}");
         let error = Script::parse("(drive: Shuttle(reach_m: 20, hold_m_s: 4))").unwrap_err();
         assert!(error.to_string().contains("server_drives"));
+    }
+
+    /// Bots circle unless a `server_drives` script stands them: [`super::ScriptedBotPoses`] exists
+    /// only under one. A mutant installing it for any script hands circling bots a script's poses.
+    #[test]
+    fn bots_take_script_poses_only_under_a_server_driven_script() {
+        let poses =
+            "spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (10, 0), rot: (0, 0, 0, 1))]";
+        for (text, scripted) in [
+            (None, false),
+            (Some(format!("(drive: Idle, {poses})")), false),
+            (
+                Some(format!("(server_drives: true, drive: Idle, {poses})")),
+                true,
+            ),
+        ] {
+            let script = text.map(|text| Script::parse(&text).unwrap());
+            let mut app = bevy::app::App::new();
+            super::super::loadtest::admitted_fixture(&mut app, 2);
+            super::install_server_drive(&mut app, script.as_ref(), 1);
+            let installed = app.world().contains_resource::<super::ScriptedBotPoses>();
+            assert_eq!(installed, scripted, "{script:?}");
+        }
+    }
+
+    /// [`super::ScriptedBotPoses`] takes the last poses. A mutant handing bots the first poses
+    /// spawns a bot on a client's tank.
+    #[test]
+    fn scripted_bots_take_the_last_poses_after_the_clients() {
+        let script = Script::parse(
+            "(server_drives: true, drive: Idle, spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), \
+             (at: (10, 0), rot: (0, 0, 0, 1)), (at: (20, 0), rot: (0, 1, 0, 0))])",
+        )
+        .unwrap();
+        let admit = |bots| super::ScriptedBotPoses::admit(&script.spawn_poses, bots, Some(3));
+        let bots = admit(2).unwrap();
+        assert_eq!(
+            bots.poses().iter().map(|(at, _)| *at).collect::<Vec<_>>(),
+            [Vec2::new(10.0, 0.0), Vec2::new(20.0, 0.0)]
+        );
+        assert!((bots.poses()[1].1 * Vec3::NEG_Z).distance(Vec3::Z) < 1e-6);
+        assert!(admit(0).unwrap().poses().is_empty());
     }
 
     /// Pricing keeps the initial lives: a replacement or extra link must refuse, while an
@@ -1670,38 +1808,40 @@ mod tests {
         world.despawn(first);
         let replacement = world.spawn_empty().id();
         let error = drive.driver(replacement).err().unwrap();
-        assert_eq!(
-            error.to_string(),
-            "OVERMATCH_HARNESS: a scripted tank was replaced or an extra client joined; the run must be restarted"
-        );
+        assert_eq!(error, super::LeverError::ScriptedPopulationChanged);
+        assert!(error.to_string().contains(super::VARIABLE), "{error}");
     }
 
-    /// A SERVER-DRIVEN SCRIPT OWNS EVERY PLAYER TANK'S COMMAND, FROM THE TICK ALL OF THEM STAND:
-    /// the hosted pricing (`scripts/aws/drive/`) pairs two runs tick by tick, which holds only
-    /// while no link's command reaches a tank and no tank moves before the last one stands. A
-    /// mutant that leaves the link's command in place, or counts ticks from the first tank, steps
-    /// a different world each run.
+    /// A SERVER-DRIVEN SCRIPT OWNS EVERY TANK'S COMMAND, A PLAYER'S AND A BOT'S ALIKE, FROM THE
+    /// TICK ALL OF THEM STAND: the hosted pricing (`scripts/aws/drive/`) pairs two runs tick by
+    /// tick, which holds only while no link's command and no bot brain reaches a tank and no tank
+    /// moves before the last one stands, and its scripted tanks count as players only if the script
+    /// drives them as it drives a player's. A mutant that leaves the link's command in place,
+    /// drives only linked tanks, or counts ticks from the first tank, steps a different world each
+    /// run.
     #[test]
-    fn a_server_driven_script_replaces_each_links_command_once_every_tank_stands() {
+    fn a_server_driven_script_replaces_every_tanks_command_once_every_tank_stands() {
         use crate::command::ParsedTankCommand;
         use bevy::prelude::*;
-        // FIXTURE: a link's own command, written where the input bridge writes it.
-        fn link_command(mut tanks: Query<(&mut TankCommand, &mut ParsedTankCommand)>) {
+        // FIXTURE: a link's own command, written where the input bridge writes it, and a bot's
+        // own, written by its brain; both after the parse.
+        fn own_command(mut tanks: Query<(&mut TankCommand, &mut ParsedTankCommand)>) {
             for (mut raw, mut parsed) in &mut tanks {
                 raw.throttle = -1.0;
                 *parsed = ParsedTankCommand::try_from(*raw).expect("a finite fixture command");
             }
         }
         let script = Script::parse(
-            "(server_drives: true, drive: Ram(throttle_s: 0.125, hold_m_s: Full),              spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (50, 0), rot: (0, 0, 0, 1))])",
+            "(server_drives: true, drive: Ram(throttle_s: 0.125, hold_m_s: Full), spawn_poses: \
+             [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (50, 0), rot: (0, 0, 0, 1)), (at: (100, 0), rot: (0, 0, 0, 1))])",
         )
         .unwrap();
         let mut app = App::new();
         super::mount_server_drive(&mut app, script);
-        super::super::loadtest::admitted_fixture(&mut app, 2);
+        super::super::loadtest::admitted_fixture(&mut app, 3);
         app.add_systems(
             FixedUpdate,
-            link_command.in_set(super::super::input_arrival::InputBridge),
+            own_command.in_set(super::super::input_arrival::InputBridge),
         );
         fn open_combat(mut battle: Query<&mut super::super::battle::BattleState>) {
             *battle.single_mut().unwrap() = super::super::battle::BattleState::combat_fixture();
@@ -1713,7 +1853,6 @@ mod tests {
         app.world_mut()
             .spawn(super::super::battle::BattleState::default());
         let tank = |app: &mut App| {
-            let owner = app.world_mut().spawn_empty().id();
             app.world_mut()
                 .spawn((
                     crate::tank::Tank,
@@ -1721,43 +1860,52 @@ mod tests {
                     ParsedTankCommand::hold(),
                     avian3d::prelude::LinearVelocity::ZERO,
                     avian3d::prelude::Position::default(),
-                    lightyear::prelude::ControlledBy {
-                        owner,
-                        lifetime: Default::default(),
-                    },
                 ))
                 .id()
         };
-        let first = tank(&mut app);
+        let linked_tank = |app: &mut App| {
+            let owner = app.world_mut().spawn_empty().id();
+            let tank = tank(app);
+            app.world_mut()
+                .entity_mut(tank)
+                .insert(lightyear::prelude::ControlledBy {
+                    owner,
+                    lifetime: Default::default(),
+                });
+            tank
+        };
+        // A bot stands before any client joins.
+        let bot = tank(&mut app);
+        let first = linked_tank(&mut app);
         // Longer than the lead: a count from the first tank would have it driving by now.
         for _ in 0..=RUN_LEAD {
             app.world_mut().run_schedule(FixedUpdate);
         }
-        let parsed = *app.world().get::<ParsedTankCommand>(first).unwrap();
-        assert!(parsed.held() && parsed.command().throttle == 0.0);
-        *app.world_mut()
-            .query::<&mut super::super::battle::BattleState>()
-            .single_mut(app.world_mut())
-            .unwrap() = super::super::battle::BattleState::default();
-        let second = tank(&mut app);
+        for tank in [bot, first] {
+            let parsed = *app.world().get::<ParsedTankCommand>(tank).unwrap();
+            assert!(parsed.held() && parsed.command().throttle == 0.0);
+        }
+        let second = linked_tank(&mut app);
         // The recorder counts admitted Tank roots. Controlled slots alone cannot open the script.
         app.world_mut()
             .entity_mut(second)
             .remove::<crate::tank::Tank>();
         for _ in 0..=RUN_LEAD {
             app.world_mut().run_schedule(FixedUpdate);
-            assert!(app.world().get::<ParsedTankCommand>(first).unwrap().held());
+            for tank in [bot, first] {
+                assert!(app.world().get::<ParsedTankCommand>(tank).unwrap().held());
+            }
         }
         app.world_mut().entity_mut(second).insert(crate::tank::Tank);
         for _ in 0..RUN_LEAD {
             app.world_mut().run_schedule(FixedUpdate);
-            for tank in [first, second] {
+            for tank in [bot, first, second] {
                 let parsed = *app.world().get::<ParsedTankCommand>(tank).unwrap();
                 assert!(!parsed.held() && parsed.command().throttle == 0.0);
             }
         }
         app.world_mut().run_schedule(FixedUpdate);
-        for tank in [first, second] {
+        for tank in [bot, first, second] {
             assert_eq!(app.world().get::<TankCommand>(tank).unwrap().throttle, 1.0);
         }
         for refused in [

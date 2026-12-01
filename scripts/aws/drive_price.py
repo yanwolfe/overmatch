@@ -13,9 +13,11 @@ workloads under `scripts/aws/drive/`, read from one server's `server_stats` line
     scripts/aws/drive_price.py session-read HOSTED WORKLOAD --pairs after:before --heavy-awake COUNT
     scripts/aws/drive_price.py pose scripts/perf/ram-house-face.json --speed-m-s 4.17 --runup-margin 4 --within-m-s 0.5
 
-A WORKLOAD is one JSON object (`load` owns the fields): how many scripted clients, the
-server's harness script (the drive, aim and tanks' spawn poses, one per lane),
-the `OVERMATCH_LOADTEST` events, and the seconds observed. The loadtest recorder is the instrument:
+A WORKLOAD is one JSON object (`load` owns the fields): how many scripted clients, how many
+scripted server-side tanks (`bots`: the server's own bots, driven by its script as it drives a
+client's tank), the server's harness script (the drive, aim and every tank's spawn pose, the
+clients' first), the `OVERMATCH_LOADTEST` events, whose `at_s` is on the recorder's tick clock
+(src/net/loadtest.rs), and the wall seconds observed. The loadtest recorder is the instrument:
 from its admitted start, shared with the server script, it prints a row per fixed tick, and its `targets` are
 the constructions the workload reads. A workload whose tanks do the breaking names its
 constructions in one event far past the observation (as `pile_park.py` does), so they
@@ -38,8 +40,9 @@ frame (outside the tick), loose pieces at each stats line, bytes queued per link
 and the process CPU per period. `GROUPS` sorts the stage names into the report's five rows; a stage
 it does not name is listed under its own name, never dropped.
 
-VALID means the run measured the workload it names: every stats period of the observation shows
-every client connected and sending, the tick rows are unbroken, and the named constructions lost
+VALID means the run measured the workload it names: every tick holds the clients' and the scripted
+tanks, every stats period of the observation shows every client connected and sending, the tick
+rows are unbroken, and the named constructions lost
 chunks when the workload drives through them and none when it does not. A slow server is a
 result, not an invalid run.
 """
@@ -100,24 +103,29 @@ def load(path: Path) -> dict:
         workload = json.loads(path.read_text())
     except (OSError, ValueError) as error:
         raise Invalid(f"{path}: {error}") from error
-    fields = {"what": str, "clients": int, "server_script": str,
+    fields = {"what": str, "clients": int, "bots": int, "server_script": str,
               "events": list, "expect_falls": bool, "observe_s": int}
     if not isinstance(workload, dict) or workload.keys() != fields.keys():
         raise Invalid(f"{path}: wants exactly the fields {sorted(fields)}")
     for name, kind in fields.items():
         if isinstance(workload[name], bool) != (kind is bool) or not isinstance(workload[name], kind):
             raise Invalid(f"{path}: `{name}` is not {kind}")
-    if workload["clients"] < 1 or workload["observe_s"] < 10 or not workload["events"]:
-        raise Invalid(f"{path}: wants a client, 10 s or more observed and an event")
+    if workload["clients"] < 1 or workload["bots"] < 0 or workload["observe_s"] < 10 or not workload["events"]:
+        raise Invalid(f"{path}: wants a client, no negative bots, 10 s or more observed and an event")
     poses = re.search(r"\bspawn_poses\s*:\s*\[(.*?)\]", workload["server_script"], re.S)
     if (not re.search(r"\bserver_drives\s*:\s*true\b", workload["server_script"])
-            or poses is None or len(re.findall(r"\bat\s*:", poses[1])) != workload["clients"]):
-        raise Invalid(f"{path}: server_script wants server_drives: true, one spawn pose per client")
+            or poses is None or len(re.findall(r"\bat\s*:", poses[1])) != tanks(workload)):
+        raise Invalid(f"{path}: server_script wants server_drives: true, one spawn pose per client and bot")
     return workload
 
 
+def tanks(workload: dict) -> int:
+    """The tanks in play: every client's and every scripted bot's."""
+    return workload["clients"] + workload["bots"]
+
+
 def recipe(workload: dict) -> dict:
-    return {"tanks": workload["clients"], "events": workload["events"]}
+    return {"tanks": tanks(workload), "events": workload["events"]}
 
 
 def targets(workload: dict) -> list[str]:
@@ -134,7 +142,7 @@ def server_levers(workload: dict, script_path: str) -> dict[str, str]:
     """The server's levers for the workload, beside its bind address; `script_path` is where the
     runner put `server_script`."""
     return {"OVERMATCH_LOADTEST": json.dumps(recipe(workload), separators=(",", ":")),
-            "OVERMATCH_BOT": "0", "OVERMATCH_SERVER_STATS_S": str(STATS_PERIOD_S),
+            "OVERMATCH_BOT": str(workload["bots"]), "OVERMATCH_SERVER_STATS_S": str(STATS_PERIOD_S),
             "OVERMATCH_HARNESS": script_path}
 
 
@@ -253,8 +261,8 @@ def analyse(text: str, workload: dict) -> dict:
 
     invalid = []
     population = sorted({tick["tanks"] for tick in ticks})
-    if population != [workload["clients"]]:
-        invalid.append(f"the tanks in play were {population}, not {workload['clients']} throughout")
+    if population != [tanks(workload)]:
+        invalid.append(f"the tanks in play were {population}, not {tanks(workload)} throughout")
     if any(point["clients"] != workload["clients"] or len(point["links"]) != workload["clients"]
            for point in series):
         invalid.append("a stats period without every client connected and sending")
@@ -283,8 +291,8 @@ def analyse(text: str, workload: dict) -> dict:
 
     return {
         "what": workload["what"], "valid": not invalid, "invalid": invalid,
-        "tanks": workload["clients"], "tanks_in_play": [population[0], population[-1]],
-        "clients": workload["clients"], "span_kernel_s": span,
+        "tanks": tanks(workload), "tanks_in_play": [population[0], population[-1]],
+        "clients": workload["clients"], "bots": workload["bots"], "span_kernel_s": span,
         "observe_s": observe_s, "ticks": len(ticks), "tick_hz": (len(ticks) - 1) / wall_s,
         "budget_us": budget_us, "mean_target_us": MEAN_TARGET_SHARE * budget_us,
         "tick_us": summary([tick["tick_us"] for tick in ticks]),
@@ -324,7 +332,8 @@ def render(result: dict, cores: dict | None = None) -> str:
     lines = [
         f"workload: {result['what']}",
         f"{'VALID' if result['valid'] else 'INVALID: ' + '; '.join(result['invalid'])}; {result['clients']} clients "
-        f"({result['tanks_in_play'][0]} to {result['tanks_in_play'][1]} tanks in play); "
+        f"and {result['bots']} scripted server tanks ({result['tanks_in_play'][0]} to {result['tanks_in_play'][1]} "
+        "tanks in play); "
         f"{result['ticks']} ticks over {result['observe_s']} s at {result['tick_hz']:.2f} Hz",
         f"tick ms, MEASURED: mean {ms(tick['mean'])} (target {ms(result['mean_target_us'])}), p50 {ms(tick['p50'])}, "
         f"p95 {ms(tick['p95'])}, p99 {ms(tick['p99'])}, max {ms(tick['max'])}; budget {ms(budget)}",

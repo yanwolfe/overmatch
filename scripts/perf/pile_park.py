@@ -19,7 +19,8 @@ scripted client (`net::harness`), whose tank is the only one:
           then has no demand (`Drive::Park`): it rams the house and parks in its rubble;
   flat    spawns on flat ground (--flat-pose, a patch of 20 cm relief over 40 m on the shipped
           heightmap) and never drives (`Drive::Idle`);
-  rubble  the flat run while the recorder fells `house_0001` at --fell-at-s: that house's rubble
+  rubble  the flat run while the recorder fells `house_0001` at --fell-at-s on its tick clock
+          (src/net/loadtest.rs): that house's rubble
           with no tank on it, which splits a pile run's excess between the pile and the tank.
 Each spawn is a horizontal point: the server sets the tank's height there as every spawn does
 (`terrain_grid::spawn_pos`), so a map change moves both.

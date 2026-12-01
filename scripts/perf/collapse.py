@@ -6,8 +6,8 @@ Targets are local, or an operator-started Edgegap IP:PORT with --deployment ID. 
 starting that deployment, pass each --print-server-env output line to session.sh's --env.
 The remote command reads logs only; it never deploys or stops a deployment.
 
-Schedule times are wall seconds after the server admits the requested tank count into
-combat. IDs are map instance IDs; one event breaks its IDs together. Targets must remain
+Schedule times are seconds on the recorder's tick clock (src/net/loadtest.rs) from the server's
+admission of the requested tank count into combat. IDs are map instance IDs; one event breaks its IDs together. Targets must remain
 untouched until their event. The game's normal construction laws receive work derived
 from each support's volume pool, including buried supports, then launch and replicate
 the unsupported matter. This instruments collapse, rather than projectile effectiveness.

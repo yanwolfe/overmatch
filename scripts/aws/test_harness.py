@@ -1127,7 +1127,9 @@ class Reading(unittest.TestCase):
 
 class Session(unittest.TestCase):
     def test_drive_and_session_entry_points_use_only_the_workloads_client_count(self):
-        """The workload schema has no bots field; both CLI paths must deliver zero bots."""
+        """A workload's scripted bots reach the server through its own levers
+        (`drive_price.server_levers`); `Settings.bots` is RUN's count of circling bots, which a
+        machine's server unit would start beside them, so both CLI paths must deliver zero there."""
         workload = HERE / "drive/house-and-hall.json"
         common = ["--server-type", "c7a.large", "--client-type", "c7a.large", "--workload", str(workload)]
         with tempfile.TemporaryDirectory() as tmp, \
@@ -1157,6 +1159,34 @@ class Session(unittest.TestCase):
             firsts = {(drives[i].out.parent.name, drives[i].arm.name) for i in range(0, len(drives), 3)}
             for workload, _ in workloads:
                 self.assertEqual({arm for w, arm in firsts if w == workload}, {"a", "b", "c"})
+
+
+class TickRecord(unittest.TestCase):
+    def test_kept_ticks_hold_each_seconds_targets_and_pieces_one_number_per_piece(self):
+        """The capacity curves (`scripts/aws/drive/`) read the kept `ticks.json.gz` alone: each
+        second's named constructions and loose-piece records ride with its tick rows, and a piece
+        keeps one number across seconds. Raw entity bits of twelve digits read as an account to
+        the scrub, which would merge two pieces under one mask; renumbering keeps them apart."""
+        wide, narrow = 123456789012, 4294967301  # Fixture: entity bits, one of twelve digits.
+
+        def line(second: int, pieces: list[int]) -> str:
+            load = {"elapsed_s": float(second), "ticks": [{"tick": second}],
+                    "targets": [{"id": "house_0001", "falls": second}],
+                    "pieces": {"thresholds": {"linear": 0.1}, "records": [{"piece": p, "born": second} for p in pieces],
+                               "episodes": [{"piece": pieces[0], "born": 0}], "lifecycle_outside_tick_us": 1.5}}
+            return f"[{100 + second:12.6f}] host server[1]: server_stats " + json.dumps({"loadtest": load})
+
+        journal = "\n".join([line(1, [wide, narrow]), line(2, [narrow, wide])]) + "\n"
+        text = harness.scrub(harness.tick_record(journal))
+        self.assertNotIn("<account>", text)
+        kept = json.loads(text)
+        self.assertEqual([second["targets"] for second in kept],
+                         [[{"id": "house_0001", "falls": 1}], [{"id": "house_0001", "falls": 2}]])
+        self.assertEqual([second["ticks"] for second in kept], [[{"tick": 1}], [{"tick": 2}]])
+        first, then = ([record["piece"] for record in second["pieces"]["records"]] for second in kept)
+        self.assertEqual(len(set(first)), 2)
+        self.assertEqual(first, then[::-1])
+        self.assertEqual(kept[1]["pieces"]["episodes"][0]["piece"], first[1])
 
 
 class SessionFailures(unittest.TestCase):
