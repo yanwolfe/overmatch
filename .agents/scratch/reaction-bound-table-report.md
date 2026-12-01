@@ -10,7 +10,8 @@ done its bonds' work. Brief: `.agents/scratch/reaction-bound-table/prompt.md`; d
 - **Points held by index** (`Located`, `Bounds::members`, `Bounds::budgeted`, `Bounds::places`;
   their docs say how). `account`, `deal`, `read_bounds` and `Bounds::returned` make no map
   lookup; `locate` makes one per prepared constraint once a step, on the pool, as main's did; the
-  naming calls and the per-point reader `Bounds::work` make one per point. Same law, same arithmetic, same order of every sum and every `min`.
+  naming calls and the per-point reader `Bounds::work` make one per point. Same law, same
+  arithmetic, same order of every sum and every `min`.
 - **Where the table is built: a decision against the brief's letter.** The brief puts the table in
   `locate`; it is built while naming instead, and `locate` keeps finding each read manifold's
   slot. A point's record is reached through its manifold at use, so no record position is copied:
@@ -22,12 +23,12 @@ done its bonds' work. Brief: `.agents/scratch/reaction-bound-table/prompt.md`; d
   (in `SolverSystems::PreSubstep`). `compliance::apply_laws` runs before `locate`, and
   `contact_transfer` only reads. `ConstraintGraph::clear` has no caller in the fork.
 - **Two budgets on one body**, and **the serial reasons**: the docs of `locate`, `account` and
-  `deal`. A body pressing several blocks holds a budget for each (`breakage::bounded::bound`).
+  `deal`.
 
 ## Fix rounds after the lenses
 
-- The serial reasons are stated per system, in the docs of `account` and `deal`. **`deal` is
-  bound by neither of `account`'s**; destruction-13 restored, narrowed to `deal`.
+- **`deal` is bound by neither of `account`'s serial reasons**; destruction-13 restored, narrowed
+  to `deal`.
 - **Naming after `locate`** panics (`Phase`). Checked: the one shipped namer,
   `breakage::bounded::bound_contacts`, runs before `PrepareContactConstraints` and `locate` after
   it; the guard tests' namer runs before the solver. No legitimate late namer exists.
@@ -123,14 +124,13 @@ dump and the comparison deleted afterwards.
 
 Mutants seen red, each against the test whose doc names it (`avian_ext::reaction_bound::tests`):
 
-- `each_group_and_budget_holds_the_points_its_writer_named`: a group's range counted from after
-  its points; a budget's range counted in the members' list; a budget's range counted from the
-  start.
-- `a_slot_the_graph_no_longer_holds_is_a_bug`: an unresolved slot read as no constraint.
-- `a_point_named_after_locate_is_a_bug`: `locate` setting its phase only once it has points.
-- `tests::avian_reaction_bound::a_point_read_in_no_budget_reads_no_work`: a point's share of
-  its budget's count given to its manifold's first record. `Bounds::read` registering nothing
-  survives this fixture: the budget's points grow the manifold over the points read alone.
+- `each_group_and_budget_holds_the_points_its_writer_named`.
+- `a_slot_the_graph_no_longer_holds_is_a_bug`.
+- `a_point_named_after_locate_is_a_bug`.
+- `tests::avian_reaction_bound::a_point_read_in_no_budget_reads_no_work`. `Bounds::read`
+  registering nothing survives this fixture, since the budget's points grow the manifold over the
+  points read alone; `a_bounded_point_returns_its_bound_over_the_step` kills it in its
+  `free = None` run, where `Bounds::record`'s `expect` panics.
 - A point in two groups taking the lesser bound in either order is already witnessed by
   `tests::avian_reaction_bound::a_point_in_two_groups_returns_the_lesser_deal`. No test is left
   behind for sameness.

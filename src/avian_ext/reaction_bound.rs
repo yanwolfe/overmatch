@@ -153,7 +153,7 @@ const PREPARED: &str =
 
 /// How far the step has come: its points are named, then [`locate`] finds their constraints,
 /// then [`account`] opens the first substep and [`deal`] deals it.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     #[default]
     Naming,
@@ -517,13 +517,15 @@ fn closing(constraint: &ContactConstraint, at: usize, bodies: &SolverBodies) -> 
 /// The budgets are walked on one thread. A body's budgets share its `limit_scratch` (a body
 /// pressing several blocks holds a budget for each, `breakage::bounded`), so a split is by body;
 /// and a call is small. In the junction rubble on the two-core host, a form of this module that
-/// found each point by lookup cost 1.16 to 1.31 ms of a 25.6 to 26.2 ms tick (MEASURED,
+/// found each point by lookup cost 1.16 to 1.31 ms (DERIVED from a 3.5 to 3.7 % share MEASURED
+/// by sampling) of a 25.6 to 26.2 ms tick (MEASURED by the recorder;
 /// `.agents/scratch/hosted-profile-32hz-2026-12-01.md`), which bounds this one (DERIVED): about
 /// 0.1 ms a call over its 13 calls a step, six substeps giving six of [`deal`] and seven of this
 /// (DERIVED). A call of this walks about 740 points against [`deal`]'s 4,882 group members
-/// (means there, MEASURED, `.agents/scratch/reaction-bound-table-report.md`), so it is under the
-/// mean: about 50 µs a core at most, split over two (DERIVED), the size of region the idle-core
-/// design gives as not paying for its wake there, 16 to 50 µs (DERIVED,
+/// (means in the junction rubble on the local drive, MEASURED,
+/// `.agents/scratch/reaction-bound-table-report.md`), so it is under the mean: about 50 µs a core
+/// at most, split over two (DERIVED), the size of region the idle-core design gives as not
+/// paying for its wake there, 16 to 50 µs (DERIVED,
 /// `.agents/scratch/idle-core-design-2026-12-01.md`).
 fn account(
     mut bounds: ResMut<Bounds>,
@@ -547,8 +549,8 @@ fn account(
         }
         Phase::Dealt => true,
         Phase::Naming | Phase::Opened => panic!(
-            "`account` runs after `locate`, and after `deal` from the step's first substep on: \
-             found {phase:?}"
+            "a step's first `account` follows `locate`, and each later one a `deal`: found \
+             {phase:?}"
         ),
     };
     for budget in budgets.iter() {
@@ -733,7 +735,8 @@ pub(crate) fn deal(
 }
 
 /// After the step's last solve: what the last substep and restitution applied
-/// ([`Bounds::returned`]).
+/// ([`Bounds::returned`]). One walk a step of the read manifolds' points, the walk [`deal`] makes
+/// twice a call (once in the step's first).
 fn read_bounds(mut bounds: ResMut<Bounds>, constraints: Res<ConstraintGraph>) {
     let Bounds {
         manifolds, points, ..
