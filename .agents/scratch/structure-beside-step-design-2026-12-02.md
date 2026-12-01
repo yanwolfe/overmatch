@@ -413,3 +413,50 @@ schedule.
   line is its only match in `src`.
 - **Profile: the seam "splits by body" (`in_shares`).** Superseded: the seam split's `claimed`
   units replaced it.
+
+---
+
+# After the second mind's review (decided; these override the text above)
+
+Verdict: measure first, then build B (the late-cause rule) with the changes below. Paths are under
+`src/construction/`.
+
+**The central claim holds, with one gap.** A placed owner's `Assessment::advance` reads
+`Live::structure`, `state`, `assessment`, loads, a zero spin (`breakage.rs::owner_motion`) and the
+step. Between launch and join its `Live` has four writers: `bounded::standing` (`gravity`) and
+`bounded::settle` (`work`), which `advance` never reads; `bounded::cut`, always queued
+(`RawDeposit::changed`); and deposits, always in `taken`. `crumble_landings` writes pieces only.
+The gap: A1's launch predicate is not main's. `run_laws` marks `support` fallen after `refactor`
+took the signature, so after a zero-blow deposit frees a group the signature term launches a check
+main never runs. Launch on `needs_tick()` alone.
+
+**The block cache** (landed after this design was written). `Arc::make_mut` empties both caches,
+but `keep` refills them within a tick, so only each tick's first factorization would go cold: 1 of
+3.5 at the fall, 1.1 to 1.2 ms (DERIVED, counts). Move both caches into the job's copy and back at
+the join: the seam reads neither (`Gravity` has its own) and hits are keyed by bits, so it stays
+exact. Under B the job can own the assessment uncopied behind a committed view.
+
+**Forecast (DERIVED).** Path 22.0 to 28.4 ms plus a join wait of max(0, J − η·I − sleep), with J
+10.5 to 13.4 ms warm, I 12.6 to 15.2 core-ms idle (recomputed), and η unmeasured. 22 to 29 ms
+holds only warm, with η above 0.75 and a job thread that yields within microseconds. The host
+kernel has `CONFIG_PREEMPT_LAZY` (MEASURED, batch): a wake-up displaces a user-space thread only
+at the next 1 ms tick (recalled, unverified), so expect 26 to 32 ms, and up to 33 cold. Only the
+cache was double counted. If the thread does not yield: A2 with lane A, exact, 24 to 33 ms.
+No reorder of the schedule overlaps the exclusive step.
+
+**A builder's brief must carry.**
+- `TaskPool::scope` runs the pool's executor on its caller (`bevy_tasks` 0.20.1,
+  `task_pool.rs`): the job never touches `ComputeTaskPool` (`Assessment::holes` does today).
+- `block_on` parks without ticking: add a claim flag (as `OptimizationJob::try_run` does).
+- A1 on a cause tick: join, take the caches, then run inline (a dropped task hides its panic).
+- B: drop failures already set live before `departure_loads`; name the outcome for a blow on a
+  cell a cut frees first.
+- Record queue-named owners explicitly; assert every pending result is joined each stage.
+
+**Count and measure first.** Count 1 beside each tick's `structure_us`, on both drives; the
+clone's bytes and time; on the host, a user-space spinner under each thread policy, taken with the
+re-price of the three changes.
+
+**The owner's question, reworded** (outcomes change too, not only timing): may a standing building
+decide what else breaks one tick (31 ms) after rubble or a round hits it? The hit's own marks land
+at once, and which pieces fall may differ.
