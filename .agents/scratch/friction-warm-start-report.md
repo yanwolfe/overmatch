@@ -120,6 +120,24 @@ and probes, not run: among them `headless_test::frozen_rubble::*`,
 park and wedge probes) and `headless_test::loose_pieces_priced_per_tick`. They read rubble and
 tracks under the changed warm start and are the place a moved observation would show.
 
+The scorecard (`scripts/track-scorecard`) was then run on `main`'s tip `101731de6` and on this
+lane merged with it (`9cb85b234`). Its three law checks that read resting friction under the belts
+come out the same on both (MEASURED):
+
+| Law check | `main` | this lane |
+|---|---|---|
+| 1. Holding on a slope | FAIL | FAIL |
+| 7. Kick passivity | pass | pass |
+| 8. Rubble reaction symmetry | pass | pass |
+
+The slope check fails on one row on both builds, and that row is identical: sand, 31.35° (above
+its 28.50° grip limit). The law's bound there is −0.58 m/s², so motion resistance exceeds the
+static excess, yet the check also requires downhill travel in the window, and the travel is
+0.0000 m. Every other slope row matches to the printed digit, except gravel above, whose creep
+speed differs in the fifth figure. The kick's half-second energy peaks are identical. The rubble
+reaction ratios are 0.9882, 0.99997 and 0.99998 on this lane, against 0.9904, 0.99990 and 0.99998
+on `main`, all symmetric. The slope failure is `main`'s and is left to its owner.
+
 ## Drive counts
 
 Base is the experiment's tip `a8db71631` run with no arm (main's tip with the counting code,
