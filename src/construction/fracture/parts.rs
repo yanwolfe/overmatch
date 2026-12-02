@@ -521,11 +521,10 @@ struct FactorPattern {
     /// front, ending in `prior` at `prior_ends`, as [`Fronts`] does.
     prior_ends: Vec<usize>,
     prior: Vec<(usize, usize)>,
-    /// Empty between calls, kept for their capacity: the pairs read, per node its live
-    /// neighbours, and one node's joined neighbours or each block's next place in `prior`.
+    /// Empty between calls, kept for their capacity: the pairs read, and per node its live
+    /// neighbours.
     read: Vec<(usize, usize)>,
     graph: Vec<Vec<usize>>,
-    scratch: Vec<usize>,
     #[cfg(test)]
     builds: usize,
 }
@@ -597,7 +596,6 @@ impl FactorPattern {
             prior_ends,
             prior,
             graph,
-            scratch,
             ..
         } = self;
         let Factor {
@@ -630,12 +628,11 @@ impl FactorPattern {
             fronts.blocks.extend_from_slice(&graph[a]);
             graph[a].clear();
             for &b in &fronts.blocks[start..] {
-                scratch.extend(graph[b].iter().copied().filter(|&c| c != a));
-                scratch.extend(fronts.blocks[start..].iter().copied().filter(|&c| c != b));
-                scratch.sort_unstable();
-                scratch.dedup();
-                std::mem::swap(&mut graph[b], scratch);
-                scratch.clear();
+                let joined = &mut graph[b];
+                joined.retain(|&c| c != a);
+                joined.extend(fronts.blocks[start..].iter().copied().filter(|&c| c != b));
+                joined.sort_unstable();
+                joined.dedup();
             }
             fronts.ends.push(fronts.blocks.len());
         }
@@ -654,26 +651,23 @@ impl FactorPattern {
         for &k in &fronts.blocks {
             prior_ends[k] += 1;
         }
-        let mut end = 0;
+        // Each count becomes its block's start in `prior`, then advances to its end as earlier
+        // blocks fill it in order.
+        let mut start = 0;
         for count in prior_ends.iter_mut() {
-            end += *count;
-            *count = end;
+            start += std::mem::replace(count, start);
         }
-        // Each block's next free place in `prior`, filled by earlier blocks first.
-        scratch.extend((0..order.len()).map(|k| k.checked_sub(1).map_or(0, |b| prior_ends[b])));
         prior.clear();
         prior.resize(fronts.blocks.len(), (0, 0));
         for b in 0..order.len() {
             for (place, &k) in fronts.of(b).iter().enumerate() {
-                prior[scratch[k]] = (b, place);
-                scratch[k] += 1;
+                prior[prior_ends[k]] = (b, place);
+                prior_ends[k] += 1;
             }
         }
-        scratch.clear();
+        // `refactor` zeroes both before assembly.
         let entries = 21 * order.len() + 36 * fronts.blocks.len();
-        lower.clear();
         lower.resize(entries, 0.0);
-        upper.clear();
         upper.resize(entries, 0.0);
     }
 
@@ -700,13 +694,13 @@ impl FactorPattern {
         let Factor {
             map,
             fronts,
-            lower: values,
-            upper: uppers,
+            lower,
+            upper,
             ..
         } = factor;
         let n = 6 * self.order.len();
-        values.fill(0.0);
-        uppers.fill(0.0);
+        lower.fill(0.0);
+        upper.fill(0.0);
         // Per coordinate: its stiffness's diagonal without friction, the scale a pivot is judged
         // against. Friction's non-symmetric term can lower a diagonal to zero or below, where
         // a relative test on it would pass a vanishing pivot.
@@ -735,11 +729,11 @@ impl FactorPattern {
                     if row == column {
                         for c in 0..6 {
                             let at = fronts.span(column + c).start;
-                            for (r, value) in values[at..at + 6 - c].iter_mut().enumerate() {
+                            for (r, value) in lower[at..at + 6 - c].iter_mut().enumerate() {
                                 *value += carried(c, c + r);
                             }
-                            for (r, upper) in uppers[at..at + 6 - c].iter_mut().enumerate() {
-                                *upper += carried(c + r, c);
+                            for (r, value) in upper[at..at + 6 - c].iter_mut().enumerate() {
+                                *value += carried(c + r, c);
                             }
                         }
                         continue;
@@ -750,12 +744,12 @@ impl FactorPattern {
                     for c in 0..6 {
                         let at = fronts.span(j + c).start + 6 - c + 6 * place;
                         if row > column {
-                            for (dof, value) in values[at..at + 6].iter_mut().enumerate() {
+                            for (dof, value) in lower[at..at + 6].iter_mut().enumerate() {
                                 *value += carried(c, dof);
                             }
                         } else {
-                            for (axis, upper) in uppers[at..at + 6].iter_mut().enumerate() {
-                                *upper += carried(axis, c);
+                            for (axis, value) in upper[at..at + 6].iter_mut().enumerate() {
+                                *value += carried(axis, c);
                             }
                         }
                     }
@@ -884,20 +878,22 @@ fn less(x: &mut [f64], s: &[f64], by: f64) {
 }
 
 impl Factor {
-    /// The factorization, and every mechanism it found if it failed; its edge stiffnesses as
-    /// [`FactorPattern::refactor`] takes them.
+    /// The factor, or the failed factorization and every mechanism it found, boxed as the rare
+    /// path; its edge stiffnesses as [`FactorPattern::refactor`] takes them.
     fn new(
         nodes: &[Node],
         edges: &[Edge],
         joints: &[usize],
         cache: &StiffnessCache,
         assembled: &mut Assembled,
-    ) -> (Self, Result<(), Vec<Mechanism>>) {
+    ) -> Result<Self, Box<(Self, Vec<Mechanism>)>> {
         count_factor(crate::cost::stages::Work::FactorNewCalls, 1);
         let mut factor = Self::default();
-        let outcome =
-            FactorPattern::default().refactor(&mut factor, nodes, edges, joints, cache, assembled);
-        (factor, outcome)
+        match FactorPattern::default().refactor(&mut factor, nodes, edges, joints, cache, assembled)
+        {
+            Ok(()) => Ok(factor),
+            Err(mechanisms) => Err(Box::new((factor, mechanisms))),
+        }
     }
 
     /// Per node, the free motion of the coordinate at `column` in a failed factorization: that
