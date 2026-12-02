@@ -37,7 +37,7 @@ a public seam and has no crate patch to retire.
 | [avian-ccd-sensors-swept-and-counted.md](avian-ccd-sensors-swept-and-counted.md) | avian3d 0.8.0 | bug fix | 7 | not sent; query ships, observer/thickness proposal compile-only |
 | [avian-ccd-decide-per-collider.md](avian-ccd-decide-per-collider.md) | avian3d 0.8.0 | bug fix | 15 | not sent; includes the small lazy-shape patch |
 | [avian-contact-manifold-split.md](avian-contact-manifold-split.md) | avian3d 0.8.0 | API gap | 61 | not sent |
-| [avian-friction-warm-start-turned-basis.md](avian-friction-warm-start-turned-basis.md) | avian3d 0.8.0 | bug fix | 49 | not sent; applies to the published crate, library compile check not run; the field's type changes |
+| [avian-friction-warm-start-turned-basis.md](avian-friction-warm-start-turned-basis.md) | avian3d 0.8.0 | bug fix | 47 | not sent; applies to the published crate, library compile check not run; the field's type changes |
 | [parry-normal-constraints-drop-deepest-contact.md](parry-normal-constraints-drop-deepest-contact.md) | parry3d 0.31.1 | bug fix | 8 | not sent; the fork applies its overlap clause alone |
 | [parry-support-face-first-four-corners.md](parry-support-face-first-four-corners.md) | parry3d 0.31.1 | bug fix | 231 | not sent; the field types change, a breaking change upstream |
 

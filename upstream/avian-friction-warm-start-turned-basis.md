@@ -32,8 +32,10 @@ it.
 
 Store the friction impulse in world space and re-express it along each step's own directions.
 Where the directions do not turn this is the old warm start, to rounding. The alternative, a
-tangent basis taken from the normal alone, also keeps the warm start valid while the normal holds
-still, but changes which direction the solver treats first; this fix leaves that choice alone.
+tangent basis taken from the normal alone, keeps the warm start valid while the normal holds still,
+but that basis still goes stale when the normal moves; a world-space impulse projects onto the new
+plane either way. 2D keeps its scalar, because the 2D tangent is the normal's perpendicular and no
+basis turns.
 
 Against the pristine crate (`a/` and `b/` are the crate root):
 
@@ -71,13 +73,15 @@ Against the pristine crate (`a/` and `b/` are the crate root):
          }
 --- a/src/dynamics/solver/contact/mod.rs
 +++ b/src/dynamics/solver/contact/mod.rs
-@@ -155,6 +155,15 @@
+@@ -155,6 +155,17 @@
          let mut points = Vec::with_capacity(manifold.points.len());
  
          for point in manifold.points.iter() {
-+            // The stored world-space friction impulse along this step's tangent directions.
 +            #[cfg(feature = "2d")]
 +            let warm_start_tangent_impulse = point.warm_start_tangent_impulse;
++            // The stored world-space friction impulse along this step's tangent directions. The
++            // two dot products invert `store_contact_impulses`' sum only for orthonormal
++            // directions, so for a unit `manifold.normal`.
 +            #[cfg(feature = "3d")]
 +            let warm_start_tangent_impulse = tangent_part::TangentImpulse::new(
 +                point.warm_start_tangent_impulse.dot(tangents[0]),
@@ -87,7 +91,7 @@ Against the pristine crate (`a/` and `b/` are the crate root):
              // Use fixed world-space anchors.
              // This improves rolling behavior for shapes like balls and capsules.
              let anchor1 = point.anchor1;
-@@ -180,7 +189,7 @@
+@@ -180,7 +191,7 @@
                      anchor1,
                      anchor2,
                      tangents,
@@ -98,7 +102,7 @@ Against the pristine crate (`a/` and `b/` are the crate root):
                  anchor2,
 --- a/src/dynamics/solver/plugin.rs
 +++ b/src/dynamics/solver/plugin.rs
-@@ -1074,14 +1074,30 @@
+@@ -1074,14 +1074,29 @@
                  );
              };
  
@@ -119,8 +123,7 @@ Against the pristine crate (`a/` and `b/` are the crate root):
 +                        .as_ref()
 +                        .map_or(default(), |part| part.impulse);
 +                }
-+                // The part's components are along this step's tangent directions; stored in
-+                // world space, the next step re-expresses them along its own.
++                // The part's components are along this step's tangent directions.
 +                #[cfg(feature = "3d")]
 +                {
 +                    contact.warm_start_tangent_impulse = constraint_point
@@ -135,15 +138,17 @@ Against the pristine crate (`a/` and `b/` are the crate root):
          }
 ```
 
-Every other use of the field stays correct for a world-space vector. `ContactManifold::match_contacts`
-copies it between points of one contact pair, whose collider order is fixed when the pair is
-created, so the vector keeps its meaning, including a match in swapped feature order. A normal that
-reverses within a pair keeps the tangent plane, and the projection returns the same impulse; the
-`Vec2` reversed its second component there. `ContactPoint::flip` and `flipped` negate it, which is
-the right remap for swapped bodies; negating both `Vec2` components was itself wrong for a
-velocity-derived basis, where swapping the bodies reverses the first direction and keeps the
-second. No code in the crate calls `flip`. The field changes type, so this is a breaking change for
-code that reads it.
+In 3D, every other use of the field stays correct for a world-space vector.
+`ContactManifold::match_contacts` copies it between points of one contact pair, whose collider
+order is fixed when the pair is created, so the vector keeps its meaning, including a match in
+swapped feature order. Its comment ("the entities are sorted in order of aabb.min.x, which could
+have changed even the two objects in contact are the same") is stale: the code fixes a pair's
+collider order when it creates the pair, and this fix relies on that. A normal that reverses within a pair keeps the tangent plane,
+and the projection returns the same impulse; the `Vec2` reversed its second component there.
+`ContactPoint::flip` and `flipped` negate it, which is the right remap for swapped bodies; negating
+both `Vec2` components was itself wrong for the first direction, which a swap reverses (it keeps
+the second). No code in the crate calls `flip`. The field changes type, so this is a breaking change
+for code that reads it.
 
 ## Witness
 

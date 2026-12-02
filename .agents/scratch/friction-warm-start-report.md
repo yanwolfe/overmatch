@@ -13,12 +13,12 @@ receives; `store_contact_impulses` writes `x·t₁ + y·t₂` from the constrain
 `tangent_directions()`; `ContactConstraint::generate` hands `ContactTangentPart::generate` the two
 dot products of that vector with the new step's directions. The field's role changed, not its name:
 no second field, no switch, no environment variable. 2D is untouched (its tangent follows the
-normal alone). 49 fork lines (13 contact types, 12 contact constraint, 24 solver plugin), tagged
+normal alone). 47 fork lines (11 contact types, 13 contact constraint, 23 solver plugin), tagged
 `OVERMATCH PATCH`; ledger section "Friction warm start in world space" in
 `vendor/avian3d-0.8.0-overmatch/OVERMATCH_PATCH.md`, placed after "Warm-start matching" and
 touching nothing else of the ledger. The ledger's and `upstream/README.md`'s fork-line totals (1209
 avian3d, 1415 in all) are left for the merge: another lane edits the same ledger; with this patch
-alone they become 1258 and 1464 (DERIVED: + 49). The README gains the draft's row and its census
+alone they become 1256 and 1462 (DERIVED: + 47). The README gains the draft's row and its census
 line (26 rows, 18 Avian, counted).
 
 Game side: two tests set the field and now set an in-plane world vector
@@ -72,7 +72,8 @@ impulse the same side receives".
   second component there, because the second direction is `(−n) × t₁`. This case is new here; the
   experiment did not name it.
 - `flip` and `flipped` negate the vector, the correct remap for swapped bodies; the `Vec2` negation
-  was wrong for the second direction, which a swap keeps (the experiment's finding). Nothing in the
+  was wrong for the first direction, which a swap reverses (it keeps the second, `(−n) × t₁`, whose
+  factors both reverse). Nothing in the
   crate or the game calls either (searched; `solid_ground`'s `TrackedContact::flipped` is parry's
   type).
 - A collider moved to another body (the game's `collider_rehome::drop_stale_pairs`) has its pairs

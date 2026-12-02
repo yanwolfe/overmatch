@@ -1087,8 +1087,7 @@ fn store_contact_impulses(
                         .as_ref()
                         .map_or(default(), |part| part.impulse);
                 }
-                // OVERMATCH PATCH: the part's components are along this step's tangent directions;
-                // stored in world space, the next step re-expresses them along its own.
+                // OVERMATCH PATCH: the part's components are along this step's tangent directions.
                 #[cfg(feature = "3d")]
                 {
                     contact.warm_start_tangent_impulse = constraint_point
