@@ -170,3 +170,8 @@ heightfield and on each other), the same recorded drives with and without this c
 - two vehicles driving through rubble for 600 s, three drives: awake pieces in the vehicles'
   islands fall by 42 %, 20 % and 18 %, and on the first the server's tick by about half (relative,
   one machine).
+
+Those readings came from the same arithmetic behind a switch. The diff above, in exactly this
+form, reproduces them on the first vehicle drive (336.6 against 194.3 awake pieces per tick in the
+vehicles' islands) and on the first felled-house drive (the pile asleep 13.25 s after the felling
+against 38.25 s; drift 5–15 s after it 0.35 mm/s against 7.81).
