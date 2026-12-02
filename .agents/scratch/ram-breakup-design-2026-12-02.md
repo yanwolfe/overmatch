@@ -370,3 +370,12 @@ By search summary only:
   "Design recommendations for masonry walls under concentrated vertical loads"
   (http://users.aspete.gr/asteris/Fulltext/8NAMC_055.pdf).
 - Salvage of mortared brick: NRC Canadian Building Digest 138; Thormark (2000).
+
+# The owner's answer (decided)
+
+Question 1: the village's brick houses use **cement-lime mortar**. The owner added that both
+mortars are references for realistic behaviour, and the game may move off them where that makes
+it better overall. A value moved off its reference is a `Taste` anchored to that reference.
+
+Question 3 (the counts K1–K4) is the coordinator's call: yes. They run after the seam correction
+and the friction warm-start fix land, so they read the world that ships.
