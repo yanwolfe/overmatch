@@ -15,11 +15,11 @@ dot products of that vector with the new step's directions. The field's role cha
 no second field, no switch, no environment variable. 2D is untouched (its tangent follows the
 normal alone). 47 fork lines (11 contact types, 13 contact constraint, 23 solver plugin), tagged
 `OVERMATCH PATCH`; ledger section "Friction warm start in world space" in
-`vendor/avian3d-0.8.0-overmatch/OVERMATCH_PATCH.md`, placed after "Warm-start matching" and
-touching nothing else of the ledger. The ledger's and `upstream/README.md`'s fork-line totals (1209
-avian3d, 1415 in all) are left for the merge: another lane edits the same ledger; with this patch
-alone they become 1256 and 1462 (DERIVED: + 47). The README gains the draft's row and its census
-line (26 rows, 18 Avian, counted).
+`vendor/avian3d-0.8.0-overmatch/OVERMATCH_PATCH.md`, placed after "Warm-start matching". With
+`main`'s chunking patch merged, the ledger's and `upstream/README.md`'s totals are 1270 avian3d
+fork lines (1192 in upstream files, 78 fork-only) and 1476 across the forks (MEASURED, `diff
+--minimal -ruN src/` against the published crate; `main` alone measures 1223, as its ledger says).
+The README gains the draft's row; its census is 27 rows, 19 targeting Avian (counted).
 
 Game side: two tests set the field and now set an in-plane world vector
 (`tests::avian_warm_start`, `tests::avian_compliant_contact`); `contact_transfer`'s module doc said

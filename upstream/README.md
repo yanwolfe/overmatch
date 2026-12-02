@@ -49,8 +49,8 @@ investigations live under `.agents/scratch/fork-moves-history-2026-11-16/`; they
 proposal queue. Obsolete proposals without a current source or patch-record consumer were removed.
 
 Current complete fork deltas, MEASURED again against the cached published archives with
-`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **1223**,
-bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1429**. The avian3d
+`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **1270**,
+bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1476**. The avian3d
 figure was measured again with the contact source; the bevy_pbr and lightyear_netcode figures are
 the last census's (their published archives were not at hand to measure again).
 The per-proposal rows above exclude game divergences and the diagnostic-only lines listed here.
