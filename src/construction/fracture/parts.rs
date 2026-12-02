@@ -707,19 +707,6 @@ impl FactorPattern {
         let n = 6 * self.order.len();
         values.fill(0.0);
         uppers.fill(0.0);
-        // Where row `i` sits among column `j`'s entries, `i ≥ j`.
-        let slot = |j: usize, i: usize| {
-            fronts.span(j).start
-                + if i / 6 == j / 6 {
-                    i - j
-                } else {
-                    let k = fronts
-                        .of(j / 6)
-                        .binary_search(&(i / 6))
-                        .expect("an edge's two free nodes share a front: the pattern holds it");
-                    6 - j % 6 + 6 * k + i % 6
-                }
-        };
         // Per coordinate: its stiffness's diagonal without friction, the scale a pivot is judged
         // against. Friction's non-symmetric term can lower a diagonal to zero or below, where
         // a relative test on it would pass a vanishing pivot.
@@ -735,23 +722,40 @@ impl FactorPattern {
                 )
             };
             for end in stiffness.probed() {
-                let base = map[node(end)].expect("a free node is ordered");
+                let column = map[node(end)].expect("a free node is ordered");
                 for axis in 0..6 {
-                    let column = base + axis;
-                    elastic[column] += stiffness.elastic(end, axis);
-                    for far in stiffness.probed() {
-                        let base = map[node(far)].expect("a free node is ordered");
-                        for dof in 0..6 {
-                            let value = stiffness.carried(end, axis, far, dof);
-                            // `K[row][column]`: below the diagonal `L`'s column, above it `U`'s
-                            // row; the pivot is both.
-                            let row = base + dof;
-                            let at = slot(row.min(column), row.max(column));
-                            if row >= column {
-                                values[at] += value;
+                    elastic[column + axis] += stiffness.elastic(end, axis);
+                }
+                for far in stiffness.probed() {
+                    let row = map[node(far)].expect("a free node is ordered");
+                    // `K[row + dof][column + axis]`, `carried(axis, dof)`, as runs of rows: below
+                    // the diagonal down `L`'s columns, above it across `U`'s rows, the pivots in
+                    // both. Each entry takes one value an edge.
+                    let carried = |axis, dof| stiffness.carried(end, axis, far, dof);
+                    if row == column {
+                        for c in 0..6 {
+                            let at = fronts.span(column + c).start;
+                            for (r, value) in values[at..at + 6 - c].iter_mut().enumerate() {
+                                *value += carried(c, c + r);
                             }
-                            if row <= column {
-                                uppers[at] += value;
+                            for (r, upper) in uppers[at..at + 6 - c].iter_mut().enumerate() {
+                                *upper += carried(c + r, c);
+                            }
+                        }
+                        continue;
+                    }
+                    let (j, i) = (row.min(column), row.max(column));
+                    let place = (fronts.of(j / 6).binary_search(&(i / 6)))
+                        .expect("an edge's two free nodes share a front: the pattern holds it");
+                    for c in 0..6 {
+                        let at = fronts.span(j + c).start + 6 - c + 6 * place;
+                        if row > column {
+                            for (dof, value) in values[at..at + 6].iter_mut().enumerate() {
+                                *value += carried(c, dof);
+                            }
+                        } else {
+                            for (axis, upper) in uppers[at..at + 6].iter_mut().enumerate() {
+                                *upper += carried(axis, c);
                             }
                         }
                     }
