@@ -934,3 +934,23 @@ unloading needs its own fact) and is where A's `StandIn`s retire.
 slope, bricks the ground cuts become ground: stubs up to knee height that a tank cannot push over,
 only shoot away. Yes? B hides a second choice, to be asked if B is ever built: a resting ruin with
 cracked seams keeps settling at no cost.
+
+# After the counts (decided; overrides the order above)
+
+The counts are in `.agents/scratch/landing-bearing-counts-2026-12-02.md`.
+
+- **A, the seat: not built.** C1 is no-go. The two drives read different cracks at every soil
+  stiffness, and resting shells with every joint whole still crack 168–1,156 joints at the base
+  ground against limits of 25–40 (MEASURED).
+- **B, the supported group: not built.** C3 is no-go: 442–518 joints fail as released, against
+  319–366 today (MEASURED).
+- **C, burial by hull: parked.** C4's count holds: 44–63 chunks per site, none above 0.57 m. It
+  still waits on the owner's answer about stubs and on the felling instrument's change.
+- **D, the blow inside a part: parked.** C2 lands on rows 2 and 4 of the outcome table.
+
+Why the whole design steps back: in the owner's case, a tank ramming a house wall at 15 km/h, the
+readings this design corrects are about 3 % of the joint events (DERIVED in the counts). Two
+thirds are the bounded breach cut at the hull. The single-chunk pieces come from landings on
+other moving pieces (44 %), from the tank driving into loose pieces as a rigid side (41 %) and
+from the breach cut (15 %). None of those laws is in this design. The next design pass is on the
+ram's own path.

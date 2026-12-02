@@ -23,7 +23,7 @@ Each patch takes one form, named in its section:
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1209 in all (MEASURED), 1131 in upstream files and 78 in the
+of `src/` against the published crate: 1223 in all (MEASURED), 1145 in upstream files and 78 in the
 fork-only `src/collision/narrow_phase/stationary_miss.rs`.
 
 Guards run as the game's own tests, each named in its patch's section.
@@ -834,9 +834,49 @@ root dependency retains Avian's default parallel feature. The bounded census rea
 color, never every constraint. Reset runs in `PhysicsStepSystems::First`.
 
 `src/net/ram.rs` forwards these game-owned counts to `src/cost.rs`'s unchanged serialized fields.
-The engine's solver, diagnostics and slice-dispatch helper are pristine: 0 fork lines (MEASURED).
-The dispatch-contract tripwire is in the game module. `src/net/ram/avian_tests.rs` retains the
-pass-count, reset, serial/parallel and overflow assertions.
+The engine's solver and diagnostics are pristine: 0 fork lines (MEASURED). The slice-dispatch
+helper's serial/parallel rule is upstream's; only its chunking is patched (below). The live guard
+is the source tripwire `cost_dispatch_matches_the_pinned_engine_rule` in
+`src/avian_ext/solver_cost.rs`, which reads the engine's floor and single-worker rule; the game
+side of the rule (`record`, `reset`) has no live witness.
+
+## Several chunks per thread (`src/utils.rs`): kept bug fix
+
+Subject: the game's server physics step on the two-core host, game state only.
+
+`utils::par_for_each` cut a parallel slice into one chunk per compute thread, equal by count. Its
+callers' items differ in cost: in the narrow phase a resting contact pair runs the full query and
+a still miss returns early (the game sets `recycle_distance` to zero, so no resting pair skips the
+query). The costly pairs can sit in one half of `ContactGraph::active_pairs`, and the thread
+holding that half runs on alone. On the hosted two-core allocation, in a fifth of a 300 s drive
+with two tanks working through rubble (1,920 of about 9,840 ticks), the upper half took 11.5 ms
+against the lower's 4.6 and the narrow phase 12.1 ms of wall (MEASURED,
+`.agents/scratch/hosted-profile-five-questions-2026-12-02.md`, section 1). That a large pile's
+freeze and thaw puts them there is INFERRED in the same source. The pair order cannot be changed
+from outside: each graph edge holds its pair's index.
+
+The patch cuts several equal chunks per thread, floored at `min_len`; the rule and its reasons are
+beside the code, the stealing they rest on in `async-executor` 1.14.0, `Runner::runnable`. The
+floor against the per-pair cost: `.agents/scratch/narrow-phase-chunks-report.md`.
+
+No caller's write depends on the chunking: every caller writes only its own item (a contact pair;
+a color's constraint list; a body; a constraint, whose bodies the graph coloring keeps disjoint
+within a color, the game's normal limiter and finite surfaces included), and the narrow phase's
+thread-local status bits are combined by OR and its counts by integer sums. The narrow phase's
+deferred commands (the game's belt hook removes `Sleeping` from a resting tank) apply in the order
+of the thread that ran each pair. Upstream's split did so too; with several chunks per thread, two
+such commands whose pairs share a half of the list but not a chunk can now apply in either order:
+two resting tanks in different sleeping islands, each belt-touched in one step. ADR-0037 does not
+bind there, because no client derives that state. Two local drives with and without the patch
+logged the same recorder rows, every non-timing field of every common tick (MEASURED, the report's
+"Same world").
+
+Kept: the chunking is inside an upstream function. 14 fork lines (MEASURED). No guard: every item
+is visited once at its index whatever the chunk size (`chunks_mut` and `par_chunk_map_mut`'s chunk
+index), and no caller reads the index. The chunk count is a cost choice, unpriced on the host; the
+post-merge hosted run settles it: the narrow phase's wall in the working-tank drive, and the
+solver's µs a constraint for colors of 256 or more constraints, which now run as smaller tasks.
+Local draft: `upstream/avian-par-for-each-chunks.md`.
 
 ## Finite moving surfaces
 
