@@ -8,9 +8,11 @@ All numbers are from this Mac (Apple silicon, aarch64), 2026-12-02.
 
 | part | commit | what | gate |
 |---|---|---|---|
-| 1 | `ba32359e7` | The pattern is kept by node block in flat buffers reused from build to build: the order, each block's front (`Fronts`, a CSR), and each block's earlier blocks with its place in their fronts (`prior`). The per-coordinate `Column` row lists and the `BTreeSet` graph are gone. The minimum-degree join runs on sorted vectors swapped with a scratch vector. Equality reads the free node pairs deduplicated. | green |
+| 1 | `ba32359e7` | The pattern is kept by node block in flat buffers reused from build to build: the order, each block's front (`Fronts`, a CSR), and each block's earlier blocks with its place in their fronts (`prior`). The per-coordinate `Column` row lists and the `BTreeSet` graph are gone. Equality reads the free node pairs deduplicated. | green |
 | 2 | `5e12b1d12` | A cached edge stiffness scatters as six-by-six runs: one front search per pair of free ends instead of one `slot` search per value. | green |
 | 3 | `1bd63fe5c` | The elimination runs by node block, left-looking, in place over runs of contiguous rows, with no scatter array or row index. | green, and the 1.3× gate passed (below) |
+| review, code | `85eaa233f` | `Factor::new` returns `main`'s shape with a boxed `Err`. The minimum-degree join edits each neighbour list in place, `prior` fills by advancing `prior_ends` from starts to ends, and no scratch list remains. `refactor`'s triangles keep their names. `through` compares the fronts and one bits vector. | green |
+| review, comments | this report's commit | The bit-identity rule is stated once, on `FactorPattern::eliminate`. The layout has one owner. Redundant comments are cut. | green |
 
 Every commit passed the same gates:
 - `cargo fmt --all --check`;
@@ -18,7 +20,9 @@ Every commit passed the same gates:
 - `check --no-default-features --bin overmatch-server`;
 - the targeted tests (`construction debris cost tests::doc_citations tests::flow_boundary`), 369 passed.
 
-`Factor::new` now returns `(Factor, Result<(), Vec<Mechanism>>)`. The reason: `Factor` grew from 56 to 128 bytes, and clippy's `result_large_err` refuses the old `Result<Factor, (Factor, Vec<Mechanism>)>`. `parts/kernel.rs` changes 2 lines and `parts/tests.rs` 30.
+`Factor::new` returns `Result<Factor, Box<(Factor, Vec<Mechanism>)>>`. The box is there because `Factor` grew from 56 to 128 bytes, past clippy's `result_large_err` bound; failure is the rare path. `parts/kernel.rs` changes 3 lines: the failed pair is unboxed. `parts/tests.rs` changes 3 lines for the box and rewrites `through`'s `FactorBits`.
+
+The kept test `a_kept_stiffness_answers_only_its_whole_argument` compares factors through `through`. `through` reads the same pattern and bits as before, now as the factor's `Fronts` and one vector of `lower`'s bits then `upper`'s. No expected value changed.
 
 ## The 1.3× gate: elimination speedup
 
@@ -65,15 +69,24 @@ One observation survives the noise only loosely. In the hall, the structure stag
 
 Every `solve` and `mode` result is also compared by bits.
 
-| run | factorizations | failed passes | solves | modes | differences |
-|---|---|---|---|---|---|
-| hall drive (`house-and-hall`) | 18,525 | 25 | 9,830 | 0 | 0 |
-| junction drive (`junction-and-house-rubble`, a house collapse) | 67,883 | 27 | 15,358 | 0 | 0 |
-| targeted tests (364) | all | all | all | 4 | 0 |
+MEASURED. The counts are each process's last counter line, printed at most once a second, so a run's final second may be missing from them:
 
-The recorder counts 12,199 hall attempts against the shadow's 18,525. The difference is the factorizations the recorder never sees: preload kernels and `Factor::new`.
+| run | code | factorizations | failed passes | solves | modes | differences |
+|---|---|---|---|---|---|---|
+| hall drive (`house-and-hall`) | `1bd63fe5c` | 18,525 | 25 | 9,830 | 0 | 0 |
+| hall drive | final tip | 18,523 | 25 | 9,830 | 0 | 0 |
+| junction drive (`junction-and-house-rubble`, a house collapse) | `1bd63fe5c` | 67,883 | 27 | 15,358 | 0 | 0 |
+| junction drive | final tip | 68,326 | 27 | 15,371 | 0 | 0 |
+| targeted tests (364) | `1bd63fe5c` | all | all | all | 4 | 0 |
+| targeted tests (364) | final tip | 35,117 | 762 | 13,065 | 4 | 0 |
 
-**Drives against main.** Every non-timing leaf of every tick row matches main's, and the factor work counts match on every tick:
+"Final tip" is `85eaa233f`'s code. The comments commit after it leaves the code unchanged.
+
+**Test counts.** The proof runs filter on `construction debris cost`: 364 tests. The gates add `tests::doc_citations` and `tests::flow_boundary`, five more, for 369.
+
+**Recorder counts.** The recorder counts 12,199 hall attempts against the shadow's 18,525. The recorder sees only factorizations inside a recorder scope. Inside one, every `refactor` counts an attempt (`FactorAttempts`), `Factor::new`'s included. The rest ran outside any scope, among them the design kernels each assessment builds once.
+
+**Drives against main.** These comparisons were run at `1bd63fe5c`. Every non-timing leaf of every tick row matches main's, and the factor work counts match on every tick (MEASURED):
 
 | run | ticks | differing |
 |---|---|---|
@@ -87,6 +100,8 @@ The recorder counts 12,199 hall attempts against the shadow's 18,525. The differ
 The first lane junction run differed in 19 of its first 66 ticks. The difference was in collider and broad-phase counts: tick 1 added 11 colliders, not 22, and one tank's belt sampled alone for three ticks. That is a client joining a tick late, before any wall is touched. Its factor counts matched on all 1,738 ticks, and the second run matched main on every leaf.
 
 ## Failed-pass classes
+
+MEASURED, the same counts at `1bd63fe5c` and at the final tip:
 
 | class | hall | junction | fixture |
 |---|---|---|---|
@@ -102,11 +117,11 @@ Holds by in-block position, hall and junction together:
 |---|---|---|---|---|---|---|
 | holds | 39 | 27 | 57 | 1 | 27 | 31 |
 
-The drives leave one class empty: `mode`. The existing tests reach it 4 times, all bit-equal, so no fixture was added.
+The drives leave one class empty: `mode`. The existing tests reach it 4 times, all bit-equal, so no fixture was added. All four reads are a first mechanism's: no earlier hold precedes the queried column.
 
 ## Mutants
 
-Each mutant was applied to the proof-patched tree and run through the targeted tests, single-threaded, with the proof's differences printed rather than raised. Each was then reverted.
+Each mutant was applied to the proof-patched tree at `1bd63fe5c`, run through the targeted tests single-threaded with the proof's differences printed rather than raised, then reverted. MEASURED:
 
 | mutant | targeted tests | proof |
 |---|---|---|
@@ -114,35 +129,43 @@ Each mutant was applied to the proof-patched tree and run through the targeted t
 | reciprocal pivot (`*= 1.0 / pivot`) | `a_kept_stiffness_answers_only_its_whole_argument` fails on `eliminate`'s finite-pivot assert | every factorization differs |
 | dot-then-subtract (`solve`'s back pass sums each row, then subtracts once) | all pass | 5,070 solve differences |
 
-**No test added.** Two mutants pass every kept test. Each breaks bits at rounding level, and nothing reads those bits once the lane lands:
-- **The structure solve runs only on the server.** No client derives it (ADR-0037), so its accumulation order binds nothing after this lane's one comparison.
-- **A held column's residual entries are a mechanism's**, about `MECHANISM` of the stiffness (DERIVED from the pivot test). Left unzeroed under a unit pivot, they move later columns by rounding. The only reader of a failed factor's values is `mode`, which neither drive reached.
+**Dot-then-subtract.** It changes each solve's rounding but keeps a fixed order, so results still repeat on every host and run. It would move this lane's comparison with `main` and nothing after it: the structure solve runs only on the server, and no client derives it (ADR-0037).
 
-A test asserting a held column's zeros would pin storage, not behaviour.
+**Unzeroed hold: a real gap no kept test witnesses.** "Modes equal" is vacuous: every `mode` read is a first mechanism's, so no read saw an earlier hold.
+
+The pivot test bounds only a held column's diagonal. A held row keeps its raw off-diagonals, friction's term in full. Later columns then take products of two raw residuals at the stiffness's own scale. `Factor::mode` of a later mechanism would move the held coordinate, so `Mechanism::carriers` could part other joints.
+
+The invariant no kept test witnesses: **a coordinate held in a failed factorization stays at zero in every later mechanism's free motion.** `Mechanism::carriers` relies on it. The lane zeroes the held column in both triangles before any later column reads it, as `main` does, and the proof confirms the bits.
+
+No test was added in this lane: the gap predates it (`main`'s tests miss the same mutant), and it is logged for later.
 
 ## Size
 
 | file | added | removed | net |
 |---|---|---|---|
-| `parts.rs` | +338 | −193 | +145 (1,940 → 2,085 lines) |
-| `parts/kernel.rs` | +2 | −2 | 0 |
-| `parts/tests.rs` | +20 | −10 | +10 |
+| `parts.rs` | +333 | −189 | +144 (1,940 → 2,084 lines) |
+| `parts/kernel.rs` | +2 | −1 | +1 |
+| `parts/tests.rs` | +16 | −9 | +7 |
 
-`parts.rs` changes 531 lines in all, against the design's 300 to 400. By part, that is 426, 60 and 157. Two pieces take more lines than the `BTreeSet` code they replace:
-- the minimum-degree join on sorted, swapped vectors;
-- the `prior` CSR built by counting.
+`parts.rs` changes 522 lines in all against `main`, where the design forecast 300 to 400. The minimum-degree join on sorted vectors and the `prior` CSR built by counting take more lines than the `BTreeSet` code they replace.
 
 ## What looked wrong in the design
 
-1. **"`parts/kernel.rs` … does not change."** It does, by 2 lines. The flat triangles and the two front vectors put `Factor` past clippy's large-`Err` bound.
+1. **"`parts/kernel.rs` … does not change."** It does, by 3 lines. The flat triangles and the two front vectors put `Factor` past clippy's large-`Err` bound, so the failed pair is boxed.
 2. **"The block form adds no entry but the diagonal block's unused triangle."** The packed columns (6 − c + 6f entries) store none of it. `entries` is unchanged, and the proof compares it.
 3. **"Committed separately so a part that fails its gate can be left out" does not hold for parts 1 and 2 alone.** Their column loop over the block layout is 2.9 to 3.1 times slower than main's (MEASURED, the bench table). Without part 3, parts 1 and 2 would have needed their own fast column loop before landing.
-4. **The size forecast of 300 to 400 changed lines.** It is 531.
+4. **The size forecast of 300 to 400 changed lines.** It is 522.
 
 The rest held:
 - every exactness condition of the second review;
-- the 1.8 to 2.5 times forecast;
-- `a - b * c` not fused on a host with a fused instruction: bits are equal on this Mac.
+- the 1.8 to 2.5 times forecast.
+
+**No fused multiply-add (DERIVED from source, not run on x86-64).** The factor, `solve` and `mode` use only `+ − × ÷` and comparisons, with:
+- no `mul_add`;
+- no reassociated reduction (`mode`'s `.sum()` is a sequential fold);
+- no contraction flag (`.cargo/config.toml` holds only aliases, and `Cargo.toml` sets no `rustflags`).
+
+Rust emits no contraction without such a flag, so the x86-64 host rounds every step as this Mac does. Bit equality there is derived, not measured.
 
 ## Unknowns
 
@@ -161,8 +184,7 @@ Kept in `/private/tmp/claude-502/-Users-Yan-github-yanwolfe-overmatch/13e20afd-7
 | file | what it holds |
 |---|---|
 | `proof/shadow.rs` | the proof module and the `#[ignore]` bench `elimination_bench` (`FACTOR_PROOF_BENCH=<dumps>`, `FACTOR_PROOF_DUMP=<dir>` to dump, `FACTOR_PROOF_SOFT=1` to print rather than panic) |
-| `proof/hooks.diff` | the hooks it needs in `parts.rs`, against `1bd63fe5c` |
+| `proof/hooks.diff` | the hooks it needs in `parts.rs`; it applies to the final tip by `patch` |
 | `dumps/` | the three fall-state graphs |
 | `bench-1.log` | the gate run |
 | `mutant-*.out` | the three mutant summaries |
-| `rows.py` | the tick-row comparison |

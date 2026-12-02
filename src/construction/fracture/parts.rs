@@ -451,8 +451,7 @@ impl Fronts {
 /// non-symmetric term (ASSUMED: a perturbation the order's pivots absorb). No regularization or
 /// invented support stands in for what slip removed.
 ///
-/// Block `k` is the `k`-th node eliminated, its six coordinates the columns `6 k..6 k + 6`; a
-/// column's entries are its pivot, then its rows ([`Fronts::rows`]), columns in order.
+/// Block `k` is the `k`-th node eliminated, its six coordinates the columns `6 k..6 k + 6`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Factor {
     /// Per node: its block's first column, `None` for a fixed node.
@@ -509,7 +508,7 @@ impl Mechanism {
 
 /// Sparse ordering depends only on which free nodes the edges join and the fixed-node set: a
 /// factorization of an equal pattern keeps the order, the fronts and the factor's buffers, and
-/// every refactor reassembles all coefficients. Its buffers are kept from build to build.
+/// every refactor reassembles all coefficients.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct FactorPattern {
     /// Each pair of free nodes an edge joins, the lesser first, ascending, once.
@@ -606,7 +605,6 @@ impl FactorPattern {
             ..
         } = factor;
         graph.resize_with(nodes.len(), Vec::new);
-        // Each list ascends: a node's lesser neighbours come from earlier pairs than its greater.
         for &(a, b) in pairs.iter() {
             graph[a].push(b);
             graph[b].push(a);
@@ -636,8 +634,7 @@ impl FactorPattern {
             }
             fronts.ends.push(fronts.blocks.len());
         }
-        // Each front as its blocks, ascending: all later than its own, as a front is eliminated
-        // after its node.
+        // A front is eliminated after its node, so its blocks are all later.
         for k in 0..order.len() {
             let range = fronts.range(k);
             let front = &mut fronts.blocks[range];
@@ -724,7 +721,7 @@ impl FactorPattern {
                     let row = map[node(far)].expect("a free node is ordered");
                     // `K[row + dof][column + axis]`, `carried(axis, dof)`, as runs of rows: below
                     // the diagonal down `L`'s columns, above it across `U`'s rows, the pivots in
-                    // both. Each entry takes one value an edge.
+                    // both.
                     let carried = |axis, dof| stiffness.carried(end, axis, far, dof);
                     if row == column {
                         for c in 0..6 {
@@ -770,10 +767,18 @@ impl FactorPattern {
     /// Eliminate `factor`'s assembled blocks in order, each pivot judged against its
     /// coordinate's `elastic` diagonal: its scalar operations, and every node with a coordinate
     /// that fell ([`Self::refactor`]). Left-looking by block: a block's six columns take each
-    /// earlier block's whose front holds it, then their own in turn, over runs of contiguous rows.
-    /// Each entry still takes its earlier columns in ascending order, one rounded multiply and
-    /// one rounded subtract each, then its pivot's division, so the factor is the
-    /// column-by-column elimination's to the bit.
+    /// earlier block's whose front holds it, then their own in turn, over runs of contiguous rows,
+    /// so a block waits on every block in its `prior`. Blocks with no `prior` chain between them
+    /// are independent and run serially here: splitting them is candidate B of
+    /// `.agents/scratch/hall-fall-spike-design-2026-12-02.md`, unmeasured at the fall.
+    ///
+    /// Each entry is its edges' stiffnesses added in edge order onto zero, less each earlier
+    /// column's product in ascending column order, one rounded multiply then one rounded
+    /// subtract, then divided by its pivot, never multiplied by the reciprocal; [`Factor::solve`]
+    /// and [`Factor::mode`] take each coordinate's rows in ascending order into one accumulator.
+    /// Nothing is fused or reassociated, so a factorization depends on its assembled stiffness
+    /// alone, on any host and any run: a drive's recorder rows repeat tick for tick, the
+    /// comparison a change to this solve is checked by.
     fn eliminate(&self, factor: &mut Factor, elastic: &[f64]) -> (u64, Vec<Mechanism>) {
         let Factor {
             fronts,
@@ -869,8 +874,7 @@ impl FactorPattern {
     }
 }
 
-/// `x − s · by`, entry by entry: one rounded multiply, then one rounded subtract. IEEE
-/// multiplication commutes, so `U`'s `l · u` takes this order too.
+/// `x − s · by`, entry by entry.
 fn less(x: &mut [f64], s: &[f64], by: f64) {
     for (x, &s) in x.iter_mut().zip(s) {
         *x -= s * by;
@@ -953,7 +957,6 @@ impl Factor {
                 x[i] -= l * x[j];
             }
         }
-        // Each coordinate accumulates its rows in ascending order, one rounded step at a time.
         for j in (0..n).rev() {
             let span = self.fronts.span(j);
             for (i, &u) in self.fronts.rows(j).zip(&self.upper[span.clone()]).skip(1) {
