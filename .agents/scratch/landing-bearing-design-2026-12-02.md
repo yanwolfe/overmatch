@@ -853,3 +853,84 @@ Nothing waits on the measurement lane. Inside this design:
 - Step 2 waits on C1 and C3.
 - Step 3's form waits on C2; its build waits on that design pass and on step 2.
 - Step 1 waits on the owner's answer and on C4.
+
+# After the second mind's review (decided; these override the text above)
+
+Verdict by part: **A build with changes; B not yet; C build with changes; D not yet** (C2 is the
+right count for D). A and B are two changes, not one, and the felling instrument changes first.
+Order: the instrument, C, a hosted baseline again, A, B's count, B, D.
+
+**A, the seat: a builder's brief must carry**
+
+1. The truth holds for the total wrench on the group only. A per-side wrench is solver output
+   wherever support is redundant: name that `StandIn`.
+2. Moments come from the group's own `ContactConstraintPoint::anchor1` / `anchor2`, with one pose
+   (the step's start, body frame) for the wrench, the candidate points and the gaps.
+3. The gap is `-ContactPoint::penetration`.
+4. The tangential tractions' lever is subtracted before the pressure solve: two separate 3×3 solves
+   cannot close six components on an uneven seat.
+5. Compliances add (`softness + l/E`); `1/softness` is never formed.
+6. Newton with an exact line search on the bed's potential; point and line seats solved in their
+   own range; a wrench no push-only bed can carry gets a stated outcome, not a panic on rounding.
+7. `J/dt` and `closing × step` let the physics step choose a blow's engaged set: label it `StandIn`,
+   and give `a_landing_cracks_alike_at_any_physics_step` an uneven seat.
+8. Spreading a blow over n chunks multiplies the summed Hertz peak by n^(2/5) (DERIVED, P ∝
+   m^(3/5)): the brief says this is meant.
+9. A plate-test slope is Winkler's proper input. It is held as the labelled Bekker triple; the
+   track print and the seat each derive from it.
+
+**B, the supported group: why not yet.** The form is right: with presses as sources, `loads_of` and
+`accelerating_frame` cancel gravity exactly. But the owner's law then judges the seat every tick,
+unpaid. Where the seat is the solver's (two sides, a piece on a piece, every stub after C), cracks
+that today wait for a landing's energy become free. A landing that takes spin needs it in
+`chunk_loads` and the kernels too. B waits on a count of what the moving owner's law would crack
+per tick at rest with the support as a source.
+
+**C, burial by hull: a builder's brief must carry**
+
+- The instrument first: `felling::supports` crushes every buried chunk, so after C it deposits
+  19–34 % more (DERIVED: 35/187, 51/151) and removes the course under the shell, which then lands
+  from up to a chunk's height. Play keeps the stubs.
+- `solid_ground`'s buried test is called on the placed hull rather than refactored.
+- `Site::Level` changes too: every fixture's buried set moves.
+- The 1 mm is rounding's or `LOOSE_GAP_M`'s, not a push-out speed's.
+
+**Claims above found wrong**
+
+- `initial_separation` is `-penetration - (anchor2 - anchor1)·normal`; the anchors differ by the
+  two centres of mass.
+- "As its data row is labelled": `PrintResponse::softness_mm_per_kpa` is a bare `f32`, a secant at
+  110.946 kPa (DERIVED, `ground_types.rs`), zero on concrete, with an eye-tuning slider.
+- `GroundField::ground_at` carries no softness.
+- "Always has a solution" needs one normal, no friction lever and one pose.
+- Section 4.6, "never judge the same force": `touches()` hands the landing the presses too.
+- "A toppling wall still breaks up" does not follow. On a conforming seat the affine pressure
+  equals a uniform slab's momentum distribution, so the field is near zero (DERIVED: two affine
+  functions, same three moments). The gap rule conforms a landing face within 0.106 m (DERIVED:
+  the MEASURED 3.4 m/s × 1/32 s). The counts must show what the wall does under the bed.
+- Stubs are not only a look: `bounded::cell` returns `None` for a buried cell, so a hull meets
+  chunks 0.39–0.53 m tall (MEASURED, measurements Table 2.1) as rigid.
+
+**What the counts as stated cannot decide**
+
+- C1 line 1 is vacuous if the drives' wrenches agree and uninformative if not; the resultant
+  already differed 0.15 % (MEASURED, diagnosis 2.5).
+- C1 line 2, on whole joints, restates the uniform counterfactual (0–20, MEASURED). As-landed
+  shells read 6–869 under it (MEASURED) and have no go line.
+- C1 line 3 pins a third of an earlier run.
+- C3's line is true by the law's definition of opening and replays one tick after release only.
+- C4's 1 m gates nothing.
+- Every record is an instrument-felled shell on soil (other pieces carry 4–12 %, MEASURED).
+- Missing, and added to the counting lane: centres of pressure against the candidate hull; the
+  as-landed shells and the toppling wall under the bed; the owner's law replayed over resting and
+  multi-side records; what the hull test newly gives the ground per site.
+
+**The simplest alternative considered.** Compliant terrain contact in the solver, through
+`avian_ext::compliance`, with the same slope. The solver's points are then the bed, pose and law
+agree, and most of A's conditions vanish. It loses now (every piece contact changes; soil's
+unloading needs its own fact) and is where A's `StandIn`s retire.
+
+**The owner's question, reworded** (the subject was right, but it asked about looks only): on a
+slope, bricks the ground cuts become ground: stubs up to knee height that a tank cannot push over,
+only shoot away. Yes? B hides a second choice, to be asked if B is ever built: a resting ruin with
+cracked seams keeps settling at no cost.
