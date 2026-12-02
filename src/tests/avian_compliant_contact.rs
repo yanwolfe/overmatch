@@ -42,9 +42,10 @@ fn hand_over(
             for (point, compression) in manifold.points.iter_mut().skip(1).zip(FREE) {
                 point.penetration = compression - LAW.rest;
                 if cached.0 {
-                    // Fixture: impulses large against the step's (N·s).
+                    // Fixture: impulses large against the step's (N·s), the friction in the
+                    // slab's plane.
                     point.warm_start_normal_impulse = 5.0;
-                    point.warm_start_tangent_impulse = Vec2::new(2.0, -2.0);
+                    point.warm_start_tangent_impulse = Vec3::new(2.0, 0.0, -2.0);
                 }
             }
             handed.0 = true;
@@ -124,7 +125,7 @@ fn a_compliant_point_whose_spring_is_free_bears_nothing() {
                 point.warm_start_normal_impulse,
                 point.warm_start_tangent_impulse
             ),
-            (0.0, 0.0, Vec2::ZERO),
+            (0.0, 0.0, Vec3::ZERO),
             "a point {} m deep bore load",
             point.penetration
         );

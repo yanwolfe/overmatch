@@ -725,13 +725,18 @@ pub struct ContactPoint {
     #[cfg(feature = "2d")]
     #[doc(alias = "warm_start_friction_impulse")]
     pub warm_start_tangent_impulse: f32,
-    /// The frictional impulse used to warm start the contact solver.
+    // OVERMATCH PATCH: world space, where upstream keeps two components along the step's tangent
+    // directions.
+    /// The frictional impulse used to warm start the contact solver, in world space: the impulse
+    /// the second body receives, the first receiving its negative.
     ///
     /// This corresponds to the clamped accumulated impulse from the last substep
-    /// of the previous time step.
+    /// of the previous time step. It is stored as a world-space vector rather than as
+    /// components along the step's tangent directions, because those directions follow the
+    /// bodies' relative velocity and turn from one step to the next.
     #[cfg(feature = "3d")]
     #[doc(alias = "warm_start_friction_impulse")]
-    pub warm_start_tangent_impulse: Vec2,
+    pub warm_start_tangent_impulse: Vector,
     /// The contact feature ID on the first shape. This indicates the ID of
     /// the vertex, edge, or face of the contact, if one can be determined.
     pub feature_id1: PackedFeatureId,
@@ -760,7 +765,7 @@ impl ContactPoint {
             #[cfg(feature = "2d")]
             warm_start_tangent_impulse: 0.0,
             #[cfg(feature = "3d")]
-            warm_start_tangent_impulse: Vec2::ZERO,
+            warm_start_tangent_impulse: Vector::ZERO, // OVERMATCH PATCH
             feature_id1: PackedFeatureId::UNKNOWN,
             feature_id2: PackedFeatureId::UNKNOWN,
         }

@@ -192,6 +192,16 @@ impl ContactConstraint {
         let mut points = Vec::with_capacity(manifold.points.len());
 
         for point in manifold.points.iter() {
+            // OVERMATCH PATCH: the stored world-space friction impulse along this step's tangent
+            // directions.
+            #[cfg(feature = "2d")]
+            let warm_start_tangent_impulse = point.warm_start_tangent_impulse;
+            #[cfg(feature = "3d")]
+            let warm_start_tangent_impulse = tangent_part::TangentImpulse::new(
+                point.warm_start_tangent_impulse.dot(tangents[0]),
+                point.warm_start_tangent_impulse.dot(tangents[1]),
+            );
+
             // Use fixed world-space anchors.
             // This improves rolling behavior for shapes like balls and capsules.
             let anchor1 = point.anchor1;
@@ -217,7 +227,7 @@ impl ContactConstraint {
                     anchor1,
                     anchor2,
                     tangents,
-                    warm_start_enabled.then_some(point.warm_start_tangent_impulse),
+                    warm_start_enabled.then_some(warm_start_tangent_impulse),
                 )),
                 anchor1,
                 anchor2,

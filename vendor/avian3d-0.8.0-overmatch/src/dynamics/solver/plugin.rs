@@ -1074,14 +1074,30 @@ fn store_contact_impulses(
                 );
             };
 
+            #[cfg(feature = "3d")]
+            let tangents = constraint.tangent_directions(); // OVERMATCH PATCH
             for (contact, constraint_point) in
                 manifold.points.iter_mut().zip(constraint.points.iter())
             {
                 contact.warm_start_normal_impulse = constraint_point.normal_part.impulse;
-                contact.warm_start_tangent_impulse = constraint_point
-                    .tangent_part
-                    .as_ref()
-                    .map_or(default(), |part| part.impulse);
+                #[cfg(feature = "2d")]
+                {
+                    contact.warm_start_tangent_impulse = constraint_point
+                        .tangent_part
+                        .as_ref()
+                        .map_or(default(), |part| part.impulse);
+                }
+                // OVERMATCH PATCH: the part's components are along this step's tangent directions;
+                // stored in world space, the next step re-expresses them along its own.
+                #[cfg(feature = "3d")]
+                {
+                    contact.warm_start_tangent_impulse = constraint_point
+                        .tangent_part
+                        .as_ref()
+                        .map_or(default(), |part| {
+                            part.impulse.x * tangents[0] + part.impulse.y * tangents[1]
+                        });
+                }
                 contact.normal_impulse = constraint_point.normal_part.total_impulse;
             }
         }

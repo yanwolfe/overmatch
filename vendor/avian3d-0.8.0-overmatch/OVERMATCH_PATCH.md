@@ -456,6 +456,45 @@ Guards: `src/tests/avian_warm_start.rs` checks engine identity rejection and fir
 game ranking within a manifold, and the shipped composition's known-ID pair ranking in either
 old-manifold order. The sphere witness asserts both generated IDs are known.
 
+## Friction warm start in world space (`src/collision/contact_types/mod.rs`, `src/dynamics/solver/contact/mod.rs`, `src/dynamics/solver/plugin.rs`): kept
+
+Subject: the game's server physics, contacts between bodies (loose rubble at rest), game state only.
+
+In 3D a contact constraint's first tangent direction is its bodies' relative linear velocity in
+the contact plane (`compute_tangent_directions`), the second its cross product with the normal.
+Upstream stores a point's friction impulse as its two components along that step's directions
+(`ContactPoint::warm_start_tangent_impulse: Vec2`) and re-applies them along the next step's. At
+rest the relative velocity is solver noise, so the directions turn by any angle between steps and
+the warm start pushes the right amount the wrong way. The fork stores the impulse in world space:
+the field is a `Vector`, the impulse the second body receives; `store_contact_impulses` writes
+`x·t₁ + y·t₂` from the constraint's `tangent_directions()`, and `ContactConstraint::generate`
+re-expresses it along the new directions by two dot products. Where the directions hold, this is
+upstream's warm start to rounding. The friction law is untouched: the 3D tangent impulse is clamped
+to a circle, so the directions matter only to the warm start, and upstream's choice of them stays.
+
+Every other reader and writer stays right with a world vector. `ContactPoint::new` zeroes it.
+Upstream's `ContactManifold::match_contacts` and the game's `ContactMatcher`
+(`avian_ext::contact_match::match_pair`) copy it between points of one `ContactPair`, whose
+collider order is fixed at the pair's creation, so the vector keeps its meaning; a match in swapped
+feature or anchor order is within the same pair and copies it unchanged; a match across manifolds
+of different normals now re-expresses it in the new plane. A normal that reverses within a pair
+keeps the tangent plane, and the projection returns the same impulse, where the `Vec2` reversed
+its second component. `ContactPoint::flip` and `flipped` negate it, which is the remap for swapped
+bodies (negating both `Vec2` components was wrong for the second direction, which a swap keeps);
+nothing calls them. Pruning (upstream's and the fork's bearing-first selection) runs before
+matching, on points still cold; the game's `reduce_contacts` only drops points. Solver-side
+readers keep the step's basis: `ContactTangentPart::impulse`, the surface adapters' warm start, the
+game's contact transfer and the landing law that reads it.
+
+Kept as an upstream bug fix: the impulse is written inside an upstream system and read inside
+constraint generation, and no hook reaches either. The field changes type, a breaking change for
+code that reads it. 49 fork lines (MEASURED: 13 in contact types, 12 in the contact constraint, 24
+in the solver plugin). Guard: `src/tests/avian_warm_start.rs`,
+`friction_warm_start_survives_a_turned_tangent_basis`. Evidence:
+`.agents/scratch/contact-continuity-experiment-2026-12-02.md` (arm F) and
+`.agents/scratch/friction-warm-start-report.md`. Record:
+`upstream/avian-friction-warm-start-turned-basis.md`.
+
 ## Stationary non-touching pair cache (`src/collision/narrow_phase/stationary_miss.rs`, `src/collision/narrow_phase/system_param.rs`, `src/collision/contact_types/mod.rs`, `src/collision/diagnostics.rs`): module
 
 Subject: the game's server physics, contacts between bodies, game state only.
