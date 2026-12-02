@@ -49,8 +49,8 @@ fn record(graph: Res<ConstraintGraph>, mut visits: ResMut<ContactVisits>) {
     // Resolution: Avian 0.8.0's contact-pass floor (`solver/plugin.rs`), chosen by the engine for
     // dispatch overhead. The root dependency keeps Avian's default `parallel` feature enabled.
     // No data dependency keeps a color on one thread: its constraints share no body. On the
-    // two-core host the split bought nothing: 3.6-4.2 us per constraint against 3.1-3.8 with every
-    // color on the calling thread (MEASURED 2026-11-29,
+    // two-core host the split into one chunk per thread bought nothing: 3.6-4.2 us per constraint
+    // against 3.1-3.8 with every color on the calling thread (MEASURED 2026-11-29,
     // `.agents/scratch/second-core-2026-11-29.md`).
     const PARALLEL_FLOOR: usize = 64;
     let workers = ComputeTaskPool::get().thread_num();

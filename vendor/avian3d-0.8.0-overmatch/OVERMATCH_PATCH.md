@@ -23,7 +23,7 @@ Each patch takes one form, named in its section:
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1209 in all (MEASURED), 1131 in upstream files and 78 in the
+of `src/` against the published crate: 1223 in all (MEASURED), 1145 in upstream files and 78 in the
 fork-only `src/collision/narrow_phase/stationary_miss.rs`.
 
 Guards run as the game's own tests, each named in its patch's section.
@@ -809,9 +809,44 @@ root dependency retains Avian's default parallel feature. The bounded census rea
 color, never every constraint. Reset runs in `PhysicsStepSystems::First`.
 
 `src/net/ram.rs` forwards these game-owned counts to `src/cost.rs`'s unchanged serialized fields.
-The engine's solver, diagnostics and slice-dispatch helper are pristine: 0 fork lines (MEASURED).
-The dispatch-contract tripwire is in the game module. `src/net/ram/avian_tests.rs` retains the
+The engine's solver and diagnostics are pristine: 0 fork lines (MEASURED). The slice-dispatch
+helper's serial/parallel rule is upstream's; only its chunking is patched (below). The
+dispatch-contract tripwire is in the game module. `src/net/ram/avian_tests.rs` retains the
 pass-count, reset, serial/parallel and overflow assertions.
+
+## Several chunks per thread (`src/utils.rs`): kept bug fix
+
+Subject: the game's server physics step on the two-core host, game state only.
+
+`utils::par_for_each` cut a parallel slice into one chunk per compute thread, equal by count. Its
+callers' items differ in cost: in the narrow phase a resting contact pair runs the full query and
+a still miss returns early. After a large pile freezes and thaws, the costly pairs sit in one half
+of `ContactGraph::active_pairs`, and the thread holding that half runs on alone. On the hosted two-core
+allocation, in a third of a 300 s drive with two tanks working through rubble, the upper half took
+11.5 ms against the lower's 4.6 and the narrow phase 12.1 ms of wall (MEASURED,
+`.agents/scratch/hosted-profile-five-questions-2026-12-02.md`, section 1). The pair order cannot be
+changed from outside: each graph edge holds its pair's index.
+
+The patch cuts the slice into equal chunks, the same number per thread up to rounding: one, or as
+many as keep a chunk at least `min_len` items. The pool's runners take tasks from a shared queue
+and steal from each other (`async-executor` 1.14.0, `Runner::runnable`), so a runner that finishes
+early takes the next chunk and the tail is one chunk. The serial/parallel rule (`thread_num() == 1
+|| slice.len() < min_len`) is unchanged; `avian_ext::solver_cost` mirrors it. The chunk floor and
+its reason against the per-pair cost: `.agents/scratch/narrow-phase-chunks-report.md`.
+
+No result depends on the chunking: every caller writes only its own item (a contact pair; a
+color's constraint list; a body; a constraint, whose bodies the graph coloring keeps disjoint
+within a color, the game's normal limiter and finite surfaces included), and the narrow phase's
+thread-local status bits are combined by OR and its counts by integer sums. The narrow phase's
+deferred commands (the game's belt hook removes `Sleeping` from a resting tank) apply in the order
+of the thread that ran each pair, as before the patch, which made that thread vary less often.
+Two local drives with and without the patch logged the same recorder rows, every non-timing field
+of every common tick (MEASURED, the report's "Same world").
+
+Kept: the chunking is inside an upstream function. 14 fork lines (MEASURED). No guard: every item
+is visited once at its index whatever the chunk size (`chunks_mut` and `par_chunk_map_mut`'s chunk
+index), no caller reads the index, and the chunk count is a cost choice priced on the host. Local
+draft: `upstream/avian-par-for-each-chunks.md`.
 
 ## Finite moving surfaces
 

@@ -124,6 +124,9 @@ where
 ///
 /// The `ComputeTaskPool` is used if parallelism is enabled.
 ///
+/// OVERMATCH PATCH: a parallel slice is cut into equal chunks, the same number for each compute
+/// thread up to rounding: one, or as many as keep a chunk at least `min_len` items.
+///
 /// # Example
 ///
 /// ```ignore
@@ -151,7 +154,16 @@ where
         });
     } else {
         // TODO: Is there a better approach than `par_chunk_map_mut`?
-        let chunk_size_ = (slice.len() / task_pool_.thread_num()).max(1);
+        // OVERMATCH PATCH: items differ in cost (a resting contact pair runs the full query, a
+        // still miss returns early), so with one chunk per thread one thread could run on alone.
+        // The pool's runners take tasks from a shared queue and steal from each other: with
+        // several chunks per thread an idle runner takes the next, and the tail is one chunk.
+        // Equal counts per thread keep uniform work even. A slice the caller finds worth a split
+        // is worth a task, so `min_len` items also bound a chunk from below.
+        let threads = task_pool_.thread_num();
+        let per_thread = (slice.len() / (threads * min_len.max(1))).max(1);
+        // Nonzero for an empty slice, which reaches here only with a `min_len` of zero.
+        let chunk_size_ = slice.len().div_ceil(threads * per_thread).max(1);
         bevy::tasks::ParallelSliceMut::par_chunk_map_mut(
             &mut slice,
             task_pool_,
