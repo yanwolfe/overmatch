@@ -2,8 +2,7 @@
 //! (`vendor/avian3d-0.8.0-overmatch/OVERMATCH_PATCH.md`, "Warm-start matching"), and for the
 //! friction warm start kept in world space (the same ledger, "Friction warm start in world space").
 //! Game state only: the server's contacts between bodies. The server relies on warm starts
-//! following the closest admissible contact, within a manifold and across the pair, and on the
-//! friction a point re-applies being the impulse it was solved for. Drafts:
+//! following the closest admissible contact, within a manifold and across the pair. Drafts:
 //! `upstream/avian-unknown-contact-feature-identity.md`,
 //! `upstream/avian-nearest-warm-start-contact.md` and
 //! `upstream/avian-friction-warm-start-turned-basis.md`.
@@ -179,21 +178,19 @@ fn known_feature_identity_keeps_upstreams_first_match() {
     assert_eq!(next.points[0].warm_start_normal_impulse, 5.0);
 }
 
-/// The fixture's one constraint at one moment of a step: its first tangent direction and, per point
-/// (feature ids), the friction impulse its tangent part holds in world space and the warm start
-/// its manifold point stores.
+/// The fixture's one constraint at one moment of a step: its normal, its first tangent direction
+/// and, per point (feature ids), the friction impulse its tangent part holds in world space and the
+/// warm start its manifold point stores.
 #[derive(Clone, Debug)]
 struct Friction {
+    normal: Vec3,
     tangent: Vec3,
     points: Vec<([u32; 2], Vec3, Vec3)>,
 }
 
-/// The last step's friction before its substeps (the warm start) and after the solver stored it.
+/// The last step's friction before its substeps: its warm start.
 #[derive(Resource, Default)]
-struct Steps {
-    warm: Option<Friction>,
-    end: Option<Friction>,
-}
+struct WarmStart(Option<Friction>);
 
 fn friction(constraints: &ConstraintGraph, contacts: &ContactGraph) -> Friction {
     let mut all = (constraints.colors.iter()).flat_map(|color| &color.contact_constraints);
@@ -218,6 +215,7 @@ fn friction(constraints: &ConstraintGraph, contacts: &ContactGraph) -> Friction 
         })
         .collect();
     Friction {
+        normal: constraint.normal,
         tangent: t1,
         points,
     }
@@ -226,29 +224,19 @@ fn friction(constraints: &ConstraintGraph, contacts: &ContactGraph) -> Friction 
 fn at_warm_start(
     constraints: Res<ConstraintGraph>,
     contacts: Res<ContactGraph>,
-    mut steps: ResMut<Steps>,
+    mut warm: ResMut<WarmStart>,
 ) {
-    steps.warm = Some(friction(&constraints, &contacts));
-}
-
-fn at_end(
-    constraints: Res<ConstraintGraph>,
-    contacts: Res<ContactGraph>,
-    mut steps: ResMut<Steps>,
-) {
-    steps.end = Some(friction(&constraints, &contacts));
+    warm.0 = Some(friction(&constraints, &contacts));
 }
 
 /// A point's friction warm start re-applies the world-space impulse it ended the last step with,
-/// whatever the tangent directions do between steps. Avian takes a step's first tangent direction
-/// from the bodies' relative velocity, which at rest is solver noise and turns by any angle from
-/// step to step; components kept along one step's directions and re-applied along the next push
-/// the right amount the wrong way, and resting rubble creeps. Who relies on it: resting rubble's
-/// sleep (Avian's, judged by `avian_ext::rest_test`) and its freeze (`debris::freeze`). Fixture: a
-/// box held by static friction on a slab under gravity tilted along X, its velocity set along X
-/// for one step and along Z for the next, a quarter turn of the first direction. Fails if the
-/// point stores two components (upstream 0.8.0 re-applies them along Z), if the warm start does
-/// not re-express the stored impulse along the new directions, or if the matcher drops it.
+/// whatever the tangent directions do between steps, carried onto the new contact plane. Who
+/// relies on it: resting rubble's sleep (Avian's, judged by `avian_ext::rest_test`) and its freeze
+/// (`debris::freeze`). Fixture: a box held by static friction on a slab under gravity tilted along
+/// X, its velocity set along X+Z for one step and along X−Z for the next, a quarter turn of the
+/// first direction with the held impulse on both directions of each step. Fails if the warm start
+/// re-applies components along the turned directions (upstream 0.8.0), if the point stores its
+/// components padded into a vector, or if the matcher drops the impulse.
 #[test]
 fn friction_warm_start_survives_a_turned_tangent_basis() {
     let mut app = super::avian_child_pose_churn::physics_app();
@@ -256,13 +244,9 @@ fn friction_warm_start_survives_a_turned_tangent_basis() {
     let gravity = Vec3::new(2.0, -9.81, 0.0);
     app.insert_resource(Gravity(gravity)).add_systems(
         PhysicsSchedule,
-        (
-            at_warm_start.in_set(SolverSystems::PreSubstep),
-            at_end
-                .after(SolverSystems::StoreContactImpulses)
-                .before(PhysicsStepSystems::Finalize),
-        )
-            .run_if(resource_exists::<Steps>),
+        at_warm_start
+            .in_set(SolverSystems::PreSubstep)
+            .run_if(resource_exists::<WarmStart>),
     );
     app.world_mut()
         .spawn((RigidBody::Static, Collider::cuboid(4.0, 1.0, 4.0)));
@@ -280,29 +264,35 @@ fn friction_warm_start_survives_a_turned_tangent_basis() {
     for _ in 0..16 {
         app.update();
     }
-    app.init_resource::<Steps>();
-    let mut step = |direction: Vec3| {
+    app.init_resource::<WarmStart>();
+    let mut step = |kick: Vec3| {
         // Fixture: a creep speed (m/s); it only sets the step's first tangent direction.
         app.world_mut()
             .get_mut::<LinearVelocity>(cube)
             .expect("a dynamic body")
-            .0 = direction * 1e-3;
+            .0 = kick * 1e-3;
         app.update();
-        let steps = app.world().resource::<Steps>();
-        (steps.warm.clone(), steps.end.clone())
+        let world = app.world();
+        let started = (world.resource::<WarmStart>().0.clone())
+            .expect("`at_warm_start` runs at every step's `PreSubstep` once `WarmStart` exists");
+        // A step's constraints and stored points stand until the next step's narrow phase and
+        // `prepare_contact_constraints`, so the friction it ended with is read after the update.
+        (started, friction(world.resource(), world.resource()))
     };
-    let (_, along_x) = step(Vec3::X);
-    let (along_z, _) = step(Vec3::Z);
-    let (along_x, along_z) = (
-        along_x.expect("the solver stored"),
-        along_z.expect("it ran"),
-    );
-    assert!(
-        along_x.tangent.dot(Vec3::X).abs() > 0.999 && along_z.tangent.dot(Vec3::Z).abs() > 0.999,
-        "fixture: the velocity sets the first tangent direction, {} then {}",
-        along_x.tangent,
-        along_z.tangent
-    );
+    // Fixture: kicks a quarter turn apart and diagonal to the held impulse (along X), so it has a
+    // part along both directions of each step and padded components are off by its size.
+    let kicks = [Vec3::new(1.0, 0.0, 1.0), Vec3::new(1.0, 0.0, -1.0)].map(Vec3::normalize);
+    let (_, before) = step(kicks[0]);
+    let (after, _) = step(kicks[1]);
+    for (friction, kick) in [(&before, kicks[0]), (&after, kicks[1])] {
+        // Fixture: the first direction is the kick projected onto the contact plane; 0.999 admits
+        // a 2.6° tilt of the plane, far more than a box resting on a slab has.
+        assert!(
+            friction.tangent.dot(kick).abs() > 0.999,
+            "fixture: the velocity {kick} sets the first tangent direction, {}",
+            friction.tangent
+        );
+    }
 
     let mass = app
         .world()
@@ -311,39 +301,44 @@ fn friction_warm_start_survives_a_turned_tangent_basis() {
         .value();
     let substep = crate::sim_tick::SIM_STEP.timestep.as_secs_f32()
         / crate::sim_tick::SIM_STEP.substeps.get() as f32;
-    let held: Vec3 = along_x.points.iter().map(|&(_, ended, _)| ended).sum();
-    // DERIVED: static friction supplies the weight's along-slab part, m g_x per substep's length.
+    let held: Vec3 = before.points.iter().map(|&(_, ended, _)| ended).sum();
+    // Fixture: a held box's friction per substep balances the weight's along-slab part, m g_x h
+    // (DERIVED); half of that keeps it away from zero, where every comparison below would pass.
     assert!(
         held.length() > 0.5 * mass * gravity.x * substep,
         "fixture: friction holds the box, {held} N s"
     );
-    for &(ids, ended, stored) in &along_x.points {
-        assert!(
-            stored.abs_diff_eq(ended, 1e-6 * ended.length()),
-            "{ids:?}: the stored warm start {stored} is not the ended impulse {ended} in world space"
-        );
-    }
-
     let ids = |friction: &Friction| {
         let mut ids: Vec<_> = friction.points.iter().map(|&(ids, ..)| ids).collect();
         ids.sort_unstable();
         ids.dedup();
         ids
     };
-    assert_eq!(ids(&along_z), ids(&along_x), "fixture: the points persist");
+    assert_eq!(ids(&after), ids(&before), "fixture: the points persist");
     assert_eq!(
-        ids(&along_x).len(),
-        along_x.points.len(),
+        ids(&before).len(),
+        before.points.len(),
         "fixture: distinct ids"
     );
-    for &(ids, started, _) in &along_z.points {
-        let &(_, ended, _) = (along_x.points.iter())
+
+    // Resolution: f32 rounding through projections onto unit directions, tens of ulps of the
+    // impulse; a turned or padded impulse misses by the order of the impulse itself.
+    let rounding = 1e-5;
+    for &(ids, started, _) in &after.points {
+        let &(_, ended, _) = (before.points.iter())
             .find(|&&(previous, ..)| previous == ids)
             .expect("a persisting point");
-        // The normal holds still to within the box's tilt; a turned impulse misses by its size.
+        let carried = ended - after.normal * after.normal.dot(ended);
         assert!(
-            started.abs_diff_eq(ended, 1e-3 * ended.length()),
-            "{ids:?}: the warm start {started} is not the impulse {ended} the point ended with"
+            started.abs_diff_eq(carried, rounding * ended.length()),
+            "{ids:?}: the warm start {started} is not the impulse {ended} the point ended with, \
+             on the new contact plane {carried}"
+        );
+    }
+    for &(ids, ended, stored) in &before.points {
+        assert!(
+            stored.abs_diff_eq(ended, rounding * ended.length()),
+            "{ids:?}: the stored warm start {stored} is not the ended impulse {ended} in world space"
         );
     }
 }

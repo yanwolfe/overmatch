@@ -153,14 +153,16 @@ for code that reads it.
 ## Witness
 
 One manifold of four points: a dynamic unit box held by static friction on a static slab under
-gravity of (2, −9.81, 0) m/s², friction 0.5. Set the box's velocity to 1 mm/s along +X for one step,
-so the first tangent direction is ±X, and along +Z for the next, so it is ±Z. Read each point's
-friction impulse in world space (its tangent part's components along `tangent_directions()`) at
-the end of the first step, after `store_contact_impulses`, and at the start of the second, after
-constraint generation. With the fix the second equals the first at every point, and the stored
-field equals the first. 0.8.0 re-applies the first step's components along the second step's
-directions: the impulse that held the box along X is applied along Z. The game runs this witness
-on its fork through the whole pipeline (narrow phase, matching, solver), and it passes.
+gravity of (2, −9.81, 0) m/s², friction 0.5. Set the box's velocity to 1 mm/s along X+Z for one
+step and along X−Z for the next, so the first tangent direction turns a quarter turn and the
+impulse holding the box along X has a part along both directions of each step. Read each point's
+friction impulse in world space (its tangent part's components along `tangent_directions()`) after
+the first step (its constraints stand until the next step prepares its own) and at the start of
+the second, after constraint generation. With the fix the second is the first projected onto the
+second step's contact plane at every point, to rounding, and the stored field equals the first.
+0.8.0 re-applies the first step's components along the second step's directions: the impulse that
+held the box along X is applied a quarter turn away. The game runs this witness on its fork through
+the whole pipeline (narrow phase, matching, solver), and it passes.
 
 ## Measured effect in the game
 

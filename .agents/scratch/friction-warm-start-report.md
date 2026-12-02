@@ -84,22 +84,30 @@ impulse the same side receives".
 `src/tests/avian_warm_start.rs`, `friction_warm_start_survives_a_turned_tangent_basis`, built from
 the draft's witness and run through the shipped physics composition (`avian_child_pose_churn`'s
 `physics_app`, which mounts `avian_ext::plugin`, so the game's matcher). Invariant: a point's warm
-start re-applies the world-space impulse it ended the last step with, whatever the tangent
-directions do between steps. Who relies on it: resting rubble's sleep (Avian's, with the game's
-rest test) and its freeze (`debris::freeze`). Fixture: a unit box held by static friction on a slab
-under gravity (2, −9.81, 0) m/s², its velocity set to 1 mm/s along X for one step and along Z for
-the next. It asserts the turn (first direction ±X, then ±Z), that friction holds the box (the
-summed impulse at least half of m·g_x·h, DERIVED), that each stored vector is the ended impulse,
-and that each point's next warm start equals it (to 10⁻³ of its size). Mutants, each red
-(MEASURED):
+start re-applies the world-space impulse it ended the last step with, carried onto the new contact
+plane, whatever the tangent directions do between steps. Who relies on it: resting rubble's sleep
+(Avian's, with the game's rest test) and its freeze (`debris::freeze`). Fixture: a unit box held by
+static friction on a slab under gravity (2, −9.81, 0) m/s², its velocity set to 1 mm/s along X+Z
+for one step and along X−Z for the next: a quarter turn, with the held impulse (along X) on both
+directions of each step, so padded components differ from world ones by its size. It asserts the
+turn (fixture: first direction within 0.999 of each kick), that friction holds the box (fixture:
+the summed impulse at least half of m·g_x·h, DERIVED, so the comparisons are not of zeros), that
+each point's next warm start is the ended impulse projected onto the new contact plane, and that
+each stored vector is the ended impulse (both to 10⁻⁵ of its size, a Resolution allowance for f32
+rounding). The ended friction is read after the update: a step's constraints and stored points
+stand until the next step's narrow phase and `prepare_contact_constraints` (checked in the source:
+nothing in Avian or the game writes either after `StoreContactImpulses`), so the end-of-step
+recorder went. Mutants, each red at the warm-start assertion, the invariant itself, and each
+reverted (MEASURED, one point shown):
 
-- components stored, components re-applied (upstream's semantics in a `Vector`): red at the store
-  assertion, stored `(0.00747, −0.00051, 0)` against `(0.00747, 0, 0.00051)`;
-- store right, components re-applied: red at the warm start, `(0, 0, 0.00432)` against
-  `(0.00432, 0, 0.00143)`: the impulse that held the box along X applied along Z, the draft's
-  witness;
-- the game's matcher no longer copying the friction: red here and in
-  `nearest_warm_start_is_selected_across_old_manifolds`.
+- components stored padded into the vector, components re-applied (upstream's semantics in a
+  `Vector`): warm start `(0.00098, 0, −0.00710)` against `(0.00710, 0, 0.00098)`, a quarter turn;
+- store right, components re-applied: `(0.00424, 0, −0.00424)` against `(0.00600, 0, 0.00009)`,
+  the draft's witness;
+- components stored padded, the projection kept: `(0.00406, 0, 0)` against
+  `(0.00738, 0, −0.00164)`;
+- the game's matcher no longer copying the friction: `(0, 0, 0)` against
+  `(0.00735, 0, 0.00022)`; also red in `nearest_warm_start_is_selected_across_old_manifolds`.
 
 ## The moved tests
 
