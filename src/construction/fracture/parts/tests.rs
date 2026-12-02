@@ -119,8 +119,8 @@ fn refactor_cold(
     )
 }
 
-/// The factor of `edges`, each edge computing its stiffness afresh.
-fn factor_cold(nodes: &[Node], edges: &[Edge]) -> Result<Factor, (Factor, Vec<Mechanism>)> {
+/// The factorization of `edges`, each edge computing its stiffness afresh.
+fn factor_cold(nodes: &[Node], edges: &[Edge]) -> (Factor, Result<(), Vec<Mechanism>>) {
     let joints: Vec<usize> = (0..edges.len()).collect();
     let cold = StiffnessCache::default();
     Factor::new(nodes, edges, &joints, &cold, &mut Assembled::default())
@@ -1305,8 +1305,8 @@ fn a_friction_lowered_diagonal_still_finds_the_mechanism() {
     };
     let slipping = BTreeMap::from([(0, slip(up)), (1, slip(DVec3::X))]);
     let graph = Graph::of(&structure, &State::new(&structure), &slipping);
-    let (failed, mechanisms) =
-        factor_cold(&graph.nodes, &graph.edges).expect_err("the block is free along t");
+    let (failed, outcome) = factor_cold(&graph.nodes, &graph.edges);
+    let mechanisms = outcome.expect_err("the block is free along t");
     let motion = failed.mode(mechanisms[0].column)[0].linear;
     let normal = graph.edges[0].normal;
     assert!(
@@ -1941,19 +1941,21 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     let graph = Graph::of(&structure, &State::new(&structure), &BTreeMap::new());
     let stages = Stages::default();
     let passed = record_factors(Some(&stages), || {
-        let passed = factor_cold(&graph.nodes, &graph.edges).unwrap().ops;
+        let (factor, outcome) = factor_cold(&graph.nodes, &graph.edges);
+        outcome.unwrap();
+        let passed = factor.ops;
         let mut factor = Factor::default();
         let mut pattern = FactorPattern::default();
         refactor_cold(&mut pattern, &mut factor, &graph.nodes, &graph.edges).unwrap();
         refactor_cold(&mut pattern, &mut factor, &graph.nodes, &graph.edges).unwrap();
         let mut edge = graph.edges[0].clone();
         edge.shear_stiffness = 0.0;
-        let (failed, mechanisms) = factor_cold(&graph.nodes, &[edge]).unwrap_err();
-        failed.mode(mechanisms[0].column);
+        let (failed, outcome) = factor_cold(&graph.nodes, &[edge]);
+        failed.mode(outcome.unwrap_err()[0].column);
         passed
     });
     // Outside the owner scope, factors do not contribute to a recorder from an earlier task.
-    factor_cold(&graph.nodes, &graph.edges).unwrap();
+    factor_cold(&graph.nodes, &graph.edges).1.unwrap();
     let counts = serde_json::to_value(stages.take_counts()).unwrap();
     assert_eq!(counts["factor_attempts"], 4);
     assert_eq!(counts["factor_new_calls"], 2);
@@ -2073,8 +2075,16 @@ fn through(
         outcome
     });
     let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect();
-    let columns = (factor.columns.iter())
-        .map(|c| (c.rows.clone(), bits(&c.values), bits(&c.upper)))
+    let columns = (0..factor.unknowns())
+        .map(|j| {
+            let span = factor.fronts.span(j);
+            let rows = factor.fronts.rows(j).collect();
+            (
+                rows,
+                bits(&factor.lower[span.clone()]),
+                bits(&factor.upper[span]),
+            )
+        })
         .collect();
     let counts = serde_json::to_value(stages.take_counts()).unwrap();
     let count = |name: &str| counts[name].as_u64().expect("a work count");

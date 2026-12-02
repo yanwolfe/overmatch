@@ -409,13 +409,39 @@ fn at_node(e: &Edge, nodes: &[Node], carried: Wrench, node: usize) -> Wrench {
     }
 }
 
+/// A factor's fronts: per node block, the later blocks its elimination joined, ascending.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Column {
-    rows: Vec<usize>,
-    /// The pivot, then `L` below it across `rows`.
-    values: Vec<f64>,
-    /// The pivot, then this row of `U` across `rows`.
-    upper: Vec<f64>,
+struct Fronts {
+    /// Per block: where its front ends in `blocks`; it starts where the block before's ends.
+    ends: Vec<usize>,
+    blocks: Vec<usize>,
+}
+
+impl Fronts {
+    fn range(&self, k: usize) -> std::ops::Range<usize> {
+        k.checked_sub(1).map_or(0, |before| self.ends[before])..self.ends[k]
+    }
+
+    fn of(&self, k: usize) -> &[usize] {
+        &self.blocks[self.range(k)]
+    }
+
+    /// Column `j`'s entries in `Factor::lower` and `Factor::upper`. A block of front size `f` holds
+    /// 21 + 36 `f`, its column `c` 6 − `c` + 6 `f`, so block `k` starts after 21 `k` and 36 times
+    /// the front sizes before it.
+    fn span(&self, j: usize) -> std::ops::Range<usize> {
+        let (k, c) = (j / 6, j % 6);
+        let fronts = self.range(k);
+        let f = fronts.len();
+        let start = 21 * k + 36 * fronts.start + c * (13 - c) / 2 + 6 * f * c;
+        start..start + 6 - c + 6 * f
+    }
+
+    /// Column `j`'s rows, ascending, its pivot's first: the rest of its own block, then each
+    /// front block's six.
+    fn rows(&self, j: usize) -> impl Iterator<Item = usize> + '_ {
+        (j..6 * (j / 6 + 1)).chain(self.of(j / 6).iter().flat_map(|&b| 6 * b..6 * b + 6))
+    }
 }
 
 /// The sparse LU factor of a node graph's stiffness (parts, or one part's chunks), ordered by
@@ -424,10 +450,18 @@ struct Column {
 /// `L D Lᵀ`; a slipping patch removes its tangential stiffness and adds its friction's
 /// non-symmetric term (ASSUMED: a perturbation the order's pivots absorb). No regularization or
 /// invented support stands in for what slip removed.
+///
+/// Block `k` is the `k`-th node eliminated, its six coordinates the columns `6 k..6 k + 6`; a
+/// column's entries are its pivot, then its rows ([`Fronts::rows`]), columns in order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Factor {
-    columns: Vec<Column>,
+    /// Per node: its block's first column, `None` for a fixed node.
     map: Vec<Option<usize>>,
+    fronts: Fronts,
+    /// Per column: the pivot, then `L` down its rows.
+    lower: Vec<f64>,
+    /// Per column: the pivot, then this row of `U` across its rows.
+    upper: Vec<f64>,
     /// Scalar operations of its numeric factorization, a DERIVED loop count.
     pub ops: u64,
 }
@@ -473,15 +507,25 @@ impl Mechanism {
     }
 }
 
-/// Sparse ordering depends only on free-node adjacency and the fixed-node set. Contact
-/// settling reuses it and its coefficient buffers; every refactor reassembles all coefficients.
+/// Sparse ordering depends only on which free nodes the edges join and the fixed-node set: a
+/// factorization of an equal pattern keeps the order, the fronts and the factor's buffers, and
+/// every refactor reassembles all coefficients. Its buffers are kept from build to build.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct FactorPattern {
-    adjacency: Vec<std::collections::BTreeSet<usize>>,
+    /// Each pair of free nodes an edge joins, the lesser first, ascending, once.
+    pairs: Vec<(usize, usize)>,
     fixed: Vec<bool>,
+    /// Per block: its node.
     order: Vec<usize>,
-    blocks: Vec<Vec<usize>>,
-    prior: Vec<Vec<(usize, usize)>>,
+    /// Per block: each earlier block whose front holds it, ascending, with its place in that
+    /// front, ending in `prior` at `prior_ends`, as [`Fronts`] does.
+    prior_ends: Vec<usize>,
+    prior: Vec<(usize, usize)>,
+    /// Empty between calls, kept for their capacity: the pairs read, per node its live
+    /// neighbours, and one node's joined neighbours or each block's next place in `prior`.
+    read: Vec<(usize, usize)>,
+    graph: Vec<Vec<usize>>,
+    scratch: Vec<usize>,
     #[cfg(test)]
     builds: usize,
 }
@@ -521,83 +565,116 @@ fn count_factor(work: crate::cost::stages::Work, count: u64) {
 
 impl FactorPattern {
     fn prepare(&mut self, factor: &mut Factor, nodes: &[Node], edges: &[Edge]) {
-        let mut graph = vec![std::collections::BTreeSet::new(); nodes.len()];
-        for e in edges {
-            if let Some(b) = e.b
-                && !nodes[e.a].fixed
-                && !nodes[b].fixed
-            {
-                graph[e.a].insert(b);
-                graph[b].insert(e.a);
-            }
-        }
-        let fixed: Vec<_> = nodes.iter().map(|node| node.fixed).collect();
-        if self.adjacency != graph || self.fixed != fixed || factor.map.len() != nodes.len() {
-            count_factor(crate::cost::stages::Work::FactorOrderingBuilds, 1);
-            self.adjacency = graph.clone();
-            self.fixed = fixed;
-            #[cfg(test)]
-            {
-                self.builds += 1;
-            }
-            let mut live: std::collections::BTreeSet<_> =
-                (0..nodes.len()).filter(|&i| !nodes[i].fixed).collect();
-            let mut fronts = Vec::new();
-            let mut order = Vec::new();
-            let mut map = vec![None; nodes.len()];
-            while let Some(&a) = live.iter().min_by_key(|&&i| (graph[i].len(), i)) {
-                order.push(a);
-                let front: Vec<_> = graph[a].iter().copied().collect();
-                for (offset, &b) in front.iter().enumerate() {
-                    graph[b].remove(&a);
-                    for &c in &front[offset + 1..] {
-                        if graph[b].insert(c) {
-                            graph[c].insert(b);
-                        }
-                    }
-                }
-                live.remove(&a);
-                map[a] = Some(6 * fronts.len());
-                fronts.push(front);
-            }
-            let n = 6 * fronts.len();
-            // Per node block: its front's blocks, ascending. A front is eliminated after its node, so
-            // a column's rows are the rest of its own block, then each front block's six.
-            let blocks: Vec<Vec<usize>> = fronts
+        self.read.extend(edges.iter().filter_map(|e| {
+            let b = e.b?;
+            (!nodes[e.a].fixed && !nodes[b].fixed).then_some((e.a.min(b), e.a.max(b)))
+        }));
+        self.read.sort_unstable();
+        self.read.dedup();
+        if self.read == self.pairs
+            && self
+                .fixed
                 .iter()
-                .map(|front| {
-                    let mut bases: Vec<_> = front
-                        .iter()
-                        .map(|&b| map[b].expect("a front node is ordered"))
-                        .collect();
-                    bases.sort_unstable();
-                    bases
-                })
-                .collect();
-            let columns: Vec<Column> = (0..n)
-                .map(|j| {
-                    let rows: Vec<_> = (j..6 * (j / 6 + 1))
-                        .chain(blocks[j / 6].iter().flat_map(|&base| base..base + 6))
-                        .collect();
-                    Column {
-                        values: vec![0.0; rows.len()],
-                        upper: vec![0.0; rows.len()],
-                        rows,
-                    }
-                })
-                .collect();
-            let mut prior = vec![Vec::new(); n];
-            for (j, c) in columns.iter().enumerate() {
-                for (pos, &i) in c.rows.iter().enumerate().skip(1) {
-                    prior[i].push((j, pos));
-                }
-            }
-            self.order = order;
-            self.blocks = blocks;
-            self.prior = prior;
-            factor.columns = columns;
-            factor.map = map;
+                .copied()
+                .eq(nodes.iter().map(|node| node.fixed))
+            && factor.map.len() == nodes.len()
+        {
+            self.read.clear();
+            return;
         }
+        count_factor(crate::cost::stages::Work::FactorOrderingBuilds, 1);
+        #[cfg(test)]
+        {
+            self.builds += 1;
+        }
+        std::mem::swap(&mut self.pairs, &mut self.read);
+        self.read.clear();
+        self.fixed.clear();
+        self.fixed.extend(nodes.iter().map(|node| node.fixed));
+        let Self {
+            pairs,
+            order,
+            prior_ends,
+            prior,
+            graph,
+            scratch,
+            ..
+        } = self;
+        let Factor {
+            map,
+            fronts,
+            lower,
+            upper,
+            ..
+        } = factor;
+        graph.resize_with(nodes.len(), Vec::new);
+        // Each list ascends: a node's lesser neighbours come from earlier pairs than its greater.
+        for &(a, b) in pairs.iter() {
+            graph[a].push(b);
+            graph[b].push(a);
+        }
+        map.clear();
+        map.resize(nodes.len(), None);
+        order.clear();
+        fronts.ends.clear();
+        fronts.blocks.clear();
+        // The live node of least degree, ties to the least index, joins its live neighbours
+        // pairwise and leaves them.
+        while let Some(a) = (0..nodes.len())
+            .filter(|&i| !nodes[i].fixed && map[i].is_none())
+            .min_by_key(|&i| (graph[i].len(), i))
+        {
+            map[a] = Some(6 * order.len());
+            order.push(a);
+            let start = fronts.blocks.len();
+            fronts.blocks.extend_from_slice(&graph[a]);
+            graph[a].clear();
+            for &b in &fronts.blocks[start..] {
+                scratch.extend(graph[b].iter().copied().filter(|&c| c != a));
+                scratch.extend(fronts.blocks[start..].iter().copied().filter(|&c| c != b));
+                scratch.sort_unstable();
+                scratch.dedup();
+                std::mem::swap(&mut graph[b], scratch);
+                scratch.clear();
+            }
+            fronts.ends.push(fronts.blocks.len());
+        }
+        // Each front as its blocks, ascending: all later than its own, as a front is eliminated
+        // after its node.
+        for k in 0..order.len() {
+            let range = fronts.range(k);
+            let front = &mut fronts.blocks[range];
+            for b in front.iter_mut() {
+                *b = map[*b].expect("a front node is ordered") / 6;
+            }
+            front.sort_unstable();
+        }
+        prior_ends.clear();
+        prior_ends.resize(order.len(), 0);
+        for &k in &fronts.blocks {
+            prior_ends[k] += 1;
+        }
+        let mut end = 0;
+        for count in prior_ends.iter_mut() {
+            end += *count;
+            *count = end;
+        }
+        // Each block's next free place in `prior`, filled by earlier blocks first.
+        scratch.extend((0..order.len()).map(|k| k.checked_sub(1).map_or(0, |b| prior_ends[b])));
+        prior.clear();
+        prior.resize(fronts.blocks.len(), (0, 0));
+        for b in 0..order.len() {
+            for (place, &k) in fronts.of(b).iter().enumerate() {
+                prior[scratch[k]] = (b, place);
+                scratch[k] += 1;
+            }
+        }
+        scratch.clear();
+        let entries = 21 * order.len() + 36 * fronts.blocks.len();
+        lower.clear();
+        lower.resize(entries, 0.0);
+        upper.clear();
+        upper.resize(entries, 0.0);
     }
 
     /// Factor `edges`. Every node with a coordinate that falls is reported, each once: a fallen
@@ -620,23 +697,28 @@ impl FactorPattern {
         // One attempt per numeric factorization; Factor::new delegates here.
         count_factor(crate::cost::stages::Work::FactorAttempts, 1);
         self.prepare(factor, nodes, edges);
-        let Factor { columns, map, .. } = factor;
-        let (blocks, prior, order) = (&self.blocks, &self.prior, &self.order);
-        let n = columns.len();
-        for column in columns.iter_mut() {
-            column.values.fill(0.0);
-            column.upper.fill(0.0);
-        }
-        // Where row `i` sits among column `j`'s rows, `i ≥ j`.
+        let Factor {
+            map,
+            fronts,
+            lower: values,
+            upper: uppers,
+            ..
+        } = factor;
+        let n = 6 * self.order.len();
+        values.fill(0.0);
+        uppers.fill(0.0);
+        // Where row `i` sits among column `j`'s entries, `i ≥ j`.
         let slot = |j: usize, i: usize| {
-            if i / 6 == j / 6 {
-                i - j
-            } else {
-                let k = blocks[j / 6]
-                    .binary_search(&(i - i % 6))
-                    .expect("an edge's two free nodes share a front: the pattern holds it");
-                6 - j % 6 + 6 * k + i % 6
-            }
+            fronts.span(j).start
+                + if i / 6 == j / 6 {
+                    i - j
+                } else {
+                    let k = fronts
+                        .of(j / 6)
+                        .binary_search(&(i / 6))
+                        .expect("an edge's two free nodes share a front: the pattern holds it");
+                    6 - j % 6 + 6 * k + i % 6
+                }
         };
         // Per coordinate: its stiffness's diagonal without friction, the scale a pivot is judged
         // against. Friction's non-symmetric term can lower a diagonal to zero or below, where
@@ -664,34 +746,70 @@ impl FactorPattern {
                             // `K[row][column]`: below the diagonal `L`'s column, above it `U`'s
                             // row; the pivot is both.
                             let row = base + dof;
-                            let (j, at) = (row.min(column), slot(row.min(column), row.max(column)));
+                            let at = slot(row.min(column), row.max(column));
                             if row >= column {
-                                columns[j].values[at] += value;
+                                values[at] += value;
                             }
                             if row <= column {
-                                columns[j].upper[at] += value;
+                                uppers[at] += value;
                             }
                         }
                     }
                 }
             }
         }
+        let (ops, mechanisms) = self.eliminate(factor, &elastic);
+        if !mechanisms.is_empty() {
+            count_factor(crate::cost::stages::Work::FactorFailures, 1);
+            count_factor(crate::cost::stages::Work::FactorFailedOps, ops);
+            return Err(mechanisms);
+        }
+        count_factor(crate::cost::stages::Work::FactorOps, ops);
+        factor.ops = ops;
+        Ok(())
+    }
+
+    /// Eliminate `factor`'s assembled columns in order, each pivot judged against its
+    /// coordinate's `elastic` diagonal: its scalar operations, and every node with a coordinate
+    /// that fell ([`Self::refactor`]).
+    fn eliminate(&self, factor: &mut Factor, elastic: &[f64]) -> (u64, Vec<Mechanism>) {
+        let Factor {
+            fronts,
+            lower: values,
+            upper: uppers,
+            ..
+        } = factor;
+        let (order, prior_ends, prior) = (&self.order, &self.prior_ends, &self.prior);
+        let n = 6 * order.len();
         let (mut lower, mut upper) = (vec![0.0; n], vec![0.0; n]);
         let mut ops = 0;
         let mut mechanisms = Vec::new();
         for j in 0..n {
-            let c = &columns[j];
-            for ((&i, &l), &u) in c.rows.iter().zip(&c.values).zip(&c.upper) {
+            let (k, c) = (j / 6, j % 6);
+            let span = fronts.span(j);
+            for ((i, &l), &u) in fronts
+                .rows(j)
+                .zip(&values[span.clone()])
+                .zip(&uppers[span.clone()])
+            {
                 lower[i] = l;
                 upper[i] = u;
             }
-            for &(k, pos) in &prior[j] {
-                let c = &columns[k];
-                let (ljk, ukj) = (c.values[pos], c.upper[pos]);
-                for ((&i, &lik), &uki) in c.rows[pos..]
-                    .iter()
-                    .zip(&c.values[pos..])
-                    .zip(&c.upper[pos..])
+            // Each earlier column whose rows hold `j`, ascending, at `j`'s place among its
+            // entries: the columns of each earlier block whose front holds this one, then this
+            // block's.
+            let earlier = prior[k.checked_sub(1).map_or(0, |b| prior_ends[b])..prior_ends[k]]
+                .iter()
+                .flat_map(|&(b, place)| (0..6).map(move |e| (6 * b + e, 6 - e + 6 * place + c)));
+            for (column, pos) in earlier.chain((0..c).map(|e| (6 * k + e, c - e))) {
+                let span = fronts.span(column);
+                let at = span.start + pos;
+                let (ljk, ukj) = (values[at], uppers[at]);
+                for ((i, &lik), &uki) in fronts
+                    .rows(column)
+                    .skip(pos)
+                    .zip(&values[at..span.end])
+                    .zip(&uppers[at..span.end])
                 {
                     lower[i] -= lik * ukj;
                     upper[i] -= ljk * uki;
@@ -704,57 +822,51 @@ impl FactorPattern {
                  has finite pivots"
             );
             if lower[j] <= MECHANISM * elastic[j] {
-                let node = order[j / 6];
+                let node = order[k];
                 if mechanisms.last().is_none_or(|m: &Mechanism| m.node != node) {
                     mechanisms.push(Mechanism { node, column: j });
                 }
                 // Held: a unit pivot with an empty row and column drops the coordinate from
                 // every later elimination.
-                let c = &mut columns[j];
-                c.values.fill(0.0);
-                c.upper.fill(0.0);
-                c.values[0] = 1.0;
-                c.upper[0] = 1.0;
+                values[span.clone()].fill(0.0);
+                uppers[span.clone()].fill(0.0);
+                values[span.start] = 1.0;
+                uppers[span.start] = 1.0;
                 continue;
             }
             let pivot = lower[j];
-            let c = &mut columns[j];
-            c.values[0] = pivot;
-            c.upper[0] = pivot;
-            for ((&i, value), up) in c.rows.iter().zip(&mut c.values).zip(&mut c.upper).skip(1) {
+            values[span.start] = pivot;
+            uppers[span.start] = pivot;
+            for ((i, value), up) in fronts
+                .rows(j)
+                .zip(&mut values[span.clone()])
+                .zip(&mut uppers[span.clone()])
+                .skip(1)
+            {
                 *value = lower[i] / pivot;
                 *up = upper[i];
             }
-            ops += c.rows.len() as u64;
+            ops += span.len() as u64;
         }
-        if !mechanisms.is_empty() {
-            count_factor(crate::cost::stages::Work::FactorFailures, 1);
-            count_factor(crate::cost::stages::Work::FactorFailedOps, ops);
-            return Err(mechanisms);
-        }
-        count_factor(crate::cost::stages::Work::FactorOps, ops);
-        factor.ops = ops;
-        Ok(())
+        (ops, mechanisms)
     }
 }
 
 impl Factor {
-    /// The factor, or the failed factorization and every mechanism it found; its edge
-    /// stiffnesses as [`FactorPattern::refactor`] takes them.
+    /// The factorization, and every mechanism it found if it failed; its edge stiffnesses as
+    /// [`FactorPattern::refactor`] takes them.
     fn new(
         nodes: &[Node],
         edges: &[Edge],
         joints: &[usize],
         cache: &StiffnessCache,
         assembled: &mut Assembled,
-    ) -> Result<Self, (Self, Vec<Mechanism>)> {
+    ) -> (Self, Result<(), Vec<Mechanism>>) {
         count_factor(crate::cost::stages::Work::FactorNewCalls, 1);
         let mut factor = Self::default();
-        match FactorPattern::default().refactor(&mut factor, nodes, edges, joints, cache, assembled)
-        {
-            Ok(()) => Ok(factor),
-            Err(mechanisms) => Err((factor, mechanisms)),
-        }
+        let outcome =
+            FactorPattern::default().refactor(&mut factor, nodes, edges, joints, cache, assembled);
+        (factor, outcome)
     }
 
     /// Per node, the free motion of the coordinate at `column` in a failed factorization: that
@@ -764,21 +876,19 @@ impl Factor {
         // DERIVED: rows before `j` of `K x = 0`, with `x_j = 1` and every later coordinate
         // held, are `U₁₁ x₁ = −U₁₂ e_j`: the factor's own back-substitution. A held column's
         // unit pivot and empty row leave its coordinate at zero.
-        let mut x = vec![0.0; self.columns.len()];
+        let mut x = vec![0.0; self.unknowns()];
         x[column] = 1.0;
         let mut ops = 0;
         for c in (0..column).rev() {
-            let entry = &self.columns[c];
-            let sum: f64 = entry
-                .rows
-                .iter()
-                .zip(&entry.upper)
+            let span = self.fronts.span(c);
+            let sum: f64 = (self.fronts.rows(c))
+                .zip(&self.upper[span.clone()])
                 .skip(1)
-                .map(|(&i, &u)| u * x[i])
+                .map(|(i, &u)| u * x[i])
                 .sum();
-            x[c] = -sum / entry.upper[0];
+            x[c] = -sum / self.upper[span.start];
             // DERIVED: multiply + add per upper entry, then one division.
-            ops += 2 * (entry.rows.len() - 1) as u64 + 1;
+            ops += 2 * (span.len() - 1) as u64 + 1;
         }
         count_factor(crate::cost::stages::Work::FactorFailedOps, ops);
         self.map
@@ -789,12 +899,12 @@ impl Factor {
 
     /// Unknown coordinates: six per free part.
     pub(crate) fn unknowns(&self) -> usize {
-        self.columns.len()
+        6 * self.fronts.ends.len()
     }
 
     /// Stored entries of `L` and of `U` each, the pivots counted once in each.
     pub(crate) fn entries(&self) -> usize {
-        self.columns.iter().map(|c| c.rows.len()).sum()
+        self.lower.len()
     }
 
     /// Scalar operations of one load column's two triangular solves, a DERIVED count.
@@ -803,22 +913,26 @@ impl Factor {
     }
 
     fn solve(&self, loads: &[Wrench]) -> Vec<Wrench> {
-        let mut x = vec![0.0; self.columns.len()];
+        let n = self.unknowns();
+        let mut x = vec![0.0; n];
         for (&base, &load) in self.map.iter().zip(loads) {
             if let Some(base) = base {
                 x[base..base + 6].copy_from_slice(&coordinates(load));
             } // A fixed node is buried matter or a free component's gauge.
         }
-        for (j, c) in self.columns.iter().enumerate() {
-            for (&i, &l) in c.rows.iter().zip(&c.values).skip(1) {
+        for j in 0..n {
+            let span = self.fronts.span(j);
+            for (i, &l) in self.fronts.rows(j).zip(&self.lower[span]).skip(1) {
                 x[i] -= l * x[j];
             }
         }
-        for (j, c) in self.columns.iter().enumerate().rev() {
-            for (&i, &u) in c.rows.iter().zip(&c.upper).skip(1) {
+        // Each coordinate accumulates its rows in ascending order, one rounded step at a time.
+        for j in (0..n).rev() {
+            let span = self.fronts.span(j);
+            for (i, &u) in self.fronts.rows(j).zip(&self.upper[span.clone()]).skip(1) {
                 x[j] -= u * x[i];
             }
-            x[j] /= c.upper[0];
+            x[j] /= self.upper[span.start];
         }
         self.map
             .iter()

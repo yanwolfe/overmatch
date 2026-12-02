@@ -170,8 +170,8 @@ impl Kernel {
                 }
             }
             match Factor::new(&nodes, &edges, &joints, cache, &mut assembled) {
-                Ok(factor) => break (factor, free),
-                Err((failed, mechanisms)) => {
+                (factor, Ok(())) => break (factor, free),
+                (failed, Err(mechanisms)) => {
                     // Loose chunks: the joints their free motion moves part, and the rest is
                     // factored again. Each pass parts at least one joint, so it ends.
                     let mut carriers: Vec<usize> = mechanisms
