@@ -773,86 +773,113 @@ impl FactorPattern {
         Ok(())
     }
 
-    /// Eliminate `factor`'s assembled columns in order, each pivot judged against its
+    /// Eliminate `factor`'s assembled blocks in order, each pivot judged against its
     /// coordinate's `elastic` diagonal: its scalar operations, and every node with a coordinate
-    /// that fell ([`Self::refactor`]).
+    /// that fell ([`Self::refactor`]). Left-looking by block: a block's six columns take each
+    /// earlier block's whose front holds it, then their own in turn, over runs of contiguous rows.
+    /// Each entry still takes its earlier columns in ascending order, one rounded multiply and
+    /// one rounded subtract each, then its pivot's division, so the factor is the
+    /// column-by-column elimination's to the bit.
     fn eliminate(&self, factor: &mut Factor, elastic: &[f64]) -> (u64, Vec<Mechanism>) {
         let Factor {
             fronts,
-            lower: values,
-            upper: uppers,
+            lower,
+            upper,
             ..
         } = factor;
-        let (order, prior_ends, prior) = (&self.order, &self.prior_ends, &self.prior);
-        let n = 6 * order.len();
-        let (mut lower, mut upper) = (vec![0.0; n], vec![0.0; n]);
+        let (order, prior_ends) = (&self.order, &self.prior_ends);
+        // Per block: its place in the front of the block being eliminated.
+        let mut place = vec![0; order.len()];
         let mut ops = 0;
         let mut mechanisms = Vec::new();
-        for j in 0..n {
-            let (k, c) = (j / 6, j % 6);
-            let span = fronts.span(j);
-            for ((i, &l), &u) in fronts
-                .rows(j)
-                .zip(&values[span.clone()])
-                .zip(&uppers[span.clone()])
-            {
-                lower[i] = l;
-                upper[i] = u;
+        for k in 0..order.len() {
+            for (p, &b) in fronts.of(k).iter().enumerate() {
+                place[b] = p;
             }
-            // Each earlier column whose rows hold `j`, ascending, at `j`'s place among its
-            // entries: the columns of each earlier block whose front holds this one, then this
-            // block's.
-            let earlier = prior[k.checked_sub(1).map_or(0, |b| prior_ends[b])..prior_ends[k]]
-                .iter()
-                .flat_map(|&(b, place)| (0..6).map(move |e| (6 * b + e, 6 - e + 6 * place + c)));
-            for (column, pos) in earlier.chain((0..c).map(|e| (6 * k + e, c - e))) {
-                let span = fronts.span(column);
-                let at = span.start + pos;
-                let (ljk, ukj) = (values[at], uppers[at]);
-                for ((i, &lik), &uki) in fronts
-                    .rows(column)
-                    .skip(pos)
-                    .zip(&values[at..span.end])
-                    .zip(&uppers[at..span.end])
-                {
-                    lower[i] -= lik * ukj;
-                    upper[i] -= ljk * uki;
-                    ops += 4;
+            let start = fronts.span(6 * k).start;
+            let (done_l, panel_l) = lower.split_at_mut(start);
+            let (done_u, panel_u) = upper.split_at_mut(start);
+            let column = |c: usize| {
+                let span = fronts.span(6 * k + c);
+                span.start - start..span.end - start
+            };
+            let prior = &self.prior[k.checked_sub(1).map_or(0, |b| prior_ends[b])..prior_ends[k]];
+            for &(b, p) in prior {
+                // `b`'s front after this block, all in this block's front: `b`'s elimination
+                // joined them pairwise.
+                let later = &fronts.of(b)[p + 1..];
+                for e in 0..6 {
+                    let span = fronts.span(6 * b + e);
+                    let (from_l, from_u) = (&done_l[span.clone()], &done_u[span]);
+                    // This block's six rows in column `e`, then each later block's.
+                    let at = 6 - e + 6 * p;
+                    for c in 0..6 {
+                        let rows = column(c);
+                        let (to_l, to_u) = (&mut panel_l[rows.clone()], &mut panel_u[rows]);
+                        let (ljk, ukj) = (from_l[at + c], from_u[at + c]);
+                        less(&mut to_l[..6 - c], &from_l[at + c..at + 6], ukj);
+                        less(&mut to_u[..6 - c], &from_u[at + c..at + 6], ljk);
+                        for (q, &g) in later.iter().enumerate() {
+                            let (from, to) = (at + 6 * (q + 1), 6 - c + 6 * place[g]);
+                            less(&mut to_l[to..to + 6], &from_l[from..from + 6], ukj);
+                            less(&mut to_u[to..to + 6], &from_u[from..from + 6], ljk);
+                        }
+                    }
                 }
+                ops += 24 * (21 + 36 * later.len() as u64);
             }
-            assert!(
-                lower[j].is_finite(),
-                "a finite stiffness whose pivots each passed MECHANISM of their elastic diagonal \
-                 has finite pivots"
-            );
-            if lower[j] <= MECHANISM * elastic[j] {
-                let node = order[k];
-                if mechanisms.last().is_none_or(|m: &Mechanism| m.node != node) {
-                    mechanisms.push(Mechanism { node, column: j });
+            for c in 0..6 {
+                let j = 6 * k + c;
+                let rows = column(c);
+                let (done_l, panel_l) = panel_l.split_at_mut(rows.start);
+                let (done_u, panel_u) = panel_u.split_at_mut(rows.start);
+                let (to_l, to_u) = (&mut panel_l[..rows.len()], &mut panel_u[..rows.len()]);
+                for e in 0..c {
+                    // Column `e`'s rows from `j` on are this column's: the rest of the block,
+                    // then the front.
+                    let from = column(e);
+                    let from = from.start + c - e..from.end;
+                    let (from_l, from_u) = (&done_l[from.clone()], &done_u[from]);
+                    let (ljk, ukj) = (from_l[0], from_u[0]);
+                    less(to_l, from_l, ukj);
+                    less(to_u, from_u, ljk);
+                    ops += 4 * rows.len() as u64;
                 }
-                // Held: a unit pivot with an empty row and column drops the coordinate from
-                // every later elimination.
-                values[span.clone()].fill(0.0);
-                uppers[span.clone()].fill(0.0);
-                values[span.start] = 1.0;
-                uppers[span.start] = 1.0;
-                continue;
+                let pivot = to_l[0];
+                assert!(
+                    pivot.is_finite(),
+                    "a finite stiffness whose pivots each passed MECHANISM of their elastic \
+                     diagonal has finite pivots"
+                );
+                if pivot <= MECHANISM * elastic[j] {
+                    let node = order[k];
+                    if mechanisms.last().is_none_or(|m: &Mechanism| m.node != node) {
+                        mechanisms.push(Mechanism { node, column: j });
+                    }
+                    // Held: a unit pivot with an empty row and column drops the coordinate from
+                    // every later elimination.
+                    to_l.fill(0.0);
+                    to_u.fill(0.0);
+                    to_l[0] = 1.0;
+                    to_u[0] = 1.0;
+                    continue;
+                }
+                to_u[0] = pivot;
+                for value in &mut to_l[1..] {
+                    *value /= pivot;
+                }
+                ops += rows.len() as u64;
             }
-            let pivot = lower[j];
-            values[span.start] = pivot;
-            uppers[span.start] = pivot;
-            for ((i, value), up) in fronts
-                .rows(j)
-                .zip(&mut values[span.clone()])
-                .zip(&mut uppers[span.clone()])
-                .skip(1)
-            {
-                *value = lower[i] / pivot;
-                *up = upper[i];
-            }
-            ops += span.len() as u64;
         }
         (ops, mechanisms)
+    }
+}
+
+/// `x − s · by`, entry by entry: one rounded multiply, then one rounded subtract. IEEE
+/// multiplication commutes, so `U`'s `l · u` takes this order too.
+fn less(x: &mut [f64], s: &[f64], by: f64) {
+    for (x, &s) in x.iter_mut().zip(s) {
+        *x -= s * by;
     }
 }
 
