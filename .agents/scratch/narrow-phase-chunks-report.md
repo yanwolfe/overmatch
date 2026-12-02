@@ -59,8 +59,10 @@ Against the narrow phase's per-pair cost:
 
 - **Task overhead.** About a microsecond or less a task (an estimate from the operations above, not
   timed; UNKNOWN on the host, settled by the host's narrow-phase µs a pair in E3's balanced
-  stretch, where the patch can only add overhead). The report measured 1.0 to 1.9 µs of wall and
-  1.73 to 1.85 µs of CPU a pair. A 64-pair chunk is 64 to 120 µs of work, so a task's overhead is
+  stretch, where the patch can only add overhead). The hosted profile
+  (`.agents/scratch/hosted-profile-five-questions-2026-12-02.md`, "the report" below) measured 1.0
+  to 1.5 µs of wall a pair; its CPU is 1.74 to 1.85 µs a pair (DERIVED: 13.2 and 15.0 ms of
+  narrow-phase CPU a tick over 7,588 and 8,092 awake pairs). A 64-pair chunk is 64 to 120 µs of work, so a task's overhead is
   at most about 1.6 % of its chunk.
 - **The tail.** With work stealing the last thread to finish runs at most one chunk alone. The
   report's chunk probe gives, for the slow stretch, the halves' times and their counts of full
@@ -97,7 +99,7 @@ not call it). None reads the index argument (`_i`, `_index`).
 | `NarrowPhase::update_contacts` (`collision/narrow_phase/system_param.rs`) | 64 | its own `ContactPair` (flags, manifolds, caches, the stationary-miss key); thread-local `contact_status_bits` and `recycled_count`; the thread-local `MissWork` tallies; deferred commands through `ParallelCommands` (the game's belt hook) | bits OR-ed, counts summed as integers, tallies summed as integers, commands applied thread by thread | per-pair writes; OR and integer sums commute; the contact source (`avian_ext::solid_ground::contacts`) and matcher (`avian_ext::contact_match::match_pair`) are plain functions of their arguments. The commands: below |
 | `prepare_contact_constraints` (`dynamics/solver/plugin.rs`) | 2 colors | its own color's `contact_constraints`, pushed in the color's handle order; reads the contact graph, bodies and solver bodies | nothing | per-color writes in a fixed order inside the color |
 | `warm_start`, `solve_contacts::<_>` (twice a substep), `solve_restitution` (`dynamics/solver/plugin.rs`) | 64 constraints | its own constraint and its two solver bodies; through the fork's hooks the game's normal limiter (`avian_ext::reaction_bound`, `limit`) writes the pressed body's `limit_scratch`, and finite surfaces (`avian_ext::surface_motion`) the body's `surface_scratch` | nothing | the graph coloring puts each non-static body in at most one constraint of a color, so constraints of one color touch disjoint bodies; a static side is a per-call dummy body. Colors still run in order, overflow first and serially. A body's warm impulses accumulate in color order, one constraint a color, whatever the chunking |
-| `integrate_positions` (`dynamics/integrator/mod.rs`) | 4,096 bodies | its own `SolverBody` | nothing | per-body writes; never parallel at the game's populations (awake bodies peak near 460) |
+| `integrate_positions` (`dynamics/integrator/mod.rs`) | 4,096 bodies | its own `SolverBody` | nothing | per-body writes; never parallel at the game's populations (awake loose pieces peak at 704 in one tick in this lane's E3 drives, MEASURED, the drives' summaries; plus the tanks) |
 
 **The narrow phase's deferred commands.** `WorldContacts::modify_contacts`
 (`src/track/stop_contacts.rs`) queues `remove::<Sleeping>()` on a resting tank's body when a moving
@@ -168,7 +170,8 @@ Found on the way, left as found (no file this lane edits): `src/net/ram/avian_te
 No row of `.agents/lenses/backlog.md` names a file this lane edits (`utils.rs`,
 `OVERMATCH_PATCH.md`, `avian_ext/solver_cost.rs`, the upstream README). One stale claim met and
 fixed: `upstream/README.md` said its merged-tree census reproduces its totals; that census holds
-avian3d 875 against the README's 1,209, and the sentence now says which figures are the census's.
+avian3d 875 against the README's 1,209, and the sentence now says its avian3d figure predates
+later patches.
 
 ## What looked wrong in the report's reading
 
@@ -192,3 +195,7 @@ avian3d 875 against the README's 1,209, and the sentence now says which figures 
 - Whether any drive wakes two resting tanks in one step (the commands' order).
 - The forecast's 3.3 to 4.5 ms off the slow stretch is the report's; the patch's tail and overhead
   take about 0.1 to 0.5 ms of it back (DERIVED, above). Priced on the host after the merge.
+- The patch under main's second start form: all four patched runs took the first form, so its
+  ticks 1–66 with 11 colliders added at tick 1 are unobserved.
+- The same-world drives ran on a local compute pool of ten threads; the host has two, so the host's
+  chunk counts and thread assignments were not exercised.

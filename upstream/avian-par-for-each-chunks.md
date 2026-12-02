@@ -14,7 +14,7 @@ pruning and matching. When the costly pairs gather in one part of `ContactGraph:
 the thread holding that chunk runs on alone and the others park. The pair order is not the
 application's to change: each graph edge holds its pair's index into that list. `active_pairs`
 keeps pairs in the order they entered it, so a large group of bodies that wakes together appends
-its resting pairs as one run.
+its resting pairs as one run (INFERRED from the timing below, not traced pair by pair).
 
 The executor already balances finer work: `async-executor`'s runners take tasks from a shared
 queue and steal half of another runner's queue when their own runs dry. With one task per thread
@@ -27,7 +27,7 @@ loose rigid bodies. The pair counts and the halves' times are from two runs with
 each of `par_for_each`'s chunks; the narrow phase's wall, CPU and idle-core rows from two runs
 sampled with `perf`. Every figure MEASURED, each pair of runs agreeing:
 
-| | balanced stretch | uneven stretch (a third of the run) |
+| | balanced stretch | uneven stretch (a fifth of the run: 1,920 of about 9,840 steps) |
 |---|---|---|
 | awake contact pairs | 7,475 | 7,943 |
 | lower half of `active_pairs`: time | 7.6 ms | 4.6 ms |
@@ -38,8 +38,9 @@ sampled with `perf`. Every figure MEASURED, each pair of runs agreeing:
 | narrow phase, CPU | 13.2 ms | 15.0 ms |
 | a core idle while the other is in the narrow phase | 1.8 ms a step | 8.6 ms a step |
 
-The work per pair barely moves (1.73 against 1.85 µs of CPU a pair): the uneven stretch is the
-same work done by one thread at a time. Fitting two pair costs to the halves (DERIVED): a touching
+The work per pair barely moves (1.74 against 1.85 µs of CPU a pair, DERIVED: the CPU row's 13.2
+and 15.0 ms over 7,588 and 8,092 awake pairs, the sampled runs' own counts): the uneven stretch is
+the same work done by one thread at a time. Fitting two pair costs to the halves (DERIVED): a touching
 pair costs about 6 µs, a non-touching full query about 0.9 µs. Balanced, the uneven stretch would
 take 7.5 to 8.8 ms of wall (DERIVED: 15.0 ms of CPU at two equal halves, or at the balanced
 stretch's 1.70 CPU over wall).
@@ -67,7 +68,7 @@ Against the pristine crate (`a/` and `b/` are the crate root):
  /// # Example
  ///
  /// ```ignore
-@@ -151,7 +154,15 @@
+@@ -151,7 +154,16 @@
          });
      } else {
          // TODO: Is there a better approach than `par_chunk_map_mut`?
@@ -76,7 +77,8 @@ Against the pristine crate (`a/` and `b/` are the crate root):
 +        // pool's runners take tasks from a shared queue and steal from each other: with several
 +        // chunks per thread an idle runner takes the next, and the tail is one chunk. Equal
 +        // counts per thread keep uniform work even. A slice the caller finds worth a split is
-+        // worth a task, so `min_len` items also bound a chunk from below.
++        // worth a task, so from `threads * min_len` items a chunk holds at least `min_len`; a
++        // shorter slice keeps one chunk per thread, up to rounding.
 +        let threads = task_pool_.thread_num();
 +        let per_thread = (slice.len() / (threads * min_len.max(1))).max(1);
 +        // Nonzero for an empty slice, which reaches here only with a `min_len` of zero.

@@ -154,12 +154,12 @@ where
         });
     } else {
         // TODO: Is there a better approach than `par_chunk_map_mut`?
-        // OVERMATCH PATCH: items differ in cost (a resting contact pair runs the full query, a
-        // still miss returns early), so with one chunk per thread one thread could run on alone.
-        // The pool's runners take tasks from a shared queue and steal from each other: with
-        // several chunks per thread an idle runner takes the next, and the tail is one chunk.
+        // OVERMATCH PATCH: items differ in cost, so with one chunk per thread one thread could run
+        // on alone. The pool's runners take tasks from a shared queue and steal from each other:
+        // with several chunks per thread an idle runner takes the next, and the tail is one chunk.
         // Equal counts per thread keep uniform work even. A slice the caller finds worth a split
-        // is worth a task, so `min_len` items also bound a chunk from below.
+        // is worth a task, so from `threads * min_len` items a chunk holds at least `min_len`;
+        // a shorter slice keeps one chunk per thread, up to rounding.
         let threads = task_pool_.thread_num();
         let per_thread = (slice.len() / (threads * min_len.max(1))).max(1);
         // Nonzero for an empty slice, which reaches here only with a `min_len` of zero.

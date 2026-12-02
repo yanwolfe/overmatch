@@ -53,9 +53,9 @@ bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **142
 figure was measured again with the contact source; the bevy_pbr and lightyear_netcode figures are
 the last census's (their published archives were not at hand to measure again).
 The per-proposal rows above exclude game divergences and the diagnostic-only lines listed here.
-The [merged-tree census](../.agents/scratch/swept-ccd-controlled-fork-lines.json) taken after the
-controlled collapse experiment holds the bevy_pbr, lightyear_netcode and lightyear_avian3d figures;
-its avian3d figure, 875, predates later patches.
+The last census is the
+[merged-tree census](../.agents/scratch/swept-ccd-controlled-fork-lines.json), taken after the
+controlled collapse experiment. Its avian3d figure, 875, predates later patches.
 
 ## Avian draft compile checks
 
