@@ -19,28 +19,32 @@ accounting finds each profile where cargo-sweep does.
 2. Compiler leftovers (`reap_objects`): `*.rcgu.o` in a deps/ folder, older than OBJECT_AGE_S.
    rustc leaves them when a build is killed mid-link, and keeps them under unpacked debug info,
    which no profile here uses; cargo fingerprints none of them, so every unit stays fresh.
-3. Dependency artifacts (`sweep`), by cargo-sweep 0.8.0 (`cargo install cargo-sweep`). Its
-   `--maxsize` counts the length of every file under target/, hard links once per path, and
-   evicts whole units from every folder under target/ that holds a `.fingerprint/`, at every
-   depth tried (to three: a profile, a triple's, one in a lane's folder), and nothing else; it
-   evicts first the unit whose newest fingerprint access time is oldest (MEASURED 2026-12-03, dry
-   runs on fixtures). So it is given DEPENDENCY_CAP_GB plus what it cannot evict as its limit, and
-   neither incremental sessions nor files kept in target/ cost a warm dependency. On this volume
-   a read moves an access time only when it is at or before the file's modification time
-   (MEASURED 2026-12-03: a warm `check` moved none; once armed, it moved those of 663 units), so
-   every cap ends by arming each fingerprint file (`arm`). At the next cap the units no build has
-   read since go first, oldest built first, then the rest, least recently read first.
+3. Dependency artifacts (`sweep`), by cargo-sweep 0.8.0. Its `--maxsize` counts the length of
+   every file under target/, hard links once per path, and evicts whole units from every folder
+   under target/ that holds a `.fingerprint/`, at every depth tried (to three: a profile, a
+   triple's, one in a lane's folder), and nothing else; it evicts first the unit whose newest
+   fingerprint access time is oldest (MEASURED 2026-12-03, dry runs on fixtures). So it is given
+   DEPENDENCY_CAP_GB plus what it cannot evict as its limit, and neither incremental sessions nor
+   files kept in target/ cost a warm dependency. On this volume a read moves an access time only
+   when it is before the file's modification time (MEASURED 2026-12-03: a warm `check` moved none;
+   once armed, it moved those of 663 units), so every cap ends by arming each fingerprint file
+   (`arm`). At the next cap, DERIVED from those two rules: the units no build has read since go
+   first, oldest built first, then the rest, earliest first read since that cap first. No sweep
+   after arming was run. The order reaches back one cap, and main is armed at every bay's
+   release, so its window between two caps may hold no build of its own.
 
 The bay builds only through scripts/serial-cargo, so the build lock alone excludes its builds, and a
 failure there exits 1 before main is touched. The main checkout also builds outside the queue: it is
 capped only when `pgrep` finds no rustc; a compile, or a `pgrep` that cannot say, leaves it for the
 next release, and a failure there is reported without failing the run, so main's target/ never
 holds a bay in the pool. The probe misses a compile that starts after it, while the cap runs, and
-processes with another name (`clippy-driver`, `rustdoc`, a build script); the worst outcome,
-DERIVED, is that one such invocation loses a unit it was about to read and fails, and a rerun
-rebuilds the unit and is clean. A game started from that target/ runs on: its open binary and libraries stay,
-and cargo-sweep leaves the binary cargo places beside deps/ (MEASURED on a fixture). Past the cap it
-can lose a packed binary's dSYM in deps/, which a profiler attached later reads for lines.
+processes with another name (`clippy-driver`, `rustdoc`, a build script). For such a compile,
+DERIVED: `prune` deletes its working incremental session and the sweep a unit it was about to read,
+so it fails and a rerun rebuilds and is clean; `arm` can roll a fingerprint it just wrote back to
+the modification time read before, costing one spurious rebuild. A game started from that target/
+runs on: its open binary and libraries stay, and cargo-sweep leaves the binary cargo places beside
+deps/ (MEASURED 2026-12-03, a dry run on a fixture). Past the cap it can lose, DERIVED, a packed
+binary's dSYM in deps/, which a profiler attached later reads for lines.
 """
 
 import argparse
@@ -63,14 +67,14 @@ GIB = 1024**3
 # MEASURED 33 GB apparent incremental footprint per bay to grow without a bound.
 # The pool operator sets OVERMATCH_BAY_INCREMENTAL_GIB on release to change it.
 DEFAULT_BUDGET_GIB = 12
-# Resolution: the one compile the locks and the probe cannot exclude starts in main after the probe;
-# its objects live from codegen to link, under a cold release build's 601 s (MEASURED 2026-10-24).
-# An hour clears that six times over.
+# Resolution: a compile the probe misses, started in main after it, keeps its objects from codegen to
+# link; a cold release build took 601 s (MEASURED 2026-10-24). The margin to an hour covers a slower
+# compile, such as a profiling build's link with dsymutil.
 OBJECT_AGE_S = 3600
 # Operator choice: the dependency artifacts of the four profiles lanes build (dev, edit, perf and
 # release) came to 15.7 GB in one bay (MEASURED 2026-12-03, file lengths as cargo-sweep counts
-# them). 25 GB keeps that set and one more profile or feature variant warm for the next lane,
-# and evicts the least recently read beyond it.
+# them). 25 GB keeps that set and one more profile or feature variant warm for the next lane;
+# beyond it, units go in the order of the module doc's step 3.
 DEPENDENCY_CAP_GB = 25
 # scripts/serial-cargo's test for a compile outside its queue: a command that is a path to rustc.
 RUSTC = r"^[^ ]*rustc( |$)"
@@ -209,8 +213,7 @@ def is_real_dir(path: Path) -> bool:
 
 
 def reap_objects(target: Path, now: float) -> int:
-    """Delete the `*.rcgu.o` older than OBJECT_AGE_S in each deps/ of a profile or of a target
-    triple's profile; returns how many went."""
+    """Step 2 of the module doc; returns how many objects went."""
     reaped = 0
     for first in target.iterdir():
         if not is_real_dir(first):
@@ -285,9 +288,10 @@ def sweep(checkout: Path, cap: int) -> tuple[int, int]:
 
 
 def arm(target: Path) -> None:
-    """Set each fingerprint file's access time a second before its modification time, which this
-    volume needs before a read moves it (module doc); its modification time, which cargo reads,
-    stays."""
+    """Set each fingerprint file's access time before its modification time, which this volume
+    needs before a read moves it (module doc). One second before is the offset the run that saw
+    663 units' reads move used. The modification time, which cargo reads, is rewritten with the
+    value read at `lstat`, so a fingerprint written in between is rolled back (module doc)."""
     for profile in profiles(target):
         for root, _dirs, files in os.walk(profile / ".fingerprint", onerror=refuse):
             for name in files:

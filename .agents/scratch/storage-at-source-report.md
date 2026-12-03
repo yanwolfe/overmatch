@@ -2,8 +2,7 @@
 
 Lane `lane/agent-a4bfbfa83899e2e9b`, bay-2, 2026-12-03. Developer tooling only, with no game code
 changed. Every number is MEASURED on this Mac on 2026-12-03 unless it is labelled otherwise. Sizes
-are file lengths, which are not physical space; only `df` measures physical space. The second
-section records the review round's fixes and findings.
+are file lengths, which are not physical space; only `df` measures physical space.
 
 ## 1. Hosted run folders (`scripts/aws/harness.py`)
 
@@ -20,9 +19,10 @@ too), made and proved writable before any aws call. What a caller keeps is writt
 build's archives. The run folder holds only what the run needs to reach its machines (key, known
 hosts, user-data, a build's uploaded sources), the ids and the run's log.
 
-- **Journals: kept under `--out`**, written as soon as they are read, so a run whose readings are
-  refused (no observation, a client's missing records) still leaves the evidence; the run folder
-  that held them before goes once teardown proves clean.
+- **Journals: kept under `--out`**, a drive's as soon as it is read, a run's once its windows are
+  counted (the OUT note in `harness.py`). A refusal after that (no whole observation, a client's
+  missing records) leaves the evidence; a run refused while counting its windows leaves none. The
+  run folder that held them before goes once teardown proves clean.
 - **Samples: not written.** Their readings are in `results.json`, and a sampler that fails refuses
   with its own message.
 - **Perf files:** only under `--out`, as before; their duplicate in the run folder is gone, and so
@@ -42,70 +42,40 @@ hosts, user-data, a build's uploaded sources), the ids and the run's log.
 ### Release against builds
 
 Before this lane, `release` held the pool lock and the build lock (the lock `scripts/serial-cargo`
-queues on) and did not wait for a compile outside the queue. Now:
-
-- **The caps run before the pool lock**, under the build lock alone, so a lease of another bay
-  never waits behind a compile the build lock is waiting out. A leased bay cannot be leased
-  meanwhile: its record goes last, under the pool lock. A free bay leased meanwhile stops the
-  release ("changed hands"), so a new lane's bay is never released from under it. Tested by
-  holding the fixture build lock (group 9 of `test_bays.sh`). The df line now gives the caps'
-  seconds.
-- **The bay** is safe under the build lock alone: it builds only through the queue.
-- **Main** also builds outside the queue. It is capped only when `pgrep` exits 1 (no rustc); a
-  compile, any other exit, or a signal leaves it for the next release, never waited for. A failed
-  main cap is reported and the bay is released all the same.
-- **What the probe misses, DERIVED**: a compile started after it while the cap runs, and processes
-  with another name (`clippy-driver`, `rustdoc`, a build script). Worst outcome: that invocation
-  loses a unit it was about to read and fails; a rerun rebuilds the unit and is clean.
-- **A running game** started from a capped `target/` runs on: its open binary stays, and
-  cargo-sweep leaves the binary cargo places beside `deps/` (MEASURED on a fixture). Past the cap it
-  can lose a packed binary's dSYM in `deps/` (the link beside the binary then dangles), which a
-  profiler attached later reads for lines.
+queues on) and did not wait for a compile outside the queue. Now the caps run before the pool lock;
+the lock order is `lib.sh` invariant 4, and what each checkout's cap waits for, what the probe
+misses and what a running game keeps are in `cap_target.py`'s module doc. Tested by holding the
+fixture build lock (group 9 of `test_bays.sh`). The df line now gives the caps' seconds.
 
 ### The three steps
 
-1. **Incremental sessions**: the existing prune, within `OVERMATCH_BAY_INCREMENTAL_GIB` (12 GiB).
-   No link is followed: one named `incremental` is refused; any other is passed over.
-2. **Compiler leftovers**: `*.rcgu.o` in a `deps/` folder older than `OBJECT_AGE_S` = 1 h. Its one
-   job (Resolution): the one compile the locks and the probe cannot exclude, started in main after
-   the probe, keeps its objects from codegen to link, under a cold release build's 601 s (MEASURED
-   2026-10-24). No profile keeps objects for a debug map any more. Killed builds leave them: bay-1
-   holds 41 in `edit/deps` (0.51 GB).
-3. **Dependency artifacts**: `cargo sweep --maxsize`, cargo-sweep 0.8.0 (`cargo install
-   cargo-sweep`, named in the error when it is missing). It runs only over the cap.
+`cap_target.py`'s module doc owns the steps, target triples included, and its constants' comments
+own their jobs. The measurements behind them:
 
-**Target triples, one stance**: supported. `scripts/package-macos.sh` and `scripts/build-linux.sh`
-build `--target` locally. `prune` and `reap_objects` find target/<profile> and
-target/<triple>/<profile>; the sweep's accounting finds each profile where cargo-sweep does.
-
-### The cap: `DEPENDENCY_CAP_GB = 25`, an operator choice
-
-The four profiles lanes build came to 15.7 GB of dependency artifacts in bay-2. 25 GB keeps that set
-plus one more profile or feature variant warm.
+- **Compiler leftovers**: no profile keeps objects for a debug map any more; killed builds leave
+  them: bay-1 holds 41 in `edit/deps` (0.51 GB).
+- **The cap**: the four profiles lanes build came to 15.7 GB of dependency artifacts in bay-2.
 
 **What cargo-sweep evicts, and in what order** (MEASURED, dry runs on fixture `target/` folders
 built from the probe's real profile folders):
 
-- **Where**: every folder under `target/` holding a `.fingerprint/`, at any depth: a top-level
-  profile, `aarch64-apple-darwin/release`, `old-lane/release`, `deep/old-lane/release`. Within one,
-  only the units' `deps/` files, fingerprints and build output; the binary beside `deps/` and its
-  `.dSYM` link stay.
-- **What it counts**: every file under `target/`. So the limit passed is the cap plus what it cannot
-  evict (a plain cap would have evicted 8.40 GiB of bay-2's warm dependencies to pay for lane
-  folders and incremental sessions). A test with a fake cargo pins the limit, nested and triple
-  profiles included.
-- **Order**: the unit whose **newest** fingerprint access time is oldest goes first: with one unit's
-  files read in 2000 and the other's an hour ago, the 2000 one went, both ways round; a unit with one
-  file read a minute ago and the rest in 2000 outlived a unit read a day ago.
-- **Does a read move access time here?** Only when the access time is at or before the
-  modification time: a plain read moved an access time set to 2000; with the modification time
+- **Where**: units were evicted from a top-level profile, `aarch64-apple-darwin/release`,
+  `old-lane/release` and `deep/old-lane/release`; the binary beside `deps/` and its `.dSYM` link
+  stayed.
+- **What it counts**: a plain cap would have evicted 8.40 GiB of bay-2's warm dependencies to pay
+  for lane folders and incremental sessions. A test with a fake cargo pins the limit, nested and
+  triple profiles included.
+- **Order**: with one unit's files read in 2000 and the other's an hour ago, the 2000 one went, both
+  ways round; a unit with one file read a minute ago and the rest in 2000 outlived a unit read a
+  day ago.
+- **Does a read move access time here?** A plain read moved an access time set to 2000, a minute
+  before the modification time; the case of equal times was not tried. With the modification time
   two days back, an access time 25 h or 1 h old did not move. A warm `check` moved none of 5148
   fingerprint files in `target/debug`. So without help, the order was "first read after each unit's
   last build": the stable dependencies, built once and read by every lane, would have gone first.
-- **The fix**: each cap ends by arming every fingerprint file (access time one second before its
-  modification time, which cargo reads and which stays). After arming, a warm `check` moved 1272
-  files in 663 of 1315 units. At the next cap, units no build has read since go first, oldest built
-  first, then the rest, least recently read first. The recency is one release deep.
+- **The fix** (`arm`): after arming, a warm `check` moved 1272 files in 663 of 1315 units. The order
+  at the next cap is DERIVED from these rules (module doc, step 3); no sweep after arming was run.
+  Main is armed at every bay's release, so its window between two caps may hold no build.
 
 **Not run**: no real over-cap sweep ran through `cap_target.py`. The sweep step ran against a fake
 cargo in the tests; cargo-sweep itself ran only as dry runs (`--dry-run`) on fixtures and on bay-2.
@@ -196,7 +166,7 @@ and `overmatch`; a second check after a comment edit was a no-op (0.42 s).
 - How deep cargo-sweep's profile search goes past depth 3, and whether it skips hidden folders.
   `profiles` searches every depth: a profile cargo-sweep missed but `profiles` counted would lower
   the limit and cost warm units. No checkout has a nested profile today.
-- The one-release recency of arming: a unit read two releases ago and not since sorts with the
-  never-read ones, by build time.
+- The one-cap recency of arming, DERIVED: a unit read before the last cap and not since sorts with
+  the never-read ones, by build time.
 - One compile ran outside the brief's gate: the first `check` started while `overmatch-server` and
   `overmatch` from bay-1 were running (29 s); every later compile was gated.

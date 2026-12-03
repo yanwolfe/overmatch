@@ -104,8 +104,10 @@ only to the operator's current public address.
 
 OUT: every command but `teardown` requires `--out`, made and proved writable before anything is
 paid for; what a caller keeps is written there and on stdout, all of it through `scrub`: the report
-and its numbers, each server and client journal (gzipped, written as soon as it is read, so a run
-the readings refuse still leaves the evidence), a drive's tick rows and profile, a build's archives.
+and its numbers, the journals (gzipped), a drive's tick rows and profile, a build's archives. A
+drive keeps its server journal as soon as it is read, a run its journals once its windows are
+counted: a refusal after that (a drive with no whole observation, a client's missing records)
+leaves them, and a run refused while counting its windows leaves none.
 
 STATE: $TMPDIR/overmatch-aws-harness/<run id>/, directory 700, files 600, never in the repo: only
 what the run needs to reach its machines (the key, known hosts, each machine's user-data, a build's
@@ -1489,7 +1491,6 @@ def keep(out: Path, text: str, results: dict) -> None:
 
 
 def keep_gz(out: Path, name: str, text: str) -> None:
-    """`text`, scrubbed and gzipped, as `out/<name>.gz`."""
     out.mkdir(parents=True, exist_ok=True)
     with gzip.open(out / f"{name}.gz", "wt") as kept:
         kept.write(scrub(text))
@@ -1952,7 +1953,6 @@ def cmd_build(kind: str, server_build: str, out: Path) -> int:
 
 
 def writable(out: Path) -> None:
-    """The caller's folder, made and proved writable before anything is paid for."""
     try:
         out.mkdir(parents=True, exist_ok=True)
         probe = out / f".writable-{secrets.token_hex(4)}"

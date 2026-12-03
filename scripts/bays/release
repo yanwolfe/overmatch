@@ -32,10 +32,8 @@ lease_holder() {
 }
 kb_free() { df -k "$bay" | awk 'NR == 2 {print $4}'; }
 
-# The caps run before the pool lock, under the build lock alone, so a lease of another bay never
-# waits behind a compile the build lock waits out. A leased bay cannot be leased meanwhile, since
-# its record goes last, under the pool lock; a free bay leased meanwhile stops the release below.
-# A failed bay cap leaves the bay leased, its scratch kept.
+# The lock order is lib.sh's invariant 4. A leased bay cannot be leased meanwhile, since its record
+# goes last, under the pool lock. A failed bay cap leaves the bay leased, its scratch kept.
 if [[ ${BAYS_LOCK_HELD:-} != "$bays_lock" ]]; then
   holder=$(lease_holder)
   before=$(kb_free)

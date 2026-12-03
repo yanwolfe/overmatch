@@ -259,7 +259,7 @@ class ObjectTests(unittest.TestCase):
 class ArmTests(unittest.TestCase):
     def test_every_fingerprint_file_is_armed_for_its_next_read_and_nothing_else_changes(self):
         # cargo-sweep evicts by fingerprint access time, which this volume moves on a read only
-        # once it is at or before the modification time; cargo reads the modification time.
+        # once it is before the modification time; cargo reads the modification time.
         with tempfile.TemporaryDirectory() as scratch:
             target = Path(scratch) / "target"
             fingerprints = [target / where / ".fingerprint/dep-1/lib-dep"
