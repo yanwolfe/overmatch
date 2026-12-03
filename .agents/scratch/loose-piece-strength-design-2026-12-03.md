@@ -611,3 +611,17 @@ mode-I fracture energy 10 J/m², shear cohesion 0.165 MPa (all ROW); hall cell 0
   before framing.
 - **W19. The step.** 255 kN × 0.25 m = 64 kJ, the most one block's crushing could absorb.
 - **W20. K1's line.** (85.8 − 50) / 85.8 = 0.42.
+
+## 9. The owner's expectation (2026-12-03)
+
+Told of the hold, the owner said: "stuck tank MAY be realistic \"beaching\" behaviour where the
+belly lays on rubble and the tracks don't reach - though it should be relatively rare, given the
+granularity and mass differences."
+
+So the expectation is a range with two absurd ends: a tank that beaches on a building's rubble
+every time (today: the hall, 3 of 3 trajectories, 20–40 s; DIAG), and a tank that can never
+beach. Every go line above and in the review that reads "belly time 0–5 s on all three
+trajectories" is an expectation of *rare*, not a demand for *never*: a count reports how often the
+tank is held, for how long, and on pieces of what size and mass against the tank's. The owner's
+reason names what differs between the hall and a village house: the hall's cell is 0.55 m and
+about 215 kg, a house's about 25 kg (MEASURED, DIAG), and no run has held the house tank.
