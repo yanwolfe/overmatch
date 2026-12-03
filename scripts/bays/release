@@ -14,8 +14,8 @@
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
-bays_locked "$@"
 
+args=("$@")
 force=0
 if [[ ${1:-} == --force ]]; then
   force=1
@@ -25,9 +25,30 @@ fi
 bay=$(bay_resolve "$1") || die "'$1' is not a bay (bay-1..bay-$BAYS_COUNT under $bays_pool)"
 name=$(basename "$bay")
 admin=$(bay_admin "$bay") || die "$bay is not a worktree of this repository"
+lease_holder() {
+  local holder=free
+  [[ -f $admin/bay-lease ]] && { read -r holder _ <"$admin/bay-lease" || holder=free; }
+  echo "$holder"
+}
+kb_free() { df -k "$bay" | awk 'NR == 2 {print $4}'; }
 
-holder=free
-[[ -f $admin/bay-lease ]] && read -r holder _ <"$admin/bay-lease"
+# The caps run before the pool lock, under the build lock alone, so a lease of another bay never
+# waits behind a compile the build lock waits out. A leased bay cannot be leased meanwhile, since
+# its record goes last, under the pool lock; a free bay leased meanwhile stops the release below.
+# A failed bay cap leaves the bay leased, its scratch kept.
+if [[ ${BAYS_LOCK_HELD:-} != "$bays_lock" ]]; then
+  holder=$(lease_holder)
+  before=$(kb_free)
+  started=$SECONDS
+  "$bays_here/../build-lock" python3 "$bays_here/cap_target.py" "$bay" --main "$bays_root" ||
+    die "$name is not released: its target/ was not capped (cause above)"
+  export BAYS_CAPPED="$holder $before $((SECONDS - started))"
+fi
+bays_locked "${args[@]}"
+read -r capped_holder before cap_s <<<"${BAYS_CAPPED:?set by this script before it takes the pool lock}"
+holder=$(lease_holder)
+[[ $holder == "$capped_holder" ]] ||
+  die "$name changed hands ($capped_holder, then $holder) while its target/ was capped; nothing released"
 
 dirt=$(bay_dirt "$bay")
 if [[ -n $dirt ]]; then
@@ -62,14 +83,8 @@ if [[ -n $dirt ]]; then
   echo "release: $name's uncommitted work is saved at $ref" >&2
 fi
 
-# The pool lock prevents a new lease, and one hold of the build lock excludes every queued compile
-# while both target/ folders are capped. A failed bay cap leaves the bay leased, its scratch kept.
-kb_free() { df -k "$bay" | awk 'NR == 2 {print $4}'; }
-before=$(kb_free)
-"$bays_here/../build-lock" python3 "$bays_here/cap_target.py" "$bay" --main "$bays_root" ||
-  die "$name is not released: its target/ was not capped (cause above)"
 rm -rf "${bay:?}/${BAYS_SCRATCH:?}"
 freed=$(awk -v a="$before" -v b="$(kb_free)" 'BEGIN {printf "%.1f", (b - a) / 1048576}')
 git -C "$bay" switch -q --detach >&2
 rm -f "${admin:?}/bay-lease"
-echo "release: $name free (was $holder; HEAD detached at $(git -C "$bay" rev-parse --short HEAD); filesystem df delta $freed GiB)" >&2
+echo "release: $name free (was $holder; HEAD detached at $(git -C "$bay" rev-parse --short HEAD); caps ${cap_s} s; filesystem df delta $freed GiB)" >&2

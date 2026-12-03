@@ -12,14 +12,49 @@ import unittest
 from unittest.mock import patch
 
 import cap_target
-from cap_target import CacheLayoutError, OBJECT_AGE_S, SweepFailed, accounted_bytes, main, prune, reap_objects, sweep
+from cap_target import CacheLayoutError, OBJECT_AGE_S, SweepFailed, accounted_bytes, arm, main, prune, reap_objects, sweep
 
 
-class PruneTests(unittest.TestCase):
+# A cargo that records its arguments, and fails with $CARGO_FAILS on stderr when that is set; a
+# pgrep that exits $PGREP_EXIT (default 1, no compile), or ends by a signal when that is `signal`.
+FAKE_CARGO = """#!/bin/sh
+printf '%s\\n' "$*" >>"$CARGO_CALLS"
+[ -z "$CARGO_FAILS" ] || { echo "$CARGO_FAILS" >&2; exit 7; }
+"""
+FAKE_PGREP = """#!/bin/sh
+[ "$PGREP_EXIT" = signal ] && kill -TERM $$
+exit "${PGREP_EXIT:-1}"
+"""
+MB = 10**6
+
+
+class Fakes(unittest.TestCase):
+    """A scratch folder, resolved as cap_target resolves its arguments, with the fake cargo and pgrep
+    first on PATH."""
+
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(self.scratch.cleanup)
-        self.target = Path(self.scratch.name) / "target"
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.calls = self.root / "calls"
+        fakes = self.root / "bin"
+        fakes.mkdir()
+        for name, text in (("cargo", FAKE_CARGO), ("pgrep", FAKE_PGREP)):
+            (fakes / name).write_text(text)
+            (fakes / name).chmod(0o755)
+        env = patch.dict(os.environ, {"PATH": f"{fakes}:{os.environ['PATH']}", "CARGO_CALLS": str(self.calls)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def calls_made(self):
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+
+class PruneTests(Fakes):
+    def setUp(self):
+        super().setUp()
+        self.target = self.root / "target"
+        self.main_checkout = self.root / "main"
 
     def session(self, crate="debug/incremental/game-abc", stamp="10", suffix="abc", locked=True):
         # Fixture names use rustc's base-36 timestamp and random/hash fields.
@@ -93,7 +128,7 @@ class PruneTests(unittest.TestCase):
     def test_symlink_or_unknown_layout_refuses_before_any_eviction(self):
         old, _ = self.session(stamp="z")
         self.session(stamp="10")
-        foreign = Path(self.scratch.name) / "foreign"
+        foreign = self.root / "foreign"
         foreign.mkdir()
         marker = foreign / "keep"
         marker.write_text("outside target")
@@ -111,9 +146,25 @@ class PruneTests(unittest.TestCase):
             prune(self.target, 1)
         self.assertTrue(old.is_dir())
 
+    def test_links_outside_an_incremental_cache_are_passed_over_not_refused(self):
+        # A packed profile build leaves `target/<profile>/<bin>.dSYM -> deps/<bin>-<hash>.dSYM`
+        # (MEASURED 2026-12-03); refusing it would keep every later release of that bay leased.
+        old, _ = self.session(stamp="z")
+        newest, _ = self.session(stamp="10")
+        bundle = self.target / "debug/deps/game-1.dSYM"
+        bundle.mkdir(parents=True)
+        (self.target / "debug/game.dSYM").symlink_to("deps/game-1.dSYM", target_is_directory=True)
+        foreign = self.root / "foreign"
+        (foreign / "incremental/game-abc/s-0y-000001-abc").mkdir(parents=True)
+        (self.target / "linked").symlink_to(foreign, target_is_directory=True)
+        prune(self.target, 10**9)
+        self.assertEqual((old.exists(), newest.is_dir()), (False, True))
+        self.assertTrue((self.target / "debug/game.dSYM").is_dir())
+        self.assertTrue((foreign / "incremental/game-abc/s-0y-000001-abc").is_dir())
+
     def test_symlinks_in_retained_or_discarded_sessions_are_refused(self):
         path, _ = self.session(suffix="working")
-        (path / "link").symlink_to(Path(self.scratch.name) / "absent")
+        (path / "link").symlink_to(self.root / "absent")
         with self.assertRaises(CacheLayoutError):
             prune(self.target, 1)
         self.assertTrue(path.is_dir())
@@ -121,7 +172,7 @@ class PruneTests(unittest.TestCase):
     def test_missing_target_is_a_legitimate_cold_bay(self):
         stderr = io.StringIO()
         with redirect_stderr(stderr):
-            self.assertEqual(main([str(self.target.parent)]), 0)
+            self.assertEqual(main([str(self.target.parent), "--main", str(self.main_checkout)]), 0)
         self.assertIn("no target/ yet", stderr.getvalue())
         self.assertFalse(self.target.exists())
 
@@ -146,7 +197,7 @@ class PruneTests(unittest.TestCase):
 
                     stderr = io.StringIO()
                     with patch.object(Path, operation, refuse), redirect_stderr(stderr):
-                        self.assertEqual(main([str(self.target.parent)]), 1)
+                        self.assertEqual(main([str(self.target.parent), "--main", str(self.main_checkout)]), 1)
                     self.assertIn(str(path), stderr.getvalue())
                     self.assertIn("Permission denied", stderr.getvalue())
                     self.assertNotIn("variants", stderr.getvalue())
@@ -157,7 +208,8 @@ class PruneTests(unittest.TestCase):
         for setting in ("", "0", "-1", "1.5", "twelve"):
             with self.subTest(setting=setting):
                 result = subprocess.run(
-                    [sys.executable, str(Path(__file__).with_name("cap_target.py")), str(self.target.parent)],
+                    [sys.executable, str(Path(__file__).with_name("cap_target.py")), str(self.target.parent),
+                     "--main", str(self.main_checkout)],
                     env={**os.environ, "OVERMATCH_BAY_INCREMENTAL_GIB": setting},
                     capture_output=True, text=True, check=False,
                 )
@@ -180,48 +232,53 @@ class PruneTests(unittest.TestCase):
 class ObjectTests(unittest.TestCase):
     def test_only_compiler_objects_old_enough_to_be_out_of_any_build_go(self):
         # The next lane's units stay fresh: only rustc's leftovers go, never an artifact cargo
-        # tracks, and never an object a compile in flight may still be writing.
+        # tracks, never an object a compile in flight may still be writing, and never one reached
+        # through a link, which may be another checkout's.
         with tempfile.TemporaryDirectory() as scratch:
             target = Path(scratch) / "target"
             now = 10**9
 
             def made(relative, age_s):
-                path = target / relative
+                path = Path(scratch) / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"fixture")
                 os.utime(path, (now - age_s, now - age_s))
                 return path
 
-            leftovers = [made("edit/deps/game-1.a.rcgu.o", OBJECT_AGE_S + 1),
-                         made("aarch64-apple-darwin/profiling/deps/game-2.b.rcgu.o", OBJECT_AGE_S + 1)]
-            kept = [made("release/deps/game-3.c.rcgu.o", OBJECT_AGE_S - 1),
-                    made("edit/deps/libdep-4.rlib", OBJECT_AGE_S + 1)]
+            leftovers = [made("target/edit/deps/game-1.a.rcgu.o", OBJECT_AGE_S + 1),
+                         made("target/aarch64-apple-darwin/profiling/deps/game-2.b.rcgu.o", OBJECT_AGE_S + 1)]
+            kept = [made("target/release/deps/game-3.c.rcgu.o", OBJECT_AGE_S - 1),
+                    made("target/edit/deps/libdep-4.rlib", OBJECT_AGE_S + 1),
+                    made("elsewhere/deps/game-5.d.rcgu.o", OBJECT_AGE_S + 1)]
+            (target / "linked").mkdir()
+            (target / "linked/deps").symlink_to(Path(scratch) / "elsewhere/deps", target_is_directory=True)
             self.assertEqual(reap_objects(target, now), len(leftovers))
-            self.assertEqual([path.exists() for path in leftovers + kept], [False, False, True, True])
+            self.assertEqual([path.exists() for path in leftovers + kept], [False, False, True, True, True])
 
 
-# A cargo that records its arguments, and fails with $CARGO_FAILS on stderr when that is set.
-FAKE_CARGO = """#!/bin/sh
-printf '%s\\n' "$*" >>"$CARGO_CALLS"
-[ -z "$CARGO_FAILS" ] || { echo "$CARGO_FAILS" >&2; exit 7; }
-"""
-MB = 10**6
+class ArmTests(unittest.TestCase):
+    def test_every_fingerprint_file_is_armed_for_its_next_read_and_nothing_else_changes(self):
+        # cargo-sweep evicts by fingerprint access time, which this volume moves on a read only
+        # once it is at or before the modification time; cargo reads the modification time.
+        with tempfile.TemporaryDirectory() as scratch:
+            target = Path(scratch) / "target"
+            fingerprints = [target / where / ".fingerprint/dep-1/lib-dep"
+                            for where in ("debug", "aarch64-apple-darwin/release", "old-lane/release")]
+            other = target / "debug/deps/libdep-1.rlib"
+            for path in (*fingerprints, other):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("fixture")
+                os.utime(path, (2000, 1000))
+            arm(target)
+            self.assertEqual([(path.stat().st_atime, path.stat().st_mtime) for path in fingerprints],
+                             [(999, 1000)] * len(fingerprints))
+            self.assertEqual((other.stat().st_atime, other.stat().st_mtime), (2000, 1000))
 
 
-class SweepTests(unittest.TestCase):
+class SweepTests(Fakes):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        root = Path(scratch.name)
-        self.checkout = root / "checkout"
-        self.calls = root / "calls"
-        fakes = root / "bin"
-        fakes.mkdir()
-        (fakes / "cargo").write_text(FAKE_CARGO)
-        (fakes / "cargo").chmod(0o755)
-        env = patch.dict(os.environ, {"PATH": f"{fakes}:{os.environ['PATH']}", "CARGO_CALLS": str(self.calls)})
-        env.start()
-        self.addCleanup(env.stop)
+        super().setUp()
+        self.checkout = self.root / "checkout"
 
     def sized(self, relative, length):
         path = self.checkout / "target" / relative
@@ -230,72 +287,115 @@ class SweepTests(unittest.TestCase):
         with open(path, "wb") as file:
             file.truncate(length)
 
-    def calls_made(self):
-        return self.calls.read_text().splitlines() if self.calls.exists() else []
-
     def test_files_it_cannot_evict_never_cost_a_warm_dependency(self):
-        # cargo-sweep counts every file but evicts only units, so a limit of the cap alone would
-        # evict the next lane's dependencies to pay for a lane's folder or the incremental cache.
+        # cargo-sweep counts every file but evicts only units, of every folder holding a
+        # .fingerprint/, so a limit of the cap alone would evict the next lane's dependencies to pay
+        # for a lane's notes or the incremental cache, and one that missed a nested profile would
+        # keep that profile's units in the cap's place.
         evictable = {"debug/.fingerprint/dep-1/lib-dep": 1 * MB, "debug/deps/libdep-1.rlib": 9 * MB,
-                     "debug/build/dep-1/output": 2 * MB}
+                     "debug/build/dep-1/output": 2 * MB,
+                     "aarch64-apple-darwin/release/.fingerprint/dep-2/lib-dep": 1 * MB,
+                     "old-lane/release/.fingerprint/dep-3/lib-dep": 1 * MB,
+                     "old-lane/release/deps/libdep-3.rlib": 3 * MB}
         unevictable = {"lane-notes/run.log": 40 * MB, "debug/incremental/game-1/s-1-a-b/cache.bin": 30 * MB,
-                       "debug/game": 5 * MB}
+                       "debug/game": 5 * MB, "old-lane/notes.txt": 7 * MB}
         for relative, length in (evictable | unevictable).items():
             self.sized(relative, length)
-        self.assertEqual(sweep(self.checkout, sum(evictable.values())), (12 * MB, 12 * MB))
+        total = sum(evictable.values())
+        self.assertEqual(sweep(self.checkout, total), (total, total))
         self.assertEqual(self.calls_made(), [], "artifacts within the cap must not start a sweep")
         sweep(self.checkout, 4 * MB)
         limit = (4 * MB + sum(unevictable.values())) // MB
         self.assertEqual(self.calls_made(), [f"sweep --maxsize {limit}MB {self.checkout}"])
 
-    def test_a_failed_sweep_refuses_in_its_own_words(self):
+    def test_a_failed_sweep_refuses_in_its_own_words_and_names_the_install(self):
         self.sized("debug/.fingerprint/dep-1/lib-dep", 2 * MB)
-        with patch.dict(os.environ, {"CARGO_FAILS": "fixture: no such command: `sweep`"}):
-            with self.assertRaisesRegex(SweepFailed, "no such command"):
+        with patch.dict(os.environ, {"CARGO_FAILS": "error: no such command: `sweep`"}):
+            with self.assertRaisesRegex(SweepFailed, "no such command.*install it: cargo install cargo-sweep"):
                 sweep(self.checkout, MB)
 
 
-class MainTests(unittest.TestCase):
+class MainTests(Fakes):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.bay, self.main = Path(scratch.name) / "bay", Path(scratch.name) / "main"
+        super().setUp()
+        self.bay, self.main = self.root / "bay", self.root / "main"
 
     def leftover(self, checkout):
         path = checkout / "target/edit/deps/game-1.a.rcgu.o"
-        path.parent.mkdir(parents=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"fixture")
         os.utime(path, (0, 0))
         return path
 
-    def test_main_waits_out_a_compile_outside_the_queue_and_the_bay_does_not(self):
-        # The main checkout also builds outside the queue, so its target/ is left while any rustc
-        # runs; a bay builds only through the queue, whose lock release holds, so it is capped.
-        bay, main_ = self.leftover(self.bay), self.leftover(self.main)
-        stderr = io.StringIO()
-        with patch.object(cap_target, "compiling", return_value=True), redirect_stderr(stderr):
-            self.assertEqual(main([str(self.bay), "--main", str(self.main)]), 0)
-        self.assertEqual((bay.exists(), main_.exists()), (False, True))
-        self.assertIn(f"{self.main}: a compile outside the queue is running", stderr.getvalue())
-        with patch.object(cap_target, "compiling", return_value=False), redirect_stderr(io.StringIO()):
-            self.assertEqual(main([str(self.bay), "--main", str(self.main)]), 0)
+    def capped(self, *argv):
+        return main(list(argv) or [str(self.bay), "--main", str(self.main)])
+
+    def test_main_is_capped_only_when_pgrep_says_no_compile_runs_and_the_bay_always(self):
+        # The main checkout also builds outside the queue, so its target/ is left while a rustc
+        # runs or while pgrep cannot say; a bay builds only through the queue, whose lock release
+        # holds, so it is capped.
+        for pgrep, said in (("0", "a compile outside the queue is running"), ("2", "pgrep exited 2"),
+                            ("signal", "pgrep ended by signal 15")):
+            with self.subTest(pgrep=pgrep), patch.dict(os.environ, {"PGREP_EXIT": pgrep}):
+                bay, main_ = self.leftover(self.bay), self.leftover(self.main)
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertEqual(self.capped(), 0)
+                self.assertEqual((bay.exists(), main_.exists()), (False, True))
+                self.assertIn(f"{self.main}: {said}", stderr.getvalue())
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(self.capped(), 0)
         self.assertFalse(main_.exists())
 
     def test_main_never_holds_a_bay_and_a_failed_bay_stops_before_main(self):
         # Release frees the bay whatever main's target/ holds, and keeps a bay it could not cap.
         unknown = self.main / "target/edit/incremental"
         unknown.parent.mkdir(parents=True)
-        unknown.symlink_to(self.bay, target_is_directory=True)
+        unknown.symlink_to(self.root, target_is_directory=True)
         stderr = io.StringIO()
-        with patch.object(cap_target, "compiling", return_value=False), redirect_stderr(stderr):
-            self.assertEqual(main([str(self.bay), "--main", str(self.main)]), 0)
+        with redirect_stderr(stderr):
+            self.assertEqual(self.capped(), 0)
         self.assertIn("not capped this time", stderr.getvalue())
-        main_ = self.leftover(self.main / "other")
-        (self.bay / "target").mkdir(parents=True)
-        (self.bay / "target/edit").symlink_to(self.main, target_is_directory=True)
-        with patch.object(cap_target, "compiling", return_value=False), redirect_stderr(io.StringIO()):
-            self.assertEqual(main([str(self.bay), "--main", str(self.main / "other")]), 1)
+        unknown.unlink()
+        main_ = self.leftover(self.main)
+        (self.bay / "target/edit").mkdir(parents=True)
+        (self.bay / "target/edit/incremental").symlink_to(self.root, target_is_directory=True)
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(self.capped(), 1)
         self.assertTrue(main_.exists())
+
+    def test_over_the_cap_both_are_swept_by_absolute_path_and_only_the_bays_failure_fails(self):
+        # The cap is patched to 1 GB so sparse fixtures exceed it at no disk cost. Relative
+        # arguments are resolved first: cargo-sweep runs inside the checkout, where a relative path
+        # would name another folder.
+        for checkout in (self.bay, self.main):
+            fingerprint = checkout / "target/debug/.fingerprint/dep-1/lib-dep"
+            fingerprint.parent.mkdir(parents=True)
+            with open(fingerprint, "wb") as file:
+                file.truncate(2 * 10**9)
+            os.utime(fingerprint, (2000, 1000))  # read after its last write, as a build leaves it
+        here = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, here)
+        relative = ["bay", "--main", "main"]
+        limit = 1 * 10**9 // MB
+        with patch.object(cap_target, "DEPENDENCY_CAP_GB", 1):
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(self.capped(*relative), 0)
+            self.assertEqual(self.calls_made(), [f"sweep --maxsize {limit}MB {self.bay}",
+                                                 f"sweep --maxsize {limit}MB {self.main}"])
+            for checkout in (self.bay, self.main):
+                armed = (checkout / "target/debug/.fingerprint/dep-1/lib-dep").stat()
+                self.assertLess(armed.st_atime, armed.st_mtime, "each cap ends armed for the next")
+            with patch.dict(os.environ, {"CARGO_FAILS": "error: no such command: `sweep`"}):
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(self.capped(*relative), 1, "a bay it could not cap stays leased")
+                self.assertEqual(len(self.calls_made()), 3, "main is not touched after the bay fails")
+                (self.bay / "target/debug/.fingerprint/dep-1/lib-dep").unlink()
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertEqual(self.capped(*relative), 0, "main's failure never holds the bay")
+                self.assertIn("install it: cargo install cargo-sweep; its target/ is not capped", stderr.getvalue())
 
     def test_the_probe_is_the_queues_own(self):
         # Release must call a compile outside the queue exactly what scripts/serial-cargo waits out.

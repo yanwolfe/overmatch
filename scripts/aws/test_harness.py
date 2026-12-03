@@ -3,6 +3,7 @@ machine.sh, with `aws`, `ssh`, `ssh-keygen` and `curl` replaced by fixtures on P
 import contextlib
 import dataclasses
 import base64
+import gzip
 import shlex
 import shutil
 import importlib.util
@@ -398,6 +399,7 @@ class Fixture:
         temp = tempfile.TemporaryDirectory()
         cleanup(temp.cleanup)
         self.root = Path(temp.name)
+        self.out = self.root / "out"
         binary = self.root / "bin"
         binary.mkdir()
         for name, text in {"aws": FAKE_AWS, "ssh": FAKE_SSH, "ssh-keygen": FAKE_KEYGEN, "curl": FAKE_CURL}.items():
@@ -427,6 +429,10 @@ class Fixture:
         self.stdout, self.stderr = out.getvalue(), err.getvalue()
         return status
 
+    def run(self, *argv: str) -> int:
+        """`run` with its `--out` folder, `out`."""
+        return self.main("run", *argv, "--out", str(self.out))
+
     def calls(self) -> list[dict]:
         path = self.root / "calls.jsonl"
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
@@ -439,10 +445,15 @@ class Fixture:
 
     def results(self) -> dict:
         """What a run kept in its `--out` folder."""
-        return json.loads((self.root / "out" / "results.json").read_text())
+        return json.loads((self.out / "results.json").read_text())
 
     def run_folders(self) -> list[Path]:
         return list((self.root / "tmp" / "overmatch-aws-harness").iterdir())
+
+
+def journals(clients: int) -> list[str]:
+    """What a run keeps of its machines' journals in its `--out` folder."""
+    return ["server.journal.gz", *(f"client-{k}.journal.gz" for k in range(1, clients + 1))]
 
 
 class MachineScript:
@@ -758,7 +769,7 @@ class MeasuredRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.fixture = Fixture(cls.addClassCleanup, seed={"instances": [FOREIGN]})
-        cls.status = cls.fixture.main("run", *SETTINGS, "--out", str(cls.fixture.root / "out"))
+        cls.status = cls.fixture.run(*SETTINGS)
 
     def test_a_run_prints_its_windows_and_leaves_nothing_but_what_it_found(self):
         self.assertEqual(self.status, 0, self.fixture.stderr)
@@ -781,6 +792,8 @@ class MeasuredRun(unittest.TestCase):
                          [FOREIGN["InstanceId"]])
         self.assertEqual((world["groups"], world["volumes"], world["interfaces"]), ([], [], []))
         self.assertEqual(self.fixture.run_folders(), [], "a proven teardown leaves no run folder")
+        self.assertEqual(sorted(path.name for path in self.fixture.out.iterdir()),
+                         sorted(["report.txt", "results.json", *journals(clients)]))
 
     def test_each_client_and_window_counts_its_own_view_clock_lines_once(self):
         # Completion counts are per-line deltas, so a window's count is the sum of its own lines; the
@@ -882,8 +895,11 @@ class MeasuredRun(unittest.TestCase):
             self.assertEqual(call["argv"][:4], ["--profile", "overmatch", "--region", "ap-southeast-1"])
             self.assertFalse(call["cloudflare"])
 
-    def test_nothing_printed_carries_an_id_an_address_or_the_account(self):
+    def test_nothing_printed_or_kept_carries_an_id_an_address_or_the_account(self):
         self.assertIsNone(LEAKS.search(self.fixture.stdout + self.fixture.stderr))
+        for kept in self.fixture.out.iterdir():
+            text = gzip.decompress(kept.read_bytes()).decode() if kept.suffix == ".gz" else kept.read_text()
+            self.assertIsNone(LEAKS.search(text), kept.name)
 
 
 class Failures(unittest.TestCase):
@@ -915,17 +931,45 @@ class Failures(unittest.TestCase):
             with self.subTest(cause), mock.patch.object(harness, "REACH_TIMEOUT_S", 0):
                 fixture = Fixture(self.addCleanup, server=case.get("server"), client=case.get("client", JITTER),
                                   **case.get("env", {}))
-                self.assertEqual(fixture.main("run", *SETTINGS), 1)
+                self.assertEqual(fixture.run(*SETTINGS), 1)
                 self.assertIn(cause, fixture.stderr)
                 world = fixture.world()
                 self.assertEqual([i for i in world["instances"] if i["State"]["Name"] != "terminated"], [])
                 self.assertEqual((world["groups"], world["volumes"]), ([], []))
                 self.assertIn("security groups 0", fixture.stderr)
 
+    def test_a_run_its_readings_refuse_still_keeps_the_journals_that_explain_it(self):
+        # The run folder goes once teardown proves clean, so the caller's folder is where the
+        # evidence of a refused reading survives.
+        fixture = Fixture(self.addCleanup, NO_JITTER="1")
+        self.assertEqual(fixture.run(*SETTINGS), 1)
+        self.assertIn("client 1's client_jitter lines cover 0 s", fixture.stderr)
+        self.assertEqual(sorted(path.name for path in fixture.out.iterdir()),
+                         sorted(journals(int(option(SETTINGS, "--clients")))))
+        self.assertEqual(fixture.run_folders(), [])
+
+    def test_an_unwritable_out_is_refused_before_any_aws_call(self):
+        # Every command but teardown pays for machines before it writes its results; a caller's
+        # folder it cannot write would lose them after the bill.
+        fixture = Fixture(self.addCleanup)
+        taken = fixture.root / "taken"
+        taken.write_text("a file where the folder should be")
+        workload = str(HERE / "drive/house-and-hall.json")
+        machines = ["--server-type", "c7a.large", "--client-type", "c7a.large"]
+        commands = {"run": ["run", *SETTINGS],
+                    "drive": ["drive", "--archives", "fixture", "--workload", workload, *machines],
+                    "session": ["session", "--arm", "a=fixture", "--workload", workload, "--rounds", "1", *machines],
+                    "build": ["build", "--builder-type", "c7a.xlarge"]}
+        for name, argv in commands.items():
+            with self.subTest(name):
+                self.assertEqual(fixture.main(*argv, "--out", str(taken)), 1, fixture.stderr)
+                self.assertIn(f"--out {taken} is not a writable folder", fixture.stderr)
+                self.assertEqual(fixture.calls(), [])
+
     def test_a_boot_without_a_network_is_rebooted_once_and_left_out_of_the_cold_start_samples(self):
         with mock.patch.object(harness, "REACH_TIMEOUT_S", 0):
             fixture = Fixture(self.addCleanup, NETLESS="client:1")
-            self.assertEqual(fixture.main("run", *SETTINGS), 0, fixture.stderr)
+            self.assertEqual(fixture.run(*SETTINGS), 0, fixture.stderr)
         rebooted = [option(c["argv"], "--instance-ids") for c in fixture.calls() if c["argv"][7] == "reboot-instances"]
         client = next(i["InstanceId"] for i in fixture.world()["instances"] if tags(i)["Role"] == "client")
         self.assertEqual(rebooted, [client])
@@ -968,7 +1012,7 @@ class Failures(unittest.TestCase):
         for name, argv, env, seed, status, cause in cases:
             with self.subTest(name):
                 fixture = Fixture(self.addCleanup, seed=seed, **env)
-                self.assertEqual(fixture.main("run", *argv), status, fixture.stderr)
+                self.assertEqual(fixture.run(*argv), status, fixture.stderr)
                 self.assertIn(cause, fixture.stderr)
                 self.assertEqual(WRITES & set(fixture.ops()), set())
                 self.assertIsNone(LEAKS.search(fixture.stdout + fixture.stderr))
@@ -1143,7 +1187,7 @@ class Session(unittest.TestCase):
              mock.patch.object(harness, "cmd_drive", return_value=0) as drive, \
              mock.patch.object(harness, "cmd_session", return_value=0) as session, \
              mock.patch.object(harness, "arm", return_value=harness.Arm("a", "fixture", {}, {})):
-            self.assertEqual(harness.main(["drive", "--archives", "fixture", *common]), 0)
+            self.assertEqual(harness.main(["drive", "--archives", "fixture", "--out", tmp, *common]), 0)
             self.assertEqual(harness.main(["session", "--arm", "a=fixture", "--rounds", "1", "--out", tmp, *common]), 0)
             clients = harness.drive_price.load(workload)["clients"]
             for call in (drive.call_args, session.call_args):

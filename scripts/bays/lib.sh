@@ -38,7 +38,8 @@
 #      so every other file keeps its mtime and cargo's fingerprints stay true. It never resets a `lane/<lane>` that
 #      holds commits main lacks; it refuses that lane name instead.
 #   4. Lease and release run under one `lockf` on `<common git dir>/bays.lock`, so two concurrent
-#      leases never take the same bay.
+#      leases never take the same bay. Release's caps wait on the build lock before it takes the
+#      pool lock, so no lease waits behind a compile; a free bay leased meanwhile stops the release.
 #
 # Lease record: `<lane> <epoch>` in `bay-lease` inside the bay's own git admin dir
 # (`.git/worktrees/<id>/`), which goes with the worktree if the worktree is ever removed. It is not
