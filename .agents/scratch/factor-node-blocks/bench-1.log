@@ -1,0 +1,17 @@
+   Compiling overmatch v0.7.0-alpha.22
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `overmatch` (lib test) generated 1 warning
+    Finished `perf` profile [optimized] target(s) in 4m 19s
+     Running unittests src/lib.rs (target/perf/deps/overmatch-33f64f780127ece9)
+
+running 1 test
+BENCH fall-00000-n720-ops6417852.bin unknowns=720 entries=37692 ops=6417852 reps=200 | ms median/min: main 1.188/1.136, column loop 3.499/3.407, block 0.576/0.560 | block speedup over main: median 2.06x, min 2.03x | over column loop: median 6.08x | ns per op: main 0.185, block 0.090
+BENCH fall-00007-n732-ops6272338.bin unknowns=732 entries=37914 ops=6272338 reps=200 | ms median/min: main 1.161/1.116, column loop 3.647/3.332, block 0.567/0.555 | block speedup over main: median 2.05x, min 2.01x | over column loop: median 6.43x | ns per op: main 0.185, block 0.090
+BENCH fall-00014-n720-ops5736516.bin unknowns=720 entries=35460 ops=5736516 reps=200 | ms median/min: main 1.068/1.020, column loop 3.117/3.049, block 0.509/0.499 | block speedup over main: median 2.10x, min 2.04x | over column loop: median 6.12x | ns per op: main 0.186, block 0.089
+test construction::fracture::parts::shadow::bench::elimination_bench ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2971 filtered out; finished in 3.12s
+

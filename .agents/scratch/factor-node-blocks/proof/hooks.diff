@@ -1,0 +1,88 @@
+--- a/src/construction/fracture/parts.rs
++++ b/src/construction/fracture/parts.rs
+@@ -31,6 +31,7 @@
+ pub(crate) use kernel::Kernel;
+ mod stiffness;
+ use stiffness::{Assembled, StiffnessCache};
++mod shadow;
+ 
+ #[cfg(test)]
+ mod tests;
+@@ -464,6 +465,7 @@
+     upper: Vec<f64>,
+     /// Scalar operations of its numeric factorization, a DERIVED loop count.
+     pub ops: u64,
++    shadow: shadow::OldFactor,
+ }
+ 
+ /// A node whose pivot fell below [`MECHANISM`] of its elastic diagonal: its stiffness leaves a
+@@ -528,6 +530,8 @@
+     scratch: Vec<usize>,
+     #[cfg(test)]
+     builds: usize,
++    shadow: shadow::OldPattern,
++    proof_built: bool,
+ }
+ 
+ // Factor instrumentation follows authority owner tasks and their explicitly scoped kernel workers.
+@@ -580,8 +584,10 @@
+             && factor.map.len() == nodes.len()
+         {
+             self.read.clear();
++            self.proof_built = false;
+             return;
+         }
++        self.proof_built = true;
+         count_factor(crate::cost::stages::Work::FactorOrderingBuilds, 1);
+         #[cfg(test)]
+         {
+@@ -763,6 +769,17 @@
+             }
+         }
+         let (ops, mechanisms) = self.eliminate(factor, &elastic);
++        {
++            let outcome = if mechanisms.is_empty() {
++                Ok(())
++            } else {
++                Err(mechanisms.clone())
++            };
++            let built = self.proof_built;
++            shadow::check_refactor(
++                self, factor, nodes, edges, joints, cache, &outcome, ops, built,
++            );
++        }
+         if !mechanisms.is_empty() {
+             count_factor(crate::cost::stages::Work::FactorFailures, 1);
+             count_factor(crate::cost::stages::Work::FactorFailedOps, ops);
+@@ -922,10 +939,13 @@
+             ops += 2 * (span.len() - 1) as u64 + 1;
+         }
+         count_factor(crate::cost::stages::Work::FactorFailedOps, ops);
+-        self.map
++        let mode: Vec<Wrench> = self
++            .map
+             .iter()
+             .map(|&base| base.map_or_else(Wrench::default, |b| wrench(&x[b..b + 6])))
+-            .collect()
++            .collect();
++        shadow::check_mode(self, column, &mode);
++        mode
+     }
+ 
+     /// Unknown coordinates: six per free part.
+@@ -965,10 +985,13 @@
+             }
+             x[j] /= self.upper[span.start];
+         }
+-        self.map
++        let solved: Vec<Wrench> = self
++            .map
+             .iter()
+             .map(|&base| base.map_or_else(Wrench::default, |base| wrench(&x[base..base + 6])))
+-            .collect()
++            .collect();
++        shadow::check_solve(self, loads, &solved);
++        solved
+     }
+ }
+ 

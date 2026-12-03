@@ -1,0 +1,19 @@
+MUTANT unzeroed-hold
+test result: ok. 364 passed; 0 failed; 6 ignored; 0 measured; 2602 filtered out; finished in 155.14s
+failing tests:
+mismatch lines: 1558
+by kind:
+1558 factor_shadow MISMATCH column
+first tests with a mismatch:
+test construction::breakage::tests::a_loose_piece_shadowed_by_a_standing_chunk_takes_nothing ... factor_shadow {"factorizations":11831,"passed":11830,"failed":0,"builds":11491,"solves":2980,"modes":0,"failed_mid_block":0,"failed_held_after_first":0,"failed_two_nodes":0,"failed_slip":0,"held_c0":0,"held_c1":0,"held_c2":0,"held_c3":0,"held_c4":0,"held_c5":0,"dumps":0,"large":1251}
+test construction::breakage::tests::the_law_installer_reuses_departing_standing_colliders ... factor_shadow {"factorizations":22567,"passed":22565,"failed":1,"builds":21918,"solves":4978,"modes":0,"failed_mid_block":1,"failed_held_after_first":1,"failed_two_nodes":1,"failed_slip":1,"held_c0":0,"held_c1":2,"held_c2":2,"held_c3":0,"held_c4":2,"held_c5":0,"dumps":0,"large":2364}
+test construction::breakage::tests::the_record_a_replica_derives_from_is_the_authoritys ... factor_shadow MISMATCH column 55 of 348
+test construction::fracture::parts::tests::a_fixing_cracks_only_past_its_settled_demand ... ok
+test construction::fracture::parts::tests::a_fixture_press_on_the_house_comes_to_rest_with_a_finite_field ... factor_shadow MISMATCH column 21 of 276
+test construction::fracture::parts::tests::a_friction_lowered_diagonal_still_finds_the_mechanism ... factor_shadow MISMATCH column 1 of 6
+test construction::fracture::parts::tests::a_hole_in_a_wall_drops_what_its_joints_cannot_hold_and_the_rest_arches ... HOLE shipped mortar: removed=11 quiet_after=1 ticks=0 failures={} released=[] dropped=0 triangle_bricks=11 dropped_in_triangle=0 dropped_outside=0 event_work=3701572
+test construction::fracture::parts::tests::a_hole_leaves_a_ligament_its_own_weight_cracks ... ok
+test construction::fracture::parts::tests::a_kept_stiffness_answers_only_its_whole_argument ... factor_shadow MISMATCH column 12 of 18
+test construction::fracture::parts::tests::a_kernel_hung_on_a_sliver_parts_the_sliver ... factor_shadow MISMATCH column 9 of 12
+test construction::fracture::parts::tests::a_lintel_on_two_piers_shares_its_load ... ok
+test construction::fracture::parts::tests::a_mixed_friction_face_holds_the_sum_of_its_patches ... factor_shadow MISMATCH column 0 of 6

@@ -1,0 +1,19 @@
+MUTANT dot-then-subtract
+test result: ok. 364 passed; 0 failed; 6 ignored; 0 measured; 2602 filtered out; finished in 150.40s
+failing tests:
+mismatch lines: 5070
+by kind:
+5070 factor_shadow MISMATCH solve
+first tests with a mismatch:
+test construction::attachments::tests::root_opening_moment_is_invariant_under_footprint_refinement ... factor_shadow {"factorizations":1,"passed":0,"failed":0,"builds":0,"solves":0,"modes":0,"failed_mid_block":0,"failed_held_after_first":0,"failed_two_nodes":0,"failed_slip":0,"held_c0":0,"held_c1":0,"held_c2":0,"held_c3":0,"held_c4":0,"held_c5":0,"dumps":0,"large":0}
+test construction::breakage::bounded::tests::a_belt_keeps_what_standing_matter_returns ... factor_shadow MISMATCH solve of 6 unknowns
+test construction::breakage::bounded::tests::a_block_leaves_by_the_way_that_takes_least_work ... factor_shadow MISMATCH solve of 6 unknowns
+test construction::breakage::bounded::tests::a_body_pushed_out_held_or_resting_does_no_work ... factor_shadow MISMATCH solve of 6 unknowns
+test construction::breakage::bounded::tests::a_cell_does_not_stand_in_a_body_past_its_give ... factor_shadow MISMATCH solve of 6 unknowns
+test construction::breakage::bounded::tests::a_leaf_gives_to_a_body_its_bonds_cannot_stop_and_stops_one_they_can ... factor_shadow MISMATCH solve of 6 unknowns
+test construction::breakage::bounded::tests::bodies_parting_a_block_together_do_its_work_once_each_at_most ... factor_shadow MISMATCH solve of 6 unknowns
+test construction::breakage::bounded::tests::bonds_take_the_work_done_on_them_once_and_part_only_when_a_way_is_spent ... factor_shadow MISMATCH solve of 6 unknowns
+test construction::breakage::bounded::tests::cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work ... factor_shadow MISMATCH solve of 6 unknowns
+test construction::breakage::bounded::tests::cells_take_the_kinetic_energy_of_a_body_they_stop ... factor_shadow MISMATCH solve of 6 unknowns
+test construction::breakage::bounded::tests::claimed_units_come_back_in_their_order_on_any_pool ... ok
+test construction::breakage::bounded::tests::each_written_block_holds_the_gives_of_its_own_cells ... factor_shadow MISMATCH solve of 6 unknowns

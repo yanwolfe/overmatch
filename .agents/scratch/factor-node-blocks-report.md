@@ -179,12 +179,12 @@ Three rows of `.agents/lenses/backlog.md` name `parts.rs`: destruction-02, -47 a
 
 ## Kept files
 
-Kept in `/private/tmp/claude-502/-Users-Yan-github-yanwolfe-overmatch/13e20afd-7b0e-4ad2-9b6e-b78f39af0d6c/scratchpad/factor-blocks-lane/`, 2.6 MB. It is session scratch, so a reboot may clear it.
+In `.agents/scratch/factor-node-blocks/`. The three fall-state graph dumps (0.86 to 0.92 MB each,
+binary) are not kept: `FACTOR_PROOF_DUMP=<dir>` writes them again from the hall drive.
 
 | file | what it holds |
 |---|---|
 | `proof/shadow.rs` | the proof module and the `#[ignore]` bench `elimination_bench` (`FACTOR_PROOF_BENCH=<dumps>`, `FACTOR_PROOF_DUMP=<dir>` to dump, `FACTOR_PROOF_SOFT=1` to print rather than panic) |
 | `proof/hooks.diff` | the hooks it needs in `parts.rs`; it applies to the final tip by `patch` |
-| `dumps/` | the three fall-state graphs |
 | `bench-1.log` | the gate run |
 | `mutant-*.out` | the three mutant summaries |

@@ -774,8 +774,9 @@ impl FactorPattern {
     ///
     /// Each entry is its edges' stiffnesses added in edge order onto zero, less each earlier
     /// column's product in ascending column order, one rounded multiply then one rounded
-    /// subtract, then divided by its pivot, never multiplied by the reciprocal; [`Factor::solve`]
-    /// and [`Factor::mode`] take each coordinate's rows in ascending order into one accumulator.
+    /// subtract; `L`'s are then divided by the pivot, never multiplied by its reciprocal.
+    /// [`Factor::solve`] and [`Factor::mode`] take each coordinate's rows in ascending order into
+    /// one accumulator.
     /// Nothing is fused or reassociated, so a factorization depends on its assembled stiffness
     /// alone, on any host and any run: a drive's recorder rows repeat tick for tick, the
     /// comparison a change to this solve is checked by.
@@ -874,7 +875,6 @@ impl FactorPattern {
     }
 }
 
-/// `x − s · by`, entry by entry.
 fn less(x: &mut [f64], s: &[f64], by: f64) {
     for (x, &s) in x.iter_mut().zip(s) {
         *x -= s * by;
