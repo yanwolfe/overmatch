@@ -8,14 +8,17 @@
 # `build-remote.sh profiled` builds the server for a sampling profiler instead (`harness.py drive
 # --perf`): the `profiling` profile (release's code generation, symbols kept) with frame pointers,
 # which `perf record -g` walks for its call chains, and line tables in place of full debug info,
-# which name inlined frames at a fraction of the size. The client is the release's either way.
+# which name inlined frames at a fraction of the size. Split debug info is off, Linux's default, over
+# the profile's packed (macOS's dSYM), which here would move the line tables to a `.dwp` file the
+# archive does not carry. The client is the release's either way.
 set -euo pipefail
 
 case "${1:-release}" in
   release) server_profile=(--release) server_dir=release ;;
   profiled)
     server_profile=(--profile profiling) server_dir=profiling
-    export RUSTFLAGS='-C force-frame-pointers=yes' CARGO_PROFILE_PROFILING_DEBUG=line-tables-only
+    export RUSTFLAGS='-C force-frame-pointers=yes' CARGO_PROFILE_PROFILING_DEBUG=line-tables-only \
+      CARGO_PROFILE_PROFILING_SPLIT_DEBUGINFO=off
     ;;
   *) echo "build-remote.sh: unknown build '$1'" >&2; exit 2 ;;
 esac
@@ -45,7 +48,7 @@ cargo --version
 
 echo 'server build'
 cargo build "${server_profile[@]}" --locked --no-default-features --bin overmatch-server 2>&1 | tail -n 3
-unset RUSTFLAGS CARGO_PROFILE_PROFILING_DEBUG
+unset RUSTFLAGS CARGO_PROFILE_PROFILING_DEBUG CARGO_PROFILE_PROFILING_SPLIT_DEBUGINFO
 mkdir -p stage/overmatch-server
 cp "target/$server_dir/overmatch-server" stage/overmatch-server/
 while IFS= read -r path; do

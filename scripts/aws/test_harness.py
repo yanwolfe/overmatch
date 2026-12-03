@@ -29,8 +29,11 @@ FAKE_AWS = r'''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 argv = sys.argv[1:]
+entry = {"argv": argv, "cloudflare": "CLOUDFLARE_GLOBAL_KEY" in os.environ}
+if "--user-data" in argv:  # its file is in the run's folder, which goes when the run ends
+    entry["user_data"] = Path(argv[argv.index("--user-data") + 1].removeprefix("file://")).read_text()
 with open(os.environ["CALLS"], "a") as log:
-    log.write(json.dumps({"argv": argv, "cloudflare": "CLOUDFLARE_GLOBAL_KEY" in os.environ}) + "\n")
+    log.write(json.dumps(entry) + "\n")
 path = Path(os.environ["FAKE_EC2"])
 state = json.loads(path.read_text())
 service, op, rest = argv[6], argv[7], argv[8:]
@@ -435,7 +438,11 @@ class Fixture:
         return json.loads(self.ec2.read_text())
 
     def results(self) -> dict:
-        return json.loads(next((self.root / "tmp").glob("overmatch-aws-harness/*/results.json")).read_text())
+        """What a run kept in its `--out` folder."""
+        return json.loads((self.root / "out" / "results.json").read_text())
+
+    def run_folders(self) -> list[Path]:
+        return list((self.root / "tmp" / "overmatch-aws-harness").iterdir())
 
 
 class MachineScript:
@@ -751,7 +758,7 @@ class MeasuredRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.fixture = Fixture(cls.addClassCleanup, seed={"instances": [FOREIGN]})
-        cls.status = cls.fixture.main("run", *SETTINGS)
+        cls.status = cls.fixture.main("run", *SETTINGS, "--out", str(cls.fixture.root / "out"))
 
     def test_a_run_prints_its_windows_and_leaves_nothing_but_what_it_found(self):
         self.assertEqual(self.status, 0, self.fixture.stderr)
@@ -773,6 +780,7 @@ class MeasuredRun(unittest.TestCase):
         self.assertEqual([i["InstanceId"] for i in world["instances"] if i["State"]["Name"] != "terminated"],
                          [FOREIGN["InstanceId"]])
         self.assertEqual((world["groups"], world["volumes"], world["interfaces"]), ([], [], []))
+        self.assertEqual(self.fixture.run_folders(), [], "a proven teardown leaves no run folder")
 
     def test_each_client_and_window_counts_its_own_view_clock_lines_once(self):
         # Completion counts are per-line deltas, so a window's count is the sum of its own lines; the
@@ -813,10 +821,11 @@ class MeasuredRun(unittest.TestCase):
         # A machine the operator loses must still delete itself: terminate on its own power-off, a
         # power-off its own boot schedules before it fetches anything, at a cap that outlives the
         # measurement, and a root volume that dies with it.
-        launches = [c["argv"][8:] for c in self.fixture.calls() if c["argv"][7] == "run-instances"]
+        launches = [c for c in self.fixture.calls() if c["argv"][7] == "run-instances"]
         self.assertEqual(len(launches), 2)
         window_s = int(option(SETTINGS, "--window-s"))
-        for argv in launches:
+        for launch in launches:
+            argv = launch["argv"][8:]
             self.assertEqual(option(argv, "--instance-initiated-shutdown-behavior"), "terminate")
             self.assertIn("HttpTokens=required", option(argv, "--metadata-options"))
             self.assertTrue(all(m["Ebs"]["DeleteOnTermination"] for m in json.loads(option(argv, "--block-device-mappings"))))
@@ -824,7 +833,7 @@ class MeasuredRun(unittest.TestCase):
                 self.assertLessEqual(harness.TAGS.items(), tags(spec).items(), spec["ResourceType"])
             self.assertEqual({s["ResourceType"] for s in json.loads(option(argv, "--tag-specifications"))},
                              {"instance", "volume", "network-interface"})
-            machine = MachineScript(self.addCleanup, Path(option(argv, "--user-data").removeprefix("file://")).read_text())
+            machine = MachineScript(self.addCleanup, launch["user_data"])
             booted = machine.boot()
             self.assertEqual(booted.returncode, 0, booted.stderr)
             self.assertEqual(machine.phases()[-1], "ready")
@@ -838,9 +847,7 @@ class MeasuredRun(unittest.TestCase):
 
     def test_server_boot_needs_no_package_manager_but_client_keeps_its_audio_runtime(self):
         # The server host must reach systemd without consulting a package manager or mirror.
-        launches = [c["argv"][8:] for c in self.fixture.calls() if c["argv"][7] == "run-instances"]
-        for argv in launches:
-            user_data = Path(option(argv, "--user-data").removeprefix("file://")).read_text()
+        for user_data in (c["user_data"] for c in self.fixture.calls() if c["argv"][7] == "run-instances"):
             machine = MachineScript(self.addCleanup, user_data)
             booted = machine.boot()
             self.assertEqual(booted.returncode, 0, booted.stderr)
@@ -1290,6 +1297,43 @@ class SessionFailures(unittest.TestCase):
              mock.patch.object(harness, "teardown", side_effect=cleanup):
             self.assertEqual(harness.with_teardown(lambda *args: None, "fixture"), 0)
         self.assertEqual(observed, [harness.signal.SIG_IGN] * len(harness.SIGNALS))
+
+    def test_a_proven_teardown_deletes_the_run_folder_on_every_path_and_an_unproven_one_keeps_it(self):
+        """$TMPDIR must not fill with run folders, and a private key must not outlive the machines it
+        opens; while harness resources may be left, their key and ids must stay, named."""
+        def key_then(failure):
+            def work(_run_id, state):
+                harness.write_private(state / "key", "fixture private key")
+                if failure:
+                    raise harness.Refused("fixture failure")
+            return work
+
+        def refused_first(_run_id, _state):
+            raise harness.Refused("fixture refusal before any key")
+
+        cases = [("measured", key_then(False), True, 0), ("failed", key_then(True), True, 1),
+                 ("refused before any key", refused_first, True, 1), ("unproven", key_then(False), False, 3)]
+        for name, work, proven, status in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict(os.environ, {"TMPDIR": tmp}), \
+                    mock.patch.object(harness, "teardown", return_value=proven), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(harness.with_teardown(work, "fixture"), status)
+                folders = list((Path(tmp) / "overmatch-aws-harness").iterdir())
+                if proven:
+                    self.assertEqual(folders, [])
+                else:
+                    self.assertTrue((folders[0] / "key").is_file())
+                    self.assertIn(f"state kept in {folders[0]}", err.getvalue())
+        with self.subTest("a deletion that fails"), tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"TMPDIR": tmp}), \
+                mock.patch.object(harness, "teardown", return_value=True), \
+                mock.patch.object(harness.shutil, "rmtree", side_effect=OSError("fixture busy")), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(harness.with_teardown(key_then(False), "fixture"), 0)
+            folder, = (Path(tmp) / "overmatch-aws-harness").iterdir()
+            self.assertFalse((folder / "key").exists(), "the key goes before the rest")
+            self.assertIn(f"delete {folder} by hand", err.getvalue())
 
     def test_checksum_read_failure_names_the_transport_instead_of_a_mismatch(self):
         builder = mock.Mock()

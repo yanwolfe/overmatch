@@ -245,6 +245,13 @@ codegen-units = 1
 inherits = "release"
 strip = false
 debug = true
+# On macOS, packed puts the debug info in a dSYM bundle beside each binary, where profilers find
+# inlined frames and lines, and keeps no object; off keeps none and drops the debug info. Cargo's
+# macOS default, unpacked, keeps each unit's objects in `target/*/deps` for the binary's debug map
+# to read (MEASURED 2026-12-03 on a crate of this profile's shape: 20 objects under unpacked, none
+# under packed or off; line tables only in packed's dSYM). The Linux build keeps the debug info in
+# the binary: scripts/aws/build-remote.sh sets off there.
+split-debuginfo = "packed"
 
 # Release optimization without release's slow build, for the on-demand measurements that need
 # optimized code (`cargo test --profile perf …`): no LTO, 16 codegen units, incremental. Release

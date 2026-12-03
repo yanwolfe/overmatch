@@ -11,16 +11,16 @@
 # same pool. Its path never changes and `target/` sits inside it (`/target` is ignored), so every
 # lane starts with the dependencies the last one built.
 #
-# Disk: `release`, holding the pool and build locks, retains the newest finalized session and
-# its lock file per crate/hash, across profiles and explicit target triples. It removes unfinished,
-# orphaned and superseded sessions, then evicts the least recently built variants until the
-# retained incremental cache fits OVERMATCH_BAY_INCREMENTAL_GIB (default 12 GiB). The pool operator
-# owns this budget: preserve first-edit reuse while bounding the three bays' cache growth.
-# Dependencies and other target/ contents are untouched. A cold bay has no sessions to retain.
-# The budget charges file lengths or allocated blocks, whichever is larger, counting hard links
-# once per session; shared APFS blocks make this conservative. It is NOT physical disk usage:
-# only df measures that, and release reports its filesystem-wide delta, not a claimed saving.
-# Sizing evidence and reuse expectations: .agents/scratch/dev-loop-speed/bavcache.md.
+# Disk: `release`, holding the pool and build locks, caps the bay's target/ with cap_target.py:
+# the newest finalized incremental session per crate/hash, within OVERMATCH_BAY_INCREMENTAL_GIB
+# (default 12 GiB, the pool operator's budget: first-edit reuse kept, cache growth bounded); no
+# compiler object old enough to be out of every build; dependency artifacts within its cap, least
+# recently read evicted first. Then it deletes the bay's scratch, `tmp/` (BAYS_SCRATCH, ignored, so
+# never work), where a lane keeps its temporary files, and caps the main checkout's target/ the
+# same way unless a compile outside the queue is running there. A lease makes `tmp/` anew, empty.
+# The budget and the cap count file lengths, not physical disk usage: only df measures that, and
+# release reports its filesystem-wide delta, not a claimed saving. Incremental sizing evidence and
+# reuse expectations: .agents/scratch/dev-loop-speed/bavcache.md.
 #
 # The invariants, each one a test in test_bays.sh:
 #   1. Three bays, no overflow. A lease with no bay free exits 1 naming every holder; nothing is
@@ -31,11 +31,11 @@
 #      after it has looked, first commits that work to `refs/bays/salvage/bay-N-<time>-<id>` and only
 #      then clears it. The ref is unique, its parent preserves the index, and nested repositories
 #      or submodules are refused because a superproject tree cannot save their contents.
-#      Ignored files other than target/ are scratch by the repository's own
-#      definition and go at recycle.
+#      Ignored files other than target/ are scratch by the repository's own definition: `tmp/`
+#      goes at release, the rest at recycle.
 #   3. A lease recycles to main's tip: `git switch -C lane/<lane> main`, then
-#      `git clean -ffdx -e /target`. git rewrites only the files that differ, so every other file
-#      keeps its mtime and cargo's fingerprints stay true. It never resets a `lane/<lane>` that
+#      `git clean -ffdx -e /target` and an empty `tmp/`. git rewrites only the files that differ,
+#      so every other file keeps its mtime and cargo's fingerprints stay true. It never resets a `lane/<lane>` that
 #      holds commits main lacks; it refuses that lane name instead.
 #   4. Lease and release run under one `lockf` on `<common git dir>/bays.lock`, so two concurrent
 #      leases never take the same bay.
@@ -59,6 +59,9 @@
 # macOS only, like scripts/serial-cargo: the lock is /usr/bin/lockf.
 
 BAYS_COUNT=3
+# A lane's scratch inside its bay, ignored by the repository's .gitignore.
+# shellcheck disable=SC2034 # read by lease and release, which source this file
+BAYS_SCRATCH=tmp
 
 bays_here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 bays_common=$(git -C "$bays_here" rev-parse --path-format=absolute --git-common-dir)

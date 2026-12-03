@@ -68,7 +68,7 @@ The orchestrator measures actual first-edit latency and peak disk after landing.
 
 ## Validation
 
-`python3 scripts/bays/test_prune_incremental.py` exercises fixture-only timestamp
+`python3 scripts/bays/test_cap_target.py` exercises fixture-only timestamp
 selection, session/lock pruning, distinct profiles and target triples, oldest-first
 budget eviction, oversized units, cold caches, hard links, operator errors and
 refusal before deletion for symlinks or unknown layouts.
