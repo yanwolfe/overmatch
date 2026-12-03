@@ -120,7 +120,7 @@ fn refactor_cold(
 }
 
 /// The factor of `edges`, each edge computing its stiffness afresh.
-fn factor_cold(nodes: &[Node], edges: &[Edge]) -> Result<Factor, (Factor, Vec<Mechanism>)> {
+fn factor_cold(nodes: &[Node], edges: &[Edge]) -> Result<Factor, Box<(Factor, Vec<Mechanism>)>> {
     let joints: Vec<usize> = (0..edges.len()).collect();
     let cold = StiffnessCache::default();
     Factor::new(nodes, edges, &joints, &cold, &mut Assembled::default())
@@ -1306,7 +1306,7 @@ fn a_friction_lowered_diagonal_still_finds_the_mechanism() {
     let slipping = BTreeMap::from([(0, slip(up)), (1, slip(DVec3::X))]);
     let graph = Graph::of(&structure, &State::new(&structure), &slipping);
     let (failed, mechanisms) =
-        factor_cold(&graph.nodes, &graph.edges).expect_err("the block is free along t");
+        *factor_cold(&graph.nodes, &graph.edges).expect_err("the block is free along t");
     let motion = failed.mode(mechanisms[0].column)[0].linear;
     let normal = graph.edges[0].normal;
     assert!(
@@ -1948,7 +1948,7 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
         refactor_cold(&mut pattern, &mut factor, &graph.nodes, &graph.edges).unwrap();
         let mut edge = graph.edges[0].clone();
         edge.shear_stiffness = 0.0;
-        let (failed, mechanisms) = factor_cold(&graph.nodes, &[edge]).unwrap_err();
+        let (failed, mechanisms) = *factor_cold(&graph.nodes, &[edge]).unwrap_err();
         failed.mode(mechanisms[0].column);
         passed
     });
@@ -2040,11 +2040,13 @@ fn faced_stack() -> Structure {
     structure
 }
 
-/// A factorization's outcome, and its factor's pattern, coefficients as bits, and operations.
+/// A factorization's outcome, and its factor's pattern, coefficients as bits (`L`'s, then
+/// `U`'s), and operations.
 type FactorBits = (
     Result<(), Vec<Mechanism>>,
     Vec<Option<usize>>,
-    Vec<(Vec<usize>, Vec<u64>, Vec<u64>)>,
+    Fronts,
+    Vec<u64>,
     u64,
 );
 
@@ -2072,14 +2074,19 @@ fn through(
         cache.keep([assembled], structure, state);
         outcome
     });
-    let bits = |values: &[f64]| values.iter().map(|v| v.to_bits()).collect();
-    let columns = (factor.columns.iter())
-        .map(|c| (c.rows.clone(), bits(&c.values), bits(&c.upper)))
+    let bits = (factor.lower.iter().chain(&factor.upper))
+        .map(|v| v.to_bits())
         .collect();
     let counts = serde_json::to_value(stages.take_counts()).unwrap();
     let count = |name: &str| counts[name].as_u64().expect("a work count");
     (
-        (outcome, factor.map.clone(), columns, factor.ops),
+        (
+            outcome,
+            factor.map.clone(),
+            factor.fronts.clone(),
+            bits,
+            factor.ops,
+        ),
         [
             count("edge_stiffness_reused"),
             count("edge_stiffness_computed"),
