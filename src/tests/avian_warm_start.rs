@@ -279,8 +279,6 @@ fn friction_warm_start_survives_a_turned_tangent_basis() {
         // `prepare_contact_constraints`, so the friction it ended with is read after the update.
         (started, friction(world.resource(), world.resource()))
     };
-    // Fixture: kicks a quarter turn apart and diagonal to the held impulse (along X), so it has a
-    // part along both directions of each step and padded components are off by its size.
     let kicks = [Vec3::new(1.0, 0.0, 1.0), Vec3::new(1.0, 0.0, -1.0)].map(Vec3::normalize);
     let (_, before) = step(kicks[0]);
     let (after, _) = step(kicks[1]);

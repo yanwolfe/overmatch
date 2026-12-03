@@ -96,7 +96,8 @@ each point's next warm start is the ended impulse projected onto the new contact
 each stored vector is the ended impulse (both to 10⁻⁵ of its size, a Resolution allowance for f32
 rounding). The ended friction is read after the update: a step's constraints and stored points
 stand until the next step's narrow phase and `prepare_contact_constraints` (checked in the source:
-nothing in Avian or the game writes either after `StoreContactImpulses`), so the end-of-step
+nothing in Avian or the game rewrites their values after `StoreContactImpulses`; `SleepIslands` runs
+later and moves a sleeping island's pairs and handles, which `SleepingDisabled` excludes here), so the end-of-step
 recorder went. Mutants, each red at the warm-start assertion, the invariant itself, and each
 reverted (MEASURED, one point shown):
 
@@ -203,7 +204,9 @@ local paths, no names; not sent.
 
 - Tanks. Every 3D contact's friction warm start changes, a tank's hull on the ground and its belt's
   surface adapters included (they mirror the projected warm impulse). The track tests pass; the
-  on-demand track scorecard and probes were not run, and no one has driven the patch. A drive feel
+  scorecard's three resting-friction law checks read the same on `main` and on the tip (the slope
+  failure is `main`'s, backlog row `driving-19`); its other lines and the probes were not compared,
+  and no one has driven the patch. A drive feel
   change, if any, is an observation for the owner.
 - What it costs or saves on the hosted allocation; nothing here is timed.
 - What it looks like; no capture.
