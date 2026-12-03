@@ -11,16 +11,13 @@
 # same pool. Its path never changes and `target/` sits inside it (`/target` is ignored), so every
 # lane starts with the dependencies the last one built.
 #
-# Disk: `release`, holding the pool and build locks, caps the bay's target/ with cap_target.py:
-# the newest finalized incremental session per crate/hash, within OVERMATCH_BAY_INCREMENTAL_GIB
-# (default 12 GiB, the pool operator's budget: first-edit reuse kept, cache growth bounded); no
-# compiler object old enough to be out of every build; dependency artifacts within its cap, least
-# recently read evicted first. Then it deletes the bay's scratch, `tmp/` (BAYS_SCRATCH, ignored, so
-# never work), where a lane keeps its temporary files, and caps the main checkout's target/ the
-# same way unless a compile outside the queue is running there. A lease makes `tmp/` anew, empty.
-# The budget and the cap count file lengths, not physical disk usage: only df measures that, and
-# release reports its filesystem-wide delta, not a claimed saving. Incremental sizing evidence and
-# reuse expectations: .agents/scratch/dev-loop-speed/bavcache.md.
+# Disk: `release` caps the bay's target/ and the main checkout's under the build lock, before it
+# takes the pool lock; cap_target.py owns what a cap keeps. Then, under the pool lock, it deletes
+# the bay's scratch, `tmp/` (BAYS_SCRATCH, ignored, so never work), where a lane keeps its
+# temporary files; a lease makes `tmp/` anew, empty. The caps count file lengths, not physical disk
+# usage: only df measures that, and release reports its filesystem-wide delta, not a claimed
+# saving. Incremental sizing evidence and reuse expectations:
+# .agents/scratch/dev-loop-speed/bavcache.md.
 #
 # The invariants, each one a test in test_bays.sh:
 #   1. Three bays, no overflow. A lease with no bay free exits 1 naming every holder; nothing is
@@ -35,8 +32,8 @@
 #      goes at release, the rest at recycle.
 #   3. A lease recycles to main's tip: `git switch -C lane/<lane> main`, then
 #      `git clean -ffdx -e /target` and an empty `tmp/`. git rewrites only the files that differ,
-#      so every other file keeps its mtime and cargo's fingerprints stay true. It never resets a `lane/<lane>` that
-#      holds commits main lacks; it refuses that lane name instead.
+#      so every other file keeps its mtime and cargo's fingerprints stay true. It never resets a
+#      `lane/<lane>` that holds commits main lacks; it refuses that lane name instead.
 #   4. Lease and release run under one `lockf` on `<common git dir>/bays.lock`, so two concurrent
 #      leases never take the same bay. Release's caps wait on the build lock before it takes the
 #      pool lock, so no lease waits behind a compile; a free bay leased meanwhile stops the release.

@@ -10,7 +10,8 @@
 # which `perf record -g` walks for its call chains, and line tables in place of full debug info,
 # which name inlined frames at a fraction of the size. Split debug info is off, Linux's default, over
 # the profile's packed (macOS's dSYM), which here would move the line tables to a `.dwp` file the
-# archive does not carry. The client is the release's either way.
+# archive does not carry (DERIVED from rustc's split-debuginfo documentation; packed was never
+# built on Linux). The client is the release's either way.
 set -euo pipefail
 
 case "${1:-release}" in

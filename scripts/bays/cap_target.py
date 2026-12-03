@@ -21,10 +21,10 @@ accounting finds each profile where cargo-sweep does.
    which no profile here uses; cargo fingerprints none of them, so every unit stays fresh.
 3. Dependency artifacts (`sweep`), by cargo-sweep 0.8.0 (`cargo install cargo-sweep`). Its
    `--maxsize` counts the length of every file under target/, hard links once per path, and
-   evicts whole units from every folder under target/ that holds a `.fingerprint/`, at any depth
-   (a profile, a triple's, one in a lane's folder), and nothing else of target/; it evicts first
-   the unit whose newest fingerprint access time is oldest (MEASURED 2026-12-03, dry runs on
-   fixtures). So it is given DEPENDENCY_CAP_GB plus what it cannot evict as its limit, and
+   evicts whole units from every folder under target/ that holds a `.fingerprint/`, at every
+   depth tried (to three: a profile, a triple's, one in a lane's folder), and nothing else; it
+   evicts first the unit whose newest fingerprint access time is oldest (MEASURED 2026-12-03, dry
+   runs on fixtures). So it is given DEPENDENCY_CAP_GB plus what it cannot evict as its limit, and
    neither incremental sessions nor files kept in target/ cost a warm dependency. On this volume
    a read moves an access time only when it is at or before the file's modification time
    (MEASURED 2026-12-03: a warm `check` moved none; once armed, it moved those of 663 units), so
@@ -36,9 +36,9 @@ failure there exits 1 before main is touched. The main checkout also builds outs
 capped only when `pgrep` finds no rustc; a compile, or a `pgrep` that cannot say, leaves it for the
 next release, and a failure there is reported without failing the run, so main's target/ never
 holds a bay in the pool. The probe misses a compile that starts after it, while the cap runs, and
-processes with another name (`clippy-driver`, `rustdoc`, a build script); the worst outcome, DERIVED,
-is that one such invocation loses a unit it was about to read and fails, and a rerun rebuilds the
-unit and is clean. A game started from that target/ runs on: its open binary and libraries stay,
+processes with another name (`clippy-driver`, `rustdoc`, a build script); the worst outcome,
+DERIVED, is that one such invocation loses a unit it was about to read and fails, and a rerun
+rebuilds the unit and is clean. A game started from that target/ runs on: its open binary and libraries stay,
 and cargo-sweep leaves the binary cargo places beside deps/ (MEASURED on a fixture). Past the cap it
 can lose a packed binary's dSYM in deps/, which a profiler attached later reads for lines.
 """
