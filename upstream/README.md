@@ -38,18 +38,19 @@ a public seam and has no crate patch to retire.
 | [avian-ccd-sensors-swept-and-counted.md](avian-ccd-sensors-swept-and-counted.md) | avian3d 0.8.0 | bug fix | 7 | not sent; query ships, observer/thickness proposal compile-only |
 | [avian-ccd-decide-per-collider.md](avian-ccd-decide-per-collider.md) | avian3d 0.8.0 | bug fix | 15 | not sent; includes the small lazy-shape patch |
 | [avian-contact-manifold-split.md](avian-contact-manifold-split.md) | avian3d 0.8.0 | API gap | 61 | not sent |
+| [avian-friction-warm-start-turned-basis.md](avian-friction-warm-start-turned-basis.md) | avian3d 0.8.0 | bug fix | 47 | not sent; applies to the published crate, library compile check not run; the field's type changes |
 | [parry-normal-constraints-drop-deepest-contact.md](parry-normal-constraints-drop-deepest-contact.md) | parry3d 0.31.1 | bug fix | 8 | not sent; the fork applies its overlap clause alone |
 | [parry-support-face-first-four-corners.md](parry-support-face-first-four-corners.md) | parry3d 0.31.1 | bug fix | 231 | not sent; the field types change, a breaking change upstream |
 
-MEASURED index census: 24 current draft rows, 18 targeting Avian.
+MEASURED index census: 27 current draft rows, 19 targeting Avian.
 
 Historical mechanism pointers beside these drafts keep current source citations usable. Their
 investigations live under `.agents/scratch/fork-moves-history-2026-11-16/`; they are outside this
 proposal queue. Obsolete proposals without a current source or patch-record consumer were removed.
 
 Current complete fork deltas, MEASURED again against the cached published archives with
-`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **1223**,
-bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1429**. The avian3d
+`diff --minimal -ruN src/` (added + removed lines, fork-only source included): avian3d **1270**,
+bevy_pbr **47**, lightyear_netcode **159**, lightyear_avian3d **0**; total **1476**. The avian3d
 figure was measured again with the contact source; the bevy_pbr and lightyear_netcode figures are
 the last census's (their published archives were not at hand to measure again).
 The per-proposal rows above exclude game divergences and the diagnostic-only lines listed here.

@@ -23,7 +23,7 @@ Each patch takes one form, named in its section:
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1223 in all (MEASURED), 1145 in upstream files and 78 in the
+of `src/` against the published crate: 1270 in all (MEASURED), 1192 in upstream files and 78 in the
 fork-only `src/collision/narrow_phase/stationary_miss.rs`.
 
 Guards run as the game's own tests, each named in its patch's section.
@@ -455,6 +455,31 @@ phase's module, 11 for its field and call site).
 Guards: `src/tests/avian_warm_start.rs` checks engine identity rejection and first known-ID match,
 game ranking within a manifold, and the shipped composition's known-ID pair ranking in either
 old-manifold order. The sphere witness asserts both generated IDs are known.
+
+## Friction warm start in world space (`src/collision/contact_types/mod.rs`, `src/dynamics/solver/contact/mod.rs`, `src/dynamics/solver/plugin.rs`): kept
+
+Subject: the game's server physics, contacts between bodies (loose rubble at rest), game state only.
+
+Upstream stores a point's 3D friction impulse as components along the step's tangent directions,
+which turn with relative velocity. The fork stores it in world space (`Vector`, the impulse the
+second body receives); `ContactConstraint::generate` projects it onto the new directions. The
+friction law is untouched. 2D keeps its scalar, because the 2D tangent is the normal's
+perpendicular and no basis turns; the vendored manifest declares no `2d` feature, so those arms are
+uncompiled here. Mechanism and upstream's other readers:
+`upstream/avian-friction-warm-start-turned-basis.md`.
+
+Game side: `contact_match::match_pair` copies it within one `ContactPair`; `reduce_contacts` only
+drops points; solver-side readers keep the step's basis.
+
+Kept as an upstream bug fix: game systems do run after `StoreContactImpulses` and at
+`PreSubstep`, but the field's type cannot hold a world vector, so a game-side fix would keep a
+second per-point store beside it and carry that through every match. The new type is a breaking
+change for code that reads it. 47 fork lines (MEASURED: 11 in contact types, 13 in the contact
+constraint, 23 in the solver plugin). Guard: `src/tests/avian_warm_start.rs`,
+`friction_warm_start_survives_a_turned_tangent_basis`. Evidence:
+`.agents/scratch/contact-continuity-experiment-2026-12-02.md` (arm F) and
+`.agents/scratch/friction-warm-start-report.md`. Record:
+`upstream/avian-friction-warm-start-turned-basis.md`.
 
 ## Stationary non-touching pair cache (`src/collision/narrow_phase/stationary_miss.rs`, `src/collision/narrow_phase/system_param.rs`, `src/collision/contact_types/mod.rs`, `src/collision/diagnostics.rs`): module
 

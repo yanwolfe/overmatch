@@ -23,7 +23,7 @@
 //! constraint once, independently of [`StructureBody`]. The other side
 //! may be fixed ground or another moving body. `ContactPoint::normal_impulse` is not this reading:
 //! Avian adds the whole accumulated impulse into it on every solve call, twice per substep, and
-//! keeps the friction impulse only as the last substep's, in a basis it does not store.
+//! keeps the friction impulse only as the last substep's.
 //!
 //! WHAT IT HOLDS. The last physics step's points, in Avian's constraint order, until the next step
 //! replaces them, with the step's length and a count of the steps summed. A reader retaining
