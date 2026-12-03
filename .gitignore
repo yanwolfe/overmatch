@@ -1,4 +1,6 @@
 /target
+# A bay's scratch, where its lane keeps temporary files; release deletes it (scripts/bays/lib.sh).
+/tmp/
 /dist
 .DS_Store
 **/.DS_Store

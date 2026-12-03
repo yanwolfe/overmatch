@@ -7,7 +7,7 @@
 workloads under `scripts/aws/drive/`, read from one server's `server_stats` lines. Game state only.
 
     scripts/aws/harness.py drive --archives BUILD_DIR --server-type c7a.large --client-type c7a.large \\
-        --workload scripts/aws/drive/house-and-hall.json          # the priced run, two machines
+        --workload scripts/aws/drive/house-and-hall.json --out DIR   # the priced run, two machines
     scripts/aws/drive_price.py local scripts/aws/drive/house-and-hall.json --out DIR   # rehearsal
     scripts/aws/drive_price.py read scripts/aws/drive/house-and-hall.json SERVER_LOG   # a kept log
     scripts/aws/drive_price.py session-read HOSTED WORKLOAD --pairs after:before --heavy-awake COUNT

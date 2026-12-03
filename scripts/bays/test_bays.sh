@@ -7,11 +7,14 @@
 # hook and every Codex dispatch rely on these invariants; nothing else checks them.
 #
 # HERMETIC. Every run builds its own git repository under `mktemp -d`, with the global and system
-# git config shut out, and deletes it. It copies the REAL lease, release, status and lib.sh, and the
-# two hooks in .claude/hooks/ (bay-lease.sh, bay-release.sh), into that repository and runs the
-# copies (with the machine build-lock path redirected to a fixture lock): they find their pool
-# from their own location, so the copies drive the scratch pool with
-# exactly the code that ships. Nothing else in this work tree is read, and nothing in it is written.
+# git config shut out, and deletes it. It copies the REAL lease, release, status, lib.sh,
+# cap_target.py and .gitignore, and the two hooks in .claude/hooks/ (bay-lease.sh,
+# bay-release.sh), into that repository and runs the copies (with the machine build-lock path
+# redirected to a fixture lock, and `pgrep` replaced by a fixture that reports a compile outside the
+# queue while FAKE_COMPILING is set): they find their pool from their own location, so the copies
+# drive the scratch pool with exactly the code that ships. Nothing else in this work tree is read,
+# and nothing in it is written. Its fixture targets hold no dependency artifacts, so `cargo sweep`
+# never runs here; test_cap_target.py covers it.
 #
 # Each case names the mutant that breaks it:
 #   1. A fourth lease fails, names the three holders and creates nothing past bay-3.
@@ -35,6 +38,15 @@
 #      WorktreeRemove hook deleting the directory, or exiting 0 over uncommitted work.
 #   7. `release` bounds incremental state, retains reusable sessions and keeps other artifacts.
 #      Mutants: delete all incremental state, omit pruning, or delete the whole target/.
+#   8. A lease gives its lane an empty `tmp/`, which never blocks a release and goes at it while
+#      target/ stays; release caps the main checkout's target/ too, unless a compile outside the
+#      queue is running, and frees the bay either way.
+#      Mutants: tmp/ not ignored (release refuses it), kept at release (the disk fills), or not
+#      made at lease; main's target/ never capped, or capped under an outside compile.
+#   9. A release waits out the build lock before it takes the pool lock, so a lease meanwhile takes
+#      a bay at once, and a free bay leased meanwhile is not released.
+#      Mutants: the caps under the pool lock (the lease times out); the holder not checked again
+#      under the pool lock (the new lane's bay is released from under it).
 
 set -u
 
@@ -75,6 +87,14 @@ WORK=$(cd "$WORK" && pwd -P)
 trap 'rm -rf "$WORK"' EXIT INT TERM
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset BAYS_LOCK_HELD
+mkdir "$WORK/fakes"
+cat >"$WORK/fakes/pgrep" <<'PGREP'
+#!/bin/sh
+[ -n "$FAKE_COMPILING" ]
+PGREP
+chmod +x "$WORK/fakes/pgrep"
+export PATH="$WORK/fakes:$PATH"
+unset FAKE_COMPILING
 
 REPO=$WORK/repo
 POOL=$REPO/.claude/worktrees
@@ -83,11 +103,11 @@ ERR=$WORK/stderr
 git init -q -b main "$REPO"
 git -C "$REPO" config user.name bays-test
 git -C "$REPO" config user.email bays-test@example.invalid
-printf '/target\n.claude/worktrees/\n' >"$REPO/.gitignore"
+cp "$HERE/../../.gitignore" "$REPO/.gitignore"
 echo base >"$REPO/README"
 echo lock-v1 >"$REPO/Cargo.lock"
 mkdir -p "$REPO/scripts/bays" "$REPO/.claude/hooks"
-cp "$HERE/lib.sh" "$HERE/lease" "$HERE/release" "$HERE/status" "$HERE/prune_incremental.py" "$REPO/scripts/bays/"
+cp "$HERE/lib.sh" "$HERE/lease" "$HERE/release" "$HERE/status" "$HERE/cap_target.py" "$REPO/scripts/bays/"
 cp "$HERE/../build-lock" "$REPO/scripts/"
 # Keep the production locking call while isolating the OS resource from live builds.
 sed "s|/tmp/overmatch-cargo.lock|$WORK/build.lock|g" "$HERE/../build-lock" >"$REPO/scripts/build-lock"
@@ -129,6 +149,7 @@ release bay-1
 says "release refuses a bay with an untracked file" no $?
 is "the untracked file survives the refusal" lane-work "$(cat "$pe/notes.txt" 2>/dev/null)"
 is "the bay stays leased to its lane" e "$(leased_to bay-1)"
+is "and keeps its tmp/" yes "$(exists "$pe/tmp")"
 
 pf=$(lease f)
 release bay-2
@@ -237,6 +258,7 @@ is "the next lane inherits the same session in the same bay" yes \
 OVERMATCH_BAY_INCREMENTAL_GIB=typo release bay-1
 says "an invalid operator budget refuses release" no $?
 is "a refused prune preserves the lease" inc-reuse "$(leased_to bay-1)"
+is "and the lane's tmp/" yes "$(exists "$pi/tmp")"
 large=$pi/target/debug/incremental/other-abc/s-0y-abc-def
 mkdir -p "$large"
 touch "${large%/*}/s-0y-abc.lock"
@@ -251,6 +273,73 @@ says "a valid operator budget releases the bay" yes $?
 is "the oversized old variant is evicted" no "$(exists "${large%/*}")"
 is "the smaller recent session survives budget pressure" yes \
   "$(exists "$pi/target/edit/incremental/crate-abc/s-10-abc-def")"
+release_all
+
+# ── 8. a lane's scratch goes at release, and release caps the main checkout's target/ ──────────
+
+group "8. a lane's scratch goes at release, and release caps the main checkout's target/"
+pt=$(lease scratch)
+is "a lease gives its lane an empty tmp/" "yes 0" \
+  "$(exists "$pt/tmp") $(find "$pt/tmp" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')"
+mkdir -p "$pt/tmp/run" "$pt/target"
+echo lane-scratch >"$pt/tmp/run/log"
+echo warm >"$pt/target/marker"
+leftover=$REPO/target/edit/deps/game-1.a.rcgu.o
+mkdir -p "${leftover%/*}"
+touch -t 200001010000 "$leftover"
+FAKE_COMPILING=1 "$REPO/scripts/bays/release" bay-1 2>"$ERR"
+says "a bay with files only in tmp/ is released" yes $?
+is "release deleted tmp/ and kept target/" "no warm" "$(exists "$pt/tmp") $(cat "$pt/target/marker" 2>/dev/null)"
+is "a compile outside the queue leaves main's target/ as it was" yes "$(exists "$leftover")"
+grep -q "left for the next release" "$ERR"
+says "and release says so" yes $?
+pt=$(lease scratch-again)
+is "the next lane's tmp/ is empty again" "yes 0" \
+  "$(exists "$pt/tmp") $(find "$pt/tmp" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')"
+release bay-1
+says "with no outside compile, release succeeds" yes $?
+is "and caps main's target/" no "$(exists "$leftover")"
+release_all
+
+# ── 9. a release's caps hold up no lease ─────────────────────────────────────────────────────────
+
+group "9. a release waits out the build lock without holding up a lease"
+# The fixture build lock is held by a stand-in compile; each wait is bounded, so a regression fails
+# the assertions after it rather than hanging the run.
+hold_build_lock() {
+  /usr/bin/lockf -k "$WORK/build.lock" sleep 60 &
+  holding=$!
+  for _ in $(seq 100); do /usr/bin/pgrep -P "$holding" sleep >/dev/null && break; sleep 0.1; done
+}
+free_build_lock() {
+  /usr/bin/pkill -P "$holding" sleep
+  wait "$holding"
+}
+release_waiting() {
+  "$REPO/scripts/bays/release" "$1" 2>"$WORK/release.err" &
+  releasing=$!
+  for _ in $(seq 100); do /usr/bin/pgrep -f "$WORK/build.lock python3" >/dev/null && break; sleep 0.1; done
+}
+lease waiting >/dev/null
+hold_build_lock
+release_waiting bay-1
+BAYS_LOCK_WAIT_S=1 lease meanwhile >"$WORK/out.m"
+says "a lease while a release waits on the build lock takes a bay at once" yes $?
+is "another bay: the one being released stays leased" "$POOL/bay-2 waiting" "$(cat "$WORK/out.m") $(leased_to bay-1)"
+free_build_lock
+wait "$releasing"
+says "the release completes once the build lock is free" yes $?
+grep -q "; caps [0-9][0-9]* s;" "$WORK/release.err"
+says "and says how long its caps took" yes $?
+hold_build_lock
+release_waiting bay-1
+lease late >/dev/null
+free_build_lock
+wait "$releasing"
+says "a free bay leased while its release waited is not released" no $?
+grep -q "changed hands (free, then late)" "$WORK/release.err"
+says "and the release says so" yes $?
+is "the bay stays with its new lane" late "$(leased_to bay-1)"
 release_all
 
 # Forced release must preserve both versions of a partially staged file for the orchestrator.
@@ -310,6 +399,7 @@ says "force refuses work that a superproject snapshot cannot save" no $?
 is "the embedded repository and unsaved work survive" "nested-work nested-unsaved" \
   "$(tr '\n' ' ' <"$pn/nested/work.txt" 2>/dev/null | sed 's/ $//')"
 is "the refused bay stays leased" nested-repo "$(leased_to bay-1)"
+is "and keeps its tmp/" yes "$(exists "$pn/tmp")"
 is "refusal preserves the lane's original index" nested-index "$(git -C "$pn" show :README)"
 is "refusal preserves the lane's working copy" nested-working "$(cat "$pn/README")"
 # Fixture cleanup is safe only after the preservation assertions above.
@@ -333,6 +423,7 @@ echo unsaved >"$POOL/bay-2/scratch.txt"
 remove_hook "$POOL/bay-2"
 says "WorktreeRemove fails for a bay holding work" no $?
 is "and that bay stays leased" hk2 "$(leased_to bay-2)"
+is "with its tmp/" yes "$(exists "$POOL/bay-2/tmp")"
 mkdir -p "$POOL/bay-1/target"
 echo warm >"$POOL/bay-1/target/marker"
 remove_hook "$POOL/bay-1"

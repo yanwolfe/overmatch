@@ -245,6 +245,11 @@ codegen-units = 1
 inherits = "release"
 strip = false
 debug = true
+# macOS outcomes, MEASURED 2026-12-03 on a crate of this profile's shape: packed keeps no object
+# and puts the line tables, which profilers read for inlined frames, in a dSYM beside the binary;
+# unpacked, cargo's default, keeps 20 objects per unit in deps/ for the binary to point at; off keeps
+# neither objects nor line tables. scripts/aws/build-remote.sh sets off for its Linux build.
+split-debuginfo = "packed"
 
 # Release optimization without release's slow build, for the on-demand measurements that need
 # optimized code (`cargo test --profile perf …`): no LTO, 16 codegen units, incremental. Release

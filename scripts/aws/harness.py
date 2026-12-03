@@ -7,12 +7,12 @@
 headless clients from a second machine; one cost table and two timing tables; teardown with proof.
 
     scripts/aws/harness.py run --tag v0.7.0-alpha.19 --server-type c7a.large \\
-        --client-type c7a.large --bots 26 --clients 4 --window-s 60
-    scripts/aws/harness.py build --builder-type c7a.xlarge --out target/hosted-price/build
-    scripts/aws/harness.py drive --archives target/hosted-price/build --server-type c7a.large \\
+        --client-type c7a.large --bots 26 --clients 4 --window-s 60 --out DIR
+    scripts/aws/harness.py build --builder-type c7a.xlarge --out tmp/hosted-price/build
+    scripts/aws/harness.py drive --archives tmp/hosted-price/build --server-type c7a.large \\
         --client-type c7a.large --workload scripts/aws/drive/house-and-hall.json --out DIR
-    scripts/aws/harness.py build --builder-type c7a.xlarge --out target/profile/build --profiled
-    scripts/aws/harness.py drive --perf --archives target/profile/build ... --out DIR
+    scripts/aws/harness.py build --builder-type c7a.xlarge --out tmp/profile/build --profiled
+    scripts/aws/harness.py drive --perf --archives tmp/profile/build ... --out DIR
     scripts/aws/harness.py session --server-type c7a.large --client-type c7a.large --arm before=DIR \\
         --arm after=DIR --workload scripts/aws/drive/house-and-hall.json --rounds 2 --out DIR
     scripts/aws/harness.py teardown
@@ -75,7 +75,8 @@ RUN, in order (progress on stderr, the tables on stdout):
      own. A window counts once it starts WARMUP_S after the last slot, ends inside the first combat,
      and has every client connected at its close. A 1 Hz sampler on each machine adds machine busy
      and steal, and each client's CPU and resident memory, read over the same window.
-  7. The tables, then teardown (always, a failure included), then the proof.
+  7. The tables, then teardown (always, a failure included), then the proof, then the run's folder
+     goes (STATE).
 
 THE TIMING TABLES read the two measured records of net timing slice 0, which print without a lever
 of their own: each client's view clock (src/net/view_clock.rs), inside its once-a-second
@@ -101,8 +102,19 @@ THE RESULTS CHANNEL is SSH as `ubuntu` with a key generated locally per run, its
 user-data: no EC2 key pair, IAM role or standing resource to create, tag and delete. SSH is open
 only to the operator's current public address.
 
-STATE: $TMPDIR/overmatch-aws-harness/<run id>/, directory 700, files 600: the private key, the ids,
-the raw journals and samples, `results.json`. Never in the repo. Everything printed passes `scrub`.
+OUT: every command but `teardown` requires `--out`, made and proved writable before anything is
+paid for; what a caller keeps is written there and on stdout, all of it through `scrub`: the report
+and its numbers, the journals (gzipped), a drive's tick rows and profile, a build's archives. A
+drive keeps its server journal as soon as it is read, a run its journals once its windows are
+counted: a refusal after that (a drive with no whole observation, a client's missing records)
+leaves them, and a run refused while counting its windows leaves none.
+
+STATE: $TMPDIR/overmatch-aws-harness/<run id>/, directory 700, files 600, never in the repo: only
+what the run needs to reach its machines (the key, known hosts, each machine's user-data, a build's
+uploaded sources), the ids and the run's log. Once teardown has proved that no harness resource is
+left, the folder goes, the key first, whether the work succeeded or failed. A folder whose teardown
+did not prove clean stays and the run names it: its key and ids reach whatever may be left, and the
+operator deletes it once `teardown`, which works by tag and reads no folder, proves clean.
 
 AWS: only `aws --profile overmatch --region ap-southeast-1`, CLOUDFLARE_GLOBAL_KEY removed from its
 environment. An expired sign-in stops the run before anything is created.
@@ -124,6 +136,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import signal
 import statistics
 import subprocess
@@ -1433,7 +1446,7 @@ def report(s: Settings, server: Machine, client: Machine, host: dict[str, str], 
 # ------------------------------------------------------------------------------------------ run
 
 
-def measure(s: Settings, plan: Plan, run_id: str, state: Path) -> None:
+def measure(s: Settings, plan: Plan, run_id: str, state: Path, out: Path) -> None:
     server, client, host = boot_pair(s, plan, run_id, state)
     for machine in (server, client):
         say(cold_start(machine))
@@ -1458,18 +1471,29 @@ def measure(s: Settings, plan: Plan, run_id: str, state: Path) -> None:
         say(f"windows: {len(windows)} of {WINDOWS}")
         time.sleep(min(30, s.window_s / 2))
 
-    write_private(state / "server.journal", server.ssh("journal", "overmatch-server"))
+    keep_gz(out, "server.journal", server.ssh("journal", "overmatch-server"))
     client_journals = [client.ssh("journal", f"om-client-{k}") for k in range(1, s.clients + 1)]
     for k, journal in enumerate(client_journals, 1):
-        write_private(state / f"client-{k}.journal", journal)
+        keep_gz(out, f"client-{k}.journal", journal)
     server_samples, client_samples = server.ssh("samples"), client.ssh("samples")
-    write_private(state / "server.samples", server_samples)
-    write_private(state / "client.samples", client_samples)
     text, results = report(s, server, client, host, log, windows, samples(server_samples), samples(client_samples),
                            client_journals, plan.timing)
     print(text, flush=True)
-    write_private(state / "report.txt", text + "\n")
-    write_private(state / "results.json", json.dumps(results, indent=1))
+    keep(out, text, results)
+
+
+def keep(out: Path, text: str, results: dict) -> None:
+    """The report and its numbers, scrubbed, in the caller's folder: what outlives the run."""
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "report.txt").write_text(text + "\n")
+    # Three decimals: a long fraction's digits read as an account number to the scrub.
+    (out / "results.json").write_text(scrub(json.dumps(rounded(results, 3), indent=1)) + "\n")
+
+
+def keep_gz(out: Path, name: str, text: str) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    with gzip.open(out / f"{name}.gz", "wt") as kept:
+        kept.write(scrub(text))
 
 
 # ---------------------------------------------------------------------------------------- drive
@@ -1556,11 +1580,11 @@ def upload(machines: list[Machine], uploads: dict[str, Path], name: str) -> None
         say(f"{machine.role}: {name} uploaded in {time.time() - started:.0f} s")
 
 
-def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path | None) -> None:
+def measure_drive(s: Settings, plan: Plan, run_id: str, state: Path, out: Path) -> None:
     server, client, host = boot_pair(s, plan, run_id, state)
     upload([server, client], plan.uploads, "archive.tar.gz")
     built = build_record(s.archives)["commit"]
-    one_drive(s, s.workload, server, client, host, "archive.tar.gz", plan.archives, built, state, out)
+    one_drive(s, s.workload, server, client, host, "archive.tar.gz", plan.archives, built, out)
 
 
 def measure_session(s: Settings, plan: Plan, drives: list[Drive], run_id: str, state: Path) -> None:
@@ -1571,11 +1595,9 @@ def measure_session(s: Settings, plan: Plan, drives: list[Drive], run_id: str, s
     for index, drive in enumerate(drives, 1):
         where = f"{drive.out.parent.name}/{drive.out.name}"
         say(f"drive {index} of {len(drives)}: {where}, commit {drive.arm.commit[:10]}")
-        kept = state / f"drive-{index}"
-        kept.mkdir(mode=0o700)
         try:
             one_drive(s, drive.workload, server, client, host, f"{drive.arm.name}.tar.gz", drive.arm.archives,
-                      drive.arm.commit, kept, drive.out, drive.round, drive.arm.name)
+                      drive.arm.commit, drive.out, drive.round, drive.arm.name)
         except Refused as error:
             failed.append(where)
             say(f"drive {where} FAILED: {error}")
@@ -1593,10 +1615,10 @@ def measure_session(s: Settings, plan: Plan, drives: list[Drive], run_id: str, s
 
 
 def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, host: dict[str, str], archive: str,
-              archives: dict[str, tuple[str, str]], built: str, state: Path, out: Path | None,
+              archives: dict[str, tuple[str, str]], built: str, out: Path,
               round_number: int | None = None, arm_name: str | None = None) -> None:
     """One workload on the pair's machines from the uploaded `archive`: a fresh server process and
-    fresh clients, the observation, and its readings into `state` and, scrubbed, `out`."""
+    fresh clients, the observation, and its readings, scrubbed, into `out`."""
     for machine in (server, client):
         machine.drive("deliver", archive, archives[machine.role][1].split()[0])
     if s.perf:
@@ -1625,15 +1647,11 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
     client.drive("stop-clients", str(s.clients))
     server.drive("stop-server")
     journal = server.drive_gz("journal-gz", "overmatch-server")
+    keep_gz(out, "server.journal", journal)
     if s.perf:
         profile["perf.script"] = server.drive_gz("perf-text-gz")
         profile["perf.symbols"] = server.drive_gz("perf-symbols-gz")
-        for name, text in profile.items():
-            write_private(state / name, text)
-    write_private(state / "server.journal", journal)
     server_samples, client_samples = server.ssh("samples"), client.ssh("samples")
-    write_private(state / "server.samples", server_samples)
-    write_private(state / "client.samples", client_samples)
     try:
         result = drive_price.analyse(journal, workload)
     except drive_price.Invalid as error:
@@ -1649,19 +1667,11 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
     if round_number is not None:
         results.update(round=round_number, arm=arm_name)
     print(text, flush=True)
-    write_private(state / "report.txt", text + "\n")
-    write_private(state / "results.json", json.dumps(results, indent=1))
-    if out:
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "report.txt").write_text(text + "\n")
-        # Three decimals: a long fraction's digits read as an account number to the scrub.
-        kept = rounded(results, 3)
-        (out / "results.json").write_text(scrub(json.dumps(kept, indent=1)) + "\n")
-        # The tick rows are kept for every drive: drives of one server-driven workload step one
-        # world, so two of them are compared tick by tick.
-        for name, text in (profile | {"ticks.json": tick_record(journal)}).items():
-            with gzip.open(out / f"{name}.gz", "wt") as kept_text:
-                kept_text.write(scrub(text))
+    keep(out, text, results)
+    # The tick rows are kept for every drive: drives of one server-driven workload step one
+    # world, so two of them are compared tick by tick.
+    for name, text in (profile | {"ticks.json": tick_record(journal)}).items():
+        keep_gz(out, name, text)
     if not result["valid"]:
         raise Refused("invalid drive: " + "; ".join(result["invalid"]))
 
@@ -1912,15 +1922,15 @@ def interrupted(signum, _frame):
     raise Interrupted(f"interrupted by signal {signum}")
 
 
-def cmd_run(s: Settings) -> int:
+def cmd_run(s: Settings, out: Path) -> int:
     plan = preflight(s)
     return with_teardown(
-        lambda run_id, state: measure(s, plan, run_id, state),
+        lambda run_id, state: measure(s, plan, run_id, state, out),
         f"{s.server_type} server, {s.client_type} client machine, {s.bots} bots, {s.clients} clients, "
         f"{WINDOWS} windows of {s.window_s} s, cap {cap_min(s)} min")
 
 
-def cmd_drive(s: Settings, out: Path | None) -> int:
+def cmd_drive(s: Settings, out: Path) -> int:
     plan = preflight_drive(s)
     return with_teardown(
         lambda run_id, state: measure_drive(s, plan, run_id, state, out),
@@ -1942,8 +1952,30 @@ def cmd_build(kind: str, server_build: str, out: Path) -> int:
                          f"build on one {kind}, the server {server_build}")
 
 
+def writable(out: Path) -> None:
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        probe = out / f".writable-{secrets.token_hex(4)}"
+        probe.write_text("")
+        probe.unlink()
+    except OSError as error:
+        raise Refused(f"--out {out} is not a writable folder: {error.strerror or error}") from error
+
+
+def discard(state: Path) -> None:
+    """A proven teardown's run folder goes, the private key first, so a deletion that fails partway
+    never leaves the key behind."""
+    try:
+        # A run refused before it launched anything made no key.
+        (state / "key").unlink(missing_ok=True)
+        shutil.rmtree(state)
+    except OSError as error:
+        say(f"run folder not deleted ({error}): delete {state} by hand")
+
+
 def with_teardown(work, what: str) -> int:
-    """`work(run_id, state)` under the run's log and signals, then teardown and its proof, always."""
+    """`work(run_id, state)` under the run's log and signals, then teardown and its proof, always;
+    then the run's folder goes, unless the proof failed."""
     run_id = time.strftime("%Y%m%dt%H%M%Sz", time.gmtime()) + "-" + secrets.token_hex(2)
     base = Path(os.environ.get("TMPDIR") or "/tmp") / "overmatch-aws-harness"
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1965,9 +1997,14 @@ def with_teardown(work, what: str) -> int:
         for signum in SIGNALS:
             signal.signal(signum, signal.SIG_IGN)
         clean = teardown(run_id)
+        LOG.clear()
+        if clean:
+            discard(state)
+        else:
+            say(f"state kept in {state}: its key and ids reach what may be left; delete it once "
+                "scripts/aws/harness.py teardown proves clean")
         for signum, handler in previous.items():
             signal.signal(signum, handler)
-        LOG.clear()
     return status if clean else 3
 
 
@@ -1981,12 +2018,14 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--bots", required=True, type=count(0))
     run.add_argument("--clients", required=True, type=count(1), help="combat opens only on a connected client")
     run.add_argument("--window-s", required=True, type=count(10), help="one stats window, seconds")
+    run.add_argument("--out", required=True, type=Path, help="where the report, its numbers and the journals go")
     drive = sub.add_parser("drive", help="one priced drive workload on a build's archives")
     drive.add_argument("--archives", required=True, type=Path, help="the folder a `build` filled")
     drive.add_argument("--server-type", required=True, type=machine_type)
     drive.add_argument("--client-type", required=True, type=machine_type)
     drive.add_argument("--workload", required=True, type=Path, help="scripts/aws/drive/<name>.json")
-    drive.add_argument("--out", type=Path, help="also keep the scrubbed report and its numbers here")
+    drive.add_argument("--out", required=True, type=Path,
+                       help="where the report, its numbers, the journal, tick rows and profile go")
     drive.add_argument("--perf", action="store_true",
                        help="record a sampling profile of the server machine (a `build --profiled` server)")
     session = sub.add_parser("session", help="several builds on several drive workloads, on one pair of machines")
@@ -2006,6 +2045,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "teardown":
             return 0 if teardown(None) else 3
+        writable(args.out)
         if args.cmd == "build":
             return cmd_build(args.builder_type, args.server_build, args.out)
         if args.cmd == "session":
@@ -2032,7 +2072,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise Refused(str(error)) from error
             return cmd_drive(Settings("", args.server_type, args.client_type, 0, workload["clients"], 1,
                                       workload, args.archives, args.perf), args.out)
-        return cmd_run(Settings(args.tag, args.server_type, args.client_type, args.bots, args.clients, args.window_s))
+        return cmd_run(Settings(args.tag, args.server_type, args.client_type, args.bots, args.clients, args.window_s),
+                       args.out)
     except Refused as error:
         say(f"refused: {error}")
         return 1
