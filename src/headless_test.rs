@@ -2411,8 +2411,8 @@ fn capture_scripted_determinism_tick(
     run.saw_projectile_spawn |= !projectiles.is_empty();
     run.saw_projectile_march |= projectiles.iter().any(|path| path.points.len() > 1);
     // The steered pose is taken before the hull reaches the duel's other tank, parked in its
-    // path: MEASURED, the two bodies first touch at tick 201 and stay touching to the flat
-    // script's end.
+    // path: MEASURED at the 32 Hz step (31.25 ms), the two bodies first touch at tick 201 and stay
+    // touching to the flat script's end.
     if SCRIPT_CHECKPOINTS.contains(&tick) {
         run.checkpoints.push(ScriptedPose {
             tick,

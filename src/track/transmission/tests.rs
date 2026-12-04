@@ -3324,9 +3324,10 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
 }
 
 /// With affine contacts, ground work is external work even when its starting force is zero.
-/// The production assembly may transfer energy between crank/belts, but cannot create energy
-/// beyond endpoint external work (the backward-Euler dissipation inequality), over each solver
-/// interval at the solver's own f64 end speeds. The external work is this witness's own: the
+/// `advance`'s three calls (`prepare_advance`, the block solve, `finish_advance`), driven here one
+/// solver interval at a time, may transfer energy between crank and belts but cannot create energy
+/// beyond endpoint external work (the backward-Euler dissipation inequality), at the solver's own
+/// f64 end speeds. The external work is this witness's own: the
 /// crank's drag-only free impulse from its owner and the sampled affine reaction at the end
 /// speeds, so a belt that takes its reaction explicitly (its slope dropped from its implicit
 /// inertia) fails it.
@@ -3405,15 +3406,16 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                                 })
                                 .sum();
                             // In exact arithmetic the gain beyond external work is the couplings'
-                            // work, never positive, less the backward-Euler loss. Resolution,
-                            // DERIVED: what is left is (a) production's f32 start reaction `R(v)`
+                            // work, never positive, less the backward-Euler loss. Resolution: what
+                            // is left is (a) production's f32 start reaction `R(v)`, DERIVED
                             // (`prepare_advance`: three roundings, so to first order
                             // `|δR| ≤ ε(|s(v - v_ref)| + |R|)`), which the belts carry as
-                            // `δR h v'`; (b) the block's accepted slip, each row's
+                            // `δR h v'`; (b) the block's accepted slip, DERIVED, each row's
                             // `slip_tolerance` against its impulse; (c) f64 rounding, the solve's
-                            // and this account's, taken as 16 roundings a term. MEASURED once over
-                            // every case: the gain never exceeded zero, and its remainder beside
-                            // the couplings' work and the loss stayed within 0.39 of (a) + (c).
+                            // and this account's, at 16 roundings a term: a premise, not counted,
+                            // which the measurement covers. MEASURED once over every case: the
+                            // gain never exceeded zero, and its remainder beside the couplings'
+                            // work and the loss stayed within 0.39 of (a) + (c).
                             let reaction = |i: usize| {
                                 f64::from(f32::EPSILON)
                                     * (f64::from(
