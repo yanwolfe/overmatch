@@ -585,6 +585,31 @@ impl TrackGear {
         out.f32("transmission.peak_torque_nm", tp.peak_torque_nm);
     }
 
+    /// One side's force stations, as the contact pass reads them.
+    pub(crate) fn side_input(&self, side: Side) -> SideInput<'_> {
+        let si = side.index();
+        SideInput {
+            loop_pts: &self.loop_pts[si],
+            count: self.count,
+            plane_x: self.plane_x[si],
+            columns: self.columns[si],
+            travel: super::contact::forces::TravelField {
+                knots: &self.travel_knots[si],
+            },
+        }
+    }
+
+    /// The contact law's parameters.
+    pub(crate) fn params(&self) -> &ForceParams {
+        &self.params
+    }
+
+    /// DERIVED bound over both sides' complete support slabs, in body-local metres: the radius
+    /// the pass gathers solids within.
+    pub(crate) fn rubble_radius(&self) -> f32 {
+        self.rubble_radius
+    }
+
     /// Test-only construction variation for contact-law fixtures.
     #[cfg(test)]
     pub(crate) fn params_mut(&mut self) -> &mut ForceParams {
@@ -686,7 +711,7 @@ fn init_track_gear(blueprint: Res<TankBlueprint>, mut commands: Commands) {
         spec.link_count,
         &sus,
     );
-    let gear = TrackGear::from_construction(&blueprint, &geom, trans, inertia);
+    let gear = TrackGear::from_construction(&blueprint, &geom, &sus, trans, inertia);
     commands.insert_resource(gear.params.support_law());
     commands.insert_resource(gear);
     // Keep the marker-derived running gear alive as the game's single geometry source: the track
@@ -696,15 +721,17 @@ fn init_track_gear(blueprint: Res<TankBlueprint>, mut commands: Commands) {
 }
 
 impl TrackGear {
+    /// The running gear of `blueprint` measured as `geom`, its support law calibrated for the
+    /// suspension `sus` (the spec's own in the game, the live knobs in the track sandbox).
     pub(crate) fn from_construction(
         blueprint: &TankBlueprint,
         geom: &super::rig_geom::RigGeom,
+        sus: &super::derive::SuspensionParams,
         trans: TransmissionParams,
         inertia: crate::spec::ReflectedBeltInertia,
     ) -> Self {
         let resolution = super::contact::forces::CONTACT_RESOLUTION;
         let spec = &blueprint.spec.track;
-        let sus = spec.suspension.params();
         let belt_len = geom.belt_len();
         let loop_pts = Side::ALL.map(|side| {
             let mut points = build_route(geom.rest.get(side), belt_len).pts;
@@ -716,14 +743,14 @@ impl TrackGear {
             }
             points
         });
-        let droop = geom.droop_travel(&sus);
+        let droop = geom.droop_travel(sus);
         let columns = Side::ALL.map(|side| {
             super::contact::forces::LateralColumns::from(geom.grip_column_offsets(side))
         });
         let travel_knots = Side::ALL.map(|side| {
             super::contact::envelope::wheel_travel_knots(
                 geom.rest.get(side),
-                geom.side_droop_travel(side, &sus).effective,
+                geom.side_droop_travel(side, sus).effective,
             )
         });
         let cal = super::contact::envelope::calibrate(
@@ -1023,15 +1050,7 @@ pub(crate) fn belt_tick<O: TerrainOracle>(
     let mut reports: [SideReport; 2] = [SideReport::default(), SideReport::default()];
     for side in Side::ALL {
         let si = side.index();
-        let input = SideInput {
-            loop_pts: &gear.loop_pts[si],
-            count: gear.count,
-            plane_x: gear.plane_x[si],
-            columns: gear.columns[si],
-            travel: super::contact::forces::TravelField {
-                knots: &gear.travel_knots[si],
-            },
-        };
+        let input = gear.side_input(side);
         let ds = rig.drive.sides[si];
         let state = SideState {
             speed: ds.speed,

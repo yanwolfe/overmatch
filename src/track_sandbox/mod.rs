@@ -37,6 +37,7 @@ use crate::bake::TankBlueprint;
 use crate::track::contact::bump_stop::{
     BumpStop, SidePlate, TrackColliders, spawn_track_colliders,
 };
+use crate::track::sim::{TrackContacts, TrackGear, TrackGrip, TrackGripElements};
 
 /// The headless measurement beds over the harness (`-- --ignored`).
 #[cfg(test)]
@@ -78,7 +79,7 @@ use mesh_layers::{MeshState, VolumeState};
 use rig_geom::{Pose, RigGeom};
 // Re-export the shared geometry core for model submodules using `super::*`.
 pub(crate) use crate::track::oracle::{BlockField, TerrainBlock};
-pub(crate) use crate::track::route::{arc, external_tangent, polyline_len, resample_loop};
+pub(crate) use crate::track::route::{polyline_len, resample_loop};
 pub(crate) use crate::track::side::{PerSide, Side};
 
 // Rig lengths, radii, centres and counts come from `RigGeom`, derived from glb markers and tank
@@ -90,17 +91,13 @@ pub(crate) use crate::track::side::{PerSide, Side};
 #[derive(Resource, Default)]
 pub(crate) struct RigSuspension(pub(crate) SuspensionParams);
 
-/// Non-geometry blueprint data read once at rig build for the fixed-tick force law.
-/// Belt/transmission inertia is DERIVED from links and wheel moments; envelope calibration uses
-/// combat weight. Geometry belongs to [`RigGeom`].
+/// Non-geometry blueprint data read once at rig build for the drivetrain and the readouts.
+/// Belt/transmission inertia is DERIVED from links and wheel moments. Geometry belongs to
+/// [`RigGeom`]; the contact law to [`TrackGear`].
 #[derive(Resource)]
 struct RigSpec {
-    /// Combat weight (N) = `spec.mass · g` — the scale of the static-grip bristle stiffness, the
-    /// envelope-law calibration, and the support-fraction readout.
+    /// Combat weight (N) = `spec.mass · g`: the support-fraction readout's scale.
     weight_n: f32,
-    /// Soft-engagement depth (m): ramps contact force to model track compliance. Well below
-    /// static sink, it affects the contact boundary rather than ride height.
-    engage_depth: f32,
     /// DERIVED per-side belt inertia (kg): the links plus the wheel moments reflected at belt
     /// speed ([`crate::spec::TrackSpec::reflected_inertia`]). The engine crank stays on the
     /// engine side of the clutch.
@@ -246,10 +243,8 @@ pub fn plugin(app: &mut App) {
         // Registers the `PhysicsGizmos` group for the collider-wireframe layer; starts disabled in
         // `configure_collider_gizmos`.
         .add_plugins(PhysicsDebugPlugin)
-        .init_resource::<BeltContacts>()
         .init_resource::<SideDynamics>()
-        .init_resource::<BeltGrip>()
-        .init_resource::<BeltGripElements>()
+        .init_resource::<PassPose>()
         .init_resource::<TransTelemetry>()
         .init_resource::<Paused>()
         .init_resource::<ResetSpot>()
@@ -261,7 +256,6 @@ pub fn plugin(app: &mut App) {
         .init_resource::<VizLayers>()
         .init_resource::<TautReference>()
         .init_resource::<TerrainField>()
-        .init_resource::<rubble::RubbleTouches>()
         // `conform_belts_field` mutates this memory; reseats clear it. Feel laws are
         // unconditional; the slack spring's damping is its authored taste.
         .init_resource::<WrapMemory>()
@@ -306,7 +300,7 @@ pub fn plugin(app: &mut App) {
                     draw_rig_gizmos,
                 )
                     .chain(),
-                refresh_envelope,
+                refresh_gear,
                 refresh_track_colliders,
                 reset_rig,
                 tune_rig_counts,
@@ -385,35 +379,30 @@ fn mount_harness(app: &mut App, scenario: harness::Harness) {
     }
 }
 
-/// A live belt contact station for visualization: the station in **hull-local** space (so the dot
-/// rides the interpolated rig instead of jittering against the last fixed-tick pose), its load, the
-/// ground normal it pushes along, its longitudinal slip speed (m/s — colours the dot green→red),
-/// and the total grip plus rolling force it applied (world space — the force-vector layer).
-struct Contact {
-    local: Vec3,
-    /// Actual damped support load; traction capacity reads elastic load instead.
-    load: f32,
-    load_elastic: f32,
-    normal: Vec3,
-    slip: f32,
-    slip_lat: f32,
-    f_long: f32,
-    f_lat: f32,
-    /// Emitted contact capacity before mobilization, N.
-    capacity_n: f32,
-    tangential_force: Vec3,
+/// The hull's pose at its last contact pass: the frame the hull's [`TrackContacts`] were read
+/// at. A reader after the physics step places them on the hull with it (hull-local, so a dot rides
+/// the interpolated rig), not on the pose the step moved the hull to.
+#[derive(Resource, Default)]
+struct PassPose(bevy::math::Affine3A);
+
+impl PassPose {
+    fn local(&self, point: Vec3) -> Vec3 {
+        self.0.inverse().transform_point3(point)
+    }
 }
 
-/// The belt contact stations found this tick, PER SIDE `[left, right]` (side identity matters
-/// for steer diagnostics) — filled in the fixed step, drawn by `draw_contacts` per frame.
-/// Visualization/telemetry only.
-#[derive(Resource, Default)]
-struct BeltContacts(PerSide<Vec<Contact>>);
+/// Every contact of the hull's last pass, both sides.
+fn all_contacts(
+    contacts: &TrackContacts,
+) -> impl Iterator<Item = &crate::track::contact::forces::BeltContact> {
+    contacts.0.iter().flatten()
+}
 
-impl BeltContacts {
-    fn all(&self) -> impl Iterator<Item = &Contact> {
-        self.0.values().flatten()
-    }
+/// The hull's belt state at rest, pre-sized for the force field's station and lateral resolution:
+/// `SideReading::settle` never resizes it, and empty slabs would skip traction for the tick.
+fn rest_grip_elements() -> TrackGripElements {
+    let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
+    TrackGripElements::for_links(resolution.stations, resolution.lateral_points)
 }
 
 /// Per-side belt-dynamics telemetry from the core report: engine force applied and ground
@@ -422,36 +411,6 @@ impl BeltContacts {
 struct SideDynamics {
     engine: PerSide<f32>,
     reaction: PerSide<f32>,
-}
-
-/// The per-side static-friction resultant (`SideState::grip`) — telemetry only: the sum of the
-/// per-element shear the force law integrates, and the sandbox analogue of the game's `TrackGrip`
-/// component.
-#[derive(Resource, Default)]
-struct BeltGrip(PerSide<Vec2>);
-
-/// The per-element isotropic shear state (`track::contact::forces::GripElements`): one world-space shear
-/// vector per advected force cell × column. Always PRE-SIZED at force resolution ([`Self::sized`]; startup,
-/// `R` reset, count retune): `SideReading::settle` never resizes at runtime, and empty slabs
-/// would skip traction for the tick.
-#[derive(Resource, Default)]
-struct BeltGripElements(PerSide<crate::track::contact::forces::GripElements>);
-
-impl BeltGripElements {
-    /// Both sides at rest, pre-sized for the force field's station and lateral resolution.
-    fn sized() -> Self {
-        use crate::track::contact::forces::GripElements;
-        Self(PerSide::new(
-            GripElements::for_stations(
-                crate::track::contact::forces::CONTACT_RESOLUTION.stations,
-                crate::track::contact::forces::CONTACT_RESOLUTION.lateral_points,
-            ),
-            GripElements::for_stations(
-                crate::track::contact::forces::CONTACT_RESOLUTION.stations,
-                crate::track::contact::forces::CONTACT_RESOLUTION.lateral_points,
-            ),
-        ))
-    }
 }
 
 /// The joint transmission's state (gear, shift countdown, steering detent, direction) and the
@@ -477,32 +436,46 @@ impl TransState {
 #[derive(Resource, Default)]
 struct TransTelemetry(Option<crate::track::transmission::TransmissionReport>);
 
-/// Recalibrate the envelope law whenever its inputs move: a rig rebuild (`;`/`'`, `n`/`m`,
-/// `R`) or a suspension knob (the panel's Tune section). Change-detection driven — the calibration
-/// runs one contact pass per side, far too heavy for every tick and trivial on a knob turn.
-fn refresh_envelope(
+/// The rig's running gear as the game builds a tank's ([`TrackGear::from_construction`]), its
+/// support law calibrated for the live suspension knobs.
+fn track_gear(
+    blueprint: &TankBlueprint,
+    geom: &RigGeom,
+    suspension: &RigSuspension,
+    transmission: &RigTransmission,
+    rig: &RigSpec,
+) -> TrackGear {
+    TrackGear::from_construction(
+        blueprint,
+        geom,
+        &suspension.0,
+        transmission.0.clone(),
+        crate::spec::ReflectedBeltInertia(rig.belt_inertia),
+    )
+}
+
+/// Rebuild [`TrackGear`] and its [`SupportLaw`](crate::track::contact::forces::SupportLaw)
+/// whenever their inputs move: a rig rebuild (`;`/`'`, `n`/`m`) or a suspension knob (the panel's
+/// Tune section). Change-detection driven: the calibration runs one contact pass per side, far too
+/// heavy for every tick and trivial on a knob turn.
+fn refresh_gear(
+    blueprint: Res<TankBlueprint>,
     geom: Res<RigGeom>,
     suspension: Res<RigSuspension>,
+    transmission: Res<RigTransmission>,
     rig: Res<RigSpec>,
-    mut law: ResMut<belt::EnvelopeLaw>,
+    mut gear: ResMut<TrackGear>,
     mut support: ResMut<crate::track::contact::forces::SupportLaw>,
 ) {
-    if !(geom.is_changed() || suspension.is_changed() || rig.is_changed()) {
+    if !(geom.is_changed()
+        || suspension.is_changed()
+        || transmission.is_changed()
+        || rig.is_changed())
+    {
         return;
     }
-    *law = belt::calibrate_envelope(&geom, &suspension.0, rig.weight_n, rig.engage_depth);
-    *support = belt::force_params(&geom, &rig, &law).support_law();
-    info!(
-        "envelope recalibrated: travel {:.1} mm ({}), k {:.0} kN/m per m, c {:.2} kN·s/m per m",
-        law.free_travel * 1e3,
-        if geom.droop_travel(&suspension.0).chain_limited() {
-            "CHAIN-limited"
-        } else {
-            "spring-limited"
-        },
-        law.stiffness_per_m / 1e3,
-        law.damping_per_m / 1e3,
-    );
+    *gear = track_gear(&blueprint, &geom, &suspension, &transmission, &rig);
+    *support = gear.params().support_law();
 }
 
 /// Whether the sim is frozen (`Esc`). The belt model gates on this so it doesn't accumulate force
@@ -974,7 +947,6 @@ fn build_rig(
     blueprint: Res<TankBlueprint>,
     asset_server: Res<AssetServer>,
     mut suspension: ResMut<RigSuspension>,
-    mut grip_elements: ResMut<BeltGripElements>,
 ) {
     let spec = &blueprint.spec;
     let track = &spec.track;
@@ -1010,7 +982,6 @@ fn build_rig(
     );
     let rig = RigSpec {
         weight_n: spec.mass * derive::G,
-        engage_depth: track.suspension.engage,
         belt_inertia: inertia.0,
         grip: crate::track::contact::forces::GripParams::of(
             spec,
@@ -1019,22 +990,18 @@ fn build_rig(
         ),
     };
 
-    let envelope = belt::calibrate_envelope(&geom, &suspension.0, rig.weight_n, rig.engage_depth);
-    commands.insert_resource(belt::force_params(&geom, &rig, &envelope).support_law());
-    commands.insert_resource(envelope);
-    commands.insert_resource(rig);
-
     // Use the game's validated transmission seam and DERIVED chord-exact sprocket pitch
     // radius (from pin pitch and tooth count) (`geom.rest`'s first circle) + half-tread (`geom.plane_x`). The rejected τ-arc
     // radius `pitch·teeth/τ` is feel-neutral (reductions derive against it, so it cancels),
     // but does not represent the pin polygon.
     let transmission = RigTransmission(admitted_transmission);
+    let gear = track_gear(&blueprint, &geom, &suspension, &transmission, &rig);
+    commands.insert_resource(gear.params().support_law());
+    commands.insert_resource(gear);
+    commands.insert_resource(rig);
     commands.insert_resource(TransState::fresh(&transmission.0));
     commands.insert_resource(transmission);
-    // Size grip slabs at force resolution; see `BeltGripElements` for the invariant.
-    let pin_belt = PinBelt::for_rig(&geom);
-    *grip_elements = BeltGripElements::sized();
-    commands.insert_resource(pin_belt);
+    commands.insert_resource(PinBelt::for_rig(&geom));
 
     // Authored full x/y/z inertia extents govern mass distribution/handling, not collision
     // silhouette. Sharing the box would make yaw retuning move the collision hull (counterexample:
@@ -1055,6 +1022,10 @@ fn build_rig(
         .spawn((
             Hull,
             crate::track::sim::TrackDrive::default(),
+            // The tank's belt state, as a game tank carries it.
+            rest_grip_elements(),
+            TrackGrip::default(),
+            TrackContacts::default(),
             // At `hull_rest_y` the rest belt exactly kisses flat ground — the datum `RigGeom`
             // derives from the rest envelope's own lowest point, not an authored ride height.
             Transform::from_xyz(0.0, geom.hull_rest_y, 0.0),
@@ -1277,27 +1248,38 @@ fn refresh_track_colliders(
 /// ([`apply_rig_counts`]) invalidate the same set; bundling owns that list once and keeps
 /// `reset_rig` under Bevy's 16-param ceiling.
 #[derive(bevy::ecs::system::SystemParam)]
-struct BeltState<'w> {
+struct BeltState<'w, 's> {
     phase: ResMut<'w, BeltPhase>,
-    contacts: ResMut<'w, BeltContacts>,
     dynamics: ResMut<'w, SideDynamics>,
-    grip: ResMut<'w, BeltGrip>,
-    elements: ResMut<'w, BeltGripElements>,
+    hull: Query<
+        'w,
+        's,
+        (
+            &'static mut TrackContacts,
+            &'static mut TrackGrip,
+            &'static mut TrackGripElements,
+        ),
+        With<Hull>,
+    >,
     wrap: ResMut<'w, WrapMemory>,
 }
 
-impl BeltState<'_> {
-    /// Cold state sized for force resolution (`BeltGripElements` owns the slab invariant).
+impl BeltState<'_, '_> {
+    /// Cold state sized for force resolution ([`rest_grip_elements`] owns the slab invariant).
     /// Keep speed, drive command, transmission gear and hull pose: they are not loop-indexed,
     /// and a count tweak must not stop a rolling tank. [`reset_rig`] clears them for a teleport.
     fn reseat(&mut self) {
         *self.phase = BeltPhase::default();
         // Stale contacts/dynamics display the pre-teleport tick, and
         // stale bristle strain is shear the pads never took.
-        *self.contacts = BeltContacts::default();
         *self.dynamics = SideDynamics::default();
-        *self.grip = BeltGrip::default();
-        *self.elements = BeltGripElements::sized();
+        let (mut contacts, mut grip, mut elements) = self
+            .hull
+            .single_mut()
+            .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+        *contacts = TrackContacts::default();
+        *grip = TrackGrip::default();
+        *elements = rest_grip_elements();
         // Pose and loop both invalidate filter cells; re-init rather than settle from stale ones.
         self.wrap.reset();
     }
@@ -1432,7 +1414,7 @@ fn tune_rig_counts(
 /// Geometry keeps length, sprocket circle, ride height and window
 /// verdict coherent; grip slabs must match the loop and never resize in the force law.
 /// Skip the initial insert and matching/unchanged counts to avoid per-frame rebuilds.
-/// [`refresh_envelope`] / [`refresh_track_colliders`] consume the geometry change.
+/// [`refresh_gear`] / [`refresh_track_colliders`] consume the geometry change.
 #[expect(
     clippy::too_many_arguments,
     reason = "one atomic retune of geometry, drive construction and belt state"
@@ -1508,8 +1490,7 @@ fn apply_rig_counts(
 /// [`derive::link_count`] and model mass feed both displays.
 fn log_state(
     keys: Res<ButtonInput<KeyCode>>,
-    hull: Query<(&Transform, &LinearVelocity), With<Hull>>,
-    contacts: Res<BeltContacts>,
+    hull: Query<(&Transform, &LinearVelocity, &TrackContacts), With<Hull>>,
     belt: Res<BeltSpeed>,
     rig: Res<RigSpec>,
     geom: Res<RigGeom>,
@@ -1518,11 +1499,11 @@ fn log_state(
     if !keys.just_pressed(KeyCode::KeyL) {
         return;
     }
-    let (transform, lin) = hull
+    let (transform, lin, contacts) = hull
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
-    let count = contacts.all().count();
-    let total: f32 = contacts.all().map(|c| c.load).sum();
+    let count = all_contacts(contacts).count();
+    let total: f32 = all_contacts(contacts).map(|c| c.load).sum();
     let weight = rig.weight_n;
     let speed = lin.0.dot(transform.forward().into());
     let taut = geom.taut_perimeter(Side::Right, Pose::Rest, &suspension.0);
@@ -1613,22 +1594,22 @@ fn draw_rig_gizmos(
 /// support along the normal, traction in the contact plane.
 fn draw_contacts(
     mut gizmos: Gizmos,
-    hull: Query<&GlobalTransform, With<Hull>>,
-    contacts: Res<BeltContacts>,
+    hull: Query<(&GlobalTransform, &TrackContacts), With<Hull>>,
+    pose: Res<PassPose>,
     viz: Res<VizLayers>,
     geom: Res<RigGeom>,
-    law: Res<belt::EnvelopeLaw>,
+    law: Res<crate::track::contact::forces::SupportLaw>,
 ) {
     if !(viz.dots || viz.normals || viz.forces) {
         return;
     }
-    let hull = hull
+    let (hull, contacts) = hull
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     // Per-station stiffness (N/m), from the per-metre-of-belt law.
     let k = law.stiffness_per_m * geom.pitch;
-    for c in contacts.all() {
-        let p = hull.transform_point(c.local);
+    for c in all_contacts(contacts) {
+        let p = hull.transform_point(pose.local(c.point));
         // elastic load / k ≈ the station's penetration (m) — a stable size cue (the damped
         // actual load would add velocity-driven size flicker).
         let r = scene().dot_min_radius_m.0
@@ -1652,55 +1633,15 @@ fn draw_contacts(
                 p + c.normal * (c.load * force_viz_scale()),
                 Color::srgb_from_array(scene().support_force_srgb.0),
             );
-            if c.tangential_force.length_squared() > scene().traction_min_n_squared.0 {
+            if c.tangential_force().length_squared() > scene().traction_min_n_squared.0 {
                 gizmos.arrow(
                     p,
-                    p + c.tangential_force * force_viz_scale(),
+                    p + c.tangential_force() * force_viz_scale(),
                     Color::srgb_from_array(scene().traction_force_srgb.0),
                 );
             }
         }
     }
-}
-
-/// The taut lower run: chain the lower external tangents between consecutive circles (front→rear),
-/// yielding an ordered polyline of belt-surface points in the side plane.
-fn lower_run_polyline(circles: &[(Vec2, f32)]) -> Vec<Vec2> {
-    let mut pts = Vec::new();
-    for pair in circles.windows(2) {
-        let (t0, t1) = external_tangent(pair[0].0, pair[0].1, pair[1].0, pair[1].1, -1.0);
-        pts.push(t0);
-        pts.push(t1);
-    }
-    pts
-}
-
-/// The full closed belt envelope of one side in the side plane (z, y), ordered CCW: lower run (front
-/// → rear) → rear arc wrapping the idler → taut top run (rear → front) → front arc wrapping the
-/// sprocket. `circles` must be front→rear. Used by the physics ring, which only samples the lower +
-/// front where the belt meets ground — the view systems drape their own sagging top run.
-fn belt_loop(circles: &[(Vec2, f32)]) -> Vec<Vec2> {
-    let (sprocket_c, sprocket_r) = circles[0];
-    let (idler_c, idler_r) = *circles.last().unwrap();
-    let (idler_up, sprocket_up) = external_tangent(idler_c, idler_r, sprocket_c, sprocket_r, 1.0);
-
-    let lower = lower_run_polyline(circles);
-    let idler_low = *lower.last().unwrap();
-    let sprocket_low = lower[0];
-    let idler_arc = arc(idler_c, idler_r, idler_low, idler_up, Vec2::new(1.0, 0.0));
-    let sprocket_arc = arc(
-        sprocket_c,
-        sprocket_r,
-        sprocket_up,
-        sprocket_low,
-        Vec2::new(-1.0, 0.0),
-    );
-
-    let mut pts = lower;
-    pts.extend_from_slice(&idler_arc);
-    pts.push(sprocket_up);
-    pts.extend_from_slice(&sprocket_arc);
-    pts
 }
 
 /// Diagnostic metres per newton; the declared taste scales physical force.

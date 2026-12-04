@@ -340,43 +340,50 @@ pub(super) fn harness_drive(
 pub(super) fn harness_record(
     harness: Res<Harness>,
     mut log: ResMut<HarnessLog>,
-    hull: Query<(&Transform, &LinearVelocity, &AngularVelocity), With<Hull>>,
+    hull: Query<
+        (
+            &Transform,
+            &LinearVelocity,
+            &AngularVelocity,
+            (
+                &crate::track::sim::TrackContacts,
+                &crate::track::sim::TrackGrip,
+                &crate::track::sim::TrackGripElements,
+            ),
+        ),
+        With<Hull>,
+    >,
     raw: Res<RawDriveInput>,
     shaped: Res<ShapedDrive>,
     dynamics: Res<SideDynamics>,
-    grip: Res<BeltGrip>,
-    grip_elements: Res<BeltGripElements>,
     trans_telemetry: Res<TransTelemetry>,
-    contacts: Res<BeltContacts>,
+    pose: Res<PassPose>,
     belt: Res<BeltSpeed>,
     phase: Res<BeltPhase>,
-    (touches, pieces): (
-        Res<super::rubble::RubbleTouches>,
-        Query<(&LinearVelocity, &AngularVelocity), With<crate::debris::DebrisPiece>>,
-    ),
+    pieces: Query<(&LinearVelocity, &AngularVelocity), With<crate::debris::DebrisPiece>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let (transform, lin, ang) = hull
+    let (transform, lin, ang, (contacts, grip, grip_elements)) = hull
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
     // Body-frame yaw rate: world av.y lies on slopes.
     let yawrate_body = ang.0.dot(transform.rotation * Vec3::Y);
     let side_cmd = shaped.0.side_commands();
-    let total: f32 = contacts.all().map(|c| c.load).sum();
+    let total: f32 = super::all_contacts(contacts).map(|c| c.load).sum();
     // Per-side contact arrays: positional prefix [x,y,z,load,slip,ny] kept from schema 1,
-    // appended [load_elastic, slip_lat, f_long, f_lat, capacity_n].
+    // appended [load_elastic, slip_lat, f_long, f_lat, capacity_n]; the point is hull-local at
+    // the pass's pose, the capacity the emitted `mu × load_elastic` before mobilization.
     let side_rows = |side: Side| -> String {
-        contacts
-            .0
-            .get(side)
+        contacts.0[side.index()]
             .iter()
             .map(|c| {
+                let local = pose.local(c.point);
                 format!(
                     "[{:.4},{:.4},{:.4},{:.0},{:.3},{:.4},{:.0},{:.3},{:.1},{:.1},{:.1}]",
-                    c.local.x,
-                    c.local.y,
-                    c.local.z,
+                    local.x,
+                    local.y,
+                    local.z,
                     c.load,
                     c.slip,
                     c.normal.y,
@@ -384,7 +391,7 @@ pub(super) fn harness_record(
                     c.slip_lat,
                     c.f_long,
                     c.f_lat,
-                    c.capacity_n
+                    c.mu * c.load_elastic
                 )
             })
             .collect::<Vec<_>>()
@@ -393,7 +400,7 @@ pub(super) fn harness_record(
     // Per-side aggregates, named: actual load, elastic load, lateral force. Longitudinal
     // force is the existing `reaction` field; per-contact slips live in the contact arrays.
     let sums = |side: Side| -> [f32; 3] {
-        let cs = contacts.0.get(side);
+        let cs = &contacts.0[side.index()];
         [
             cs.iter().map(|c| c.load).sum(),
             cs.iter().map(|c| c.load_elastic).sum(),
@@ -428,8 +435,8 @@ pub(super) fn harness_record(
         arr([phase.get(Side::Left) as f32, phase.get(Side::Right) as f32]),
         arr(dynamics.engine.0),
         arr(dynamics.reaction.0),
-        arr([grip.0.get(Side::Left).x, grip.0.get(Side::Left).y]),
-        arr([grip.0.get(Side::Right).x, grip.0.get(Side::Right).y]),
+        arr(grip.sides[Side::Left.index()]),
+        arr(grip.sides[Side::Right.index()]),
         arr([ll, rl]),
         arr([lel, rel]),
         arr([lfl, rfl]),
@@ -441,14 +448,16 @@ pub(super) fn harness_record(
     // Rubble telemetry (`r` line), only on a tick whose contacts pressed on a body, so open-ground
     // captures stay byte-stable: contacts on bodies and the fastest piece's linear (m/s) and
     // angular (rad/s) speed.
-    if !touches.0.is_empty() {
+    let touches = super::all_contacts(contacts)
+        .filter(|c| c.collider.is_some())
+        .count();
+    if touches > 0 {
         let (v, w) = pieces.iter().fold((0.0f32, 0.0f32), |(v, w), (lv, av)| {
             (v.max(lv.0.length()), w.max(av.0.length()))
         });
         writeln!(
             log.writer,
-            "{{\"t\":\"r\",\"k\":{k},\"touches\":{},\"piece_v\":{v:.4},\"piece_w\":{w:.4}}}",
-            touches.0.len(),
+            "{{\"t\":\"r\",\"k\":{k},\"touches\":{touches},\"piece_v\":{v:.4},\"piece_w\":{w:.4}}}",
         )
         .unwrap_or_else(|error| {
             crate::refuse_start(crate::trace::SinkError::Write(
@@ -462,7 +471,7 @@ pub(super) fn harness_record(
     // capture-diff gates. Contact-loss erasure shows as a `jsum` sawtooth with no hull motion — the
     // parking-flutter instrument (netcode review defect 1).
     let e_side = |side: Side| -> (usize, f32, f32) {
-        let js = &grip_elements.0.get(side).strain;
+        let js = &grip_elements.sides[side.index()].strain;
         let n = js.iter().filter(|j| **j != Vec3::ZERO).count();
         let sum: f32 = js.iter().map(|j| j.length()).sum();
         let max = js.iter().map(|j| j.length()).fold(0.0f32, f32::max);

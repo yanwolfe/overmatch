@@ -26,16 +26,17 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 
-use super::belt::{EnvelopeLaw, ViewPerf};
+use super::belt::ViewPerf;
 use super::derive;
 use super::rig_geom::{DroopLimiter, RigGeom};
 use super::suspension_viz::SuspensionViz;
 use super::{
-    BeltContacts, BeltSpeed, Hull, MeshState, PanelWantsInput, ResetRequested, RigCounts, RigSpec,
-    RigSuspension, VizLayers, VolumeState, clamp_link_count,
+    BeltSpeed, Hull, MeshState, PanelWantsInput, ResetRequested, RigCounts, RigSpec, RigSuspension,
+    VizLayers, VolumeState, clamp_link_count,
 };
 use crate::bake::TankBlueprint;
 use crate::track::side::Side;
+use crate::track::sim::TrackContacts;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(EguiPlugin::default())
@@ -60,10 +61,9 @@ struct Write<'w> {
 #[derive(SystemParam)]
 struct Read<'w> {
     geom: Option<Res<'w, RigGeom>>,
-    law: Option<Res<'w, EnvelopeLaw>>,
+    law: Option<Res<'w, crate::track::contact::forces::SupportLaw>>,
     rig: Option<Res<'w, RigSpec>>,
     blueprint: Option<Res<'w, TankBlueprint>>,
-    contacts: Res<'w, BeltContacts>,
     belt: Res<'w, BeltSpeed>,
     view_perf: Res<'w, ViewPerf>,
 }
@@ -76,7 +76,7 @@ fn panel(
     mut contexts: EguiContexts,
     mut w: Write,
     r: Read,
-    hull: Query<(&Transform, &LinearVelocity), With<Hull>>,
+    hull: Query<(&Transform, &LinearVelocity, &TrackContacts), With<Hull>>,
 ) {
     let ctx = match contexts.ctx_mut() {
         Ok(ctx) => ctx,
@@ -349,7 +349,7 @@ fn layers_section(ui: &mut egui::Ui, layers: &mut VizLayers, viz: &mut Suspensio
 fn telemetry_section(
     ui: &mut egui::Ui,
     r: &Read,
-    hull: &Query<(&Transform, &LinearVelocity), With<Hull>>,
+    hull: &Query<(&Transform, &LinearVelocity, &TrackContacts), With<Hull>>,
 ) {
     let hull = match hull.single() {
         Ok(hull) => Some(hull),
@@ -359,7 +359,7 @@ fn telemetry_section(
         }
     };
     match hull {
-        Some((tf, lv)) => {
+        Some((tf, lv, _)) => {
             let fwd = lv.0.dot(tf.forward().into());
             ui.monospace(format!("speed  {fwd:>6.2} m/s  {:>6.1} km/h", fwd * 3.6));
         }
@@ -370,11 +370,14 @@ fn telemetry_section(
     ui.monospace(format!("belt L {:>6.2} m/s", r.belt.get(Side::Left)));
     ui.monospace(format!("belt R {:>6.2} m/s", r.belt.get(Side::Right)));
 
+    let Some((_, _, contacts)) = hull else {
+        return; // The rig has not spawned yet: no belt to read out.
+    };
     let weight = r.rig.as_deref().map(|s| s.weight_n);
     ui.separator();
     ui.monospace("side  sta   load   %w  slip");
     for side in Side::ALL {
-        let contacts = r.contacts.0.get(side);
+        let contacts = &contacts.0[side.index()];
         let n = contacts.len();
         let load: f32 = contacts.iter().map(|c| c.load).sum();
         let slip = if n > 0 {

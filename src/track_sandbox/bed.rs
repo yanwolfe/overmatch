@@ -12,7 +12,7 @@ use avian3d::prelude::{
 };
 use bevy::prelude::*;
 
-use super::{BeltContacts, Hull, mount_harness};
+use super::{Hull, mount_harness};
 use crate::bake::TankBlueprint;
 use crate::construction::breakage::ChunkCollider;
 use crate::debris::DebrisPiece;
@@ -106,7 +106,13 @@ fn run(spec: &str, ticks: usize) -> Run {
         out.pitches.push(forward.y.asin().to_degrees());
         out.speeds
             .push(Vec3::new(velocity.x, 0.0, velocity.z).length());
-        let belt_load: f32 = world.resource::<BeltContacts>().all().map(|c| c.load).sum();
+        let belt_load: f32 = super::all_contacts(
+            world
+                .get::<crate::track::sim::TrackContacts>(hull)
+                .expect("the sandbox hull carries its belt state"),
+        )
+        .map(|c| c.load)
+        .sum();
         out.belt_loads.push(belt_load);
         let to_local = Transform::from_translation(position)
             .with_rotation(rotation)
