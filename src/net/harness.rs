@@ -654,10 +654,12 @@ enum Leg {
     /// Forward, until the hull stands the reach from `origin`.
     Out,
     /// In reverse, until the hull is back at `origin` ([`SHUTTLE_ARRIVAL_M`]). `nearest` is the
-    /// nearest to `origin` the hull's return travel has brought it, m. Travel against the leg
-    /// carries it along: at the reach turn the hull still runs forward while it brakes, and that
-    /// overrun is no recession. A recession of more than [`SHUTTLE_OVERSHOOT_M`] from it ends the
-    /// return: inside the reach the hull has missed `origin` and goes out again; outside it, lost.
+    /// nearest to `origin` the hull's return travel has brought it, m, moved with the hull by its
+    /// travel against the leg since, so its recession (its distance less `nearest`) counts return
+    /// travel alone: at the reach turn the hull still runs forward while it brakes, and that
+    /// overrun is no recession; a hull rocking forward keeps the recession it had. A recession of
+    /// more than [`SHUTTLE_OVERSHOOT_M`] ends the return: inside the reach the hull has missed
+    /// `origin` and goes out again; outside it, lost.
     Back { nearest: f32 },
     /// The hull receded from its return outside its reach: nothing the shuttle asks brings it
     /// back onto its line, so it holds the hull to the drive's end ([`SimulateInput::drive_tick`]).
@@ -1019,23 +1021,26 @@ impl SimulateInput {
             leg: Leg::Out,
             turning: None,
         });
-        let away = at.distance(leg.origin);
+        let (was, away) = (leg.place.distance(leg.origin), at.distance(leg.origin));
         let forward =
             (at - std::mem::replace(&mut leg.place, at)).dot(rotation * Vec3::NEG_Z) > 0.0;
         leg.leg = match leg.leg {
             Leg::Out if away >= reach_m => Leg::Back { nearest: away },
             Leg::Back { .. } if away <= SHUTTLE_ARRIVAL_M => Leg::Out,
-            Leg::Back { .. } if forward => Leg::Back { nearest: away },
-            Leg::Back { nearest } if away > nearest + SHUTTLE_OVERSHOOT_M => {
-                if nearest < reach_m {
+            Leg::Back { nearest } => {
+                let nearest = if forward {
+                    nearest + away - was
+                } else {
+                    nearest.min(away)
+                };
+                if away <= nearest + SHUTTLE_OVERSHOOT_M {
+                    Leg::Back { nearest }
+                } else if nearest < reach_m {
                     Leg::Out
                 } else {
                     Leg::Lost
                 }
             }
-            Leg::Back { nearest } => Leg::Back {
-                nearest: nearest.min(away),
-            },
             Leg::Out | Leg::Lost => leg.leg,
         };
         // The line's heading in the hull's frame, whose forward is −Z and right +X (the command's
@@ -1818,11 +1823,13 @@ mod tests {
     /// tick a tank row says so. A hull carried sideways from its return's nearest approach outside
     /// its reach is lost on the tick its recession passes [`super::SHUTTLE_OVERSHOOT_M`], and held
     /// wherever it then stands; one carried as far from an approach just inside its reach has
-    /// missed its origin, and goes out again. A mutant without the lost state drives the carried
-    /// hull on; one ignoring the margin loses it a tick early; one releasing a lost hull drives it
-    /// again inside its reach; one losing a hull that missed inside its reach, or judging the reach
-    /// on where the hull stands rather than its nearest approach, stops a working shuttle. Fixture
-    /// reach and places; the margin is the driver's.
+    /// missed its origin, and goes out again. A forward rock of a millimetre on the way keeps the
+    /// recession before it. A mutant without the lost state drives the carried hull on; one
+    /// ignoring the margin loses it a tick early; one setting the approach where the hull stands
+    /// at a forward rock never loses it; one releasing a lost hull drives it again inside its
+    /// reach; one losing a hull that missed inside its reach, or judging the reach on where the
+    /// hull stands rather than its nearest approach, stops a working shuttle. Fixture reach and
+    /// places; the margin is the driver's.
     #[test]
     fn a_shuttle_loses_a_hull_receding_from_its_return_outside_its_reach() {
         let script = Script::parse(
@@ -1849,8 +1856,11 @@ mod tests {
                 assert_eq!(drive(along, 0.0), (false, -1.0));
             }
             let nearest = *approach.last().unwrap();
-            assert_eq!(drive(nearest, 0.99 * edge(nearest)), (false, -1.0));
-            let carried = drive(nearest, 1.01 * edge(nearest));
+            assert_eq!(drive(nearest, 0.6 * edge(nearest)), (false, -1.0));
+            let rocked = nearest + 0.001;
+            assert_eq!(drive(rocked, 0.6 * edge(nearest)), (false, -1.0));
+            assert_eq!(drive(rocked, 0.99 * edge(nearest)), (false, -1.0));
+            let carried = drive(rocked, 1.01 * edge(nearest));
             if lost {
                 assert_eq!(carried, (true, 0.0), "lost past the margin");
                 assert_eq!(drive(5.0, 0.0), (true, 0.0), "held inside its reach");
