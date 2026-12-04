@@ -5,13 +5,15 @@ Game state only (hull places and speeds, loose pieces awake); no tick time is re
 
 Prints, MEASURED from the recorder's tick rows:
 - each drive's tank states over the recorder ticks all three hold (a slower drive covers fewer);
-- each drive's turn-backs, holds, longest stillness and yaw off the line per tank;
+- each drive's turn-backs, holds, longest stillness, yaw off the line and pace per whole minute
+  per tank;
 - where each nudged trajectory parts from trajectory 0: the first recorder tick a tank's place
   differs by more than twice the nudge, the first tick the awake loose-piece count differs, and the
   largest distance between one tank's places on one tick;
 - each drive's simulated seconds (recorder ticks times their timestep) inside the observation;
 - the still run (the row's `still_ticks`) that follows each change of throttle sign, against
   HOLD_S;
+- each tank's advance on its outward and its return legs;
 - the mean bytes of a tank row and of a stats line in the server's log.
 """
 from __future__ import annotations
@@ -103,7 +105,7 @@ def common_states(drives: list[list[dict]]) -> list[list[dict]]:
     holds, so drives that kept different paces compare over one simulated span."""
     common = min(len(rows) for rows in drives)
     workload = drive_price.load(ROOT / "scripts/aws/drive/e3-junction-shuttle.json")
-    keep = ("pose", "held_pct", "working_pct", "away_pct", "legs", "turn_backs", "driven_m", "deepest_m")
+    keep = ("pose", "held_pct", "working_pct", "away_pct", "pace", "legs", "turn_backs", "driven_m", "deepest_m")
     return [[{key: round(tank[key], 2) for key in keep}
              for tank in drive_price.shuttle_tanks(rows[:common], drive_price.trajectory(workload, k))]
             for k, rows in enumerate(drives)]
@@ -171,6 +173,42 @@ def row_bytes(folder: Path) -> dict:
     return {"tank_row_bytes": round(spent / rows), "stats_line_bytes": round(sum(map(len, lines)) / len(lines))}
 
 
+def pace_by_minute(rows: list[dict], hold_m_s: float) -> list[list[float]]:
+    """Per tank (spawn x order), over each whole minute of its drive from its first command: its
+    pace (`drive_price.shuttle_tanks`), the metres it made along its leg, and the share of its
+    ticks still (`still_ticks` above zero), %."""
+    dt, out = rows[0]["dt_s"], []
+    minute = round(60 / dt)
+    for k in range(len(rows[0]["tanks_at"])):
+        series = [tick["tanks_at"][k] for tick in rows]
+        first = next(i for i, row in enumerate(series) if any(row["drive"]))
+        leg, made = 0.0, []
+        for row in series[first:]:
+            leg = math.copysign(1, row["drive"][0]) if row["drive"][0] else leg
+            made.append(max(0.0, leg * row["forward_m_s"]) * dt)
+        still = [row["still_ticks"] > 0 for row in series[first:]]
+        out.append([[round(sum(made[i:i + minute]) / (hold_m_s * minute * dt), 2), round(sum(made[i:i + minute]), 1),
+                     round(100 * sum(still[i:i + minute]) / minute)]
+                    for i in range(0, len(made) - minute + 1, minute)])
+    return out
+
+
+def advance_by_leg(rows: list[dict]) -> list[dict]:
+    """Per tank (spawn x order), on its outward and its return legs: the share of its drive's ticks,
+    %, and its advance along the leg (pace's numerator per tick), m/s, mean and 90th percentile."""
+    out = []
+    for k in range(len(rows[0]["tanks_at"])):
+        series = [tick["tanks_at"][k] for tick in rows]
+        first = next(i for i, row in enumerate(series) if any(row["drive"]))
+        leg, by = 0.0, {"out": [], "back": []}
+        for row in series[first:]:
+            leg = math.copysign(1, row["drive"][0]) if row["drive"][0] else leg
+            by["out" if leg > 0 else "back"].append(max(0.0, leg * row["forward_m_s"]))
+        out.append({name: {"ticks_pct": round(100 * len(v) / (len(series) - first)), "mean_m_s": round(sum(v) / len(v), 2),
+                           "p90_m_s": round(sorted(v)[int(0.9 * len(v))], 2)} for name, v in by.items()})
+    return out
+
+
 def main() -> None:
     folders = [Path(arg) for arg in sys.argv[1:]]
     drives = [ticks(folder) for folder in folders]
@@ -187,6 +225,10 @@ def main() -> None:
         print(f"  holds per tank (spawn x order), [start, length] s: {json.dumps(holds(rows))}; longest "
               f"stillness per tank, s: {json.dumps(longest_still(rows))}")
         print(f"  yaw off the line per tank (spawn x order), degrees: {json.dumps(yaw_off_line(rows))}")
+        hold = drive_price.load(ROOT / "scripts/aws/drive/e3-junction-shuttle.json")["hold_m_s"]
+        print(f"  [pace, metres made, % still] per whole minute of drive per tank (spawn x order): "
+              f"{json.dumps(pace_by_minute(rows, hold))}")
+        print(f"  advance by leg per tank (spawn x order): {json.dumps(advance_by_leg(rows))}")
         print(f"  in the server's log: {json.dumps(row_bytes(folder))}")
     for folder, rows in zip(folders[1:], drives[1:]):
         print(f"{folder.name} against {folders[0].name}: {json.dumps(parting(drives[0], rows))}")

@@ -239,6 +239,30 @@ class Reading(unittest.TestCase):
         self.assertIn(f"spawn pose 0: held % {held[0]:.1f} to {held[1]:.1f}", drive_price.spread(results))
         self.assertIn("spawn pose 1: held % 0.0 to 0.0", drive_price.spread(results))
 
+    def test_pace_is_the_share_of_the_held_speed_a_hull_makes_good_along_its_leg(self):
+        """Pace carries what held and working cannot, a hull that barely advances under demand: its
+        travel along its leg over what the shuttle's held speed covers in the same time. A hull
+        advancing at half the held speed reads 0.5; travel against its leg (a reach turn's
+        overrun) adds nothing while its time still counts; and a hull moving visibly in place, as
+        one spinning its belts on a heap does, works yet reads 0. Fixture: the first tank at half
+        `SHUTTLE`'s 4 m/s, its throttle zero every other tick as a held speed's is at speed (no end
+        of its leg), on its return leg for its last `overrun` ticks while still moving out."""
+        half = 4.0 / 2
+
+        def rows(overrun: int):
+            def at(n: int):
+                against = n > len(quiet()) - overrun
+                throttle = -1.0 if against else float(n > LEAD and n % 2 == 1)
+                return [(0.0, half if n > LEAD else 0.0, n > LEAD, throttle, 0.0),
+                        (1.0, 0.0, n > LEAD, float(n > LEAD), 0.0)]
+            return at
+
+        span = len(quiet()) - LEAD
+        for overrun in (0, 100):
+            advancing, spinning = drive_price.analyse(log(driven(rows(overrun))), SHUTTLE)["tanks_driven"]
+            self.assertAlmostEqual(advancing["pace"], 0.5 * (span - overrun) / span)
+            self.assertEqual((spinning["pace"], spinning["working_pct"]), (0.0, 100.0))
+
     def test_a_shuttle_log_the_reader_cannot_place_is_refused_naming_the_cause(self):
         """Tank states need every tank's rows, its first command after the recorder's first tick,
         and one tank at each spawn pose; a log short of any is no reading of its shuttle, refused
@@ -409,16 +433,17 @@ class SessionReading(unittest.TestCase):
         """Python admission requires authority playback and one spawn pose per client and per
         scripted bot, the same population the server's own startup check refuses otherwise
         (`ScriptedBotPoses::admit`, src/net/harness.rs). It reads each pose's point and a shuttle's
-        reach once, in any field order and number form the server reads, and refuses a pose or a
-        reach it cannot read and a script whose closing `)` is not last, where a trajectory's nudge
+        reach and held speed once, in any field order and number form the server reads, and refuses
+        a pose, a reach or a held speed it cannot read and a script whose closing `)` is not last, where a trajectory's nudge
         goes. Each refused case breaks one rule."""
         path = self.root / "workload.json"
         with_bots = FILE | {"bots": 3, "server_script": server_script(5)}
         shuttle = server_script(2).replace("Idle", "Shuttle(hold_m_s: 4, reach_m: 2e1)")
-        for workload, reach in ((FILE, None), (with_bots, None), (FILE | {"server_script": shuttle}, 20.0)):
+        for workload, reach, hold in ((FILE, None, None), (with_bots, None, None),
+                                      (FILE | {"server_script": shuttle}, 20.0, 4.0)):
             path.write_text(json.dumps(workload))
             points = [(k, 0) for k in range(workload["clients"] + workload["bots"])]
-            self.assertEqual(drive_price.load(path), workload | {"spawn_at_m": points, "reach_m": reach})
+            self.assertEqual(drive_price.load(path), workload | {"spawn_at_m": points, "reach_m": reach, "hold_m_s": hold})
         bare = dict(FILE)
         del bare["bots"]
         script = FILE["server_script"]
@@ -429,7 +454,8 @@ class SessionReading(unittest.TestCase):
                          FILE | {"server_script": script.replace("at: (1, 0)", "at: (x, 0)")},
                          FILE | {"server_script": script + " // the authored world"},
                          FILE | {"server_script": shuttle.replace("reach_m: 2e1", "reach_m: far")},
-                         FILE | {"server_script": shuttle.replace(", reach_m: 2e1", "")}):
+                         FILE | {"server_script": shuttle.replace(", reach_m: 2e1", "")},
+                         FILE | {"server_script": shuttle.replace("hold_m_s: 4, ", "")}):
             path.write_text(json.dumps(workload))
             with self.assertRaises(drive_price.Invalid, msg=json.dumps(workload)):
                 drive_price.load(path)

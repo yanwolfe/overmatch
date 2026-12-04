@@ -56,10 +56,15 @@ its spawn pose, over its drive from its first command: the share of its ticks *a
 sees (`VISIBLE_M`) over a run of ticks past its reach moving the way its demand asks, until it is
 back within its reach: a reach turn's overrun moves against the return leg's demand, so it needs
 no margin. Held is a stillness (the row's `still_ticks`: no visible move at the hull's extent) of
-`HOLD_S` or more; a shuttle always asks its hull to move. Working is neither. Also its legs (runs
-of one throttle sign), turn-backs (runs of steer, which a shuttle demands only to turn a hull back
-onto its line), path and deepest distance from its origin. Only a shuttle asks its tanks to move
-throughout, so other drives get no states.
+`HOLD_S` or more; a shuttle always asks its hull to move. Working is neither, so a hull that moves
+visibly but barely advances works: its *pace* carries that, with no threshold. Pace is the hull's
+travel along its leg (forward on an outward leg, backward on a return), a tick's travel against
+the leg counting none, over what the shuttle's `hold_m_s` covers in the drive's whole time from
+the first command, turn-backs included: a hull at the held speed reads near 1, one spinning its
+belts in place 0. A reach turn's overrun and a heap's push back advance nothing; a turn back is
+time a heap took from the legs. Also its legs (runs of one throttle sign), turn-backs (runs of
+steer, which a shuttle demands only to turn a hull back onto its line), path and deepest distance
+from its origin. Only a shuttle asks its tanks to move throughout, so other drives get no states.
 
 VALID means the run measured the workload it names: every tick holds the clients' and the scripted
 tanks, every stats period of the observation shows every client connected and sending, the tick
@@ -112,7 +117,6 @@ NUMBER =r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 SPAWN_POSES = re.compile(r"\bspawn_poses\s*:\s*\[(.*?)\]", re.S)
 POSE_AT = re.compile(rf"\bat\s*:\s*\(\s*({NUMBER})\s*,\s*({NUMBER})\s*\)")
 SHUTTLE = re.compile(r"\bdrive\s*:\s*Shuttle\s*\(([^)]*)\)")
-REACH = re.compile(rf"(?:^|,)\s*reach_m\s*:\s*({NUMBER})\s*(?:,|$)")
 
 # The report's rows, by the stage names `collapse.ram_parts` yields (src/net/server_stats.rs owns
 # their meaning). Contact solve is avian's step with its contact readout and island sleep; the
@@ -145,8 +149,8 @@ def load(path: Path) -> dict:
 
 def checked(workload: object, path: object) -> dict:
     """A workload file's fields, refused naming `path` unless each reads, with what the reader takes
-    from its server script: `spawn_at_m`, each spawn pose's point `(x, z)`, m, and `reach_m`, a
-    shuttle's reach, m, none for another drive."""
+    from its server script: `spawn_at_m`, each spawn pose's point `(x, z)`, m, and a shuttle's
+    `reach_m`, m, and `hold_m_s`, its held speed, m/s, none for another drive."""
     fields = {"what": str, "clients": int, "bots": int, "server_script": str, "nudges_m": list,
               "events": list, "expect_falls": bool, "observe_s": int}
     if not isinstance(workload, dict) or workload.keys() != fields.keys():
@@ -166,12 +170,15 @@ def checked(workload: object, path: object) -> dict:
         raise Invalid(f"{path}: a spawn pose's `at` is not a point `(x, z)` of two numbers")
     if not script.rstrip().endswith(")"):
         raise Invalid(f"{path}: server_script wants its closing `)` last, where a trajectory's nudge goes")
-    reach = None
+    reach = hold = None
     if re.search(r"\bShuttle\b", script):
-        found = (shuttle := SHUTTLE.search(script)) and REACH.search(shuttle[1])
-        if not found:
-            raise Invalid(f"{path}: server_script names Shuttle without a `reach_m: <number>` this reader reads")
-        reach = float(found[1])
+        shuttle = SHUTTLE.search(script)
+        found = [shuttle and re.search(rf"(?:^|,)\s*{name}\s*:\s*({NUMBER})\s*(?:,|$)", shuttle[1])
+                 for name in ("reach_m", "hold_m_s")]
+        if not all(found):
+            raise Invalid(f"{path}: server_script names Shuttle without the `reach_m` and `hold_m_s` numbers "
+                          "this reader reads")
+        reach, hold = (float(each[1]) for each in found)
     nudges = workload["nudges_m"]
     offset = lambda nudge: (isinstance(nudge, list) and len(nudge) == 2  # noqa: E731
                             and all(type(v) in (int, float) and math.isfinite(v) for v in nudge))
@@ -180,7 +187,7 @@ def checked(workload: object, path: object) -> dict:
         raise Invalid(f"{path}: `nudges_m` wants distinct offsets [x, z], m, the first [0, 0]")
     if "spawn_nudge_m" in script:
         raise Invalid(f"{path}: the server_script names spawn_nudge_m, which `nudges_m` sets")
-    return workload | {"spawn_at_m": points, "reach_m": reach}
+    return workload | {"spawn_at_m": points, "reach_m": reach, "hold_m_s": hold}
 
 
 def trajectory(workload: dict, k: int) -> dict:
@@ -329,9 +336,15 @@ def shuttle_tanks(ticks: list[dict], workload: dict) -> list[dict] | None:
         held = [flag and n * dt >= HOLD_S for flag, n in runs([row["still_ticks"] > 0 for row in span]) for _ in range(n)]
         states = ["away" if a else "held" if h else "working" for a, h in zip(away, held)]
         left = away.index(True) if any(away) else None
+        # Each tick's leg, the sign of the last throttle set: a held speed's throttle falls to zero
+        # at speed and a turn back's is zero, and neither ends the leg.
+        way = itertools.accumulate((row["drive"][0] for row in span),
+                                   lambda leg, throttle: math.copysign(1, throttle) if throttle else leg, initial=0.0)
+        made = sum(max(0.0, leg * row["forward_m_s"]) for leg, row in zip(list(way)[1:], span))
         readings.append({
             "pose": pose, "combatant": combatant,
             **{f"{state}_pct": 100 * states.count(state) / len(states) for state in ("held", "working", "away")},
+            "pace": made / (workload["hold_m_s"] * len(span)),
             "legs": len(runs([math.copysign(1, row["drive"][0]) for row in span if row["drive"][0]])),
             "turn_backs": sum(1 for steering, _ in runs([row["drive"][1] != 0 for row in span]) if steering),
             "driven_m": sum(math.dist(a, b) for a, b in zip(places, places[1:])),
@@ -469,7 +482,7 @@ def largest_counts(late: list[dict]) -> dict[str, int]:
 
 # Each tank reading `shuttle_tanks` gives (TANK STATES in the module doc): its label and format.
 TANK_COLUMNS = {"held_pct": ("held %", ".1f"), "working_pct": ("working %", ".1f"), "away_pct": ("away %", ".1f"),
-                "legs": ("legs", "d"), "turn_backs": ("turn-backs", "d"), "driven_m": ("driven m", ".0f"),
+                "pace": ("pace", ".2f"), "legs": ("legs", "d"), "turn_backs": ("turn-backs", "d"), "driven_m": ("driven m", ".0f"),
                 "deepest_m": ("deepest m from origin", ".2f")}
 
 
