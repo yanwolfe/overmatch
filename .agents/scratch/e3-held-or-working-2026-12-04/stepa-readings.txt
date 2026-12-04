@@ -1,0 +1,43 @@
+stepa.py 52 over the six short drives of stepa.sh (tmp/bin-D, the lane build with the diagonal bin;
+each repeats the batch's drive of its arm and trajectory to 0.000 m at all 1,664-1,665 aligned
+ticks of 52 s). Hall tank, mean vertical force over arm M's holds of 3 s or more within 52 s, as a
+percentage of its weight (559.2 kN). Game state only.
+
+literal: arm M's holds [(19.6, 10.5), (30.3, 21.7)]; 1,030 steps on each arm
+                       M       R
+  standing           0.0     0.0
+  terrain            0.0    49.6
+  runs +y           13.4    43.0
+  runs +x            0.0     0.1
+  runs -x            0.1     0.1
+  runs +z / -z       0.0     0.0
+  runs diag          0.4     1.6
+  belly             86.2    -1.2
+  stops              0.3     6.7
+  speed m/s          0.0     2.2
+
+pp: arm M's holds [(17.9, 3.4), (22.2, 29.8)]; 1,066 / 1,065 steps
+                       M       R
+  standing           0.0     0.0
+  terrain            1.1    38.6
+  runs +y           14.2    39.5
+  runs +x            0.1     0.0
+  runs -x            0.0     0.1
+  runs +z / -z       0.0     0.1 / 0.0
+  runs diag          3.5     2.3
+  belly             73.3    11.6
+  stops             11.4     9.0
+  speed m/s          0.0     1.7
+
+pg: arm M's holds [(12.3, 39.7)]; 1,270 steps on each arm
+                       M       R
+  standing           0.5     0.2
+  terrain            0.4    22.8
+  runs +y           21.7    52.8
+  runs +x            0.0     0.1
+  runs -x            0.3     0.1
+  runs +z / -z       0.0     0.1 / 0.0
+  runs diag          0.3     1.4
+  belly             70.0     9.2
+  stops              7.0    14.2
+  speed m/s          0.0     1.6

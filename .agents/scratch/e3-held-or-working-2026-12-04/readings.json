@@ -1,0 +1,2938 @@
+{
+ "P-lit": {
+  "run": "P-lit",
+  "horizon_s": 600.0,
+  "dt_s": 0.03125,
+  "ticks": 19201,
+  "sim_covered_s": 600.0,
+  "wall_at_horizon_s": 600.019157458,
+  "lag_end_s": -0.1551948750000065,
+  "lag_jump_max_s": 0.0609140839999327,
+  "hall": {
+   "covered_s": 600.0,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 46.62304925918579,
+   "belly_s": 3.222003936767578,
+   "legs": 53,
+   "driven_m": 1380.4192631645542,
+   "deepest_m": 23.735268227114656,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0002498626708984375,
+   "island_mean": 277.4422165512213,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 277.4422165512213,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 204.1090625,
+    "1": 216.6828125,
+    "2": 209.36125,
+    "3": 280.47125,
+    "4": 375.5709375,
+    "5": 378.3678125
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      204.1090625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      216.6828125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      209.36125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      280.47125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      375.5709375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      378.3678125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "house": {
+   "covered_s": 600.0,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 47.56595420837402,
+   "belly_s": 0,
+   "legs": 59,
+   "driven_m": 1387.3084905330106,
+   "deepest_m": 23.882333450364733,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0,
+   "island_mean": 97.19498984427895,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 97.19498984427895,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 113.1509375,
+    "1": 92.591875,
+    "2": 88.855,
+    "3": 93.2853125,
+    "4": 101.5328125,
+    "5": 93.7828125
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      113.1509375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      92.591875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      88.855
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      93.2853125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      101.5328125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      93.7828125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "awake_mean": 520.0338524035207,
+  "awake_by_bin": {
+   "0": 445.73375,
+   "1": 375.9584375,
+   "2": 449.0678125,
+   "3": 445.8615625,
+   "4": 736.6303125,
+   "5": 666.935
+  },
+  "tank_islands_while_awake": 377.21074986890403,
+  "tank_islands_while_awake_560": 373.2312308911788,
+  "tank_islands_while_awake_w1": 336.66213232675733,
+  "awake_while_awake_w1": 459.490349690193,
+  "awake_while_awake": 523.6061877294179,
+  "awake_outside_tank_islands": 145.3966460080204,
+  "awake_outside_by_bin": {
+   "0": 128.47375,
+   "1": 66.68375,
+   "2": 150.8515625,
+   "3": 72.105,
+   "4": 259.5265625,
+   "5": 194.784375
+  },
+  "split_mismatch_ticks": 0,
+  "peak_awake": 1217,
+  "end_line_s": 599.40625,
+  "buildings": {
+   "house_0046": {
+    "falls": 459,
+    "awake": 234,
+    "sleeping": 38,
+    "frozen": 118,
+    "chunks": 1077,
+    "dust": 0
+   },
+   "village_hall_0001": {
+    "falls": 605,
+    "awake": 539,
+    "sleeping": 33,
+    "frozen": 17,
+    "chunks": 1007,
+    "dust": 0
+   }
+  },
+  "debris_end": {
+   "frozen": 596,
+   "live": 806,
+   "sleeping": 71
+  },
+  "falls_by_bin": {
+   "100": {
+    "house_0046": 429,
+    "village_hall_0001": 468
+   },
+   "200": {
+    "house_0046": 432,
+    "village_hall_0001": 468
+   },
+   "300": {
+    "house_0046": 437,
+    "village_hall_0001": 478
+   },
+   "400": {
+    "house_0046": 438,
+    "village_hall_0001": 485
+   },
+   "500": {
+    "house_0046": 439,
+    "village_hall_0001": 605
+   },
+   "600": {
+    "house_0046": 459,
+    "village_hall_0001": 605
+   }
+  }
+ },
+ "P-pp": {
+  "run": "P-pp",
+  "horizon_s": 600.0,
+  "dt_s": 0.03125,
+  "ticks": 19201,
+  "sim_covered_s": 600.0,
+  "wall_at_horizon_s": 603.565981916,
+  "lag_end_s": 3.3966016250000166,
+  "lag_jump_max_s": 0.06712966600002801,
+  "hall": {
+   "covered_s": 599.9999885559082,
+   "held_s": 21.812999725341797,
+   "holds": 2,
+   "longest_s": 14.468997955322266,
+   "hold_list": [
+    [
+     25.8,
+     14.5
+    ],
+    [
+     41.5,
+     7.3
+    ]
+   ],
+   "slow_s": 82.38189125061035,
+   "belly_s": 27.65298080444336,
+   "legs": 54,
+   "driven_m": 1259.7957871543958,
+   "deepest_m": 23.275310500874454,
+   "held_by_bin": {
+    "0": 21.812999725341797
+   },
+   "first_away_s": null,
+   "align_s": 0.0002498626708984375,
+   "island_mean": 387.1569709910942,
+   "island_held": 250.1919770773639,
+   "held_ticks_s": 21.8125,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 392.3237853321083,
+   "working_ticks_s": 578.21875,
+   "island_by_bin": {
+    "0": 216.6925,
+    "1": 363.8425,
+    "2": 447.900625,
+    "3": 429.185625,
+    "4": 418.2809375,
+    "5": 446.9709375
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      21.8125,
+      250.1919770773639
+     ],
+     "working": [
+      78.1875,
+      207.34692246203036
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      363.8425
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      447.900625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      429.185625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      418.2809375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      446.9709375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "house": {
+   "covered_s": 599.9999885559082,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 48.46205520629883,
+   "belly_s": 0,
+   "legs": 54,
+   "driven_m": 1410.4351274306564,
+   "deepest_m": 25.15646601987356,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0,
+   "island_mean": 181.93521170772357,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 181.93521170772357,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 95.4690625,
+    "1": 93.75375,
+    "2": 103.5278125,
+    "3": 212.4275,
+    "4": 315.1153125,
+    "5": 271.374375
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      95.4690625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      93.75375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      103.5278125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      212.4275
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      315.1153125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      271.374375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "awake_mean": 710.707150669236,
+  "awake_by_bin": {
+   "0": 388.1071875,
+   "1": 572.32625,
+   "2": 672.425,
+   "3": 920.045625,
+   "4": 840.319375,
+   "5": 871.0509375
+  },
+  "tank_islands_while_awake": 573.001520713162,
+  "tank_islands_while_awake_560": 562.1970897973049,
+  "tank_islands_while_awake_w1": 514.9326971013461,
+  "awake_while_awake_w1": 662.2483441350331,
+  "awake_while_awake": 715.5893025694809,
+  "awake_outside_tank_islands": 141.6149679704182,
+  "awake_outside_by_bin": {
+   "0": 75.945625,
+   "1": 114.73,
+   "2": 120.9965625,
+   "3": 278.4325,
+   "4": 106.923125,
+   "5": 152.705625
+  },
+  "split_mismatch_ticks": 0,
+  "peak_awake": 1211,
+  "end_line_s": 599.09375,
+  "buildings": {
+   "house_0046": {
+    "falls": 691,
+    "awake": 530,
+    "sleeping": 35,
+    "frozen": 100,
+    "chunks": 1077,
+    "dust": 0
+   },
+   "village_hall_0001": {
+    "falls": 661,
+    "awake": 604,
+    "sleeping": 0,
+    "frozen": 35,
+    "chunks": 1007,
+    "dust": 0
+   }
+  },
+  "debris_end": {
+   "frozen": 173,
+   "live": 1135,
+   "sleeping": 35
+  },
+  "falls_by_bin": {
+   "100": {
+    "house_0046": 478,
+    "village_hall_0001": 467
+   },
+   "200": {
+    "house_0046": 478,
+    "village_hall_0001": 610
+   },
+   "300": {
+    "house_0046": 509,
+    "village_hall_0001": 651
+   },
+   "400": {
+    "house_0046": 688,
+    "village_hall_0001": 652
+   },
+   "500": {
+    "house_0046": 689,
+    "village_hall_0001": 652
+   },
+   "600": {
+    "house_0046": 691,
+    "village_hall_0001": 661
+   }
+  }
+ },
+ "P-pg": {
+  "run": "P-pg",
+  "horizon_s": 600.0,
+  "dt_s": 0.03125,
+  "ticks": 19201,
+  "sim_covered_s": 600.0,
+  "wall_at_horizon_s": 636.2640253339999,
+  "lag_end_s": 36.08845737499996,
+  "lag_jump_max_s": 0.506297375000031,
+  "hall": {
+   "covered_s": 599.9999885559082,
+   "held_s": 73.03100204467773,
+   "holds": 2,
+   "longest_s": 60.406002044677734,
+   "hold_list": [
+    [
+     12.5,
+     12.6
+    ],
+    [
+     26.8,
+     60.4
+    ]
+   ],
+   "slow_s": 121.13006210327148,
+   "belly_s": 91.47506141662598,
+   "legs": 46,
+   "driven_m": 1164.8116111904656,
+   "deepest_m": 23.4131673982295,
+   "held_by_bin": {
+    "0": 73.03100204467773
+   },
+   "first_away_s": null,
+   "align_s": 0.0002498626708984375,
+   "island_mean": 365.3560752044164,
+   "island_held": 314.67051775780914,
+   "held_ticks_s": 73.03125,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 372.38004032258067,
+   "working_ticks_s": 527.0,
+   "island_by_bin": {
+    "0": 297.5234375,
+    "1": 354.701875,
+    "2": 382.26625,
+    "3": 321.5484375,
+    "4": 433.2903125,
+    "5": 402.73875
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      73.03125,
+      314.67051775780914
+     ],
+     "working": [
+      26.96875,
+      251.08922363847046
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      354.701875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      382.26625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      321.5484375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      433.2903125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      402.73875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "house": {
+   "covered_s": 599.9999885559082,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 46.37507438659668,
+   "belly_s": 0,
+   "legs": 53,
+   "driven_m": 1415.7902903398451,
+   "deepest_m": 24.017363046650345,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0,
+   "island_mean": 235.43846674652363,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 235.43846674652363,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 196.0971875,
+    "1": 261.1478125,
+    "2": 216.146875,
+    "3": 222.0640625,
+    "4": 229.2740625,
+    "5": 287.9725
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      196.0971875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      261.1478125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      216.146875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      222.0640625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      229.2740625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      287.9725
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "awake_mean": 764.6543930003646,
+  "awake_by_bin": {
+   "0": 593.655625,
+   "1": 852.3734375,
+   "2": 802.83375,
+   "3": 769.9990625,
+   "4": 737.5175,
+   "5": 831.601875
+  },
+  "tank_islands_while_awake": 604.9216570529628,
+  "tank_islands_while_awake_560": 596.9939984146756,
+  "tank_islands_while_awake_w1": 576.0016380599673,
+  "awake_while_awake_w1": 761.3811694323766,
+  "awake_while_awake": 769.9071316203461,
+  "awake_outside_tank_islands": 163.85985104942452,
+  "awake_outside_by_bin": {
+   "0": 100.035,
+   "1": 236.52375,
+   "2": 204.420625,
+   "3": 226.3865625,
+   "4": 74.953125,
+   "5": 140.890625
+  },
+  "split_mismatch_ticks": 0,
+  "peak_awake": 1152,
+  "end_line_s": 600.0,
+  "buildings": {
+   "house_0046": {
+    "falls": 690,
+    "awake": 6,
+    "sleeping": 480,
+    "frozen": 175,
+    "chunks": 1077,
+    "dust": 0
+   },
+   "village_hall_0001": {
+    "falls": 629,
+    "awake": 583,
+    "sleeping": 14,
+    "frozen": 14,
+    "chunks": 1007,
+    "dust": 0
+   }
+  },
+  "debris_end": {
+   "frozen": 189,
+   "live": 589,
+   "sleeping": 494
+  },
+  "falls_by_bin": {
+   "100": {
+    "house_0046": 666,
+    "village_hall_0001": 455
+   },
+   "200": {
+    "house_0046": 666,
+    "village_hall_0001": 608
+   },
+   "300": {
+    "house_0046": 666,
+    "village_hall_0001": 621
+   },
+   "400": {
+    "house_0046": 666,
+    "village_hall_0001": 627
+   },
+   "500": {
+    "house_0046": 666,
+    "village_hall_0001": 627
+   },
+   "600": {
+    "house_0046": 690,
+    "village_hall_0001": 629
+   }
+  }
+ },
+ "M-lit": {
+  "run": "M-lit",
+  "horizon_s": 600.0,
+  "dt_s": 0.03125,
+  "ticks": 19201,
+  "sim_covered_s": 600.0,
+  "wall_at_horizon_s": 600.00343125,
+  "lag_end_s": -0.1700445840000384,
+  "lag_jump_max_s": 0.026610875000073975,
+  "hall": {
+   "covered_s": 599.9689998626709,
+   "held_s": 81.00000190734863,
+   "holds": 3,
+   "longest_s": 36.0,
+   "hold_list": [
+    [
+     19.6,
+     10.5
+    ],
+    [
+     30.3,
+     36.0
+    ],
+    [
+     66.7,
+     34.5
+    ]
+   ],
+   "slow_s": 91.5,
+   "belly_s": 87.22502899169922,
+   "legs": 3,
+   "driven_m": 1087.1090608391082,
+   "deepest_m": 1063.8018608861355,
+   "held_by_bin": {
+    "0": 79.84299850463867,
+    "1": 1.157003402709961
+   },
+   "first_away_s": 119.7189998626709,
+   "align_s": -0.0007495880126953125,
+   "island_mean": 71.79860423936253,
+   "island_held": 333.287037037037,
+   "held_ticks_s": 81.0,
+   "island_away": 16.94709786569495,
+   "away_ticks_s": 480.25,
+   "island_working": 204.90088638195004,
+   "working_ticks_s": 38.78125,
+   "island_by_bin": {
+    "0": 293.4084375,
+    "1": 69.6546875,
+    "2": 17.0,
+    "3": 17.0,
+    "4": 17.0,
+    "5": 16.7459375
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      79.8125,
+      333.0610806577917
+     ],
+     "working": [
+      20.1875,
+      136.63931888544892
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      1.1875,
+      348.4736842105263
+     ],
+     "working": [
+      18.5625,
+      279.456228956229
+     ],
+     "away": [
+      80.25,
+      17.0
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      0.0,
+      NaN
+     ],
+     "away": [
+      100.0,
+      17.0
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      0.0,
+      NaN
+     ],
+     "away": [
+      100.0,
+      17.0
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      0.0,
+      NaN
+     ],
+     "away": [
+      100.0,
+      17.0
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      0.0,
+      NaN
+     ],
+     "away": [
+      100.0,
+      16.7459375
+     ]
+    }
+   }
+  },
+  "house": {
+   "covered_s": 599.9689998626709,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 45.903921604156494,
+   "belly_s": 0,
+   "legs": 55,
+   "driven_m": 1411.689283412369,
+   "deepest_m": 23.840272166113003,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0,
+   "island_mean": 95.45195562731108,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 95.45195562731108,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 122.67375,
+    "1": 107.74625,
+    "2": 96.9959375,
+    "3": 86.2659375,
+    "4": 81.6571875,
+    "5": 77.3321875
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      122.67375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      107.74625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      96.9959375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      86.2659375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      81.6571875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      77.3321875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "awake_mean": 209.92114994010728,
+  "awake_by_bin": {
+   "0": 463.639375,
+   "1": 236.3,
+   "2": 146.4334375,
+   "3": 133.4434375,
+   "4": 139.116875,
+   "5": 140.5821875
+  },
+  "tank_islands_while_awake": 168.39947561615102,
+  "tank_islands_while_awake_560": 174.07671837843958,
+  "tank_islands_while_awake_w1": 194.34520333309592,
+  "awake_while_awake_w1": 236.44932697101345,
+  "awake_while_awake": 211.36318825380178,
+  "awake_outside_tank_islands": 42.67059007343367,
+  "awake_outside_by_bin": {
+   "0": 47.5571875,
+   "1": 58.8990625,
+   "2": 32.4375,
+   "3": 30.1775,
+   "4": 40.4596875,
+   "5": 46.5040625
+  },
+  "split_mismatch_ticks": 0,
+  "peak_awake": 763,
+  "end_line_s": 599.0625,
+  "buildings": {
+   "house_0046": {
+    "falls": 460,
+    "awake": 115,
+    "sleeping": 223,
+    "frozen": 75,
+    "chunks": 1077,
+    "dust": 0
+   },
+   "village_hall_0001": {
+    "falls": 491,
+    "awake": 16,
+    "sleeping": 0,
+    "frozen": 421,
+    "chunks": 1007,
+    "dust": 0
+   }
+  },
+  "debris_end": {
+   "frozen": 496,
+   "live": 131,
+   "sleeping": 223
+  },
+  "falls_by_bin": {
+   "100": {
+    "house_0046": 457,
+    "village_hall_0001": 427
+   },
+   "200": {
+    "house_0046": 459,
+    "village_hall_0001": 491
+   },
+   "300": {
+    "house_0046": 459,
+    "village_hall_0001": 491
+   },
+   "400": {
+    "house_0046": 460,
+    "village_hall_0001": 491
+   },
+   "500": {
+    "house_0046": 460,
+    "village_hall_0001": 491
+   },
+   "600": {
+    "house_0046": 460,
+    "village_hall_0001": 491
+   }
+  }
+ },
+ "M-pp": {
+  "run": "M-pp",
+  "horizon_s": 600.0,
+  "dt_s": 0.03125,
+  "ticks": 19201,
+  "sim_covered_s": 600.0,
+  "wall_at_horizon_s": 656.0607540420001,
+  "lag_end_s": 55.88854370800004,
+  "lag_jump_max_s": 0.4249078750000308,
+  "hall": {
+   "covered_s": 599.9999942779541,
+   "held_s": 139.00097274780273,
+   "holds": 5,
+   "longest_s": 69.65599822998047,
+   "hold_list": [
+    [
+     17.9,
+     3.4
+    ],
+    [
+     22.2,
+     69.7
+    ],
+    [
+     92.4,
+     38.0
+    ],
+    [
+     133.2,
+     14.7
+    ],
+    [
+     153.1,
+     13.2
+    ]
+   ],
+   "slow_s": 183.3090534210205,
+   "belly_s": 145.94881057739258,
+   "legs": 39,
+   "driven_m": 1034.9751991943883,
+   "deepest_m": 23.45857273583106,
+   "held_by_bin": {
+    "0": 80.71899604797363,
+    "1": 58.2819766998291
+   },
+   "first_away_s": null,
+   "align_s": 0.0002498626708984375,
+   "island_mean": 218.14759647935003,
+   "island_held": 267.1906474820144,
+   "held_ticks_s": 139.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 203.36121466820308,
+   "working_ticks_s": 461.03125,
+   "island_by_bin": {
+    "0": 236.4703125,
+    "1": 245.3590625,
+    "2": 153.488125,
+    "3": 175.558125,
+    "4": 190.9690625,
+    "5": 306.941875
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      80.71875,
+      264.5981416957027
+     ],
+     "working": [
+      19.28125,
+      118.7163695299838
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      58.28125,
+      270.78123324396785
+     ],
+     "working": [
+      41.71875,
+      209.84419475655432
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      153.488125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      175.558125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      190.9690625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      306.941875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "house": {
+   "covered_s": 599.9999942779541,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 49.74995803833008,
+   "belly_s": 0.03199958801269531,
+   "legs": 59,
+   "driven_m": 1383.4035714159427,
+   "deepest_m": 23.857997674962622,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0,
+   "island_mean": 171.9695849174522,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 171.9695849174522,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 159.61375,
+    "1": 175.3859375,
+    "2": 180.484375,
+    "3": 176.55625,
+    "4": 172.1528125,
+    "5": 167.578125
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      159.61375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      175.3859375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      180.484375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      176.55625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      172.1528125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      167.578125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "awake_mean": 548.7753762824852,
+  "awake_by_bin": {
+   "0": 507.195,
+   "1": 555.8571875,
+   "2": 457.201875,
+   "3": 441.65125,
+   "4": 564.0209375,
+   "5": 766.629375
+  },
+  "tank_islands_while_awake": 392.7970634504457,
+  "tank_islands_while_awake_560": 387.141037255124,
+  "tank_islands_while_awake_w1": 376.5679794886404,
+  "awake_while_awake_w1": 496.8923153621537,
+  "awake_while_awake": 552.545149449397,
+  "awake_outside_tank_islands": 158.65819488568303,
+  "awake_outside_by_bin": {
+   "0": 111.1109375,
+   "1": 135.1121875,
+   "2": 123.229375,
+   "3": 89.536875,
+   "4": 200.8990625,
+   "5": 292.109375
+  },
+  "split_mismatch_ticks": 0,
+  "peak_awake": 927,
+  "end_line_s": 599.96875,
+  "buildings": {
+   "house_0046": {
+    "falls": 520,
+    "awake": 323,
+    "sleeping": 46,
+    "frozen": 118,
+    "chunks": 1077,
+    "dust": 0
+   },
+   "village_hall_0001": {
+    "falls": 596,
+    "awake": 536,
+    "sleeping": 15,
+    "frozen": 7,
+    "chunks": 1007,
+    "dust": 0
+   }
+  },
+  "debris_end": {
+   "frozen": 125,
+   "live": 859,
+   "sleeping": 61
+  },
+  "falls_by_bin": {
+   "100": {
+    "house_0046": 477,
+    "village_hall_0001": 421
+   },
+   "200": {
+    "house_0046": 485,
+    "village_hall_0001": 470
+   },
+   "300": {
+    "house_0046": 511,
+    "village_hall_0001": 485
+   },
+   "400": {
+    "house_0046": 518,
+    "village_hall_0001": 494
+   },
+   "500": {
+    "house_0046": 519,
+    "village_hall_0001": 583
+   },
+   "600": {
+    "house_0046": 520,
+    "village_hall_0001": 596
+   }
+  }
+ },
+ "M-pg": {
+  "run": "M-pg",
+  "horizon_s": 600.0,
+  "dt_s": 0.03125,
+  "ticks": 19201,
+  "sim_covered_s": 600.0,
+  "wall_at_horizon_s": 611.017139334,
+  "lag_end_s": 10.842211459000055,
+  "lag_jump_max_s": 0.2739902499999971,
+  "hall": {
+   "covered_s": 599.9999885559082,
+   "held_s": 316.4379940032959,
+   "holds": 2,
+   "longest_s": 243.7189998626709,
+   "hold_list": [
+    [
+     12.3,
+     243.7
+    ],
+    [
+     256.8,
+     72.7
+    ]
+   ],
+   "slow_s": 338.7480411529541,
+   "belly_s": 319.5939998626709,
+   "legs": 24,
+   "driven_m": 647.2912964403171,
+   "deepest_m": 23.330613977831,
+   "held_by_bin": {
+    "0": 87.6569995880127,
+    "1": 100.0,
+    "2": 99.281005859375,
+    "3": 29.499988555908203
+   },
+   "first_away_s": null,
+   "align_s": 0.0002498626708984375,
+   "island_mean": 334.4639341700953,
+   "island_held": 274.29745210349597,
+   "held_ticks_s": 316.4375,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 401.59845730027547,
+   "working_ticks_s": 283.59375,
+   "island_by_bin": {
+    "0": 246.50125,
+    "1": 274.558125,
+    "2": 277.264375,
+    "3": 313.0825,
+    "4": 477.3315625,
+    "5": 417.929375
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      87.65625,
+      266.2349376114082
+     ],
+     "working": [
+      12.34375,
+      106.36708860759494
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      100.0,
+      274.558125
+     ],
+     "working": [
+      0.0,
+      NaN
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      99.28125,
+      277.2423670129053
+     ],
+     "working": [
+      0.71875,
+      280.30434782608694
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      29.5,
+      287.45974576271186
+     ],
+     "working": [
+      70.5,
+      323.80407801418437
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      477.3315625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      417.929375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "house": {
+   "covered_s": 599.9999885559082,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 48.999088287353516,
+   "belly_s": 0,
+   "legs": 59,
+   "driven_m": 1385.1031657919664,
+   "deepest_m": 23.78408261310453,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0,
+   "island_mean": 64.43560231237956,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 64.43560231237956,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 79.895625,
+    "1": 70.1328125,
+    "2": 59.968125,
+    "3": 55.4175,
+    "4": 55.7859375,
+    "5": 65.4334375
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      79.895625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      70.1328125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      59.968125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      55.4175
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      55.7859375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      65.4334375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "awake_mean": 520.1799385448675,
+  "awake_by_bin": {
+   "0": 363.7203125,
+   "1": 369.4696875,
+   "2": 362.6315625,
+   "3": 478.7028125,
+   "4": 759.3515625,
+   "5": 787.145
+  },
+  "tank_islands_while_awake": 401.6397482957525,
+  "tank_islands_while_awake_560": 391.46489638772505,
+  "tank_islands_while_awake_w1": 367.4999643900007,
+  "awake_while_awake_w1": 427.5126415497472,
+  "awake_while_awake": 523.7532773990561,
+  "awake_outside_tank_islands": 121.28040206239258,
+  "awake_outside_by_bin": {
+   "0": 37.3234375,
+   "1": 24.77875,
+   "2": 25.3990625,
+   "3": 110.2028125,
+   "4": 226.2340625,
+   "5": 303.7821875
+  },
+  "split_mismatch_ticks": 0,
+  "peak_awake": 1268,
+  "end_line_s": 599.0625,
+  "buildings": {
+   "house_0046": {
+    "falls": 403,
+    "awake": 129,
+    "sleeping": 47,
+    "frozen": 150,
+    "chunks": 1077,
+    "dust": 0
+   },
+   "village_hall_0001": {
+    "falls": 724,
+    "awake": 653,
+    "sleeping": 16,
+    "frozen": 36,
+    "chunks": 1007,
+    "dust": 0
+   }
+  },
+  "debris_end": {
+   "frozen": 531,
+   "live": 837,
+   "sleeping": 68
+  },
+  "falls_by_bin": {
+   "100": {
+    "house_0046": 398,
+    "village_hall_0001": 363
+   },
+   "200": {
+    "house_0046": 401,
+    "village_hall_0001": 366
+   },
+   "300": {
+    "house_0046": 402,
+    "village_hall_0001": 377
+   },
+   "400": {
+    "house_0046": 402,
+    "village_hall_0001": 546
+   },
+   "500": {
+    "house_0046": 402,
+    "village_hall_0001": 722
+   },
+   "600": {
+    "house_0046": 403,
+    "village_hall_0001": 724
+   }
+  }
+ },
+ "R-lit": {
+  "run": "R-lit",
+  "horizon_s": 600.0,
+  "dt_s": 0.03125,
+  "ticks": 19201,
+  "sim_covered_s": 600.0,
+  "wall_at_horizon_s": 606.990638958,
+  "lag_end_s": 6.824718082999993,
+  "lag_jump_max_s": 0.3500966670000025,
+  "hall": {
+   "covered_s": 599.999988079071,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 46.96705389022827,
+   "belly_s": 1.8459854125976562,
+   "legs": 52,
+   "driven_m": 1371.9395333615628,
+   "deepest_m": 23.480922609945857,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0002503395080566406,
+   "island_mean": 279.6430915056508,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 279.6430915056508,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 213.473125,
+    "1": 279.4196875,
+    "2": 305.0490625,
+    "3": 279.31875,
+    "4": 322.120625,
+    "5": 278.563125
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      213.473125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      279.4196875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      305.0490625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      279.31875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      322.120625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      278.563125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "house": {
+   "covered_s": 599.999988079071,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 42.848960399627686,
+   "belly_s": 0,
+   "legs": 54,
+   "driven_m": 1413.1358381567356,
+   "deepest_m": 23.883884407792625,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 4.76837158203125e-07,
+   "island_mean": 206.39300036456436,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 206.39300036456436,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 198.9853125,
+    "1": 193.3028125,
+    "2": 227.9728125,
+    "3": 199.0603125,
+    "4": 222.045,
+    "5": 196.951875
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      198.9853125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      193.3028125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      227.9728125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      199.0603125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      222.045
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      196.951875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "awake_mean": 715.2197281391594,
+  "awake_by_bin": {
+   "0": 540.5321875,
+   "1": 752.03125,
+   "2": 743.4296875,
+   "3": 693.705625,
+   "4": 788.19625,
+   "5": 773.369375
+  },
+  "tank_islands_while_awake": 489.37488201363396,
+  "tank_islands_while_awake_560": 488.1883138942362,
+  "tank_islands_while_awake_w1": 483.7980200840396,
+  "awake_while_awake_w1": 697.6960330460794,
+  "awake_while_awake": 720.1328788673309,
+  "awake_outside_tank_islands": 229.18363626894433,
+  "awake_outside_by_bin": {
+   "0": 128.07375,
+   "1": 279.30875,
+   "2": 210.4078125,
+   "3": 215.3265625,
+   "4": 244.030625,
+   "5": 297.854375
+  },
+  "split_mismatch_ticks": 0,
+  "peak_awake": 985,
+  "end_line_s": 599.1875,
+  "buildings": {
+   "house_0046": {
+    "falls": 508,
+    "awake": 333,
+    "sleeping": 49,
+    "frozen": 97,
+    "chunks": 1077,
+    "dust": 0
+   },
+   "village_hall_0001": {
+    "falls": 608,
+    "awake": 548,
+    "sleeping": 22,
+    "frozen": 10,
+    "chunks": 1007,
+    "dust": 0
+   }
+  },
+  "debris_end": {
+   "frozen": 107,
+   "live": 881,
+   "sleeping": 71
+  },
+  "falls_by_bin": {
+   "100": {
+    "house_0046": 477,
+    "village_hall_0001": 577
+   },
+   "200": {
+    "house_0046": 500,
+    "village_hall_0001": 595
+   },
+   "300": {
+    "house_0046": 503,
+    "village_hall_0001": 601
+   },
+   "400": {
+    "house_0046": 503,
+    "village_hall_0001": 601
+   },
+   "500": {
+    "house_0046": 506,
+    "village_hall_0001": 606
+   },
+   "600": {
+    "house_0046": 508,
+    "village_hall_0001": 608
+   }
+  }
+ },
+ "R-pp": {
+  "run": "R-pp",
+  "horizon_s": 600.0,
+  "dt_s": 0.03125,
+  "ticks": 19201,
+  "sim_covered_s": 600.0,
+  "wall_at_horizon_s": 603.3330060410001,
+  "lag_end_s": 3.3361276660000385,
+  "lag_jump_max_s": 0.3319009590000004,
+  "hall": {
+   "covered_s": 600.0,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 51.65604209899902,
+   "belly_s": 3.594036102294922,
+   "legs": 55,
+   "driven_m": 1351.3568050829906,
+   "deepest_m": 23.304321684646336,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0002498626708984375,
+   "island_mean": 234.74694026352793,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 234.74694026352793,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 210.008125,
+    "1": 196.970625,
+    "2": 227.949375,
+    "3": 253.8490625,
+    "4": 258.8890625,
+    "5": 260.7484375
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      210.008125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      196.970625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      227.949375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      253.8490625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      258.8890625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      260.7484375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "house": {
+   "covered_s": 600.0,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 39.68408393859863,
+   "belly_s": 0,
+   "legs": 53,
+   "driven_m": 1416.889330751529,
+   "deepest_m": 23.98216547793219,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0,
+   "island_mean": 275.57059528149574,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 275.57059528149574,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 220.693125,
+    "1": 300.49875,
+    "2": 248.0871875,
+    "3": 299.935,
+    "4": 266.0921875,
+    "5": 318.0190625
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      220.693125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      300.49875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      248.0871875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      299.935
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      266.0921875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      318.0190625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "awake_mean": 676.4008124576845,
+  "awake_by_bin": {
+   "0": 609.51125,
+   "1": 750.8990625,
+   "2": 683.319375,
+   "3": 653.5509375,
+   "4": 597.180625,
+   "5": 763.8303125
+  },
+  "tank_islands_while_awake": 513.82312532774,
+  "tank_islands_while_awake_560": 509.9993205752463,
+  "tank_islands_while_awake_w1": 500.39512855209745,
+  "awake_while_awake_w1": 675.186097856278,
+  "awake_while_awake": 681.0472994231777,
+  "awake_outside_tank_islands": 166.0832769126608,
+  "awake_outside_by_bin": {
+   "0": 178.81,
+   "1": 253.4296875,
+   "2": 207.2828125,
+   "3": 99.766875,
+   "4": 72.199375,
+   "5": 185.0628125
+  },
+  "split_mismatch_ticks": 0,
+  "peak_awake": 1086,
+  "end_line_s": 599.84375,
+  "buildings": {
+   "house_0046": {
+    "falls": 696,
+    "awake": 590,
+    "sleeping": 43,
+    "frozen": 44,
+    "chunks": 1077,
+    "dust": 0
+   },
+   "village_hall_0001": {
+    "falls": 525,
+    "awake": 460,
+    "sleeping": 22,
+    "frozen": 7,
+    "chunks": 1007,
+    "dust": 0
+   }
+  },
+  "debris_end": {
+   "frozen": 173,
+   "live": 1053,
+   "sleeping": 65
+  },
+  "falls_by_bin": {
+   "100": {
+    "house_0046": 676,
+    "village_hall_0001": 453
+   },
+   "200": {
+    "house_0046": 696,
+    "village_hall_0001": 459
+   },
+   "300": {
+    "house_0046": 696,
+    "village_hall_0001": 460
+   },
+   "400": {
+    "house_0046": 696,
+    "village_hall_0001": 463
+   },
+   "500": {
+    "house_0046": 696,
+    "village_hall_0001": 463
+   },
+   "600": {
+    "house_0046": 696,
+    "village_hall_0001": 525
+   }
+  }
+ },
+ "R-pg": {
+  "run": "R-pg",
+  "horizon_s": 600.0,
+  "dt_s": 0.03125,
+  "ticks": 19201,
+  "sim_covered_s": 600.0,
+  "wall_at_horizon_s": 600.029138709,
+  "lag_end_s": -0.14095554100003937,
+  "lag_jump_max_s": 0.03209520900000484,
+  "hall": {
+   "covered_s": 600.0,
+   "held_s": 3.187000274658203,
+   "holds": 1,
+   "longest_s": 3.187000274658203,
+   "hold_list": [
+    [
+     22.2,
+     3.2
+    ]
+   ],
+   "slow_s": 51.43796348571777,
+   "belly_s": 1.0639972686767578,
+   "legs": 53,
+   "driven_m": 1355.6522898774258,
+   "deepest_m": 23.786877726094787,
+   "held_by_bin": {
+    "0": 3.187000274658203
+   },
+   "first_away_s": null,
+   "align_s": 0.0002498626708984375,
+   "island_mean": 320.8813603458153,
+   "island_held": 303.6930693069307,
+   "held_ticks_s": 3.15625,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 320.9722513089005,
+   "working_ticks_s": 596.875,
+   "island_by_bin": {
+    "0": 268.7346875,
+    "1": 332.2178125,
+    "2": 262.6003125,
+    "3": 261.1346875,
+    "4": 357.1953125,
+    "5": 443.3265625
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      3.15625,
+      303.6930693069307
+     ],
+     "working": [
+      96.84375,
+      267.59535333978704
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      332.2178125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      262.6003125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      261.1346875
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      357.1953125
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      443.3265625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "house": {
+   "covered_s": 600.0,
+   "held_s": 0,
+   "holds": 0,
+   "longest_s": 0.0,
+   "hold_list": [],
+   "slow_s": 45.02799606323242,
+   "belly_s": 0,
+   "legs": 56,
+   "driven_m": 1405.2768409348557,
+   "deepest_m": 23.792605982993543,
+   "held_by_bin": {},
+   "first_away_s": null,
+   "align_s": 0.0,
+   "island_mean": 186.69095359616688,
+   "island_held": NaN,
+   "held_ticks_s": 0.0,
+   "island_away": NaN,
+   "away_ticks_s": 0.0,
+   "island_working": 186.69095359616688,
+   "working_ticks_s": 600.03125,
+   "island_by_bin": {
+    "0": 174.93375,
+    "1": 185.100625,
+    "2": 198.9434375,
+    "3": 171.339375,
+    "4": 193.1790625,
+    "5": 196.61375
+   },
+   "island_state_by_bin": {
+    "0": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      174.93375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "1": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      185.100625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "2": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      198.9434375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "3": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      171.339375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "4": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      193.1790625
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    },
+    "5": {
+     "held": [
+      0.0,
+      NaN
+     ],
+     "working": [
+      100.0,
+      196.61375
+     ],
+     "away": [
+      0.0,
+      NaN
+     ]
+    }
+   }
+  },
+  "awake_mean": 627.1593146190303,
+  "awake_by_bin": {
+   "0": 541.695,
+   "1": 591.7959375,
+   "2": 675.6421875,
+   "3": 636.3578125,
+   "4": 652.309375,
+   "5": 665.075
+  },
+  "tank_islands_while_awake": 511.0590456213949,
+  "tank_islands_while_awake_560": 495.51104065224774,
+  "tank_islands_while_awake_w1": 466.50687272986255,
+  "awake_while_awake_w1": 616.2627305747454,
+  "awake_while_awake": 631.4675406397483,
+  "awake_outside_tank_islands": 119.58700067704807,
+  "awake_outside_by_bin": {
+   "0": 98.0265625,
+   "1": 74.4775,
+   "2": 214.0984375,
+   "3": 203.88375,
+   "4": 101.935,
+   "5": 25.1346875
+  },
+  "split_mismatch_ticks": 0,
+  "peak_awake": 932,
+  "end_line_s": 599.125,
+  "buildings": {
+   "house_0046": {
+    "falls": 476,
+    "awake": 319,
+    "sleeping": 25,
+    "frozen": 111,
+    "chunks": 1077,
+    "dust": 0
+   },
+   "village_hall_0001": {
+    "falls": 642,
+    "awake": 574,
+    "sleeping": 31,
+    "frozen": 7,
+    "chunks": 1007,
+    "dust": 0
+   }
+  },
+  "debris_end": {
+   "frozen": 227,
+   "live": 896,
+   "sleeping": 61
+  },
+  "falls_by_bin": {
+   "100": {
+    "house_0046": 460,
+    "village_hall_0001": 469
+   },
+   "200": {
+    "house_0046": 464,
+    "village_hall_0001": 519
+   },
+   "300": {
+    "house_0046": 466,
+    "village_hall_0001": 530
+   },
+   "400": {
+    "house_0046": 475,
+    "village_hall_0001": 532
+   },
+   "500": {
+    "house_0046": 476,
+    "village_hall_0001": 543
+   },
+   "600": {
+    "house_0046": 476,
+    "village_hall_0001": 642
+   }
+  }
+ }
+}
