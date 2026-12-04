@@ -89,7 +89,6 @@ pub(super) fn open_log(harness: &Harness) -> Result<PendingLog, crate::trace::Si
 /// error's text (`refuse_start`).
 #[derive(Debug, PartialEq)]
 pub(super) enum HarnessError {
-    NotUnicode,
     /// Entry `entry` (counted from 1) is not `key=value`.
     NotAPair {
         entry: usize,
@@ -126,7 +125,6 @@ pub(super) enum FieldFailure {
 impl std::fmt::Display for HarnessError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotUnicode => write!(f, "SANDBOX_HARNESS is not valid Unicode"),
             Self::NotAPair { entry, text } => write!(
                 f,
                 "SANDBOX_HARNESS entry {entry} `{text}`: expected key=value"
@@ -152,14 +150,6 @@ impl std::fmt::Display for HarnessError {
                 }
             }
         }
-    }
-}
-
-pub(super) fn parse_env() -> Result<Option<Harness>, HarnessError> {
-    match std::env::var("SANDBOX_HARNESS") {
-        Ok(spec) => parse_spec(&spec).map(Some),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => Err(HarnessError::NotUnicode),
     }
 }
 

@@ -341,9 +341,11 @@ pub fn plugin(app: &mut App) {
     // tick per rendered frame, no wall-clock sim input, and scripted throttle inside FixedUpdate
     // before forces so phase boundaries land on exact ticks. Otherwise pacing causes
     // MEASURED ~mm-level hull drift between identical runs and A/B gates become statistical.
-    let harness_scenario = harness::parse_env().unwrap_or_else(crate::refuse_start);
-    if let Some(scenario) = harness_scenario {
-        mount_harness(app, scenario);
+    if let Some(spec) = crate::env_text("SANDBOX_HARNESS").unwrap_or_else(crate::refuse_start) {
+        mount_harness(
+            app,
+            harness::parse_spec(&spec).unwrap_or_else(crate::refuse_start),
+        );
     }
 }
 

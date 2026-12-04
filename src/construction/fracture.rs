@@ -1122,14 +1122,11 @@ pub(crate) fn crack(structure: &Structure, state: &mut State, loads: &[Load]) ->
 }
 
 /// A group of a construction's chunks, by law index: nonempty and strictly ascending, the order
-/// its readers' binary searches and ordered walks rely on ([`State::retain_group`],
-/// `crumble::fragments`, `bounded::cut`).
+/// its readers' binary searches and ordered walks rely on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChunkGroup(Vec<usize>);
 
 impl ChunkGroup {
-    /// Every producer ([`loose_groups`], `crumble::fragments`, a plug's ordered walk) emits its
-    /// chunks ascending and none empty, so another list is a bug.
     pub(crate) fn new(chunks: Vec<usize>) -> Self {
         assert!(
             !chunks.is_empty() && chunks.windows(2).all(|pair| pair[0] < pair[1]),
@@ -1143,14 +1140,6 @@ impl std::ops::Deref for ChunkGroup {
     type Target = [usize];
     fn deref(&self) -> &[usize] {
         &self.0
-    }
-}
-
-impl IntoIterator for ChunkGroup {
-    type Item = usize;
-    type IntoIter = std::vec::IntoIter<usize>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
     }
 }
 

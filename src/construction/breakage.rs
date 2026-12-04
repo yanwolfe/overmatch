@@ -546,10 +546,7 @@ impl Shape {
         state.fate.clone_from(&self.fate);
         state.cracked.clone_from(&self.cracked);
         state.separated.clone_from(&self.separated);
-        for c in fracture::fall(&live.structure, &mut state)
-            .into_iter()
-            .flatten()
-        {
+        for &c in fracture::fall(&live.structure, &mut state).iter().flatten() {
             self.swapped[usize::from(layout.element_of[c])] = true;
         }
         self.fate = state.fate;

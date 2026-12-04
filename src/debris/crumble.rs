@@ -179,10 +179,10 @@ pub(crate) fn crumble(
         let pieces = fragments(structure, &after, group);
         // `fragments` emits ascending chunks: the mass sum keeps that order exactly.
         let shares: BTreeMap<usize, f32> = pieces
-            .into_iter()
+            .iter()
             .flat_map(|piece| {
-                let share = mass(&piece) / whole;
-                piece.into_iter().map(move |chunk| (chunk, share))
+                let share = mass(piece) / whole;
+                piece.iter().map(move |&chunk| (chunk, share))
             })
             .collect();
         let shared: Vec<Touch> = touches
