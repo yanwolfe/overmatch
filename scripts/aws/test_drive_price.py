@@ -209,6 +209,7 @@ class Reading(unittest.TestCase):
         while still, then is turned back 100 ticks inside its return leg."""
         hold = round(drive_price.HOLD_S / DT_S)
         stills = (hold + 10, hold + 110)
+        short = LEAD + hold - 10  # The second tank's stillness ends.
 
         def rows(still: int):
             def at(n: int):
@@ -216,9 +217,9 @@ class Reading(unittest.TestCase):
                 moving = n > LEAD + still
                 first = (out, (4.0 if n < 700 else -4.0) if moving else 0.0, moving,
                          0.0 if n <= LEAD else 1.0 if n < 700 else -1.0, 0.0)
-                turning = LEAD + hold - 10 < n <= LEAD + hold + 90
+                turning = short < n <= short + 100
                 throttle = 0.0 if n <= LEAD or turning else 1.0 if n <= LEAD + 50 else -1.0
-                second = (1.0, 0.0, n > LEAD + hold - 10, throttle, float(turning))
+                second = (1.0, 0.0, n > short, throttle, float(turning))
                 return [first, second]
             return at
 
@@ -442,9 +443,8 @@ class SessionReading(unittest.TestCase):
 
     def test_a_trajectory_nudges_every_spawn_and_the_first_is_the_authored_script(self):
         """`nudges_m` are the workload's trajectories, each a nudge of every spawn pose
-        (`harness::Script::spawn_nudge`). Trajectory 0 drives the authored script, so a build from
-        before nudges still drives it and earlier drives read beside it; every other trajectory is
-        named apart, so a session keeps each. Load refuses a list whose first is not the authored
+        (`harness::Script::spawn_nudge`). Trajectory 0 drives the authored script; every other
+        trajectory is named apart, so a session keeps each. Load refuses a list whose first is not the authored
         world, a repeated offset, an offset that is not two finite numbers, and a script that sets
         the nudge itself, which would nudge every trajectory alike. Fixture offsets."""
         workload = FILE | {"nudges_m": [[0, 0], [0.001, 0], [0, -0.002]]}

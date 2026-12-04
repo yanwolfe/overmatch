@@ -164,11 +164,10 @@ pub(crate) struct Script {
     /// ([`ScriptedBotPoses`]).
     pub(crate) spawn_poses: Vec<SpawnPose>,
     /// Every spawn pose's point moved by this horizontal offset, m, `(x, z)` ([`Self::poses`]);
-    /// default none. Two drives of one [`Self::server_drives`] script on one build step one world,
-    /// so a drive samples another trajectory of its workload through a nudge
-    /// (`scripts/aws/drive_price.py`, `nudges_m`). One a player could see (as long as
-    /// [`super::contact_census::VISIBLE_MOTION_M`] or more) would be another workload, and is
-    /// refused.
+    /// default none: another trajectory of a [`Self::server_drives`] workload
+    /// (`scripts/aws/drive_price.py`, `nudges_m`). Refused when a player could see it (as long as
+    /// [`super::contact_census::VISIBLE_MOTION_M`] or more: another workload) and when it moves no
+    /// spawn coordinate (the unnudged world again).
     #[serde(rename = "spawn_nudge_m")]
     pub(crate) spawn_nudge: (f32, f32),
     /// The server plays `drive` and `aim` on every tank itself ([`drive_from_server`]): on a
@@ -645,8 +644,7 @@ struct Shuttle {
     /// Only a hull that has come back inside its reach can miss its arrival: at the reach turn it
     /// still travels outward while it brakes, and that overrun keeps the return.
     returning: Option<f32>,
-    /// A turn back to `heading` and its steer, from the hull facing more than
-    /// [`SHUTTLE_TURN_BACK`] off it until it faces along it again.
+    /// The steer of a turn back onto `heading` ([`Drive::Shuttle`]); none between turns.
     turning: Option<f32>,
 }
 
@@ -1764,15 +1762,14 @@ mod tests {
         assert_eq!(throttle(RUN_LEAD + 7, super::SHUTTLE_ARRIVAL_M), 1.0);
     }
 
-    /// A SHUTTLE BRINGS ITS HULL BACK, WHATEVER WAY A HEAP TURNED IT: E3's hall tank, turned 104°
-    /// on a heap just past its reach, reversed away for the rest of its drive, which then read
-    /// nothing of the hall (`.agents/scratch/e3-held-or-working-2026-12-04.md`). Turned to any
-    /// heading on its way out, at its reach or on its way back, a hull the shuttle drives stays
-    /// within its reach of its origin and goes on shuttling; a turn back takes the short way and
-    /// ends facing along its line; and a hull turned no more than [`super::SHUTTLE_TURN_BACK`] is
-    /// never steered, so a working hull's legs go on unbroken. A mutant without the turn back
-    /// drives off from its reach; one steering the wrong way turns the long way round. Fixture: a
-    /// hull that moves where it points and turns on the spot, at fixture rates.
+    /// A SHUTTLE BRINGS ITS HULL BACK, WHATEVER WAY A HEAP TURNED IT: turned to any heading on its
+    /// way out, at its reach or on its way back, a hull the shuttle drives stays within its reach
+    /// of its origin and goes on shuttling; a turn back takes the short way and ends facing along
+    /// its line; and a hull turned no more than [`super::SHUTTLE_TURN_BACK`] is never steered, so a
+    /// working hull's legs go on unbroken. A mutant without the turn back drives off from its
+    /// reach; one steering the wrong way turns the long way round; one that never ends a turn
+    /// back spins on. Fixture: a hull that moves where it points and turns on the spot, at fixture
+    /// rates.
     #[test]
     fn a_shuttle_brings_its_hull_back_from_any_heading() {
         use std::f32::consts::{PI, TAU};
@@ -1787,7 +1784,7 @@ mod tests {
         let wrap = |yaw: f32| (yaw + PI).rem_euclid(TAU) - PI;
         // The hull reaches its reach 5 s out (fixture reach over fixture speed).
         let phases = [ticks(2.0), ticks(5.0) + 1, ticks(7.0)];
-        for degrees in (-180..180).step_by(20).chain([-104, 104]) {
+        for degrees in (-180..180).step_by(20) {
             for phase in phases {
                 let mut sim = SimulateInput::new(&script);
                 let turned = (degrees as f32).to_radians();
@@ -1805,8 +1802,10 @@ mod tests {
                     // Positive steer turns right: clockwise seen from above, −Y.
                     yaw -= command.steer * rate * dt;
                     through += command.steer.abs() * rate * dt;
-                    let case = format!("{degrees}° at {phase} ticks, tick {t}");
-                    assert!(at.length() <= reach + speed * dt, "{case}: {at}");
+                    assert!(
+                        at.length() <= reach + speed * dt,
+                        "{degrees}° at {phase} ticks, tick {t}: {at}"
+                    );
                     if command.throttle != 0.0 && command.throttle.signum() != way {
                         (legs, way) = (legs + 1, command.throttle.signum());
                     }

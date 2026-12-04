@@ -41,9 +41,9 @@ keeps its samples as text (`drive-machine.sh` owns the recording); its user is t
 profile, `.agents/scratch/hosted-profile-2026-11-29.md`.
 
 SESSION prices builds against each other: every `--arm` (a name and a BUILD's folder) drives every
-trajectory of every `--workload` (`drive_price.trajectories`: trajectory K > 0 as the workload
-`<name>-t<K>`), `--rounds` times, one drive after another on one pair of machines, so the arms of a
-round share a host and whatever that host's neighbours do. The order of the arms turns by one each
+trajectory of every `--workload` (`drive_price.trajectories` names each), `--rounds` times, one
+drive after another on one pair of machines, so the arms of a round share a host and whatever that
+host's neighbours do. The order of the arms turns by one each
 workload and each round, so no arm always runs first. Each drive is DRIVE's, on a fresh server
 process and fresh clients, and lands in `OUT/<workload>/<arm>-<n>/` with its tick rows and each
 second's constructions and loose-piece records (`ticks.json.gz`, `tick_record`): a workload whose

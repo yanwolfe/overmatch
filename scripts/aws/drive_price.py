@@ -20,12 +20,12 @@ client's tank), the server's harness script (the drive, aim and every tank's spa
 clients' first), its trajectories (`nudges_m`), the `OVERMATCH_LOADTEST` events, whose `at_s` is
 on the recorder's tick clock (src/net/loadtest.rs), and the wall seconds observed.
 
-A drive of a server-driven workload on one build steps one world, tick for tick, so one drive
-reads one trajectory of its workload. `nudges_m` names the workload's trajectories, each an
-offset `[x, z]`, m, of every spawn pose (`harness::Script::spawn_nudge`), far under what a player
-sees: the first is `[0, 0]`, the authored world, whose script stays as authored. `local`, `read`
-and `harness.py drive` take `--trajectory K`; `harness.py session` drives every trajectory, K > 0
-under `<workload>-t<K>`; `spread` reads several drives' tank states side by side.
+One drive reads one trajectory of its workload (a server-driven script steps one world,
+`harness::Script::server_drives`). `nudges_m` names the workload's trajectories, each an offset
+`[x, z]`, m, of every spawn pose (`harness::Script::spawn_nudge`), far under what a player sees:
+the first is `[0, 0]`, the authored world, whose script stays as authored. `local`, `read` and
+`harness.py drive` take `--trajectory K`; `harness.py session` drives every trajectory, each
+named by `trajectories`; `spread` reads several drives' tank states side by side.
 
 The loadtest recorder is the instrument:
 from its admitted start, shared with the server script, it prints a row per fixed tick, and its `targets` are
@@ -179,8 +179,8 @@ def checked(workload: object, path: object) -> dict:
 
 def trajectory(workload: dict, k: int) -> dict:
     """The workload's trajectory `k`: its server script with every spawn nudged by `nudges_m[k]`,
-    and `trajectory`. Trajectory 0's script is the authored one, so a build from before nudges
-    still drives it; the server refuses a nudge a player could see."""
+    and `trajectory`. Trajectory 0's script is the authored one; the server refuses a nudge a
+    player could see."""
     if not 0 <= k < len(workload["nudges_m"]):
         raise Invalid(f"trajectory {k}: the workload has {len(workload['nudges_m'])}")
     script = workload["server_script"]
@@ -191,8 +191,8 @@ def trajectory(workload: dict, k: int) -> dict:
 
 
 def trajectories(name: str, workload: dict) -> list[tuple[str, dict]]:
-    """Every trajectory of a workload named `name`, each with its name: trajectory 0 the
-    workload's own, so it reads beside drives from before nudges, and K > 0 `<name>-t<K>`."""
+    """Every trajectory of a workload named `name`, each with its name: trajectory 0 `name`, and
+    K > 0 `<name>-t<K>`."""
     return [(f"{name}-t{k}" if k else name, trajectory(workload, k)) for k in range(len(workload["nudges_m"]))]
 
 
@@ -280,11 +280,7 @@ def mean_parts(ticks: list[dict]) -> dict[str, float]:
 
 
 def longest_run(flags: list[bool]) -> int:
-    best = run = 0
-    for flag in flags:
-        run = run + 1 if flag else 0
-        best = max(best, run)
-    return best
+    return max((n for late, n in runs(flags) if late), default=0)
 
 
 def runs(values: list) -> list[tuple[object, int]]:
@@ -465,7 +461,7 @@ def largest_counts(late: list[dict]) -> dict[str, int]:
 # Each tank reading `shuttle_tanks` gives (TANK STATES in the module doc): its label and format.
 TANK_COLUMNS = {"held_pct": ("held %", ".1f"), "working_pct": ("working %", ".1f"), "away_pct": ("away %", ".1f"),
                 "legs": ("legs", "d"), "turn_backs": ("turn-backs", "d"), "driven_m": ("driven m", ".0f"),
-                "deepest_m": ("deepest m", ".2f")}
+                "deepest_m": ("deepest m from origin", ".2f")}
 
 
 def render(result: dict, cores: dict | None = None) -> str:
@@ -516,11 +512,10 @@ def render(result: dict, cores: dict | None = None) -> str:
     if result["tanks_driven"] is None:
         lines.append("tank states: none; only a shuttle asks its tanks to move throughout")
     else:
-        lines.append("tank states over each tank's drive, MEASURED, % of its ticks held | working | away:")
-        lines += [f"  spawn pose {tank['pose']}: {tank['held_pct']:.1f} | {tank['working_pct']:.1f} | "
-                  f"{tank['away_pct']:.1f}; {tank['legs']} legs, {tank['turn_backs']} turn-backs, driven "
-                  f"{tank['driven_m']:.0f} m, deepest {tank['deepest_m']:.2f} m from its origin"
-                  for tank in result["tanks_driven"]]
+        lines.append("tank states over each tank's drive, MEASURED:")
+        lines += [f"  spawn pose {tank['pose']}: " + ", ".join(
+            f"{head} {format(tank[name], spec)}" for name, (head, spec) in TANK_COLUMNS.items())
+            for tank in result["tanks_driven"]]
     return "\n".join(lines)
 
 
