@@ -550,7 +550,7 @@ fn wall_and_belt(mass: f32) -> (App, crate::contact_transfer::StagedForce, [Part
 }
 
 /// Invariant: a belt takes from standing matter no more than its bonds return, and a belt that
-/// does not advance into the cells frees none. `track::rubble::record_static_contacts` stages a
+/// does not advance into the cells frees none. `track::contact::rubble::record_static_contacts` stages a
 /// belt's whole force on fixed construction and relies on this to cap it. Mutants:
 /// [`bound_belts`] unmounted (the body keeps the whole force), the force taken back with its
 /// sign flipped (the body gains more than the force), cells freed by an over-push alone (they

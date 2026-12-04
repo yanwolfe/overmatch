@@ -3,7 +3,7 @@
 //! The deterministic course and scripted harness isolate track work from netcode. The vehicle
 //! uses the game's `TankBlueprint` (glb + `.tank.ron`) and marker-derived [`rig_geom::RigGeom`]:
 //! a different lab vehicle would invalidate a game verdict. The field-belt contact model is
-//! shared with `track::forces`.
+//! shared with `track::contact::forces`.
 //!
 //! Bake inserts the blueprint with `Startup` commands; [`build_rig`] waits until `Update`
 //! to consume that publication, then builds once.
@@ -34,7 +34,9 @@ use bevy::world_serialization::WorldAssetRoot;
 
 use crate::Layer;
 use crate::bake::TankBlueprint;
-use crate::track::bump_stop::{BumpStop, SidePlate, TrackColliders, spawn_track_colliders};
+use crate::track::contact::bump_stop::{
+    BumpStop, SidePlate, TrackColliders, spawn_track_colliders,
+};
 
 /// The headless measurement beds over the harness (`-- --ignored`).
 #[cfg(test)]
@@ -105,7 +107,7 @@ struct RigSpec {
     belt_inertia: f32,
     /// Solid-recipient track friction and nominal pressure from construction; terrain supplies
     /// effective grip through the ground field.
-    grip: crate::track::forces::GripParams,
+    grip: crate::track::contact::forces::GripParams,
 }
 
 /// The pad's top-face centre and tilt; harness slope poses share this construction.
@@ -128,7 +130,7 @@ fn contact_probe() -> f32 {
     scene().contact_probe_m.0
 }
 
-// Vehicle data supplies the drivetrain envelope; `track::forces` derives wheelspin, skid,
+// Vehicle data supplies the drivetrain envelope; `track::contact::forces` derives wheelspin, skid,
 // engine braking, hill hold and top speed from belt/ground slip. Friction is the material pair.
 
 // The belt alone supplies ground support/traction across gaps; wheels carry no force.
@@ -214,7 +216,7 @@ pub fn plugin(app: &mut App) {
     // Fingerprint the sim artifact before bake reads it and resolve the shoe's certified chain.
     app.add_plugins((
         crate::geometry_lod::sim_plugin,
-        crate::track::world_contact::plugin,
+        crate::track::contact::world_contact::plugin,
         // The live view the shoe's chain is selected through.
         crate::view::plugin,
         crate::geometry_lod::view_plugin,
@@ -240,7 +242,7 @@ pub fn plugin(app: &mut App) {
         .add_plugins(belt::drivetrain_plugin)
         .add_plugins(crate::contact_transfer::sim_plugin)
         // The soft runs' law against loose pieces, as the game solves it.
-        .add_plugins(crate::track::soft_run::plugin)
+        .add_plugins(crate::track::contact::soft_run::plugin)
         // Registers the `PhysicsGizmos` group for the collider-wireframe layer; starts disabled in
         // `configure_collider_gizmos`.
         .add_plugins(PhysicsDebugPlugin)
@@ -428,25 +430,25 @@ struct SideDynamics {
 #[derive(Resource, Default)]
 struct BeltGrip(PerSide<Vec2>);
 
-/// The per-element isotropic shear state (`track::forces::GripElements`): one world-space shear
+/// The per-element isotropic shear state (`track::contact::forces::GripElements`): one world-space shear
 /// vector per advected force cell × column. Always PRE-SIZED at force resolution ([`Self::sized`]; startup,
 /// `R` reset, count retune): `contact_side` never resizes at runtime, and empty slabs would skip
 /// traction for the tick.
 #[derive(Resource, Default)]
-struct BeltGripElements(PerSide<crate::track::forces::GripElements>);
+struct BeltGripElements(PerSide<crate::track::contact::forces::GripElements>);
 
 impl BeltGripElements {
     /// Both sides at rest, pre-sized for the force field's station and lateral resolution.
     fn sized() -> Self {
-        use crate::track::forces::GripElements;
+        use crate::track::contact::forces::GripElements;
         Self(PerSide::new(
             GripElements::for_stations(
-                crate::track::forces::CONTACT_RESOLUTION.stations,
-                crate::track::forces::CONTACT_RESOLUTION.lateral_points,
+                crate::track::contact::forces::CONTACT_RESOLUTION.stations,
+                crate::track::contact::forces::CONTACT_RESOLUTION.lateral_points,
             ),
             GripElements::for_stations(
-                crate::track::forces::CONTACT_RESOLUTION.stations,
-                crate::track::forces::CONTACT_RESOLUTION.lateral_points,
+                crate::track::contact::forces::CONTACT_RESOLUTION.stations,
+                crate::track::contact::forces::CONTACT_RESOLUTION.lateral_points,
             ),
         ))
     }
@@ -483,7 +485,7 @@ fn refresh_envelope(
     suspension: Res<RigSuspension>,
     rig: Res<RigSpec>,
     mut law: ResMut<belt::EnvelopeLaw>,
-    mut support: ResMut<crate::track::forces::SupportLaw>,
+    mut support: ResMut<crate::track::contact::forces::SupportLaw>,
 ) {
     if !(geom.is_changed() || suspension.is_changed() || rig.is_changed()) {
         return;
@@ -1010,7 +1012,7 @@ fn build_rig(
         weight_n: spec.mass * derive::G,
         engage_depth: track.suspension.engage,
         belt_inertia: inertia.0,
-        grip: crate::track::forces::GripParams::of(
+        grip: crate::track::contact::forces::GripParams::of(
             spec,
             crate::track::rig_geom::tank_ground_pressure_kpa(&geom),
             crate::track::rig_geom::com_rest_height_m(&blueprint.geometry, &geom),
@@ -1165,7 +1167,7 @@ fn build_rig(
                 }
 
                 // Sprocket/idler data carriers for the hub-gizmo layer — NO colliders. The RED
-                // bump-stop prism (`track::bump_stop`) is the whole rig's penetration backstop,
+                // bump-stop prism (`track::contact::bump_stop`) is the whole rig's penetration backstop,
                 // its end arcs riding the unsprung wheels' outer shoe surface.
                 for (kind, (centre, _radius)) in
                     [(WheelKind::Sprocket, sprocket), (WheelKind::Idler, idler)]

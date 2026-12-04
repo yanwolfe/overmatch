@@ -9,7 +9,7 @@
 //! of pose — pose-continuous (C0) and bit-deterministic by construction (the contact-oracle
 //! research verdict; see `.agents/docs/design/track-model/contact-oracle-research.md`). The rubble
 //! yard's wall and pieces are avian colliders, folded on only where they are near the rig
-//! ([`crate::track::rubble`]).
+//! ([`crate::track::contact::rubble`]).
 //!
 //! The field is **rounded** ([`FIELD_ROUNDING`]): box edges in the SDF turn instead of snapping,
 //! so normals and depths stay smooth as links cross bump corners — the "round the field, not the
@@ -33,11 +33,11 @@ use super::*;
 use crate::track::sim::{DriveKind, PendingDrive};
 use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
 
-use crate::track::forces::{
+use crate::track::contact::forces::{
     ForceParams, SideInput, SideReport, SideState, contact_side, phase_decompose,
 };
+use crate::track::contact::rubble::{PieceData, RubbleBodies, RubbleQuery};
 use crate::track::oracle::DepthOracle;
-use crate::track::rubble::{PieceData, RubbleBodies, RubbleQuery};
 use crate::track::transmission::{self, TransmissionInput, TransmissionParams};
 use crate::track::wheels::{
     WheelParams, wheel_lift_rise_omega, wheel_lift_step, wheel_lift_target,
@@ -137,7 +137,7 @@ pub(super) fn apply_belt_support_field(
     hard_contacts: (
         Res<crate::contact_transfer::ContactTransfers>,
         Query<(
-            &crate::track::stop_contacts::BeltFace,
+            &crate::track::contact::stop_contacts::BeltFace,
             &avian3d::prelude::ColliderOf,
         )>,
     ),
@@ -207,12 +207,14 @@ pub(super) fn apply_belt_support_field(
         }
         let side_input = SideInput {
             loop_pts: &loop_pts,
-            count: crate::track::forces::CONTACT_RESOLUTION.stations,
+            count: crate::track::contact::forces::CONTACT_RESOLUTION.stations,
             plane_x: geom.side_plane_x(side),
-            columns: crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side)),
+            columns: crate::track::contact::forces::LateralColumns::from(
+                geom.grip_column_offsets(side),
+            ),
             // The envelope's per-position reach profile: full droop over the road-wheel span,
             // tapering to zero at the unsprung sprocket/idler centres.
-            travel: crate::track::forces::TravelField {
+            travel: crate::track::contact::forces::TravelField {
                 knots: &envelope.knots.get(side)[..],
             },
         };
@@ -237,8 +239,8 @@ pub(super) fn apply_belt_support_field(
     }
 
     let (transfers, faces) = hard_contacts;
-    let owners = crate::track::stop_contacts::by_owner(&transfers, &faces);
-    let hard_reactions = crate::track::stop_contacts::reactions(
+    let owners = crate::track::contact::stop_contacts::by_owner(&transfers, &faces);
+    let hard_reactions = crate::track::contact::stop_contacts::reactions(
         owners.get(&hull_entity).map_or(&[], Vec::as_slice),
         transfers.dt(),
         &faces,
@@ -326,7 +328,7 @@ pub(super) fn drivetrain_plugin(app: &mut App) {
     app.init_resource::<PendingDrivetrain>()
         .add_systems(
             PhysicsSchedule,
-            crate::track::stop_contacts::prepare_belt_surfaces
+            crate::track::contact::stop_contacts::prepare_belt_surfaces
                 .in_set(SolverSystems::PreSubstep)
                 .before(crate::contact_transfer::PrepareReading),
         )
@@ -477,7 +479,7 @@ pub(super) struct RigTransmission(pub(super) TransmissionParams);
 #[derive(Resource, Clone, Debug)]
 pub(super) struct EnvelopeLaw {
     /// Rest outer face → green envelope (m): `RigGeom::droop_travel(..).effective`
-    /// (chain-clamped), admitted only at or above [`crate::track::envelope::MIN_ENVELOPE_TRAVEL`].
+    /// (chain-clamped), admitted only at or above [`crate::track::contact::envelope::MIN_ENVELOPE_TRAVEL`].
     pub(super) free_travel: f32,
     /// Per-side free-travel profile knots ((z, travel): 0 at the unsprung sprocket/idler
     /// centres, full travel at every road wheel) — the [`TravelField`] the force step rides,
@@ -495,7 +497,7 @@ pub(super) struct EnvelopeLaw {
 }
 
 /// Calibrate the envelope law against the rig at its authored rest pose (see [`EnvelopeLaw`]).
-/// A thin adapter over the promoted [`crate::track::envelope::calibrate`] — the SAME derivation
+/// A thin adapter over the promoted [`crate::track::contact::envelope::calibrate`] — the SAME derivation
 /// the game's `init_track_gear` runs, fed the sandbox's own per-side belt loops.
 pub(super) fn calibrate_envelope(
     geom: &RigGeom,
@@ -503,7 +505,7 @@ pub(super) fn calibrate_envelope(
     weight_n: f32,
     engage_depth: f32,
 ) -> EnvelopeLaw {
-    use crate::track::envelope::{self, EnvelopeSide};
+    use crate::track::contact::envelope::{self, EnvelopeSide};
 
     let travel = geom.droop_travel(sus);
     geom.validate(sus).expect(
@@ -525,11 +527,13 @@ pub(super) fn calibrate_envelope(
         loop_pts: &loops[side.index()][..],
         plane_x: geom.side_plane_x(side),
         knots: &knots[side.index()][..],
-        columns: crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side)),
+        columns: crate::track::contact::forces::LateralColumns::from(
+            geom.grip_column_offsets(side),
+        ),
     });
     let cal = envelope::calibrate(
         &sides,
-        crate::track::forces::CONTACT_RESOLUTION.stations,
+        crate::track::contact::forces::CONTACT_RESOLUTION.stations,
         geom.model.pin_to_outer,
         engage_depth,
         contact_probe(),
@@ -549,7 +553,7 @@ pub(super) fn calibrate_envelope(
 
 /// The sandbox's force parameters: the Tiger's own geometry ([`RigGeom`]) and vehicle data
 /// ([`RigSpec`]) + the calibrated contact-envelope support law + the shared friction law,
-/// assembled for [`track::forces`](crate::track::forces) — the promoted single implementation. The
+/// assembled for [`track::contact::forces`](crate::track::contact::forces) — the promoted single implementation. The
 /// contact datum is the measured `pin_to_outer`: the face offset is geometry, not law policy.
 pub(super) fn force_params(geom: &RigGeom, rig: &RigSpec, envelope: &EnvelopeLaw) -> ForceParams {
     ForceParams {
@@ -804,8 +808,9 @@ pub(super) fn draw_sample_points(
     // Hull lateral axis: column offsets are hull-x measurements (per-side signed shoe faces).
     let lat_axis = affine.transform_vector3(Vec3::X);
     for side in Side::ALL {
-        let resolution = crate::track::forces::CONTACT_RESOLUTION;
-        let cols = crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side));
+        let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
+        let cols =
+            crate::track::contact::forces::LateralColumns::from(geom.grip_column_offsets(side));
         let track_x = geom.side_plane_x(side);
         let mut loop_pts = belt_loop(geom.rest.get(side));
         if let Some(&first) = loop_pts.first() {
@@ -836,7 +841,7 @@ pub(super) fn draw_sample_points(
             let grounded = out2.y < 0.0;
             let travel = |z: f32| -> f32 {
                 if grounded {
-                    crate::track::forces::TravelField {
+                    crate::track::contact::forces::TravelField {
                         knots: envelope.knots.get(side),
                     }
                     .at(z)
@@ -898,7 +903,7 @@ mod tests {
             (law.free_travel
                 - droop
                     .effective
-                    .max(crate::track::envelope::MIN_ENVELOPE_TRAVEL))
+                    .max(crate::track::contact::envelope::MIN_ENVELOPE_TRAVEL))
             .abs()
                 < 1e-6,
             "calibrated travel {} must be the chain-clamped droop {}",
@@ -920,7 +925,7 @@ mod tests {
         };
         let affine = bevy::math::Affine3A::from_translation(Vec3::new(0.0, geom.hull_rest_y, 0.0));
         let mut total = 0.0;
-        let resolution = crate::track::forces::CONTACT_RESOLUTION;
+        let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
         for side in Side::ALL {
             let mut loop_pts = belt_loop(geom.rest.get(side));
             if let Some(&first) = loop_pts.first() {
@@ -930,8 +935,10 @@ mod tests {
                 loop_pts: &loop_pts,
                 count: resolution.stations,
                 plane_x: geom.side_plane_x(side),
-                columns: crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side)),
-                travel: crate::track::forces::TravelField {
+                columns: crate::track::contact::forces::LateralColumns::from(
+                    geom.grip_column_offsets(side),
+                ),
+                travel: crate::track::contact::forces::TravelField {
                     knots: law.knots.get(side),
                 },
             };
@@ -941,10 +948,10 @@ mod tests {
                 affine,
                 crate::sim_tick::SIM_STEP.dt(),
                 &params,
-                &crate::track::envelope::FlatRest,
+                &crate::track::contact::envelope::FlatRest,
                 &RubbleBodies::default(),
                 |_| Vec3::ZERO,
-                &mut crate::track::forces::GripElements::for_stations(
+                &mut crate::track::contact::forces::GripElements::for_stations(
                     resolution.stations,
                     resolution.lateral_points,
                 ),

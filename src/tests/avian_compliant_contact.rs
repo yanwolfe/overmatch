@@ -1,7 +1,7 @@
 //! GUARD for the compliant contact hook (`vendor/avian3d-0.8.0-overmatch`, `OVERMATCH_PATCH.md`,
 //! "Compliant contact"; record: `upstream/avian-compliant-contact.md`) and the game's law behind
 //! it, `crate::avian_ext::compliance`, in the game's tank driving physics (game state only). The
-//! soft run (`track::soft_run`) hands its law to every point the narrow phase found and places each
+//! soft run (`track::contact::soft_run`) hands its law to every point the narrow phase found and places each
 //! spring's free length with `rest`, so a point whose spring is free must bear nothing in the
 //! solver, and a loaded body must rest where its springs carry it.
 

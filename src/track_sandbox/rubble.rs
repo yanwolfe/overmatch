@@ -1,6 +1,6 @@
 //! The rubble yard, in the game's tank driving physics (game state only): a pile of loose brick
 //! pieces and a standing wall section off the lane's left edge, both cut from the scene's
-//! source construction chunks, for the belts to climb and push ([`crate::track::rubble`]). The `R` tour's last spot
+//! source construction chunks, for the belts to climb and push ([`crate::track::contact::rubble`]). The `R` tour's last spot
 //! parks the rig facing the pile; the harness reaches it with `x=`/`z=`.
 //!
 //! Gizmos, always on (they draw only where a contact presses on a body): a dot on each sampled
@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use crate::construction::breakage::{ChunkCollider, chunk_collider, piece_layers};
 use crate::construction::{ConstructionKind, ConstructionLibrary};
 use crate::debris::DebrisPiece;
-use crate::track::rubble::footprint_radius;
+use crate::track::contact::rubble::footprint_radius;
 
 use super::belt::EnvelopeLaw;
 use super::data::scene;

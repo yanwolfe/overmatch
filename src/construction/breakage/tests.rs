@@ -462,7 +462,7 @@ fn freed_matter_of_any_size_stays_a_body_with_centroid_local_colliders() {
                 world
                     .get::<CollisionLayers>(entity)
                     .unwrap()
-                    .interacts_with(crate::track::soft_run::run_layers()),
+                    .interacts_with(crate::track::contact::soft_run::run_layers()),
                 "the freed hull meets the belt's soft run"
             );
             assert!(

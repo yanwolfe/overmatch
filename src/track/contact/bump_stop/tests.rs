@@ -47,7 +47,7 @@ fn points(collider: &Collider) -> &[Vec3] {
 /// Mass and inertia dimensions are fixture data read from the tank's declaration; the belts stand
 /// still, the state the shoe-face hook reads.
 fn body(app: &mut App, geom: &RigGeom, shapes: &TrackColliders, role: RigidBody) -> Entity {
-    let spec = super::super::rig_geom::tiger_spec();
+    let spec = crate::track::rig_geom::tiger_spec();
     let (x, y, z) = spec.inertia_extents;
     let at = Vec3::Y * geom.hull_rest_y;
     let body = app
@@ -63,7 +63,7 @@ fn body(app: &mut App, geom: &RigGeom, shapes: &TrackColliders, role: RigidBody)
             NoAutoAngularInertia,
             NoAutoCenterOfMass,
             CenterOfMass(Vec3::ZERO),
-            super::super::sim::TrackDrive::default(),
+            crate::track::sim::TrackDrive::default(),
         ))
         .id();
     spawn_track_colliders(&mut app.world_mut().commands(), body, shapes);
@@ -77,8 +77,8 @@ fn body(app: &mut App, geom: &RigGeom, shapes: &TrackColliders, role: RigidBody)
 /// both faces. Geometry comparisons allow 1e-5 m (Resolution: f32 round-off).
 #[test]
 fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
-    let mut geom = super::super::rig_geom::tiger_rig();
-    let params = super::super::rig_geom::tiger_spec()
+    let mut geom = crate::track::rig_geom::tiger_rig();
+    let params = crate::track::rig_geom::tiger_spec()
         .track
         .suspension
         .params();
@@ -90,7 +90,7 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
         let shapes = TrackColliders::new(
             &geom,
             &params,
-            super::super::rig_geom::tiger_spec().track.friction(),
+            crate::track::rig_geom::tiger_spec().track.friction(),
         );
         for side in Side::ALL {
             for (edge_index, plate) in shapes.side_plates.get(side).iter().enumerate() {
@@ -136,7 +136,7 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
 /// The running gear's calibrated support law, as the shipped tank's construction publishes it.
 fn shipped_law() -> super::super::forces::SupportLaw {
     let mut app = App::new();
-    app.add_plugins((crate::bake::plugin, super::super::sim::sim_plugin));
+    app.add_plugins((crate::bake::plugin, crate::track::sim::sim_plugin));
     app.world_mut().run_schedule(Startup);
     app.world_mut().run_schedule(PreUpdate);
     *app.world().resource::<super::super::forces::SupportLaw>()
@@ -152,15 +152,15 @@ fn shipped_law() -> super::super::forces::SupportLaw {
 #[test]
 fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
     let law = shipped_law();
-    let geom = super::super::rig_geom::tiger_rig();
-    let params = super::super::rig_geom::tiger_spec()
+    let geom = crate::track::rig_geom::tiger_rig();
+    let params = crate::track::rig_geom::tiger_spec()
         .track
         .suspension
         .params();
     let shapes = TrackColliders::new(
         &geom,
         &params,
-        super::super::rig_geom::tiger_spec().track.friction(),
+        crate::track::rig_geom::tiger_spec().track.friction(),
     );
     let clearance = points(shapes.colliders.get(Side::Right))
         .iter()
@@ -177,7 +177,7 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
     for side in Side::ALL {
         let run = shapes.runs.get(side).collider();
         for edge_index in 0..2 {
-            let mut app = physics(Vec3::NEG_Y * super::super::derive::G);
+            let mut app = physics(Vec3::NEG_Y * crate::track::derive::G);
             app.insert_resource(law);
             let tank = body(&mut app, &geom, &shapes, RigidBody::Kinematic);
             let out = if edge_index == 0 {
@@ -293,15 +293,15 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
 /// layer that misses standing structures or a plate bearing through its inner face fails.
 #[test]
 fn a_side_plate_presses_standing_construction_outward() {
-    let geom = super::super::rig_geom::tiger_rig();
-    let params = super::super::rig_geom::tiger_spec()
+    let geom = crate::track::rig_geom::tiger_rig();
+    let params = crate::track::rig_geom::tiger_spec()
         .track
         .suspension
         .params();
     let shapes = TrackColliders::new(
         &geom,
         &params,
-        super::super::rig_geom::tiger_spec().track.friction(),
+        crate::track::rig_geom::tiger_spec().track.friction(),
     );
     let mut app = physics(Vec3::ZERO);
     let tank = body(&mut app, &geom, &shapes, RigidBody::Dynamic);

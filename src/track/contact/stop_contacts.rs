@@ -12,11 +12,11 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::forces::LinkRise;
-use super::oracle::ContactOracle;
-use super::side::Side;
-use super::sim::TrackRise;
-use super::terrain::{FieldSurface, TrackField};
 use crate::contact_transfer::ContactTransfers;
+use crate::track::oracle::ContactOracle;
+use crate::track::side::Side;
+use crate::track::sim::TrackRise;
+use crate::track::terrain::{FieldSurface, TrackField};
 
 /// Spawn-built surface kinematics. A side slice supplies only lateral contact across the
 /// suspension band; the compressed outer outline owns every radial hard contact.
@@ -435,7 +435,7 @@ mod tests {
                         .id();
                     world.insert_resource(TrackField {
                         revision: None,
-                        field: Some(super::super::oracle::BlockField::new(vec![]).with_ground(
+                        field: Some(crate::track::oracle::BlockField::new(vec![]).with_ground(
                             Some(crate::ground_field::GroundField::uniform(
                                 crate::ground_field::ContactGround {
                                     grip: 0.37,
@@ -927,7 +927,7 @@ mod tests {
         app.insert_resource(TrackField {
             revision: None,
             field: Some(
-                super::super::oracle::BlockField::new(vec![]).with_ground(Some(
+                crate::track::oracle::BlockField::new(vec![]).with_ground(Some(
                     // Fixture ground.
                     crate::ground_field::GroundField::uniform(crate::ground_field::ContactGround {
                         grip: GRIP,

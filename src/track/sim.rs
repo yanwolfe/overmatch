@@ -1,5 +1,5 @@
 //! The locomotion sim (phase B): the track model's belt forces ARE how tanks drive. The ECS
-//! adapter over [`super::forces`] — one deep boundary; support, traction, and belt dynamics
+//! adapter over [`super::contact::forces`] — one deep boundary; support, traction, and belt dynamics
 //! live behind `contact_side` + `transmission::advance`,
 //! this module owns queries, scheduling, capability gating, and the netcode-visible
 //! [`TrackDrive`] state.
@@ -10,7 +10,7 @@
 //!   per machine).
 //! - Terrain from the analytic [`TrackField`]; standing-solid support from a tick-start shape
 //!   snapshot ([`RubbleBodies`]), checked across the complete shoe footprint. Loose pieces meet
-//!   the soft run in the solver instead (`super::soft_run`).
+//!   the soft run in the solver instead (`super::contact::soft_run`).
 //! - Runs every tick unconditionally (this is sim state); stays inside
 //!   `SimPhase::DrivingForces` so drive samples velocity before the weapon-fire impulse.
 //! - The game's damage model ([`drive_target`]): axes actuate only while someone serves the
@@ -46,18 +46,18 @@ use crate::tank::Tank;
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::BitprobeCapture;
 
-use super::drive::{DriveAxes, DriveIntent, DriveTarget, shape_drive};
-use super::forces::{
+use super::contact::forces::{
     BeltContact, ForceParams, GripElements, GripParams, LinkRise, PROBE_REACH, SideInput,
     SideReport, SideState, contact_side,
 };
-use super::oracle::TerrainOracle;
-use super::route::build_route;
-use super::rubble::{
+use super::contact::rubble::{
     PieceData, PieceReadData, RubbleBodies, RubbleQuery, apply_pushes, footprint_radius, reactions,
 };
+use super::contact::stop_contacts::prepare_belt_surfaces;
+use super::drive::{DriveAxes, DriveIntent, DriveTarget, shape_drive};
+use super::oracle::TerrainOracle;
+use super::route::build_route;
 use super::side::Side;
-use super::stop_contacts::prepare_belt_surfaces;
 use super::terrain::TrackField;
 use super::transmission::{
     self, DriveState, DriveSupply, DriveTick, TransmissionInput, TransmissionParams,
@@ -235,7 +235,7 @@ pub(crate) struct LastPass {
     at_rest: bool,
     /// The impulses its belts put on dynamic bodies ([`reactions`]) and the colliders it sampled
     /// as support, sorted and distinct, for the shared commit ([`commit_track_contacts`]).
-    pushes: Vec<super::rubble::Push>,
+    pushes: Vec<super::contact::rubble::Push>,
     colliders: Vec<Entity>,
 }
 
@@ -371,13 +371,13 @@ pub struct TrackGear {
     plane_x: [f32; 2],
     /// The contact envelope's per-position reach profile ((z, travel) knots — 0 at the
     /// unsprung sprocket/idler, full droop at the road wheels), ridden via
-    /// [`super::forces::TravelField`] every tick.
+    /// [`super::contact::forces::TravelField`] every tick.
     travel_knots: [Vec<(f32, f32)>; 2],
     /// Per-side collocation columns ([`SideInput::columns`], indexed by `Side::index()`):
     /// quadrature across the MEASURED shoe bounds from
     /// [`RigGeom::grip_column_offsets`](super::rig_geom::RigGeom::grip_column_offsets).
     /// Offsets are signed per side; the shoe need not be centred on its pins.
-    columns: [super::forces::LateralColumns; 2],
+    columns: [super::contact::forces::LateralColumns; 2],
     params: ForceParams,
     construction: transmission::DriveConstruction,
     /// DERIVED bound over both sides' complete support slabs, in body-local metres.
@@ -591,15 +591,18 @@ impl TrackGear {
         &mut self.params
     }
 
-    /// The longest patch a force station holds on `side` ([`super::forces::station_pitch`]).
+    /// The longest patch a force station holds on `side` ([`super::contact::forces::station_pitch`]).
     #[cfg(test)]
     pub(crate) fn station_pitch(&self, side: Side) -> f32 {
-        super::forces::station_pitch(&self.loop_pts[side.index()], self.count)
+        super::contact::forces::station_pitch(&self.loop_pts[side.index()], self.count)
     }
 }
 
 pub fn sim_plugin(app: &mut App) {
-    app.add_plugins((super::world_contact::plugin, super::soft_run::plugin));
+    app.add_plugins((
+        super::contact::world_contact::plugin,
+        super::contact::soft_run::plugin,
+    ));
     app.init_resource::<DriveSupports>()
         .init_resource::<SampledSupports>()
         .add_observer(forget_sampled_supports);
@@ -669,7 +672,7 @@ fn publish_engine_rpm(
 /// ([`RigGeom`](super::rig_geom::RigGeom) — the SAME derivation the track sandbox proved),
 /// closed via `build_route` with the material length, and the contact-envelope support law
 /// calibrated on that loop so the authored rest pose is the flat-ground equilibrium
-/// ([`super::envelope`]). Pin pitch and axle positions come from the sim artifact; the sheet's
+/// ([`super::contact::envelope`]). Pin pitch and axle positions come from the sim artifact; the sheet's
 /// contact radii and teeth complete the circles and the reflected-inertia derivation.
 fn init_track_gear(blueprint: Res<TankBlueprint>, mut commands: Commands) {
     let spec = &blueprint.spec.track;
@@ -699,7 +702,7 @@ impl TrackGear {
         trans: TransmissionParams,
         inertia: crate::spec::ReflectedBeltInertia,
     ) -> Self {
-        let resolution = super::forces::CONTACT_RESOLUTION;
+        let resolution = super::contact::forces::CONTACT_RESOLUTION;
         let spec = &blueprint.spec.track;
         let sus = spec.suspension.params();
         let belt_len = geom.belt_len();
@@ -714,16 +717,17 @@ impl TrackGear {
             points
         });
         let droop = geom.droop_travel(&sus);
-        let columns = Side::ALL
-            .map(|side| super::forces::LateralColumns::from(geom.grip_column_offsets(side)));
+        let columns = Side::ALL.map(|side| {
+            super::contact::forces::LateralColumns::from(geom.grip_column_offsets(side))
+        });
         let travel_knots = Side::ALL.map(|side| {
-            super::envelope::wheel_travel_knots(
+            super::contact::envelope::wheel_travel_knots(
                 geom.rest.get(side),
                 geom.side_droop_travel(side, &sus).effective,
             )
         });
-        let cal = super::envelope::calibrate(
-            &[Side::Left, Side::Right].map(|s| super::envelope::EnvelopeSide {
+        let cal = super::contact::envelope::calibrate(
+            &[Side::Left, Side::Right].map(|s| super::contact::envelope::EnvelopeSide {
                 loop_pts: &loop_pts[s.index()],
                 plane_x: geom.side_plane_x(s),
                 knots: &travel_knots[s.index()],
@@ -865,7 +869,7 @@ impl HullBody {
     /// frame, so a steady turn reads no change.
     fn step<'a>(
         &self,
-        apps: impl Iterator<Item = &'a super::forces::ForceApp>,
+        apps: impl Iterator<Item = &'a super::contact::forces::ForceApp>,
         origin: Vec3,
         dt: f32,
     ) -> (Vec3, Vec3) {
@@ -904,7 +908,7 @@ pub(crate) fn belt_reactions(
 pub(crate) fn feel_tick(
     sense: &mut super::driver::DriverSense,
     reports: &[SideReport; 2],
-    hard: [Option<super::stop_contacts::HardReaction>; 2],
+    hard: [Option<super::contact::stop_contacts::HardReaction>; 2],
     hull: &HullBody,
     belts: [f32; 2],
     affine: Affine3A,
@@ -943,7 +947,7 @@ pub(crate) struct BeltRig<'a> {
     pub sense: &'a mut super::driver::DriverSense,
     /// Last physics step's traction and grip for the Driver's ledger.
     /// None means that side had no solver contact.
-    pub hard_reactions: [Option<super::stop_contacts::HardReaction>; 2],
+    pub hard_reactions: [Option<super::contact::stop_contacts::HardReaction>; 2],
 }
 
 /// Shape intent and prepare tick-constant orders; no mechanical speed lands in the driving pass.
@@ -1024,7 +1028,7 @@ pub(crate) fn belt_tick<O: TerrainOracle>(
             count: gear.count,
             plane_x: gear.plane_x[si],
             columns: gear.columns[si],
-            travel: super::forces::TravelField {
+            travel: super::contact::forces::TravelField {
                 knots: &gear.travel_knots[si],
             },
         };
@@ -1169,7 +1173,8 @@ struct DriveTank {
 struct DriveSupports {
     pieces: RubbleBodies<'static>,
     sources: Vec<(Entity, Vec<Entity>)>,
-    hard_contacts: std::collections::BTreeMap<Entity, Vec<super::stop_contacts::BeltImpulse>>,
+    hard_contacts:
+        std::collections::BTreeMap<Entity, Vec<super::contact::stop_contacts::BeltImpulse>>,
     hard_dt: f32,
 }
 
@@ -1526,14 +1531,14 @@ fn gather_drive_supports(
     mut supports: ResMut<DriveSupports>,
     transfers: Res<crate::contact_transfer::ContactTransfers>,
     faces: Query<(
-        &super::stop_contacts::BeltFace,
+        &super::contact::stop_contacts::BeltFace,
         &avian3d::prelude::ColliderOf,
     )>,
     mut gathered: Local<Parallel<Vec<(Entity, Vec<Entity>)>>>,
 ) {
     use crate::cost::stages::{Stage, Stages, Work};
     let _stage = Stages::start(stages.as_deref(), Stage::BeltContacts);
-    supports.hard_contacts = super::stop_contacts::by_owner(&transfers, &faces);
+    supports.hard_contacts = super::contact::stop_contacts::by_owner(&transfers, &faces);
     supports.hard_dt = transfers.dt();
     tanks.par_iter().for_each(|(entity, position, body)| {
         // Replicas have no authoritative driving pass and gather no support shapes.
@@ -1581,7 +1586,7 @@ fn apply_track_forces(
     volumes: Query<VolumeFacets>,
     supports: Res<DriveSupports>,
     faces: Query<(
-        &super::stop_contacts::BeltFace,
+        &super::contact::stop_contacts::BeltFace,
         &avian3d::prelude::ColliderOf,
     )>,
     mut tanks: Query<DriveTank, NotResting>,
@@ -1652,7 +1657,7 @@ fn apply_track_forces(
                 .to_mat3(),
             gravity: gravity.0,
         };
-        let hard = super::stop_contacts::reactions(
+        let hard = super::contact::stop_contacts::reactions(
             // No entry: no solver contact touched this tank's belt faces over the last step.
             supports
                 .hard_contacts
@@ -1953,8 +1958,8 @@ mod tests {
     }
 
     /// Fixture: `side`'s belt face on a 2 m square outline, bearing whole.
-    fn square_face(side: Side) -> super::super::stop_contacts::BeltFace {
-        super::super::stop_contacts::BeltFace::new(
+    fn square_face(side: Side) -> super::super::contact::stop_contacts::BeltFace {
+        super::super::contact::stop_contacts::BeltFace::new(
             side,
             vec![
                 Vec2::new(-1.0, -1.0),
@@ -1962,7 +1967,7 @@ mod tests {
                 Vec2::new(1.0, 1.0),
                 Vec2::new(-1.0, 1.0),
             ],
-            super::super::stop_contacts::Bearing::Whole,
+            super::super::contact::stop_contacts::Bearing::Whole,
         )
     }
 
@@ -4360,7 +4365,7 @@ mod tests {
     /// Fixture: compact drivetrain and fixed footprint, varied pressure and ground grip.
     #[test]
     fn a_pressure_heavy_construction_stalls_in_the_rolling_fade() {
-        use super::super::forces::ROLLING_FADE_SPEED;
+        use super::super::contact::forces::ROLLING_FADE_SPEED;
         use super::super::oracle::{BlockField, TerrainBlock};
         let construct = |spec: crate::spec::TankSpec| {
             spec.validate().unwrap();

@@ -75,7 +75,7 @@ enum Point {
     /// after the solve (`Bounds::work`).
     Solved { cell: usize, at: At },
     /// A staged belt force. The belt law has no solver point and stages its friction itself, so
-    /// the force is its support and both tangent terms (`track::rubble::source_force`);
+    /// the force is its support and both tangent terms (`track::contact::rubble::source_force`);
     /// [`bound_belts`] bounds the sum of a block's forces whole, and the work is counted along
     /// each whole force, where a solver point's is its normal impulse's alone.
     Staged {

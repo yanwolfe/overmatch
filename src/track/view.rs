@@ -28,7 +28,7 @@ use crate::render_policy::VisualScope;
 use crate::tank::{Roadwheel, Tank, TrackSide, ViewNode};
 
 use super::belt_draw::BeltAssets;
-use super::forces::PROBE_REACH;
+use super::contact::forces::PROBE_REACH;
 use super::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
 use super::link_view::{self, BeltFrames, LinkTemplate, Stragglers};
 use super::oracle::{BlockField, DepthOracle, HullField};
@@ -157,7 +157,7 @@ impl<F: Fn(Vec2) -> f32> DepthOracle for Sunk<'_, F> {
 }
 
 /// The ground the drawn belt fits with the drawn loose pieces on it: each probe reads the
-/// deeper surface. The sim carries a piece on the soft run (`super::soft_run`), its overlap the
+/// deeper surface. The sim carries a piece on the soft run (`super::contact::soft_run`), its overlap the
 /// run's spring travel, so a wheel drawn lifted by that overlap draws the belt on the piece.
 struct OnPieces<'a, O> {
     ground: &'a O,

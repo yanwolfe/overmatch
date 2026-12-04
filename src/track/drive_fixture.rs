@@ -1,9 +1,9 @@
 //! Inline driving fixtures shared by the transmission's and the Driver's arithmetic tests and by
 //! spec/contact composition tests.
 
+use super::contact::forces;
 use super::drive::{DriveAxes, DriveIntent};
 use super::driver::Sensed;
-use super::forces;
 use super::transmission::{
     ClutchState, Coupling, DriveConstruction, DriveSupply, Output, TransmissionAuthoring,
     TransmissionInput, TransmissionParams, TransmissionReport, TransmissionState,

@@ -167,7 +167,7 @@ use bevy::prelude::*;
 use crate::geometry_lod::{Chain, ChainRef};
 use crate::view::{PlayerView, ViewError, ViewProfile};
 
-use super::forces::{material_link, phase_decompose};
+use super::contact::forces::{material_link, phase_decompose};
 use super::rig_geom::RigGeom;
 use super::side::{PerSide, Side};
 
@@ -1570,7 +1570,7 @@ mod tests {
         /// How far the near and far shoes stand from the belt origin, along the camera's own axis.
         const SPREAD_M: f32 = 2.0;
         /// The view's downward probe, and the sandbox's conform reach.
-        const CONFORM_M: f32 = crate::track::forces::PROBE_REACH;
+        const CONFORM_M: f32 = crate::track::contact::forces::PROBE_REACH;
         let rig = tiger_rig();
         let mut assets = Assets::<Mesh>::default();
         let template = fixture_template(&mut assets);

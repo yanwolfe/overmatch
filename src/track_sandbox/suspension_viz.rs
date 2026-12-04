@@ -307,7 +307,7 @@ fn draw_grip_columns(
     geom: &RigGeom,
     detail: GripDetail,
 ) {
-    let resolution = crate::track::forces::CONTACT_RESOLUTION;
+    let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
     let mut stations = resample(pts, polyline_len(pts) / resolution.stations as f32, 0.0);
     stations.truncate(resolution.stations);
     if stations.len() < 2 {
@@ -317,7 +317,8 @@ fn draw_grip_columns(
     let winding = loop_winding(pts);
     let face = geom.model.pin_to_outer;
 
-    let columns = crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side));
+    let columns =
+        crate::track::contact::forces::LateralColumns::from(geom.grip_column_offsets(side));
     for (ci, &(offset, _share)) in columns.samples().iter().enumerate() {
         let x = geom.side_plane_x(side) + offset;
         let color = if ci == 1 { YELLOW } else { MAGENTA };

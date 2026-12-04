@@ -36,7 +36,7 @@ use crate::firecontrol::RangeTable;
 use crate::shooting::RecoilParams;
 use crate::spec::{ComponentSpec, TankSpec, Trigger, ViewKind, VolumeSpec, WeaponSpec};
 use crate::substances::Matter;
-use crate::track::bump_stop::TrackColliders;
+use crate::track::contact::bump_stop::TrackColliders;
 use crate::track::driver::DriverSense;
 use crate::track::sim::{DriveSignal, EngineRpm, TankTransmission, TrackGripElements};
 use crate::track::transmission::TransmissionParams;
@@ -318,7 +318,7 @@ impl TankTemplate {
 
         let params = &*blueprint.transmission;
         let transmission = TankTransmission::from_spec(params);
-        let resolution = crate::track::forces::CONTACT_RESOLUTION;
+        let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
         let authority = AuthorityState {
             grip: TrackGripElements::for_links(resolution.stations, resolution.lateral_points),
             transmission,

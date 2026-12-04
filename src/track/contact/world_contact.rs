@@ -5,8 +5,8 @@
 //! surfaces refine their sampled profiles where the normal turns.
 
 use super::forces::{ForceParams, GripParams, profile_resultant, rigid_rolling_resistance};
-use super::oracle::{ContactOracle, DepthOracle, TerrainContact, TerrainOracle};
 use super::rubble::{RubbleBodies, Slab, SlabOverlap};
+use crate::track::oracle::{ContactOracle, DepthOracle, TerrainContact, TerrainOracle};
 use bevy::prelude::*;
 
 mod admission;
@@ -209,7 +209,7 @@ impl SupportPatch {
 
 /// Resolution: surface quadrature stops below half the field's rounding radius. It confines
 /// a curved lip's normal to its pressure share instead of rotating a whole link's load.
-const SURFACE_PATCH_LENGTH_M: f32 = super::oracle::FIELD_ROUNDING / 2.0;
+const SURFACE_PATCH_LENGTH_M: f32 = crate::track::oracle::FIELD_ROUNDING / 2.0;
 /// Resolution: squared unit-normal difference; below this the support direction error is
 /// under about 0.6 degrees (DERIVED sqrt(1e-4) radians), avoiding subdivision of planar ground.
 const SURFACE_NORMAL_ERROR_SQ: f32 = 1e-4;

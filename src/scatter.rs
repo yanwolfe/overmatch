@@ -516,11 +516,11 @@ mod tests {
     /// of the soil below it. Testing only Avian's coefficient would miss FieldSurface exclusion.
     #[test]
     fn a_graybox_belt_contact_reads_its_substance_instead_of_underlying_soil() {
-        use crate::track::forces::{
+        use crate::track::contact::forces::{
             ForceParams, GripElements, GripParams, SideInput, SideState, TravelField, contact_side,
             rigid_rolling_resistance, rolling_reference_kpa,
         };
-        use crate::track::rubble::{PieceData, RubbleBodies, RubbleQuery};
+        use crate::track::contact::rubble::{PieceData, RubbleBodies, RubbleQuery};
         use bevy::ecs::system::RunSystemOnce;
         use bevy::math::Affine3A;
         let manifest = construction_fixture_manifest();
@@ -582,7 +582,7 @@ mod tests {
                     support_stiffness_per_m: 2.0e6,
                     support_damping_per_m: 1.0e5,
                     engage_depth: 0.002,
-                    probe_reach: crate::track::forces::PROBE_REACH,
+                    probe_reach: crate::track::contact::forces::PROBE_REACH,
                     grip: Some(GripParams {
                         track,
                         nominal_pressure_kpa: rolling_reference_kpa(),

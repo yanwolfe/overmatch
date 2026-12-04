@@ -21,7 +21,7 @@
 use bevy::math::{Vec2, Vec3};
 
 use super::forces::{ForceParams, SideInput, SideState, TravelField, contact_side};
-use super::oracle::{ContactOracle, DepthOracle, TerrainContact};
+use crate::track::oracle::{ContactOracle, DepthOracle, TerrainContact};
 
 /// The free-travel profile knots for a rest circle set in the rig convention
 /// (`circles[0]` = drive sprocket, middle = sprung road wheels, last = idler): 0 at the
@@ -177,8 +177,8 @@ pub(crate) fn calibrate(
         area.is_finite() && area > 0.0,
         "the rest pose must intrude into its own droop envelope"
     );
-    let mass = weight_n / super::derive::G;
-    let c_total = super::derive::damping_coefficient(mass, ride_frequency, damping_ratio);
+    let mass = weight_n / crate::track::derive::G;
+    let c_total = crate::track::derive::damping_coefficient(mass, ride_frequency, damping_ratio);
     EnvelopeCalibration {
         free_travel,
         stiffness_per_m: weight_n / area,

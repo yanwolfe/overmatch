@@ -20,21 +20,21 @@ use bevy::ecs::entity::Entity;
 use bevy::math::{Affine3A, Mat3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-#[cfg(test)]
-use super::oracle::ContactOracle;
-#[cfg(test)]
-use super::oracle::DepthOracle;
-#[cfg(test)]
-use super::oracle::TerrainContact;
-use super::oracle::TerrainOracle;
 use super::rubble::{RubbleBodies, Slab};
 #[cfg(test)]
 use super::world_contact::surface_under;
 use super::world_contact::{PatchQuery, patches, sample};
+#[cfg(test)]
+use crate::track::oracle::ContactOracle;
+#[cfg(test)]
+use crate::track::oracle::DepthOracle;
+#[cfg(test)]
+use crate::track::oracle::TerrainContact;
+use crate::track::oracle::TerrainOracle;
 
-use super::route::{polyline_len, resample_loop};
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::{ContactInputProbe, ElementOutputProbe};
+use crate::track::route::{polyline_len, resample_loop};
 
 /// Effective bristle constitutive data, admitted before contact construction.
 /// The measurement history lives in ADR-0026, the shear-length floor in architecture section 5a.
@@ -51,7 +51,7 @@ fn grip_law() -> &'static GripLaw {
         const PATH: &str = "assets/driving/grip.ron";
         let data: GripLaw = crate::provenance::from_shipped_str(
             PATH,
-            include_str!("../../assets/driving/grip.ron"),
+            include_str!("../../../assets/driving/grip.ron"),
         )
         .unwrap_or_else(|error| panic!("{error}"));
         assert!(
@@ -165,7 +165,7 @@ impl GripParams {
         Self {
             track: spec.track.friction(),
             nominal_pressure_kpa,
-            side_weight: spec.mass * super::derive::G / 2.0,
+            side_weight: spec.mass * crate::track::derive::G / 2.0,
             hull_coupling,
         }
     }
@@ -196,11 +196,11 @@ impl GripParams {
     /// do not. The floor per unit grip is logged at load. What it does at the owner's step is
     /// MEASURED in `.agents/scratch/belt-32hz-measure-2026-12-01.md`.
     pub(crate) fn step_shear_on(&self, dt: f32, recipient_mobility: f32) -> f32 {
-        let hull_mass = 2.0 * self.side_weight / super::derive::G;
+        let hull_mass = 2.0 * self.side_weight / crate::track::derive::G;
         let kappa = self.hull_coupling + hull_mass * recipient_mobility;
         let zeta = GRIP_ELEMENT_DAMPING_RATIO;
         let x = (1.0 / (2.0 * zeta * kappa)).min(-zeta + (zeta * zeta + 2.0 / kappa).sqrt());
-        super::derive::G * (dt / x).powi(2)
+        crate::track::derive::G * (dt / x).powi(2)
     }
 
     /// The coefficient the belt slides at on a surface carrying `surface`: the one pair rule
@@ -511,7 +511,7 @@ pub struct ForceApp {
     pub force: Vec3,
     pub point: Vec3,
     /// The collider the contact presses on, `None` for the terrain field. What the collider's
-    /// body takes back is its whole opposite (`track::rubble::reactions`).
+    /// body takes back is its whole opposite (`track::contact::rubble::reactions`).
     pub collider: Option<Entity>,
 }
 
@@ -1334,7 +1334,8 @@ fn update_grip_elements(
         // The damping partner, normalized per unit budget: σ1 = 2ζ√(σ0·m) with the element's
         // stiffness σ0 = μN/K and mass share m = N/g, at the LuGre-canonical ζ and this
         // contact's equivalent capacity/load coefficient μ.
-        let d_coef = 2.0 * GRIP_ELEMENT_DAMPING_RATIO / (shear_m * c.mu * super::derive::G).sqrt();
+        let d_coef =
+            2.0 * GRIP_ELEMENT_DAMPING_RATIO / (shear_m * c.mu * crate::track::derive::G).sqrt();
         let mut g = (j1 / shear_m).clamp_length_max(1.0) + sdot * d_coef;
         let g_len = g.length();
         // `pull` is ∂(g·long)/∂g through the cap; the slope carries it back through
@@ -2210,7 +2211,7 @@ mod tests {
                     affine,
                     DT,
                     &params,
-                    &crate::track::envelope::FlatRest,
+                    &crate::track::contact::envelope::FlatRest,
                     &RubbleBodies::default(),
                     |_| Vec3::new(0.0, 0.0, -speed),
                     &mut elems,
@@ -2224,7 +2225,7 @@ mod tests {
                     affine,
                     DT,
                     &params,
-                    &crate::track::envelope::FlatRest,
+                    &crate::track::contact::envelope::FlatRest,
                     &RubbleBodies::default(),
                     |_| Vec3::ZERO,
                     &mut GripElements::for_stations(input.count, 3),
@@ -2843,7 +2844,7 @@ mod tests {
                 };
                 if tick == 0 {
                     mass = report.contacts.iter().map(|c| c.load_elastic).sum::<f32>()
-                        / super::super::derive::G;
+                        / crate::track::derive::G;
                 }
                 let force: f32 = report
                     .contacts
@@ -2889,7 +2890,7 @@ mod tests {
     /// Drivers rely on zero plastic drift under the support solver's half-tick-rate wobble.
     #[test]
     fn ground_holding_force_survives_32_hz_dither() {
-        let k = super::super::drive_fixture::ground().shear_length_m;
+        let k = crate::track::drive_fixture::ground().shear_length_m;
         let initial = Vec3::X * k * grip_law().breakaway_share.value / 2.0;
         let mut state = initial;
         // FIXTURE: 1 mm/s alternating slip at the simulation step for 60 s.
@@ -2912,7 +2913,7 @@ mod tests {
     /// The monotonic knee may change with its owned breakaway share; linear force readout stays.
     #[test]
     fn ground_loading_is_elastic_before_breakaway_and_bounded_after() {
-        let k = super::super::drive_fixture::ground().shear_length_m;
+        let k = crate::track::drive_fixture::ground().shear_length_m;
         let mut state = Vec3::ZERO;
         for quarter in 1..=8 {
             for _ in 0..1024 {
@@ -3097,23 +3098,23 @@ mod tests {
                         &mut elements,
                     );
                     let normal: f32 = first.contacts.iter().map(|c| c.load_elastic).sum();
-                    let mass = normal / (super::super::derive::G * angle.cos());
+                    let mass = normal / (crate::track::derive::G * angle.cos());
                     let width = TEST_COLUMNS[2].0 - TEST_COLUMNS[0].0;
                     let length = 2.0; // Fixture bottom run.
                     let grip = params.grip.as_mut().unwrap();
-                    grip.side_weight = mass * super::super::derive::G;
+                    grip.side_weight = mass * crate::track::derive::G;
                     grip.nominal_pressure_kpa =
                         2.0 * grip.side_weight / (2.0 * width * length) / 1000.0;
                     let shear = oracle
                         .ground
                         .shear_length_m
                         .max(ground.grip.value * grip.step_shear_per_grip_m(dt));
-                    let pull = mass * super::super::derive::G * angle.sin();
+                    let pull = mass * crate::track::derive::G * angle.sin();
                     let capacity = ground.grip.value * normal;
                     assert_eq!(pull > capacity, sign > 0.0);
                     // Fixture: nonzero entry energy mu*m*g*K/32 exercises arrest before parking.
                     let (mut velocity, mut distance, mut late_distance) = (
-                        0.25 * (ground.grip.value * super::super::derive::G * shear).sqrt(),
+                        0.25 * (ground.grip.value * crate::track::derive::G * shear).sqrt(),
                         0.0_f32,
                         0.0_f32,
                     );
@@ -3368,7 +3369,7 @@ mod tests {
                 travel: TravelField { knots: &PAD_TRAVEL },
             };
             let mut elements = GripElements::for_stations(input.count, 3);
-            let kick = 0.1 * (mu * super::super::derive::G * shear).sqrt();
+            let kick = 0.1 * (mu * crate::track::derive::G * shear).sqrt();
             let (mut velocity, mut mass, mut history) = (kick, 0.0, Vec::new());
             for tick in 0..crate::sim_tick::seconds(1) {
                 let report = contact_side(
@@ -3384,7 +3385,7 @@ mod tests {
                 );
                 if tick == 0 {
                     mass = report.contacts.iter().map(|c| c.load_elastic).sum::<f32>()
-                        / super::super::derive::G;
+                        / crate::track::derive::G;
                 }
                 let force: f32 = report.contacts.iter().map(|c| c.tangential_force().x).sum();
                 velocity += coupling * force / mass * dt;

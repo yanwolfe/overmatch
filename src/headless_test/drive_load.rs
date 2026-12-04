@@ -26,7 +26,7 @@ pub(crate) fn coast_equilibrium(
     let rolling_load = weight * rolling * angle.cos();
     let coulomb = k * anchor * base;
     let slope = anchor * (1.0 - base) * k * k / mid;
-    let fade = crate::track::forces::ROLLING_FADE_SPEED;
+    let fade = crate::track::contact::forces::ROLLING_FADE_SPEED;
     let full_root = (grade - coulomb - rolling_load) / slope;
     let speed = if full_root >= fade {
         full_root

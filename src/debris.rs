@@ -263,7 +263,7 @@ fn wake_on_static_moved(
     let notes = &*moved;
     changed.par_iter().for_each(|(collider, of)| {
         // A collider with no body is static to the solver, and the belt's sampling reads it as
-        // one (`track::rubble::RubbleQuery`); a moving body's colliders move with it.
+        // one (`track::contact::rubble::RubbleQuery`); a moving body's colliders move with it.
         if of.is_none_or(|of| bodies.get(of.body).is_ok_and(RigidBody::is_static)) {
             commands.command_scope(|mut commands| carried.wake(collider, &mut commands));
             notes.scope(|notes| notes.push(collider));

@@ -66,7 +66,7 @@ fn assert_tank_state_at_add(
     // The REV-14 fixed-size invariant at its source: every Tank is born with element slabs
     // pre-sized for force stations × lateral columns — never an empty vector awaiting a first-tick resize.
     let elements = elements.expect("TrackGripElements must exist in the same insertion as Tank");
-    let resolution = crate::track::forces::CONTACT_RESOLUTION;
+    let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
     let expected = resolution.stations * resolution.lateral_points;
     for side in &elements.sides {
         assert_eq!(
@@ -956,8 +956,9 @@ fn full_throttle_reaches_and_holds_the_governed_top_speed() {
         .contact();
     let road = crate::ground_field::ContactGround {
         // Fixture: invert the pressure law to make this governor witness lossless.
-        rolling_resistance: crate::track::forces::rigid_rolling_resistance()
-            * (1.0 - crate::track::forces::rolling_reference_kpa() / nominal_pressure(&app)),
+        rolling_resistance: crate::track::contact::forces::rigid_rolling_resistance()
+            * (1.0
+                - crate::track::contact::forces::rolling_reference_kpa() / nominal_pressure(&app)),
         ..base
     };
     {
@@ -1218,7 +1219,7 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
     // Premise: on flat ground no solver contact loads a belt face, so each pass's capacity, which
     // reads the step before it, is the sampled sum alone.
     let hard = |app: &mut App| {
-        use crate::track::stop_contacts::{BeltFace, by_owner, reactions};
+        use crate::track::contact::stop_contacts::{BeltFace, by_owner, reactions};
         use bevy::ecs::system::RunSystemOnce;
         app.world_mut()
             .run_system_once(
@@ -1915,7 +1916,9 @@ fn contact_law_forward_step_trace() {
             .into_iter()
             .map(|side| gear.station_pitch(side))
             .fold(0.0, f32::max);
-        let law = app.world().resource::<crate::track::forces::SupportLaw>();
+        let law = app
+            .world()
+            .resource::<crate::track::contact::forces::SupportLaw>();
         law.damping_per_m * share * pitch
     };
     let mut max_damping_excess = 0.0_f32;
@@ -1988,7 +1991,7 @@ fn lowest_bump_stop_y(app: &mut App, tank: Entity) -> f32 {
         world.get::<Rotation>(tank).expect("tank has a rotation").0,
     );
     world
-        .query_filtered::<(&Collider, &ChildOf), With<crate::track::bump_stop::BumpStop>>()
+        .query_filtered::<(&Collider, &ChildOf), With<crate::track::contact::bump_stop::BumpStop>>()
         .iter(world)
         .filter(|(_, parent)| parent.parent() == tank)
         .flat_map(|(collider, _)| {
@@ -2011,7 +2014,7 @@ fn lowest_bump_stop_y(app: &mut App, tank: Entity) -> f32 {
 #[test]
 fn a_tank_too_soft_for_its_springs_rests_on_its_bump_stops() {
     use crate::contact_transfer::{ContactTransfers, StructureBody};
-    use crate::track::bump_stop::BumpStop;
+    use crate::track::contact::bump_stop::BumpStop;
     use avian3d::prelude::{Collider, LinearVelocity, Position, RigidBody, Sleeping};
 
     let (mut app, tank) = booted_offline_sim();
@@ -2033,7 +2036,7 @@ fn a_tank_too_soft_for_its_springs_rests_on_its_bump_stops() {
     let plates = {
         let world = app.world_mut();
         world
-            .query_filtered::<(Entity, &ChildOf), With<crate::track::bump_stop::SidePlate>>()
+            .query_filtered::<(Entity, &ChildOf), With<crate::track::contact::bump_stop::SidePlate>>()
             .iter(world)
             .filter(|(_, parent)| parent.parent() == tank)
             .count()
@@ -2145,9 +2148,9 @@ fn a_tank_too_soft_for_its_springs_rests_on_its_bump_stops() {
 #[test]
 fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
     use crate::contact_transfer::ContactTransfers;
+    use crate::track::contact::soft_run::SoftRun;
     use crate::track::side::Side;
     use crate::track::sim::TrackContacts;
-    use crate::track::soft_run::SoftRun;
     use avian3d::prelude::{
         AngularInertia, CenterOfMass, Collider, LinearVelocity, Mass, NoAutoAngularInertia,
         NoAutoCenterOfMass, NoAutoMass, Position, RigidBody, Rotation,
@@ -3752,13 +3755,13 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
                 other => panic!("a scatter proxy of {other:?}"),
             }
         } else if world
-            .get::<crate::track::bump_stop::BumpStop>(collider)
+            .get::<crate::track::contact::bump_stop::BumpStop>(collider)
             .is_some()
             || world
-                .get::<crate::track::bump_stop::SidePlate>(collider)
+                .get::<crate::track::contact::bump_stop::SidePlate>(collider)
                 .is_some()
             || world
-                .get::<crate::track::soft_run::SoftRun>(collider)
+                .get::<crate::track::contact::soft_run::SoftRun>(collider)
                 .is_some()
         {
             registry.contact_friction(&spec.track.substance).unwrap()

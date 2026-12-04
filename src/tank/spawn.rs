@@ -6,7 +6,7 @@ use super::servo::StreamedServoPose;
 use super::template::TankTemplate;
 use super::view::bind_tank_view;
 use crate::spec::{TankSpec, TankSpecHandle};
-use crate::track::bump_stop::{spawn_replica_track_colliders, spawn_track_colliders};
+use crate::track::contact::bump_stop::{spawn_replica_track_colliders, spawn_track_colliders};
 
 /// Presentation handles. Loading may gate admission or view attachment, never simulation data.
 ///

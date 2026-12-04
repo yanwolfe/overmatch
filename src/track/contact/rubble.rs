@@ -1,5 +1,5 @@
 //! Constructions and rubble under the running gear, in the game's tank driving physics (game state
-//! only). The terrain field ([`super::oracle::BlockField`]) is the heightmap and the authored
+//! only). The terrain field ([`crate::track::oracle::BlockField`]) is the heightmap and the authored
 //! blocks; a construction's elements and standing chunks and every loose piece are Avian colliders
 //! the field never holds. [`RubbleBodies`] snapshots the nearby solids the belt bears on, loose
 //! pieces excluded, shared by every driving source, and the belt's sampled support reads each
@@ -20,7 +20,7 @@
 //!   `.agents/docs/design/track-model/track-contact.md`, "The boundary, one rule").
 //!
 //! - **What the belt bears on** ([`RubbleQuery::supports`]): solid, layer-compatible colliders,
-//!   except loose pieces and [`super::terrain::FieldSurface`] geometry already represented by the
+//!   except loose pieces and [`crate::track::terrain::FieldSurface`] geometry already represented by the
 //!   field. Callers exclude self-support by identity ([`RubbleBodies::select_source`]).
 //! - **The footprint check**: a link's slab ([`Slab`]) is the volume its field probes sweep, made
 //!   solid across the true shoe width. Six support points reject separated shapes; the convex
@@ -60,9 +60,9 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
 
-use super::terrain::FieldSurface;
 use crate::contact_transfer::{ContactTransfers, StagedForce, StructureBody};
 use crate::cost::stages::{Stage, Stages, Work};
+use crate::track::terrain::FieldSurface;
 
 use super::forces::BeltContact;
 
@@ -675,7 +675,7 @@ mod tests {
     use crate::Layer;
     use crate::construction::breakage::ChunkCollider;
     use crate::substances::contact_friction;
-    use crate::track::forces::{
+    use crate::track::contact::forces::{
         ForceParams, GripElements, GripParams, SideInput, SideReport, SideState, TravelField,
         contact_side,
     };
@@ -1414,7 +1414,7 @@ mod tests {
         let row = 0.3;
         let mut app = physics();
         let size = Vec3::new(0.4, 0.1, 2.4);
-        let hull_mass = 2.0 * pad_grip(track).side_weight / super::super::derive::G;
+        let hull_mass = 2.0 * pad_grip(track).side_weight / crate::track::derive::G;
         app.world_mut().spawn((
             Position(Vec3::new(0.0, 0.05, 0.0)),
             Rotation::default(),
@@ -1513,7 +1513,7 @@ mod tests {
             support_stiffness_per_m: 2.0e6,
             support_damping_per_m: 1.0e5,
             engage_depth: 0.002,
-            probe_reach: crate::track::forces::PROBE_REACH,
+            probe_reach: crate::track::contact::forces::PROBE_REACH,
 
             grip: Some(grip),
         };
@@ -1771,7 +1771,7 @@ mod tests {
     /// half height and I = m(w² + t²)/12 its roll moment, DERIVED from the box.
     #[test]
     fn grip_on_a_free_body_settles_without_half_rate_ringing() {
-        use super::super::derive::G;
+        use crate::track::derive::G;
         let (width, thickness) = (4.0, 0.4);
         let at_rest = pad_pass(
             &ground(),

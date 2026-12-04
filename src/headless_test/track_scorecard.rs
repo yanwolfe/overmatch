@@ -39,7 +39,7 @@ use crate::Layer;
 use crate::contact_transfer::ContactTransfer;
 use crate::ground_field::{ContactGround, GroundField};
 use crate::terrain_grid::{HeightGrid, TerrainExtent};
-use crate::track::bump_stop::{BumpStop, SidePlate};
+use crate::track::contact::bump_stop::{BumpStop, SidePlate};
 use crate::track::rig_geom::RigGeom;
 use crate::track::side::Side;
 use crate::track::sim::TrackContacts;
@@ -596,8 +596,10 @@ impl Bed {
     }
 
     /// Solver friction readout grouped by side, using the shipped face binding and transfer reader.
-    fn hard_reactions(&mut self) -> [Option<crate::track::stop_contacts::HardReaction>; 2] {
-        use crate::track::stop_contacts::{BeltFace, by_owner, reactions};
+    fn hard_reactions(
+        &mut self,
+    ) -> [Option<crate::track::contact::stop_contacts::HardReaction>; 2] {
+        use crate::track::contact::stop_contacts::{BeltFace, by_owner, reactions};
         use bevy::ecs::system::RunSystemOnce;
         let tank = self.tank;
         self.app
@@ -714,7 +716,7 @@ impl Bed {
     fn role(&self, collider: Entity) -> String {
         let world = self.app.world();
         if world
-            .get::<crate::track::soft_run::SoftRun>(collider)
+            .get::<crate::track::contact::soft_run::SoftRun>(collider)
             .is_some()
         {
             return "soft run".to_owned();
@@ -973,7 +975,7 @@ fn slope_per_second(values: &[f32]) -> f32 {
 ///   excess `g sin θ − C(θ)`, and the hull moves downhill over the window. That holds where the
 ///   bound is positive. Where it is not, the slope lies in the band between the hold limit and
 ///   that limit plus rolling resistance: the law gives no rolling resistance at rest, and its fade
-///   admits a steady creep there ([`crate::track::forces::ROLLING_FADE_SPEED`], DERIVED), a band
+///   admits a steady creep there ([`crate::track::contact::forces::ROLLING_FADE_SPEED`], DERIVED), a band
 ///   awaiting the owner's decision. A bound that is not positive admits hold, creep and stop
 ///   alike, so such a row has no verdict.
 fn slope_hold(card: &mut Card) {
@@ -1981,7 +1983,7 @@ fn accumulate_work(bed: &Bed, work: &mut std::collections::BTreeMap<String, f64>
         .iter()
         .map(Vec::len)
         .sum::<usize>() as f64;
-    // DERIVED from `track::forces::emit_contact_forces`: a support and a tangent application per
+    // DERIVED from `track::contact::forces::emit_contact_forces`: a support and a tangent application per
     // contact.
     for (name, count) in [
         ("belt_contacts", belt_contacts),
@@ -2811,8 +2813,8 @@ fn a_creeping_tank_on_loose_pieces_never_sleeps_under_its_command() {
 /// Fixture: the slab, `d`, the cuts and the roll.
 #[test]
 fn every_stretch_of_a_run_on_loose_pieces_carries_the_running_gears_law_once() {
-    use crate::track::forces::SupportLaw;
-    use crate::track::soft_run::SoftRun;
+    use crate::track::contact::forces::SupportLaw;
+    use crate::track::contact::soft_run::SoftRun;
     let (top, d) = (0.4, 0.05);
     let roll = Quat::from_rotation_z(1.0_f32.to_radians());
     // Pieces by their `(x0, x1, z0, z1)` bounds (m), and the hull's rotation; per run, as
@@ -2828,7 +2830,11 @@ fn every_stretch_of_a_run_on_loose_pieces_carries_the_running_gears_law_once() {
         bed.tick(0.0, 0.0);
         let world = bed.app.world_mut();
         let runs: Vec<(Side, Entity, SoftRun)> = world
-            .query::<(Entity, &crate::track::stop_contacts::BeltFace, &SoftRun)>()
+            .query::<(
+                Entity,
+                &crate::track::contact::stop_contacts::BeltFace,
+                &SoftRun,
+            )>()
             .iter(world)
             .map(|(run, face, soft)| (face.side, run, soft.clone()))
             .collect();
@@ -2949,7 +2955,7 @@ fn every_stretch_of_a_run_on_loose_pieces_carries_the_running_gears_law_once() {
 /// outward from the hull along the left side: the inboard slice's exposed face is its least `u`,
 /// the outboard's its greatest. Read from their colliders.
 fn left_slices(bed: &mut Bed) -> [(Entity, (f32, f32)); 2] {
-    use crate::track::stop_contacts::BeltFace;
+    use crate::track::contact::stop_contacts::BeltFace;
     let (tank, sign) = (bed.tank, Side::Left.sign());
     let world = bed.app.world_mut();
     let mut slices: Vec<_> = world
@@ -3002,8 +3008,8 @@ fn risen_past(bed: &Bed, depth: f32) -> bool {
 /// A solver row with normal force on one of `slices` stands in its vacated band: the band the
 /// hook read in this tick's step (`sim::TrackRise`), at `hull`, the pose the step began from.
 fn bears_in_band(bed: &Bed, hull: &Hull, slices: &[Entity]) -> bool {
+    use crate::track::contact::stop_contacts::BeltFace;
     use crate::track::sim::TrackRise;
-    use crate::track::stop_contacts::BeltFace;
     let world = bed.app.world();
     let rise = world.get::<TrackRise>(bed.tank).expect("a driving tank");
     let (band, points) = (&rise.0[Side::Left.index()], bed.solver_points());
@@ -3182,8 +3188,8 @@ fn no_side_slice_bears_a_row_in_its_vacated_band() {
 /// a pass ordered after the step, or one skipped for an awake tank.
 #[test]
 fn a_vacated_band_is_read_stale_only_in_the_step_that_wakes_its_tank() {
+    use crate::track::contact::stop_contacts::BeltFace;
     use crate::track::sim::TrackRise;
-    use crate::track::stop_contacts::BeltFace;
     /// How the resting tank learns its block went. Past the index, the index forgets the tank, as
     /// when the pass it rested under clipped the block's damped load to zero: the going wakes
     /// nothing, and the tank rests half a second first.
@@ -3656,7 +3662,7 @@ fn count_belt_cost_points(
     mut count: ResMut<BeltCostPoints>,
     graph: Res<avian3d::dynamics::solver::constraint_graph::ConstraintGraph>,
     contacts: Res<avian3d::prelude::ContactGraph>,
-    faces: Query<(), With<crate::track::stop_contacts::BeltFace>>,
+    faces: Query<(), With<crate::track::contact::stop_contacts::BeltFace>>,
 ) {
     for row in graph.colors.iter().flat_map(|c| &c.contact_constraints) {
         let (_, pair) = contacts

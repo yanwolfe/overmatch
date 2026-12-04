@@ -7,10 +7,10 @@ fn inertia_per_slope() -> f32 {
     crate::sim_tick::SIM_STEP.solver_dt() / RPM_TO_RAD
 }
 
+use super::super::contact::forces;
 use super::super::drive::DriveAxes;
 use super::super::drive_fixture::{step, *};
 use super::super::driver::Sensed;
-use super::super::forces;
 use super::*;
 
 /// Crank plus belt kinetic energy, J.

@@ -15,8 +15,8 @@
 //!   authored course geometry in fixture worlds.
 //!
 //! Standing solids outside TerrainMap (grayboxes, standing construction) are Avian colliders that
-//! [`super::rubble::RubbleBodies`] snapshots for the sampled support, beside this field. Loose
-//! pieces meet the soft run (`super::soft_run`); the view's belt reads their drawn hulls through
+//! [`super::contact::rubble::RubbleBodies`] snapshots for the sampled support, beside this field. Loose
+//! pieces meet the soft run (`super::contact::soft_run`); the view's belt reads their drawn hulls through
 //! [`HullField`].
 
 use bevy::math::{Dir3, Mat3, Quat, Vec2, Vec3};
@@ -83,7 +83,7 @@ impl TerrainContact {
 /// belong to the struck surface at the hit, never to differences between neighbouring rays.
 pub trait ContactOracle {
     /// The ground under world point `point` (its XZ): what the track law's grip and rolling
-    /// resistance read per terrain contact (`track::forces::contact_side`). `None` is an oracle
+    /// resistance read per terrain contact (`track::contact::forces::contact_side`). `None` is an oracle
     /// that states no ground: production accepts it only for support-only calibration; a
     /// force-bearing production contact refuses it. Inline tests retain an explicit
     /// calibration grip coefficient when no ground is supplied.

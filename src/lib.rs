@@ -629,7 +629,7 @@ pub(crate) enum Layer {
     /// Track side faces: physical contacts with bodies and structures, never terrain or a loose
     /// piece.
     TrackSide,
-    /// The belts' soft runs (`track::soft_run`), meeting only loose pieces (`Debris`).
+    /// The belts' soft runs (`track::contact::soft_run`), meeting only loose pieces (`Debris`).
     TrackBelt,
 }
 
@@ -910,7 +910,7 @@ impl Plugin for NetClientPlugin {
 /// (`.agents/scratch/perf-2026-10-29/bookkeeping-diagnosis.md`).
 pub(crate) fn offline_physics() -> bevy::app::PluginGroupBuilder {
     PhysicsPlugins::default()
-        .with_collision_hooks::<track::stop_contacts::WorldContacts<'static, 'static>>()
+        .with_collision_hooks::<track::contact::stop_contacts::WorldContacts<'static, 'static>>()
         .build()
         .add(net::physics::extensions)
 }

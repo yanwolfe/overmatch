@@ -271,7 +271,7 @@ impl GroundTypes {
                     ground.rolling_resistance.value,
                     ground.rolling_resistance.value.is_finite()
                         && ground.rolling_resistance.value
-                            >= crate::track::forces::rigid_rolling_resistance(),
+                            >= crate::track::contact::forces::rigid_rolling_resistance(),
                     "a finite coefficient at least grip.ron rigid_rolling_resistance; correct the reference-pressure coast-down fact",
                 ),
                 (
@@ -441,7 +441,7 @@ mod tests {
     /// Fixture placeholders stand for no ground; rolling reads the shared hard datum so a new
     /// measurement cannot invalidate an otherwise valid fixture.
     fn table_text(base: &str) -> String {
-        let hard = crate::track::forces::rigid_rolling_resistance();
+        let hard = crate::track::contact::forces::rigid_rolling_resistance();
         let block = format!(
             "grip: (0.5, Fixture(\"fixture\")), shear_length_m: (0.01, Fixture(\"fixture\")), \
                      print: (softness_mm_per_kpa: 0.5, depth_cap_mm: (50.0, Fixture(\"fixture\")), darkening: 0.2, \
@@ -548,7 +548,7 @@ mod tests {
         let dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3)), strike: (lifted: (0.5, \
                     Fixture(\"fixture\")), sparks: (false, Fixture(\"fixture\")))";
         let bare_dust = "dust: (erodibility: 0.5, colour_srgb: (0.5, 0.4, 0.3))";
-        let hard = crate::track::forces::rigid_rolling_resistance();
+        let hard = crate::track::contact::forces::rigid_rolling_resistance();
         let rolling = format!("rolling_resistance: ({hard}, Fixture(\"fixture\"))");
         let with_strike =
             |strike: &str| format!("{block}, {rolling}, {bare_dust}, strike: ({strike})");
@@ -683,7 +683,7 @@ mod tests {
                  Fixture(\"fixture\")))"
             )
         };
-        let hard = crate::track::forces::rigid_rolling_resistance();
+        let hard = crate::track::contact::forces::rigid_rolling_resistance();
         let below_hard = if hard > 0.0 { hard / 2.0 } else { -1.0 }.to_string();
         let hard = hard.to_string();
         let ok = [

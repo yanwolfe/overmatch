@@ -514,16 +514,17 @@ fn record_tick(
                 .filter(|side| !side.is_empty())
                 .count();
             // Resolution: 0.1 N omits solver-noise digits from the diagnostic row.
-            let side_sum = |f: fn(&crate::track::forces::BeltContact) -> f32| -> Vec<Value> {
-                track_contacts
-                    .0
-                    .iter()
-                    .map(|side| {
-                        let sum: f32 = side.iter().map(f).sum();
-                        num((sum * 10.0).round() / 10.0)
-                    })
-                    .collect()
-            };
+            let side_sum =
+                |f: fn(&crate::track::contact::forces::BeltContact) -> f32| -> Vec<Value> {
+                    track_contacts
+                        .0
+                        .iter()
+                        .map(|side| {
+                            let sum: f32 = side.iter().map(f).sum();
+                            num((sum * 10.0).round() / 10.0)
+                        })
+                        .collect()
+                };
             let loads = side_sum(|c| c.load_elastic);
             let loads_act = side_sum(|c| c.load);
 

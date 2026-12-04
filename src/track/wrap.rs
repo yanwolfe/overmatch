@@ -16,8 +16,8 @@
 
 use bevy::math::{Affine3A, Vec2, Vec3};
 
+use super::contact::forces::phase_decompose;
 use super::derive::G;
-use super::forces::phase_decompose;
 use super::oracle::DepthOracle;
 use super::route::{
     SagClip, external_tangent, max_admissible_depth, polyline_len, resample, resample_loop,
@@ -898,7 +898,7 @@ mod tests {
             count: rig.link_count,
             pitch: rig.pitch,
             face_offset: rig.model.pin_to_outer,
-            probe_reach: crate::track::forces::PROBE_REACH,
+            probe_reach: crate::track::contact::forces::PROBE_REACH,
             reference,
             sides: Side::ALL.map(|s| WrapSideInput {
                 circles,
@@ -1220,7 +1220,7 @@ mod tests {
             max_lift: tiger_spec().track.suspension.bump_stop,
             max_droop: rig.droop_travel(params).effective,
             lateral_spans: &[(-0.08, 0.08)],
-            probe_reach: crate::track::forces::PROBE_REACH,
+            probe_reach: crate::track::contact::forces::PROBE_REACH,
         }
     }
 

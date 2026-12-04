@@ -30,7 +30,7 @@ use crate::cost::stages::{Capture, Stage, Stages};
 use crate::construction::{Body, breakage::Piece};
 use crate::debris::{DebrisPiece, freeze::Frozen};
 use crate::tank::Tank;
-use crate::track::soft_run::SoftRun;
+use crate::track::contact::soft_run::SoftRun;
 
 /// Resolution: a pair whose normal impulse over the step is at most this does no work. DERIVED:
 /// the weight of 3.3 g over a 32 Hz tick, two orders under the lightest chunk of the shipped house

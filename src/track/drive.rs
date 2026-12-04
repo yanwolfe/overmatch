@@ -4,7 +4,7 @@
 //! commands everywhere (the harness enters through raw edges and tests the slew as part of the
 //! path, not around it).
 //!
-//! Deliberately NOT in [`super::forces`]: the force core is per-side physics; input feel
+//! Deliberately NOT in [`super::contact::forces`]: the force core is per-side physics; input feel
 //! (slew), differential mixing, and the side clamp are vehicle command policy — a separate
 //! seam, so testing one belt never requires understanding keyboard shaping.
 

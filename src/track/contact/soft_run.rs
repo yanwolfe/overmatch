@@ -46,11 +46,11 @@ use avian3d::prelude::{
 use bevy::prelude::*;
 
 use super::forces::SupportLaw;
-use super::rig_geom::RigGeom;
-use super::route::build_route;
-use super::side::Side;
 use super::stop_contacts::{Bearing, BeltFace};
 use crate::Layer;
+use crate::track::rig_geom::RigGeom;
+use crate::track::route::build_route;
+use crate::track::side::Side;
 
 /// One side's run as a tank kind's track shapes cache it (`bump_stop::TrackColliders`): its
 /// body-local collider, its moving face and its links.

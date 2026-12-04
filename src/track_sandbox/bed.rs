@@ -17,7 +17,7 @@ use crate::bake::TankBlueprint;
 use crate::construction::breakage::ChunkCollider;
 use crate::debris::DebrisPiece;
 use crate::headless_test::{BOOT_LEASE, finish_plugins, headless_shell, start_fixed_clock};
-use crate::track::bump_stop::{BumpStop, SidePlate};
+use crate::track::contact::bump_stop::{BumpStop, SidePlate};
 
 /// One hull collider's touch in one tick.
 struct Touch {
