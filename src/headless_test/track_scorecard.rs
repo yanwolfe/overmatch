@@ -974,8 +974,8 @@ fn slope_per_second(values: &[f32]) -> f32 {
 ///   bound is positive. Where it is not, the slope lies in the band between the hold limit and
 ///   that limit plus rolling resistance: the law gives no rolling resistance at rest, and its fade
 ///   admits a steady creep there ([`crate::track::forces::ROLLING_FADE_SPEED`], DERIVED), a band
-///   awaiting the owner's decision. Hold, creep and stop all read as the law allows, so such a
-///   row has no verdict.
+///   awaiting the owner's decision. A bound that is not positive admits hold, creep and stop
+///   alike, so such a row has no verdict.
 fn slope_hold(card: &mut Card) {
     let spec = shipped_spec();
     let tr = &spec.track.powertrain.transmission;
@@ -1088,7 +1088,7 @@ fn slope_hold(card: &mut Card) {
                Above: passes iff mean_accel reaches the law's bound (the static excess less \
                the ground's motion resistance at the tank's nominal pressure) less the \
                precision, 1 % of the static excess, and the hull moves downhill over the \
-               window. Where that bound is not positive, the law allows hold, creep and stop \
+               window. Where that bound is not positive, it admits hold, creep and stop \
                alike, so the row has no verdict (pass null). Spring-back \
                is the downhill travel over the first 2 s; creep distance the travel after it; \
                creep and peak speed are over the window. All four are observations."

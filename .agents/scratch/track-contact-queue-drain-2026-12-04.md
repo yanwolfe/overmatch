@@ -34,19 +34,30 @@ excess less rolling resistance. Where that bound is positive, `slope_hold` in
 `src/headless_test/track_scorecard.rs` demands that the acceleration reaches it and that the hull
 travels downhill over the window.
 
-Where the bound is not positive (sand: -0.58139 m/s², DERIVED), the slope lies in the band between
-the hold limit and that limit plus rolling resistance:
+Where the bound is not positive, the slope lies in the band between the hold limit and that limit
+plus rolling resistance:
 - The law gives no rolling resistance at rest (`forces::rolling_resistance` is zero there).
 - Its fade admits a steady creep in that band (`ROLLING_FADE_SPEED`'s doc, DERIVED).
 - The band awaits the owner's decision.
 
-Hold, creep and stop all read as the law allows there, so such a row now has no verdict: it stays
-out of the line's pass and prints `pass` as null. The sand row's own reading is tracked as issue
-#424, "A hull on sand above its grip limit reads neither sliding nor creeping: asleep mid-creep?".
+A bound that is not positive admits hold, creep and stop alike, so such a row now has no verdict:
+it stays out of the line's pass and prints `pass` as null.
+
+On the lane's ground data, three above-limit rows lose their verdict, not one. Their bounds are
+dirt -0.1476, mud -1.3338 and sand -0.5814 m/s² (DERIVED, from the card). Line 1's above-limit
+check now rests on concrete, gravel and sandy loam.
+
+- Dirt and mud creep at about the speed `ROLLING_FADE_SPEED`'s doc derives,
+  `band·(tan θ − μ)/c_rr`. Dirt is derived at 185.1 mm/s and MEASURED at 185.07 mm/s. Mud is
+  derived at 42.7 mm/s and MEASURED at 42.69 mm/s. Both are derived from the card's limits,
+  slopes and bounds.
+- Only sand departs. It is derived at 122.1 mm/s but reads a mean of 105.55 mm/s with no travel
+  over the window. That reading is tracked as issue #424, "A hull on sand above its grip limit
+  reads neither sliding nor creeping: asleep mid-creep?".
 
 - **Tests:** none added or removed. The scorecard line's pass rule changed.
-- **Moved:** line 1 went from FAIL to PASS. The sand above-limit row's `pass` reads null. Its
-  measured values are the same.
+- **Moved:** line 1 went from FAIL to PASS. The dirt, mud and sand above-limit rows' `pass`
+  reads null. Their measured values are the same.
 
 ### driving-20: closed
 
@@ -262,7 +273,7 @@ above-limit creep speed went from 2491.9116 to 2491.9070 mm/s.
 
 | line | result |
 |---|---|
-| 1 | PASS (was FAIL; driving-19). The sand above-limit row prints `pass` null (#424). |
+| 1 | PASS (was FAIL; driving-19). The dirt, mud and sand above-limit rows print `pass` null; the above-limit check rests on concrete, gravel and sandy loam (sand's reading: #424). |
 | 7 | PASS |
 | 8 | FAIL (was PASS; driving-20). The 0.6-throttle pile case has 0 rest ticks and null ratios (#409). |
 
