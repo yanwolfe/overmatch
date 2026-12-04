@@ -81,25 +81,28 @@ fn optional_seconds<'de, D: serde::Deserializer<'de>>(
 fn fire_spacing<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<std::num::NonZeroU32, D::Error> {
-    std::num::NonZeroU32::new(seconds(deserializer)?).ok_or_else(|| {
-        serde::de::Error::custom("Every spacing must be positive; use EveryTick or Off")
-    })
+    std::num::NonZeroU32::new(seconds(deserializer)?)
+        .filter(|ticks| ticks.get() >= 2)
+        .ok_or_else(|| {
+            serde::de::Error::custom(
+                "fire_interval: an Every spacing is two ticks or more; EveryTick clicks at each readiness",
+            )
+        })
 }
 
-/// Primary-click demand: poll readiness each tick, space clicks in seconds, or stay off.
+/// Primary-click demand: poll readiness each tick, or space clicks in seconds, two ticks or more
+/// apart. A primary that never clicks is `Fire(primary: false)`.
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
 pub(crate) enum FireInterval {
     EveryTick,
     Every(#[serde(deserialize_with = "fire_spacing")] std::num::NonZeroU32),
-    Off,
 }
 
 impl FireInterval {
-    fn ticks(self) -> Option<u32> {
+    fn ticks(self) -> u32 {
         match self {
-            Self::EveryTick => Some(1),
-            Self::Every(ticks) => Some(ticks.get()),
-            Self::Off => None,
+            Self::EveryTick => 1,
+            Self::Every(ticks) => ticks.get(),
         }
     }
 }
@@ -415,11 +418,11 @@ impl Script {
             ..
         }
         | Drive::Park { throttle_ticks, .. } = self.drive
-            && (throttle_ticks == 0 || throttle_ticks > u32::MAX - RUN_LEAD)
+            && throttle_ticks == 0
         {
             return Err(ScriptError::Invalid {
                 field: "drive.throttle_s",
-                problem: "positive ticks leaving room for the initial settling window",
+                problem: "a duration of a tick or more",
             });
         }
         if let Drive::Ram {
@@ -468,9 +471,7 @@ impl Script {
             && (until >= self.total_ticks()
                 || !match self.drive {
                     Drive::Fire { primary, secondary } => {
-                        (primary
-                            && self.fire_interval != FireInterval::Off
-                            && self.fire_tick < until)
+                        (primary && self.fire_tick < until)
                             || (secondary && until > FIRE_WARMUP + 1)
                     }
                     _ => false,
@@ -756,20 +757,12 @@ impl SimulateInput {
 
     /// Whether the scripted [`Drive::Fire`] primary clicks on tick `t`, given whether the own
     /// tank's primary reads `ready`; a click starts the next spacing and waits for an unready
-    /// reading. Off never clicks.
+    /// reading.
     fn click_primary(&mut self, t: u32, ready: bool) -> bool {
         self.primary_cleared |= !ready;
-        let click = self.fire_interval != FireInterval::Off
-            && u64::from(t) >= self.primary_next
-            && self.primary_cleared
-            && ready;
+        let click = u64::from(t) >= self.primary_next && self.primary_cleared && ready;
         if click {
-            self.primary_next = u64::from(t)
-                + u64::from(
-                    self.fire_interval
-                        .ticks()
-                        .expect("an enabled primary interval has ticks"),
-                );
+            self.primary_next = u64::from(t) + u64::from(self.fire_interval.ticks());
             self.primary_cleared = false;
         }
         click
@@ -2135,8 +2128,9 @@ mod tests {
 
     /// A SCRIPT THAT CANNOT MEAN WHAT IT SAYS FAILS THE BOOT, NAMING ITS FIELD (ADR-0011): a typo,
     /// a fire workload with no trigger, a non-finite aim, a sweep with no radius or no rate or
-    /// either past its bound, a range that is not positive, a degenerate spawn rotation, a spawn
-    /// nudge a player could see (another workload, not another trajectory of it).
+    /// either past its bound, a range that is not positive, a degenerate spawn rotation, an
+    /// `Every` spacing under two ticks (none, or `EveryTick`'s), a spawn nudge a player could see
+    /// (another workload, not another trajectory of it).
     #[test]
     fn a_script_outside_its_domain_is_refused_naming_the_field() {
         let visible = super::super::contact_census::VISIBLE_MOTION_M;
@@ -2181,6 +2175,14 @@ mod tests {
                 "drive.hold_m_s",
             ),
             ("(drive: Forward)", "Forward"),
+            ("(fire_interval: Every(0.0))", "fire_interval"),
+            (
+                &format!(
+                    "(fire_interval: Every({}))",
+                    crate::sim_tick::SIM_STEP.dt_f64()
+                ),
+                "fire_interval",
+            ),
             (&format!("(spawn_nudge_m: ({visible}, 0))"), "spawn_nudge_m"),
             (
                 &format!("(spawn_nudge_m: ({0}, {0}))", 0.8 * visible),
@@ -2263,7 +2265,6 @@ mod tests {
             "(drive: Fire(secondary: true), duration_s: 4.0, fire_until_s: 4.0)",
             &last_warmup,
             "(drive: Fire(primary: true), fire_at_s: 4.0, fire_until_s: 4.0)",
-            "(drive: Fire(primary: true), fire_at_s: 0.0, fire_interval: Off, fire_until_s: 4.0)",
         ] {
             let error = Script::parse(text).expect_err("an empty firing window is refused");
             assert!(error.to_string().contains("fire_until"), "{text}: {error}");
@@ -2521,8 +2522,12 @@ mod tests {
                 ticks(4.0).max(reload)
             };
             assert!(clicks.windows(2).all(|pair| pair[1] - pair[0] == spacing));
+            assert!(
+                clicks[clicks.len() - 1] + spacing >= sim.total,
+                "clicks go on to the session's end"
+            );
         }
-        // The largest spacing must stay in widened arithmetic even beyond the session's horizon.
+        // The largest admitted spacing, from a click on tick 0: the next waits the whole spacing.
         let script = Script {
             drive: Drive::Fire {
                 primary: true,
