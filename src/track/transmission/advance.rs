@@ -211,6 +211,12 @@ impl DriveTick {
         &self.orders.controls.input
     }
 
+    /// The intervals advanced so far, s, and how many.
+    #[cfg(test)]
+    pub(crate) fn advanced(&self) -> (f64, u32) {
+        (self.elapsed, self.steps)
+    }
+
     /// The latest interval's own report.
     #[cfg(test)]
     pub(crate) fn last(&self) -> &TransmissionReport {
