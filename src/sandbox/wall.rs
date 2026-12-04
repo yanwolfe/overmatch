@@ -1188,7 +1188,7 @@ struct Applied {
     solves: usize,
     /// Each loose group, its centroid, linear and angular velocity, and whether a structural crack
     /// bounds it.
-    groups: Vec<(Vec<usize>, Vec3, Vec3, Vec3, bool)>,
+    groups: Vec<(model::ChunkGroup, Vec3, Vec3, Vec3, bool)>,
     /// A blast's charge, origin, intercepted energy (audit only), its rays' summed unsigned
     /// impulse (N·s), and its drawn ray ends.
     blast: Option<(Blast, Vec3, f32, f32, Vec<Vec3>)>,

@@ -642,7 +642,7 @@ mod tests {
                         park: true,
                         ..TransmissionState::stopped()
                     };
-                    let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 0.0, h);
+                    let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 0.0);
                     let mut body = SolverBody {
                         linear_velocity: Vec3::NEG_Z * speed,
                         ..Default::default()
@@ -734,7 +734,7 @@ mod tests {
                         launch: LaunchState::Locked,
                         ..TransmissionState::stopped()
                     };
-                    let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 1.0, h);
+                    let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 1.0);
                     let k = tp.ratio(false, tick.state.transmission.gear) / tp.sprocket_radius;
                     // DERIVED fixture impulse scale from both finite coupling budgets.
                     let warm = scale * h * (tp.clutch_capacity * k + 2.0 * tp.steer_capacity_n);

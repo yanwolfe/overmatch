@@ -274,7 +274,6 @@ pub(super) fn apply_belt_support_field(
             reactions,
             reaction_slopes,
             sensed,
-            dt,
         },
     );
     tick.warm = std::mem::take(&mut pending.1);
@@ -389,7 +388,6 @@ fn prepare_surface_speeds(
                 intent: crate::track::drive::DriveIntent::Axes(raw.0),
                 supply: transmission::DriveSupply::WHOLE,
             },
-            time.delta_secs(),
         ),
         kind: DriveKind::ContactOnly,
     });

@@ -183,7 +183,6 @@ impl DriveTick {
         tp: &TransmissionParams,
         state: DriveState,
         target: DriveTarget,
-        h: f32,
     ) -> Self {
         let axes = match target.intent {
             DriveIntent::Axes(axes) => axes,
@@ -203,7 +202,6 @@ impl DriveTick {
                 reactions: [0.0; 2],
                 reaction_slopes: [0.0; 2],
                 sensed: None,
-                dt: h,
             },
         )
     }
@@ -211,6 +209,12 @@ impl DriveTick {
     #[cfg(test)]
     pub(crate) fn input(&self) -> &TransmissionInput {
         &self.orders.controls.input
+    }
+
+    /// The intervals advanced so far, s, and how many.
+    #[cfg(test)]
+    pub(crate) fn advanced(&self) -> (f64, u32) {
+        (self.elapsed, self.steps)
     }
 
     /// The latest interval's own report.

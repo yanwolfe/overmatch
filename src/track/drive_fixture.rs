@@ -318,7 +318,6 @@ pub(crate) fn unpowered_contact_tick(
     transmission: TransmissionState,
     speeds: [f32; 2],
     condition: f32,
-    h: f32,
 ) -> super::transmission::DriveTick {
     super::transmission::DriveTick::contact_only(
         fp,
@@ -337,7 +336,6 @@ pub(crate) fn unpowered_contact_tick(
             },
             intent: DriveIntent::Axes(DriveAxes::default()),
         },
-        h,
     )
 }
 
@@ -372,7 +370,6 @@ pub(crate) fn input(
         // Fixture: the Driver has felt nothing, so it neither chooses a gear nor engages one from
         // rest; a launch reads `felt_at_rest`, Driver policy `driver_input`.
         sensed: None,
-        dt: crate::sim_tick::SIM_STEP.dt(),
     }
 }
 

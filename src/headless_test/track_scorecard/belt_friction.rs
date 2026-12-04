@@ -4,9 +4,7 @@
 //!
 //! `scripts/serial-cargo test --lib --features dev_ui,bitprobe belt_friction_probe -- --ignored --nocapture`
 //!
-//! `BELT_FRICTION_ONLY=<text>` runs only the cases whose label contains the text and refuses an
-//! empty text or one that selects none; `BELT_FRICTION_TAG=<text>` names the run in the per-tick
-//! CSV files under `target/belt-friction/`.
+//! Each case's per-tick series is written to `target/belt-friction/<label>.csv`.
 //!
 //! Each case prints one `BELTFRICTION {json}` line. Per clutch regime, each taken within runs of
 //! consecutive ticks: the tick-to-tick alternation of the friction the solver delivered to each
@@ -353,7 +351,7 @@ fn regime(ticks: &[Reading], pieces: &BTreeMap<Entity, PieceTrack>, clutch: Clut
     })
 }
 
-fn write_series(tag: &str, label: &str, ticks: &[Reading]) {
+fn write_series(label: &str, ticks: &[Reading]) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/belt-friction");
     std::fs::create_dir_all(&dir).expect("the target directory exists or can be made");
     let mut csv = String::from(
@@ -389,7 +387,7 @@ fn write_series(tag: &str, label: &str, ticks: &[Reading]) {
             d.reactions[1],
         );
     }
-    std::fs::write(dir.join(format!("{tag}-{label}.csv")), csv).expect("the series writes");
+    std::fs::write(dir.join(format!("{label}.csv")), csv).expect("the series writes");
 }
 
 /// The hull's mobility along each belt at the last step's solver contacts, from the grip-weighted
@@ -511,11 +509,11 @@ const CASES: &[Case] = &[
     },
 ];
 
-fn run(case: &Case, tag: &str) {
+fn run(case: &Case) {
     let mut bed = (case.bed)();
     println!(
         "BELTLAUNCH {}",
-        json!({"tag":tag,"label":case.label,"state":format!("{:?}",bed.app.world().get::<crate::track::sim::TankTransmission>(bed.tank).unwrap().0),"sense":format!("{:?}",bed.app.world().get::<crate::track::driver::DriverSense>(bed.tank).unwrap().reading),"probe":format!("{:?}",bed.app.world().get::<crate::track::sim::TrackGripEffect>(bed.tank).unwrap().transmission_probe)})
+        json!({"label":case.label,"state":format!("{:?}",bed.app.world().get::<crate::track::sim::TankTransmission>(bed.tank).unwrap().0),"sense":format!("{:?}",bed.app.world().get::<crate::track::driver::DriverSense>(bed.tank).unwrap().reading),"probe":format!("{:?}",bed.app.world().get::<crate::track::sim::TrackGripEffect>(bed.tank).unwrap().transmission_probe)})
     );
     let (mut ticks, mut modes, mut pieces) = (Vec::new(), Value::Null, BTreeMap::new());
     for tick in 0..case.seconds * TICKS {
@@ -535,10 +533,9 @@ fn run(case: &Case, tag: &str) {
         !modes.is_null(),
         "{label}: no step had both belts bearing on the solver's contacts"
     );
-    write_series(tag, label, &ticks);
+    write_series(label, &ticks);
     let line = json!({
         "label": label,
-        "tag": tag,
         "throttle": case.throttle,
         "steer": case.steer,
         "tick_hz": TICKS,
@@ -632,25 +629,7 @@ fn house_bed() -> Bed {
 #[test]
 #[ignore = "the belt friction probe, run on demand"]
 fn belt_friction_probe() {
-    let lever = |name: &str| crate::env_text(name).unwrap_or_else(|error| panic!("{error}"));
-    let only = lever("BELT_FRICTION_ONLY");
-    assert!(
-        only.as_deref() != Some(""),
-        "BELT_FRICTION_ONLY is set but empty: give a label text, or unset it to run every case"
-    );
-    let tag = lever("BELT_FRICTION_TAG").unwrap_or_else(|| "run".to_owned());
-    let selected: Vec<&Case> = CASES
-        .iter()
-        .filter(|case| only.as_ref().is_none_or(|only| case.label.contains(only)))
-        .collect();
-    assert!(
-        !selected.is_empty(),
-        "BELT_FRICTION_ONLY={only:?} selects none of {:?}",
-        CASES.iter().map(|case| case.label).collect::<Vec<_>>()
-    );
-    for case in selected {
-        run(case, &tag);
-    }
+    CASES.iter().for_each(run);
 }
 
 /// Completed-step contacts can outlive their piece; the probe must end its motion series rather

@@ -393,10 +393,13 @@ pub(crate) fn sim_plugin(app: &mut App) {
             FixedPostUpdate,
             (
                 assert_tanks_above_floor.before(crate::state::SimPhase::ColliderPoses),
-                // After the step too: a composition without the laws orders nothing by their sets.
+                // Ordered against the step (below) and publication directly, not only through the
+                // laws' sets: the test fixtures `tests::settling` and `net::debris_stress`'s
+                // `physics_app` mount no laws.
                 retire_below_floor
                     .after(crate::construction::breakage::LawSet)
-                    .before(crate::construction::breakage::SplitSet),
+                    .before(crate::construction::breakage::SplitSet)
+                    .before(crate::state::SimPhase::Publish),
             )
                 .after(PhysicsSystems::Writeback)
                 .run_if(not(resource_exists::<crate::ClientReplica>)),

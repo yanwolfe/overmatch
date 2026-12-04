@@ -995,7 +995,6 @@ fn drivetrain_tick(
             }),
             reaction_slopes: loads.reaction_slopes,
             sensed: loads.sensed,
-            dt,
             supply,
         },
     )
@@ -1211,6 +1210,11 @@ fn demand(command: &ParsedTankCommand, drive: &TrackDrive) -> bool {
 /// discarded and the tank wakes. The Driver's ledger reads the hull, which gives it nothing while
 /// it rests. Removing `Sleeping` is Avian's own wake of the island (`wake_on_remove_sleeping`,
 /// which zeroes the timer); the chain's sync point applies it before [`gather_drive_supports`].
+///
+/// The trial stands for this fixed update's physics step, which commits it
+/// ([`commit_drivetrains`]). The offline pause enters `AppState::Paused`, which stops
+/// `GameplaySet` and the physics clock together, and no composition pauses that clock while this
+/// set runs.
 fn wake_driven_tanks(
     time: Res<Time>,
     gear: Option<Res<TrackGear>>,
@@ -1329,7 +1333,6 @@ fn prepare_surface_speeds(
                             caps,
                             &volumes,
                         ),
-                        h,
                     ),
                     kind: DriveKind::ContactOnly,
                 });
@@ -2378,12 +2381,12 @@ mod tests {
                                 rolling_budget: Vec3::ZERO,
                                 hard: [None; 2],
                             },
-                            inp.dt,
+                            crate::sim_tick::SIM_STEP.dt(),
                         );
                     },
                 )
                 .unwrap();
-            let dt = std::time::Duration::from_secs_f32(inp.dt);
+            let dt = crate::sim_tick::SIM_STEP.timestep;
             app.world_mut()
                 .resource_mut::<Time<avian3d::prelude::Physics>>()
                 .advance_by(dt);
@@ -2666,7 +2669,7 @@ mod tests {
             ));
             app.world_mut()
                 .resource_mut::<Time<avian3d::prelude::Physics>>()
-                .advance_by(std::time::Duration::from_secs_f32(inp.dt));
+                .advance_by(crate::sim_tick::SIM_STEP.timestep);
             app.world_mut().run_schedule(PhysicsSchedule);
             assert_eq!(
                 app.world().get::<TankTransmission>(root).unwrap().0,
@@ -2681,6 +2684,55 @@ mod tests {
                 expected.speeds
             );
         }
+    }
+
+    /// A resting trial advances the intervals of the step it stands for: the substep clock's, as
+    /// Avian's runner sets it, once per substep. The awake drivetrain of the same step advances
+    /// over that clock, so a sleeping tank's crank relies on it. A trial stepped over the fixed
+    /// tick, or over a substep clock other than the one the step runs, fails here. Fixture: the
+    /// shipped gear asleep at rest, parked on no load, with no demand.
+    #[test]
+    fn a_resting_trial_advances_its_steps_substep_intervals() {
+        #[derive(Resource, Default)]
+        struct Intervals(Vec<f32>);
+        fn record(time: Res<Time<Substeps>>, mut intervals: ResMut<Intervals>) {
+            intervals.0.push(time.delta_secs());
+        }
+        let (mut app, _) = adapter_app();
+        app.init_resource::<Intervals>()
+            .add_systems(SubstepSchedule, record);
+        let root = fixture_tank(&mut app, Vec3::Y * 100.0);
+        app.update();
+        app.world_mut().entity_mut(root).insert((
+            Sleeping,
+            LastPass {
+                loads: Some(Loads {
+                    speeds: [0.0; 2],
+                    reactions: [0.0; 2],
+                    reaction_slopes: [0.0; 2],
+                    sensed: None,
+                }),
+                ..default()
+            },
+        ));
+        app.world_mut().run_schedule(DriveTest);
+        let Some(PendingDrive {
+            tick,
+            kind: DriveKind::Resting(_),
+        }) = &app.world().get::<DrivetrainStep>(root).unwrap().pending
+        else {
+            panic!("a tank at rest under no demand, its belts held, stages its trial")
+        };
+        let (elapsed, steps) = tick.advanced();
+        app.world_mut().resource_mut::<Intervals>().0.clear();
+        app.update(); // One fixed update: Avian's runner steps it.
+        let intervals = &app.world().resource::<Intervals>().0;
+        assert_eq!(steps as usize, intervals.len());
+        assert_eq!(
+            elapsed,
+            intervals.iter().map(|&h| f64::from(h)).sum::<f64>(),
+            "the trial advanced {steps} intervals over {elapsed} s, the step {intervals:?}"
+        );
     }
 
     /// Replication volume relies on a resting tank publishing no changed TrackDrive.

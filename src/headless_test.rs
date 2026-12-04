@@ -2411,7 +2411,8 @@ fn capture_scripted_determinism_tick(
     run.saw_projectile_spawn |= !projectiles.is_empty();
     run.saw_projectile_march |= projectiles.iter().any(|path| path.points.len() > 1);
     // The steered pose is taken before the hull reaches the duel's other tank, parked in its
-    // path: MEASURED, it meets it near tick 413.
+    // path: MEASURED at the 32 Hz step (31.25 ms), the two bodies first touch at tick 201 and stay
+    // touching to the flat script's end.
     if SCRIPT_CHECKPOINTS.contains(&tick) {
         run.checkpoints.push(ScriptedPose {
             tick,
@@ -3562,12 +3563,7 @@ mod reverse_throw {
                 ..cleared
             },
         ];
-        let only = std::env::var("OVERMATCH_THROW_VARIANT").ok();
-        for v in variants {
-            if only.as_deref().is_none_or(|o| v.label.starts_with(o)) {
-                run(v);
-            }
-        }
+        variants.into_iter().for_each(run);
     }
 }
 

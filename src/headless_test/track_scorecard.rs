@@ -449,6 +449,49 @@ impl Bed {
         }
     }
 
+    /// The tank's rest: its belts stopped and its body at rest ([`Self::body_rests`]).
+    fn at_rest(&self) -> bool {
+        let belts = self
+            .app
+            .world()
+            .get::<crate::track::sim::TrackDrive>(self.tank)
+            .expect("a driving tank carries its belts");
+        belts.sides.iter().all(|s| s.speed == 0.0) && self.body_rests(self.tank)
+    }
+
+    /// The reaction balance's premise: the tank at rest, and every awake piece, whose momentum
+    /// the balance's world-support term carries, at rest by the same verdict.
+    fn balance_at_rest(&self) -> bool {
+        self.at_rest()
+            && self
+                .awake_pieces()
+                .into_iter()
+                .all(|piece| self.body_rests(piece))
+    }
+
+    /// Avian's rest verdict on one body: asleep, or awake with the motion its sleep test reads as
+    /// rest. A sleeping body's retained velocities are resume state, not motion.
+    fn body_rests(&self, body: Entity) -> bool {
+        let world = self.app.world();
+        if world.get::<Sleeping>(body).is_some() {
+            return true;
+        }
+        crate::avian_ext::rest_test::at_rest(
+            &avian3d::dynamics::solver::solver_body::SolverBody {
+                linear_velocity: world.get::<LinearVelocity>(body).expect("velocity").0,
+                angular_velocity: world.get::<AngularVelocity>(body).expect("spin").0,
+                ..avian3d::dynamics::solver::solver_body::SolverBody::DUMMY
+            },
+            world
+                .get::<SleepThreshold>(body)
+                .expect("a solver body carries its sleep threshold"),
+            world.resource::<PhysicsLengthUnit>().0,
+            *world.get::<ComputedMass>(body).expect("mass"),
+            *world.get::<ComputedAngularInertia>(body).expect("inertia"),
+            *world.get::<Rotation>(body).expect("rotation"),
+        )
+    }
+
     fn mass(&self) -> f32 {
         self.app
             .world()
@@ -927,8 +970,12 @@ fn slope_per_second(values: &[f32]) -> f32 {
 ///   capacity that gave way plus the ground's motion resistance (`c_rr`, the ground's rolling
 ///   resistance at the tank's nominal pressure). So the mean downhill acceleration over
 ///   seconds 4 to 8 is at least `g sin θ − C(θ) − c_rr g cos θ`, to within 1 % of the static
-///   excess `g sin θ − C(θ)`, and the hull moves downhill. Where that bound is negative the law
-///   asks only that the hull gives way.
+///   excess `g sin θ − C(θ)`, and the hull moves downhill over the window. That holds where the
+///   bound is positive. Where it is not, the slope lies in the band between the hold limit and
+///   that limit plus rolling resistance: the law gives no rolling resistance at rest, and its fade
+///   admits a steady creep there ([`crate::track::forces::ROLLING_FADE_SPEED`], DERIVED), a band
+///   awaiting the owner's decision. A bound that is not positive admits hold, creep and stop
+///   alike, so such a row has no verdict.
 fn slope_hold(card: &mut Card) {
     let spec = shipped_spec();
     let tr = &spec.track.powertrain.transmission;
@@ -985,7 +1032,7 @@ fn slope_hold(card: &mut Card) {
             let peak_speed = speeds.iter().copied().fold(0.0_f32, |a, v| a.max(v.abs()));
             let window_travel = along.last().expect("the window sampled") - along[0];
             let end = *along.last().expect("the window sampled");
-            let (bound, precision, ok) = if above {
+            let (bound, precision, verdict) = if above {
                 let excess = demand - capacity;
                 let bound = excess - rolling * g * cos;
                 // Resolution: 1 % of the static excess, for solver and pose roundoff.
@@ -993,14 +1040,16 @@ fn slope_hold(card: &mut Card) {
                 (
                     bound,
                     precision,
-                    accel >= bound - precision && window_travel > 0.0,
+                    (bound > 0.0).then_some(accel >= bound - precision && window_travel > 0.0),
                 )
             } else {
                 // Resolution: 1 % of the hold's reserve, for solver and pose roundoff.
                 let precision = 0.01 * (capacity - demand);
-                (0.0, precision, accel.abs() <= precision)
+                (0.0, precision, Some(accel.abs() <= precision))
             };
-            pass &= ok;
+            if let Some(ok) = verdict {
+                pass &= ok;
+            }
             rows.push(vec![
                 ("ground", json!(name)),
                 ("side", json!(if above { "above" } else { "below" })),
@@ -1023,7 +1072,7 @@ fn slope_hold(card: &mut Card) {
                 ("window_travel_m", f(window_travel)),
                 ("creep_speed_mm_s", f(creep_speed * 1e3)),
                 ("peak_speed_mm_s", f(peak_speed * 1e3)),
-                ("pass", json!(ok)),
+                ("pass", json!(verdict)),
             ]);
         }
     }
@@ -1038,7 +1087,9 @@ fn slope_hold(card: &mut Card) {
                passes iff |mean_accel| is within the precision, 1 % of the hold's reserve. \
                Above: passes iff mean_accel reaches the law's bound (the static excess less \
                the ground's motion resistance at the tank's nominal pressure) less the \
-               precision, 1 % of the static excess, and the hull moves downhill. Spring-back \
+               precision, 1 % of the static excess, and the hull moves downhill over the \
+               window. Where that bound is not positive, it admits hold, creep and stop \
+               alike, so the row has no verdict (pass null). Spring-back \
                is the downhill travel over the first 2 s; creep distance the travel after it; \
                creep and peak speed are over the window. All four are observations."
             .into(),
@@ -1738,7 +1789,9 @@ fn pile_under_sides(bed: &mut Bed, sides: &[Side]) -> f32 {
     PIECE.y + 0.002
 }
 
-/// Parked 4 s on pieces: the row's parked measures, and the work over those ticks.
+/// Parked 4 s on pieces: the row's parked measures, and the work over those ticks. The reaction
+/// ratio is a static force balance, so it is read only on the ticks its parties rest
+/// ([`Bed::balance_at_rest`]); with none, the ratio is null and the row is not symmetric.
 fn park_on_pieces(
     bed: &mut Bed,
     begin_y: f32,
@@ -1747,6 +1800,7 @@ fn park_on_pieces(
     let (mut ys, mut vys, mut sinks, mut ratios) = (vec![], vec![], vec![], vec![]);
     let mut tank_support = vec![];
     let mut park_piece_speed = 0.0_f32;
+    let mut rest_ticks = 0;
     // A sleeping island builds no contacts, so the reader would find a resting tank held up by
     // nothing. Sleep is a solver economy: the tank's island stays awake for this reading.
     bed.app
@@ -1770,9 +1824,12 @@ fn park_on_pieces(
             .map(|f| f.force.y)
             .sum();
         tank_support.push(from_pieces);
-        let pressed = bed.world_support_on_pieces() - bed.awake_piece_weight();
-        if from_pieces > 0.0 {
-            ratios.push(pressed / from_pieces);
+        if bed.balance_at_rest() {
+            rest_ticks += 1;
+            let pressed = bed.world_support_on_pieces() - bed.awake_piece_weight();
+            if from_pieces > 0.0 {
+                ratios.push(pressed / from_pieces);
+            }
         }
         accumulate_work(bed, work);
     }
@@ -1780,9 +1837,9 @@ fn park_on_pieces(
     let (_, vy_rms) = mean_rms(&vys);
     let (sink, _) = mean_rms(&sinks);
     let (support, _) = mean_rms(&tank_support);
-    let (ratio, ratio_rms) = mean_rms(&ratios);
+    let reading = (!ratios.is_empty()).then(|| mean_rms(&ratios));
     // Resolution: the reaction law holds to 5 % of the load, a margin for solver iteration error.
-    let symmetric = !ratios.is_empty() && (ratio - 1.0).abs() < 0.05;
+    let symmetric = reading.is_some_and(|(ratio, _)| (ratio - 1.0).abs() < 0.05);
     vec![
         ("hull_rise_m", f(rise)),
         ("vertical_jitter_rms_m", f(jitter)),
@@ -1794,8 +1851,15 @@ fn park_on_pieces(
             "support_from_pieces_share_of_weight",
             f(support / bed.weight()),
         ),
-        ("reaction_ratio", f(ratio)),
-        ("reaction_ratio_rms", f(ratio_rms)),
+        ("rest_ticks", json!(rest_ticks)),
+        (
+            "reaction_ratio",
+            reading.map_or(Value::Null, |(ratio, _)| f(ratio)),
+        ),
+        (
+            "reaction_ratio_rms",
+            reading.map_or(Value::Null, |(_, rms)| f(rms)),
+        ),
         ("reaction_symmetric", json!(symmetric)),
     ]
 }
@@ -1893,7 +1957,10 @@ fn rubble(card: &mut Card, work_rows: &mut Vec<Row>) {
              ground. Sink is the rest-pose belt bottom's depth inside pieces. The reaction ratio \
              is (world support on the awake pieces − their weight) / (the pieces' support on the \
              hull): 1 when every piece under load takes the equal and opposite reaction, 0 when \
-             the pieces hold the tank up unloaded. The tank is held awake while parked \
+             the pieces hold the tank up unloaded. It is a static balance, read only on the \
+             rest_ticks the tank (belts stopped) and every awake piece rest by Avian's rest \
+             test; a row with no such tick reads null and fails the line. The tank is held \
+             awake while parked \
              (Avian's `SleepingDisabled`), so its island's contacts are solved and read. The \
              reader's control, the settling pile's world support over its awake weight: \
              {control:.4} (RMS {control_rms:.4}), 1 when the reader is right."

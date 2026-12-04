@@ -270,7 +270,7 @@ pub(crate) fn free_fixture(speeds: [f32; 2], inertia: f32) -> Coordinates {
         park: false,
         ..transmission::TransmissionState::stopped()
     };
-    let mut tick = unpowered_contact_tick(&fp, &tp, state, speeds, 0.0, 1.0);
+    let mut tick = unpowered_contact_tick(&fp, &tp, state, speeds, 0.0);
     tick.prepare_contact(&fp, &tp, 1.0, false)
 }
 
@@ -294,7 +294,7 @@ mod tests {
                     park: true,
                     ..transmission::TransmissionState::stopped()
                 };
-                let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 0.0, h);
+                let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 0.0);
                 let mut coordinates = tick.prepare_contact(&fp, &tp, h, false);
                 let impulse = sign * 4.0 * capacity; // Fixture: exceeds every static side-stop budget.
                 coordinates.push(0, impulse);
@@ -359,7 +359,6 @@ mod tests {
                                 supply: DriveSupply::WHOLE,
                                 intent,
                             },
-                            h,
                         );
                         // The driven and pivoting cells need the target's supply carried through.
                         assert_eq!(tick.input().supply, DriveSupply::WHOLE);

@@ -606,8 +606,11 @@ pub(super) fn choose(
         return;
     }
     // A hull the cut brings to rest is held there by the park latch, so no cut lands below rest.
-    let landing =
-        (speed - resistance * f32::from(tp.shift_ticks.get()) * inp.dt / coupled_mass(fp)).max(0.0);
+    // The cut coasts its shift ticks, the Driver's (`SIM_STEP`'s).
+    let landing = (speed
+        - resistance * f32::from(tp.shift_ticks.get()) * crate::sim_tick::SIM_STEP.dt()
+            / coupled_mass(fp))
+    .max(0.0);
     let reach =
         st.gear.saturating_sub(tp.max_step).max(1)..=st.gear.saturating_add(tp.max_step).min(top);
     let held =
@@ -1128,7 +1131,7 @@ mod tests {
         let sensed = felt(&inp);
         let top = state.gear;
         let landing = sensed.speed
-            - sensed.resistance * f32::from(tp.shift_ticks.get()) * inp.dt
+            - sensed.resistance * f32::from(tp.shift_ticks.get()) * DT
                 / coupled_mass(&construction(&fp));
         let ratio = tp.gears_fwd[usize::from(top - 2)];
         assert!(
@@ -1692,7 +1695,7 @@ mod tests {
                         rolling_budget: Vec3::ZERO,
                         hard,
                     },
-                    inp.dt,
+                    DT,
                 );
                 let report = step(&fp, &tp, &mut state, &inp);
                 sense.drove(&report);
@@ -1757,7 +1760,7 @@ mod tests {
                 let mut inp = driver_input(speed, load, 1.0);
                 // Each belt meets half the load and carries half the hull, which moves with it.
                 inp.reactions = [0.5 * load; 2];
-                inp.reaction_slopes = [0.5 * hull / inp.dt; 2];
+                inp.reaction_slopes = [0.5 * hull / DT; 2];
                 let prior = st.clutch;
                 let report = step(&fp, &tp, &mut st, &inp);
                 speed = 0.5 * (report.next_speeds[0] + report.next_speeds[1]);

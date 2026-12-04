@@ -1076,7 +1076,6 @@ pub struct TransmissionInput {
     pub reaction_slopes: [f32; 2],
     /// What the Driver feels of the hull this tick; `None` until the ledger has closed two ticks.
     pub sensed: Option<super::driver::Sensed>,
-    pub dt: f32,
 }
 
 /// What the joint solve produced: the integrated next belt speeds, the per-side sprocket
@@ -1348,8 +1347,8 @@ pub(super) fn candidate_pull(
         reactions: [load * 0.5; 2],
         reaction_slopes: [0.0; 2],
         sensed: None,
-        dt: crate::sim_tick::SIM_STEP.solver_dt(),
     };
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
     let controls = Controls {
         input,
         command,
@@ -1369,8 +1368,9 @@ pub(super) fn candidate_pull(
         tp,
         &mut state,
         &controls,
-        free_crank_impulse(tp, omega, fuel + catch, drag, input.dt),
+        free_crank_impulse(tp, omega, fuel + catch, drag, h),
         &mut WarmStart::default(),
+        h,
     );
     report.forces.iter().sum()
 }
@@ -1533,12 +1533,14 @@ impl Coupling {
     }
 }
 
-/// Passive couplings alone own static/dynamic capacity and make-before-break stop transfer.
+/// Passive couplings alone own static/dynamic capacity and make-before-break stop transfer, over
+/// an interval of `dt` s; `capacity` is a side stop's impulse over it.
 fn passive_rows(
     tp: &TransmissionParams,
     st: &TransmissionState,
     controls: &Controls,
     capacity: f64,
+    dt: f64,
 ) -> Vec<super::block::Row> {
     use super::block::{Bounds, Row};
     let inp = &controls.input;
@@ -1555,7 +1557,7 @@ fn passive_rows(
         let rating = f64::from(
             tp.mean_hold_capacity_n
                 .expect("a constructed mean stop has its own admitted rating"),
-        ) * f64::from(inp.dt);
+        ) * dt;
         rows.push(Row {
             jacobian: super::block::Inline::from_slice(
                 &Coupling::Stop(Output::Mean).jacobian(0.0, 0.0),
@@ -1615,14 +1617,15 @@ struct CouplingBudget {
     steering_capacity: f64,
 }
 
+/// Over an interval of `dt` s.
 fn coupling_budget(
     tp: &TransmissionParams,
     st: &TransmissionState,
     controls: &Controls,
     crank_impulse: f64,
+    dt: f64,
 ) -> CouplingBudget {
     let inp = &controls.input;
-    let dt = f64::from(inp.dt);
     let crank_free = f64::from(st.omega_e) + crank_impulse / f64::from(tp.engine_inertia);
     let floor = if st.launch != LaunchState::Locked && controls.propulsive >= dead() {
         tp.launch_omega(controls.propulsive)
@@ -1674,16 +1677,18 @@ impl MechanicalRows {
     }
 }
 
+/// The bounded rows of one mechanical interval of `h` s.
 fn prepare_rows(
     fp: &DriveConstruction,
     tp: &TransmissionParams,
     st: &TransmissionState,
     controls: &Controls,
     crank_impulse: f64,
+    h: f32,
 ) -> MechanicalRows {
     use super::block::{Bounds, ImpulseLimit, Row, Speed};
     let inp = &controls.input;
-    let dt = f64::from(inp.dt);
+    let dt = f64::from(h);
     let k = f64::from(controls.ratio / tp.sprocket_radius);
     let dir = f64::from(controls.dir);
     let CouplingBudget {
@@ -1691,7 +1696,7 @@ fn prepare_rows(
         over_impulse,
         signed_steer,
         steering_capacity,
-    } = coupling_budget(tp, st, controls, crank_impulse);
+    } = coupling_budget(tp, st, controls, crank_impulse, dt);
     let mut speeds = vec![Speed {
         value: f64::from(st.omega_e),
         inertia: f64::from(tp.engine_inertia),
@@ -1760,7 +1765,7 @@ fn prepare_rows(
     }
     let capacity = f64::from(tp.brake_capacity_n) * dt;
     let first_stop = rows.len();
-    rows.extend(passive_rows(tp, st, controls, capacity));
+    rows.extend(passive_rows(tp, st, controls, capacity, dt));
     let stops = first_stop..rows.len();
     if controls.ceiling
         && !controls.clutch_open
@@ -1802,11 +1807,13 @@ fn prepare_rows(
     }
 }
 
+/// The outcome of `mechanical`'s rows solved over their interval of `h` s.
 fn finish_rows(
     st: &mut TransmissionState,
     controls: &Controls,
     mechanical: &MechanicalRows,
     solved: &super::block::Solution,
+    h: f32,
 ) -> (TransmissionReport, f32, f32) {
     let MechanicalRows {
         rows,
@@ -1816,8 +1823,7 @@ fn finish_rows(
         ..
     } = mechanical;
     let mut stops = stops.clone();
-    let inp = &controls.input;
-    let dt = f64::from(inp.dt);
+    let dt = f64::from(h);
     let mut forces = [0.0_f64; 2];
     for (row, outcome) in rows.iter().zip(&solved.rows) {
         for (force, coefficient) in forces.iter_mut().zip(&row.jacobian[1..]) {
@@ -1912,10 +1918,11 @@ fn advance_rows(
     controls: &Controls,
     crank_impulse: f64,
     warm: &mut WarmStart,
+    h: f32,
 ) -> (TransmissionReport, f32, f32) {
-    let mechanical = prepare_rows(fp, tp, st, controls, crank_impulse);
+    let mechanical = prepare_rows(fp, tp, st, controls, crank_impulse, h);
     let solved = mechanical.solve([0.0; 2], warm);
-    finish_rows(st, controls, &mechanical, &solved)
+    finish_rows(st, controls, &mechanical, &solved, h)
 }
 
 fn requests_other_ladder(command: f32, reverse: bool) -> bool {
@@ -1923,7 +1930,8 @@ fn requests_other_ladder(command: f32, reverse: bool) -> bool {
 }
 
 /// Both side stops must have landed exactly at rest before the stopped reversal countdown runs.
-/// Motion refreshes the countdown; release cancels it without releasing the stop.
+/// Motion refreshes the countdown; release cancels it without releasing the stop. The countdown
+/// is in the Driver's ticks, `SIM_STEP`'s.
 fn swap_ladder_direction(
     tp: &TransmissionParams,
     st: &mut TransmissionState,
@@ -1934,7 +1942,9 @@ fn swap_ladder_direction(
     if !requests_other_ladder(command, st.reverse) || brake {
         st.reversal_hold_ticks = 0;
     } else if inp.speeds != [0.0; 2] || st.mean_hold {
-        st.reversal_hold_ticks = (driver_actuation().reversal_hold_s.value / inp.dt).ceil() as u8;
+        st.reversal_hold_ticks = (driver_actuation().reversal_hold_s.value
+            / crate::sim_tick::SIM_STEP.dt())
+        .ceil() as u8;
     } else if st.reversal_hold_ticks > 0 {
         st.reversal_hold_ticks -= 1;
     } else if st.shift_ticks == 0 {
@@ -2109,12 +2119,12 @@ fn free_crank_impulse(tp: &TransmissionParams, omega: f32, fuel: f32, drag: f32,
     f64::from(fuel) * dt - inertia * decrement
 }
 
-/// Engine force law at the starting crank speed: the crank's free impulse (N m s) and the
-/// combustion power available (W). Pedal, steering and shift matching request one fuel rack; idle
-/// catch and construction drag retain their own data-owned laws.
+/// Engine force law at the starting crank speed: the crank's free impulse (N m s) over an
+/// interval of `h` s and the combustion power available (W). Pedal, steering and shift matching
+/// request one fuel rack; idle catch and construction drag retain their own data-owned laws.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the free-impulse law's inputs: params, input, engagement, throttle, belt speed, ratio and both crank speeds"
+    reason = "the free-impulse law's inputs: params, input, engagement, throttle, belt speed, ratio, both crank speeds and the interval"
 )]
 fn crank_free(
     tp: &TransmissionParams,
@@ -2126,6 +2136,7 @@ fn crank_free(
     k: f32,
     omega_e: f32,
     omega_idle: f32,
+    h: f32,
     #[cfg(feature = "bitprobe")] probe: &mut TransmissionProbe,
 ) -> (f64, f32) {
     let omega_match = if shifting {
@@ -2151,7 +2162,7 @@ fn crank_free(
     let supply = inp.supply;
     let rpm = omega_e / RPM_TO_RAD;
     let [tau_ind, tau_idle, tau_drag] = engine_torques(tp, supply, omega_e, u_fuel);
-    let impulse = free_crank_impulse(tp, omega_e, tau_ind + tau_idle, tau_drag, inp.dt);
+    let impulse = free_crank_impulse(tp, omega_e, tau_ind + tau_idle, tau_drag, h);
 
     let p_avail = if supply.engine_in_action {
         tp.torque_at(rpm) * omega_e.max(0.0)
@@ -2165,7 +2176,7 @@ fn crank_free(
         probe.tau_idle = tau_idle;
         probe.tau_induced = tau_ind;
         probe.tau_drag = tau_drag;
-        probe.tau_free = (impulse / f64::from(inp.dt)) as f32;
+        probe.tau_free = (impulse / f64::from(h)) as f32;
         probe.power_available = p_avail;
     }
     (impulse, p_avail)
@@ -2211,13 +2222,15 @@ fn idle_floor(tp: &TransmissionParams, supply: DriveSupply, omega_e: f32) -> Opt
     (omega_e >= 0.0 && catch > drag).then_some(point)
 }
 
-/// The input half of the optional drivetrain trace, kept out of the physical solve.
+/// The input half of the optional drivetrain trace over an interval of `h` s, kept out of the
+/// physical solve.
 #[cfg(feature = "bitprobe")]
 fn input_probe(
     st: &TransmissionState,
     inp: &TransmissionInput,
     m: f32,
     d: f32,
+    h: f32,
 ) -> TransmissionProbe {
     TransmissionProbe {
         throttle: inp.throttle,
@@ -2225,7 +2238,7 @@ fn input_probe(
         side_commands: inp.side_commands,
         speeds: inp.speeds,
         reactions: inp.reactions,
-        dt: inp.dt,
+        dt: h,
         mean_speed: m,
         difference_speed: d,
         sensed: inp.sensed.is_some(),
@@ -2285,7 +2298,6 @@ pub(crate) fn prepare_advance(
     );
     let mut controls = orders.controls;
     let reference = controls.input;
-    controls.input.dt = h;
     controls.input.speeds = state.speeds;
     // R(v) = R(v_ref) + slope * (v - v_ref); the sampled law stays fixed for this tick.
     controls.input.reactions = [0, 1].map(|i| {
@@ -2296,7 +2308,7 @@ pub(crate) fn prepare_advance(
     let st = &state.transmission;
     let mean = (inp.speeds[0] + inp.speeds[1]) * 0.5;
     #[cfg(feature = "bitprobe")]
-    let mut probe = input_probe(st, inp, mean, (inp.speeds[0] - inp.speeds[1]) * 0.5);
+    let mut probe = input_probe(st, inp, mean, (inp.speeds[0] - inp.speeds[1]) * 0.5, h);
     let ratio = tp.ratio(st.reverse, st.gear);
     let k = ratio / tp.sprocket_radius;
     #[cfg(feature = "bitprobe")]
@@ -2311,10 +2323,11 @@ pub(crate) fn prepare_advance(
         k,
         st.omega_e,
         tp.engine.idle_rpm * RPM_TO_RAD,
+        h,
         #[cfg(feature = "bitprobe")]
         &mut probe,
     );
-    let mechanical = prepare_rows(fp, tp, st, &controls, impulse);
+    let mechanical = prepare_rows(fp, tp, st, &controls, impulse, h);
     PreparedDrive {
         mechanical,
         controls,
@@ -2345,7 +2358,8 @@ pub(crate) fn finish_advance(
     } = *prepared;
     let inp = &controls.input;
     let st = &mut state.transmission;
-    let (mut report, clutch_torque, steer_force) = finish_rows(st, &controls, mechanical, solved);
+    let (mut report, clutch_torque, steer_force) =
+        finish_rows(st, &controls, mechanical, solved, h);
     report.power_available = power;
     #[cfg(feature = "bitprobe")]
     {

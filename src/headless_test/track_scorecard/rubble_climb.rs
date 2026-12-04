@@ -4,8 +4,7 @@
 //!
 //! `scripts/serial-cargo test --lib --features dev_ui,bitprobe rubble_climb_probe -- --ignored --nocapture`
 //!
-//! `RUBBLE_CLIMB_ONLY=<text>` runs only the cases whose label contains the text;
-//! `RUBBLE_CLIMB_TAG=<text>` names the run in the per-tick CSV files under `target/rubble-climb/`.
+//! Each case writes its per-tick series to `target/rubble-climb/<label>.csv`.
 //!
 //! Two heaps: `yard` is line 8c's, the track sandbox's rubble yard pile; `house` is the
 //! construction fixture map's brick house, dropped by breaking its ground supports and every
@@ -689,7 +688,7 @@ fn drive(
     (ticks, paused_at, leg_start)
 }
 
-fn write_series(tag: &str, label: &str, ticks: &[Tick], weight: f32) {
+fn write_series(label: &str, ticks: &[Tick], weight: f32) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/rubble-climb");
     std::fs::create_dir_all(&dir).expect("the target directory exists or can be made");
     let mut csv = String::from(
@@ -740,8 +739,7 @@ fn write_series(tag: &str, label: &str, ticks: &[Tick], weight: f32) {
                 .map_or(String::new(), |s| format!("{:.0}", s.push_difference)),
         );
     }
-    std::fs::write(dir.join(format!("{tag}-{}.csv", label)), csv)
-        .expect("the per-tick series writes");
+    std::fs::write(dir.join(format!("{label}.csv")), csv).expect("the per-tick series writes");
 }
 
 /// How many times each candidate state changes over `after`.
@@ -782,7 +780,7 @@ fn flips(after: &[Tick], weight: f32, wheels_per_side: usize) -> Value {
     })
 }
 
-fn run(case: &Case, tag: &str) {
+fn run(case: &Case) {
     let (mut bed, site) = settle(case);
     let wheels_per_side = bed.geom().road_wheels.get(Side::Left).len();
     let max_droop = bed
@@ -794,7 +792,7 @@ fn run(case: &Case, tag: &str) {
     let begin_y = bed.hull().position.y;
     let pieces_at_drive = bed.pieces.len();
     let (ticks, paused_at, leg_start) = drive(case, &mut bed, &site, begin_y);
-    write_series(tag, &case.label, &ticks, weight);
+    write_series(&case.label, &ticks, weight);
 
     // From the first tick anything of the tank meets another body, or the readings' start.
     let first_touch = ticks
@@ -843,7 +841,6 @@ fn run(case: &Case, tag: &str) {
     });
     let clutch_out_ticks = after.iter().filter(|t| t.clutch == "Out").count();
     let line = json!({
-        "tag": tag,
         "label": case.label,
         "throttle": case.throttle,
         "offset_m": case.offset,
@@ -896,8 +893,6 @@ fn run(case: &Case, tag: &str) {
 #[test]
 #[ignore = "the rubble climb probe, run on demand"]
 fn rubble_climb_probe() {
-    let only = std::env::var("RUBBLE_CLIMB_ONLY").ok();
-    let tag = std::env::var("RUBBLE_CLIMB_TAG").unwrap_or_else(|_| "run".to_owned());
     let mut cases = Vec::new();
     for (heap, name) in [
         (Heap::House, "house"),
@@ -947,12 +942,7 @@ fn rubble_climb_probe() {
             mode: Mode::Through,
         });
     }
-    for case in &cases {
-        if only.as_ref().is_some_and(|only| !case.label.contains(only)) {
-            continue;
-        }
-        run(case, &tag);
-    }
+    cases.iter().for_each(run);
 }
 
 /// One parked tick: the tank's and the awake pieces' rest state, the sampled support and the
@@ -1240,34 +1230,6 @@ fn hold_arrival_brakes(
     }
 }
 
-/// Sleeping is Avian's rest verdict; its retained velocities are resume state, not motion.
-fn at_rest(bed: &Bed) -> bool {
-    let world = bed.app.world();
-    let belts = world
-        .get::<crate::track::sim::TrackDrive>(bed.tank)
-        .unwrap();
-    if belts.sides.iter().any(|s| s.speed != 0.0) {
-        return false;
-    }
-    if world.get::<Sleeping>(bed.tank).is_some() {
-        return true;
-    }
-    let threshold = world.get::<SleepThreshold>(bed.tank).unwrap();
-    let hull = bed.hull();
-    crate::avian_ext::rest_test::at_rest(
-        &avian3d::dynamics::solver::solver_body::SolverBody {
-            linear_velocity: hull.velocity,
-            angular_velocity: hull.angular,
-            ..avian3d::dynamics::solver::solver_body::SolverBody::DUMMY
-        },
-        threshold,
-        world.resource::<PhysicsLengthUnit>().0,
-        *world.get::<ComputedMass>(bed.tank).unwrap(),
-        *world.get::<ComputedAngularInertia>(bed.tank).unwrap(),
-        Rotation(hull.rotation),
-    )
-}
-
 /// The tank on `heap`, driven at full throttle from the given approach in m until its hull origin
 /// passes the heap's middle, then braked to a stop; or on flat ground for `None`. Returns the bed
 /// and the arrival's record.
@@ -1308,12 +1270,12 @@ pub(super) fn park_arrival(heap: Option<(Heap, f32)>, label: &str) -> (Bed, Valu
                 .insert(ArrivalBrakes);
             let mut braked = 0;
             // Fixture watchdog: refusal is visible if this arrival never reaches rest.
-            while !at_rest(&bed) && braked < 30 * TICKS {
+            while !bed.at_rest() && braked < 30 * TICKS {
                 bed.tick(0.0, 0.0);
                 braked += 1;
             }
             assert!(
-                at_rest(&bed),
+                bed.at_rest(),
                 "{label}: arrival did not rest under service brakes"
             );
             bed.app
@@ -1333,18 +1295,18 @@ pub(super) fn park_arrival(heap: Option<(Heap, f32)>, label: &str) -> (Bed, Valu
 }
 
 /// One parked case ([`park_arrival`]), parked `PARK_S` with no demand, read after `PARK_SETTLE_S`.
-fn park_case(heap: Option<(Heap, f32)>, label: &str, tag: &str) {
+fn park_case(heap: Option<(Heap, f32)>, label: &str) {
     let (mut bed, arrival) = park_arrival(heap, label);
     // Flat starts settled; every heap arrival has already reached its first resting tick.
     // Fixture watchdog for the flat bed's initial settling as well.
     for _ in 0..30 * TICKS {
-        if at_rest(&bed) {
+        if bed.at_rest() {
             break;
         }
         bed.tick(0.0, 0.0);
     }
     assert!(
-        at_rest(&bed),
+        bed.at_rest(),
         "{label}: park measurement requires a resting start"
     );
     let begin = bed.hull().position;
@@ -1367,7 +1329,6 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str, tag: &str) {
         })
         .collect();
     let line = json!({
-        "tag": tag,
         "label": label,
         "arrival": arrival,
         "parked_z": begin.z,
@@ -1513,20 +1474,12 @@ fn rubble_wedge_probe() {
 #[test]
 #[ignore = "the rubble park probe, run on demand"]
 fn rubble_park_probe() {
-    let only = std::env::var("RUBBLE_CLIMB_ONLY").ok();
-    let tag = std::env::var("RUBBLE_CLIMB_TAG").unwrap_or_else(|_| "run".to_owned());
     for (heap, label) in [
         (None, "flat"),
         (Some((Heap::Standing, PARK_RUNUP_M)), "rammed"),
         (Some((Heap::House, APPROACH_M)), "house"),
         (Some((Heap::Yard, APPROACH_M)), "yard"),
     ] {
-        if only
-            .as_ref()
-            .is_some_and(|only| !label.contains(only.as_str()))
-        {
-            continue;
-        }
-        park_case(heap, label, &tag);
+        park_case(heap, label);
     }
 }

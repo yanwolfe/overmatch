@@ -175,9 +175,10 @@ mod tests {
     }
 
     /// The drivetrain reads one step; a composition leaving it must refuse before anything in the
-    /// fixed update reads the step, at startup and in play. A check dropped from `certify_step`,
-    /// or moved behind a reader, fails its arm. The unchanged composition shows the probe runs
-    /// when nothing refuses.
+    /// fixed update reads the step, at startup and in play, and one composed wrong refuses before
+    /// any startup system. A check dropped from `certify_step`, or moved behind a reader, fails
+    /// its arm; so does a refusal left to `FixedFirst` alone. The unchanged composition shows the
+    /// probes run when nothing refuses.
     #[test]
     fn the_shared_composition_refuses_an_uncertified_step_before_any_fixed_reader() {
         use avian3d::prelude::{Physics, PhysicsTime, SubstepCount};
@@ -227,6 +228,11 @@ mod tests {
                 app.add_systems(FixedPreUpdate, move || {
                     reader.fetch_add(1, Ordering::Relaxed);
                 });
+                let started = Arc::new(AtomicU32::new(0));
+                let starter = started.clone();
+                app.add_systems(Startup, move || {
+                    starter.fetch_add(1, Ordering::Relaxed);
+                });
                 if after_startup {
                     app.update();
                 }
@@ -242,6 +248,7 @@ mod tests {
                 let Some(refusal) = refusal else {
                     outcome.expect("the shared composition is the owner's step");
                     assert!(read.load(Ordering::Relaxed) > before);
+                    assert_eq!(started.load(Ordering::Relaxed), 1);
                     continue;
                 };
                 let panic = outcome.expect_err("the composition must refuse");
@@ -255,6 +262,11 @@ mod tests {
                     read.load(Ordering::Relaxed),
                     before,
                     "the refusal precedes every fixed-update reader"
+                );
+                assert_eq!(
+                    started.load(Ordering::Relaxed),
+                    u32::from(after_startup),
+                    "a composition built wrong refuses before every startup system"
                 );
             }
         }
