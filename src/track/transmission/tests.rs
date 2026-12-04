@@ -131,9 +131,8 @@ fn brake_hold_stops_a_rolling_tank_and_parks_it() {
     let fixture = input(0.0, 0.0, [initial_speed; 2], [-load; 2]);
     // DERIVED: per-side momentum divided by net brake impulse per tick, rounded up;
     // one further tick lets the Driver latch park after the belt lands at rest.
-    let stop_deadline = (fp.inertia * initial_speed / ((tp.brake_capacity_n - load) * fixture.dt))
-        .ceil() as usize
-        + 1;
+    let stop_deadline =
+        (fp.inertia * initial_speed / ((tp.brake_capacity_n - load) * DT)).ceil() as usize + 1;
     // DERIVED: one stopping window followed by an equally long parked window.
     let trace_budget = 2 * stop_deadline;
     let run = |brake: bool| {
@@ -204,10 +203,7 @@ fn steer_release_arrests_pivot() {
     let d0 = (speeds[0] - speeds[1]) / 2.0;
     assert!(d0 > 0.0, "the fixture must actually pivot (d = {d0})");
     // The difference row applies half its impulse to each belt: stopping impulse is 2 I d.
-    let stop_ticks = (2.0 * fp.inertia * d0
-        / (tp.steer_capacity_n * input(0.0, 0.0, speeds, [0.0; 2]).dt))
-        .ceil() as usize
-        + 1;
+    let stop_ticks = (2.0 * fp.inertia * d0 / (tp.steer_capacity_n * DT)).ceil() as usize + 1;
     let mut previous = d0;
     for _ in 0..stop_ticks {
         let rep = step(&fp, &tp, &mut st, &input(0.0, 0.0, speeds, [0.0, 0.0]));
@@ -233,7 +229,7 @@ fn two_parked_brakes_share_a_neutral_stop_from_exact_rest() {
     let static_cap = tp.brake_capacity_n * tp.brake_static_factor;
     // Fixture: uneven ground pulls, with their mean inside the pair's capacity.
     let mut inp = input(0.0, 0.0, [0.0; 2], [1.15 * static_cap, 0.65 * static_cap]);
-    inp.reaction_slopes = [0.05, 0.8].map(|share| share * fp.inertia / inp.dt);
+    inp.reaction_slopes = [0.05, 0.8].map(|share| share * fp.inertia / DT);
     let mut state = fresh(&tp);
     let report = step(&fp, &tp, &mut state, &inp);
     assert_eq!(
@@ -1039,10 +1035,10 @@ fn emptied_declutched_engine_runs_down_under_construction_drag() {
         step(&fp, &tp, &mut st, &inp);
         ticks += 1;
     }
-    let elapsed = ticks as f32 * inp.dt;
+    let elapsed = ticks as f32 * DT;
     println!("MEASURED empty declutched crank: {elapsed} s; DERIVED Coulomb upper bound {bound} s");
     assert_eq!(st.omega_e, 0.0);
-    assert!(elapsed <= bound + inp.dt);
+    assert!(elapsed <= bound + DT);
 }
 
 /// The game's damage model: the full-load net curve already includes construction losses.
@@ -1776,8 +1772,7 @@ fn held_reversal_waits_at_rest_and_pays_exactly_one_cut() {
             let mut cuts = 0;
             let mut cut_ticks = 0;
             let mut was_cut = false;
-            let hold = (driver_actuation().reversal_hold_s.value / driver_input(0.0, 0.0, 0.0).dt)
-                .ceil() as u8;
+            let hold = (driver_actuation().reversal_hold_s.value / DT).ceil() as u8;
             for _ in 0..crate::sim_tick::seconds(30) {
                 let at_rest = speeds == [0.0; 2];
                 if state.reverse == reverse {
@@ -2070,6 +2065,7 @@ fn rev_match_requires_a_window_or_steering_and_authority() {
                 100.0,
                 tp.engine.idle_rpm * RPM_TO_RAD,
                 tp.engine.idle_rpm * RPM_TO_RAD,
+                crate::sim_tick::SIM_STEP.solver_dt(),
                 &mut probe,
             );
             assert_eq!(probe.tau_induced > 0.0, authority && shifting);
@@ -2198,10 +2194,10 @@ fn free_crank_drag_stops_without_crossing_zero() {
     for tp in [lab_tp(), tiger_tp()] {
         let mut inp = input(0.0, 0.0, [0.0; 2], [0.0; 2]);
         inp.supply.task_rate = 0.0;
-        inp.dt = crate::sim_tick::SIM_STEP.solver_dt();
+        let h = crate::sim_tick::SIM_STEP.solver_dt();
         // Fixture: rest, and half and a third of one interval's Coulomb drag decrement on both
         // sides of it, so every moving case lies inside the stop.
-        let coulomb = tp.peak_torque_nm * tp.drag_fraction * motoring_drag_base_share() * inp.dt
+        let coulomb = tp.peak_torque_nm * tp.drag_fraction * motoring_drag_base_share() * h
             / tp.engine_inertia;
         for omega in [
             -0.5 * coulomb,
@@ -2222,6 +2218,7 @@ fn free_crank_drag_stops_without_crossing_zero() {
                 1.0,
                 omega,
                 tp.engine.idle_rpm * RPM_TO_RAD,
+                h,
                 #[cfg(feature = "bitprobe")]
                 &mut probe,
             );
@@ -3136,7 +3133,7 @@ fn crank_guards_bound_combined_clutch_and_steering_reactions() {
                     let mut inp = input(1.0, steer, [speed; 2], [tp.brake_capacity_n; 2]);
                     inp.sensed = Some(Sensed::steady(speed, 0.0, 0.0)); // Fixture: no paid gear decision.
                     let [fuel, catch, drag] = engine_torques(&tp, inp.supply, omega, 1.0);
-                    let free = omega + (fuel + catch - drag) * inp.dt / tp.engine_inertia;
+                    let free = omega + (fuel + catch - drag) * DT / tp.engine_inertia;
                     let floor = if pending {
                         tp.launch_omega(1.0)
                     } else {
@@ -3429,17 +3426,18 @@ fn unused_steering_rating_cannot_reduce_a_powered_launch() {
             ..fresh(&tp)
         };
         let inp = input(1.0, 1.0, [mean + d, mean - d], [0.0; 2]);
-        let mut controls = driver(&construction(&fp), &tp, &mut st, &inp);
+        let controls = driver(&construction(&fp), &tp, &mut st, &inp);
         // The Driver decides over the tick; the rows solve one solver interval.
-        controls.input.dt = crate::sim_tick::SIM_STEP.solver_dt();
+        let h = crate::sim_tick::SIM_STEP.solver_dt();
         let [fuel, catch, drag] = engine_torques(&tp, inp.supply, omega, 1.0);
         let (report, _, steering) = advance_rows(
             &construction(&fp),
             &tp,
             &mut st,
             &controls,
-            free_crank_impulse(&tp, omega, fuel + catch, drag, controls.input.dt),
+            free_crank_impulse(&tp, omega, fuel + catch, drag, h),
             &mut WarmStart::default(),
+            h,
         );
         assert!(
             steering.abs() < 2.0 * tp.steer_capacity_n,
@@ -3522,7 +3520,8 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
                                 &tp,
                                 &st,
                                 &orders,
-                                f64::from(tp.brake_capacity_n * inp.dt)
+                                f64::from(tp.brake_capacity_n * DT),
+                                f64::from(DT),
                             )
                             .len(),
                             2
@@ -3582,7 +3581,7 @@ fn free_belts_gain_force_times_tick_duration_over_inertia() {
     let n = crate::sim_tick::SIM_STEP.substeps.get();
     for (i, force) in force.into_iter().enumerate() {
         let expected =
-            f64::from(inp.speeds[i]) + f64::from(force) * f64::from(inp.dt) / f64::from(fp.inertia);
+            f64::from(inp.speeds[i]) + f64::from(force) * f64::from(DT) / f64::from(fp.inertia);
         // Resolution, DERIVED: N f32 stores plus duration division; epsilon bounds each rounding.
         let relative = (f64::from(n) + 1.0) * f64::from(f32::EPSILON);
         assert!(

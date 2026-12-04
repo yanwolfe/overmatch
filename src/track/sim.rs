@@ -995,7 +995,6 @@ fn drivetrain_tick(
             }),
             reaction_slopes: loads.reaction_slopes,
             sensed: loads.sensed,
-            dt,
             supply,
         },
     )
@@ -1329,7 +1328,6 @@ fn prepare_surface_speeds(
                             caps,
                             &volumes,
                         ),
-                        h,
                     ),
                     kind: DriveKind::ContactOnly,
                 });
@@ -2378,12 +2376,12 @@ mod tests {
                                 rolling_budget: Vec3::ZERO,
                                 hard: [None; 2],
                             },
-                            inp.dt,
+                            crate::sim_tick::SIM_STEP.dt(),
                         );
                     },
                 )
                 .unwrap();
-            let dt = std::time::Duration::from_secs_f32(inp.dt);
+            let dt = crate::sim_tick::SIM_STEP.timestep;
             app.world_mut()
                 .resource_mut::<Time<avian3d::prelude::Physics>>()
                 .advance_by(dt);
@@ -2666,7 +2664,7 @@ mod tests {
             ));
             app.world_mut()
                 .resource_mut::<Time<avian3d::prelude::Physics>>()
-                .advance_by(std::time::Duration::from_secs_f32(inp.dt));
+                .advance_by(crate::sim_tick::SIM_STEP.timestep);
             app.world_mut().run_schedule(PhysicsSchedule);
             assert_eq!(
                 app.world().get::<TankTransmission>(root).unwrap().0,
