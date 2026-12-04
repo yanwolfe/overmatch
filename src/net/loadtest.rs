@@ -565,9 +565,12 @@ mod tests {
 
     /// `scripts/aws/drive_price.py` reads a tank row by these keys, units and signs: velocity along
     /// the hull's forward axis (negative reversing), `still_ticks` counted from the pose the hull
-    /// last moved visibly from, translation plus angle times its bounding radius, and `lost`, false
-    /// where no server drive runs a shuttle. Mutants comparing each tick with the last, dropping the
-    /// angle term, or sizing the radius without the offset collider read the last two ticks still.
+    /// last moved visibly from, translation plus angle times its bounding radius, and `lost`, the
+    /// server's shuttle's word on this tank: false with no server drive and under a drive that never
+    /// drove it, true once its shuttle has lost it. Mutants comparing each tick with the last,
+    /// dropping the angle term, or sizing the radius without the offset collider read the last two
+    /// ticks still; one writing `lost` false always misses the lost tank; one reading another
+    /// tank's driver reports a tank the drive never drove as lost.
     #[test]
     fn a_tank_row_is_the_drive_readers_format() {
         use crate::net::contact_census::VISIBLE_MOTION_M as VISIBLE;
@@ -646,6 +649,11 @@ mod tests {
         .collect();
         assert_eq!(first["still_ticks"], 0);
         assert_eq!(still, [json!(1), json!(2), json!(0), json!(0)]);
+        let other = world.spawn_empty().id();
+        world.insert_resource(crate::net::harness::ServerDrive::lost_fixture(other));
+        assert_eq!(row(&mut world, at, facing)["lost"], false, "never driven");
+        world.insert_resource(crate::net::harness::ServerDrive::lost_fixture(body));
+        assert_eq!(row(&mut world, at, facing)["lost"], true, "lost");
     }
 
     /// The trace reader numbers match ticks from combat admission: a tick before the workload

@@ -265,12 +265,14 @@ class Reading(unittest.TestCase):
     def test_a_shuttle_log_the_reader_cannot_place_is_refused_naming_the_cause(self):
         """Tank states need every tank's rows, its first command after the recorder's first tick,
         and one tank at each spawn pose; a log short of any is no reading of its shuttle, refused
-        naming which (`shuttle_tanks`). The second tank of the last case stands nearer pose 0's
-        point than pose 1's."""
+        naming which (`shuttle_tanks`). One row of the second case lacks `lost`; the second tank of
+        the last case stands nearer pose 0's point than pose 1's."""
         def standing(x: float, driven: bool):
             return lambda n: (x, 0.0, False, float(driven and n > LEAD), 0.0)
 
-        for ticks, cause in ((quiet(), "no tank rows"),
+        unmarked = driven(lambda n: [standing(0.0, True)(n), standing(1.0, True)(n)])
+        del unmarked[-1]["tanks_at"][0]["lost"]
+        for ticks, cause in ((quiet(), "no tank rows"), (unmarked, "no tank rows with a shuttle's `lost`"),
                              (driven(lambda n: [standing(0.0, True)(n), standing(1.0, False)(n)]), "never driven"),
                              (driven(lambda n: [standing(0.0, True)(n), standing(-2.0, True)(n)]), "not one at each")):
             with self.assertRaisesRegex(drive_price.Invalid, cause):
@@ -439,7 +441,7 @@ class SessionReading(unittest.TestCase):
         past. Each refused case breaks one rule."""
         path = self.root / "workload.json"
         with_bots = FILE | {"bots": 3, "server_script": server_script(5)}
-        shuttle = server_script(2).replace("Idle", "Shuttle(reach_m: 20, hold_m_s: 4e0)")
+        shuttle = server_script(2).replace("Idle", "Shuttle(hold_m_s: 4e0, reach_m: 20)")
         for workload, hold in ((FILE, None), (with_bots, None), (FILE | {"server_script": shuttle}, 4.0)):
             path.write_text(json.dumps(workload))
             points = [pose_at(k) for k in range(workload["clients"] + workload["bots"])]
@@ -452,11 +454,11 @@ class SessionReading(unittest.TestCase):
                          FILE | {"bots": 1}, with_bots | {"bots": 2}, FILE | {"bots": -1, "server_script": server_script(1)},
                          FILE | {"bots": True, "server_script": server_script(3)}, bare,
                          FILE | {"server_script": script.replace("at: (1, -2)", "at: (x, -2)")},
-                         FILE | {"server_script": script + " // the authored world"},
+                         FILE | {"server_script": script + " x"},
                          FILE | {"server_script": script.removesuffix(")") + " // (the authored world))"},
                          FILE | {"server_script": "/* drive: Shuttle(reach_m: 9, hold_m_s: 9) */ " + shuttle},
                          FILE | {"server_script": shuttle.replace("hold_m_s: 4e0", "hold_m_s: fast")},
-                         FILE | {"server_script": shuttle.replace(", hold_m_s: 4e0", "")}):
+                         FILE | {"server_script": shuttle.replace("hold_m_s: 4e0, ", "")}):
             path.write_text(json.dumps(workload))
             with self.assertRaises(drive_price.Invalid, msg=json.dumps(workload)):
                 drive_price.load(path)

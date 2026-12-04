@@ -627,9 +627,9 @@ const SHUTTLE_ARRIVAL_M: f32 = 1.0;
 const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 
 /// Resolution: the yaw off its line's heading, radians, past which a shuttle turns its hull back.
-/// Narrower, it stops the legs of a hull working its ground: E3's house tank, driving through the
-/// house's loose pieces, stood within 5.1° of its line over three local drives (MEASURED,
-/// `.agents/scratch/e3-ruler-2026-12-04.md`). Wider, a leg ends farther off its line, its reach
+/// Narrower, it stops the legs of a hull working its ground: E3's hall tank, working the hall's
+/// loose pieces, stood 20.2 to 24.9° off its line at its 95th percentile over three local drives
+/// (MEASURED, `.agents/scratch/e3-ruler-2026-12-04/yaw-off-line.txt`). Wider, a leg ends farther off its line, its reach
 /// times the bound's sine: 11 m at 30° and E3's 22 m reach (DERIVED), half the reach; at 90° a
 /// leg's throttle carries the hull away from its origin
 /// (`.agents/scratch/e3-held-or-working-2026-12-04.md`).
@@ -661,8 +661,10 @@ enum Leg {
     /// more than [`SHUTTLE_OVERSHOOT_M`] ends the return: inside the reach the hull has missed
     /// `origin` and goes out again; outside it, lost.
     Back { nearest: f32 },
-    /// The hull receded from its return outside its reach: nothing the shuttle asks brings it
-    /// back onto its line, so it holds the hull to the drive's end ([`SimulateInput::drive_tick`]).
+    /// The hull was carried more than [`SHUTTLE_OVERSHOOT_M`] from its return's nearest approach,
+    /// outside its reach, by other than its own forward run; the shuttle holds it to the drive's
+    /// end ([`SimulateInput::drive_tick`]). By pose alone a push along the hull's own front reads
+    /// as a braking overrun, never as lost.
     Lost,
 }
 
@@ -949,8 +951,8 @@ impl SimulateInput {
                     leg: Leg::Back { .. },
                     ..
                 }) => (-1.0, 0.0),
-                // No leg: a client's copy of a server-driven script, whose command the server
-                // replaces with its own ([`drive_from_server`]).
+                // Outward; or no line yet, on a client's copy of a server-driven script, whose
+                // command the server replaces with its own ([`drive_from_server`]).
                 Some(Shuttle { leg: Leg::Out, .. }) | None => (1.0, 0.0),
             },
             _ if driving => (1.0, self.steer),
@@ -1011,7 +1013,7 @@ impl SimulateInput {
         if t < RUN_LEAD {
             return;
         }
-        let leg = self.shuttle.get_or_insert_with(|| Shuttle {
+        let shuttle = self.shuttle.get_or_insert_with(|| Shuttle {
             origin: at,
             heading: (rotation * Vec3::NEG_Z)
                 .with_y(0.0)
@@ -1021,10 +1023,13 @@ impl SimulateInput {
             leg: Leg::Out,
             turning: None,
         });
-        let (was, away) = (leg.place.distance(leg.origin), at.distance(leg.origin));
+        let (was, away) = (
+            shuttle.place.distance(shuttle.origin),
+            at.distance(shuttle.origin),
+        );
         let forward =
-            (at - std::mem::replace(&mut leg.place, at)).dot(rotation * Vec3::NEG_Z) > 0.0;
-        leg.leg = match leg.leg {
+            (at - std::mem::replace(&mut shuttle.place, at)).dot(rotation * Vec3::NEG_Z) > 0.0;
+        shuttle.leg = match shuttle.leg {
             Leg::Out if away >= reach_m => Leg::Back { nearest: away },
             Leg::Back { .. } if away <= SHUTTLE_ARRIVAL_M => Leg::Out,
             Leg::Back { nearest } => {
@@ -1041,13 +1046,13 @@ impl SimulateInput {
                     Leg::Lost
                 }
             }
-            Leg::Out | Leg::Lost => leg.leg,
+            Leg::Out | Leg::Lost => shuttle.leg,
         };
         // The line's heading in the hull's frame, whose forward is −Z and right +X (the command's
         // steer is positive to the right): the yaw off it, positive with the heading to the right.
-        let line = rotation.inverse() * leg.heading;
+        let line = rotation.inverse() * shuttle.heading;
         let off = line.x.atan2(-line.z);
-        leg.turning = match leg.turning {
+        shuttle.turning = match shuttle.turning {
             // Short of the line's heading, the turn goes on. Across it ahead of the hull, it ends;
             // across it behind (something turned the hull past half a circle), the short way now
             // lies the other way.
@@ -1161,9 +1166,35 @@ impl ServerDrive {
     /// Whether the shuttle driving `tank` has lost it ([`Leg::Lost`]). A tank the drive has not
     /// yet driven has no leg, lost or not, and no other drive keeps a line to lose a hull from.
     pub(super) fn lost(&self, tank: Entity) -> bool {
-        (self.owners.get(&tank))
-            .and_then(|&index| self.drivers.get(index))
-            .is_some_and(SimulateInput::lost)
+        self.owners.get(&tank).is_some_and(|&index| {
+            (self.drivers.get(index))
+                .expect("a tank given no driver refused the server's start (`drive_from_server`)")
+                .lost()
+        })
+    }
+
+    /// A shuttle drive owning `tank` alone, which it has lost: out past its reach, then carried
+    /// sideways from there. Fixture reach and places.
+    #[cfg(test)]
+    pub(super) fn lost_fixture(tank: Entity) -> Self {
+        let script = Script::parse(
+            "(server_drives: true, drive: Shuttle(reach_m: 20.0, hold_m_s: 4.0), \
+             spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])",
+        )
+        .expect("the fixture script parses");
+        let mut drive = Self {
+            drivers: vec![SimulateInput::new(&script)],
+            owners: default(),
+        };
+        let sim = drive.driver(tank).expect("one tank, one driver");
+        for (t, (wide, along)) in (RUN_LEAD..).zip([(0.0, 0.0), (0.0, 20.5), (10.0, 20.5)]) {
+            sim.drive_tick(t, (Vec3::new(wide, 0.0, -along), Quat::IDENTITY), None);
+        }
+        assert!(
+            drive.lost(tank),
+            "carried sideways from its return outside its reach"
+        );
+        drive
     }
 }
 
