@@ -1,0 +1,53 @@
+running 29 tests
+test construction::breakage::bounded::tests::a_belt_keeps_what_standing_matter_returns ... ok
+test construction::breakage::bounded::tests::a_block_leaves_by_the_way_that_takes_least_work ... ok
+test construction::breakage::bounded::tests::a_body_pushed_out_held_or_resting_does_no_work ... ok
+test construction::breakage::bounded::tests::a_cell_does_not_stand_in_a_body_past_its_give ... ok
+test construction::breakage::bounded::tests::a_leaf_gives_to_a_body_its_bonds_cannot_stop_and_stops_one_they_can ... ok
+test construction::breakage::bounded::tests::bodies_parting_a_block_together_do_its_work_once_each_at_most ... ok
+test construction::breakage::bounded::tests::bonds_take_the_work_done_on_them_once_and_part_only_when_a_way_is_spent ... ok
+test construction::breakage::bounded::tests::cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work ... ok
+test construction::breakage::bounded::tests::cells_take_the_kinetic_energy_of_a_body_they_stop ... ok
+test construction::breakage::bounded::tests::claimed_units_come_back_in_their_order_on_any_pool ... ok
+test construction::breakage::bounded::tests::each_written_block_holds_the_gives_of_its_own_cells ... ok
+test construction::breakage::bounded::tests::owners_come_back_in_their_order_on_any_pool ... ok
+test construction::breakage::bounded::tests::the_gather_meets_every_touch_walking_every_active_pair_meets ... ok
+test construction::breakage::bounded::tests::the_seam_writes_the_same_on_any_pool ... ok
+test headless_test::an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps ...
+MEASURED unstaffed hold-to-park tick=Some(1), sleep tick=37, impulse-derived watchdog=523
+ok
+test headless_test::contact_law_roll_kick_decays ...
+MEASURED ride: third-second roll RMS 0.00273907 rad/s, peak tick side-load swing 104881.594 N, alternation 0.03191
+ok
+test headless_test::full_simulation_replay_is_bit_exact_through_the_flat_and_slope_scripts ...
+ok
+test headless_test::track_scorecard::a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band ...
+ok
+test headless_test::track_scorecard::a_braked_tank_on_a_slope_rests_where_it_stopped ...
+ok
+test headless_test::track_scorecard::a_creeping_tank_on_loose_pieces_never_sleeps_under_its_command ...
+MEASURED slowest hull speed 0.00054932653 m/s
+ok
+test headless_test::track_scorecard::a_parked_tank_rests_with_its_pile_whatever_carries_it ...
+ok
+test headless_test::track_scorecard::a_resting_tank_wakes_and_falls_when_its_support_changes ...
+ok
+test headless_test::track_scorecard::a_resting_tank_wakes_for_a_round_a_moving_body_and_a_falling_piece ...
+ok
+test headless_test::track_scorecard::a_tank_asleep_on_loose_pieces_wakes_on_drive_demand ...
+MEASURED asleep after 29 ticks
+MEASURED first belt motion after drive demand: 18 ticks (0.5625 s)
+ok
+test headless_test::track_scorecard::a_tank_never_rests_on_a_support_that_can_move ...
+ok
+test headless_test::track_scorecard::a_tank_on_loose_pieces_wakes_for_either_coasting_belt_without_a_command ...
+ok
+test headless_test::track_scorecard::a_vacated_band_is_read_stale_only_in_the_step_that_wakes_its_tank ...
+ok
+test headless_test::track_scorecard::drive_demand_wakes_a_resting_tank_within_its_tick ...
+ok
+test headless_test::track_scorecard::the_drivetrains_books_close_over_standing_matter ...
+MEASURED the most gained in a tick: 13785.28 J, against the engine's 18162.334 J
+ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 2945 filtered out

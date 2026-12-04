@@ -1,0 +1,14 @@
+running 1 test
+flat runway, full throttle: digest ad57d647fa7e6512; from tick 96 at [70.000, -0.013, -45.000]: travelled 48.221 m (xz), hull rise max 0.000 m, pitch extreme 0.31°, final speed 7.657 m/s, end [118.221, -0.013, -45.000]
+flat runway, full throttle: 0 hull-collider contact points with a normal impulse (0 while the belts carried load), over 0 ticks
+rubble pile, 0.3 throttle 4 s then none: digest ad070952f335a97d; from tick 96 at [-13.000, -0.013, 1.000]: travelled 2.159 m (xz), hull rise max 0.000 m, pitch extreme 0.31°, final speed 0.000 m/s, end [-13.000, -0.014, -1.159]
+rubble pile, 0.3 throttle 4 s then none: 0 hull-collider contact points with a normal impulse (0 while the belts carried load), over 0 ticks
+rubble pile, at rest on it, the last 3 s: digest ad070952f335a97d; from tick 320 at [-13.000, -0.014, -1.159]: travelled 0.000 m (xz), hull rise max -0.000 m, pitch extreme 0.30°, final speed 0.000 m/s, end [-13.000, -0.014, -1.159]
+rubble pile, at rest on it, the last 3 s: 0 hull-collider contact points with a normal impulse (0 while the belts carried load), over 0 ticks
+standing wall, full throttle nose-first: digest 6ee759532fd2d379; from tick 96 at [-18.000, -0.013, 1.000]: travelled 5.118 m (xz), hull rise max 0.022 m, pitch extreme 2.02°, final speed 0.000 m/s, end [-17.999, -0.032, -4.118]
+standing wall, full throttle nose-first: 671 hull-collider contact points with a normal impulse (671 while the belts carried load), over 225 ticks
+  Hull_Collider on standing chunk: 667 points (667 under belt load), hull-local |x| 0.001..0.127 m, lowest y 0.764 m, Σ normal impulse 5409856 N·s, pair friction 0.570, first tick 186
+  bump stop on terrain: 4 points (4 under belt load), hull-local |x| 1.182..1.907 m, lowest y 0.173 m, Σ normal impulse 30344 N·s, pair friction 0.574, first tick 189
+test track_sandbox::bed::friction_bed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2973 filtered out
