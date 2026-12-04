@@ -106,8 +106,9 @@ STILL_M_S = 0.2
 # Resolution: a turn rate, degrees/s, a sixth of a neutral turn's (5.81 degrees/s MEASURED,
 # `.agents/scratch/turret-cursor-3a.md`), so a hull turning back in place is not still.
 STILL_TURN_DEG_S = 1.0
-# Resolution: the shortest stillness, s, that reads as held (the K0 reader's hold); a leg's
-# reversal passes through standstill in a fraction of it.
+# Resolution: the shortest stillness, s, that reads as held (the K0 reader's hold), longer than a
+# leg's reversal stands a hull still (at most 1.19 s over three local E3 drives, MEASURED,
+# `.agents/scratch/e3-ruler-2026-12-04.md`).
 HOLD_S = 3.0
 SHUTTLE = re.compile(r"\bdrive\s*:\s*Shuttle\s*\(\s*reach_m\s*:\s*(\d+(?:\.\d+)?)")
 SPAWN_POSES = re.compile(r"\bspawn_poses\s*:\s*\[(.*?)\]", re.S)

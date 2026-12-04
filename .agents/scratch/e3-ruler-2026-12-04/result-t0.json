@@ -1,0 +1,39 @@
+{
+ "what": "E3, settling under working tanks: junction-and-house-rubble for 600 s; two tanks shuttle 22 m out and back through their breaches in the hall's junction and the village house's long wall at a held 15 km/h",
+ "trajectory": 0,
+ "valid": true,
+ "invalid": [],
+ "tanks": 2,
+ "observe_s": 600,
+ "ticks": 16214,
+ "falls": {
+  "house_0046": 463,
+  "village_hall_0001": 674
+ },
+ "tanks_driven": [
+  {
+   "pose": 0,
+   "combatant": 1,
+   "held_pct": 6.670396618177297,
+   "working_pct": 93.32960338182271,
+   "away_pct": 0.0,
+   "legs": 34,
+   "turn_backs": 4,
+   "driven_m": 840.1791236966254,
+   "deepest_m": 23.423238921670197,
+   "away_at": null
+  },
+  {
+   "pose": 1,
+   "combatant": 2,
+   "held_pct": 0.0,
+   "working_pct": 100.0,
+   "away_pct": 0.0,
+   "legs": 47,
+   "turn_backs": 0,
+   "driven_m": 1180.329626252121,
+   "deepest_m": 23.84033930116729,
+   "away_at": null
+  }
+ ]
+}

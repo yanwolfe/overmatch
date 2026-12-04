@@ -1,0 +1,18 @@
+over the 16214 recorder ticks (506.7 simulated s) every drive holds:
+  e3-t0: [{"pose": 0, "held_pct": 6.67, "working_pct": 93.33, "away_pct": 0.0, "legs": 34, "turn_backs": 4, "driven_m": 840.18, "deepest_m": 23.42}, {"pose": 1, "held_pct": 0.0, "working_pct": 100.0, "away_pct": 0.0, "legs": 47, "turn_backs": 0, "driven_m": 1180.33, "deepest_m": 23.84}]
+  e3-t1: [{"pose": 0, "held_pct": 0.0, "working_pct": 100.0, "away_pct": 0.0, "legs": 42, "turn_backs": 1, "driven_m": 1095.82, "deepest_m": 23.52}, {"pose": 1, "held_pct": 0.0, "working_pct": 100.0, "away_pct": 0.0, "legs": 48, "turn_backs": 0, "driven_m": 1181.93, "deepest_m": 23.82}]
+  e3-t2: [{"pose": 0, "held_pct": 0.0, "working_pct": 100.0, "away_pct": 0.0, "legs": 48, "turn_backs": 1, "driven_m": 1141.74, "deepest_m": 23.51}, {"pose": 1, "held_pct": 0.0, "working_pct": 100.0, "away_pct": 0.0, "legs": 49, "turn_backs": 0, "driven_m": 1167.86, "deepest_m": 24.02}]
+e3-t0: 16214 recorder ticks, 506.7 simulated s inside the observation; longest stillness holding a reversal 1.19 s (HOLD_S 3.0 s)
+  turn-backs per tank (spawn x order): [[{"at_s": 103.03, "off_line_deg": -29.8, "took_s": 10.31, "from_origin_m": 21.33}, {"at_s": 120.0, "off_line_deg": -30.2, "took_s": 8.88, "from_origin_m": 19.01}, {"at_s": 168.53, "off_line_deg": 30.1, "took_s": 7.34, "from_origin_m": 20.97}, {"at_s": 246.41, "off_line_deg": -29.8, "took_s": 12.69, "from_origin_m": 22.46}], []]
+  holds per tank (spawn x order), [start, length] s: [[[19.88, 3.22], [25.94, 4.16], [36.66, 9.69], [46.44, 4.59], [77.0, 4.88], [87.88, 7.0]], []]
+  yaw off the line per tank (spawn x order), degrees: [{"median": 3.3, "p95": 26.2, "max": 33.2}, {"median": 3.2, "p95": 4.4, "max": 4.6}]
+e3-t1: 18511 recorder ticks, 578.5 simulated s inside the observation; longest stillness holding a reversal 0.00 s (HOLD_S 3.0 s)
+  turn-backs per tank (spawn x order): [[{"at_s": 26.84, "off_line_deg": -30.2, "took_s": 15.75, "from_origin_m": 21.58}], []]
+  holds per tank (spawn x order), [start, length] s: [[], []]
+  yaw off the line per tank (spawn x order), degrees: [{"median": 16.5, "p95": 20.3, "max": 35.4}, {"median": 3.6, "p95": 4.2, "max": 4.6}]
+e3-t2: 16242 recorder ticks, 507.6 simulated s inside the observation; longest stillness holding a reversal 0.00 s (HOLD_S 3.0 s)
+  turn-backs per tank (spawn x order): [[{"at_s": 501.12, "off_line_deg": -29.9, "took_s": 2.41, "from_origin_m": 22.56}], []]
+  holds per tank (spawn x order), [start, length] s: [[], []]
+  yaw off the line per tank (spawn x order), degrees: [{"median": 3.0, "p95": 18.9, "max": 32.1}, {"median": 1.2, "p95": 3.9, "max": 4.3}]
+e3-t1 against e3-t0: {"common_ticks": 16214, "first_place_tick": 261, "first_awake_tick": 260, "largest_apart_m": 26.80359743464091, "apart_at_end_m": 21.918490685311323}
+e3-t2 against e3-t0: {"common_ticks": 16214, "first_place_tick": 262, "first_awake_tick": 261, "largest_apart_m": 26.017123079201735, "apart_at_end_m": 3.9363325827931916}

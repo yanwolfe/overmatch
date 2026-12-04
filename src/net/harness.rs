@@ -617,11 +617,13 @@ const SHUTTLE_ARRIVAL_M: f32 = 1.0;
 /// Resolution: hysteresis margin, m, past the nearest return point before reversing a missed
 /// arrival.
 const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
+
 /// Resolution: the yaw off its line's heading, radians, past which a shuttle turns its hull
-/// back. Wide of the yaw a working hull's legs give it (E3's hall tank faced 2.8° off its spawn
-/// heading after 98 s on the hall heap, DERIVED from `.agents/scratch/e3-held-or-working-2026-12-04.md`
-/// and E3's spawn pose); narrow of the 90° past which a leg's throttle carries the hull away from
-/// its origin, as it did once a heap had turned that hull 104° (same report, "What looked wrong").
+/// back. Wide of the yaw legs off rubble give a hull (E3's house tank stayed within 4.6° of its
+/// line over three local drives, MEASURED, `.agents/scratch/e3-ruler-2026-12-04.md`); narrow of
+/// the 90° past which a leg's throttle carries the hull away from its origin, as it did once a heap
+/// had turned E3's hall tank 104° (`.agents/scratch/e3-held-or-working-2026-12-04.md`). A heap
+/// turns a hull past it: E3's hall tank was turned back one to four times a drive (same three).
 const SHUTTLE_TURN_BACK: f32 = std::f32::consts::FRAC_PI_6;
 
 /// A [`Drive::Shuttle`] hull's line, laid at the lead's end: `origin`, the hull's place then, and
