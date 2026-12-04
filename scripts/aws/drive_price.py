@@ -106,9 +106,9 @@ STATS_PERIOD_S = 1
 PORT = ENDPOINT[1]
 # Resolution: the shortest stillness, s, that reads as held (the K0 reader's hold), longer than a
 # leg's reversal stands a hull still: the stillness a reversal asks for is the transmission's
-# stop-to-reverse pause (`assets/driving/actuation.ron`, `reversal_hold_s`, 0.5 s), and the still
-# run after a change of throttle sign lasted at most 0.125 s over three local E3 drives (MEASURED,
-# `.agents/scratch/e3-ruler-2026-12-04.md`), the hull settling visibly through the pause.
+# stop-to-reverse pause (`assets/driving/actuation.ron`, `reversal_hold_s`, 0.5 s), and no tank,
+# at a reversal or anywhere else, stood still longer than 0.875 s over three local E3 drives
+# (MEASURED, `.agents/scratch/e3-ruler-2026-12-04.md`).
 HOLD_S = 3.0
 NUMBER =r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 SPAWN_POSES = re.compile(r"\bspawn_poses\s*:\s*\[(.*?)\]", re.S)

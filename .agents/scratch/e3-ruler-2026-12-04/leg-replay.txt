@@ -1,0 +1,39 @@
+E3 ruler: what leg_replay.py and leg_reset.py printed over trajectory 0's drive on the lost state's
+first form (any forward travel set a return's nearest approach where the hull stood). That drive's
+server log (about 250 MB) is not kept. Recorder ticks; seconds after the tank's first command;
+distances from the tank's origin, m. Game state only.
+
+leg_replay.py tmp/e3-t0 22, `old` against `new`:
+tank 0: ticks where the replayed shipped rule's leg differs from the log's: 0; the rules part at (tick, s after first command, old, new, m from origin): (6318, 193.41, 'out', 'back', 7.271)
+  tick 6306: 7.061 m, forward -1.599 m/s, drive [-1.0, 0.0], still 0
+  tick 6307: 7.070 m, forward -1.647 m/s, drive [-1.0, 0.0], still 0
+  tick 6308: 7.084 m, forward -1.696 m/s, drive [-1.0, 0.0], still 0
+  tick 6309: 7.097 m, forward -1.700 m/s, drive [-1.0, 0.0], still 0
+  tick 6310: 7.118 m, forward -1.688 m/s, drive [-1.0, 0.0], still 0
+  tick 6311: 7.121 m, forward -1.682 m/s, drive [-1.0, 0.0], still 1
+  tick 6312: 7.144 m, forward -1.628 m/s, drive [-1.0, 0.0], still 0
+  tick 6313: 7.163 m, forward -1.613 m/s, drive [-1.0, 0.0], still 0
+  tick 6314: 7.189 m, forward -1.624 m/s, drive [-1.0, 0.0], still 0
+  tick 6315: 7.216 m, forward -1.628 m/s, drive [-1.0, 0.0], still 0
+  tick 6316: 7.244 m, forward -1.663 m/s, drive [-1.0, 0.0], still 0
+  tick 6317: 7.271 m, forward -1.709 m/s, drive [-1.0, 0.0], still 0
+  tick 6318: 7.300 m, forward -1.724 m/s, drive [-1.0, 0.0], still 0
+  tick 6319: 7.328 m, forward -1.702 m/s, drive [-1.0, 0.0], still 0
+  tick 6320: 7.357 m, forward -1.740 m/s, drive [1.0, 0.0], still 0
+  tick 6321: 7.384 m, forward -1.561 m/s, drive [1.0, 0.0], still 0
+tank 1: ticks where the replayed shipped rule's leg differs from the log's: 0; the rules part at (tick, s after first command, old, new, m from origin): None
+
+leg_replay.py tmp/e3-t0 22, with `refined` (no line saying it parts from `old` before tick 6318):
+   6318 {'old': 'out', 'new': 'back', 'refined': 'out'}
+
+leg_reset.py:
+return from tick 5770; least distance 6.268 m at tick 6182
+last forward tick 6215: 6.310 m, forward 0.0033 m/s; forward ticks after the least: [6215]
+  tick 6180: 6.271 m, forward -0.8974 m/s
+  tick 6181: 6.268 m, forward -0.7770 m/s
+  tick 6182: 6.268 m, forward -0.6478 m/s
+  tick 6183: 6.270 m, forward -0.5361 m/s
+  tick 6184: 6.272 m, forward -0.4178 m/s
+  tick 6185: 6.273 m, forward -0.2849 m/s
+  tick 6186: 6.274 m, forward -0.2251 m/s
+  tick 6187: 6.275 m, forward -0.1634 m/s
