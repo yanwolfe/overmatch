@@ -3325,10 +3325,15 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
 
 /// With affine contacts, ground work is external work even when its starting force is zero.
 /// The production assembly may transfer energy between crank/belts, but cannot create energy
-/// beyond endpoint external work (the backward-Euler dissipation inequality).
+/// beyond endpoint external work (the backward-Euler dissipation inequality), over each solver
+/// interval at the solver's own f64 end speeds. The external work is this witness's own: the
+/// crank's drag-only free impulse from its owner and the sampled affine reaction at the end
+/// speeds, so a belt that takes its reaction explicitly (its slope dropped from its implicit
+/// inertia) fails it.
 #[test]
 fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
     for (fp, tp) in class_drivetrains() {
+        let construction = construction(&fp);
         for launch in [
             LaunchState::Unchosen,
             LaunchState::TakingUp,
@@ -3365,41 +3370,79 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
                         inp.reaction_slopes = [80.0, 800_000.0]; // Fixture unequal affine contacts.
                         inp.supply.control_authority = staffed;
                         inp.supply.engine_in_action = false; // The game's damage model: no combustion or catch.
-                        // The inequality holds over each solver interval at its own endpoint.
-                        let report = step_each(&fp, &tp, &mut st, &inp, |start, end, _, h| {
+                        let mut state = DriveState {
+                            transmission: st,
+                            speeds,
+                            phases: [0.0; 2],
+                        };
+                        let orders =
+                            prepare_orders(&construction, &tp, &mut state.transmission, &inp);
+                        let mut warm = WarmStart::default();
+                        let h = crate::sim_tick::SIM_STEP.solver_dt();
+                        for _ in 0..crate::sim_tick::SIM_STEP.substeps.get() {
+                            let start = state;
+                            let prepared = prepare_advance(&construction, &tp, &start, &orders, h);
+                            let solved = prepared.mechanical.solve([0.0; 2], &mut warm);
+                            let end = &solved.speeds;
                             let omega = start.transmission.omega_e;
-                            let (before, after) = (
-                                kinetic_energy(&tp, &fp, start),
-                                kinetic_energy(&tp, &fp, end),
-                            );
-                            // Applied input: the crank's free impulse from its owner, drag
-                            // alone. The dissipation inequality is this witness's own claim.
+                            let before = kinetic_energy(&tp, &fp, &start);
+                            let after = 0.5 * f64::from(tp.engine_inertia) * end[0].powi(2)
+                                + end[1..]
+                                    .iter()
+                                    .map(|v| 0.5 * f64::from(fp.inertia) * v.powi(2))
+                                    .sum::<f64>();
                             let impulse =
                                 free_crank_impulse(&tp, omega, 0.0, engine_drag(&tp, omega), h);
-                            let crank_work = impulse * f64::from(end.transmission.omega_e);
-                            let h = f64::from(h);
-                            // The sampled reaction is affine about the tick's reference speeds.
+                            let crank_work = impulse * end[0];
+                            let dt = f64::from(h);
                             let ground_work: f64 = (0..2)
                                 .map(|i| {
-                                    -f64::from(
-                                        inp.reactions[i]
-                                            + inp.reaction_slopes[i]
-                                                * (end.speeds[i] - inp.speeds[i]),
-                                    ) * f64::from(end.speeds[i])
-                                        * h
+                                    -(f64::from(inp.reactions[i])
+                                        + f64::from(inp.reaction_slopes[i])
+                                            * (end[i + 1] - f64::from(inp.speeds[i])))
+                                        * end[i + 1]
+                                        * dt
                                 })
                                 .sum();
-                            // Resolution: f32 state publication and affine-reaction cancellation.
-                            let allowance = 64.0
-                                * f64::from(f32::EPSILON)
-                                * (1.0 + before + after + ground_work.abs());
+                            // In exact arithmetic the gain beyond external work is the couplings'
+                            // work, never positive, less the backward-Euler loss. Resolution,
+                            // DERIVED: what is left is (a) production's f32 start reaction `R(v)`
+                            // (`prepare_advance`: three roundings, so to first order
+                            // `|δR| ≤ ε(|s(v - v_ref)| + |R|)`), which the belts carry as
+                            // `δR h v'`; (b) the block's accepted slip, each row's
+                            // `slip_tolerance` against its impulse; (c) f64 rounding, the solve's
+                            // and this account's, taken as 16 roundings a term. MEASURED once over
+                            // every case: the gain never exceeded zero, and its remainder beside
+                            // the couplings' work and the loss stayed within 0.39 of (a) + (c).
+                            let reaction = |i: usize| {
+                                f64::from(f32::EPSILON)
+                                    * (f64::from(
+                                        (inp.reaction_slopes[i]
+                                            * (start.speeds[i] - inp.speeds[i]))
+                                            .abs(),
+                                    ) + f64::from(prepared.controls.input.reactions[i].abs()))
+                                    * dt
+                                    * end[i + 1].abs()
+                            };
+                            let slip: f64 = (prepared.mechanical.rows.iter())
+                                .zip(&solved.rows)
+                                .map(|(row, out)| out.impulse.abs() * row.slip_tolerance(end))
+                                .sum();
+                            let allowance = reaction(0)
+                                + reaction(1)
+                                + slip
+                                + 16.0
+                                    * f64::EPSILON
+                                    * (before + after + crank_work.abs() + ground_work.abs());
                             assert!(
                                 after <= before + crank_work + ground_work + allowance,
-                                "unbilled energy: {before} -> {after}, work={}",
+                                "unbilled energy: {before} -> {after}, work={}, allowance={allowance}",
                                 crank_work + ground_work
                             );
-                        });
-                        speeds = report.next_speeds;
+                            finish_advance(&tp, &mut state, &prepared, &solved, h);
+                        }
+                        st = state.transmission;
+                        speeds = state.speeds;
                     }
                 }
             }
