@@ -52,14 +52,14 @@ it does not name is listed under its own name, never dropped.
 
 TANK STATES, for a Shuttle drive, from the recorder's tank rows (`tanks_at`), each tank named by
 its spawn pose, over its drive from its first command: the share of its ticks *away*, *held* and
-*working*. Away runs from the first tick the hull, already at its reach or past it when its demand
-was set, recedes from its origin moving the way that demand asks, until it is back within its
-reach: a reach turn's overrun moves against the return leg's demand, so it needs no margin. Held
-is a stillness (the row's `still_ticks`: no visible move at the hull's extent) of `HOLD_S` or more;
-a shuttle always asks its hull to move. Working is neither. Also its legs (runs of one throttle
-sign), turn-backs (runs of steer, which a shuttle demands only to turn a hull back onto its line),
-path and deepest distance from its origin. Only a shuttle asks its tanks to move throughout, so
-other drives get no states.
+*working*. Away runs from the first tick a hull has receded from its origin by more than a player
+sees (`VISIBLE_M`) over a run of ticks past its reach moving the way its demand asks, until it is
+back within its reach: a reach turn's overrun moves against the return leg's demand, so it needs
+no margin. Held is a stillness (the row's `still_ticks`: no visible move at the hull's extent) of
+`HOLD_S` or more; a shuttle always asks its hull to move. Working is neither. Also its legs (runs
+of one throttle sign), turn-backs (runs of steer, which a shuttle demands only to turn a hull back
+onto its line), path and deepest distance from its origin. Only a shuttle asks its tanks to move
+throughout, so other drives get no states.
 
 VALID means the run measured the workload it names: every tick holds the clients' and the scripted
 tanks, every stats period of the observation shows every client connected and sending, the tick
@@ -99,10 +99,16 @@ LOCAL_ADMISSION_S = 90
 STATS_PERIOD_S = 1
 PORT = ENDPOINT[1]
 # Resolution: the shortest stillness, s, that reads as held (the K0 reader's hold), longer than a
-# leg's reversal stands a hull still: the transmission's stop-to-reverse pause
-# (`assets/driving/actuation.ron`, `reversal_hold_s`) and the braking either side.
+# leg's reversal stands a hull still: the stillness a reversal asks for is the transmission's
+# stop-to-reverse pause (`assets/driving/actuation.ron`, `reversal_hold_s`, 0.5 s), and the still
+# run after a change of throttle sign lasted at most 0.125 s over three local E3 drives (MEASURED,
+# `.agents/scratch/e3-ruler-2026-12-04.md`), the hull settling visibly through the pause.
 HOLD_S = 3.0
-NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+# Resolution: the least displacement a player sees, m (`VISIBLE_MOTION_M`, src/net/contact_census.rs,
+# owns it). A hull stopped at its reach rocks on its suspension, its distance from its origin
+# moving by millimetres with no sign the reader can trust; a recession under this is no leaving.
+VISIBLE_M = 0.01
+NUMBER =r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 SPAWN_POSES = re.compile(r"\bspawn_poses\s*:\s*\[(.*?)\]", re.S)
 POSE_AT = re.compile(rf"\bat\s*:\s*\(\s*({NUMBER})\s*,\s*({NUMBER})\s*\)")
 SHUTTLE = re.compile(r"\bdrive\s*:\s*Shuttle\s*\(([^)]*)\)")
@@ -312,10 +318,13 @@ def shuttle_tanks(ticks: list[dict], workload: dict) -> list[dict] | None:
         places = [row["at_m"] for _, row in rows[first - 1:]]
         out = [math.dist(place, places[0]) for place in places]
         span = [row for _, row in rows[first:]]
-        away, gone = [], False
+        # `receded`: how far the hull has moved from its origin over its present run of ticks past
+        # its reach moving the way its demand asks.
+        away, gone, receded = [], False, 0.0
         for j, row in enumerate(span):
-            receding = out[j] >= reach and out[j + 1] > out[j] and row["drive"][0] * row["forward_m_s"] > 0
-            gone = (gone or receding) and out[j + 1] > reach
+            asked = out[j] >= reach and row["drive"][0] * row["forward_m_s"] > 0
+            receded = receded + out[j + 1] - out[j] if asked else 0.0
+            gone = (gone or receded > VISIBLE_M) and out[j + 1] > reach
             away.append(gone)
         held = [flag and n * dt >= HOLD_S for flag, n in runs([row["still_ticks"] > 0 for row in span]) for _ in range(n)]
         states = ["away" if a else "held" if h else "working" for a, h in zip(away, held)]

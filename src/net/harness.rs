@@ -627,7 +627,7 @@ const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 
 /// Resolution: the yaw off its line's heading, radians, past which a shuttle turns its hull back.
 /// Narrower, it stops the legs of a hull working its ground: E3's house tank, driving through the
-/// house's loose pieces, stood within 4.6° of its line over three local drives (MEASURED,
+/// house's loose pieces, stood within 5.1° of its line over three local drives (MEASURED,
 /// `.agents/scratch/e3-ruler-2026-12-04.md`). Wider, a leg ends farther off its line, its reach
 /// times the bound's sine: 11 m at 30° and E3's 22 m reach (DERIVED), half the reach; at 90° a
 /// leg's throttle carries the hull away from its origin

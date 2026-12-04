@@ -5,13 +5,14 @@ Game state only (hull places and speeds, loose pieces awake); no tick time is re
 
 Prints, MEASURED from the recorder's tick rows:
 - each drive's tank states over the recorder ticks all three hold (a slower drive covers fewer);
-- each drive's turn-backs, holds and yaw off the line per tank;
+- each drive's turn-backs, holds, longest stillness and yaw off the line per tank;
 - where each nudged trajectory parts from trajectory 0: the first recorder tick a tank's place
   differs by more than twice the nudge, the first tick the awake loose-piece count differs, and the
   largest distance between one tank's places on one tick;
 - each drive's simulated seconds (recorder ticks times their timestep) inside the observation;
 - the still run (the row's `still_ticks`) that follows each change of throttle sign, against
-  HOLD_S.
+  HOLD_S;
+- the mean bytes of a tank row and of a stats line in the server's log.
 """
 from __future__ import annotations
 
@@ -126,6 +127,16 @@ def holds(rows: list[dict]) -> list[list[list[float]]]:
     return out
 
 
+def longest_still(rows: list[dict]) -> list[float]:
+    """Per tank (spawn x order), its longest stillness over its drive, s."""
+    dt, out = rows[0]["dt_s"], []
+    for k in range(len(rows[0]["tanks_at"])):
+        series = [tick["tanks_at"][k] for tick in rows]
+        first = next(i for i, row in enumerate(series) if any(row["drive"]))
+        out.append(round(drive_price.longest_run([row["still_ticks"] > 0 for row in series[first:]]) * dt, 3))
+    return out
+
+
 def yaw_off_line(rows: list[dict]) -> list[dict]:
     """Per tank (spawn x order), how far its flat heading stood off its line's over its drive,
     degrees: the median, the 95th percentile and the largest."""
@@ -138,6 +149,26 @@ def yaw_off_line(rows: list[dict]) -> list[dict]:
         out.append({"median": round(off[len(off) // 2], 1), "p95": round(off[int(0.95 * len(off))], 1),
                     "max": round(off[-1], 1)})
     return out
+
+
+def row_bytes(folder: Path) -> dict:
+    """What the tank rows cost in the server's own log: the mean bytes of one tank row as the
+    server wrote it (`tanks_at`'s text over its rows) and the mean bytes of a stats line."""
+    text = (folder / "server.log").read_text(errors="replace")
+    lines = [line for line in text.splitlines() if "server_stats " in line and '"tanks_at":' in line]
+    spent = rows = 0
+    for line in lines:
+        at = 0
+        while (at := line.find('"tanks_at":', at)) >= 0:
+            start, depth = line.index("[", at), 0
+            for end in range(start, len(line)):
+                depth += {"[": 1, "]": -1}.get(line[end], 0)
+                if depth == 0:
+                    break
+            spent += end + 1 - start
+            rows += line[start:end + 1].count('"combatant":')
+            at = end
+    return {"tank_row_bytes": round(spent / rows), "stats_line_bytes": round(sum(map(len, lines)) / len(lines))}
 
 
 def main() -> None:
@@ -153,8 +184,10 @@ def main() -> None:
               f"observation; the still run after each of {len(stills)} throttle sign changes, s: least "
               f"{stills[0]}, median {stills[len(stills) // 2]}, most {stills[-1]} (HOLD_S {drive_price.HOLD_S} s)")
         print(f"  turn-backs per tank (spawn x order): {json.dumps(turn_backs(rows))}")
-        print(f"  holds per tank (spawn x order), [start, length] s: {json.dumps(holds(rows))}")
+        print(f"  holds per tank (spawn x order), [start, length] s: {json.dumps(holds(rows))}; longest "
+              f"stillness per tank, s: {json.dumps(longest_still(rows))}")
         print(f"  yaw off the line per tank (spawn x order), degrees: {json.dumps(yaw_off_line(rows))}")
+        print(f"  in the server's log: {json.dumps(row_bytes(folder))}")
     for folder, rows in zip(folders[1:], drives[1:]):
         print(f"{folder.name} against {folders[0].name}: {json.dumps(parting(drives[0], rows))}")
 

@@ -1,12 +1,12 @@
-| trajectory | spawn pose | held % | working % | away % | legs | turn-backs | driven m | deepest m | run |
+| trajectory | spawn pose | held % | working % | away % | legs | turn-backs | driven m | deepest m from origin | run |
 |---|---|---|---|---|---|---|---|---|---|
-| 0 | 0 | 6.7 | 93.3 | 0.0 | 34 | 4 | 840 | 23.42 | VALID |
-| 0 | 1 | 0.0 | 100.0 | 0.0 | 47 | 0 | 1180 | 23.84 | VALID |
-| 1 | 0 | 0.0 | 100.0 | 0.0 | 49 | 1 | 1262 | 23.52 | VALID |
-| 1 | 1 | 0.0 | 100.0 | 0.0 | 54 | 0 | 1347 | 23.82 | VALID |
-| 2 | 0 | 0.0 | 100.0 | 0.0 | 48 | 1 | 1142 | 23.51 | VALID |
-| 2 | 1 | 0.0 | 100.0 | 0.0 | 49 | 0 | 1171 | 24.02 | VALID |
+| 0 | 0 | 0.0 | 100.0 | 0.0 | 42 | 4 | 1062 | 23.42 | VALID |
+| 0 | 1 | 0.0 | 100.0 | 0.0 | 56 | 0 | 1406 | 23.85 | VALID |
+| 1 | 0 | 0.0 | 100.0 | 0.0 | 50 | 1 | 1290 | 23.52 | VALID |
+| 1 | 1 | 0.0 | 100.0 | 0.0 | 54 | 0 | 1364 | 23.83 | VALID |
+| 2 | 0 | 0.0 | 100.0 | 0.0 | 51 | 2 | 1249 | 23.51 | VALID |
+| 2 | 1 | 0.0 | 100.0 | 0.0 | 56 | 0 | 1340 | 24.02 | VALID |
 
 spread across the drives, least to most:
-  spawn pose 0: held % 0.0 to 6.7, working % 93.3 to 100.0, away % 0.0 to 0.0, legs 34 to 49, turn-backs 1 to 4, driven m 840 to 1262, deepest m 23.42 to 23.52
-  spawn pose 1: held % 0.0 to 0.0, working % 100.0 to 100.0, away % 0.0 to 0.0, legs 47 to 54, turn-backs 0 to 0, driven m 1171 to 1347, deepest m 23.82 to 24.02
+  spawn pose 0: held % 0.0 to 0.0, working % 100.0 to 100.0, away % 0.0 to 0.0, legs 42 to 51, turn-backs 1 to 4, driven m 1062 to 1290, deepest m from origin 23.42 to 23.52
+  spawn pose 1: held % 0.0 to 0.0, working % 100.0 to 100.0, away % 0.0 to 0.0, legs 54 to 56, turn-backs 0 to 0, driven m 1340 to 1406, deepest m from origin 23.83 to 24.02

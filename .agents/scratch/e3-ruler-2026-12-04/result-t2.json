@@ -5,10 +5,10 @@
  "invalid": [],
  "tanks": 2,
  "observe_s": 600,
- "ticks": 16242,
+ "ticks": 18511,
  "falls": {
-  "house_0046": 477,
-  "village_hall_0001": 608
+  "house_0046": 481,
+  "village_hall_0001": 684
  },
  "tanks_driven": [
   {
@@ -17,10 +17,10 @@
    "held_pct": 0.0,
    "working_pct": 100.0,
    "away_pct": 0.0,
-   "legs": 48,
-   "turn_backs": 1,
-   "driven_m": 1141.916369452262,
-   "deepest_m": 23.509096136513307,
+   "legs": 51,
+   "turn_backs": 2,
+   "driven_m": 1248.584324920712,
+   "deepest_m": 23.509357274070492,
    "away_at": null
   },
   {
@@ -29,10 +29,10 @@
    "held_pct": 0.0,
    "working_pct": 100.0,
    "away_pct": 0.0,
-   "legs": 49,
+   "legs": 56,
    "turn_backs": 0,
-   "driven_m": 1171.3442482732505,
-   "deepest_m": 24.019243634575446,
+   "driven_m": 1340.0953515503645,
+   "deepest_m": 24.02470837156074,
    "away_at": null
   }
  ]

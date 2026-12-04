@@ -169,9 +169,11 @@ class Reading(unittest.TestCase):
         ground its drive names, so the run did not measure its workload (#408): the reader marks
         it INVALID, naming the tank by its spawn pose and the recorder tick it went. A reach turn's
         overrun, past the reach but moving against the return leg's demand, is no cause however
-        far it runs, so no margin sized on one tank's braking stands in for the fact. Fixture: one
-        tank still at its spawn; the other reverses out from its first command (a hull a heap
-        turned round), or overruns its reach by half before it comes back, at 1/16 m a tick."""
+        far it runs, so no margin sized on one tank's braking stands in for the fact; nor is a
+        recession under what a player sees (`VISIBLE_M`), as a hull settling on its suspension at
+        a stop gives. Fixture: one tank still at its spawn; the other reverses out from its first
+        command (a hull a heap turned round), or overruns its reach by half at 1/16 m a tick and
+        settles 8 mm farther, reversing as asked, before it comes back."""
         step = 0.0625  # Fixture: m a tick.
         out = round(REACH_M / step)  # Ticks from the first command to the reach.
         gone = LEAD + 1 + out
@@ -185,9 +187,11 @@ class Reading(unittest.TestCase):
 
         def overrunning(n: int):
             far = LEAD + out + out // 2
-            x = 1.0 + step * (min(n, far) - LEAD) - step * max(0, n - far)
+            settle = 0.0008 * min(max(0, n - far), 10)  # 8 mm receded as the return leg asks.
+            x = 1.0 + step * (min(n, far) - LEAD) + settle - step * max(0, n - far - 10)
+            forward = 4.0 if n <= far else -0.01 if n <= far + 10 else -4.0
             return [still(n), (1.0, 0.0, False, 0.0, 0.0) if n <= LEAD else
-                    (x, 4.0 if n <= far else -4.0, True, 1.0 if n <= LEAD + out else -1.0, 0.0)]
+                    (x, forward, True, 1.0 if n <= LEAD + out else -1.0, 0.0)]
 
         result = drive_price.analyse(log(driven(reversing_out)), SHUTTLE)
         self.assertFalse(result["valid"])
@@ -197,7 +201,7 @@ class Reading(unittest.TestCase):
         self.assertEqual([tank["away_pct"] > 0 for tank in result["tanks_driven"]], [False, True])
         result = drive_price.analyse(log(driven(overrunning)), SHUTTLE)
         self.assertTrue(result["valid"], result["invalid"])
-        self.assertAlmostEqual(result["tanks_driven"][1]["deepest_m"], step * (out + out // 2))
+        self.assertAlmostEqual(result["tanks_driven"][1]["deepest_m"], step * (out + out // 2) + 0.008)
 
     def test_a_still_tank_is_held_from_hold_s_and_a_hull_moving_in_place_works(self):
         """A shuttle always asks its hull to move, so a hull still (no visible move, the row's
