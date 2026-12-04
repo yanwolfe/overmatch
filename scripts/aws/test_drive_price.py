@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests of `drive_price.py`'s reading: a server log built here, no machine and no game."""
 
+import argparse
 import json
 import gzip
 import math
@@ -25,10 +26,11 @@ def server_script(poses: int) -> str:
 
 FILE = {"what": "fixture", "clients": 2, "bots": 0, "server_script": server_script(2), "nudges_m": [[0, 0]],
         "expect_falls": True, "observe_s": 10, "events": [{"at_s": 1.0e6, "instances": ["a", "b"]}]}
-WORKLOAD = drive_price.trajectory(FILE, 0)
+WORKLOAD = drive_price.trajectory(drive_price.checked(FILE, "fixture"), 0)
 # A shuttle out of the two poses of `server_script(2)`, and the ticks before its first command.
 REACH_M = 20.0
-SHUTTLE = WORKLOAD | {"server_script": server_script(2).replace("Idle", f"Shuttle(reach_m: {REACH_M}, hold_m_s: 4)")}
+SHUTTLE = drive_price.trajectory(drive_price.checked(
+    FILE | {"server_script": server_script(2).replace("Idle", f"Shuttle(reach_m: {REACH_M}, hold_m_s: 4)")}, "fixture"), 0)
 LEAD = 100
 LEAVES = ("intake_us", "structure_us", "refit_us", "publish_us", "contacts_us", "bound_us", "release_us", "crumble_us")
 
@@ -381,24 +383,45 @@ class SessionReading(unittest.TestCase):
                 drive_price.SessionDrive(folder)
             self.assertIn(str(folder), str(caught.exception))
 
-    def test_load_refuses_missing_authority_or_wrong_pose_count(self):
+    def test_load_reads_the_server_script_once_and_refuses_what_it_cannot_read(self):
         """Python admission requires authority playback and one spawn pose per client and per
         scripted bot, the same population the server's own startup check refuses otherwise
-        (`ScriptedBotPoses::admit`, src/net/harness.rs). Each refused case breaks one rule."""
+        (`ScriptedBotPoses::admit`, src/net/harness.rs). It reads each pose's point and a shuttle's
+        reach once, in any field order and number form the server reads, and refuses a pose or a
+        reach it cannot read and a script whose closing `)` is not last, where a trajectory's nudge
+        goes. Each refused case breaks one rule."""
         path = self.root / "workload.json"
         with_bots = FILE | {"bots": 3, "server_script": server_script(5)}
+        shuttle = server_script(2).replace("Idle", "Shuttle(hold_m_s: 4, reach_m: 2e1)")
+        for workload, reach in ((FILE, None), (with_bots, None), (FILE | {"server_script": shuttle}, 20.0)):
+            path.write_text(json.dumps(workload))
+            points = [(k, 0) for k in range(workload["clients"] + workload["bots"])]
+            self.assertEqual(drive_price.load(path), workload | {"spawn_at_m": points, "reach_m": reach})
         bare = dict(FILE)
         del bare["bots"]
-        for workload in (FILE, with_bots, FILE | {"clients": 1}, FILE | {"server_script": None},
-                         FILE | {"server_script": FILE["server_script"].replace("true", "false")},
+        script = FILE["server_script"]
+        for workload in (FILE | {"clients": 1}, FILE | {"server_script": None},
+                         FILE | {"server_script": script.replace("true", "false")},
                          FILE | {"bots": 1}, with_bots | {"bots": 2}, FILE | {"bots": -1, "server_script": server_script(1)},
-                         FILE | {"bots": True, "server_script": server_script(3)}, bare):
+                         FILE | {"bots": True, "server_script": server_script(3)}, bare,
+                         FILE | {"server_script": script.replace("at: (1, 0)", "at: (x, 0)")},
+                         FILE | {"server_script": script + " // the authored world"},
+                         FILE | {"server_script": shuttle.replace("reach_m: 2e1", "reach_m: far")},
+                         FILE | {"server_script": shuttle.replace(", reach_m: 2e1", "")}):
             path.write_text(json.dumps(workload))
-            if workload in (FILE, with_bots):
-                self.assertEqual(drive_price.load(path), workload)
-            else:
-                with self.assertRaises(drive_price.Invalid, msg=json.dumps(workload)):
-                    drive_price.load(path)
+            with self.assertRaises(drive_price.Invalid, msg=json.dumps(workload)):
+                drive_price.load(path)
+
+    def test_spread_refuses_a_file_that_is_not_a_drive_result_with_tank_states(self):
+        """`spread` reads files a person names, so each is read once at that edge and refused
+        naming it, never indexed unread."""
+        path = self.root / "result.json"
+        drive = {"what": "fixture", "trajectory": 0, "valid": True, "invalid": []}
+        for contents in ("{", "[]", drive | {"tanks_driven": None}, drive | {"tanks_driven": [{"pose": 0}]}):
+            path.write_text(contents if isinstance(contents, str) else json.dumps(contents))
+            with self.assertRaises(drive_price.Invalid) as caught:
+                drive_price.cmd_spread(argparse.Namespace(results=[path]))
+            self.assertIn(f"{path}: not a drive result with tank states", str(caught.exception))
 
     def test_a_trajectory_nudges_every_spawn_and_the_first_is_the_authored_script(self):
         """`nudges_m` are the workload's trajectories, each a nudge of every spawn pose
@@ -417,7 +440,7 @@ class SessionReading(unittest.TestCase):
             drive_price.trajectory(workload, 3)
         path = self.root / "workload.json"
         path.write_text(json.dumps(workload))
-        self.assertEqual(drive_price.load(path), workload)
+        self.assertEqual(drive_price.load(path)["nudges_m"], workload["nudges_m"])
         for nudges, script in (([[0.001, 0]], FILE["server_script"]), ([[0, 0], [0, 0]], FILE["server_script"]),
                                ([[0, 0], [0.001]], FILE["server_script"]), ([[0, 0], ["0", 0]], FILE["server_script"]),
                                ([[0, 0]], FILE["server_script"].removesuffix(")") + ", spawn_nudge_m: (0.001, 0))")):

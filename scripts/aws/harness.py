@@ -1657,7 +1657,7 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
     try:
         result = drive_price.analyse(journal, workload)
     except drive_price.Invalid as error:
-        raise Refused(f"the server's journal holds no whole observation: {error}") from error
+        raise Refused(f"the server's journal does not read as a drive of its workload: {error}") from error
     if ended:
         result["valid"] = False
         result["invalid"].append(f"clients {ended} had ended by the observation's end")

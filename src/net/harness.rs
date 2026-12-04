@@ -453,8 +453,8 @@ impl Script {
         }
         if matches!(self.drive, Drive::Shuttle { .. }) && !self.server_drives {
             return Err(ScriptError::Invalid {
-                field: "server_drives",
-                problem: "Shuttle reads authority positions and requires server_drives: true",
+                field: "drive",
+                problem: "Shuttle reads authority positions, so only a server_drives: true script drives one",
             });
         }
         if let Drive::Fire {
@@ -535,6 +535,14 @@ impl Script {
             return Err(ScriptError::Invalid {
                 field: "spawn_nudge_m",
                 problem: "a finite offset shorter than the least displacement a player sees",
+            });
+        }
+        if nudge != Vec2::ZERO
+            && (self.poses().iter().zip(&self.spawn_poses)).all(|((at, _), pose)| *at == pose.at)
+        {
+            return Err(ScriptError::Invalid {
+                field: "spawn_nudge_m",
+                problem: "an offset that moves a spawn coordinate; one under every coordinate's float step steps the unnudged world",
             });
         }
         if self.server_drives
@@ -1859,7 +1867,10 @@ mod tests {
         assert_eq!(unrecorded, super::LeverError::ServerDriveUnrecorded);
         assert!(unrecorded.to_string().contains(LOADTEST), "{unrecorded}");
         let error = Script::parse("(drive: Shuttle(reach_m: 20, hold_m_s: 4))").unwrap_err();
-        assert!(error.to_string().contains("server_drives"));
+        assert!(
+            matches!(error, super::ScriptError::Invalid { field: "drive", .. }),
+            "{error}"
+        );
     }
 
     /// Bots circle unless a `server_drives` script stands them: [`super::ScriptedBotPoses`] exists
@@ -2133,7 +2144,8 @@ mod tests {
     /// a fire workload with no trigger, a non-finite aim, a sweep with no radius or no rate or
     /// either past its bound, a range that is not positive, a degenerate spawn rotation, an
     /// `Every` spacing under two ticks (none, or `EveryTick`'s), a spawn nudge a player could see
-    /// (another workload, not another trajectory of it).
+    /// (another workload, not another trajectory of it) or one that moves no spawn coordinate
+    /// (the unnudged world again, read as another sample).
     #[test]
     fn a_script_outside_its_domain_is_refused_naming_the_field() {
         let visible = super::super::contact_census::VISIBLE_MOTION_M;
@@ -2189,6 +2201,11 @@ mod tests {
             (&format!("(spawn_nudge_m: ({visible}, 0))"), "spawn_nudge_m"),
             (
                 &format!("(spawn_nudge_m: ({0}, {0}))", 0.8 * visible),
+                "spawn_nudge_m",
+            ),
+            // Fixture: 300 m, where an f32 coordinate steps 2^-15 m, past the nudge.
+            (
+                "(spawn_nudge_m: (1e-6, 0), spawn_poses: [(at: (300, 300), rot: (0, 0, 0, 1))])",
                 "spawn_nudge_m",
             ),
         ] {

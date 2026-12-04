@@ -102,9 +102,11 @@ PORT = ENDPOINT[1]
 # leg's reversal stands a hull still: the transmission's stop-to-reverse pause
 # (`assets/driving/actuation.ron`, `reversal_hold_s`) and the braking either side.
 HOLD_S = 3.0
-SHUTTLE = re.compile(r"\bdrive\s*:\s*Shuttle\s*\(\s*reach_m\s*:\s*(\d+(?:\.\d+)?)")
+NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 SPAWN_POSES = re.compile(r"\bspawn_poses\s*:\s*\[(.*?)\]", re.S)
-POSE_AT = re.compile(r"\bat\s*:\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)")
+POSE_AT = re.compile(rf"\bat\s*:\s*\(\s*({NUMBER})\s*,\s*({NUMBER})\s*\)")
+SHUTTLE = re.compile(r"\bdrive\s*:\s*Shuttle\s*\(([^)]*)\)")
+REACH = re.compile(rf"(?:^|,)\s*reach_m\s*:\s*({NUMBER})\s*(?:,|$)")
 
 # The report's rows, by the stage names `collapse.ram_parts` yields (src/net/server_stats.rs owns
 # their meaning). Contact solve is avian's step with its contact readout and island sleep; the
@@ -132,6 +134,13 @@ def load(path: Path) -> dict:
         workload = json.loads(path.read_text())
     except (OSError, ValueError) as error:
         raise Invalid(f"{path}: {error}") from error
+    return checked(workload, path)
+
+
+def checked(workload: object, path: object) -> dict:
+    """A workload file's fields, refused naming `path` unless each reads, with what the reader takes
+    from its server script: `spawn_at_m`, each spawn pose's point `(x, z)`, m, and `reach_m`, a
+    shuttle's reach, m, none for another drive."""
     fields = {"what": str, "clients": int, "bots": int, "server_script": str, "nudges_m": list,
               "events": list, "expect_falls": bool, "observe_s": int}
     if not isinstance(workload, dict) or workload.keys() != fields.keys():
@@ -141,19 +150,31 @@ def load(path: Path) -> dict:
             raise Invalid(f"{path}: `{name}` is not {kind}")
     if workload["clients"] < 1 or workload["bots"] < 0 or workload["observe_s"] < 10 or not workload["events"]:
         raise Invalid(f"{path}: wants a client, no negative bots, 10 s or more observed and an event")
-    poses = SPAWN_POSES.search(workload["server_script"])
-    if (not re.search(r"\bserver_drives\s*:\s*true\b", workload["server_script"])
+    script = workload["server_script"]
+    poses = SPAWN_POSES.search(script)
+    if (not re.search(r"\bserver_drives\s*:\s*true\b", script)
             or poses is None or len(re.findall(r"\bat\s*:", poses[1])) != tanks(workload)):
         raise Invalid(f"{path}: server_script wants server_drives: true, one spawn pose per client and bot")
+    points = [(float(x), float(z)) for x, z in POSE_AT.findall(poses[1])]
+    if len(points) != tanks(workload):
+        raise Invalid(f"{path}: a spawn pose's `at` is not a point `(x, z)` of two numbers")
+    if not script.rstrip().endswith(")"):
+        raise Invalid(f"{path}: server_script wants its closing `)` last, where a trajectory's nudge goes")
+    reach = None
+    if re.search(r"\bShuttle\b", script):
+        found = (shuttle := SHUTTLE.search(script)) and REACH.search(shuttle[1])
+        if not found:
+            raise Invalid(f"{path}: server_script names Shuttle without a `reach_m: <number>` this reader reads")
+        reach = float(found[1])
     nudges = workload["nudges_m"]
     offset = lambda nudge: (isinstance(nudge, list) and len(nudge) == 2  # noqa: E731
                             and all(type(v) in (int, float) and math.isfinite(v) for v in nudge))
     if (not nudges or not all(map(offset, nudges)) or nudges[0] != [0, 0]
             or len({tuple(nudge) for nudge in nudges}) != len(nudges)):
         raise Invalid(f"{path}: `nudges_m` wants distinct offsets [x, z], m, the first [0, 0]")
-    if "spawn_nudge_m" in workload["server_script"]:
+    if "spawn_nudge_m" in script:
         raise Invalid(f"{path}: the server_script names spawn_nudge_m, which `nudges_m` sets")
-    return workload
+    return workload | {"spawn_at_m": points, "reach_m": reach}
 
 
 def trajectory(workload: dict, k: int) -> dict:
@@ -275,11 +296,9 @@ def shuttle_tanks(ticks: list[dict], workload: dict) -> list[dict] | None:
     """Each tank's states over its drive, in spawn-pose order (TANK STATES in the module doc); none
     where the drive is not a shuttle. Raises `Invalid` where the tick rows carry no tank rows, or a
     tank is never driven or not one pose's."""
-    shuttle = SHUTTLE.search(workload["server_script"])
-    if shuttle is None:
+    reach, poses, dt = workload["reach_m"], workload["spawn_at_m"], ticks[0]["dt_s"]
+    if reach is None:
         return None
-    reach, dt = float(shuttle[1]), ticks[0]["dt_s"]
-    poses = [(float(x), float(z)) for x, z in POSE_AT.findall(SPAWN_POSES.search(workload["server_script"])[1])]
     series: dict[int, list[tuple[int, dict]]] = {}
     for tick in ticks:
         if "tanks_at" not in tick:
@@ -321,8 +340,10 @@ def shuttle_tanks(ticks: list[dict], workload: dict) -> list[dict] | None:
 
 
 def analyse(text: str, workload: dict) -> dict:
-    """The workload's readings from its server's log. Raises `Invalid` where the log does not hold
-    an unbroken observation; `valid` and `invalid` say whether the run measured its workload."""
+    """The workload's readings from its server's log. Raises `Invalid` where the log does not read
+    as a drive of the workload: no whole observation (`Incomplete`), another recipe, broken tick
+    rows, or, for a shuttle, tick rows without tank rows, a tank never driven, or tanks not one at
+    each spawn pose. `valid` and `invalid` say whether the run measured its workload."""
     observe_s, wanted = workload["observe_s"], recipe(workload)
     stamped = [(stamp, row) for stamp, row in stats_rows(text) if "loadtest" in row]
     if not stamped:
@@ -441,6 +462,12 @@ def largest_counts(late: list[dict]) -> dict[str, int]:
     return dict(sorted(counts.items(), key=lambda item: -item[1]))
 
 
+# Each tank reading `shuttle_tanks` gives (TANK STATES in the module doc): its label and format.
+TANK_COLUMNS = {"held_pct": ("held %", ".1f"), "working_pct": ("working %", ".1f"), "away_pct": ("away %", ".1f"),
+                "legs": ("legs", "d"), "turn_backs": ("turn-backs", "d"), "driven_m": ("driven m", ".0f"),
+                "deepest_m": ("deepest m", ".2f")}
+
+
 def render(result: dict, cores: dict | None = None) -> str:
     """The run's readings as text. `cores` is the priced run's per-CPU busy share, from the
     machine's sampler; a rehearsal has none."""
@@ -502,22 +529,19 @@ def spread(results: list[dict]) -> str:
     drive, then each tank's least and most across them."""
     if len({result["what"] for result in results}) != 1 or any(r["tanks_driven"] is None for r in results):
         raise Invalid("spread reads shuttle drives of one workload")
-    columns = {"held_pct": ("held %", ".1f"), "working_pct": ("working %", ".1f"), "away_pct": ("away %", ".1f"),
-               "legs": ("legs", "d"), "turn_backs": ("turn-backs", "d"), "driven_m": ("driven m", ".0f"),
-               "deepest_m": ("deepest m", ".2f")}
-    lines = ["| trajectory | spawn pose | " + " | ".join(head for head, _ in columns.values()) + " | run |",
-             "|---|---|" + "---|" * len(columns) + "---|"]
+    lines = ["| trajectory | spawn pose | " + " | ".join(head for head, _ in TANK_COLUMNS.values()) + " | run |",
+             "|---|---|" + "---|" * len(TANK_COLUMNS) + "---|"]
     for result in results:
         run = "VALID" if result["valid"] else "INVALID: " + "; ".join(result["invalid"])
         lines += [f"| {result['trajectory']} | {tank['pose']} | "
-                  + " | ".join(format(tank[name], spec) for name, (_, spec) in columns.items()) + f" | {run} |"
+                  + " | ".join(format(tank[name], spec) for name, (_, spec) in TANK_COLUMNS.items()) + f" | {run} |"
                   for tank in result["tanks_driven"]]
     lines += ["", "spread across the drives, least to most:"]
     for pose in sorted({tank["pose"] for result in results for tank in result["tanks_driven"]}):
         same = [tank for result in results for tank in result["tanks_driven"] if tank["pose"] == pose]
         lines.append(f"  spawn pose {pose}: " + ", ".join(
             f"{head} {format(min(t[name] for t in same), spec)} to {format(max(t[name] for t in same), spec)}"
-            for name, (head, spec) in columns.items()))
+            for name, (head, spec) in TANK_COLUMNS.items()))
     return "\n".join(lines)
 
 
@@ -824,7 +848,16 @@ def cmd_read(args) -> int:
 
 
 def cmd_spread(args) -> int:
-    results = [json.loads(path.read_text()) for path in args.results]
+    keys = ("what", "trajectory", "valid", "invalid", "tanks_driven")
+    results = []
+    for path in args.results:
+        try:
+            result = json.loads(path.read_text())
+            results.append({key: result[key] for key in keys})
+            if not all(tank.keys() >= {"pose", *TANK_COLUMNS} for tank in result["tanks_driven"]):
+                raise ValueError("a tank without its states")
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise Invalid(f"{path}: not a drive result with tank states ({error!r})") from error
     print(spread(results))
     return 0 if all(result["valid"] for result in results) else 1
 
