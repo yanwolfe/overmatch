@@ -3,8 +3,6 @@
 //!
 //! `scripts/serial-cargo test --lib --features dev_ui,bitprobe turn_probe -- --ignored --nocapture`
 //!
-//! `TURN_PROBE_ONLY=<text>` runs only the cases whose label contains the text.
-//!
 //! Each turn case prints one `TURNPROBE {json}` line: the rig's constants, the per-tick series of
 //! the run-up's last second, the steer hold and the release, the per-station force sums and each
 //! belt's tick-to-tick alternation over the hold's closing seconds. Every series is MEASURED from
@@ -734,10 +732,6 @@ fn detents() -> [(f32, &'static str); 2] {
     ]
 }
 
-fn selected(label: &str) -> bool {
-    std::env::var("TURN_PROBE_ONLY").map_or(true, |only| label.contains(&only))
-}
-
 #[test]
 #[ignore = "the turn probe, run on demand"]
 fn turn_probe() {
@@ -878,34 +872,27 @@ fn turn_probe() {
         });
     }
 
-    for case in cases.iter().filter(|case| selected(&case.label)) {
+    for case in &cases {
         run(case, HOLD_S);
     }
-    if selected("straight run-up") {
-        straight_run_up();
-    }
-    if selected("pull table") {
-        pull_table();
-    }
+    straight_run_up();
+    pull_table();
     for degrees in [10.0_f32, 20.0] {
         for (along, name) in [(false, "across"), (true, "uphill")] {
-            let label = format!("park{degrees} {name}");
-            if selected(&label) {
-                let angle = degrees.to_radians();
-                park(&label, &Ground::Slope { angle, along });
-            }
+            let angle = degrees.to_radians();
+            park(
+                &format!("park{degrees} {name}"),
+                &Ground::Slope { angle, along },
+            );
         }
     }
-    if selected(&format!("brake g{BRAKE_GEAR}")) {
-        brake_stop(BRAKE_GEAR);
-    }
+    brake_stop(BRAKE_GEAR);
 }
 
 /// Fixture: a full-steer neutral pivot's hold, long enough for one full turn (s).
 const PIVOT_TURN_S: usize = 64;
 
 /// Full-steer neutral pivots for one full turn, level and on slopes facing up, down and across.
-/// `TURN_PROBE_ONLY` narrows these too.
 #[test]
 #[ignore = "the turn probe, run on demand"]
 fn pivot_probe() {
@@ -932,7 +919,7 @@ fn pivot_probe() {
             });
         }
     }
-    for case in cases.iter().filter(|case| selected(&case.label)) {
+    for case in &cases {
         run(case, PIVOT_TURN_S);
     }
 }
