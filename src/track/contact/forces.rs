@@ -604,8 +604,6 @@ pub struct SideReport {
     /// The rolling resistance its contacts apply to a hull travelling forward past the fade
     /// (N, world): each contact's [`BeltContact::rolling_force`] unfaded, `-long_dir r N`.
     pub rolling_budget: Vec3,
-    /// Every link with a footprint, in station order: a hull-fixed face rises zero.
-    pub(crate) rise: Vec<LinkRise>,
     /// Material-station depth probes; surface quadrature casts are not recorded.
     #[cfg(feature = "bitprobe")]
     pub(crate) bitprobe_contacts: Vec<ContactInputProbe>,
@@ -702,6 +700,7 @@ pub struct SideReading {
     lateral_points: usize,
     /// In station, column and patch order.
     bearings: Vec<Bearing>,
+    /// Every link with a footprint, in station order: a hull-fixed face rises zero.
     rise: Vec<LinkRise>,
     #[cfg(feature = "bitprobe")]
     bitprobe_contacts: Vec<ContactInputProbe>,
@@ -737,6 +736,16 @@ struct Bearing {
 }
 
 impl SideReading {
+    /// Each link's rise as read ([`LinkRise`]).
+    pub(crate) fn rise(&self) -> &[LinkRise] {
+        &self.rise
+    }
+
+    /// The collider under each patch, in bearing order; the terrain field's patches have none.
+    pub(crate) fn colliders(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.bearings.iter().filter_map(|bearing| bearing.collider)
+    }
+
     /// Load the reading against the hull's velocity field `vel_at` over a tick of `dt`: support +
     /// traction forces at the patches, contacts, grip-state update, and the summed longitudinal
     /// ground reaction. Force application does not feed back into `vel_at` within a tick
@@ -762,7 +771,7 @@ impl SideReading {
             #[cfg(feature = "bitprobe")]
             lateral_points,
             bearings,
-            rise,
+            rise: _,
             #[cfg(feature = "bitprobe")]
             bitprobe_contacts,
             #[cfg(feature = "bitprobe")]
@@ -781,7 +790,6 @@ impl SideReading {
         let elements_mode = params.grip.is_some();
         let mut report = SideReport {
             state,
-            rise,
             #[cfg(feature = "bitprobe")]
             bitprobe_contacts,
             #[cfg(feature = "bitprobe")]
@@ -982,10 +990,6 @@ fn collect_bearings<O: TerrainOracle>(
     pieces: &RubbleBodies,
     reading: &mut SideReading,
 ) {
-    let _stage = crate::cost::stages::Stages::start(
-        pieces.stages.as_ref(),
-        crate::cost::stages::Stage::BeltContacts,
-    );
     let affine = reading.affine;
     let n = stations.len();
 
@@ -1930,7 +1934,7 @@ mod tests {
         let params = rig_params();
         let loop_pts = rect_loop(0.02);
         let rest = 0.02 - params.face_offset;
-        let report = read(
+        let reading = read(
             &SideInput {
                 loop_pts: &loop_pts,
                 count: 25,
@@ -1943,8 +1947,7 @@ mod tests {
             &params,
             &RolledGround,
             &RubbleBodies::default(),
-        )
-        .settle(DT, |_| Vec3::ZERO, &mut GripElements::for_stations(25, 3));
+        );
         let edges = [TEST_COLUMNS[0].0, TEST_COLUMNS[2].0];
         let bottom = edges.map(|x| (0.1 * x - rest).max(0.0));
         assert!(
@@ -1952,7 +1955,7 @@ mod tests {
             "the fixture rises one edge"
         );
         let mut risen = 0;
-        for link in &report.rise {
+        for link in reading.rise() {
             let on_bottom = link.face.iter().all(|p| (p.y - rest).abs() < 1e-6);
             let expected = if on_bottom { bottom } else { [0.0; 2] };
             risen += usize::from(on_bottom);
@@ -2873,7 +2876,7 @@ mod tests {
                     .sum();
                 let hull_step = push / mass * dt;
                 hull += hull_step;
-                // The game's belt step (`sim::belt_reactions`): the reaction at the hull's
+                // The game's belt step (`contact::BeltLoad::of`): the reaction at the hull's
                 // stepped velocity, solved against its own slope in belt speed.
                 let slope = report.reaction_slope;
                 let reaction =
@@ -3555,8 +3558,8 @@ mod tests {
 
     /// Exact capacity is no reserve: a patch whose stored shear sits at its shear length, with no
     /// slip, carries its whole budget with none to spare, so it slides and its side reports no
-    /// [`SideReport::grip_reserve`], which a driving pass needs to find its tank at rest
-    /// (`track::sim::apply_track_forces`). Below its shear length it holds. FIXTURE: one patch at
+    /// [`SideReport::grip_reserve`], which a pass needs to find its tank at rest
+    /// (`track::contact`, Settle). Below its shear length it holds. FIXTURE: one patch at
     /// the side's weight with a unit shear length along the belt, its stored shear at that length
     /// and at half of it.
     #[test]

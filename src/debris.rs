@@ -20,17 +20,18 @@
 //! as does a body or a body's collider of that island going (`collision/narrow_phase/mod.rs`,
 //! `remove_body_on`, `remove_collider_on`). An island sleeps whole: a piece touching an awake body
 //! that is no piece (a driven tank) shares its island and stays awake while it touches, with every
-//! piece that touches it in turn. A tank's sampled support uses `Forces::non_waking`
-//! (`dynamics/rigid_body/forces/query_data.rs`); its driving pass alone judges whether it rests
-//! (`track::sim::apply_track_forces`), so a parked tank rests with its pile whatever carries it,
-//! and drive demand or a drivetrain step that no longer holds its belts ends that rest (`track::sim::wake_driven_tanks`).
+//! piece that touches it in turn. A tank's belts set their forces with `Forces::non_waking`
+//! (`dynamics/rigid_body/forces/query_data.rs`); its pass alone judges whether it rests
+//! (`track::contact`, Close), so a parked tank rests with its pile whatever carries it, and drive
+//! demand or a drivetrain step that no longer holds its belts ends that rest
+//! (`track::sim::wake_driven_tanks`, and Close).
 //!
 //! THE WAKES AVIAN LACKS. Avian wakes no body when a support with no dynamic body of its own goes,
 //! is disabled or moves (the TODO in `collision/narrow_phase/mod.rs`, `remove_collider`), so a
 //! construction chunk turned to dust under a sleeping piece would leave it hanging. The rule wakes
 //! every sleeping body, a piece or any other (a launched turret), that touches a support, and every
 //! resting tank whose sampled support stands on it (no collider pair records a sampled support;
-//! the contact commit indexes it in [`SampledSupports`]), for each way a support can change: it
+//! the belts' pass indexes it for [`Rest::support_changed`]), for each way a support can change: it
 //! exists, is enabled, is solid, and has a pose, a shape, layers and a body type. The support:
 //! * goes ([`wake_on_collider_gone`]: `Discard` runs before avian's `Remove` drops the pairs);
 //! * goes with its body, or its body changes type ([`wake_on_body_gone`]: a static root despawned
@@ -68,7 +69,7 @@ pub(crate) mod launch;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use crate::track::sim::SampledSupports;
+use crate::track::contact::Rest;
 
 /// Shared environment presentation cursor. A replica waits until its interpolation timeline
 /// is synchronized; an authority or a tank-less view fixture owns an explicit tick cursor.
@@ -107,7 +108,7 @@ pub(crate) struct DebrisPiece;
 struct Carried<'w, 's> {
     contacts: Res<'w, ContactGraph>,
     sleeping: Query<'w, 's, (), With<Sleeping>>,
-    sampled: Res<'w, SampledSupports>,
+    rest: Rest<'w, 's>,
 }
 
 impl Carried<'_, '_> {
@@ -124,17 +125,7 @@ impl Carried<'_, '_> {
                 }
             }
         }
-        self.wake_sampled(collider, commands);
-    }
-
-    /// Wake every resting tank whose last pass's sampled support stands on `collider`; an awake
-    /// one meets the change in its own next pass.
-    fn wake_sampled(&self, collider: Entity, commands: &mut Commands) {
-        for &tank in self.sampled.carried_by(collider) {
-            if self.sleeping.contains(tank) {
-                commands.entity(tank).try_remove::<Sleeping>();
-            }
-        }
+        self.rest.support_changed(collider, commands);
     }
 }
 
@@ -199,7 +190,7 @@ impl Unheld<'_, '_> {
                 }
                 true
             });
-        self.carried.wake_sampled(collider, commands);
+        self.carried.rest.support_changed(collider, commands);
     }
 }
 
@@ -375,9 +366,9 @@ fn assert_tanks_above_floor(
 /// Mount the rule.
 pub(crate) fn sim_plugin(app: &mut App) {
     freeze::sim_plugin(app);
-    // Without the driving sim no tank samples a support, and the index stays empty.
+    // Without the belts' pass no tank samples a support, and the index stays empty.
+    crate::track::contact::mount_rest(app);
     app.init_resource::<crate::map::MapManifest>()
-        .init_resource::<SampledSupports>()
         .add_observer(wake_on_collider_gone)
         .add_observer(wake_on_body_gone)
         .add_observer(wake_on_collider_disabled)

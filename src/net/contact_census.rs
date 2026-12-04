@@ -435,7 +435,7 @@ pub(super) fn install(app: &mut App) {
     );
     app.add_systems(
         FixedPostUpdate,
-        activate.before(crate::construction::breakage::BeltSet),
+        activate.before(avian3d::prelude::PhysicsSystems::Prepare),
     );
 }
 

@@ -117,8 +117,8 @@ fn phase_heal_omega() -> f32 {
 /// ease the residual onto the sim phase. Pure; `None` (cold start, snap) adopts `sim` whole.
 ///
 /// `phase` moves in STEPS and the hull it is bolted to does not. The sim advances it once per fixed
-/// tick ([`super::sim::apply_track_forces`], at the pre-update speed — the forward-Euler relation
-/// restated here), and for a tank that is not locally simulated it advances only when a replication
+/// tick (the drivetrain's step, `super::sim::commit_drivetrains`, at the pre-update speed — the
+/// forward-Euler relation restated here), and for a tank that is not locally simulated it advances only when a replication
 /// packet lands, so drawing `phase` directly stalls the belt against ground that is sliding
 /// smoothly underneath it. `speed` is a VELOCITY, and a stepped velocity integrates to a continuous
 /// position — carrying at `speed` closes the gaps without a solver and without a second clock.

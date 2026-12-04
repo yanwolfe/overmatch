@@ -310,7 +310,36 @@ pub(crate) fn side_clutch_drivetrain() -> (FixtureConstruction, TransmissionPara
     )
 }
 
-/// Fixture: a contact-only tick with no operator, task service or engine and neutral axes;
+/// Fixture: a tick on `target` with no sampled ground load, which the contact solve alone loads.
+pub(crate) fn contact_tick(
+    fp: &DriveConstruction,
+    tp: &TransmissionParams,
+    state: super::transmission::DriveState,
+    target: super::drive::DriveTarget,
+) -> super::transmission::DriveTick {
+    let axes = match target.intent {
+        DriveIntent::Axes(axes) => axes,
+        DriveIntent::Brake => DriveAxes::default(),
+    };
+    super::transmission::DriveTick::new(
+        fp,
+        tp,
+        state,
+        &TransmissionInput {
+            supply: target.supply,
+            intent: target.intent,
+            throttle: axes.throttle,
+            steer: axes.steer,
+            side_commands: axes.side_commands(),
+            speeds: state.speeds,
+            reactions: [0.0; 2],
+            reaction_slopes: [0.0; 2],
+            sensed: None,
+        },
+    )
+}
+
+/// Fixture: a [`contact_tick`] with no operator, task service or engine and neutral axes;
 /// `condition` is the transmission's.
 pub(crate) fn unpowered_contact_tick(
     fp: &DriveConstruction,
@@ -319,7 +348,7 @@ pub(crate) fn unpowered_contact_tick(
     speeds: [f32; 2],
     condition: f32,
 ) -> super::transmission::DriveTick {
-    super::transmission::DriveTick::contact_only(
+    contact_tick(
         fp,
         tp,
         super::transmission::DriveState {

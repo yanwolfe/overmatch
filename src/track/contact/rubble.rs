@@ -13,9 +13,10 @@
 //!   support never reads it ([`RubbleQuery::near`]): the ground under it keeps its own support.
 //! - **Every other solid** (standing construction, map blocks, another tank's hull; terrain is the
 //!   field): the sampled support carries the belt. A dynamic body takes the whole opposite reaction
-//!   as an impulse ([`reactions`]); fixed construction's structure check reads no contact, and
-//!   its force is only staged for the contact law ([`RubbleBodies::record_static_contacts`]). The
-//!   dynamic bodies here are the hulls and a launched turret, on `Layer::Vehicle`. The explicit
+//!   as a force over the step ([`reactions`]); fixed construction's structure check reads no
+//!   contact, and standing matter is asked what it returns ([`RubbleBodies::asks`],
+//!   [`super::FixedMatter`]). The dynamic bodies here are the hulls and a launched turret, on
+//!   `Layer::Vehicle`. The explicit
 //!   spring is stable for a body while `dt² k / m + 2 dt c / m` stays under 4 (the shipped margin:
 //!   `.agents/docs/design/track-model/track-contact.md`, "The boundary, one rule").
 //!
@@ -38,9 +39,9 @@
 //!   the shape's complexity. `forces::collect_bearings` partitions the covered faces
 //!   only where a face rises above the field; each visible face region keeps its own depth plane.
 //!   With no nearby collider no shape is read, and field-only driving retains its force arithmetic.
-//! - **Tick truth**: avian refits dynamic bodies' AABBs at the end of its physics step
-//!   (`update_solver_body_aabbs`) and writes each collider's `Position`/`Rotation`, so a snapshot
-//!   in `FixedUpdate` reads the poses the last step wrote.
+//! - **Step truth**: the pass snapshots at Read (`super`), after the broad phase and before
+//!   anything integrates, so it reads the poses and velocities the last step and every writer
+//!   since left, and each collider's bounds as the broad phase refitted them.
 //! - **Rejected**: probe rays against the colliders see only the three column lines, so a brick
 //!   between them sits under the belt unseen; `track-contact.md` tells the others.
 
@@ -52,7 +53,6 @@ use avian3d::prelude::{
     Collider, ColliderAabb, ColliderOf, CollisionLayers, ComputedAngularInertia,
     ComputedCenterOfMass, ComputedMass, DefaultFriction, Forces, Friction, Position,
     ReadRigidBodyForces, RigidBody, RigidBodyDisabled, Rotation, Sensor, SpatialQuery,
-    WriteRigidBodyForces,
 };
 use bevy::ecs::query::{QueryData, QueryFilter};
 use bevy::ecs::system::SystemParam;
@@ -60,11 +60,12 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
 
-use crate::contact_transfer::{ContactTransfers, StagedForce, StructureBody};
-use crate::cost::stages::{Stage, Stages, Work};
+use crate::contact_transfer::StructureBody;
+use crate::cost::stages::{Stages, Work};
 use crate::track::terrain::FieldSurface;
 
 use super::forces::BeltContact;
+use super::{Ask, HullMotion};
 
 /// The spatial query, what makes a collider a surface the belt bears on, its shape and friction.
 #[derive(SystemParam)]
@@ -402,7 +403,6 @@ impl RubbleBodies<'_> {
     /// snapshot retains all recipients for reaction sizing, but each link tests only this tank's
     /// candidates. Sorting indices preserves gather order, including for an unordered input list.
     pub(crate) fn select_source(&mut self, source: Entity, near: &[Entity]) {
-        let _stage = Stages::start(self.stages.as_ref(), Stage::BeltContacts);
         self.active.clear();
         for collider in near {
             let index = *self
@@ -436,6 +436,13 @@ impl RubbleBodies<'_> {
     #[cfg(test)]
     pub(crate) fn is_dynamic(&self, collider: Entity) -> bool {
         self.surface(collider).dynamic
+    }
+
+    /// The dynamic body `collider` belongs to, `None` for a static or kinematic one. Only a
+    /// collider from this snapshot may be read.
+    pub(crate) fn moving_body(&self, collider: Entity) -> Option<Entity> {
+        let surface = self.surface(collider);
+        surface.dynamic.then_some(surface.owner)
     }
 
     /// The friction `collider`'s surface brings to a pair, as avian's narrow phase resolves it.
@@ -475,15 +482,17 @@ impl RubbleBodies<'_> {
             .map_or(0.0, |motion| motion.tangent_mobility(point, normal))
     }
 
-    /// Stage the force each contact takes from fixed structural construction, which the contact
-    /// law bounds by what that matter holds (`construction::breakage::bounded`). The field has no collider
-    /// contact, dynamic bodies take [`reactions`], and permanent surfaces never leave.
-    pub(crate) fn record_static_contacts(
+    /// What `body`, moving as `motion`, asks of fixed structural construction through each of
+    /// `contacts`: the force it presses the matter with, which the matter bounds by what it holds
+    /// (`construction::breakage::bounded`). The field has no collider contact, dynamic bodies take
+    /// [`reactions`], and permanent surfaces never leave.
+    pub(crate) fn asks<'c>(
         &self,
         body: Entity,
-        contacts: &[BeltContact],
-        transfers: &mut ContactTransfers,
-    ) {
+        motion: HullMotion,
+        contacts: impl IntoIterator<Item = &'c BeltContact>,
+    ) -> Vec<Ask> {
+        let mut asks = Vec::new();
         for contact in contacts {
             let Some(collider) = contact.collider else {
                 continue;
@@ -499,14 +508,16 @@ impl RubbleBodies<'_> {
                 surface.motion.is_none(),
                 "standing structural construction is fixed, never kinematic"
             );
-            transfers.stage(StagedForce {
+            asks.push(Ask {
                 structure,
-                structure_collider: collider,
+                collider,
                 body,
+                motion,
                 point: contact.point,
-                force: source_force(contact),
+                force: -source_force(contact),
             });
         }
+        asks
     }
 
     /// Each station's overlaps in gather order. One side owns the station batch; its union
@@ -519,7 +530,6 @@ impl RubbleBodies<'_> {
     }
 
     fn in_slabs_on_pool(&self, slabs: &[Slab], pool: &TaskPool) -> Vec<Vec<SlabOverlap>> {
-        let _stage = Stages::start(self.stages.as_ref(), Stage::BeltContacts);
         let prepared: Vec<_> = slabs.iter().map(|slab| (slab, slab.aabb())).collect();
         let (lo, hi) = prepared.iter().fold(
             (Vec3::INFINITY, Vec3::NEG_INFINITY),
@@ -612,11 +622,11 @@ pub(crate) fn footprint_radius(
     pin_radius + column + (face + max_travel).abs().max((face - reach).abs())
 }
 
-/// One impulse a dynamic body took from a belt: `impulse` (N·s, world) at `point`.
+/// One force a dynamic body takes from a belt over the step: `force` (N, world) at `point`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Push {
     pub(crate) body: Entity,
-    pub(crate) impulse: Vec3,
+    pub(crate) force: Vec3,
     pub(crate) point: Vec3,
 }
 
@@ -626,22 +636,20 @@ fn source_force(contact: &BeltContact) -> Vec3 {
     contact.normal * contact.load + contact.tangential_force()
 }
 
-/// Every dynamic recipient's side of `contacts` over a tick of `dt` (module doc): the whole
-/// opposite of the belt's force on it. Impulses add, so their order decides nothing.
+/// Every dynamic recipient's side of `contacts` (module doc): the whole opposite of the belt's
+/// force on it. Forces add, so their order decides nothing.
 pub(crate) fn reactions<'c>(
     bodies: &RubbleBodies,
     contacts: impl IntoIterator<Item = &'c BeltContact>,
-    dt: f32,
 ) -> Vec<Push> {
-    let _stage = Stages::start(bodies.stages.as_ref(), Stage::BeltContacts);
     let pushes: Vec<Push> = contacts
         .into_iter()
         .filter_map(|contact| {
-            // Field support has no recipient, and static or kinematic recipients take no impulse.
+            // Field support has no recipient, and static or kinematic recipients take no force.
             let surface = bodies.surface(contact.collider?);
             surface.dynamic.then(|| Push {
                 body: surface.owner,
-                impulse: -source_force(contact) * dt,
+                force: -source_force(contact),
                 point: contact.point,
             })
         })
@@ -650,22 +658,13 @@ pub(crate) fn reactions<'c>(
     pushes
 }
 
-/// Put every push on its body through avian, which wakes a sleeping body for a non-zero impulse.
-pub(crate) fn apply_pushes<F: QueryFilter>(pushes: &[Push], bodies: &mut Query<PieceData, F>) {
-    for push in pushes {
-        let (mut forces, ..) = bodies
-            .get_mut(push.body)
-            .expect("a gathered dynamic body remains alive during the synchronous force pass");
-        forces.apply_linear_impulse_at_point(push.impulse, push.point);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use avian3d::prelude::{
         Collider, ColliderDensity, Gravity, LayerMask, LinearVelocity, Position, Rotation,
+        WriteRigidBodyForces,
     };
     use bevy::ecs::system::RunSystemOnce;
     use bevy::math::{Affine3A, Quat, Vec2};
@@ -978,11 +977,11 @@ mod tests {
                     rolling_force: Vec3::Z * 6.0,
                     ..press(Vec3::new(8.0, 1.0, 0.0), hull, 100.0)
                 };
-                let pushes = reactions(&gathered, [&contact], DT);
+                let pushes = reactions(&gathered, [&contact]);
                 assert_eq!(pushes.len(), 1);
                 assert_eq!(pushes[0].body, hull);
-                let expected = -(Vec3::Y * 100.0 + contact.tangential_force()) * DT;
-                assert!(pushes[0].impulse.distance(expected) < 1e-6);
+                let expected = -(Vec3::Y * 100.0 + contact.tangential_force());
+                assert!(pushes[0].force.distance(expected) < 1e-4);
             })
             .expect("the gathered bodies are read");
     }
@@ -1099,9 +1098,9 @@ mod tests {
             .unwrap();
     }
 
-    /// Fixed construction supports the belt, and what the belt takes from it is staged whole: the
-    /// contact law bounds a staged force by what its matter holds, so a share staged short would
-    /// leave the tank standing on matter that gave. Subdividing the footprint must not multiply it.
+    /// Fixed construction supports the belt, and what the belt takes from it is asked whole: the
+    /// contact law bounds an ask by what its matter holds, so a share asked short would leave the
+    /// tank standing on matter that gave. Subdividing the footprint must not multiply it.
     /// FIXTURE DATA: a surface topped at 0.6 m and a small source body clear above it.
     fn fixed_surface_reaction(shape: Collider, closing: f32) {
         let mut app = physics();
@@ -1128,8 +1127,7 @@ mod tests {
             .run_system_once(
                 move |rubble: RubbleQuery,
                       mut bodies: Query<PieceData>,
-                      masses: Query<&avian3d::prelude::ComputedMass>,
-                      mut transfers: ResMut<ContactTransfers>| {
+                      masses: Query<&avian3d::prelude::ComputedMass>| {
                     let near = rubble.near(Vec3::ZERO, 4.0);
                     assert!(
                         near.contains(&collider),
@@ -1137,9 +1135,14 @@ mod tests {
                     );
                     let mut pieces = RubbleBodies::gather(&rubble, &near, &bodies);
                     pieces.select_source(source, &near);
-                    let (mut forces, ..) = bodies.get_mut(source).unwrap();
+                    let (mut forces, com, ..) = bodies.get_mut(source).unwrap();
                     let mass = masses.get(source).unwrap();
                     let before = forces.linear_velocity();
+                    let motion = HullMotion {
+                        centre: forces.position() + forces.rotation() * com.0,
+                        linear: before,
+                        angular: forces.angular_velocity(),
+                    };
                     let report = pad_pass(
                         &ground(),
                         &pieces,
@@ -1150,37 +1153,31 @@ mod tests {
                     );
                     let expected: Vec3 = report.apps.iter().map(|app| app.force).sum();
                     assert!(expected.y > 0.0, "the surface must support the belt");
-                    pieces.record_static_contacts(source, &report.contacts, &mut transfers);
+                    let asks = pieces.asks(source, motion, &report.contacts);
                     for app in report.apps {
                         forces.apply_force_at_point(app.force, app.point);
                     }
-                    let staged = transfers.staged();
-                    assert!(staged.len() > 1, "the footprint stages each of its patches");
-                    for force in staged {
+                    assert!(asks.len() > 1, "the footprint asks for each of its patches");
+                    for ask in &asks {
                         assert_eq!(
-                            (force.structure, force.structure_collider, force.body),
-                            (root, collider, source)
+                            (ask.structure, ask.collider, ask.body, ask.motion),
+                            (root, collider, source, motion)
                         );
                     }
-                    let sum: Vec3 = staged.iter().map(|force| force.force).sum();
-                    assert!((sum - expected).length() < 1e-4 * expected.length());
+                    let sum: Vec3 = asks.iter().map(|ask| ask.force).sum();
+                    assert!((sum + expected).length() < 1e-4 * expected.length());
                     (expected, before, mass.value())
                 },
             )
             .unwrap();
         app.update();
-        let transfers = app.world().resource::<ContactTransfers>();
-        assert!(
-            transfers.staged().is_empty(),
-            "a staged force lasts its tick: the belt stages it again or it is gone"
-        );
-        let impulse = expected * transfers.dt();
+        let impulse = expected * crate::sim_tick::SIM_STEP.dt();
         let after = app.world().get::<LinearVelocity>(source).unwrap().0;
         assert!(((after - before) * mass - impulse).length() < 1e-4 * impulse.length());
     }
 
     #[test]
-    fn a_belt_on_a_wall_stages_the_force_it_takes() {
+    fn a_belt_on_a_wall_asks_for_the_force_it_takes() {
         for closing in [0.0, 1.0] {
             fixed_surface_reaction(Collider::cuboid(2.0, 0.6, 2.0), closing);
         }
@@ -1266,7 +1263,7 @@ mod tests {
                 {
                     assert!((contact.slip - 0.4).abs() < 1e-5);
                 }
-                assert!(reactions(&pieces, &report.contacts, DT).is_empty());
+                assert!(reactions(&pieces, &report.contacts).is_empty());
             })
             .unwrap();
     }
@@ -1438,7 +1435,7 @@ mod tests {
                     slide,
                     &mut GripElements::for_stations(30, 3),
                 );
-                let pushes = reactions(&pieces, &report.contacts, DT);
+                let pushes = reactions(&pieces, &report.contacts);
                 let mus = report.contacts.iter().map(|c| c.mu).collect::<Vec<_>>();
                 (sliding_grip(&report), mus, pushes)
             })

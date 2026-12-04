@@ -248,12 +248,6 @@ pub(crate) fn surface(body: &SolverBody) -> &Coordinates {
     data.downcast_ref()
         .expect("a belt owner installs its drivetrain or prescribed replica coordinates")
 }
-#[cfg(test)]
-pub(crate) fn surface_mut(body: &mut SolverBody) -> &mut Coordinates {
-    let data: &mut dyn core::any::Any = surface_motion::surface_mut(body);
-    data.downcast_mut()
-        .expect("the witness installs drivetrain coordinates")
-}
 
 /// Fixture: an unpowered drivetrain whose bounded elements have zero capacity. Its contact
 /// response is bare belt inertia, through the same adapter and block solver as a shipped tank.
@@ -325,7 +319,7 @@ mod tests {
     fn face_steps_agree_with_a_fresh_search() {
         use crate::track::drive::{DriveAxes, DriveIntent, DriveTarget};
         use crate::track::drive_fixture::{class_drivetrains, construction};
-        use transmission::{DriveState, DriveSupply, DriveTick, TransmissionState};
+        use transmission::{DriveState, DriveSupply, TransmissionState};
         let (mut stepped, mut searched, mut coupled, mut worst) = (0, 0, 0, 0.0_f64);
         for (fp, tp) in class_drivetrains() {
             let fp = construction(&fp);
@@ -351,7 +345,7 @@ mod tests {
                             speeds,
                             phases: [0.0; 2],
                         };
-                        let mut tick = DriveTick::contact_only(
+                        let mut tick = crate::track::drive_fixture::contact_tick(
                             &fp,
                             &tp,
                             state,

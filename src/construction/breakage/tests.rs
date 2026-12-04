@@ -11,6 +11,7 @@ use super::*;
 use crate::ballistics::MarchProbe;
 use crate::construction::fracture::FIT_ONLY_PRODUCTS;
 use crate::construction::tests::{column_construction, shipped_house};
+use crate::contact_transfer::ContactTransfers;
 use crate::scatter::MapInstance;
 
 /// A fixture physics step, s: the simulation owner's tick (fixture data).

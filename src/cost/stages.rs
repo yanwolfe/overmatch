@@ -1,6 +1,6 @@
 //! Wall/process CPU brackets and work counts for the game's authority simulation (game state only).
 //! Only the authority stats consumer installs this resource. No lock is held during work,
-//! including owner-parallel evaluation; overlapping belt brackets publish one wall interval.
+//! including owner-parallel evaluation.
 
 use super::clock::Edge;
 use std::sync::{
@@ -37,7 +37,11 @@ labelled!(Stage, NAMES, COUNT {
     ContactCensus = "contact_census_us",
     Crumble = "crumble_us",
     ChildColliderWriteback = "child_collider_writeback_us",
-    BeltContacts = "belt_contacts_us",
+    // The belts' pass (`track::contact`), one bracket per instant of the step. Settle's carries
+    // standing matter's answer, which the contact law prices under `Bound`.
+    BeltRead = "belt_read_us",
+    BeltSettle = "belt_settle_us",
+    BeltClose = "belt_close_us",
     // The game's damage model, per field throw: reading its reach, then walking its directions.
     FieldReach = "field_reach_us",
     FieldWalk = "field_walk_us",
@@ -174,7 +178,6 @@ labelled!(
 pub(crate) struct Stages(
     Arc<[AtomicU64; COUNT]>,
     Arc<[AtomicU64; WORK_COUNT]>,
-    Arc<Mutex<BeltReaders>>,
     Arc<[AtomicU64; DETAIL_COUNT]>,
     Arc<[Mutex<DetailReaders>; DETAIL_COUNT]>,
     Arc<[AtomicU64; COUNT]>,
@@ -187,7 +190,6 @@ impl Default for Stages {
         Self(
             Arc::new(std::array::from_fn(|_| AtomicU64::new(0))),
             Arc::new(std::array::from_fn(|_| AtomicU64::new(0))),
-            Arc::default(),
             Arc::new(std::array::from_fn(|_| AtomicU64::new(0))),
             Arc::new(std::array::from_fn(|_| Mutex::default())),
             Arc::new(std::array::from_fn(|_| AtomicU64::new(0))),
@@ -202,12 +204,6 @@ pub(crate) struct Capture {
     pub(crate) active: bool,
 }
 
-/// Belt reads from different owners can overlap; both clocks need one union interval.
-#[derive(Default)]
-struct BeltReaders {
-    readers: usize,
-    since: Option<Edge>,
-}
 #[derive(Default)]
 struct DetailReaders {
     readers: usize,
@@ -232,11 +228,11 @@ pub(crate) fn install_lifecycle_counts(app: &mut App) {
 
 impl Stages {
     /// Nested wall unions across owner tasks. Solve and split can overlap on different owners;
-    /// they are detail inside Crumble, as the partition is inside BeltContacts, never additive
-    /// leaves debited by the phase clock.
+    /// they are detail inside Crumble, as the partition is inside the belts' read (`BeltRead`, or
+    /// `BeltSettle` for a tank read late), never additive leaves debited by the phase clock.
     pub(crate) fn detail(stages: Option<&Self>, detail: Detail) -> Option<DetailBracket> {
         stages.map(|stages| {
-            let readers = stages.4.clone();
+            let readers = stages.3.clone();
             let mut active = readers[detail as usize]
                 .lock()
                 .expect("detail timing lock is not poisoned");
@@ -246,7 +242,7 @@ impl Stages {
             active.readers += 1;
             drop(active);
             DetailBracket {
-                totals: stages.3.clone(),
+                totals: stages.2.clone(),
                 readers,
                 detail,
             }
@@ -256,7 +252,7 @@ impl Stages {
     pub(crate) fn take_details(&self) -> NamedTimes<DETAIL_COUNT> {
         NamedTimes::new(
             &DETAIL_NAMES,
-            std::array::from_fn(|i| self.3[i].swap(0, Ordering::Relaxed) as f64 / 1000.0),
+            std::array::from_fn(|i| self.2[i].swap(0, Ordering::Relaxed) as f64 / 1000.0),
         )
     }
 
@@ -272,28 +268,25 @@ impl Stages {
     }
 
     pub(super) fn totals_ns(&self) -> [u64; 2] {
-        [&self.0, &self.5].map(|totals| totals.iter().map(|ns| ns.load(Ordering::Relaxed)).sum())
+        [&self.0, &self.4].map(|totals| totals.iter().map(|ns| ns.load(Ordering::Relaxed)).sum())
     }
 
     pub(crate) fn take_cpu_us(&self) -> NamedTimes<COUNT> {
         NamedTimes::new(
             &NAMES,
-            std::array::from_fn(|i| self.5[i].swap(0, Ordering::Relaxed) as f64 / 1000.0),
+            std::array::from_fn(|i| self.4[i].swap(0, Ordering::Relaxed) as f64 / 1000.0),
         )
     }
     /// An absent resource means instrumentation is off, without reading the clock.
     pub(crate) fn start(stages: Option<&Self>, stage: Stage) -> Option<Bracket> {
         stages.map(|stages| {
-            // Only the union edges need atomic visibility: a new opening must follow the
-            // previous union's close even if its worker was waiting for this lock.
-            let mut belt_active = matches!(stage, Stage::BeltContacts)
-                .then(|| stages.2.lock().expect("belt timing lock is not poisoned"));
             let start = Edge::now();
             stages.add(Work::ProcessCpuReads, 1);
             // A leaf another leaf runs inside is debited from it: the piece census a body's
-            // spawn or retirement observer records.
+            // spawn or retirement observer records, and standing matter's answer to the belts.
             let nested = match stage {
                 Stage::PieceBody | Stage::PieceRetire => Some(Stage::ContactCensus),
+                Stage::BeltSettle => Some(Stage::Bound),
                 _ => None,
             };
             let debit = nested.map(|nested| {
@@ -301,25 +294,16 @@ impl Stages {
                     nested,
                     [
                         stages.0[nested as usize].load(Ordering::Relaxed),
-                        stages.5[nested as usize].load(Ordering::Relaxed),
+                        stages.4[nested as usize].load(Ordering::Relaxed),
                     ],
                 )
             });
-            let belt = belt_active.as_mut().map(|active| {
-                if active.readers == 0 {
-                    active.since = Some(start);
-                }
-                active.readers += 1;
-                stages.2.clone()
-            });
-            drop(belt_active);
             Bracket {
                 totals: stages.0.clone(),
-                cpu_totals: stages.5.clone(),
+                cpu_totals: stages.4.clone(),
                 counts: stages.1.clone(),
                 stage,
                 start,
-                belt,
                 debit,
             }
         })
@@ -333,7 +317,7 @@ impl Stages {
         };
         let held = Self::start(Some(stages), stage);
         let previous = std::mem::replace(
-            &mut *stages.6.lock().expect("held leaf lock is not poisoned"),
+            &mut *stages.5.lock().expect("held leaf lock is not poisoned"),
             held,
         );
         assert!(previous.is_none(), "the previous held leaf was released");
@@ -344,7 +328,7 @@ impl Stages {
             return; // No cost instrument is mounted.
         };
         let held = stages
-            .6
+            .5
             .lock()
             .expect("held leaf lock is not poisoned")
             .take();
@@ -411,7 +395,6 @@ pub(crate) struct Bracket {
     totals: Arc<[AtomicU64; COUNT]>,
     stage: Stage,
     start: Edge,
-    belt: Option<Arc<Mutex<BeltReaders>>>,
     debit: Option<(Stage, [u64; 2])>,
     cpu_totals: Arc<[AtomicU64; COUNT]>,
     counts: Arc<[AtomicU64; WORK_COUNT]>,
@@ -419,25 +402,9 @@ pub(crate) struct Bracket {
 
 impl Drop for Bracket {
     fn drop(&mut self) {
-        let mut belt_active = self
-            .belt
-            .as_ref()
-            .map(|belt| belt.lock().expect("belt timing lock is not poisoned"));
         let now = Edge::now();
         self.counts[Work::ProcessCpuReads as usize].fetch_add(1, Ordering::Relaxed);
-        let start = if let Some(active) = belt_active.as_mut() {
-            active.readers -= 1;
-            if active.readers != 0 {
-                return;
-            }
-            active
-                .since
-                .take()
-                .expect("the first belt reader opens its interval")
-        } else {
-            self.start
-        };
-        self.record_ns(now.since(start));
+        self.record_ns(now.since(self.start));
     }
 }
 
@@ -461,33 +428,6 @@ impl Bracket {
 mod tests {
     use super::*;
     use std::time::Instant;
-
-    /// Parallel tank reads share one wall interval: publishing the first reader's span would
-    /// let the phase consumer subtract overlapping work twice.
-    #[test]
-    fn overlapping_belt_readers_publish_only_after_the_last_reader() {
-        let stages = Stages::default();
-        let first = Stages::start(Some(&stages), Stage::BeltContacts);
-        let second = Stages::start(Some(&stages), Stage::BeltContacts);
-        drop(first);
-        assert_eq!(
-            stages.totals_ns(),
-            [0, 0],
-            "the interval still has a live reader"
-        );
-        drop(second);
-        let completed = stages.take_us();
-        assert!(completed[Stage::BeltContacts as usize] > 0.0);
-        assert_eq!(stages.take_us(), [0.0; COUNT]);
-        let cpu = stages.take_cpu_us();
-        assert!(
-            cpu.values
-                .iter()
-                .enumerate()
-                .all(|(i, &us)| i == Stage::BeltContacts as usize || us == 0.0)
-        );
-        assert_eq!(stages.take_cpu_us().values, [0.0; COUNT]);
-    }
 
     /// Nested crumble details can overlap between owners, but must never debit additive phases.
     /// The last reader publishes the union once; a drain starts the next tick empty.
@@ -560,7 +500,7 @@ mod tests {
         expected[Stage::Refit as usize] = 5.0;
         assert_eq!(stages.take_us(), expected);
         assert_eq!(stages.take_us(), [0.0; COUNT]);
-        stages.5[Stage::Intake as usize].store(7000, Ordering::Relaxed); // Fixture: CPU ns.
+        stages.4[Stage::Intake as usize].store(7000, Ordering::Relaxed); // Fixture: CPU ns.
         let cpu = stages.take_cpu_us();
         assert_eq!(cpu.values[Stage::Intake as usize], 7.0);
         assert_eq!(stages.take_cpu_us().values, [0.0; COUNT]);

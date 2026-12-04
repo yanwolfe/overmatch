@@ -9,7 +9,7 @@ use crate::construction::fracture::bound::Price;
 use crate::construction::tests::wall_construction;
 
 /// Invariant: each owner's result comes back in the owners' order, whichever worker took it and
-/// however many there are. [`bound_contacts`], [`bound_belts`] and [`release`] hand bounds,
+/// however many there are. [`bound_contacts`], [`BeltYield`] and [`release`] hand bounds,
 /// forces and freed cells on in that order. This witnesses the order alone; that a task touches
 /// no other owner's state is by construction ([`per_owner`]). Mutant: results gathered as
 /// workers finish, or split by worker and not rejoined in order. Fixture: nine owners, one more
@@ -478,18 +478,45 @@ fn a_block_leaves_by_the_way_that_takes_least_work() {
     }
 }
 
-/// Fixture: one force on a belt's body, staged every tick while set.
+/// Fixture: a belt's force on its body from one cell of standing matter, every step while set.
 #[derive(Resource)]
-struct Staging(Option<crate::contact_transfer::StagedForce>);
+struct Asking(Option<Pressing>);
 
+#[derive(Clone, Copy)]
+struct Pressing {
+    structure: Entity,
+    collider: Entity,
+    body: Entity,
+    point: Vec3,
+    /// On the body, N.
+    force: Vec3,
+}
+
+/// Sets the pressing force inside the step, where the belts' pass sets it (`track::contact`,
+/// Settle): the whole force on the body, standing matter asked once, and back the share it does
+/// not return.
 fn press(
-    staging: Res<Staging>,
-    mut transfers: ResMut<ContactTransfers>,
-    mut bodies: Query<Forces>,
+    asking: Res<Asking>,
+    mut bodies: Query<(Forces, &ComputedCenterOfMass)>,
+    mut matter: BeltYield,
 ) {
-    if let Some(force) = staging.0 {
-        (bodies.get_mut(force.body).unwrap()).apply_force_at_point(force.force, force.point);
-        transfers.stage(force);
+    if let Some(pressing) = asking.0 {
+        let (mut forces, centre) = bodies.get_mut(pressing.body).unwrap();
+        let ask = Ask {
+            structure: pressing.structure,
+            collider: pressing.collider,
+            body: pressing.body,
+            motion: HullMotion {
+                centre: forces.position() + forces.rotation() * centre.0,
+                linear: forces.linear_velocity(),
+                angular: forces.angular_velocity(),
+            },
+            point: pressing.point,
+            force: -pressing.force,
+        };
+        let kept = matter.yield_to(&[ask])[0].share();
+        forces.apply_force_at_point(pressing.force, pressing.point);
+        forces.apply_force_at_point(ask.force * (1.0 - kept), ask.point);
     }
 }
 
@@ -503,12 +530,17 @@ type Parting = (Price, Vec<usize>);
 /// The fixture wall with [`press`] mounted, a body of `mass` kg without a collider 5 m before
 /// the middle of the face of one cell, and what that cell holds against a push through the
 /// leaf, with the cells that leave: through its far face, and shed sideways. Returns the app, a
-/// force of nothing staged on the cell for the caller to size, the two ways and the step.
-fn wall_and_belt(mass: f32) -> (App, crate::contact_transfer::StagedForce, [Parting; 2], f64) {
+/// force of nothing on the cell for the caller to size, the two ways and the step.
+fn wall_and_belt(mass: f32) -> (App, Pressing, [Parting; 2], f64) {
     let kind = wall_construction(WALL, [6, 4, 1], "Brick");
     let (mut app, root) = composed_kind(false, &kind);
-    app.insert_resource(Staging(None))
-        .add_systems(FixedPostUpdate, press.in_set(BeltSet).before(bound_belts));
+    app.insert_resource(Asking(None)).add_systems(
+        PhysicsSchedule,
+        press
+            .in_set(PhysicsStepSystems::Solver)
+            .after(SolverSystems::PrepareJoints)
+            .before(bound_contacts),
+    );
     for _ in 0..3 {
         app.update();
     }
@@ -524,7 +556,7 @@ fn wall_and_belt(mass: f32) -> (App, crate::contact_transfer::StagedForce, [Part
         .map(|price| (price, scratch.leaves(Way::Shed).to_vec()))
         .expect("a leaf sheds a cell");
     let world = app.world_mut();
-    let structure_collider = (world.query_filtered::<(Entity, &ColliderOf), With<Element>>())
+    let collider = (world.query_filtered::<(Entity, &ColliderOf), With<Element>>())
         .iter(world)
         .find_map(|(collider, of)| (of.body == root).then_some(collider))
         .unwrap();
@@ -539,9 +571,9 @@ fn wall_and_belt(mass: f32) -> (App, crate::contact_transfer::StagedForce, [Part
             SleepingDisabled,
         ))
         .id();
-    let force = crate::contact_transfer::StagedForce {
+    let force = Pressing {
         structure: root,
-        structure_collider,
+        collider,
         body,
         point,
         force: Vec3::ZERO,
@@ -550,9 +582,9 @@ fn wall_and_belt(mass: f32) -> (App, crate::contact_transfer::StagedForce, [Part
 }
 
 /// Invariant: a belt takes from standing matter no more than its bonds return, and a belt that
-/// does not advance into the cells frees none. `track::contact::rubble::record_static_contacts` stages a
-/// belt's whole force on fixed construction and relies on this to cap it. Mutants:
-/// [`bound_belts`] unmounted (the body keeps the whole force), the force taken back with its
+/// does not advance into the cells frees none. The belts' pass (`track::contact`) sets a belt's
+/// whole force on fixed construction and relies on this to cap it. Mutants: [`BeltYield`]
+/// returning every force whole (the body keeps the whole force), the force taken back with its
 /// sign flipped (the body gains more than the force), cells freed by an over-push alone (they
 /// leave under a belt the push drives away). Fixture: a 1 t body clear of the wall and at rest,
 /// pushed off the cell's face for one tick with four times the least force it holds.
@@ -561,7 +593,7 @@ fn a_belt_keeps_what_standing_matter_returns() {
     let mass = 1000.0;
     let (mut app, force, ways, dt) = wall_and_belt(mass);
     let holds = ways[0].0.force.min(ways[1].0.force);
-    app.world_mut().resource_mut::<Staging>().0 = Some(crate::contact_transfer::StagedForce {
+    app.world_mut().resource_mut::<Asking>().0 = Some(Pressing {
         force: Vec3::NEG_Z * (4.0 * holds) as f32,
         ..force
     });
@@ -579,10 +611,10 @@ fn a_belt_keeps_what_standing_matter_returns() {
 }
 
 /// Invariant: a belt's force on standing cells is counted and spent by the rule a contact
-/// point's is (the force itself differs: the whole staged force, `Point::Staged`): the cells
+/// point's is (the force itself differs: the whole asked force, `Point::Staged`): the cells
 /// take what they returned times the belt's advance into them, and leave on the step that
 /// spends the way's work, not before and not after. A hull whose belts ride onto standing
-/// matter relies on it; the staged force has no solver point to be read from. Mutants: the
+/// matter relies on it; the belt's force has no solver point to be read from. Mutants: the
 /// belt's points not counted (the cells never leave); cells freed by the press alone (they
 /// leave on the first tick); a way spent on the counted work alone (the last step is rationed
 /// to the work left and the belt keeps less than it pressed with, so the count closes on the
@@ -600,14 +632,16 @@ fn cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work() {
         .unwrap();
     let advance = 0.002;
     (app.world_mut().entity_mut(force.body)).insert(LinearVelocity(Vec3::Z * advance as f32));
-    app.world_mut().resource_mut::<Staging>().0 = Some(crate::contact_transfer::StagedForce {
+    app.world_mut().resource_mut::<Asking>().0 = Some(Pressing {
         force: Vec3::NEG_Z * pressing as f32,
         ..force
     });
     let due = least.work / (pressing * advance * dt);
+    // A cell freed by the press alone leaves on the first step; the work must be due later, or
+    // that mutant leaves on the step the work is due and passes.
     assert!(
         due > 1.0,
-        "fixture: work must span more than one integration interval, {due}"
+        "fixture: the work must span more than one step, {due}"
     );
     let mut ticks = 0.0;
     while app.world().resource::<BoundAccount>().freed.is_empty() {

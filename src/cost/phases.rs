@@ -13,7 +13,7 @@ use super::{
     clock::Edge,
     stages::{NamedTimes, Stages},
 };
-use crate::construction::breakage::{BeltSet, LawSet, SplitSet};
+use crate::construction::breakage::{LawSet, SplitSet};
 use crate::state::SimPhase;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, ScheduleLabel)]
@@ -27,7 +27,6 @@ enum Phase {
     FixedGameplay,
     Servos,
     FixedTail,
-    BoundEcs,
     PhysicsPrepare,
     PhysicsMass,
     PhysicsStep,
@@ -48,7 +47,7 @@ pub(crate) enum FixedWork {
     Servos,
 }
 
-pub(crate) const NAMES: [&str; 21] = [
+pub(crate) const NAMES: [&str; 20] = [
     "fixed_first_us",
     "fixed_pre_us",
     "fixed_update_us",
@@ -58,7 +57,6 @@ pub(crate) const NAMES: [&str; 21] = [
     "fixed_gameplay_us",
     "servos_us",
     "fixed_tail_us",
-    "bound_ecs_us",
     "physics_prepare_us",
     "physics_mass_us",
     "physics_step_us",
@@ -140,7 +138,7 @@ pub(crate) fn install(app: &mut App) {
     app.init_resource::<Stages>().init_resource::<Phases>();
     before_schedule(app, FixedPreUpdate, Phase::FixedPre);
     before_schedule(app, FixedUpdate, Phase::FixedUpdate);
-    before_schedule(app, FixedPostUpdate, Phase::BoundEcs);
+    before_schedule(app, FixedPostUpdate, Phase::PhysicsPrepare);
     before_schedule(app, FixedLast, Phase::FixedLast);
     app.add_systems(
         FixedUpdate,
@@ -169,9 +167,6 @@ pub(crate) fn install(app: &mut App) {
     app.add_systems(
         FixedPostUpdate,
         (
-            boundary(Phase::PhysicsPrepare)
-                .after(BeltSet)
-                .before(PhysicsSystems::Prepare),
             boundary(Phase::PhysicsMass)
                 .after(avian3d::physics_transform::PhysicsTransformSystems::TransformToPosition)
                 .before(avian3d::dynamics::rigid_body::mass_properties::MassPropertySystems::UpdateColliderMassProperties),
@@ -278,7 +273,6 @@ mod tests {
         app.configure_sets(
             FixedPostUpdate,
             (
-                BeltSet,
                 PhysicsSystems::Prepare,
                 PhysicsSystems::StepSimulation,
                 PhysicsSystems::Writeback,
@@ -296,6 +290,13 @@ mod tests {
             avian3d::physics_transform::PhysicsTransformSystems::TransformToPosition,
             avian3d::dynamics::rigid_body::mass_properties::MassPropertySystems::UpdateColliderMassProperties,
         ).chain().in_set(PhysicsSystems::Prepare));
+        // Fixture: Avian's transform sync, a no-op here. The shipped set holds Avian's systems,
+        // and an empty set orders nothing across it.
+        app.add_systems(
+            FixedPostUpdate,
+            (|| {})
+                .in_set(avian3d::physics_transform::PhysicsTransformSystems::TransformToPosition),
+        );
         app.configure_sets(
             FixedUpdate,
             (
@@ -361,7 +362,7 @@ mod tests {
             .add_systems(FixedFirst, commands_in(Phase::FixedFirst))
             .add_systems(
                 FixedPostUpdate,
-                commands_in(Phase::BoundEcs).in_set(BeltSet),
+                commands_in(Phase::PhysicsPrepare).before(PhysicsSystems::Prepare),
             )
             .add_systems(
                 FixedPostUpdate,

@@ -21,10 +21,9 @@
 //! [`ResetRequested`] / [`reset_rig`], sharing commit paths and preserving change ticks.
 
 use avian3d::prelude::{
-    AngularInertia, AngularVelocity, Collider, CollisionLayers, Forces, LayerMask, LinearVelocity,
-    Mass, NoAutoAngularInertia, NoAutoCenterOfMass, NoAutoMass, Physics, PhysicsDebugPlugin,
-    PhysicsGizmos, PhysicsTime, ReadRigidBodyForces, RigidBody, SleepingDisabled,
-    WriteRigidBodyForces,
+    AngularInertia, AngularVelocity, Collider, CollisionLayers, LayerMask, LinearVelocity, Mass,
+    NoAutoAngularInertia, NoAutoCenterOfMass, NoAutoMass, Physics, PhysicsDebugPlugin,
+    PhysicsGizmos, PhysicsTime, RigidBody, SleepingDisabled,
 };
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
@@ -72,7 +71,7 @@ use data::scene;
 
 use belt::{
     BeltPhase, PinBelt, RigTransmission, TerrainField, ViewPerf, WrapMemory,
-    apply_belt_support_field, articulate_wheels_field, conform_belts_field, draw_sample_points,
+    articulate_wheels_field, conform_belts_field, draw_sample_points,
 };
 use derive::SuspensionParams;
 use mesh_layers::{MeshState, VolumeState};
@@ -213,7 +212,6 @@ pub fn plugin(app: &mut App) {
     // Fingerprint the sim artifact before bake reads it and resolve the shoe's certified chain.
     app.add_plugins((
         crate::geometry_lod::sim_plugin,
-        crate::track::contact::world_contact::plugin,
         // The live view the shoe's chain is selected through.
         crate::view::plugin,
         crate::geometry_lod::view_plugin,
@@ -236,10 +234,11 @@ pub fn plugin(app: &mut App) {
         // Tags meshes as the glb instantiates, independently of `RigGeom`.
         .add_plugins(mesh_layers::plugin)
         .add_plugins(crate::offline_physics())
+        // The belts' pass inside the physics step, as the game runs it, on matter that returns
+        // whatever presses it; and the rig's drivetrain around it.
+        .add_plugins(crate::track::contact::plugin::<()>)
         .add_plugins(belt::drivetrain_plugin)
         .add_plugins(crate::contact_transfer::sim_plugin)
-        // The soft runs' law against loose pieces, as the game solves it.
-        .add_plugins(crate::track::contact::soft_run::plugin)
         // Registers the `PhysicsGizmos` group for the collider-wireframe layer; starts disabled in
         // `configure_collider_gizmos`.
         .add_plugins(PhysicsDebugPlugin)
@@ -278,16 +277,6 @@ pub fn plugin(app: &mut App) {
             ),
         )
         .add_systems(Update, build_rig.run_if(rig_unbuilt))
-        // Forces precede Avian's FixedPostUpdate integration. Paused forces would accumulate
-        // and fling the rig on resume. `RigGeom` gates all rig resources (one command flush).
-        // Support uses the advected pin-line ring and analytic terrain at fixed stations,
-        // without narrow-phase queries.
-        .add_systems(
-            FixedUpdate,
-            apply_belt_support_field
-                .run_if(sim_running)
-                .run_if(resource_exists::<RigGeom>),
-        )
         .add_systems(
             Update,
             (
@@ -366,9 +355,7 @@ fn mount_harness(app: &mut App, scenario: harness::Harness) {
             )
             .add_systems(
                 FixedUpdate,
-                harness::harness_drive
-                    .before(apply_belt_support_field)
-                    .run_if(resource_exists::<harness::HarnessLog>),
+                harness::harness_drive.run_if(resource_exists::<harness::HarnessLog>),
             )
             .add_systems(
                 FixedPostUpdate,
@@ -380,8 +367,9 @@ fn mount_harness(app: &mut App, scenario: harness::Harness) {
 }
 
 /// The hull's pose at its last contact pass: the frame the hull's [`TrackContacts`] were read
-/// at. A reader after the physics step places them on the hull with it (hull-local, so a dot rides
-/// the interpolated rig), not on the pose the step moved the hull to.
+/// at, which the rig's drivetrain records as it opens. A reader after the physics step places them
+/// on the hull with it (hull-local, so a dot rides the interpolated rig), not on the pose the step
+/// moved the hull to.
 #[derive(Resource, Default)]
 struct PassPose(bevy::math::Affine3A);
 
@@ -405,12 +393,10 @@ fn rest_grip_elements() -> TrackGripElements {
     TrackGripElements::for_links(resolution.stations, resolution.lateral_points)
 }
 
-/// Per-side belt-dynamics telemetry from the core report: engine force applied and ground
-/// reaction. Harness rows only.
+/// Per-side engine force applied, from the drivetrain's report. Harness rows only.
 #[derive(Resource, Default)]
 struct SideDynamics {
     engine: PerSide<f32>,
-    reaction: PerSide<f32>,
 }
 
 /// The joint transmission's state (gear, shift countdown, steering detent, direction) and the
@@ -647,19 +633,20 @@ fn reset_spots() -> Vec<(f32, f32, &'static str)> {
 }
 
 /// Unshaped throttle/steer in [-1, 1] from arrows (WASD stays with the camera) or harness.
-/// The fixed-tick adapter uses the game's [`crate::track::drive::shape_drive`], including slew
-/// in the harness-tested path.
+/// The rig's drivetrain shapes it in each physics step with the game's
+/// [`crate::track::drive::shape_drive`], including slew in the harness-tested path.
 #[derive(Resource, Default)]
 struct RawDriveInput(crate::track::drive::DriveAxes);
 
 /// The slewed drive state — the sandbox's analogue of the game's `DriveSignal`,
-/// advanced on the FIXED tick by the force adapter (never in `Update`: frame-rate-independent
-/// shaping is half of what makes harness runs bit-repeatable).
+/// advanced in each physics step as the rig's drivetrain opens (never in `Update`:
+/// frame-rate-independent shaping is half of what makes harness runs bit-repeatable).
 #[derive(Resource, Default)]
 struct ShapedDrive(crate::track::drive::DriveAxes);
 
-/// Per-track belt surface speed (m/s, + = drives the tank forward): the integrated state of the
-/// slip model. Positive when the track is laying ground backward under the hull.
+/// Per-track belt surface speed (m/s, + = drives the tank forward), the readers' copy of the hull's
+/// `TrackDrive` speed the drivetrain commits. Positive when the track is laying ground backward
+/// under the hull.
 #[derive(Resource, Default)]
 struct BeltSpeed(PerSide<f32>);
 
@@ -691,7 +678,7 @@ fn toggle_pause(
             cursor.visible = true;
             physics.pause();
             paused.0 = true;
-            // The paused force adapter cannot slew this down; clear it to avoid stale thrust
+            // The paused drivetrain cannot slew this down; clear it to avoid stale thrust
             // on resume.
             raw.0 = crate::track::drive::DriveAxes::default();
             shaped.0 = crate::track::drive::DriveAxes::default();
@@ -1040,8 +1027,8 @@ fn build_rig(
             NoAutoMass,
             NoAutoAngularInertia,
             NoAutoCenterOfMass,
-            // The sandbox mirrors no rest judgement: its hull stays awake, so every physics
-            // interval has the hull's solver state for the drivetrain the sampled pass stages.
+            // The sandbox mirrors no rest judgement: its hull stays awake, so every physics step
+            // reads, settles and drives it.
             SleepingDisabled,
         ))
         .with_children(|parent| {
@@ -1255,6 +1242,7 @@ struct BeltState<'w, 's> {
         'w,
         's,
         (
+            &'static mut crate::track::sim::TrackDrive,
             &'static mut TrackContacts,
             &'static mut TrackGrip,
             &'static mut TrackGripElements,
@@ -1273,15 +1261,28 @@ impl BeltState<'_, '_> {
         // Stale contacts/dynamics display the pre-teleport tick, and
         // stale bristle strain is shear the pads never took.
         *self.dynamics = SideDynamics::default();
-        let (mut contacts, mut grip, mut elements) = self
+        let (mut drive, mut contacts, mut grip, mut elements) = self
             .hull
             .single_mut()
             .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+        // The pass places its stations at the hull's belt phase.
+        for side in &mut drive.sides {
+            side.phase = 0.0;
+        }
         *contacts = TrackContacts::default();
         *grip = TrackGrip::default();
         *elements = rest_grip_elements();
         // Pose and loop both invalidate filter cells; re-init rather than settle from stale ones.
         self.wrap.reset();
+    }
+
+    /// Stop both belts: a teleport drops the rig at rest.
+    fn stop(&mut self) {
+        let (mut drive, ..) = self
+            .hull
+            .single_mut()
+            .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+        *drive = crate::track::sim::TrackDrive::default();
     }
 }
 
@@ -1298,15 +1299,7 @@ struct ResetRequested(bool);
 fn reset_rig(
     keys: Res<ButtonInput<KeyCode>>,
     mut requested: ResMut<ResetRequested>,
-    mut hull: Query<
-        (
-            &mut Transform,
-            &mut LinearVelocity,
-            &mut AngularVelocity,
-            &mut crate::track::sim::TrackDrive,
-        ),
-        With<Hull>,
-    >,
+    mut hull: Query<(&mut Transform, &mut LinearVelocity, &mut AngularVelocity), With<Hull>>,
     mut spot: ResMut<ResetSpot>,
     mut belt: ResMut<BeltSpeed>,
     mut belt_state: BeltState,
@@ -1326,14 +1319,14 @@ fn reset_rig(
     let spots = reset_spots();
     let (x, z, label) = spots[spot.0];
     spot.0 = (spot.0 + 1) % spots.len();
-    let (mut transform, mut lin, mut ang, mut motion) = hull
+    let (mut transform, mut lin, mut ang) = hull
         .single_mut()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     *transform = Transform::from_xyz(x, geom.hull_rest_y, z);
     lin.0 = Vec3::ZERO;
     ang.0 = Vec3::ZERO;
     *belt = BeltSpeed::default();
-    *motion = crate::track::sim::TrackDrive::default();
+    belt_state.stop();
     // A reset is a fresh at-rest rig: stale command state would re-thrust it immediately.
     raw.0 = crate::track::drive::DriveAxes::default();
     shaped.0 = crate::track::drive::DriveAxes::default();

@@ -1,7 +1,6 @@
 //! Tick orders and impulse-weighted reporting around the one mechanical integrator.
 
 use super::*;
-use crate::track::drive::{DriveAxes, DriveTarget};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DriveState {
@@ -175,35 +174,6 @@ impl DriveTick {
         {
             self.belt_work.solver_work_j += coordinates.work();
         }
-    }
-
-    /// An unsampled interval retains real supply and intent; only the sampled ground load is absent.
-    pub(crate) fn contact_only(
-        fp: &DriveConstruction,
-        tp: &TransmissionParams,
-        state: DriveState,
-        target: DriveTarget,
-    ) -> Self {
-        let axes = match target.intent {
-            DriveIntent::Axes(axes) => axes,
-            DriveIntent::Brake => DriveAxes::default(),
-        };
-        Self::new(
-            fp,
-            tp,
-            state,
-            &TransmissionInput {
-                supply: target.supply,
-                intent: target.intent,
-                throttle: axes.throttle,
-                steer: axes.steer,
-                side_commands: axes.side_commands(),
-                speeds: state.speeds,
-                reactions: [0.0; 2],
-                reaction_slopes: [0.0; 2],
-                sensed: None,
-            },
-        )
     }
 
     #[cfg(test)]

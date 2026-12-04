@@ -315,8 +315,8 @@ pub(super) fn harness_setup(
 /// Drive the scenario: zero input through warmup, then the scripted RAW command — the shared
 /// fixed-tick shaper slews it exactly as it slews a player's keys, so the ramp is part of the
 /// tested path (a `t2` reversal snaps to neutral, then rises at the authored rate). Runs in
-/// FixedUpdate BEFORE the force systems, so phase boundaries (warmup end, `t2`) land on exact
-/// ticks regardless of frame pacing — one half of the harness's bit-repeatability (the other is
+/// FixedUpdate, before the physics step whose drivetrain reads it, so phase boundaries (warmup
+/// end, `t2`) land on exact ticks regardless of frame pacing — one half of the harness's bit-repeatability (the other is
 /// the manual-duration clock). It overrides whatever `read_drive_input` wrote last frame.
 pub(super) fn harness_drive(
     harness: Res<Harness>,
@@ -349,6 +349,7 @@ pub(super) fn harness_record(
                 &crate::track::sim::TrackContacts,
                 &crate::track::sim::TrackGrip,
                 &crate::track::sim::TrackGripElements,
+                &crate::track::sim::TrackGripEffect,
             ),
         ),
         With<Hull>,
@@ -363,7 +364,7 @@ pub(super) fn harness_record(
     pieces: Query<(&LinearVelocity, &AngularVelocity), With<crate::debris::DebrisPiece>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let (transform, lin, ang, (contacts, grip, grip_elements)) = hull
+    let (transform, lin, ang, (contacts, grip, grip_elements, effect)) = hull
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
@@ -434,7 +435,7 @@ pub(super) fn harness_record(
         arr([belt.get(Side::Left), belt.get(Side::Right)]),
         arr([phase.get(Side::Left) as f32, phase.get(Side::Right) as f32]),
         arr(dynamics.engine.0),
-        arr(dynamics.reaction.0),
+        arr(effect.belt_reaction),
         arr(grip.sides[Side::Left.index()]),
         arr(grip.sides[Side::Right.index()]),
         arr([ll, rl]),

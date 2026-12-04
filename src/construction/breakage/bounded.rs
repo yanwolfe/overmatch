@@ -12,8 +12,9 @@
 //!   that way's strength, and bounds the work all the block's points do between them at the
 //!   least work its ways have left (`avian_ext::reaction_bound`). A point the law does not move
 //!   (an unbreakable element, a buried cell, a face slid along) stays rigid.
-//! * [`bound_belts`], before the step: the force a belt takes from standing matter, which has no
-//!   solver point, is bounded by the same price at the belt's speed at the step's start
+//! * [`BeltYield`], inside the step at the belts' Settle (`track::contact`), before
+//!   [`bound_contacts`]: the force a belt asks of standing matter, which has no solver point, is
+//!   bounded by the same price at the belt's speed at the step's start
 //!   ([`Standing::give_to_belt`]); the belt keeps what the cells can return.
 //! * [`release`], after the step: counts the step's work on each cell ([`Live::work`]) and frees
 //!   the blocks whose work is done ([`settle`]).
@@ -41,13 +42,14 @@ use avian3d::dynamics::rigid_body::forces::AccumulatedLocalAcceleration;
 use avian3d::dynamics::solver::schedule::SolverSystems;
 use avian3d::prelude::{
     AngularVelocity, ComputedCenterOfMass, ComputedMass, ConstantForce, ConstantLinearAcceleration,
-    ConstantLocalForce, ConstantLocalLinearAcceleration, Forces, Gravity, GravityScale,
-    LinearVelocity, PhysicsSchedule, PhysicsStepSystems,
+    ConstantLocalForce, ConstantLocalLinearAcceleration, Gravity, GravityScale, LinearVelocity,
+    PhysicsSchedule, PhysicsStepSystems,
 };
 
 use super::fracture::bound::{Push, Rationed, Scratch, Standing, Way, Yield, taken};
 use super::*;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
+use crate::track::contact::{Ask, FixedMatter, HullMotion, Kept};
 use bevy::tasks::ParallelSliceMut;
 use bevy::utils::Parallel;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -74,10 +76,10 @@ enum Point {
     /// A solver contact point on `cell`; its share of the work its block's points did is read
     /// after the solve (`Bounds::work`).
     Solved { cell: usize, at: At },
-    /// A staged belt force. The belt law has no solver point and stages its friction itself, so
-    /// the force is its support and both tangent terms (`track::contact::rubble::source_force`);
-    /// [`bound_belts`] bounds the sum of a block's forces whole, and the work is counted along
-    /// each whole force, where a solver point's is its normal impulse's alone.
+    /// A belt's ask. The belt law has no solver point and sets its friction itself, so the force
+    /// is its support and both tangent terms (`track::contact::rubble::source_force`);
+    /// [`BeltYield`] bounds the sum of a block's forces whole, and the work is counted along each
+    /// whole force, where a solver point's is its normal impulse's alone.
     Staged {
         body: Entity,
         cell: usize,
@@ -884,42 +886,39 @@ fn release(mut p: Release) {
     }
 }
 
+/// Standing matter under the belts, as the contact law reads it ([`FixedMatter`]): each ask is
+/// bounded by what its block of cells returns at the belt's speed at the step's start
+/// ([`Standing::give_to_belt`]), and its press recorded for [`release`].
 #[derive(bevy::ecs::system::SystemParam)]
-struct BoundBelts<'w, 's> {
-    transfers: Res<'w, ContactTransfers>,
+pub(crate) struct BeltYield<'w, 's> {
     owned: Owned<'w, 's>,
     owners: Owners<'w, 's>,
-    bodies: Query<'w, 's, (Forces, &'static ComputedCenterOfMass)>,
-    fixed: Res<'w, Time<Fixed>>,
+    time: Res<'w, Time>,
     pressed: ResMut<'w, Pressed>,
     stages: Option<Res<'w, Stages>>,
     scratch: Local<'s, Parallel<Scratch>>,
 }
 
-/// One belt body's forces on one owner, as staged: the cell each bears on, where (world), and
+/// One belt body's asks of one owner: the ask's index, the cell it bears on, where (world), and
 /// the force on the body, N.
 struct Belt {
     body: Entity,
-    /// The body's centre of mass, m, and its linear and angular velocity, world.
-    motion: [Vec3; 3],
-    forces: Vec<(usize, Vec3, Vec3)>,
+    motion: HullMotion,
+    forces: Vec<(usize, usize, Vec3, Vec3)>,
 }
 
 /// A belt's forces on one block of cells against what they return.
 struct Borne {
     body: Entity,
-    /// The body's centre of mass, m, world.
-    centre: Vec3,
-    /// The body's linear and angular velocity at the step's start, world.
-    motion: [Vec3; 2],
+    motion: HullMotion,
     /// The cells, ordered, and how they give to the belt; no way when none is open, and the
     /// cells bear whatever the belt presses with.
     cells: Vec<usize>,
     given: Option<Rationed>,
     /// The share of each force the body keeps: all of it up to the cells' bound.
     kept: f64,
-    /// The cell each force bears on, where it is applied (world), and the force, N.
-    forces: Vec<(usize, Vec3, Vec3)>,
+    /// The ask, the cell it bears on, where it is applied (world), and the force on the body, N.
+    forces: Vec<(usize, usize, Vec3, Vec3)>,
 }
 
 /// The blocks of `standing` that `belt` presses, `to_owner` the world's rotation into the
@@ -931,17 +930,21 @@ fn borne(
     dt: f64,
     scratch: &mut Scratch,
 ) -> Vec<Borne> {
-    let [centre, linear, angular] = belt.motion;
-    let mut cells: Vec<usize> = belt.forces.iter().map(|&(cell, ..)| cell).collect();
+    let mut cells: Vec<usize> = belt.forces.iter().map(|&(_, cell, ..)| cell).collect();
     cells.sort_unstable();
     cells.dedup();
     (standing.connected(&cells).into_iter())
         .map(|cells| {
             let forces: Vec<_> = (belt.forces.iter().copied())
-                .filter(|(cell, ..)| cells.binary_search(cell).is_ok())
+                .filter(|(_, cell, ..)| cells.binary_search(cell).is_ok())
                 .collect();
-            let total: Vec3 = forces.iter().map(|&(_, _, force)| force).sum();
-            let met = forces.iter().map(|&(_, at, _)| at).sum::<Vec3>() / forces.len() as f32;
+            let total: Vec3 = forces.iter().map(|&(.., force)| force).sum();
+            let met = forces.iter().map(|&(_, _, at, _)| at).sum::<Vec3>() / forces.len() as f32;
+            let HullMotion {
+                centre,
+                linear,
+                angular,
+            } = belt.motion;
             let velocity = linear + angular.cross(met - centre);
             // No push when the belt's forces on these cells sum to nothing.
             let given = (to_owner * -total)
@@ -962,8 +965,7 @@ fn borne(
                 .map_or(1.0, |most| most / pressing);
             Borne {
                 body: belt.body,
-                centre,
-                motion: [linear, angular],
+                motion: belt.motion,
                 cells,
                 given,
                 kept,
@@ -973,95 +975,90 @@ fn borne(
         .collect()
 }
 
-/// Before the step: each belt's force on standing matter against what that matter can return
-/// (module doc). `StagedForce::force` is the force on the belt's body. Owners are priced in
-/// parallel ([`per_owner`]); the forces go back to the bodies in owner and body order.
-fn bound_belts(mut p: BoundBelts) {
-    let _bound = Stages::start(p.stages.as_deref(), Stage::Bound);
-    let dt = f64::from(p.fixed.timestep().as_secs_f32());
-    let mut staged = BTreeMap::<Entity, BTreeMap<Entity, Vec<(usize, Vec3, Vec3)>>>::new();
-    for force in p.transfers.staged() {
-        let (_, element, chunk) = (p.owned.get(force.structure_collider))
-            .expect("a staged belt force names a contact collider of its owner");
-        let Ok((_, position, rotation, owner)) = p.owners.get(force.structure) else {
-            continue; // A belt on a moving group pushes it through its body.
-        };
-        let pose = owner.physics_frame((position, rotation));
-        if let Some(cell) = cell(owner, &pose, element, chunk, force.point) {
-            ((staged.entry(force.structure).or_default())
-                .entry(force.body)
-                .or_default())
-            .push((cell, force.point, force.force));
+/// Each belt's asks of standing matter against what that matter can return (module doc). Owners
+/// are priced in parallel ([`per_owner`]); presses are recorded in owner, body and block order.
+impl FixedMatter for BeltYield<'_, '_> {
+    fn yield_to(&mut self, asks: &[Ask]) -> Vec<Kept> {
+        let _bound = Stages::start(self.stages.as_deref(), Stage::Bound);
+        let dt = f64::from(self.time.delta_secs());
+        let mut kept = vec![1.0; asks.len()];
+        let mut belts = BTreeMap::<Entity, BTreeMap<Entity, Belt>>::new();
+        for (index, ask) in asks.iter().enumerate() {
+            let (_, element, chunk) = (self.owned.get(ask.collider))
+                .expect("an ask names a contact collider of its owner");
+            let Ok((_, position, rotation, owner)) = self.owners.get(ask.structure) else {
+                continue; // A belt on a moving group pushes it through its body.
+            };
+            let pose = owner.physics_frame((position, rotation));
+            let Some(cell) = cell(owner, &pose, element, chunk, ask.point) else {
+                continue; // Matter the law does not move bears the whole force.
+            };
+            ((belts.entry(ask.structure).or_default())
+                .entry(ask.body)
+                .or_insert_with(|| Belt {
+                    body: ask.body,
+                    motion: ask.motion,
+                    forces: Vec::new(),
+                }))
+            .forces
+            .push((index, cell, ask.point, -ask.force));
         }
-    }
-    let mut owners: Vec<_> = (p.owners.iter_many_unique_mut(staged.keys()))
-        .map(|owner| owner.expect("the owner was read from this query"))
-        .collect();
-    let mut pressed: Vec<_> = (owners.iter_mut().zip(staged))
-        .map(|((_, position, rotation, owner), (root, belts))| {
-            let owner = owner.bypass_change_detection();
-            let to_owner = owner.physics_frame((position, rotation)).rotation.inverse();
-            let belts: Vec<Belt> = (belts.into_iter())
-                .map(|(body, forces)| {
-                    let (source, centre) =
-                        (p.bodies.get(body)).expect("a belt's body is a dynamic body");
-                    Belt {
-                        body,
-                        motion: [
-                            source.position() + source.rotation() * centre.0,
-                            source.linear_velocity(),
-                            source.angular_velocity(),
-                        ],
-                        forces,
-                    }
-                })
-                .collect();
-            (root, to_owner, owner, belts)
-        })
-        .collect();
-    let scratch = &*p.scratch;
-    let borne = per_owner(
-        ComputeTaskPool::get(),
-        &mut pressed,
-        |(root, to_owner, owner, belts)| {
-            let standing = standing(owner);
-            let borne: Vec<Borne> = scratch.scope(|scratch| {
-                (belts.iter())
-                    .flat_map(|belt| borne(standing, *to_owner, belt, dt, scratch))
-                    .collect()
-            });
-            (*root, borne)
-        },
-    );
-    for (root, borne) in borne {
-        let press = p.pressed.0.entry(root).or_default();
-        for block in borne {
-            let (mut source, _) =
-                (p.bodies.get_mut(block.body)).expect("a belt's body is a dynamic body");
-            for (cell, at, force) in block.forces {
-                if block.kept < 1.0 {
-                    // The belt keeps what the cells return; the rest it never had.
-                    source.apply_force_at_point(-force * (1.0 - block.kept) as f32, at);
-                }
-                let Ok(onto) = Dir3::new(-force) else {
-                    continue; // The belt bears nothing here.
-                };
-                let arm = at - block.centre;
-                let [linear, angular] = block.motion;
-                press.points.push(Point::Staged {
-                    body: block.body,
-                    cell,
-                    arm,
-                    into: *onto,
-                    entering: speed_into(linear, angular, arm, *onto),
-                    kept: (f64::from(force.length()) * block.kept * dt) as f32,
+        let mut owners: Vec<_> = (self.owners.iter_many_unique_mut(belts.keys()))
+            .map(|owner| owner.expect("the owner was read from this query"))
+            .collect();
+        let mut pressed: Vec<_> = (owners.iter_mut().zip(belts))
+            .map(|((_, position, rotation, owner), (root, belts))| {
+                let owner = owner.bypass_change_detection();
+                let to_owner = owner.physics_frame((position, rotation)).rotation.inverse();
+                (
+                    root,
+                    to_owner,
+                    owner,
+                    belts.into_values().collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let scratch = &*self.scratch;
+        let borne = per_owner(
+            ComputeTaskPool::get(),
+            &mut pressed,
+            |(root, to_owner, owner, belts)| {
+                let standing = standing(owner);
+                let borne: Vec<Borne> = scratch.scope(|scratch| {
+                    (belts.iter())
+                        .flat_map(|belt| borne(standing, *to_owner, belt, dt, scratch))
+                        .collect()
                 });
-            }
-            if let Some(rationed) = block.given {
-                let crossed = rationed.crossing && block.kept < 1.0;
-                press.belts.push((block.cells, rationed.given, crossed));
+                (*root, borne)
+            },
+        );
+        for (root, borne) in borne {
+            let press = self.pressed.0.entry(root).or_default();
+            for block in borne {
+                for (ask, cell, at, force) in block.forces {
+                    kept[ask] = block.kept;
+                    let Ok(onto) = Dir3::new(-force) else {
+                        continue; // The belt bears nothing here.
+                    };
+                    let arm = at - block.motion.centre;
+                    press.points.push(Point::Staged {
+                        body: block.body,
+                        cell,
+                        arm,
+                        into: *onto,
+                        entering: speed_into(block.motion.linear, block.motion.angular, arm, *onto),
+                        kept: (f64::from(force.length()) * block.kept * dt) as f32,
+                    });
+                }
+                if let Some(rationed) = block.given {
+                    let crossed = rationed.crossing && block.kept < 1.0;
+                    press.belts.push((block.cells, rationed.given, crossed));
+                }
             }
         }
+        kept.into_iter()
+            .map(|share| Kept::new(share as f32))
+            .collect()
     }
 }
 
@@ -1070,19 +1067,18 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<BoundAccount>()
         .add_systems(
             FixedPostUpdate,
-            (
-                bound_belts
-                    .in_set(BeltSet)
-                    .before(avian3d::prelude::PhysicsSystems::Prepare),
-                release.in_set(LawSet).before(apply_deposits),
-            )
+            release
+                .in_set(LawSet)
+                .before(apply_deposits)
                 .run_if(not(resource_exists::<ClientReplica>)),
         )
         .add_systems(
             PhysicsSchedule,
+            // Both write the step's presses: the belts' come first, as `Press` orders them.
             bound_contacts
                 .in_set(PhysicsStepSystems::Solver)
                 .after(SolverSystems::PrepareSolverBodies)
+                .after(crate::track::contact::BeltStep)
                 .before(SolverSystems::PrepareContactConstraints)
                 .run_if(not(resource_exists::<ClientReplica>)),
         );

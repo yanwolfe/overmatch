@@ -133,12 +133,12 @@ mod tests {
     use super::*;
 
     /// Admission happens while data is published, without a tank or a proximity query.
-    /// Mount the shipped sim installer so removing its admission registration breaks this witness.
+    /// Mount the shipped belts' pass so removing its admission registration breaks this witness.
     #[test]
     #[should_panic(expected = "fixtures/world.ron::solids[0]")]
     fn unsupported_geometry_is_refused_at_publication_with_its_source() {
         let mut app = App::new();
-        app.add_plugins(crate::track::sim::sim_plugin);
+        app.add_plugins(crate::track::contact::plugin::<()>);
         let source = app
             .world_mut()
             .spawn(Name::new("fixtures/world.ron::solids[0]"))

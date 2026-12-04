@@ -2426,17 +2426,17 @@ fn capture_scripted_determinism_tick(
     run.digests.push(digests);
 }
 
-/// The sim's mutators run in two fixed schedules: driving, the weapon gate, firing and recoil in
+/// The sim's mutators run in two fixed schedules: the weapon gate, firing and recoil in
 /// `FixedUpdate`; the projectile walk, after the physics step it reads, and the damage chain it
 /// feeds in `FixedPostUpdate`. Each schedule must hold its systems exactly once, and no two of them
 /// that write physical state, nor the walk and a damage system, nor the walk and a physics system,
-/// may run in an order the schedule leaves open.
+/// may run in an order the schedule leaves open. The belts set their forces inside the physics
+/// step (`track::contact`), whose schedule refuses any open order between conflicting systems.
 fn assert_simulation_mutators_are_ordered(app: &App) {
     assert_mutators_are_ordered(
         app,
         FixedUpdate,
         &[
-            "track::sim::apply_track_forces",
             "shooting::tick_weapon_gate",
             "shooting::fire",
             "shooting::apply_recoil",
@@ -2486,8 +2486,7 @@ fn assert_mutators_are_ordered(
         .filter_map(|(left, right, _)| Some((names.get(left)?, names.get(right)?)))
         .filter(|(left, right)| {
             let writes_physical_state = |name: &str| {
-                name.contains("track::sim::apply_track_forces")
-                    || name.contains("shooting::tick_weapon_gate")
+                name.contains("shooting::tick_weapon_gate")
                     || name.contains("shooting::fire")
                     || name.contains("shooting::apply_recoil")
                     || name.contains(WALK)
@@ -2531,12 +2530,24 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
     let tank = controlled.single(app.world()).expect("one controlled tank");
 
     // Fixture: the airborne witness needs free fall of its own; the spawn rule's drop clearance
-    // is a taste and may leave the tracks within suspension reach of the ground.
-    app.world_mut()
-        .get_mut::<avian3d::prelude::Position>(tank)
-        .expect("the controlled tank is a physics body")
-        .0
-        .y += 1.0;
+    // is a taste and may leave the tracks within suspension reach of the ground. The lift moves
+    // every pose the step reads: a body not yet stepped takes its pose from its propagated
+    // transform (Avian's `transform_to_position`).
+    {
+        let mut root = app.world_mut().entity_mut(tank);
+        root.get_mut::<avian3d::prelude::Position>()
+            .expect("the controlled tank is a physics body")
+            .0
+            .y += 1.0;
+        let mut transform = root
+            .get_mut::<Transform>()
+            .expect("the controlled tank is a scene root");
+        transform.translation.y += 1.0;
+        let lifted = GlobalTransform::from(*transform);
+        *root
+            .get_mut::<GlobalTransform>()
+            .expect("the controlled tank is a scene root") = lifted;
+    }
 
     for tick in 0..SCRIPT_TICKS {
         {

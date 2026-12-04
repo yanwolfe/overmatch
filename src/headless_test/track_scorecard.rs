@@ -2593,7 +2593,7 @@ fn a_resting_tank_wakes_and_falls_when_its_support_changes() {
 
 /// A sampled support is no collider pair, and a support that moves wakes nothing it carries
 /// (`debris`'s wakes read fixed supports alone), so a tank on a body that can move must not rest:
-/// its pass finds it at rest only on fixed support (`track::sim::apply_track_forces`). Otherwise
+/// its pass finds it at rest only on fixed support (`track::contact`, Settle). Otherwise
 /// the body could move from under a resting tank, another tank's hull driving off, and leave it
 /// hanging. Fixture: a dynamic [`SLAB`] of the fixture substance on the vehicle layer, as a hull
 /// is, on the flat card; the rest watchdog of [`until_resting`], 8 s.
@@ -3195,8 +3195,8 @@ fn a_vacated_band_is_read_stale_only_in_the_step_that_wakes_its_tank() {
     /// nothing, and the tank rests half a second first.
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Wake {
-        /// The support index (`sim::SampledSupports`), where the construction sweep removes
-        /// matter: after the tick's driving passes, before the step.
+        /// The support index (`track::contact::Rest::support_changed`), where the construction
+        /// sweep removes matter: before the step, after the last step's pass.
         Index,
         /// An awake body arriving at the point, in the narrow phase.
         Arrival,
@@ -3423,8 +3423,8 @@ fn solver_friction_readout_matches_hull_momentum_on_loose_pieces() {
     let mut opened = None;
     for tick in 0..pull {
         let previous_hard = bed.hard_reactions();
-        // The driving pass opens this tick's ledger sample along the hull's tick-start heading,
-        // as `feel_tick` builds it.
+        // The drivetrain opens this tick's ledger sample along the hull's heading at the step's
+        // start (`track::sim::open_drivetrains`).
         let heading =
             bevy::math::Affine3A::from_quat(bed.hull().rotation).transform_vector3(Vec3::NEG_Z);
         bed.tick(1.0, 0.0);

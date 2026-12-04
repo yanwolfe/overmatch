@@ -692,8 +692,10 @@ impl Plugin for SimPlugin {
             tank::sim_plugin,
             // Put commands on every tank and consume latched edges each tick.
             command::core_plugin,
-            // Belt-force locomotion (ADR-0025).
+            // Belt-force locomotion (ADR-0025): the drivetrain, and the belts' pass inside the
+            // physics step, on standing matter as the building model bounds it.
             track::sim_plugin,
+            track::contact::plugin::<construction::breakage::bounded::BeltYield<'static, 'static>>,
             aim::sim_plugin,
             // `ballistics` owns the shell trajectory + impact seam; `shooting` is the gun control
             // that drives it (the sandbox drives the same `FireShell` from its camera). SIM half

@@ -98,7 +98,6 @@ use crate::ballistics::{
     ArmourMark, BallisticVolume, BurstField, DeliveredLine, PenetrationMarks, ShellMarched,
     SpallMarks,
 };
-use crate::contact_transfer::ContactTransfers;
 use crate::debris::launch::{Launch, launch_mass};
 use crate::{ClientReplica, Layer, ShotClock};
 
@@ -3202,10 +3201,6 @@ fn refit_systems() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::Sc
 /// The authority's set: deposits, then the colliders, after the march.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct LawSet;
-
-/// The belts' forces on standing matter bounded ([`bounded`]), before physics applies them.
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct BeltSet;
 
 /// Carrier splits after the laws, flushed before publication reads the resulting groups.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
