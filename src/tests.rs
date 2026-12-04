@@ -24,6 +24,7 @@ mod avian_narrow_phase;
 mod avian_prepared_mass;
 mod avian_reaction_bound;
 mod avian_spawn_batch;
+mod avian_step_instants;
 mod avian_swept_ccd;
 mod avian_warm_start;
 mod bevy_ktx2_uastc_fallback;
