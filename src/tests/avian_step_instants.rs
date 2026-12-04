@@ -1,11 +1,14 @@
 //! Tripwires on the instants inside one physics step at which the track's contact pass reads and
 //! acts, on the shipped physics composition (`crate::offline_physics`). Game state only. The pass
 //! reads between the broad and narrow phases (the Read anchor) and settles after Avian prepares the
-//! solver bodies and before it prepares the contact constraints (the `BeltStep` anchor). It relies
-//! on a sleeping body woken inside the step, by a command queued at the Read anchor or by one the
+//! joints and before it prepares the contact constraints (the `BeltStep` anchor). It relies on a
+//! sleeping body woken inside the step, by a command queued at the Read anchor or by one the
 //! collision hook queues in the narrow phase, being in that step's solver with its resting pair
-//! solved. Both wakes land through Bevy's automatic sync points before the narrow phase and before
-//! the solver, and Avian's `Sleeping` removal hooks. Geometry and step counts are fixture data.
+//! solved; both wakes land through Bevy's automatic sync points before the narrow phase and before
+//! the solver, and Avian's `Sleeping` removal hooks. It relies too on a force set at the `BeltStep`
+//! anchor acting in that step. A velocity writer there follows `SolverSystems::PrepareJoints`,
+//! whose systems read body velocities: unordered against them the schedule refuses to build.
+//! Geometry and step counts are fixture data.
 
 use avian3d::dynamics::solver::constraint_graph::ConstraintGraph;
 use avian3d::dynamics::solver::schedule::SolverSystems;
@@ -131,7 +134,7 @@ fn watch(app: &mut App, support: Entity, sleeper: Entity, wake_at_read: bool) {
                 .before(PhysicsStepSystems::NarrowPhase),
             belt_step
                 .in_set(PhysicsStepSystems::Solver)
-                .after(SolverSystems::PrepareSolverBodies)
+                .after(SolverSystems::PrepareJoints)
                 .before(SolverSystems::PrepareContactConstraints),
             solved
                 .after(PhysicsStepSystems::Solver)
@@ -238,5 +241,56 @@ fn a_wake_the_collision_hook_queues_lands_in_that_steps_solver() {
     assert_eq!(
         solved, asleep,
         "the cube's resting pair is solved in that step"
+    );
+}
+
+/// A force set at the `BeltStep` anchor changes the body's velocity by `F·dt/m` in that step. The
+/// track's contact pass relies on it: Settle sets every applied ground force of the step there.
+/// Mutant: the force set after `SolverSystems::PreSubstep`, past the increments' scaling.
+#[test]
+fn a_force_set_at_the_belt_step_anchor_acts_in_that_step() {
+    let mut app = composed(crate::offline_physics());
+    app.insert_resource(Gravity::ZERO);
+    let free = app
+        .world_mut()
+        .spawn((
+            RigidBody::Dynamic,
+            Position(Vec3::ZERO),
+            Collider::cuboid(SIDE, SIDE, SIDE),
+        ))
+        .id();
+    app.update();
+    app.update();
+    // Fixture: one force, set once.
+    let force = Vec3::X * 10.0;
+    app.add_systems(
+        PhysicsSchedule,
+        (move |mut bodies: Query<Forces>, mut set: Local<bool>| {
+            if !*set {
+                bodies
+                    .get_mut(free)
+                    .expect("fixture: the free body takes forces")
+                    .apply_force(force);
+                *set = true;
+            }
+        })
+        .in_set(PhysicsStepSystems::Solver)
+        .after(SolverSystems::PrepareJoints)
+        .before(SolverSystems::PrepareContactConstraints),
+    );
+    let before = app.world().get::<LinearVelocity>(free).unwrap().0;
+    app.update();
+    let gained = app.world().get::<LinearVelocity>(free).unwrap().0 - before;
+    let dt = app
+        .world()
+        .resource::<Time<Fixed>>()
+        .timestep()
+        .as_secs_f32();
+    let mass = app.world().get::<ComputedMass>(free).unwrap().value();
+    let expected = force * dt / mass;
+    // Resolution: f32 summation over the substeps.
+    assert!(
+        (gained - expected).length() <= 1e-4 * expected.length(),
+        "the step gained {gained}, the force gives {expected}"
     );
 }
