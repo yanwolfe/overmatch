@@ -35,7 +35,7 @@
 //!   N + L × P bounds checks, with one station dispatch when P > 0. Every slab AABB pass makes
 //!   six support-map queries; only a positive-volume pass prepares the boundary triangles, once
 //!   per surface in the shared tick-start snapshot. Support-map and clipping work also depend on
-//!   the shape's complexity. `forces::collect_column_contacts` partitions the covered faces
+//!   the shape's complexity. `forces::collect_bearings` partitions the covered faces
 //!   only where a face rises above the field; each visible face region keeps its own depth plane.
 //!   With no nearby collider no shape is read, and field-only driving retains its force arithmetic.
 //! - **Tick truth**: avian refits dynamic bodies' AABBs at the end of its physics step
@@ -676,8 +676,7 @@ mod tests {
     use crate::construction::breakage::ChunkCollider;
     use crate::substances::contact_friction;
     use crate::track::contact::forces::{
-        ForceParams, GripElements, GripParams, SideInput, SideReport, SideState, TravelField,
-        contact_side,
+        ForceParams, GripElements, GripParams, SideInput, SideReport, SideState, TravelField, read,
     };
     use crate::track::oracle::{BlockField, TerrainBlock, TerrainOracle};
 
@@ -1517,17 +1516,7 @@ mod tests {
 
             grip: Some(grip),
         };
-        contact_side(
-            &input,
-            state,
-            affine,
-            DT,
-            &params,
-            oracle,
-            pieces,
-            |_| vel,
-            elements,
-        )
+        read(&input, state, affine, &params, oracle, pieces).settle(DT, |_| vel, elements)
     }
 
     /// The fixture pad just into flat ground, driving and sliding.

@@ -1,6 +1,6 @@
 //! The locomotion sim (phase B): the track model's belt forces ARE how tanks drive. The ECS
-//! adapter over [`super::contact::forces`] — one deep boundary; support, traction, and belt dynamics
-//! live behind `contact_side` + `transmission::advance`,
+//! adapter over [`super::contact::forces`] — one deep boundary; support, traction, and belt
+//! dynamics live behind `forces::read`, `SideReading::settle` and `transmission::advance`,
 //! this module owns queries, scheduling, capability gating, and the netcode-visible
 //! [`TrackDrive`] state.
 //!
@@ -48,7 +48,7 @@ use crate::bitprobe::BitprobeCapture;
 
 use super::contact::forces::{
     BeltContact, ForceParams, GripElements, GripParams, LinkRise, PROBE_REACH, SideInput,
-    SideReport, SideState, contact_side,
+    SideReport, SideState, read,
 };
 use super::contact::rubble::{
     PieceData, PieceReadData, RubbleBodies, RubbleQuery, apply_pushes, footprint_radius, reactions,
@@ -307,7 +307,7 @@ fn forget_sampled_supports(gone: On<Remove<TrackContacts>>, mut index: ResMut<Sa
 }
 
 /// Simulation per-element shear and loss dwell, one field per side. Constructed at spawn
-/// at the force station/lateral resolution; `contact_side` preserves that membership so a
+/// at the force station/lateral resolution; `SideReading::settle` preserves that membership so a
 /// runtime rebuild cannot silently erase accumulated strain. Clients render the server stream.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[require(TrackGripEffect, LastPass, DrivetrainStep)]
@@ -1038,14 +1038,8 @@ pub(crate) fn belt_tick<O: TerrainOracle>(
             phase: ds.phase,
             grip: bevy::math::Vec2::new(rig.grip.sides[si][0], rig.grip.sides[si][1]),
         };
-        let report = contact_side(
-            &input,
-            state,
-            affine,
+        let report = read(&input, state, affine, &gear.params, oracle, pieces).settle(
             dt,
-            &gear.params,
-            oracle,
-            pieces,
             |p| hull.velocity_at(p),
             &mut rig.elements.sides[si],
         );

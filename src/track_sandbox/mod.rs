@@ -432,8 +432,8 @@ struct BeltGrip(PerSide<Vec2>);
 
 /// The per-element isotropic shear state (`track::contact::forces::GripElements`): one world-space shear
 /// vector per advected force cell × column. Always PRE-SIZED at force resolution ([`Self::sized`]; startup,
-/// `R` reset, count retune): `contact_side` never resizes at runtime, and empty slabs would skip
-/// traction for the tick.
+/// `R` reset, count retune): `SideReading::settle` never resizes at runtime, and empty slabs
+/// would skip traction for the tick.
 #[derive(Resource, Default)]
 struct BeltGripElements(PerSide<crate::track::contact::forces::GripElements>);
 

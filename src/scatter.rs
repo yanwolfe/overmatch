@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn a_graybox_belt_contact_reads_its_substance_instead_of_underlying_soil() {
         use crate::track::contact::forces::{
-            ForceParams, GripElements, GripParams, SideInput, SideState, TravelField, contact_side,
+            ForceParams, GripElements, GripParams, SideInput, SideState, TravelField, read,
             rigid_rolling_resistance, rolling_reference_kpa,
         };
         use crate::track::contact::rubble::{PieceData, RubbleBodies, RubbleQuery};
@@ -602,14 +602,16 @@ mod tests {
                                 shear_length_m: 0.010,
                             },
                         )));
-                    let report = contact_side(
+                    let report = read(
                         &input,
                         SideState::default(),
                         Affine3A::from_rotation_translation(block.rotation, top),
-                        crate::sim_tick::SIM_STEP.dt(),
                         &params,
                         &field,
                         &pieces,
+                    )
+                    .settle(
+                        crate::sim_tick::SIM_STEP.dt(),
                         |_| block.rotation * Vec3::Z,
                         &mut GripElements::for_stations(24, 3),
                     );

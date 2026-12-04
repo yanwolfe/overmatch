@@ -34,7 +34,7 @@ use crate::track::sim::{DriveKind, PendingDrive};
 use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
 
 use crate::track::contact::forces::{
-    ForceParams, SideInput, SideReport, SideState, contact_side, phase_decompose,
+    ForceParams, SideInput, SideReport, SideState, phase_decompose, read,
 };
 use crate::track::contact::rubble::{PieceData, RubbleBodies, RubbleQuery};
 use crate::track::oracle::DepthOracle;
@@ -224,14 +224,8 @@ pub(super) fn apply_belt_support_field(
             grip: *grip.0.get(side),
         };
         let elements = grip_elements.0.get_mut(side);
-        let report = contact_side(
-            &side_input,
-            state,
-            affine,
+        let report = read(&side_input, state, affine, &params, oracle, &pieces).settle(
             dt,
-            &params,
-            oracle,
-            &pieces,
             |p| hull_body.velocity_at(p),
             elements,
         );
@@ -487,7 +481,7 @@ pub(super) struct EnvelopeLaw {
     pub(super) knots: PerSide<Vec<(f32, f32)>>,
     /// Derived support stiffness (N/m per metre of contacting belt): `weight / A₀`, where
     /// `A₀` is the law's own engage-weighted penetration area at the authored rest pose on
-    /// flat ground — measured by running [`contact_side`] once at unit stiffness, so the
+    /// flat ground — measured by running [`read`] and its settle once at unit stiffness, so the
     /// calibration shares every branch (columns, engage ramp, profile clipping) with the law
     /// it calibrates. Linear in `k` ⇒ the rest pose carries exactly the weight.
     pub(super) stiffness_per_m: f32,
@@ -942,14 +936,16 @@ mod tests {
                     knots: law.knots.get(side),
                 },
             };
-            let report = contact_side(
+            let report = read(
                 &input,
                 SideState::default(),
                 affine,
-                crate::sim_tick::SIM_STEP.dt(),
                 &params,
                 &crate::track::contact::envelope::FlatRest,
                 &RubbleBodies::default(),
+            )
+            .settle(
+                crate::sim_tick::SIM_STEP.dt(),
                 |_| Vec3::ZERO,
                 &mut crate::track::contact::forces::GripElements::for_stations(
                     resolution.stations,
