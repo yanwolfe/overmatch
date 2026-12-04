@@ -85,56 +85,123 @@ pub(super) fn open_log(harness: &Harness) -> Result<PendingLog, crate::trace::Si
     Ok(PendingLog(Some(BufWriter::new(file))))
 }
 
-pub(super) fn parse_env() -> Result<Option<Harness>, String> {
-    match std::env::var("SANDBOX_HARNESS") {
-        Ok(spec) => parse_spec(&spec).map(Some),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => {
-            Err("SANDBOX_HARNESS is not valid Unicode".into())
+/// A refused `SANDBOX_HARNESS` scenario: the operator's lever, refused at startup with this
+/// error's text (`refuse_start`).
+#[derive(Debug, PartialEq)]
+pub(super) enum HarnessError {
+    NotUnicode,
+    /// Entry `entry` (counted from 1) is not `key=value`.
+    NotAPair {
+        entry: usize,
+        text: String,
+    },
+    /// Entry `entry` (counted from 1) has an empty key.
+    EmptyKey {
+        entry: usize,
+    },
+    UnknownKey(String),
+    /// A known key's value, refused.
+    Field {
+        key: String,
+        value: String,
+        failure: FieldFailure,
+    },
+}
+
+/// Why a known key's value is refused.
+#[derive(Debug, PartialEq)]
+pub(super) enum FieldFailure {
+    NotANumber(std::num::ParseFloatError),
+    NotFinite,
+    /// A drive command outside -1..=1.
+    OutsideCommand,
+    /// Seconds that are no tick span.
+    Span(crate::sim_tick::TickSpanError),
+    /// A recorded window of no tick.
+    NoTicks,
+    UnknownPose,
+    Empty,
+}
+
+impl std::fmt::Display for HarnessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotUnicode => write!(f, "SANDBOX_HARNESS is not valid Unicode"),
+            Self::NotAPair { entry, text } => write!(
+                f,
+                "SANDBOX_HARNESS entry {entry} `{text}`: expected key=value"
+            ),
+            Self::EmptyKey { entry } => write!(f, "SANDBOX_HARNESS entry {entry} has an empty key"),
+            Self::UnknownKey(key) => write!(f, "unknown SANDBOX_HARNESS key `{key}`"),
+            Self::Field {
+                key,
+                value,
+                failure,
+            } => {
+                write!(f, "SANDBOX_HARNESS {key}=`{value}`: ")?;
+                match failure {
+                    FieldFailure::NotANumber(error) => write!(f, "not a number: {error}"),
+                    FieldFailure::NotFinite => write!(f, "must be finite"),
+                    FieldFailure::OutsideCommand => write!(f, "must be in -1..=1"),
+                    FieldFailure::Span(error) => write!(f, "{error}"),
+                    FieldFailure::NoTicks => write!(f, "must record at least one tick"),
+                    FieldFailure::UnknownPose => {
+                        write!(f, "expected lane, runway, or slope_*")
+                    }
+                    FieldFailure::Empty => write!(f, "must not be empty"),
+                }
+            }
         }
     }
 }
 
-fn parse_number<T>(key: &str, value: &str) -> Result<T, String>
-where
-    T: std::str::FromStr,
-    T::Err: std::fmt::Display,
-{
-    value
+pub(super) fn parse_env() -> Result<Option<Harness>, HarnessError> {
+    match std::env::var("SANDBOX_HARNESS") {
+        Ok(spec) => parse_spec(&spec).map(Some),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(HarnessError::NotUnicode),
+    }
+}
+
+fn refused(key: &str, value: &str, failure: FieldFailure) -> HarnessError {
+    HarnessError::Field {
+        key: key.to_owned(),
+        value: value.to_owned(),
+        failure,
+    }
+}
+
+fn parse_ticks(key: &str, value: &str) -> Result<u64, HarnessError> {
+    let seconds: f64 = value
         .parse()
-        .map_err(|err| format!("invalid value `{value}` for `{key}`: {err}"))
-}
-
-fn parse_ticks(key: &str, value: &str) -> Result<u64, String> {
-    crate::sim_tick::TickSpan::from_secs(parse_number(key, value)?)
+        .map_err(|error| refused(key, value, FieldFailure::NotANumber(error)))?;
+    crate::sim_tick::TickSpan::from_secs(seconds)
         .map(|span| u64::from(span.raw()))
-        .map_err(|error| format!("SANDBOX_HARNESS: {key}: {error}"))
+        .map_err(|error| refused(key, value, FieldFailure::Span(error)))
 }
 
-fn parse_float(key: &str, value: &str) -> Result<f32, String> {
-    let number: f32 = parse_number(key, value)?;
+fn parse_float(key: &str, value: &str) -> Result<f32, HarnessError> {
+    let number: f32 = value
+        .parse()
+        .map_err(|error| refused(key, value, FieldFailure::NotANumber(error)))?;
     if !number.is_finite() {
-        return Err(format!(
-            "SANDBOX_HARNESS: {key} must be finite (got {value})"
-        ));
+        return Err(refused(key, value, FieldFailure::NotFinite));
     }
     if matches!(key, "throttle" | "steer" | "throttle2" | "steer2") && number.abs() > 1.0 {
-        return Err(format!(
-            "SANDBOX_HARNESS: {key} must be in -1..=1 (got {value})"
-        ));
+        return Err(refused(key, value, FieldFailure::OutsideCommand));
     }
     Ok(number)
 }
 
-pub(super) fn parse_spec(spec: &str) -> Result<Harness, String> {
+pub(super) fn parse_spec(spec: &str) -> Result<Harness, HarnessError> {
     let mut h = Harness::default();
     for (index, pair) in spec.split(',').enumerate() {
         let pair = pair.trim();
         let Some((key, value)) = pair.split_once('=') else {
-            return Err(format!(
-                "invalid SANDBOX_HARNESS entry {} `{pair}`: expected key=value",
-                index + 1
-            ));
+            return Err(HarnessError::NotAPair {
+                entry: index + 1,
+                text: pair.to_owned(),
+            });
         };
         let key = key.trim();
         let value = value.trim();
@@ -147,37 +214,28 @@ pub(super) fn parse_spec(spec: &str) -> Result<Harness, String> {
                     "slope_down" => Some(std::f32::consts::PI),
                     "slope_left" => Some(std::f32::consts::FRAC_PI_2),
                     "slope_right" => Some(-std::f32::consts::FRAC_PI_2),
-                    _ => {
-                        return Err(format!(
-                            "unknown value `{value}` for `pose`; expected lane, runway, or slope_*"
-                        ));
-                    }
+                    _ => return Err(refused(key, value, FieldFailure::UnknownPose)),
                 };
             }
             "x" => h.x = parse_float(key, value)?,
             "z" => h.z = parse_float(key, value)?,
             "warmup_s" => h.warmup = parse_ticks(key, value)?,
-            "duration_s" => h.ticks = parse_ticks(key, value)?,
+            "duration_s" => {
+                h.ticks = parse_ticks(key, value)?;
+                if h.ticks == 0 {
+                    return Err(refused(key, value, FieldFailure::NoTicks));
+                }
+            }
             "throttle" => h.throttle = parse_float(key, value)?,
             "steer" => h.steer = parse_float(key, value)?,
             "switch_at_s" => h.t2 = parse_ticks(key, value)?,
             "throttle2" => h.throttle2 = parse_float(key, value)?,
             "steer2" => h.steer2 = parse_float(key, value)?,
             "out" if !value.is_empty() => h.out = value.to_string(),
-            "out" => return Err("`out` must not be empty".into()),
-            "" => {
-                return Err(format!(
-                    "SANDBOX_HARNESS entry {} has an empty key",
-                    index + 1
-                ));
-            }
-            _ => return Err(format!("unknown SANDBOX_HARNESS key `{key}`")),
+            "out" => return Err(refused(key, value, FieldFailure::Empty)),
+            "" => return Err(HarnessError::EmptyKey { entry: index + 1 }),
+            _ => return Err(HarnessError::UnknownKey(key.to_owned())),
         }
-    }
-    if h.ticks == 0 || h.warmup.checked_add(h.ticks).is_none() {
-        return Err(
-            "SANDBOX_HARNESS: ticks must be positive and warmup + ticks must fit u64".into(),
-        );
     }
     Ok(h)
 }
@@ -460,36 +518,50 @@ pub(super) fn harness_record(
 mod tests {
     use super::*;
 
-    /// Harness telemetry must remain finite JSON and normalized input. A mutant accepting NaN,
-    /// infinity or an out-of-domain command would put invalid state into the fixed-tick run.
+    /// Harness telemetry must remain finite JSON and normalized input over a recorded window, and
+    /// each refusal names the field and the reason the operator must fix. A mutant accepting NaN,
+    /// infinity, an out-of-domain command, an unparsed number, a span past the horizon or an empty
+    /// window would put invalid state into the fixed-tick run; one blaming the wrong field or
+    /// reason misleads the operator.
     #[test]
-    fn float_fields_refuse_nonfinite_values_and_commands_outside_their_domain() {
+    fn fields_refuse_values_outside_their_domain() {
+        let refuses = |key: &str, value: &str, failure: FieldFailure| {
+            assert_eq!(
+                parse_spec(&format!("{key}={value}")),
+                Err(HarnessError::Field {
+                    key: key.into(),
+                    value: value.into(),
+                    failure,
+                })
+            );
+        };
         for key in ["x", "z", "throttle", "steer", "throttle2", "steer2"] {
             for value in ["NaN", "inf", "-inf"] {
-                assert!(
-                    parse_spec(&format!("{key}={value}"))
-                        .unwrap_err()
-                        .contains(key)
-                );
+                refuses(key, value, FieldFailure::NotFinite);
             }
         }
-        assert!(parse_spec("throttle=1.1").is_err());
-        assert!(parse_spec("duration_s=0.0").is_err());
-        assert!(parse_spec(&format!("warmup_s={},duration_s=0.1", u64::MAX)).is_err());
-    }
-
-    #[test]
-    fn malformed_number_is_rejected() {
-        let err = parse_spec("duration_s=many").unwrap_err();
-        assert!(err.contains("duration_s") && err.contains("many"), "{err}");
+        refuses("throttle", "1.1", FieldFailure::OutsideCommand);
+        refuses("duration_s", "0.0", FieldFailure::NoTicks);
+        let many = "many".parse::<f64>().unwrap_err();
+        refuses("duration_s", "many", FieldFailure::NotANumber(many));
+        let far = u64::MAX.to_string();
+        let horizon = crate::sim_tick::TickSpan::from_secs(u64::MAX as f64).unwrap_err();
+        refuses("warmup_s", &far, FieldFailure::Span(horizon));
+        let shown = parse_spec("duration_s=many").unwrap_err().to_string();
+        assert!(
+            shown.contains("duration_s") && shown.contains("many"),
+            "{shown}"
+        );
     }
 
     #[test]
     fn unknown_key_is_rejected() {
         // FIXTURE DATA: values are arbitrary; only rejection of an unrecognised key matters.
         for (key, value) in [("throtle", "0.5"), ("model", "4")] {
-            let err = parse_spec(&format!("{key}={value}")).unwrap_err();
-            assert!(err.contains("unknown") && err.contains(key), "{err}");
+            assert_eq!(
+                parse_spec(&format!("{key}={value}")),
+                Err(HarnessError::UnknownKey(key.into()))
+            );
         }
     }
 
