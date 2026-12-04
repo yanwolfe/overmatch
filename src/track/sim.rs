@@ -23,9 +23,9 @@
 use avian3d::dynamics::rigid_body::forces::ForcesItem;
 use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
 use avian3d::prelude::{
-    ComputedAngularInertia, ComputedCenterOfMass, ComputedMass, Forces, Gravity, Physics,
-    PhysicsSchedule, PhysicsTime, Position, ReadRigidBodyForces, RigidBody, Rotation, SleepTimer,
-    Sleeping, SolverSystems, SubstepSchedule, Substeps, WriteRigidBodyForces,
+    ComputedAngularInertia, ComputedCenterOfMass, ComputedMass, Forces, Gravity, PhysicsSchedule,
+    Position, ReadRigidBodyForces, RigidBody, Rotation, SleepTimer, Sleeping, SolverSystems,
+    SubstepSchedule, Substeps, WriteRigidBodyForces,
 };
 use bevy::ecs::query::QueryData;
 use bevy::ecs::schedule::ScheduleConfigs;
@@ -1211,10 +1211,10 @@ fn demand(command: &ParsedTankCommand, drive: &TrackDrive) -> bool {
 /// it rests. Removing `Sleeping` is Avian's own wake of the island (`wake_on_remove_sleeping`,
 /// which zeroes the timer); the chain's sync point applies it before [`gather_drive_supports`].
 ///
-/// It runs only while `Time<Physics>` runs ([`physics_runs`]): the trial stands for the step's
-/// substep loop, which advances an awake tank's drivetrain and commits a staged trial
-/// ([`commit_drivetrains`]), and which Avian's runner does not run while that clock is paused. A
-/// paused world neither steps a resting drivetrain nor wakes its tank.
+/// The trial stands for this fixed update's physics step, which commits it
+/// ([`commit_drivetrains`]). The offline pause enters `AppState::Paused`, which stops
+/// `GameplaySet` and the physics clock together, and no composition pauses that clock while this
+/// set runs.
 fn wake_driven_tanks(
     time: Res<Time>,
     gear: Option<Res<TrackGear>>,
@@ -1502,15 +1502,9 @@ fn commit_drivetrains(
     }
 }
 
-/// The physics step will run this fixed update: Avian's runner advances `Time<Physics>` only
-/// while it is unpaused, and steps only on a nonzero advance (`run_physics_schedule`).
-fn physics_runs(time: Res<Time<Physics>>) -> bool {
-    !time.is_paused()
-}
-
 fn driving_systems() -> ScheduleConfigs<ScheduleSystem> {
     (
-        wake_driven_tanks.run_if(physics_runs),
+        wake_driven_tanks,
         gather_drive_supports,
         apply_track_forces,
         commit_track_contacts,
