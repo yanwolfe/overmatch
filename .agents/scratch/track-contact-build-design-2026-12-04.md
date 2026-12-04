@@ -815,6 +815,9 @@ before the slice that closes it.
 Each is filed by the orchestrator in the project's tracker. Game state only. Its rows are
 deleted when it is filed.
 
+Filed, and their rows deleted: I1 #409, I2 #410, I3 #411, I4 #412, I5 #413, I6 #414, I7 #415,
+I8 #416, I9 #417, I10 #418, I11 #419, I12 #420, I13 #421, I14 #422.
+
 - **I1. A hull parked on a pile of loose pieces does not come to rest.** A hull braked over a
   pile and held parked for 4 s moves vertically by 0.22 m RMS (MEASURED before and after the
   parry fix; `src/headless_test/track_scorecard.rs::park_on_pieces`, "pile ahead, 0.6
