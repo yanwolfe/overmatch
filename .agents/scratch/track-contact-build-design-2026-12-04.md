@@ -43,13 +43,15 @@ per-substep belt law.
 ## 2. Engine facts
 
 Read in `vendor/avian3d-0.8.0-overmatch/src/` and in Bevy ECS 0.20.1's source, by this design and
-again by REVIEW. One link was not decided by reading; it is U2's last sentence.
+again by REVIEW. Two points were decided by running, not reading: U2's last sentence and V3a
+(`.agents/scratch/track-contact-tripwires-2026-12-04.md`).
 
 | | Fact | Where |
 |---|---|---|
 | V1 | `PhysicsSchedule` and `SubstepSchedule` run on `SingleThreadedExecutor`, ambiguity detection set to error | `schedule/mod.rs::PhysicsSchedulePlugin::build`; `dynamics/solver/schedule.rs::SolverSchedulePlugin::build` |
 | V2 | Step sets, chained: `First`, `BroadPhase`, `NarrowPhase`, `Solver`, `Sleeping`, `Finalize`, `Last` | `schedule/mod.rs` |
 | V3 | Solver sets, chained inside `Solver`: `PrepareSolverBodies`, `PrepareJoints`, `PrepareContactConstraints`, `PreSubstep`, `Substep`, `PostSubstep`, `Restitution`, `ContinuousCollision`, `Finalize`, `StoreContactImpulses` | `dynamics/solver/schedule.rs` |
+| V3a | `PrepareJoints` lies between `PrepareSolverBodies` and `PrepareContactConstraints` and reads body velocities. A system that sets forces through `Forces` writes them, so it must be ordered against `PrepareJoints` or the schedule refuses to build (V1). Ordered after it, a force changes the body's velocity by `F·dt/m` in that step and by nothing in the next (MEASURED, tripwire) | `dynamics/solver/schedule.rs`; `.agents/scratch/track-contact-tripwires-2026-12-04.md` |
 | V4 | A force set before `PreSubstep` acts in every substep of that step. `apply_force` writes the acceleration at once; `pre_process_velocity_increments` scales it in `PreSubstep`; `integrate_velocities` adds it each substep; `clear_velocity_increments` clears it in `PostSubstep` | `dynamics/rigid_body/forces/query_data.rs`; `dynamics/integrator/mod.rs` |
 | V5 | Contact status changes drain at `First` and again in `Solver` before `PrepareSolverBodies`; both queue `WakeIslands` | `dynamics/solver/plugin.rs::apply_contact_status_changes` |
 | V6 | `CollisionHooks::filter_pairs(&self, collider1: Entity, collider2: Entity, commands: &mut Commands) -> bool`. Narrow reading: it is asked only from a moved proxy's query, only when either collider carries the custom-filter flag, only for a pair not in the graph | `collision/hooks.rs`; `collision/broad_phase/bvh_broad_phase.rs::collect_collision_pairs` |
@@ -61,12 +63,12 @@ again by REVIEW. One link was not decided by reading; it is U2's last sentence.
 | V12 | `avian_ext::compliance`: `Laws` is cleared at `First`; `apply_laws` runs after `PrepareContactConstraints`; one law per pair and manifold index; `ContactCompliance::rest` moves the spring's zero across a gap. `Laws::set` is a plain insert: a second law overwrites the first, unseen | `src/avian_ext/compliance.rs` |
 | V13 | Contact recycling is off in every composition, so the hook runs every step for every candidate pair that has manifolds. `net::physics::extensions` sets `recycle_distance: 0.0`; `lib.rs::offline_physics` adds `extensions`, so the sandbox has it | `src/net/physics.rs`; `src/lib.rs` |
 | U1 | A collider whose body changes type re-enters the broad phase's moved set, within a window. The `Insert<RigidBody>` observer moves the proxy between trees and marks it moved. The mark is read by the same step's broad phase if the change lands before it, and is cleared at the solver's end. `debris::freeze::thaw` (before `BroadPhase`) and `freeze` (after `Writeback`) both land outside the window. No slice changes a body's type inside the step | `collider_tree/update.rs` |
-| U2 | Commands queued between the broad and narrow phases are applied before the narrow phase reads. `AutoInsertApplyDeferredPass::build` puts `ApplyDeferred` on every ordered edge whose source has deferred parameters; the pass is on by default and `PhysicsSchedule` does not turn it off. The wake then runs `wake_on_remove_sleeping`, `WakeIslands::apply` and `add_solver_body`. Not read: that the hook's own queued command is applied inside the same flush. `sim::wake_driven_tanks` and `stop_contacts::WorldContacts::modify_contacts` already ship on it. Slice 1's first commit is the tripwire that decides it | `bevy_ecs` 0.20.1; `dynamics/solver/islands/sleeping.rs` |
+| U2 | Commands queued between the broad and narrow phases are applied before the narrow phase reads. `AutoInsertApplyDeferredPass::build` puts `ApplyDeferred` on every ordered edge whose source has deferred parameters; the pass is on by default and `PhysicsSchedule` does not turn it off. The wake then runs `wake_on_remove_sleeping`, `WakeIslands::apply` and `add_solver_body`. The hook's own queued command lands before `PrepareSolverBodies` of its own step (MEASURED by the tripwire `a_wake_the_collision_hook_queues_lands_in_that_steps_solver`, `src/tests/avian_step_instants.rs` on the tripwire commit; a hook that keeps nothing and queues nothing leaves the body asleep). `sim::wake_driven_tanks` and `stop_contacts::WorldContacts::modify_contacts` ship on it | `bevy_ecs` 0.20.1; `dynamics/solver/islands/sleeping.rs` |
 | U3 | A generic system parameter: `StaticSystemParam<'w, 's, P: SystemParam>` derefs mutably to `SystemParamItem<'w, 's, P>`. The fork's own `BvhBroadPhasePlugin<H>` uses the form in section 3 | `bevy_ecs` 0.20.1; `collision/broad_phase/` |
 | U4 | Read and Settle query space inside the fork's tree-optimisation window. They read the tree as the broad phase left it, which is sound only while `ColliderTreeOptimization::optimize_in_place` is `false` (the default; no game code sets it); `contact::plugin` asserts it at startup | `collider_tree/optimization.rs::optimize_trees` |
 
 The two facts slice 1 rests on: a force set at Settle acts in that step (V4); a wake raised
-between the broad and narrow phases lands in that step's solver (U2, with its one unread link).
+between the broad and narrow phases lands in that step's solver (U2). Both hold as tripwires.
 
 ## 3. The interface
 
@@ -138,7 +140,7 @@ tests sit in the module. Until then the sandbox's calibration reaches them from 
 |---|---|---|---|---|
 | `plugin::<M>` | Mounts Read, Settle, Close and the faces' binding once. One composition per app | Added after `PhysicsPlugins` and `avian_ext::plugin` | Added twice, without `Hook` handed to `PhysicsPlugins`, or with `ColliderTreeOptimization::optimize_in_place` set: refused at startup, a panic naming the fix | The game passes `construction::breakage::bounded::BeltYield`. The sandbox passes `()`. Nothing else is mounted for belts |
 | `Hook` | A run point is kept only if a station can bear on it. Its margin is taken back before anything reads it. A resting tank is woken only by a kept point on a moving body | Handed to `PhysicsPlugins::with_collision_hooks` at composition | A belt face whose body has no belt state: a bug, panic naming the collider | One hook set per app. `lib.rs::offline_physics` and the network composition name it |
-| `BeltStep` | Every applied force, every law and every `Traction` of the step is set inside it | In `PhysicsStepSystems::Solver`, after `SolverSystems::PrepareSolverBodies`, before `PrepareContactConstraints` | None | The one set to order against. The drivetrain opens `.after(BeltStep)`; so does `bounded::bound_contacts` (section 7) |
+| `BeltStep` | Every applied force, every law and every `Traction` of the step is set inside it | In `PhysicsStepSystems::Solver`, after `SolverSystems::PrepareJoints`, before `PrepareContactConstraints` (V3a) | None | The one set to order against. The drivetrain opens `.after(BeltStep)`; so does `bounded::bound_contacts` (section 7) |
 | `Step` | One value per physics step. Advanced by Read | Read-only outside the module | None | Use it to ask `Traction::of` and to stamp `BeltHold::write` |
 | `FixedMatter::yield_to` | Called once a step with every tank's asks together. Returns one `Kept` per `Ask`, in order. The hull keeps `force × Kept`; the structure is charged the same | Called inside `BeltStep`, before any hull force is set | A returned length that differs from the asks': a bug, panic. An ask naming a collider the adapter does not own: a bug, panic in the adapter (today's `expect` in `bound_belts`) | The adapter prices owners in parallel itself and reads the step's `Time`. It writes no force; the module does |
 | `Kept::new` | A share of the force the belt pressed with | None | Outside 0..=1: a bug, panic. An adapter cannot hand back more than was pressed | The field is private |
@@ -159,7 +161,7 @@ tests sit in the module. Until then the sandbox's calibration reaches them from 
 |---|---|---|---|
 | Read | after `PhysicsStepSystems::BroadPhase`, before `NarrowPhase` | Advances `Step`. Each awake authority tank places its stations at this step's belt phase and reads Applied claims under them: the terrain field and the solids the spatial query returns. Writes the rise the hook needs for stop and plate points | parallel by tank |
 | narrow phase | Avian, with `Hook` | Pairs at the same poses. Admission and the margin's take-back for run points. The band rule for stop and plates. Friction for belt faces | Avian's |
-| Settle = `BeltStep` | in `Solver`, after `PrepareSolverBodies`, before `PrepareContactConstraints` | Reads late for a tank the step woke. Reads Solved claims from run manifolds. Joins. Advances grip strain once. Commits, the support index included | compute parallel by tank; commit as section 7 |
+| Settle = `BeltStep` | in `Solver`, after `PrepareJoints`, before `PrepareContactConstraints` | Reads late for a tank the step woke. Reads Solved claims from run manifolds. Joins. Advances grip strain once. Commits, the support index included | compute parallel by tank; commit as section 7 |
 | drivetrain opens | `.after(BeltStep)`, before `PreSubstep` | Builds its step from `Traction::of(step)` | the drivetrain's |
 | substeps | Avian | Solver rows and the drivetrain's surface exchange. Nothing of this module | Avian's |
 | Close | after `PhysicsStepSystems::Solver`, before `Sleeping` | Reads `BeltHold`. Judges rest. Restarts `SleepTimer` when not at rest. From slice 4 folds the step's solver impulses on belt faces and writes `BeltReport` | parallel by tank |
@@ -461,7 +463,9 @@ brief.
    Read anchor, and one whose `Sleeping` is removed by a command the collision hook queues, each
    has a solver body at the `BeltStep` anchor of the same step and its pair is solved in that
    step. Second: a force set at the `BeltStep` anchor changes the body's velocity by `F·dt/m` in
-   that step. If the first is red, stop and report; nothing else is built.
+   that step. The first pair exists as commit `a7e322ba8` (green; the lane takes it with
+   `git cherry-pick`). The second is added to that file at the `BeltStep` anchor of section 3.2,
+   from the text in `.agents/scratch/track-contact-tripwires-2026-12-04.md`.
 2. The move: `git mv` of the seven modules under `src/track/contact/`, `src/track/contact.rs`
    as their parent, module paths in `src/track.rs`, the 29 importers outside `src/track/` and
    the twelve inside it. No other change. The commit message lists the backlog rows and
@@ -936,10 +940,10 @@ owner has driven the fix and the delivery rule.
 
 ## 12. Risks, in order, each with its cheapest probe
 
-1. **The one engine link not read.** That a command the collision hook queues is applied in the
-   same flush as the narrow phase's, so its wake lands in that step's solver (U2). The late
-   read, and the hook's wake that already ships, stand on it. Probe: slice 1's first commit, the
-   tripwire. Red stops the lane.
+1. **The step's instants.** Retired by the tripwires: a wake queued at the Read anchor or by
+   the collision hook lands in that step's solver (U2), and a force set at `BeltStep` acts in
+   that step once the set is ordered after `PrepareJoints` (V3a). They stay as guards on an
+   engine upgrade.
 2. **What #354 does on heaps.** E3's step A already showed belts carry on pieces and that the
    trial's two errors were a few tenths of a percent of weight. Unknown: how far the join's
    partition differs from the trial's addition where standing stubs lie under pieces. Probe,
