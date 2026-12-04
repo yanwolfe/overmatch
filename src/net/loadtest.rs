@@ -125,28 +125,31 @@ pub(super) struct MatchTick {
 }
 
 /// One tank on a match tick, from which the drive readers tell a held tank from a working one and
-/// from one that left its drive (`scripts/aws/drive_price.py`): its combatant; its place, m; its
-/// heading, the way its front faces over the ground, degrees from −Z toward +X; its velocity along
-/// its forward axis, m/s, positive forward; `still_ticks`, the recorded ticks since its pose last
-/// moved visibly ([`super::contact_census::moved_visibly`] at its bounding radius), zero on the
-/// tick it moved; and its drive's demand, `[throttle, steer]`.
+/// from one its shuttle lost (`scripts/aws/drive_price.py`): its combatant; its place, m; its
+/// velocity along its forward axis, m/s, positive forward; `still_ticks`, the recorded ticks since
+/// its pose last moved visibly ([`super::contact_census::moved_visibly`] at its bounding radius),
+/// zero on the tick it moved; its drive's demand, `[throttle, steer]`; and `lost`, whether the
+/// server's shuttle has lost it ([`super::harness::ServerDrive::lost`]), false under any other
+/// drive.
 #[derive(Serialize)]
 pub(super) struct TankRow {
     combatant: u64,
     at_m: [f32; 3],
-    heading_deg: f32,
     forward_m_s: f32,
     still_ticks: u32,
     drive: [f32; 2],
+    lost: bool,
 }
 
-/// What a match tick reads of each tank, and of its colliders for its bounding radius.
+/// What a match tick reads of each tank, of its colliders for its bounding radius, and of the
+/// server's drive; no server-driven script, no shuttle to lose a tank.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Tanks<'w, 's> {
     tanks: Query<
         'w,
         's,
         (
+            Entity,
             &'static CombatantId,
             &'static Position,
             &'static Rotation,
@@ -157,6 +160,7 @@ pub(super) struct Tanks<'w, 's> {
         With<Tank>,
     >,
     colliders: Query<'w, 's, (&'static Collider, &'static ColliderTransform)>,
+    drive: Option<Res<'w, super::harness::ServerDrive>>,
 }
 
 /// Each combatant's tank: its bounding radius, m, the pose it last moved visibly from, and the
@@ -165,12 +169,12 @@ pub(super) struct Tanks<'w, 's> {
 pub(super) struct Stillness(HashMap<u64, (f32, (Vec3, Quat), u32)>);
 
 /// Every tank's row, in combatant order, so no query order reaches the trace. Serial: a few reads
-/// per tank of a population of at most 60 (`scripts/aws/drive/`), in the collector, outside the
-/// tick.
+/// per tank and an update of that tank's stillness entry, over a population of at most 60
+/// (`scripts/aws/drive/`), in the collector, outside the tick.
 pub(super) fn tank_rows(tanks: &Tanks, stillness: &mut Stillness) -> Vec<TankRow> {
     let mut rows: Vec<_> = (tanks.tanks.iter())
         .map(
-            |(combatant, position, rotation, velocity, drive, members)| {
+            |(tank, combatant, position, rotation, velocity, drive, members)| {
                 let pose = (position.0, rotation.0);
                 let still_ticks = match stillness.0.get_mut(&combatant.0) {
                     Some((radius, anchor, ticks)) => {
@@ -188,14 +192,13 @@ pub(super) fn tank_rows(tanks: &Tanks, stillness: &mut Stillness) -> Vec<TankRow
                         0
                     }
                 };
-                let front = rotation.0 * Vec3::NEG_Z;
                 TankRow {
                     combatant: combatant.0,
                     at_m: position.0.to_array(),
-                    heading_deg: front.x.atan2(-front.z).to_degrees(),
-                    forward_m_s: velocity.0.dot(front),
+                    forward_m_s: velocity.0.dot(rotation.0 * Vec3::NEG_Z),
                     still_ticks,
                     drive: [drive.throttle, drive.steer],
+                    lost: (tanks.drive.as_ref()).is_some_and(|server| server.lost(tank)),
                 }
             },
         )
@@ -252,7 +255,7 @@ impl Loadtest {
         assert_eq!(
             tanks_at.len(),
             sample.tanks,
-            "every tank is a combatant's rigid body with its command from its spawn"
+            "every tank is a combatant's rigid body, with its colliders and its command, from its spawn"
         );
         let extra = MatchTick {
             elapsed_s: started.elapsed().as_secs_f64(),
@@ -560,11 +563,11 @@ mod tests {
         );
     }
 
-    /// `scripts/aws/drive_price.py` reads a tank row by these keys, units and signs: heading in
-    /// degrees from −Z toward +X, velocity along the hull's forward axis (negative reversing), and
-    /// `still_ticks` counted from the pose the hull last moved visibly from, translation plus angle
-    /// times its bounding radius. Mutants comparing each tick with the last, dropping the angle
-    /// term, or sizing the radius without the offset collider read the last two ticks still.
+    /// `scripts/aws/drive_price.py` reads a tank row by these keys, units and signs: velocity along
+    /// the hull's forward axis (negative reversing), `still_ticks` counted from the pose the hull
+    /// last moved visibly from, translation plus angle times its bounding radius, and `lost`, false
+    /// where no server drive runs a shuttle. Mutants comparing each tick with the last, dropping the
+    /// angle term, or sizing the radius without the offset collider read the last two ticks still.
     #[test]
     fn a_tank_row_is_the_drive_readers_format() {
         use crate::net::contact_census::VISIBLE_MOTION_M as VISIBLE;
@@ -616,23 +619,20 @@ mod tests {
             BTreeSet::from([
                 "combatant",
                 "at_m",
-                "heading_deg",
                 "forward_m_s",
                 "still_ticks",
-                "drive"
+                "drive",
+                "lost"
             ])
         );
         assert_eq!(first["combatant"], 7);
         assert_eq!(first["at_m"], json!([1.0, 2.0, 3.0]));
         assert!(
-            (first["heading_deg"].as_f64().unwrap() - 90.0).abs() < 1e-4,
-            "{first}"
-        );
-        assert!(
             (first["forward_m_s"].as_f64().unwrap() + 2.0).abs() < 1e-5,
             "{first}"
         );
         assert_eq!(first["drive"], json!([-1.0, 0.5]));
+        assert_eq!(first["lost"], false);
         let step = Vec3::X * 0.6 * VISIBLE;
         let turned = facing * Quat::from_rotation_y(1.2 * VISIBLE / radius);
         let still: Vec<_> = [

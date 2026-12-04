@@ -52,11 +52,11 @@ it does not name is listed under its own name, never dropped.
 
 TANK STATES, for a Shuttle drive, from the recorder's tank rows (`tanks_at`), each tank named by
 its spawn pose, over its drive from its first command: the share of its ticks *away*, *held* and
-*working*. Away runs from the first tick a hull has receded from its origin by more than a player
-sees (`VISIBLE_M`) over a run of ticks past its reach moving the way its demand asks, until it is
-back within its reach: a reach turn's overrun moves against the return leg's demand, so it needs
-no margin. Held is a stillness (the row's `still_ticks`: no visible move at the hull's extent) of
-`HOLD_S` or more; a shuttle always asks its hull to move. Working is neither, so a hull that moves
+*working*. Away runs from the tick the shuttle lost the hull (the row's `lost`: it receded from
+its return outside its reach, `harness::Leg::Lost`) to the drive's end, the shuttle holding it
+there; the shuttle decides it, and the reader only reports it. Held is a stillness (the row's
+`still_ticks`: no visible move at the hull's extent) of `HOLD_S` or more; a shuttle always asks
+its hull to move. Working is neither, so a hull that moves
 visibly but barely advances works: its *pace* carries that, with no threshold. Pace is the hull's
 travel along its leg (forward on an outward leg, backward on a return), a tick's travel against
 the leg counting none, over what the shuttle's `hold_m_s` covers in the drive's whole time from
@@ -69,7 +69,7 @@ from its origin. Only a shuttle asks its tanks to move throughout, so other driv
 VALID means the run measured the workload it names: every tick holds the clients' and the scripted
 tanks, every stats period of the observation shows every client connected and sending, the tick
 rows are unbroken, the named constructions lost chunks when the workload drives through them and
-none when it does not, and no shuttle's tank went away, which names the tank and the instant. A
+none when it does not, and no shuttle lost its tank, which names the tank and the tick. A
 slow server is a result, not an invalid run.
 """
 
@@ -109,14 +109,11 @@ PORT = ENDPOINT[1]
 # run after a change of throttle sign lasted at most 0.125 s over three local E3 drives (MEASURED,
 # `.agents/scratch/e3-ruler-2026-12-04.md`), the hull settling visibly through the pause.
 HOLD_S = 3.0
-# Resolution: the least displacement a player sees, m (`VISIBLE_MOTION_M`, src/net/contact_census.rs,
-# owns it). A hull stopped at its reach rocks on its suspension, its distance from its origin
-# moving by millimetres with no sign the reader can trust; a recession under this is no leaving.
-VISIBLE_M = 0.01
 NUMBER =r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 SPAWN_POSES = re.compile(r"\bspawn_poses\s*:\s*\[(.*?)\]", re.S)
 POSE_AT = re.compile(rf"\bat\s*:\s*\(\s*({NUMBER})\s*,\s*({NUMBER})\s*\)")
 SHUTTLE = re.compile(r"\bdrive\s*:\s*Shuttle\s*\(([^)]*)\)")
+HOLD = re.compile(rf"(?:^|,)\s*hold_m_s\s*:\s*({NUMBER})\s*(?:,|$)")
 
 # The report's rows, by the stage names `collapse.ram_parts` yields (src/net/server_stats.rs owns
 # their meaning). Contact solve is avian's step with its contact readout and island sleep; the
@@ -149,8 +146,8 @@ def load(path: Path) -> dict:
 
 def checked(workload: object, path: object) -> dict:
     """A workload file's fields, refused naming `path` unless each reads, with what the reader takes
-    from its server script: `spawn_at_m`, each spawn pose's point `(x, z)`, m, and a shuttle's
-    `reach_m`, m, and `hold_m_s`, its held speed, m/s, none for another drive."""
+    from its server script: `spawn_at_m`, each spawn pose's point `(x, z)`, m, and `hold_m_s`, a
+    shuttle's held speed, m/s, none for another drive."""
     fields = {"what": str, "clients": int, "bots": int, "server_script": str, "nudges_m": list,
               "events": list, "expect_falls": bool, "observe_s": int}
     if not isinstance(workload, dict) or workload.keys() != fields.keys():
@@ -170,15 +167,12 @@ def checked(workload: object, path: object) -> dict:
         raise Invalid(f"{path}: a spawn pose's `at` is not a point `(x, z)` of two numbers")
     if not script.rstrip().endswith(")"):
         raise Invalid(f"{path}: server_script wants its closing `)` last, where a trajectory's nudge goes")
-    reach = hold = None
+    hold = None
     if re.search(r"\bShuttle\b", script):
-        shuttle = SHUTTLE.search(script)
-        found = [shuttle and re.search(rf"(?:^|,)\s*{name}\s*:\s*({NUMBER})\s*(?:,|$)", shuttle[1])
-                 for name in ("reach_m", "hold_m_s")]
-        if not all(found):
-            raise Invalid(f"{path}: server_script names Shuttle without the `reach_m` and `hold_m_s` numbers "
-                          "this reader reads")
-        reach, hold = (float(each[1]) for each in found)
+        found = (shuttle := SHUTTLE.search(script)) and HOLD.search(shuttle[1])
+        if not found:
+            raise Invalid(f"{path}: server_script names Shuttle without a `hold_m_s: <number>` this reader reads")
+        hold = float(found[1])
     nudges = workload["nudges_m"]
     offset = lambda nudge: (isinstance(nudge, list) and len(nudge) == 2  # noqa: E731
                             and all(type(v) in (int, float) and math.isfinite(v) for v in nudge))
@@ -187,7 +181,7 @@ def checked(workload: object, path: object) -> dict:
         raise Invalid(f"{path}: `nudges_m` wants distinct offsets [x, z], m, the first [0, 0]")
     if "spawn_nudge_m" in script:
         raise Invalid(f"{path}: the server_script names spawn_nudge_m, which `nudges_m` sets")
-    return workload | {"spawn_at_m": points, "reach_m": reach, "hold_m_s": hold}
+    return workload | {"spawn_at_m": points, "hold_m_s": hold}
 
 
 def trajectory(workload: dict, k: int) -> dict:
@@ -305,13 +299,14 @@ def shuttle_tanks(ticks: list[dict], workload: dict) -> list[dict] | None:
     """Each tank's states over its drive, in spawn-pose order (TANK STATES in the module doc); none
     where the drive is not a shuttle. Raises `Invalid` where the tick rows carry no tank rows, or a
     tank is never driven or not one pose's."""
-    reach, poses, dt = workload["reach_m"], workload["spawn_at_m"], ticks[0]["dt_s"]
-    if reach is None:
+    hold, poses, dt = workload["hold_m_s"], workload["spawn_at_m"], ticks[0]["dt_s"]
+    if hold is None:
         return None
     series: dict[int, list[tuple[int, dict]]] = {}
     for tick in ticks:
-        if "tanks_at" not in tick:
-            raise Invalid("the tick rows carry no tank rows (`tanks_at`): a build from before them")
+        if "tanks_at" not in tick or any("lost" not in row for row in tick["tanks_at"]):
+            raise Invalid("the tick rows carry no tank rows with a shuttle's `lost` (`tanks_at`): a build "
+                          "from before them")
         for row in tick["tanks_at"]:
             series.setdefault(row["combatant"], []).append((tick["tick"], row))
     readings = []
@@ -320,37 +315,26 @@ def shuttle_tanks(ticks: list[dict], workload: dict) -> list[dict] | None:
         first = next((i for i, (_, row) in enumerate(rows) if any(row["drive"])), None)
         if not first:
             raise Invalid(f"the tank from spawn pose {pose} was never driven, or driven on the recorder's first tick")
-        # From where it stood when the drive first asked it to move: `out[j]` is the distance on
-        # which tick `first + j`'s demand was set, `out[j + 1]` where that tick left it.
+        # From where it stood when the drive first asked it to move.
         places = [row["at_m"] for _, row in rows[first - 1:]]
-        out = [math.dist(place, places[0]) for place in places]
         span = [row for _, row in rows[first:]]
-        # `receded`: how far the hull has moved from its origin over its present run of ticks past
-        # its reach moving the way its demand asks.
-        away, gone, receded = [], False, 0.0
-        for j, row in enumerate(span):
-            asked = out[j] >= reach and row["drive"][0] * row["forward_m_s"] > 0
-            receded = receded + out[j + 1] - out[j] if asked else 0.0
-            gone = (gone or receded > VISIBLE_M) and out[j + 1] > reach
-            away.append(gone)
+        left = next((j for j, row in enumerate(span) if row["lost"]), len(span))
         held = [flag and n * dt >= HOLD_S for flag, n in runs([row["still_ticks"] > 0 for row in span]) for _ in range(n)]
-        states = ["away" if a else "held" if h else "working" for a, h in zip(away, held)]
-        left = away.index(True) if any(away) else None
+        states = ["away" if j >= left else "held" if h else "working" for j, h in enumerate(held)]
         # Each tick's leg, the sign of the last throttle set: a held speed's throttle falls to zero
         # at speed and a turn back's is zero, and neither ends the leg.
-        way = itertools.accumulate((row["drive"][0] for row in span),
-                                   lambda leg, throttle: math.copysign(1, throttle) if throttle else leg, initial=0.0)
-        made = sum(max(0.0, leg * row["forward_m_s"]) for leg, row in zip(list(way)[1:], span))
+        legs = list(itertools.accumulate((row["drive"][0] for row in span),
+                                         lambda leg, throttle: math.copysign(1, throttle) if throttle else leg,
+                                         initial=0.0))[1:]
         readings.append({
             "pose": pose, "combatant": combatant,
             **{f"{state}_pct": 100 * states.count(state) / len(states) for state in ("held", "working", "away")},
-            "pace": made / (workload["hold_m_s"] * len(span)),
-            "legs": len(runs([math.copysign(1, row["drive"][0]) for row in span if row["drive"][0]])),
+            "pace": sum(max(0.0, leg * row["forward_m_s"]) for leg, row in zip(legs, span)) / (hold * len(span)),
+            "legs": len(runs([leg for leg in legs if leg])),
             "turn_backs": sum(1 for steering, _ in runs([row["drive"][1] != 0 for row in span]) if steering),
             "driven_m": sum(math.dist(a, b) for a, b in zip(places, places[1:])),
-            "deepest_m": max(out),
-            "away_at": None if left is None else {
-                "tick": rows[first + left][0], "after_first_command_s": left * dt, "from_origin_m": out[left + 1]},
+            "deepest_m": max(math.dist(place, places[0]) for place in places),
+            "away_at": None if left == len(span) else {"tick": rows[first + left][0], "after_first_command_s": left * dt},
         })
     if sorted(tank["pose"] for tank in readings) != list(range(len(poses))):
         raise Invalid(f"the tanks stood at spawn poses {sorted(t['pose'] for t in readings)}, not one at each")
@@ -440,8 +424,7 @@ def analyse(text: str, workload: dict) -> dict:
     driven = shuttle_tanks(ticks, workload)
     for tank in driven if driven is not None else []:
         if away := tank["away_at"]:
-            invalid.append(f"the tank from spawn pose {tank['pose']} left its shuttle, receding past its reach as its "
-                           f"drive asked: {away['from_origin_m']:.1f} m from its origin at recorder tick {away['tick']}, "
+            invalid.append(f"the shuttle lost the tank from spawn pose {tank['pose']} at recorder tick {away['tick']}, "
                            f"{away['after_first_command_s']:.2f} s after its first command")
 
     return {

@@ -57,7 +57,7 @@ use lightyear::prelude::{Link, LocalTimeline};
 use serde::Deserialize;
 
 use super::battle::BattleState;
-use crate::command::{AimIntent, TankCommand};
+use crate::command::{AimIntent, ParsedTankCommand, TankCommand};
 
 /// Parse authored seconds once; all downstream script arithmetic holds tick spans.
 fn seconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
@@ -253,7 +253,8 @@ pub(crate) enum Drive {
     /// as a player holding reverse sees. A hull turned off its line's heading (the way it faced
     /// at the lead's end) by more than [`SHUTTLE_TURN_BACK`] is turned back in place, steer
     /// alone, until it faces along its line again: whatever turned it, its legs then lie along
-    /// its line, not across it. Never fires.
+    /// its line, not across it. A hull that recedes from its return outside its reach is lost
+    /// ([`Leg::Lost`]) and held to the drive's end. Never fires.
     Shuttle { reach_m: f32, hold_m_s: f32 },
     /// Never drive, never fire: the tank sits on whatever contact it settled onto (with
     /// `spawn_poses`, a chosen patch of ground), with no drive input perturbing it.
@@ -621,8 +622,8 @@ const RUN_LEAD: u32 = crate::sim_tick::seconds(RUN_LEAD_S);
 /// Resolution: arrival radius, m. A returning hull may drift off the initial line; asking it
 /// to hit an exact point would prevent the next leg.
 const SHUTTLE_ARRIVAL_M: f32 = 1.0;
-/// Resolution: hysteresis margin, m, past the nearest return point before reversing a missed
-/// arrival.
+/// Resolution: hysteresis margin, m: the recession from a return's nearest approach that ends it
+/// ([`Leg::Back`]), so a hull rocking at that approach goes on returning.
 const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 
 /// Resolution: the yaw off its line's heading, radians, past which a shuttle turns its hull back.
@@ -640,12 +641,27 @@ const SHUTTLE_TURN_BACK: f32 = std::f32::consts::FRAC_PI_6;
 struct Shuttle {
     origin: Vec3,
     heading: Vec3,
-    /// The return leg and the nearest the hull has come to `origin` on it, m; none on the way out.
-    /// Only a hull that has come back inside its reach can miss its arrival: at the reach turn it
-    /// still travels outward while it brakes, and that overrun keeps the return.
-    returning: Option<f32>,
+    /// The hull's place on the shuttle's previous tick, from which its travel is read.
+    place: Vec3,
+    leg: Leg,
     /// The steer of a turn back onto `heading` ([`Drive::Shuttle`]); none between turns.
     turning: Option<f32>,
+}
+
+/// Where a [`Shuttle`] has its hull.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Leg {
+    /// Forward, until the hull stands the reach from `origin`.
+    Out,
+    /// In reverse, until the hull is back at `origin` ([`SHUTTLE_ARRIVAL_M`]). `nearest` is the
+    /// nearest to `origin` the hull's return travel has brought it, m. Travel against the leg
+    /// carries it along: at the reach turn the hull still runs forward while it brakes, and that
+    /// overrun is no recession. A recession of more than [`SHUTTLE_OVERSHOOT_M`] from it ends the
+    /// return: inside the reach the hull has missed `origin` and goes out again; outside it, lost.
+    Back { nearest: f32 },
+    /// The hull receded from its return outside its reach: nothing the shuttle asks brings it
+    /// back onto its line, so it holds the hull to the drive's end ([`SimulateInput::drive_tick`]).
+    Lost,
 }
 
 /// Resolution: the speed band under a held speed across which [`Drive::Ram`]'s demand falls from
@@ -920,17 +936,20 @@ impl SimulateInput {
         (command.throttle, command.steer) = match self.drive {
             Drive::Pivot { steer } if t >= RUN_LEAD => (0.0, steer),
             Drive::Shuttle { .. } if t >= RUN_LEAD => match self.shuttle {
+                Some(Shuttle { leg: Leg::Lost, .. }) => {
+                    unreachable!("drive_tick holds a lost hull rather than writing it a demand")
+                }
                 Some(Shuttle {
                     turning: Some(steer),
                     ..
                 }) => (0.0, steer),
                 Some(Shuttle {
-                    returning: Some(_), ..
+                    leg: Leg::Back { .. },
+                    ..
                 }) => (-1.0, 0.0),
-                Some(_) => (1.0, 0.0),
                 // No leg: a client's copy of a server-driven script, whose command the server
                 // replaces with its own ([`drive_from_server`]).
-                None => (1.0, 0.0),
+                Some(Shuttle { leg: Leg::Out, .. }) | None => (1.0, 0.0),
             },
             _ if driving => (1.0, self.steer),
             _ => (0.0, 0.0),
@@ -954,17 +973,31 @@ impl SimulateInput {
     }
 
     /// Authority command order: turn the leg, write its demand, hold speed, then brake to a stop.
+    /// A shuttle that has lost its hull holds it ([`ParsedTankCommand::hold`]): the run is no
+    /// longer its workload, and any demand would drive the hull over ground the workload does not
+    /// name. The brakes, not a zero demand, which leaves a hull above first gear's idle speed
+    /// rolling in gear ([`Drive::Park`]).
     fn drive_tick(
         &mut self,
         tick: u32,
         (at, rotation): (Vec3, Quat),
         speed: Option<f32>,
-        command: &mut TankCommand,
-    ) {
+    ) -> ParsedTankCommand {
         self.turn(tick, at, rotation);
-        self.write(tick, false, command);
-        self.hold(speed, command);
-        self.stop(tick, speed, command);
+        if self.lost() {
+            return ParsedTankCommand::hold();
+        }
+        let mut command = TankCommand::default();
+        self.write(tick, false, &mut command);
+        self.hold(speed, &mut command);
+        self.stop(tick, speed, &mut command);
+        ParsedTankCommand::try_from(command)
+            .expect("a validated script's drive and aim are inside the command's domain")
+    }
+
+    /// [`Leg::Lost`].
+    fn lost(&self) -> bool {
+        matches!(self.shuttle, Some(Shuttle { leg: Leg::Lost, .. }))
     }
 
     /// A shuttle's leg and turn from the authority's place `at` and turn `rotation`
@@ -982,15 +1015,28 @@ impl SimulateInput {
                 .with_y(0.0)
                 .try_normalize()
                 .expect("a hull resting on its belts at the lead's end faces along the ground"),
-            returning: None,
+            place: at,
+            leg: Leg::Out,
             turning: None,
         });
         let away = at.distance(leg.origin);
-        let missed = |nearest: f32| nearest < reach_m && away > nearest + SHUTTLE_OVERSHOOT_M;
-        leg.returning = match leg.returning {
-            None => (away >= reach_m).then_some(away),
-            Some(nearest) if away <= SHUTTLE_ARRIVAL_M || missed(nearest) => None,
-            Some(nearest) => Some(nearest.min(away)),
+        let forward =
+            (at - std::mem::replace(&mut leg.place, at)).dot(rotation * Vec3::NEG_Z) > 0.0;
+        leg.leg = match leg.leg {
+            Leg::Out if away >= reach_m => Leg::Back { nearest: away },
+            Leg::Back { .. } if away <= SHUTTLE_ARRIVAL_M => Leg::Out,
+            Leg::Back { .. } if forward => Leg::Back { nearest: away },
+            Leg::Back { nearest } if away > nearest + SHUTTLE_OVERSHOOT_M => {
+                if nearest < reach_m {
+                    Leg::Out
+                } else {
+                    Leg::Lost
+                }
+            }
+            Leg::Back { nearest } => Leg::Back {
+                nearest: nearest.min(away),
+            },
+            Leg::Out | Leg::Lost => leg.leg,
         };
         // The line's heading in the hull's frame, whose forward is −Z and right +X (the command's
         // steer is positive to the right): the yaw off it, positive with the heading to the right.
@@ -1066,12 +1112,11 @@ fn drive_from_server(
             &avian3d::prelude::Position,
             &avian3d::prelude::Rotation,
             &mut TankCommand,
-            &mut crate::command::ParsedTankCommand,
+            &mut ParsedTankCommand,
         ),
         With<crate::tank::Tank>,
     >,
 ) {
-    use crate::command::ParsedTankCommand;
     if tick.is_none() && recorder.recording() {
         *tick = Some(0);
     }
@@ -1085,11 +1130,7 @@ fn drive_from_server(
     };
     for (tank, velocity, position, rotation, mut raw, mut parsed) in &mut tanks {
         let sim = drive.driver(tank).unwrap_or_else(refuse_start);
-        let mut command = TankCommand::default();
-        let speed = Some(velocity.length());
-        sim.drive_tick(*t, (position.0, rotation.0), speed, &mut command);
-        *parsed = ParsedTankCommand::try_from(command)
-            .expect("a validated script's drive and aim are inside the command's domain");
+        *parsed = sim.drive_tick(*t, (position.0, rotation.0), Some(velocity.length()));
         *raw = parsed.command();
     }
     *t += 1;
@@ -1097,7 +1138,7 @@ fn drive_from_server(
 
 /// The script [`drive_from_server`] plays.
 #[derive(Resource)]
-struct ServerDrive {
+pub(super) struct ServerDrive {
     drivers: Vec<SimulateInput>,
     owners: bevy::platform::collections::HashMap<Entity, usize>,
 }
@@ -1110,6 +1151,14 @@ impl ServerDrive {
         self.drivers
             .get_mut(index)
             .ok_or(LeverError::ScriptedPopulationChanged)
+    }
+
+    /// Whether the shuttle driving `tank` has lost it ([`Leg::Lost`]). A tank the drive has not
+    /// yet driven has no leg, lost or not, and no other drive keeps a line to lose a hull from.
+    pub(super) fn lost(&self, tank: Entity) -> bool {
+        (self.owners.get(&tank))
+            .and_then(|&index| self.drivers.get(index))
+            .is_some_and(SimulateInput::lost)
     }
 }
 
@@ -1728,10 +1777,12 @@ mod tests {
     }
 
     /// ONCE THE REACH TURN IS COMMANDED, THE SHUTTLE STAYS IN REVERSE WHILE THE HULL BRAKES PAST
-    /// ITS REACH: a forward hull keeps travelling outward after the turn, and the hosted pricing
-    /// (`scripts/aws/drive/`) counts on one turn per leg. A mutant reading an overrun past the
-    /// hysteresis margin as a missed arrival drives outward again for a tick. Fixture reach and
-    /// places; the margin is the driver's.
+    /// ITS REACH: a forward hull keeps travelling outward after the turn, rocking back on its
+    /// suspension as it brakes, and the hosted pricing (`scripts/aws/drive/`) counts on one turn
+    /// per leg. A mutant reading an overrun past the hysteresis margin as a missed arrival drives
+    /// outward again for a tick; one reading it as a recession from the return, or ending the
+    /// overrun at the hull's first rock back, loses the hull ([`super::Leg::Lost`]). Fixture
+    /// reach and places; the margin is the driver's.
     #[test]
     fn a_shuttle_braking_past_its_reach_keeps_its_return() {
         let script = Script::parse(
@@ -1741,15 +1792,15 @@ mod tests {
         .unwrap();
         let mut sim = SimulateInput::new(&script);
         let mut throttle = |tick, along: f32| {
-            let mut command = TankCommand::default();
-            sim.turn(tick, Vec3::new(0.0, 0.0, -along), Quat::IDENTITY);
-            sim.write(tick, false, &mut command);
+            let command = sim.drive_tick(tick, (Vec3::new(0.0, 0.0, -along), Quat::IDENTITY), None);
+            assert!(!command.held(), "tick {tick}, {along} m along: lost");
             command.throttle
         };
         let overshoot = super::SHUTTLE_OVERSHOOT_M;
         assert_eq!(throttle(RUN_LEAD, 0.0), 1.0);
         assert_eq!(throttle(RUN_LEAD + 1, 20.0), -1.0);
-        for (k, overrun) in [0.5, 1.5, 3.0, 3.2].into_iter().enumerate() {
+        // The overrun, with a rock back of a centimetre inside it.
+        for (k, overrun) in [0.5, 1.5, 1.49, 3.0, 3.2].into_iter().enumerate() {
             let tick = RUN_LEAD + 2 + k as u32;
             assert_eq!(
                 throttle(tick, 20.0 + overrun * overshoot),
@@ -1758,8 +1809,55 @@ mod tests {
             );
         }
         // Back inside the reach, then home: the return closes.
-        assert_eq!(throttle(RUN_LEAD + 6, 19.0), -1.0);
-        assert_eq!(throttle(RUN_LEAD + 7, super::SHUTTLE_ARRIVAL_M), 1.0);
+        assert_eq!(throttle(RUN_LEAD + 7, 19.0), -1.0);
+        assert_eq!(throttle(RUN_LEAD + 8, super::SHUTTLE_ARRIVAL_M), 1.0);
+    }
+
+    /// A SHUTTLE LOSES ONLY A HULL THAT RECEDES FROM ITS RETURN OUTSIDE ITS REACH, AND HOLDS IT
+    /// FROM THEN ON: the drive reader (`scripts/aws/drive_price.py`) marks a run INVALID from the
+    /// tick a tank row says so. A hull carried sideways from its return's nearest approach outside
+    /// its reach is lost on the tick its recession passes [`super::SHUTTLE_OVERSHOOT_M`], and held
+    /// wherever it then stands; one carried as far from an approach just inside its reach has
+    /// missed its origin, and goes out again. A mutant without the lost state drives the carried
+    /// hull on; one ignoring the margin loses it a tick early; one releasing a lost hull drives it
+    /// again inside its reach; one losing a hull that missed inside its reach, or judging the reach
+    /// on where the hull stands rather than its nearest approach, stops a working shuttle. Fixture
+    /// reach and places; the margin is the driver's.
+    #[test]
+    fn a_shuttle_loses_a_hull_receding_from_its_return_outside_its_reach() {
+        let script = Script::parse(
+            "(server_drives: true, drive: Shuttle(reach_m: 20.0, hold_m_s: 4.0), \
+             spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])",
+        )
+        .unwrap();
+        let overshoot = super::SHUTTLE_OVERSHOOT_M;
+        // How far sideways of a point `nearest` along the line the hull stands `overshoot` farther.
+        let edge = |nearest: f32| ((nearest + overshoot).powi(2) - nearest.powi(2)).sqrt();
+        // Fixture: a braking overrun to 20.5 m and a rock back, or a return to 19.5 m.
+        for (approach, lost) in [(&[20.5, 20.4][..], true), (&[19.5][..], false)] {
+            let mut sim = SimulateInput::new(&script);
+            let mut tick = RUN_LEAD;
+            let mut drive = |along: f32, wide: f32| {
+                let command =
+                    sim.drive_tick(tick, (Vec3::new(wide, 0.0, -along), Quat::IDENTITY), None);
+                tick += 1;
+                (command.held(), command.throttle)
+            };
+            assert_eq!(drive(0.0, 0.0), (false, 1.0));
+            assert_eq!(drive(20.0, 0.0), (false, -1.0));
+            for &along in approach {
+                assert_eq!(drive(along, 0.0), (false, -1.0));
+            }
+            let nearest = *approach.last().unwrap();
+            assert_eq!(drive(nearest, 0.99 * edge(nearest)), (false, -1.0));
+            let carried = drive(nearest, 1.01 * edge(nearest));
+            if lost {
+                assert_eq!(carried, (true, 0.0), "lost past the margin");
+                assert_eq!(drive(5.0, 0.0), (true, 0.0), "held inside its reach");
+            } else {
+                assert_eq!(carried, (false, 1.0), "a miss goes out again");
+            }
+        }
     }
 
     /// A SHUTTLE BRINGS ITS HULL BACK, WHATEVER WAY A HEAP TURNED IT: turned to any heading on its

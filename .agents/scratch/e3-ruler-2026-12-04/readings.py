@@ -5,8 +5,8 @@ Game state only (hull places and speeds, loose pieces awake); no tick time is re
 
 Prints, MEASURED from the recorder's tick rows:
 - each drive's tank states over the recorder ticks all three hold (a slower drive covers fewer);
-- each drive's turn-backs, holds, longest stillness, yaw off the line and pace per whole minute
-  per tank;
+- each drive's turn-backs, holds, longest stillness and pace per whole minute per tank, and the
+  first tick each tank's row says its shuttle lost it;
 - where each nudged trajectory parts from trajectory 0: the first recorder tick a tank's place
   differs by more than twice the nudge, the first tick the awake loose-piece count differs, and the
   largest distance between one tank's places on one tick;
@@ -76,24 +76,21 @@ def reversal_stills(rows: list[dict]) -> list[float]:
 
 def turn_backs(rows: list[dict]) -> list[list[dict]]:
     """Per tank (spawn x order), each turn back: when it began, s after the tank's first command;
-    how far its heading stood off its line's (its heading on the tick before that command); how
-    long it took, s; and how far the hull stood from its origin then, m."""
+    how long it took, s; and how far the hull stood from its origin then, m."""
     dt = rows[0]["dt_s"]
     out = []
     for k in range(len(rows[0]["tanks_at"])):
         series = [tick["tanks_at"][k] for tick in rows]
         first = next(i for i, row in enumerate(series) if any(row["drive"]))
-        line, origin = series[first - 1]["heading_deg"], series[first - 1]["at_m"]
+        origin = series[first - 1]["at_m"]
         episodes, start = [], None
         for i in range(first, len(series)):
             steering = series[i]["drive"][1] != 0
             if steering and start is None:
                 start = i
             if start is not None and (not steering or i == len(series) - 1):
-                off = (series[start - 1]["heading_deg"] - line + 180) % 360 - 180
                 place = series[start - 1]["at_m"]
-                episodes.append({"at_s": round((start - first) * dt, 2), "off_line_deg": round(off, 1),
-                                 "took_s": round((i - start) * dt, 2),
+                episodes.append({"at_s": round((start - first) * dt, 2), "took_s": round((i - start) * dt, 2),
                                  "from_origin_m": round(math.dist((place[0], place[2]), (origin[0], origin[2])), 2)})
                 start = None
         out.append(episodes)
@@ -136,20 +133,6 @@ def longest_still(rows: list[dict]) -> list[float]:
         series = [tick["tanks_at"][k] for tick in rows]
         first = next(i for i, row in enumerate(series) if any(row["drive"]))
         out.append(round(drive_price.longest_run([row["still_ticks"] > 0 for row in series[first:]]) * dt, 3))
-    return out
-
-
-def yaw_off_line(rows: list[dict]) -> list[dict]:
-    """Per tank (spawn x order), how far its flat heading stood off its line's over its drive,
-    degrees: the median, the 95th percentile and the largest."""
-    out = []
-    for k in range(len(rows[0]["tanks_at"])):
-        series = [tick["tanks_at"][k] for tick in rows]
-        first = next(i for i, row in enumerate(series) if any(row["drive"]))
-        line = series[first - 1]["heading_deg"]
-        off = sorted(abs((row["heading_deg"] - line + 180) % 360 - 180) for row in series[first:])
-        out.append({"median": round(off[len(off) // 2], 1), "p95": round(off[int(0.95 * len(off))], 1),
-                    "max": round(off[-1], 1)})
     return out
 
 
@@ -224,7 +207,8 @@ def main() -> None:
         print(f"  turn-backs per tank (spawn x order): {json.dumps(turn_backs(rows))}")
         print(f"  holds per tank (spawn x order), [start, length] s: {json.dumps(holds(rows))}; longest "
               f"stillness per tank, s: {json.dumps(longest_still(rows))}")
-        print(f"  yaw off the line per tank (spawn x order), degrees: {json.dumps(yaw_off_line(rows))}")
+        print(f"  first tick lost per tank (spawn x order): "
+              f"{json.dumps([next((t['tick'] for t in rows if t['tanks_at'][k]['lost']), None) for k in range(2)])}")
         hold = drive_price.load(ROOT / "scripts/aws/drive/e3-junction-shuttle.json")["hold_m_s"]
         print(f"  [pace, metres made, % still] per whole minute of drive per tank (spawn x order): "
               f"{json.dumps(pace_by_minute(rows, hold))}")

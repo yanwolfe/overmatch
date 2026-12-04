@@ -28,9 +28,8 @@ FILE = {"what": "fixture", "clients": 2, "bots": 0, "server_script": server_scri
         "expect_falls": True, "observe_s": 10, "events": [{"at_s": 1.0e6, "instances": ["a", "b"]}]}
 WORKLOAD = drive_price.trajectory(drive_price.checked(FILE, "fixture"), 0)
 # A shuttle out of the two poses of `server_script(2)`, and the ticks before its first command.
-REACH_M = 20.0
 SHUTTLE = drive_price.trajectory(drive_price.checked(
-    FILE | {"server_script": server_script(2).replace("Idle", f"Shuttle(reach_m: {REACH_M}, hold_m_s: 4)")}, "fixture"), 0)
+    FILE | {"server_script": server_script(2).replace("Idle", "Shuttle(reach_m: 20, hold_m_s: 4)")}, "fixture"), 0)
 LEAD = 100
 LEAVES = ("intake_us", "structure_us", "refit_us", "publish_us", "contacts_us", "bound_us", "release_us", "crumble_us")
 
@@ -72,17 +71,18 @@ def quiet(count: int = 1000) -> list[dict]:
     return [tick(n, 3000.0, 500.0) for n in range(1, count + 1)]
 
 
-def driven(rows) -> list[dict]:
+def driven(rows, lost: dict[int, int] | None = None) -> list[dict]:
     """`quiet()` ticks with both tanks' rows: `rows(n)` gives each tank's (x, forward_m_s, moved,
     throttle, steer) on tick n, along the x axis, in spawn-pose order; `still_ticks` counts the
-    ticks since it moved. Combatants run against pose order, as the server's bots do (they stand
-    first, on the last poses), and rows come in combatant order, as the recorder writes them."""
-    ticks, still = quiet(), [0, 0]
+    ticks since it moved; the tank at spawn pose k is lost from tick `lost[k]`. Combatants run
+    against pose order, as the server's bots do (they stand first, on the last poses), and rows
+    come in combatant order, as the recorder writes them."""
+    ticks, still, lost = quiet(), [0, 0], lost or {}
     for row in ticks:
         tanks = rows(row["tick"])
         still = [0 if moved else count + 1 for count, (_, _, moved, _, _) in zip(still, tanks)]
-        row["tanks_at"] = [{"combatant": len(tanks) - k, "at_m": [x, 0.0, 0.0], "heading_deg": 0.0,
-                            "forward_m_s": forward, "still_ticks": count, "drive": [throttle, steer]}
+        row["tanks_at"] = [{"combatant": len(tanks) - k, "at_m": [x, 0.0, 0.0], "forward_m_s": forward,
+                            "still_ticks": count, "drive": [throttle, steer], "lost": row["tick"] >= lost.get(k, math.inf)}
                            for k, ((x, forward, _, throttle, steer), count) in enumerate(zip(tanks, still))][::-1]
     return ticks
 
@@ -164,44 +164,31 @@ class Reading(unittest.TestCase):
         self.assertFalse(clients_only["valid"])
         self.assertIn("tanks in play", "; ".join(clients_only["invalid"]))
 
-    def test_a_shuttle_tank_that_leaves_its_line_invalidates_the_run_naming_it_and_the_instant(self):
-        """A tank that recedes from its origin past its reach as its drive asks no longer works the
-        ground its drive names, so the run did not measure its workload (#408): the reader marks
-        it INVALID, naming the tank by its spawn pose and the recorder tick it went. A reach turn's
-        overrun, past the reach but moving against the return leg's demand, is no cause however
-        far it runs, so no margin sized on one tank's braking stands in for the fact; nor is a
-        recession under what a player sees (`VISIBLE_M`), as a hull settling on its suspension at
-        a stop gives. Fixture: one tank still at its spawn; the other reverses out from its first
-        command (a hull a heap turned round), or overruns its reach by half at 1/16 m a tick and
-        settles 8 mm farther, reversing as asked, before it comes back."""
-        step = 0.0625  # Fixture: m a tick.
-        out = round(REACH_M / step)  # Ticks from the first command to the reach.
-        gone = LEAD + 1 + out
+    def test_a_tank_its_shuttle_lost_invalidates_the_run_naming_it_and_the_tick(self):
+        """The shuttle loses a hull that receded from its return outside its reach
+        (`harness::Leg::Lost`), and holds it from then on: that tank no longer works the ground its
+        drive names, so the run did not measure its workload (#408). The reader marks it INVALID
+        from the row that says so, naming the tank by its spawn pose and the recorder tick, and
+        counts it away from that tick to the drive's end; a run whose rows never say so is VALID.
+        A reader ignoring the row reads the first run valid; one naming the combatant names
+        another tank; one counting away from the first command reads too much away. Fixture: two
+        tanks driven out alike, the first (combatant 2) lost on tick `gone` in the first run."""
+        gone = LEAD + 400
 
-        def still(n: int):
-            return (0.0, 0.0, False, float(n > LEAD), 0.0)
+        def out(n: int):
+            return [(k + 0.04 * max(0, n - LEAD), 4.0 if n > LEAD else 0.0, n > LEAD, float(n > LEAD), 0.0)
+                    for k in range(2)]
 
-        def reversing_out(n: int):
-            return [still(n), (1.0 + step * (n - LEAD), -4.0, True, -1.0, 0.0) if n > LEAD else
-                    (1.0, 0.0, False, 0.0, 0.0)]
-
-        def overrunning(n: int):
-            far = LEAD + out + out // 2
-            settle = 0.0008 * min(max(0, n - far), 10)  # 8 mm receded as the return leg asks.
-            x = 1.0 + step * (min(n, far) - LEAD) + settle - step * max(0, n - far - 10)
-            forward = 4.0 if n <= far else -0.01 if n <= far + 10 else -4.0
-            return [still(n), (1.0, 0.0, False, 0.0, 0.0) if n <= LEAD else
-                    (x, forward, True, 1.0 if n <= LEAD + out else -1.0, 0.0)]
-
-        result = drive_price.analyse(log(driven(reversing_out)), SHUTTLE)
+        span = len(quiet()) - LEAD
+        result = drive_price.analyse(log(driven(out, lost={0: gone})), SHUTTLE)
         self.assertFalse(result["valid"])
-        self.assertEqual(len(result["invalid"]), 1, result["invalid"])
-        self.assertIn("spawn pose 1 left its shuttle", result["invalid"][0])
-        self.assertIn(f"recorder tick {gone},", result["invalid"][0])
-        self.assertEqual([tank["away_pct"] > 0 for tank in result["tanks_driven"]], [False, True])
-        result = drive_price.analyse(log(driven(overrunning)), SHUTTLE)
-        self.assertTrue(result["valid"], result["invalid"])
-        self.assertAlmostEqual(result["tanks_driven"][1]["deepest_m"], step * (out + out // 2) + 0.008)
+        self.assertEqual(result["invalid"], [f"the shuttle lost the tank from spawn pose 0 at recorder tick {gone}, "
+                                             f"{(gone - LEAD - 1) * DT_S:.2f} s after its first command"])
+        self.assertEqual([tank["away_pct"] for tank in result["tanks_driven"]],
+                         [100 * (len(quiet()) - gone + 1) / span, 0.0])
+        kept = drive_price.analyse(log(driven(out)), SHUTTLE)
+        self.assertTrue(kept["valid"], kept["invalid"])
+        self.assertEqual([tank["away_pct"] for tank in kept["tanks_driven"]], [0.0, 0.0])
 
     def test_a_still_tank_is_held_from_hold_s_and_a_hull_moving_in_place_works(self):
         """A shuttle always asks its hull to move, so a hull still (no visible move, the row's
@@ -433,17 +420,16 @@ class SessionReading(unittest.TestCase):
         """Python admission requires authority playback and one spawn pose per client and per
         scripted bot, the same population the server's own startup check refuses otherwise
         (`ScriptedBotPoses::admit`, src/net/harness.rs). It reads each pose's point and a shuttle's
-        reach and held speed once, in any field order and number form the server reads, and refuses
-        a pose, a reach or a held speed it cannot read and a script whose closing `)` is not last, where a trajectory's nudge
-        goes. Each refused case breaks one rule."""
+        held speed once, in any field order and number form the server reads, and refuses a pose or
+        a held speed it cannot read and a script whose closing `)` is not last, where a trajectory's
+        nudge goes. Each refused case breaks one rule."""
         path = self.root / "workload.json"
         with_bots = FILE | {"bots": 3, "server_script": server_script(5)}
-        shuttle = server_script(2).replace("Idle", "Shuttle(hold_m_s: 4, reach_m: 2e1)")
-        for workload, reach, hold in ((FILE, None, None), (with_bots, None, None),
-                                      (FILE | {"server_script": shuttle}, 20.0, 4.0)):
+        shuttle = server_script(2).replace("Idle", "Shuttle(reach_m: 20, hold_m_s: 4e0)")
+        for workload, hold in ((FILE, None), (with_bots, None), (FILE | {"server_script": shuttle}, 4.0)):
             path.write_text(json.dumps(workload))
             points = [(k, 0) for k in range(workload["clients"] + workload["bots"])]
-            self.assertEqual(drive_price.load(path), workload | {"spawn_at_m": points, "reach_m": reach, "hold_m_s": hold})
+            self.assertEqual(drive_price.load(path), workload | {"spawn_at_m": points, "hold_m_s": hold})
         bare = dict(FILE)
         del bare["bots"]
         script = FILE["server_script"]
@@ -453,9 +439,8 @@ class SessionReading(unittest.TestCase):
                          FILE | {"bots": True, "server_script": server_script(3)}, bare,
                          FILE | {"server_script": script.replace("at: (1, 0)", "at: (x, 0)")},
                          FILE | {"server_script": script + " // the authored world"},
-                         FILE | {"server_script": shuttle.replace("reach_m: 2e1", "reach_m: far")},
-                         FILE | {"server_script": shuttle.replace(", reach_m: 2e1", "")},
-                         FILE | {"server_script": shuttle.replace("hold_m_s: 4, ", "")}):
+                         FILE | {"server_script": shuttle.replace("hold_m_s: 4e0", "hold_m_s: fast")},
+                         FILE | {"server_script": shuttle.replace(", hold_m_s: 4e0", "")}):
             path.write_text(json.dumps(workload))
             with self.assertRaises(drive_price.Invalid, msg=json.dumps(workload)):
                 drive_price.load(path)
