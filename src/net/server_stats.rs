@@ -87,8 +87,7 @@
 //!
 //! Ram and `loadtest` tick rows also carry `contacts`, the contact census ([`super::contact_census`]),
 //! and each line carries `pieces`, the piece rest records that changed since the last line.
-//! `loadtest` tick rows carry `tanks_at`, each tank's place, heading, speed and drive
-//! ([`super::loadtest::TankRow`]).
+//! `loadtest` tick rows carry `tanks_at`, each tank's row ([`super::loadtest::TankRow`]).
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
@@ -656,7 +655,9 @@ fn record_tick(
         Some(contacts) => [
             census.record(sample, work, contacts.clone()),
             load.as_deref_mut().and_then(|load| {
-                load.record(sample, work, contacts, || super::loadtest::tank_rows(tanks))
+                load.record(sample, work, contacts, |stillness| {
+                    super::loadtest::tank_rows(tanks, stillness)
+                })
             }),
         ],
         None => [None, None],

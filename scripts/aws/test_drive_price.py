@@ -27,7 +27,8 @@ FILE = {"what": "fixture", "clients": 2, "bots": 0, "server_script": server_scri
         "expect_falls": True, "observe_s": 10, "events": [{"at_s": 1.0e6, "instances": ["a", "b"]}]}
 WORKLOAD = drive_price.trajectory(FILE, 0)
 # A shuttle out of the two poses of `server_script(2)`, and the ticks before its first command.
-SHUTTLE = WORKLOAD | {"server_script": server_script(2).replace("Idle", "Shuttle(reach_m: 20, hold_m_s: 4)")}
+REACH_M = 20.0
+SHUTTLE = WORKLOAD | {"server_script": server_script(2).replace("Idle", f"Shuttle(reach_m: {REACH_M}, hold_m_s: 4)")}
 LEAD = 100
 LEAVES = ("intake_us", "structure_us", "refit_us", "publish_us", "contacts_us", "bound_us", "release_us", "crumble_us")
 
@@ -70,12 +71,15 @@ def quiet(count: int = 1000) -> list[dict]:
 
 
 def driven(rows) -> list[dict]:
-    """`quiet()` ticks with both tanks' rows: `rows(n)` gives each tank's (x, heading, speed,
-    throttle, steer) on tick n, along the x axis."""
-    ticks = quiet()
+    """`quiet()` ticks with both tanks' rows: `rows(n)` gives each tank's (x, forward_m_s, moved,
+    throttle, steer) on tick n, along the x axis; `still_ticks` counts the ticks since it moved."""
+    ticks, still = quiet(), [0, 0]
     for row in ticks:
-        row["tanks_at"] = [{"combatant": k + 1, "at_m": [x, 0.0, 0.0], "heading_deg": heading, "speed_m_s": speed,
-                            "drive": [throttle, steer]} for k, (x, heading, speed, throttle, steer) in enumerate(rows(row["tick"]))]
+        tanks = rows(row["tick"])
+        still = [0 if moved else count + 1 for count, (_, _, moved, _, _) in zip(still, tanks)]
+        row["tanks_at"] = [{"combatant": k + 1, "at_m": [x, 0.0, 0.0], "heading_deg": 0.0, "forward_m_s": forward,
+                            "still_ticks": count, "drive": [throttle, steer]}
+                           for k, ((x, forward, _, throttle, steer), count) in enumerate(zip(tanks, still))]
     return ticks
 
 
@@ -157,55 +161,70 @@ class Reading(unittest.TestCase):
         self.assertIn("tanks in play", "; ".join(clients_only["invalid"]))
 
     def test_a_shuttle_tank_that_leaves_its_line_invalidates_the_run_naming_it_and_the_instant(self):
-        """A tank past its reach and the braking overrun no longer works the ground its drive
-        names, so the run did not measure its workload (#408): the reader marks it INVALID,
-        naming the tank by its spawn pose and the recorder tick it went, and a tank that stays
-        within its reach and the overrun is no cause. Fixture: one tank still at its spawn, the
-        other leaving at 1/16 m a tick."""
-        step, reach = 0.0625, 20.0  # Fixture: m a tick; SHUTTLE's reach_m.
-        gone = LEAD + math.floor((reach + drive_price.AWAY_PAST_REACH_M) / step) + 1
+        """A tank that recedes from its origin past its reach as its drive asks no longer works the
+        ground its drive names, so the run did not measure its workload (#408): the reader marks
+        it INVALID, naming the tank by its spawn pose and the recorder tick it went. A reach turn's
+        overrun, past the reach but moving against the return leg's demand, is no cause however
+        far it runs, so no margin sized on one tank's braking stands in for the fact. Fixture: one
+        tank still at its spawn; the other reverses out from its first command (a hull a heap
+        turned round), or overruns its reach by half before it comes back, at 1/16 m a tick."""
+        step = 0.0625  # Fixture: m a tick.
+        out = round(REACH_M / step)  # Ticks from the first command to the reach.
+        gone = LEAD + 1 + out
 
-        def rows(last: int):
-            """Tank 1 moves out until tick `last`."""
-            return lambda n: [(0.0, 0.0, 0.0, float(n > LEAD), 0.0),
-                              (1.0 + step * min(max(0, n - LEAD), last - LEAD), 0.0, 0.0, float(n > LEAD), 0.0)]
+        def still(n: int):
+            return (0.0, 0.0, False, float(n > LEAD), 0.0)
 
-        result = drive_price.analyse(log(driven(rows(len(quiet())))), SHUTTLE)
+        def reversing_out(n: int):
+            return [still(n), (1.0 + step * (n - LEAD), -4.0, True, -1.0, 0.0) if n > LEAD else
+                    (1.0, 0.0, False, 0.0, 0.0)]
+
+        def overrunning(n: int):
+            far = LEAD + out + out // 2
+            x = 1.0 + step * (min(n, far) - LEAD) - step * max(0, n - far)
+            return [still(n), (1.0, 0.0, False, 0.0, 0.0) if n <= LEAD else
+                    (x, 4.0 if n <= far else -4.0, True, 1.0 if n <= LEAD + out else -1.0, 0.0)]
+
+        result = drive_price.analyse(log(driven(reversing_out)), SHUTTLE)
         self.assertFalse(result["valid"])
         self.assertEqual(len(result["invalid"]), 1, result["invalid"])
         self.assertIn("spawn pose 1 left its shuttle", result["invalid"][0])
         self.assertIn(f"recorder tick {gone},", result["invalid"][0])
         self.assertEqual([tank["away_pct"] > 0 for tank in result["tanks_driven"]], [False, True])
-        result = drive_price.analyse(log(driven(rows(gone - 1))), SHUTTLE)
+        result = drive_price.analyse(log(driven(overrunning)), SHUTTLE)
         self.assertTrue(result["valid"], result["invalid"])
+        self.assertAlmostEqual(result["tanks_driven"][1]["deepest_m"], step * (out + out // 2))
 
-    def test_a_still_tank_is_held_from_hold_s_and_a_hull_turning_in_place_works(self):
-        """A shuttle always asks its hull to move, so a hull still for `HOLD_S` is held by what it
-        stands in; a shorter stillness is a leg's turn, and a hull turning back in place (steer
-        alone, at twice the still turn rate) works, never held. Legs are runs of one throttle
-        sign; turn-backs runs of steer. `spread` gives each spawn pose's least and most across
-        drives, never another pose's. Fixture stillnesses either side of `HOLD_S`."""
+    def test_a_still_tank_is_held_from_hold_s_and_a_hull_moving_in_place_works(self):
+        """A shuttle always asks its hull to move, so a hull still (no visible move, the row's
+        `still_ticks`) for `HOLD_S` is held by what it stands in; a shorter stillness is a leg's
+        turn, and a hull that moves visibly in place, as one turning back does, works, never held.
+        Legs are runs of one throttle sign; turn-backs runs of steer. `spread` gives each spawn
+        pose's least and most across drives, never another pose's. Fixture stillnesses either side
+        of `HOLD_S`."""
         hold = round(drive_price.HOLD_S / DT_S)
-        turn = 2 * drive_price.STILL_TURN_DEG_S * DT_S
+        stills = (hold + 10, hold + 110)
 
         def rows(still: int):
             def at(n: int):
                 out = 0.04 * max(0, n - LEAD - still) if n < 700 else 0.04 * (700 - LEAD - still) - 0.04 * (n - 700)
-                first = (out, 0.0, 0.0 if n <= LEAD + still else 4.0, 0.0 if n <= LEAD else 1.0 if n < 700 else -1.0, 0.0)
-                spin = max(0, n - LEAD - (hold - 10))
-                second = (1.0, turn * spin, 0.0, float(LEAD < n <= LEAD + hold - 10), float(spin > 0))
+                moving = n > LEAD + still
+                first = (out, (4.0 if n < 700 else -4.0) if moving else 0.0, moving,
+                         0.0 if n <= LEAD else 1.0 if n < 700 else -1.0, 0.0)
+                turning = n > LEAD + hold - 10
+                second = (1.0, 0.0, turning, float(LEAD < n and not turning), float(turning))
                 return [first, second]
             return at
 
-        results = [drive_price.analyse(log(driven(rows(still))), SHUTTLE) for still in (hold + 10, hold + 110)]
+        results = [drive_price.analyse(log(driven(rows(still))), SHUTTLE) for still in stills]
         first, second = results[0]["tanks_driven"]
         span = len(quiet()) - LEAD
-        self.assertAlmostEqual(first["held_pct"], 100 * (hold + 10) / span)
-        self.assertAlmostEqual(first["working_pct"], 100 - first["held_pct"])
+        held = [100 * still / span for still in stills]
+        self.assertAlmostEqual(first["held_pct"], held[0])
+        self.assertAlmostEqual(first["working_pct"], 100 - held[0])
         self.assertEqual((first["legs"], first["turn_backs"]), (2, 0))
         self.assertEqual((second["held_pct"], second["working_pct"]), (0.0, 100.0))
         self.assertEqual((second["legs"], second["turn_backs"]), (1, 1))
-        held = [100 * (still + 10) / span for still in (hold, hold + 100)]
         self.assertIn(f"spawn pose 0: held % {held[0]:.1f} to {held[1]:.1f}", drive_price.spread(results))
         self.assertIn("spawn pose 1: held % 0.0 to 0.0", drive_price.spread(results))
 

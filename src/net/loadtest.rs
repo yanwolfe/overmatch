@@ -13,8 +13,10 @@ use std::{
     time::Instant,
 };
 
-use avian3d::prelude::{LinearVelocity, Position, Rotation, Sleeping};
-use bevy::prelude::*;
+use avian3d::prelude::{
+    Collider, ColliderTransform, LinearVelocity, Position, RigidBodyColliders, Rotation, Sleeping,
+};
+use bevy::{platform::collections::HashMap, prelude::*};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -109,6 +111,7 @@ pub(super) struct Loadtest {
     event_ticks: Vec<TickSpan>,
     state: RunState,
     pub(super) trace: Trace<MatchTick>,
+    stillness: Stillness,
 }
 
 /// The fields a match tick adds to the shared tick schema.
@@ -123,47 +126,79 @@ pub(super) struct MatchTick {
 
 /// One tank on a match tick, from which the drive readers tell a held tank from a working one and
 /// from one that left its drive (`scripts/aws/drive_price.py`): its combatant; its place, m; its
-/// heading, the way its front faces over the ground, degrees from −Z toward +X; its speed over the
-/// ground, m/s; and its drive's demand, `[throttle, steer]`.
+/// heading, the way its front faces over the ground, degrees from −Z toward +X; its velocity along
+/// its forward axis, m/s, positive forward; `still_ticks`, the recorded ticks since its pose last
+/// moved visibly ([`super::contact_census::moved_visibly`] at its bounding radius), zero on the
+/// tick it moved; and its drive's demand, `[throttle, steer]`.
 #[derive(Serialize)]
 pub(super) struct TankRow {
     combatant: u64,
     at_m: [f32; 3],
     heading_deg: f32,
-    speed_m_s: f32,
+    forward_m_s: f32,
+    still_ticks: u32,
     drive: [f32; 2],
 }
 
-/// What a match tick reads of each tank.
-pub(super) type Tanks<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static CombatantId,
-        &'static Position,
-        &'static Rotation,
-        &'static LinearVelocity,
-        &'static TankCommand,
-    ),
-    With<Tank>,
->;
+/// What a match tick reads of each tank, and of its colliders for its bounding radius.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Tanks<'w, 's> {
+    tanks: Query<
+        'w,
+        's,
+        (
+            &'static CombatantId,
+            &'static Position,
+            &'static Rotation,
+            &'static LinearVelocity,
+            &'static TankCommand,
+            &'static RigidBodyColliders,
+        ),
+        With<Tank>,
+    >,
+    colliders: Query<'w, 's, (&'static Collider, &'static ColliderTransform)>,
+}
+
+/// Each combatant's tank: its bounding radius, m, the pose it last moved visibly from, and the
+/// recorded ticks since.
+#[derive(Default)]
+pub(super) struct Stillness(HashMap<u64, (f32, (Vec3, Quat), u32)>);
 
 /// Every tank's row, in combatant order, so no query order reaches the trace. Serial: a few reads
 /// per tank of a population of at most 60 (`scripts/aws/drive/`), in the collector, outside the
 /// tick.
-pub(super) fn tank_rows(tanks: &Tanks) -> Vec<TankRow> {
-    let mut rows: Vec<_> = tanks
-        .iter()
-        .map(|(combatant, position, rotation, velocity, drive)| {
-            let front = rotation.0 * Vec3::NEG_Z;
-            TankRow {
-                combatant: combatant.0,
-                at_m: position.0.to_array(),
-                heading_deg: front.x.atan2(-front.z).to_degrees(),
-                speed_m_s: velocity.0.xz().length(),
-                drive: [drive.throttle, drive.steer],
-            }
-        })
+pub(super) fn tank_rows(tanks: &Tanks, stillness: &mut Stillness) -> Vec<TankRow> {
+    let mut rows: Vec<_> = (tanks.tanks.iter())
+        .map(
+            |(combatant, position, rotation, velocity, drive, members)| {
+                let pose = (position.0, rotation.0);
+                let still_ticks = match stillness.0.get_mut(&combatant.0) {
+                    Some((radius, anchor, ticks)) => {
+                        if super::contact_census::moved_visibly(*anchor, pose, *radius) {
+                            (*anchor, *ticks) = (pose, 0);
+                        } else {
+                            *ticks += 1;
+                        }
+                        *ticks
+                    }
+                    None => {
+                        let radius =
+                            super::contact_census::bounding_radius(members, &tanks.colliders);
+                        stillness.0.insert(combatant.0, (radius, pose, 0));
+                        0
+                    }
+                };
+                let front = rotation.0 * Vec3::NEG_Z;
+                TankRow {
+                    combatant: combatant.0,
+                    at_m: position.0.to_array(),
+                    heading_deg: front.x.atan2(-front.z).to_degrees(),
+                    forward_m_s: velocity.0.dot(front),
+                    still_ticks,
+                    drive: [drive.throttle, drive.steer],
+                }
+            },
+        )
         .collect();
     rows.sort_unstable_by_key(|row| row.combatant);
     rows
@@ -208,12 +243,12 @@ impl Loadtest {
         sample: TickSample,
         work: NamedCounts,
         contacts: ContactTick,
-        tanks: impl FnOnce() -> Vec<TankRow>,
+        tanks: impl FnOnce(&mut Stillness) -> Vec<TankRow>,
     ) -> Option<&mut f64> {
         let RunState::Running { started, next, .. } = &self.state else {
             return None;
         };
-        let tanks_at = tanks();
+        let tanks_at = tanks(&mut self.stillness);
         assert_eq!(
             tanks_at.len(),
             sample.tanks,
@@ -317,6 +352,7 @@ fn install_value(app: &mut App, text: &str) -> Result<(), LeverError> {
         event_ticks,
         state: RunState::AwaitingAdmission,
         trace: Trace::default(),
+        stillness: Stillness::default(),
     })
     .add_systems(
         FixedUpdate,
@@ -524,6 +560,94 @@ mod tests {
         );
     }
 
+    /// `scripts/aws/drive_price.py` reads a tank row by these keys, units and signs: heading in
+    /// degrees from −Z toward +X, velocity along the hull's forward axis (negative reversing), and
+    /// `still_ticks` counted from the pose the hull last moved visibly from, translation plus angle
+    /// times its bounding radius. Mutants comparing each tick with the last, dropping the angle
+    /// term, or sizing the radius without the offset collider read the last two ticks still.
+    #[test]
+    fn a_tank_row_is_the_drive_readers_format() {
+        use crate::net::contact_census::VISIBLE_MOTION_M as VISIBLE;
+        use avian3d::prelude::{ColliderOf, RigidBody};
+        use bevy::ecs::system::SystemState;
+        let mut world = World::new();
+        // Fixture: a hull facing +X, reversing, with one 2 m box 3 m to its side.
+        let facing = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2);
+        let body = world
+            .spawn((
+                Tank,
+                RigidBody::Dynamic,
+                GlobalTransform::IDENTITY,
+                CombatantId(7),
+                Position(Vec3::new(1.0, 2.0, 3.0)),
+                Rotation(facing),
+                LinearVelocity(Vec3::new(-2.0, 0.0, 0.0)),
+                TankCommand {
+                    throttle: -1.0,
+                    steer: 0.5,
+                    ..default()
+                },
+            ))
+            .id();
+        // Avian's attach hook places the collider in its body's frame from both global transforms.
+        world.spawn((
+            Collider::cuboid(2.0, 2.0, 2.0),
+            GlobalTransform::from_xyz(3.0, 0.0, 0.0),
+            ColliderTransform::default(),
+            ColliderOf { body },
+        ));
+        let radius = Vec3::new(4.0, 1.0, 1.0).length();
+        let mut state = SystemState::<Tanks>::new(&mut world);
+        let mut stillness = Stillness::default();
+        let mut row = |world: &mut World, at: Vec3, rotation: Quat| {
+            world
+                .entity_mut(body)
+                .insert((Position(at), Rotation(rotation)));
+            let rows = tank_rows(&state.get(world).unwrap(), &mut stillness);
+            assert_eq!(rows.len(), 1, "one tank, one row");
+            serde_json::to_value(&rows[0]).unwrap()
+        };
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let first = row(&mut world, at, facing);
+        assert_eq!(
+            (first.as_object().unwrap().keys())
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                "combatant",
+                "at_m",
+                "heading_deg",
+                "forward_m_s",
+                "still_ticks",
+                "drive"
+            ])
+        );
+        assert_eq!(first["combatant"], 7);
+        assert_eq!(first["at_m"], json!([1.0, 2.0, 3.0]));
+        assert!(
+            (first["heading_deg"].as_f64().unwrap() - 90.0).abs() < 1e-4,
+            "{first}"
+        );
+        assert!(
+            (first["forward_m_s"].as_f64().unwrap() + 2.0).abs() < 1e-5,
+            "{first}"
+        );
+        assert_eq!(first["drive"], json!([-1.0, 0.5]));
+        let step = Vec3::X * 0.6 * VISIBLE;
+        let turned = facing * Quat::from_rotation_y(1.2 * VISIBLE / radius);
+        let still: Vec<_> = [
+            (at, facing),
+            (at + step, facing),
+            (at + 2.0 * step, facing),
+            (at + 2.0 * step, turned),
+        ]
+        .into_iter()
+        .map(|(at, rotation)| row(&mut world, at, rotation)["still_ticks"].clone())
+        .collect();
+        assert_eq!(first["still_ticks"], 0);
+        assert_eq!(still, [json!(1), json!(2), json!(0), json!(0)]);
+    }
+
     /// The trace reader numbers match ticks from combat admission: a tick before the workload
     /// clock starts takes no row and owns no send, and the first admitted row is tick 1.
     #[test]
@@ -539,8 +663,13 @@ mod tests {
         let counts = || NamedCounts::new(&WORK_NAMES, [0; WORK_COUNT]);
         let contacts = crate::net::contact_census::ContactTick::default();
         assert!(
-            load.record(TickSample::idle(), counts(), contacts.clone(), Vec::new)
-                .is_none()
+            load.record(
+                TickSample::idle(),
+                counts(),
+                contacts.clone(),
+                |_| Vec::new()
+            )
+            .is_none()
         );
         load.trace.send(1.0);
         load.state = RunState::Running {
@@ -550,7 +679,7 @@ mod tests {
             tick: 0,
         };
         assert!(
-            load.record(TickSample::idle(), counts(), contacts, Vec::new)
+            load.record(TickSample::idle(), counts(), contacts, |_| Vec::new())
                 .is_some()
         );
         let (ticks, sends) = load.trace.drain();

@@ -40,8 +40,9 @@ const SEAM_IMPULSE_NS: f32 = 1.0e-3;
 const SEAM_NEAR_M: f32 = 2.0e-3;
 const SEAM_FAR_M: f32 = 5.0e-3;
 
-/// Resolution: the least pose displacement a player sees. The stillness instrument ignores less,
-/// so solver jitter does not look like visible motion, and a harness spawn nudge stays under it
+/// Resolution: the least pose displacement a player sees. The stillness instruments, a piece's and
+/// a tank's ([`super::loadtest::TankRow`]), ignore less, so solver jitter does not look like
+/// visible motion, and a harness spawn nudge stays under it
 /// ([`super::harness::Script::spawn_nudge`]). DERIVED: the perception study's nearest case,
 /// 20 m through a 25-degree optic at 1440p, resolves 2.7 px as 1.7 cm; 1 cm is conservative.
 /// Translation plus angle times the body's bounding radius bounds motion at its own extent.
@@ -341,11 +342,37 @@ pub(super) struct StepSnapshot {
     row: Option<ContactTick>,
 }
 
+/// Whether a body of bounding `radius` moved visibly from `from` to `to`: its translation plus its
+/// angle times its radius, which bounds the motion of every point at its extent, passes
+/// [`VISIBLE_MOTION_M`].
+pub(super) fn moved_visibly(from: (Vec3, Quat), to: (Vec3, Quat), radius: f32) -> bool {
+    from.0.distance(to.0) + from.1.angle_between(to.1) * radius > VISIBLE_MOTION_M
+}
+
+/// A body's bounding radius about its origin, m, from its colliders in body space.
+pub(super) fn bounding_radius(
+    members: &RigidBodyColliders,
+    colliders: &Query<(&Collider, &ColliderTransform)>,
+) -> f32 {
+    assert!(!members.is_empty(), "a simulated body has colliders");
+    members
+        .into_iter()
+        .map(|collider| {
+            let (shape, pose) = colliders
+                .get(collider)
+                .expect("a body's collider membership names live colliders");
+            let bounds = shape.aabb(pose.translation, pose.rotation, 0.0);
+            bounds.min.abs().max(bounds.max.abs()).length()
+        })
+        .fold(0.0, f32::max)
+}
+
 impl PieceRecord {
     fn observe_pose(&mut self, position: Vec3, rotation: Quat, radius: f32, tick: u32) {
-        if self.anchor.is_none_or(|(at, facing)| {
-            at.distance(position) + facing.angle_between(rotation) * radius > VISIBLE_MOTION_M
-        }) {
+        if self
+            .anchor
+            .is_none_or(|anchor| moved_visibly(anchor, (position, rotation), radius))
+        {
             self.anchor = Some((position, rotation));
             self.last_moved = tick;
         }
@@ -735,19 +762,9 @@ impl ContactCensus<'_, '_> {
                     let (position, rotation, members) = poses
                         .get(entity)
                         .expect("a simulated piece has a physics pose and collider membership");
-                    let radius = *record.radius_m.get_or_insert_with(|| {
-                        assert!(!members.is_empty(), "a simulated piece has colliders");
-                        members
-                            .into_iter()
-                            .map(|collider| {
-                                let (shape, pose) = colliders
-                                    .get(collider)
-                                    .expect("a body's collider membership names live colliders");
-                                let bounds = shape.aabb(pose.translation, pose.rotation, 0.0);
-                                bounds.min.abs().max(bounds.max.abs()).length()
-                            })
-                            .fold(0.0, f32::max)
-                    });
+                    let radius = *record
+                        .radius_m
+                        .get_or_insert_with(|| bounding_radius(members, colliders));
                     record.observe_pose(position.0, rotation.0, radius, tick);
                 }
                 let (linear, angular) = (velocity.length(), spin.length());

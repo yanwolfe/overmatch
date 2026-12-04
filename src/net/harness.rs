@@ -618,12 +618,13 @@ const SHUTTLE_ARRIVAL_M: f32 = 1.0;
 /// arrival.
 const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 
-/// Resolution: the yaw off its line's heading, radians, past which a shuttle turns its hull
-/// back. Wide of the yaw legs off rubble give a hull (E3's house tank stayed within 4.6° of its
-/// line over three local drives, MEASURED, `.agents/scratch/e3-ruler-2026-12-04.md`); narrow of
-/// the 90° past which a leg's throttle carries the hull away from its origin, as it did once a heap
-/// had turned E3's hall tank 104° (`.agents/scratch/e3-held-or-working-2026-12-04.md`). A heap
-/// turns a hull past it: E3's hall tank was turned back one to four times a drive (same three).
+/// Resolution: the yaw off its line's heading, radians, past which a shuttle turns its hull back.
+/// Narrower, it stops the legs of a hull working its ground: E3's house tank, driving through the
+/// house's loose pieces, stood within 4.6° of its line over three local drives (MEASURED,
+/// `.agents/scratch/e3-ruler-2026-12-04.md`). Wider, a leg ends farther off its line, its reach
+/// times the bound's sine: 11 m at 30° and E3's 22 m reach (DERIVED), half the reach; at 90° a
+/// leg's throttle carries the hull away from its origin
+/// (`.agents/scratch/e3-held-or-working-2026-12-04.md`).
 const SHUTTLE_TURN_BACK: f32 = std::f32::consts::FRAC_PI_6;
 
 /// A [`Drive::Shuttle`] hull's line, laid at the lead's end: `origin`, the hull's place then, and
@@ -1761,7 +1762,7 @@ mod tests {
     /// heading on its way out, at its reach or on its way back, a hull the shuttle drives stays
     /// within its reach of its origin and goes on shuttling; a turn back takes the short way and
     /// ends facing along its line; and a hull turned no more than [`super::SHUTTLE_TURN_BACK`] is
-    /// never steered, so a working hull's legs are as before. A mutant without the turn back
+    /// never steered, so a working hull's legs go on unbroken. A mutant without the turn back
     /// drives off from its reach; one steering the wrong way turns the long way round. Fixture: a
     /// hull that moves where it points and turns on the spot, at fixture rates.
     #[test]

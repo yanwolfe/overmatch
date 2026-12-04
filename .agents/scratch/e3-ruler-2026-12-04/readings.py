@@ -10,8 +10,8 @@ Prints, MEASURED from the recorder's tick rows:
   differs by more than twice the nudge, the first tick the awake loose-piece count differs, and the
   largest distance between one tank's places on one tick;
 - each drive's simulated seconds (recorder ticks times their timestep) inside the observation;
-- the longest stillness (`drive_price` STILL_M_S and STILL_TURN_DEG_S) that holds a throttle
-  reversal, against HOLD_S.
+- the still run (the row's `still_ticks`) that follows each change of throttle sign, against
+  HOLD_S.
 """
 from __future__ import annotations
 
@@ -52,24 +52,23 @@ def parting(base: list[dict], other: list[dict]) -> dict:
             "largest_apart_m": max(apart), "apart_at_end_m": apart[common - 1]}
 
 
-def reversal_stillness(rows: list[dict]) -> float:
-    """The longest still run, s, that holds a change of throttle sign, over every tank."""
+def reversal_stills(rows: list[dict]) -> list[float]:
+    """Every tank's still runs (`still_ticks` above zero) that follow a change of throttle sign, s:
+    the first still run at or after each change, sorted."""
     dt = rows[0]["dt_s"]
-    longest = 0
+    out = []
     for k in range(len(rows[0]["tanks_at"])):
         series = [tick["tanks_at"][k] for tick in rows]
-        run, signs = 0, set()
-        for a, b in zip(series, series[1:]):
-            turn = abs((b["heading_deg"] - a["heading_deg"] + 180) % 360 - 180) / dt
-            if b["speed_m_s"] < drive_price.STILL_M_S and turn < drive_price.STILL_TURN_DEG_S:
-                run += 1
-                if b["drive"][0]:
-                    signs.add(math.copysign(1, b["drive"][0]))
-            else:
-                if len(signs) == 2:
-                    longest = max(longest, run)
-                run, signs = 0, set()
-    return longest * dt
+        sign = 0.0
+        for i, row in enumerate(series):
+            if not row["drive"][0] or math.copysign(1, row["drive"][0]) == sign:
+                continue
+            changed, sign = sign != 0.0, math.copysign(1, row["drive"][0])
+            start = next((j for j in range(i, len(series)) if series[j]["still_ticks"] > 0), None)
+            if changed and start is not None:
+                end = next((j for j in range(start, len(series)) if series[j]["still_ticks"] == 0), len(series))
+                out.append(round((end - start) * dt, 3))
+    return sorted(out)
 
 
 def turn_backs(rows: list[dict]) -> list[list[dict]]:
@@ -117,9 +116,7 @@ def holds(rows: list[dict]) -> list[list[list[float]]]:
     for k in range(len(rows[0]["tanks_at"])):
         series = [tick["tanks_at"][k] for tick in rows]
         first = next(i for i, row in enumerate(series) if any(row["drive"]))
-        still = [b["speed_m_s"] < drive_price.STILL_M_S
-                 and abs((b["heading_deg"] - a["heading_deg"] + 180) % 360 - 180) / dt < drive_price.STILL_TURN_DEG_S
-                 for a, b in zip(series[first - 1:], series[first:])]
+        still = [row["still_ticks"] > 0 for row in series[first:]]
         episodes, at = [], 0
         for flag, n in drive_price.runs(still):
             if flag and n * dt >= drive_price.HOLD_S:
@@ -151,9 +148,10 @@ def main() -> None:
     for folder, states in zip(folders, common_states(drives)):
         print(f"  {folder.name}: {json.dumps(states)}")
     for folder, rows in zip(folders, drives):
+        stills = reversal_stills(rows)
         print(f"{folder.name}: {len(rows)} recorder ticks, {len(rows) * rows[0]['dt_s']:.1f} simulated s inside the "
-              f"observation; longest stillness holding a reversal {reversal_stillness(rows):.2f} s "
-              f"(HOLD_S {drive_price.HOLD_S} s)")
+              f"observation; the still run after each of {len(stills)} throttle sign changes, s: least "
+              f"{stills[0]}, median {stills[len(stills) // 2]}, most {stills[-1]} (HOLD_S {drive_price.HOLD_S} s)")
         print(f"  turn-backs per tank (spawn x order): {json.dumps(turn_backs(rows))}")
         print(f"  holds per tank (spawn x order), [start, length] s: {json.dumps(holds(rows))}")
         print(f"  yaw off the line per tank (spawn x order), degrees: {json.dumps(yaw_off_line(rows))}")

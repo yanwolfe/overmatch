@@ -51,12 +51,15 @@ and the process CPU per period. `GROUPS` sorts the stage names into the report's
 it does not name is listed under its own name, never dropped.
 
 TANK STATES, for a Shuttle drive, from the recorder's tank rows (`tanks_at`), each tank named by
-its spawn pose, over its drive from its first command: the share of its ticks *away* (farther
-from its origin than its reach and `AWAY_PAST_REACH_M`), *held* (still, in a stillness of
-`HOLD_S` or more: a shuttle always asks its hull to move) and *working* (neither); its legs (runs
-of one throttle sign), turn-backs (runs of steer, which a shuttle demands only to turn a hull back
-onto its line), path over the ground and deepest distance from its origin. Only a shuttle asks its
-tanks to move throughout, so other drives get no states.
+its spawn pose, over its drive from its first command: the share of its ticks *away*, *held* and
+*working*. Away runs from the first tick the hull, already at its reach or past it when its demand
+was set, recedes from its origin moving the way that demand asks, until it is back within its
+reach: a reach turn's overrun moves against the return leg's demand, so it needs no margin. Held
+is a stillness (the row's `still_ticks`: no visible move at the hull's extent) of `HOLD_S` or more;
+a shuttle always asks its hull to move. Working is neither. Also its legs (runs of one throttle
+sign), turn-backs (runs of steer, which a shuttle demands only to turn a hull back onto its line),
+path and deepest distance from its origin. Only a shuttle asks its tanks to move throughout, so
+other drives get no states.
 
 VALID means the run measured the workload it names: every tick holds the clients' and the scripted
 tanks, every stats period of the observation shows every client connected and sending, the tick
@@ -95,20 +98,9 @@ LOCAL_ADMISSION_S = 90
 # Resolution: the server's stats period, s (`OVERMATCH_SERVER_STATS_S`): one line per period.
 STATS_PERIOD_S = 1
 PORT = ENDPOINT[1]
-# Resolution: how far past its reach, m, a shuttle's hull is away from its line. Wide of a reach
-# turn's braking overrun (the deepest over nine local E3 drives was 3.16 m past a 22 m reach,
-# MEASURED, `.agents/scratch/e3-held-or-working-2026-12-04.md`); narrow of a hull that left (1,064 m
-# from its origin at 600 s in the same drives).
-AWAY_PAST_REACH_M = 8.0
-# Resolution: a hull slower than this over the ground, m/s, turning slower than `STILL_TURN_DEG_S`,
-# is still (the K0 reader's hold speed, `.agents/scratch/loose-piece-strength-k0-2026-12-03.md`).
-STILL_M_S = 0.2
-# Resolution: a turn rate, degrees/s, a sixth of a neutral turn's (5.81 degrees/s MEASURED,
-# `.agents/scratch/turret-cursor-3a.md`), so a hull turning back in place is not still.
-STILL_TURN_DEG_S = 1.0
 # Resolution: the shortest stillness, s, that reads as held (the K0 reader's hold), longer than a
-# leg's reversal stands a hull still (at most 1.19 s over three local E3 drives, MEASURED,
-# `.agents/scratch/e3-ruler-2026-12-04.md`).
+# leg's reversal stands a hull still: the transmission's stop-to-reverse pause
+# (`assets/driving/actuation.ron`, `reversal_hold_s`) and the braking either side.
 HOLD_S = 3.0
 SHUTTLE = re.compile(r"\bdrive\s*:\s*Shuttle\s*\(\s*reach_m\s*:\s*(\d+(?:\.\d+)?)")
 SPAWN_POSES = re.compile(r"\bspawn_poses\s*:\s*\[(.*?)\]", re.S)
@@ -296,32 +288,32 @@ def shuttle_tanks(ticks: list[dict], workload: dict) -> list[dict] | None:
             series.setdefault(row["combatant"], []).append((tick["tick"], row))
     readings = []
     for combatant, rows in series.items():
-        ground = [(row["at_m"][0], row["at_m"][2]) for _, row in rows]
-        pose = min(range(len(poses)), key=lambda k: math.dist(poses[k], ground[0]))
+        pose = min(range(len(poses)), key=lambda k: math.dist(poses[k], (rows[0][1]["at_m"][0], rows[0][1]["at_m"][2])))
         first = next((i for i, (_, row) in enumerate(rows) if any(row["drive"])), None)
         if not first:
             raise Invalid(f"the tank from spawn pose {pose} was never driven, or driven on the recorder's first tick")
-        # Its origin: where it stood when the drive first asked it to move.
-        origin = ground[first - 1]
-        away = [math.dist(place, origin) > reach + AWAY_PAST_REACH_M for place in ground[first:]]
-        turned = [abs((b["heading_deg"] - a["heading_deg"] + 180) % 360 - 180) / dt
-                  for (_, a), (_, b) in zip(rows[first - 1:], rows[first:])]
-        still = [row["speed_m_s"] < STILL_M_S and turn < STILL_TURN_DEG_S
-                 for (_, row), turn in zip(rows[first:], turned)]
-        held = [flag and n * dt >= HOLD_S for flag, n in runs(still) for _ in range(n)]
+        # From where it stood when the drive first asked it to move: `out[j]` is the distance on
+        # which tick `first + j`'s demand was set, `out[j + 1]` where that tick left it.
+        places = [row["at_m"] for _, row in rows[first - 1:]]
+        out = [math.dist(place, places[0]) for place in places]
+        span = [row for _, row in rows[first:]]
+        away, gone = [], False
+        for j, row in enumerate(span):
+            receding = out[j] >= reach and out[j + 1] > out[j] and row["drive"][0] * row["forward_m_s"] > 0
+            gone = (gone or receding) and out[j + 1] > reach
+            away.append(gone)
+        held = [flag and n * dt >= HOLD_S for flag, n in runs([row["still_ticks"] > 0 for row in span]) for _ in range(n)]
         states = ["away" if a else "held" if h else "working" for a, h in zip(away, held)]
-        drive = [row["drive"] for _, row in rows[first:]]
-        gone = away.index(True) if any(away) else None
+        left = away.index(True) if any(away) else None
         readings.append({
             "pose": pose, "combatant": combatant,
             **{f"{state}_pct": 100 * states.count(state) / len(states) for state in ("held", "working", "away")},
-            "legs": len(runs([math.copysign(1, t) for t, _ in drive if t])),
-            "turn_backs": sum(1 for steering, _ in runs([s != 0 for _, s in drive]) if steering),
-            "driven_m": sum(math.dist(a, b) for a, b in zip(ground[first - 1:], ground[first:])),
-            "deepest_m": max(math.dist(place, origin) for place in ground[first:]),
-            "away_at": None if gone is None else {
-                "tick": rows[first + gone][0], "after_first_command_s": gone * dt,
-                "from_origin_m": math.dist(ground[first + gone], origin)},
+            "legs": len(runs([math.copysign(1, row["drive"][0]) for row in span if row["drive"][0]])),
+            "turn_backs": sum(1 for steering, _ in runs([row["drive"][1] != 0 for row in span]) if steering),
+            "driven_m": sum(math.dist(a, b) for a, b in zip(places, places[1:])),
+            "deepest_m": max(out),
+            "away_at": None if left is None else {
+                "tick": rows[first + left][0], "after_first_command_s": left * dt, "from_origin_m": out[left + 1]},
         })
     if sorted(tank["pose"] for tank in readings) != list(range(len(poses))):
         raise Invalid(f"the tanks stood at spawn poses {sorted(t['pose'] for t in readings)}, not one at each")
@@ -409,9 +401,9 @@ def analyse(text: str, workload: dict) -> dict:
     driven = shuttle_tanks(ticks, workload)
     for tank in driven if driven is not None else []:
         if away := tank["away_at"]:
-            invalid.append(f"the tank from spawn pose {tank['pose']} left its shuttle: {away['from_origin_m']:.1f} m "
-                           f"from its origin at recorder tick {away['tick']}, {away['after_first_command_s']:.2f} s "
-                           "after its first command")
+            invalid.append(f"the tank from spawn pose {tank['pose']} left its shuttle, receding past its reach as its "
+                           f"drive asked: {away['from_origin_m']:.1f} m from its origin at recorder tick {away['tick']}, "
+                           f"{away['after_first_command_s']:.2f} s after its first command")
 
     return {
         "what": workload["what"], "trajectory": workload["trajectory"], "valid": not invalid, "invalid": invalid,
