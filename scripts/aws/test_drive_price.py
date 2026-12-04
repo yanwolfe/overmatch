@@ -74,14 +74,16 @@ def quiet(count: int = 1000) -> list[dict]:
 
 def driven(rows) -> list[dict]:
     """`quiet()` ticks with both tanks' rows: `rows(n)` gives each tank's (x, forward_m_s, moved,
-    throttle, steer) on tick n, along the x axis; `still_ticks` counts the ticks since it moved."""
+    throttle, steer) on tick n, along the x axis, in spawn-pose order; `still_ticks` counts the
+    ticks since it moved. Combatants run against pose order, as the server's bots do (they stand
+    first, on the last poses), and rows come in combatant order, as the recorder writes them."""
     ticks, still = quiet(), [0, 0]
     for row in ticks:
         tanks = rows(row["tick"])
         still = [0 if moved else count + 1 for count, (_, _, moved, _, _) in zip(still, tanks)]
-        row["tanks_at"] = [{"combatant": k + 1, "at_m": [x, 0.0, 0.0], "heading_deg": 0.0, "forward_m_s": forward,
-                            "still_ticks": count, "drive": [throttle, steer]}
-                           for k, ((x, forward, _, throttle, steer), count) in enumerate(zip(tanks, still))]
+        row["tanks_at"] = [{"combatant": len(tanks) - k, "at_m": [x, 0.0, 0.0], "heading_deg": 0.0,
+                            "forward_m_s": forward, "still_ticks": count, "drive": [throttle, steer]}
+                           for k, ((x, forward, _, throttle, steer), count) in enumerate(zip(tanks, still))][::-1]
     return ticks
 
 
@@ -201,9 +203,10 @@ class Reading(unittest.TestCase):
         """A shuttle always asks its hull to move, so a hull still (no visible move, the row's
         `still_ticks`) for `HOLD_S` is held by what it stands in; a shorter stillness is a leg's
         turn, and a hull that moves visibly in place, as one turning back does, works, never held.
-        Legs are runs of one throttle sign; turn-backs runs of steer. `spread` gives each spawn
-        pose's least and most across drives, never another pose's. Fixture stillnesses either side
-        of `HOLD_S`."""
+        Legs are runs of one throttle sign, a turn-back's zero throttle inside a leg splitting none;
+        turn-backs are runs of steer. `spread` gives each spawn pose's least and most across drives,
+        never another pose's. Fixture stillnesses either side of `HOLD_S`; the second tank reverses
+        while still, then is turned back 100 ticks inside its return leg."""
         hold = round(drive_price.HOLD_S / DT_S)
         stills = (hold + 10, hold + 110)
 
@@ -213,8 +216,9 @@ class Reading(unittest.TestCase):
                 moving = n > LEAD + still
                 first = (out, (4.0 if n < 700 else -4.0) if moving else 0.0, moving,
                          0.0 if n <= LEAD else 1.0 if n < 700 else -1.0, 0.0)
-                turning = n > LEAD + hold - 10
-                second = (1.0, 0.0, turning, float(LEAD < n and not turning), float(turning))
+                turning = LEAD + hold - 10 < n <= LEAD + hold + 90
+                throttle = 0.0 if n <= LEAD or turning else 1.0 if n <= LEAD + 50 else -1.0
+                second = (1.0, 0.0, n > LEAD + hold - 10, throttle, float(turning))
                 return [first, second]
             return at
 
@@ -226,9 +230,22 @@ class Reading(unittest.TestCase):
         self.assertAlmostEqual(first["working_pct"], 100 - held[0])
         self.assertEqual((first["legs"], first["turn_backs"]), (2, 0))
         self.assertEqual((second["held_pct"], second["working_pct"]), (0.0, 100.0))
-        self.assertEqual((second["legs"], second["turn_backs"]), (1, 1))
+        self.assertEqual((second["legs"], second["turn_backs"]), (2, 1))
         self.assertIn(f"spawn pose 0: held % {held[0]:.1f} to {held[1]:.1f}", drive_price.spread(results))
         self.assertIn("spawn pose 1: held % 0.0 to 0.0", drive_price.spread(results))
+
+    def test_a_shuttle_log_the_reader_cannot_place_is_refused_naming_the_cause(self):
+        """Tank states need every tank's rows, its first command after the recorder's first tick,
+        and one tank at each spawn pose; a log short of any is no reading of its shuttle, refused
+        naming which (`shuttle_tanks`)."""
+        def standing(x: float, driven: bool):
+            return lambda n: (x, 0.0, False, float(driven and n > LEAD), 0.0)
+
+        for ticks, cause in ((quiet(), "no tank rows"),
+                             (driven(lambda n: [standing(0.0, True)(n), standing(1.0, False)(n)]), "never driven"),
+                             (driven(lambda n: [standing(0.0, True)(n), standing(0.4, True)(n)]), "not one at each")):
+            with self.assertRaisesRegex(drive_price.Invalid, cause):
+                drive_price.analyse(log(ticks), SHUTTLE)
 
     def test_a_journal_gives_the_observation_on_the_machines_clock(self):
         """The machine's sampler is read over this span, so it starts a period before the first
@@ -443,6 +460,7 @@ class SessionReading(unittest.TestCase):
         self.assertEqual(drive_price.load(path)["nudges_m"], workload["nudges_m"])
         for nudges, script in (([[0.001, 0]], FILE["server_script"]), ([[0, 0], [0, 0]], FILE["server_script"]),
                                ([[0, 0], [0.001]], FILE["server_script"]), ([[0, 0], ["0", 0]], FILE["server_script"]),
+                               ([[0, 0], [math.nan, 0]], FILE["server_script"]),
                                ([[0, 0]], FILE["server_script"].removesuffix(")") + ", spawn_nudge_m: (0.001, 0))")):
             path.write_text(json.dumps(FILE | {"nudges_m": nudges, "server_script": script}))
             with self.assertRaises(drive_price.Invalid, msg=json.dumps(nudges)):

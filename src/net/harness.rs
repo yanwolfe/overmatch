@@ -999,11 +999,11 @@ impl SimulateInput {
         let line = rotation.inverse() * leg.heading;
         let off = line.x.atan2(-line.z);
         leg.turning = match leg.turning {
-            None => (off.abs() > SHUTTLE_TURN_BACK).then_some(off.signum()),
-            // Crossed the heading ahead of the hull; a crossing behind it is the far side of a
-            // turn of more than half a circle, which goes on.
-            Some(steer) if off * steer <= 0.0 && off.abs() < std::f32::consts::FRAC_PI_2 => None,
-            turning => turning,
+            // Short of the line's heading, the turn goes on. Across it ahead of the hull, it ends;
+            // across it behind (something turned the hull past half a circle), the short way now
+            // lies the other way.
+            Some(steer) if off * steer > 0.0 => Some(steer),
+            _ => (off.abs() > SHUTTLE_TURN_BACK).then_some(off.signum()),
         };
     }
 
@@ -2199,6 +2199,7 @@ mod tests {
                 "fire_interval",
             ),
             (&format!("(spawn_nudge_m: ({visible}, 0))"), "spawn_nudge_m"),
+            ("(spawn_nudge_m: (NaN, 0))", "spawn_nudge_m"),
             (
                 &format!("(spawn_nudge_m: ({0}, {0}))", 0.8 * visible),
                 "spawn_nudge_m",
