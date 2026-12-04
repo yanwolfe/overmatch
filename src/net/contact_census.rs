@@ -40,11 +40,12 @@ const SEAM_IMPULSE_NS: f32 = 1.0e-3;
 const SEAM_NEAR_M: f32 = 2.0e-3;
 const SEAM_FAR_M: f32 = 5.0e-3;
 
-/// Resolution: pose displacement below 1 cm is ignored by the stillness instrument, so solver
-/// jitter does not look like visible motion. DERIVED: the perception study's nearest case,
+/// Resolution: the least pose displacement a player sees. The stillness instrument ignores less,
+/// so solver jitter does not look like visible motion, and a harness spawn nudge stays under it
+/// ([`super::harness::Script::spawn_nudge`]). DERIVED: the perception study's nearest case,
 /// 20 m through a 25-degree optic at 1440p, resolves 2.7 px as 1.7 cm; 1 cm is conservative.
 /// Translation plus angle times the body's bounding radius bounds motion at its own extent.
-const VISIBLE_MOTION_M: f32 = 0.01;
+pub(super) const VISIBLE_MOTION_M: f32 = 0.01;
 
 /// One kind's touching pairs: their points, distinct body pairs, and the pairs doing no work.
 #[derive(Clone, Copy, Default, Serialize)]

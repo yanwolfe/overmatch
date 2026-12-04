@@ -87,6 +87,8 @@
 //!
 //! Ram and `loadtest` tick rows also carry `contacts`, the contact census ([`super::contact_census`]),
 //! and each line carries `pieces`, the piece rest records that changed since the last line.
+//! `loadtest` tick rows carry `tanks_at`, each tank's place, heading, speed and drive
+//! ([`super::loadtest::TankRow`]).
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
@@ -600,10 +602,14 @@ fn record_tick(
     phases: Res<Phases>,
     mut stats: ResMut<ServerStats>,
     mut starts: ResMut<PhaseStarts>,
-    mut traces: (super::ram::Census, Option<ResMut<Loadtest>>),
+    mut traces: (
+        super::ram::Census,
+        Option<ResMut<Loadtest>>,
+        super::loadtest::Tanks,
+    ),
     fixed: Res<Time<Fixed>>,
 ) {
-    let (census, load) = &mut traces;
+    let (census, load, tanks) = &mut traces;
     let closed = clock.closed().expect(
         "open_tick and close_tick bracket run_fixed_main in this FixedMain, before TickClosed",
     );
@@ -649,8 +655,9 @@ fn record_tick(
     let rows = match recording.then(|| census.contact_tick()) {
         Some(contacts) => [
             census.record(sample, work, contacts.clone()),
-            load.as_deref_mut()
-                .and_then(|load| load.record(sample, work, contacts)),
+            load.as_deref_mut().and_then(|load| {
+                load.record(sample, work, contacts, || super::loadtest::tank_rows(tanks))
+            }),
         ],
         None => [None, None],
     };

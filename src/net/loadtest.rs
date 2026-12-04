@@ -13,7 +13,7 @@ use std::{
     time::Instant,
 };
 
-use avian3d::prelude::Sleeping;
+use avian3d::prelude::{LinearVelocity, Position, Rotation, Sleeping};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -24,7 +24,9 @@ use super::{
     harness::{LeverError, env_text},
 };
 use crate::{
+    CombatantId,
     ballistics::{BallisticVolume, DeliveredLine},
+    command::TankCommand,
     construction::{
         Body, Element,
         breakage::{
@@ -116,6 +118,55 @@ pub(super) struct MatchTick {
     events_fired: usize,
     work: NamedCounts,
     contacts: ContactTick,
+    tanks_at: Vec<TankRow>,
+}
+
+/// One tank on a match tick, from which the drive readers tell a held tank from a working one and
+/// from one that left its drive (`scripts/aws/drive_price.py`): its combatant; its place, m; its
+/// heading, the way its front faces over the ground, degrees from −Z toward +X; its speed over the
+/// ground, m/s; and its drive's demand, `[throttle, steer]`.
+#[derive(Serialize)]
+pub(super) struct TankRow {
+    combatant: u64,
+    at_m: [f32; 3],
+    heading_deg: f32,
+    speed_m_s: f32,
+    drive: [f32; 2],
+}
+
+/// What a match tick reads of each tank.
+pub(super) type Tanks<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static CombatantId,
+        &'static Position,
+        &'static Rotation,
+        &'static LinearVelocity,
+        &'static TankCommand,
+    ),
+    With<Tank>,
+>;
+
+/// Every tank's row, in combatant order, so no query order reaches the trace. Serial: a few reads
+/// per tank of a population of at most 60 (`scripts/aws/drive/`), in the collector, outside the
+/// tick.
+pub(super) fn tank_rows(tanks: &Tanks) -> Vec<TankRow> {
+    let mut rows: Vec<_> = tanks
+        .iter()
+        .map(|(combatant, position, rotation, velocity, drive)| {
+            let front = rotation.0 * Vec3::NEG_Z;
+            TankRow {
+                combatant: combatant.0,
+                at_m: position.0.to_array(),
+                heading_deg: front.x.atan2(-front.z).to_degrees(),
+                speed_m_s: velocity.0.xz().length(),
+                drive: [drive.throttle, drive.steer],
+            }
+        })
+        .collect();
+    rows.sort_unstable_by_key(|row| row.combatant);
+    rows
 }
 
 enum RunState {
@@ -150,21 +201,30 @@ impl Loadtest {
     }
 
     /// Records a tick once admission has started the workload clock, returning its row's
-    /// `collector_us`; earlier ticks belong to no workload window.
+    /// `collector_us`; earlier ticks belong to no workload window. `tanks` reads the tanks' rows
+    /// ([`tank_rows`]) for a recorded tick only.
     pub(super) fn record(
         &mut self,
         sample: TickSample,
         work: NamedCounts,
         contacts: ContactTick,
+        tanks: impl FnOnce() -> Vec<TankRow>,
     ) -> Option<&mut f64> {
         let RunState::Running { started, next, .. } = &self.state else {
             return None;
         };
+        let tanks_at = tanks();
+        assert_eq!(
+            tanks_at.len(),
+            sample.tanks,
+            "every tank is a combatant's rigid body with its command from its spawn"
+        );
         let extra = MatchTick {
             elapsed_s: started.elapsed().as_secs_f64(),
             events_fired: *next,
             work,
             contacts,
+            tanks_at,
         };
         Some(&mut self.trace.push(sample, extra).collector_us)
     }
@@ -479,7 +539,7 @@ mod tests {
         let counts = || NamedCounts::new(&WORK_NAMES, [0; WORK_COUNT]);
         let contacts = crate::net::contact_census::ContactTick::default();
         assert!(
-            load.record(TickSample::idle(), counts(), contacts.clone())
+            load.record(TickSample::idle(), counts(), contacts.clone(), Vec::new)
                 .is_none()
         );
         load.trace.send(1.0);
@@ -490,7 +550,7 @@ mod tests {
             tick: 0,
         };
         assert!(
-            load.record(TickSample::idle(), counts(), contacts)
+            load.record(TickSample::idle(), counts(), contacts, Vec::new)
                 .is_some()
         );
         let (ticks, sends) = load.trace.drain();

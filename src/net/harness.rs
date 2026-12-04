@@ -160,6 +160,14 @@ pub(crate) struct Script {
     /// [`Self::server_drives`] the `OVERMATCH_BOT` bots take the last poses instead
     /// ([`ScriptedBotPoses`]).
     pub(crate) spawn_poses: Vec<SpawnPose>,
+    /// Every spawn pose's point moved by this horizontal offset, m, `(x, z)` ([`Self::poses`]);
+    /// default none. Two drives of one [`Self::server_drives`] script on one build step one world,
+    /// so a drive samples another trajectory of its workload through a nudge
+    /// (`scripts/aws/drive_price.py`, `nudges_m`). One a player could see (as long as
+    /// [`super::contact_census::VISIBLE_MOTION_M`] or more) would be another workload, and is
+    /// refused.
+    #[serde(rename = "spawn_nudge_m")]
+    pub(crate) spawn_nudge: (f32, f32),
     /// The server plays `drive` and `aim` on every tank itself ([`drive_from_server`]): on a
     /// player's, in place of that link's command, and on each `OVERMATCH_BOT` bot, which has no
     /// brain of its own. Tick `t`'s command is then a function of the tick count and the server's
@@ -191,6 +199,7 @@ impl Default for Script {
             fire_interval: FireInterval::default(),
             fire_until: None,
             spawn_poses: Vec::new(),
+            spawn_nudge: (0.0, 0.0),
             server_drives: false,
             arc_ticks: crate::sim_tick::seconds(4),
             arc_steer: 0.3,
@@ -239,7 +248,10 @@ pub(crate) enum Drive {
     /// (`scripts/aws/drive/`). Legs turn on the authority's place, never on time: reverse
     /// gears are slower than forward ones, and timed legs walk the hull forward. A return leg
     /// opens on a forward hull, so its demand first stops the hull and then drives it backward,
-    /// as a player holding reverse sees. Never fires.
+    /// as a player holding reverse sees. A hull turned off its line's heading (the way it faced
+    /// at the lead's end) by more than [`SHUTTLE_TURN_BACK`] is turned back in place, steer
+    /// alone, until it faces along its line again: whatever turned it, its legs then lie along
+    /// its line, not across it. Never fires.
     Shuttle { reach_m: f32, hold_m_s: f32 },
     /// Never drive, never fire: the tank sits on whatever contact it settled onto (with
     /// `spawn_poses`, a chosen patch of ground), with no drive input perturbing it.
@@ -384,6 +396,14 @@ impl Script {
         Ok(script)
     }
 
+    /// Each spawn pose's point, moved by the nudge ([`Self::spawn_nudge`]), and its turn.
+    fn poses(&self) -> Vec<(Vec2, Quat)> {
+        let nudge = Vec2::from(self.spawn_nudge);
+        (self.spawn_poses.iter())
+            .map(|&SpawnPose { at, rot }| (at + nudge, rot))
+            .collect()
+    }
+
     fn load(path: &Path) -> Result<Self, ScriptLoadError> {
         let text = std::fs::read_to_string(path).map_err(ScriptLoadError::Read)?;
         Self::parse(&text).map_err(ScriptLoadError::Parse)
@@ -509,6 +529,13 @@ impl Script {
                 problem: "use a finite positive range",
             });
         }
+        let nudge = Vec2::from(self.spawn_nudge);
+        if !nudge.is_finite() || nudge.length() >= super::contact_census::VISIBLE_MOTION_M {
+            return Err(ScriptError::Invalid {
+                field: "spawn_nudge_m",
+                problem: "a finite offset shorter than the least displacement a player sees",
+            });
+        }
         if self.server_drives
             && (self.spawn_poses.is_empty()
                 || matches!(
@@ -589,15 +616,26 @@ const SHUTTLE_ARRIVAL_M: f32 = 1.0;
 /// Resolution: hysteresis margin, m, past the nearest return point before reversing a missed
 /// arrival.
 const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
+/// Resolution: the yaw off its line's heading, radians, past which a shuttle turns its hull
+/// back. Wide of the yaw a working hull's legs give it (E3's hall tank faced 2.8° off its spawn
+/// heading after 98 s on the hall heap, DERIVED from `.agents/scratch/e3-held-or-working-2026-12-04.md`
+/// and E3's spawn pose); narrow of the 90° past which a leg's throttle carries the hull away from
+/// its origin, as it did once a heap had turned that hull 104° (same report, "What looked wrong").
+const SHUTTLE_TURN_BACK: f32 = std::f32::consts::FRAC_PI_6;
 
-/// A [`Drive::Shuttle`] hull's leg about `origin`, the hull's place at the lead's end.
+/// A [`Drive::Shuttle`] hull's line, laid at the lead's end: `origin`, the hull's place then, and
+/// `heading`, its forward axis then, flat (unit).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Shuttle {
     origin: Vec3,
+    heading: Vec3,
     /// The return leg and the nearest the hull has come to `origin` on it, m; none on the way out.
     /// Only a hull that has come back inside its reach can miss its arrival: at the reach turn it
     /// still travels outward while it brakes, and that overrun keeps the return.
     returning: Option<f32>,
+    /// A turn back to `heading` and its steer, from the hull facing more than
+    /// [`SHUTTLE_TURN_BACK`] off it until it faces along it again.
+    turning: Option<f32>,
 }
 
 /// Resolution: the speed band under a held speed across which [`Drive::Ram`]'s demand falls from
@@ -879,10 +917,19 @@ impl SimulateInput {
         let driving = t >= RUN_LEAD && self.throttle_ticks.is_none_or(|span| t < RUN_LEAD + span);
         (command.throttle, command.steer) = match self.drive {
             Drive::Pivot { steer } if t >= RUN_LEAD => (0.0, steer),
-            Drive::Shuttle { .. } if t >= RUN_LEAD => {
-                let returning = self.shuttle.is_some_and(|leg| leg.returning.is_some());
-                (if returning { -1.0 } else { 1.0 }, 0.0)
-            }
+            Drive::Shuttle { .. } if t >= RUN_LEAD => match self.shuttle {
+                Some(Shuttle {
+                    turning: Some(steer),
+                    ..
+                }) => (0.0, steer),
+                Some(Shuttle {
+                    returning: Some(_), ..
+                }) => (-1.0, 0.0),
+                Some(_) => (1.0, 0.0),
+                // No leg: a client's copy of a server-driven script, whose command the server
+                // replaces with its own ([`drive_from_server`]).
+                None => (1.0, 0.0),
+            },
             _ if driving => (1.0, self.steer),
             _ => (0.0, 0.0),
         };
@@ -905,25 +952,36 @@ impl SimulateInput {
     }
 
     /// Authority command order: turn the leg, write its demand, hold speed, then brake to a stop.
-    fn drive_tick(&mut self, tick: u32, at: Vec3, speed: Option<f32>, command: &mut TankCommand) {
-        self.turn(tick, at);
+    fn drive_tick(
+        &mut self,
+        tick: u32,
+        (at, rotation): (Vec3, Quat),
+        speed: Option<f32>,
+        command: &mut TankCommand,
+    ) {
+        self.turn(tick, at, rotation);
         self.write(tick, false, command);
         self.hold(speed, command);
         self.stop(tick, speed, command);
     }
 
-    /// A shuttle's leg from the authority's place `at` ([`Drive::Shuttle`]), before `write`
-    /// reads it.
-    fn turn(&mut self, t: u32, at: Vec3) {
+    /// A shuttle's leg and turn from the authority's place `at` and turn `rotation`
+    /// ([`Drive::Shuttle`]), before `write` reads them.
+    fn turn(&mut self, t: u32, at: Vec3, rotation: Quat) {
         let Drive::Shuttle { reach_m, .. } = self.drive else {
             return;
         };
         if t < RUN_LEAD {
             return;
         }
-        let leg = self.shuttle.get_or_insert(Shuttle {
+        let leg = self.shuttle.get_or_insert_with(|| Shuttle {
             origin: at,
+            heading: (rotation * Vec3::NEG_Z)
+                .with_y(0.0)
+                .try_normalize()
+                .expect("a hull resting on its belts at the lead's end faces along the ground"),
             returning: None,
+            turning: None,
         });
         let away = at.distance(leg.origin);
         let missed = |nearest: f32| nearest < reach_m && away > nearest + SHUTTLE_OVERSHOOT_M;
@@ -931,6 +989,17 @@ impl SimulateInput {
             None => (away >= reach_m).then_some(away),
             Some(nearest) if away <= SHUTTLE_ARRIVAL_M || missed(nearest) => None,
             Some(nearest) => Some(nearest.min(away)),
+        };
+        // The line's heading in the hull's frame, whose forward is −Z and right +X (the command's
+        // steer is positive to the right): the yaw off it, positive with the heading to the right.
+        let line = rotation.inverse() * leg.heading;
+        let off = line.x.atan2(-line.z);
+        leg.turning = match leg.turning {
+            None => (off.abs() > SHUTTLE_TURN_BACK).then_some(off.signum()),
+            // Crossed the heading ahead of the hull; a crossing behind it is the far side of a
+            // turn of more than half a circle, which goes on.
+            Some(steer) if off * steer <= 0.0 && off.abs() < std::f32::consts::FRAC_PI_2 => None,
+            turning => turning,
         };
     }
 
@@ -993,6 +1062,7 @@ fn drive_from_server(
             Entity,
             &avian3d::prelude::LinearVelocity,
             &avian3d::prelude::Position,
+            &avian3d::prelude::Rotation,
             &mut TankCommand,
             &mut crate::command::ParsedTankCommand,
         ),
@@ -1011,11 +1081,11 @@ fn drive_from_server(
         }
         return;
     };
-    for (tank, velocity, position, mut raw, mut parsed) in &mut tanks {
+    for (tank, velocity, position, rotation, mut raw, mut parsed) in &mut tanks {
         let sim = drive.driver(tank).unwrap_or_else(refuse_start);
         let mut command = TankCommand::default();
         let speed = Some(velocity.length());
-        sim.drive_tick(*t, position.0, speed, &mut command);
+        sim.drive_tick(*t, (position.0, rotation.0), speed, &mut command);
         *parsed = ParsedTankCommand::try_from(command)
             .expect("a validated script's drive and aim are inside the command's domain");
         *raw = parsed.command();
@@ -1048,7 +1118,7 @@ pub(crate) fn install_server_drive(app: &mut App, script: Option<&Script>, bots:
         let recorded_tanks = (app.world())
             .get_resource::<super::loadtest::Loadtest>()
             .map(super::loadtest::Loadtest::tank_count);
-        let bot_poses = ScriptedBotPoses::admit(&script.spawn_poses, bots, recorded_tanks)
+        let bot_poses = ScriptedBotPoses::admit(&script.poses(), bots, recorded_tanks)
             .unwrap_or_else(refuse_start);
         app.insert_resource(bot_poses);
         mount_server_drive(app, script.clone());
@@ -1065,7 +1135,7 @@ impl ScriptedBotPoses {
     /// The only constructor: one pose per recorded tank, and at least one left to a client, as
     /// combat opens only on a connected client.
     fn admit(
-        poses: &[SpawnPose],
+        poses: &[(Vec2, Quat)],
         bots: u32,
         recorded_tanks: Option<usize>,
     ) -> Result<Self, LeverError> {
@@ -1086,7 +1156,7 @@ impl ScriptedBotPoses {
                     ),
                 )
             })?;
-        Ok(Self(pose_pairs(&poses[clients..])))
+        Ok(Self(poses[clients..].to_vec()))
     }
 
     pub(crate) fn poses(&self) -> &[(Vec2, Quat)] {
@@ -1470,17 +1540,10 @@ fn seeded_delay_ms(seed: u64, packet_index: u64, latency_ms: u64, jitter_ms: u64
     delay_ms.clamp(0, i128::from(u64::MAX)) as u64
 }
 
-/// The server's spawn-point overrides ([`Script::spawn_poses`]), each a point and a turn, applied
+/// The server's spawn-point overrides ([`Script::poses`]), each a point and a turn, applied
 /// where players spawn (`net::server`, `lane_pose`); empty without a script or a pose.
 pub(crate) fn spawn_poses() -> Vec<(Vec2, Quat)> {
-    script().map_or_else(Vec::new, |script| pose_pairs(&script.spawn_poses))
-}
-
-fn pose_pairs(poses: &[SpawnPose]) -> Vec<(Vec2, Quat)> {
-    poses
-        .iter()
-        .map(|&SpawnPose { at, rot }| (at, rot))
-        .collect()
+    script().map_or_else(Vec::new, Script::poses)
 }
 
 #[cfg(test)]
@@ -1636,7 +1699,7 @@ mod tests {
         let mut sim = super::SimulateInput::new(&script);
         let mut at = |tick, along: f32, wide: f32, speed| {
             let mut command = crate::command::TankCommand::default();
-            sim.turn(tick, Vec3::new(wide, 0.0, -along));
+            sim.turn(tick, Vec3::new(wide, 0.0, -along), Quat::IDENTITY);
             sim.write(tick, true, &mut command);
             sim.hold(Some(speed), &mut command);
             assert!(!command.fire_primary && !command.fire_secondary);
@@ -1677,7 +1740,7 @@ mod tests {
         let mut sim = SimulateInput::new(&script);
         let mut throttle = |tick, along: f32| {
             let mut command = TankCommand::default();
-            sim.turn(tick, Vec3::new(0.0, 0.0, -along));
+            sim.turn(tick, Vec3::new(0.0, 0.0, -along), Quat::IDENTITY);
             sim.write(tick, false, &mut command);
             command.throttle
         };
@@ -1695,6 +1758,68 @@ mod tests {
         // Back inside the reach, then home: the return closes.
         assert_eq!(throttle(RUN_LEAD + 6, 19.0), -1.0);
         assert_eq!(throttle(RUN_LEAD + 7, super::SHUTTLE_ARRIVAL_M), 1.0);
+    }
+
+    /// A SHUTTLE BRINGS ITS HULL BACK, WHATEVER WAY A HEAP TURNED IT: E3's hall tank, turned 104°
+    /// on a heap just past its reach, reversed away for the rest of its drive, which then read
+    /// nothing of the hall (`.agents/scratch/e3-held-or-working-2026-12-04.md`). Turned to any
+    /// heading on its way out, at its reach or on its way back, a hull the shuttle drives stays
+    /// within its reach of its origin and goes on shuttling; a turn back takes the short way and
+    /// ends facing along its line; and a hull turned no more than [`super::SHUTTLE_TURN_BACK`] is
+    /// never steered, so a working hull's legs are as before. A mutant without the turn back
+    /// drives off from its reach; one steering the wrong way turns the long way round. Fixture: a
+    /// hull that moves where it points and turns on the spot, at fixture rates.
+    #[test]
+    fn a_shuttle_brings_its_hull_back_from_any_heading() {
+        use std::f32::consts::{PI, TAU};
+        let (reach, speed, rate) = (20.0, 4.0, 0.1); // Fixture: m, m/s, rad/s.
+        let dt = crate::sim_tick::SIM_STEP.dt();
+        let script = Script::parse(&format!(
+            "(server_drives: true, drive: Shuttle(reach_m: {reach}, hold_m_s: {speed}), \
+             spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])"
+        ))
+        .unwrap();
+        // The line's heading is −Z; a yaw about +Y off it, wrapped to ±π.
+        let wrap = |yaw: f32| (yaw + PI).rem_euclid(TAU) - PI;
+        // The hull reaches its reach 5 s out (fixture reach over fixture speed).
+        let phases = [ticks(2.0), ticks(5.0) + 1, ticks(7.0)];
+        for degrees in (-180..180).step_by(20).chain([-104, 104]) {
+            for phase in phases {
+                let mut sim = SimulateInput::new(&script);
+                let turned = (degrees as f32).to_radians();
+                let (mut at, mut yaw, mut through) = (Vec3::ZERO, 0.0_f32, 0.0_f32);
+                let (mut legs, mut way) = (0, 0.0_f32);
+                for t in RUN_LEAD..RUN_LEAD + ticks(120.0) {
+                    if t == RUN_LEAD + phase {
+                        yaw += turned;
+                    }
+                    let rotation = Quat::from_rotation_y(yaw);
+                    let mut command = TankCommand::default();
+                    sim.turn(t, at, rotation);
+                    sim.write(t, false, &mut command);
+                    at += rotation * Vec3::NEG_Z * command.throttle * speed * dt;
+                    // Positive steer turns right: clockwise seen from above, −Y.
+                    yaw -= command.steer * rate * dt;
+                    through += command.steer.abs() * rate * dt;
+                    let case = format!("{degrees}° at {phase} ticks, tick {t}");
+                    assert!(at.length() <= reach + speed * dt, "{case}: {at}");
+                    if command.throttle != 0.0 && command.throttle.signum() != way {
+                        (legs, way) = (legs + 1, command.throttle.signum());
+                    }
+                }
+                let case = format!("{degrees}° at {phase} ticks");
+                assert!(legs > 4, "{case}: {legs} legs");
+                if turned.abs() < super::SHUTTLE_TURN_BACK {
+                    assert_eq!(through, 0.0, "{case}");
+                } else {
+                    assert!(
+                        through <= wrap(turned).abs() + rate * dt,
+                        "{case}: {through}"
+                    );
+                    assert!(wrap(yaw).abs() <= rate * dt, "{case}: {yaw}");
+                }
+            }
+        }
     }
 
     use core::time::Duration;
@@ -1716,11 +1841,7 @@ mod tests {
     #[test]
     fn server_population_is_a_pose_per_recorded_tank_with_one_left_to_a_client() {
         use super::super::{loadtest::LEVER as LOADTEST, server::BOT_LEVER};
-        let pose = SpawnPose {
-            at: Vec2::ZERO,
-            rot: Quat::IDENTITY,
-        };
-        let poses = |count| vec![pose; count];
+        let poses = |count| vec![(Vec2::ZERO, Quat::IDENTITY); count];
         for (count, bots, recorded) in [(2, 0, 2), (2, 1, 2), (60, 58, 60)] {
             let admitted = super::ScriptedBotPoses::admit(&poses(count), bots, Some(recorded));
             assert_eq!(admitted.unwrap().poses().len(), bots as usize);
@@ -1777,7 +1898,7 @@ mod tests {
              (at: (10, 0), rot: (0, 0, 0, 1)), (at: (20, 0), rot: (0, 1, 0, 0))])",
         )
         .unwrap();
-        let admit = |bots| super::ScriptedBotPoses::admit(&script.spawn_poses, bots, Some(3));
+        let admit = |bots| super::ScriptedBotPoses::admit(&script.poses(), bots, Some(3));
         let bots = admit(2).unwrap();
         assert_eq!(
             bots.poses().iter().map(|(at, _)| *at).collect::<Vec<_>>(),
@@ -1785,6 +1906,33 @@ mod tests {
         );
         assert!((bots.poses()[1].1 * Vec3::NEG_Z).distance(Vec3::Z) < 1e-6);
         assert!(admit(0).unwrap().poses().is_empty());
+    }
+
+    /// A TRAJECTORY'S NUDGE MOVES EVERY TANK'S START AND TURNS NONE: the drive runner samples a
+    /// workload's trajectories by nudging its spawns (`scripts/aws/drive_price.py`, `nudges_m`),
+    /// so a client's pose and a scripted bot's both move by it. A mutant handing the bots the
+    /// authored poses samples a mixed world. Fixture poses and nudge.
+    #[test]
+    fn a_spawn_nudge_moves_every_pose() {
+        let poses =
+            "spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1)), (at: (10, 0), rot: (0, 1, 0, 0))]";
+        let nudged = Script::parse(&format!(
+            "(server_drives: true, drive: Idle, {poses}, spawn_nudge_m: (0.001, -0.002))"
+        ))
+        .unwrap();
+        let authored = Script::parse(&format!("(server_drives: true, drive: Idle, {poses})"))
+            .unwrap()
+            .poses();
+        let nudge = Vec2::new(0.001, -0.002);
+        let moved: Vec<_> = (authored.iter())
+            .map(|&(at, rot)| (at + nudge, rot))
+            .collect();
+        assert_eq!(nudged.poses(), moved);
+        let mut app = bevy::app::App::new();
+        super::super::loadtest::admitted_fixture(&mut app, 2);
+        super::install_server_drive(&mut app, Some(&nudged), 1);
+        let bots = app.world().resource::<super::ScriptedBotPoses>();
+        assert_eq!(bots.poses(), &moved[1..]);
     }
 
     /// Pricing keeps the initial lives: a replacement or extra link must refuse, while an
@@ -1860,6 +2008,7 @@ mod tests {
                     ParsedTankCommand::hold(),
                     avian3d::prelude::LinearVelocity::ZERO,
                     avian3d::prelude::Position::default(),
+                    avian3d::prelude::Rotation::default(),
                 ))
                 .id()
         };
@@ -1986,9 +2135,11 @@ mod tests {
 
     /// A SCRIPT THAT CANNOT MEAN WHAT IT SAYS FAILS THE BOOT, NAMING ITS FIELD (ADR-0011): a typo,
     /// a fire workload with no trigger, a non-finite aim, a sweep with no radius or no rate or
-    /// either past its bound, a range that is not positive, a degenerate spawn rotation.
+    /// either past its bound, a range that is not positive, a degenerate spawn rotation, a spawn
+    /// nudge a player could see (another workload, not another trajectory of it).
     #[test]
     fn a_script_outside_its_domain_is_refused_naming_the_field() {
+        let visible = super::super::contact_census::VISIBLE_MOTION_M;
         for (text, field) in [
             ("(tick: 5)", "tick"),
             ("(drive: Fire())", "drive"),
@@ -2030,6 +2181,11 @@ mod tests {
                 "drive.hold_m_s",
             ),
             ("(drive: Forward)", "Forward"),
+            (&format!("(spawn_nudge_m: ({visible}, 0))"), "spawn_nudge_m"),
+            (
+                &format!("(spawn_nudge_m: ({0}, {0}))", 0.8 * visible),
+                "spawn_nudge_m",
+            ),
         ] {
             let error = Script::parse(text).expect_err("the script is refused");
             assert!(
