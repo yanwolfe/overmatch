@@ -3562,12 +3562,7 @@ mod reverse_throw {
                 ..cleared
             },
         ];
-        let only = std::env::var("OVERMATCH_THROW_VARIANT").ok();
-        for v in variants {
-            if only.as_deref().is_none_or(|o| v.label.starts_with(o)) {
-                run(v);
-            }
-        }
+        variants.into_iter().for_each(run);
     }
 }
 
