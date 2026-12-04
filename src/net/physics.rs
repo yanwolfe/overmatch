@@ -52,7 +52,8 @@ pub(crate) fn extensions(app: &mut App) {
 /// the owner's solver interval (`track::transmission`, `check_derived`); these three make it the
 /// interval Avian's substep loop runs. It runs before startup and in `FixedFirst`,
 /// ahead of both readers of the step in a fixed update: the resting trial in `FixedUpdate`
-/// (`track::sim`, `wake_driven_tanks`) and the physics step in `FixedPostUpdate`.
+/// (`track::sim`, `wake_driven_tanks`) and the physics step in `FixedPostUpdate`, inside which the
+/// belts' pass and the awake drivetrain run (`track::contact`).
 fn certify_step(
     time: Res<Time<Fixed>>,
     substeps: Res<avian3d::prelude::SubstepCount>,
@@ -292,7 +293,7 @@ mod tests {
     }
 
     /// A recycled pair bypasses the belt filter and its wake. Every shared physics root must
-    /// regenerate candidates so the driving pass's current band reaches the solver.
+    /// regenerate candidates so the band the belts' pass read in this step reaches the solver.
     #[test]
     fn shared_physics_keeps_contact_recycling_off() {
         let mut app = App::new();

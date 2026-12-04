@@ -1,10 +1,11 @@
 //! Belt support, per-element shear and ground reaction for one track side.
 //!
-//! [`read`] takes the pose, the belt's state, the terrain oracle and the piece snapshot, and finds
-//! every patch a station bears on; [`SideReading::settle`] loads those patches against the hull's
-//! point velocities and returns support then total tangent forces and a longitudinal belt
-//! reaction. Nothing the read finds depends on the hull's motion, and nothing integrates between
-//! the two. The caller applies the forces, advances the drivetrain, then advects material phase.
+//! [`read`] takes the pose, the belt's state, the terrain oracle and a snapshot of the solids near
+//! it, and finds every patch a station bears on; [`SideReading::settle`] loads those patches
+//! against the hull's point velocities and returns support then total tangent forces and a
+//! longitudinal belt reaction. Nothing the read finds depends on the hull's motion, and nothing
+//! integrates between the two. The caller applies the forces, advances the drivetrain, then
+//! advects material phase.
 //! All loads are N, distances m, velocities m/s; strain belongs to advected force cells and columns.
 //!
 //! Support uses the struck surface normal. Shear lies in its tangent plane and reads the

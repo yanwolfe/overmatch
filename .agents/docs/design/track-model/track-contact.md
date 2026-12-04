@@ -9,17 +9,23 @@ Numbers are MEASURED on 2026-11-08 unless labelled DERIVED or dated otherwise.
 
 | The belt meets | Channel | In the solver? | Owner |
 |---|---|---|---|
-| ground, standing construction, map blocks, another hull | sampled support | no | `track::forces` |
-| a wall or a step past the belt's travel | outer-face stop and side plates | yes, with finite-inertia surface coordinates | `track::bump_stop`, `track::stop_contacts` |
-| loose pieces | one soft run per side on `Layer::TrackBelt` | yes, as compliant contacts | `track::soft_run` |
+| ground, standing construction, map blocks, another hull | sampled support | no | `track::contact::forces` |
+| a wall or a step past the belt's travel | outer-face stop and side plates | yes, with finite-inertia surface coordinates | `track::contact::bump_stop`, `track::contact::stop_contacts` |
+| loose pieces | one soft run per side on `Layer::TrackBelt` | yes, as compliant contacts | `track::contact::soft_run` |
+
+**The pass.** The sampled support is read and its forces set inside each physics step, at three
+instants `track::contact` owns: Read, between the broad and narrow phases; Settle, in the solver
+before the contact constraints, where the drivetrain opens on the step's load; Close, before
+Avian's sleep pass. Its module doc holds the instants' invariants.
 
 **The sampled support.** Each side has 48 stations round the closed loop and three points across
 the shoe (both edges and the centre). Terrain gives one height-grid facet plane per column, read
 for the column's three longitudinal depths (`world_contact::terrain`). A solid gives its clipped
 convex faces (`world_contact::convex`): the footprint is partitioned so each covered cell belongs
 to its deepest surface. The spring and damper act along the surface normal; each belt element's
-strain carries the grip. A solid takes the whole opposite reaction: a fixed construction into its
-load reading, a dynamic body as an impulse at the contact.
+strain carries the grip. A solid takes the opposite reaction: standing construction prices it
+and may return less (`track::contact::FixedMatter`), and a dynamic body takes it as a force over
+the step.
 
 **The stop.** Past the wheels' travel a full-width prism per side on `Layer::Vehicle` is the belt's
 hard limit, and thin slices at the shoe faces meet bodies laterally. Each surface binds its
@@ -52,7 +58,8 @@ The seam's trait knows no drivetrain types.
 
 Finite-surface friction runs after both normal passes, sharing one accumulated impulse and one
 mechanical budget. The game deliberately retains the biased pass: fresh contacts must hold
-before position integration, as witnessed with warm start on and with cached friction cleared.
+before position integration. The rigid witness below holds exactly with warm start on; with
+cached friction cleared each substep, a hull on more than one point lets its brake slip.
 
 **Parked-slab observation (MEASURED 2026-11-20).** Run the ignored
 `headless_test::track_scorecard::parked_solver_slab_creep` test with `--ignored --nocapture`.
@@ -82,13 +89,18 @@ Origin and centre-of-mass travel differ during suspension settling: capped-row e
 at six substeps is -2.01428 mm at 15° and -0.92265 mm at 30°. The angularly locked rigid-hull
 witness isolates translational holding from that settling.
 
-The rigid witness uses a sphere with locked rotation and masses derived from each class
-drivetrain's brake rating: demand is half or twice one side's static capacity at each slope.
-It covers all four constructions, 1/3/6/12 substeps, 15°/30°, cached friction on and cleared,
-retaining normal warm start. One arm runs the awake driving pass. The 64 holding cases have
-peak speed at most 3.11e-9 m/s and three-second travel at most 5.72e-6 m (MEASURED); allowances
-derive from f32 velocity-increment and world-pose roundoff. The 64 overload cases slide and move
-downhill. Relax-only friction fails the holding travel invariant even with final speed held.
+The rigid witness (`track::sim::a_holding_brake_holds_on_a_solver_slab`) stands a hull with
+locked rotation on a tetrahedron's apex, two manifold points, with masses derived from each class
+drivetrain's brake rating: demand is half or twice one side's static capacity at each slope. It
+covers all four constructions at 15° and 30°, cached friction kept and cleared each substep, with
+normal warm start retained and the shipped pass in every step. MEASURED 2026-12-05 at six
+substeps: with cached friction the eight holding cases peak at 1.9e-10 m/s, travel at most
+3.0e-6 m over three seconds, and no brake slides. With friction cleared each substep a brake
+slides in three of eight and the hull travels at most 9.5 mm, peaking at 0.079 m/s: inside a
+station pitch (0.264 m), the witness's expectation. The fixture's box, four points, travels up to
+52 mm in that arm; a sphere, one point, held to 1.2e-9 m/s, and world-contact admission now
+refuses it. The 16 overload cases slide and move downhill at least 10.8 m. Relax-only friction
+fails the holding travel invariant even with final speed held.
 
 **Contact cost.** Run the ignored
 `headless_test::track_scorecard::constrained_belt_relax_cost_with_two_workers` test alone with
@@ -168,15 +180,15 @@ a loaded piece.
 
 **Rest.** A tank at rest sleeps with its pile through Avian's island sleep, whatever carries it.
 The sampled support goes through the non-waking force call, so no force resets the rest timer,
-and a sleeping tank runs no belt pass (`track::sim::NotResting`): its contacts keep the last
-pass's points, and a fixed construction under it keeps that pass's reaction in its load reading
-(`contact_transfer`, IMPLICIT CONTACTS). Avian's rest test reads motion only, and a body that
-starts from rest under an acceleration below `SleepThreshold`'s 0.15 m/s over `TimeToSleep`'s
-0.5 s, 0.3 m/s² (DERIVED), would sleep before reaching the threshold. Each pass judges what motion
-cannot show (`track::sim::apply_track_forces`), and one that finds the tank not at rest zeroes
-its timer (`track::sim::commit_drivetrains`): drive demand, a belt its brake does not hold, a brake meeting a
-stop beyond its capacity, every gripping patch at or past its budget, or a sampled support whose
-body is not static. A tank creeping past its grip limit keeps creeping:
+and Read skips a sleeping tank: its contacts keep the last pass's points. Construction under it
+keeps no reaction: a body asleep leaves the solver, and standing matter is asked only by a
+settled pass. Avian's rest test reads motion only, and a body that starts from rest under an
+acceleration below `SleepThreshold`'s 0.15 m/s over `TimeToSleep`'s 0.5 s, 0.3 m/s² (DERIVED),
+would sleep before reaching the threshold. Each pass judges at Settle what motion cannot show,
+the drivetrain adds its own verdict (`track::contact::BeltHold`), and Close zeroes the timer of a
+tank either finds not at rest (`track::contact`): drive demand, a belt its brake does not hold, a
+brake meeting a stop beyond its capacity, every gripping patch at or past its budget, or a
+sampled support whose body is not static. A tank creeping past its grip limit keeps creeping:
 `contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance` judges the
 slope limits under production rest, mud at 17.0° against its 15.5° limit among them. A tank
 never rests on a support that can move by itself, another tank's hull among them, an admitted
@@ -184,20 +196,21 @@ limit: Avian links bodies into an island only through solver contacts and joints
 (`dynamics/solver/islands`), the sampled support is neither, so that support's motion would wake
 nothing it carries, and a joint per tank and support, which would carry the link, was rejected
 on cost. The drivetrain is no part of the rest: a sleeping tank's hull and contacts stand still, but
-its transmission steps each tick on its last pass's belt loads with the belts at rest
-(`track::sim::wake_driven_tanks`). A step that holds both belts and slides no brake is staged and
-commits once after the physics substeps, even after a late island wake
-(`track::sim::commit_drivetrains`), so a
-repaired engine spools up under the resting hull; any other step is discarded and wakes the tank,
-whose full pass runs that tick from the same state, as does a tank whose island another body's wake
-reaches: a drivetrain runs one substep sequence per tick. Drive demand (a pedal, a steer, or a belt
+its transmission steps each tick on its last pass's belt load (`track::contact::Traction`) with
+the belts at rest (`track::sim::wake_driven_tanks`). A step that holds both belts and slides no
+brake is staged and commits once after the physics substeps, even after a late island wake
+(`track::sim::commit_drivetrains`), so a repaired engine spools up under the resting hull; any
+other step is discarded and wakes the tank, whose pass runs that step from the same state. A tank
+whose island another body's wake reaches inside a step is read late, at Settle, and has its pass
+in that step too: a drivetrain runs one substep sequence per tick. Drive demand (a pedal, a steer, or a belt
 still coasting) wakes the tank before any trial: under a pedal the lever holds a belt only against
 rollback, a sign test on contact jitter that frozen loads cannot answer, and an awake twin's belts
 crept from the first tick of full throttle (MEASURED once), so its full pass moves it within its
 tick. An emptied engine may wake the tank: its clutch springs in and the crank can slide the
-parked brakes (MEASURED on the repair fixture: the clutch went in and both belts slid). A support that goes, is disabled, turns sensor or changes wakes it as
-it wakes a sleeping piece (`debris`), through the colliders its last pass sampled
-(`track::sim::SampledSupports`). A round's impulse and the tank's own shot wake it through the
+parked brakes (MEASURED on the repair fixture: the clutch went in and both belts slid). A
+support that goes, is disabled, turns sensor or changes wakes it as it wakes a sleeping piece
+(`debris`), through the colliders its last pass bore on
+(`track::contact::Rest::support_changed`). A round's impulse and the tank's own shot wake it through the
 waking impulse; a moving body or a falling piece wakes it through the island wake.
 
 **One law.** `k'` and `c'` per metre of belt are the spring channel's calibration
@@ -282,8 +295,8 @@ Known differences between the channels, none tuned:
   which is rigid (`forces::LinkRise`). It is an intrusion proxy, how far that matter stands inside
   the rest face along the link's hull-local outward normal, not a measured displacement of the shoe:
   past the bump travel the full-width stop still bears that matter, and the band still reaches up to
-  it. The hook reads the nearest link's from the last driving pass (`sim::TrackRise`: stale only in
-  the step that wakes its tank, and a moving body's candidate contact wakes a resting tank before
+  it. The hook reads the nearest link's from the tank's last read (`sim::TrackRise`, written at
+  Read before the narrow phase: stale only in the step that wakes its tank, and a moving body's candidate contact wakes a resting tank before
   the band can erase it), and the construction sweep's witnesses admit by the same rule. Sleep
   never changes what the band admits: a resting belt bearing a moving body whole would restore the
   surface the belt has vacated, and would pinch a compound body under both shoe edges. Matter at a
@@ -306,11 +319,9 @@ Known differences between the channels, none tuned:
   fixture hull). What remains:
   - *Breakaway per search.* Decide each static row's breakaway once per interval from the
     complete totals after the biased pass, kinetic through relaxation; the second exit only caps.
-  - *One builder of the transmission input.* `DriveTick::contact_only` builds its input without
-    the slew, the authority mask or the tick `dt` that `drivetrain_tick` applies. It runs when
-    physics steps with no driving pass before it; the driving systems wait for `AppState::Playing`
-    and physics does not, so a server still loading can hand it live axes (DERIVED from the
-    schedules, not reproduced). Build both through one function.
+  - *One builder of the transmission input.* The game's drivetrain (`sim::drivetrain_tick`) and
+    the track sandbox's rig (`track_sandbox::belt::open_drivetrain`) each build theirs on the
+    step's settled load. Build both through one function.
   - *One normal per convex pair* (#378). A slice still meets matter beside the shoe with its pair's
     one normal, and a hull-fixed face, the sprocket's and idler's wraps, records no rise: there a
     slice bears matter under its edge as the stop does, and the exposed-face admission alone keeps
