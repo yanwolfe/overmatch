@@ -2464,10 +2464,9 @@ fn a_released_part_lands_and_crumbles_into_bodies() {
     );
 }
 
-/// EVERY LAW THAT READS A STEP'S CONTACTS SEES THE BODIES THAT MADE THEM (the game's environment
-/// destruction, game state only), on the authority's shipped plugins and real Avian contacts: a
-/// loose group struck in the step that takes its partner below the play-area floor lands against
-/// that partner, which retires after the landing. The landing law relies on it: it reads each
+/// A LOOSE GROUP STRUCK IN THE STEP THAT TAKES ITS PARTNER BELOW THE PLAY-AREA FLOOR LANDS AGAINST
+/// THAT PARTNER, WHICH RETIRES AFTER THE LANDING (the game's environment destruction, game state
+/// only), on the authority's shipped plugins and real Avian contacts. The landing law reads each
 /// struck patch's far collider (`crumble::Contacts::other`) and holds a missing one a bug. A
 /// mutant that retires before [`LandingSet`] panics there; one that never retires keeps the
 /// partner. Fixture data: the speeds, the placement, the factor over the rest speed.
@@ -2478,8 +2477,10 @@ fn a_group_struck_by_one_crossing_the_floor_lands_before_that_one_retires() {
     /// The struck group closes on it at this many of its own rest speeds.
     const OVER_REST: f32 = 8.0;
     let kind = column_construction();
-    let (mut app, _) = composed_kind(false, &kind);
+    let (mut app, placed) = composed_kind(false, &kind);
     crate::debris::crumble::sim_plugin(&mut app);
+    // The groups are the placed construction's own.
+    let construction = app.world().get::<Breakage>(placed).unwrap().construction;
     app.update(); // Bevy's first update has zero delta: no step.
     let floor = (app.world().resource::<crate::map::MapManifest>())
         .play_area
@@ -2514,7 +2515,7 @@ fn a_group_struck_by_one_crossing_the_floor_lands_before_that_one_retires() {
         let mut commands = Commands::new(&mut queue, world);
         for c in [crossing, struck] {
             let launch = launch(&kind, &live.structure, &[c], &[]);
-            spawn_piece(&mut commands, &kind, (3, root), &[c], launch);
+            spawn_piece(&mut commands, &kind, (construction, root), &[c], launch);
         }
         queue.apply(world);
     }
@@ -2540,7 +2541,7 @@ fn a_group_struck_by_one_crossing_the_floor_lands_before_that_one_retires() {
     let pair = [crossing_body, struck_body];
     assert!(
         (app.world().resource::<ContactTransfers>())
-            .solver_groups()
+            .groups()
             .flatten()
             .any(|point| {
                 ([point.reference, point.other] == pair || [point.other, point.reference] == pair)
