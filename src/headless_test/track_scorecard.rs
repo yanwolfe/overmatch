@@ -449,6 +449,39 @@ impl Bed {
         }
     }
 
+    /// Avian's rest verdict on the tank, its belts stopped: asleep, or awake with the motion its
+    /// sleep test reads as rest. A sleeping body's retained velocities are resume state, not
+    /// motion.
+    fn at_rest(&self) -> bool {
+        let world = self.app.world();
+        let belts = world
+            .get::<crate::track::sim::TrackDrive>(self.tank)
+            .expect("a driving tank carries its belts");
+        if belts.sides.iter().any(|s| s.speed != 0.0) {
+            return false;
+        }
+        if world.get::<Sleeping>(self.tank).is_some() {
+            return true;
+        }
+        let hull = self.hull();
+        crate::avian_ext::rest_test::at_rest(
+            &avian3d::dynamics::solver::solver_body::SolverBody {
+                linear_velocity: hull.velocity,
+                angular_velocity: hull.angular,
+                ..avian3d::dynamics::solver::solver_body::SolverBody::DUMMY
+            },
+            world
+                .get::<SleepThreshold>(self.tank)
+                .expect("a dynamic tank carries its sleep threshold"),
+            world.resource::<PhysicsLengthUnit>().0,
+            *world.get::<ComputedMass>(self.tank).expect("tank mass"),
+            *world
+                .get::<ComputedAngularInertia>(self.tank)
+                .expect("tank inertia"),
+            Rotation(hull.rotation),
+        )
+    }
+
     fn mass(&self) -> f32 {
         self.app
             .world()
@@ -1740,7 +1773,9 @@ fn pile_under_sides(bed: &mut Bed, sides: &[Side]) -> f32 {
     PIECE.y + 0.002
 }
 
-/// Parked 4 s on pieces: the row's parked measures, and the work over those ticks.
+/// Parked 4 s on pieces: the row's parked measures, and the work over those ticks. The reaction
+/// ratio is a static force balance, so it is read only on the ticks the hull is at rest
+/// ([`Bed::at_rest`]); a hull that never rests reads none, and its row is not symmetric.
 fn park_on_pieces(
     bed: &mut Bed,
     begin_y: f32,
@@ -1749,6 +1784,7 @@ fn park_on_pieces(
     let (mut ys, mut vys, mut sinks, mut ratios) = (vec![], vec![], vec![], vec![]);
     let mut tank_support = vec![];
     let mut park_piece_speed = 0.0_f32;
+    let mut rest_ticks = 0;
     // A sleeping island builds no contacts, so the reader would find a resting tank held up by
     // nothing. Sleep is a solver economy: the tank's island stays awake for this reading.
     bed.app
@@ -1772,9 +1808,12 @@ fn park_on_pieces(
             .map(|f| f.force.y)
             .sum();
         tank_support.push(from_pieces);
-        let pressed = bed.world_support_on_pieces() - bed.awake_piece_weight();
-        if from_pieces > 0.0 {
-            ratios.push(pressed / from_pieces);
+        if bed.at_rest() {
+            rest_ticks += 1;
+            let pressed = bed.world_support_on_pieces() - bed.awake_piece_weight();
+            if from_pieces > 0.0 {
+                ratios.push(pressed / from_pieces);
+            }
         }
         accumulate_work(bed, work);
     }
@@ -1796,6 +1835,7 @@ fn park_on_pieces(
             "support_from_pieces_share_of_weight",
             f(support / bed.weight()),
         ),
+        ("rest_ticks", json!(rest_ticks)),
         ("reaction_ratio", f(ratio)),
         ("reaction_ratio_rms", f(ratio_rms)),
         ("reaction_symmetric", json!(symmetric)),
@@ -1895,7 +1935,9 @@ fn rubble(card: &mut Card, work_rows: &mut Vec<Row>) {
              ground. Sink is the rest-pose belt bottom's depth inside pieces. The reaction ratio \
              is (world support on the awake pieces − their weight) / (the pieces' support on the \
              hull): 1 when every piece under load takes the equal and opposite reaction, 0 when \
-             the pieces hold the tank up unloaded. The tank is held awake while parked \
+             the pieces hold the tank up unloaded. It is a static balance, read only on the \
+             rest_ticks the hull is at rest (Avian's rest test, belts stopped); a hull that \
+             never rests reads none and fails the line. The tank is held awake while parked \
              (Avian's `SleepingDisabled`), so its island's contacts are solved and read. The \
              reader's control, the settling pile's world support over its awake weight: \
              {control:.4} (RMS {control_rms:.4}), 1 when the reader is right."

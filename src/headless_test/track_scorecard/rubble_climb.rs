@@ -1240,34 +1240,6 @@ fn hold_arrival_brakes(
     }
 }
 
-/// Sleeping is Avian's rest verdict; its retained velocities are resume state, not motion.
-fn at_rest(bed: &Bed) -> bool {
-    let world = bed.app.world();
-    let belts = world
-        .get::<crate::track::sim::TrackDrive>(bed.tank)
-        .unwrap();
-    if belts.sides.iter().any(|s| s.speed != 0.0) {
-        return false;
-    }
-    if world.get::<Sleeping>(bed.tank).is_some() {
-        return true;
-    }
-    let threshold = world.get::<SleepThreshold>(bed.tank).unwrap();
-    let hull = bed.hull();
-    crate::avian_ext::rest_test::at_rest(
-        &avian3d::dynamics::solver::solver_body::SolverBody {
-            linear_velocity: hull.velocity,
-            angular_velocity: hull.angular,
-            ..avian3d::dynamics::solver::solver_body::SolverBody::DUMMY
-        },
-        threshold,
-        world.resource::<PhysicsLengthUnit>().0,
-        *world.get::<ComputedMass>(bed.tank).unwrap(),
-        *world.get::<ComputedAngularInertia>(bed.tank).unwrap(),
-        Rotation(hull.rotation),
-    )
-}
-
 /// The tank on `heap`, driven at full throttle from the given approach in m until its hull origin
 /// passes the heap's middle, then braked to a stop; or on flat ground for `None`. Returns the bed
 /// and the arrival's record.
@@ -1308,12 +1280,12 @@ pub(super) fn park_arrival(heap: Option<(Heap, f32)>, label: &str) -> (Bed, Valu
                 .insert(ArrivalBrakes);
             let mut braked = 0;
             // Fixture watchdog: refusal is visible if this arrival never reaches rest.
-            while !at_rest(&bed) && braked < 30 * TICKS {
+            while !bed.at_rest() && braked < 30 * TICKS {
                 bed.tick(0.0, 0.0);
                 braked += 1;
             }
             assert!(
-                at_rest(&bed),
+                bed.at_rest(),
                 "{label}: arrival did not rest under service brakes"
             );
             bed.app
@@ -1338,13 +1310,13 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str, tag: &str) {
     // Flat starts settled; every heap arrival has already reached its first resting tick.
     // Fixture watchdog for the flat bed's initial settling as well.
     for _ in 0..30 * TICKS {
-        if at_rest(&bed) {
+        if bed.at_rest() {
             break;
         }
         bed.tick(0.0, 0.0);
     }
     assert!(
-        at_rest(&bed),
+        bed.at_rest(),
         "{label}: park measurement requires a resting start"
     );
     let begin = bed.hull().position;
