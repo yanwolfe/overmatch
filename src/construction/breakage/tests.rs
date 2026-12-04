@@ -2333,7 +2333,7 @@ fn casing_loads_count_each_joule_once_and_carry_their_ejection_momentum() {
 
 /// ASSUMED geometry fixture selected by class: three neighbours in one element, a chain joined by
 /// two seams, the ends not touching. The data supplies every hull and mass.
-fn landing_slab() -> (Arc<ConstructionKind>, Vec<usize>) {
+fn landing_slab() -> (Arc<ConstructionKind>, ChunkGroup) {
     let mut kind = (*shipped_house()).clone();
     let structure = kind.layout.structure(&kind.asset);
     let joined = |a: usize, b: usize| {
@@ -2375,13 +2375,13 @@ fn landing_slab() -> (Arc<ConstructionKind>, Vec<usize>) {
         kind.layout.checked_structure(&kind.asset).unwrap(),
     ));
     kind.equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&kind.structure));
-    (Arc::new(kind), group)
+    (Arc::new(kind), ChunkGroup::new(group))
 }
 
 /// [`landing_slab`]'s group released tilted, its lowest corner 3 m over flat ground (fixture
 /// placement), and run 3 s on the shipped sim with the crumble mounted: the group, the live pieces
 /// then and the record.
-fn drop_slab() -> (Vec<usize>, Vec<Piece>, Record) {
+fn drop_slab() -> (ChunkGroup, Vec<Piece>, Record) {
     let (mut app, construction) = composed_kind(false, &geometry_fixture(&shipped_house()));
     crate::debris::crumble::sim_plugin(&mut app);
     app.insert_resource(Gravity(Vec3::NEG_Y * crate::physical_laws::gravity_mps2()));
@@ -2456,7 +2456,7 @@ fn a_released_part_lands_and_crumbles_into_bodies() {
         .map(|&c| usize::from(c))
         .collect();
     owned.sort_unstable();
-    assert_eq!(owned, group, "the bodies partition the released part");
+    assert_eq!(owned, *group, "the bodies partition the released part");
     assert!(pieces.len() > 1, "the landing split the part");
     assert!(
         !(record.entries.iter()).any(|entry| matches!(entry.event, Event::Dust(_))),
@@ -2588,6 +2588,7 @@ fn split_children_inherit_the_parents_rigid_momentum() {
     let angular = inertia * spin;
     let children = [group[..1].to_vec(), group[1..].to_vec()]
         .into_iter()
+        .map(ChunkGroup::new)
         .map(|part| {
             let child = live.group(&part);
             (part, child)
@@ -3335,6 +3336,7 @@ fn geometry_fixture(kind: &Arc<ConstructionKind>) -> Arc<ConstructionKind> {
 /// standing and gravity on (fixture 9.81 m/s²): the app, and the body the launch expects, as mass,
 /// inertia and centre about the collider frame.
 fn freed_in_place(group: &[usize], offset: Vec3) -> (App, (f32, Mat3, Vec3)) {
+    let group = &ChunkGroup::new(group.to_vec());
     let kind = geometry_fixture(&shipped_house());
     let (mut app, root) = composed_kind(false, &kind);
     app.insert_resource(Gravity(Vec3::NEG_Y * 9.81));
@@ -3371,7 +3373,7 @@ fn freed_in_place(group: &[usize], offset: Vec3) -> (App, (f32, Mat3, Vec3)) {
         &mut commands,
         Departure {
             kind,
-            group: group.to_vec(),
+            group: group.clone(),
             root: Transform::from_translation(offset),
             live: piece_live,
             tick: 0,
@@ -3764,7 +3766,7 @@ fn field_geometry_is_independent_of_workers_and_owner_iteration() {
 fn a_jointless_owner_still_wears_keeps_holes_and_launches() {
     // Fixture: the middle cube of a column, transferred alone with a quarter-volume deposit.
     let kind = column_construction();
-    let mut live = Live::new(&kind).group(&[1]);
+    let mut live = Live::new(&kind).group(&ChunkGroup::new(vec![1]));
     let pool = live.state.pool[1];
     let load = Load {
         chunk: 1,
@@ -3793,7 +3795,7 @@ fn a_jointless_owner_still_wears_keeps_holes_and_launches() {
     assert_eq!(live.holes[1], vec![hole]);
     assert!(changes.events.contains(&Event::Hole(1, hole)));
     assert_eq!(live.state.fate[1], Fate::Fallen);
-    assert_eq!(changes.groups, vec![(vec![1], vec![load])]);
+    assert_eq!(changes.groups, vec![(ChunkGroup::new(vec![1]), vec![load])]);
     assert!(changes.failures.is_empty());
     assert_eq!(changes.solves, 0);
 }
@@ -3819,7 +3821,7 @@ fn owner_laws_and_prepared_groups_do_not_depend_on_worker_assignment() {
                     _ => Some(vec![1_u16]),
                 };
                 if let Some(owned) = &owned {
-                    let group: Vec<_> = owned.iter().map(|&c| usize::from(c)).collect();
+                    let group = ChunkGroup::new(owned.iter().map(|&c| usize::from(c)).collect());
                     breakage.live = breakage.live.group(&group);
                 }
                 // Fixture separated partitions exercise launches and splits without a strength calibration.
@@ -3968,7 +3970,7 @@ fn split_preparation_keeps_child_order_and_state_across_workers() {
     let kind = column_construction();
     let mut breakage = Breakage::new(kind, 7);
     breakage.live.state.pool[2] /= 2.0;
-    let groups = [vec![2], vec![0, 1]];
+    let groups = [vec![2], vec![0, 1]].map(ChunkGroup::new);
     let split = PendingSplit {
         children: groups
             .iter()
@@ -4248,7 +4250,12 @@ fn released_owners_share_one_openings_work_and_each_load_has_one_owner() {
         capacity: material.seam.tensile,
         work,
     }];
-    let groups = departure_loads(&structure, vec![vec![0], vec![1]], &loads, &failures);
+    let groups = departure_loads(
+        &structure,
+        vec![ChunkGroup::new(vec![0]), ChunkGroup::new(vec![1])],
+        &loads,
+        &failures,
+    );
     assert_eq!(
         groups.iter().map(|(_, loads)| loads.len()).sum::<usize>(),
         loads.len()
@@ -4399,7 +4406,7 @@ fn a_freed_block_leaves_at_rest_with_its_occupied_mass() {
     let mut owner = app.world_mut().get_mut::<Breakage>(root).unwrap();
     let mut record = Record::default();
     // Fixture: the upper pair leaves.
-    let group = vec![1, 2];
+    let group = ChunkGroup::new(vec![1, 2]);
     let expected_mass: f32 = group.iter().map(|&c| kind.hulls.occupied(c).1.mass).sum();
     let cut = bounded::cut(&mut owner, &group, 7, &mut record.entries);
     let departures = bounded::depart(
@@ -4660,7 +4667,7 @@ fn departure_and_split_preserve_each_chunks_collider_contract() {
             |_: On<Insert<Collider>>, mut insertions: ResMut<ShapeInsertions>| insertions.0 += 1,
         );
         // Fixture: the upper two members leave together, then split into individual bodies.
-        let group = vec![1, 2];
+        let group = ChunkGroup::new(vec![1, 2]);
         let mut query = SystemState::<ChunkChildren>::new(app.world_mut());
         let ReusableColliders::Standing(standing) = reusable_colliders(
             app.world().get::<Children>(root),
@@ -4731,6 +4738,7 @@ fn departure_and_split_preserve_each_chunks_collider_contract() {
             let body = app.world().get::<Breakage>(parent).unwrap();
             [vec![1], vec![2]]
                 .into_iter()
+                .map(ChunkGroup::new)
                 .map(|g| {
                     let live = body.live.group(&g);
                     (g, live)
@@ -4809,7 +4817,12 @@ fn a_cut_frees_unsupported_matter_without_building_standing_colliders() {
     let mut record = Record::default();
     let departures = {
         let mut owner = app.world_mut().get_mut::<Breakage>(root).unwrap();
-        let cut = bounded::cut(&mut owner, &[1], 7, &mut record.entries);
+        let cut = bounded::cut(
+            &mut owner,
+            &ChunkGroup::new(vec![1]),
+            7,
+            &mut record.entries,
+        );
         bounded::depart(
             &owner,
             Transform::IDENTITY,

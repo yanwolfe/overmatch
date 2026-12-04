@@ -1891,7 +1891,7 @@ fn a_landing_with_no_energy_parts_a_rest_and_cracks_no_bond() {
         &structure,
         &State::new(&structure),
         &design,
-        &[0, 1, 2],
+        &ChunkGroup::new(vec![0, 1, 2]),
         &[touch(0, Vec3::NEG_X * 1e6), touch(2, Vec3::X * 1e6)],
         0.0,
     );

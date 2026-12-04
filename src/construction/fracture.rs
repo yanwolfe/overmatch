@@ -776,11 +776,7 @@ impl State {
     }
 
     /// Ownership narrows traversal without renumbering the construction's ledger addresses.
-    pub fn retain_group(&mut self, group: &[usize]) {
-        assert!(
-            !group.is_empty() && group.windows(2).all(|w| w[0] < w[1]),
-            "an owned group is nonempty and strictly ordered"
-        );
+    pub fn retain_group(&mut self, group: &ChunkGroup) {
         assert!(
             group.iter().all(|c| self.members.binary_search(c).is_ok()),
             "a split can retain only chunks its parent owns"
@@ -1125,11 +1121,59 @@ pub(crate) fn crack(structure: &Structure, state: &mut State, loads: &[Load]) ->
     cracked
 }
 
+/// A group of a construction's chunks, by law index: nonempty and strictly ascending, the order
+/// its readers' binary searches and ordered walks rely on ([`State::retain_group`],
+/// `crumble::fragments`, `bounded::cut`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChunkGroup(Vec<usize>);
+
+impl ChunkGroup {
+    /// Every producer ([`loose_groups`], `crumble::fragments`, a plug's ordered walk) emits its
+    /// chunks ascending and none empty, so another list is a bug.
+    pub(crate) fn new(chunks: Vec<usize>) -> Self {
+        assert!(
+            !chunks.is_empty() && chunks.windows(2).all(|pair| pair[0] < pair[1]),
+            "a chunk group's producers emit it nonempty and strictly ascending"
+        );
+        Self(chunks)
+    }
+}
+
+impl std::ops::Deref for ChunkGroup {
+    type Target = [usize];
+    fn deref(&self) -> &[usize] {
+        &self.0
+    }
+}
+
+impl IntoIterator for ChunkGroup {
+    type Item = usize;
+    type IntoIter = std::vec::IntoIter<usize>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a ChunkGroup {
+    type Item = &'a usize;
+    type IntoIter = std::slice::Iter<'a, usize>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+#[cfg(test)]
+impl PartialEq<Vec<usize>> for ChunkGroup {
+    fn eq(&self, chunks: &Vec<usize>) -> bool {
+        self.0 == *chunks
+    }
+}
+
 /// The groups of standing chunks with no path of cohesive or closed contact joints to a ground
-/// anchor or a buried chunk, each a list of chunk indices, ascending, the groups ordered by their first chunk. Reads
-/// the joint graph and the burial only: no float enters, so every peer that holds the same fates
-/// and cracks finds the same groups.
-pub(crate) fn loose_groups(structure: &Structure, state: &State) -> Vec<Vec<usize>> {
+/// anchor or a buried chunk, ordered by their first chunk. Reads the joint graph and the burial
+/// only: no float enters, so every peer that holds the same fates and cracks finds the same
+/// groups.
+pub(crate) fn loose_groups(structure: &Structure, state: &State) -> Vec<ChunkGroup> {
     let count = structure.chunks.len();
     let grounded = |c: usize| {
         structure.chunks[c].buried
@@ -1172,7 +1216,7 @@ pub(crate) fn loose_groups(structure: &Structure, state: &State) -> Vec<Vec<usiz
     let mut groups = Vec::new();
     for &chunk in &state.members {
         if !seen[chunk] && state.standing(chunk) {
-            groups.push(flood(vec![chunk], &mut seen));
+            groups.push(ChunkGroup::new(flood(vec![chunk], &mut seen)));
         }
     }
     groups
@@ -1333,7 +1377,7 @@ fn fractured(structure: &Structure, state: &mut State, loads: &[Load], struck: &
 }
 
 /// Every loose group falls: its chunks' fate becomes [`Fate::Fallen`]. Returns the groups.
-pub(crate) fn fall(structure: &Structure, state: &mut State) -> Vec<Vec<usize>> {
+pub(crate) fn fall(structure: &Structure, state: &mut State) -> Vec<ChunkGroup> {
     let groups = loose_groups(structure, state);
     for &chunk in groups.iter().flatten() {
         state.fate[chunk] = Fate::Fallen;

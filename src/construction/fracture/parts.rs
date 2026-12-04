@@ -25,7 +25,7 @@ use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
 use std::collections::BTreeMap;
 
 use super::bondsolve::{Edge, Node, Wrench, accelerating_frame, joint_edge};
-use super::{Cause, Failure, Load, Side, State, Structure};
+use super::{Cause, ChunkGroup, Failure, Load, Side, State, Structure};
 
 mod kernel;
 pub(crate) use kernel::Kernel;
@@ -1192,7 +1192,7 @@ pub(crate) struct Assessment {
     pub(crate) kernels: std::sync::Arc<Vec<Kernel>>,
     /// Chunks removed since the last hole solve: their neighbours' parts await it.
     removed: Vec<usize>,
-    pub(crate) support: Vec<Vec<usize>>,
+    pub(crate) support: Vec<ChunkGroup>,
     /// Scalar operations of the last tick's factorization and solves, a DERIVED count.
     pub(crate) work: u64,
 }

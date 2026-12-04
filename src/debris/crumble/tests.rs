@@ -26,7 +26,7 @@ fn collider(c: usize) -> Entity {
 struct Part {
     structure: Structure,
     state: State,
-    group: Vec<usize>,
+    group: ChunkGroup,
     low: Vec<f32>,
     kernels: std::sync::Arc<Vec<Kernel>>,
 }
@@ -42,9 +42,11 @@ fn released_part() -> Part {
     let element = (0..layout.elements.len())
         .max_by_key(|&e| structure.joints.iter().filter(|j| internal(e, j)).count())
         .expect("the house has elements");
-    let group: Vec<usize> = (0..structure.chunks.len())
-        .filter(|&c| layout.element_of[c] as usize == element && !structure.chunks[c].buried)
-        .collect();
+    let group = ChunkGroup::new(
+        (0..structure.chunks.len())
+            .filter(|&c| layout.element_of[c] as usize == element && !structure.chunks[c].buried)
+            .collect(),
+    );
     let mut state = breakage.live.state.clone();
     state.retain_group(&group);
     for (j, joint) in structure.joints.iter().enumerate() {

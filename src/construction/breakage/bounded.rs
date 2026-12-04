@@ -655,15 +655,15 @@ fn bound(p: &mut BoundContacts, pool: &TaskPool) {
     assert!(gives.next().is_none(), "every unit is one push of a block");
 }
 
-/// `plug` (ordered) parted from `breakage`'s standing matter: the joints on its boundary
-/// separate, and it and whatever it alone held up are fallen. Returns the fragments they leave
-/// as. Internal joints stay, so a plug leaves as the pieces its own bonds make.
+/// `plug` parted from `breakage`'s standing matter: the joints on its boundary separate, and it
+/// and whatever it alone held up are fallen. Returns the fragments they leave as. Internal joints
+/// stay, so a plug leaves as the pieces its own bonds make.
 pub(super) fn cut(
     breakage: &mut Breakage,
-    plug: &[usize],
+    plug: &ChunkGroup,
     tick: u32,
     entries: &mut Vec<Entry>,
-) -> Vec<Vec<usize>> {
+) -> Vec<ChunkGroup> {
     let kind = &breakage.kind;
     let live = &mut breakage.live;
     let inside = |c: usize| plug.binary_search(&c).is_ok();
@@ -707,7 +707,7 @@ pub(super) fn cut(
 pub(super) fn depart(
     breakage: &Breakage,
     pose: Transform,
-    fragments: Vec<Vec<usize>>,
+    fragments: Vec<ChunkGroup>,
     tick: u32,
     reusable: &ReusableColliders,
 ) -> Vec<PreparedDeparture> {
@@ -849,16 +849,15 @@ fn release(mut p: Release) {
             // leave, in the cut.
             let work = &mut owner.bypass_change_detection().live.work;
             let (rows, leaving) = settle(work, press, bounds, movers);
-            // Another law may have freed a cell first.
+            // Another law may have freed a cell first. The set walks ascending; no cell left
+            // standing is no plug.
             let plug: Vec<usize> = (leaving.into_iter())
                 .filter(|&c| owner.live.state.standing(c))
                 .collect();
+            let plug = (!plug.is_empty()).then(|| ChunkGroup::new(plug));
             let mut entries = Vec::new();
-            let fragments = if plug.is_empty() {
-                Vec::new()
-            } else {
-                cut(owner, &plug, tick, &mut entries)
-            };
+            let fragments =
+                (plug.as_ref()).map_or_else(Vec::new, |plug| cut(owner, plug, tick, &mut entries));
             (rows, plug, fragments, entries)
         },
     );
@@ -866,9 +865,9 @@ fn release(mut p: Release) {
         owners.into_iter().zip(settled)
     {
         p.account.blocks.extend(rows);
-        if plug.is_empty() {
+        let Some(plug) = plug else {
             continue; // Nothing parted.
-        }
+        };
         p.record.entries.extend(entries);
         let pose = owner.physics_frame((position, rotation));
         // A construction without children has no chunk collider to rehome.

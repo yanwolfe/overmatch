@@ -89,7 +89,8 @@ use serde::{Deserialize, Serialize};
 
 use super::attachments::Attachments;
 use super::fracture::{
-    self, Blast, Block, Bond, Chunk, Fate, Joint, Load, Material, Origin, Side, State, Structure,
+    self, Blast, Block, Bond, Chunk, ChunkGroup, Fate, Joint, Load, Material, Origin, Side, State,
+    Structure,
 };
 use super::schema::{self, ConstructionAsset};
 use super::{ConstructionKind, Element};
@@ -629,7 +630,7 @@ impl Live {
     }
 
     /// State for one owned group, retaining the data and wear it had before separation.
-    fn group(&self, group: &[usize]) -> Self {
+    fn group(&self, group: &ChunkGroup) -> Self {
         let mut child = Self {
             structure: self.structure.clone(),
             state: self.state.clone(),
@@ -2090,7 +2091,7 @@ fn open_ends(block: &Block, from: Vec3, to: Vec3) -> (Vec3, Vec3) {
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Changes {
     pub(crate) events: Vec<Event>,
-    pub(crate) groups: Vec<(Vec<usize>, Vec<Load>)>,
+    pub(crate) groups: Vec<(ChunkGroup, Vec<Load>)>,
     pub(crate) failures: Vec<fracture::Failure>,
     pub(crate) solves: usize,
 }
@@ -2200,10 +2201,10 @@ pub(crate) fn run_laws(
 /// copied onto unrelated groups, and no opening is charged twice.
 fn departure_loads(
     structure: &Structure,
-    groups: Vec<Vec<usize>>,
+    groups: Vec<ChunkGroup>,
     loads: &[Load],
     failures: &[fracture::Failure],
-) -> Vec<(Vec<usize>, Vec<Load>)> {
+) -> Vec<(ChunkGroup, Vec<Load>)> {
     let owner: HashMap<_, _> = groups
         .iter()
         .enumerate()
@@ -2388,7 +2389,7 @@ struct Departure {
     kind: Arc<ConstructionKind>,
     construction: u16,
     root: Transform,
-    group: Vec<usize>,
+    group: ChunkGroup,
     launch: Launch,
 }
 
@@ -2707,14 +2708,15 @@ fn spawn_piece(
     group: &[usize],
     launch: Launch,
 ) {
-    let live = Live::new(kind).group(group);
+    let group = ChunkGroup::new(group.to_vec());
+    let live = Live::new(kind).group(&group);
     spawn_group(
         commands,
         Departure {
             kind: kind.clone(),
             construction,
             root,
-            group: group.to_vec(),
+            group,
             launch,
             live,
             tick: 0,
@@ -2866,7 +2868,7 @@ pub(crate) struct RetirePiece {
 /// the law stage finishes. `split_groups` spawns them at `tick` with the parent's rigid motion.
 #[derive(Component)]
 pub(crate) struct PendingSplit {
-    children: Vec<(Vec<usize>, Live)>,
+    children: Vec<(ChunkGroup, Live)>,
     tick: u32,
 }
 
@@ -2874,7 +2876,7 @@ impl PendingSplit {
     /// A crumble's split of moving group `breakage` into `groups` at `tick`
     /// ([`crate::debris::crumble`]), which partition it: each keeps its share of the parent's
     /// state.
-    pub(crate) fn of(breakage: &Breakage, groups: Vec<Vec<usize>>, tick: u32) -> Self {
+    pub(crate) fn of(breakage: &Breakage, groups: Vec<ChunkGroup>, tick: u32) -> Self {
         let children = groups
             .into_iter()
             .map(|group| {

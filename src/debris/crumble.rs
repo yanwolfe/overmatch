@@ -28,7 +28,9 @@ use bevy::prelude::*;
 use crate::construction::Element;
 use crate::construction::breakage::{Breakage, ChunkCollider, PendingSplit, Piece};
 use crate::construction::fracture::parts::{Assessment, Kernel};
-use crate::construction::fracture::{Cause, Failure, Load, Origin, Side, State, Structure};
+use crate::construction::fracture::{
+    Cause, ChunkGroup, Failure, Load, Origin, Side, State, Structure,
+};
 use crate::contact_law::{Contactor, peak_force};
 use crate::contact_transfer::ContactTransfers;
 use crate::cost::stages::{Detail, Stage, Stages, Work};
@@ -52,9 +54,8 @@ pub(crate) struct Crumble {
     pub(crate) separated: Vec<usize>,
     /// The cracks' fracture work, J: never more than the landing's `energy` ([`crumble`]).
     pub(crate) spent: f32,
-    /// What stays connected over the joints that did not part, each ascending, ordered by its
-    /// first chunk.
-    pub(crate) fragments: Vec<Vec<usize>>,
+    /// What stays connected over the joints that did not part, ordered by first chunk.
+    pub(crate) fragments: Vec<ChunkGroup>,
     /// Scalar operations of its passes, the part graph's and each kernel's factors and solves, a
     /// DERIVED count.
     pub(crate) work: u64,
@@ -114,15 +115,14 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
     i
 }
 
-/// What stays connected of `group` (ascending) over its joints `state` has not parted, each
-/// ascending, ordered by its first chunk. Each joint is read once, from its first chunk's incident
-/// joints; a component's root is its least index whatever order its joints join in, so the result
-/// does not depend on that order.
-pub(crate) fn fragments(structure: &Structure, state: &State, group: &[usize]) -> Vec<Vec<usize>> {
-    assert!(
-        group.windows(2).all(|pair| pair[0] < pair[1]),
-        "loose_groups, fragments and the sorted plug walk produce ascending groups"
-    );
+/// What stays connected of `group` over its joints `state` has not parted, ordered by first chunk.
+/// Each joint is read once, from its first chunk's incident joints; a component's root is its
+/// least index whatever order its joints join in, so the result does not depend on that order.
+pub(crate) fn fragments(
+    structure: &Structure,
+    state: &State,
+    group: &ChunkGroup,
+) -> Vec<ChunkGroup> {
     let mut parent: Vec<usize> = (0..group.len()).collect();
     for (x, &c) in group.iter().enumerate() {
         for &j in state.incident(c) {
@@ -147,10 +147,11 @@ pub(crate) fn fragments(structure: &Structure, state: &State, group: &[usize]) -
     for (i, &c) in group.iter().enumerate() {
         fragments.entry(root(&mut parent, i)).or_default().push(c);
     }
-    fragments.into_values().collect()
+    // Each fragment takes the group's chunks in the group's ascending order.
+    fragments.into_values().map(ChunkGroup::new).collect()
 }
 
-/// The landing `touches` on `group` (ascending, owned by `state`), with `energy` J to spend
+/// The landing `touches` on `group` (owned by `state`), with `energy` J to spend
 /// ([`touches`]), on its design's `kernels`: the field is solved again after each pass's failures,
 /// the cracked bonds bearing only push, until it holds, the energy is spent or [`PASSES`] end.
 /// Once a joint parts, a touched fragment takes only its share `m_f / M` of the landing's force:
@@ -159,7 +160,7 @@ pub(crate) fn crumble(
     structure: &Structure,
     state: &State,
     kernels: &[Kernel],
-    group: &[usize],
+    group: &ChunkGroup,
     touches: &[Touch],
     energy: f32,
 ) -> Crumble {
@@ -531,7 +532,8 @@ fn crumble_landings(
             let (entity, piece, mut breakage, _, _) =
                 candidate.expect("a landing's group passed this system's own groups.get");
             let (energy, touches) = &landings[&entity];
-            let owned: Vec<usize> = piece.chunks.iter().map(|&c| usize::from(c)).collect();
+            // A piece's law chunks are its group's, ascending.
+            let owned = ChunkGroup::new(piece.chunks.iter().map(|&c| usize::from(c)).collect());
             let kernels = breakage.kind.equilibrium.kernels.clone();
             let live = &mut breakage.live;
             let solve_bracket = Stages::detail(stages.as_deref(), Detail::CrumbleSolve);
