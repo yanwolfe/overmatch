@@ -927,8 +927,9 @@ fn slope_per_second(values: &[f32]) -> f32 {
 ///   capacity that gave way plus the ground's motion resistance (`c_rr`, the ground's rolling
 ///   resistance at the tank's nominal pressure). So the mean downhill acceleration over
 ///   seconds 4 to 8 is at least `g sin θ − C(θ) − c_rr g cos θ`, to within 1 % of the static
-///   excess `g sin θ − C(θ)`, and the hull moves downhill. Where that bound is negative the law
-///   asks only that the hull gives way.
+///   excess `g sin θ − C(θ)`. Where that bound is positive the hull moves downhill over the
+///   window; where it is not, rolling resistance may bring the hull to rest, and travel is not
+///   asked.
 fn slope_hold(card: &mut Card) {
     let spec = shipped_spec();
     let tr = &spec.track.powertrain.transmission;
@@ -993,7 +994,7 @@ fn slope_hold(card: &mut Card) {
                 (
                     bound,
                     precision,
-                    accel >= bound - precision && window_travel > 0.0,
+                    accel >= bound - precision && (bound <= 0.0 || window_travel > 0.0),
                 )
             } else {
                 // Resolution: 1 % of the hold's reserve, for solver and pose roundoff.
@@ -1038,7 +1039,8 @@ fn slope_hold(card: &mut Card) {
                passes iff |mean_accel| is within the precision, 1 % of the hold's reserve. \
                Above: passes iff mean_accel reaches the law's bound (the static excess less \
                the ground's motion resistance at the tank's nominal pressure) less the \
-               precision, 1 % of the static excess, and the hull moves downhill. Spring-back \
+               precision, 1 % of the static excess, and, where that bound is positive, the hull \
+               moves downhill over the window. Spring-back \
                is the downhill travel over the first 2 s; creep distance the travel after it; \
                creep and peak speed are over the window. All four are observations."
             .into(),
