@@ -45,7 +45,6 @@ const SEAM_FAR_M: f32 = 5.0e-3;
 /// visible motion, and a harness spawn nudge stays under it
 /// ([`super::harness::Script::spawn_nudge`]). DERIVED: the perception study's nearest case,
 /// 20 m through a 25-degree optic at 1440p, resolves 2.7 px as 1.7 cm; 1 cm is conservative.
-/// Translation plus angle times the body's bounding radius bounds motion at its own extent.
 pub(super) const VISIBLE_MOTION_M: f32 = 0.01;
 
 /// One kind's touching pairs: their points, distinct body pairs, and the pairs doing no work.
@@ -342,9 +341,8 @@ pub(super) struct StepSnapshot {
     row: Option<ContactTick>,
 }
 
-/// Whether a body of bounding `radius` moved visibly from `from` to `to`: its translation plus its
-/// angle times its radius, which bounds the motion of every point at its extent, passes
-/// [`VISIBLE_MOTION_M`].
+/// Whether a body of bounding `radius` moved more than [`VISIBLE_MOTION_M`] at its extent from
+/// `from` to `to`: its turn moves no point there farther than its angle times its radius.
 pub(super) fn moved_visibly(from: (Vec3, Quat), to: (Vec3, Quat), radius: f32) -> bool {
     from.0.distance(to.0) + from.1.angle_between(to.1) * radius > VISIBLE_MOTION_M
 }

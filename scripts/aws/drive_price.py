@@ -60,9 +60,10 @@ its hull to move. Working is neither, so a hull that moves
 visibly but barely advances works: its *pace* carries that, with no threshold. Pace is the hull's
 travel along its leg (forward on an outward leg, backward on a return), a tick's travel against
 the leg counting none, over what the shuttle's `hold_m_s` covers in the drive's whole time from
-the first command, turn-backs included: a hull at the held speed reads near 1, one spinning its
-belts in place 0. A reach turn's overrun and a heap's push back advance nothing; a turn back is
-time a heap took from the legs. Also its legs (runs of one throttle sign), turn-backs (runs of
+the first command, turn-backs included; a hull spinning its belts in place reads 0. Pace compares
+tanks and trajectories on one workload, not a hull against 1: a reverse gear may not reach the
+held speed. A reach turn's overrun and a heap's push back advance nothing; a turn back is time a
+heap took from the legs. Also its legs (runs of one throttle sign), turn-backs (runs of
 steer, which a shuttle demands only to turn a hull back onto its line), path and deepest distance
 from its origin. Only a shuttle asks its tanks to move throughout, so other drives get no states.
 
@@ -158,6 +159,8 @@ def checked(workload: object, path: object) -> dict:
     if workload["clients"] < 1 or workload["bots"] < 0 or workload["observe_s"] < 10 or not workload["events"]:
         raise Invalid(f"{path}: wants a client, no negative bots, 10 s or more observed and an event")
     script = workload["server_script"]
+    if "//" in script or "/*" in script:
+        raise Invalid(f"{path}: server_script holds a comment, which this reader does not read past")
     poses = SPAWN_POSES.search(script)
     if (not re.search(r"\bserver_drives\s*:\s*true\b", script)
             or poses is None or len(re.findall(r"\bat\s*:", poses[1])) != tanks(workload)):

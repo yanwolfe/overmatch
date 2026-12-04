@@ -2240,11 +2240,12 @@ mod tests {
     /// A SCRIPT THAT CANNOT MEAN WHAT IT SAYS FAILS THE BOOT, NAMING ITS FIELD (ADR-0011): a typo,
     /// a fire workload with no trigger, a non-finite aim, a sweep with no radius or no rate or
     /// either past its bound, a range that is not positive, a degenerate spawn rotation, an
-    /// `Every` spacing under two ticks (none, or `EveryTick`'s), a spawn nudge a player could see
-    /// (another workload, not another trajectory of it) or one that moves no spawn coordinate
-    /// (the unnudged world again, read as another sample).
+    /// `Every` spacing under two ticks (none, or `EveryTick`'s), a spawn nudge a player could see,
+    /// one that is not finite, or one that moves no spawn coordinate. Each nudge but the last
+    /// stands its pose at the origin, where any nudge moves a coordinate.
     #[test]
     fn a_script_outside_its_domain_is_refused_naming_the_field() {
+        const ORIGIN: &str = "spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))]";
         let visible = super::super::contact_census::VISIBLE_MOTION_M;
         for (text, field) in [
             ("(tick: 5)", "tick"),
@@ -2295,10 +2296,16 @@ mod tests {
                 ),
                 "fire_interval",
             ),
-            (&format!("(spawn_nudge_m: ({visible}, 0))"), "spawn_nudge_m"),
-            ("(spawn_nudge_m: (NaN, 0))", "spawn_nudge_m"),
             (
-                &format!("(spawn_nudge_m: ({0}, {0}))", 0.8 * visible),
+                &format!("(spawn_nudge_m: ({visible}, 0), {ORIGIN})"),
+                "spawn_nudge_m",
+            ),
+            (
+                &format!("(spawn_nudge_m: (NaN, 0), {ORIGIN})"),
+                "spawn_nudge_m",
+            ),
+            (
+                &format!("(spawn_nudge_m: ({0}, {0}), {ORIGIN})", 0.8 * visible),
                 "spawn_nudge_m",
             ),
             // Fixture: 300 m, where an f32 coordinate steps 2^-15 m, past the nudge.

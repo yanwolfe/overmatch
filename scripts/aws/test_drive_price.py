@@ -19,8 +19,17 @@ import harness  # noqa: E402
 DT_S = 0.01
 
 
+def pose_at(k: int) -> tuple[int, int]:
+    """Spawn pose k's point `(x, z)`: x and z both differ between poses."""
+    return k, -2 * k
+
+
+# A hull's height over its spawn point, m: no coordinate of a tank row is zero.
+HULL_Y_M = 1.2
+
+
 def server_script(poses: int) -> str:
-    spawn = ", ".join(f"(at: ({k}, 0), rot: (0, 0, 0, 1))" for k in range(poses))
+    spawn = ", ".join(f"(at: {pose_at(k)}, rot: (0, 0, 0, 1))" for k in range(poses))
     return f"(server_drives: true, drive: Idle, spawn_poses: [{spawn}])"
 
 
@@ -73,7 +82,8 @@ def quiet(count: int = 1000) -> list[dict]:
 
 def driven(rows, lost: dict[int, int] | None = None) -> list[dict]:
     """`quiet()` ticks with both tanks' rows: `rows(n)` gives each tank's (x, forward_m_s, moved,
-    throttle, steer) on tick n, along the x axis, in spawn-pose order; `still_ticks` counts the
+    throttle, steer) on tick n, along the x axis through its pose's z, in spawn-pose order, at
+    `HULL_Y_M`; `still_ticks` counts the
     ticks since it moved; the tank at spawn pose k is lost from tick `lost[k]`. Combatants run
     against pose order, as the server's bots do (they stand first, on the last poses), and rows
     come in combatant order, as the recorder writes them."""
@@ -81,7 +91,7 @@ def driven(rows, lost: dict[int, int] | None = None) -> list[dict]:
     for row in ticks:
         tanks = rows(row["tick"])
         still = [0 if moved else count + 1 for count, (_, _, moved, _, _) in zip(still, tanks)]
-        row["tanks_at"] = [{"combatant": len(tanks) - k, "at_m": [x, 0.0, 0.0], "forward_m_s": forward,
+        row["tanks_at"] = [{"combatant": len(tanks) - k, "at_m": [x, HULL_Y_M, pose_at(k)[1]], "forward_m_s": forward,
                             "still_ticks": count, "drive": [throttle, steer], "lost": row["tick"] >= lost.get(k, math.inf)}
                            for k, ((x, forward, _, throttle, steer), count) in enumerate(zip(tanks, still))][::-1]
     return ticks
@@ -231,16 +241,18 @@ class Reading(unittest.TestCase):
         travel along its leg over what the shuttle's held speed covers in the same time. A hull
         advancing at half the held speed reads 0.5; travel against its leg (a reach turn's
         overrun) adds nothing while its time still counts; and a hull moving visibly in place, as
-        one spinning its belts on a heap does, works yet reads 0. Fixture: the first tank at half
-        `SHUTTLE`'s 4 m/s, its throttle zero every other tick as a held speed's is at speed (no end
-        of its leg), on its return leg for its last `overrun` ticks while still moving out."""
-        half = 4.0 / 2
+        one spinning its belts on a heap does, works yet reads 0. Fixture: the first tank reverses
+        at half `SHUTTLE`'s held speed, its throttle zero every other tick as a held speed's is at
+        speed (no end of its leg), and is asked forward for its last `overrun` ticks while still
+        reversing. Mutants reading a zero throttle as forward, or ending the leg at it, read the
+        return leg short; signed or unsigned travel counts the overrun."""
+        half = SHUTTLE["hold_m_s"] / 2
 
         def rows(overrun: int):
             def at(n: int):
                 against = n > len(quiet()) - overrun
-                throttle = -1.0 if against else float(n > LEAD and n % 2 == 1)
-                return [(0.0, half if n > LEAD else 0.0, n > LEAD, throttle, 0.0),
+                throttle = 1.0 if against else -float(n > LEAD and n % 2 == 1)
+                return [(0.0, -half if n > LEAD else 0.0, n > LEAD, throttle, 0.0),
                         (1.0, 0.0, n > LEAD, float(n > LEAD), 0.0)]
             return at
 
@@ -253,13 +265,14 @@ class Reading(unittest.TestCase):
     def test_a_shuttle_log_the_reader_cannot_place_is_refused_naming_the_cause(self):
         """Tank states need every tank's rows, its first command after the recorder's first tick,
         and one tank at each spawn pose; a log short of any is no reading of its shuttle, refused
-        naming which (`shuttle_tanks`)."""
+        naming which (`shuttle_tanks`). The second tank of the last case stands nearer pose 0's
+        point than pose 1's."""
         def standing(x: float, driven: bool):
             return lambda n: (x, 0.0, False, float(driven and n > LEAD), 0.0)
 
         for ticks, cause in ((quiet(), "no tank rows"),
                              (driven(lambda n: [standing(0.0, True)(n), standing(1.0, False)(n)]), "never driven"),
-                             (driven(lambda n: [standing(0.0, True)(n), standing(0.4, True)(n)]), "not one at each")):
+                             (driven(lambda n: [standing(0.0, True)(n), standing(-2.0, True)(n)]), "not one at each")):
             with self.assertRaisesRegex(drive_price.Invalid, cause):
                 drive_price.analyse(log(ticks), SHUTTLE)
 
@@ -421,14 +434,15 @@ class SessionReading(unittest.TestCase):
         scripted bot, the same population the server's own startup check refuses otherwise
         (`ScriptedBotPoses::admit`, src/net/harness.rs). It reads each pose's point and a shuttle's
         held speed once, in any field order and number form the server reads, and refuses a pose or
-        a held speed it cannot read and a script whose closing `)` is not last, where a trajectory's
-        nudge goes. Each refused case breaks one rule."""
+        a held speed it cannot read, a script whose closing `)` is not last, where a trajectory's
+        nudge goes, and a script holding a comment, which RON admits and this reader does not read
+        past. Each refused case breaks one rule."""
         path = self.root / "workload.json"
         with_bots = FILE | {"bots": 3, "server_script": server_script(5)}
         shuttle = server_script(2).replace("Idle", "Shuttle(reach_m: 20, hold_m_s: 4e0)")
         for workload, hold in ((FILE, None), (with_bots, None), (FILE | {"server_script": shuttle}, 4.0)):
             path.write_text(json.dumps(workload))
-            points = [(k, 0) for k in range(workload["clients"] + workload["bots"])]
+            points = [pose_at(k) for k in range(workload["clients"] + workload["bots"])]
             self.assertEqual(drive_price.load(path), workload | {"spawn_at_m": points, "hold_m_s": hold})
         bare = dict(FILE)
         del bare["bots"]
@@ -437,8 +451,10 @@ class SessionReading(unittest.TestCase):
                          FILE | {"server_script": script.replace("true", "false")},
                          FILE | {"bots": 1}, with_bots | {"bots": 2}, FILE | {"bots": -1, "server_script": server_script(1)},
                          FILE | {"bots": True, "server_script": server_script(3)}, bare,
-                         FILE | {"server_script": script.replace("at: (1, 0)", "at: (x, 0)")},
+                         FILE | {"server_script": script.replace("at: (1, -2)", "at: (x, -2)")},
                          FILE | {"server_script": script + " // the authored world"},
+                         FILE | {"server_script": script.removesuffix(")") + " // (the authored world))"},
+                         FILE | {"server_script": "/* drive: Shuttle(reach_m: 9, hold_m_s: 9) */ " + shuttle},
                          FILE | {"server_script": shuttle.replace("hold_m_s: 4e0", "hold_m_s: fast")},
                          FILE | {"server_script": shuttle.replace(", hold_m_s: 4e0", "")}):
             path.write_text(json.dumps(workload))
