@@ -10,14 +10,24 @@ workloads under `scripts/aws/drive/`, read from one server's `server_stats` line
         --workload scripts/aws/drive/house-and-hall.json --out DIR   # the priced run, two machines
     scripts/aws/drive_price.py local scripts/aws/drive/house-and-hall.json --out DIR   # rehearsal
     scripts/aws/drive_price.py read scripts/aws/drive/house-and-hall.json SERVER_LOG   # a kept log
+    scripts/aws/drive_price.py spread DIR/result.json DIR2/result.json ...   # one per trajectory
     scripts/aws/drive_price.py session-read HOSTED WORKLOAD --pairs after:before --heavy-awake COUNT
     scripts/aws/drive_price.py pose scripts/perf/ram-house-face.json --speed-m-s 4.17 --runup-margin 4 --within-m-s 0.5
 
 A WORKLOAD is one JSON object (`load` owns the fields): how many scripted clients, how many
 scripted server-side tanks (`bots`: the server's own bots, driven by its script as it drives a
 client's tank), the server's harness script (the drive, aim and every tank's spawn pose, the
-clients' first), the `OVERMATCH_LOADTEST` events, whose `at_s` is on the recorder's tick clock
-(src/net/loadtest.rs), and the wall seconds observed. The loadtest recorder is the instrument:
+clients' first), its trajectories (`nudges_m`), the `OVERMATCH_LOADTEST` events, whose `at_s` is
+on the recorder's tick clock (src/net/loadtest.rs), and the wall seconds observed.
+
+A drive of a server-driven workload on one build steps one world, tick for tick, so one drive
+reads one trajectory of its workload. `nudges_m` names the workload's trajectories, each an
+offset `[x, z]`, m, of every spawn pose (`harness::Script::spawn_nudge`), far under what a player
+sees: the first is `[0, 0]`, the authored world, whose script stays as authored. `local`, `read`
+and `harness.py drive` take `--trajectory K`; `harness.py session` drives every trajectory, K > 0
+under `<workload>-t<K>`; `spread` reads several drives' tank states side by side.
+
+The loadtest recorder is the instrument:
 from its admitted start, shared with the server script, it prints a row per fixed tick, and its `targets` are
 the constructions the workload reads. A workload whose tanks do the breaking names its
 constructions in one event far past the observation (as `pile_park.py` does), so they
@@ -40,11 +50,19 @@ frame (outside the tick), loose pieces at each stats line, bytes queued per link
 and the process CPU per period. `GROUPS` sorts the stage names into the report's five rows; a stage
 it does not name is listed under its own name, never dropped.
 
+TANK STATES, for a Shuttle drive, from the recorder's tank rows (`tanks_at`), each tank named by
+its spawn pose, over its drive from its first command: the share of its ticks *away* (farther
+from its origin than its reach and `AWAY_PAST_REACH_M`), *held* (still, in a stillness of
+`HOLD_S` or more: a shuttle always asks its hull to move) and *working* (neither); its legs (runs
+of one throttle sign), turn-backs (runs of steer, which a shuttle demands only to turn a hull back
+onto its line), path over the ground and deepest distance from its origin. Only a shuttle asks its
+tanks to move throughout, so other drives get no states.
+
 VALID means the run measured the workload it names: every tick holds the clients' and the scripted
 tanks, every stats period of the observation shows every client connected and sending, the tick
-rows are unbroken, and the named constructions lost
-chunks when the workload drives through them and none when it does not. A slow server is a
-result, not an invalid run.
+rows are unbroken, the named constructions lost chunks when the workload drives through them and
+none when it does not, and no shuttle's tank went away, which names the tank and the instant. A
+slow server is a result, not an invalid run.
 """
 
 from __future__ import annotations
@@ -54,6 +72,7 @@ import base64
 import json
 import math
 import gzip
+import itertools
 import statistics
 import re
 import shlex
@@ -76,6 +95,23 @@ LOCAL_ADMISSION_S = 90
 # Resolution: the server's stats period, s (`OVERMATCH_SERVER_STATS_S`): one line per period.
 STATS_PERIOD_S = 1
 PORT = ENDPOINT[1]
+# Resolution: how far past its reach, m, a shuttle's hull is away from its line. Wide of a reach
+# turn's braking overrun (the deepest over nine local E3 drives was 3.16 m past a 22 m reach,
+# MEASURED, `.agents/scratch/e3-held-or-working-2026-12-04.md`); narrow of a hull that left (1,064 m
+# from its origin at 600 s in the same drives).
+AWAY_PAST_REACH_M = 8.0
+# Resolution: a hull slower than this over the ground, m/s, turning slower than `STILL_TURN_DEG_S`,
+# is still (the K0 reader's hold speed, `.agents/scratch/loose-piece-strength-k0-2026-12-03.md`).
+STILL_M_S = 0.2
+# Resolution: a turn rate, degrees/s, a sixth of a neutral turn's (5.81 degrees/s MEASURED,
+# `.agents/scratch/turret-cursor-3a.md`), so a hull turning back in place is not still.
+STILL_TURN_DEG_S = 1.0
+# Resolution: the shortest stillness, s, that reads as held (the K0 reader's hold); a leg's
+# reversal passes through standstill in a fraction of it.
+HOLD_S = 3.0
+SHUTTLE = re.compile(r"\bdrive\s*:\s*Shuttle\s*\(\s*reach_m\s*:\s*(\d+(?:\.\d+)?)")
+SPAWN_POSES = re.compile(r"\bspawn_poses\s*:\s*\[(.*?)\]", re.S)
+POSE_AT = re.compile(r"\bat\s*:\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)")
 
 # The report's rows, by the stage names `collapse.ram_parts` yields (src/net/server_stats.rs owns
 # their meaning). Contact solve is avian's step with its contact readout and island sleep; the
@@ -103,7 +139,7 @@ def load(path: Path) -> dict:
         workload = json.loads(path.read_text())
     except (OSError, ValueError) as error:
         raise Invalid(f"{path}: {error}") from error
-    fields = {"what": str, "clients": int, "bots": int, "server_script": str,
+    fields = {"what": str, "clients": int, "bots": int, "server_script": str, "nudges_m": list,
               "events": list, "expect_falls": bool, "observe_s": int}
     if not isinstance(workload, dict) or workload.keys() != fields.keys():
         raise Invalid(f"{path}: wants exactly the fields {sorted(fields)}")
@@ -112,11 +148,38 @@ def load(path: Path) -> dict:
             raise Invalid(f"{path}: `{name}` is not {kind}")
     if workload["clients"] < 1 or workload["bots"] < 0 or workload["observe_s"] < 10 or not workload["events"]:
         raise Invalid(f"{path}: wants a client, no negative bots, 10 s or more observed and an event")
-    poses = re.search(r"\bspawn_poses\s*:\s*\[(.*?)\]", workload["server_script"], re.S)
+    poses = SPAWN_POSES.search(workload["server_script"])
     if (not re.search(r"\bserver_drives\s*:\s*true\b", workload["server_script"])
             or poses is None or len(re.findall(r"\bat\s*:", poses[1])) != tanks(workload)):
         raise Invalid(f"{path}: server_script wants server_drives: true, one spawn pose per client and bot")
+    nudges = workload["nudges_m"]
+    offset = lambda nudge: (isinstance(nudge, list) and len(nudge) == 2  # noqa: E731
+                            and all(type(v) in (int, float) and math.isfinite(v) for v in nudge))
+    if (not nudges or not all(map(offset, nudges)) or nudges[0] != [0, 0]
+            or len({tuple(nudge) for nudge in nudges}) != len(nudges)):
+        raise Invalid(f"{path}: `nudges_m` wants distinct offsets [x, z], m, the first [0, 0]")
+    if "spawn_nudge_m" in workload["server_script"]:
+        raise Invalid(f"{path}: the server_script names spawn_nudge_m, which `nudges_m` sets")
     return workload
+
+
+def trajectory(workload: dict, k: int) -> dict:
+    """The workload's trajectory `k`: its server script with every spawn nudged by `nudges_m[k]`,
+    and `trajectory`. Trajectory 0's script is the authored one, so a build from before nudges
+    still drives it; the server refuses a nudge a player could see."""
+    if not 0 <= k < len(workload["nudges_m"]):
+        raise Invalid(f"trajectory {k}: the workload has {len(workload['nudges_m'])}")
+    script = workload["server_script"]
+    if k:
+        x, z = workload["nudges_m"][k]
+        script = f"{script.rstrip().removesuffix(')')}, spawn_nudge_m: ({x}, {z}))"
+    return workload | {"server_script": script, "trajectory": k}
+
+
+def trajectories(name: str, workload: dict) -> list[tuple[str, dict]]:
+    """Every trajectory of a workload named `name`, each with its name: trajectory 0 the
+    workload's own, so it reads beside drives from before nudges, and K > 0 `<name>-t<K>`."""
+    return [(f"{name}-t{k}" if k else name, trajectory(workload, k)) for k in range(len(workload["nudges_m"]))]
 
 
 def tanks(workload: dict) -> int:
@@ -210,6 +273,60 @@ def longest_run(flags: list[bool]) -> int:
     return best
 
 
+def runs(values: list) -> list[tuple[object, int]]:
+    """Each unbroken run of equal values, and its length."""
+    return [(value, len(list(run))) for value, run in itertools.groupby(values)]
+
+
+def shuttle_tanks(ticks: list[dict], workload: dict) -> list[dict] | None:
+    """Each tank's states over its drive, in spawn-pose order (TANK STATES in the module doc); none
+    where the drive is not a shuttle. Raises `Invalid` where the tick rows carry no tank rows, or a
+    tank is never driven or not one pose's."""
+    shuttle = SHUTTLE.search(workload["server_script"])
+    if shuttle is None:
+        return None
+    reach, dt = float(shuttle[1]), ticks[0]["dt_s"]
+    poses = [(float(x), float(z)) for x, z in POSE_AT.findall(SPAWN_POSES.search(workload["server_script"])[1])]
+    series: dict[int, list[tuple[int, dict]]] = {}
+    for tick in ticks:
+        if "tanks_at" not in tick:
+            raise Invalid("the tick rows carry no tank rows (`tanks_at`): a build from before them")
+        for row in tick["tanks_at"]:
+            series.setdefault(row["combatant"], []).append((tick["tick"], row))
+    readings = []
+    for combatant, rows in series.items():
+        ground = [(row["at_m"][0], row["at_m"][2]) for _, row in rows]
+        pose = min(range(len(poses)), key=lambda k: math.dist(poses[k], ground[0]))
+        first = next((i for i, (_, row) in enumerate(rows) if any(row["drive"])), None)
+        if not first:
+            raise Invalid(f"the tank from spawn pose {pose} was never driven, or driven on the recorder's first tick")
+        # Its origin: where it stood when the drive first asked it to move.
+        origin = ground[first - 1]
+        away = [math.dist(place, origin) > reach + AWAY_PAST_REACH_M for place in ground[first:]]
+        turned = [abs((b["heading_deg"] - a["heading_deg"] + 180) % 360 - 180) / dt
+                  for (_, a), (_, b) in zip(rows[first - 1:], rows[first:])]
+        still = [row["speed_m_s"] < STILL_M_S and turn < STILL_TURN_DEG_S
+                 for (_, row), turn in zip(rows[first:], turned)]
+        held = [flag and n * dt >= HOLD_S for flag, n in runs(still) for _ in range(n)]
+        states = ["away" if a else "held" if h else "working" for a, h in zip(away, held)]
+        drive = [row["drive"] for _, row in rows[first:]]
+        gone = away.index(True) if any(away) else None
+        readings.append({
+            "pose": pose, "combatant": combatant,
+            **{f"{state}_pct": 100 * states.count(state) / len(states) for state in ("held", "working", "away")},
+            "legs": len(runs([math.copysign(1, t) for t, _ in drive if t])),
+            "turn_backs": sum(1 for steering, _ in runs([s != 0 for _, s in drive]) if steering),
+            "driven_m": sum(math.dist(a, b) for a, b in zip(ground[first - 1:], ground[first:])),
+            "deepest_m": max(math.dist(place, origin) for place in ground[first:]),
+            "away_at": None if gone is None else {
+                "tick": rows[first + gone][0], "after_first_command_s": gone * dt,
+                "from_origin_m": math.dist(ground[first + gone], origin)},
+        })
+    if sorted(tank["pose"] for tank in readings) != list(range(len(poses))):
+        raise Invalid(f"the tanks stood at spawn poses {sorted(t['pose'] for t in readings)}, not one at each")
+    return sorted(readings, key=lambda tank: tank["pose"])
+
+
 def analyse(text: str, workload: dict) -> dict:
     """The workload's readings from its server's log. Raises `Invalid` where the log does not hold
     an unbroken observation; `valid` and `invalid` say whether the run measured its workload."""
@@ -288,9 +405,15 @@ def analyse(text: str, workload: dict) -> dict:
     if not workload["expect_falls"] and any(falls.values()):
         invalid.append(f"a construction the workload leaves alone lost chunks: {falls}")
     active = {name: [p["at_s"] for p in series if p["targets"][name]["awake"]] for name in targets(workload)}
+    driven = shuttle_tanks(ticks, workload)
+    for tank in driven if driven is not None else []:
+        if away := tank["away_at"]:
+            invalid.append(f"the tank from spawn pose {tank['pose']} left its shuttle: {away['from_origin_m']:.1f} m "
+                           f"from its origin at recorder tick {away['tick']}, {away['after_first_command_s']:.2f} s "
+                           "after its first command")
 
     return {
-        "what": workload["what"], "valid": not invalid, "invalid": invalid,
+        "what": workload["what"], "trajectory": workload["trajectory"], "valid": not invalid, "invalid": invalid,
         "tanks": tanks(workload), "tanks_in_play": [population[0], population[-1]],
         "clients": workload["clients"], "bots": workload["bots"], "span_kernel_s": span,
         "observe_s": observe_s, "ticks": len(ticks), "tick_hz": (len(ticks) - 1) / wall_s,
@@ -310,6 +433,7 @@ def analyse(text: str, workload: dict) -> dict:
         "awake_s": {name: [at[0], at[-1]] if at else None for name, at in active.items()},
         "link_bytes_per_s": {link: {"mean": statistics.fmean(rates), "max": max(rates)}
                              for link, rates in links.items()},
+        "tanks_driven": driven,
         "series": series,
     }
 
@@ -330,7 +454,7 @@ def render(result: dict, cores: dict | None = None) -> str:
     ms = lambda us: f"{us / 1e3:.2f}"  # noqa: E731
     tick, over, budget = result["tick_us"], result["over_budget"], result["budget_us"]
     lines = [
-        f"workload: {result['what']}",
+        f"workload: {result['what']}; trajectory {result['trajectory']}",
         f"{'VALID' if result['valid'] else 'INVALID: ' + '; '.join(result['invalid'])}; {result['clients']} clients "
         f"and {result['bots']} scripted server tanks ({result['tanks_in_play'][0]} to {result['tanks_in_play'][1]} "
         "tanks in play); "
@@ -369,6 +493,38 @@ def render(result: dict, cores: dict | None = None) -> str:
     lines.append("bytes queued per link, kB/s, MEASURED per stats period (mean, max): " +
                  ", ".join(f"{link} {rate['mean'] / 1e3:.1f}, {rate['max'] / 1e3:.1f}"
                            for link, rate in result["link_bytes_per_s"].items()))
+    if result["tanks_driven"] is None:
+        lines.append("tank states: none; only a shuttle asks its tanks to move throughout")
+    else:
+        lines.append("tank states over each tank's drive, MEASURED, % of its ticks held | working | away:")
+        lines += [f"  spawn pose {tank['pose']}: {tank['held_pct']:.1f} | {tank['working_pct']:.1f} | "
+                  f"{tank['away_pct']:.1f}; {tank['legs']} legs, {tank['turn_backs']} turn-backs, driven "
+                  f"{tank['driven_m']:.0f} m, deepest {tank['deepest_m']:.2f} m from its origin"
+                  for tank in result["tanks_driven"]]
+    return "\n".join(lines)
+
+
+def spread(results: list[dict]) -> str:
+    """Shuttle drives of one workload, one per trajectory, side by side: each tank's states per
+    drive, then each tank's least and most across them."""
+    if len({result["what"] for result in results}) != 1 or any(r["tanks_driven"] is None for r in results):
+        raise Invalid("spread reads shuttle drives of one workload")
+    columns = {"held_pct": ("held %", ".1f"), "working_pct": ("working %", ".1f"), "away_pct": ("away %", ".1f"),
+               "legs": ("legs", "d"), "turn_backs": ("turn-backs", "d"), "driven_m": ("driven m", ".0f"),
+               "deepest_m": ("deepest m", ".2f")}
+    lines = ["| trajectory | spawn pose | " + " | ".join(head for head, _ in columns.values()) + " | run |",
+             "|---|---|" + "---|" * len(columns) + "---|"]
+    for result in results:
+        run = "VALID" if result["valid"] else "INVALID: " + "; ".join(result["invalid"])
+        lines += [f"| {result['trajectory']} | {tank['pose']} | "
+                  + " | ".join(format(tank[name], spec) for name, (_, spec) in columns.items()) + f" | {run} |"
+                  for tank in result["tanks_driven"]]
+    lines += ["", "spread across the drives, least to most:"]
+    for pose in sorted({tank["pose"] for result in results for tank in result["tanks_driven"]}):
+        same = [tank for result in results for tank in result["tanks_driven"] if tank["pose"] == pose]
+        lines.append(f"  spawn pose {pose}: " + ", ".join(
+            f"{head} {format(min(t[name] for t in same), spec)} to {format(max(t[name] for t in same), spec)}"
+            for name, (head, spec) in columns.items()))
     return "\n".join(lines)
 
 
@@ -614,7 +770,7 @@ def cmd_pose(args) -> int:
 
 
 def cmd_local(args) -> int:
-    workload = load(args.workload)
+    workload = trajectory(load(args.workload), args.trajectory)
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     require_free_port()
@@ -669,22 +825,33 @@ def cmd_local(args) -> int:
 
 
 def cmd_read(args) -> int:
-    result = analyse(args.log.read_text(errors="replace"), load(args.workload))
+    result = analyse(args.log.read_text(errors="replace"), trajectory(load(args.workload), args.trajectory))
     print(render(result))
     return 0 if result["valid"] else 1
+
+
+def cmd_spread(args) -> int:
+    results = [json.loads(path.read_text()) for path in args.results]
+    print(spread(results))
+    return 0 if all(result["valid"] for result in results) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
     binary = dict(type=Path, default=ROOT / "target/debug", help="built binaries (default target/debug)")
+    trajectory_k = dict(type=int, default=0, help="which of the workload's `nudges_m` (default 0, as authored)")
     local = sub.add_parser("local", help="rehearse one workload on this machine")
     local.add_argument("workload", type=Path)
     local.add_argument("--out", type=Path, required=True)
     local.add_argument("--bin", **binary)
+    local.add_argument("--trajectory", **trajectory_k)
     read = sub.add_parser("read", help="read one workload's kept server log")
     read.add_argument("workload", type=Path)
     read.add_argument("log", type=Path)
+    read.add_argument("--trajectory", **trajectory_k)
+    spread_ = sub.add_parser("spread", help="shuttle drives' tank states side by side, one per trajectory")
+    spread_.add_argument("results", type=Path, nargs="+", help="each drive's result.json or results.json")
     pose = sub.add_parser("pose", help="the ram planner's spawn pose for a pass at a held speed")
     pose.add_argument("ram", type=Path, help="a shipped pass, scripts/perf/ram-*.json")
     pose.add_argument("--speed-m-s", type=float, required=True)
@@ -699,7 +866,8 @@ def main(argv: list[str] | None = None) -> int:
     session.add_argument("--json", type=Path)
     args = parser.parse_args(argv)
     try:
-        return {"local": cmd_local, "read": cmd_read, "pose": cmd_pose, "session-read": cmd_session_read}[args.cmd](args)
+        return {"local": cmd_local, "read": cmd_read, "spread": cmd_spread, "pose": cmd_pose,
+                "session-read": cmd_session_read}[args.cmd](args)
     except (Invalid, OSError, ValueError, KeyError) as error:
         print(f"drive_price: {error}", file=sys.stderr)
         return 1

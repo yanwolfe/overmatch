@@ -1193,6 +1193,23 @@ class Session(unittest.TestCase):
             for call in (drive.call_args, session.call_args):
                 self.assertEqual((call.args[0].bots, call.args[0].clients), (0, clients))
 
+    def test_a_session_drives_every_trajectory_of_a_workload(self):
+        """One drive reads one trajectory (`drive_price.trajectories`), so a session that drove only
+        the authored one would read a workload's spread from one sample. Each trajectory keeps its
+        own folder and runs its own nudged script."""
+        workload = HERE / "drive/e3-junction-shuttle.json"
+        nudges = harness.drive_price.load(workload)["nudges_m"]
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(harness, "cmd_session", return_value=0) as session, \
+             mock.patch.object(harness, "arm", return_value=harness.Arm("a", "fixture", {}, {})):
+            harness.main(["session", "--arm", "a=fixture", "--rounds", "1", "--out", tmp, "--server-type", "c7a.large",
+                          "--client-type", "c7a.large", "--workload", str(workload)])
+        drives = session.call_args.args[1]
+        self.assertGreater(len(nudges), 1, "the workload samples several trajectories")
+        self.assertEqual([drive.workload["trajectory"] for drive in drives], list(range(len(nudges))))
+        self.assertEqual(len({drive.out.parent.name for drive in drives}), len(nudges))
+        self.assertEqual(len({drive.workload["server_script"] for drive in drives}), len(nudges))
+
     def test_a_session_drives_every_arm_on_every_workload_each_round_and_no_arm_always_first(self):
         """The hosted re-price compares arms within a round on one host: an arm that always ran
         first would carry the host's warm-up as its own cost, and a drive written over an earlier
