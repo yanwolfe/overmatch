@@ -37,8 +37,7 @@ labelled!(Stage, NAMES, COUNT {
     ContactCensus = "contact_census_us",
     Crumble = "crumble_us",
     ChildColliderWriteback = "child_collider_writeback_us",
-    // The belts' pass (`track::contact`), one bracket per instant of the step. Settle's carries
-    // standing matter's answer, which the contact law prices under `Bound`.
+    // The belts' pass (`track::contact`), one bracket per instant of the step.
     BeltRead = "belt_read_us",
     BeltSettle = "belt_settle_us",
     BeltClose = "belt_close_us",
@@ -447,6 +446,33 @@ mod tests {
         assert_eq!(stages.totals_ns()[0], 0);
         assert_eq!(stages.take_details().values, [0.0; DETAIL_COUNT]);
         assert!(Stages::detail(None, Detail::CrumbleSolve).is_none());
+    }
+
+    /// A leaf run inside another is counted once: the enclosing leaf is debited what the nested
+    /// leaf recorded inside it, so the leaves of a step sum to no more than its wall time. The
+    /// belts' Settle relies on it, asking standing matter, which `Bound` prices, inside its own
+    /// bracket. Mutant: `BeltSettle` declaring no nested leaf.
+    #[test]
+    fn a_leaf_nested_in_the_belts_settle_is_counted_once() {
+        let stages = Stages::default();
+        let wall = Instant::now();
+        let settle = Stages::start(Some(&stages), Stage::BeltSettle);
+        let bound = Stages::start(Some(&stages), Stage::Bound);
+        // Fixture: a nested leaf long beside the brackets' own edges.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        drop(bound);
+        drop(settle);
+        let wall = wall.elapsed().as_nanos() as f64 / 1000.0;
+        let us = stages.take_us();
+        let (settle, bound) = (us[Stage::BeltSettle as usize], us[Stage::Bound as usize]);
+        assert!(
+            bound >= 2000.0,
+            "the nested leaf records its own time: {bound} us"
+        );
+        assert!(
+            settle + bound <= wall,
+            "{settle} us settle and {bound} us bound inside {wall} us of wall time"
+        );
     }
 
     /// Wave reports must distinguish allocation from collider reuse and count final removal.

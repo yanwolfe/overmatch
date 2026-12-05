@@ -1,27 +1,24 @@
 //! Tripwires on the instants inside one physics step at which the track's contact pass reads and
-//! acts, on the shipped physics composition (`crate::offline_physics`). Game state only. The pass
-//! reads between the broad and narrow phases (the Read anchor) and settles after Avian prepares the
-//! joints and before it prepares the contact constraints (the `BeltStep` anchor). It relies on a
-//! sleeping body woken inside the step, by a command queued at the Read anchor or by one the
-//! collision hook queues in the narrow phase, being in that step's solver with its resting pair
-//! solved; both wakes land through Bevy's automatic sync points before the narrow phase and before
-//! the solver, and Avian's `Sleeping` removal hooks. It relies too on a force set at the `BeltStep`
-//! anchor acting in that step. A velocity writer there follows `SolverSystems::PrepareJoints`,
-//! whose systems read body velocities: unordered against them the schedule refuses to build.
-//! Geometry and step counts are fixture data.
+//! acts ([`crate::track::contact::configure_instants`]), on the shipped physics composition
+//! (`crate::offline_physics`). Game state only. The pass relies on a sleeping body woken inside
+//! the step, by a command queued at Read or by one the collision hook queues, being in that step's
+//! solver with its resting pair solved; on a force set at `BeltStep` acting in that step alone; and
+//! on unordered systems with conflicting access refusing to build the step, so every order the
+//! pass needs is stated. Geometry and step counts are fixture data.
 
+use crate::track::contact::{BeltRead, BeltStep};
 use avian3d::dynamics::solver::constraint_graph::ConstraintGraph;
-use avian3d::dynamics::solver::schedule::SolverSystems;
 use avian3d::dynamics::solver::solver_body::{SolverBodies, SolverBodyIndex};
 use avian3d::prelude::*;
 use bevy::app::PluginGroupBuilder;
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::schedule::{ScheduleBuildError, ScheduleBuildWarning};
+use bevy::ecs::system::{SystemParam, SystemParamItem};
 use bevy::prelude::*;
 
 /// Fixture: the side of the resting cube (m).
 const SIDE: f32 = 0.4;
 
-/// `physics` mounted as the game mounts it, one physics step per update.
+/// `physics` mounted as the game mounts it, one physics step per update, with the pass's instants.
 fn composed(physics: PluginGroupBuilder) -> App {
     let mut app = App::new();
     app.add_plugins((
@@ -32,6 +29,7 @@ fn composed(physics: PluginGroupBuilder) -> App {
         physics,
     ))
     .init_asset::<Mesh>();
+    crate::track::contact::configure_instants(&mut app);
     crate::headless_test::start_fixed_clock(&mut app);
     crate::headless_test::finish_plugins(&mut app);
     app
@@ -130,12 +128,8 @@ fn watch(app: &mut App, support: Entity, sleeper: Entity, wake_at_read: bool) {
         PhysicsSchedule,
         (
             count.in_set(PhysicsStepSystems::First),
-            read.after(PhysicsStepSystems::BroadPhase)
-                .before(PhysicsStepSystems::NarrowPhase),
-            belt_step
-                .in_set(PhysicsStepSystems::Solver)
-                .after(SolverSystems::PrepareJoints)
-                .before(SolverSystems::PrepareContactConstraints),
+            read.in_set(BeltRead),
+            belt_step.in_set(BeltStep),
             solved
                 .after(PhysicsStepSystems::Solver)
                 .before(PhysicsStepSystems::Sleeping),
@@ -192,23 +186,32 @@ impl CollisionHooks for WakingHook<'_, '_> {
     }
 }
 
-/// A sleeping body whose `Sleeping` a command queued by the collision hook removes holds a solver
-/// body at the `BeltStep` anchor of the same step, and its resting pair is solved in that step. The
-/// track's contact pass relies on it: the hook wakes a resting tank that a moving body's kept point
-/// reaches, and Settle reads late for that tank in the step the hook woke it. Mutant: the hook's
-/// commands applied after `SolverSystems::PrepareSolverBodies`.
-#[test]
-fn a_wake_the_collision_hook_queues_lands_in_that_steps_solver() {
-    // `crate::offline_physics` with the probe's hook in place of the game's: Avian takes one set.
+/// Keeps no point of a pair it is asked about and queues nothing.
+#[derive(SystemParam)]
+struct QuietHook;
+
+impl CollisionHooks for QuietHook {
+    fn modify_contacts(&self, _: &mut ContactPair, _: &mut Commands) -> bool {
+        false
+    }
+}
+
+/// `crate::offline_physics` with `H` in place of the game's hooks (Avian takes one set), the cube
+/// resting on the slab and watched, and a still kinematic sphere sunk into the cube's side, clear
+/// of the slab, whose pair `H` is asked about; stepped until the broad phase has paired them.
+/// Returns `(app, cube)`.
+fn hooked<H: CollisionHooks + 'static>() -> (App, Entity)
+where
+    for<'w, 's> SystemParamItem<'w, 's, H>: CollisionHooks,
+{
     let mut app = composed(
         PhysicsPlugins::default()
-            .with_collision_hooks::<WakingHook<'static, 'static>>()
+            .with_collision_hooks::<H>()
             .build()
             .add(crate::net::physics::extensions),
     );
     let (slab, cube) = resting_cube(&mut app);
-    // Fixture: a still kinematic sphere sunk into the cube's side, clear of the slab.
-    let probe = app
+    let sphere = app
         .world_mut()
         .spawn((
             RigidBody::Kinematic,
@@ -222,17 +225,29 @@ fn a_wake_the_collision_hook_queues_lands_in_that_steps_solver() {
     for _ in 0..4 {
         app.update();
     }
+    assert!(
+        app.world()
+            .resource::<ContactGraph>()
+            .get(sphere, cube)
+            .is_some_and(|(edge, _)| !edge.is_touching()),
+        "fixture: the hook keeps no point of the sphere's pair"
+    );
+    (app, cube)
+}
+
+/// A sleeping body whose `Sleeping` a command queued by the collision hook removes holds a solver
+/// body at the `BeltStep` anchor of the same step, and its resting pair is solved in that step. The
+/// track's contact pass relies on it: the hook wakes a resting tank that a moving body's kept point
+/// reaches, and Settle reads late for that tank in the step the hook woke it. The control, a hook
+/// that queues nothing, leaves the cube asleep: the wake is the hook's command. Mutant: the hook's
+/// commands applied after `SolverSystems::PrepareSolverBodies`.
+#[test]
+fn a_wake_the_collision_hook_queues_lands_in_that_steps_solver() {
+    let (app, _) = hooked::<WakingHook<'static, 'static>>();
     let [asleep, in_solver, solved] = instants(&app);
     assert!(
         asleep.is_some(),
         "fixture: the cube sleeps into a watched step"
-    );
-    assert!(
-        app.world()
-            .resource::<ContactGraph>()
-            .get(probe, cube)
-            .is_some_and(|(edge, _)| !edge.is_touching()),
-        "fixture: the hook keeps no point of the pair it wakes the cube through"
     );
     assert_eq!(
         in_solver, asleep,
@@ -242,11 +257,17 @@ fn a_wake_the_collision_hook_queues_lands_in_that_steps_solver() {
         solved, asleep,
         "the cube's resting pair is solved in that step"
     );
+    let (control, cube) = hooked::<QuietHook>();
+    assert!(
+        control.world().get::<Sleeping>(cube).is_some() && instants(&control)[1].is_none(),
+        "a hook that queues nothing leaves the cube asleep"
+    );
 }
 
-/// A force set at the `BeltStep` anchor changes the body's velocity by `F·dt/m` in that step. The
-/// track's contact pass relies on it: Settle sets every applied ground force of the step there.
-/// Mutant: the force set after `SolverSystems::PreSubstep`, past the increments' scaling.
+/// A force set at the `BeltStep` anchor changes the body's velocity by `F·dt/m` in that step, and
+/// by nothing in the next. The track's contact pass relies on it: Settle sets every applied ground
+/// force of the step there, afresh each step. Mutants: the force set after
+/// `SolverSystems::PreSubstep`, past the increments' scaling; the force kept into the next step.
 #[test]
 fn a_force_set_at_the_belt_step_anchor_acts_in_that_step() {
     let mut app = composed(crate::offline_physics());
@@ -274,13 +295,12 @@ fn a_force_set_at_the_belt_step_anchor_acts_in_that_step() {
                 *set = true;
             }
         })
-        .in_set(PhysicsStepSystems::Solver)
-        .after(SolverSystems::PrepareJoints)
-        .before(SolverSystems::PrepareContactConstraints),
+        .in_set(BeltStep),
     );
-    let before = app.world().get::<LinearVelocity>(free).unwrap().0;
+    let velocity = |app: &App| app.world().get::<LinearVelocity>(free).unwrap().0;
+    let before = velocity(&app);
     app.update();
-    let gained = app.world().get::<LinearVelocity>(free).unwrap().0 - before;
+    let gained = velocity(&app) - before;
     let dt = app
         .world()
         .resource::<Time<Fixed>>()
@@ -292,5 +312,38 @@ fn a_force_set_at_the_belt_step_anchor_acts_in_that_step() {
     assert!(
         (gained - expected).length() <= 1e-4 * expected.length(),
         "the step gained {gained}, the force gives {expected}"
+    );
+    let held = velocity(&app);
+    app.update();
+    assert_eq!(velocity(&app), held, "the next step gains nothing");
+}
+
+/// Two systems that write one component, unordered, refuse to build the physics step. The track's
+/// contact pass relies on it: a pass system that touches what an Avian system at its instant
+/// reads or writes is ordered against it, or the game does not start. Mutant: Avian's step built
+/// with ambiguity detection at `LogLevel::Warn`.
+#[test]
+fn unordered_conflicting_systems_refuse_to_build_the_physics_step() {
+    let mut app = composed(crate::offline_physics());
+    let build = |app: &mut App| {
+        app.world_mut()
+            .schedule_scope(PhysicsSchedule, |world, schedule| {
+                schedule.initialize(world).map(drop)
+            })
+    };
+    build(&mut app).expect("fixture: the shipped physics step builds");
+    let writer = |_: Query<&mut LinearVelocity>| {};
+    app.add_systems(
+        PhysicsSchedule,
+        (writer, writer).in_set(PhysicsStepSystems::First),
+    );
+    assert!(
+        matches!(
+            build(&mut app),
+            Err(ScheduleBuildError::Elevated(
+                ScheduleBuildWarning::Ambiguity(_)
+            ))
+        ),
+        "two unordered velocity writers refuse to build"
     );
 }
