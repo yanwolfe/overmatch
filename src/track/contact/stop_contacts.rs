@@ -103,7 +103,7 @@ impl BeltFace {
             distance(a).total_cmp(&distance(b))
         });
         let Some(link) = nearest else {
-            return true; // No driving pass has measured matter under this belt: none has risen.
+            return true; // No pass has read matter under this belt: none has risen.
         };
         let rise = link.rise[edge];
         let [a, b] = link.face;
@@ -294,7 +294,7 @@ pub(crate) struct BeltImpulse {
 }
 
 /// Index the last step by owner in solver emission order. This boundary assigns ownership only;
-/// each tank evaluates its own point kinematics and reaction in the parallel driving pass.
+/// each tank evaluates its own point kinematics and reaction in the belts' parallel Settle.
 pub(crate) fn by_owner(
     transfers: &ContactTransfers,
     faces: &Query<(&BeltFace, &ColliderOf)>,
@@ -339,7 +339,7 @@ pub(crate) fn reactions(
         }
         let (face, _) = faces
             .get(point.collider)
-            .expect("the tick-start contact snapshot retains its shoe collider through driving");
+            .expect("`by_owner` indexed this point by its belt face in the same Settle");
         assert!(dt > 0.0, "a solver impulse has a positive physics step");
         let friction = point.impulse - point.outward * point.impulse.dot(point.outward);
         let reaction = reactions[face.side.index()].get_or_insert(HardReaction {
@@ -467,7 +467,7 @@ mod tests {
                             use avian3d::dynamics::solver::{contact::ContactConstraint, solver_body::SolverBodyIndex};
                             assert!(hooks.modify_contacts(&mut pair, &mut commands));
                             assert_eq!(pair.manifolds[0].friction, 0.37);
-                            assert_eq!(pair.manifolds[0].tangent_velocity, Vec3::ZERO, "the hook never publishes tick-start belt speed");
+                            assert_eq!(pair.manifolds[0].tangent_velocity, Vec3::ZERO, "the hook never publishes belt speed");
                             let mut constraint = ContactConstraint {
                                 surface_coordinates: [None; 2],
                                 body_index1: SolverBodyIndex::INVALID, body_index2: SolverBodyIndex::INVALID,

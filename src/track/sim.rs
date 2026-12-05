@@ -2296,7 +2296,7 @@ mod tests {
             app.update();
             let moved = Vec3::Z * impulse - Vec3::Y * (impulse / mu);
             face_transfers(&mut app, root, &[(root, moved, mu)], step);
-            // The second driving pass closes the first's ledger sample with the transfer read.
+            // The second adapter step closes the first's ledger sample with the transfer read.
             run_adapter(&mut app, &[(root, Vec3::ZERO)]);
             run_adapter(&mut app, &[(root, Vec3::ZERO)]);
             assert!(
@@ -2312,7 +2312,7 @@ mod tests {
                 .get::<super::super::driver::DriverSense>(root)
                 .unwrap()
                 .closed_push()
-                .expect("the second driving pass closes the first's sample");
+                .expect("the second adapter step closes the first's sample");
             let reaction = world.get::<TrackGripEffect>(root).unwrap().belt_reaction;
             let speed = world.get::<TrackDrive>(root).unwrap().sides[0].speed;
             ((speed, reaction), push)

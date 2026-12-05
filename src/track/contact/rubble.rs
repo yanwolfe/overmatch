@@ -35,7 +35,7 @@
 //!   candidates against its slabs' union bounds. For L stations and P survivors this means
 //!   N + L × P bounds checks, with one station dispatch when P > 0. Every slab AABB pass makes
 //!   six support-map queries; only a positive-volume pass prepares the boundary triangles, once
-//!   per surface in the shared tick-start snapshot. Support-map and clipping work also depend on
+//!   per surface in the shared snapshot. Support-map and clipping work also depend on
 //!   the shape's complexity. `forces::collect_bearings` partitions the covered faces
 //!   only where a face rises above the field; each visible face region keeps its own depth plane.
 //!   With no nearby collider no shape is read, and field-only driving retains its force arithmetic.
@@ -155,7 +155,7 @@ pub(crate) type PieceData = (
 pub(crate) type PieceReadData = <PieceData as QueryData>::ReadOnly;
 
 /// One rubble collider near the tank, as the footprint check reads it: its convex shape at its
-/// tick-start world pose and bounds, its owning rigid body, whether that body is dynamic (only a
+/// world pose and bounds as the pass read them, its owning rigid body, whether that body is dynamic (only a
 /// dynamic one takes an impulse), the structure whose load reading takes a fixed one's reaction,
 /// and the friction its surface brings to a pair.
 #[derive(Clone, Debug)]
@@ -166,7 +166,7 @@ struct Surface {
     position: Vec3,
     rotation: Quat,
     aabb: ColliderAabb,
-    /// Boundary triangles at the tick-start world pose.
+    /// Boundary triangles at the world pose the pass read.
     triangles: OnceLock<Vec<[Vec3; 3]>>,
     dynamic: bool,
     friction: Friction,
@@ -286,14 +286,14 @@ pub(crate) struct SlabOverlap {
     pub(crate) faces: Vec<super::world_contact::convex::ClippedFace>,
 }
 
-/// The colliders near every driving tank this tick, read once at tick start: each collider's
-/// surface and its dynamic bodies' states. Empty where no tank has any near it, and for every
+/// The colliders near every tank one read opens (`super::read`, or Settle's late read), read once
+/// for all of them: each collider's surface and its dynamic bodies' states. Empty where no tank has any near it, and for every
 /// pass that reads the field alone (the envelope calibration).
 #[derive(Default)]
 pub struct RubbleBodies<'a> {
     surfaces: Cow<'a, [Surface]>,
     by_collider: Cow<'a, HashMap<Entity, usize>>,
-    /// Indices in gather order, restricted once per source using its tick-start AABB query.
+    /// Indices in gather order, restricted once per source by its AABB query.
     active: Vec<usize>,
     pub(crate) stages: Option<Stages>,
     #[cfg(test)]
@@ -387,7 +387,7 @@ impl RubbleBodies<'_> {
         out
     }
 
-    /// Borrow the common tick-start geometry and motion; only candidate membership is local.
+    /// Borrow the snapshot's common geometry and motion; only candidate membership is local.
     pub(crate) fn for_source(&self, source: Entity, near: &[Entity]) -> RubbleBodies<'_> {
         let mut selected = RubbleBodies {
             surfaces: Cow::Borrowed(&self.surfaces),
@@ -399,7 +399,7 @@ impl RubbleBodies<'_> {
         selected
     }
 
-    /// Select the source's tick-start nearby colliders and exclude its own body. The shared
+    /// Select the source's nearby colliders and exclude its own body. The shared
     /// snapshot retains all recipients for reaction sizing, but each link tests only this tank's
     /// candidates. Sorting indices preserves gather order, including for an unordered input list.
     pub(crate) fn select_source(&mut self, source: Entity, near: &[Entity]) {
@@ -408,7 +408,7 @@ impl RubbleBodies<'_> {
             let index = *self
                 .by_collider
                 .get(collider)
-                .expect("a source's nearby collider belongs to the shared tick-start snapshot");
+                .expect("a source's nearby collider belongs to the shared snapshot");
             if self.surfaces[index].owner != source {
                 self.active.push(index);
             }
@@ -1866,7 +1866,7 @@ mod tests {
         out
     }
 
-    /// Each tank's links visit only its own tick-start candidates, in the original gather order.
+    /// Each tank's links visit only its own candidates, in the original gather order.
     /// The server relies on other tanks' nearby construction adding no work to this footprint;
     /// support intersections and the whole snapshot used for reactions must stay identical.
     /// Fixture boxes are separated horizontally, with a small slab inside the first footprint.

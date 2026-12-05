@@ -1,6 +1,6 @@
 //! World-contact patches for the game's running gear (game state only).
 //! `patches` resolves coverage; `sample` supplies geometry, material and point motion to the
-//! mechanical law. Collider identity addresses the tick-start snapshot's owner and reaction.
+//! mechanical law. Collider identity addresses the pass's snapshot's owner and reaction.
 //! Grid columns sample one facet plane; solids retain exact clipped coverage. Rounded analytic
 //! surfaces refine their sampled profiles where the normal turns.
 
