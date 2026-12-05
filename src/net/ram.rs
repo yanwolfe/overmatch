@@ -10,10 +10,13 @@
 //! HULL. Each row reads the ram's one tank after the tick's physics step, outside the tick clock
 //! ([`HullRow`]): its motion, and what moved it along its forward over that step, from the step's
 //! solver points ([`ContactTransfers`], held until the next step) and the bounded blocks'
-//! account ([`BoundAccount`]). A body
-//! retired between the step and the row has no kind left to read and counts as `retired`.
+//! account ([`BoundAccount`]). The row follows the whole fixed tick (`cost::TickClosed`), so a
+//! piece the step touched can be gone by then: the laws split it after a landing or a deposit
+//! parted it (`construction::breakage`'s `split_groups`), or the floor retired it
+//! (`debris::retire_below_floor`). Its points count as `retired`.
 
 use avian3d::prelude::{LinearVelocity, Position, Rotation, Sleeping};
+use bevy::ecs::query::QueryEntityError;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice, ParallelSliceMut};
 use serde::{Deserialize, Serialize};
@@ -226,8 +229,9 @@ struct Speeds {
 }
 
 /// The ram's tank after one tick's physics step, and what moved it along its forward over that
-/// step. The belts' implicit support and traction (`contact_transfer`, IMPLICIT CONTACTS) and
-/// gravity are no channel, so the channels do not sum to the hull's momentum change.
+/// step. The belts' sampled support and grip, forces outside the solver's contacts
+/// (`.agents/docs/design/track-model/track-contact.md`, "Three channels, one law"), and gravity
+/// are no channel, so the channels do not sum to the hull's momentum change.
 #[derive(Serialize)]
 pub(super) struct HullRow {
     position_m: [f32; 3],
@@ -278,7 +282,7 @@ struct Channels {
     piece: f32,
     /// The ground or any other body.
     other: f32,
-    /// A body retired between the step and the row (module doc, HULL).
+    /// A piece despawned between the step and the row (module doc, HULL).
     retired: f32,
 }
 
@@ -562,7 +566,11 @@ impl Hull<'_, '_> {
                 Ok((true, _)) => &mut solver_ns.standing,
                 Ok((_, true)) => &mut solver_ns.piece,
                 Ok(_) => &mut solver_ns.other,
-                Err(_) => &mut solver_ns.retired,
+                Err(QueryEntityError::NotSpawned(_)) => &mut solver_ns.retired,
+                Err(error) => panic!(
+                    "a query of Has terms matches every spawned entity, and the server disables \
+                     none: {error}"
+                ),
             };
             *channel += into_hull.dot(forward);
         }
@@ -1261,6 +1269,38 @@ mod tests {
         assert_eq!(
             ram.impact,
             Some(json!({"tick": 2, "speed_m_s": 10.0, "normal_speed_m_s": 9.5}))
+        );
+    }
+
+    /// A row files each point's momentum into the hull by the other body's kind as the row finds
+    /// it, and a body despawned since the step (module doc, HULL) as `retired`, never as `other`,
+    /// which the trace's reader takes for the ground. Mutant: the gone body filed under `other`.
+    #[test]
+    fn a_body_gone_since_the_step_is_retired_not_ground() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<BoundAccount>();
+        let tank = spawn_tank(&mut world, Vec3::ZERO);
+        let standing = world.spawn(Body).id();
+        let piece = world.spawn(DebrisPiece).id();
+        let [ground, gone] = [(); 2].map(|()| world.spawn_empty().id());
+        world.despawn(gone);
+        // Fixture: a distinct impulse into the hull per kind, N s along +Z, its backward.
+        world.insert_resource(ContactTransfers::fixture(
+            vec![vec![
+                touch(standing, tank, 0.0, 1.0),
+                touch(piece, tank, 0.0, 2.0),
+                touch(ground, tank, 0.0, 4.0),
+                touch(gone, tank, 0.0, 8.0),
+            ]],
+            1.0,
+        ));
+        let s = world
+            .run_system_once(move |hull: Hull| hull.row(tank, Vec3::NEG_Z, None).solver_ns)
+            .unwrap();
+        assert_eq!(
+            [s.standing, s.piece, s.other, s.retired],
+            [-1.0, -2.0, -4.0, -8.0]
         );
     }
 
