@@ -553,7 +553,11 @@ under-carried between its points (section 3.3). Landings off a heap may reach th
 (REVIEW-354, W9): the owner looks at them. A piece under one shoe edge lifts as a whole station
 (D10). Frozen piles thaw a little earlier near a moving tank, because `debris::freeze::Reach`
 reads the run's margin. The owner drives the hall junction and a brick row. The junction result
-is an observation: other laws share that outcome (REVIEW-354, finding 4).
+is an observation: other laws share that outcome (REVIEW-354, finding 4). The join and the trial's
+addition cannot be told apart in a drive, so that drive judges the reach, not the join. A
+reference for "rides on its belts": on the trial the hall tank rests 38 to 41 % of its weight on
+its belts on pieces and about 0 to 2 % on its underside, where main's rests 69 to 85 % on its
+underside (MEASURED, `slice2-probes-2026-12-05.md`; a reference, never a target).
 
 **Tests.** Added, pure core, generic fixtures, class invariants only:
 - A station bears its law once whatever lies under it: fixed, loose, or both. #354 relies on it.
@@ -713,15 +717,18 @@ What is known:
   ADR-0041; READ). Every slice keeps ground Applied.
 - The sampled pass, 30 tanks, local: 0.79, 0.51, 0.38, 0.32 ms at 97, 48, 24, 16 stations
   (MEASURED, TC "Resolution"; READ). The game runs 48.
-- The belt-reach trial of E3 grew the house tank's island to 1.6 to 2.9 times main's, through
-  margin contacts that bore nothing (MEASURED, E3; READ).
+- The belt-reach trial of E3 grew the house tank's island to 1.6 to 2.9 times main's (MEASURED,
+  E3; READ). Returning `false` for run pairs that bear nothing brings run constraints back to
+  main's level, 14.6 to 15.4 a step against main's 11.5 to 17.7, but leaves the island at 0.95 to
+  3.1 times main's: the growth comes with the reach and with how the house comes down, not with
+  margin pairs (MEASURED, `slice2-probes-2026-12-05.md`; READ).
 - Among loose pieces, 9.4 to 12.2 geometry queries per awake piece per tick with recycling off
   (MEASURED, PATCH; READ).
 
 | Slice | Expected | Why | Label |
 |---|---|---|---|
 | 1 | No change within noise | The same work at another instant. One system fewer in `FixedUpdate`; `yield_to` prices what `bound_belts` priced | DERIVED from the diff's shape |
-| 2 | Narrow phase up near tanks on heaps; solver and islands near main's, not the trial's | The margin widens each run's bounds by the largest free travel, 0.1726 m on the fixture (READ, REVIEW-354 finding 1), so more piece pairs are queried, and it enters the stationary-miss key (V8). A pair with no admitted point returns `false`: no constraint, no island link | DERIVED; unpriced |
+| 2 | Narrow phase up near tanks on heaps; run constraints near main's; islands about as on the trial | The margin widens each run's bounds by the largest free travel, 0.1726 m on the fixture (READ, REVIEW-354 finding 1), so more piece pairs are queried, and it enters the stationary-miss key (V8). A pair with no admitted point returns `false`: no constraint. The island follows the pieces the belts bear on | Counts MEASURED on the trial (`slice2-probes-2026-12-05.md`); step time unpriced |
 | 3 | Small rise near other tanks; small fall in Read | Run pairs with dynamic non-pieces are new and few. `filter_pairs` costs two component reads per static collider inside a moving run's bounds per step. Read stops clipping dynamic bodies' faces | DERIVED; unpriced |
 | 4 | No change within noise | `close` reads `ContactTransfers`, already built | DERIVED |
 | 5 | No change within noise | A component read replaces two resource reads | DERIVED |
@@ -954,11 +961,16 @@ owner has driven the fix and the delivery rule.
    before slice 2, no law code: REVIEW-354's finding 4. On the trial's branch re-run its three
    main-row drives with traces kept, and read the sampled "standing" share and the runs' load
    through lateral normals over the stretch where main is held. This comes first. The 48-start
-   probe does not: it is slice 2's first commit and an observation.
+   probe does not: it is slice 2's first commit and an observation. Answered
+   (`slice2-probes-2026-12-05.md`, MEASURED): standing construction under the belts carries 0.06
+   to 0.19 % of the hall tank's weight there, so the join and the addition differ by 0.05 to
+   0.16 % of it on average, 5.3 % on the worst tick.
 3. **The margin's cost.** More pairs near heaps, earlier thaws, a wider stationary-miss key, and
    E3's island growth if admission does not remove it. Probe, before slice 2: on the trial's
    branch make the hook return `false` for a run pair with no bearing point, about ten lines,
-   and count candidates, queries and island sizes on three trajectories.
+   and count candidates, queries and island sizes on three trajectories. Answered
+   (`slice2-probes-2026-12-05.md`, MEASURED): it removes the extra constraints, not the island
+   growth. The hosted step time prices the reach after the push.
 4. **Four points a piece.** A long slab or a felled trunk is under-carried between its points
    until the stop. It is the engine's manifold, which the owner kept. Probe: none cheaper than
    the owner driving over a trunk in slice 2; it is named in TC.
