@@ -80,8 +80,10 @@ if __name__ == "__main__":
         ("535ff168d", "704cbf122", "sandbox"),
         ("704cbf122", "35fe1001e", "pass moves"),
         ("35fe1001e", "8e189ac07", "prose"),
+        ("580a42da5", "8f3f12075", "lens round 1"),
         ("6f318a78c", "8e189ac07", "slice without tripwires and move"),
-        ("561d6605e", "8e189ac07", "slice"),
+        ("6f318a78c", "8f3f12075", "slice without tripwires and move, round 1 included"),
+        ("561d6605e", "8f3f12075", "slice, round 1 included"),
     ]:
         t = measure(base, tip)
         print(f"{label}: production +{t['prod'][0]} -{t['prod'][1]}; tests +{t['test'][0]} -{t['test'][1]}")

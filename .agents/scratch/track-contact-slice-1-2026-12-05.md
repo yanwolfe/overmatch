@@ -19,14 +19,23 @@ beside it) or READ (from a file named beside it).
 | `704cbf122` | 4: the sandbox's belt state onto its hull; it builds `TrackGear` as the game does | +138 −289 / +113 −249 |
 | `35fe1001e` | 5: the pass moves inside the physics step, game and sandbox | +1572 −1306 / +604 −461 |
 | `8e189ac07` | 6: TC, two module docs, the backlog | +8 −6 / +1 −1 (and 52/42 lines of prose) |
+| `02b076ba9` | lens round 1: one owner per fact, the sandbox, rest, errors, parallel work, the two migrated fixtures | +438 −464 / +337 −438 |
+| `bdedccaea` | lens round 1: the tripwires' sets, the control and the two new tripwires, the nested leaf | +1 −2 / +131 −51 |
+| `0c7ded7a0` | lens round 1: the comments and docs this lane made false | +16 −15 / +4 −4 |
+| `b27b34856` | lens round 1: the holding witness's cleared-friction bound | 0 / +11 −5 |
+| `8f3f12075` | lens round 1: the mutants named in the tests; TC | 0 / +10 −7 |
 
 ## Tripwires
 
-`src/tests/avian_step_instants.rs`, on the shipped composition, green at commit 1 and at the lane
-tip (MEASURED, commit 5's targeted run: 1036 passed, 0 failed, 25 ignored):
+`src/tests/avian_step_instants.rs`, on the shipped composition with the pass's instants
+(`contact::configure_instants`), green at commit 1 and at the lane tip (MEASURED, commit 5's
+targeted run: 1036 passed, 0 failed, 25 ignored; round 1's: 508 passed, 0 failed, 1 ignored):
 - `a_wake_queued_at_the_read_anchor_lands_in_that_steps_solver`
-- `a_wake_the_collision_hook_queues_lands_in_that_steps_solver`
-- `a_force_set_at_the_belt_step_anchor_acts_in_that_step` (velocity change `F·dt/m` in that step)
+- `a_wake_the_collision_hook_queues_lands_in_that_steps_solver`, with its control: a hook that
+  queues nothing leaves the cube asleep (round 1)
+- `a_force_set_at_the_belt_step_anchor_acts_in_that_step` (velocity change `F·dt/m` in that step,
+  nothing in the next, round 1)
+- `unordered_conflicting_systems_refuse_to_build_the_physics_step` (round 1)
 
 ## Before and after
 
@@ -47,10 +56,11 @@ tip except one (MEASURED; `scorecard-base.txt`, `scorecard-lane-tip.txt`):
 |---|---|---|---|
 | work: parked on a layer under its tracks | `belt_near_colliders`, mean per tick | 8.9297 | 9.0000 |
 
-DERIVED from the instants: Read queries the collider tree after this step's broad phase has
-refit it; the pass in `FixedUpdate` queried the tree the previous step left. A piece whose box
-crosses the query's radius is counted a step earlier. Every other work count, the bearing and
-solver points included, is unchanged.
+DERIVED from the fixture and the instants: no loose piece is in that count; the nine are the
+tank's own colliders. The fixture moves the tank by writing its pose before any step, and the
+pass in `FixedUpdate` queried the tree the previous step left, so the base missed them on one
+tick (9 × 127/128); Read queries after this step's broad phase has refit the tree. Every other
+work count, the bearing and solver points included, is unchanged.
 
 The 29 tests read identically at every binary (MEASURED; `rest-base.txt`, `rest-lane-tip.txt`):
 - a parked, unstaffed tank hands its hold to the park lever at tick 1 and sleeps at tick 37;
@@ -88,11 +98,25 @@ at commit 5 (MEASURED; `bed-base.txt`, `bed-commit-4.txt`, `bed-lane-tip.txt`):
 
 Causes, DERIVED from each commit's diff and not isolated to one term. Commit 4: the sandbox's gear
 and support law come from the game's constructor (`TrackGear::from_construction`), where the
-sandbox calibrated its own (`calibrate_envelope` on `RigSpec::weight_n` and `engage_depth`).
-Commit 5: the sandbox runs the game's pass, so its hull forces take the non-waking call (it used
-the waking call), Close's rest verdict now governs its sleep timer, Read sees the refit tree, the
-Driver reads `ComputedMass::value()` where the sandbox read `1 / inverse_mass`, and its drivetrain
-opens on the step's settled load. Nothing in the bed creeps: the resting run travels 0.000 m.
+sandbox calibrated its own (`calibrate_envelope` on `RigSpec::weight_n` and `engage_depth`), and
+its stations ride the game's route (`build_route`) where they rode the sandbox's `belt_loop`.
+Commit 5: the sandbox runs the game's pass, so Read sees the refit tree and its drivetrain opens
+on the step's settled load. Nothing in the bed creeps: the resting run travels 0.000 m.
+
+**Lens round 1 moved nothing.** The scorecard, the bed and the 29 tests read line for line as at
+the lane tip (MEASURED; `compare-round-1.txt`, round 1's production against `580a42da5`). The
+forward axis the drivetrain feels now comes from the rotation (`rotation * NEG_Z`) where it came
+from an `Affine3A`; no cell shows it. The two fixtures that ran a copy of the pass and drivetrain
+(`second_spec_drives_against_the_observed_contact_load`,
+`a_pressure_heavy_construction_stalls_in_the_rolling_fade`) now run the shipped systems on the
+held-pose adapter. Their readings moved within their bounds (MEASURED, the base binary against
+round 1): second spec, resistance 37733.305 → 37733.2 N against a contact load of
+37733.395 → 37733.297 N; grip case, crawl drag 62760.62 → 62766.86 N; engine case, crawl drag
+99526.34 → 99515.48 N against a 99525.65 N pull; launch case, late drag 14437.126 → 14437.136 N.
+The copy held the hull's attitude (no inverse inertia); the adapter holds the pose but the pass
+predicts the fixture's 30,000 kg·m² rotation, and with it the engine case's crawl sat 0.2 % under
+its pull (99310 N, MEASURED). Both fixtures integrate the hull's speed alone, so
+they hold its attitude as the copy did (`HELD_ATTITUDE`, infinite computed inertia).
 
 ## Readers that now read the previous step
 
@@ -121,7 +145,7 @@ What the pass now reads later than it did, DERIVED from the schedule:
 | `read` before `PhysicsStepSystems::NarrowPhase` | `TrackRise`, read by the faces' hook; the support wakes it queues must land before the solver bodies (tripwire 1) |
 | `BeltStep` in `Solver`, after `SolverSystems::PrepareJoints` | every wake of the step has a solver body (tripwires 1 and 2) |
 | `BeltStep` before `SolverSystems::PrepareContactConstraints` | a force set here acts in every substep (tripwire 3) |
-| `bounded::bound_contacts` after `BeltStep` | both take `Owners` and write `Pressed`; `bound` opens on the belts' pressed points |
+| `bounded::bound_contacts` after `BeltStep` | the belts' presses come first in each owner's `Press`; `pressing` reads the belts' forces on a body from its `VelocityIntegrationData` and `AccumulatedLocalAcceleration` |
 | `sim::open_drivetrains` after `BeltStep`, before `PreSubstep` | it reads `Traction::of(step)`; the substeps' surface speeds read its step |
 | `track_sandbox::belt::open_drivetrain`, the same | the same, for the sandbox's rig |
 | `stop_contacts::prepare_belt_surfaces` in `PreSubstep`, before `contact_transfer::PrepareReading` | unchanged; registered by the pass |
@@ -131,6 +155,9 @@ What the pass now reads later than it did, DERIVED from the schedule:
 | `cost::phases`: `PhysicsPrepare` opens at `FixedPostUpdate`'s start; `BoundEcs` goes | the belts' `FixedPostUpdate` set is gone; the phase test's fixture fills `PhysicsTransformSystems::TransformToPosition`, as the shipped app does |
 | `track_sandbox::harness::harness_drive` loses `.before(apply_belt_support_field)` | `FixedUpdate` precedes the step |
 | `wake_driven_tanks` stays in `SimPhase::DrivingForces` | it reads `Traction::at_rest`, the last step's load |
+| `read` in `BeltRead`; `BeltRead` and `BeltStep` configured by `contact::configure_instants` (round 1) | the plugin, the cost probe, the tripwires and `bounded`'s test press read the same instants |
+| `admission::admit_changed`'s `FixedUpdate` registration goes (round 1) | nothing before the step reads admission; its `PhysicsSchedule` registration in `First` precedes Read |
+| `net::server::player_respawn_system` before `SimPhase::DrivingForces`, kept (round 1) | root replacement commits before the drive's wake, which reads resting tank roots and queues their wakes |
 
 Stage brackets, for the orchestrator's pricing: `Stage::BeltRead`, `BeltSettle` and `BeltClose`
 (`belt_read_us`, `belt_settle_us`, `belt_close_us`) replace `Stage::BeltContacts`; the belts'
@@ -150,6 +177,8 @@ Close.
 | The core taking `(&TrackGear, &SupportLaw)` | `src/track/contact/` | slice 5 |
 | `TrackContacts` and `TrackGripEffect`, written at Settle; `Traction::at_rest`, the resting trial's load | `src/track/sim.rs`, `src/track/contact.rs` | slice 4 |
 | Two drivetrain builders, the game's `drivetrain_tick` and the sandbox's `open_drivetrain` (TC, "One builder") | `src/track/sim.rs`, `src/track_sandbox/belt.rs` | slice 4 |
+| The sandbox's drivetrain copy: `PendingDrivetrain`, `prepare_surface_speeds`, `collect_surface_speeds`, `commit_drivetrain`, `open_drivetrain`. Mounting the game's drivetrain plugin on the sandbox hull changes that plugin: `drive_target` grants no authority without crew volumes, its commit publishes none of the sandbox's telemetry (`TransTelemetry`, `SideDynamics`, `ShapedDrive`), and `drivetrain_physics_plugin` is private | `src/track_sandbox/belt.rs` | slice 4 |
+| `Hook`, the alias for the one collision-hook set, and its startup refusal: not added | `src/lib.rs`, `src/track/contact/stop_contacts.rs` | slice 2 |
 
 ## Tests added and removed
 
@@ -158,25 +187,40 @@ Added:
 - `standing_matter_is_asked_by_source_then_side_and_contact` (`src/track/sim.rs`): standing matter
   is asked once a step, in tank, side and contact order; `bounded` prices a block on the sum of
   every belt pressing it in that order;
-- `a_belt_keeps_what_standing_matter_returns` (`src/track/sim.rs`): with a keep-half matter
-  adapter, the hull takes each ask's force times its `Kept`; `bounded` relies on it for the work
-  its cells take. Mutant: the hull takes the full force;
+- `a_belt_keeps_what_standing_matter_returns` (`src/track/sim.rs`): with a keep-a-quarter matter
+  adapter and the hull's `ComputedMass` (round 1), the hull takes each ask's force times its
+  `Kept`; `bounded` relies on it for the work its cells take;
 - `a_tank_woken_inside_a_step_has_its_pass_in_that_step`: a tank the step wakes is read late,
   settled and closed in that step; the drivetrain relies on it (`Traction::of` panics otherwise),
-  and Close asserts it for every dynamic tank in the solver.
+  and Close asserts it for every dynamic tank in the solver;
+- round 1: `a_constructed_gear_carries_its_weight_at_rest_height` (`src/track/sim.rs`) and
+  `a_leaf_nested_in_the_belts_settle_is_counted_once` (`src/cost/stages.rs`); the ask-order test
+  counts one ask of standing matter a step; `an_incomplete_dynamic_drive_bundle_is_a_bug_instead_of_a_skipped_tank`
+  runs Read alone and expects its refusal.
+
+Mutants run in round 1 (MEASURED, `mutants-round-1.txt`), each red against its test and green
+without it: friction solved in the relax pass alone (the holding witness), ambiguity detection at
+`Warn` (the schedule tripwire), the increments kept into the next step (the force tripwire), the
+give-back's sign flipped and no give-back (both keep tests), every ask returned whole and cells
+freed by an over-push (`bounded`'s keep test), an ask per tank (the ask order), no nested leaf
+(the stage test), the support law calibrated for 0.9 of the weight (the gear test).
 
 Rewritten, same invariant:
 - `a_belt_keeps_what_standing_matter_returns` (`src/construction/breakage/bounded/tests.rs`), on
   `BeltYield` where it ran `bound_belts`: the belt keeps what the cells return;
 - `a_belt_on_a_wall_asks_for_the_force_it_takes` (`rubble.rs`), was `…stages_the_force_it_takes`;
 - `a_holding_brake_holds_on_a_solver_slab`: on the shipped pass every step, a tetrahedron's apex
-  where it stood on a sphere (world-contact admission refuses a solid sphere). With cached
-  friction it holds exactly; with friction cleared each substep the hull moves less than one
-  station pitch, the absurd end. MEASURED (`brake-tetrahedron-lane-tip.txt`): cached, the eight
-  holding cases peak at 1.9e-10 m/s and travel at most 3.0e-6 m, no brake slides; cleared, three of
-  eight slide and the hull travels at most 9.5 mm against a 0.264 m station pitch; the sixteen
-  overload cases travel at least 10.8 m. On the box the cleared arm travels up to 52 mm, at
-  commit 4 and commit 5 alike.
+  where it stood on a sphere (world-contact admission refuses a solid sphere). Its bounds since
+  round 1, DERIVED: with cached friction the hull moves less than one step's free slide
+  (`g sin θ dt² / 2`, 1.24 mm at 15°, 2.39 mm at 30°) and no brake slides; with friction cleared
+  each substep less than its substeps' free slide from rest over the hold (19.8 mm, 38.3 mm);
+  overload moves it past a link pitch. MEASURED (`brake-round-1.txt`): cached, the eight holding
+  cases travel at most 3.0e-6 m; cleared, three of eight slide and the hull travels at most
+  9.5 mm; the sixteen overload cases travel at least 10.8 m. On the box the cleared arm travels up
+  to 52 mm, at commit 4 and commit 5 alike.
+- round 1: `second_spec_drives_against_the_observed_contact_load` and
+  `a_pressure_heavy_construction_stalls_in_the_rolling_fade` run the shipped systems; their copy
+  (`BeltRig`, `pass_tick`, `finish_tick`) and `drive_fixture::contact_tick` go.
 
 Removed:
 - `an_unsampled_contact_exchange_publishes_only_after_the_loop`: `DriveKind::ContactOnly` is gone;
@@ -199,10 +243,12 @@ split from tests at the first `#[cfg(test)] mod` and test-only modules counted a
 | Range | Production | Tests |
 |---|---|---|
 | Core cut, sandbox, the pass, prose (the estimate's scope) | +1,940 −1,721 | +801 −815 |
+| Lens round 1 | +455 −481 | +484 −496 |
+| The estimate's scope with round 1 | +2,067 −1,874 | +1,114 −1,140 |
 | The estimate (READ, the design) | +850 −1,150 | — |
-| The whole slice, tripwires and move included | +2,055 −1,808 | +1,204 −918 |
+| The whole slice, tripwires, move and round 1 included | +2,180 −1,959 | +1,467 −1,193 |
 
-Production nets +219 lines where the estimate expected −300. By file, in the estimate's scope:
+Production nets +193 lines with round 1 (+219 before it) where the estimate expected −300. By file, in the estimate's scope:
 `src/track/contact.rs` +973 (new: the plugin, the three systems, `Ask`, `Kept`, `FixedMatter`,
 `Traction`, `BeltHold`, `Pass`, `Rest`, `Supports` and their docs); `src/track/sim.rs` −462;
 `src/track_sandbox/belt.rs` −274; `src/track/contact/forces.rs` +121; every other file within
@@ -210,16 +256,16 @@ Production nets +219 lines where the estimate expected −300. By file, in the e
 
 ## Backlog
 
-- Closed: `sim-step-31` (the 64-ulp allowances are gone; the hold's expectation is under a station
-  pitch).
+- Closed: `sim-step-31` (the 64-ulp allowances are gone; the hold's expectations are derived free
+  slides, round 1).
 - Narrowed: `sim-step-22` loses its `bounded/tests.rs` site, whose `due > 1` precondition states
   its reason; its `server_runner.rs` and `battle_hud.rs` sites are not edited by this slice.
 - Re-pathed and left: `driving-22` names `src/track/contact/soft_run.rs`; its finding is a
   base-truths observation slice 2 answers.
 - Met and left, outside this slice's edits: `src/net/ram.rs` (near line 229) cites
-  `contact_transfer`'s IMPLICIT CONTACTS, which no longer exists at the base either;
-  `vendor/avian3d-0.8.0-overmatch/OVERMATCH_PATCH.md` names the faces' hook at
-  `src/track/stop_contacts.rs`, now `src/track/contact/stop_contacts.rs`.
+  `contact_transfer`'s IMPLICIT CONTACTS, which no longer exists at the base either.
+- Fixed in round 1: `vendor/avian3d-0.8.0-overmatch/OVERMATCH_PATCH.md`'s path to the faces'
+  hook, `src/track/contact/stop_contacts.rs`.
 
 No other backlog row names a file this slice edits (DERIVED, `rows.py`).
 
@@ -236,12 +282,13 @@ No other backlog row names a file this slice edits (DERIVED, `rows.py`).
 - The support index is a resource, `Supports`, read through the `Rest` system parameter and
   mounted by the pass or by `debris`, whichever comes first, so `debris` wakes resting tanks
   (`Rest::support_changed`) in every app.
-- The force a belt asks of standing matter that the matter does not return goes on the tank
-  through the waking call: matter that gives holds nothing at rest.
-- The brake witness stands on a tetrahedron, and its expectation is a station pitch
-  (`TrackGear::station_pitch`), where the design said a shoe pitch: the station is the resolution
-  the support is read at, and the gear the test builds holds it. Its 9.5 mm reading is 3.6 % of
-  that pitch (DERIVED).
+- The force a belt asks of standing matter that the matter does not return goes back on the tank
+  through the non-waking call, and matter that gave is a term of the pass's verdict, so Close is
+  the one judge (round 1): matter that gives holds nothing at rest. The waking call and the verdict
+  both zero the timer before Avian's sleep pass (DERIVED).
+- The brake witness stands on a tetrahedron. Its expectations are derived free slides (round 1),
+  where the design said a shoe pitch and the lane first took a station pitch (0.264 m, DERIVED),
+  which friction solved in the relax pass alone passed.
 - TC's claim that a fresh contact holds with cached friction cleared holds only for one point
   (MEASURED above, alike before and after); TC now says so.
 - The design's commit 4 kept the sandbox's pass where it ran, but its gear from the game's
@@ -254,7 +301,21 @@ No other backlog row names a file this slice edits (DERIVED, `rows.py`).
 
 - The design's three nudged trajectories: `nudges_m` is not on the base.
 - The cost on TC's 30-tank fixture: no timing in this lane; the brackets above are in place.
-- `OVERMATCH_PATCH.md`'s path, which the design gives this slice: a change under `vendor/` is
-  outside the brief.
 - `src/net/ram.rs`'s stale citation: the file is not edited by this slice.
-- The `Hook` alias and its startup check (above).
+- The `Hook` alias and its startup check (above), carried to slice 2.
+
+## Lens round 1: decisions
+
+- Item 6: the reviewers called `contact_tick`'s brake arm unreachable; `surface_motion`'s
+  face-step test drives it, so that test now builds its own braked input.
+- Item 14, carried to slice 4 (table above): the sandbox mounting the game's drivetrain plugin
+  changes that plugin.
+- Item 19, declined: a frozen piece (`debris::freeze`) is static and carries `Breakage` and
+  `Piece`, so a belt's ask can name it while `bounded`'s owners (`Without<Piece>`) do not; the
+  skip is reachable. Its comment names the case: the frozen piece bears the whole force.
+- Item 25: the respawn edge stays, with its reason restated (table above).
+- Item 26: the holding witness takes derived bounds, not a link pitch: a link pitch lets friction
+  solved in the relax pass alone pass where no brake slides (40.6 mm and 76.6 mm), the bounds do
+  not (19.8 mm and 38.3 mm).
+- Item 31: TC's 0.264 m station pitch went with the witness's old bound, so nothing remains to
+  label.

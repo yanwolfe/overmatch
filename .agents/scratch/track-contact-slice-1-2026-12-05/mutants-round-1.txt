@@ -1,0 +1,49 @@
+Lens round 1 mutants (game state only). Each mutant was a temporary edit gated on
+OVERMATCH_MUTANT=<name> in one test build, reverted after the run; `none` is the same build with
+no mutant set. Columns: mutant | test | result | first assertion message.
+
+Run 2, at the round-1 bounds (b27b34856 plus the gates):
+none | track::sim::tests::a_holding_brake_holds_on_a_solver_slab | test result: ok. 1 passed |
+relax_only | track::sim::tests::a_holding_brake_holds_on_a_solver_slab | test result: FAILED. 0 passed | a held brake leaks less than its substeps' free slide, 0.019836053 m: travel=0.06395711, sliding=true
+none | tests::avian_step_instants::unordered_conflicting_systems_refuse_to_build_the_physics_step | test result: ok. 1 passed |
+ambiguity_warn | tests::avian_step_instants::unordered_conflicting_systems_refuse_to_build_the_physics_step | test result: FAILED. 0 passed | two unordered velocity writers refuse to build
+none | tests::avian_step_instants::a_force_set_at_the_belt_step_anchor_acts_in_that_step | test result: ok. 1 passed |
+keep_force | tests::avian_step_instants::a_force_set_at_the_belt_step_anchor_acts_in_that_step | test result: FAILED. 0 passed | assertion `left == right` failed: the next step gains nothing   left: Vec3(4.908243, 0.0, 0.0)
+none | construction::breakage::bounded::tests::a_belt_keeps_what_standing_matter_returns | test result: ok. 1 passed |
+give_back_sign | construction::breakage::bounded::tests::a_belt_keeps_what_standing_matter_returns | test result: FAILED. 0 passed | the body keeps 30033.08203125 N·s of the 4290.440347631832 N·s the cell returns
+whole | construction::breakage::bounded::tests::a_belt_keeps_what_standing_matter_returns | test result: FAILED. 0 passed | the body keeps 17161.76171875 N·s of the 4290.440347631832 N·s the cell returns
+overpush | construction::breakage::bounded::tests::a_belt_keeps_what_standing_matter_returns | test result: FAILED. 0 passed | assertion failed: app.world().resource::<BoundAccount>().freed.is_empty()
+none | track::sim::tests::a_belt_keeps_what_standing_matter_returns | test result: ok. 1 passed |
+give_back_sign | track::sim::tests::a_belt_keeps_what_standing_matter_returns | test result: FAILED. 0 passed | [0, 446003.94, 0] N given back against [0, -446003.16, 0] N
+no_give_back | track::sim::tests::a_belt_keeps_what_standing_matter_returns | test result: FAILED. 0 passed | [0, 0, 0] N given back against [0, -446003.16, 0] N
+none | track::sim::tests::standing_matter_is_asked_by_source_then_side_and_contact | test result: ok. 1 passed |
+per_tank | track::sim::tests::standing_matter_is_asked_by_source_then_side_and_contact | test result: FAILED. 0 passed | assertion `left == right` failed: one step asks standing matter once   left: 3
+none | cost::stages::tests::a_leaf_nested_in_the_belts_settle_is_counted_once | test result: ok. 1 passed |
+no_nested | cost::stages::tests::a_leaf_nested_in_the_belts_settle_is_counted_once | test result: FAILED. 0 passed | 3049 us settle and 3026.667 us bound inside 3052 us of wall time
+none | track::sim::tests::a_constructed_gear_carries_its_weight_at_rest_height | test result: ok. 1 passed |
+calibration_weight | track::sim::tests::a_constructed_gear_carries_its_weight_at_rest_height | test result: FAILED. 0 passed | the gear carries 503252.94 N of its 559170 N weight at rest height -0.013259932 m
+
+The mutants:
+- relax_only: vendor solver, the faces' friction hook skipped in the biased pass (Avian's own
+  ordinary friction runs in relaxation alone).
+- ambiguity_warn: Avian's PhysicsSchedule built with ambiguity detection at LogLevel::Warn.
+- keep_force: Avian's clear_velocity_increments skipped (a world force carries into the next step).
+- give_back_sign: Ask::give_back applies the unreturned force with its sign flipped.
+- no_give_back: commit gives nothing back.
+- whole: BeltYield::yield_to returns every ask whole.
+- overpush: a belt's cells freed by an over-push without crossing.
+- per_tank: commit asks standing matter once per tank.
+- no_nested: Stages::start declares no leaf nested in BeltSettle.
+- calibration_weight: TrackGear::from_construction calibrates the support law for 0.9 of the
+  spec's weight.
+
+Relax-only per case, run 1 (the same mutant, the earlier link-pitch bound; the test stops at its
+first failure). The cleared-friction holding cases of a construction after the first, no brake
+sliding:
+MEASURED rigid brake hold 15 deg warm=false overload=false: peak speed 0.016569622 m/s, travel 0.04064039 m, sliding false
+MEASURED rigid brake hold 30 deg warm=false overload=false: peak speed 0.000001370041 m/s, travel 0.07664281 m, sliding false
+and its cached-friction holding case at 15 degrees, where the run stopped:
+MEASURED rigid brake hold 15 deg warm=true overload=false: peak speed 0.00000000014482614 m/s, travel 0 m, sliding true
+Against the round-1 bounds, 0.019836 m at 15 degrees and 0.038 m at 30 degrees (DERIVED), both
+cleared cases fail with no brake sliding. Run 2 stops at its first case, the first
+construction's at 15 degrees, whose brake slides: travel 0.06395711 m, sliding true.

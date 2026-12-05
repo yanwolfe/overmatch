@@ -1,0 +1,6 @@
+Lens round 1 before and after (game state only): linediff.py over run.sh's output, tip0 = the
+lane tip 580a42da5, final = bdedccaea (round 1's production; later round-1 commits change comments,
+one expect message and tests only). Lines with timestamps and test timings are skipped.
+tip0 -> final bed: 15/15 lines, differing 0
+tip0 -> final scorecard: 166/166 lines, differing 0
+tip0 -> final rest: 39/39 lines, differing 0
