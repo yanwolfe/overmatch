@@ -1,8 +1,10 @@
 //! Belt support, per-element shear and ground reaction for one track side.
 //!
-//! `contact_side` takes the pose, point velocities, terrain oracle and tick-start piece
-//! snapshot; it returns support then total tangent forces and a longitudinal belt reaction.
-//! The caller applies those forces, advances the drivetrain, then advects material phase.
+//! [`read`] takes the pose, the belt's state, the terrain oracle and a snapshot of the solids near
+//! it, and finds every patch a station bears on; [`SideReading::settle`] loads those patches
+//! against the hull's point velocities and returns support then total tangent forces and a
+//! longitudinal belt reaction. The caller applies the forces, advances the drivetrain, then
+//! advects material phase.
 //! All loads are N, distances m, velocities m/s; strain belongs to advected force cells and columns.
 //!
 //! Support uses the struck surface normal. Shear lies in its tangent plane and reads the
@@ -20,21 +22,21 @@ use bevy::ecs::entity::Entity;
 use bevy::math::{Affine3A, Mat3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-#[cfg(test)]
-use super::oracle::ContactOracle;
-#[cfg(test)]
-use super::oracle::DepthOracle;
-#[cfg(test)]
-use super::oracle::TerrainContact;
-use super::oracle::TerrainOracle;
 use super::rubble::{RubbleBodies, Slab};
 #[cfg(test)]
 use super::world_contact::surface_under;
 use super::world_contact::{PatchQuery, patches, sample};
+#[cfg(test)]
+use crate::track::oracle::ContactOracle;
+#[cfg(test)]
+use crate::track::oracle::DepthOracle;
+#[cfg(test)]
+use crate::track::oracle::TerrainContact;
+use crate::track::oracle::TerrainOracle;
 
-use super::route::{polyline_len, resample_loop};
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::{ContactInputProbe, ElementOutputProbe};
+use crate::track::route::{polyline_len, resample_loop};
 
 /// Effective bristle constitutive data, admitted before contact construction.
 /// The measurement history lives in ADR-0026, the shear-length floor in architecture section 5a.
@@ -51,7 +53,7 @@ fn grip_law() -> &'static GripLaw {
         const PATH: &str = "assets/driving/grip.ron";
         let data: GripLaw = crate::provenance::from_shipped_str(
             PATH,
-            include_str!("../../assets/driving/grip.ron"),
+            include_str!("../../../assets/driving/grip.ron"),
         )
         .unwrap_or_else(|error| panic!("{error}"));
         assert!(
@@ -165,7 +167,7 @@ impl GripParams {
         Self {
             track: spec.track.friction(),
             nominal_pressure_kpa,
-            side_weight: spec.mass * super::derive::G / 2.0,
+            side_weight: spec.mass * crate::track::derive::G / 2.0,
             hull_coupling,
         }
     }
@@ -196,11 +198,11 @@ impl GripParams {
     /// do not. The floor per unit grip is logged at load. What it does at the owner's step is
     /// MEASURED in `.agents/scratch/belt-32hz-measure-2026-12-01.md`.
     pub(crate) fn step_shear_on(&self, dt: f32, recipient_mobility: f32) -> f32 {
-        let hull_mass = 2.0 * self.side_weight / super::derive::G;
+        let hull_mass = 2.0 * self.side_weight / crate::track::derive::G;
         let kappa = self.hull_coupling + hull_mass * recipient_mobility;
         let zeta = GRIP_ELEMENT_DAMPING_RATIO;
         let x = (1.0 / (2.0 * zeta * kappa)).min(-zeta + (zeta * zeta + 2.0 / kappa).sqrt());
-        super::derive::G * (dt / x).powi(2)
+        crate::track::derive::G * (dt / x).powi(2)
     }
 
     /// The coefficient the belt slides at on a surface carrying `surface`: the one pair rule
@@ -426,7 +428,7 @@ impl LateralColumns {
 impl GripElements {
     /// Both slabs pre-sized for force stations × lateral points, at rest
     /// (zero strain, zero dwell) — the ONLY legal construction for a caller entering the
-    /// element regime. [`contact_side`] refuses wrong-length slabs in every build;
+    /// element regime. [`SideReading::settle`] refuses wrong-length slabs in every build;
     /// resizing would erase the strain the contact law carries from tick to tick.
     pub fn for_stations(count: usize, lateral_points: usize) -> Self {
         let n = count * lateral_points;
@@ -437,8 +439,7 @@ impl GripElements {
     }
 }
 
-/// One side's dynamic state — the caller owns it (the game's `TrackDrive` component, the
-/// sandbox's `BeltSpeed`/`BeltPhase` resources).
+/// One side's dynamic state; the caller owns it (`TrackDrive`).
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct SideState {
     /// Belt surface speed (m/s).
@@ -511,7 +512,7 @@ pub struct ForceApp {
     pub force: Vec3,
     pub point: Vec3,
     /// The collider the contact presses on, `None` for the terrain field. What the collider's
-    /// body takes back is its whole opposite (`track::rubble::reactions`).
+    /// body takes back is its whole opposite (`track::contact::rubble::reactions`).
     pub collider: Option<Entity>,
 }
 
@@ -602,8 +603,6 @@ pub struct SideReport {
     /// The rolling resistance its contacts apply to a hull travelling forward past the fade
     /// (N, world): each contact's [`BeltContact::rolling_force`] unfaded, `-long_dir r N`.
     pub rolling_budget: Vec3,
-    /// Every link with a footprint, in station order: a hull-fixed face rises zero.
-    pub(crate) rise: Vec<LinkRise>,
     /// Material-station depth probes; surface quadrature casts are not recorded.
     #[cfg(feature = "bitprobe")]
     pub(crate) bitprobe_contacts: Vec<ContactInputProbe>,
@@ -643,37 +642,17 @@ pub(crate) fn station_pitch(loop_pts: &[Vec2], count: usize) -> f32 {
     polyline_len(loop_pts) / count as f32
 }
 
-/// Advance one side's contact by one fixed tick: support + traction forces at the advected
-/// stations (probing `oracle` at the presented `affine`, reading the hull's velocity field
-/// through `vel_at`), contacts, grip-state update, and the summed longitudinal ground reaction.
-/// Force application does not feed back into `vel_at` within a tick (velocities integrate
-/// later), so reading everything first and applying afterwards is exact. `elements`: the
-/// per-element isotropic shear state (see [`GripElements`]) — the caller owns the state vector
-/// and must construct it pre-sized to `count * columns.samples().len()` ([`GripElements::for_stations`]); wrong-length
-/// slabs violate the spawn invariant and panic in every build.
-///
-/// Returns the report with `state.speed`/`state.phase` still the input values. The caller commits
-/// transmission and belt state after both sides report; invalid construction panics.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one side's contact pass: input, state, pose, clock, params, oracle, velocity field and grip elements"
-)]
-pub fn contact_side<O: TerrainOracle>(
+/// Read one side at the presented `affine` and the belt phase of `state`: every patch an advected
+/// station bears on (probing `oracle` and the solids in `pieces`), and each link's rise. Nothing
+/// here reads the hull's motion; [`SideReading::settle`] loads what it found.
+pub fn read<O: TerrainOracle>(
     input: &SideInput,
     state: SideState,
     affine: Affine3A,
-    dt: f32,
     params: &ForceParams,
     oracle: &O,
     pieces: &RubbleBodies,
-    vel_at: impl Fn(Vec3) -> Vec3,
-    elements: &mut GripElements,
-) -> SideReport {
-    let mut report = SideReport {
-        state,
-        ..Default::default()
-    };
-
+) -> SideReading {
     assert!(
         input.count >= 3,
         "admitted running gear has enough force stations to enclose a belt"
@@ -681,68 +660,176 @@ pub fn contact_side<O: TerrainOracle>(
     let pitch = station_pitch(input.loop_pts, input.count);
     let (wraps, station_offset) = phase_decompose(state.phase, pitch);
     let stations = resample_loop(input.loop_pts, pitch, station_offset, input.count);
-
-    // The caller owns fixed-size slabs constructed at spawn by `GripElements::for_stations`.
-    // A size mismatch is a construction bug; resizing here would erase valid contact strain.
-    let element_len = input.count * input.columns.samples().len();
-    let sized = elements.strain.len() == element_len && elements.dwell.len() == element_len;
-    assert!(
-        sized,
-        "GripElements slabs must be pre-sized to count*columns = {element_len} at construction \
-         (strain {}, dwell {}) — runtime resizing erases contact strain",
-        elements.strain.len(),
-        elements.dwell.len(),
-    );
-    let elements_mode = params.grip.is_some();
-
-    let (cols, held) = collect_column_contacts(
+    let mut reading = SideReading {
+        state,
+        params: params.clone(),
+        affine,
+        element_len: input.count * input.columns.samples().len(),
+        #[cfg(feature = "bitprobe")]
+        lateral_points: input.columns.samples().len(),
+        bearings: Vec::new(),
+        rise: Vec::new(),
+        #[cfg(feature = "bitprobe")]
+        bitprobe_contacts: Vec::new(),
+        #[cfg(feature = "bitprobe")]
+        bitprobe_elements: Vec::new(),
+    };
+    collect_bearings(
         input,
         &stations,
         wraps,
-        affine,
         params,
         oracle,
         pieces,
-        vel_at,
-        state.speed,
-        elements_mode,
-        &mut report,
+        &mut reading,
     );
-    let grips = match &params.grip {
-        Some(grip) => update_grip_elements(&cols, &held, elements, grip, dt, element_len),
-        None => Vec::new(),
-    };
-    #[cfg(feature = "bitprobe")]
-    for output in &mut report.bitprobe_elements {
-        let element =
-            output.material as usize * input.columns.samples().len() + output.column as usize;
-        output.strain = elements.strain[element];
-        output.dwell = u32::from(elements.dwell[element]);
-    }
-    let (elem_sum, belt_reaction) = emit_contact_forces(
-        &mut report,
-        &cols,
-        &grips,
-        elements_mode,
-        affine.translation.into(),
-    );
-
-    // The grip slot carries the summed element force (long, lat) — telemetry only (the
-    // element state is authoritative and lives with the caller). Belt dynamics (the joint
-    // transmission) integrate AFTER this pass — `state.speed`/
-    // `state.phase` are returned untouched, the pre-tick truth the phase advection and the
-    // transmission both key on. Only grip reacts on the belt; rolling acts on the hull.
-    report.state.grip = elem_sum;
-    report.belt_reaction = belt_reaction;
-    report
+    reading
 }
 
-/// One station segment × one lateral column, after support has resolved but before any force
-/// is emitted — the intermediate [`contact_side`] pass 1 produces and the element regime and
-/// pass 2 consume.
-struct ColumnContact {
-    p: Vec3,
+/// One side as [`read`] found it at one pose and belt phase: the patches its stations bear on and
+/// each link's rise. Settled once.
+pub struct SideReading {
+    /// The belt's state the read was taken at; `settle` keys slip on its speed.
+    state: SideState,
+    params: ForceParams,
+    affine: Affine3A,
+    /// The grip slabs' length: stations × lateral points.
+    element_len: usize,
+    #[cfg(feature = "bitprobe")]
+    lateral_points: usize,
+    /// In station, column and patch order.
+    bearings: Vec<Bearing>,
+    /// Every link with a footprint, in station order: a hull-fixed face rises zero.
+    rise: Vec<LinkRise>,
+    #[cfg(feature = "bitprobe")]
+    bitprobe_contacts: Vec<ContactInputProbe>,
+    #[cfg(feature = "bitprobe")]
+    bitprobe_elements: Vec<ElementOutputProbe>,
+}
+
+/// One patch a station column bears on, as [`read`] found it.
+struct Bearing {
+    point: Vec3,
     normal: Vec3,
+    /// The surface's own world velocity at `point` (m/s).
+    surface_velocity: Vec3,
+    /// The surface carrying this patch, `None` for the terrain field.
+    collider: Option<Entity>,
+    /// The column's share of the per-metre coefficients, and the engagement ramp on the patch's
+    /// deepest depth.
+    weight: f32,
+    engage: f32,
+    /// The profile's penetration area (m²) and contacting length (m).
+    area: f32,
+    length: f32,
+    /// The link's unit direction in the side plane `(z, y)`.
+    tan2: Vec2,
+    /// Flat material-element index (`station * lateral_points + column`).
+    element: usize,
+    mu: f32,
+    shear_length_m: f32,
+    mobility: f32,
+    rolling: f32,
+    #[cfg(feature = "bitprobe")]
+    probe_index: usize,
+}
+
+impl SideReading {
+    /// Each link's rise as read ([`LinkRise`]).
+    pub(crate) fn rise(&self) -> &[LinkRise] {
+        &self.rise
+    }
+
+    /// The collider under each patch, in bearing order; the terrain field's patches have none.
+    pub(crate) fn colliders(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.bearings.iter().filter_map(|bearing| bearing.collider)
+    }
+
+    /// Load the reading against the hull's velocity field `vel_at` over a tick of `dt`: support +
+    /// traction forces at the patches, contacts, grip-state update, and the summed longitudinal
+    /// ground reaction. Force application does not feed back into `vel_at` within a tick
+    /// (velocities integrate later), so settling everything first and applying afterwards is
+    /// exact. `elements`: the side's per-element shear state ([`GripElements`]).
+    ///
+    /// Returns the report with `state.speed`/`state.phase` still the read's. The caller commits
+    /// transmission and belt state after both sides report.
+    pub fn settle(
+        self,
+        dt: f32,
+        vel_at: impl Fn(Vec3) -> Vec3,
+        elements: &mut GripElements,
+    ) -> SideReport {
+        let SideReading {
+            state,
+            params,
+            affine,
+            element_len,
+            #[cfg(feature = "bitprobe")]
+            lateral_points,
+            bearings,
+            rise: _,
+            #[cfg(feature = "bitprobe")]
+            bitprobe_contacts,
+            #[cfg(feature = "bitprobe")]
+            bitprobe_elements,
+        } = self;
+        let sized = elements.strain.len() == element_len && elements.dwell.len() == element_len;
+        assert!(
+            sized,
+            "GripElements slabs must be pre-sized to count*columns = {element_len} at construction \
+             (strain {}, dwell {}) — runtime resizing erases contact strain",
+            elements.strain.len(),
+            elements.dwell.len(),
+        );
+        let elements_mode = params.grip.is_some();
+        let mut report = SideReport {
+            state,
+            #[cfg(feature = "bitprobe")]
+            bitprobe_contacts,
+            #[cfg(feature = "bitprobe")]
+            bitprobe_elements,
+            ..Default::default()
+        };
+        let (cols, held) = load_bearings(
+            &bearings,
+            &params,
+            affine,
+            vel_at,
+            state.speed,
+            elements_mode,
+            &mut report,
+        );
+        let grips = match &params.grip {
+            Some(grip) => update_grip_elements(&cols, &held, elements, grip, dt, element_len),
+            None => Vec::new(),
+        };
+        #[cfg(feature = "bitprobe")]
+        for output in &mut report.bitprobe_elements {
+            let element = output.material as usize * lateral_points + output.column as usize;
+            output.strain = elements.strain[element];
+            output.dwell = u32::from(elements.dwell[element]);
+        }
+        let (elem_sum, belt_reaction) = emit_contact_forces(
+            &mut report,
+            &cols,
+            &grips,
+            elements_mode,
+            affine.translation.into(),
+        );
+
+        // The grip slot carries the summed element force (long, lat), telemetry only: the
+        // element state is the caller's. Only grip reacts on the belt; rolling acts on the hull.
+        report.state.grip = elem_sum;
+        report.belt_reaction = belt_reaction;
+        report
+    }
+}
+
+/// One patch as loaded: its [`Bearing`] and what support resolved on it, before any force is
+/// emitted. [`SideReading::settle`]'s loading produces it; the element regime and the emission
+/// consume it.
+struct ColumnContact<'a> {
+    bearing: &'a Bearing,
     load: f32,
     load_elastic: f32,
     long_dir: Vec3,
@@ -750,23 +837,9 @@ struct ColumnContact {
     has_plane: bool,
     slip_long: f32,
     slip_lat: f32,
-    /// Flat material-element index (`station * lateral_points + column`) — the per-element grip key.
-    element: usize,
     /// [`BeltContact::belt_velocity`].
     belt_velocity: Vec3,
-    /// The surface carrying this patch, `None` for the terrain field.
-    collider: Option<Entity>,
-    /// [`BeltContact::mu`].
-    mu: f32,
-    /// The surface's own shear length (m); zero for a solid recipient.
-    shear_length_m: f32,
-    /// How far the surface yields to the patch's force (m/s per N·s); zero on fixed support.
-    recipient_mobility: f32,
     travel_speed: f32,
-    /// Motion resistance coefficient: ground total or undeforming-support running-gear loss.
-    rolling: f32,
-    #[cfg(feature = "bitprobe")]
-    probe_index: usize,
 }
 
 /// Integrate the two-piece clipped-linear pressure profile `pen` (at `0`, `len/2`, `len`) over
@@ -881,37 +954,20 @@ fn support_load(
         * engage
 }
 
-/// Grip needs the total support budget and load-weighted slip before force emission.
-/// Support precedes traction per contact for bit reproducibility.
-///
-/// Returns the resolved contacts plus the membership evidence pass 1 cannot put in them:
-/// columns whose damped support load clipped to zero while elastic penetration remains — the
-/// pad is still ON the ground (a separating/noisy tick), and element strain must survive it.
-/// Station order is fixed; footprint partitions may emit several contacts per column.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one side's contact columns: input, stations, wraps, pose, params, oracle, velocity field, belt speed and mode"
-)]
-fn collect_column_contacts<O: TerrainOracle>(
+/// The patches each station column bears on, into `reading` in station, column and patch order,
+/// with each link's rise. Station order is fixed; footprint partitions may find several patches
+/// per column.
+fn collect_bearings<O: TerrainOracle>(
     input: &SideInput,
     stations: &[Vec2],
     wraps: i64,
-    affine: Affine3A,
     params: &ForceParams,
     oracle: &O,
     pieces: &RubbleBodies,
-    vel_at: impl Fn(Vec3) -> Vec3,
-    belt_speed: f32,
-    elements_mode: bool,
-    report: &mut SideReport,
-) -> (Vec<ColumnContact>, Vec<(usize, f32)>) {
-    let _stage = crate::cost::stages::Stages::start(
-        pieces.stages.as_ref(),
-        crate::cost::stages::Stage::BeltContacts,
-    );
+    reading: &mut SideReading,
+) {
+    let affine = reading.affine;
     let n = stations.len();
-    let mut cols: Vec<ColumnContact> = Vec::with_capacity(n);
-    let mut held: Vec<(usize, f32)> = Vec::new();
 
     // The support datum: probes cast from the contact envelope (outer face + local free
     // travel), so penetration measures the ground's intrusion into the suspension band, not
@@ -946,8 +1002,8 @@ fn collect_column_contacts<O: TerrainOracle>(
         }
         let tan2 = seg / len;
         let out2 = Vec2::new(tan2.y, -tan2.x);
-        let link = report.rise.len();
-        report.rise.push(LinkRise {
+        let link = reading.rise.len();
+        reading.rise.push(LinkRise {
             face: [a, b].map(|pin| pin + out2 * params.face_offset),
             rise: [0.0; 2],
         });
@@ -1040,7 +1096,7 @@ fn collect_column_contacts<O: TerrainOracle>(
                 let (query_a, query_m, query_b) =
                     (ca + face_a, (ca + cb) / 2.0 + face_m, cb + face_b);
                 let material = material(i);
-                report.bitprobe_contacts.push(ContactInputProbe {
+                reading.bitprobe_contacts.push(ContactInputProbe {
                     station: i as u32,
                     material: material as u32,
                     column: ci as u32,
@@ -1051,13 +1107,13 @@ fn collect_column_contacts<O: TerrainOracle>(
                     reach: params.probe_reach,
                     depths: pen,
                 });
-                report.bitprobe_elements.push(ElementOutputProbe {
+                reading.bitprobe_elements.push(ElementOutputProbe {
                     station: i as u32,
                     material: material as u32,
                     column: ci as u32,
                     ..Default::default()
                 });
-                report.bitprobe_elements.len() - 1
+                reading.bitprobe_elements.len() - 1
             };
             let ascending = samples[0].0 < samples[samples.len() - 1].0;
             let strip = column_strip(lateral, (share, weight), ascending);
@@ -1067,7 +1123,7 @@ fn collect_column_contacts<O: TerrainOracle>(
                 let field = (0..3).map(|k| pen[k] - travel[k]);
                 let solids = (overlaps.iter().flat_map(|hit| &hit.faces))
                     .filter_map(|face| face.deepest(strip, slab.len));
-                report.rise[link].rise[edge] = field.chain(solids).fold(0.0, f32::max);
+                reading.rise[link].rise[edge] = field.chain(solids).fold(0.0, f32::max);
             }
             for patch in patches(
                 PatchQuery {
@@ -1097,46 +1153,20 @@ fn collect_column_contacts<O: TerrainOracle>(
                     // The loaded profile bridges a gap or a buried probe; neither is a surface.
                     continue;
                 };
-                let (p, normal, collider) = (surface.point, surface.normal, surface.collider);
-                let hull_vel = vel_at(p);
-                let vel = hull_vel - surface.velocity;
-                let closing = -normal.dot(vel);
-                let engage = (pen_max / params.engage_depth).clamp(0.0, 1.0);
-                let load_elastic = weight * params.support_stiffness_per_m * area * engage;
-                let load = support_load(params, (weight, engage), (area, contact_len), closing);
-                #[cfg(feature = "bitprobe")]
-                probe_patch(
-                    &mut report.bitprobe_elements[probe_index],
-                    (p, normal),
-                    (load, load_elastic),
-                );
-                if load <= 0.0 {
-                    if elements_mode && load_elastic > 0.0 {
-                        held.push((material(i) * samples.len() + ci, load_elastic));
-                    }
-                    continue;
-                }
-
-                let (long_dir, lat_dir, has_plane, slip_long, slip_lat) =
-                    contact_frame(affine, tan2, normal, vel, belt_speed);
-                let belt_velocity = hull_vel - long_dir * belt_speed;
-                cols.push(ColumnContact {
-                    p,
-                    normal,
-                    load,
-                    load_elastic,
-                    long_dir,
-                    lat_dir,
-                    has_plane,
-                    slip_long,
-                    slip_lat,
+                reading.bearings.push(Bearing {
+                    point: surface.point,
+                    normal: surface.normal,
+                    surface_velocity: surface.velocity,
+                    collider: surface.collider,
+                    weight,
+                    engage: (pen_max / params.engage_depth).clamp(0.0, 1.0),
+                    area,
+                    length: contact_len,
+                    tan2,
                     element: material(i) * samples.len() + ci,
-                    belt_velocity,
-                    collider,
                     mu: surface.mu,
                     shear_length_m: surface.shear_length_m,
-                    recipient_mobility: surface.mobility,
-                    travel_speed: vel.dot(long_dir),
+                    mobility: surface.mobility,
                     rolling: surface.rolling,
                     #[cfg(feature = "bitprobe")]
                     probe_index,
@@ -1144,6 +1174,63 @@ fn collect_column_contacts<O: TerrainOracle>(
             }
         }
     }
+}
+
+/// Grip needs the total support budget and load-weighted slip before force emission.
+/// Support precedes traction per contact for bit reproducibility.
+///
+/// Returns the loaded contacts plus the membership evidence they cannot carry: columns whose
+/// damped support load clipped to zero while elastic penetration remains — the pad is still ON
+/// the ground (a separating/noisy tick), and element strain must survive it.
+fn load_bearings<'a>(
+    bearings: &'a [Bearing],
+    params: &ForceParams,
+    affine: Affine3A,
+    vel_at: impl Fn(Vec3) -> Vec3,
+    belt_speed: f32,
+    elements_mode: bool,
+    report: &mut SideReport,
+) -> (Vec<ColumnContact<'a>>, Vec<(usize, f32)>) {
+    let mut cols: Vec<ColumnContact> = Vec::with_capacity(bearings.len());
+    let mut held: Vec<(usize, f32)> = Vec::new();
+    for b in bearings {
+        let (p, normal) = (b.point, b.normal);
+        let hull_vel = vel_at(p);
+        let vel = hull_vel - b.surface_velocity;
+        let closing = -normal.dot(vel);
+        let load_elastic = b.weight * params.support_stiffness_per_m * b.area * b.engage;
+        let load = support_load(params, (b.weight, b.engage), (b.area, b.length), closing);
+        #[cfg(feature = "bitprobe")]
+        probe_patch(
+            &mut report.bitprobe_elements[b.probe_index],
+            (p, normal),
+            (load, load_elastic),
+        );
+        if load <= 0.0 {
+            if elements_mode && load_elastic > 0.0 {
+                held.push((b.element, load_elastic));
+            }
+            continue;
+        }
+
+        let (long_dir, lat_dir, has_plane, slip_long, slip_lat) =
+            contact_frame(affine, b.tan2, normal, vel, belt_speed);
+        let belt_velocity = hull_vel - long_dir * belt_speed;
+        cols.push(ColumnContact {
+            bearing: b,
+            load,
+            load_elastic,
+            long_dir,
+            lat_dir,
+            has_plane,
+            slip_long,
+            slip_lat,
+            belt_velocity,
+            travel_speed: vel.dot(long_dir),
+        });
+    }
+    #[cfg(not(feature = "bitprobe"))]
+    let _ = report;
     (cols, held)
 }
 
@@ -1261,8 +1348,9 @@ fn update_grip_elements(
     let enter = grip.side_weight * GRIP_ELEMENT_ENTER_FRACTION;
     let leave = grip.side_weight * GRIP_ELEMENT_LEAVE_FRACTION;
     let patch_shear = |c: &ColumnContact| {
-        c.shear_length_m
-            .max(c.mu * grip.step_shear_on(dt, c.recipient_mobility))
+        c.bearing
+            .shear_length_m
+            .max(c.bearing.mu * grip.step_shear_on(dt, c.bearing.mobility))
     };
     let mut work = vec![ElementWork::default(); element_len];
     // An element that does not advance holds its strain: no slope.
@@ -1270,10 +1358,10 @@ fn update_grip_elements(
     let mut grips = vec![ContactGrip::default(); cols.len()];
     // Split footprints advance their material element once, from its load-weighted slip.
     for c in cols {
-        let element = &mut work[c.element];
+        let element = &mut work[c.bearing.element];
         element.load += c.load_elastic;
         element.slip += (c.long_dir * c.slip_long - c.lat_dir * c.slip_lat) * c.load_elastic;
-        let capacity = c.mu * c.load_elastic;
+        let capacity = c.bearing.mu * c.load_elastic;
         if capacity > 0.0 {
             element.capacity += capacity;
             element.stiffness += capacity / patch_shear(c);
@@ -1290,11 +1378,12 @@ fn update_grip_elements(
         // ENTER above the high bound; STAY down to the low bound while already a member
         // (hysteresis + dwell refresh). Never the damped load's sign — see
         // [`GRIP_ELEMENT_ENTER_FRACTION`].
-        let element = &mut work[c.element];
+        let element = &mut work[c.bearing.element];
         let elastic = element.membership_load;
-        let member = elastic >= enter || (elastic >= leave && elements.dwell[c.element] > 0);
+        let member =
+            elastic >= enter || (elastic >= leave && elements.dwell[c.bearing.element] > 0);
         if member {
-            elements.dwell[c.element] = GRIP_ELEMENT_LOSS_DWELL_TICKS;
+            elements.dwell[c.bearing.element] = GRIP_ELEMENT_LOSS_DWELL_TICKS;
             element.kept = true;
         }
         if !c.has_plane || c.load_elastic <= 0.0 {
@@ -1318,23 +1407,31 @@ fn update_grip_elements(
                 } else {
                     element.slip / element.load
                 };
-                (elements.strain[c.element], strain_slope[c.element]) =
-                    advance_element_strain(elements.strain[c.element], mean_slip, dt, shear_m);
+                (
+                    elements.strain[c.bearing.element],
+                    strain_slope[c.bearing.element],
+                ) = advance_element_strain(
+                    elements.strain[c.bearing.element],
+                    mean_slip,
+                    dt,
+                    shear_m,
+                );
             }
             // Below the enter bound the existing strain holds; each patch's force still scales
             // with its own current elastic load, including its own local damping slip.
             element.advanced = true;
         }
-        let shared = elements.strain[c.element];
-        let j1 = shared - c.normal * shared.dot(c.normal);
-        if c.mu <= 0.0 {
+        let shared = elements.strain[c.bearing.element];
+        let j1 = shared - c.bearing.normal * shared.dot(c.bearing.normal);
+        if c.bearing.mu <= 0.0 {
             // A frictionless pair has no grip budget, and its damping partner is unbounded.
             continue;
         }
         // The damping partner, normalized per unit budget: σ1 = 2ζ√(σ0·m) with the element's
         // stiffness σ0 = μN/K and mass share m = N/g, at the LuGre-canonical ζ and this
         // contact's equivalent capacity/load coefficient μ.
-        let d_coef = 2.0 * GRIP_ELEMENT_DAMPING_RATIO / (shear_m * c.mu * super::derive::G).sqrt();
+        let d_coef = 2.0 * GRIP_ELEMENT_DAMPING_RATIO
+            / (shear_m * c.bearing.mu * crate::track::derive::G).sqrt();
         let mut g = (j1 / shear_m).clamp_length_max(1.0) + sdot * d_coef;
         let g_len = g.length();
         // `pull` is ∂(g·long)/∂g through the cap; the slope carries it back through
@@ -1345,10 +1442,10 @@ fn update_grip_elements(
             g /= g_len;
             pull = (pull - g * g.dot(pull)) / g_len;
         }
-        let in_plane = pull - c.normal * pull.dot(c.normal);
+        let in_plane = pull - c.bearing.normal * pull.dot(c.bearing.normal);
         grips[idx] = ContactGrip {
             g: Vec2::new(g.dot(c.long_dir), g.dot(c.lat_dir)),
-            slope: strain_slope[c.element].transpose() * in_plane / shear_m + pull * d_coef,
+            slope: strain_slope[c.bearing.element].transpose() * in_plane / shear_m + pull * d_coef,
             slides: g_len >= 1.0,
         };
     }
@@ -1392,9 +1489,9 @@ fn emit_contact_forces(
     let mut belt_reaction = 0.0;
     for (idx, c) in cols.iter().enumerate() {
         report.apps.push(ForceApp {
-            force: c.normal * c.load,
-            point: c.p,
-            collider: c.collider,
+            force: c.bearing.normal * c.load,
+            point: c.bearing.point,
+            collider: c.bearing.collider,
         });
 
         let mut f_long = 0.0;
@@ -1404,7 +1501,7 @@ fn emit_contact_forces(
             // Each contact spends its own isotropic capacity on recoverable shear and damping.
             // No velocity-regularized kinetic term is added: its former near-zero slope was
             // MEASURED about 270 kN s/m per side, marginal at the fixed step (ADR-0026).
-            let grip_el = c.mu * c.load_elastic;
+            let grip_el = c.bearing.mu * c.load_elastic;
             let ContactGrip { g, slope, slides } = grips[idx];
             f_long = grip_el * g.x;
             f_lat = grip_el * g.y;
@@ -1415,14 +1512,14 @@ fn emit_contact_forces(
             belt_reaction += f_long;
             // Sliding velocity is `long·belt speed − (hull velocity in the contact plane)`.
             let gradient = slope * grip_el;
-            let hull = gradient - c.normal * gradient.dot(c.normal);
+            let hull = gradient - c.bearing.normal * gradient.dot(c.bearing.normal);
             report.reaction_slope.belt += gradient.dot(c.long_dir);
             report.reaction_slope.linear += hull;
-            report.reaction_slope.angular += (c.p - origin).cross(hull);
+            report.reaction_slope.angular += (c.bearing.point - origin).cross(hull);
         }
         let rolling = if c.has_plane {
-            report.rolling_budget -= c.long_dir * c.rolling * c.load;
-            rolling_resistance(c.rolling * c.load, c.travel_speed)
+            report.rolling_budget -= c.long_dir * c.bearing.rolling * c.load;
+            rolling_resistance(c.bearing.rolling * c.load, c.travel_speed)
         } else {
             0.0 // No longitudinal tangent exists on this contact.
         };
@@ -1430,29 +1527,29 @@ fn emit_contact_forces(
         if c.has_plane && elements_mode {
             report.apps.push(ForceApp {
                 force: traction + rolling_force,
-                point: c.p,
-                collider: c.collider,
+                point: c.bearing.point,
+                collider: c.bearing.collider,
             });
         }
 
         report.contacts.push(BeltContact {
-            point: c.p,
+            point: c.bearing.point,
             load: c.load,
             load_elastic: c.load_elastic,
             slip: c.slip_long,
             slip_lat: c.slip_lat,
             f_long,
             f_lat,
-            normal: c.normal,
+            normal: c.bearing.normal,
             traction,
             rolling_force,
             belt_velocity: c.belt_velocity,
-            collider: c.collider,
-            mu: c.mu,
+            collider: c.bearing.collider,
+            mu: c.bearing.mu,
         });
         #[cfg(feature = "bitprobe")]
         {
-            let output = &mut report.bitprobe_elements[c.probe_index];
+            let output = &mut report.bitprobe_elements[c.bearing.probe_index];
             output.active = true;
             output.slip_long = c.slip_long;
             output.slip_lat = c.slip_lat;
@@ -1468,6 +1565,50 @@ mod tests {
     const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
     use super::*;
+
+    impl Bearing {
+        /// Fixture: a patch at the origin under `normal`, of friction `mu` and shear length
+        /// `shear_length_m` (m), on fixed support; the loading facts the element regime does not
+        /// read are unit or zero.
+        fn fixture(normal: Vec3, mu: f32, shear_length_m: f32) -> Self {
+            Self {
+                point: Vec3::ZERO,
+                normal,
+                surface_velocity: Vec3::ZERO,
+                collider: None,
+                weight: 1.0,
+                engage: 1.0,
+                area: 0.0,
+                length: 0.0,
+                tan2: Vec2::X,
+                element: 0,
+                mu,
+                shear_length_m,
+                mobility: 0.0,
+                rolling: 0.0,
+                #[cfg(feature = "bitprobe")]
+                probe_index: 0,
+            }
+        }
+    }
+
+    impl<'a> ColumnContact<'a> {
+        /// Fixture: `bearing` loaded with nothing, still, in the plane it lies in.
+        fn resting(bearing: &'a Bearing) -> Self {
+            Self {
+                bearing,
+                load: 0.0,
+                load_elastic: 0.0,
+                long_dir: Vec3::ZERO,
+                lat_dir: Vec3::ZERO,
+                has_plane: true,
+                slip_long: 0.0,
+                slip_lat: 0.0,
+                belt_velocity: Vec3::ZERO,
+                travel_speed: 0.0,
+            }
+        }
+    }
 
     /// Force traces reconstruct the support resultant from total load and mean normal.
     /// FIXTURE: two perpendicular surface patches carrying 2 and 3 N.
@@ -1523,17 +1664,15 @@ mod tests {
             columns: TEST_COLUMNS.into(),
             travel: TravelField { knots: &PAD_TRAVEL },
         };
-        contact_side(
+        read(
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            DT,
             &rig_params(),
             &FlatGround { surface_y: 0.0 },
             &RubbleBodies::default(),
-            |_| Vec3::ZERO,
-            &mut GripElements::for_stations(2, 3),
-        );
+        )
+        .settle(DT, |_| Vec3::ZERO, &mut GripElements::for_stations(2, 3));
     }
 
     /// Flat horizontal ground: terrain fills `y < surface_y`. Direction-agnostic on purpose
@@ -1618,17 +1757,15 @@ mod tests {
             columns: TEST_COLUMNS.into(),
             travel: TravelField { knots: &PAD_TRAVEL },
         };
-        let report = contact_side(
+        let report = read(
             &input,
             *state,
             Affine3A::IDENTITY,
-            DT,
             &rig_params(),
             &FlatGround { surface_y },
             &RubbleBodies::default(),
-            |_| vel,
-            elems,
-        );
+        )
+        .settle(DT, |_| vel, elems);
         *state = report.state;
         report
     }
@@ -1665,17 +1802,19 @@ mod tests {
             let oracle = CountedGround {
                 calls: std::cell::Cell::new(0),
             };
-            let report = contact_side(
+            let report = read(
                 &input,
                 SideState {
                     phase,
                     ..SideState::default()
                 },
                 Affine3A::IDENTITY,
-                DT,
                 &rig_params(),
                 &oracle,
                 &RubbleBodies::default(),
+            )
+            .settle(
+                DT,
                 |_| Vec3::ZERO,
                 &mut GripElements::for_stations(input.count, 3),
             );
@@ -1756,17 +1895,15 @@ mod tests {
             columns: TEST_COLUMNS.into(),
             travel: TravelField { knots: &knots },
         };
-        let report = contact_side(
+        let report = read(
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            DT,
             &params,
             &Ceiling { under_y: 0.55 },
             &RubbleBodies::default(),
-            |_| Vec3::ZERO,
-            &mut GripElements::for_stations(25, 3),
-        );
+        )
+        .settle(DT, |_| Vec3::ZERO, &mut GripElements::for_stations(25, 3));
         assert!(
             report.contacts.is_empty(),
             "the return run must meet the ceiling at its FACE, not at a phantom suspension \
@@ -1774,17 +1911,15 @@ mod tests {
             report.contacts.len(),
         );
         // Even penetration of the return face belongs to rigid contact: it has no spring travel.
-        let report = contact_side(
+        let report = read(
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            DT,
             &params,
             &Ceiling { under_y: 0.51 },
             &RubbleBodies::default(),
-            |_| Vec3::ZERO,
-            &mut GripElements::for_stations(25, 3),
-        );
+        )
+        .settle(DT, |_| Vec3::ZERO, &mut GripElements::for_stations(25, 3));
         assert!(
             report.contacts.is_empty(),
             "a zero-travel return face is carried by its rigid collider"
@@ -1819,7 +1954,7 @@ mod tests {
         let params = rig_params();
         let loop_pts = rect_loop(0.02);
         let rest = 0.02 - params.face_offset;
-        let report = contact_side(
+        let reading = read(
             &SideInput {
                 loop_pts: &loop_pts,
                 count: 25,
@@ -1829,12 +1964,9 @@ mod tests {
             },
             SideState::default(),
             Affine3A::IDENTITY,
-            DT,
             &params,
             &RolledGround,
             &RubbleBodies::default(),
-            |_| Vec3::ZERO,
-            &mut GripElements::for_stations(25, 3),
         );
         let edges = [TEST_COLUMNS[0].0, TEST_COLUMNS[2].0];
         let bottom = edges.map(|x| (0.1 * x - rest).max(0.0));
@@ -1843,7 +1975,7 @@ mod tests {
             "the fixture rises one edge"
         );
         let mut risen = 0;
-        for link in &report.rise {
+        for link in reading.rise() {
             let on_bottom = link.face.iter().all(|p| (p.y - rest).abs() < 1e-6);
             let expected = if on_bottom { bottom } else { [0.0; 2] };
             risen += usize::from(on_bottom);
@@ -1881,14 +2013,16 @@ mod tests {
             columns: TEST_COLUMNS.into(),
             travel: TravelField { knots: &[] },
         };
-        let report = contact_side(
+        let report = read(
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            DT,
             &rig_params(),
             &NoQuery,
             &RubbleBodies::default(),
+        )
+        .settle(
+            DT,
             |_| Vec3::ZERO,
             &mut GripElements::for_stations(input.count, 3),
         );
@@ -1913,17 +2047,15 @@ mod tests {
                 columns: TEST_COLUMNS.into(),
                 travel: TravelField { knots },
             };
-            contact_side(
+            read(
                 &input,
                 SideState::default(),
                 Affine3A::IDENTITY,
-                DT,
                 &params,
                 &FlatGround { surface_y: 0.0 },
                 &RubbleBodies::default(),
-                |_| Vec3::ZERO,
-                &mut GripElements::for_stations(25, 3),
             )
+            .settle(DT, |_| Vec3::ZERO, &mut GripElements::for_stations(25, 3))
         };
 
         // Rest datum: a kissing face has zero penetration — no contacts at all.
@@ -2204,28 +2336,28 @@ mod tests {
             let mut elems = GripElements::for_stations(input.count, 3);
             let (mut reaction, mut push, mut load, mut tilted) = (0.0, Vec3::ZERO, 0.0, 0);
             for _ in 0..crate::sim_tick::seconds(1) {
-                let report = contact_side(
+                let report = read(
                     &input,
                     state,
                     affine,
-                    DT,
                     &params,
-                    &crate::track::envelope::FlatRest,
+                    &crate::track::contact::envelope::FlatRest,
                     &RubbleBodies::default(),
-                    |_| Vec3::new(0.0, 0.0, -speed),
-                    &mut elems,
-                );
-                let parked = contact_side(
+                )
+                .settle(DT, |_| Vec3::new(0.0, 0.0, -speed), &mut elems);
+                let parked = read(
                     &input,
                     SideState {
                         speed: 0.0,
                         ..state
                     },
                     affine,
-                    DT,
                     &params,
-                    &crate::track::envelope::FlatRest,
+                    &crate::track::contact::envelope::FlatRest,
                     &RubbleBodies::default(),
+                )
+                .settle(
+                    DT,
                     |_| Vec3::ZERO,
                     &mut GripElements::for_stations(input.count, 3),
                 );
@@ -2304,14 +2436,16 @@ mod tests {
             columns: TEST_COLUMNS.into(),
             travel: TravelField { knots: &PAD_TRAVEL },
         };
-        let report = contact_side(
+        let report = read(
             &input,
             SideState::default(),
             Affine3A::IDENTITY,
-            DT,
             &rig_params(),
             &field,
             &RubbleBodies::default(),
+        )
+        .settle(
+            DT,
             |_| Vec3::ZERO,
             &mut GripElements::for_stations(input.count, 3),
         );
@@ -2358,14 +2492,16 @@ mod tests {
             travel: TravelField { knots: &PAD_TRAVEL },
         };
         for field in [empty, solid] {
-            let report = contact_side(
+            let report = read(
                 &input,
                 SideState::default(),
                 Affine3A::IDENTITY,
-                DT,
                 &rig_params(),
                 &field,
                 &RubbleBodies::default(),
+            )
+            .settle(
+                DT,
                 |_| Vec3::Z,
                 &mut GripElements::for_stations(input.count, 3),
             );
@@ -2406,17 +2542,15 @@ mod tests {
         let velocity = Vec3::NEG_X * 2.0;
         let params = rig_params();
         let pass = |vel_at: &dyn Fn(Vec3) -> Vec3| {
-            contact_side(
+            read(
                 &input,
                 SideState::default(),
                 affine,
-                DT,
                 &params,
                 &field,
                 &RubbleBodies::default(),
-                vel_at,
-                &mut GripElements::for_stations(input.count, 3),
             )
+            .settle(DT, vel_at, &mut GripElements::for_stations(input.count, 3))
         };
         let report = pass(&|_| velocity);
         assert!(
@@ -2473,17 +2607,19 @@ mod tests {
                 columns: TEST_COLUMNS.into(),
                 travel: TravelField { knots: &PAD_TRAVEL },
             };
-            let report = contact_side(
+            let report = read(
                 &input,
                 SideState::default(),
                 Affine3A::from_translation(Vec3::new(0.0, 0.15, z)),
-                DT,
                 &ForceParams {
                     grip: None,
                     ..rig_params()
                 },
                 &field,
                 &RubbleBodies::default(),
+            )
+            .settle(
+                DT,
                 |_| Vec3::ZERO,
                 &mut GripElements::for_stations(count, 3),
             );
@@ -2551,17 +2687,19 @@ mod tests {
                 columns: TEST_COLUMNS.into(),
                 travel: TravelField { knots: &PAD_TRAVEL },
             };
-            let report = contact_side(
+            let report = read(
                 &input,
                 SideState::default(),
                 Affine3A::IDENTITY,
-                DT,
                 &ForceParams {
                     grip: None,
                     ..rig_params()
                 },
                 curve,
                 &RubbleBodies::default(),
+            )
+            .settle(
+                DT,
                 |_| Vec3::ZERO,
                 &mut GripElements::for_stations(count, 3),
             );
@@ -2623,17 +2761,19 @@ mod tests {
             1.10, 1.02, 1.00, 0.99, 0.98, 0.97, 0.95, 0.90, 0.80, 0.60, 0.40, 0.20, 0.0, -0.2,
             -0.4, -0.6, -0.8, -1.0,
         ] {
-            let report = contact_side(
+            let report = read(
                 &input,
                 SideState {
                     speed: 2.0,
                     ..Default::default()
                 },
                 Affine3A::from_translation(Vec3::new(0.0, 0.15, z)),
-                DT,
                 &rig_params(),
                 &field,
                 &RubbleBodies::default(),
+            )
+            .settle(
+                DT,
                 |_| Vec3::NEG_Z * 2.0,
                 &mut GripElements::for_stations(input.count, 3),
             );
@@ -2691,17 +2831,15 @@ mod tests {
             columns: TEST_COLUMNS.into(),
             travel: TravelField { knots: &PAD_TRAVEL },
         };
-        let report = contact_side(
+        let report = read(
             &input,
             *state,
             Affine3A::IDENTITY,
-            DT,
             &rig_params(),
             oracle,
             &RubbleBodies::default(),
-            |_| Vec3::new(0.0, 0.0, -hull_speed),
-            elems,
-        );
+        )
+        .settle(DT, |_| Vec3::new(0.0, 0.0, -hull_speed), elems);
         *state = report.state;
         report
     }
@@ -2758,7 +2896,7 @@ mod tests {
                     .sum();
                 let hull_step = push / mass * dt;
                 hull += hull_step;
-                // The game's belt step (`sim::belt_reactions`): the reaction at the hull's
+                // The game's belt step (`contact::BeltLoad::of`): the reaction at the hull's
                 // stepped velocity, solved against its own slope in belt speed.
                 let slope = report.reaction_slope;
                 let reaction =
@@ -2821,7 +2959,7 @@ mod tests {
             for tick in 0..crate::sim_tick::seconds(20) {
                 let report = if sideways {
                     let points = spring_pad(0.02);
-                    contact_side(
+                    read(
                         &SideInput {
                             loop_pts: &points,
                             count: 25,
@@ -2831,19 +2969,17 @@ mod tests {
                         },
                         state,
                         Affine3A::IDENTITY,
-                        DT,
                         &rig_params(),
                         &oracle,
                         &RubbleBodies::default(),
-                        |_| Vec3::X * velocity,
-                        &mut elements,
                     )
+                    .settle(DT, |_| Vec3::X * velocity, &mut elements)
                 } else {
                     grounded_tick(&oracle, &mut state, &mut elements, velocity)
                 };
                 if tick == 0 {
                     mass = report.contacts.iter().map(|c| c.load_elastic).sum::<f32>()
-                        / super::super::derive::G;
+                        / crate::track::derive::G;
                 }
                 let force: f32 = report
                     .contacts
@@ -2889,7 +3025,7 @@ mod tests {
     /// Drivers rely on zero plastic drift under the support solver's half-tick-rate wobble.
     #[test]
     fn ground_holding_force_survives_32_hz_dither() {
-        let k = super::super::drive_fixture::ground().shear_length_m;
+        let k = crate::track::drive_fixture::ground().shear_length_m;
         let initial = Vec3::X * k * grip_law().breakaway_share.value / 2.0;
         let mut state = initial;
         // FIXTURE: 1 mm/s alternating slip at the simulation step for 60 s.
@@ -2912,7 +3048,7 @@ mod tests {
     /// The monotonic knee may change with its owned breakaway share; linear force readout stays.
     #[test]
     fn ground_loading_is_elastic_before_breakaway_and_bounded_after() {
-        let k = super::super::drive_fixture::ground().shear_length_m;
+        let k = crate::track::drive_fixture::ground().shear_length_m;
         let mut state = Vec3::ZERO;
         for quarter in 1..=8 {
             for _ in 0..1024 {
@@ -2958,7 +3094,7 @@ mod tests {
             let mut moment = 0.0;
             let mut samples = 0;
             for tick in 0..crate::sim_tick::seconds(20) {
-                let report = contact_side(
+                let report = read(
                     &SideInput {
                         loop_pts: &points,
                         count: 50,
@@ -2968,13 +3104,11 @@ mod tests {
                     },
                     state,
                     Affine3A::IDENTITY,
-                    DT,
                     &rig_params(),
                     &oracle,
                     &RubbleBodies::default(),
-                    |p| Vec3::Y.cross(p) * yaw,
-                    &mut elements,
-                );
+                )
+                .settle(DT, |p| Vec3::Y.cross(p) * yaw, &mut elements);
                 state.phase += f64::from(state.speed * DT);
                 if tick >= crate::sim_tick::seconds(15) {
                     samples += 1;
@@ -3023,17 +3157,15 @@ mod tests {
                 let mut elements = GripElements::for_stations(input.count, 3);
                 let mut report = SideReport::default();
                 for _ in 0..crate::sim_tick::seconds(4) {
-                    report = contact_side(
+                    report = read(
                         &input,
                         SideState::default(),
                         Affine3A::IDENTITY,
-                        DT,
                         &params,
                         &oracle,
                         &RubbleBodies::default(),
-                        |_| Vec3::X * 2.0,
-                        &mut elements,
-                    );
+                    )
+                    .settle(DT, |_| Vec3::X * 2.0, &mut elements);
                 }
                 assert!(!report.contacts.is_empty());
                 let load: f32 = report.contacts.iter().map(|c| c.load_elastic).sum();
@@ -3085,51 +3217,47 @@ mod tests {
                     };
                     let pieces = RubbleBodies::default();
                     let mut elements = GripElements::for_stations(input.count, 3);
-                    let first = contact_side(
+                    let first = read(
                         &input,
                         SideState::default(),
                         Affine3A::IDENTITY,
-                        dt,
                         &params,
                         &oracle,
                         &pieces,
-                        |_| Vec3::ZERO,
-                        &mut elements,
-                    );
+                    )
+                    .settle(dt, |_| Vec3::ZERO, &mut elements);
                     let normal: f32 = first.contacts.iter().map(|c| c.load_elastic).sum();
-                    let mass = normal / (super::super::derive::G * angle.cos());
+                    let mass = normal / (crate::track::derive::G * angle.cos());
                     let width = TEST_COLUMNS[2].0 - TEST_COLUMNS[0].0;
                     let length = 2.0; // Fixture bottom run.
                     let grip = params.grip.as_mut().unwrap();
-                    grip.side_weight = mass * super::super::derive::G;
+                    grip.side_weight = mass * crate::track::derive::G;
                     grip.nominal_pressure_kpa =
                         2.0 * grip.side_weight / (2.0 * width * length) / 1000.0;
                     let shear = oracle
                         .ground
                         .shear_length_m
                         .max(ground.grip.value * grip.step_shear_per_grip_m(dt));
-                    let pull = mass * super::super::derive::G * angle.sin();
+                    let pull = mass * crate::track::derive::G * angle.sin();
                     let capacity = ground.grip.value * normal;
                     assert_eq!(pull > capacity, sign > 0.0);
                     // Fixture: nonzero entry energy mu*m*g*K/32 exercises arrest before parking.
                     let (mut velocity, mut distance, mut late_distance) = (
-                        0.25 * (ground.grip.value * super::super::derive::G * shear).sqrt(),
+                        0.25 * (ground.grip.value * crate::track::derive::G * shear).sqrt(),
                         0.0_f32,
                         0.0_f32,
                     );
                     let mut late_speed = 0.0_f32;
                     for tick in 0..crate::sim_tick::seconds(60) {
-                        let report = contact_side(
+                        let report = read(
                             &input,
                             SideState::default(),
                             Affine3A::IDENTITY,
-                            dt,
                             &params,
                             &oracle,
                             &pieces,
-                            |_| Vec3::X * velocity,
-                            &mut elements,
-                        );
+                        )
+                        .settle(dt, |_| Vec3::X * velocity, &mut elements);
                         let resistance: f32 = report.apps.iter().map(|a| a.force.x).sum();
                         velocity += (pull + resistance) / mass * dt;
                         distance += velocity * dt;
@@ -3240,17 +3368,19 @@ mod tests {
                     columns: TEST_COLUMNS.into(),
                     travel: TravelField { knots: &PAD_TRAVEL },
                 };
-                let report = contact_side(
+                let report = read(
                     &input,
                     SideState {
                         speed: ROLLING_FADE_SPEED,
                         ..Default::default()
                     },
                     Affine3A::IDENTITY,
-                    DT,
                     &params,
                     &oracle,
                     &RubbleBodies::default(),
+                )
+                .settle(
+                    DT,
                     |_| Vec3::NEG_Z * ROLLING_FADE_SPEED,
                     &mut GripElements::for_stations(input.count, 3),
                 );
@@ -3316,17 +3446,15 @@ mod tests {
             };
             let mut elements = GripElements::for_stations(input.count, 3);
             elements.strain.fill(Vec3::X * (shear * share));
-            let report = contact_side(
+            let report = read(
                 &input,
                 SideState::default(),
                 Affine3A::IDENTITY,
-                DT,
                 &rig_params(),
                 &oracle,
                 &RubbleBodies::default(),
-                |_| Vec3::ZERO,
-                &mut elements,
-            );
+            )
+            .settle(DT, |_| Vec3::ZERO, &mut elements);
             assert!(!report.contacts.is_empty());
             for c in report.contacts {
                 assert!(
@@ -3368,23 +3496,21 @@ mod tests {
                 travel: TravelField { knots: &PAD_TRAVEL },
             };
             let mut elements = GripElements::for_stations(input.count, 3);
-            let kick = 0.1 * (mu * super::super::derive::G * shear).sqrt();
+            let kick = 0.1 * (mu * crate::track::derive::G * shear).sqrt();
             let (mut velocity, mut mass, mut history) = (kick, 0.0, Vec::new());
             for tick in 0..crate::sim_tick::seconds(1) {
-                let report = contact_side(
+                let report = read(
                     &input,
                     SideState::default(),
                     Affine3A::IDENTITY,
-                    dt,
                     &params,
                     &oracle,
                     &RubbleBodies::default(),
-                    |_| Vec3::X * velocity,
-                    &mut elements,
-                );
+                )
+                .settle(dt, |_| Vec3::X * velocity, &mut elements);
                 if tick == 0 {
                     mass = report.contacts.iter().map(|c| c.load_elastic).sum::<f32>()
-                        / super::super::derive::G;
+                        / crate::track::derive::G;
                 }
                 let force: f32 = report.contacts.iter().map(|c| c.tangential_force().x).sum();
                 velocity += coupling * force / mass * dt;
@@ -3409,27 +3535,15 @@ mod tests {
     /// enumeration is geometry bookkeeping, not a choice of constitutive plane.
     #[test]
     fn shared_strain_is_independent_of_patch_order() {
-        let patch = |normal, load| ColumnContact {
-            p: Vec3::ZERO,
-            normal,
-            load,
-            load_elastic: load,
-            long_dir: Vec3::X,
-            lat_dir: normal.cross(Vec3::X),
-            has_plane: true,
-            slip_long: 0.0,
-            slip_lat: 0.0,
-            element: 0,
-            belt_velocity: Vec3::ZERO,
-            collider: None,
-            mu: 0.5,
-            shear_length_m: 0.025, // FIXTURE ground shear length.
-            recipient_mobility: 0.0,
-            travel_speed: 0.0,
-            rolling: 0.0,
-            #[cfg(feature = "bitprobe")]
-            probe_index: 0,
-        };
+        fn patch(bearing: &Bearing, load: f32) -> ColumnContact<'_> {
+            ColumnContact {
+                load,
+                load_elastic: load,
+                long_dir: Vec3::X,
+                lat_dir: bearing.normal.cross(Vec3::X),
+                ..ColumnContact::resting(bearing)
+            }
+        }
         let grip = GripParams {
             side_weight: 1000.0,
             ..rig_params().grip.expect("the rig runs grip")
@@ -3439,7 +3553,9 @@ mod tests {
             [(Vec3::Z, 1.0), (Vec3::Y, 1000.0)],
             [(Vec3::Y, 1000.0), (Vec3::Z, 1.0)],
         ] {
-            let cols = normals.map(|(normal, load)| patch(normal, load));
+            // FIXTURE friction and ground shear length (m).
+            let bearings = normals.map(|(normal, _)| Bearing::fixture(normal, 0.5, 0.025));
+            let cols = [0, 1].map(|i| patch(&bearings[i], normals[i].1));
             let mut elements = GripElements::for_stations(1, 3);
             elements.strain[0] = Vec3::Z * 0.02; // FIXTURE elastic displacement.
             let g = update_grip_elements(&cols, &[], &mut elements, &grip, DT, 3);
@@ -3452,33 +3568,20 @@ mod tests {
 
     /// Exact capacity is no reserve: a patch whose stored shear sits at its shear length, with no
     /// slip, carries its whole budget with none to spare, so it slides and its side reports no
-    /// [`SideReport::grip_reserve`], which a driving pass needs to find its tank at rest
-    /// (`track::sim::apply_track_forces`). Below its shear length it holds. FIXTURE: one patch at
+    /// [`SideReport::grip_reserve`], which a pass needs to find its tank at rest
+    /// (`track::contact`, Settle). Below its shear length it holds. FIXTURE: one patch at
     /// the side's weight with a unit shear length along the belt, its stored shear at that length
     /// and at half of it.
     #[test]
     fn a_patch_at_its_whole_budget_has_none_to_spare() {
         let grip = rig_params().grip.expect("the rig runs grip");
+        let bearing = Bearing::fixture(Vec3::Y, 0.5, 1.0);
         let patch = || ColumnContact {
-            p: Vec3::ZERO,
-            normal: Vec3::Y,
             load: grip.side_weight,
             load_elastic: grip.side_weight,
             long_dir: Vec3::Z,
             lat_dir: Vec3::X,
-            has_plane: true,
-            slip_long: 0.0,
-            slip_lat: 0.0,
-            element: 0,
-            belt_velocity: Vec3::ZERO,
-            collider: None,
-            mu: 0.5,
-            shear_length_m: 1.0,
-            recipient_mobility: 0.0,
-            travel_speed: 0.0,
-            rolling: 0.0,
-            #[cfg(feature = "bitprobe")]
-            probe_index: 0,
+            ..ColumnContact::resting(&bearing)
         };
         let slides = |stored: f32| {
             let mut elements = GripElements::for_stations(1, 1);

@@ -1,7 +1,7 @@
 //! What the terrain's solid ground (`avian_ext::solid_ground`, through the Avian fork's
 //! `ContactSource`) holds for a body under the surface, game state only: the server's loose pieces
 //! and hulls on the terrain. The belt hook's reading of supplements is
-//! `track::stop_contacts::tests::a_buried_stop_face_bears_its_supplements_with_the_grounds_grip`.
+//! `track::contact::stop_contacts::tests::a_buried_stop_face_bears_its_supplements_with_the_grounds_grip`.
 
 use avian3d::collision::collider::contact_query::{contact_manifolds, parry_contact_manifolds};
 use avian3d::prelude::*;

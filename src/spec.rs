@@ -1152,7 +1152,7 @@ pub struct SteeringSpec {
 
 /// The ride model: three numbers, everything else derives. Spring rate `k = m·(2πf)²`,
 /// static deflection `g/(2πf)²` (the droop/"green" envelope depth, chain-clamped by the link
-/// window), damper `2ζ√(k·m)` — see `track::envelope::calibrate`.
+/// window), damper `2ζ√(k·m)` — see `track::contact::envelope::calibrate`.
 #[derive(Deserialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
 pub struct SuspensionSpec {
@@ -2998,7 +2998,7 @@ TankSpec(
         assert!(err.contains("track.link_mass"), "{err}");
 
         // Force-law scalars: each mutation must be rejected BY NAME — a NaN or zero here
-        // reaches a division in `track::forces` and dissolves the belt state in one tick.
+        // reaches a division in `track::contact::forces` and dissolves the belt state in one tick.
         let cases: [(&str, fn(&mut TankSpec)); 1] =
             [("suspension.engage", |s| s.track.suspension.engage = 0.0)];
         for (field, mutate) in cases {

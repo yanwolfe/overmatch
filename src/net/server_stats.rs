@@ -40,10 +40,14 @@
 //! - `bound_us`, `release_us`: the contact law (`construction::breakage::bounded`): pricing
 //!   the pressed cells and the belts' forces on them, and freeing what gave after the step. The
 //!   refit a release triggers is `refit_us`.
+//! - `belt_read_us`, `belt_settle_us`, `belt_close_us`: the belts' pass (`track::contact`), one
+//!   bracket per instant, inside `physics_us`; the belts' share of `bound_us` is debited from
+//!   `belt_settle_us`.
 //! - `crumble_us`: the landing crumble after the deposits: each moving group's landing read,
 //!   judged by its kernel and routed. Per-tick `detail` carries the solve and split wall unions
-//!   inside this leaf, and `belt_partition_us` inside `belt_contacts_us`. Different owners can
-//!   overlap those spans; never add them to the tick's phases or leaves.
+//!   inside this leaf, and `belt_partition_us` inside `belt_read_us` (or `belt_settle_us` for a
+//!   tank read late). Different owners can overlap those spans; never add them to the tick's
+//!   phases or leaves.
 //! - `phases_us`: complete schedule/phase intervals after debiting the leaf brackets above.
 //!   ECS application, synchronous hooks and dispatch stay in their phase; `physics_step_us`
 //!   includes sleep. Add phases and leaves once; `physics_us` and `sleep_us` are nested detail.

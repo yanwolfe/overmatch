@@ -28,7 +28,6 @@
 
 use bevy::prelude::*;
 
-use super::belt::BeltPhase;
 use super::derive;
 use super::rig_geom::{Pose, RigGeom};
 // `mod.rs`'s own sandbox state (a child module may read its parent's private items).
@@ -174,10 +173,9 @@ fn draw_suspension(
     viz: Res<SuspensionViz>,
     // The SAME accumulator the shoes and the running gear are placed from — the tooth ring is only
     // a check on the meshing if all three read one number (see [`draw_sprocket`]).
-    phase: Res<BeltPhase>,
-    hull: Query<&GlobalTransform, With<Hull>>,
+    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive), With<Hull>>,
 ) {
-    let hull = hull
+    let (hull, drive) = hull
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     let p = &knobs.0;
@@ -215,7 +213,14 @@ fn draw_suspension(
 
         // --- Sprocket tooth ring (live: it turns with the belt) ---
         if viz.sprocket {
-            draw_sprocket(&mut gizmos, hull, side, &geom, phase.get(side), plane_x);
+            draw_sprocket(
+                &mut gizmos,
+                hull,
+                side,
+                &geom,
+                drive.sides[side.index()].phase,
+                plane_x,
+            );
         }
     }
 }
@@ -307,7 +312,7 @@ fn draw_grip_columns(
     geom: &RigGeom,
     detail: GripDetail,
 ) {
-    let resolution = crate::track::forces::CONTACT_RESOLUTION;
+    let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
     let mut stations = resample(pts, polyline_len(pts) / resolution.stations as f32, 0.0);
     stations.truncate(resolution.stations);
     if stations.len() < 2 {
@@ -317,7 +322,8 @@ fn draw_grip_columns(
     let winding = loop_winding(pts);
     let face = geom.model.pin_to_outer;
 
-    let columns = crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side));
+    let columns =
+        crate::track::contact::forces::LateralColumns::from(geom.grip_column_offsets(side));
     for (ci, &(offset, _share)) in columns.samples().iter().enumerate() {
         let x = geom.side_plane_x(side) + offset;
         let color = if ci == 1 { YELLOW } else { MAGENTA };

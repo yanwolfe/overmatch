@@ -39,7 +39,7 @@ pub struct ContactGround {
 
 impl ContactGround {
     pub(crate) fn rolling_at(self, nominal_pressure_kpa: f32) -> f32 {
-        crate::track::forces::ground_rolling_resistance(
+        crate::track::contact::forces::ground_rolling_resistance(
             self.rolling_resistance,
             nominal_pressure_kpa,
         )

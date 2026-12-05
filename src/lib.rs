@@ -629,7 +629,7 @@ pub(crate) enum Layer {
     /// Track side faces: physical contacts with bodies and structures, never terrain or a loose
     /// piece.
     TrackSide,
-    /// The belts' soft runs (`track::soft_run`), meeting only loose pieces (`Debris`).
+    /// The belts' soft runs (`track::contact::soft_run`), meeting only loose pieces (`Debris`).
     TrackBelt,
 }
 
@@ -692,8 +692,10 @@ impl Plugin for SimPlugin {
             tank::sim_plugin,
             // Put commands on every tank and consume latched edges each tick.
             command::core_plugin,
-            // Belt-force locomotion (ADR-0025).
+            // Belt-force locomotion (ADR-0025): the drivetrain, and the belts' pass inside the
+            // physics step, on standing matter as the building model bounds it.
             track::sim_plugin,
+            track::contact::plugin::<construction::breakage::bounded::BeltYield<'static, 'static>>,
             aim::sim_plugin,
             // `ballistics` owns the shell trajectory + impact seam; `shooting` is the gun control
             // that drives it (the sandbox drives the same `FireShell` from its camera). SIM half
@@ -910,7 +912,7 @@ impl Plugin for NetClientPlugin {
 /// (`.agents/scratch/perf-2026-10-29/bookkeeping-diagnosis.md`).
 pub(crate) fn offline_physics() -> bevy::app::PluginGroupBuilder {
     PhysicsPlugins::default()
-        .with_collision_hooks::<track::stop_contacts::WorldContacts<'static, 'static>>()
+        .with_collision_hooks::<track::contact::stop_contacts::WorldContacts<'static, 'static>>()
         .build()
         .add(net::physics::extensions)
 }

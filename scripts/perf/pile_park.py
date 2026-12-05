@@ -88,7 +88,8 @@ COUNTS = ("awake", "avian.pairs", "avian.touching_pairs", "avian.points", "avian
           "work.belt_slab_aabb_passes", "work.belt_overlaps", "work.belt_dynamic_contacts",
           "work.belt_dispatches", "work.belt_partition_faces", "work.belt_partition_cells",
           "work.belt_partition_patches", "work.belt_terrain_samples")
-TIMES = ("tick_us", "net_us", "physics_us", "sleep_us", "tick_cpu_us", "belt_contacts_us",
+TIMES = ("tick_us", "net_us", "physics_us", "sleep_us", "tick_cpu_us", "belt_read_us",
+         "belt_settle_us", "belt_close_us",
          "contacts_us", "bound_us", "contact_census_us", "phases_us.driving_us",
          "phases_us.physics_step_us", "phases_us.post_physics_us", "phases_us.fixed_update_us",
          "phases_us.fixed_gameplay_us", "avian.narrow_phase_us", "avian.broad_phase_us",

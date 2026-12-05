@@ -1,6 +1,6 @@
 //! The rubble yard, in the game's tank driving physics (game state only): a pile of loose brick
 //! pieces and a standing wall section off the lane's left edge, both cut from the scene's
-//! source construction chunks, for the belts to climb and push ([`crate::track::rubble`]). The `R` tour's last spot
+//! source construction chunks, for the belts to climb and push ([`crate::track::contact::rubble`]). The `R` tour's last spot
 //! parks the rig facing the pile; the harness reaches it with `x=`/`z=`.
 //!
 //! Gizmos, always on (they draw only where a contact presses on a body): a dot on each sampled
@@ -17,11 +17,8 @@ use bevy::prelude::*;
 use crate::construction::breakage::{ChunkCollider, chunk_collider, piece_layers};
 use crate::construction::{ConstructionKind, ConstructionLibrary};
 use crate::debris::DebrisPiece;
-use crate::track::rubble::footprint_radius;
 
-use super::belt::EnvelopeLaw;
 use super::data::scene;
-use super::{RigGeom, Side, belt_loop, contact_probe};
 
 /// The `R` tour's rubble spot: the rig's hull origin (xz), facing −Z at the pile, the scene's
 /// `rubble_spot_ahead_m` short of it.
@@ -143,42 +140,6 @@ pub(crate) fn build_yard(kind: &ConstructionKind, centre: Vec3) -> Yard {
     Yard { wall, pile }
 }
 
-/// The contacts of the last fixed tick that pressed on a body, for the gizmos.
-#[derive(Resource, Default)]
-pub(super) struct RubbleTouches(pub(super) Vec<Touch>);
-
-pub(super) struct Touch {
-    pub(super) point: Vec3,
-    pub(super) body: Entity,
-}
-
-/// The footprint bound about the hull origin for the rubble candidate query: [`footprint_radius`]
-/// over the rig's rest pin line, its widest shoe face and the envelope's largest travel.
-pub(super) fn footprint_sphere(geom: &RigGeom, envelope: &EnvelopeLaw) -> f32 {
-    let mut pin_radius = 0.0_f32;
-    let mut column = 0.0_f32;
-    let mut travel = 0.0_f32;
-    for side in Side::ALL {
-        let x = geom.side_plane_x(side);
-        for p in belt_loop(geom.rest.get(side)) {
-            pin_radius = pin_radius.max(Vec3::new(x, p.y, p.x).length());
-        }
-        for (offset, _) in geom.grip_column_offsets(side) {
-            column = column.max(offset.abs());
-        }
-        for &(_, t) in envelope.knots.get(side).iter() {
-            travel = travel.max(t);
-        }
-    }
-    footprint_radius(
-        pin_radius,
-        column,
-        geom.model.pin_to_outer,
-        travel.max(envelope.free_travel),
-        contact_probe(),
-    )
-}
-
 /// Reserve the largest breakable element for the wall, admitting the entire requested pile.
 fn yard_geometry(
     source: &str,
@@ -282,25 +243,32 @@ pub(super) fn spawn_rubble_yard(
     }
 }
 
-/// The contact-on-body layer (module doc).
+/// The contact-on-body layer (module doc): the hull's last pass's contacts on a collider.
 pub(super) fn draw_rubble(
     mut gizmos: Gizmos,
-    touches: Res<RubbleTouches>,
+    hull: Query<&crate::track::sim::TrackContacts, With<super::Hull>>,
+    colliders: Query<&avian3d::prelude::ColliderOf>,
     bodies: Query<&GlobalTransform>,
 ) {
     let yard = scene();
     let [r, g, b] = yard.rubble_static_contact_srgb.0;
     let color = Color::srgb(r, g, b);
-    for touch in &touches.0 {
+    let contacts = hull
+        .single()
+        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    for contact in super::all_contacts(contacts) {
+        let Some(collider) = contact.collider else {
+            continue; // On the terrain field: no body to link.
+        };
         gizmos.sphere(
-            Isometry3d::from_translation(touch.point),
+            Isometry3d::from_translation(contact.point),
             yard.rubble_contact_radius_m.0,
             color,
         );
         // Last tick’s contact telemetry may outlive a piece removed before this render frame.
-        if let Ok(body) = bodies.get(touch.body) {
+        if let Ok(body) = colliders.get(collider).and_then(|of| bodies.get(of.body)) {
             gizmos.line(
-                touch.point,
+                contact.point,
                 body.translation(),
                 color.with_alpha(yard.rubble_contact_link_alpha.0),
             );

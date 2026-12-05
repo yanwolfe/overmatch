@@ -30,11 +30,6 @@
 //! [`ContactTransfers::steps`] reads each step once. A body asleep leaves the solver and the
 //! reading with it: no law reads a resting contact.
 //!
-//! STAGED BELT FORCES. The belt applies support and traction before physics without collider
-//! constraints. Each force it takes from fixed construction is staged
-//! ([`ContactTransfers::stage`]) for the tick, where the contact law bounds it
-//! (`construction::breakage::bounded`); the next physics step clears the stage.
-//!
 //! Filled on the authority only, where the destruction laws run; a replica's stays empty.
 
 #[cfg(test)]
@@ -137,17 +132,6 @@ impl Iterator for ContactGroup<'_> {
 
 impl ExactSizeIterator for ContactGroup<'_> {}
 
-/// A force the belt takes from fixed construction, applied to `body` before physics with no
-/// collider constraint (module doc).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct StagedForce {
-    pub(crate) structure: Entity,
-    pub(crate) structure_collider: Entity,
-    pub(crate) body: Entity,
-    pub(crate) point: Vec3,
-    pub(crate) force: Vec3,
-}
-
 /// A contact source's solver inertia at the step's start, in world terms, including locked
 /// axes. The transfer witness checks point effective masses against this one snapshot.
 #[cfg(test)]
@@ -158,12 +142,10 @@ pub(crate) struct BodyInertia {
     pub(crate) inverse_inertia: Mat3,
 }
 
-/// Every solver contact's transfer over the last physics step, and this tick's staged belt
-/// forces (module doc).
+/// Every solver contact's transfer over the last physics step (module doc).
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ContactTransfers {
     points: Vec<ContactTransfer>,
-    staged: Vec<StagedForce>,
     #[cfg(test)]
     inertias: BTreeMap<Entity, BodyInertia>,
     /// The last step's length, s.
@@ -207,11 +189,6 @@ type ContactBodies<'w, 's> = Query<
 >;
 
 impl ContactTransfers {
-    /// This tick's staged belt forces, in staging order.
-    pub(crate) fn staged(&self) -> &[StagedForce] {
-        &self.staged
-    }
-
     /// A reading of one step of `dt` s holding `groups`, each one constraint's points: what a
     /// physics step publishes, for a consumer's test.
     #[cfg(test)]
@@ -231,11 +208,6 @@ impl ContactTransfers {
             transfers.points.extend(points);
         }
         transfers
-    }
-
-    /// Stage a force the belt applies this tick, before physics integrates it.
-    pub(crate) fn stage(&mut self, force: StagedForce) {
-        self.staged.push(force);
     }
 
     /// The source inertia recorded with this step's contacts, shared across all its points.
@@ -380,8 +352,8 @@ fn prepare_constraint(
     }
 }
 
-/// Before the substeps: record each solver constraint once, and clear the tick's staged forces,
-/// which the contact law has read. `time` is the physics clock Avian runs its schedule on.
+/// Before the substeps: record each solver constraint once. `time` is the physics clock Avian
+/// runs its schedule on.
 fn keep(
     stages: Option<Res<crate::cost::stages::Stages>>,
     graph: Res<ConstraintGraph>,
@@ -401,9 +373,7 @@ fn keep(
         steps,
         kept,
         last,
-        staged,
     } = &mut *transfers;
-    staged.clear();
     points.clear();
     #[cfg(test)]
     inertias.clear();

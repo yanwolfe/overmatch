@@ -16,8 +16,8 @@ use std::num::NonZeroU8;
 
 use bevy::ecs::error::BevyError;
 
+use super::contact::forces::GripParams;
 use super::drive::DriveIntent;
-use super::forces::GripParams;
 
 mod advance;
 #[cfg(test)]

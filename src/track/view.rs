@@ -28,7 +28,7 @@ use crate::render_policy::VisualScope;
 use crate::tank::{Roadwheel, Tank, TrackSide, ViewNode};
 
 use super::belt_draw::BeltAssets;
-use super::forces::PROBE_REACH;
+use super::contact::forces::PROBE_REACH;
 use super::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
 use super::link_view::{self, BeltFrames, LinkTemplate, Stragglers};
 use super::oracle::{BlockField, DepthOracle, HullField};
@@ -117,8 +117,8 @@ fn phase_heal_omega() -> f32 {
 /// ease the residual onto the sim phase. Pure; `None` (cold start, snap) adopts `sim` whole.
 ///
 /// `phase` moves in STEPS and the hull it is bolted to does not. The sim advances it once per fixed
-/// tick ([`super::sim::apply_track_forces`], at the pre-update speed — the forward-Euler relation
-/// restated here), and for a tank that is not locally simulated it advances only when a replication
+/// tick (the drivetrain's step, `super::sim::commit_drivetrains`, at the pre-update speed — the
+/// forward-Euler relation restated here), and for a tank that is not locally simulated it advances only when a replication
 /// packet lands, so drawing `phase` directly stalls the belt against ground that is sliding
 /// smoothly underneath it. `speed` is a VELOCITY, and a stepped velocity integrates to a continuous
 /// position — carrying at `speed` closes the gaps without a solver and without a second clock.
@@ -157,7 +157,7 @@ impl<F: Fn(Vec2) -> f32> DepthOracle for Sunk<'_, F> {
 }
 
 /// The ground the drawn belt fits with the drawn loose pieces on it: each probe reads the
-/// deeper surface. The sim carries a piece on the soft run (`super::soft_run`), its overlap the
+/// deeper surface. The sim carries a piece on the soft run (`super::contact::soft_run`), its overlap the
 /// run's spring travel, so a wheel drawn lifted by that overlap draws the belt on the piece.
 struct OnPieces<'a, O> {
     ground: &'a O,

@@ -7,10 +7,10 @@ fn inertia_per_slope() -> f32 {
     crate::sim_tick::SIM_STEP.solver_dt() / RPM_TO_RAD
 }
 
+use super::super::contact::forces;
 use super::super::drive::DriveAxes;
 use super::super::drive_fixture::{step, *};
 use super::super::driver::Sensed;
-use super::super::forces;
 use super::*;
 
 /// Crank plus belt kinetic energy, J.
@@ -120,7 +120,7 @@ fn readout_reports_crank_state() {
 
 /// The brake hold: a rolling tank brakes to a stop and stays parked, never through zero into
 /// reverse, on a FIXTURE downhill pull well inside both brake capacities. The repair and the
-/// Battle's command hold rely on it (`track::sim::apply_track_forces`); the same input with the brakes
+/// Battle's command hold rely on it (`track::sim::open_drivetrains`); the same input with the brakes
 /// released keeps rolling, so a hold that only zeroes the command fails.
 #[test]
 fn brake_hold_stops_a_rolling_tank_and_parks_it() {

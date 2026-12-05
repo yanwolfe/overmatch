@@ -765,7 +765,7 @@ pub fn requirement_rate(
 /// controlled, *where its parts are* ([`Rig`]), and *what it can still do* (capabilities) — so a
 /// system takes one `ControlledTank` param instead of repeating a controlled-tank query, a
 /// [`VolumeFacets`] query, and a requirement evaluation. Scoped to the single [`Controlled`]
-/// tank; per-tank consumers (`track::sim::apply_track_forces`, the HUD) keep using [`VolumeFacets`]
+/// tank; per-tank consumers (`track::sim::open_drivetrains`, the HUD) keep using [`VolumeFacets`]
 /// directly since they iterate every tank.
 #[derive(SystemParam)]
 pub struct ControlledTank<'w, 's> {

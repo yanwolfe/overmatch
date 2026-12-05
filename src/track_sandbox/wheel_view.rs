@@ -7,7 +7,7 @@
 //! This module closes that loop. It binds the glb nodes by name, remembers each one's authored
 //! REST transform, and rewrites their local transforms every frame from the two belt facts the rest
 //! of the sandbox already computes — [`super::Suspension::dy`] (travel) and
-//! [`super::belt::BeltPhase`] (rotation).
+//! the belt phase in the hull's [`crate::track::sim::TrackDrive`] (rotation).
 //!
 //! # What is here, and what is not
 //!
@@ -19,7 +19,7 @@
 //!
 //! # Why the phase, and never a separately-integrated angle
 //!
-//! [`super::link_view`] places the shoes from `BeltPhase`; so does the belt line; so must the
+//! [`super::link_view`] places the shoes from that phase; so does the belt line; so must the
 //! wheels. Reading the SAME accumulator is what makes the three agree by construction instead of by
 //! tuning: there is no second integrator to drift, no reset to miss, and a paused sim freezes the
 //! wheels and the shoes on the same value.
@@ -55,7 +55,6 @@ use bevy::prelude::*;
 
 use crate::track::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
 
-use super::belt::BeltPhase;
 use super::rig_geom::RigGeom;
 use super::{Hull, Side, StationAddress, Suspension, VizLayers};
 
@@ -240,10 +239,13 @@ fn bind_gear_nodes(
 fn drive_running_gear(
     viz: Res<VizLayers>,
     geom: Res<RigGeom>,
-    phase: Res<BeltPhase>,
+    hull: Query<&crate::track::sim::TrackDrive, With<super::Hull>>,
     stations: Query<&Suspension>,
     mut gear: Query<(&GearNode, &mut Transform)>,
 ) {
+    let drive = hull
+        .single()
+        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     for (node, mut transform) in &mut gear {
         if !viz.running_gear {
             // The authored pose, not the last driven one: the layer's OFF state is the model as
@@ -251,7 +253,7 @@ fn drive_running_gear(
             transform.set_if_neq(node.frame.rest());
             continue;
         }
-        let travel = phase.get(node.side);
+        let travel = drive.sides[node.side.index()].phase;
         let (dy, angle) = match node.role {
             GearRole::Road => (
                 stations

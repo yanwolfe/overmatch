@@ -912,7 +912,7 @@ fn extract_at_startup(mut commands: Commands) {
     // running gear measured off this same sim artifact: every spawn instantiates it.
     commands.insert_resource(crate::tank::TankTemplate::new(
         &blueprint,
-        crate::track::bump_stop::TrackColliders::of_blueprint(&blueprint, &path),
+        crate::track::contact::bump_stop::TrackColliders::of_blueprint(&blueprint, &path),
     ));
     commands.insert_resource(blueprint);
 }

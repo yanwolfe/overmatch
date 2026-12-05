@@ -6,7 +6,6 @@ use avian3d::prelude::{
 use bevy::prelude::*;
 
 use crate::Layer;
-use crate::state::SimPhase;
 use crate::track::terrain::FieldSurface;
 
 /// The belt uses its hull's physical response class; sensors and query-only volumes are not matter.
@@ -17,7 +16,6 @@ pub(crate) fn solid(layers: &CollisionLayers, sensor: bool) -> bool {
 pub(crate) fn plugin(app: &mut App) {
     app.add_observer(admit_inserted)
         .add_systems(PreUpdate, admit_changed)
-        .add_systems(FixedUpdate, admit_changed.before(SimPhase::DrivingForces))
         // Avian may update scaled geometry in Prepare; refuse it before broad/narrow phase.
         .add_systems(
             PhysicsSchedule,
@@ -133,12 +131,12 @@ mod tests {
     use super::*;
 
     /// Admission happens while data is published, without a tank or a proximity query.
-    /// Mount the shipped sim installer so removing its admission registration breaks this witness.
+    /// Mount the shipped belts' pass so removing its admission registration breaks this witness.
     #[test]
     #[should_panic(expected = "fixtures/world.ron::solids[0]")]
     fn unsupported_geometry_is_refused_at_publication_with_its_source() {
         let mut app = App::new();
-        app.add_plugins(crate::track::sim::sim_plugin);
+        app.add_plugins(crate::track::contact::plugin::<()>);
         let source = app
             .world_mut()
             .spawn(Name::new("fixtures/world.ron::solids[0]"))

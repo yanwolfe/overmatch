@@ -158,7 +158,7 @@ fn body_size(world: &World, body: Entity) -> f32 {
 /// Tracks each piece a belt's face touched with load over the step just run, and samples every
 /// tracked piece.
 fn track_pieces(bed: &Bed, tick: usize, pieces: &mut BTreeMap<Entity, PieceTrack>) {
-    use crate::track::stop_contacts::BeltFace;
+    use crate::track::contact::stop_contacts::BeltFace;
     let world = bed.app.world();
     for (point, _) in bed.solver_points() {
         if point.impulse == Vec3::ZERO {
@@ -395,7 +395,7 @@ fn write_series(label: &str, ticks: &[Reading]) {
 /// the other free, a side's share in the belts' common and opposed modes, and each side's mass with
 /// the other's slip held. `Null` until both belts bear on the solver's contacts.
 fn mode_masses(bed: &Bed) -> Value {
-    use crate::track::stop_contacts::BeltFace;
+    use crate::track::contact::stop_contacts::BeltFace;
     let world = bed.app.world();
     let hull = bed.hull();
     let com = bed.center_of_mass();

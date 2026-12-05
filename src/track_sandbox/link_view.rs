@@ -17,7 +17,6 @@ use bevy::prelude::*;
 use crate::track::belt_draw::BeltAssets;
 use crate::track::link_view::{BeltFrames, LinkTemplate, ShoeBelt, Stragglers, spawn_belt};
 
-use super::belt::BeltPhase;
 use super::rig_geom::RigGeom;
 use super::{ConformedBelts, Hull, PerSide, Side, VizLayers};
 
@@ -104,7 +103,7 @@ fn sync_link_pool(
 fn place_links(
     pool: Res<LinkPool>,
     belts: Res<ConformedBelts>,
-    phase: Res<BeltPhase>,
+    hull: Query<&crate::track::sim::TrackDrive, With<super::Hull>>,
     geom: Res<RigGeom>,
     viz: Res<VizLayers>,
     mut tables: Query<(&mut BeltFrames, &mut Visibility), With<ShoeBelt>>,
@@ -112,6 +111,9 @@ fn place_links(
     // side-plane ones, and the shared fit wants the side-plane points on their own.
     mut stations: Local<Vec<Vec2>>,
 ) {
+    let drive = hull
+        .single()
+        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     for side in Side::ALL {
         let Some(belt) = *pool.0.get(side) else {
             continue; // The glb template or GPU draw assets are still loading.
@@ -134,7 +136,7 @@ fn place_links(
         stations.extend(belts.get(side).iter().map(|s| s.local));
         if frames.bypass_change_detection().fit(
             &stations,
-            phase.get(side),
+            drive.sides[side.index()].phase,
             geom.pitch,
             Stragglers::Park,
         ) {

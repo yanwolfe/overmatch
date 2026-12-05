@@ -5,7 +5,7 @@
 //! intruding into the green→rest band is what carries the hull. The spring rate is NOT
 //! authored: it is whatever makes the authored rest pose the flat-ground equilibrium, i.e.
 //! `k = weight / A₀`, where `A₀` is the law's own engage-weighted penetration area with the
-//! hull parked at its rest height. `A₀` is measured by running [`contact_side`] once at unit
+//! hull parked at its rest height. `A₀` is measured by running [`read`] and its settle once at unit
 //! stiffness against analytic flat ground, so the calibration shares every branch (columns,
 //! engage ramp, profile clipping, directional probes) with the law it calibrates — the
 //! equilibrium "green compresses to exactly orange" holds by construction, not by tuning.
@@ -20,8 +20,8 @@
 
 use bevy::math::{Vec2, Vec3};
 
-use super::forces::{ForceParams, SideInput, SideState, TravelField, contact_side};
-use super::oracle::{ContactOracle, DepthOracle, TerrainContact};
+use super::forces::{ForceParams, SideInput, SideState, TravelField, read};
+use crate::track::oracle::{ContactOracle, DepthOracle, TerrainContact};
 
 /// The free-travel profile knots for a rest circle set in the rig convention
 /// (`circles[0]` = drive sprocket, middle = sprung road wheels, last = idler): 0 at the
@@ -160,25 +160,23 @@ pub(crate) fn calibrate(
             columns: side.columns,
             travel: TravelField { knots: side.knots },
         };
-        let report = contact_side(
+        let report = read(
             &input,
             SideState::default(),
             affine,
-            crate::sim_tick::SIM_STEP.dt(),
             &probe,
             &FlatRest,
             &super::rubble::RubbleBodies::default(),
-            |_| Vec3::ZERO,
-            &mut scratch,
-        );
+        )
+        .settle(crate::sim_tick::SIM_STEP.dt(), |_| Vec3::ZERO, &mut scratch);
         area += report.contacts.iter().map(|c| c.load_elastic).sum::<f32>();
     }
     assert!(
         area.is_finite() && area > 0.0,
         "the rest pose must intrude into its own droop envelope"
     );
-    let mass = weight_n / super::derive::G;
-    let c_total = super::derive::damping_coefficient(mass, ride_frequency, damping_ratio);
+    let mass = weight_n / crate::track::derive::G;
+    let c_total = crate::track::derive::damping_coefficient(mass, ride_frequency, damping_ratio);
     EnvelopeCalibration {
         free_travel,
         stiffness_per_m: weight_n / area,

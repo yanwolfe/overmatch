@@ -191,8 +191,8 @@ pub(super) fn install_client_spawns(app: &mut App) {
     );
 }
 
-/// Root replacement publishes before the drive snapshot; no source can disappear between
-/// snapshot publication and the same tick's ordered contact commit.
+/// Root replacement commits before the drive's wake (`SimPhase::DrivingForces`), which reads
+/// resting tank roots and queues their wakes, so no wake names a root the respawn retired.
 fn player_respawn_system() -> ScheduleConfigs<ScheduleSystem> {
     (respawn_player_tanks.run_if(in_combat), commit_player_spawns)
         .chain()

@@ -12,7 +12,7 @@
 
 use super::{SupportPatch, sample_halves};
 use crate::cost::stages::{Detail, Stages, Work};
-use crate::track::rubble::{RubbleBodies, Slab};
+use crate::track::contact::rubble::{RubbleBodies, Slab};
 use bevy::prelude::*;
 
 macro_rules! polygon_ops {
@@ -750,7 +750,7 @@ mod tests {
     /// The first threshold capture in the 30-tank rest-3 rehearsal: one tank's running gear
     /// under another's belt, rebuilt through the production collider constructor.
     fn captured_column() -> Column {
-        use crate::track::bump_stop::{TrackColliders, spawn_replica_track_colliders};
+        use crate::track::contact::bump_stop::{TrackColliders, spawn_replica_track_colliders};
         let spec: crate::spec::TankSpec = crate::provenance::from_shipped_str(
             crate::tank::TANK_SPEC_PATH,
             &std::fs::read_to_string(crate::assets::asset_root().join(crate::tank::TANK_SPEC_PATH))

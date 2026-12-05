@@ -67,8 +67,8 @@ impl Plane {
 mod tests {
     use super::*;
     use crate::terrain_grid::TerrainExtent;
+    use crate::track::contact::world_contact::ColumnOracle;
     use crate::track::oracle::{BlockField, ContactOracle, DepthOracle};
-    use crate::track::world_contact::ColumnOracle;
 
     // Fixture: one nonplanar cell with distinct canonical facet normals.
     fn grid() -> HeightGrid {

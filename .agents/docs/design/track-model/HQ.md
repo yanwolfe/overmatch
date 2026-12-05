@@ -21,6 +21,9 @@ The live contracts are the ADRs:
   law — only its `engage` ramp survives. See `architecture.md`.
 - **Drive / transmission** = belt-force locomotion [[0025-belt-force-locomotion]] plus the
   declared transmission (`transmission-design.md`).
+- **The belts' pass** runs inside the physics step (`track::contact`, `track-contact.md`). The
+  status log's `apply_track_forces`, `contact_side`, `belt_tick` and the sandbox's `BeltSpeed`
+  and `BeltPhase` are history.
 
 ## North star
 

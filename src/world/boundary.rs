@@ -245,7 +245,7 @@ mod tests {
         .unwrap();
         // Fixture nominal pressure and centre-of-mass height are unused by pair mixing; the
         // track friction comes from data.
-        let grip = crate::track::forces::GripParams::of(&spec, 1.0, 1.0);
+        let grip = crate::track::contact::forces::GripParams::of(&spec, 1.0, 1.0);
         no_grip(grip.track);
         assert_eq!(grip.pair(wall), 0.0);
         println!(

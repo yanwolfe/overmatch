@@ -9,7 +9,7 @@
 //! of pose — pose-continuous (C0) and bit-deterministic by construction (the contact-oracle
 //! research verdict; see `.agents/docs/design/track-model/contact-oracle-research.md`). The rubble
 //! yard's wall and pieces are avian colliders, folded on only where they are near the rig
-//! ([`crate::track::rubble`]).
+//! ([`crate::track::contact::rubble`]).
 //!
 //! The field is **rounded** ([`FIELD_ROUNDING`]): box edges in the SDF turn instead of snapping,
 //! so normals and depths stay smooth as links cross bump corners — the "round the field, not the
@@ -33,36 +33,18 @@ use super::*;
 use crate::track::sim::{DriveKind, PendingDrive};
 use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
 
-use crate::track::forces::{
-    ForceParams, SideInput, SideReport, SideState, contact_side, phase_decompose,
-};
+use crate::track::contact::forces::phase_decompose;
 use crate::track::oracle::DepthOracle;
-use crate::track::rubble::{PieceData, RubbleBodies, RubbleQuery};
+use crate::track::sim::TrackGear;
 use crate::track::transmission::{self, TransmissionInput, TransmissionParams};
 use crate::track::wheels::{
     WheelParams, wheel_lift_rise_omega, wheel_lift_step, wheel_lift_target,
 };
 use crate::track::wrap;
 
-/// The sandbox's terrain resource: the track core's [`BlockField`](crate::track::oracle::BlockField), probed at [`contact_probe`]
-/// reach by every call site.
+/// The sandbox's terrain resource: the track core's [`BlockField`](crate::track::oracle::BlockField), probed at
+/// [`PROBE_REACH`](crate::track::contact::forces::PROBE_REACH) by every call site.
 pub(super) use crate::track::terrain::TrackField as TerrainField;
-
-/// Each side's **total** belt travel (m) along the reference loop — the core's advected state
-/// ([`SideState::phase`]), committed back verbatim each tick. `f64` exactly like the shared
-/// core (and the game's `TrackDrive`): unbounded travel accumulates past f32 ULP within
-/// minutes. Kept unwrapped: consumers wrap mod the link pitch for the sampling offset.
-#[derive(Resource, Default)]
-pub(super) struct BeltPhase(PerSide<f64>);
-
-impl BeltPhase {
-    pub(super) fn get(&self, side: Side) -> f64 {
-        *self.0.get(side)
-    }
-    fn set(&mut self, side: Side, phase: f64) {
-        *self.0.get_mut(side) = phase;
-    }
-}
 
 /// The belt as the physics sees it: the MATERIAL loop's length and its link count. Both come
 /// straight off [`RigGeom`] — `pitch × link_count` and `link_count` — because the loop is a real
@@ -83,252 +65,25 @@ impl PinBelt {
     }
 }
 
-/// The belt contact — an advected pin-line ring, penetration from the field at three fixed
-/// stations per link (pin a, midpoint, pin b — on the outer face):
-///
-/// - the two-piece linear profile between the stations interpolates the interior instead of
-///   searching it, so there is nothing to tie-break;
-/// - stations are signed (clearance below zero), so the profile's closed-form clipping still
-///   finds the lift-off point between stations;
-/// - support + total tangent force applied at the profile centroid on the struck surface:
-///   the pin line plus `out * (pin_to_outer + travel_c - depth_c)`, using the measured outer-face
-///   offset, local suspension travel and struck-surface depth, so the lever arm includes the shoe.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the sandbox's belt contact: hull, field, drive input, belt state, grip, transmission and rig"
-)]
-pub(super) fn apply_belt_support_field(
-    // Tick-truth Position/Rotation, NEVER GlobalTransform: the render pose updates once per
-    // FRAME, so on a multi-tick frame the second tick would probe terrain against a stale
-    // hull — phantom slip/penetration that the grip state INTEGRATES into real force
-    // oscillation (MEASURED: period-2 load alternation, 212↔32 kN, with a smooth hull).
-    mut hull: Query<
-        (
-            Entity,
-            &avian3d::prelude::Position,
-            &avian3d::prelude::Rotation,
-            (
-                Forces,
-                &avian3d::prelude::ComputedMass,
-                &avian3d::prelude::ComputedAngularInertia,
-                &avian3d::prelude::ComputedCenterOfMass,
-            ),
-            &'static mut crate::track::sim::TrackRise,
-        ),
-        With<Hull>,
-    >,
-    field: Res<TerrainField>,
-    raw: Res<RawDriveInput>,
-    mut shaped: ResMut<ShapedDrive>,
-    (time, gravity): (Res<Time>, Res<avian3d::prelude::Gravity>),
-    belt: Res<BeltSpeed>,
-    phase: Res<BeltPhase>,
-    mut contacts: ResMut<BeltContacts>,
-    mut dynamics: ResMut<SideDynamics>,
-    mut grip: ResMut<BeltGrip>,
-    mut grip_elements: ResMut<BeltGripElements>,
-    transmission_params: (
-        Res<RigTransmission>,
-        ResMut<TransState>,
-        ResMut<PendingDrivetrain>,
-    ),
-    rig: (Res<RigGeom>, Res<RigSpec>, Res<EnvelopeLaw>),
-    rubble: RubbleQuery,
-    hard_contacts: (
-        Res<crate::contact_transfer::ContactTransfers>,
-        Query<(
-            &crate::track::stop_contacts::BeltFace,
-            &avian3d::prelude::ColliderOf,
-        )>,
-    ),
-    // Every body but the hull, read for the support snapshot.
-    (bodies, mut touches): (
-        Query<PieceData, Without<Hull>>,
-        ResMut<super::rubble::RubbleTouches>,
-    ),
-) {
-    let (transmission, mut trans_state, mut pending) = transmission_params;
-    let (geom, rig_spec, envelope) = rig;
-    let (hull_entity, hull_pos, hull_rot, (mut forces, mass, inertia, com), mut rise) = hull
-        .single_mut()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
-    let affine = bevy::math::Affine3A::from_rotation_translation(hull_rot.0, hull_pos.0);
-    // The game adapter's hull body (`track::sim::apply_track_forces`).
-    let hull_body = crate::track::sim::HullBody {
-        linear: forces.linear_velocity(),
-        angular: forces.angular_velocity(),
-        center_of_mass: hull_pos.0 + hull_rot.0 * com.0,
-        inverse_mass: mass.inverse(),
-        inverse_inertia: inertia.rotated(hull_rot.0).inverse().to_mat3(),
-        gravity: gravity.0,
-    };
-    let to_local = affine.inverse();
-    for cs in contacts.0.values_mut() {
-        cs.clear(); // the sole contact system this tick
-    }
-    let dt = time.delta_secs();
-    // The shared command seam, on the fixed tick exactly like the game adapter: slew the raw
-    // intent, then mix per side.
-    shaped.0 = crate::track::drive::shape_drive(shaped.0, raw.0, dt);
-    let side_commands = shaped.0.side_commands();
-
-    let params = force_params(&geom, &rig_spec, &envelope);
-    let construction = transmission::DriveConstruction::new(rig_spec.grip, rig_spec.belt_inertia);
-    // The piece query cannot read the hull (the hull query holds its `Forces`), so the hull's own
-    // colliders never enter the gather; the identity rule is the self-support exclusion.
-    let near: Vec<Entity> = rubble
-        .near(
-            hull_pos.0,
-            super::rubble::footprint_sphere(&geom, &envelope),
-        )
-        .into_iter()
-        .filter(|&collider| rubble.body_of(collider) != hull_entity)
-        .collect();
-    let mut pieces = RubbleBodies::gather(&rubble, &near, &bodies);
-    pieces.select_source(hull_entity, &near);
-    let oracle = field
-        .field
-        .as_ref()
-        .expect("the sandbox publishes its field before its rig");
-
-    // Phase 1 — both sides' contact passes at their pre-tick belt speeds (transmission-design
-    // §2 scheduling: the joint drivetrain needs both reactions before either belt
-    // integrates). Force application stays all-left-then-all-right below; within a tick
-    // application never feeds back into the velocity field, so evaluating R's contacts
-    // before applying L's forces is exact.
-    let mut reports: [SideReport; 2] = [SideReport::default(), SideReport::default()];
-    for side in Side::ALL {
-        // The fixed advected ring on this side's REST pin line, closed for the core. Per side, not
-        // one mirrored loop: the derived running gear is measured per side, so nothing here assumes
-        // the two sides are exact mirror images.
-        let mut loop_pts = belt_loop(geom.rest.get(side));
-        if let Some(&first) = loop_pts.first() {
-            loop_pts.push(first);
-        }
-        let side_input = SideInput {
-            loop_pts: &loop_pts,
-            count: crate::track::forces::CONTACT_RESOLUTION.stations,
-            plane_x: geom.side_plane_x(side),
-            columns: crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side)),
-            // The envelope's per-position reach profile: full droop over the road-wheel span,
-            // tapering to zero at the unsprung sprocket/idler centres.
-            travel: crate::track::forces::TravelField {
-                knots: &envelope.knots.get(side)[..],
-            },
-        };
-        let state = SideState {
-            speed: belt.get(side),
-            phase: phase.get(side),
-            grip: *grip.0.get(side),
-        };
-        let elements = grip_elements.0.get_mut(side);
-        let report = contact_side(
-            &side_input,
-            state,
-            affine,
-            dt,
-            &params,
-            oracle,
-            &pieces,
-            |p| hull_body.velocity_at(p),
-            elements,
-        );
-        reports[side.index()] = report;
-    }
-
-    let (transfers, faces) = hard_contacts;
-    let owners = crate::track::stop_contacts::by_owner(&transfers, &faces);
-    let hard_reactions = crate::track::stop_contacts::reactions(
-        owners.get(&hull_entity).map_or(&[], Vec::as_slice),
-        transfers.dt(),
-        &faces,
-    );
-    let sensed = crate::track::sim::feel_tick(
-        &mut trans_state.1,
-        &reports,
-        hard_reactions,
-        &hull_body,
-        [belt.get(Side::Left), belt.get(Side::Right)],
-        affine,
-        dt,
-    );
-    let (reactions, reaction_slopes) =
-        crate::track::sim::belt_reactions(&reports, &hull_body, hull_pos.0, dt);
-
-    // Orders stay constant while the physics substeps advance the mechanical state.
-    let mut tick = transmission::DriveTick::new(
-        &construction,
-        &transmission.0,
-        transmission::DriveState {
-            transmission: trans_state.0,
-            speeds: [belt.get(Side::Left), belt.get(Side::Right)],
-            phases: [phase.get(Side::Left), phase.get(Side::Right)],
-        },
-        &TransmissionInput {
-            supply: transmission::DriveSupply::WHOLE,
-            intent: crate::track::drive::DriveIntent::Axes(raw.0),
-            throttle: shaped.0.throttle,
-            steer: shaped.0.steer,
-            side_commands,
-            speeds: [belt.get(Side::Left), belt.get(Side::Right)],
-            reactions,
-            reaction_slopes,
-            sensed,
-        },
-    );
-    tick.warm = std::mem::take(&mut pending.1);
-    pending.0 = Some(PendingDrive {
-        tick,
-        kind: DriveKind::Awake,
-    });
-
-    touches.0.clear();
-    for (si, report) in reports.into_iter().enumerate() {
-        let side = Side::ALL[si];
-        // Apply in report order — accumulation order is part of bit-reproducibility.
-        for app in &report.apps {
-            forces.apply_force_at_point(app.force, app.point);
-        }
-        for c in &report.contacts {
-            if let Some(collider) = c.collider {
-                touches.0.push(super::rubble::Touch {
-                    point: c.point,
-                    body: rubble.body_of(collider),
-                });
-            }
-        }
-        for c in &report.contacts {
-            contacts.0.get_mut(side).push(Contact {
-                local: to_local.transform_point3(c.point),
-                load: c.load,
-                load_elastic: c.load_elastic,
-                normal: c.normal,
-                slip: c.slip,
-                slip_lat: c.slip_lat,
-                f_long: c.f_long,
-                f_lat: c.f_lat,
-                capacity_n: c.mu * c.load_elastic,
-                tangential_force: c.tangential_force(),
-            });
-        }
-        *dynamics.reaction.get_mut(side) = report.belt_reaction;
-        *grip.0.get_mut(side) = report.state.grip;
-        rise.0[si] = report.rise;
-    }
-}
-
-/// Empty until the first sampled pass; built with the rig's other simulation storage.
+/// The rig's drivetrain step, open from its opening to its commit inside one physics step, and the
+/// warm start it carries to the next.
 #[derive(Resource, Default)]
 pub(super) struct PendingDrivetrain(Option<PendingDrive>, transmission::WarmStart);
 
+/// The rig's drivetrain, as a game tank's runs (`track::sim`): it opens after the belts' pass
+/// settles ([`BeltStep`](crate::track::contact::BeltStep)), drives the belt surfaces through the
+/// substeps and commits after them, with the verdict the pass's Close reads.
 pub(super) fn drivetrain_plugin(app: &mut App) {
     use avian3d::prelude::*;
     app.init_resource::<PendingDrivetrain>()
         .add_systems(
             PhysicsSchedule,
-            crate::track::stop_contacts::prepare_belt_surfaces
-                .in_set(SolverSystems::PreSubstep)
-                .before(crate::contact_transfer::PrepareReading),
+            open_drivetrain
+                .in_set(PhysicsStepSystems::Solver)
+                .after(crate::track::contact::BeltStep)
+                .before(SolverSystems::PreSubstep)
+                .run_if(sim_running)
+                .run_if(resource_exists::<RigGeom>),
         )
         .add_systems(
             SubstepSchedule,
@@ -355,43 +110,100 @@ pub(super) fn drivetrain_plugin(app: &mut App) {
         );
 }
 
+/// The rig's drivetrain opens each physics step on the load its pass settled, as a game tank's
+/// does (`track::sim::open_drivetrains`): the command is slewed, the Driver feels the step, and the
+/// orders are prepared from the belt state the pass read.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one drivetrain opening: the step, the hull, the command, the rig's construction and \
+              its drivetrain state"
+)]
+fn open_drivetrain(
+    (time, step): (Res<Time>, Res<crate::track::contact::Step>),
+    hull: Query<
+        (
+            &avian3d::prelude::Position,
+            &avian3d::prelude::Rotation,
+            &avian3d::prelude::LinearVelocity,
+            &avian3d::prelude::ComputedMass,
+            &crate::track::sim::TrackDrive,
+            &crate::track::contact::Traction,
+        ),
+        With<Hull>,
+    >,
+    raw: Res<RawDriveInput>,
+    mut shaped: ResMut<ShapedDrive>,
+    (rig, transmission): (Res<RigSpec>, Res<RigTransmission>),
+    mut trans_state: ResMut<TransState>,
+    mut pending: ResMut<PendingDrivetrain>,
+    mut pose: ResMut<PassPose>,
+) {
+    let (position, rotation, velocity, mass, drive, traction) = hull
+        .single()
+        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let dt = time.delta_secs();
+    let load = traction.of(*step);
+    let affine = bevy::math::Affine3A::from_rotation_translation(rotation.0, position.0);
+    pose.0 = affine;
+    // The shared command seam: slew the raw intent, then mix per side.
+    shaped.0 = crate::track::drive::shape_drive(shaped.0, raw.0, dt);
+    let sensed = crate::track::sim::feel_tick(
+        &mut trans_state.1,
+        load,
+        velocity.0,
+        rotation.0 * Vec3::NEG_Z,
+        mass.value(),
+        dt,
+    );
+    let speeds = drive.sides.map(|side| side.speed);
+    // Orders stay constant while the physics substeps advance the mechanical state.
+    let mut tick = transmission::DriveTick::new(
+        &transmission::DriveConstruction::new(rig.grip, rig.belt_inertia),
+        &transmission.0,
+        transmission::DriveState {
+            transmission: trans_state.0,
+            speeds,
+            phases: drive.sides.map(|side| side.phase),
+        },
+        &TransmissionInput {
+            supply: transmission::DriveSupply::WHOLE,
+            intent: crate::track::drive::DriveIntent::Axes(raw.0),
+            throttle: shaped.0.throttle,
+            steer: shaped.0.steer,
+            side_commands: shaped.0.side_commands(),
+            speeds,
+            reactions: load.reaction_at(speeds),
+            reaction_slopes: load.slope,
+            sensed,
+        },
+    );
+    tick.warm = std::mem::take(&mut pending.1);
+    assert!(
+        pending.0.is_none(),
+        "every drivetrain step commits in the physics step that opened it"
+    );
+    pending.0 = Some(PendingDrive {
+        tick,
+        kind: DriveKind::Awake,
+    });
+}
+
 fn prepare_surface_speeds(
     mut bodies: ResMut<avian3d::dynamics::solver::solver_body::SolverBodies>,
     rig: Res<RigSpec>,
     transmission: Res<RigTransmission>,
-    state: (
-        Res<TransState>,
-        Res<BeltSpeed>,
-        Res<BeltPhase>,
-        Res<RawDriveInput>,
-    ),
     mut pending: ResMut<PendingDrivetrain>,
     hull: Query<&avian3d::dynamics::solver::solver_body::SolverBodyIndex, With<Hull>>,
     time: Res<Time<avian3d::prelude::Substeps>>,
 ) {
-    let (state, belt, phase, raw) = state;
     let index = hull
         .single()
         .expect("the built sandbox has exactly one hull, built never to sleep");
     let fp = transmission::DriveConstruction::new(rig.grip, rig.belt_inertia);
-    let pending = pending.0.get_or_insert_with(|| PendingDrive {
-        tick: transmission::DriveTick::contact_only(
-            &fp,
-            &transmission.0,
-            transmission::DriveState {
-                transmission: state.0,
-                speeds: Side::ALL.map(|s| belt.get(s)),
-                phases: Side::ALL.map(|s| phase.get(s)),
-            },
-            // The sampled pass's operator and supply; only its sampled ground load is absent.
-            crate::track::drive::DriveTarget {
-                intent: crate::track::drive::DriveIntent::Axes(raw.0),
-                supply: transmission::DriveSupply::WHOLE,
-            },
-        ),
-        kind: DriveKind::ContactOnly,
-    });
     pending
+        .0
+        .as_mut()
+        .expect("the rig's drivetrain opened in this physics step")
         .tick
         .prepare_contact(&fp, &transmission.0, time.delta_secs(), false)
         .install(
@@ -427,34 +239,38 @@ fn collect_surface_speeds(
         );
 }
 
+/// Publish the step's mechanical state, and give the pass's Close the drivetrain's verdict as a
+/// game tank's commit does (`track::sim::commit_drivetrains`).
 fn commit_drivetrain(
+    (step, raw): (Res<crate::track::contact::Step>, Res<RawDriveInput>),
     mut pending: ResMut<PendingDrivetrain>,
     mut state: ResMut<TransState>,
     mut telemetry: ResMut<TransTelemetry>,
-    mut belt: ResMut<BeltSpeed>,
-    mut phase: ResMut<BeltPhase>,
     mut dynamics: ResMut<SideDynamics>,
-    mut hull: Query<&mut crate::track::sim::TrackDrive, With<Hull>>,
+    mut hull: Query<
+        (
+            &mut crate::track::sim::TrackDrive,
+            &mut crate::track::contact::BeltHold,
+        ),
+        With<Hull>,
+    >,
 ) {
-    let Some(prepared) = pending.0.take() else {
-        return;
-    }; // No physics interval ran.
-    let sampled = matches!(prepared.kind, DriveKind::Awake);
-    let tick = prepared.tick;
+    let tick = pending
+        .0
+        .take()
+        .expect("the rig's drivetrain opens in every physics step it commits in")
+        .tick;
     let report = tick.report(crate::sim_tick::SIM_STEP.substeps.get());
     pending.1 = tick.warm;
     state.0 = tick.state.transmission;
-    if sampled {
-        state.1.drove(&report);
-    }
-    telemetry.0 = Some(report);
-    let mut motion = hull
+    state.1.drove(&report);
+    let (mut motion, mut hold) = hull
         .single_mut()
         .expect("the built sandbox has exactly one hull");
+    hold.write(*step, crate::track::sim::held(raw.0, &motion, &report));
+    telemetry.0 = Some(report);
     for side in Side::ALL {
         let i = side.index();
-        belt.set(side, tick.state.speeds[i]);
-        phase.set(side, tick.state.phases[i]);
         *dynamics.engine.get_mut(side) = report.forces[i];
         motion.sides[i] = crate::track::sim::TrackDriveSide {
             speed: tick.state.speeds[i],
@@ -467,102 +283,6 @@ fn commit_drivetrain(
 /// same validated seam (`TrackSpec::transmission_params`) as the game.
 #[derive(Resource)]
 pub(super) struct RigTransmission(pub(super) TransmissionParams);
-
-/// The calibrated contact-envelope suspension law (the "green band" model): the support
-/// spring's free length sits at the DROOP envelope (maximum suspension reach, chain-clamped),
-/// its travel is the green→rest band, and its rate is derived from the authored ride
-/// frequency — so on flat ground the envelope compresses from green to EXACTLY the authored
-/// rest pose under the tank's own weight, by construction. Recalibrated whenever the rig or the
-/// suspension knobs move.
-#[derive(Resource, Clone, Debug)]
-pub(super) struct EnvelopeLaw {
-    /// Rest outer face → green envelope (m): `RigGeom::droop_travel(..).effective`
-    /// (chain-clamped), admitted only at or above [`crate::track::envelope::MIN_ENVELOPE_TRAVEL`].
-    pub(super) free_travel: f32,
-    /// Per-side free-travel profile knots ((z, travel): 0 at the unsprung sprocket/idler
-    /// centres, full travel at every road wheel) — the [`TravelField`] the force step rides,
-    /// so the envelope reaches only where the suspension physically can.
-    pub(super) knots: PerSide<Vec<(f32, f32)>>,
-    /// Derived support stiffness (N/m per metre of contacting belt): `weight / A₀`, where
-    /// `A₀` is the law's own engage-weighted penetration area at the authored rest pose on
-    /// flat ground — measured by running [`contact_side`] once at unit stiffness, so the
-    /// calibration shares every branch (columns, engage ramp, profile clipping) with the law
-    /// it calibrates. Linear in `k` ⇒ the rest pose carries exactly the weight.
-    pub(super) stiffness_per_m: f32,
-    /// Derived support damping (N·s/m per metre): the ride mode's `2ζ√(k_total·m)` spread
-    /// over the rest contact length (`A₀ / travel`, the engaged band's mean-value length).
-    pub(super) damping_per_m: f32,
-}
-
-/// Calibrate the envelope law against the rig at its authored rest pose (see [`EnvelopeLaw`]).
-/// A thin adapter over the promoted [`crate::track::envelope::calibrate`] — the SAME derivation
-/// the game's `init_track_gear` runs, fed the sandbox's own per-side belt loops.
-pub(super) fn calibrate_envelope(
-    geom: &RigGeom,
-    sus: &SuspensionParams,
-    weight_n: f32,
-    engage_depth: f32,
-) -> EnvelopeLaw {
-    use crate::track::envelope::{self, EnvelopeSide};
-
-    let travel = geom.droop_travel(sus);
-    geom.validate(sus).expect(
-        "bake and accepted operator tuning validate the running gear before envelope calibration",
-    );
-    let mut loops = Side::ALL.map(|side| belt_loop(geom.rest.get(side)));
-    for pts in &mut loops {
-        if let Some(&first) = pts.first() {
-            pts.push(first);
-        }
-    }
-    let knots = Side::ALL.map(|side| {
-        envelope::wheel_travel_knots(
-            geom.rest.get(side),
-            geom.side_droop_travel(side, sus).effective,
-        )
-    });
-    let sides = Side::ALL.map(|side| EnvelopeSide {
-        loop_pts: &loops[side.index()][..],
-        plane_x: geom.side_plane_x(side),
-        knots: &knots[side.index()][..],
-        columns: crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side)),
-    });
-    let cal = envelope::calibrate(
-        &sides,
-        crate::track::forces::CONTACT_RESOLUTION.stations,
-        geom.model.pin_to_outer,
-        engage_depth,
-        contact_probe(),
-        weight_n,
-        travel.effective,
-        sus.ride_frequency,
-        sus.damping_ratio,
-    );
-    let [left_knots, right_knots] = knots;
-    EnvelopeLaw {
-        free_travel: cal.free_travel,
-        stiffness_per_m: cal.stiffness_per_m,
-        damping_per_m: cal.damping_per_m,
-        knots: PerSide::new(left_knots, right_knots),
-    }
-}
-
-/// The sandbox's force parameters: the Tiger's own geometry ([`RigGeom`]) and vehicle data
-/// ([`RigSpec`]) + the calibrated contact-envelope support law + the shared friction law,
-/// assembled for [`track::forces`](crate::track::forces) — the promoted single implementation. The
-/// contact datum is the measured `pin_to_outer`: the face offset is geometry, not law policy.
-pub(super) fn force_params(geom: &RigGeom, rig: &RigSpec, envelope: &EnvelopeLaw) -> ForceParams {
-    ForceParams {
-        face_offset: geom.model.pin_to_outer,
-        free_travel: envelope.free_travel,
-        support_stiffness_per_m: envelope.stiffness_per_m,
-        support_damping_per_m: envelope.damping_per_m,
-        engage_depth: rig.engage_depth,
-        probe_reach: contact_probe(),
-
-        grip: Some(rig.grip),
-    }
-}
 
 /// The road wheels, placed directly from the terrain FIELD — wheels first, then the belt
 /// wraps them (`ground → wheels → belt`, acyclic; a belt-first order is circular). Probe + easing
@@ -602,7 +322,7 @@ pub(super) fn articulate_wheels_field(
             max_lift: suspension.0.bump_stop,
             max_droop: geom.side_droop_travel(wheel.side, &suspension.0).effective,
             lateral_spans: &tread.0.spans,
-            probe_reach: contact_probe(),
+            probe_reach: crate::track::contact::forces::PROBE_REACH,
         };
         let params = &params;
         let target = wheel_lift_target(oracle, &affine, down, susp.pivot_local, params);
@@ -679,11 +399,10 @@ pub(super) struct ViewPerf {
     reason = "the sandbox's track view: hull, wheels, field, belt state, wrap memory, perf and the rig"
 )]
 pub(super) fn conform_belts_field(
-    hull: Query<&GlobalTransform, With<Hull>>,
+    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive), With<Hull>>,
     wheels: Query<(&RigWheel, &Suspension, &super::RoadTread)>,
     field: Res<TerrainField>,
     pin_belt: Res<PinBelt>,
-    phase: Res<BeltPhase>,
     time: Res<Time>,
     mut memory: ResMut<WrapMemory>,
     mut belts: ResMut<ConformedBelts>,
@@ -694,10 +413,10 @@ pub(super) fn conform_belts_field(
     mut perf: Local<(f64, u64)>,
 ) {
     let t_perf = std::time::Instant::now();
-    let affine = hull
+    let (transform, drive) = hull
         .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush")
-        .affine();
+        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let affine = transform.affine();
     // Articulated pin-line circles per side, front→rear: the hull-fixed sprocket + idler from the
     // rig's `rest` list, the road wheels at their pin radius lifted by the cosmetic suspension travel.
     let circles: [Vec<(Vec2, f32)>; 2] = Side::ALL.map(|side| {
@@ -725,14 +444,14 @@ pub(super) fn conform_belts_field(
         count: pin_belt.count,
         pitch: geom.pitch,
         face_offset: geom.model.pin_to_outer,
-        probe_reach: contact_probe(),
+        probe_reach: crate::track::contact::forces::PROBE_REACH,
         // The sandbox draws the `-` reference layer, so it asks the wrap to build it.
         reference: true,
         sides: Side::ALL.map(|side| wrap::WrapSideInput {
             circles: &circles[side.index()],
             plane_x: geom.side_plane_x(side),
             lateral_stations: geom.grip_stations(side),
-            phase: phase.get(side),
+            phase: drive.sides[side.index()].phase,
         }),
     };
     let oracle = field
@@ -784,37 +503,31 @@ pub(super) fn conform_belts_field(
 pub(super) fn draw_sample_points(
     mut gizmos: Gizmos,
     viz: Res<VizLayers>,
-    hull: Query<&GlobalTransform, With<Hull>>,
-    phase: Res<BeltPhase>,
+    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive), With<Hull>>,
     field: Res<TerrainField>,
     geom: Res<RigGeom>,
-    envelope: Res<EnvelopeLaw>,
+    gear: Res<TrackGear>,
 ) {
     if !viz.casts {
         return;
     }
-    let affine = hull
+    let (transform, drive) = hull
         .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush")
-        .affine();
+        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let affine = transform.affine();
     let oracle = field
         .field
         .as_ref()
         .expect("the sandbox publishes its field before its rig");
     // Hull lateral axis: column offsets are hull-x measurements (per-side signed shoe faces).
     let lat_axis = affine.transform_vector3(Vec3::X);
+    let reach = gear.params().probe_reach;
     for side in Side::ALL {
-        let resolution = crate::track::forces::CONTACT_RESOLUTION;
-        let cols = crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side));
-        let track_x = geom.side_plane_x(side);
-        let mut loop_pts = belt_loop(geom.rest.get(side));
-        if let Some(&first) = loop_pts.first() {
-            loop_pts.push(first);
-        }
-        let pitch = polyline_len(&loop_pts) / resolution.stations as f32;
+        let input = gear.side_input(side);
+        let pitch = polyline_len(input.loop_pts) / input.count as f32;
         // Resample offset from the canonical decomposition (wrap count unused here).
-        let (_, offset) = phase_decompose(phase.get(side), pitch);
-        let stations = resample_loop(&loop_pts, pitch, offset, resolution.stations);
+        let (_, offset) = phase_decompose(drive.sides[side.index()].phase, pitch);
+        let stations = resample_loop(input.loop_pts, pitch, offset, input.count);
         let n = stations.len();
         for i in 0..n {
             let a = stations[i];
@@ -826,34 +539,25 @@ pub(super) fn draw_sample_points(
             }
             let tan2 = seg / len;
             let out2 = Vec2::new(tan2.y, -tan2.x);
-            let wa = affine.transform_point3(Vec3::new(track_x, a.y, a.x));
-            let wb = affine.transform_point3(Vec3::new(track_x, b.y, b.x));
+            let wa = affine.transform_point3(Vec3::new(input.plane_x, a.y, a.x));
+            let wb = affine.transform_point3(Vec3::new(input.plane_x, b.y, b.x));
             let out = affine
                 .transform_vector3(Vec3::new(0.0, out2.y, out2.x))
                 .try_normalize().expect("a nonzero segment normal remains nonzero under the hull's nonsingular transform");
             // The live law's datum, exactly: measured pin→outer face plus the local travel,
             // gated to ground-facing segments like the law (the return run has no band).
             let grounded = out2.y < 0.0;
-            let travel = |z: f32| -> f32 {
-                if grounded {
-                    crate::track::forces::TravelField {
-                        knots: envelope.knots.get(side),
-                    }
-                    .at(z)
-                } else {
-                    0.0
-                }
-            };
+            let travel = |z: f32| -> f32 { if grounded { input.travel.at(z) } else { 0.0 } };
             let face_a = out * (geom.model.pin_to_outer + travel(a.x));
             let face_m = out * (geom.model.pin_to_outer + travel((a.x + b.x) / 2.0));
             let face_b = out * (geom.model.pin_to_outer + travel(b.x));
-            for &(offset, _) in cols.samples() {
+            for &(offset, _) in input.columns.samples() {
                 let shift = lat_axis * offset;
                 let (ca, cb) = (wa + shift, wb + shift);
                 for s in [ca + face_a, (ca + cb) / 2.0 + face_m, cb + face_b] {
                     // Orange into the terrain field, grey when clear. Body contacts come from
                     // the footprint pass and have their own contact dots.
-                    let depth = oracle.depth_along(s, out, contact_probe());
+                    let depth = oracle.depth_along(s, out, reach);
                     let color = if depth > 0.0 {
                         Color::srgb_from_array(scene().traction_force_srgb.0)
                     } else {
@@ -878,84 +582,6 @@ mod tests {
     /// corrects. Closed (first == last), ready for [`resample`].
     fn flat_loop(geom: &RigGeom, side: Side) -> Vec<Vec2> {
         crate::track::route::build_route(geom.rest.get(side), geom.belt_len()).pts
-    }
-
-    /// The sandbox calibrates and evaluates at the selected force resolution: at the authored
-    /// rest pose its elastic load carries the declared weight. Fixture: the shipped tank.
-    #[test]
-    fn the_calibrated_envelope_holds_the_tiger_at_its_authored_rest_pose() {
-        use super::super::derive::{self, SuspensionParams};
-
-        let geom = tiger_rig();
-        let sus = SuspensionParams::default();
-        let spec = super::super::rig_geom::tiger_spec();
-        let weight_n = spec.mass * derive::G;
-        let engage = spec.track.suspension.engage;
-        let law = calibrate_envelope(&geom, &sus, weight_n, engage);
-
-        let droop = geom.droop_travel(&sus);
-        assert!(
-            (law.free_travel
-                - droop
-                    .effective
-                    .max(crate::track::envelope::MIN_ENVELOPE_TRAVEL))
-            .abs()
-                < 1e-6,
-            "calibrated travel {} must be the chain-clamped droop {}",
-            law.free_travel,
-            droop.effective,
-        );
-
-        // Park the hull at the authored rest height and total the elastic load the calibrated
-        // law reports — the equilibrium claim, verified through the live contact pass.
-        let params = ForceParams {
-            face_offset: geom.model.pin_to_outer,
-            free_travel: law.free_travel,
-            support_stiffness_per_m: law.stiffness_per_m,
-            support_damping_per_m: law.damping_per_m,
-            engage_depth: engage,
-            probe_reach: contact_probe(),
-
-            grip: None,
-        };
-        let affine = bevy::math::Affine3A::from_translation(Vec3::new(0.0, geom.hull_rest_y, 0.0));
-        let mut total = 0.0;
-        let resolution = crate::track::forces::CONTACT_RESOLUTION;
-        for side in Side::ALL {
-            let mut loop_pts = belt_loop(geom.rest.get(side));
-            if let Some(&first) = loop_pts.first() {
-                loop_pts.push(first);
-            }
-            let input = SideInput {
-                loop_pts: &loop_pts,
-                count: resolution.stations,
-                plane_x: geom.side_plane_x(side),
-                columns: crate::track::forces::LateralColumns::from(geom.grip_column_offsets(side)),
-                travel: crate::track::forces::TravelField {
-                    knots: law.knots.get(side),
-                },
-            };
-            let report = contact_side(
-                &input,
-                SideState::default(),
-                affine,
-                crate::sim_tick::SIM_STEP.dt(),
-                &params,
-                &crate::track::envelope::FlatRest,
-                &RubbleBodies::default(),
-                |_| Vec3::ZERO,
-                &mut crate::track::forces::GripElements::for_stations(
-                    resolution.stations,
-                    resolution.lateral_points,
-                ),
-            );
-            total += report.contacts.iter().map(|c| c.load_elastic).sum::<f32>();
-        }
-        assert!(
-            (total - weight_n).abs() / weight_n < 1e-3,
-            "parked at the authored pose the envelope must carry the weight: {total:.0} N vs \
-             {weight_n:.0} N",
-        );
     }
 
     /// THE FIX: the wrap view spaces its pins at the MATERIAL pitch and keeps them seated in the

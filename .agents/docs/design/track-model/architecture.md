@@ -130,7 +130,8 @@ src/track/oracle.rs       TerrainOracle (depth + typed surface hits) + BlockFiel
 src/track/terrain.rs      TrackField resource: the ONE field, rebuilt on TerrainMap revision
 src/track/route.rs        route core (pure) — incl. `taut_lower_run`, shared with the wrap
 src/track/envelope.rs     contact-envelope calibration: k from ride frequency, travel knots
-src/track/forces.rs       the belt force law: `contact_side` (support + per-element grip)
+src/track/contact.rs      the belts' pass in the physics step (Read, Settle, Close); its law in
+                          contact/forces.rs: `read`, then `SideReading::settle` (support + grip)
 src/track/transmission.rs the joint drivetrain step — ONE form, every architecture
 src/track/drive.rs        command seam: intent → slewed axes → per-side belt commands
 src/track/wrap.rs         the kinematic wrap + its two feel filters (pure struct + stepper)
@@ -138,7 +139,7 @@ src/track/wheels.rs       view wheel-lift filter (pure)
 src/track/gear_phase.rs   the phase law: belt travel → the angle every rotating node carries
 src/track/link_view.rs    the instanced shoe render layer (the §8 seam, as shipped)
 src/track/view.rs         ECS: presented-pose seam, belt derivation, view-node writes
-src/track/sim.rs          collocation forces in SimPhase::DrivingForces
+src/track/sim.rs          the running gear, the drivetrain's opening and commit, the resting wake
 ```
 
 `TrackSpec` lives in the crate-wide `src/spec.rs` with the rest of the vehicle schema, not in a
@@ -155,9 +156,10 @@ pub fn taut_lower_run(circles: &[(Vec2, f32)], front_up: Vec2, rear_up: Vec2,
     emit: impl FnMut(Vec2));                              // the shared belly walk (below)
 
 // Sim
-pub fn contact_side<O: TerrainOracle>(input: &SideInput, state: SideState, affine: Affine3A,
-    dt: f32, params: &ForceParams, oracle: &O, vel_at: impl Fn(Vec3) -> Vec3,
-    elements: &mut GripElements) -> (SideReport, bool);
+pub fn read<O: TerrainOracle>(input: &SideInput, state: SideState, affine: Affine3A,
+    params: &ForceParams, oracle: &O, pieces: &RubbleBodies) -> SideReading;
+pub fn settle(self: SideReading, dt: f32, vel_at: impl Fn(Vec3) -> Vec3,
+    elements: &mut GripElements) -> SideReport;
 pub fn step(fp: &ForceParams, tp: &TransmissionParams,
     state: &mut TransmissionState, inp: &TransmissionInput) -> TransmissionReport;
 
@@ -183,10 +185,10 @@ respect and both are load-bearing: the route dedupes near-coincident vertices on
 seeded with the exact front tangent point, while the view keeps the raw walk spacing for its
 conform resample. One walk, two consumers, no second implementation to drift.
 
-**The sim has ONE force path.** `apply_track_forces` runs `contact_side` per side and then
-`transmission::prepare_orders` once, then physics calls `transmission::advance` each substep,
-on the vehicle's declared tables. There is one drivetrain law and no
-branch to pick between laws.
+**The sim has ONE force path.** The belts' pass (`track::contact`) reads each side at Read and
+settles it at Settle inside the physics step, then `open_drivetrains` prepares the orders once
+and physics calls `transmission::advance` each substep, on the vehicle's declared tables. There
+is one drivetrain law and no branch to pick between laws.
 
 **Suspension travel is not optional.** `SideInput::travel` is a required per-position
 `TravelField` — the contact envelope's local reach, built by `envelope::wheel_travel_knots` (0 at
@@ -1166,7 +1168,8 @@ keeps every value's source (`ground_types::tests::a_saved_table_reads_back_uncha
 
 ### Historical soil-law review: measured gaps and bounded fixes
 
-The stop witness used the production `contact_side` path: a fixed flat pad, locked belt,
+The stop witness used the production force law (then `contact_side`, now `forces::read` and
+`SideReading::settle` in `track::contact`): a fixed flat pad, locked belt,
 shipped mud, FIXTURE 4 m/s entry, 64 Hz, hull mass derived from elastic support divided by g,
 20 simulated seconds. MEASURED before the observer/plane fix: 2.568670 m maximum advance,
 1.199998 m rollback, peak reverse speed 0.480283 m/s. The pad stops, then gives its retained

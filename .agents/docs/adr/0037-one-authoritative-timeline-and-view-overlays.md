@@ -55,9 +55,9 @@ The current private-view principle is owned by [AGENTS.md](../../AGENTS.md)'s On
   decision in the codebase lived in the dissolving set (hunt inventory: 12 of 22 mechanisms);
   nothing that survives makes one.
 - The recoil microsim records the overlay discipline at fidelity: the kicked/unkicked pair
-  shares the real `belt_tick`. CLAIMED by the original certification: residual 0.11 mm flat,
-  12.08 mm mid-bounce — a real trajectory difference, not error. Those overlay residuals do not
-  bound unknown future hull impulses.
+  shares the real belts' pass (then `belt_tick`, now `track::contact`). CLAIMED by the original
+  certification: residual 0.11 mm flat, 12.08 mm mid-bounce — a real trajectory difference, not
+  error. Those overlay residuals do not bound unknown future hull impulses.
 - Remote fire fused to the cursor moved bang-before-motion from −3.52 ticks to +0.09: discrete
   facts never needed a buffer, they needed coherence with the motion cursor.
 

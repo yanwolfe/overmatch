@@ -8,7 +8,7 @@ Consumes the JSONL a scripted `SANDBOX_HARNESS` run writes (src/track_sandbox/
 harness.rs) and verifies the belt drive model's invariants as numbers: instead
 of eyeballing whether the tank "turns right about right", every run is checked
 against what
-the model (src/track/forces.rs + drive.rs) promises by construction.
+the model (src/track/contact/forces.rs + src/track/drive.rs) promises by construction.
 
 Each file self-describes via its `meta` row (schema:3 — slew, half_tread,
 plus the command script), so the analyzer needs

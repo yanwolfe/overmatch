@@ -35,7 +35,7 @@ use std::num::NonZeroU8;
 
 use bevy::prelude::*;
 
-use super::stop_contacts::HardReaction;
+use super::contact::stop_contacts::HardReaction;
 use super::transmission::{
     ClutchState, DriveConstruction, LaunchState, TransmissionInput, TransmissionParams,
     TransmissionReport, TransmissionState, candidate_pull, coupled_mass, force_margin,
@@ -208,7 +208,7 @@ pub struct Sensed {
     /// point's normal force ([`HardReaction::grip`]).
     grip: f32,
     /// The sampled contacts' mean rolling resistance over the window once the hull travels past
-    /// the fade ([`super::forces::ROLLING_FADE_SPEED`]), N against travel along the heading
+    /// the fade ([`super::contact::forces::ROLLING_FADE_SPEED`]), N against travel along the heading
     /// either way. Solver contacts carry none.
     rolling: f32,
     /// The rolling the contacts delivered over the window, inside [`Self::resistance`] (N, against
@@ -273,13 +273,13 @@ impl Sensed {
 pub(super) struct Contacts {
     /// The traction this tick's sampled contacts apply to the hull, `[left, right]`.
     pub(super) soft: [Vec3; 2],
-    /// Those contacts' grip budget, both sides ([`super::forces::SideReport::grip_budget`]).
+    /// Those contacts' grip budget, both sides ([`super::contact::forces::SideReport::grip_budget`]).
     pub(super) grip: f32,
     /// The rolling resistance those contacts apply to the hull, both sides
-    /// ([`super::forces::BeltContact::rolling_force`]).
+    /// ([`super::contact::forces::BeltContact::rolling_force`]).
     pub(super) rolling: Vec3,
     /// What they apply past the fade to forward travel, both sides
-    /// ([`super::forces::SideReport::rolling_budget`]).
+    /// ([`super::contact::forces::SideReport::rolling_budget`]).
     pub(super) rolling_budget: Vec3,
     /// The solver contacts over the physics step that just ran, `None` where a side had none.
     pub(super) hard: [Option<HardReaction>; 2],

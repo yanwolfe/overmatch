@@ -105,8 +105,9 @@ pub fn plugin(app: &mut App) {
     // the authority's round selection, which follows `fire` so a shot in its tick fires the round
     // chambered before it.
     //
-    // `SimPhase` owns the cross-feature order: driving samples tick-start velocity before this
-    // impulse changes it, then recoil integrates the new kick in the same tick.
+    // `SimPhase` owns the cross-feature order: the hull's impulse lands before the physics step,
+    // whose belts' pass (`crate::track::contact`) reads the kicked velocity, and recoil springs
+    // the barrel's new kick in the same tick.
     app.init_resource::<crate::WeaponClock>()
         .add_systems(
             FixedLast,

@@ -1,6 +1,9 @@
 //! Brackets for the ignored drivetrain cost observation; absent from normal fixtures and play.
+//! They cover the resting tanks' wake, the belts' pass (`super::super::contact`) and every
+//! drivetrain system in the physics step.
 
 use super::*;
+use crate::track::contact::{BeltClose, BeltRead, close, read};
 use std::time::Instant;
 
 #[derive(Resource, Default)]
@@ -23,12 +26,13 @@ fn end(mut meter: ResMut<Meter>) {
 }
 
 pub(crate) fn install(app: &mut App) {
+    use avian3d::prelude::PhysicsStepSystems;
     app.init_resource::<Meter>()
         .add_systems(
             FixedUpdate,
             (
                 start.before(wake_driven_tanks),
-                end.after(commit_track_contacts),
+                end.after(wake_driven_tanks),
             )
                 .in_set(SimPhase::DrivingForces),
         )
@@ -50,17 +54,27 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(
             PhysicsSchedule,
             (
-                start.before(prepare_belt_surfaces),
-                end.after(prepare_belt_surfaces),
-            )
-                .in_set(SolverSystems::PreSubstep),
-        )
-        .add_systems(
-            PhysicsSchedule,
-            (
-                start.before(commit_drivetrains),
-                end.after(publish_engine_rpm),
-            )
-                .in_set(SolverSystems::PostSubstep),
+                (start.before(read), end.after(read)).in_set(BeltRead),
+                (
+                    start.after(SolverSystems::PrepareJoints).before(BeltStep),
+                    end.after(BeltStep),
+                    start.before(open_drivetrains),
+                    end.after(open_drivetrains)
+                        .before(SolverSystems::PreSubstep),
+                )
+                    .chain()
+                    .in_set(PhysicsStepSystems::Solver),
+                (
+                    start.before(super::super::contact::stop_contacts::prepare_belt_surfaces),
+                    end.after(super::super::contact::stop_contacts::prepare_belt_surfaces),
+                )
+                    .in_set(SolverSystems::PreSubstep),
+                (
+                    start.before(commit_drivetrains),
+                    end.after(publish_engine_rpm),
+                )
+                    .in_set(SolverSystems::PostSubstep),
+                (start.before(close), end.after(close)).in_set(BeltClose),
+            ),
         );
 }

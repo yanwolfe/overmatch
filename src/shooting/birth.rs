@@ -18,7 +18,7 @@ use bevy::prelude::*;
 ///
 /// Invariant: every shape is convex, so the bore line meets each in one interval. The envelope is
 /// the tank's collision proxies (`tank::spawn::spawn_proxy_parts`, convex hulls of the bake's loose
-/// parts) and track bump stops (`track::bump_stop`, convex prisms).
+/// parts) and track bump stops (`track::contact::bump_stop`, convex prisms).
 pub(crate) fn outside_source(
     muzzle: Vec3,
     bore: Dir3,

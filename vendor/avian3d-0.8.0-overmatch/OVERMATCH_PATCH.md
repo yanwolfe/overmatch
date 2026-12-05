@@ -288,7 +288,7 @@ with recycling off, set where the game composes physics (`src/net/physics.rs`, g
 `shared_physics_keeps_contact_recycling_off`); the guard fixtures here do the same. Turning it on
 stops warm-start matching and the stationary cache for recycled pairs (0.00 cache returns per
 awake piece per tick against 0.4 to 1.9, MEASURED 2026-11-28), and skips the belt's
-`WorldContacts::modify_contacts` (`src/track/stop_contacts.rs`), which must run every step for
+`WorldContacts::modify_contacts` (`src/track/contact/stop_contacts.rs`), which must run every step for
 every candidate belt-face pair: those pairs at least would have to stay exempt.
 
 Exempting them is not enough. The recycle test reads the two bodies' relative pose and nothing

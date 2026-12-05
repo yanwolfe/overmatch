@@ -1,9 +1,9 @@
 //! Inline driving fixtures shared by the transmission's and the Driver's arithmetic tests and by
 //! spec/contact composition tests.
 
+use super::contact::forces;
 use super::drive::{DriveAxes, DriveIntent};
 use super::driver::Sensed;
-use super::forces;
 use super::transmission::{
     ClutchState, Coupling, DriveConstruction, DriveSupply, Output, TransmissionAuthoring,
     TransmissionInput, TransmissionParams, TransmissionReport, TransmissionState,
@@ -310,8 +310,8 @@ pub(crate) fn side_clutch_drivetrain() -> (FixtureConstruction, TransmissionPara
     )
 }
 
-/// Fixture: a contact-only tick with no operator, task service or engine and neutral axes;
-/// `condition` is the transmission's.
+/// Fixture: a tick with no sampled ground load, which the contact solve alone loads, and no
+/// operator, task service or engine, its axes neutral; `condition` is the transmission's.
 pub(crate) fn unpowered_contact_tick(
     fp: &DriveConstruction,
     tp: &TransmissionParams,
@@ -319,7 +319,7 @@ pub(crate) fn unpowered_contact_tick(
     speeds: [f32; 2],
     condition: f32,
 ) -> super::transmission::DriveTick {
-    super::transmission::DriveTick::contact_only(
+    super::transmission::DriveTick::new(
         fp,
         tp,
         super::transmission::DriveState {
@@ -327,14 +327,14 @@ pub(crate) fn unpowered_contact_tick(
             speeds,
             phases: [0.0; 2],
         },
-        super::drive::DriveTarget {
+        &TransmissionInput {
             supply: DriveSupply {
                 control_authority: false,
                 task_rate: 0.0,
                 engine_in_action: false,
                 transmission_condition: condition,
             },
-            intent: DriveIntent::Axes(DriveAxes::default()),
+            ..input(0.0, 0.0, speeds, [0.0; 2])
         },
     )
 }

@@ -13,7 +13,7 @@ use avian3d::prelude::*;
 use serde::Serialize;
 
 use super::*;
-use crate::track::bump_stop::{BumpStop, SidePlate};
+use crate::track::contact::bump_stop::{BumpStop, SidePlate};
 use crate::track::sim::TrackContacts;
 
 const PATHS: [&str; 5] = ["terrain", "collider", "slice", "stop", "hull"];

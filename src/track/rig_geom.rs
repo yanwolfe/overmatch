@@ -185,7 +185,7 @@ impl std::fmt::Display for RigFault {
             Self::InsufficientTravel { side, metres } => write!(
                 f,
                 "track.link_count/track.suspension.ride_frequency: the {side:?} belt has {metres} m of droop, below the contact law's {} m domain; author a longer loop or a lower ride frequency",
-                super::envelope::MIN_ENVELOPE_TRAVEL
+                super::contact::envelope::MIN_ENVELOPE_TRAVEL
             ),
         }
     }
@@ -393,7 +393,7 @@ impl RigGeom {
                 });
             }
             let travel = droop_travel(rest, self.pitch, self.link_count, params);
-            if travel.effective < super::envelope::MIN_ENVELOPE_TRAVEL {
+            if travel.effective < super::contact::envelope::MIN_ENVELOPE_TRAVEL {
                 return Err(RigFault::InsufficientTravel {
                     side,
                     metres: travel.effective,
@@ -570,7 +570,7 @@ impl RigGeom {
         self.pitch * self.link_count as f32
     }
 
-    /// First pin at `BeltPhase = 0`: side-plane angle (rad, `atan2(y, z)` about the sprocket centre).
+    /// First pin at belt phase 0 (`TrackDrive`): side-plane angle (rad, `atan2(y, z)` about the sprocket centre).
     /// Both belt views start at the upper idler-to-sprocket tangent, where the return run lands,
     /// then wrap forward around the sprocket. `build_route` and
     /// `track_sandbox::belt::conform_belts_field` construct that same origin; `resample` places
@@ -611,7 +611,7 @@ impl RigGeom {
         build_route(&self.circles(side, pose, params), 0.0).total()
     }
 
-    /// Outer shoe face at full compression, in `(z, y)`, extruded by [`super::bump_stop`].
+    /// Outer shoe face at full compression, in `(z, y)`, extruded by [`super::contact::bump_stop`].
     /// Road wheels rise by `params.bump_stop`; hull-fixed end wheels have no travel and meet
     /// the world rigidly from first touch. Measured `pin_to_outer` carries the pin line to
     /// the only radial face the world can touch. The convex, closed CCW envelope bounds the
@@ -646,7 +646,7 @@ impl RigGeom {
     }
 
     /// Columns relative to this side's pin plane, applied along one hull-frame lateral axis by
-    /// [`crate::track::forces::ForceParams::columns`]. Not `−w/2, 0, +w/2`: the centre retains shoe bias.
+    /// [`crate::track::contact::forces::ForceParams::columns`]. Not `−w/2, 0, +w/2`: the centre retains shoe bias.
     pub(crate) fn grip_column_offsets(&self, side: Side) -> [(f32, f32); 3] {
         let median_x = self.side_plane_x(side);
         self.grip_columns(side).map(|(x, w)| (x - median_x, w))
@@ -1165,7 +1165,7 @@ mod tests {
                 crate::bake::CertifiedAsset::fixture(spec, geometry),
             );
             let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                super::super::bump_stop::TrackColliders::of_blueprint(&blueprint, &glb)
+                super::super::contact::bump_stop::TrackColliders::of_blueprint(&blueprint, &glb)
             }))
             .err()
             .expect("zero footprint must refuse at startup collider admission");
