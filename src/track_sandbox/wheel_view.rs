@@ -55,7 +55,6 @@ use bevy::prelude::*;
 
 use crate::track::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
 
-use super::belt::BeltPhase;
 use super::rig_geom::RigGeom;
 use super::{Hull, Side, StationAddress, Suspension, VizLayers};
 
@@ -240,10 +239,13 @@ fn bind_gear_nodes(
 fn drive_running_gear(
     viz: Res<VizLayers>,
     geom: Res<RigGeom>,
-    phase: Res<BeltPhase>,
+    hull: Query<&crate::track::sim::TrackDrive, With<super::Hull>>,
     stations: Query<&Suspension>,
     mut gear: Query<(&GearNode, &mut Transform)>,
 ) {
+    let drive = hull
+        .single()
+        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     for (node, mut transform) in &mut gear {
         if !viz.running_gear {
             // The authored pose, not the last driven one: the layer's OFF state is the model as
@@ -251,7 +253,7 @@ fn drive_running_gear(
             transform.set_if_neq(node.frame.rest());
             continue;
         }
-        let travel = phase.get(node.side);
+        let travel = drive.sides[node.side.index()].phase;
         let (dy, angle) = match node.role {
             GearRole::Road => (
                 stations

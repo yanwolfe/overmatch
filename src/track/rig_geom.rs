@@ -570,7 +570,7 @@ impl RigGeom {
         self.pitch * self.link_count as f32
     }
 
-    /// First pin at `BeltPhase = 0`: side-plane angle (rad, `atan2(y, z)` about the sprocket centre).
+    /// First pin at belt phase 0 (`TrackDrive`): side-plane angle (rad, `atan2(y, z)` about the sprocket centre).
     /// Both belt views start at the upper idler-to-sprocket tangent, where the return run lands,
     /// then wrap forward around the sprocket. `build_route` and
     /// `track_sandbox::belt::conform_belts_field` construct that same origin; `resample` places

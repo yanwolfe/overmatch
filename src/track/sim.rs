@@ -27,7 +27,7 @@ use avian3d::prelude::{
     Sleeping, SolverSystems, SubstepSchedule, Substeps, WriteRigidBodyForces,
 };
 use bevy::ecs::query::QueryData;
-use bevy::math::{Affine3A, Vec2};
+use bevy::math::Vec2;
 use bevy::prelude::*;
 use bevy::utils::Parallel;
 use serde::{Deserialize, Serialize};
@@ -221,9 +221,8 @@ pub(crate) enum DriveKind {
     Resting(DriveSignal),
 }
 
-/// Simulation per-element shear and loss dwell, one field per side. Constructed at spawn
-/// at the force station/lateral resolution; `SideReading::settle` preserves that membership so a
-/// runtime rebuild cannot silently erase accumulated strain. Clients render the server stream.
+/// Simulation per-element shear and loss dwell, one field per side, built at spawn
+/// ([`GripElements::for_stations`]). Clients render the server stream.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[require(
     TrackGripEffect,
@@ -237,7 +236,7 @@ pub struct TrackGripElements {
 }
 
 impl TrackGripElements {
-    /// Both sides pre-sized for `count` advected force cells × lateral points, independent of drawn links.
+    /// Both sides at `count` advected force cells × `lateral_points`, independent of drawn links.
     pub fn for_links(count: usize, lateral_points: usize) -> Self {
         Self {
             sides: [
@@ -525,8 +524,7 @@ impl TrackGear {
         &self.params
     }
 
-    /// DERIVED bound over both sides' complete support slabs, in body-local metres: the radius
-    /// the pass gathers solids within.
+    /// The radius (m) the pass gathers solids within.
     pub(crate) fn rubble_radius(&self) -> f32 {
         self.rubble_radius
     }
@@ -804,13 +802,7 @@ pub(crate) fn feel_tick(
         forward,
         (load.speed[0] + load.speed[1]) * 0.5,
         mass,
-        super::driver::Contacts {
-            soft: load.pull,
-            grip: load.grip_budget,
-            rolling: load.rolling,
-            rolling_budget: load.rolling_budget,
-            hard: load.hard,
-        },
+        load.contacts,
         dt,
     )
 }
@@ -936,13 +928,23 @@ fn supply_from_parts(
 /// MEASURED once from rest under full throttle, with the trial stepping on the last pass's loads
 /// (a probe on `track_scorecard`'s ground and pieces-on-ground carriers, not kept): an awake
 /// twin's belts crept from the first tick and launched 9 ticks before the trial released them.
-pub(crate) fn demand(axes: DriveAxes, drive: &TrackDrive) -> bool {
+fn demand(axes: DriveAxes, drive: &TrackDrive) -> bool {
     axes.throttle != 0.0
         || axes.steer != 0.0
         || drive
             .sides
             .iter()
             .any(|side| side.speed.abs() >= super::transmission::park_engage_speed())
+}
+
+/// The drivetrain's verdict on a step ([`BeltHold`]) under `axes`, its belts at `drive` before
+/// the step, from the step's `report`: no drive demand, both belts held, no brake sliding.
+pub(crate) fn held(
+    axes: DriveAxes,
+    drive: &TrackDrive,
+    report: &transmission::TransmissionReport,
+) -> bool {
+    !demand(axes, drive) && report.held == [true; 2] && !report.brakes_slide
 }
 
 /// The command's pedal and steer, which [`demand`] reads.
@@ -1001,7 +1003,7 @@ fn wake_driven_tanks(
             (tank, caps),
         )| {
             if *body != RigidBody::Dynamic {
-                return;
+                return; // A replica: its authority wakes it.
             }
             if !demand(axes(command), drive) {
                 let gear = gear
@@ -1027,7 +1029,7 @@ fn wake_driven_tanks(
                     tick.advance(&gear.construction, &gear.trans, owner.solver_dt());
                 }
                 let report = tick.report(owner.substeps.get());
-                if report.held == [true; 2] && !report.brakes_slide {
+                if held(axes(command), drive, &report) {
                     step.pending = Some(PendingDrive {
                         tick,
                         kind: DriveKind::Resting(signal),
@@ -1074,12 +1076,7 @@ fn open_drivetrains(
 ) {
     let (dt, step) = (time.delta_secs(), *step);
     #[cfg(feature = "bitprobe")]
-    let selected = capture.as_ref().and_then(|_| {
-        (tanks.iter())
-            .filter(|tank| tank.body.is_dynamic() && tank.step.pending.is_none())
-            .map(|tank| tank.entity)
-            .max()
-    });
+    let selected = capture.as_ref().and_then(|capture| capture.tank);
     #[cfg(feature = "bitprobe")]
     let command = std::sync::OnceLock::new();
     tanks.par_iter_mut().for_each(|mut tank| {
@@ -1097,24 +1094,21 @@ fn open_drivetrains(
             .as_deref()
             .expect("a dynamic tank is admitted only after startup constructs TrackGear");
         let load = tank.traction.of(step);
-        // The hull's forward axis, as the pass's pose holds it.
-        let forward = Affine3A::from_quat(tank.rotation.0).transform_vector3(Vec3::NEG_Z);
         let sensed = feel_tick(
             &mut tank.sense,
             load,
             tank.velocity.0,
-            forward,
+            tank.rotation.0 * Vec3::NEG_Z,
             tank.mass.value(),
             dt,
         );
         let target = drive_target(tank.command, tank.volumes, tank.capabilities, &volumes);
-        let (drive, transmission) = (*tank.drive, tank.transmission.0);
         let mut tick = drivetrain_tick(
             gear,
             target,
             &mut tank.signal,
-            &drive,
-            transmission,
+            tank.drive,
+            tank.transmission.0,
             load,
             sensed,
             dt,
@@ -1136,7 +1130,7 @@ fn open_drivetrains(
         && let Some(command) = command.into_inner()
     {
         capture.command = command;
-    }
+    } // Otherwise no tank was read this step, or the one read kept a resting trial.
 }
 
 /// Only active tank owners prepare scratch; every BeltFace owner carries TrackDrive from spawn.
@@ -1263,17 +1257,7 @@ fn commit_drivetrains(
     >,
 ) {
     #[cfg(feature = "bitprobe")]
-    let selected = tanks
-        .iter()
-        .filter(|((_, body, _), step, ..)| {
-            **body == RigidBody::Dynamic
-                && step
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| matches!(p.kind, DriveKind::Awake))
-        })
-        .map(|((entity, ..), ..)| entity)
-        .max();
+    let selected = capture.as_ref().and_then(|capture| capture.tank);
     #[cfg(feature = "bitprobe")]
     let captured = std::sync::OnceLock::new();
     let step = *step;
@@ -1305,10 +1289,7 @@ fn commit_drivetrains(
             if sampled {
                 sense.drove(&report);
             }
-            hold.write(
-                step,
-                !demand(axes(command), &drive) && report.held == [true; 2] && !report.brakes_slide,
-            );
+            hold.write(step, held(axes(command), &drive, &report));
             drive.set_if_neq(TrackDrive {
                 sides: [0, 1].map(|i| TrackDriveSide {
                     speed: tick.state.speeds[i],
@@ -1335,7 +1316,7 @@ fn commit_drivetrains(
         && let Some(probe) = captured.into_inner()
     {
         capture.transmission = probe;
-    }
+    } // Otherwise no tank was read this step.
 }
 
 #[cfg(test)]
@@ -1347,8 +1328,7 @@ pub(crate) mod cost_probe;
 mod tests {
     const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
-    use super::super::contact::{self as pass, Ask, FixedMatter, HullBody, Kept};
-    use super::super::contact::{forces::SideReport, forces::SideState, rubble::RubbleBodies};
+    use super::super::contact::{self as pass, Ask, FixedMatter, Kept};
     use super::super::terrain::TrackField;
     use super::*;
     use avian3d::prelude::{CollisionLayers, LayerMask, Position};
@@ -1911,12 +1891,13 @@ mod tests {
     }
 
     /// A holding brake constrains the hull through rigid solver contacts. With cached friction,
-    /// as in play, a brake below its static rating holds exactly and never slides. With the
+    /// as in play, a brake below its static rating never slides, and over the hold the hull moves
+    /// less than one step's free slide down the slab (DERIVED, `g sin θ dt² / 2`). With the
     /// friction cleared each substep, a contact fresh in every substep, the expectation has an
-    /// absurd end: the hull moves less than one station pitch over the hold. Twice the brakes'
-    /// rating moves it further, either way. The hull meets the slab at its apex, its rotation
-    /// locked, which isolates translation; the slab meets its belt face in the solver alone.
-    /// Masses derive from each construction's brake rating.
+    /// absurd end: the hull moves less than one link pitch (`RigGeom::pitch`). Twice the brakes'
+    /// rating moves it further than a link pitch, either way. The hull meets the slab at its apex,
+    /// its rotation locked, which isolates translation; the slab meets its belt face in the solver
+    /// alone. Masses derive from each construction's brake rating.
     #[test]
     fn a_holding_brake_holds_on_a_solver_slab() {
         use avian3d::prelude::*;
@@ -1959,7 +1940,10 @@ mod tests {
                         let mass =
                             demand * gear.trans.brake_capacity_n * gear.trans.brake_static_factor
                                 / (super::super::derive::G * degrees.to_radians().sin());
-                        let pitch = gear.station_pitch(Side::Left);
+                        let link = app
+                            .world()
+                            .resource::<super::super::rig_geom::RigGeom>()
+                            .pitch;
                         let at = top + rotation * Vec3::Y * radius;
                         app.world_mut().entity_mut(root).insert((
                             // Fixture: a tetrahedron standing on its apex, `radius` below the
@@ -2011,6 +1995,10 @@ mod tests {
                         app.update();
                         app.insert_resource(Gravity(Vec3::NEG_Y * super::super::derive::G));
                         let dt = crate::sim_tick::SIM_STEP.timestep; // Fixture: one owner timestep.
+                        let free_slide = 0.5
+                            * super::super::derive::G
+                            * degrees.to_radians().sin()
+                            * dt.as_secs_f32().powi(2);
                         let mut start = Vec3::ZERO;
                         let mut peak = 0.0_f32;
                         let mut slid = false;
@@ -2058,13 +2046,18 @@ mod tests {
                         );
                         if overload {
                             assert!(
-                                slid && travel > pitch,
+                                slid && travel > link,
                                 "over-capacity demand must release the brake and move downhill: travel={travel}, sliding={slid}"
+                            );
+                        } else if warm {
+                            assert!(
+                                travel.abs() < free_slide && !slid,
+                                "a held brake leaks less than one step's free slide, {free_slide} m: travel={travel}, sliding={slid}"
                             );
                         } else {
                             assert!(
-                                travel.abs() < pitch && !(warm && slid),
-                                "a held brake keeps the hull within a station pitch, {pitch} m: travel={travel}, sliding={slid}"
+                                travel.abs() < link,
+                                "a held brake keeps the hull within a link pitch, {link} m: travel={travel}, sliding={slid}"
                             );
                         }
                     }
@@ -2272,102 +2265,6 @@ mod tests {
                 changed.is_changed(),
                 "a changed accepted speed must trigger replication"
             );
-        }
-    }
-
-    /// One tank's belt state for [`pass_tick`].
-    struct BeltRig<'a> {
-        drive: &'a TrackDrive,
-        signal: &'a mut DriveSignal,
-        grip: &'a mut TrackGrip,
-        elements: &'a mut TrackGripElements,
-        transmission: TransmissionState,
-        sense: &'a mut super::super::driver::DriverSense,
-    }
-
-    /// One tank's pass and drivetrain opening at a held `affine`, the hull moving as `hull`, with
-    /// no solids and no solver contact: each side read and settled as [`pass::settle`] does, the
-    /// step's [`BeltLoad`], and the orders [`open_drivetrains`] opens on it.
-    fn pass_tick<O: super::super::oracle::TerrainOracle>(
-        gear: &TrackGear,
-        oracle: &O,
-        target: DriveTarget,
-        affine: Affine3A,
-        dt: f32,
-        hull: HullBody,
-        rig: BeltRig<'_>,
-    ) -> ([SideReport; 2], DriveTick) {
-        let solids = RubbleBodies::default();
-        let reports = Side::ALL.map(|side| {
-            let si = side.index();
-            let state = SideState {
-                speed: rig.drive.sides[si].speed,
-                phase: rig.drive.sides[si].phase,
-                grip: Vec2::from(rig.grip.sides[si]),
-            };
-            let input = gear.side_input(side);
-            super::super::contact::forces::read(
-                &input,
-                state,
-                affine,
-                gear.params(),
-                oracle,
-                &solids,
-            )
-            .settle(dt, |p| hull.velocity_at(p), &mut rig.elements.sides[si])
-        });
-        for (si, report) in reports.iter().enumerate() {
-            rig.grip.sides[si] = [report.state.grip.x, report.state.grip.y];
-        }
-        let speed = rig.drive.sides.map(|side| side.speed);
-        let load = BeltLoad::of(
-            &reports,
-            speed,
-            &hull,
-            affine.translation.into(),
-            [None; 2],
-            dt,
-        );
-        let sensed = feel_tick(
-            rig.sense,
-            &load,
-            hull.linear,
-            affine.transform_vector3(Vec3::NEG_Z),
-            1.0 / hull.inverse_mass,
-            dt,
-        );
-        let tick = drivetrain_tick(
-            gear,
-            target,
-            rig.signal,
-            rig.drive,
-            rig.transmission,
-            &load,
-            sensed,
-            dt,
-        );
-        (reports, tick)
-    }
-
-    fn finish_tick(
-        gear: &TrackGear,
-        mut tick: DriveTick,
-        drive: &mut TrackDrive,
-        transmission: &mut TransmissionState,
-        sense: &mut super::super::driver::DriverSense,
-    ) {
-        let n = crate::sim_tick::SIM_STEP.substeps.get();
-        let h = crate::sim_tick::SIM_STEP.solver_dt();
-        for _ in 0..n {
-            tick.advance(&gear.construction, &gear.trans, h);
-        }
-        sense.drove(&tick.report(n));
-        *transmission = tick.state.transmission;
-        for (i, side) in drive.sides.iter_mut().enumerate() {
-            *side = TrackDriveSide {
-                speed: tick.state.speeds[i],
-                phase: tick.state.phases[i],
-            };
         }
     }
 
@@ -3008,6 +2905,11 @@ mod tests {
     /// the grade through the world's gravity. Drive requires `[Driver, Engine, Transmission]`;
     /// the 336 HP pools and the along-track `grade` force are fixture data, never an asset pass
     /// condition.
+    /// The rotation of a hull the held pose keeps at its attitude, for a test that integrates the
+    /// hull's speed alone: the pass predicts no turn the test never makes.
+    const HELD_ATTITUDE: avian3d::prelude::ComputedAngularInertia =
+        avian3d::prelude::ComputedAngularInertia::INFINITY;
+
     struct DrivenHull {
         app: App,
         root: Entity,
@@ -3022,10 +2924,17 @@ mod tests {
         const POOL: u32 = 336;
 
         fn new() -> Self {
+            Self::on(Quat::IDENTITY, |_| {})
+        }
+
+        /// [`Self::new`] at `attitude`, on the field and running gear `setup` leaves in the
+        /// adapter ([`respec`]).
+        fn on(attitude: Quat, setup: impl FnOnce(&mut App)) -> Self {
             use crate::ballistics::ComponentHealth;
             use crate::damage::{CrewStation, Crewman, FunctionRole, Group, Part, VolumeOf};
-            use avian3d::prelude::{Gravity, Mass, Sensor};
+            use avian3d::prelude::{Gravity, Mass, Rotation, Sensor};
             let (mut app, _) = adapter_app();
+            setup(&mut app);
             let grip = app
                 .world()
                 .resource::<TrackGear>()
@@ -3044,7 +2953,11 @@ mod tests {
             // Let Avian publish body state, clear of the field, then stand the hull.
             app.update();
             app.update();
-            place(&mut app, root, Vec3::Y * rest);
+            place(&mut app, root, attitude * Vec3::Y * rest);
+            app.world_mut().entity_mut(root).insert((
+                Rotation(attitude),
+                Transform::from_translation(attitude * Vec3::Y * rest).with_rotation(attitude),
+            ));
             // Only the adapter runs from here, so the weight never moves the held body.
             app.insert_resource(Gravity(Vec3::NEG_Y * super::super::derive::G));
             run_adapter(&mut app, &[(root, Vec3::ZERO)]);
@@ -3729,34 +3642,86 @@ mod tests {
         assert_ne!(gear.loop_pts[0], gear.loop_pts[1]);
         assert_ne!(gear.travel_knots[0], gear.travel_knots[1]);
     }
-    /// Spec construction, terrain observation and contact must carry a second drivetrain's
-    /// own mass, curve and launch domain through the production belt tick. Fixture: fixed
-    /// attitude/ride height on a loaded incline; only longitudinal hull motion is integrated.
-    /// Replaces the match's single blueprint before constructing its running gear.
+    /// The running gear the match builds (`TrackGear::from_construction`) carries its spec's
+    /// weight at the rig's rest height over flat ground: its support law is calibrated on the loop
+    /// it rides, at the datum a hull spawns at (`RigGeom::hull_rest_y`), so a hull placed there
+    /// starts in equilibrium. A calibration on another loop, column set or datum fails here.
+    /// Fixture: a flat field with its top at y = 0, the belts and hull still.
+    #[test]
+    fn a_constructed_gear_carries_its_weight_at_rest_height() {
+        use super::super::contact::{forces, rubble::RubbleBodies};
+        use super::super::oracle::{BlockField, TerrainBlock};
+        let mut app = App::new();
+        app.add_plugins((crate::bake::plugin, sim_plugin));
+        app.world_mut().run_schedule(Startup);
+        app.world_mut().run_schedule(PreUpdate);
+        let world = app.world();
+        let gear = world.resource::<TrackGear>();
+        let rest = world
+            .resource::<super::super::rig_geom::RigGeom>()
+            .hull_rest_y;
+        let weight = world.resource::<TankBlueprint>().spec.mass * super::super::derive::G;
+        let field = BlockField::new(vec![TerrainBlock::new(
+            Vec3::NEG_Y * 0.5,
+            Quat::IDENTITY,
+            Vec3::new(200.0, 1.0, 200.0),
+        )]);
+        let mut elements =
+            TrackGripElements::for_links(gear.count, gear.columns[0].samples().len());
+        let support: f32 = (Side::ALL.into_iter())
+            .map(|side| {
+                forces::read(
+                    &gear.side_input(side),
+                    forces::SideState::default(),
+                    bevy::math::Affine3A::from_translation(Vec3::Y * rest),
+                    gear.params(),
+                    &field,
+                    &RubbleBodies::default(),
+                )
+                .settle(DT, |_| Vec3::ZERO, &mut elements.sides[side.index()])
+                .apps
+                .iter()
+                .map(|app| app.force.y)
+                .sum::<f32>()
+            })
+            .sum();
+        // Resolution: f32 sums over every station's support.
+        assert!(
+            (support - weight).abs() <= 1e-4 * weight,
+            "the gear carries {support} N of its {weight} N weight at rest height {rest} m"
+        );
+    }
+
+    /// The adapter's running gear rebuilt for `spec`, as the match builds its own
+    /// (`init_track_gear`), on `field`.
+    fn respec(app: &mut App, spec: crate::spec::TankSpec, field: super::super::oracle::BlockField) {
+        spec.validate().unwrap();
+        app.world_mut().resource_mut::<TankBlueprint>().spec = std::sync::Arc::new(spec);
+        app.world_mut().remove_resource::<TrackGear>();
+        app.world_mut().run_schedule(PreUpdate);
+        app.insert_resource(TrackField {
+            revision: None,
+            field: Some(field),
+        });
+    }
+
+    /// The step's load as the pass settled it ([`pass::Traction`]).
+    fn settled_load(app: &App, root: Entity) -> BeltLoad {
+        let step = *app.world().resource::<Step>();
+        *app.world().get::<Traction>(root).unwrap().of(step)
+    }
+
+    /// Spec construction, terrain observation and contact must carry a second drivetrain's own
+    /// mass, curve and launch domain through the shipped pass and drivetrain. Fixture: fixed
+    /// attitude and ride height on a loaded incline; only the hull's travel along it is
+    /// integrated, from the adapter's own traction.
     #[test]
     fn second_spec_drives_against_the_observed_contact_load() {
         use super::super::drive_fixture::{compact_spec, ground};
         use super::super::oracle::{BlockField, TerrainBlock};
         let spec = compact_spec();
-        spec.validate().unwrap();
         let mass = spec.mass;
         let launch_limit = spec.track.powertrain.transmission.gearbox.launch_gears.0;
-        let mut app = App::new();
-        app.add_plugins((crate::bake::plugin, sim_plugin));
-        app.world_mut().run_schedule(Startup);
-        app.world_mut().resource_mut::<TankBlueprint>().spec = std::sync::Arc::new(spec);
-        app.world_mut().run_schedule(PreUpdate);
-        let gear = app.world().resource::<TrackGear>();
-        let rest = app
-            .world()
-            .resource::<super::super::rig_geom::RigGeom>()
-            .hull_rest_y;
-        assert_eq!(gear.trans.launch_gears, launch_limit);
-        assert_eq!(
-            gear.params.grip.unwrap().side_weight * 2.0,
-            mass * super::super::derive::G
-        );
-        assert!(gear.trans.engine.crank_limit_rpm > gear.trans.engine.governed_rpm);
         let angle = 10.0_f32.to_radians(); // Fixture: supported, loaded travel.
         let rotation = Quat::from_rotation_x(angle);
         let forward = rotation * Vec3::NEG_Z;
@@ -3766,87 +3731,59 @@ mod tests {
             Vec3::new(10_000.0, 1.0, 10_000.0),
         )])
         .with_ground(Some(crate::ground_field::GroundField::uniform(ground())));
-        let mut drive = TrackDrive::default();
-        let mut signal = DriveSignal::default();
-        let mut grip = TrackGrip::default();
-        let mut elements =
-            TrackGripElements::for_links(gear.count, gear.columns[0].samples().len());
-        let mut transmission = TransmissionState::from_spec(&gear.trans);
-        let mut sense = super::super::driver::DriverSense::for_cut(gear.trans.shift_ticks);
-        let dt = DT; // Fixture tick.
+        let mut hull = DrivenHull::on(rotation, |app| respec(app, spec, field));
+        let gear = hull.app.world().resource::<TrackGear>();
+        assert_eq!(gear.trans.launch_gears, launch_limit);
+        assert_eq!(
+            gear.params.grip.unwrap().side_weight * 2.0,
+            mass * super::super::derive::G
+        );
+        assert!(gear.trans.engine.crank_limit_rpm > gear.trans.engine.governed_rpm);
         let weight = mass * super::super::derive::G;
-        let mut speed = 0.0;
-        let mut distance = 0.0;
+        hull.app.world_mut().entity_mut(hull.root).insert((
+            HELD_ATTITUDE,
+            ParsedTankCommand::try_from(crate::command::TankCommand {
+                throttle: 1.0,
+                ..default()
+            })
+            .unwrap(),
+        ));
         let mut final_lo = f32::INFINITY;
         let mut final_hi = f32::NEG_INFINITY;
         let (mut resisted, mut contact_load) = (Vec::new(), Vec::new());
         for tick in 0..crate::sim_tick::seconds(60) {
-            let (reports, tick_step) = pass_tick(
-                gear,
-                &field,
-                DriveTarget {
-                    intent: DriveIntent::Axes(DriveAxes {
-                        throttle: 1.0,
-                        steer: 0.0,
-                    }),
-                    supply: DriveSupply::WHOLE,
-                },
-                Affine3A::from_rotation_translation(
-                    rotation,
-                    rotation * Vec3::Y * rest + forward * distance,
-                ),
-                dt,
-                HullBody {
-                    linear: forward * speed,
-                    angular: Vec3::ZERO,
-                    center_of_mass: rotation * Vec3::Y * rest + forward * distance,
-                    inverse_mass: 1.0 / mass,
-                    inverse_inertia: Mat3::ZERO,
-                    gravity: Vec3::NEG_Y * super::super::derive::G,
-                },
-                BeltRig {
-                    drive: &drive,
-                    signal: &mut signal,
-                    grip: &mut grip,
-                    elements: &mut elements,
-                    transmission,
-                    sense: &mut sense,
-                },
-            );
-            finish_tick(gear, tick_step, &mut drive, &mut transmission, &mut sense);
-            assert!(reports.iter().any(|r| !r.contacts.is_empty()));
-            let expected_mu = ground().grip;
-            assert!(
-                reports
+            run_adapter(&mut hull.app, &[(hull.root, forward * hull.speed)]);
+            let world = hull.app.world();
+            let contacts = || {
+                world
+                    .get::<TrackContacts>(hull.root)
+                    .unwrap()
+                    .0
                     .iter()
-                    .flat_map(|r| &r.contacts)
-                    .all(|c| c.mu == expected_mu)
-            );
+                    .flatten()
+            };
+            assert!(contacts().next().is_some());
+            let expected_mu = ground().grip;
+            assert!(contacts().all(|c| c.mu == expected_mu));
             if tick == 0 {
                 assert!(
-                    transmission.gear <= launch_limit,
+                    world.get::<TankTransmission>(hull.root).unwrap().0.gear <= launch_limit,
                     "the spec's start domain reaches the Driver"
                 );
             }
-            let force: f32 = reports
-                .iter()
-                .flat_map(|r| &r.apps)
-                .map(|a| a.force.dot(forward))
-                .sum();
-            speed += (force - weight * angle.sin()) / mass * dt;
-            distance += speed * dt;
+            let force = (world.get::<TrackGripEffect>(hull.root).unwrap())
+                .tangential_force
+                .dot(forward);
+            hull.speed += (force - weight * angle.sin()) / mass * DT;
             if tick >= crate::sim_tick::seconds(59) {
-                final_lo = final_lo.min(speed);
-                final_hi = final_hi.max(speed);
-                if let Some(sensed) = sense.reading {
+                final_lo = final_lo.min(hull.speed);
+                final_hi = final_hi.max(hull.speed);
+                let sense = world.get::<super::super::driver::DriverSense>(hull.root);
+                if let Some(sensed) = sense.unwrap().reading {
                     resisted.push(sensed.resistance);
                 }
                 // What the ground resists with: the grade and the contacts' own rolling.
-                let rolling: f32 = reports
-                    .iter()
-                    .flat_map(|r| &r.contacts)
-                    .map(|c| -c.rolling_force.dot(forward))
-                    .sum();
+                let rolling: f32 = contacts().map(|c| -c.rolling_force.dot(forward)).sum();
                 contact_load.push(weight * angle.sin() + rolling);
             }
         }
@@ -3866,31 +3803,25 @@ mod tests {
             "MEASURED second-spec resistance_n={resistance} contact_load_n={expected} speed_range=[{final_lo},{final_hi}] mass_kg={mass}"
         );
     }
+
     /// A strong engine cannot drive through drag above grip. Inside the numerical fade,
     /// crawl follows the smaller of engine pull and grip; an affordable launch leaves it.
-    /// Fixture: compact drivetrain and fixed footprint, varied pressure and ground grip.
+    /// Fixture: compact drivetrain and fixed footprint, varied pressure and ground grip, through
+    /// the shipped pass and drivetrain.
     #[test]
     fn a_pressure_heavy_construction_stalls_in_the_rolling_fade() {
         use super::super::contact::forces::ROLLING_FADE_SPEED;
         use super::super::oracle::{BlockField, TerrainBlock};
-        let construct = |spec: crate::spec::TankSpec| {
-            spec.validate().unwrap();
+        let baseline_pressure = {
             let mut app = App::new();
             app.add_plugins((crate::bake::plugin, sim_plugin));
             app.world_mut().run_schedule(Startup);
-            app.world_mut().resource_mut::<TankBlueprint>().spec = std::sync::Arc::new(spec);
+            app.world_mut().resource_mut::<TankBlueprint>().spec =
+                std::sync::Arc::new(super::super::drive_fixture::compact_spec());
             app.world_mut().run_schedule(PreUpdate);
-            app
+            let gear = app.world().resource::<TrackGear>();
+            gear.params.grip.unwrap().nominal_pressure_kpa
         };
-        let baseline = construct(super::super::drive_fixture::compact_spec());
-        let baseline_pressure = baseline
-            .world()
-            .resource::<TrackGear>()
-            .params
-            .grip
-            .unwrap()
-            .nominal_pressure_kpa;
-        drop(baseline);
         // Fixture: grip-limited, engine-limited and affordable full-drag travel, respectively.
         for (case, pressure, mu) in [
             ("grip", 40.0, 0.3),
@@ -3916,29 +3847,31 @@ mod tests {
             spec.mass *= mass_scale;
             spec.turret.mass.0 *= mass_scale;
             let mass = spec.mass;
-            let app = construct(spec);
-            let gear = app.world().resource::<TrackGear>();
-            let pressure = gear.params.grip.unwrap().nominal_pressure_kpa;
-            let rest = app
-                .world()
-                .resource::<super::super::rig_geom::RigGeom>()
-                .hull_rest_y;
             let field = BlockField::new(vec![TerrainBlock::new(
                 Vec3::NEG_Y * 0.5,
                 Quat::IDENTITY,
                 Vec3::new(10_000.0, 1.0, 10_000.0),
             )])
             .with_ground(Some(crate::ground_field::GroundField::uniform(ground)));
-            let mut drive = TrackDrive::default();
-            let mut signal = DriveSignal::default();
-            let mut grip = TrackGrip::default();
-            let mut elements =
-                TrackGripElements::for_links(gear.count, gear.columns[0].samples().len());
-            let mut state = TransmissionState::from_spec(&gear.trans);
-            let mut sense = super::super::driver::DriverSense::for_cut(gear.trans.shift_ticks);
-            let dt = DT; // Fixture fixed step.
-            let (mut speed, mut distance) = (ROLLING_FADE_SPEED, 0.0_f32);
-            drive.sides.iter_mut().for_each(|side| side.speed = speed);
+            let mut hull = DrivenHull::on(Quat::IDENTITY, |app| respec(app, spec, field));
+            let pressure = (hull.app.world().resource::<TrackGear>().params.grip)
+                .unwrap()
+                .nominal_pressure_kpa;
+            hull.speed = ROLLING_FADE_SPEED;
+            hull.app.world_mut().entity_mut(hull.root).insert((
+                HELD_ATTITUDE,
+                TrackDrive {
+                    sides: [TrackDriveSide {
+                        speed: hull.speed,
+                        phase: 0.0,
+                    }; 2],
+                },
+                ParsedTankCommand::try_from(crate::command::TankCommand {
+                    throttle: 1.0,
+                    ..default()
+                })
+                .unwrap(),
+            ));
             // The flat fixture's full potential drag and grip at its own pressure.
             let weight = mass * super::super::derive::G;
             let (rolling_n, grip_n) = (ground.rolling_at(pressure) * weight, mu * weight);
@@ -3949,62 +3882,35 @@ mod tests {
             let mut late_grip = 0.0;
             let mut full_drag_force = 0.0;
             for tick in 0..crate::sim_tick::seconds(60) {
-                let (reports, tick_step) = pass_tick(
-                    gear,
-                    &field,
-                    DriveTarget {
-                        intent: DriveIntent::Axes(DriveAxes {
-                            throttle: 1.0,
-                            steer: 0.0,
-                        }),
-                        supply: DriveSupply::WHOLE,
-                    },
-                    Affine3A::from_translation(Vec3::Y * rest + Vec3::NEG_Z * distance),
-                    dt,
-                    HullBody {
-                        linear: Vec3::NEG_Z * speed,
-                        angular: Vec3::ZERO,
-                        center_of_mass: Vec3::Y * rest + Vec3::NEG_Z * distance,
-                        inverse_mass: 1.0 / mass,
-                        inverse_inertia: Mat3::ZERO,
-                        gravity: Vec3::NEG_Y * super::super::derive::G,
-                    },
-                    BeltRig {
-                        drive: &drive,
-                        signal: &mut signal,
-                        grip: &mut grip,
-                        elements: &mut elements,
-                        transmission: state,
-                        sense: &mut sense,
-                    },
-                );
-                finish_tick(gear, tick_step, &mut drive, &mut state, &mut sense);
-                let force: f32 = reports
-                    .iter()
-                    .flat_map(|r| &r.apps)
-                    .map(|a| -a.force.z)
-                    .sum();
+                run_adapter(&mut hull.app, &[(hull.root, Vec3::NEG_Z * hull.speed)]);
+                let world = hull.app.world();
+                let force = -(world.get::<TrackGripEffect>(hull.root).unwrap())
+                    .tangential_force
+                    .z;
                 if tick >= crate::sim_tick::seconds(59) {
-                    late_min = late_min.min(speed);
-                    late_max = late_max.max(speed);
+                    late_min = late_min.min(hull.speed);
+                    late_max = late_max.max(hull.speed);
                     late_force += force * DT;
                     // DERIVED remove actual faded drag and apply the full potential at this
                     // same force state: a refused launch cannot deliver sustained surplus.
-                    let rolling: f32 = reports
-                        .iter()
-                        .flat_map(|r| &r.contacts)
+                    let rolling: f32 = (world.get::<TrackContacts>(hull.root).unwrap().0.iter())
+                        .flatten()
                         .map(|c| c.rolling_force.z)
                         .sum();
                     late_drag += rolling * DT;
-                    late_grip += reports.iter().map(|r| r.grip_budget).sum::<f32>() * DT;
+                    late_grip += settled_load(&hull.app, hull.root).contacts.grip * DT;
                     full_drag_force += (force + rolling - rolling_n) * DT;
                 }
-                speed += force / mass * dt;
-                distance += speed * dt;
+                hull.speed += force / mass * DT;
             }
+            let gear = hull.app.world().resource::<TrackGear>();
             let engine_pull = gear.trans.peak_torque_nm.min(gear.trans.clutch_capacity)
                 * gear.trans.gears_fwd.iter().copied().fold(0.0_f32, f32::max)
                 / gear.trans.sprocket_radius;
+            println!(
+                "MEASURED pressure case={case} mass_kg={mass:.3} pressure_kpa={pressure:.6} drag_n={:.3} grip_n={:.3} engine_pull_n={engine_pull:.3} late_speed=[{late_min:.8},{late_max:.8}] late_force_n={late_force:.4} late_drag_n={late_drag:.4} late_grip_n={late_grip:.4} full_drag_force_n={full_drag_force:.4}",
+                rolling_n, grip_n
+            );
             // Resolution: f32 support quadrature/force accumulation, 0.1% of the limiting force.
             let force_precision = engine_pull.min(grip_n) * 1e-3;
             match case {
@@ -4039,10 +3945,6 @@ mod tests {
                 }
                 _ => unreachable!("all fixture cases are declared inline"),
             }
-            println!(
-                "MEASURED pressure case={case} mass_kg={mass:.3} pressure_kpa={pressure:.6} drag_n={:.3} grip_n={:.3} engine_pull_n={engine_pull:.3} late_speed=[{late_min:.8},{late_max:.8}] late_force_n={late_force:.4} late_drag_n={late_drag:.4} late_grip_n={late_grip:.4} full_drag_force_n={full_drag_force:.4}",
-                rolling_n, grip_n
-            );
         }
     }
 
@@ -4230,16 +4132,18 @@ mod tests {
     }
 
     /// Fixture standing matter: returns `keep` of every ask, and records the asks in the order it
-    /// is given them.
+    /// is given them and how often it is asked.
     #[derive(Resource)]
     struct Matter {
         keep: f32,
         asked: Vec<Ask>,
+        calls: usize,
     }
 
     impl FixedMatter for ResMut<'_, Matter> {
         fn yield_to(&mut self, asks: &[Ask]) -> Vec<Kept> {
             self.asked.extend_from_slice(asks);
+            self.calls += 1;
             vec![Kept::new(self.keep); asks.len()]
         }
     }
@@ -4253,6 +4157,7 @@ mod tests {
             app.insert_resource(Matter {
                 keep,
                 asked: Vec::new(),
+                calls: 0,
             });
         });
         let slab = app
@@ -4277,14 +4182,17 @@ mod tests {
         for (&root, &x) in roots.iter().zip(xs) {
             place(&mut app, root, Vec3::new(x, upper_y, 0.0));
         }
-        app.world_mut().resource_mut::<Matter>().asked.clear();
+        let mut matter = app.world_mut().resource_mut::<Matter>();
+        matter.asked.clear();
+        matter.calls = 0;
         (app, slab, roots)
     }
 
     /// Standing matter is asked once a step, after every tank has settled, in source, side and
     /// contact order: `construction::breakage::bounded` prices each structure's cells from the
-    /// asks in that order. An append in worker-completion order breaks this. Fixture: sensor hulls
-    /// bearing on one fixed structural slab; entity order differs from their spatial order.
+    /// asks in that order. An append in worker-completion order, or an ask per tank, breaks this.
+    /// Fixture: sensor hulls bearing on one fixed structural slab; entity order differs from
+    /// their spatial order.
     #[test]
     fn standing_matter_is_asked_by_source_then_side_and_contact() {
         let (mut app, slab, mut roots) = matter_fixture(1.0, &[20.0, 0.0, -20.0]);
@@ -4311,7 +4219,9 @@ mod tests {
                 "every source must bear on the shared slab"
             );
         }
-        let asked: Vec<_> = (app.world().resource::<Matter>().asked.iter())
+        let matter = app.world().resource::<Matter>();
+        assert_eq!(matter.calls, 1, "one step asks standing matter once");
+        let asked: Vec<_> = (matter.asked.iter())
             .map(|ask| (ask.body, ask.point))
             .collect();
         assert_eq!(asked, expected);
@@ -4321,7 +4231,7 @@ mod tests {
     /// equal, with opposite sign, what the hull takes on that matter. `bounded` relies on it for the
     /// work its cells take. A hull that takes the whole force whatever the matter returns fails
     /// here. Fixture: one sensor hull held on a fixed structural slab, under matter that returns
-    /// all of each ask and half of it.
+    /// all of each ask and a quarter of it.
     #[test]
     fn a_belt_keeps_what_standing_matter_returns() {
         let run = |keep: f32| {
@@ -4338,18 +4248,21 @@ mod tests {
                 .get::<avian3d::dynamics::integrator::VelocityIntegrationData>(roots[0])
                 .unwrap()
                 .linear_increment;
+            let mass = (world
+                .get::<avian3d::prelude::ComputedMass>(roots[0])
+                .unwrap())
+            .value();
             let asked: Vec3 = (world.resource::<Matter>().asked.iter())
                 .map(|ask| ask.force)
                 .sum();
-            (increment, asked)
+            (increment * mass, asked)
         };
         let (whole, asked) = run(1.0);
-        let (half, _) = run(0.5);
+        let (quarter, _) = run(0.25);
         assert!(asked.length() > 0.0, "the hull presses the slab");
-        // FIXTURE DATA: fixture_tank's 30 t. The hull takes `-keep` of the asks; the matter that
-        // returns half leaves it half the asks' forces fewer.
-        let given = (half - whole) * 30_000.0;
-        let expected = asked * 0.5;
+        // The hull takes `-keep` of the asks; the matter that returns a quarter leaves it three
+        // quarters of the asks' forces fewer.
+        let (given, expected) = (quarter - whole, asked * 0.75);
         // Resolution: each increment is an f32 sum over every contact's forces.
         assert!(
             (given - expected).length() <= 1e-4 * expected.length(),
@@ -4393,13 +4306,15 @@ mod tests {
         );
     }
 
-    /// A dynamic hull missing a driving component is a bug, never a skipped tank: the pass cannot
-    /// read it, and its drivetrain refuses to open on a load from another step.
+    /// A dynamic hull missing a driving component is a bug, never a skipped tank: Read refuses it.
     #[test]
-    #[should_panic(expected = "a tank in the solver is settled in every step's BeltStep")]
+    #[should_panic(expected = "a dynamic belt carrier carries its spawn-built belt state and pose")]
     fn an_incomplete_dynamic_drive_bundle_is_a_bug_instead_of_a_skipped_tank() {
+        use bevy::ecs::system::RunSystemOnce;
         let (mut app, roots) = support_fixture(false, false, true, 0.0);
         app.world_mut().entity_mut(roots[0]).remove::<Position>();
-        run_adapter(&mut app, &[(roots[0], Vec3::ZERO)]);
+        app.world_mut()
+            .run_system_once(pass::read)
+            .expect("fixture: Read's resources stand");
     }
 }

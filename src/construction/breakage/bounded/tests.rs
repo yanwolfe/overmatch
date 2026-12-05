@@ -478,7 +478,7 @@ fn a_block_leaves_by_the_way_that_takes_least_work() {
     }
 }
 
-/// Fixture: a belt's force on its body from one cell of standing matter, every step while set.
+/// Fixture: a belt's ask of one cell of standing matter, every step while set.
 #[derive(Resource)]
 struct Asking(Option<Pressing>);
 
@@ -488,13 +488,12 @@ struct Pressing {
     collider: Entity,
     body: Entity,
     point: Vec3,
-    /// On the body, N.
+    /// Asked of the cell, N.
     force: Vec3,
 }
 
-/// Sets the pressing force inside the step, where the belts' pass sets it (`track::contact`,
-/// Settle): the whole force on the body, standing matter asked once, and back the share it does
-/// not return.
+/// Asks inside the step, where the belts' pass does (`track::contact`, Settle): the whole
+/// reaction on the body, standing matter asked once, and back the share it does not return.
 fn press(
     asking: Res<Asking>,
     mut bodies: Query<(Forces, &ComputedCenterOfMass)>,
@@ -506,17 +505,15 @@ fn press(
             structure: pressing.structure,
             collider: pressing.collider,
             body: pressing.body,
-            motion: HullMotion {
-                centre: forces.position() + forces.rotation() * centre.0,
-                linear: forces.linear_velocity(),
-                angular: forces.angular_velocity(),
-            },
+            motion: HullMotion::of(&forces, centre.0),
             point: pressing.point,
-            force: -pressing.force,
+            force: pressing.force,
         };
-        let kept = matter.yield_to(&[ask])[0].share();
-        forces.apply_force_at_point(pressing.force, pressing.point);
-        forces.apply_force_at_point(ask.force * (1.0 - kept), ask.point);
+        let [kept] = matter.yield_to(&[ask])[..] else {
+            panic!("standing matter answers every ask once")
+        };
+        forces.apply_force_at_point(-ask.force, ask.point);
+        ask.give_back(kept, &mut forces);
     }
 }
 
@@ -534,12 +531,10 @@ type Parting = (Price, Vec<usize>);
 fn wall_and_belt(mass: f32) -> (App, Pressing, [Parting; 2], f64) {
     let kind = wall_construction(WALL, [6, 4, 1], "Brick");
     let (mut app, root) = composed_kind(false, &kind);
+    crate::track::contact::configure_instants(&mut app);
     app.insert_resource(Asking(None)).add_systems(
         PhysicsSchedule,
-        press
-            .in_set(PhysicsStepSystems::Solver)
-            .after(SolverSystems::PrepareJoints)
-            .before(bound_contacts),
+        press.in_set(crate::track::contact::BeltStep),
     );
     for _ in 0..3 {
         app.update();
@@ -594,7 +589,7 @@ fn a_belt_keeps_what_standing_matter_returns() {
     let (mut app, force, ways, dt) = wall_and_belt(mass);
     let holds = ways[0].0.force.min(ways[1].0.force);
     app.world_mut().resource_mut::<Asking>().0 = Some(Pressing {
-        force: Vec3::NEG_Z * (4.0 * holds) as f32,
+        force: Vec3::Z * (4.0 * holds) as f32,
         ..force
     });
     app.update();
@@ -611,7 +606,7 @@ fn a_belt_keeps_what_standing_matter_returns() {
 }
 
 /// Invariant: a belt's force on standing cells is counted and spent by the rule a contact
-/// point's is (the force itself differs: the whole asked force, `Point::Staged`): the cells
+/// point's is (the force itself differs: the whole asked force, `Point::Asked`): the cells
 /// take what they returned times the belt's advance into them, and leave on the step that
 /// spends the way's work, not before and not after. A hull whose belts ride onto standing
 /// matter relies on it; the belt's force has no solver point to be read from. Mutants: the
@@ -633,7 +628,7 @@ fn cells_a_belt_advances_into_leave_on_the_step_that_spends_their_work() {
     let advance = 0.002;
     (app.world_mut().entity_mut(force.body)).insert(LinearVelocity(Vec3::Z * advance as f32));
     app.world_mut().resource_mut::<Asking>().0 = Some(Pressing {
-        force: Vec3::NEG_Z * pressing as f32,
+        force: Vec3::Z * pressing as f32,
         ..force
     });
     let due = least.work / (pressing * advance * dt);

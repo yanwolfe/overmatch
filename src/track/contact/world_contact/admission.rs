@@ -6,7 +6,6 @@ use avian3d::prelude::{
 use bevy::prelude::*;
 
 use crate::Layer;
-use crate::state::SimPhase;
 use crate::track::terrain::FieldSurface;
 
 /// The belt uses its hull's physical response class; sensors and query-only volumes are not matter.
@@ -17,7 +16,6 @@ pub(crate) fn solid(layers: &CollisionLayers, sensor: bool) -> bool {
 pub(crate) fn plugin(app: &mut App) {
     app.add_observer(admit_inserted)
         .add_systems(PreUpdate, admit_changed)
-        .add_systems(FixedUpdate, admit_changed.before(SimPhase::DrivingForces))
         // Avian may update scaled geometry in Prepare; refuse it before broad/narrow phase.
         .add_systems(
             PhysicsSchedule,

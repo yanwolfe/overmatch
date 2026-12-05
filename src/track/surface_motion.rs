@@ -317,22 +317,18 @@ mod tests {
     /// capacities that cross held, sliding and limited faces.
     #[test]
     fn face_steps_agree_with_a_fresh_search() {
-        use crate::track::drive::{DriveAxes, DriveIntent, DriveTarget};
-        use crate::track::drive_fixture::{class_drivetrains, construction};
-        use transmission::{DriveState, DriveSupply, TransmissionState};
+        use crate::track::drive::DriveIntent;
+        use crate::track::drive_fixture::{class_drivetrains, construction, input};
+        use transmission::{
+            DriveState, DriveSupply, DriveTick, TransmissionInput, TransmissionState,
+        };
         let (mut stepped, mut searched, mut coupled, mut worst) = (0, 0, 0, 0.0_f64);
         for (fp, tp) in class_drivetrains() {
             let fp = construction(&fp);
             let h = 1.0 / 384.0; // Fixture interval, s.
-            let axes = DriveIntent::Axes(DriveAxes {
-                throttle: 0.5,
-                steer: 0.4,
-            });
-            let pivot = DriveIntent::Axes(DriveAxes {
-                throttle: 0.0,
-                steer: 0.4,
-            });
-            for intent in [axes, pivot, DriveIntent::Brake] {
+            // Driven, pivoting and braked, with no sampled ground load.
+            for (throttle, steer, brake) in [(0.5, 0.4, false), (0.0, 0.4, false), (0.0, 0.0, true)]
+            {
                 for park in [false, true] {
                     for speeds in [[0.0; 2], [1.0, -2.0], [4.0; 2]] {
                         let state = DriveState {
@@ -345,14 +341,17 @@ mod tests {
                             speeds,
                             phases: [0.0; 2],
                         };
-                        let mut tick = crate::track::drive_fixture::contact_tick(
+                        let driven = input(throttle, steer, speeds, [0.0; 2]);
+                        let intent = if brake {
+                            DriveIntent::Brake
+                        } else {
+                            driven.intent
+                        };
+                        let mut tick = DriveTick::new(
                             &fp,
                             &tp,
                             state,
-                            DriveTarget {
-                                supply: DriveSupply::WHOLE,
-                                intent,
-                            },
+                            &TransmissionInput { intent, ..driven },
                         );
                         // The driven and pivoting cells need the target's supply carried through.
                         assert_eq!(tick.input().supply, DriveSupply::WHOLE);

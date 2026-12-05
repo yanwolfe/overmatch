@@ -31,12 +31,12 @@ use super::derive;
 use super::rig_geom::{DroopLimiter, RigGeom};
 use super::suspension_viz::SuspensionViz;
 use super::{
-    BeltSpeed, Hull, MeshState, PanelWantsInput, ResetRequested, RigCounts, RigSpec, RigSuspension,
-    VizLayers, VolumeState, clamp_link_count,
+    Hull, MeshState, PanelWantsInput, ResetRequested, RigCounts, RigSpec, RigSuspension, VizLayers,
+    VolumeState, clamp_link_count,
 };
 use crate::bake::TankBlueprint;
 use crate::track::side::Side;
-use crate::track::sim::TrackContacts;
+use crate::track::sim::{TrackContacts, TrackDrive};
 
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(EguiPlugin::default())
@@ -64,7 +64,6 @@ struct Read<'w> {
     law: Option<Res<'w, crate::track::contact::forces::SupportLaw>>,
     rig: Option<Res<'w, RigSpec>>,
     blueprint: Option<Res<'w, TankBlueprint>>,
-    belt: Res<'w, BeltSpeed>,
     view_perf: Res<'w, ViewPerf>,
 }
 
@@ -76,7 +75,7 @@ fn panel(
     mut contexts: EguiContexts,
     mut w: Write,
     r: Read,
-    hull: Query<(&Transform, &LinearVelocity, &TrackContacts), With<Hull>>,
+    hull: Query<(&Transform, &LinearVelocity, &TrackContacts, &TrackDrive), With<Hull>>,
 ) {
     let ctx = match contexts.ctx_mut() {
         Ok(ctx) => ctx,
@@ -349,7 +348,7 @@ fn layers_section(ui: &mut egui::Ui, layers: &mut VizLayers, viz: &mut Suspensio
 fn telemetry_section(
     ui: &mut egui::Ui,
     r: &Read,
-    hull: &Query<(&Transform, &LinearVelocity, &TrackContacts), With<Hull>>,
+    hull: &Query<(&Transform, &LinearVelocity, &TrackContacts, &TrackDrive), With<Hull>>,
 ) {
     let hull = match hull.single() {
         Ok(hull) => Some(hull),
@@ -359,18 +358,20 @@ fn telemetry_section(
         }
     };
     match hull {
-        Some((tf, lv, _)) => {
+        Some((tf, lv, _, drive)) => {
             let fwd = lv.0.dot(tf.forward().into());
             ui.monospace(format!("speed  {fwd:>6.2} m/s  {:>6.1} km/h", fwd * 3.6));
+            for (label, side) in [("L", Side::Left), ("R", Side::Right)] {
+                let speed = drive.sides[side.index()].speed;
+                ui.monospace(format!("belt {label} {speed:>6.2} m/s"));
+            }
         }
         None => {
             ui.monospace("speed  --");
         }
     }
-    ui.monospace(format!("belt L {:>6.2} m/s", r.belt.get(Side::Left)));
-    ui.monospace(format!("belt R {:>6.2} m/s", r.belt.get(Side::Right)));
 
-    let Some((_, _, contacts)) = hull else {
+    let Some((_, _, contacts, _)) = hull else {
         return; // The rig has not spawned yet: no belt to read out.
     };
     let weight = r.rig.as_deref().map(|s| s.weight_n);

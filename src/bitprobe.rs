@@ -326,6 +326,9 @@ pub(crate) struct TransmissionProbe {
 #[derive(Resource, Debug, Default)]
 pub(crate) struct BitprobeCapture {
     pub tanks_seen: u32,
+    /// The tank captured this step, chosen at the pass's Settle (`track::contact`); the
+    /// drivetrain's records are that tank's.
+    pub tank: Option<Entity>,
     pub command: [f32; 2],
     pub contact_inputs: [Vec<ContactInputProbe>; 2],
     pub element_outputs: [Vec<ElementOutputProbe>; 2],
@@ -336,6 +339,7 @@ pub(crate) struct BitprobeCapture {
 impl BitprobeCapture {
     pub(crate) fn clear_tick(&mut self) {
         self.tanks_seen = 0;
+        self.tank = None;
         self.command = [0.0; 2];
         for side in &mut self.contact_inputs {
             side.clear();

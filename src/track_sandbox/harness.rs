@@ -351,6 +351,7 @@ pub(super) fn harness_record(
                 &crate::track::sim::TrackGripElements,
                 &crate::track::sim::TrackGripEffect,
             ),
+            &crate::track::sim::TrackDrive,
         ),
         With<Hull>,
     >,
@@ -359,12 +360,10 @@ pub(super) fn harness_record(
     dynamics: Res<SideDynamics>,
     trans_telemetry: Res<TransTelemetry>,
     pose: Res<PassPose>,
-    belt: Res<BeltSpeed>,
-    phase: Res<BeltPhase>,
     pieces: Query<(&LinearVelocity, &AngularVelocity), With<crate::debris::DebrisPiece>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let (transform, lin, ang, (contacts, grip, grip_elements, effect)) = hull
+    let (transform, lin, ang, (contacts, grip, grip_elements, effect), drive) = hull
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
@@ -432,8 +431,8 @@ pub(super) fn harness_record(
         arr([shaped.0.throttle, shaped.0.steer]),
         arr(side_cmd),
         arr([lin.0.x, lin.0.y, lin.0.z]),
-        arr([belt.get(Side::Left), belt.get(Side::Right)]),
-        arr([phase.get(Side::Left) as f32, phase.get(Side::Right) as f32]),
+        arr(drive.sides.map(|side| side.speed)),
+        arr(drive.sides.map(|side| side.phase as f32)),
         arr(dynamics.engine.0),
         arr(effect.belt_reaction),
         arr(grip.sides[Side::Left.index()]),

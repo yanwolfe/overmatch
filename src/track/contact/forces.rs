@@ -3,8 +3,7 @@
 //! [`read`] takes the pose, the belt's state, the terrain oracle and a snapshot of the solids near
 //! it, and finds every patch a station bears on; [`SideReading::settle`] loads those patches
 //! against the hull's point velocities and returns support then total tangent forces and a
-//! longitudinal belt reaction. Nothing the read finds depends on the hull's motion, and nothing
-//! integrates between the two. The caller applies the forces, advances the drivetrain, then
+//! longitudinal belt reaction. The caller applies the forces, advances the drivetrain, then
 //! advects material phase.
 //! All loads are N, distances m, velocities m/s; strain belongs to advected force cells and columns.
 //!
@@ -440,8 +439,7 @@ impl GripElements {
     }
 }
 
-/// One side's dynamic state — the caller owns it (the game's `TrackDrive` component, the
-/// sandbox's `BeltSpeed`/`BeltPhase` resources).
+/// One side's dynamic state; the caller owns it (`TrackDrive`).
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct SideState {
     /// Belt surface speed (m/s).
@@ -709,7 +707,7 @@ pub struct SideReading {
     bitprobe_elements: Vec<ElementOutputProbe>,
 }
 
-/// One patch a station column bears on, with every fact of it the hull's motion does not change.
+/// One patch a station column bears on, as [`read`] found it.
 struct Bearing {
     point: Vec3,
     normal: Vec3,
@@ -751,10 +749,7 @@ impl SideReading {
     /// traction forces at the patches, contacts, grip-state update, and the summed longitudinal
     /// ground reaction. Force application does not feed back into `vel_at` within a tick
     /// (velocities integrate later), so settling everything first and applying afterwards is
-    /// exact. `elements`: the per-element isotropic shear state (see [`GripElements`]) — the
-    /// caller owns the state vector and must construct it pre-sized to `count *
-    /// columns.samples().len()` ([`GripElements::for_stations`]); wrong-length slabs violate the
-    /// spawn invariant and panic in every build.
+    /// exact. `elements`: the side's per-element shear state ([`GripElements`]).
     ///
     /// Returns the report with `state.speed`/`state.phase` still the read's. The caller commits
     /// transmission and belt state after both sides report.
@@ -778,8 +773,6 @@ impl SideReading {
             #[cfg(feature = "bitprobe")]
             bitprobe_elements,
         } = self;
-        // The caller owns fixed-size slabs constructed at spawn by `GripElements::for_stations`.
-        // A size mismatch is a construction bug; resizing here would erase valid contact strain.
         let sized = elements.strain.len() == element_len && elements.dwell.len() == element_len;
         assert!(
             sized,
@@ -824,23 +817,19 @@ impl SideReading {
             affine.translation.into(),
         );
 
-        // The grip slot carries the summed element force (long, lat) — telemetry only (the
-        // element state is authoritative and lives with the caller). Belt dynamics (the joint
-        // transmission) integrate AFTER this pass — `state.speed`/`state.phase` are returned
-        // untouched, the pre-tick truth the phase advection and the transmission both key on.
-        // Only grip reacts on the belt; rolling acts on the hull.
+        // The grip slot carries the summed element force (long, lat), telemetry only: the
+        // element state is the caller's. Only grip reacts on the belt; rolling acts on the hull.
         report.state.grip = elem_sum;
         report.belt_reaction = belt_reaction;
         report
     }
 }
 
-/// One station segment × one lateral column, after support has resolved but before any force
-/// is emitted — the intermediate [`SideReading::settle`]'s loading produces and the element
-/// regime and the emission consume.
-struct ColumnContact {
-    p: Vec3,
-    normal: Vec3,
+/// One patch as loaded: its [`Bearing`] and what support resolved on it, before any force is
+/// emitted. [`SideReading::settle`]'s loading produces it; the element regime and the emission
+/// consume it.
+struct ColumnContact<'a> {
+    bearing: &'a Bearing,
     load: f32,
     load_elastic: f32,
     long_dir: Vec3,
@@ -848,23 +837,9 @@ struct ColumnContact {
     has_plane: bool,
     slip_long: f32,
     slip_lat: f32,
-    /// Flat material-element index (`station * lateral_points + column`) — the per-element grip key.
-    element: usize,
     /// [`BeltContact::belt_velocity`].
     belt_velocity: Vec3,
-    /// The surface carrying this patch, `None` for the terrain field.
-    collider: Option<Entity>,
-    /// [`BeltContact::mu`].
-    mu: f32,
-    /// The surface's own shear length (m); zero for a solid recipient.
-    shear_length_m: f32,
-    /// How far the surface yields to the patch's force (m/s per N·s); zero on fixed support.
-    recipient_mobility: f32,
     travel_speed: f32,
-    /// Motion resistance coefficient: ground total or undeforming-support running-gear loss.
-    rolling: f32,
-    #[cfg(feature = "bitprobe")]
-    probe_index: usize,
 }
 
 /// Integrate the two-piece clipped-linear pressure profile `pen` (at `0`, `len/2`, `len`) over
@@ -1207,15 +1182,15 @@ fn collect_bearings<O: TerrainOracle>(
 /// Returns the loaded contacts plus the membership evidence they cannot carry: columns whose
 /// damped support load clipped to zero while elastic penetration remains — the pad is still ON
 /// the ground (a separating/noisy tick), and element strain must survive it.
-fn load_bearings(
-    bearings: &[Bearing],
+fn load_bearings<'a>(
+    bearings: &'a [Bearing],
     params: &ForceParams,
     affine: Affine3A,
     vel_at: impl Fn(Vec3) -> Vec3,
     belt_speed: f32,
     elements_mode: bool,
     report: &mut SideReport,
-) -> (Vec<ColumnContact>, Vec<(usize, f32)>) {
+) -> (Vec<ColumnContact<'a>>, Vec<(usize, f32)>) {
     let mut cols: Vec<ColumnContact> = Vec::with_capacity(bearings.len());
     let mut held: Vec<(usize, f32)> = Vec::new();
     for b in bearings {
@@ -1242,8 +1217,7 @@ fn load_bearings(
             contact_frame(affine, b.tan2, normal, vel, belt_speed);
         let belt_velocity = hull_vel - long_dir * belt_speed;
         cols.push(ColumnContact {
-            p,
-            normal,
+            bearing: b,
             load,
             load_elastic,
             long_dir,
@@ -1251,16 +1225,8 @@ fn load_bearings(
             has_plane,
             slip_long,
             slip_lat,
-            element: b.element,
             belt_velocity,
-            collider: b.collider,
-            mu: b.mu,
-            shear_length_m: b.shear_length_m,
-            recipient_mobility: b.mobility,
             travel_speed: vel.dot(long_dir),
-            rolling: b.rolling,
-            #[cfg(feature = "bitprobe")]
-            probe_index: b.probe_index,
         });
     }
     #[cfg(not(feature = "bitprobe"))]
@@ -1382,8 +1348,9 @@ fn update_grip_elements(
     let enter = grip.side_weight * GRIP_ELEMENT_ENTER_FRACTION;
     let leave = grip.side_weight * GRIP_ELEMENT_LEAVE_FRACTION;
     let patch_shear = |c: &ColumnContact| {
-        c.shear_length_m
-            .max(c.mu * grip.step_shear_on(dt, c.recipient_mobility))
+        c.bearing
+            .shear_length_m
+            .max(c.bearing.mu * grip.step_shear_on(dt, c.bearing.mobility))
     };
     let mut work = vec![ElementWork::default(); element_len];
     // An element that does not advance holds its strain: no slope.
@@ -1391,10 +1358,10 @@ fn update_grip_elements(
     let mut grips = vec![ContactGrip::default(); cols.len()];
     // Split footprints advance their material element once, from its load-weighted slip.
     for c in cols {
-        let element = &mut work[c.element];
+        let element = &mut work[c.bearing.element];
         element.load += c.load_elastic;
         element.slip += (c.long_dir * c.slip_long - c.lat_dir * c.slip_lat) * c.load_elastic;
-        let capacity = c.mu * c.load_elastic;
+        let capacity = c.bearing.mu * c.load_elastic;
         if capacity > 0.0 {
             element.capacity += capacity;
             element.stiffness += capacity / patch_shear(c);
@@ -1411,11 +1378,12 @@ fn update_grip_elements(
         // ENTER above the high bound; STAY down to the low bound while already a member
         // (hysteresis + dwell refresh). Never the damped load's sign — see
         // [`GRIP_ELEMENT_ENTER_FRACTION`].
-        let element = &mut work[c.element];
+        let element = &mut work[c.bearing.element];
         let elastic = element.membership_load;
-        let member = elastic >= enter || (elastic >= leave && elements.dwell[c.element] > 0);
+        let member =
+            elastic >= enter || (elastic >= leave && elements.dwell[c.bearing.element] > 0);
         if member {
-            elements.dwell[c.element] = GRIP_ELEMENT_LOSS_DWELL_TICKS;
+            elements.dwell[c.bearing.element] = GRIP_ELEMENT_LOSS_DWELL_TICKS;
             element.kept = true;
         }
         if !c.has_plane || c.load_elastic <= 0.0 {
@@ -1439,24 +1407,31 @@ fn update_grip_elements(
                 } else {
                     element.slip / element.load
                 };
-                (elements.strain[c.element], strain_slope[c.element]) =
-                    advance_element_strain(elements.strain[c.element], mean_slip, dt, shear_m);
+                (
+                    elements.strain[c.bearing.element],
+                    strain_slope[c.bearing.element],
+                ) = advance_element_strain(
+                    elements.strain[c.bearing.element],
+                    mean_slip,
+                    dt,
+                    shear_m,
+                );
             }
             // Below the enter bound the existing strain holds; each patch's force still scales
             // with its own current elastic load, including its own local damping slip.
             element.advanced = true;
         }
-        let shared = elements.strain[c.element];
-        let j1 = shared - c.normal * shared.dot(c.normal);
-        if c.mu <= 0.0 {
+        let shared = elements.strain[c.bearing.element];
+        let j1 = shared - c.bearing.normal * shared.dot(c.bearing.normal);
+        if c.bearing.mu <= 0.0 {
             // A frictionless pair has no grip budget, and its damping partner is unbounded.
             continue;
         }
         // The damping partner, normalized per unit budget: σ1 = 2ζ√(σ0·m) with the element's
         // stiffness σ0 = μN/K and mass share m = N/g, at the LuGre-canonical ζ and this
         // contact's equivalent capacity/load coefficient μ.
-        let d_coef =
-            2.0 * GRIP_ELEMENT_DAMPING_RATIO / (shear_m * c.mu * crate::track::derive::G).sqrt();
+        let d_coef = 2.0 * GRIP_ELEMENT_DAMPING_RATIO
+            / (shear_m * c.bearing.mu * crate::track::derive::G).sqrt();
         let mut g = (j1 / shear_m).clamp_length_max(1.0) + sdot * d_coef;
         let g_len = g.length();
         // `pull` is ∂(g·long)/∂g through the cap; the slope carries it back through
@@ -1467,10 +1442,10 @@ fn update_grip_elements(
             g /= g_len;
             pull = (pull - g * g.dot(pull)) / g_len;
         }
-        let in_plane = pull - c.normal * pull.dot(c.normal);
+        let in_plane = pull - c.bearing.normal * pull.dot(c.bearing.normal);
         grips[idx] = ContactGrip {
             g: Vec2::new(g.dot(c.long_dir), g.dot(c.lat_dir)),
-            slope: strain_slope[c.element].transpose() * in_plane / shear_m + pull * d_coef,
+            slope: strain_slope[c.bearing.element].transpose() * in_plane / shear_m + pull * d_coef,
             slides: g_len >= 1.0,
         };
     }
@@ -1514,9 +1489,9 @@ fn emit_contact_forces(
     let mut belt_reaction = 0.0;
     for (idx, c) in cols.iter().enumerate() {
         report.apps.push(ForceApp {
-            force: c.normal * c.load,
-            point: c.p,
-            collider: c.collider,
+            force: c.bearing.normal * c.load,
+            point: c.bearing.point,
+            collider: c.bearing.collider,
         });
 
         let mut f_long = 0.0;
@@ -1526,7 +1501,7 @@ fn emit_contact_forces(
             // Each contact spends its own isotropic capacity on recoverable shear and damping.
             // No velocity-regularized kinetic term is added: its former near-zero slope was
             // MEASURED about 270 kN s/m per side, marginal at the fixed step (ADR-0026).
-            let grip_el = c.mu * c.load_elastic;
+            let grip_el = c.bearing.mu * c.load_elastic;
             let ContactGrip { g, slope, slides } = grips[idx];
             f_long = grip_el * g.x;
             f_lat = grip_el * g.y;
@@ -1537,14 +1512,14 @@ fn emit_contact_forces(
             belt_reaction += f_long;
             // Sliding velocity is `long·belt speed − (hull velocity in the contact plane)`.
             let gradient = slope * grip_el;
-            let hull = gradient - c.normal * gradient.dot(c.normal);
+            let hull = gradient - c.bearing.normal * gradient.dot(c.bearing.normal);
             report.reaction_slope.belt += gradient.dot(c.long_dir);
             report.reaction_slope.linear += hull;
-            report.reaction_slope.angular += (c.p - origin).cross(hull);
+            report.reaction_slope.angular += (c.bearing.point - origin).cross(hull);
         }
         let rolling = if c.has_plane {
-            report.rolling_budget -= c.long_dir * c.rolling * c.load;
-            rolling_resistance(c.rolling * c.load, c.travel_speed)
+            report.rolling_budget -= c.long_dir * c.bearing.rolling * c.load;
+            rolling_resistance(c.bearing.rolling * c.load, c.travel_speed)
         } else {
             0.0 // No longitudinal tangent exists on this contact.
         };
@@ -1552,29 +1527,29 @@ fn emit_contact_forces(
         if c.has_plane && elements_mode {
             report.apps.push(ForceApp {
                 force: traction + rolling_force,
-                point: c.p,
-                collider: c.collider,
+                point: c.bearing.point,
+                collider: c.bearing.collider,
             });
         }
 
         report.contacts.push(BeltContact {
-            point: c.p,
+            point: c.bearing.point,
             load: c.load,
             load_elastic: c.load_elastic,
             slip: c.slip_long,
             slip_lat: c.slip_lat,
             f_long,
             f_lat,
-            normal: c.normal,
+            normal: c.bearing.normal,
             traction,
             rolling_force,
             belt_velocity: c.belt_velocity,
-            collider: c.collider,
-            mu: c.mu,
+            collider: c.bearing.collider,
+            mu: c.bearing.mu,
         });
         #[cfg(feature = "bitprobe")]
         {
-            let output = &mut report.bitprobe_elements[c.probe_index];
+            let output = &mut report.bitprobe_elements[c.bearing.probe_index];
             output.active = true;
             output.slip_long = c.slip_long;
             output.slip_lat = c.slip_lat;
@@ -1590,6 +1565,50 @@ mod tests {
     const DT: f32 = crate::sim_tick::SIM_STEP.dt();
 
     use super::*;
+
+    impl Bearing {
+        /// Fixture: a patch at the origin under `normal`, of friction `mu` and shear length
+        /// `shear_length_m` (m), on fixed support; the loading facts the element regime does not
+        /// read are unit or zero.
+        fn fixture(normal: Vec3, mu: f32, shear_length_m: f32) -> Self {
+            Self {
+                point: Vec3::ZERO,
+                normal,
+                surface_velocity: Vec3::ZERO,
+                collider: None,
+                weight: 1.0,
+                engage: 1.0,
+                area: 0.0,
+                length: 0.0,
+                tan2: Vec2::X,
+                element: 0,
+                mu,
+                shear_length_m,
+                mobility: 0.0,
+                rolling: 0.0,
+                #[cfg(feature = "bitprobe")]
+                probe_index: 0,
+            }
+        }
+    }
+
+    impl<'a> ColumnContact<'a> {
+        /// Fixture: `bearing` loaded with nothing, still, in the plane it lies in.
+        fn resting(bearing: &'a Bearing) -> Self {
+            Self {
+                bearing,
+                load: 0.0,
+                load_elastic: 0.0,
+                long_dir: Vec3::ZERO,
+                lat_dir: Vec3::ZERO,
+                has_plane: true,
+                slip_long: 0.0,
+                slip_lat: 0.0,
+                belt_velocity: Vec3::ZERO,
+                travel_speed: 0.0,
+            }
+        }
+    }
 
     /// Force traces reconstruct the support resultant from total load and mean normal.
     /// FIXTURE: two perpendicular surface patches carrying 2 and 3 N.
@@ -3516,27 +3535,16 @@ mod tests {
     /// enumeration is geometry bookkeeping, not a choice of constitutive plane.
     #[test]
     fn shared_strain_is_independent_of_patch_order() {
-        let patch = |normal, load| ColumnContact {
-            p: Vec3::ZERO,
-            normal,
-            load,
-            load_elastic: load,
-            long_dir: Vec3::X,
-            lat_dir: normal.cross(Vec3::X),
-            has_plane: true,
-            slip_long: 0.0,
-            slip_lat: 0.0,
-            element: 0,
-            belt_velocity: Vec3::ZERO,
-            collider: None,
-            mu: 0.5,
-            shear_length_m: 0.025, // FIXTURE ground shear length.
-            recipient_mobility: 0.0,
-            travel_speed: 0.0,
-            rolling: 0.0,
-            #[cfg(feature = "bitprobe")]
-            probe_index: 0,
-        };
+        // FIXTURE ground shear length.
+        fn patch(bearing: &Bearing, load: f32) -> ColumnContact<'_> {
+            ColumnContact {
+                load,
+                load_elastic: load,
+                long_dir: Vec3::X,
+                lat_dir: bearing.normal.cross(Vec3::X),
+                ..ColumnContact::resting(bearing)
+            }
+        }
         let grip = GripParams {
             side_weight: 1000.0,
             ..rig_params().grip.expect("the rig runs grip")
@@ -3546,7 +3554,8 @@ mod tests {
             [(Vec3::Z, 1.0), (Vec3::Y, 1000.0)],
             [(Vec3::Y, 1000.0), (Vec3::Z, 1.0)],
         ] {
-            let cols = normals.map(|(normal, load)| patch(normal, load));
+            let bearings = normals.map(|(normal, _)| Bearing::fixture(normal, 0.5, 0.025));
+            let cols = [0, 1].map(|i| patch(&bearings[i], normals[i].1));
             let mut elements = GripElements::for_stations(1, 3);
             elements.strain[0] = Vec3::Z * 0.02; // FIXTURE elastic displacement.
             let g = update_grip_elements(&cols, &[], &mut elements, &grip, DT, 3);
@@ -3566,26 +3575,13 @@ mod tests {
     #[test]
     fn a_patch_at_its_whole_budget_has_none_to_spare() {
         let grip = rig_params().grip.expect("the rig runs grip");
+        let bearing = Bearing::fixture(Vec3::Y, 0.5, 1.0);
         let patch = || ColumnContact {
-            p: Vec3::ZERO,
-            normal: Vec3::Y,
             load: grip.side_weight,
             load_elastic: grip.side_weight,
             long_dir: Vec3::Z,
             lat_dir: Vec3::X,
-            has_plane: true,
-            slip_long: 0.0,
-            slip_lat: 0.0,
-            element: 0,
-            belt_velocity: Vec3::ZERO,
-            collider: None,
-            mu: 0.5,
-            shear_length_m: 1.0,
-            recipient_mobility: 0.0,
-            travel_speed: 0.0,
-            rolling: 0.0,
-            #[cfg(feature = "bitprobe")]
-            probe_index: 0,
+            ..ColumnContact::resting(&bearing)
         };
         let slides = |stored: f32| {
             let mut elements = GripElements::for_stations(1, 1);

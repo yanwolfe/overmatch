@@ -5,8 +5,8 @@
 //!
 //! THE PASS ([`plugin`]). Every awake authority tank's belts are read, settled and closed once in
 //! each physics step, inside it:
-//! - **Read**, after the broad phase and before the narrow phase: advances [`Step`]. Each awake
-//!   tank places its stations at its belt phase and reads the terrain field and the solids near it
+//! - **Read** ([`BeltRead`]), after the broad phase and before the narrow phase: advances
+//!   [`Step`]. Each awake tank places its stations at its belt phase and reads the terrain field and the solids near it
 //!   ([`forces::read`]), and writes the rise the faces' hook reads in the same step
 //!   ([`TrackRise`]). A sleeping dynamic body a station bears on is woken, so it is in this step's
 //!   solver when its force is set.
@@ -17,7 +17,10 @@
 //!   cannot return ([`FixedMatter`]), and the opposite on a dynamic support. [`Traction`] holds the
 //!   step's load for the drivetrain, which opens after this set.
 //! - **Close**, after the solver and before Avian's sleep pass: the pass's rest verdict and the
-//!   drivetrain's ([`BeltHold`]) restart the sleep timer of a tank not at rest.
+//!   drivetrain's ([`BeltHold`]) restart the sleep timer of a tank not at rest. Avian's rest test
+//!   reads motion alone; the pass finds a tank at rest only with no sliding grip, only fixed
+//!   supports (a moving one supplies no resting reference), and standing matter that returned all
+//!   it was asked (matter that gives holds nothing at rest).
 //!
 //! Both readings are of one world: nothing integrates between Read and Settle, and the commands
 //! applied between them are wakes (Read's and the faces' hook's), so every collider read is still
@@ -58,6 +61,7 @@ use bevy::utils::Parallel;
 use crate::bitprobe::BitprobeCapture;
 use crate::contact_transfer::ContactTransfers;
 use crate::cost::stages::{Stage, Stages, Work};
+use crate::track::driver;
 use crate::track::side::Side;
 use crate::track::sim::{
     TrackContacts, TrackDrive, TrackGear, TrackGrip, TrackGripEffect, TrackGripElements, TrackRise,
@@ -72,10 +76,30 @@ use stop_contacts::{BeltFace, HardReaction};
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Step(u64);
 
+/// The Read instant (module doc).
+#[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct BeltRead;
+
 /// The Settle instant (module doc). Every force the belts set, and every [`Traction`], is set
 /// inside it.
 #[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct BeltStep;
+
+/// Place [`BeltRead`] and [`BeltStep`] in the physics step (module doc).
+pub(crate) fn configure_instants(app: &mut App) {
+    app.configure_sets(
+        PhysicsSchedule,
+        (
+            BeltRead
+                .after(PhysicsStepSystems::BroadPhase)
+                .before(PhysicsStepSystems::NarrowPhase),
+            BeltStep
+                .in_set(PhysicsStepSystems::Solver)
+                .after(SolverSystems::PrepareJoints)
+                .before(SolverSystems::PrepareContactConstraints),
+        ),
+    );
+}
 
 /// A body's motion at the step's start, world: its centre of mass (m) and its linear (m/s) and
 /// angular (rad/s) velocity.
@@ -84,6 +108,22 @@ pub(crate) struct HullMotion {
     pub(crate) centre: Vec3,
     pub(crate) linear: Vec3,
     pub(crate) angular: Vec3,
+}
+
+impl HullMotion {
+    /// The motion of the body `forces` reads, its centre of mass at `local_centre` in its frame.
+    pub(crate) fn of(forces: &impl ReadRigidBodyForces, local_centre: Vec3) -> Self {
+        Self {
+            centre: forces.position() + forces.rotation() * local_centre,
+            linear: forces.linear_velocity(),
+            angular: forces.angular_velocity(),
+        }
+    }
+
+    /// The body's velocity at world `point` (m/s).
+    pub(crate) fn velocity_at(&self, point: Vec3) -> Vec3 {
+        self.linear + self.angular.cross(point - self.centre)
+    }
 }
 
 /// A force a belt presses standing matter with ([`FixedMatter`]): the structure and its collider,
@@ -97,6 +137,14 @@ pub(crate) struct Ask {
     pub(crate) motion: HullMotion,
     pub(crate) point: Vec3,
     pub(crate) force: Vec3,
+}
+
+impl Ask {
+    /// Hand the belt's body back the share of this ask the matter does not return: the body took
+    /// the whole reaction at Settle and keeps `kept` of it.
+    pub(crate) fn give_back(&self, kept: Kept, forces: &mut impl WriteRigidBodyForces) {
+        forces.apply_force_at_point(self.force * (1.0 - kept.share()), self.point);
+    }
 }
 
 /// The share of an [`Ask`]'s force the matter returns, which the belt's body keeps.
@@ -132,27 +180,18 @@ impl FixedMatter for () {
     }
 }
 
-/// The hull as one pass reads it: its velocity field at the step's start and its explicit
-/// response to the forces the pass sets.
-#[derive(Clone, Copy)]
-pub(crate) struct HullBody {
-    /// The centre of mass's velocity (m/s).
-    pub linear: Vec3,
-    /// rad/s.
-    pub angular: Vec3,
-    pub center_of_mass: Vec3,
-    /// 1/kg, and the world-frame inverse inertia (1/(kg m²)); zero for a hull held still.
-    pub inverse_mass: f32,
-    pub inverse_inertia: Mat3,
+/// The hull as one pass reads it: its motion at the step's start and its explicit response to the
+/// forces the pass sets.
+struct HullBody {
+    motion: HullMotion,
+    /// 1/kg, and the world-frame inverse inertia (1/(kg m²)).
+    inverse_mass: f32,
+    inverse_inertia: Mat3,
     /// The acceleration the world adds to the applied forces (m/s²).
-    pub gravity: Vec3,
+    gravity: Vec3,
 }
 
 impl HullBody {
-    pub(crate) fn velocity_at(&self, point: Vec3) -> Vec3 {
-        self.linear + self.angular.cross(point - self.center_of_mass)
-    }
-
     /// The change over `dt`, under `apps`, of the hull's velocity field as the hull sees it: at
     /// `origin`, and in angular velocity. The hull turning under its own velocity is part of the
     /// frame, so a steady turn reads no change.
@@ -162,20 +201,22 @@ impl HullBody {
         origin: Vec3,
         dt: f32,
     ) -> (Vec3, Vec3) {
+        let HullMotion {
+            centre,
+            linear,
+            angular,
+        } = self.motion;
         let (force, torque) = apps.fold((Vec3::ZERO, Vec3::ZERO), |(f, t), app| {
-            (
-                f + app.force,
-                t + (app.point - self.center_of_mass).cross(app.force),
-            )
+            (f + app.force, t + (app.point - centre).cross(app.force))
         });
         let spin = self.inverse_inertia * torque * dt;
-        let accel = force * self.inverse_mass + self.gravity - self.angular.cross(self.linear);
-        (accel * dt + spin.cross(origin - self.center_of_mass), spin)
+        let accel = force * self.inverse_mass + self.gravity - angular.cross(linear);
+        (accel * dt + spin.cross(origin - centre), spin)
     }
 }
 
 /// What the belts met in one step, for the drivetrain ([`Traction`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct BeltLoad {
     /// The belt speeds the pass read at (m/s, `[left, right]`).
     pub(crate) speed: [f32; 2],
@@ -183,23 +224,15 @@ pub(crate) struct BeltLoad {
     /// the pass sets (N), and that reaction's slope against its own speed (N s/m).
     pub(crate) reaction: [f32; 2],
     pub(crate) slope: [f32; 2],
-    /// The traction the sampled contacts apply to the hull, per side (N, world).
-    pub(crate) pull: [Vec3; 2],
-    /// Their grip budget, both sides ([`SideReport::grip_budget`]).
-    pub(crate) grip_budget: f32,
-    /// Their rolling resistance on the hull, and what they apply past the fade to forward travel,
-    /// both sides (N, world; [`SideReport::rolling_budget`]).
-    pub(crate) rolling: Vec3,
-    pub(crate) rolling_budget: Vec3,
-    /// The solver contacts on each side's belt faces over the step before, `None` where a side
-    /// had none.
-    pub(crate) hard: [Option<HardReaction>; 2],
+    /// The contacts the Driver feels.
+    pub(super) contacts: driver::Contacts,
 }
 
 impl BeltLoad {
-    /// The load of `reports`, read at belt `speed`, on `hull` over `dt`; `origin` is the hull's
-    /// origin, where the reaction's slope against the hull's motion is taken.
-    pub(crate) fn of(
+    /// The load of `reports`, read at belt `speed`, on `hull` over `dt`, with the solver's faces
+    /// `hard` over the step before; `origin` is the hull's origin, where the reaction's slope
+    /// against the hull's motion is taken.
+    fn of(
         reports: &[SideReport; 2],
         speed: [f32; 2],
         hull: &HullBody,
@@ -208,20 +241,23 @@ impl BeltLoad {
         dt: f32,
     ) -> Self {
         let motion = hull.step(reports.iter().flat_map(|r| &r.apps), origin, dt);
-        let contacts = || reports.iter().flat_map(|report| &report.contacts);
         Self {
             speed,
             reaction: reports
                 .each_ref()
                 .map(|r| r.belt_reaction - r.reaction_slope.under(motion)),
             slope: reports.each_ref().map(|r| r.reaction_slope.belt),
-            pull: reports
-                .each_ref()
-                .map(|report| report.contacts.iter().map(|c| c.traction).sum()),
-            grip_budget: reports.iter().map(|report| report.grip_budget).sum(),
-            rolling: contacts().map(|c| c.rolling_force).sum(),
-            rolling_budget: reports.iter().map(|report| report.rolling_budget).sum(),
-            hard,
+            contacts: driver::Contacts {
+                soft: reports
+                    .each_ref()
+                    .map(|report| report.contacts.iter().map(|c| c.traction).sum()),
+                grip: reports.iter().map(|report| report.grip_budget).sum(),
+                rolling: (reports.iter().flat_map(|report| &report.contacts))
+                    .map(|c| c.rolling_force)
+                    .sum(),
+                rolling_budget: reports.iter().map(|report| report.rolling_budget).sum(),
+                hard,
+            },
         }
     }
 
@@ -285,6 +321,40 @@ impl BeltHold {
 #[derive(Component, Default)]
 pub(crate) struct Pass(Phase);
 
+impl Pass {
+    /// Standing matter under the belts returned less than it was asked: the tank is not at rest.
+    fn gave_way(&mut self) {
+        match &mut self.0 {
+            Phase::Settled { rest, .. } => *rest = false,
+            _ => panic!("standing matter answers a settled pass"),
+        }
+    }
+
+    /// Open the pass of `step` on `sides`, read against `solids`, and write the rise the faces'
+    /// hook reads.
+    fn open(
+        &mut self,
+        rise: &mut TrackRise,
+        step: Step,
+        sides: [SideReading; 2],
+        solids: &Arc<RubbleBodies<'static>>,
+    ) {
+        assert!(
+            matches!(self.0, Phase::Idle),
+            "Close ends every pass in the step it was read in"
+        );
+        for (links, reading) in rise.0.iter_mut().zip(&sides) {
+            links.clear();
+            links.extend_from_slice(reading.rise());
+        }
+        self.0 = Phase::Read {
+            step,
+            sides: Box::new(sides),
+            solids: solids.clone(),
+        };
+    }
+}
+
 #[derive(Default)]
 enum Phase {
     #[default]
@@ -295,7 +365,7 @@ enum Phase {
         sides: Box<[SideReading; 2]>,
         solids: Arc<RubbleBodies<'static>>,
     },
-    /// Settled; `rest` is the contact's verdict: no sliding grip and only fixed supports.
+    /// Settled; `rest` is the pass's verdict (module doc).
     Settled { step: Step, rest: bool },
 }
 
@@ -397,6 +467,7 @@ pub(crate) struct Ground<'w, 's> {
     gear: Option<Res<'w, TrackGear>>,
     field: Option<Res<'w, TrackField>>,
     rubble: RubbleQuery<'w, 's>,
+    sleeping: Query<'w, 's, (), With<Sleeping>>,
     stages: Option<Res<'w, Stages>>,
 }
 
@@ -408,14 +479,37 @@ struct Source {
     grip: TrackGrip,
 }
 
+impl Source {
+    fn of(
+        tank: Entity,
+        position: &Position,
+        rotation: &Rotation,
+        drive: &TrackDrive,
+        grip: &TrackGrip,
+    ) -> Self {
+        Self {
+            tank,
+            affine: Affine3A::from_rotation_translation(rotation.0, position.0),
+            drive: *drive,
+            grip: *grip,
+        }
+    }
+}
+
+/// One source's sides as read, and the sleeping dynamic bodies they bear on.
+struct Reading {
+    sides: [SideReading; 2],
+    asleep: Vec<Entity>,
+}
+
 impl Ground<'_, '_> {
     /// Read every source against one snapshot of the solids near them, read through `bodies`.
-    /// Returns each source's sides, in source order, and the snapshot.
+    /// Returns each source's reading, in source order, and the snapshot.
     fn read<D: QueryData<ReadOnly = PieceReadData>, F: bevy::ecs::query::QueryFilter>(
         &self,
         sources: &[Source],
         bodies: &Query<D, F>,
-    ) -> (Vec<[SideReading; 2]>, Arc<RubbleBodies<'static>>) {
+    ) -> (Vec<Reading>, Arc<RubbleBodies<'static>>) {
         let gear = self
             .gear
             .as_deref()
@@ -453,7 +547,7 @@ impl Ground<'_, '_> {
             (chunk.iter())
                 .map(|&(source, near)| {
                     let pieces = solids.for_source(source.tank, near);
-                    Side::ALL.map(|side| {
+                    let sides = Side::ALL.map(|side| {
                         let si = side.index();
                         let state = SideState {
                             speed: source.drive.sides[si].speed,
@@ -468,7 +562,12 @@ impl Ground<'_, '_> {
                             oracle,
                             &pieces,
                         )
-                    })
+                    });
+                    let asleep = (sides.iter().flat_map(SideReading::colliders))
+                        .filter_map(|collider| solids.moving_body(collider))
+                        .filter(|&body| self.sleeping.contains(body))
+                        .collect();
+                    Reading { sides, asleep }
                 })
                 .collect::<Vec<_>>()
         }))
@@ -479,87 +578,56 @@ impl Ground<'_, '_> {
     }
 }
 
-/// Read (module doc): every awake dynamic tank, in parallel by tank. A sleeping dynamic body a
-/// station bears on is woken, in ascending order, so it is in this step's solver.
-#[expect(
-    clippy::type_complexity,
-    reason = "one tank's pose and belt state, read, and the rise and pass it writes"
-)]
+/// One tank as Read reads it and opens its pass.
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub(crate) struct Opening {
+    position: &'static Position,
+    rotation: &'static Rotation,
+    drive: &'static TrackDrive,
+    grip: &'static TrackGrip,
+    rise: &'static mut TrackRise,
+    pass: &'static mut Pass,
+}
+
+/// Read (module doc), in parallel by tank; the sleeping supports are woken in ascending order.
 pub(crate) fn read(
     mut step: ResMut<Step>,
     ground: Ground,
     bodies: Query<PieceReadData>,
-    sleeping: Query<(), With<Sleeping>>,
-    mut tanks: Query<
-        (
-            Entity,
-            &Position,
-            &Rotation,
-            &RigidBody,
-            &TrackDrive,
-            &TrackGrip,
-            &mut TrackRise,
-            &mut Pass,
-        ),
-        (With<TrackGripElements>, Without<Sleeping>),
-    >,
+    carriers: Query<(Entity, &RigidBody), (With<TrackGripElements>, Without<Sleeping>)>,
+    mut tanks: Query<Opening>,
     mut commands: Commands,
 ) {
     let _stage = Stages::start(ground.stages.as_deref(), Stage::BeltRead);
     step.0 += 1;
-    let sources: Vec<Source> = tanks
-        .iter()
-        .filter(|(_, _, _, body, ..)| body.is_dynamic())
-        .map(|(tank, position, rotation, _, drive, grip, ..)| Source {
-            tank,
-            affine: Affine3A::from_rotation_translation(rotation.0, position.0),
-            drive: *drive,
-            grip: *grip,
+    let sources: Vec<Source> = (carriers.iter())
+        .filter(|(_, body)| body.is_dynamic())
+        .map(|(tank, _)| {
+            let held = tanks
+                .get(tank)
+                .expect("a dynamic belt carrier carries its spawn-built belt state and pose");
+            Source::of(tank, held.position, held.rotation, held.drive, held.grip)
         })
         .collect();
     if sources.is_empty() {
         return; // No awake authority tank.
     }
     let (readings, solids) = ground.read(&sources, &bodies);
-    let mut wakes: Vec<Entity> = readings
-        .iter()
-        .flatten()
-        .flat_map(SideReading::colliders)
-        .filter_map(|collider| solids.moving_body(collider))
-        .filter(|&body| sleeping.contains(body))
+    let mut wakes: Vec<Entity> = (readings.iter())
+        .flat_map(|reading| reading.asleep.iter().copied())
         .collect();
     wakes.sort_unstable();
     wakes.dedup();
     for body in wakes {
         commands.entity(body).remove::<Sleeping>();
     }
-    let mut readings: BTreeMap<Entity, [SideReading; 2]> = sources
-        .iter()
-        .map(|source| source.tank)
-        .zip(readings)
-        .collect();
     let step = *step;
-    for (tank, .., mut rise, mut pass) in &mut tanks {
-        let Some(sides) = readings.remove(&tank) else {
-            continue; // A replica: its authority reads it.
-        };
-        write_rise(&mut rise, &sides);
-        assert!(
-            matches!(pass.0, Phase::Idle),
-            "Close ends every pass in the step it was read in"
-        );
-        pass.0 = Phase::Read {
-            step,
-            sides: Box::new(sides),
-            solids: solids.clone(),
-        };
-    }
-}
-
-fn write_rise(rise: &mut TrackRise, sides: &[SideReading; 2]) {
-    for (links, reading) in rise.0.iter_mut().zip(sides) {
-        links.clear();
-        links.extend_from_slice(reading.rise());
+    for (source, reading) in sources.iter().zip(readings) {
+        let mut tank = tanks
+            .get_mut(source.tank)
+            .expect("a source was read from this query");
+        tank.pass.open(&mut tank.rise, step, reading.sides, &solids);
     }
 }
 
@@ -607,28 +675,20 @@ struct Shared<'a, 'w, 's> {
     probe: Option<(Entity, OnceLock<BitprobeCapture>)>,
 }
 
-/// The solver's contact readings and the faces they name.
-#[derive(SystemParam)]
-pub(crate) struct Solved<'w, 's> {
-    transfers: Res<'w, ContactTransfers>,
-    faces: Query<'w, 's, (&'static BeltFace, &'static ColliderOf)>,
-}
-
-/// Settle (module doc), with standing matter `M`. Tanks settle in parallel, each setting its own
-/// hull's forces; then, in ascending tank order, standing matter is asked once and each tank's
-/// give-back is set, the opposite force goes on each dynamic support, and the support index is
-/// written.
+/// Settle (module doc), with standing matter `M`: tanks settle in parallel, each setting its own
+/// hull's forces, then [`commit`].
 #[expect(
     clippy::too_many_arguments,
-    reason = "the step's clock, the world read late, the solver's readings, every body's forces, \
-              standing matter and the support index"
+    reason = "the step's clock, the world read late, the solver's readings and the faces they \
+              name, every body's forces, standing matter and the support index"
 )]
 pub(crate) fn settle<M: SystemParam + 'static>(
     step: Res<Step>,
     time: Res<Time>,
     gravity: Res<Gravity>,
     ground: Ground,
-    solved: Solved,
+    transfers: Res<ContactTransfers>,
+    faces: Query<(&'static BeltFace, &'static ColliderOf)>,
     mut bodies: ParamSet<(Query<PieceData>, Query<Belted>)>,
     mut matter: StaticSystemParam<M>,
     mut supports: ResMut<Supports>,
@@ -643,14 +703,14 @@ pub(crate) fn settle<M: SystemParam + 'static>(
     }
     let step = *step;
     read_late(step, &ground, &mut bodies);
-    let hard = stop_contacts::by_owner(&solved.transfers, &solved.faces);
+    let hard = stop_contacts::by_owner(&transfers, &faces);
     let shared = Shared {
         step,
         dt: time.delta_secs(),
         gravity: gravity.0,
         hard: &hard,
-        hard_dt: solved.transfers.dt(),
-        faces: &solved.faces,
+        hard_dt: transfers.dt(),
+        faces: &faces,
         #[cfg(feature = "bitprobe")]
         probe: capture.as_ref().and_then(|_| {
             (bodies.p1().iter())
@@ -662,7 +722,12 @@ pub(crate) fn settle<M: SystemParam + 'static>(
     };
     let mut settled: Parallel<Vec<(Entity, Settled)>> = Parallel::default();
     bodies.p1().par_iter_mut().for_each(|mut tank| {
-        let Phase::Read { .. } = tank.pass.0 else {
+        let Phase::Read {
+            step,
+            sides,
+            solids,
+        } = std::mem::take(&mut tank.pass.0)
+        else {
             assert!(
                 !(tank.body.is_dynamic() && tank.in_solver),
                 "a dynamic tank in the solver at Settle was read in this step"
@@ -670,7 +735,8 @@ pub(crate) fn settle<M: SystemParam + 'static>(
             return; // Asleep, or a replica.
         };
         assert!(tank.in_solver, "a tank read in a step is in its solver");
-        let outcome = settle_tank(&mut tank, &shared);
+        assert_eq!(step, shared.step, "Close ends every pass in its own step");
+        let outcome = settle_tank(&mut tank, *sides, &solids, &shared);
         settled.scope(|all| all.push((tank.entity, outcome)));
     });
     let mut all = Vec::new();
@@ -679,15 +745,16 @@ pub(crate) fn settle<M: SystemParam + 'static>(
     commit(&all, &mut matter, &mut bodies, &mut supports);
     #[cfg(feature = "bitprobe")]
     if let Some(capture) = capture.as_deref_mut()
-        && let Some((_, probe)) = shared.probe
+        && let Some((tank, probe)) = shared.probe
     {
         *capture = BitprobeCapture {
             tanks_seen: all.len() as u32,
+            tank: Some(tank),
             ..probe
                 .into_inner()
                 .expect("the probe's tank was read in this step, so it settled")
         };
-    }
+    } // Otherwise no tank was read this step, and the capture stays clear.
 }
 
 /// The late read (module doc): every dynamic tank in the solver whose pass Read did not open.
@@ -700,57 +767,51 @@ fn read_late(
         .filter(|tank| {
             tank.body.is_dynamic() && tank.in_solver && matches!(tank.pass.0, Phase::Idle)
         })
-        .map(|tank| Source {
-            tank: tank.entity,
-            affine: Affine3A::from_rotation_translation(tank.rotation.0, tank.position.0),
-            drive: *tank.drive,
-            grip: *tank.grip,
+        .map(|tank| {
+            Source::of(
+                tank.entity,
+                tank.position,
+                tank.rotation,
+                tank.drive,
+                tank.grip,
+            )
         })
         .collect();
     if sources.is_empty() {
         return; // Every tank in the solver was read at Read.
     }
+    // Its sleeping supports wake through the commit's force (`commit`).
     let (readings, solids) = ground.read(&sources, &bodies.p0());
     let mut tanks = bodies.p1();
-    for (source, sides) in sources.iter().zip(readings) {
+    for (source, reading) in sources.iter().zip(readings) {
         let mut tank = tanks
             .get_mut(source.tank)
             .expect("a late source was read from this query");
-        write_rise(&mut tank.rise, &sides);
-        tank.pass.0 = Phase::Read {
-            step,
-            sides: Box::new(sides),
-            solids: solids.clone(),
-        };
+        tank.pass.open(&mut tank.rise, step, reading.sides, &solids);
     }
 }
 
-/// Settle one tank: load its reading against its hull, set its hull's forces, and write its grip,
-/// telemetry, verdict and [`Traction`]. Returns what the shared commit sets.
-fn settle_tank(tank: &mut BeltedItem, shared: &Shared) -> Settled {
-    let Phase::Read {
-        step,
-        sides,
-        solids,
-    } = std::mem::take(&mut tank.pass.0)
-    else {
-        unreachable!("the caller settles only a read pass");
-    };
-    assert_eq!(step, shared.step, "Close ends every pass in its own step");
-    let (position, rotation) = (tank.position.0, tank.rotation.0);
-    let center_of_mass = position + rotation * tank.center_of_mass.0;
+/// Settle one tank: load its `sides`, read against `solids`, against its hull, set its hull's
+/// forces, and write its grip, telemetry, verdict and [`Traction`]. Returns what the shared commit
+/// sets.
+fn settle_tank(
+    tank: &mut BeltedItem,
+    sides: [SideReading; 2],
+    solids: &RubbleBodies,
+    shared: &Shared,
+) -> Settled {
+    let step = shared.step;
+    let rotation = tank.rotation.0;
     // avian3d 0.8 dynamics/integrator/mod.rs: the increments are inverse mass times force plus
     // gravity, and the rotated inverse inertia times torque. A tank locks no axis and carries no
     // damping; the solver's gyroscopic term is left out.
     let hull = HullBody {
-        linear: tank.forces.linear_velocity(),
-        angular: tank.forces.angular_velocity(),
-        center_of_mass,
+        motion: HullMotion::of(&tank.forces, tank.center_of_mass.0),
         inverse_mass: tank.mass.inverse(),
         inverse_inertia: tank.inertia.rotated(rotation).inverse().to_mat3(),
         gravity: shared.gravity,
     };
-    let [left, right] = *sides;
+    let [left, right] = sides;
     let elements = &mut tank.elements.sides;
     #[cfg_attr(
         not(feature = "bitprobe"),
@@ -760,8 +821,8 @@ fn settle_tank(tank: &mut BeltedItem, shared: &Shared) -> Settled {
         )
     )]
     let mut reports = [
-        left.settle(shared.dt, |p| hull.velocity_at(p), &mut elements[0]),
-        right.settle(shared.dt, |p| hull.velocity_at(p), &mut elements[1]),
+        left.settle(shared.dt, |p| hull.motion.velocity_at(p), &mut elements[0]),
+        right.settle(shared.dt, |p| hull.motion.velocity_at(p), &mut elements[1]),
     ];
     for (si, report) in reports.iter().enumerate() {
         tank.grip.sides[si] = [report.state.grip.x, report.state.grip.y];
@@ -790,31 +851,22 @@ fn settle_tank(tank: &mut BeltedItem, shared: &Shared) -> Settled {
         shared.faces,
     );
     let speed = tank.drive.sides.map(|side| side.speed);
-    let origin = position;
     tank.traction.0 = Some((
         step,
-        BeltLoad::of(&reports, speed, &hull, origin, hard, shared.dt),
+        BeltLoad::of(&reports, speed, &hull, tank.position.0, hard, shared.dt),
     ));
-    // Avian's rest test reads motion alone. The contact finds the tank at rest only with no
-    // sliding grip and fixed supports; the drivetrain's verdict joins it at Close. A moving
-    // support supplies no resting reference.
     let grips = reports.iter().any(|report| report.grip_budget > 0.0);
     let grip_slides = grips && !reports.iter().any(|report| report.grip_reserve);
     let contacts = || reports.iter().flat_map(|report| &report.contacts);
     let rest =
         !grip_slides && contacts().all(|contact| contact.collider.is_none_or(|c| solids.fixed(c)));
     tank.pass.0 = Phase::Settled { step, rest };
-    let motion = HullMotion {
-        centre: center_of_mass,
-        linear: hull.linear,
-        angular: hull.angular,
-    };
     let mut colliders: Vec<Entity> = contacts().filter_map(|contact| contact.collider).collect();
     colliders.sort_unstable();
     colliders.dedup();
     let outcome = Settled {
-        asks: solids.asks(tank.entity, motion, contacts()),
-        pushes: rubble::reactions(&solids, contacts()),
+        asks: solids.asks(tank.entity, hull.motion, contacts()),
+        pushes: rubble::reactions(solids, contacts()),
         colliders,
     };
     let mut effect = TrackGripEffect {
@@ -828,7 +880,7 @@ fn settle_tank(tank: &mut BeltedItem, shared: &Shared) -> Settled {
             effect.rolling_force += contact.rolling_force;
             effect.traction_capacity_n += contact.mu * contact.load_elastic;
             effect.tangential_torque +=
-                (contact.point - center_of_mass).cross(contact.tangential_force());
+                (contact.point - hull.motion.centre).cross(contact.tangential_force());
         }
         // Left then right, each in emission order. The pass's verdict alone restarts the rest
         // timer (Close), so a force leaves it alone, as a solver contact does.
@@ -848,8 +900,8 @@ fn settle_tank(tank: &mut BeltedItem, shared: &Shared) -> Settled {
 }
 
 /// The shared commit, in ascending tank order: standing matter is asked once, each tank keeps
-/// what it returns, each dynamic support takes the opposite force, and the support index is
-/// written.
+/// what it returns and is not at rest where it returned less, each dynamic support takes the
+/// opposite force, and the support index is written.
 fn commit<M: SystemParam + 'static>(
     settled: &[(Entity, Settled)],
     matter: &mut StaticSystemParam<M>,
@@ -868,15 +920,13 @@ fn commit<M: SystemParam + 'static>(
         "standing matter answers every ask once"
     );
     let mut tanks = bodies.p1();
-    for (ask, kept) in asks.iter().zip(&kept) {
+    for (ask, kept) in asks.iter().zip(kept) {
         if kept.share() < 1.0 {
             let mut tank = tanks
                 .get_mut(ask.body)
                 .expect("an ask's body is a settled tank");
-            // The belt keeps what the matter returns; the rest it never had. The waking call
-            // restarts the rest timer: matter that gives holds nothing at rest.
-            tank.forces
-                .apply_force_at_point(ask.force * (1.0 - kept.share()), ask.point);
+            tank.pass.gave_way();
+            ask.give_back(kept, &mut tank.forces.non_waking());
         }
     }
     let mut pieces = bodies.p0();
@@ -894,8 +944,8 @@ fn commit<M: SystemParam + 'static>(
     }
 }
 
-/// Close (module doc): a settled tank's verdict, the contact's and the drivetrain's together,
-/// restarts its sleep timer when it is not at rest.
+/// Close (module doc). Serial: per tank, one match and at most one store, so the loop holds no
+/// evaluation another worker could take; a parallel dispatch is unpriced against it.
 #[expect(
     clippy::type_complexity,
     reason = "one tank's pass, the drivetrain's verdict and the sleep timer it restarts"
@@ -916,8 +966,8 @@ pub(crate) fn close(
 ) {
     let _stage = Stages::start(stages.as_deref(), Stage::BeltClose);
     let step = *step;
-    tanks.par_iter_mut().for_each(
-        |(body, in_solver, mut pass, hold, timer)| match std::mem::take(&mut pass.0) {
+    for (body, in_solver, mut pass, hold, timer) in &mut tanks {
+        match std::mem::take(&mut pass.0) {
             Phase::Settled { step: at, rest } => {
                 assert_eq!(at, step, "Close ends every pass in its own step");
                 if !(rest && hold.of(step)) {
@@ -931,8 +981,8 @@ pub(crate) fn close(
                 !(body.is_dynamic() && in_solver),
                 "a dynamic tank in the solver at Close had its pass in that step"
             ),
-        },
-    );
+        }
+    }
 }
 
 /// The pass reads spatial queries inside the step, which an in-place tree optimization leaves
@@ -958,21 +1008,14 @@ where
         "the belts' pass is mounted once per app"
     );
     mount_rest(app);
+    configure_instants(app);
     app.add_plugins((world_contact::plugin, soft_run::plugin))
         .init_resource::<Step>()
         .add_systems(Startup, refuse_in_place_tree)
-        .configure_sets(
-            PhysicsSchedule,
-            BeltStep
-                .in_set(PhysicsStepSystems::Solver)
-                .after(SolverSystems::PrepareJoints)
-                .before(SolverSystems::PrepareContactConstraints),
-        )
         .add_systems(
             PhysicsSchedule,
             (
-                read.after(PhysicsStepSystems::BroadPhase)
-                    .before(PhysicsStepSystems::NarrowPhase),
+                read.in_set(BeltRead),
                 settle::<M>.in_set(BeltStep),
                 close
                     .after(PhysicsStepSystems::Solver)

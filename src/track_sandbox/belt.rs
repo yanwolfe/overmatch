@@ -42,26 +42,9 @@ use crate::track::wheels::{
 };
 use crate::track::wrap;
 
-/// The sandbox's terrain resource: the track core's [`BlockField`](crate::track::oracle::BlockField), probed at [`contact_probe`]
-/// reach by every call site.
+/// The sandbox's terrain resource: the track core's [`BlockField`](crate::track::oracle::BlockField), probed at
+/// [`PROBE_REACH`](crate::track::contact::forces::PROBE_REACH) by every call site.
 pub(super) use crate::track::terrain::TrackField as TerrainField;
-
-/// Each side's **total** belt travel (m) along the reference loop — the readers' copy of the hull's
-/// `TrackDrive` phase the drivetrain commits each step, which the pass reads
-/// ([`crate::track::contact::forces::SideState::phase`]). `f64` exactly like the shared
-/// core (and the game's `TrackDrive`): unbounded travel accumulates past f32 ULP within
-/// minutes. Kept unwrapped: consumers wrap mod the link pitch for the sampling offset.
-#[derive(Resource, Default)]
-pub(super) struct BeltPhase(PerSide<f64>);
-
-impl BeltPhase {
-    pub(super) fn get(&self, side: Side) -> f64 {
-        *self.0.get(side)
-    }
-    fn set(&mut self, side: Side, phase: f64) {
-        *self.0.get_mut(side) = phase;
-    }
-}
 
 /// The belt as the physics sees it: the MATERIAL loop's length and its link count. Both come
 /// straight off [`RigGeom`] — `pitch × link_count` and `link_count` — because the loop is a real
@@ -168,7 +151,7 @@ fn open_drivetrain(
         &mut trans_state.1,
         load,
         velocity.0,
-        affine.transform_vector3(Vec3::NEG_Z),
+        rotation.0 * Vec3::NEG_Z,
         mass.value(),
         dt,
     );
@@ -263,7 +246,6 @@ fn commit_drivetrain(
     mut pending: ResMut<PendingDrivetrain>,
     mut state: ResMut<TransState>,
     mut telemetry: ResMut<TransTelemetry>,
-    (mut belt, mut phase): (ResMut<BeltSpeed>, ResMut<BeltPhase>),
     mut dynamics: ResMut<SideDynamics>,
     mut hull: Query<
         (
@@ -285,17 +267,10 @@ fn commit_drivetrain(
     let (mut motion, mut hold) = hull
         .single_mut()
         .expect("the built sandbox has exactly one hull");
-    hold.write(
-        *step,
-        !crate::track::sim::demand(raw.0, &motion)
-            && report.held == [true; 2]
-            && !report.brakes_slide,
-    );
+    hold.write(*step, crate::track::sim::held(raw.0, &motion, &report));
     telemetry.0 = Some(report);
     for side in Side::ALL {
         let i = side.index();
-        belt.set(side, tick.state.speeds[i]);
-        phase.set(side, tick.state.phases[i]);
         *dynamics.engine.get_mut(side) = report.forces[i];
         motion.sides[i] = crate::track::sim::TrackDriveSide {
             speed: tick.state.speeds[i],
@@ -347,7 +322,7 @@ pub(super) fn articulate_wheels_field(
             max_lift: suspension.0.bump_stop,
             max_droop: geom.side_droop_travel(wheel.side, &suspension.0).effective,
             lateral_spans: &tread.0.spans,
-            probe_reach: contact_probe(),
+            probe_reach: crate::track::contact::forces::PROBE_REACH,
         };
         let params = &params;
         let target = wheel_lift_target(oracle, &affine, down, susp.pivot_local, params);
@@ -424,11 +399,10 @@ pub(super) struct ViewPerf {
     reason = "the sandbox's track view: hull, wheels, field, belt state, wrap memory, perf and the rig"
 )]
 pub(super) fn conform_belts_field(
-    hull: Query<&GlobalTransform, With<Hull>>,
+    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive), With<Hull>>,
     wheels: Query<(&RigWheel, &Suspension, &super::RoadTread)>,
     field: Res<TerrainField>,
     pin_belt: Res<PinBelt>,
-    phase: Res<BeltPhase>,
     time: Res<Time>,
     mut memory: ResMut<WrapMemory>,
     mut belts: ResMut<ConformedBelts>,
@@ -439,10 +413,10 @@ pub(super) fn conform_belts_field(
     mut perf: Local<(f64, u64)>,
 ) {
     let t_perf = std::time::Instant::now();
-    let affine = hull
+    let (transform, drive) = hull
         .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush")
-        .affine();
+        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let affine = transform.affine();
     // Articulated pin-line circles per side, front→rear: the hull-fixed sprocket + idler from the
     // rig's `rest` list, the road wheels at their pin radius lifted by the cosmetic suspension travel.
     let circles: [Vec<(Vec2, f32)>; 2] = Side::ALL.map(|side| {
@@ -470,14 +444,14 @@ pub(super) fn conform_belts_field(
         count: pin_belt.count,
         pitch: geom.pitch,
         face_offset: geom.model.pin_to_outer,
-        probe_reach: contact_probe(),
+        probe_reach: crate::track::contact::forces::PROBE_REACH,
         // The sandbox draws the `-` reference layer, so it asks the wrap to build it.
         reference: true,
         sides: Side::ALL.map(|side| wrap::WrapSideInput {
             circles: &circles[side.index()],
             plane_x: geom.side_plane_x(side),
             lateral_stations: geom.grip_stations(side),
-            phase: phase.get(side),
+            phase: drive.sides[side.index()].phase,
         }),
     };
     let oracle = field
@@ -529,8 +503,7 @@ pub(super) fn conform_belts_field(
 pub(super) fn draw_sample_points(
     mut gizmos: Gizmos,
     viz: Res<VizLayers>,
-    hull: Query<&GlobalTransform, With<Hull>>,
-    phase: Res<BeltPhase>,
+    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive), With<Hull>>,
     field: Res<TerrainField>,
     geom: Res<RigGeom>,
     gear: Res<TrackGear>,
@@ -538,10 +511,10 @@ pub(super) fn draw_sample_points(
     if !viz.casts {
         return;
     }
-    let affine = hull
+    let (transform, drive) = hull
         .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush")
-        .affine();
+        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let affine = transform.affine();
     let oracle = field
         .field
         .as_ref()
@@ -553,7 +526,7 @@ pub(super) fn draw_sample_points(
         let input = gear.side_input(side);
         let pitch = polyline_len(input.loop_pts) / input.count as f32;
         // Resample offset from the canonical decomposition (wrap count unused here).
-        let (_, offset) = phase_decompose(phase.get(side), pitch);
+        let (_, offset) = phase_decompose(drive.sides[side.index()].phase, pitch);
         let stations = resample_loop(input.loop_pts, pitch, offset, input.count);
         let n = stations.len();
         for i in 0..n {

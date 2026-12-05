@@ -70,8 +70,8 @@ mod panel;
 use data::scene;
 
 use belt::{
-    BeltPhase, PinBelt, RigTransmission, TerrainField, ViewPerf, WrapMemory,
-    articulate_wheels_field, conform_belts_field, draw_sample_points,
+    PinBelt, RigTransmission, TerrainField, ViewPerf, WrapMemory, articulate_wheels_field,
+    conform_belts_field, draw_sample_points,
 };
 use derive::SuspensionParams;
 use mesh_layers::{MeshState, VolumeState};
@@ -120,11 +120,6 @@ pub(super) fn slope_pad_pose() -> (Vec3, Quat) {
 // Station spacing is `geom.pitch`; material length is `geom.belt_len()` = pitch × link_count.
 // Per-metre coefficients keep total force independent of sampling resolution. Slack is the
 // authored loop minus taut perimeter (`RigGeom::window`), not an extra budget.
-/// Downward ray length used to find ground just beneath each station (m); also the sink at which
-/// support saturates.
-fn contact_probe() -> f32 {
-    scene().contact_probe_m.0
-}
 
 // Vehicle data supplies the drivetrain envelope; `track::contact::forces` derives wheelspin, skid,
 // engine braking, hill hold and top speed from belt/ground slip. Friction is the material pair.
@@ -249,8 +244,6 @@ pub fn plugin(app: &mut App) {
         .init_resource::<ResetSpot>()
         .init_resource::<RawDriveInput>()
         .init_resource::<ShapedDrive>()
-        .init_resource::<BeltSpeed>()
-        .init_resource::<BeltPhase>()
         .init_resource::<ConformedBelts>()
         .init_resource::<VizLayers>()
         .init_resource::<TautReference>()
@@ -643,21 +636,6 @@ struct RawDriveInput(crate::track::drive::DriveAxes);
 /// frame-rate-independent shaping is half of what makes harness runs bit-repeatable).
 #[derive(Resource, Default)]
 struct ShapedDrive(crate::track::drive::DriveAxes);
-
-/// Per-track belt surface speed (m/s, + = drives the tank forward), the readers' copy of the hull's
-/// `TrackDrive` speed the drivetrain commits. Positive when the track is laying ground backward
-/// under the hull.
-#[derive(Resource, Default)]
-struct BeltSpeed(PerSide<f32>);
-
-impl BeltSpeed {
-    fn get(&self, side: Side) -> f32 {
-        *self.0.get(side)
-    }
-    fn set(&mut self, side: Side, value: f32) {
-        *self.0.get_mut(side) = value;
-    }
-}
 
 /// `Esc` toggles cursor capture and pauses Avian dynamics for inspection/screenshots. [`read_drive_input`] clears raw
 /// input while the cursor is free; [`cursor_locked`] gates flying.
@@ -1236,7 +1214,6 @@ fn refresh_track_colliders(
 /// `reset_rig` under Bevy's 16-param ceiling.
 #[derive(bevy::ecs::system::SystemParam)]
 struct BeltState<'w, 's> {
-    phase: ResMut<'w, BeltPhase>,
     dynamics: ResMut<'w, SideDynamics>,
     hull: Query<
         'w,
@@ -1257,7 +1234,6 @@ impl BeltState<'_, '_> {
     /// Keep speed, drive command, transmission gear and hull pose: they are not loop-indexed,
     /// and a count tweak must not stop a rolling tank. [`reset_rig`] clears them for a teleport.
     fn reseat(&mut self) {
-        *self.phase = BeltPhase::default();
         // Stale contacts/dynamics display the pre-teleport tick, and
         // stale bristle strain is shear the pads never took.
         *self.dynamics = SideDynamics::default();
@@ -1301,7 +1277,6 @@ fn reset_rig(
     mut requested: ResMut<ResetRequested>,
     mut hull: Query<(&mut Transform, &mut LinearVelocity, &mut AngularVelocity), With<Hull>>,
     mut spot: ResMut<ResetSpot>,
-    mut belt: ResMut<BeltSpeed>,
     mut belt_state: BeltState,
     mut raw: ResMut<RawDriveInput>,
     mut shaped: ResMut<ShapedDrive>,
@@ -1325,7 +1300,6 @@ fn reset_rig(
     *transform = Transform::from_xyz(x, geom.hull_rest_y, z);
     lin.0 = Vec3::ZERO;
     ang.0 = Vec3::ZERO;
-    *belt = BeltSpeed::default();
     belt_state.stop();
     // A reset is a fresh at-rest rig: stale command state would re-thrust it immediately.
     raw.0 = crate::track::drive::DriveAxes::default();
@@ -1483,8 +1457,15 @@ fn apply_rig_counts(
 /// [`derive::link_count`] and model mass feed both displays.
 fn log_state(
     keys: Res<ButtonInput<KeyCode>>,
-    hull: Query<(&Transform, &LinearVelocity, &TrackContacts), With<Hull>>,
-    belt: Res<BeltSpeed>,
+    hull: Query<
+        (
+            &Transform,
+            &LinearVelocity,
+            &TrackContacts,
+            &crate::track::sim::TrackDrive,
+        ),
+        With<Hull>,
+    >,
     rig: Res<RigSpec>,
     geom: Res<RigGeom>,
     suspension: Res<RigSuspension>,
@@ -1492,7 +1473,7 @@ fn log_state(
     if !keys.just_pressed(KeyCode::KeyL) {
         return;
     }
-    let (transform, lin, contacts) = hull
+    let (transform, lin, contacts, drive) = hull
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     let count = all_contacts(contacts).count();
@@ -1505,8 +1486,8 @@ fn log_state(
         "hull y = {:.3} m | stations = {count} | support = {:.0}% of weight | belt L/R = {:.1}/{:.1} m/s | tank = {:.1} m/s",
         transform.translation.y,
         100.0 * total / weight,
-        belt.get(Side::Left),
-        belt.get(Side::Right),
+        drive.sides[Side::Left.index()].speed,
+        drive.sides[Side::Right.index()].speed,
         speed,
     );
     info!(
