@@ -5,7 +5,8 @@
 //! `.agents/PRODUCT.md` and ADR-0024 for the current product topology.
 
 use avian3d::prelude::{
-    PhysicsLayer, PhysicsPlugins, RigidBody, RotationInterpolation, TranslationInterpolation,
+    CollisionHooks, PhysicsLayer, PhysicsPlugins, RigidBody, RotationInterpolation,
+    TranslationInterpolation,
 };
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -911,8 +912,18 @@ impl Plugin for NetClientPlugin {
 /// each fixed step/frame, re-propagating hierarchies and re-extracting hidden meshes
 /// (`.agents/scratch/perf-2026-10-29/bookkeeping-diagnosis.md`).
 pub(crate) fn offline_physics() -> bevy::app::PluginGroupBuilder {
+    offline_physics_with_hooks::<track::contact::stop_contacts::WorldContacts<'static, 'static>>()
+}
+
+/// [`offline_physics`] with `H` as its collision hooks, Avian taking one set: the shipped
+/// composition for a test whose own hooks stand in for the game's.
+pub(crate) fn offline_physics_with_hooks<H: CollisionHooks + 'static>()
+-> bevy::app::PluginGroupBuilder
+where
+    for<'w, 's> bevy::ecs::system::SystemParamItem<'w, 's, H>: CollisionHooks,
+{
     PhysicsPlugins::default()
-        .with_collision_hooks::<track::contact::stop_contacts::WorldContacts<'static, 'static>>()
+        .with_collision_hooks::<H>()
         .build()
         .add(net::physics::extensions)
 }

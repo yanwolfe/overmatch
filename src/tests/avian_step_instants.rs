@@ -196,20 +196,15 @@ impl CollisionHooks for QuietHook {
     }
 }
 
-/// `crate::offline_physics` with `H` in place of the game's hooks (Avian takes one set), the cube
-/// resting on the slab and watched, and a still kinematic sphere sunk into the cube's side, clear
-/// of the slab, whose pair `H` is asked about; stepped until the broad phase has paired them.
-/// Returns `(app, cube)`.
+/// The shipped composition with `H` in place of the game's hooks
+/// ([`crate::offline_physics_with_hooks`]), the cube resting on the slab and watched, and a still
+/// kinematic sphere sunk into the cube's side, clear of the slab, whose pair `H` is asked about;
+/// stepped until the broad phase has paired them. Returns `(app, cube)`.
 fn hooked<H: CollisionHooks + 'static>() -> (App, Entity)
 where
     for<'w, 's> SystemParamItem<'w, 's, H>: CollisionHooks,
 {
-    let mut app = composed(
-        PhysicsPlugins::default()
-            .with_collision_hooks::<H>()
-            .build()
-            .add(crate::net::physics::extensions),
-    );
+    let mut app = composed(crate::offline_physics_with_hooks::<H>());
     let (slab, cube) = resting_cube(&mut app);
     let sphere = app
         .world_mut()
