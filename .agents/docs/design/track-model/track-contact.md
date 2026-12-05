@@ -58,8 +58,10 @@ The seam's trait knows no drivetrain types.
 
 Finite-surface friction runs after both normal passes, sharing one accumulated impulse and one
 mechanical budget. The game deliberately retains the biased pass: fresh contacts must hold
-before position integration. The rigid witness below holds exactly with warm start on; with
-cached friction cleared each substep, a hull on more than one point lets its brake slip.
+before position integration, a reason witnessed at one contact only, the rigid witness's apex
+below. With cached friction cleared each substep its brake slid in three of eight holding cases
+on the apex's two manifold points, the fixture's box, four points, travelled up to 52 mm, and a
+sphere, one point, held (MEASURED 2026-12-05).
 
 **Parked-slab observation (MEASURED 2026-11-20).** Run the ignored
 `headless_test::track_scorecard::parked_solver_slab_creep` test with `--ignored --nocapture`.
@@ -95,12 +97,17 @@ drivetrain's brake rating: demand is half or twice one side's static capacity at
 covers all four constructions at 15° and 30°, cached friction kept and cleared each substep, with
 normal warm start retained and the shipped pass in every step. MEASURED 2026-12-05 at six
 substeps: with cached friction the eight holding cases peak at 1.9e-10 m/s, travel at most
-3.0e-6 m over three seconds, and no brake slides. With friction cleared each substep a brake
-slides in three of eight and the hull travels at most 9.5 mm, peaking at 0.079 m/s: inside a
-station pitch (0.264 m), the witness's expectation. The fixture's box, four points, travels up to
-52 mm in that arm; a sphere, one point, held to 1.2e-9 m/s, and world-contact admission now
-refuses it. The 16 overload cases slide and move downhill at least 10.8 m. Relax-only friction
-fails the holding travel invariant even with final speed held.
+3.0e-6 m over three seconds against one step's free slide, `g sin θ dt² / 2`, 1.24 mm at 15° and
+2.39 mm at 30° (DERIVED), and no brake slides. With friction cleared each substep a brake slides
+in three of eight and the hull travels at most 9.5 mm, peaking at 0.079 m/s, against its
+substeps' free slide from rest over the hold, `g sin θ h² / 2` for each of its 576 substeps:
+19.8 mm at 15° and 38.3 mm at 30° (DERIVED). The fixture's box, four points, travels up to 52 mm
+in that arm; a sphere, one point, held to 1.2e-9 m/s, and world-contact admission now refuses it.
+The 16 overload cases slide and move downhill at least 10.8 m, past a link pitch. Friction
+solved in the relax pass alone, as Avian's own (a MEASURED mutant): with friction cleared and no
+brake sliding the hull slides 40.6 mm at 15° and 76.6 mm at 30°, each substep's whole integrated
+free slide, `g sin θ h²` (DERIVED 39.7 and 76.6 mm), twice the bound; with cached friction a
+brake slides.
 
 **Contact cost.** Run the ignored
 `headless_test::track_scorecard::constrained_belt_relax_cost_with_two_workers` test alone with
@@ -188,7 +195,9 @@ would sleep before reaching the threshold. Each pass judges at Settle what motio
 the drivetrain adds its own verdict (`track::contact::BeltHold`), and Close zeroes the timer of a
 tank either finds not at rest (`track::contact`): drive demand, a belt its brake does not hold, a
 brake meeting a stop beyond its capacity, every gripping patch at or past its budget, or a
-sampled support whose body is not static. A tank creeping past its grip limit keeps creeping:
+sampled support whose body is not static, or standing matter that returned less than it was
+asked, since matter that gives holds nothing at rest. A tank creeping past its grip limit keeps
+creeping:
 `contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance` judges the
 slope limits under production rest, mud at 17.0° against its 15.5° limit among them. A tank
 never rests on a support that can move by itself, another tank's hull among them, an admitted

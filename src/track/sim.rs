@@ -1897,9 +1897,12 @@ mod tests {
     /// it would sliding free from rest through each substep of the hold (DERIVED, `g sin θ h² / 2`
     /// a substep `h`): the face's friction, solved before positions integrate, stops what each
     /// substep's weight starts. Twice the brakes' rating moves it further than a link pitch
-    /// (`RigGeom::pitch`), either way. The hull meets the slab at its apex,
-    /// its rotation locked, which isolates translation; the slab meets its belt face in the solver
-    /// alone. Masses derive from each construction's brake rating.
+    /// (`RigGeom::pitch`), either way. The hull meets the slab at its apex, its rotation locked,
+    /// which isolates translation; the slab meets its belt face in the solver alone. Masses derive
+    /// from each construction's brake rating. Mutant: the face's friction solved in the relax pass
+    /// alone, as Avian's own; with friction cleared and no brake sliding the hull then slides each
+    /// substep's whole integrated free slide, `g sin θ h²`, twice the bound, and with cached
+    /// friction a brake slides.
     #[test]
     fn a_holding_brake_holds_on_a_solver_slab() {
         use avian3d::prelude::*;
@@ -3651,7 +3654,7 @@ mod tests {
     /// The running gear the match builds (`TrackGear::from_construction`) carries its spec's
     /// weight at the rig's rest height over flat ground: its support law is calibrated on the loop
     /// it rides, at the datum a hull spawns at (`RigGeom::hull_rest_y`), so a hull placed there
-    /// starts in equilibrium. A calibration on another loop, column set or datum fails here.
+    /// starts in equilibrium. Mutant: the law calibrated for nine tenths of the spec's weight.
     /// Fixture: a flat field with its top at y = 0, the belts and hull still.
     #[test]
     fn a_constructed_gear_carries_its_weight_at_rest_height() {
@@ -4235,9 +4238,9 @@ mod tests {
 
     /// A belt keeps on standing matter what the matter returns: the asks' forces times [`Kept`]
     /// equal, with opposite sign, what the hull takes on that matter. `bounded` relies on it for the
-    /// work its cells take. A hull that takes the whole force whatever the matter returns fails
-    /// here. Fixture: one sensor hull held on a fixed structural slab, under matter that returns
-    /// all of each ask and a quarter of it.
+    /// work its cells take. Mutants: no force given back (the hull takes the whole force whatever
+    /// the matter returns); the give-back's sign flipped. Fixture: one sensor hull held on a fixed
+    /// structural slab, under matter that returns all of each ask and a quarter of it.
     #[test]
     fn a_belt_keeps_what_standing_matter_returns() {
         let run = |keep: f32| {
