@@ -1175,8 +1175,8 @@ impl ServerDrive {
     }
 
     /// A shuttle drive owning `tank` alone, which it has lost: out past its reach, then carried
-    /// sideways twice as far as would stand it [`SHUTTLE_OVERSHOOT_M`] beyond that approach.
-    /// Fixture reach and approach.
+    /// sideways more than [`SHUTTLE_OVERSHOOT_M`] beyond its nearest approach. Fixture reach and
+    /// approach.
     #[cfg(test)]
     pub(super) fn lost_fixture(tank: Entity) -> Self {
         let script = Script::parse(
@@ -1189,9 +1189,13 @@ impl ServerDrive {
             owners: default(),
         };
         let sim = drive.driver(tank).expect("one tank, one driver");
-        let nearest = 20.5_f32;
-        let carry = 2.0 * ((nearest + SHUTTLE_OVERSHOOT_M).powi(2) - nearest.powi(2)).sqrt();
-        for (t, (wide, along)) in (RUN_LEAD..).zip([(0.0, 0.0), (0.0, nearest), (carry, nearest)]) {
+        let nearest = 20.5;
+        let places = [
+            (0.0, 0.0),
+            (0.0, nearest),
+            (nearest + SHUTTLE_OVERSHOOT_M, nearest),
+        ];
+        for (t, (wide, along)) in (RUN_LEAD..).zip(places) {
             sim.drive_tick(t, (Vec3::new(wide, 0.0, -along), Quat::IDENTITY), None);
         }
         assert!(
