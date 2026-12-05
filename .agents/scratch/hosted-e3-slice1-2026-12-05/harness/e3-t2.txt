@@ -1,0 +1,57 @@
+recipe: commit 2197640f22 built by `harness.py build`; server c7a.large (2 CPUs, AMD EPYC 9R14); client machine c7a.large, every client on it
+workload: E3, settling under working tanks: junction-and-house-rubble for 600 s; two tanks shuttle 22 m out and back through their breaches in the hall's junction and the village house's long wall at a held 15 km/h; trajectory 2
+VALID; 2 clients and 0 scripted server tanks (2 to 2 tanks in play); 18634 ticks over 600 s at 31.06 Hz
+tick ms, MEASURED: mean 24.86 (target 18.75), p50 26.27, p95 35.11, p99 37.06, max 43.75; budget 31.25
+over budget, MEASURED: 4908 ticks (26.34 %), longest unbroken run 249 ticks
+stage, mean ms per tick (share of the mean tick) | over the over-budget ticks | over-budget ticks it led:
+  contact solve            19.29 ( 77.6 %) |   26.17 | 4905
+  work-budget seam          1.07 (  4.3 %) |    1.43 | 0
+  debris landing law        0.79 (  3.2 %) |    1.10 | 0
+  breakage                  0.77 (  3.1 %) |    1.06 | 3
+  contact_census            0.66 (  2.6 %) |    0.89 | 0
+  collider_poses            0.46 (  1.9 %) |    0.58 | 0
+  belt_read                 0.36 (  1.4 %) |    0.67 | 0
+  publication_ecs           0.29 (  1.2 %) |    0.34 | 0
+  construction_ecs          0.20 (  0.8 %) |    0.24 | 0
+  physics_prepare           0.18 (  0.7 %) |    0.18 | 0
+  moved_bounds              0.16 (  0.7 %) |    0.21 | 0
+  belt_settle               0.13 (  0.5 %) |    0.17 | 0
+  physics_mass              0.09 (  0.3 %) |    0.09 | 0
+  child_collider_writeback    0.08 (  0.3 %) |    0.11 | 0
+  damage_consequences       0.08 (  0.3 %) |    0.09 | 0
+  driving                   0.04 (  0.2 %) |    0.04 | 0
+  fixed_commands            0.04 (  0.2 %) |    0.04 | 0
+  fixed_gameplay            0.03 (  0.1 %) |    0.03 | 0
+  servos                    0.03 (  0.1 %) |    0.03 | 0
+  projectile_march          0.03 (  0.1 %) |    0.03 | 0
+  fixed_first               0.02 (  0.1 %) |    0.02 | 0
+  fixed_update              0.01 (  0.1 %) |    0.01 | 0
+  recorded_consequences     0.01 (  0.1 %) |    0.02 | 0
+  post_physics              0.01 (  0.0 %) |    0.01 | 0
+  fixed_tail                0.01 (  0.0 %) |    0.01 | 0
+  fixed_last                0.01 (  0.0 %) |    0.01 | 0
+  bot_brain                 0.01 (  0.0 %) |    0.01 | 0
+  fixed_pre                 0.00 (  0.0 %) |    0.00 | 0
+  piece_body                0.00 (  0.0 %) |    0.00 | 0
+  collider_rehome           0.00 (  0.0 %) |    0.00 | 0
+  belt_close                0.00 (  0.0 %) |    0.00 | 0
+  rehome_deferred           0.00 (  0.0 %) |    0.00 | 0
+  refit_commit              0.00 (  0.0 %) |    0.00 | 0
+  collider_spawn            0.00 (  0.0 %) |    0.00 | 0
+  piece_retire              0.00 (  0.0 %) |    0.00 | 0
+  unattributed              0.00 (  0.0 %) |    0.00 | 0
+  blast                     0.00 (  0.0 %) |    0.00 | 0
+  completion                0.00 (  0.0 %) |    0.00 | 0
+  field_reach               0.00 (  0.0 %) |    0.00 | 0
+  field_walk                0.00 (  0.0 %) |    0.00 | 0
+  line_pass                 0.00 (  0.0 %) |    0.00 | 0
+replication send, outside the tick, ms per replicating frame, MEASURED: mean 0.75, p95 1.03, max 2.23
+server process CPU, % of one core per stats period, MEASURED: mean 126, p95 155, max 158
+machine CPUs busy over the observation, %, MEASURED: cpu0 64, cpu1 64; steal 0.00
+loose pieces, MEASURED: peak 919 awake in one tick; peak 992 live and frozen at a stats line; at the end {"live": 818, "sleeping": 51, "frozen": 124} (live: the bodies the solver holds, the sleeping among them; frozen: static until touched)
+chunks fallen per construction at the end: {"house_0046": 480, "village_hall_0001": 568}; seconds with awake pieces [first, last]: {"house_0046": [8.195776663, 599.016222232], "village_hall_0001": [9.213423458, 599.016222232]}
+bytes queued per link, kB/s, MEASURED per stats period (mean, max): 6208v0 659.6, 932.7, 6383v0 659.7, 932.7
+tank states over each tank's drive, MEASURED:
+  spawn pose 0: held % 0.0, working % 100.0, away % 0.0, pace 0.54, legs 51, turn-backs 0, driven m 1349, deepest m from origin 23.62
+  spawn pose 1: held % 0.0, working % 100.0, away % 0.0, pace 0.54, legs 57, turn-backs 0, driven m 1345, deepest m from origin 23.92
+over the observation, from the 1 Hz samplers, MEASURED, % of one core: the server unit 126; journald beside it on the server's CPUs 0.3; each client 99, 99; the client machine busy 100 % of all its CPUs
