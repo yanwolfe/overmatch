@@ -1,0 +1,198 @@
+== e3-junction-shuttle/main-1, trajectory 0: VALID; 18658 ticks; commit 49273a6e31; 2 CPUs AMD EPYC 9R14
+tick: mean 25.52 ms (82 %), p50 28.10 ms (90 %), p95 34.32 ms (110 %), p99 36.00 ms (115 %), max 47.86 ms (153 %)
+over budget 4921 (26.4 %), longest run 122; spikes over two budgets 0; CPUs busy 1.509
+lag: end 16936 ms (542 ticks), worst 16949 ms; p50 / p95 / p99 130.0 / 468.4 / 522.5 ticks; over two ticks behind on 82.4 % of ticks, first at 10.2 simulated s; 31.10 ticks a wall second, 583.0 simulated s in 600.0 wall s
+lag gained 30.9 s and caught up 14.0 s; tick-to-tick interval p50 / p99 / max 31.86 / 44.77 / 57.02 ms
+machine: busy {'cpu0': 65.822, 'cpu1': 64.953}, steal 0.00 %; server unit 129 %, journald 0.3 %; client machine busy 100 %
+awake: peak 826, end 761, mean 580, mean while any 588 over 18399 ticks; in tank islands while any 485, peak 797
+idle tick median 1.232 ms over 259 ticks; p above idle 41.9 us a piece
+avian, ms a tick (timers nested in the contact solve): narrow phase 7.42 over 7986 pairs; solver 7.69 over 2413 constraints; collider tree update 1.02; swept CCD 0.36; integration 0.25; broad phase 0.13
+stage, ms a tick: whole | ticks with awake pieces | ticks with none | rubble's (with less without) | over-budget ticks
+  contact solve           19.22 |  19.48 |   0.36 |  19.12 |  25.22
+  work-budget seam         1.22 |   1.24 |   0.01 |   1.23 |   1.54
+  breakage                 0.89 |   0.91 |   0.01 |   0.90 |   1.10
+  debris landing law       0.76 |   0.78 |   0.00 |   0.77 |   1.00
+  contact_census           0.70 |   0.71 |   0.01 |   0.71 |   0.89
+  collider_poses           0.58 |   0.58 |   0.09 |   0.50 |   0.72
+  belt_contacts            0.48 |   0.49 |   0.05 |   0.43 |   0.89
+  publication_ecs          0.37 |   0.38 |   0.03 |   0.35 |   0.38
+  construction_ecs         0.22 |   0.22 |   0.09 |   0.13 |   0.24
+  physics_prepare          0.20 |   0.20 |   0.10 |   0.10 |   0.21
+  moved_bounds             0.18 |   0.18 |   0.00 |   0.18 |   0.24
+  driving                  0.12 |   0.12 |   0.11 |   0.02 |   0.14
+  child_collider_writeback   0.11 |   0.11 |   0.01 |   0.10 |   0.14
+  damage_consequences      0.09 |   0.09 |   0.07 |   0.02 |   0.10
+  physics_mass             0.09 |   0.09 |   0.06 |   0.03 |   0.09
+  bound_ecs                0.05 |   0.05 |   0.03 |   0.02 |   0.05
+  fixed_commands           0.05 |   0.05 |   0.04 |   0.01 |   0.05
+  fixed_gameplay           0.03 |   0.03 |   0.03 |   0.00 |   0.03
+  servos                   0.03 |   0.03 |   0.03 |   0.00 |   0.03
+  projectile_march         0.03 |   0.03 |   0.02 |   0.01 |   0.03
+  fixed_first              0.02 |   0.02 |   0.02 |   0.00 |   0.02
+  fixed_update             0.02 |   0.02 |   0.02 |   0.00 |   0.02
+  recorded_consequences    0.02 |   0.02 |   0.01 |   0.00 |   0.02
+  post_physics             0.01 |   0.01 |   0.00 |   0.01 |   0.01
+  fixed_last               0.01 |   0.01 |   0.00 |   0.00 |   0.01
+  fixed_tail               0.01 |   0.01 |   0.01 |  -0.00 |   0.01
+  bot_brain                0.01 |   0.01 |   0.01 |   0.00 |   0.01
+  piece_body               0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  fixed_pre                0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  collider_rehome          0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  rehome_deferred          0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  refit_commit             0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  collider_spawn           0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  piece_retire             0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  unattributed             0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  blast                    0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  completion               0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  field_reach              0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  field_walk               0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  line_pass                0.00 |   0.00 |   0.00 |   0.00 |   0.00
+over-budget ticks each stage led: {'contact solve': 4918, 'breakage': 3}
+falls {'house_0046': 462, 'village_hall_0001': 525}; loose at end {'live': 761, 'sleeping': 35, 'frozen': 256}; awake seconds {'house_0046': [8.639, 599.92], 'village_hall_0001': [8.639, 599.92]}
+  pose 0: held 0.0 %, working 100.0 %, away 0.0 %, pace 0.49, legs 52, turn-backs 1, driven 1230 m, deepest 23.56 m, lost None
+  pose 1: held 0.0 %, working 100.0 %, away 0.0 %, pace 0.53, legs 58, turn-backs 0, driven 1343 m, deepest 24.53 m, lost None
+60 s bins: sim s | tick ms | late % | awake | in tank islands | CPUs busy | lag at end, ticks
+     0 |  19.54 |   2.5 |   399 |   327 | 1.44 | 6
+    60 |  23.35 |   5.9 |   515 |   428 | 1.47 | 10
+   120 |  26.27 |  23.0 |   608 |   514 | 1.50 | 38
+   180 |  26.50 |  26.5 |   607 |   554 | 1.51 | 84
+   240 |  26.71 |  26.8 |   622 |   502 | 1.52 | 145
+   300 |  23.43 |  27.8 |   524 |   413 | 1.51 | 198
+   360 |  26.88 |  34.1 |   617 |   452 | 1.52 | 274
+   420 |  26.31 |  37.6 |   601 |   512 | 1.52 | 346
+   480 |  28.24 |  38.7 |   660 |   533 | 1.53 | 449
+   540 |  28.97 |  46.7 |   671 |   575 | 1.53 | 542
+
+== e3-junction-shuttle-t1/main-1, trajectory 1: VALID; 18572 ticks; commit 49273a6e31; 2 CPUs AMD EPYC 9R14
+tick: mean 24.30 ms (78 %), p50 28.54 ms (91 %), p95 34.29 ms (110 %), p99 35.97 ms (115 %), max 44.43 ms (142 %)
+over budget 5323 (28.7 %), longest run 109; spikes over two budgets 0; CPUs busy 1.509
+lag: end 19636 ms (628 ticks), worst 19636 ms; p50 / p95 / p99 188.9 / 563.2 / 608.5 ticks; over two ticks behind on 95.5 % of ticks, first at 16.8 simulated s; 30.95 ticks a wall second, 580.3 simulated s in 600.0 wall s
+lag gained 31.3 s and caught up 11.7 s; tick-to-tick interval p50 / p99 / max 31.82 / 45.15 / 55.07 ms
+machine: busy {'cpu0': 61.654, 'cpu1': 62.226}, steal 0.00 %; server unit 122 %, journald 0.3 %; client machine busy 100 %
+awake: peak 845, end 700, mean 533, mean while any 540 over 18313 ticks; in tank islands while any 409, peak 739
+idle tick median 1.262 ms over 259 ticks; p above idle 43.2 us a piece
+avian, ms a tick (timers nested in the contact solve): narrow phase 6.85 over 7618 pairs; solver 7.25 over 2284 constraints; collider tree update 0.94; swept CCD 0.42; integration 0.23; broad phase 0.13
+stage, ms a tick: whole | ticks with awake pieces | ticks with none | rubble's (with less without) | over-budget ticks
+  contact solve           18.10 |  18.35 |   0.37 |  17.98 |  24.92
+  work-budget seam         1.44 |   1.46 |   0.01 |   1.45 |   1.97
+  breakage                 0.81 |   0.83 |   0.01 |   0.82 |   1.06
+  debris landing law       0.72 |   0.73 |   0.00 |   0.73 |   1.00
+  contact_census           0.66 |   0.67 |   0.01 |   0.66 |   0.87
+  collider_poses           0.54 |   0.54 |   0.09 |   0.46 |   0.69
+  belt_contacts            0.46 |   0.47 |   0.05 |   0.41 |   0.80
+  publication_ecs          0.32 |   0.33 |   0.03 |   0.30 |   0.38
+  construction_ecs         0.21 |   0.21 |   0.09 |   0.12 |   0.24
+  physics_prepare          0.18 |   0.19 |   0.11 |   0.08 |   0.18
+  moved_bounds             0.16 |   0.17 |   0.00 |   0.17 |   0.23
+  driving                  0.13 |   0.13 |   0.11 |   0.01 |   0.14
+  child_collider_writeback   0.10 |   0.11 |   0.01 |   0.09 |   0.14
+  damage_consequences      0.09 |   0.09 |   0.07 |   0.02 |   0.10
+  physics_mass             0.08 |   0.08 |   0.07 |   0.01 |   0.09
+  bound_ecs                0.05 |   0.05 |   0.03 |   0.02 |   0.05
+  fixed_commands           0.05 |   0.05 |   0.04 |   0.01 |   0.05
+  fixed_gameplay           0.03 |   0.03 |   0.03 |   0.00 |   0.03
+  servos                   0.03 |   0.03 |   0.03 |   0.00 |   0.03
+  projectile_march         0.03 |   0.03 |   0.02 |   0.01 |   0.03
+  fixed_first              0.02 |   0.02 |   0.02 |  -0.00 |   0.02
+  recorded_consequences    0.02 |   0.02 |   0.02 |   0.00 |   0.02
+  fixed_update             0.02 |   0.02 |   0.02 |   0.00 |   0.02
+  post_physics             0.01 |   0.01 |   0.01 |   0.01 |   0.01
+  fixed_tail               0.01 |   0.01 |   0.01 |  -0.00 |   0.01
+  fixed_last               0.01 |   0.01 |   0.00 |   0.00 |   0.01
+  bot_brain                0.01 |   0.01 |   0.01 |   0.00 |   0.01
+  fixed_pre                0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  piece_body               0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  collider_rehome          0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  rehome_deferred          0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  refit_commit             0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  collider_spawn           0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  piece_retire             0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  unattributed             0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  blast                    0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  completion               0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  field_reach              0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  field_walk               0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  line_pass                0.00 |   0.00 |   0.00 |   0.00 |   0.00
+over-budget ticks each stage led: {'contact solve': 5322, 'breakage': 1}
+falls {'house_0046': 463, 'village_hall_0001': 501}; loose at end {'live': 723, 'sleeping': 126, 'frozen': 44}; awake seconds {'house_0046': [8.518, 599.571], 'village_hall_0001': [8.518, 599.571]}
+  pose 0: held 0.0 %, working 100.0 %, away 0.0 %, pace 0.51, legs 56, turn-backs 1, driven 1270 m, deepest 23.52 m, lost None
+  pose 1: held 0.0 %, working 100.0 %, away 0.0 %, pace 0.53, legs 58, turn-backs 0, driven 1336 m, deepest 25.64 m, lost None
+60 s bins: sim s | tick ms | late % | awake | in tank islands | CPUs busy | lag at end, ticks
+     0 |  22.14 |  12.6 |   446 |   358 | 1.46 | 24
+    60 |  23.25 |  15.3 |   516 |   380 | 1.49 | 46
+   120 |  24.17 |  19.0 |   550 |   406 | 1.50 | 85
+   180 |  24.09 |  21.1 |   546 |   400 | 1.50 | 125
+   240 |  26.10 |  36.5 |   575 |   422 | 1.52 | 209
+   300 |  24.87 |  38.6 |   552 |   414 | 1.52 | 304
+   360 |  25.18 |  29.7 |   558 |   402 | 1.53 | 374
+   420 |  23.27 |  34.4 |   510 |   414 | 1.52 | 455
+   480 |  25.81 |  40.1 |   559 |   415 | 1.52 | 554
+   540 |  23.99 |  44.5 |   510 |   426 | 1.51 | 628
+
+== e3-junction-shuttle-t2/main-1, trajectory 2: VALID; 17962 ticks; commit 49273a6e31; 2 CPUs AMD EPYC 9R14
+tick: mean 27.06 ms (87 %), p50 28.44 ms (91 %), p95 37.82 ms (121 %), p99 39.88 ms (128 %), max 46.02 ms (147 %)
+over budget 7160 (39.9 %), longest run 423; spikes over two budgets 0; CPUs busy 1.522
+lag: end 38706 ms (1239 ticks), worst 38706 ms; p50 / p95 / p99 304.3 / 1142.1 / 1225.6 ticks; over two ticks behind on 85.1 % of ticks, first at 9.9 simulated s; 29.94 ticks a wall second, 561.3 simulated s in 600.0 wall s
+lag gained 51.7 s and caught up 13.0 s; tick-to-tick interval p50 / p99 / max 32.35 / 47.95 / 59.16 ms
+machine: busy {'cpu0': 67.487, 'cpu1': 66.885}, steal 0.00 %; server unit 132 %, journald 0.3 %; client machine busy 100 %
+awake: peak 919, end 818, mean 607, mean while any 616 over 17681 ticks; in tank islands while any 453, peak 871
+idle tick median 1.272 ms over 281 ticks; p above idle 42.5 us a piece
+avian, ms a tick (timers nested in the contact solve): narrow phase 8.05 over 8876 pairs; solver 8.14 over 2615 constraints; collider tree update 1.10; swept CCD 0.43; integration 0.26; broad phase 0.13
+stage, ms a tick: whole | ticks with awake pieces | ticks with none | rubble's (with less without) | over-budget ticks
+  contact solve           20.61 |  20.93 |   0.53 |  20.40 |  26.86
+  work-budget seam         1.22 |   1.24 |   0.01 |   1.23 |   1.59
+  breakage                 0.90 |   0.92 |   0.01 |   0.90 |   1.09
+  debris landing law       0.85 |   0.86 |   0.01 |   0.85 |   1.12
+  contact_census           0.74 |   0.75 |   0.02 |   0.74 |   0.97
+  collider_poses           0.59 |   0.60 |   0.09 |   0.51 |   0.77
+  belt_contacts            0.48 |   0.49 |   0.06 |   0.43 |   0.73
+  publication_ecs          0.34 |   0.34 |   0.07 |   0.27 |   0.38
+  construction_ecs         0.23 |   0.23 |   0.10 |   0.13 |   0.26
+  physics_prepare          0.20 |   0.20 |   0.12 |   0.08 |   0.19
+  moved_bounds             0.19 |   0.20 |   0.00 |   0.19 |   0.25
+  driving                  0.12 |   0.12 |   0.11 |   0.01 |   0.13
+  child_collider_writeback   0.12 |   0.12 |   0.01 |   0.11 |   0.16
+  damage_consequences      0.09 |   0.09 |   0.07 |   0.02 |   0.10
+  physics_mass             0.08 |   0.08 |   0.07 |   0.02 |   0.09
+  bound_ecs                0.05 |   0.05 |   0.03 |   0.02 |   0.05
+  fixed_commands           0.05 |   0.05 |   0.04 |   0.01 |   0.05
+  fixed_gameplay           0.03 |   0.03 |   0.03 |   0.00 |   0.03
+  projectile_march         0.03 |   0.03 |   0.03 |   0.00 |   0.03
+  servos                   0.03 |   0.03 |   0.03 |   0.00 |   0.03
+  fixed_first              0.02 |   0.02 |   0.02 |  -0.00 |   0.02
+  recorded_consequences    0.02 |   0.02 |   0.02 |   0.00 |   0.02
+  fixed_update             0.02 |   0.02 |   0.02 |   0.00 |   0.02
+  post_physics             0.01 |   0.01 |   0.01 |   0.01 |   0.01
+  fixed_last               0.01 |   0.01 |   0.00 |   0.00 |   0.01
+  fixed_tail               0.01 |   0.01 |   0.01 |  -0.00 |   0.01
+  bot_brain                0.01 |   0.01 |   0.01 |   0.00 |   0.01
+  piece_body               0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  fixed_pre                0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  collider_rehome          0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  rehome_deferred          0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  refit_commit             0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  collider_spawn           0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  piece_retire             0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  unattributed             0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  blast                    0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  completion               0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  field_reach              0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  field_walk               0.00 |   0.00 |   0.00 |   0.00 |   0.00
+  line_pass                0.00 |   0.00 |   0.00 |   0.00 |   0.00
+over-budget ticks each stage led: {'contact solve': 7157, 'breakage': 3}
+falls {'house_0046': 480, 'village_hall_0001': 568}; loose at end {'live': 816, 'sleeping': 55, 'frozen': 122}; awake seconds {'house_0046': [8.454, 599.127], 'village_hall_0001': [8.454, 599.127]}
+  pose 0: held 0.0 %, working 100.0 %, away 0.0 %, pace 0.54, legs 50, turn-backs 0, driven 1301 m, deepest 23.62 m, lost None
+  pose 1: held 0.0 %, working 100.0 %, away 0.0 %, pace 0.54, legs 55, turn-backs 0, driven 1295 m, deepest 23.92 m, lost None
+60 s bins: sim s | tick ms | late % | awake | in tank islands | CPUs busy | lag at end, ticks
+     0 |  19.51 |   3.2 |   383 |   301 | 1.44 | 0
+    60 |  25.00 |  13.8 |   564 |   434 | 1.50 | 28
+   120 |  27.75 |  35.1 |   627 |   400 | 1.52 | 115
+   180 |  26.38 |  40.6 |   588 |   418 | 1.52 | 235
+   240 |  26.77 |  35.6 |   600 |   485 | 1.52 | 335
+   300 |  28.67 |  48.0 |   656 |   485 | 1.53 | 496
+   360 |  28.57 |  59.2 |   657 |   494 | 1.54 | 727
+   420 |  29.11 |  51.3 |   653 |   528 | 1.54 | 928
+   480 |  30.48 |  61.7 |   692 |   463 | 1.54 | 1148
+   540 |  30.87 |  68.8 |   720 |   462 | 1.54 | 1239
+
