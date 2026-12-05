@@ -253,8 +253,8 @@ pub(crate) enum Drive {
     /// as a player holding reverse sees. A hull turned off its line's heading (the way it faced
     /// at the lead's end) by more than [`SHUTTLE_TURN_BACK`] is turned back in place, steer
     /// alone, until it faces along its line again: whatever turned it, its legs then lie along
-    /// its line, not across it. A hull that recedes from its return outside its reach is lost
-    /// ([`Leg::Lost`]) and held to the drive's end. Never fires.
+    /// its line, not across it. A hull lost from its return ([`Leg::Back`]) is held to the
+    /// drive's end. Never fires.
     Shuttle { reach_m: f32, hold_m_s: f32 },
     /// Never drive, never fire: the tank sits on whatever contact it settled onto (with
     /// `spawn_poses`, a chosen patch of ground), with no drive input perturbing it.
@@ -629,9 +629,9 @@ const SHUTTLE_OVERSHOOT_M: f32 = 1.0;
 /// Resolution: the yaw off its line's heading, radians, past which a shuttle turns its hull back.
 /// Narrower, it stops the legs of a hull working its ground: E3's hall tank, working the hall's
 /// loose pieces, stood 20.2 to 24.9° off its line at its 95th percentile over three local drives
-/// (MEASURED, `.agents/scratch/e3-ruler-2026-12-04/yaw-off-line.txt`). Wider, a leg ends farther off its line, its reach
-/// times the bound's sine: 11 m at 30° and E3's 22 m reach (DERIVED), half the reach; at 90° a
-/// leg's throttle carries the hull away from its origin
+/// (MEASURED, `.agents/scratch/e3-ruler-2026-12-04/yaw-off-line.txt`). Wider, a leg ends farther
+/// off its line, its reach times the bound's sine: 11 m at 30° and E3's 22 m reach (DERIVED), half
+/// the reach; at 90° a leg's throttle carries the hull away from its origin
 /// (`.agents/scratch/e3-held-or-working-2026-12-04.md`).
 const SHUTTLE_TURN_BACK: f32 = std::f32::consts::FRAC_PI_6;
 
@@ -661,10 +661,9 @@ enum Leg {
     /// more than [`SHUTTLE_OVERSHOOT_M`] ends the return: inside the reach the hull has missed
     /// `origin` and goes out again; outside it, lost.
     Back { nearest: f32 },
-    /// The hull was carried more than [`SHUTTLE_OVERSHOOT_M`] from its return's nearest approach,
-    /// outside its reach, by other than its own forward run; the shuttle holds it to the drive's
-    /// end ([`SimulateInput::drive_tick`]). By pose alone a push along the hull's own front reads
-    /// as a braking overrun, never as lost.
+    /// Entered from [`Leg::Back`] on a recession outside its reach; the shuttle holds the hull to
+    /// the drive's end ([`SimulateInput::drive_tick`]). By pose alone a push along the hull's own
+    /// front reads as a braking overrun, never as lost.
     Lost,
 }
 
@@ -1168,13 +1167,16 @@ impl ServerDrive {
     pub(super) fn lost(&self, tank: Entity) -> bool {
         self.owners.get(&tank).is_some_and(|&index| {
             (self.drivers.get(index))
-                .expect("a tank given no driver refused the server's start (`drive_from_server`)")
+                .expect(
+                    "a tank given no driver exits the server (`drive_from_server`, `refuse_start`)",
+                )
                 .lost()
         })
     }
 
     /// A shuttle drive owning `tank` alone, which it has lost: out past its reach, then carried
-    /// sideways from there. Fixture reach and places.
+    /// sideways twice as far as would stand it [`SHUTTLE_OVERSHOOT_M`] beyond that approach.
+    /// Fixture reach and approach.
     #[cfg(test)]
     pub(super) fn lost_fixture(tank: Entity) -> Self {
         let script = Script::parse(
@@ -1187,7 +1189,9 @@ impl ServerDrive {
             owners: default(),
         };
         let sim = drive.driver(tank).expect("one tank, one driver");
-        for (t, (wide, along)) in (RUN_LEAD..).zip([(0.0, 0.0), (0.0, 20.5), (10.0, 20.5)]) {
+        let nearest = 20.5_f32;
+        let carry = 2.0 * ((nearest + SHUTTLE_OVERSHOOT_M).powi(2) - nearest.powi(2)).sqrt();
+        for (t, (wide, along)) in (RUN_LEAD..).zip([(0.0, 0.0), (0.0, nearest), (carry, nearest)]) {
             sim.drive_tick(t, (Vec3::new(wide, 0.0, -along), Quat::IDENTITY), None);
         }
         assert!(

@@ -263,10 +263,10 @@ class Reading(unittest.TestCase):
             self.assertEqual((spinning["pace"], spinning["working_pct"]), (0.0, 100.0))
 
     def test_a_shuttle_log_the_reader_cannot_place_is_refused_naming_the_cause(self):
-        """Tank states need every tank's rows, its first command after the recorder's first tick,
-        and one tank at each spawn pose; a log short of any is no reading of its shuttle, refused
-        naming which (`shuttle_tanks`). One row of the second case lacks `lost`; the second tank of
-        the last case stands nearer pose 0's point than pose 1's."""
+        """Tank states need every tank's rows, each carrying `lost`, its first command after the
+        recorder's first tick, and one tank at each spawn pose; a log short of any is no reading of
+        its shuttle, refused naming which (`shuttle_tanks`). The second tank of the last case stands
+        nearer pose 0's point than pose 1's."""
         def standing(x: float, driven: bool):
             return lambda n: (x, 0.0, False, float(driven and n > LEAD), 0.0)
 
