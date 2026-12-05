@@ -1,0 +1,1710 @@
+{
+ "A": {
+  "lit": {
+   "spans": [
+    [
+     19.56,
+     30.09
+    ],
+    [
+     30.34,
+     66.34
+    ],
+    [
+     66.69,
+     101.16
+    ]
+   ],
+   "held_s": 80.99899673461914,
+   "R_over_M_holds": {
+    "rows": 2590,
+    "stand_left": 0.09931726139614987,
+    "loose_left": 20.00060612613839,
+    "lateral_left": 0.1577350399972355,
+    "stand_right": 0.0008018806449484172,
+    "loose_right": 18.917026476115158,
+    "lateral_right": 0.060316295349640954,
+    "stand": 0.1001191420410983,
+    "loose": 38.91763260225355,
+    "loose_frozen": 0.0,
+    "lateral": 0.21805133534687643,
+    "station": 0.09689464907306222,
+    "station_p95": 0.4967843225645823,
+    "station_max": 2.8642600654206234,
+    "double": 0.09733977658683182,
+    "double_p95": 0.492437189970179,
+    "double_max": 2.864260240065633,
+    "side": 0.1001191420410983,
+    "side_p95": 0.4967843225645823,
+    "side_max": 2.864260240065633,
+    "rows_both": 331,
+    "rows_stand": 344,
+    "rows_loose": 2138,
+    "fy_stand": 0.08001297841954529,
+    "fy_terrain": 55.35669555186697,
+    "fy_runs+y": 38.621897381964985,
+    "fy_runs+x": 0.05481223791218963,
+    "fy_runs-x": 0.048627008742894794,
+    "fy_runs+z": 0.01376534152970657,
+    "fy_runs-z": 0.012126874753625115,
+    "fy_runs-y": -0.005615507208940333,
+    "fy_belly": -1.556974433217794,
+    "fy_stops": 5.9131274131274125,
+    "speed": 2.2552154818714887
+   },
+   "R_whole": {
+    "rows": 19201,
+    "stand_left": 0.30448686764417726,
+    "loose_left": 17.98512794280443,
+    "lateral_left": 0.12199323358415619,
+    "stand_right": 0.0028664011974905597,
+    "loose_right": 20.537386180595142,
+    "lateral_right": 0.07359850798261768,
+    "stand": 0.3073532688416678,
+    "loose": 38.52251412339957,
+    "loose_frozen": 0.0,
+    "lateral": 0.19559174156677384,
+    "station": 0.2743198044579035,
+    "station_p95": 2.59275763076222,
+    "station_max": 4.428979978137239,
+    "double": 0.28453181781201753,
+    "double_p95": 2.623596518865643,
+    "double_max": 4.428979978137239,
+    "side": 0.3073532688416678,
+    "side_p95": 2.7154504667632384,
+    "side_max": 4.712110974748287,
+    "rows_both": 2896,
+    "rows_stand": 3239,
+    "rows_loose": 13985,
+    "fy_stand": 0.26667552867090144,
+    "fy_terrain": 56.44684802977956,
+    "fy_runs+y": 38.13900268048617,
+    "fy_runs+x": 0.06077566192536866,
+    "fy_runs-x": 0.021216765866990936,
+    "fy_runs+z": 0.004171359960284422,
+    "fy_runs-z": 0.0031151032750644635,
+    "fy_runs-y": -0.0012727539919797704,
+    "fy_belly": -0.6667097668102289,
+    "fy_stops": 4.152592828681721,
+    "speed": 2.288535695604594
+   },
+   "M_over_M_holds": {
+    "rows": 2592,
+    "stand_left": 0.0,
+    "loose_left": 9.872088232019491,
+    "lateral_left": 0.0870100749419273,
+    "stand_right": 0.0,
+    "loose_right": 5.185872391341926,
+    "lateral_right": 0.2688013811652021,
+    "stand": 0.0,
+    "loose": 15.057960623361417,
+    "loose_frozen": 0.0,
+    "lateral": 0.3558114561071294,
+    "station": 0.0,
+    "station_p95": 0.0,
+    "station_max": 0.0,
+    "double": 0.0,
+    "double_p95": 0.0,
+    "double_max": 0.0,
+    "side": 0.0,
+    "side_p95": 0.0,
+    "side_max": 0.0,
+    "rows_both": 0,
+    "rows_stand": 0,
+    "rows_loose": 2592,
+    "fy_stand": 0.0,
+    "fy_terrain": 0.27420918255827587,
+    "fy_runs+y": 14.5845192428063,
+    "fy_runs+x": 0.09798552009514984,
+    "fy_runs-x": 0.0594189550009858,
+    "fy_runs+z": 0.03367391059323596,
+    "fy_runs-z": 0.00014589800977065433,
+    "fy_runs-y": -0.010971032186814805,
+    "fy_belly": 82.04870922969604,
+    "fy_stops": 2.9446085296836557,
+    "speed": 0.035647649734156586
+   },
+   "weight_n": 559170.0
+  },
+  "pp": {
+   "spans": [
+    [
+     17.91,
+     21.34
+    ],
+    [
+     22.16,
+     91.81
+    ],
+    [
+     92.37,
+     130.38
+    ],
+    [
+     133.16,
+     147.88
+    ],
+    [
+     153.06,
+     166.25
+    ]
+   ],
+   "held_s": 138.9980239868164,
+   "R_over_M_holds": {
+    "rows": 4448,
+    "stand_left": 0.06271746060048594,
+    "loose_left": 20.025458536801978,
+    "lateral_left": 0.055271224726571325,
+    "stand_right": 0.13082686497852744,
+    "loose_right": 20.97412053188554,
+    "lateral_right": 0.11744235841667432,
+    "stand": 0.19354432557901344,
+    "loose": 40.99957906868752,
+    "loose_frozen": 0.0,
+    "lateral": 0.17271358314324564,
+    "station": 0.16134638380991695,
+    "station_p95": 1.3503476169199438,
+    "station_max": 3.99170031028131,
+    "double": 0.18314472245324412,
+    "double_p95": 1.5075846668527684,
+    "double_max": 4.098837863205733,
+    "side": 0.19354432557901344,
+    "side_p95": 1.6105158510605004,
+    "side_max": 4.098837863205733,
+    "rows_both": 720,
+    "rows_stand": 790,
+    "rows_loose": 3477,
+    "fy_stand": 0.16761549315191338,
+    "fy_terrain": 49.93364312252113,
+    "fy_runs+y": 40.78311629627571,
+    "fy_runs+x": 0.018621715375164858,
+    "fy_runs-x": 0.053747252479683726,
+    "fy_runs+z": 0.020015313196087264,
+    "fy_runs-z": 0.012033637213840709,
+    "fy_runs-y": -0.0006804069057646206,
+    "fy_belly": 1.7725095957356116,
+    "fy_stops": 6.762561112384838,
+    "speed": 2.1771908408665688
+   },
+   "R_whole": {
+    "rows": 19201,
+    "stand_left": 0.04246093319926693,
+    "loose_left": 15.100197715537547,
+    "lateral_left": 0.08198021369627677,
+    "stand_right": 0.0644756707224503,
+    "loose_right": 16.085822400807906,
+    "lateral_right": 0.096129667631614,
+    "stand": 0.10693660392171722,
+    "loose": 31.18602011634545,
+    "loose_frozen": 0.0,
+    "lateral": 0.17810988132789074,
+    "station": 0.08695757896175454,
+    "station_p95": 0.6030198340145886,
+    "station_max": 3.99170031028131,
+    "double": 0.09756506444085473,
+    "double_p95": 0.6614612519516143,
+    "double_max": 4.098837863205733,
+    "side": 0.10693304169374919,
+    "side_p95": 0.7350172526565601,
+    "side_max": 4.098837863205733,
+    "rows_both": 2408,
+    "rows_stand": 2708,
+    "rows_loose": 13380,
+    "fy_stand": 0.09116044537493068,
+    "fy_terrain": 61.795295722388666,
+    "fy_runs+y": 30.90778376456701,
+    "fy_runs+x": 0.04660380103477172,
+    "fy_runs-x": 0.034877182897348535,
+    "fy_runs+z": 0.009129997248473796,
+    "fy_runs-z": 0.006274213869052088,
+    "fy_runs-y": -0.0005828843856126506,
+    "fy_belly": 0.8241753556858791,
+    "fy_stops": 5.123392568503455,
+    "speed": 2.248939969660866
+   },
+   "M_over_M_holds": {
+    "rows": 4448,
+    "stand_left": 0.07808011062867105,
+    "loose_left": 10.401366048644624,
+    "lateral_left": 0.17212728203709918,
+    "stand_right": 0.0,
+    "loose_right": 4.222707742145615,
+    "lateral_right": 0.636476687085872,
+    "stand": 0.07808011062867105,
+    "loose": 14.62407379079024,
+    "loose_frozen": 0.0,
+    "lateral": 0.8086039691229712,
+    "station": 0.03666324770284896,
+    "station_p95": 0.250128394644909,
+    "station_max": 0.41890570301183006,
+    "double": 0.06107053409076572,
+    "double_p95": 0.2598556850653089,
+    "double_max": 0.4370350775200297,
+    "side": 0.07808011062867105,
+    "side_p95": 0.2636006853279749,
+    "side_max": 0.4370350775200297,
+    "rows_both": 1391,
+    "rows_stand": 2205,
+    "rows_loose": 4448,
+    "fy_stand": 0.05610902393488397,
+    "fy_terrain": 3.2871848706452513,
+    "fy_runs+y": 13.803249855451226,
+    "fy_runs+x": 0.1831503411466867,
+    "fy_runs-x": 0.03708198337515405,
+    "fy_runs+z": 0.030405906242332706,
+    "fy_runs-z": 0.014993795242254613,
+    "fy_runs-y": -0.010713592332314737,
+    "fy_belly": 68.68175690414994,
+    "fy_stops": 13.918518476704232,
+    "speed": 0.035656419991669075
+   },
+   "weight_n": 559170.0
+  },
+  "pg": {
+   "spans": [
+    [
+     12.34,
+     256.06
+    ],
+    [
+     256.78,
+     329.5
+    ]
+   ],
+   "held_s": 316.4379940032959,
+   "R_over_M_holds": {
+    "rows": 10126,
+    "stand_left": 0.03741007459890212,
+    "loose_left": 20.650262543912607,
+    "lateral_left": 0.0980954368310933,
+    "stand_right": 0.025596136066136987,
+    "loose_right": 17.69781101492904,
+    "lateral_right": 0.11137006648075407,
+    "stand": 0.06300621066503911,
+    "loose": 38.34807355884165,
+    "loose_frozen": 0.0,
+    "lateral": 0.20946550331184735,
+    "station": 0.05362341837623086,
+    "station_p95": 0.3514673566733814,
+    "station_max": 5.302546107679686,
+    "double": 0.055785329211127894,
+    "double_p95": 0.35520629347962157,
+    "double_max": 5.777214652408928,
+    "side": 0.06300621066503911,
+    "side_p95": 0.36386894792169644,
+    "side_max": 5.921784219524027,
+    "rows_both": 1383,
+    "rows_stand": 1471,
+    "rows_loose": 8994,
+    "fy_stand": 0.05467439464952024,
+    "fy_terrain": 53.094496726124845,
+    "fy_runs+y": 38.12533763511564,
+    "fy_runs+x": 0.03447138510373139,
+    "fy_runs-x": 0.05528787480722315,
+    "fy_runs+z": 0.012468695181101193,
+    "fy_runs-z": 0.005136966021324791,
+    "fy_runs-y": -0.0010013783761520273,
+    "fy_belly": 0.7419346871266208,
+    "fy_stops": 7.51238421145282,
+    "speed": 2.2378220946491187
+   },
+   "R_whole": {
+    "rows": 19201,
+    "stand_left": 0.05398275658836973,
+    "loose_left": 18.02115962596245,
+    "lateral_left": 0.11238133199167297,
+    "stand_right": 0.030581694383502063,
+    "loose_right": 16.705809373332468,
+    "lateral_right": 0.14162243635642804,
+    "stand": 0.08456445097187179,
+    "loose": 34.72696899929491,
+    "loose_frozen": 0.0,
+    "lateral": 0.254003768348101,
+    "station": 0.06400718904786407,
+    "station_p95": 0.4686460316427417,
+    "station_max": 5.302546107679686,
+    "double": 0.07025396387665532,
+    "double_p95": 0.4834969700313355,
+    "double_max": 5.777214652408928,
+    "side": 0.08372586406621724,
+    "side_p95": 0.5130128389580204,
+    "side_max": 5.921784219524027,
+    "rows_both": 2745,
+    "rows_stand": 2989,
+    "rows_loose": 17034,
+    "fy_stand": 0.07360139659255638,
+    "fy_terrain": 58.44775718341617,
+    "fy_runs+y": 34.444906882207356,
+    "fy_runs+x": 0.03385775343366177,
+    "fy_runs-x": 0.06173600297829955,
+    "fy_runs+z": 0.00848507473509476,
+    "fy_runs-z": 0.0034806949455412433,
+    "fy_runs-y": -0.001450689826156952,
+    "fy_belly": 0.5879813522411256,
+    "fy_stops": 5.932089644159506,
+    "speed": 2.2589136829120537
+   },
+   "M_over_M_holds": {
+    "rows": 10126,
+    "stand_left": 0.09175405482925914,
+    "loose_left": 4.584161897999271,
+    "lateral_left": 0.4766378184333135,
+    "stand_right": 0.005163313125811874,
+    "loose_right": 9.205540574098912,
+    "lateral_right": 0.6481706086983615,
+    "stand": 0.09691736795507101,
+    "loose": 13.789702472098181,
+    "loose_frozen": 0.0,
+    "lateral": 1.124808427131675,
+    "station": 0.05743773962188742,
+    "station_p95": 0.28370228226797084,
+    "station_max": 1.028846849739346,
+    "double": 0.0779269914266899,
+    "double_p95": 0.3512756457423367,
+    "double_max": 1.5451059683045854,
+    "side": 0.09691736795507101,
+    "side_p95": 0.6301564709968867,
+    "side_max": 1.7070578222382058,
+    "rows_both": 5151,
+    "rows_stand": 8019,
+    "rows_loose": 10126,
+    "fy_stand": 0.08353075550158601,
+    "fy_terrain": 0.09974462693219395,
+    "fy_runs+y": 12.560622606505564,
+    "fy_runs+x": 0.152967941667698,
+    "fy_runs-x": 0.187846265442145,
+    "fy_runs+z": 0.008887680797712894,
+    "fy_runs-z": 5.849362573661039e-06,
+    "fy_runs-y": -0.005526384862109631,
+    "fy_belly": 84.8977617573062,
+    "fy_stops": 2.0234310470410932,
+    "speed": 0.019108267837388074
+   },
+   "weight_n": 559170.0
+  }
+ },
+ "B": {
+  "M-lit": {
+   "hall": {
+    "edges": 27.505806989219312,
+    "asleep": 0.0,
+    "queried": 22.94625279933337,
+    "touching": 3.8420394771105673,
+    "manifolds": 3.8420394771105673,
+    "points": 12.432998281339513,
+    "hook_bears": 2.967085047653768,
+    "hook_bears_not": 0.8749544294567991,
+    "awake_edges": 27.505806989219312,
+    "island": 71.79860423936253,
+    "touch_share": 0.9928649549502631,
+    "touching_pieces": 19.876933493047236,
+    "island_touching": 72.31457196810743,
+    "island_free": 0.0,
+    "run_points": 12.432998281339513,
+    "run_normal_pc": 2.8917423810451197,
+    "held_s": 80.99899673461914,
+    "away_s": 480.31199645996094,
+    "first_away_s": 119.71900177001953,
+    "held_near_s": 80.99899673461914,
+    "working_s": 38.71875,
+    "island_working": 205.2364810330912,
+    "working_edges": 70.61662631154157,
+    "working_asleep": 0.0,
+    "working_queried": 61.73284907183212,
+    "working_touching": 12.990314769975788,
+    "working_manifolds": 12.990314769975788,
+    "working_points": 42.42130750605327,
+    "working_hook_bears": 10.391444713478611,
+    "working_hook_bears_not": 2.598870056497175,
+    "legs": 3,
+    "driven_m": 1087.1765109004646
+   },
+   "house": {
+    "edges": 79.5987708973491,
+    "asleep": 0.0,
+    "queried": 73.73152439977085,
+    "touching": 12.513827404822665,
+    "manifolds": 12.513827404822665,
+    "points": 43.4166970470288,
+    "hook_bears": 9.52393104525806,
+    "hook_bears_not": 2.989896359564606,
+    "awake_edges": 79.5987708973491,
+    "island": 95.45195562731108,
+    "touch_share": 0.9217228269360971,
+    "touching_pieces": 23.42341544711213,
+    "island_touching": 103.55576901344784,
+    "island_free": 0.028609447771124417,
+    "run_points": 43.4166970470288,
+    "run_normal_pc": 14.844699982145316,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.03125,
+    "island_working": 95.45195562731108,
+    "working_edges": 79.5987708973491,
+    "working_asleep": 0.0,
+    "working_queried": 73.73152439977085,
+    "working_touching": 12.513827404822665,
+    "working_manifolds": 12.513827404822665,
+    "working_points": 43.4166970470288,
+    "working_hook_bears": 9.52393104525806,
+    "working_hook_bears_not": 2.989896359564606,
+    "legs": 55,
+    "driven_m": 1411.7564139220294
+   },
+   "tank_islands_while_awake": 168.39947561615102,
+   "awake_mean": 209.92114994010728,
+   "world_broad_phase_candidates": 1390.621530128639,
+   "world_pairs": 2859.369043278996,
+   "world_touching_pairs": 605.3735222123847,
+   "world_points": 2481.2608718295924,
+   "world_constraints": 753.385240352065,
+   "world_stationary_non_touching_pairs": 286.37685537211604,
+   "world_stationary_non_touching_queries": 10.715900213530546,
+   "sum_thawed_pieces": 21883,
+   "sum_thaw_reach": 6492,
+   "sum_thaw_load": 0,
+   "sum_thaw_support": 1,
+   "sum_froze_pieces": 22364,
+   "sum_reach_movers": 8096629,
+   "sum_reach_queries": 4080182,
+   "sum_reach_finds": 516642,
+   "piece_belt_pairs": 16.35586688193323,
+   "piece_belt_manifolds": 16.35586688193323,
+   "world_awake_pairs": 2713.34461746784,
+   "world_queried": 1932.076662673819,
+   "world_touching": 605.5145565335139,
+   "ticks": 19201,
+   "falls": {
+    "house_0046": 460,
+    "village_hall_0001": 491
+   },
+   "end_line_s": 599.25,
+   "house_by_100s": [
+    [
+     122.7,
+     458
+    ],
+    [
+     107.7,
+     459
+    ],
+    [
+     97.0,
+     459
+    ],
+    [
+     86.3,
+     460
+    ],
+    [
+     81.7,
+     460
+    ],
+    [
+     77.3,
+     460
+    ]
+   ]
+  },
+  "R-lit": {
+   "hall": {
+    "edges": 81.64731003593563,
+    "asleep": 0.0,
+    "queried": 81.60226029894277,
+    "touching": 19.454663819592728,
+    "manifolds": 19.454663819592728,
+    "points": 68.00052080620802,
+    "hook_bears": 13.56408520389563,
+    "hook_bears_not": 5.890578615697099,
+    "awake_edges": 81.64731003593563,
+    "island": 279.6430915056508,
+    "touch_share": 0.9928649549502631,
+    "touching_pieces": 26.113900317691787,
+    "island_touching": 281.6526961812841,
+    "island_free": 0.0,
+    "run_points": 68.00052080620802,
+    "run_normal_pc": 38.522514063423166,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.03125,
+    "island_working": 279.6430915056508,
+    "working_edges": 81.64731003593563,
+    "working_asleep": 0.0,
+    "working_queried": 81.60226029894277,
+    "working_touching": 19.454663819592728,
+    "working_manifolds": 19.454663819592728,
+    "working_points": 68.00052080620802,
+    "working_hook_bears": 13.56408520389563,
+    "working_hook_bears_not": 5.890578615697099,
+    "legs": 52,
+    "driven_m": 1371.9395333615628
+   },
+   "house": {
+    "edges": 112.9164626842352,
+    "asleep": 0.0,
+    "queried": 112.90026561116609,
+    "touching": 28.123743555023175,
+    "manifolds": 28.123743555023175,
+    "points": 98.63939378157387,
+    "hook_bears": 15.333576376230404,
+    "hook_bears_not": 12.790167178792771,
+    "awake_edges": 112.9164626842352,
+    "island": 206.39300036456436,
+    "touch_share": 0.9129212020207281,
+    "touching_pieces": 31.996198114681526,
+    "island_touching": 226.07593131382282,
+    "island_free": 0.04007177033492823,
+    "run_points": 98.63939378157387,
+    "run_normal_pc": 24.61089406568043,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.03125,
+    "island_working": 206.39300036456436,
+    "working_edges": 112.9164626842352,
+    "working_asleep": 0.0,
+    "working_queried": 112.90026561116609,
+    "working_touching": 28.123743555023175,
+    "working_manifolds": 28.123743555023175,
+    "working_points": 98.63939378157387,
+    "working_hook_bears": 15.333576376230404,
+    "working_hook_bears_not": 12.790167178792771,
+    "legs": 54,
+    "driven_m": 1413.1358381567356
+   },
+   "tank_islands_while_awake": 489.37488201363396,
+   "awake_mean": 715.2197281391594,
+   "world_broad_phase_candidates": 2061.7507421488463,
+   "world_pairs": 10745.352012915993,
+   "world_touching_pairs": 2329.7417842820687,
+   "world_points": 10197.125358054269,
+   "world_constraints": 3099.852872246237,
+   "world_stationary_non_touching_pairs": 286.9754179469819,
+   "world_stationary_non_touching_queries": 13.014530493203479,
+   "sum_thawed_pieces": 18079,
+   "sum_thaw_reach": 3973,
+   "sum_thaw_load": 0,
+   "sum_thaw_support": 1,
+   "sum_froze_pieces": 18183,
+   "sum_reach_movers": 27495997,
+   "sum_reach_queries": 13763740,
+   "sum_reach_finds": 1144933,
+   "piece_belt_pairs": 47.57840737461591,
+   "piece_belt_manifolds": 47.57840737461591,
+   "world_awake_pairs": 10603.430550492161,
+   "world_queried": 8123.961876985573,
+   "world_touching": 2329.951565022655,
+   "ticks": 19201,
+   "falls": {
+    "house_0046": 508,
+    "village_hall_0001": 608
+   },
+   "end_line_s": 599.5625,
+   "house_by_100s": [
+    [
+     199.0,
+     477
+    ],
+    [
+     193.3,
+     500
+    ],
+    [
+     228.0,
+     503
+    ],
+    [
+     199.1,
+     503
+    ],
+    [
+     222.0,
+     506
+    ],
+    [
+     197.0,
+     508
+    ]
+   ]
+  },
+  "Ra-lit": {
+   "hall": {
+    "edges": 71.11119791666667,
+    "asleep": 0.0,
+    "queried": 71.02984375,
+    "touching": 13.415,
+    "manifolds": 13.415,
+    "points": 49.35546875,
+    "hook_bears": 13.415,
+    "hook_bears_not": 6.23765625,
+    "awake_edges": 71.11119791666667,
+    "island": 238.33555543982084,
+    "touch_share": 0.9928645833333334,
+    "touching_pieces": 20.266614583333332,
+    "island_touching": 240.03761212820646,
+    "island_free": 0.0,
+    "run_points": 49.35546875,
+    "run_normal_pc": 39.87656553463169,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.0,
+    "island_working": 238.32484375,
+    "working_edges": 71.11119791666667,
+    "working_asleep": 0.0,
+    "working_queried": 71.02984375,
+    "working_touching": 13.415,
+    "working_manifolds": 13.415,
+    "working_points": 49.35546875,
+    "working_hook_bears": 13.415,
+    "working_hook_bears_not": 6.23765625,
+    "legs": 56,
+    "driven_m": 1366.2987499406522
+   },
+   "house": {
+    "edges": 114.72223958333333,
+    "asleep": 0.0,
+    "queried": 114.6890625,
+    "touching": 15.412760416666666,
+    "manifolds": 15.412760416666666,
+    "points": 56.59682291666667,
+    "hook_bears": 15.412760416666666,
+    "hook_bears_not": 14.42546875,
+    "awake_edges": 114.72223958333333,
+    "island": 199.3746679860424,
+    "touch_share": 0.993125,
+    "touching_pieces": 31.962552083333332,
+    "island_touching": 200.76216698132998,
+    "island_free": 0.0,
+    "run_points": 56.59682291666667,
+    "run_normal_pc": 23.722523597102256,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.0,
+    "island_working": 199.38192708333332,
+    "working_edges": 114.72223958333333,
+    "working_asleep": 0.0,
+    "working_queried": 114.6890625,
+    "working_touching": 15.412760416666666,
+    "working_manifolds": 15.412760416666666,
+    "working_points": 56.59682291666667,
+    "working_hook_bears": 15.412760416666666,
+    "working_hook_bears_not": 14.42546875,
+    "legs": 59,
+    "driven_m": 1396.040393157771
+   },
+   "tank_islands_while_awake": 440.7170424750918,
+   "awake_mean": 633.2122806103848,
+   "world_broad_phase_candidates": 2043.9080777042861,
+   "world_pairs": 8676.794125305974,
+   "world_touching_pairs": 2072.738763606062,
+   "world_points": 9061.435081506172,
+   "world_constraints": 2714.7777719910423,
+   "world_stationary_non_touching_pairs": 242.88750585906985,
+   "world_stationary_non_touching_queries": 14.62965470548409,
+   "sum_thawed_pieces": 23011,
+   "sum_thaw_reach": 3785,
+   "sum_thaw_load": 0,
+   "sum_thaw_support": 4,
+   "sum_froze_pieces": 23056,
+   "sum_reach_movers": 24360441,
+   "sum_reach_queries": 12201395,
+   "sum_reach_finds": 1327745,
+   "piece_belt_pairs": 28.827925628873498,
+   "piece_belt_manifolds": 28.827925628873498,
+   "world_awake_pairs": 8538.244427083333,
+   "world_queried": 6422.44125,
+   "world_touching": 2072.9217708333335,
+   "ticks": 19201,
+   "falls": {
+    "house_0046": 558,
+    "village_hall_0001": 537
+   },
+   "end_line_s": 599.5625,
+   "house_by_100s": [
+    [
+     158.6,
+     486
+    ],
+    [
+     187.7,
+     517
+    ],
+    [
+     204.3,
+     528
+    ],
+    [
+     219.2,
+     528
+    ],
+    [
+     211.4,
+     531
+    ],
+    [
+     215.1,
+     558
+    ]
+   ]
+  },
+  "M-pp": {
+   "hall": {
+    "edges": 80.70265625,
+    "asleep": 0.0,
+    "queried": 72.49526041666667,
+    "touching": 13.42578125,
+    "manifolds": 13.42578125,
+    "points": 45.2928125,
+    "hook_bears": 11.15875,
+    "hook_bears_not": 2.26703125,
+    "awake_edges": 80.70265625,
+    "island": 218.14759647935003,
+    "touch_share": 0.9928645833333334,
+    "touching_pieces": 21.699635416666666,
+    "island_touching": 219.69873577086503,
+    "island_free": 0.0,
+    "run_points": 45.2928125,
+    "run_normal_pc": 17.999070014858333,
+    "held_s": 138.9980239868164,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 138.9980239868164,
+    "working_s": 461.0,
+    "island_working": 203.33853036876357,
+    "working_edges": 62.76376084598699,
+    "working_asleep": 0.0,
+    "working_queried": 56.470444685466376,
+    "working_touching": 11.195498915401302,
+    "working_manifolds": 11.195498915401302,
+    "working_points": 38.727901301518436,
+    "working_hook_bears": 9.594088937093275,
+    "working_hook_bears_not": 1.601409978308026,
+    "legs": 39,
+    "driven_m": 1034.9062392449464
+   },
+   "house": {
+    "edges": 104.19546875,
+    "asleep": 0.0,
+    "queried": 95.98588541666666,
+    "touching": 17.721666666666668,
+    "manifolds": 17.721666666666668,
+    "points": 61.31010416666667,
+    "hook_bears": 13.471354166666666,
+    "hook_bears_not": 4.2503125,
+    "awake_edges": 104.19546875,
+    "island": 171.9695849174522,
+    "touch_share": 0.9477604166666667,
+    "touching_pieces": 27.610052083333333,
+    "island_touching": 181.4369951090839,
+    "island_free": 0.058823529411764705,
+    "run_points": 61.31010416666667,
+    "run_normal_pc": 16.49867698720872,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.0,
+    "island_working": 171.961875,
+    "working_edges": 104.19546875,
+    "working_asleep": 0.0,
+    "working_queried": 95.98588541666666,
+    "working_touching": 17.721666666666668,
+    "working_manifolds": 17.721666666666668,
+    "working_points": 61.31010416666667,
+    "working_hook_bears": 13.471354166666666,
+    "working_hook_bears_not": 4.2503125,
+    "legs": 59,
+    "driven_m": 1383.3355250997479
+   },
+   "tank_islands_while_awake": 392.7970634504457,
+   "awake_mean": 548.7753762824852,
+   "world_broad_phase_candidates": 1774.9058382375918,
+   "world_pairs": 8166.634498203219,
+   "world_touching_pairs": 1808.77178271965,
+   "world_points": 7622.761679079214,
+   "world_constraints": 2284.6190302588407,
+   "world_stationary_non_touching_pairs": 304.6616842872767,
+   "world_stationary_non_touching_queries": 16.144159158377168,
+   "sum_thawed_pieces": 19614,
+   "sum_thaw_reach": 4214,
+   "sum_thaw_load": 0,
+   "sum_thaw_support": 5,
+   "sum_froze_pieces": 19740,
+   "sum_reach_movers": 21132089,
+   "sum_reach_queries": 10585274,
+   "sum_reach_finds": 1076483,
+   "piece_belt_pairs": 31.146450705692413,
+   "piece_belt_manifolds": 31.146450705692413,
+   "world_awake_pairs": 8018.139479166667,
+   "world_queried": 5986.766770833333,
+   "world_touching": 1808.9598958333333,
+   "ticks": 19201,
+   "falls": {
+    "house_0046": 520,
+    "village_hall_0001": 596
+   },
+   "end_line_s": 599.8125,
+   "house_by_100s": [
+    [
+     159.6,
+     477
+    ],
+    [
+     175.4,
+     485
+    ],
+    [
+     180.5,
+     511
+    ],
+    [
+     176.6,
+     518
+    ],
+    [
+     172.2,
+     519
+    ],
+    [
+     167.6,
+     520
+    ]
+   ]
+  },
+  "R-pp": {
+   "hall": {
+    "edges": 63.88662048851622,
+    "asleep": 0.0,
+    "queried": 63.818446955887715,
+    "touching": 16.982709233894067,
+    "manifolds": 16.982709233894067,
+    "points": 59.560804124785165,
+    "hook_bears": 9.885787198583406,
+    "hook_bears_not": 7.096922035310661,
+    "awake_edges": 63.88662048851622,
+    "island": 234.74694026352793,
+    "touch_share": 0.9928649549502631,
+    "touching_pieces": 24.055465861153063,
+    "island_touching": 236.4339068401175,
+    "island_free": 0.0,
+    "run_points": 59.560804124785165,
+    "run_normal_pc": 31.186020061277794,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.03125,
+    "island_working": 234.74694026352793,
+    "working_edges": 63.88662048851622,
+    "working_asleep": 0.0,
+    "working_queried": 63.818446955887715,
+    "working_touching": 16.982709233894067,
+    "working_manifolds": 16.982709233894067,
+    "working_points": 59.560804124785165,
+    "working_hook_bears": 9.885787198583406,
+    "working_hook_bears_not": 7.096922035310661,
+    "legs": 55,
+    "driven_m": 1351.3568050829906
+   },
+   "house": {
+    "edges": 143.749283891464,
+    "asleep": 0.0,
+    "queried": 143.71954585698663,
+    "touching": 27.197020988490184,
+    "manifolds": 27.197020988490184,
+    "points": 95.78490703609187,
+    "hook_bears": 13.811624394562783,
+    "hook_bears_not": 13.3853965939274,
+    "awake_edges": 143.749283891464,
+    "island": 275.57059528149574,
+    "touch_share": 0.973855528357898,
+    "touching_pieces": 37.125097651164005,
+    "island_touching": 282.9676453286272,
+    "island_free": 0.037848605577689244,
+    "run_points": 95.78490703609187,
+    "run_normal_pc": 21.1827156433581,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.03125,
+    "island_working": 275.57059528149574,
+    "working_edges": 143.749283891464,
+    "working_asleep": 0.0,
+    "working_queried": 143.71954585698663,
+    "working_touching": 27.197020988490184,
+    "working_manifolds": 27.197020988490184,
+    "working_points": 95.78490703609187,
+    "working_hook_bears": 13.811624394562783,
+    "working_hook_bears_not": 13.3853965939274,
+    "legs": 53,
+    "driven_m": 1416.889330751529
+   },
+   "tank_islands_while_awake": 513.82312532774,
+   "awake_mean": 676.4008124576845,
+   "world_broad_phase_candidates": 2095.8467267329825,
+   "world_pairs": 9049.503098796939,
+   "world_touching_pairs": 2218.6001249934898,
+   "world_points": 9445.788240195823,
+   "world_constraints": 2814.837560543722,
+   "world_stationary_non_touching_pairs": 285.9409926566325,
+   "world_stationary_non_touching_queries": 17.3020676006458,
+   "sum_thawed_pieces": 30883,
+   "sum_thaw_reach": 5020,
+   "sum_thaw_load": 0,
+   "sum_thaw_support": 2,
+   "sum_froze_pieces": 31057,
+   "sum_reach_movers": 26059099,
+   "sum_reach_queries": 13044317,
+   "sum_reach_finds": 1412471,
+   "piece_belt_pairs": 44.17973022238425,
+   "piece_belt_manifolds": 44.17973022238425,
+   "world_awake_pairs": 8883.95781469715,
+   "world_queried": 6804.065986146555,
+   "world_touching": 2218.8671944169573,
+   "ticks": 19201,
+   "falls": {
+    "house_0046": 696,
+    "village_hall_0001": 524
+   },
+   "end_line_s": 599.5625,
+   "house_by_100s": [
+    [
+     220.7,
+     676
+    ],
+    [
+     300.5,
+     696
+    ],
+    [
+     248.1,
+     696
+    ],
+    [
+     299.9,
+     696
+    ],
+    [
+     266.1,
+     696
+    ],
+    [
+     318.0,
+     696
+    ]
+   ]
+  },
+  "Ra-pp": {
+   "hall": {
+    "edges": 20.167543357116816,
+    "asleep": 0.0,
+    "queried": 20.112181657205355,
+    "touching": 2.882037393885735,
+    "manifolds": 2.882037393885735,
+    "points": 10.37701161397844,
+    "hook_bears": 2.882037393885735,
+    "hook_bears_not": 2.6988698505286184,
+    "awake_edges": 20.167543357116816,
+    "island": 58.44565387219416,
+    "touch_share": 0.9928649549502631,
+    "touching_pieces": 11.339982292588928,
+    "island_touching": 58.865663029794376,
+    "island_free": 0.0,
+    "run_points": 10.37701161397844,
+    "run_normal_pc": 6.304326425382033,
+    "held_s": 346.56299591064453,
+    "away_s": 511.81199645996094,
+    "first_away_s": 88.21900177001953,
+    "held_near_s": 3.9690017700195312,
+    "working_s": 84.25,
+    "island_working": 360.44621661721067,
+    "working_edges": 121.43879821958457,
+    "working_asleep": 0.0,
+    "working_queried": 121.07789317507418,
+    "working_touching": 19.355712166172108,
+    "working_manifolds": 19.355712166172108,
+    "working_points": 69.78115727002967,
+    "working_hook_bears": 19.355712166172108,
+    "working_hook_bears_not": 12.553783382789318,
+    "legs": 5,
+    "driven_m": 483.99549873482175
+   },
+   "house": {
+    "edges": 92.4483620644758,
+    "asleep": 0.0,
+    "queried": 92.41247851674392,
+    "touching": 14.586063225873652,
+    "manifolds": 14.586063225873652,
+    "points": 53.91984792458726,
+    "hook_bears": 14.586063225873652,
+    "hook_bears_not": 13.93854486745482,
+    "awake_edges": 92.4483620644758,
+    "island": 163.55356491849383,
+    "touch_share": 0.8250611947294412,
+    "touching_pieces": 24.493463882089475,
+    "island_touching": 198.11949248832218,
+    "island_free": 0.5308127418874665,
+    "run_points": 53.91984792458726,
+    "run_normal_pc": 22.700309174583797,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.03125,
+    "island_working": 163.55356491849383,
+    "working_edges": 92.4483620644758,
+    "working_asleep": 0.0,
+    "working_queried": 92.41247851674392,
+    "working_touching": 14.586063225873652,
+    "working_manifolds": 14.586063225873652,
+    "working_points": 53.91984792458726,
+    "working_hook_bears": 14.586063225873652,
+    "working_hook_bears_not": 13.93854486745482,
+    "legs": 53,
+    "driven_m": 1416.226421624757
+   },
+   "tank_islands_while_awake": 223.52422653382277,
+   "awake_mean": 307.73766991302534,
+   "world_broad_phase_candidates": 1300.1191604603928,
+   "world_pairs": 4622.5875735638765,
+   "world_touching_pairs": 990.738555283579,
+   "world_points": 4101.429144315401,
+   "world_constraints": 1228.0164053955523,
+   "world_stationary_non_touching_pairs": 267.39987500651006,
+   "world_stationary_non_touching_queries": 10.955627311077548,
+   "sum_thawed_pieces": 14700,
+   "sum_thaw_reach": 2946,
+   "sum_thaw_load": 0,
+   "sum_thaw_support": 1,
+   "sum_froze_pieces": 15581,
+   "sum_reach_movers": 11832139,
+   "sum_reach_queries": 5941047,
+   "sum_reach_finds": 740392,
+   "piece_belt_pairs": 17.468100619759387,
+   "piece_belt_manifolds": 17.468100619759387,
+   "world_awake_pairs": 4485.427061090568,
+   "world_queried": 3198.078745898651,
+   "world_touching": 990.9508358939638,
+   "ticks": 19201,
+   "falls": {
+    "house_0046": 486,
+    "village_hall_0001": 737
+   },
+   "end_line_s": 599.09375,
+   "house_by_100s": [
+    [
+     154.4,
+     479
+    ],
+    [
+     183.0,
+     485
+    ],
+    [
+     160.3,
+     485
+    ],
+    [
+     169.1,
+     485
+    ],
+    [
+     146.7,
+     485
+    ],
+    [
+     167.9,
+     486
+    ]
+   ]
+  },
+  "M-pg": {
+   "hall": {
+    "edges": 101.3650330711942,
+    "asleep": 0.0,
+    "queried": 87.12655590854644,
+    "touching": 19.546586115306493,
+    "manifolds": 19.546586115306493,
+    "points": 63.13645122649862,
+    "hook_bears": 15.79058382375918,
+    "hook_bears_not": 3.7560022915473152,
+    "awake_edges": 101.3650330711942,
+    "island": 334.4639341700953,
+    "touch_share": 0.9928649549502631,
+    "touching_pieces": 34.31675433571168,
+    "island_touching": 336.86749895090225,
+    "island_free": 0.0,
+    "run_points": 63.13645122649862,
+    "run_normal_pc": 19.274016217521773,
+    "held_s": 316.4379940032959,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 316.4379940032959,
+    "working_s": 283.59375,
+    "island_working": 401.59845730027547,
+    "working_edges": 73.19085399449035,
+    "working_asleep": 0.0,
+    "working_queried": 61.80517906336088,
+    "working_touching": 14.882534435261707,
+    "working_manifolds": 14.882534435261707,
+    "working_points": 51.05278236914601,
+    "working_hook_bears": 12.710633608815426,
+    "working_hook_bears_not": 2.171900826446281,
+    "legs": 24,
+    "driven_m": 647.2912964403171
+   },
+   "house": {
+    "edges": 67.40482266548618,
+    "asleep": 0.0,
+    "queried": 62.31545232019165,
+    "touching": 11.505650747356908,
+    "manifolds": 11.505650747356908,
+    "points": 38.74220092703505,
+    "hook_bears": 8.585646580907245,
+    "hook_bears_not": 2.920004166449664,
+    "awake_edges": 67.40482266548618,
+    "island": 64.43560231237956,
+    "touch_share": 0.8872975365866361,
+    "touching_pieces": 19.296807457944897,
+    "island_touching": 72.59664260139697,
+    "island_free": 0.1843807763401109,
+    "run_points": 38.74220092703505,
+    "run_normal_pc": 12.482215023105816,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.03125,
+    "island_working": 64.43560231237956,
+    "working_edges": 67.40482266548618,
+    "working_asleep": 0.0,
+    "working_queried": 62.31545232019165,
+    "working_touching": 11.505650747356908,
+    "working_manifolds": 11.505650747356908,
+    "working_points": 38.74220092703505,
+    "working_hook_bears": 8.585646580907245,
+    "working_hook_bears_not": 2.920004166449664,
+    "legs": 59,
+    "driven_m": 1385.1031657919664
+   },
+   "tank_islands_while_awake": 401.6397482957525,
+   "awake_mean": 520.1799385448675,
+   "world_broad_phase_candidates": 1390.3191500442686,
+   "world_pairs": 7870.878183427946,
+   "world_touching_pairs": 1727.972241029113,
+   "world_points": 7122.156814749232,
+   "world_constraints": 2177.009478672986,
+   "world_stationary_non_touching_pairs": 290.84157075152336,
+   "world_stationary_non_touching_queries": 14.175720014582573,
+   "sum_thawed_pieces": 26190,
+   "sum_thaw_reach": 7524,
+   "sum_thaw_load": 0,
+   "sum_thaw_support": 3,
+   "sum_froze_pieces": 26768,
+   "sum_reach_movers": 20060785,
+   "sum_reach_queries": 10040156,
+   "sum_reach_finds": 1055755,
+   "piece_belt_pairs": 31.052236862663403,
+   "piece_belt_manifolds": 31.052236862663403,
+   "world_awake_pairs": 7717.347221498881,
+   "world_queried": 5873.005937190771,
+   "world_touching": 1728.2449872402478,
+   "ticks": 19201,
+   "falls": {
+    "house_0046": 403,
+    "village_hall_0001": 724
+   },
+   "end_line_s": 599.1875,
+   "house_by_100s": [
+    [
+     79.9,
+     398
+    ],
+    [
+     70.1,
+     401
+    ],
+    [
+     60.0,
+     402
+    ],
+    [
+     55.4,
+     402
+    ],
+    [
+     55.8,
+     402
+    ],
+    [
+     65.4,
+     403
+    ]
+   ]
+  },
+  "R-pg": {
+   "hall": {
+    "edges": 65.23795635643977,
+    "asleep": 0.0,
+    "queried": 65.1717098067809,
+    "touching": 18.125618457372013,
+    "manifolds": 18.125618457372013,
+    "points": 63.906046560075,
+    "hook_bears": 11.583667517316806,
+    "hook_bears_not": 6.541950940055205,
+    "awake_edges": 65.23795635643977,
+    "island": 320.8813603458153,
+    "touch_share": 0.9928649549502631,
+    "touching_pieces": 20.999166710067183,
+    "island_touching": 323.1873164078892,
+    "island_free": 0.0,
+    "run_points": 63.906046560075,
+    "run_normal_pc": 34.72696906153968,
+    "held_s": 3.187999725341797,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 3.187999725341797,
+    "working_s": 596.84375,
+    "island_working": 320.9729828786848,
+    "working_edges": 64.90669668569035,
+    "working_asleep": 0.0,
+    "working_queried": 64.84046285145818,
+    "working_touching": 18.004712288601496,
+    "working_manifolds": 18.004712288601496,
+    "working_points": 63.52709565945861,
+    "working_hook_bears": 11.543588669563851,
+    "working_hook_bears_not": 6.461123619037646,
+    "legs": 53,
+    "driven_m": 1355.6522898774258
+   },
+   "house": {
+    "edges": 107.75313785740326,
+    "asleep": 0.0,
+    "queried": 107.72173324306026,
+    "touching": 28.199416697047027,
+    "manifolds": 28.199416697047027,
+    "points": 99.93469090151555,
+    "hook_bears": 14.048643299828134,
+    "hook_bears_not": 14.150773397218895,
+    "awake_edges": 107.75313785740326,
+    "island": 186.69095359616688,
+    "touch_share": 0.993125358054268,
+    "touching_pieces": 46.0730691109838,
+    "island_touching": 187.98327127799047,
+    "island_free": 0.0,
+    "run_points": 99.93469090151555,
+    "run_normal_pc": 21.005002314894508,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.03125,
+    "island_working": 186.69095359616688,
+    "working_edges": 107.75313785740326,
+    "working_asleep": 0.0,
+    "working_queried": 107.72173324306026,
+    "working_touching": 28.199416697047027,
+    "working_manifolds": 28.199416697047027,
+    "working_points": 99.93469090151555,
+    "working_hook_bears": 14.048643299828134,
+    "working_hook_bears_not": 14.150773397218895,
+    "legs": 56,
+    "driven_m": 1405.2768409348557
+   },
+   "tank_islands_while_awake": 511.0590456213949,
+   "awake_mean": 627.1593146190303,
+   "world_broad_phase_candidates": 2017.5675746054892,
+   "world_pairs": 9269.235300244778,
+   "world_touching_pairs": 2037.8179261496798,
+   "world_points": 9277.935107546482,
+   "world_constraints": 2744.0867663142544,
+   "world_stationary_non_touching_pairs": 617.2454038852143,
+   "world_stationary_non_touching_queries": 12.899015676266862,
+   "sum_thawed_pieces": 15156,
+   "sum_thaw_reach": 3939,
+   "sum_thaw_load": 0,
+   "sum_thaw_support": 4,
+   "sum_froze_pieces": 15377,
+   "sum_reach_movers": 24150474,
+   "sum_reach_queries": 12076948,
+   "sum_reach_finds": 1398106,
+   "piece_belt_pairs": 46.32503515441904,
+   "piece_belt_manifolds": 46.32503515441904,
+   "world_awake_pairs": 9007.114525285142,
+   "world_queried": 6647.813030571325,
+   "world_touching": 2038.0707775636686,
+   "ticks": 19201,
+   "falls": {
+    "house_0046": 476,
+    "village_hall_0001": 642
+   },
+   "end_line_s": 599.4375,
+   "house_by_100s": [
+    [
+     174.9,
+     460
+    ],
+    [
+     185.1,
+     464
+    ],
+    [
+     198.9,
+     466
+    ],
+    [
+     171.3,
+     475
+    ],
+    [
+     193.2,
+     476
+    ],
+    [
+     196.6,
+     476
+    ]
+   ]
+  },
+  "Ra-pg": {
+   "hall": {
+    "edges": 101.166189260976,
+    "asleep": 0.0,
+    "queried": 100.98781313473256,
+    "touching": 15.44008124576845,
+    "manifolds": 15.44008124576845,
+    "points": 56.05171605645539,
+    "hook_bears": 15.44008124576845,
+    "hook_bears_not": 8.139940628092287,
+    "awake_edges": 101.166189260976,
+    "island": 390.9519295870007,
+    "touch_share": 0.9928649549502631,
+    "touching_pieces": 27.227383990417167,
+    "island_touching": 393.76143516575746,
+    "island_free": 0.0,
+    "run_points": 56.05171605645539,
+    "run_normal_pc": 46.738221647020886,
+    "held_s": 19.626005172729492,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 19.626005172729492,
+    "working_s": 580.40625,
+    "island_working": 395.3942281806924,
+    "working_edges": 100.56092176815808,
+    "working_asleep": 0.0,
+    "working_queried": 100.40300436116944,
+    "working_touching": 15.34361707855489,
+    "working_manifolds": 15.34361707855489,
+    "working_points": 55.72680773165347,
+    "working_hook_bears": 15.34361707855489,
+    "working_hook_bears_not": 7.662574705217251,
+    "legs": 55,
+    "driven_m": 1260.637691229363
+   },
+   "house": {
+    "edges": 134.29050570282797,
+    "asleep": 0.0,
+    "queried": 134.2704546638196,
+    "touching": 15.227488151658768,
+    "manifolds": 15.227488151658768,
+    "points": 55.99927087130879,
+    "hook_bears": 15.227488151658768,
+    "hook_bears_not": 14.343888339149002,
+    "awake_edges": 134.29050570282797,
+    "island": 201.7140773918025,
+    "touch_share": 0.982396750169262,
+    "touching_pieces": 29.015572105619498,
+    "island_touching": 205.31824206117795,
+    "island_free": 0.5739644970414202,
+    "run_points": 55.99927087130879,
+    "run_normal_pc": 25.851958250295933,
+    "held_s": 0,
+    "away_s": 0,
+    "first_away_s": null,
+    "held_near_s": 0,
+    "working_s": 600.03125,
+    "island_working": 201.7140773918025,
+    "working_edges": 134.29050570282797,
+    "working_asleep": 0.0,
+    "working_queried": 134.2704546638196,
+    "working_touching": 15.227488151658768,
+    "working_manifolds": 15.227488151658768,
+    "working_points": 55.99927087130879,
+    "working_hook_bears": 15.227488151658768,
+    "working_hook_bears_not": 14.343888339149002,
+    "legs": 53,
+    "driven_m": 1410.3502251708026
+   },
+   "tank_islands_while_awake": 596.7372836916622,
+   "awake_mean": 793.72756627259,
+   "world_broad_phase_candidates": 2409.4902869642206,
+   "world_pairs": 11995.936357481381,
+   "world_touching_pairs": 2549.1594708608927,
+   "world_points": 10870.40956200198,
+   "world_constraints": 3291.200666631946,
+   "world_stationary_non_touching_pairs": 396.08145409093277,
+   "world_stationary_non_touching_queries": 19.908910994219053,
+   "sum_thawed_pieces": 26859,
+   "sum_thaw_reach": 6083,
+   "sum_thaw_load": 0,
+   "sum_thaw_support": 2,
+   "sum_froze_pieces": 27535,
+   "sum_reach_movers": 30568453,
+   "sum_reach_queries": 15293602,
+   "sum_reach_finds": 1572156,
+   "piece_belt_pairs": 30.66756939742722,
+   "piece_belt_manifolds": 30.66756939742722,
+   "world_awake_pairs": 11805.357325139315,
+   "world_queried": 9169.028800583303,
+   "world_touching": 2549.4288318316753,
+   "ticks": 19201,
+   "falls": {
+    "house_0046": 692,
+    "village_hall_0001": 682
+   },
+   "end_line_s": 599.09375,
+   "house_by_100s": [
+    [
+     153.1,
+     494
+    ],
+    [
+     186.5,
+     691
+    ],
+    [
+     235.8,
+     691
+    ],
+    [
+     200.9,
+     691
+    ],
+    [
+     219.6,
+     691
+    ],
+    [
+     214.5,
+     692
+    ]
+   ]
+  }
+ },
+ "check": {
+  "M-lit": {
+   "held_s": [
+    81.0,
+    81.0
+   ],
+   "hall_legs": [
+    3,
+    3
+   ],
+   "hall_driven_m": [
+    1087.2,
+    1087.1
+   ],
+   "house_driven_m": [
+    1411.8,
+    1411.7
+   ],
+   "hall_island": [
+    71.8,
+    71.8
+   ],
+   "house_island": [
+    95.5,
+    95.5
+   ],
+   "tank_islands": [
+    168.4,
+    168.4
+   ],
+   "awake_mean": [
+    209.9,
+    209.9
+   ]
+  },
+  "R-lit": {
+   "held_s": [
+    0,
+    0
+   ],
+   "hall_legs": [
+    52,
+    52
+   ],
+   "hall_driven_m": [
+    1371.9,
+    1371.9
+   ],
+   "house_driven_m": [
+    1413.1,
+    1413.1
+   ],
+   "hall_island": [
+    279.6,
+    279.6
+   ],
+   "house_island": [
+    206.4,
+    206.4
+   ],
+   "tank_islands": [
+    489.4,
+    489.4
+   ],
+   "awake_mean": [
+    715.2,
+    715.2
+   ]
+  },
+  "M-pp": {
+   "held_s": [
+    139.0,
+    139.0
+   ],
+   "hall_legs": [
+    39,
+    39
+   ],
+   "hall_driven_m": [
+    1034.9,
+    1035.0
+   ],
+   "house_driven_m": [
+    1383.3,
+    1383.4
+   ],
+   "hall_island": [
+    218.1,
+    218.1
+   ],
+   "house_island": [
+    172.0,
+    172.0
+   ],
+   "tank_islands": [
+    392.8,
+    392.8
+   ],
+   "awake_mean": [
+    548.8,
+    548.8
+   ]
+  },
+  "R-pp": {
+   "held_s": [
+    0,
+    0
+   ],
+   "hall_legs": [
+    55,
+    55
+   ],
+   "hall_driven_m": [
+    1351.4,
+    1351.4
+   ],
+   "house_driven_m": [
+    1416.9,
+    1416.9
+   ],
+   "hall_island": [
+    234.7,
+    234.7
+   ],
+   "house_island": [
+    275.6,
+    275.6
+   ],
+   "tank_islands": [
+    513.8,
+    513.8
+   ],
+   "awake_mean": [
+    676.4,
+    676.4
+   ]
+  },
+  "M-pg": {
+   "held_s": [
+    316.4,
+    316.4
+   ],
+   "hall_legs": [
+    24,
+    24
+   ],
+   "hall_driven_m": [
+    647.3,
+    647.3
+   ],
+   "house_driven_m": [
+    1385.1,
+    1385.1
+   ],
+   "hall_island": [
+    334.5,
+    334.5
+   ],
+   "house_island": [
+    64.4,
+    64.4
+   ],
+   "tank_islands": [
+    401.6,
+    401.6
+   ],
+   "awake_mean": [
+    520.2,
+    520.2
+   ]
+  },
+  "R-pg": {
+   "held_s": [
+    3.2,
+    3.2
+   ],
+   "hall_legs": [
+    53,
+    53
+   ],
+   "hall_driven_m": [
+    1355.7,
+    1355.7
+   ],
+   "house_driven_m": [
+    1405.3,
+    1405.3
+   ],
+   "hall_island": [
+    320.9,
+    320.9
+   ],
+   "house_island": [
+    186.7,
+    186.7
+   ],
+   "tank_islands": [
+    511.1,
+    511.1
+   ],
+   "awake_mean": [
+    627.2,
+    627.2
+   ]
+  }
+ }
+}
