@@ -1893,9 +1893,11 @@ mod tests {
     /// A holding brake constrains the hull through rigid solver contacts. With cached friction,
     /// as in play, a brake below its static rating never slides, and over the hold the hull moves
     /// less than one step's free slide down the slab (DERIVED, `g sin θ dt² / 2`). With the
-    /// friction cleared each substep, a contact fresh in every substep, the expectation has an
-    /// absurd end: the hull moves less than one link pitch (`RigGeom::pitch`). Twice the brakes'
-    /// rating moves it further than a link pitch, either way. The hull meets the slab at its apex,
+    /// friction cleared each substep, a contact fresh in every substep, the hull moves less than
+    /// it would sliding free from rest through each substep of the hold (DERIVED, `g sin θ h² / 2`
+    /// a substep `h`): the face's friction, solved before positions integrate, stops what each
+    /// substep's weight starts. Twice the brakes' rating moves it further than a link pitch
+    /// (`RigGeom::pitch`), either way. The hull meets the slab at its apex,
     /// its rotation locked, which isolates translation; the slab meets its belt face in the solver
     /// alone. Masses derive from each construction's brake rating.
     #[test]
@@ -1999,6 +2001,10 @@ mod tests {
                             * super::super::derive::G
                             * degrees.to_radians().sin()
                             * dt.as_secs_f32().powi(2);
+                        // Each of the hold's substeps slides `free_slide / substeps²`.
+                        let held = crate::sim_tick::seconds(4) - crate::sim_tick::seconds(1);
+                        let substep_slide = free_slide * held as f32
+                            / app.world().resource::<SubstepCount>().0 as f32;
                         let mut start = Vec3::ZERO;
                         let mut peak = 0.0_f32;
                         let mut slid = false;
@@ -2056,8 +2062,8 @@ mod tests {
                             );
                         } else {
                             assert!(
-                                travel.abs() < link,
-                                "a held brake keeps the hull within a link pitch, {link} m: travel={travel}, sliding={slid}"
+                                travel.abs() < substep_slide,
+                                "a held brake leaks less than its substeps' free slide, {substep_slide} m: travel={travel}, sliding={slid}"
                             );
                         }
                     }
