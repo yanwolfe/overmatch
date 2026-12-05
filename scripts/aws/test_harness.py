@@ -1193,6 +1193,25 @@ class Session(unittest.TestCase):
             for call in (drive.call_args, session.call_args):
                 self.assertEqual((call.args[0].bots, call.args[0].clients), (0, clients))
 
+    def test_a_session_drives_every_trajectory_of_a_workload(self):
+        """One drive reads one trajectory (`drive_price.trajectories`), so a session that drove only
+        the authored one would read a workload's spread from one sample. Each trajectory keeps its
+        own folder and runs its own nudged script. Fixture workload of two trajectories."""
+        fixture = {"what": "fixture", "clients": 1, "bots": 0, "nudges_m": [[0, 0], [0.001, 0]],
+                   "server_script": "(server_drives: true, drive: Idle, spawn_poses: [(at: (0, 0), rot: (0, 0, 0, 1))])",
+                   "events": [{"at_s": 1.0e6, "instances": ["a"]}], "expect_falls": False, "observe_s": 10}
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(harness, "cmd_session", return_value=0) as session, \
+             mock.patch.object(harness, "arm", return_value=harness.Arm("a", "fixture", {}, {})):
+            workload = Path(tmp) / "fixture.json"
+            workload.write_text(json.dumps(fixture))
+            harness.main(["session", "--arm", "a=fixture", "--rounds", "1", "--out", str(Path(tmp) / "out"),
+                          "--server-type", "c7a.large", "--client-type", "c7a.large", "--workload", str(workload)])
+        drives = session.call_args.args[1]
+        self.assertEqual([drive.workload["trajectory"] for drive in drives], [0, 1])
+        self.assertEqual({drive.out.parent.name for drive in drives}, {"fixture", "fixture-t1"})
+        self.assertEqual(len({drive.workload["server_script"] for drive in drives}), 2)
+
     def test_a_session_drives_every_arm_on_every_workload_each_round_and_no_arm_always_first(self):
         """The hosted re-price compares arms within a round on one host: an arm that always ran
         first would carry the host's warm-up as its own cost, and a drive written over an earlier

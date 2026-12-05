@@ -28,8 +28,9 @@ profiler instead (`build-remote.sh` says how it differs from the release's); its
 DRIVE prices one drive workload (`scripts/aws/drive/`, read by `drive_price.py`, which owns what a
 workload is and what is read from it) on a server with the hosted allocation to itself: the same
 two machines as RUN, booted without an archive; the operator uploads each its BUILD archive and
-`deliver` verifies, unpacks and starts it. The server runs the workload's levers and harness
-script; every client starts at once on the second machine, maintaining its input slot, so the
+`deliver` verifies, unpacks and starts it. The server runs the workload's levers and the harness
+script of its `--trajectory` (`drive_price.trajectory`); every client starts at once on the second
+machine, maintaining its input slot, so the
 server's two CPUs carry the server, journald and the 1 Hz sampler and nothing of the clients.
 From the last input slot the operator leaves the server alone for the observation, then reads
 its journal once. The report adds what only the machine can say: each CPU's busy share and the
@@ -40,8 +41,9 @@ keeps its samples as text (`drive-machine.sh` owns the recording); its user is t
 profile, `.agents/scratch/hosted-profile-2026-11-29.md`.
 
 SESSION prices builds against each other: every `--arm` (a name and a BUILD's folder) drives every
-`--workload`, `--rounds` times, one drive after another on one pair of machines, so the arms of a
-round share a host and whatever that host's neighbours do. The order of the arms turns by one each
+trajectory of every `--workload` (`drive_price.trajectories` names each), `--rounds` times, one
+drive after another on one pair of machines, so the arms of a round share a host and whatever that
+host's neighbours do. The order of the arms turns by one each
 workload and each round, so no arm always runs first. Each drive is DRIVE's, on a fresh server
 process and fresh clients, and lands in `OUT/<workload>/<arm>-<n>/` with its tick rows and each
 second's constructions and loose-piece records (`ticks.json.gz`, `tick_record`): a workload whose
@@ -1655,7 +1657,7 @@ def one_drive(s: Settings, workload: dict, server: Machine, client: Machine, hos
     try:
         result = drive_price.analyse(journal, workload)
     except drive_price.Invalid as error:
-        raise Refused(f"the server's journal holds no whole observation: {error}") from error
+        raise Refused(f"the server's journal does not read as a drive of its workload: {error}") from error
     if ended:
         result["valid"] = False
         result["invalid"].append(f"clients {ended} had ended by the observation's end")
@@ -2024,6 +2026,8 @@ def main(argv: list[str] | None = None) -> int:
     drive.add_argument("--server-type", required=True, type=machine_type)
     drive.add_argument("--client-type", required=True, type=machine_type)
     drive.add_argument("--workload", required=True, type=Path, help="scripts/aws/drive/<name>.json")
+    drive.add_argument("--trajectory", type=count(0), default=0,
+                       help="which of the workload's `nudges_m` (default 0, as authored); a session drives all")
     drive.add_argument("--out", required=True, type=Path,
                        help="where the report, its numbers, the journal, tick rows and profile go")
     drive.add_argument("--perf", action="store_true",
@@ -2050,7 +2054,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_build(args.builder_type, args.server_build, args.out)
         if args.cmd == "session":
             try:
-                workloads = [(path.stem, drive_price.load(path)) for path in args.workload]
+                workloads = [each for path in args.workload
+                             for each in drive_price.trajectories(path.stem, drive_price.load(path))]
             except drive_price.Invalid as error:
                 raise Refused(str(error)) from error
             arms = [arm(text) for text in args.arm]
@@ -2067,7 +2072,7 @@ def main(argv: list[str] | None = None) -> int:
                                         1, session_s=span), drives)
         if args.cmd == "drive":
             try:
-                workload = drive_price.load(args.workload)
+                workload = drive_price.trajectory(drive_price.load(args.workload), args.trajectory)
             except drive_price.Invalid as error:
                 raise Refused(str(error)) from error
             return cmd_drive(Settings("", args.server_type, args.client_type, 0, workload["clients"], 1,

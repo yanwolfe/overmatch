@@ -3,6 +3,7 @@
   "clients": 2,
   "bots": 0,
   "server_script": "(server_drives: true, drive: Ram(hold_m_s: Hold(4.17)), aim: Sweep(radius_m: 800, rate_rad_s: 1.28), spawn_poses: [(at: (107.833, -314.245), rot: (0.000000, 0.833028, 0.000000, -0.553232)), (at: (-402.840, 189.015), rot: (0.000000, 0.173648, 0.000000, -0.984808))])",
+  "nudges_m": [[0, 0]],
   "events": [
     {
       "at_s": 1000000.0,

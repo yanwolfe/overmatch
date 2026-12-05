@@ -1,0 +1,12 @@
+| trajectory | spawn pose | held % | working % | away % | pace | legs | turn-backs | driven m | deepest m from origin | run |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0.0 | 100.0 | 0.0 | 0.38 | 32 | 4 | 796 | 23.41 | VALID |
+| 0 | 1 | 0.0 | 100.0 | 0.0 | 0.55 | 45 | 0 | 1136 | 23.85 | VALID |
+| 1 | 0 | 0.0 | 100.0 | 0.0 | 0.51 | 49 | 1 | 1288 | 23.52 | VALID |
+| 1 | 1 | 0.0 | 100.0 | 0.0 | 0.54 | 54 | 0 | 1361 | 23.83 | VALID |
+| 2 | 0 | 0.0 | 100.0 | 0.0 | 0.50 | 53 | 2 | 1285 | 23.51 | VALID |
+| 2 | 1 | 0.0 | 100.0 | 0.0 | 0.54 | 57 | 0 | 1383 | 24.02 | VALID |
+
+spread across the drives, least to most:
+  spawn pose 0: held % 0.0 to 0.0, working % 100.0 to 100.0, away % 0.0 to 0.0, pace 0.38 to 0.51, legs 32 to 53, turn-backs 1 to 4, driven m 796 to 1288, deepest m from origin 23.41 to 23.52
+  spawn pose 1: held % 0.0 to 0.0, working % 100.0 to 100.0, away % 0.0 to 0.0, pace 0.54 to 0.55, legs 45 to 57, turn-backs 0 to 0, driven m 1136 to 1383, deepest m from origin 23.83 to 24.02
