@@ -3,7 +3,7 @@
 //! drivetrain system in the physics step.
 
 use super::*;
-use crate::track::contact::{BeltRead, close, read};
+use crate::track::contact::{BeltClose, BeltRead, close, read};
 use std::time::Instant;
 
 #[derive(Resource, Default)]
@@ -74,9 +74,7 @@ pub(crate) fn install(app: &mut App) {
                     end.after(publish_engine_rpm),
                 )
                     .in_set(SolverSystems::PostSubstep),
-                (start.before(close), end.after(close))
-                    .after(PhysicsStepSystems::Solver)
-                    .before(PhysicsStepSystems::Sleeping),
+                (start.before(close), end.after(close)).in_set(BeltClose),
             ),
         );
 }

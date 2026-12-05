@@ -155,7 +155,7 @@ What the pass now reads later than it did, DERIVED from the schedule:
 | `cost::phases`: `PhysicsPrepare` opens at `FixedPostUpdate`'s start; `BoundEcs` goes | the belts' `FixedPostUpdate` set is gone; the phase test's fixture fills `PhysicsTransformSystems::TransformToPosition`, as the shipped app does |
 | `track_sandbox::harness::harness_drive` loses `.before(apply_belt_support_field)` | `FixedUpdate` precedes the step |
 | `wake_driven_tanks` stays in `SimPhase::DrivingForces` | it reads `Traction::at_rest`, the last step's load |
-| `read` in `BeltRead`; `BeltRead` and `BeltStep` configured by `contact::configure_instants` (round 1) | the plugin, the cost probe, the tripwires and `bounded`'s test press read the same instants |
+| `read` in `BeltRead`, `close` in `BeltClose`; `BeltRead`, `BeltStep` and `BeltClose` configured by `contact::configure_instants` (rounds 1 and 2) | the plugin, the cost probe, the tripwires and `bounded`'s test press read the same instants |
 | `admission::admit_changed`'s `FixedUpdate` registration goes (round 1) | nothing before the step reads admission; its `PhysicsSchedule` registration in `First` precedes Read |
 | `net::server::player_respawn_system` before `SimPhase::DrivingForces`, kept (round 1) | root replacement commits before the drive's wake, which reads resting tank roots and queues their wakes |
 
@@ -310,12 +310,25 @@ No other backlog row names a file this slice edits (DERIVED, `rows.py`).
   face-step test drives it, so that test now builds its own braked input.
 - Item 14, carried to slice 4 (table above): the sandbox mounting the game's drivetrain plugin
   changes that plugin.
-- Item 19, declined: a frozen piece (`debris::freeze`) is static and carries `Breakage` and
-  `Piece`, so a belt's ask can name it while `bounded`'s owners (`Without<Piece>`) do not; the
-  skip is reachable. Its comment names the case: the frozen piece bears the whole force.
+- Item 19: declined in round 1, reversed in round 2 (below).
 - Item 25: the respawn edge stays, with its reason restated (table above).
 - Item 26: the holding witness takes derived bounds, not a link pitch: a link pitch lets friction
   solved in the relax pass alone pass where no brake slides (40.6 mm and 76.6 mm), the bounds do
   not (19.8 mm and 38.3 mm).
 - Item 31: TC's 0.264 m station pitch went with the witness's old bound, so nothing remains to
   label.
+
+## Lens round 2: decisions
+
+- `bounded`'s skip of an ask whose structure is no owner becomes an assert. Round 1's case
+  cannot arise: a piece's contact colliders carry `piece_layers()` (Debris, accepting
+  TrackBelt), which meet the soft run's `run_layers()`, so `RubbleQuery::supports` refuses them
+  and no ask names a piece; `debris::freeze` changes a piece's body type, never its layers; a
+  construction's root spawns `Body` with its `Breakage`, and `Breakage` requires
+  `StructureBody`, so every structure the belts bear on is an owner (`Without<Piece>`).
+- `Pass::gave_way` has its witness: the keep test runs the tank's sleep timer and reads it after
+  Close. MEASURED (`mutants-round-2.txt`): with the call deleted the timer stays at 1.0 s where
+  the matter returns a quarter, and the test is red; with it the timer is zero there and stays at
+  1.0 s where the matter returns all.
+- Close runs in `BeltClose`, configured beside `BeltRead` and `BeltStep`; the cost probe brackets
+  `close` inside it instead of restating its anchors.

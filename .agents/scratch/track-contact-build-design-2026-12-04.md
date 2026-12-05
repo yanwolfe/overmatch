@@ -619,6 +619,10 @@ contact's `μ·N` times the length of the forward axis projected on its tangent 
 **Deletes.** `TrackContacts`, `TrackGripEffect`, `LastPass`, `coarse_grip_digest`,
 `stop_contacts::{BeltImpulse, HardReaction, by_owner, reactions}` as public items,
 `BeltRig::hard_reactions`, `TrackGear::braking_deceleration`'s scalar sum.
+`track_sandbox/belt.rs`: the drivetrain copy slice 1 carried (`PendingDrivetrain`,
+`open_drivetrain`, `prepare_surface_speeds`, `collect_surface_speeds`, `commit_drivetrain`): the
+sandbox hull mounts the game's drivetrain, after the changes to it that the slice 1 report names
+(`track-contact-slice-1-2026-12-05.md`, carried pieces).
 
 **Results that move.** The Driver reads applied and solved traction of the same step, where it
 read this tick's beside last step's (map, section 10). A belt face pressed nose-on into a wall

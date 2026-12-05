@@ -379,8 +379,7 @@ fn all_contacts(
     contacts.0.iter().flatten()
 }
 
-/// The hull's belt state at rest, pre-sized for the force field's station and lateral resolution:
-/// `SideReading::settle` never resizes it, and empty slabs would skip traction for the tick.
+/// The hull's belt state at rest, at the force field's resolution (`TrackGripElements::for_links`).
 fn rest_grip_elements() -> TrackGripElements {
     let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
     TrackGripElements::for_links(resolution.stations, resolution.lateral_points)

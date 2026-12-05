@@ -3535,7 +3535,6 @@ mod tests {
     /// enumeration is geometry bookkeeping, not a choice of constitutive plane.
     #[test]
     fn shared_strain_is_independent_of_patch_order() {
-        // FIXTURE ground shear length.
         fn patch(bearing: &Bearing, load: f32) -> ColumnContact<'_> {
             ColumnContact {
                 load,
@@ -3554,6 +3553,7 @@ mod tests {
             [(Vec3::Z, 1.0), (Vec3::Y, 1000.0)],
             [(Vec3::Y, 1000.0), (Vec3::Z, 1.0)],
         ] {
+            // FIXTURE friction and ground shear length (m).
             let bearings = normals.map(|(normal, _)| Bearing::fixture(normal, 0.5, 0.025));
             let cols = [0, 1].map(|i| patch(&bearings[i], normals[i].1));
             let mut elements = GripElements::for_stations(1, 3);

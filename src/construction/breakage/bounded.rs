@@ -978,9 +978,12 @@ impl FixedMatter for BeltYield<'_, '_> {
         let mut kept = vec![1.0; asks.len()];
         let mut asked = BTreeMap::<Entity, Vec<usize>>::new();
         for (index, ask) in asks.iter().enumerate() {
-            if !self.owners.contains(ask.structure) {
-                continue; // A frozen piece (`crate::debris::freeze`): it bears the whole force.
-            }
+            assert!(
+                self.owners.contains(ask.structure),
+                "an ask names standing construction, which carries its Breakage from spawn: the \
+                 belts bear on no piece, frozen or loose (`RubbleQuery::supports` refuses the soft \
+                 run's layers, which a piece's colliders meet and freezing keeps)"
+            );
             asked.entry(ask.structure).or_default().push(index);
         }
         let mut owners: Vec<_> = (self.owners.iter_many_unique_mut(asked.keys()))

@@ -6,21 +6,21 @@
 //! THE PASS ([`plugin`]). Every awake authority tank's belts are read, settled and closed once in
 //! each physics step, inside it:
 //! - **Read** ([`BeltRead`]), after the broad phase and before the narrow phase: advances
-//!   [`Step`]. Each awake tank places its stations at its belt phase and reads the terrain field and the solids near it
-//!   ([`forces::read`]), and writes the rise the faces' hook reads in the same step
-//!   ([`TrackRise`]). A sleeping dynamic body a station bears on is woken, so it is in this step's
-//!   solver when its force is set.
+//!   [`Step`]. Each awake tank places its stations at its belt phase and reads the terrain field
+//!   and the solids near it ([`forces::read`]), and writes the rise the faces' hook reads in the
+//!   same step ([`TrackRise`]). A sleeping dynamic body a station bears on is woken, so it is in
+//!   this step's solver when its force is set.
 //! - **Settle** ([`BeltStep`]), in the solver after the joints are prepared and before the contact
 //!   constraints: a tank in the solver that Read did not read (one the narrow phase woke, or one
 //!   Read woke as a support) is read here, late. Each reading is loaded against the hull's motion
 //!   ([`forces::SideReading::settle`]) and every force is set: the hull's, what standing matter
 //!   cannot return ([`FixedMatter`]), and the opposite on a dynamic support. [`Traction`] holds the
 //!   step's load for the drivetrain, which opens after this set.
-//! - **Close**, after the solver and before Avian's sleep pass: the pass's rest verdict and the
-//!   drivetrain's ([`BeltHold`]) restart the sleep timer of a tank not at rest. Avian's rest test
-//!   reads motion alone; the pass finds a tank at rest only with no sliding grip, only fixed
-//!   supports (a moving one supplies no resting reference), and standing matter that returned all
-//!   it was asked (matter that gives holds nothing at rest).
+//! - **Close** ([`BeltClose`]), after the solver and before Avian's sleep pass: the pass's rest
+//!   verdict and the drivetrain's ([`BeltHold`]) restart the sleep timer of a tank not at rest.
+//!   Avian's rest test reads motion alone; the pass finds a tank at rest only with no sliding
+//!   grip, only fixed supports (a moving one supplies no resting reference), and standing matter
+//!   that returned all it was asked (matter that gives holds nothing at rest).
 //!
 //! Both readings are of one world: nothing integrates between Read and Settle, and the commands
 //! applied between them are wakes (Read's and the faces' hook's), so every collider read is still
@@ -85,7 +85,11 @@ pub(crate) struct BeltRead;
 #[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct BeltStep;
 
-/// Place [`BeltRead`] and [`BeltStep`] in the physics step (module doc).
+/// The Close instant (module doc).
+#[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct BeltClose;
+
+/// Place [`BeltRead`], [`BeltStep`] and [`BeltClose`] in the physics step (module doc).
 pub(crate) fn configure_instants(app: &mut App) {
     app.configure_sets(
         PhysicsSchedule,
@@ -97,6 +101,9 @@ pub(crate) fn configure_instants(app: &mut App) {
                 .in_set(PhysicsStepSystems::Solver)
                 .after(SolverSystems::PrepareJoints)
                 .before(SolverSystems::PrepareContactConstraints),
+            BeltClose
+                .after(PhysicsStepSystems::Solver)
+                .before(PhysicsStepSystems::Sleeping),
         ),
     );
 }
@@ -295,8 +302,8 @@ impl Traction {
     }
 }
 
-/// The drivetrain's verdict on a step: no drive demand, both belts held, no brake sliding.
-/// Never hashed, replicated or rolled back.
+/// The drivetrain's verdict on a step ([`super::sim::held`]). Never hashed, replicated or
+/// rolled back.
 #[derive(Component, Default)]
 pub(crate) struct BeltHold(Option<(Step, bool)>);
 
@@ -409,8 +416,9 @@ fn forget_supports(gone: On<Remove<TrackContacts>>, mut index: ResMut<Supports>)
     index.forget(gone.entity);
 }
 
-/// The support index [`Rest`] reads and its forgetting. Mounted by [`plugin`] and by
-/// `crate::debris`, whichever comes first; without the pass the index stays empty.
+/// The support index [`Rest`] reads and its forgetting. Mounted by [`plugin`],
+/// [`super::sim::sim_plugin`] and `crate::debris`, whichever comes first; without the pass the
+/// index stays empty.
 pub(crate) struct RestPlugin;
 
 impl Plugin for RestPlugin {
@@ -420,7 +428,7 @@ impl Plugin for RestPlugin {
     }
 }
 
-/// Mount [`RestPlugin`] unless the other caller has.
+/// Mount [`RestPlugin`] unless another caller has.
 pub(crate) fn mount_rest(app: &mut App) {
     if !app.is_plugin_added::<RestPlugin>() {
         app.add_plugins(RestPlugin);
@@ -1017,9 +1025,7 @@ where
             (
                 read.in_set(BeltRead),
                 settle::<M>.in_set(BeltStep),
-                close
-                    .after(PhysicsStepSystems::Solver)
-                    .before(PhysicsStepSystems::Sleeping),
+                close.in_set(BeltClose),
                 stop_contacts::prepare_belt_surfaces
                     .in_set(SolverSystems::PreSubstep)
                     .before(crate::contact_transfer::PrepareReading),

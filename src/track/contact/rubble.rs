@@ -21,8 +21,8 @@
 //!   `.agents/docs/design/track-model/track-contact.md`, "The boundary, one rule").
 //!
 //! - **What the belt bears on** ([`RubbleQuery::supports`]): solid, layer-compatible colliders,
-//!   except loose pieces and [`crate::track::terrain::FieldSurface`] geometry already represented by the
-//!   field. Callers exclude self-support by identity ([`RubbleBodies::select_source`]).
+//!   except loose pieces and [`crate::track::terrain::FieldSurface`] geometry already represented
+//!   by the field. Callers exclude self-support by identity ([`RubbleBodies::select_source`]).
 //! - **The footprint check**: a link's slab ([`Slab`]) is the volume its field probes sweep, made
 //!   solid across the true shoe width. Six support points reject separated shapes; the convex
 //!   adapter then clips entry faces to that envelope. Narrow pieces and empty corners are
@@ -155,9 +155,9 @@ pub(crate) type PieceData = (
 pub(crate) type PieceReadData = <PieceData as QueryData>::ReadOnly;
 
 /// One rubble collider near the tank, as the footprint check reads it: its convex shape at its
-/// world pose and bounds as the pass read them, its owning rigid body, whether that body is dynamic (only a
-/// dynamic one takes an impulse), the structure whose load reading takes a fixed one's reaction,
-/// and the friction its surface brings to a pair.
+/// world pose and bounds as the pass read them, its owning rigid body, whether that body is
+/// dynamic (only a dynamic one takes an impulse), the structure whose load reading takes a fixed
+/// one's reaction, and the friction its surface brings to a pair.
 #[derive(Clone, Debug)]
 struct Surface {
     collider: Entity,
@@ -287,8 +287,8 @@ pub(crate) struct SlabOverlap {
 }
 
 /// The colliders near every tank one read opens (`super::read`, or Settle's late read), read once
-/// for all of them: each collider's surface and its dynamic bodies' states. Empty where no tank has any near it, and for every
-/// pass that reads the field alone (the envelope calibration).
+/// for all of them: each collider's surface and its dynamic bodies' states. Empty where no tank
+/// has any near it, and for every pass that reads the field alone (the envelope calibration).
 #[derive(Default)]
 pub struct RubbleBodies<'a> {
     surfaces: Cow<'a, [Surface]>,

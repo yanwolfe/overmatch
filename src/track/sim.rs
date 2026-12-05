@@ -1894,15 +1894,17 @@ mod tests {
     /// as in play, a brake below its static rating never slides, and over the hold the hull moves
     /// less than one step's free slide down the slab (DERIVED, `g sin θ dt² / 2`). With the
     /// friction cleared each substep, a contact fresh in every substep, the hull moves less than
-    /// it would sliding free from rest through each substep of the hold (DERIVED, `g sin θ h² / 2`
-    /// a substep `h`): the face's friction, solved before positions integrate, stops what each
-    /// substep's weight starts. Twice the brakes' rating moves it further than a link pitch
-    /// (`RigGeom::pitch`), either way. The hull meets the slab at its apex, its rotation locked,
-    /// which isolates translation; the slab meets its belt face in the solver alone. Masses derive
-    /// from each construction's brake rating. Mutant: the face's friction solved in the relax pass
-    /// alone, as Avian's own; with friction cleared and no brake sliding the hull then slides each
-    /// substep's whole integrated free slide, `g sin θ h²`, twice the bound, and with cached
-    /// friction a brake slides.
+    /// it would sliding free from rest through each substep of the hold (DERIVED,
+    /// `g sin θ h² / 2` a substep `h`). That bound holds at the apex's contact, where the face's
+    /// friction, solved before positions integrate, stops what each substep's weight starts; it is
+    /// no general law: a box on four points travels up to 52 mm
+    /// (`.agents/docs/design/track-model/track-contact.md`). Twice the brakes' rating moves the
+    /// hull further than a link pitch (`RigGeom::pitch`), either way. The hull meets the slab at
+    /// its apex, its rotation locked, which isolates translation; the slab meets its belt face in
+    /// the solver alone. Masses derive from each construction's brake rating. Mutant: the face's
+    /// friction solved in the relax pass alone, as Avian's own; with friction cleared and no brake
+    /// sliding the hull then slides each substep's whole integrated free slide, `g sin θ h²`,
+    /// twice the bound, and with cached friction a brake slides.
     #[test]
     fn a_holding_brake_holds_on_a_solver_slab() {
         use avian3d::prelude::*;
@@ -1999,7 +2001,7 @@ mod tests {
                         app.update();
                         app.update();
                         app.insert_resource(Gravity(Vec3::NEG_Y * super::super::derive::G));
-                        let dt = crate::sim_tick::SIM_STEP.timestep; // Fixture: one owner timestep.
+                        let dt = crate::sim_tick::SIM_STEP.timestep;
                         let free_slide = 0.5
                             * super::super::derive::G
                             * degrees.to_radians().sin()
@@ -2906,6 +2908,11 @@ mod tests {
             .unwrap();
     }
 
+    /// Infinite angular inertia, for a test that integrates the hull's speed alone: the held pose
+    /// keeps the hull at its attitude, so the pass predicts no turn the test never makes.
+    const HELD_ATTITUDE: avian3d::prelude::ComputedAngularInertia =
+        avian3d::prelude::ComputedAngularInertia::INFINITY;
+
     /// The game's damage model: a fixture hull driven through the production adapter, with
     /// its longitudinal speed integrated from the adapter's own traction at the vehicle mass the
     /// grip law carries (DERIVED: twice its side weight over g). The adapter lands each belt
@@ -2914,11 +2921,6 @@ mod tests {
     /// the grade through the world's gravity. Drive requires `[Driver, Engine, Transmission]`;
     /// the 336 HP pools and the along-track `grade` force are fixture data, never an asset pass
     /// condition.
-    /// The rotation of a hull the held pose keeps at its attitude, for a test that integrates the
-    /// hull's speed alone: the pass predicts no turn the test never makes.
-    const HELD_ATTITUDE: avian3d::prelude::ComputedAngularInertia =
-        avian3d::prelude::ComputedAngularInertia::INFINITY;
-
     struct DrivenHull {
         app: App,
         root: Entity,
@@ -4237,14 +4239,20 @@ mod tests {
     }
 
     /// A belt keeps on standing matter what the matter returns: the asks' forces times [`Kept`]
-    /// equal, with opposite sign, what the hull takes on that matter. `bounded` relies on it for the
-    /// work its cells take. Mutants: no force given back (the hull takes the whole force whatever
-    /// the matter returns); the give-back's sign flipped. Fixture: one sensor hull held on a fixed
-    /// structural slab, under matter that returns all of each ask and a quarter of it.
+    /// equal, with opposite sign, what the hull takes on that matter. `bounded` relies on it for
+    /// the work its cells take. Matter that returns less holds nothing at rest, so Close restarts
+    /// the tank's sleep timer; Avian's rest test, which reads motion alone, relies on it. Mutants:
+    /// no force given back (the hull takes the whole force whatever the matter returns); the
+    /// give-back's sign flipped; the pass left at rest where the matter gave (`Pass::gave_way`
+    /// not called). Fixture: one sensor hull held on a fixed structural slab, its sleep timer
+    /// running, under matter that returns all of each ask and a quarter of it.
     #[test]
     fn a_belt_keeps_what_standing_matter_returns() {
+        use avian3d::prelude::SleepTimer;
+        let running = SleepTimer(1.0); // Fixture: a running timer, s.
         let run = |keep: f32| {
             let (mut app, slab, roots) = matter_fixture(keep, &[0.0]);
+            app.world_mut().entity_mut(roots[0]).insert(running);
             run_adapter(&mut app, &[(roots[0], Vec3::ZERO)]);
             let world = app.world();
             assert!(
@@ -4264,11 +4272,20 @@ mod tests {
             let asked: Vec3 = (world.resource::<Matter>().asked.iter())
                 .map(|ask| ask.force)
                 .sum();
-            (increment * mass, asked)
+            let timer = world.get::<SleepTimer>(roots[0]).unwrap().0;
+            (increment * mass, asked, timer)
         };
-        let (whole, asked) = run(1.0);
-        let (quarter, _) = run(0.25);
+        let (whole, asked, whole_timer) = run(1.0);
+        let (quarter, _, quarter_timer) = run(0.25);
         assert!(asked.length() > 0.0, "the hull presses the slab");
+        assert_eq!(
+            whole_timer, running.0,
+            "matter that returns all it is asked leaves the tank at rest"
+        );
+        assert_eq!(
+            quarter_timer, 0.0,
+            "matter that gives restarts the tank's sleep timer"
+        );
         // The hull takes `-keep` of the asks; the matter that returns a quarter leaves it three
         // quarters of the asks' forces fewer.
         let (given, expected) = (quarter - whole, asked * 0.75);

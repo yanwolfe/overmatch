@@ -7,7 +7,7 @@
 //! This module closes that loop. It binds the glb nodes by name, remembers each one's authored
 //! REST transform, and rewrites their local transforms every frame from the two belt facts the rest
 //! of the sandbox already computes — [`super::Suspension::dy`] (travel) and
-//! [`super::belt::BeltPhase`] (rotation).
+//! the belt phase in the hull's [`crate::track::sim::TrackDrive`] (rotation).
 //!
 //! # What is here, and what is not
 //!
@@ -19,7 +19,7 @@
 //!
 //! # Why the phase, and never a separately-integrated angle
 //!
-//! [`super::link_view`] places the shoes from `BeltPhase`; so does the belt line; so must the
+//! [`super::link_view`] places the shoes from that phase; so does the belt line; so must the
 //! wheels. Reading the SAME accumulator is what makes the three agree by construction instead of by
 //! tuning: there is no second integrator to drift, no reset to miss, and a paused sim freezes the
 //! wheels and the shoes on the same value.
