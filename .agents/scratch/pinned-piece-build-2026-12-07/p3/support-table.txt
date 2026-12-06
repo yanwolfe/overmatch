@@ -1,0 +1,28 @@
+== .agents/scratch/track-contact-slice-2-2026-12-05/support/probe-support-base.jsonl
+heap asleep after (s), awake pieces at the drive: [(13.125, 0)]
+-- house-pivot (48 starts)
+  prepared points per step, all: mean 7.91e+03 [7.76e+03, 7.96e+03], peak 8.16e+03 [8.11e+03, 8.22e+03]
+  prepared points per step, without a law: mean 7.78e+03 [7.64e+03, 7.82e+03], peak 8.02e+03 [7.99e+03, 8.09e+03]
+  prepared points per step, rewritten: mean 0 [0, 0], peak 0 [0, 0]
+  fastest piece's step: speed 8.8 [6.82, 10.8] m/s; its run law {'loaded': 35, 'none': 13}; moving {'down': 27, 'sideways': 13, 'up': 8}; in the {'drive': 14, 'approach': 28, 'stop': 6}; horizontal share of its speed change 0.19 [0.0914, 0.419]; hardest push from {'run': 30, 'piece': 9, 'ground': 2}
+  its run law by the way it moves: loaded down 25, loaded sideways 3, loaded up 7, none down 2, none sideways 10, none up 1
+-- straight (48 starts)
+  prepared points per step, all: mean 5.38e+03 [5.31e+03, 5.41e+03], peak 7.96e+03 [7.92e+03, 8.02e+03]
+  prepared points per step, without a law: mean 5.3e+03 [5.23e+03, 5.32e+03], peak 7.77e+03 [7.73e+03, 7.82e+03]
+  prepared points per step, rewritten: mean 0 [0, 0], peak 0 [0, 0]
+  fastest piece's step: speed 7.23 [6.58, 8.7] m/s; its run law {'none': 10, 'loaded': 38}; moving {'sideways': 10, 'down': 33, 'up': 5}; in the {'drive': 48}; horizontal share of its speed change 0.275 [0.17, 0.425]; hardest push from {'run': 34, 'piece': 8}
+  its run law by the way it moves: loaded down 32, loaded sideways 1, loaded up 5, none down 1, none sideways 9
+== tmp/p3.log
+heap asleep after (s), awake pieces at the drive: [(13.125, 0)]
+-- house-pivot (48 starts)
+  prepared points per step, all: mean 7.94e+03 [7.79e+03, 8.08e+03], peak 8.12e+03 [8e+03, 8.27e+03]
+  prepared points per step, without a law: mean 7.82e+03 [7.67e+03, 7.95e+03], peak 7.99e+03 [7.85e+03, 8.12e+03]
+  prepared points per step, rewritten: mean 2.86e+03 [2.76e+03, 2.97e+03], peak 3.44e+03 [3.32e+03, 3.56e+03]
+  fastest piece's step: speed 49.4 [29.2, 107] m/s; its run law {'loaded': 30, 'none': 14, 'release': 4}; moving {'sideways': 30, 'down': 12, 'up': 6}; in the {'approach': 35, 'stop': 5, 'drive': 8}; horizontal share of its speed change 0.462 [0, 0.966]; hardest push from {'piece': 16, 'run': 10, 'hull': 4, 'stop': 1, 'ground': 6}
+  its run law by the way it moves: loaded down 5, loaded sideways 22, loaded up 3, none down 6, none sideways 6, none up 2, release down 1, release sideways 2, release up 1
+-- straight (48 starts)
+  prepared points per step, all: mean 5.36e+03 [5.29e+03, 5.4e+03], peak 7.99e+03 [7.89e+03, 8.05e+03]
+  prepared points per step, without a law: mean 5.28e+03 [5.21e+03, 5.32e+03], peak 7.82e+03 [7.72e+03, 7.88e+03]
+  prepared points per step, rewritten: mean 1.32e+03 [1.28e+03, 1.37e+03], peak 2.98e+03 [2.92e+03, 3.06e+03]
+  fastest piece's step: speed 56.4 [27.7, 106] m/s; its run law {'loaded': 37, 'none': 8, 'release': 3}; moving {'sideways': 34, 'up': 8, 'down': 6}; in the {'drive': 45, 'stop': 3}; horizontal share of its speed change 0.698 [0.139, 0.955]; hardest push from {'piece': 20, 'run': 11, 'hull': 4, 'stop': 1, 'ground': 7}
+  its run law by the way it moves: loaded down 5, loaded sideways 26, loaded up 6, none down 1, none sideways 6, none up 1, release sideways 2, release up 1

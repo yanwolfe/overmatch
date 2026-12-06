@@ -1,0 +1,5 @@
+== tests::avian_body_query_gap::a_body_query_gap_still_panics_the_solver
+  on : thread 'tests::avian_body_query_gap::a_body_query_gap_still_panics_the_solver' (N) panicked at vendor/avian3d-0.8.0-overmatch/src/dynamics/solver/plugin.rs:698:51:
+  off: thread 'Compute Task Pool (N)' (N) panicked at vendor/avian3d-0.8.0-overmatch/src/dynamics/solver/plugin.rs:698:51:
+tmp/construct.off:test result: ok. 482 passed; 0 failed; 1 ignored; 0 measured; 2503 filtered out; finished in 150.24s
+tmp/construct.on:test result: ok. 482 passed; 0 failed; 1 ignored; 0 measured; 2503 filtered out; finished in 142.27s

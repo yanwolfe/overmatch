@@ -1,0 +1,161 @@
+# Each test's named mutant, one instrumented build per round (mutate_1.py, mutate_2.py),
+# run by run_mutants.py; 'none' is the unmutated tree. MEASURED, 2026-12-07.
+
+=== none a_pivoting_belt_shoves_a_piece_at_about_its_own_speed: ok
+    MEASURED a brick under a pivoting station: fastest 0.113 m/s against the belt's 0.236 m/s
+=== none a_contact_off_every_load_path_is_avians_own: ok
+=== none a_loaded_rest_sinks_no_further_than_under_its_own_weight: ok
+    MEASURED loaded rests: resting [0.0001694519, 0.0013560057, 0.0003389635] m, deepest [0.00017540155, 0.001522433, 0.00034810533] m, allowances [0.00010785165, 0.0004314066, 0.00010785165] m
+=== none a_body_on_a_load_path_starts_each_step_balanced: ok
+=== none the_predictor_agrees_with_the_settled_solver_over_the_tilt_sweep: ok
+    MEASURED tilt sweep, 442 points judged: held, first kicks up to 0.0000117904265 of F·h/m, travel up to 0.00020742396 m, turns up to 0.055952907°; let go, from 0.031200485, 0.8753644 m and 3.8627577°
+=== none the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour: ok
+    thread 'avian_ext::load_path::tests::the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour' (15899105) panicked at src/avian_ext/load_path.rs:423:43:
+    load path body 0 touches dynamic body PLACEHOLDER through a prepared constraint, but PLACEHOLDER has no solver body: the solver's start wakes every touching pair's island
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== none a_tank_parked_on_pieces_falls_asleep: ok
+    MEASURED a tank parked on a brick across two: asleep after Some(0.5) s
+=== bear_emptied a_pivoting_belt_shoves_a_piece_at_about_its_own_speed: RED
+    MEASURED a brick under a pivoting station: fastest 3.424 m/s against the belt's 0.236 m/s
+    thread 'headless_test::track_scorecard::a_pivoting_belt_shoves_a_piece_at_about_its_own_speed' (15899290) panicked at src/headless_test/track_scorecard.rs:3894:5:
+    the belt at 0.236 m/s threw the brick at 3.424 m/s
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== warm_all a_contact_off_every_load_path_is_avians_own: RED
+    thread 'avian_ext::load_path::tests::a_contact_off_every_load_path_is_avians_own' (15899361) panicked at src/avian_ext/load_path/tests.rs:339:9:
+    assertion `left == right` failed: step 1: the stack off the load path moved when a law loaded a box beside it
+      left: [1073741790, 1028413666, 958497053, 3081844298, 947821795, 3090222508, 1065353216, 970780045, 952455540, 3133384381, 3169845400, 3108876832, 3120321449, 1073742146, 1041759673, 971417546, 990944813, 3072751104, 3112506570, 1065353175, 3129303915, 3130917118, 3148628871, 3169050091, 3100665012, 1019068323, 1073742349, 1048439575, 980612600, 991791624, 946114346, 3108400752, 1065353167, 3143520581, 3136578103, 3153675960, 3164694098, 935308832, 1018764352, 1058341559, 3138088124, 950896933, 3179606256, 1060501550, 3170937038, 956813061, 3183470245, 1056438171, 932443136, 943383142, 31719
+     right: [1073741795, 1028380559, 959978116, 3096187160, 947167329, 3073165776, 1065353216, 972212150, 3131483547, 3124471741, 3160055487, 3113168160, 3132606110, 1073742147, 1041750841, 971304214, 990086642, 3077171202, 3117096220, 1065353181, 3121555844, 3153577494, 3148727406, 3171226434, 3125916200, 1009033110, 1073742433, 1048427526, 980484516, 992206270, 944795583, 3116457306, 1065353162, 3133696050, 3155251999, 3153944020, 3163031545, 3124452894, 1007876485, 1057338549, 987966728, 950637822, 3179551692, 1059556796, 3168857234, 956609043, 3183304083, 1057683804, 992149716, 943007757, 3171
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== warm_all a_tank_parked_on_pieces_falls_asleep: ok
+    MEASURED a tank parked on a brick across two: asleep after Some(0.5) s
+=== nl_out a_loaded_rest_sinks_no_further_than_under_its_own_weight: RED
+    MEASURED loaded rests: resting [0.0001694519, 0.0013560057, 0.0003389635] m, deepest [0.0107799815, 0.009443496, 0.013892466] m, allowances [0.00010785165, 0.0004314066, 0.00010785165] m
+    thread 'avian_ext::load_path::tests::a_loaded_rest_sinks_no_further_than_under_its_own_weight' (15899426) panicked at src/avian_ext/load_path/tests.rs:428:9:
+    the box on the slab sank 0.0107799815 m under its law, past its resting 0.0001694519 m plus g/ω² 0.00010785165 m
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== ref_warm a_loaded_rest_sinks_no_further_than_under_its_own_weight: RED
+    MEASURED loaded rests: resting [0.0001694519, 0.0013560057, 0.0003389635] m, deepest [0.0075299963, 0.011572848, 0.004303013] m, allowances [0.00010785165, 0.0004314066, 0.00010785165] m
+    thread 'avian_ext::load_path::tests::a_loaded_rest_sinks_no_further_than_under_its_own_weight' (15899439) panicked at src/avian_ext/load_path/tests.rs:428:9:
+    the box on the slab sank 0.0075299963 m under its law, past its resting 0.0001694519 m plus g/ω² 0.00010785165 m
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== ref_warm a_tank_parked_on_pieces_falls_asleep: ok
+    MEASURED a tank parked on a brick across two: asleep after Some(0.5625) s
+=== last_points a_body_on_a_load_path_starts_each_step_balanced: RED
+    thread 'avian_ext::load_path::tests::a_body_on_a_load_path_starts_each_step_balanced' (15899519) panicked at src/avian_ext/load_path/tests.rs:538:5:
+    [
+        "Crossing step 1: the box's corners took 25.153326 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Crossing step 2: the box's corners took 25.499302 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Crossing step 3: the box's corners took 28.07471 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 1: the box's corners took 0.018165525 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 2: the box's corners took 0.021328233 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 3: the box's corners took 0.019114695 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 4: the box's corners took 0.021796994 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 5: the box's corners took 0.02245815 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 6: the box's corners took 0.02203659 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 7: the box's corners took 0.021386975 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+=== rest_friction a_body_on_a_load_path_starts_each_step_balanced: RED
+    thread 'avian_ext::load_path::tests::a_body_on_a_load_path_starts_each_step_balanced' (15899537) panicked at src/avian_ext/load_path/tests.rs:538:5:
+    [
+        "Crossing step 0: the box's corners took 1.038633 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Crossing step 1: the box's corners took 1.3293281 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Crossing step 2: the box's corners took 2.36973 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Crossing step 3: the box's corners took 2.08524 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Crossing step 4: the box's corners took 1.089493 m/s over the first warm start, past 0.0015328125 m/s (release)",
+        "Sliding step 0: the box's corners took 0.008645397 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 1: the box's corners took 3.1403475 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 2: the box's corners took 6.006112 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 3: the box's corners took 7.441062 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+        "Sliding step 4: the box's corners took 9.123791 m/s over the first warm start, past 0.0015328125 m/s (loaded)",
+=== release_unwalked a_body_on_a_load_path_starts_each_step_balanced: RED
+    thread 'avian_ext::load_path::tests::a_body_on_a_load_path_starts_each_step_balanced' (15899551) panicked at src/avian_ext/load_path/tests.rs:538:5:
+    [
+        "Crossing step 4: the box's corners took 50.07932 m/s over the first warm start, past 0.0015328125 m/s (release)",
+        "Sliding step 32: the box's corners took 18.394815 m/s over the first warm start, past 0.0015328125 m/s (release)",
+    ]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== unclamped a_body_on_a_load_path_starts_each_step_balanced: ok
+=== no_slip the_predictor_agrees_with_the_settled_solver_over_the_tilt_sweep: RED
+    MEASURED tilt sweep, 442 points judged: held, first kicks up to 0.0000073670712 of F·h/m, travel up to 226.4314 m, turns up to 179.97014°; let go, from 0.0000018268148, 13.122917 m and 35.686398°
+    thread 'avian_ext::load_path::tests::the_predictor_agrees_with_the_settled_solver_over_the_tilt_sweep' (15899578) panicked at src/avian_ext/load_path/tests.rs:610:5:
+    [
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 5°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000022334248 of F·h/m, 64 loaded steps), the solver moved (0.11495815 m, 44.545937°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 10°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000020566886 of F·h/m, 64 loaded steps), the solver moved (0.06885208 m, 22.125265°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 15°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000020252442 of F·h/m, 2 loaded steps), the solver moved (80.64027 m, 129.67691°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 20°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000021212436 of F·h/m, 2 loaded steps), the solver moved (82.04449 m, 101.30551°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 25°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000021049252 of F·h/m, 2 loaded steps), the solver moved (11.799405 m, 105.31831°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 30°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000018789738 of F·h/m, 1 loaded steps), the solver moved (17.078043 m, 85.30092°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 35°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000018283542 of F·h/m, 1 loaded steps), the solver moved (19.114668 m, 148.15915°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 40°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000014935474 of F·h/m, 1 loaded steps), the solver moved (19.575516 m, 41.79076°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 45°: the oracle holds, the predictor holds (its first loaded step's kick 0.000001587893 of F·h/m, 1 loaded steps), the solver moved (20.14428 m, 168.30742°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 50°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000018469373 of F·h/m, 1 loaded steps), the solver moved (20.940268 m, 155.31042°)",
+=== other_mu the_predictor_agrees_with_the_settled_solver_over_the_tilt_sweep: RED
+    MEASURED tilt sweep, 442 points judged: held, first kicks up to 0.000009719727 of F·h/m, travel up to 313.70062 m, turns up to 179.98181°; let go, from 0.0000044903877, 1.1421924 m and 16.515656°
+    thread 'avian_ext::load_path::tests::the_predictor_agrees_with_the_settled_solver_over_the_tilt_sweep' (15899964) panicked at src/avian_ext/load_path/tests.rs:610:5:
+    [
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 5°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000027664805 of F·h/m, 64 loaded steps), the solver moved (0.113517 m, 44.49823°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 10°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000017805053 of F·h/m, 64 loaded steps), the solver moved (0.0693431 m, 22.364473°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 15°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000020659522 of F·h/m, 3 loaded steps), the solver moved (62.3694 m, 165.95111°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 20°: the oracle holds, the predictor holds (its first loaded step's kick 0.000002236359 of F·h/m, 2 loaded steps), the solver moved (64.66842 m, 155.31584°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 25°: the oracle holds, the predictor holds (its first loaded step's kick 0.000001836482 of F·h/m, 3 loaded steps), the solver moved (29.97893 m, 165.21382°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 30°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000022497368 of F·h/m, 1 loaded steps), the solver moved (14.802438 m, 94.41188°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 35°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000018948573 of F·h/m, 1 loaded steps), the solver moved (19.025805 m, 102.04661°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 40°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000015830457 of F·h/m, 1 loaded steps), the solver moved (19.467472 m, 62.22797°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 45°: the oracle holds, the predictor holds (its first loaded step's kick 0.0000019565668 of F·h/m, 1 loaded steps), the solver moved (19.43483 m, 53.417885°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 50°: the oracle holds, the predictor holds (its first loaded step's kick 0.000002619843 of F·h/m, 1 loaded steps), the solver moved (19.789036 m, 165.87059°)",
+=== law_centre the_predictor_agrees_with_the_settled_solver_over_the_tilt_sweep: RED
+    MEASURED tilt sweep, 442 points judged: held, first kicks up to 3.0501018 of F·h/m, travel up to 18.891304 m, turns up to 178.0753°; let go, from 0.18673946, 0.800761 m and 43.58711°
+    thread 'avian_ext::load_path::tests::the_predictor_agrees_with_the_settled_solver_over_the_tilt_sweep' (15900328) panicked at src/avian_ext/load_path/tests.rs:610:5:
+    [
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 5°: the oracle holds, the predictor lets go (its first loaded step's kick 2.811357 of F·h/m, 64 loaded steps), the solver moved (0.16143611 m, 62.413155°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 10°: the oracle holds, the predictor lets go (its first loaded step's kick 2.6647964 of F·h/m, 64 loaded steps), the solver moved (0.060135566 m, 16.864893°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 15°: the oracle holds, the predictor lets go (its first loaded step's kick 2.500132 of F·h/m, 64 loaded steps), the solver moved (0.037966374 m, 0.21306235°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 20°: the oracle holds, the predictor lets go (its first loaded step's kick 2.3939636 of F·h/m, 64 loaded steps), the solver moved (0.0298957 m, 0.2017411°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 25°: the oracle holds, the predictor lets go (its first loaded step's kick 2.4138234 of F·h/m, 64 loaded steps), the solver moved (0.03194911 m, 5.3942246°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 30°: the oracle holds, the predictor lets go (its first loaded step's kick 2.4529114 of F·h/m, 64 loaded steps), the solver moved (0.042607334 m, 13.621201°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 35°: the oracle holds, the predictor lets go (its first loaded step's kick 2.5128334 of F·h/m, 64 loaded steps), the solver moved (0.0438842 m, 18.278978°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 40°: the oracle holds, the predictor lets go (its first loaded step's kick 2.5961568 of F·h/m, 64 loaded steps), the solver moved (0.033955276 m, 0°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 45°: the oracle holds, the predictor lets go (its first loaded step's kick 2.70669 of F·h/m, 64 loaded steps), the solver moved (0.035697296 m, 0.055952907°)",
+        "size Vec3(0.2, 0.1, 0.1) slab 0° face 50°: the oracle holds, the predictor lets go (its first loaded step's kick 2.8499434 of F·h/m, 64 loaded steps), the solver moved (0.018794138 m, 0.055952907°)",
+=== reach_ends the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour: RED
+    thread 'avian_ext::load_path::tests::the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour' (15900669) panicked at src/avian_ext/load_path.rs:423:43:
+    load path body 0 touches dynamic body PLACEHOLDER through a prepared constraint, but PLACEHOLDER has no solver body: the solver's start wakes every touching pair's island
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    
+    thread 'avian_ext::load_path::tests::the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour' (15900669) panicked at src/avian_ext/load_path/tests.rs:969:5:
+    [
+        "ends: walked [0, 2], not the piece alone",
+        "ends: wrote [(Slot { color: 0, index: 1 }, 0), (Slot { color: 0, index: 1 }, 1), (Slot { color: 0, index: 2 }, 0), (Slot { color: 0, index: 2 }, 1), (Slot { color: 0, index: 3 }, 0), (Slot { color: 0, index: 3 }, 1), (Slot { color: 0, index: 3 }, 2), (Slot { color: 0, index: 3 }, 3)], not the piece's rests alone (the tank's Slot { color: 0, index: 3 }, the buried piece's Slot { color: 0, index: 4 })",
+    ]
+=== walked_path the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour: RED
+    thread 'avian_ext::load_path::tests::the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour' (15900682) panicked at src/avian_ext/load_path.rs:423:43:
+    load path body 0 touches dynamic body PLACEHOLDER through a prepared constraint, but PLACEHOLDER has no solver body: the solver's start wakes every touching pair's island
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    
+    thread 'avian_ext::load_path::tests::the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour' (15900682) panicked at src/avian_ext/load_path/tests.rs:969:5:
+    [
+        "release: walked [0] a step after letting go",
+    ]
+=== skip_unsolved the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour: RED
+    thread 'avian_ext::load_path::tests::the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour' (15900695) panicked at src/avian_ext/load_path/tests.rs:969:5:
+    [
+        "unprepared: the walk passed a dynamic body without a solver body",
+    ]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+# Round 2: the law below zero into the walk; T7 with T7_PAIRS more pairs along the run.
+=== {'LP_MUTANT': 'unclamped_walk'} a_body_on_a_load_path_starts_each_step_balanced: RED
+    thread 'avian_ext::load_path::tests::a_body_on_a_load_path_starts_each_step_balanced' (15911511) panicked at src/avian_ext/load_path/tests.rs:538:5:
+    [
+        "Lifting step 10: the box's corners took 15.470578 m/s over the first warm start, past 0.0015328125 m/s (release)",
+    ]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== {'T7_PAIRS': '3'} a_tank_parked_on_pieces_falls_asleep: ok
+    MEASURED a tank parked on a brick across two: asleep after Some(0.78125) s
+=== {'T7_PAIRS': '3', 'LP_MUTANT': 'warm_all'} a_tank_parked_on_pieces_falls_asleep: ok
+    MEASURED a tank parked on a brick across two: asleep after Some(0.78125) s
+=== {'T7_PAIRS': '3', 'LP_MUTANT': 'ref_warm'} a_tank_parked_on_pieces_falls_asleep: ok
+    MEASURED a tank parked on a brick across two: asleep after Some(0.78125) s
+=== {'T7_PAIRS': '6'} a_tank_parked_on_pieces_falls_asleep: ok
+    MEASURED a tank parked on a brick across two: asleep after Some(0.8125) s
+=== {'T7_PAIRS': '6', 'LP_MUTANT': 'warm_all'} a_tank_parked_on_pieces_falls_asleep: ok
+    MEASURED a tank parked on a brick across two: asleep after Some(0.8125) s
