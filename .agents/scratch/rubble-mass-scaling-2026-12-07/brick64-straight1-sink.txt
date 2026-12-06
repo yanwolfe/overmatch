@@ -1,0 +1,14 @@
+straight-1/brick: deepest sink 23.77 mm at step 413
+t407 y=+0.0329 low=-0.0036 sunk=  4.34 mm v=0.010 |w|=0.03 run points 4 faces ['Ground'] spring 24.9 kN | impulse (N*s): ground +853.2 soft run +779.0
+t408 y=+0.0330 low=-0.0031 sunk=  3.57 mm v=0.003 |w|=0.02 run points 4 faces ['Ground'] spring 24.9 kN | impulse (N*s): ground +856.8 soft run +781.4
+t409 y=+0.0323 low=-0.0071 sunk=  3.14 mm v=0.005 |w|=0.88 run points 4 faces ['Ground'] spring 24.9 kN | impulse (N*s): ground +834.1 soft run +757.3
+t410 y=+0.0327 low=-0.0040 sunk=  7.06 mm v=0.005 |w|=0.05 run points 4 faces ['Ground'] spring 24.3 kN | impulse (N*s): ground +838.7 soft run +767.0
+t411 y=+0.0330 low=-0.0036 sunk=  3.96 mm v=0.003 |w|=0.04 run points 4 faces ['Ground'] spring 25.0 kN | impulse (N*s): ground +863.5 soft run +787.9
+t412 y=+0.0331 low=-0.0238 sunk=  3.56 mm v=0.151 |w|=7.58 run points 4 faces ['Ground'] spring 25.1 kN | impulse (N*s): ground +758.3 soft run +677.1
+t413 y=+0.0343 low=-0.0157 sunk= 23.77 mm v=0.015 |w|=0.11 run points 4 faces ['Ground'] spring 23.2 kN | impulse (N*s): ground +802.7 soft run +739.7
+t414 y=+0.0347 low=-0.0111 sunk= 15.71 mm v=0.017 |w|=0.19 run points 4 faces ['Ground'] spring 24.2 kN | impulse (N*s): ground +834.5 soft run +760.9
+t415 y=+0.0347 low=-0.0083 sunk= 11.09 mm v=0.013 |w|=0.20 run points 4 faces ['Ground'] spring 24.2 kN | impulse (N*s): ground +832.8 soft run +758.5
+t416 y=+0.0345 low=-0.0064 sunk=  8.31 mm v=0.010 |w|=0.13 run points 4 faces ['Ground'] spring 22.9 kN | impulse (N*s): ground +760.5 soft run +689.6
+t417 y=+0.0346 low=-0.0052 sunk=  6.36 mm v=0.008 |w|=0.07 run points 3 faces ['Ground'] spring 21.8 kN | impulse (N*s): ground +695.5 soft run +631.4
+t418 y=+0.0341 low=-0.0041 sunk=  5.22 mm v=0.009 |w|=0.03 run points 4 faces ['Ground'] spring 28.4 kN | impulse (N*s): ground +749.7 soft run +701.6
+t419 y=+0.0340 low=-0.0033 sunk=  4.08 mm v=0.011 |w|=0.12 run points 4 faces ['Ground'] spring 25.2 kN | impulse (N*s): ground +647.6 soft run +616.5

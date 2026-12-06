@@ -1,0 +1,103 @@
+== .agents/scratch/rubble-mass-scaling-2026-12-07/heap-1.jsonl: scale {'1'}, 96 starts
+  loose pieces at the drive (count, mass kg at q1/median/q3/max, total kg): {'{"count": 454, "mass_kg": [13.71594524383545, 22.473472595214844, 31.961395263671875, 466.9262390136719], "total_kg": 12590.150390625}'}
+  heap asleep after the house falls (s), awake pieces at the drive: [(13.125, 0)]
+-- house-pivot (48 starts)
+  reached_middle: 48/48
+  parked: 48/48
+  rested: 48/48
+  fastest piece, whole start (m/s): 9.03 [6.91, 10.8], max 15.2; starts over 2 m/s 48/48
+    its phase: {'drive': 14, 'approach': 27, 'stop': 7}; its mass (kg): 10.3 [3.86, 20.9]
+  fastest piece, drive (m/s): 5.91 [4.55, 9.13], max 15.2; starts over 2 m/s 47/48
+  hull rise max (m): 0.133 [0.125, 0.145]; heave peak (m/s2): 1.21 [1.04, 1.52]
+  drive, weight on: belts 0.963 [0.957, 0.968] (sampled 0.235 [0.208, 0.268], runs on pieces 0.728 [0.699, 0.755]); stops 0.0301 [0.0212, 0.0372]; underside 0.0168 [0.0135, 0.0192]
+  drive, underside's share of the lift from pieces: 0.0214 [0.0161, 0.0256]
+  on_heap, weight on: belts 0.976 [0.945, 1] (sampled 0.159 [0.118, 0.204], runs on pieces 0.806 [0.776, 0.831]); stops 0.0291 [0.0105, 0.0618]; underside 0.00362 [0.00159, 0.00883]
+  asleep, weight on: belts 0.981 [0.957, 1] (sampled 0.501 [0.427, 0.556], runs on pieces 0.48 [0.406, 0.554]); stops 0.0183 [0.00555, 0.0351]; underside 0.0238 [0.0131, 0.0305]
+  drive run_constraints: mean 40.8 [39.3, 42.9], peak 47 [45, 50]
+  drive run_touching: mean 40.8 [39.3, 42.9], peak 47 [45, 50]
+  drive island_pieces: mean 443 [436, 447], peak 454 [452, 457]
+  drive island_bodies: mean 444 [437, 448], peak 455 [453, 458]
+  drive island_contacts: mean 1.66e+03 [1.64e+03, 1.68e+03], peak 1.73e+03 [1.71e+03, 1.74e+03]
+  drive awake_islands: mean 2.48 [2.24, 2.71], peak 6 [6, 8]
+  drive largest_island_bodies: mean 444 [437, 448], peak 455 [453, 458]
+  drive constraints: mean 2.29e+03 [2.25e+03, 2.31e+03], peak 2.35e+03 [2.34e+03, 2.37e+03]
+  drive touching: mean 1.67e+03 [1.65e+03, 1.68e+03], peak 1.73e+03 [1.71e+03, 1.74e+03]
+  drive pairs: mean 4.85e+03 [4.8e+03, 4.89e+03], peak 5.28e+03 [5.2e+03, 5.35e+03]
+  drive broad_phase_candidates: mean 868 [820, 925], peak 2.73e+03 [2.47e+03, 2.92e+03]
+  after the stop begins: heap asleep in 4/48 starts within 30 s, at (s) 23.5 [17.5, 27.8]; tank asleep in 4, at (s) 18.8 [13.6, 24.7], within 15 s in 1; awake pieces at the end 452 [444, 458]
+-- straight (48 starts)
+  crossed: 48/48
+  fastest piece, whole start (m/s): 7.23 [6.58, 8.7], max 14.7; starts over 2 m/s 48/48
+    its phase: {'drive': 48}; its mass (kg): 4.95 [2.17, 22.3]
+  fastest piece, drive (m/s): 7.23 [6.58, 8.7], max 14.7; starts over 2 m/s 48/48
+  hull rise max (m): 0.354 [0.342, 0.37]; heave peak (m/s2): 13.4 [11.2, 16]
+  drive, weight on: belts 0.953 [0.949, 0.957] (sampled 0.556 [0.551, 0.567], runs on pieces 0.396 [0.39, 0.401]); stops 0.0386 [0.0332, 0.0424]; underside 0.00338 [0.00288, 0.00396]
+  drive, underside's share of the lift from pieces: 0.00765 [0.00669, 0.00904]
+  asleep, weight on: belts 1 [1, 1.01] (sampled 1 [1, 1.01], runs on pieces 0 [0, 0]); stops 0 [0, 0]; underside 0 [0, 0]
+  drive run_constraints: mean 24.6 [24.2, 24.8], peak 63 [60, 64]
+  drive run_touching: mean 24.6 [24.2, 24.8], peak 63 [60, 64]
+  drive island_pieces: mean 264 [257, 270], peak 444 [443, 447]
+  drive island_bodies: mean 265 [258, 271], peak 445 [444, 448]
+  drive island_contacts: mean 988 [963, 1e+03], peak 1.66e+03 [1.65e+03, 1.68e+03]
+  drive awake_islands: mean 5.86 [5.48, 6.03], peak 20 [20, 20]
+  drive largest_island_bodies: mean 300 [288, 305], peak 445 [444, 448]
+  drive constraints: mean 1.56e+03 [1.54e+03, 1.56e+03], peak 2.29e+03 [2.28e+03, 2.3e+03]
+  drive touching: mean 1.13e+03 [1.12e+03, 1.14e+03], peak 1.67e+03 [1.66e+03, 1.69e+03]
+  drive pairs: mean 3.12e+03 [3.11e+03, 3.13e+03], peak 4.6e+03 [4.58e+03, 4.63e+03]
+  drive broad_phase_candidates: mean 773 [765, 784], peak 1.71e+04 [1.71e+04, 1.71e+04]
+  after the stop begins: heap asleep in 19/48 starts within 30 s, at (s) 16.7 [13.7, 22]; tank asleep in 48, at (s) 2.5 [2.47, 2.53], within 15 s in 48; awake pieces at the end 330 [0, 437]
+== .agents/scratch/rubble-mass-scaling-2026-12-07/heap-16.jsonl: scale {'16'}, 96 starts
+  loose pieces at the drive (count, mass kg at q1/median/q3/max, total kg): {'{"count": 573, "mass_kg": [218.40823364257812, 343.45135498046875, 472.21826171875, 1209.6995849609375], "total_kg": 201442.421875}'}
+  heap asleep after the house falls (s), awake pieces at the drive: [(5.46875, 0)]
+-- house-pivot (48 starts)
+  reached_middle: 48/48
+  parked: 48/48
+  rested: 48/48
+  fastest piece, whole start (m/s): 3.59 [3.32, 3.79], max 4.43; starts over 2 m/s 48/48
+    its phase: {'approach': 48}; its mass (kg): 140 [140, 140]
+  fastest piece, drive (m/s): 1.05 [0.925, 1.49], max 2.02; starts over 2 m/s 1/48
+  hull rise max (m): 0.339 [0.319, 0.346]; heave peak (m/s2): 1.18 [0.96, 1.49]
+  drive, weight on: belts 0.864 [0.818, 0.896] (sampled -0 [-0, -0], runs on pieces 0.864 [0.818, 0.896]); stops 0.136 [0.107, 0.183]; underside 0 [0, 0]
+  drive, underside's share of the lift from pieces: 0 [0, 0]
+  on_heap, weight on: belts 0.822 [0.766, 0.869] (sampled -0 [-0, -0], runs on pieces 0.822 [0.766, 0.869]); stops 0.156 [0.113, 0.216]; underside 0 [0, 0]
+  asleep, weight on: belts 0.958 [0.922, 0.974] (sampled -0 [-0, -0], runs on pieces 0.958 [0.922, 0.974]); stops 0.0301 [0.0124, 0.0663]; underside 0 [0, 0]
+  drive run_constraints: mean 67.6 [66.4, 68.2], peak 80 [78.2, 82]
+  drive run_touching: mean 67.6 [66.4, 68.2], peak 80 [78.2, 82]
+  drive island_pieces: mean 504 [503, 506], peak 513 [511, 515]
+  drive island_bodies: mean 505 [504, 507], peak 514 [512, 516]
+  drive island_contacts: mean 1.35e+03 [1.34e+03, 1.35e+03], peak 1.38e+03 [1.37e+03, 1.39e+03]
+  drive awake_islands: mean 1.8 [1.67, 2], peak 5 [4, 6]
+  drive largest_island_bodies: mean 505 [504, 507], peak 514 [512, 516]
+  drive constraints: mean 1.88e+03 [1.87e+03, 1.88e+03], peak 1.93e+03 [1.92e+03, 1.93e+03]
+  drive touching: mean 1.35e+03 [1.35e+03, 1.36e+03], peak 1.39e+03 [1.37e+03, 1.39e+03]
+  drive pairs: mean 4.87e+03 [4.85e+03, 4.89e+03], peak 5.09e+03 [5.06e+03, 5.13e+03]
+  drive broad_phase_candidates: mean 404 [389, 418], peak 1.83e+03 [1.67e+03, 2.09e+03]
+  after the stop begins: heap asleep in 7/48 starts within 30 s, at (s) 17.4 [7.53, 23.2]; tank asleep in 7, at (s) 17.4 [7.53, 23.2], within 15 s in 3; awake pieces at the end 509 [505, 512]
+-- straight (48 starts)
+  crossed: 48/48
+  fastest piece, whole start (m/s): 3.28 [2.9, 3.48], max 3.87; starts over 2 m/s 48/48
+    its phase: {'drive': 48}; its mass (kg): 140 [140, 140]
+  fastest piece, drive (m/s): 3.28 [2.9, 3.48], max 3.87; starts over 2 m/s 48/48
+  hull rise max (m): 0.582 [0.558, 0.587]; heave peak (m/s2): 16.4 [16.4, 17.3]
+  drive, weight on: belts 0.871 [0.863, 0.881] (sampled 0.524 [0.521, 0.526], runs on pieces 0.349 [0.342, 0.355]); stops 0.0841 [0.0758, 0.0965]; underside 0.00109 [0.00101, 0.00119]
+  drive, underside's share of the lift from pieces: 0.0025 [0.00232, 0.00274]
+  asleep, weight on: belts 1 [1, 1.01] (sampled 1 [1, 1.01], runs on pieces 0 [0, 0]); stops 0 [0, 0]; underside 0 [0, 0]
+  drive run_constraints: mean 23.2 [22.8, 23.5], peak 67 [65, 69]
+  drive run_touching: mean 23.2 [22.8, 23.5], peak 67 [65, 69]
+  drive island_pieces: mean 311 [308, 313], peak 513 [511, 514]
+  drive island_bodies: mean 312 [309, 314], peak 514 [512, 515]
+  drive island_contacts: mean 787 [780, 791], peak 1.32e+03 [1.32e+03, 1.33e+03]
+  drive awake_islands: mean 5.26 [5.15, 5.36], peak 51 [51, 51]
+  drive largest_island_bodies: mean 342 [341, 343], peak 514 [512, 515]
+  drive constraints: mean 1.23e+03 [1.23e+03, 1.24e+03], peak 1.93e+03 [1.93e+03, 1.93e+03]
+  drive touching: mean 869 [866, 871], peak 1.33e+03 [1.32e+03, 1.33e+03]
+  drive pairs: mean 3.09e+03 [3.08e+03, 3.1e+03], peak 4.68e+03 [4.67e+03, 4.68e+03]
+  drive broad_phase_candidates: mean 625 [620, 629], peak 1.63e+04 [1.63e+04, 1.63e+04]
+  after the stop begins: heap asleep in 39/48 starts within 30 s, at (s) 16.2 [10.1, 23.2]; tank asleep in 48, at (s) 2.47 [2.44, 2.5], within 15 s in 48; awake pieces at the end 0 [0, 0]
+== .agents/scratch/rubble-mass-scaling-2026-12-07/heap-1.jsonl against .agents/scratch/track-contact-slice-2-2026-12-05/support/probe-support-base.jsonl: starts equal bit for bit, of 96
+  throw.v_after: 95
+  drive.heave_m_s2: 96
+  drive.rise_max_m: 96
+  drive.piece_speed_peak_m_s: 96
+  drive.points_mean: 96
+  on_heap: 96

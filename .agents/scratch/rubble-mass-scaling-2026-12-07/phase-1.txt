@@ -1,0 +1,67 @@
+.agents/scratch/rubble-mass-scaling-2026-12-07/phase-1.jsonl: 24 of 24 starts equal the full run bit for bit, every reading but the per-phase throws
+house-pivot seed 0 approach: 5.62 m/s (up -3.45, along the ground 4.43), 36 kg, run law 0.0 -> 0.0 kN (none), hardest -
+house-pivot seed 0 drive: 8.61 m/s (up -8.53, along the ground 1.20), 10 kg, run law 34.8 -> 33.3 kN (loaded), hardest run 43.5 kN
+house-pivot seed 0 stop: 2.92 m/s (up +1.36, along the ground 2.58), 2 kg, run law 12.3 -> 8.7 kN (loaded), hardest run 0.9 kN
+house-pivot seed 1 approach: 8.95 m/s (up -5.83, along the ground 6.79), 2 kg, run law 11.8 -> 17.3 kN (loaded), hardest run 4.7 kN
+house-pivot seed 1 drive: 4.48 m/s (up -3.97, along the ground 2.08), 7 kg, run law 17.6 -> 47.3 kN (loaded), hardest run 4.6 kN
+house-pivot seed 1 stop: 6.70 m/s (up -6.38, along the ground 2.05), 19 kg, run law 66.4 -> 69.8 kN (loaded), hardest run 27.3 kN
+house-pivot seed 2 approach: 10.53 m/s (up -9.12, along the ground 5.26), 1 kg, run law 11.6 -> 22.1 kN (loaded), hardest run 0.9 kN
+house-pivot seed 2 drive: 8.12 m/s (up -0.61, along the ground 8.10), 4 kg, run law 28.0 -> 2.3 kN (loaded), hardest run 0.7 kN
+house-pivot seed 2 stop: 3.46 m/s (up +1.20, along the ground 3.24), 19 kg, run law 57.1 -> 10.3 kN (loaded), hardest run 2.3 kN
+house-pivot seed 3 approach: 10.85 m/s (up -5.08, along the ground 9.58), 2 kg, run law 4.9 -> 16.3 kN (loaded), hardest run 5.0 kN
+house-pivot seed 3 drive: 6.16 m/s (up -5.80, along the ground 2.09), 10 kg, run law 0.0 -> 0.0 kN (none), hardest -
+house-pivot seed 3 stop: 4.66 m/s (up +4.54, along the ground 1.06), 4 kg, run law 0.0 -> 0.0 kN (none), hardest piece 1.1 kN
+house-pivot seed 4 approach: 6.21 m/s (up -4.18, along the ground 4.59), 23 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+house-pivot seed 4 drive: 5.94 m/s (up +5.52, along the ground 2.20), 5 kg, run law 19.2 -> 17.9 kN (loaded), hardest run 9.0 kN
+house-pivot seed 4 stop: 13.46 m/s (up -11.74, along the ground 6.58), 1 kg, run law 15.7 -> 16.6 kN (loaded), hardest run 1.4 kN
+house-pivot seed 5 approach: 7.35 m/s (up -7.17, along the ground 1.62), 30 kg, run law 5.8 -> 5.7 kN (loaded), hardest run 4.3 kN
+house-pivot seed 5 drive: 6.88 m/s (up +6.79, along the ground 1.09), 10 kg, run law 40.2 -> 45.2 kN (loaded), hardest run 75.3 kN
+house-pivot seed 5 stop: 2.86 m/s (up +2.71, along the ground 0.90), 5 kg, run law 23.8 -> 20.7 kN (loaded), hardest ground 5.7 kN
+house-pivot seed 6 approach: 6.26 m/s (up -4.48, along the ground 4.38), 23 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+house-pivot seed 6 drive: 9.33 m/s (up -9.09, along the ground 2.07), 5 kg, run law 15.9 -> 25.5 kN (loaded), hardest run 7.0 kN
+house-pivot seed 6 stop: 6.24 m/s (up -6.18, along the ground 0.85), 19 kg, run law 48.5 -> 48.1 kN (loaded), hardest run 44.1 kN
+house-pivot seed 7 approach: 7.18 m/s (up -4.62, along the ground 5.50), 28 kg, run law 0.0 -> 0.0 kN (none), hardest -
+house-pivot seed 7 drive: 9.45 m/s (up -9.07, along the ground 2.64), 4 kg, run law 0.0 -> 0.0 kN (none), hardest piece 2.0 kN
+house-pivot seed 7 stop: 9.84 m/s (up +9.37, along the ground 2.99), 4 kg, run law 14.9 -> 2.7 kN (loaded), hardest piece 2.9 kN
+house-pivot seed 8 approach: 10.91 m/s (up -8.22, along the ground 7.18), 2 kg, run law 13.7 -> 12.8 kN (loaded), hardest piece 4.4 kN
+house-pivot seed 8 drive: 4.42 m/s (up +4.26, along the ground 1.16), 10 kg, run law 46.9 -> 46.6 kN (loaded), hardest run 24.7 kN
+house-pivot seed 8 stop: 3.05 m/s (up -2.66, along the ground 1.49), 4 kg, run law 7.1 -> 22.0 kN (loaded), hardest run 7.0 kN
+house-pivot seed 9 approach: 6.79 m/s (up -4.52, along the ground 5.06), 23 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+house-pivot seed 9 drive: 1.88 m/s (up -1.45, along the ground 1.20), 5 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+house-pivot seed 9 stop: 3.31 m/s (up -3.31, along the ground 0.17), 19 kg, run law 98.2 -> 98.7 kN (loaded), hardest run 42.6 kN
+house-pivot seed 10 approach: 7.08 m/s (up -6.92, along the ground 1.48), 30 kg, run law 5.2 -> 5.0 kN (loaded), hardest piece 4.1 kN
+house-pivot seed 10 drive: 11.16 m/s (up +11.14, along the ground 0.64), 6 kg, run law 11.4 -> 36.4 kN (loaded), hardest run 11.8 kN
+house-pivot seed 10 stop: 1.79 m/s (up +0.34, along the ground 1.76), 4 kg, run law 15.8 -> 16.4 kN (loaded), hardest run 6.1 kN
+house-pivot seed 11 approach: 7.92 m/s (up -6.67, along the ground 4.28), 7 kg, run law 12.4 -> 21.7 kN (loaded), hardest run 11.6 kN
+house-pivot seed 11 drive: 12.12 m/s (up -12.04, along the ground 1.34), 4 kg, run law 37.2 -> 57.7 kN (loaded), hardest run 10.2 kN
+house-pivot seed 11 stop: 3.57 m/s (up +3.46, along the ground 0.88), 5 kg, run law 19.5 -> 6.6 kN (loaded), hardest run 13.4 kN
+straight seed 0 drive: 5.62 m/s (up -3.45, along the ground 4.43), 36 kg, run law 0.0 -> 0.0 kN (none), hardest -
+straight seed 0 stop: 1.77 m/s (up -1.73, along the ground 0.36), 9 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.1 kN
+straight seed 1 drive: 7.37 m/s (up -6.95, along the ground 2.44), 2 kg, run law 7.5 -> 6.1 kN (loaded), hardest run 5.8 kN
+straight seed 1 stop: 0.80 m/s (up -0.68, along the ground 0.43), 4 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+straight seed 2 drive: 10.53 m/s (up -9.12, along the ground 5.26), 1 kg, run law 11.6 -> 22.1 kN (loaded), hardest run 0.9 kN
+straight seed 2 stop: 0.90 m/s (up -0.79, along the ground 0.43), 4 kg, run law 0.0 -> 0.0 kN (none), hardest ground 0.0 kN
+straight seed 3 drive: 14.73 m/s (up -13.62, along the ground 5.62), 2 kg, run law 20.4 -> 12.0 kN (loaded), hardest run 5.8 kN
+straight seed 3 stop: 2.35 m/s (up -2.25, along the ground 0.66), 5 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+straight seed 4 drive: 6.63 m/s (up -6.57, along the ground 0.92), 5 kg, run law 9.8 -> 3.3 kN (loaded), hardest run 2.6 kN
+straight seed 4 stop: 1.03 m/s (up -0.57, along the ground 0.85), 40 kg, run law 0.0 -> 0.0 kN (none), hardest ground 0.3 kN
+straight seed 5 drive: 7.35 m/s (up -7.17, along the ground 1.62), 30 kg, run law 5.8 -> 5.7 kN (loaded), hardest run 4.3 kN
+straight seed 5 stop: 2.19 m/s (up -2.10, along the ground 0.62), 5 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+straight seed 6 drive: 6.26 m/s (up -4.48, along the ground 4.38), 23 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+straight seed 6 stop: 0.70 m/s (up -0.64, along the ground 0.27), 30 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+straight seed 7 drive: 7.18 m/s (up -4.62, along the ground 5.50), 28 kg, run law 0.0 -> 0.0 kN (none), hardest -
+straight seed 7 stop: 2.01 m/s (up -1.97, along the ground 0.39), 8 kg, run law 0.0 -> 0.0 kN (none), hardest ground 0.0 kN
+straight seed 8 drive: 6.46 m/s (up -6.32, along the ground 1.32), 5 kg, run law 8.9 -> 2.6 kN (loaded), hardest run 3.9 kN
+straight seed 8 stop: 0.62 m/s (up -0.62, along the ground 0.10), 30 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.2 kN
+straight seed 9 drive: 9.46 m/s (up -8.91, along the ground 3.18), 5 kg, run law 9.1 -> 3.2 kN (loaded), hardest run 3.4 kN
+straight seed 9 stop: 2.82 m/s (up -1.53, along the ground 2.37), 36 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+straight seed 10 drive: 7.64 m/s (up -7.47, along the ground 1.63), 5 kg, run law 9.6 -> 2.6 kN (loaded), hardest run 4.8 kN
+straight seed 10 stop: 0.90 m/s (up -0.90, along the ground 0.05), 30 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.2 kN
+straight seed 11 drive: 7.72 m/s (up -6.72, along the ground 3.80), 7 kg, run law 12.4 -> 21.7 kN (loaded), hardest run 11.9 kN
+straight seed 11 stop: 2.07 m/s (up -1.97, along the ground 0.63), 5 kg, run law 0.0 -> 0.0 kN (none), hardest piece 0.0 kN
+
+house-pivot, approach: speeds 5.62 to 10.91 m/s, median 7.35; run law {'loaded': 7, 'none': 5}; hardest pair {'-': 2, 'piece': 5, 'run': 5}; moving down in 12 of 12
+house-pivot, drive: speeds 1.88 to 12.12 m/s, median 8.12; run law {'loaded': 9, 'none': 3}; hardest pair {'-': 1, 'piece': 2, 'run': 9}; moving down in 8 of 12
+house-pivot, stop: speeds 1.79 to 13.46 m/s, median 3.57; run law {'loaded': 11, 'none': 1}; hardest pair {'ground': 1, 'piece': 2, 'run': 9}; moving down in 5 of 12
+straight, drive: speeds 5.62 to 14.73 m/s, median 7.37; run law {'loaded': 9, 'none': 3}; hardest pair {'-': 2, 'piece': 1, 'run': 9}; moving down in 12 of 12
+straight, stop: speeds 0.62 to 2.82 m/s, median 1.77; run law {'none': 12}; hardest pair {'ground': 3, 'piece': 9}; moving down in 12 of 12
