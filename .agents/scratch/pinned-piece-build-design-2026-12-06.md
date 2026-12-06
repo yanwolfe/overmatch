@@ -11,8 +11,8 @@ slice 2 lane branch. Every number is MEASURED (the run named), DERIVED (inputs n
 input says so) or READ (the file named). Fixture data: REPORT §10's brick, 0.25 × 0.12 × 0.07 m and
 3.87 kg, under a station's 12.4 kN (MEASURED), its corners' effective mass 0.64 kg (DERIVED in B);
 substep h = 5.208 ms (READ: 31.25 ms over 6). **Owner's decisions taken:** B with these amendments;
-the guard's lower clause dropped; single-chunk snapping deferred; the divergence named at the seam,
-with no `vendor/` change.
+the guard's lower clause dropped; single-chunk snapping deferred; the divergence named at the seam
+and in a game-side, documentation-only entry of the fork's `OVERMATCH_PATCH.md` (zero fork lines).
 
 ## 1. The law
 
@@ -29,8 +29,8 @@ so it sinks at most `g/ω²` past its resting overlap (0.108 mm on fixed matter,
 pieces, DERIVED at 48 and 24 Hz, READ `dynamics/solver/plugin.rs`, `update_contact_softness`), and
 (b) starts at the predicted impulses, normal and friction, so every held path body starts the step
 balanced and no rest keeps a load the law has taken away. A law's run point starts at its law's
-force at the step's start, its friction scaled with it. The solver then runs every substep as
-today: each impulse after the first warm start is the solver's (ADR-0041).
+force at the step's start, never below zero, its friction scaled with it. The solver then runs
+every substep as today: each impulse after the first warm start is the solver's (ADR-0041).
 
 **The moving load, by hand: a wheel crossing the brick at 5 m/s.** The station moves 0.156 m a step
 (DERIVED: 5 m/s × 31.25 ms) along the brick, lying lengthwise, corners at ±0.125 m. Step k: the
@@ -44,8 +44,9 @@ the first warm start leaves the brick at rest up to f32 rounding; (a) gives the 
 of reference and the rear 80 kg, each settling 0.108 mm deep (DERIVED). Inside the step the hull
 moves on, but Avian holds every anchor fixed for the step (READ `dynamics/solver/contact/mod.rs`,
 "Fixed anchors"), so predictor and solver place the load at the same points. As the wheel leaves,
-the zero law starts cold (`60ddf1a5b`) and the predictor gives the ground the brick's weight, 9.5 N
-a corner: nothing is left to throw. At 1 m/s the same holds at 31 mm a step.
+the zero law starts cold (`60ddf1a5b`); a source carrying no force is no root, so the brick, walked
+last step, is walked once with no law: the ground takes its weight, 9.5 N a corner, and nothing is
+left to throw. At 1 m/s the same holds at 31 mm a step.
 
 **The release, by hand: the pivot.** The belt's cap, 0.624 × 12.4 kN = 7.74 kN, beats the ground's,
 0.570 × 12.44 kN = 7.09 kN (DERIVED in B): the brick rides the belt and slides on the terrain. The
@@ -59,7 +60,7 @@ ground takes the weight's statics and no friction, and the brick, leaving at the
 
 | Finding on B (attack) | Settled |
 |---|---|
-| A lower body's load was the solver's last split: a loop, gain 3n/(3n+1) a step (A, C) | Fixed: the predictor splits every layer; no path rest reads its own history |
+| A lower body's load was the solver's last split: a loop, gain 3n/(3n+1) a step (A, C) | Fixed: the predictor splits every layer; no path rest reads its own history. Its split among one body's rests comes from a `StandIn` spring, which the solver keeps (section 3) |
 | (b) placed totals, not moments: 1.55 kN·m off at first touch on a brick's end (A, DERIVED); the moving load's couple (C) | Fixed: forces at this step's run points; worked above; T4 |
 | A stale friction warm start at a pivot release, 36.9 N·s, up to 50 mm (A, DERIVED) | Fixed: rest friction from the statics, the run's scaled with its law; T4 |
 | Ordinary friction acts only in relaxation (READ `contact/mod.rs::solve`), so the biased pass grips with its warm start alone (A) | Fixed by predicted friction warm starts. Residual: a new run point starts its friction cold, as Avian's does; the belt then drags the piece for one substep, at most `h` times the belt's sliding speed, 1.2 mm at 0.236 m/s (DERIVED) |
@@ -70,7 +71,7 @@ ground takes the weight's statics and no friction, and the brick, leaving at the
 | Sliding at load scale over near-rigid contacts on light pieces is unshown (C) | Probe P3 |
 | Crushing needs a plastic cap per point (C) | Residual: 1 to 3 cm over a heap (DERIVED in attack A), below the model's resolution |
 | Snapping needs a cell split and a unit modulus of rupture (A) | Single chunks deferred by the owner; multi-chunk presses (B's `Origin::Press`) not in this lane (section 8) |
-| B's own: rigid piles may jitter; wedges started low without history; bounded rests kept Avian's warm start; D10 | T7 and P3; fixed by the statics; written within the bound (section 2); carried |
+| B's own: rigid piles may jitter; wedges started low without history; bounded rests kept Avian's warm start; D10 | T7 and P3; fixed by the statics; written, the normal within the bound (section 2); carried |
 
 ## 2. The seam
 
@@ -80,10 +81,11 @@ on Bevy and Avian alone, so it states construction's rest law for one body rathe
 `parts.rs`, whose solve is a structure's sparse part graph. Its module doc names the divergence:
 Avian references a contact's softness to its pair's effective mass, the mass it bears only under a
 body's own weight, and upstream's direction softens contacts between unequal masses (AUDIT §1); this
-seam stiffens a contact on a law's load path to the mass it bears. Per the owner's ruling no file
-under `vendor/` changes. A code fact beside it: `src/avian_ext/mod.rs:3-4` says the fork's
-`OVERMATCH_PATCH.md` names each seam's form and guard, and five game-side seams have entries there
-(READ on the lane). Proposal, not built: a game-side entry, zero fork lines; the owner's call.
+seam stiffens a contact on a law's load path to the mass it bears. As `src/avian_ext/mod.rs:3-4`
+asks of every seam (READ on the lane), the fork's `OVERMATCH_PATCH.md` gains a game-side entry, the
+lane's one `vendor/` change and documentation only: this divergence, the pass and its instant, zero
+fork lines, guards T2 and T3. Both docs name what every write relies on: the warm start applies it
+whole, at `SolverConfig::warm_start_coefficient` 1.0, the default the game keeps (READ `plugin.rs`).
 
 ```rust
 /// A manifold a law presses through this step, and the tank whose run holds the law.
@@ -92,7 +94,8 @@ pub(crate) struct Source { pub holder: Entity, pub contact: ContactId, pub manif
 /// a walk ends. Cleared at `PhysicsStepSystems::First`.
 pub(crate) struct Sources { ends: Vec<Entity>, sources: Vec<Source> }
 impl Sources { pub(crate) fn end_at(&mut self, body: Entity); pub(crate) fn press(&mut self, source: Source); }
-/// Resource: the bodies the last walk reached, sorted; a body the law has left is walked once more.
+/// Resource: bodies the last step's sources reached, sorted, kept while asleep; a body no source
+/// reaches is walked once with no law, then leaves.
 struct Walked(Vec<Entity>);
 /// Resource: the last step's walks, which `net/ram.rs` forwards to the cost record.
 pub struct Walks { pub micros: f32, pub bodies: u32, pub points: u32, pub solves: u32 }
@@ -109,12 +112,12 @@ pub(super) fn solve(loads: [Wrench; 2], rests: &[Rest]) -> (Balance, Vec<(Face, 
 ```
 
 **The predictor**, one body. Unknown: a small twist `(u, θ)`; rest `i` moves `δᵢ = u + θ × armᵢ`. A
-sticking rest pushes `−δᵢ` (one isotropic spring at every point, section 3), a slipping one
-`Nᵢ(nᵢ + μᵢsᵢ)` with `Nᵢ = −nᵢ·δᵢ`, an open one nothing; force and moment balance the loads. All
-start stuck; a rest whose normal pulls opens, and a sticking rest whose friction passes `μN` slips,
-its friction `μN` along the direction its trial friction `sᵢ` had; solve again, at most `2n + 1`
-times. A coordinate whose pivot falls below section 3's fraction of its frictionless diagonal is
-free. Two load columns share one factor: all loads, and the path bodies' weights alone;
+sticking rest pushes `−δᵢ` (one isotropic spring, the same at every rest: a `StandIn`, section 3), a
+slipping one `Nᵢ(nᵢ + μᵢsᵢ)` with `Nᵢ = −nᵢ·δᵢ`, an open one nothing; force and moment balance the
+loads. All start stuck; a rest whose normal pulls opens, and a sticking rest whose friction passes
+`μN` slips, its friction `μN` along the direction its trial friction `sᵢ` had; solve again, at most
+`2n + 1` times. A coordinate whose pivot falls below section 3's fraction of its frictionless
+diagonal is free. Two load columns share one factor: all loads, and the path bodies' weights alone;
 `N_L = max(0, N_all − N_weights)`. A body's loads: its weight (mass times `Gravity` times
 `GravityScale`), the forces set through `Forces` before the solve (as `ReadRigidBodyForces` reads
 its accumulated accelerations, times mass and inertia), and its contacts that are not rests.
@@ -122,11 +125,13 @@ its accumulated accelerations, times mass and inertia), and its contacts that ar
 **The walk**, each step with a source or a walked body; otherwise `bear` returns at once.
 1. *Index:* each body's prepared contact constraints, in one pass over the graph's colours, in
    parallel, as `reaction_bound::locate` finds its points.
-2. *Roots:* each source's pressed body (its pair's body that is not the holder), and each `Walked`
-   body no source reaches, walked with no law: its release.
+2. *Roots:* each source's pressed body (its pair's body that is not the holder), unless its run
+   points carry no force at the step's start (a zero law, a lift-off): that source is no root. Each
+   `Walked` body no source reaches is a release root, walked once with no law.
 3. *Direction:* `d`, the direction of the law's whole force on a root (its run points' normal forces
-   and the run's friction; gravity's for a release root). A body reached from one root shares its
-   `d`; one reached from several takes the direction of their sum.
+   and the run's friction; gravity's for a release root). Each root reaches along its own `d`; a
+   body several roots reach is classified once, along their summed direction, with no second reach;
+   two bodies that two roots order oppositely close a ring (step 5).
 4. *Each constraint of a body* is a **rest** on a body the solver holds fixed (terrain, standing
    construction, frozen rubble), on a settled tank (`Sources::ends`), or on a dynamic body further
    along `d` (the normal from this body to that has a positive component along `d`), which joins the
@@ -144,14 +149,17 @@ its accumulated accelerations, times mass and inertia), and its contacts that ar
    `N_L > 0`, the rigid limit 1 and 0). Per run point of a source: the normal impulse `h` times its
    law's force, and its prepared friction times that over its prepared normal, within `μ` of it;
    zero where its prepared normal is zero (a cold point). A rest the bound names stays the bound's:
-   its `deal` clamps the written impulse within the bound before every warm start (READ); what it
-   clamps off the solver carries, as on a free coordinate.
-7. `Walked` becomes this walk's bodies, plus walked bodies now asleep: they slept with their law's
-   holder and are walked the step they wake. `Walks` records the walk.
+   `deal` clamps its written normal impulse within the bound before every warm start (READ), and
+   what it clamps off the solver carries, as on a free coordinate; the friction, which it leaves,
+   may pass μ times the dealt normal until relaxation first trims it: one substep held, no throw.
+7. `Walked` becomes the bodies this step's sources reached, plus walked bodies now asleep: they
+   slept with their law's holder and are walked the step they wake. A release root leaves it, walked
+   once. `Walks` records the walk.
 
 **Invariants**, each a test (section 5): off every path, Avian's contact bit for bit; a loaded rest
 sinks at most `g/ω²` past its resting overlap; a path body's first warm start changes its velocity
-by the predictor's unbalance alone; no path rest's coefficient or warm start reads its own history.
+by the predictor's unbalance alone; no path rest's coefficient or warm start reads its own history;
+a body the law leaves is walked once.
 
 **Instants in `PhysicsSchedule`, in order.** BroadPhase; Read (`BeltRead`); NarrowPhase and the
 faces' hook; in the solver: PrepareSolverBodies; PrepareJoints; Settle (`BeltStep`), whose commit
@@ -176,22 +184,22 @@ law, or whose holder is not a body of its pair; an active set unsettled after `2
 non-finite predicted force; a path body with a constant-force component, which Avian folds in only
 at PreSubstep, after bear (the shipped game sets none, READ). *Game states*, each named beside its
 skip: a source pressing a body the solver holds fixed (the walk ends at once); a source's manifold
-Avian did not prepare (no points left); a free coordinate (a piece tipping, sliding off or riding
-the belt: the solver's to carry); a body with no rest (falling); a ring's closing rest; a walked
-body asleep or despawned. No outside input reaches the seam and it reads no data.
+Avian did not prepare (no points left); a source carrying no force (no root); a free coordinate (a
+piece tipping, sliding off or riding the belt: the solver's to carry); a body with no rest; a ring's
+closing rest; a walked body asleep or despawned. The seam reads no data and no outside input.
 
 ## 3. Numbers and their jobs
 
 | Number | Job |
 |---|---|
 | `|g|`, `h`; each point's `a₂`, bias and `m_eff`; each manifold's μ; each law's `k`, `c` and rest | READ from their owners: Avian's `Gravity`, `Time<Substeps>`, the prepared constraint, `compliance::Laws`. None authored |
-| One isotropic spring at every rest point, its value cancelling | `Resolution`: a body's split in its statically indeterminate modes needs the compliance in series down to what holds the path, which the walk does not assemble. The error is self-equilibrated on the body, and the solver re-splits it inside the step. Not A's contactors: their moduli alone load the stiff contact of a soft series, brick on brick over brick on terrain |
+| One isotropic spring, the same at every rest point, its value cancelling | `StandIn` for the compliance in series down to held matter, which the walk does not model. Its effect: a body's split among its rests in its statically indeterminate modes, so which rests reach `μN` and what each lower body is handed. The solver keeps that split: a loaded rest's reference follows its predicted normal, so each sinks about the same `g/ω²`, a fixed point of its springs, and friction is solved in relaxation with no position term (READ `contact/mod.rs`). Its value cancels, so data holds no magnitude for it. Not A's contactors: their moduli alone load the stiff contact of a soft series, brick on brick over brick on terrain |
 | A free coordinate: its pivot under 1e-9 of its frictionless diagonal | `Resolution`: above f64 rounding at a body's 6 × 6 condition (2.2e-16 × 1e6 = 2.2e-10, DERIVED for rests from a thousandth to the whole of its size) and below the least pivot a held coordinate keeps there (1e-6, DERIVED). Construction's `MECHANISM` is the same fraction for a house's sparse factor, MEASURED there |
 | `2n + 1` solves; `m_eff + N_L/|g|`; `x/(1+x)`; `max(0, ·)` | The law's form: n rests each advance at most twice; the reference and Avian's coefficients; the contact's unilateral law |
 | T4's 1e-4 and T5's 1° | `Resolution`, each labelled in its test with its reason |
 | The tests' boxes, laws, coefficients and angles | `Fixture`, in `cfg(test)` only |
 
-No `Measured`, `Derived`, `Unit`, `Taste` or `StandIn` is added, and no data file changes.
+One `StandIn` is added (the rest spring), no other job's number, and no data file changes.
 
 ## 4. Commits on the held slice 2 lane, in order
 
@@ -199,13 +207,15 @@ The lane's tip holds the guard red by design (REPORT §10). Each commit is green
 section 9 before the next.
 
 1. **The seam.** `load_path.rs`, `load_path/statics.rs` and `load_path/tests.rs`, mounted in
-   `avian_ext/mod.rs`; `ContactCompliance::force(penetration, closing)`, the law's form its module
-   doc states, zero where `bears` is false; `track/contact.rs::commit` calls `Sources::press` beside
-   each `laws.set` and `Sources::end_at` per settled tank; `AvianStep` in `cost.rs` gains
-   `load_path_us` and the walk counts, filled by `net/ram.rs`'s `AvianDiagnostics` from `Walks`; the
-   guard's lower clause goes, with its assert, sentence and `moved` reading (the owner's ruling,
-   AUDIT §3), and it turns green; section 5's tests, each mutant's red run in the message. One
-   commit: the guard turns green only with both the seam and Settle's calls.
+   `avian_ext/mod.rs`; `ContactCompliance::force(penetration, closing)`, zero where `bears` is false
+   and else `max(0, k·(overlap + rest) + c·closing)`: the law its module doc states, held at zero as
+   the solver holds a normal impulse (READ `normal_part.rs`); section 2's entry in the fork's
+   `OVERMATCH_PATCH.md`; `track/contact.rs::commit` calls `Sources::press` with each `laws.set` and
+   `Sources::end_at` per settled tank; `AvianStep` in `cost.rs` gains `load_path_us` and the walk
+   counts, filled by `net/ram.rs`'s `AvianDiagnostics` from `Walks`; the guard's lower clause goes,
+   with its assert, sentence and `moved` reading (the owner's ruling, AUDIT §3), and it turns green;
+   section 5's tests, each mutant's red run in the message. One commit: the guard turns green only
+   with both the seam and Settle's calls.
 2. **The instruments**, run on demand (`#[ignore]`): the throw probe from the lane's report folder
    (`throw/throw_probe.rs`, its nudge read as `38f00a776` had it) with section 6's straight cases
    and readings; the census (new, acting on nothing); the 48-start probe as `be94580ea` held it.
@@ -238,26 +248,30 @@ None is removed; the slab test and the bound's two rest tests run unchanged (sec
   point's warm start (option 3's first loaded step sank the brick 6.3 mm, MEASURED, REPORT §12).
 - **T4, `a_body_on_a_load_path_starts_each_step_balanced`.** (i) A narrow kinematic bar pressing a
   box by a law and crossing its length at 0.156 m a step; (ii) a wide kinematic face pressing a box
-  by a law while sliding over it at 0.3 m/s, then handing it the zero law. *Holds:* after each
-  step's first warm start the box's velocity has changed by what the predictor leaves unbalanced,
-  by nothing in the release step, within 1e-4 of the law's `F·h/m` (`Resolution`: f32 sums of a
-  dozen impulses). *Relies:* a wheel crossing a piece, a pivot's release. *Mutants:* (i) the
-  predictor fed last step's points; (ii) rest friction left at its prepared impulse.
+  by a law while sliding over it at 0.3 m/s, then handing it the zero law; (iii) the bar lifting off
+  faster than `(overlap + rest)·k/c`, where the law's form goes negative. *Holds:* after each step's
+  first warm start the box's velocity has changed by what the predictor leaves unbalanced, by
+  nothing in a release step, within 1e-4 of the law's `F·h/m` (`Resolution`: f32 sums of a dozen
+  impulses). *Relies:* a wheel crossing a piece, a pivot's release, a station lifting off.
+  *Mutants:* (i) the predictor fed last step's points; (ii) rest friction left at its prepared
+  impulse, or a forceless source kept as a root; (iii) `force` unclamped.
 - **T5, `the_predictor_agrees_with_the_settled_solver_over_the_tilt_sweep`**, C's sweep: a box on a
-  fixed slab tilted 0 to 80° under a law face tilted 0 to 60°, in 5° steps, held 2 s; `Fixture`
-  coefficients 0.624 face and 0.570 slab (the shipped pairs', READ in design C). *Holds:* at each
-  grid point the predictor's verdict (held, or the coordinates it frees) is the settled solver's
-  (the box at rest, or moved) and an independent oracle's: a two-face Coulomb wedge, held while the
-  faces' angle stays under the summed friction angles (61.6°, DERIVED: atan 0.624 + atan 0.570),
-  and tipping, held while the force line through the face's contact meets the slab inside the
-  footprint. Grid points within 1° of an oracle boundary are not judged (`Resolution`: there the
-  weight and the hold's settling decide). *Relies:* every wedge and incline in a heap. *Mutants:*
+  fixed slab tilted 0 to 80° under a law face tilted 0 to 60°, in 5° steps, held 2 s, the law 300
+  times the box's weight; `Fixture` μ 0.9 at the face and 0.3 at the slab, cones 41.99° and 16.70°
+  (DERIVED), far enough apart that a cone at the wrong μ crosses grid points. *Holds:* at each grid
+  point the predictor's verdict (held, or the coordinates it frees) is the settled solver's (the box
+  at rest, or moved) and an independent oracle's: a two-face Coulomb wedge, held while the faces'
+  angle stays under the summed friction angles (58.69°, DERIVED), and tipping, held while the force
+  line through the face's contact meets the slab inside the footprint. Grid points within 1° of an
+  oracle boundary are not judged (`Resolution`: the hold's settling decides there; the weight moves
+  a boundary 0.19°, DERIVED: atan 1/300). *Relies:* every wedge and incline in a heap. *Mutants:*
   no slip rule; a rest's cone at the other face's μ; the law's force placed at the box's centre.
-- **T6, `the_walk_ends_where_matter_is_held_and_refuses_an_unprepared_neighbour`**, the pure walk
-  over fixture constraint lists. *Holds:* nothing is delivered past a fixed body or a settled tank;
-  a ring's closing rest is written and passes nothing on; a dynamic body on a path's constraint
-  without a solver body panics. *Relies:* Newton's third law at the ends, ADR-0011. *Mutants:* a
-  delivery into a settled tank; a skip in place of the panic.
+- **T6, `the_walk_ends_at_held_matter_lets_go_once_and_refuses_an_unprepared_neighbour`**, the pure
+  walk over fixture constraint lists, across steps. *Holds:* nothing is delivered past a fixed body
+  or a settled tank; a ring's closing rest is written and passes nothing on; a body the law has left
+  is walked once, then leaves `Walked`; a dynamic body on a path's constraint without a solver body
+  panics. *Relies:* Newton's third law at the ends, a cost that does not grow with play, ADR-0011.
+  *Mutants:* a delivery into a settled tank; `Walked` keeping a release root; a skip for the panic.
 - **T7, `a_tank_parked_on_pieces_falls_asleep`.** The tank at rest on flat ground, a brick across
   two bricks under the right run's `middle_station`, nothing keeping it awake. *Holds:* tank and
   bricks sleep within the 48-start probe's 30 s settle (READ). *Relies:* rest and headroom, an awake
@@ -284,9 +298,9 @@ a straight drive at 1 and 5 m/s.
 - *The release jump*, its travel from release to rest. Believable: up to `v²/2μg` of the speed it
   leaves with, plus 1 mm: 5.0 mm at the belt's 0.236 m/s, 9.2 mm at the shoe's 0.32 m/s (DERIVED,
   μ 0.570; the shoe's speed READ, AUDIT §3). Absurd: above it; straight, above 1 mm.
-- *At 5 m/s, the piece's peak spin while loaded.* Believable: under about 6 rad/s, a brick's 70 mm
-  rise over its 0.25 m in the 50 ms a wheel takes to cross it (DERIVED). Absurd: tens of rad/s, the
-  lag's class (465 rad/s before any solve, DERIVED above).
+- *At 5 m/s, the piece's peak spin while loaded.* Believable: up to about 11 rad/s, twice the 5.5
+  rad/s mean of a brick's 70 mm rise over its 0.25 m in the 50 ms a wheel takes to cross it, a rise
+  from rest to rest (DERIVED). Absurd: tens of rad/s, the lag's class (465 rad/s, DERIVED above).
 The design dies on the brick reading past any absurd end, or on a red guard.
 
 **P2, A's heap census**, one tick, instrument only: the 48-start probe's house heap settled 30 s,
@@ -304,8 +318,9 @@ faces, and per walk the bodies, rest points, solves and µs, which price section
   was part of the loose heap's give, and loose rubble bears about 39 kPa in local shear against the
   track's 107 kPa (DERIVED in attack B). Absurd: the fixed heap's ride, a lump; a rise near zero.
 - *Fast pieces*, by what bore on them: run law, stop, belly, other; and standing blocks freed under
-  a path, against main. Absurd: a piece leaving a law faster than P1's bound. The stops' and the
-  belly's count prices section 8's residual (a stop bore on 3 of 19 fast pieces, MEASURED, AUDIT).
+  a path, against main. Absurd: a piece leaving a law faster than P1's bound, or a stop faster than
+  section 8's 1.0 m/s; a stop through a piece. The stops' and the belly's count (a stop bore on 3 of
+  19 fast pieces, MEASURED, AUDIT) and their absurd ends are section 8's residual's evidence.
 - *The house heap with the tank parked on it.* Absurd: awake after the 30 s settle (option 3: 462
   pieces awake, MEASURED); main's sleep at 13.1 s (MEASURED) is a reference, not a target.
 - *The hall tank's weight on its belts against its underside.* Believable: the underside's share
@@ -351,7 +366,7 @@ not built, since nothing reads the solver's totals.
 
 | Piece | Where | Ends with |
 |---|---|---|
-| Stops and the belly press pieces with no law to evaluate at the step's start; their last impulse as a source would be the loop the attacks found. Their pairs keep Avian's reference: a stop carrying a station's 12.4 kN sinks 0.14 m into the brick (DERIVED: 24 Hz, its effective mass about the brick's, ASSUMED), and as it lifts the overlap resolves at up to 1.0 m/s (DERIVED: bias 7.26 /s × 0.14 m), a position correction relaxation strips of its velocity. The predictor counts their first impulses as loads, so the rests below start balanced and stiff. P3 prices it. The backlog's destruction-20 meets the same store from construction's side | `load_path.rs` | a law for the stop, its rubber's stiffness as data, and then a source like the run: the owner's call |
+| Stops and the belly press pieces with no law to evaluate at the step's start; their last impulse as a source would be the loop the attacks found. Their pairs keep Avian's reference: a stop carrying a station's 12.4 kN sinks 0.14 m into the brick, through its 0.07 m (DERIVED: 24 Hz, its effective mass about the brick's, ASSUMED), and as it lifts the overlap resolves at up to 1.0 m/s (DERIVED: bias 7.26 /s × 0.14 m), a position correction relaxation strips of its velocity. The predictor counts their first impulses as loads, so the rests below start balanced and stiff. P3 prices it. The backlog's destruction-20 meets the same store from construction's side | `load_path.rs` | the next lane: a law for the stop, its rubber's stiffness as data, then a source like the run |
 | D10: a claim's last step drops a station's load at once; the predictor follows it in that step | `contact/forces.rs`, the join | DESIGN, unchanged |
 | Multi-chunk presses in crumble's part solve (B's `Origin::Press`), whose touches would be the predictor's forces | not built | the owner's call; the next lane if P2 and P3 show held multi-chunk pieces carrying the hull |
 | Single-chunk snapping: a cell split and a unit modulus of rupture | not built | the owner's later decision |
@@ -365,8 +380,8 @@ belts bear on loose building pieces. Game state only.
 **Before the lane starts.** The orchestrator leases a bay for the lane at its tip. No lens backlog
 row names a file it edits (READ on the lane): `src/avian_ext/load_path*`, `mod.rs` and
 `compliance.rs`, `src/track/contact.rs`, `src/cost.rs`, `src/net/ram.rs`, `track-contact.md`,
-the glossary and `src/headless_test/track_scorecard.rs`. It leaves `reaction_bound.rs` alone
-(section 2). The owner answers the `OVERMATCH_PATCH.md` question before the merge.
+the glossary, `src/headless_test/track_scorecard.rs` and the fork's `OVERMATCH_PATCH.md`. It leaves
+`reaction_bound.rs` alone (section 2).
 
 **Commits, in order:** section 4. **Gates, before each commit:** `cargo fmt --all --check`; CI
 clippy, `scripts/serial-cargo clippy --locked --workspace --all-targets --features dev_ui,bitprobe
@@ -385,6 +400,7 @@ and keeps temporary files in the bay's `tmp/`. The six lenses run over its commi
   turns red, the lane stops and reports both lifts; the allowance stays the test's.
 - Option 3 turned two of the bound's rest tests red (REPORT §12, MEASURED). Neither presses through
   a law, so no path reaches them; if either turns red, the lane stops and reports.
+- Any other test pinning an emergent reading that turns red: the same; stop, report both readings.
 
 **Carried code:** section 8's table, each piece named in its module doc. **The report shows:**
 - The guard's reading before (3.424 m/s, MEASURED on the lane) and after.
@@ -393,5 +409,4 @@ and keeps temporary files in the bay's `tmp/`. The six lenses run over its commi
 - P1, P2 and P3 against section 6's ranges, each absurd end met or named, on the same three nudged
   trajectories; every moved result as an observation for P4. `load_path_us` locally, P2's µs a walk.
 - The tests added, each mutant's red run; lines added and removed; section 8's residuals with their
-  counts from P3; the open decisions: a law for the stop, `Origin::Press`, the `OVERMATCH_PATCH.md`
-  entry.
+  counts from P3, the stop's law as the next lane; the open decision, `Origin::Press`.
