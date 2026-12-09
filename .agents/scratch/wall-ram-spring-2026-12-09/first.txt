@@ -1,0 +1,123 @@
+== end-0-today: first touch at step 307, tank 6.48 m/s
+  end-0-today      touch 6.48 | first +1 14.11/6.81 at tank 6.29 | fastest 14.11 at +1 (tank 6.29) | rise 6.81 at +1 | horiz 8.82 at +7 | tank rise +0.20 at +4, turn 0.64 | KE 40573 at +24 vs lost 785774 | hull overlap 0.241 | given hull+148878 run+245526 static+14527 standing+6108 piece+94982
+  first crossing +1: piece 6383, 9 chunks, 210 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 14.11, rising 6.81, tank 6.29 m/s; centre of mass +8.71 along the push, +4.80 up, spin 13.5 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [6.4089, 4.8024, 5.9125], KE 0 -> 11499 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [-0.0, 0.0, 0.0]
+      hull      12 pts  deepest +0.112 m  dv  +42.16 along,  +20.05 up m/s  work    +60206 J  pair     +3931 J  warm 0  new/moved/carried 12/0/0
+      standing 108 pts  deepest -0.001 m  dv  -33.45 along,  -14.94 up m/s  work    -48621 J  pair    -48621 J  warm 0  new/moved/carried 108/0/0
+== end-1-today: first touch at step 307, tank 6.49 m/s
+  end-1-today      touch 6.49 | first +1 14.12/6.80 at tank 6.30 | fastest 14.12 at +1 (tank 6.30) | rise 6.80 at +1 | horiz 10.21 at +24 | tank rise +0.14 at +5, turn 0.47 | KE 32315 at +25 vs lost 717673 | hull overlap 0.278 | given hull+56071 run+179748 static+14001 standing+11292 piece+93277
+  first crossing +1: piece 6383, 9 chunks, 210 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 14.12, rising 6.80, tank 6.30 m/s; centre of mass +8.74 along the push, +4.80 up, spin 13.5 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [6.4441, 4.7985, 5.9181], KE 0 -> 11542 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [-0.0, 0.0, 0.0]
+      hull      12 pts  deepest +0.112 m  dv  +42.13 along,  +20.04 up m/s  work    +60257 J  pair     +4012 J  warm 0  new/moved/carried 12/0/0
+      standing 108 pts  deepest -0.001 m  dv  -33.39 along,  -14.93 up m/s  work    -48629 J  pair    -48629 J  warm 0  new/moved/carried 108/0/0
+== end-2-today: first touch at step 307, tank 6.48 m/s
+  end-2-today      touch 6.48 | first +1 21.79/1.18 at tank 6.20 | fastest 21.79 at +1 (tank 6.20) | rise 6.54 at +23 | horiz 14.20 at +1 | tank rise +0.69 at +2, turn 0.93 | KE 45799 at +2 vs lost 397691 | hull overlap 0.253 | given hull+65009 run+189932 static+17362 standing+8633 piece+129322
+  first crossing +1: piece 6383, 14 chunks, 328 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 21.79, rising 1.18, tank 6.20 m/s; centre of mass +14.19 along the push, -0.04 up, spin 15.0 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [9.7948, -0.0356, 10.2746], KE 0 -> 37025 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [-0.0, -0.0, -0.0]
+      hull      23 pts  deepest +0.112 m  dv  +47.34 along,   -0.80 up m/s  work   +102476 J  pair     +3979 J  warm 0  new/moved/carried 23/0/0
+      standing 165 pts  deepest -0.001 m  dv  -33.15 along,   +1.07 up m/s  work    -65538 J  pair    -65538 J  warm 0  new/moved/carried 165/0/0
+== face-0-today: first touch at step 306, tank 6.50 m/s
+  face-0-today     touch 6.50 | first +1 7.21/0.06 at tank 6.27 | fastest 25.84 at +36 (tank 2.69) | rise 4.52 at +3 | horiz 25.79 at +36 | tank rise +0.45 at +3, turn 0.73 | KE 68016 at +3 vs lost 496428 | hull overlap 0.296 | given hull+146908 run+420036 static+39851 standing+9409 piece+87437
+  first crossing +1: piece 6385, 5 chunks, 198 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 7.21, rising 0.06, tank 6.27 m/s; centre of mass +7.04 along the push, +0.06 up, spin 0.7 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [4.9332, 0.0567, 5.0203], KE 0 -> 4896 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, 0.0, 0.0]
+      hull      20 pts  deepest +0.110 m  dv  +10.13 along,   +0.39 up m/s  work     +7064 J  pair     -5742 J  warm 0  new/moved/carried 20/0/0
+      standing  66 pts  deepest -0.001 m  dv   -3.09 along,   -0.03 up m/s  work     -2161 J  pair     -2161 J  warm 0  new/moved/carried 66/0/0
+== face-1-today: first touch at step 306, tank 6.51 m/s
+  face-1-today     touch 6.51 | first +1 6.40/0.02 at tank 6.22 | fastest 20.12 at +6 (tank 2.55) | rise 10.34 at +6 | horiz 12.54 at +3 | tank rise +0.50 at +4, turn 0.68 | KE 120462 at +3 vs lost 578973 | hull overlap 0.181 | given hull+307605 run+76575 static+7236 standing+21464 piece+32768
+  first crossing +1: piece 6385, 4 chunks, 153 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 6.40, rising 0.02, tank 6.22 m/s; centre of mass +6.33 along the push, +0.01 up, spin 0.3 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [4.4589, 0.01, 4.494], KE 0 -> 3066 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [-0.0, -0.0, 0.0]
+      hull      16 pts  deepest +0.109 m  dv  +20.86 along,   +2.51 up m/s  work    +10142 J  pair    -10211 J  warm 0  new/moved/carried 16/0/0
+      standing  56 pts  deepest -0.001 m  dv  -14.53 along,   -2.19 up m/s  work     -7074 J  pair     -7074 J  warm 0  new/moved/carried 56/0/0
+== face-2-today: first touch at step 307, tank 6.50 m/s
+  face-2-today     touch 6.50 | first +1 7.01/0.06 at tank 6.25 | fastest 10.76 at +20 (tank 2.62) | rise 4.21 at +32 | horiz 9.96 at +3 | tank rise +0.47 at +3, turn 0.82 | KE 47801 at +6 vs lost 864766 | hull overlap 0.260 | given hull+100203 run+398452 static+13286 standing+8872 piece+46829
+  first crossing +1: piece 6385, 5 chunks, 198 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 7.01, rising 0.06, tank 6.25 m/s; centre of mass +6.88 along the push, +0.05 up, spin 0.5 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [4.8145, 0.0451, 4.9187], KE 0 -> 4681 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, -0.0, -0.0]
+      hull      23 pts  deepest +0.110 m  dv   +9.73 along,   +0.16 up m/s  work     +6615 J  pair     -5643 J  warm 0  new/moved/carried 23/0/0
+      standing  66 pts  deepest -0.001 m  dv   -2.84 along,   +0.19 up m/s  work     -1929 J  pair     -1929 J  warm 0  new/moved/carried 66/0/0
+== end-0-p0.5: first touch at step 307, tank 6.48 m/s
+  end-0-p0.5       touch 6.48 | first +1 27.85/3.47 at tank 4.72 | fastest 29.00 at +7 (tank 4.19) | rise 5.60 at +17 | horiz 26.89 at +2 | tank rise +0.43 at +8, turn 0.69 | KE 179394 at +1 vs lost 527670 | hull overlap 0.201 | given hull+33040 run+124936 static+64974 standing+12838 piece+117099
+  first crossing +1: piece 6383, 9 chunks, 1250 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 27.85, rising 3.47, tank 4.72 m/s; centre of mass +13.72 along the push, -0.33 up, spin 16.0 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [8.7457, -0.3281, 10.6372], KE 0 -> 179394 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, 0.0, -0.0]
+      hull      24 pts  deepest +0.112 m  dv  +77.59 along,  -25.39 up m/s  work   +326678 J  pair   -168831 J  warm 0  new/moved/carried 24/0/0
+      standing  98 pts  deepest -0.001 m  dv  -62.64 along,  +23.06 up m/s  work   -158807 J  pair   -158807 J  warm 0  new/moved/carried 98/0/0
+      static     7 pts  deepest +0.033 m  dv   -1.23 along,   +2.31 up m/s  work    +10430 J  pair    +10430 J  warm 0  new/moved/carried 7/0/0
+== end-1-p0.5: first touch at step 307, tank 6.49 m/s
+  end-1-p0.5       touch 6.49 | first +1 7.14/0.13 at tank 6.37 | fastest 13.64 at +3 (tank 4.75) | rise 5.38 at +38 | horiz 9.72 at +6 | tank rise +0.67 at +7, turn 0.73 | KE 78715 at +3 vs lost 510881 | hull overlap 0.148 | given hull+145484 run+47391 static+51403 standing+12762 piece+74499
+  first crossing +1: piece 6383, 1 chunks, 125 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 7.14, rising 0.13, tank 6.37 m/s; centre of mass +7.13 along the push, +0.13 up, spin 1.9 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [5.2316, 0.1334, 4.8627], KE 0 -> 3190 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [-0.0, 0.0, -0.0]
+      hull       8 pts  deepest +0.111 m  dv  +18.64 along,   +0.17 up m/s  work     +8476 J  pair     -6197 J  warm 0  new/moved/carried 8/0/0
+      standing  16 pts  deepest -0.001 m  dv  -11.51 along,   +0.27 up m/s  work     -5286 J  pair     -5286 J  warm 0  new/moved/carried 16/0/0
+== end-2-p0.5: first touch at step 307, tank 6.48 m/s
+  end-2-p0.5       touch 6.48 | first +1 33.02/2.78 at tank 3.17 | fastest 33.02 at +1 (tank 3.17) | rise 4.81 at +3 | horiz 17.10 at +2 | tank rise +1.02 at +6, turn 0.96 | KE 459566 at +1 vs lost 820279 | hull overlap 0.213 | given hull+49719 run+77710 static+27728 standing+18355 piece+106486
+  first crossing +1: piece 6383, 26 chunks, 2606 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 33.02, rising 2.78, tank 3.17 m/s; centre of mass +14.31 along the push, -1.15 up, spin 7.4 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [10.3864, -1.1458, 9.8626], KE 0 -> 454678 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, 0.0, -0.0]
+      hull      24 pts  deepest +0.112 m  dv  +75.02 along,  -19.04 up m/s  work   +633687 J  pair   -193621 J  warm 0  new/moved/carried 24/0/0
+      piece     18 pts  deepest -0.002 m  dv   -0.34 along,   -0.07 up m/s  work     -7092 J  pair     -2316 J  warm 0  new/moved/carried 18/0/0
+      standing 216 pts  deepest -0.001 m  dv  -59.76 along,  +17.15 up m/s  work   -178878 J  pair   -178878 J  warm 0  new/moved/carried 216/0/0
+      static     7 pts  deepest +0.033 m  dv   -0.60 along,   +1.12 up m/s  work     +5723 J  pair     +5723 J  warm 0  new/moved/carried 7/0/0
+== face-0-p0.5: first touch at step 306, tank 6.50 m/s
+  face-0-p0.5      touch 6.50 | first +1 11.35/1.28 at tank 5.91 | fastest 12.41 at +3 (tank 2.95) | rise 5.89 at +3 | horiz 12.35 at +3 | tank rise +0.92 at +2, turn 0.89 | KE 87219 at +5 vs lost 1057235 | hull overlap 0.244 | given hull+133681 run+315959 static+14002 standing+3654 piece+97745
+  first crossing +1: piece 6383, 7 chunks, 975 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 11.35, rising 1.28, tank 5.91 m/s; centre of mass +8.03 along the push, +0.11 up, spin 6.6 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [5.6716, 0.1085, 5.6851], KE 0 -> 34538 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [-0.0, -0.0, 0.0]
+      hull      34 pts  deepest +0.110 m  dv  +30.19 along,   -6.59 up m/s  work   +117586 J  pair    -63497 J  warm 0  new/moved/carried 34/0/0
+      standing  68 pts  deepest -0.001 m  dv  -12.02 along,  -12.64 up m/s  work    -80741 J  pair    -80741 J  warm 0  new/moved/carried 68/0/0
+      static     3 pts  deepest +0.207 m  dv  -10.13 along,  +19.65 up m/s  work     -3473 J  pair     -3473 J  warm 0  new/moved/carried 3/0/0
+== face-1-p0.5: first touch at step 306, tank 6.51 m/s
+  face-1-p0.5      touch 6.51 | first +1 9.31/0.00 at tank 5.71 | fastest 12.57 at +45 (tank 1.86) | rise 4.46 at +43 | horiz 9.27 at +12 | tank rise +1.03 at +2, turn 1.01 | KE 117382 at +2 vs lost 624474 | hull overlap 0.227 | given hull+389752 run+74780 static+15631 standing+12860 piece+83842
+  first crossing +1: piece 6383, 7 chunks, 975 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 9.31, rising 0.00, tank 5.71 m/s; centre of mass +6.81 along the push, -0.35 up, spin 5.2 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [4.7957, -0.3472, 4.8357], KE 0 -> 24309 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, 0.0, 0.0]
+      hull      35 pts  deepest +0.110 m  dv  +29.40 along,   -4.40 up m/s  work   +102102 J  pair    -71035 J  warm 0  new/moved/carried 35/0/0
+      standing  68 pts  deepest -0.001 m  dv  -12.94 along,  -13.72 up m/s  work    -65071 J  pair    -65071 J  warm 0  new/moved/carried 68/0/0
+      static     3 pts  deepest +0.207 m  dv   -9.66 along,  +18.07 up m/s  work    -13646 J  pair    -13646 J  warm 0  new/moved/carried 3/0/0
+== face-2-p0.5: first touch at step 307, tank 6.50 m/s
+  face-2-p0.5      touch 6.50 | first +1 7.02/0.48 at tank 5.80 | fastest 10.55 at +43 (tank 1.82) | rise 6.00 at +3 | horiz 6.88 at +5 | tank rise +0.93 at +2, turn 0.96 | KE 65864 at +28 vs lost 1072968 | hull overlap 0.248 | given hull+130735 run+237195 static+13305 standing+3744 piece+28731
+  first crossing +1: piece 6383, 7 chunks, 975 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 7.02, rising 0.48, tank 5.80 m/s; centre of mass +4.72 along the push, +0.22 up, spin 2.7 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [3.4741, 0.2226, 3.2067], KE 0 -> 12602 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, 0.0, -0.0]
+      hull      33 pts  deepest +0.110 m  dv  +36.62 along,  -10.96 up m/s  work    +77577 J  pair   -135938 J  warm 0  new/moved/carried 33/0/0
+      standing  68 pts  deepest -0.001 m  dv  -19.33 along,  -13.00 up m/s  work    -40664 J  pair    -40664 J  warm 0  new/moved/carried 68/0/0
+      static     3 pts  deepest +0.207 m  dv  -12.57 along,  +24.49 up m/s  work    -24477 J  pair    -24477 J  warm 0  new/moved/carried 3/0/0
+== end-0-p0.8: first touch at step 307, tank 6.48 m/s
+  end-0-p0.8       touch 6.48 | first +3 6.26/3.33 at tank 3.88 | fastest 11.70 at +75 (tank 2.07) | rise 8.75 at +9 | horiz 6.90 at +5 | tank rise +1.28 at +3, turn 1.17 | KE 92246 at +5 vs lost 892463 | hull overlap 0.509 | given hull+241883 run+81253 static+99538 standing+4333 piece+181617
+  first crossing +3: piece 6383, 7 chunks, 1647 kg, born +3 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 6.26, rising 3.33, tank 3.88 m/s; centre of mass +3.10 along the push, +2.71 up, spin 2.5 rad/s
+    +3: v0 [0.0, 0.0, 0.0] -> v1 [1.8245, 2.7104, 2.5517], KE 0 -> 15799 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, -0.0, -0.0]
+      hull      33 pts  deepest +0.386 m  dv  +63.22 along,  -49.19 up m/s  work    -15207 J  pair   -334036 J  warm 0  new/moved/carried 33/0/0
+      run       12 pts  deepest +0.349 m  dv   +1.03 along,   -0.09 up m/s  work     +4340 J  pair     -2911 J  warm 0  new/moved/carried 12/0/0
+      standing  73 pts  deepest -0.001 m  dv  -51.57 along,  +27.66 up m/s  work    -11684 J  pair    -11684 J  warm 0  new/moved/carried 73/0/0
+      static    20 pts  deepest +0.441 m  dv   -9.58 along,  +24.63 up m/s  work    +39500 J  pair    +39500 J  warm 0  new/moved/carried 20/0/0
+== end-1-p0.8: first touch at step 307, tank 6.49 m/s
+  end-1-p0.8       touch 6.49 | first +3 6.13/3.38 at tank 3.90 | fastest 11.20 at +60 (tank 1.20) | rise 7.97 at +5 | horiz 7.20 at +6 | tank rise +1.25 at +3, turn 1.13 | KE 76258 at +6 vs lost 896538 | hull overlap 0.507 | given hull+184461 run+74269 static+73591 standing+3150 piece+107038
+  first crossing +3: piece 6383, 7 chunks, 1647 kg, born +3 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 6.13, rising 3.38, tank 3.90 m/s; centre of mass +3.20 along the push, +2.81 up, spin 2.0 rad/s
+    +3: v0 [0.0, 0.0, 0.0] -> v1 [1.9461, 2.8122, 2.5727], KE 0 -> 16182 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [-0.0, 0.0, 0.0]
+      hull      33 pts  deepest +0.387 m  dv  +61.99 along,  -48.18 up m/s  work     +4105 J  pair   -316638 J  warm 0  new/moved/carried 33/0/0
+      run       12 pts  deepest +0.350 m  dv   +1.10 along,   -0.01 up m/s  work     +4770 J  pair     -3550 J  warm 0  new/moved/carried 12/0/0
+      standing  73 pts  deepest -0.001 m  dv  -50.43 along,  +26.95 up m/s  work    -26611 J  pair    -26611 J  warm 0  new/moved/carried 73/0/0
+      static    20 pts  deepest +0.441 m  dv   -9.47 along,  +24.36 up m/s  work    +34937 J  pair    +34937 J  warm 0  new/moved/carried 20/0/0
+== end-2-p0.8: first touch at step 307, tank 6.48 m/s
+  end-2-p0.8       touch 6.48 | first +4 6.01/2.63 at tank 3.85 | fastest 12.53 at +73 (tank 0.24) | rise 8.46 at +6 | horiz 7.53 at +7 | tank rise +1.25 at +4, turn 1.04 | KE 72571 at +7 vs lost 887839 | hull overlap 0.513 | given hull+203378 run+42948 static+89930 standing+36489 piece+139250
+  first crossing +4: piece 6383, 7 chunks, 1647 kg, born +4 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 6.01, rising 2.63, tank 3.85 m/s; centre of mass +2.36 along the push, +2.17 up, spin 3.6 rad/s
+    +4: v0 [0.0, 0.0, 0.0] -> v1 [1.3051, 2.1732, 2.0324], KE 0 -> 11863 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, -0.0, 0.0]
+      hull      34 pts  deepest +0.511 m  dv  +61.55 along,  -47.81 up m/s  work    -74294 J  pair   -378576 J  warm 0  new/moved/carried 34/0/0
+      run       12 pts  deepest +0.509 m  dv   +1.57 along,   -0.37 up m/s  work     +6270 J  pair     -3350 J  warm 0  new/moved/carried 12/0/0
+      standing  73 pts  deepest -0.001 m  dv  -50.61 along,  +25.01 up m/s  work    +29012 J  pair    +29012 J  warm 0  new/moved/carried 73/0/0
+      static    20 pts  deepest +0.441 m  dv  -10.14 along,  +25.65 up m/s  work    +52074 J  pair    +52074 J  warm 0  new/moved/carried 20/0/0
+== face-0-p0.8: first touch at step 306, tank 6.50 m/s
+  face-0-p0.8      touch 6.50 | first +1 9.48/2.78 at tank 4.99 | fastest 9.72 at +18 (tank 0.40) | rise 6.64 at +20 | horiz 9.24 at +2 | tank rise +1.77 at +5, turn 1.46 | KE 62548 at +37 vs lost 1170490 | hull overlap 0.226 | given hull+119791 run+104043 static+136374 standing+1957 piece+140663
+  first crossing +1: piece 6383, 7 chunks, 1828 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 9.48, rising 2.78, tank 4.99 m/s; centre of mass +4.68 along the push, +2.33 up, spin 4.4 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [3.538, 2.3284, 3.0892], KE 0 -> 32330 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, 0.0, 0.0]
+      hull      36 pts  deepest +0.110 m  dv  +29.76 along,  -26.15 up m/s  work    +50640 J  pair   -158762 J  warm 0  new/moved/carried 36/0/0
+      standing  80 pts  deepest -0.001 m  dv  -10.38 along,  -13.06 up m/s  work   -111900 J  pair   -111900 J  warm 0  new/moved/carried 80/0/0
+      static    16 pts  deepest +0.526 m  dv  -14.70 along,  +41.85 up m/s  work    +94348 J  pair    +94348 J  warm 0  new/moved/carried 16/0/0
+== face-1-p0.8: first touch at step 306, tank 6.51 m/s
+  face-1-p0.8      touch 6.51 | first +1 10.59/4.08 at tank 4.95 | fastest 10.59 at +1 (tank 4.95) | rise 6.04 at +56 | horiz 9.99 at +2 | tank rise +1.65 at +2, turn 1.43 | KE 67057 at +36 vs lost 1108213 | hull overlap 0.207 | given hull+194136 run+223453 static+142545 standing+1547 piece+149658
+  first crossing +1: piece 6383, 7 chunks, 1828 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 10.59, rising 4.08, tank 4.95 m/s; centre of mass +5.25 along the push, +3.10 up, spin 3.9 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [4.272, 3.099, 3.1538], KE 0 -> 43075 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [-0.0, 0.0, -0.0]
+      hull      34 pts  deepest +0.110 m  dv  +30.72 along,  -24.14 up m/s  work    +65480 J  pair   -168228 J  warm 0  new/moved/carried 34/0/0
+      standing  80 pts  deepest -0.001 m  dv   -9.60 along,  -12.59 up m/s  work   -113364 J  pair   -113364 J  warm 0  new/moved/carried 80/0/0
+      static    16 pts  deepest +0.526 m  dv  -15.88 along,  +40.13 up m/s  work    +91782 J  pair    +91782 J  warm 0  new/moved/carried 16/0/0
+== face-2-p0.8: first touch at step 307, tank 6.50 m/s
+  face-2-p0.8      touch 6.50 | first +1 9.24/2.80 at tank 4.99 | fastest 9.64 at +19 (tank 0.70) | rise 5.30 at +8 | horiz 9.00 at +2 | tank rise +1.67 at +6, turn 1.46 | KE 62396 at +34 vs lost 1164768 | hull overlap 0.240 | given hull+257446 run+41202 static+155289 standing+3268 piece+178137
+  first crossing +1: piece 6383, 7 chunks, 1828 kg, born +1 (from the structure, spawn v [0.0, 0.0, 0.0]); fastest chunk 9.24, rising 2.80, tank 4.99 m/s; centre of mass +4.31 along the push, +2.42 up, spin 4.3 rad/s
+    +1: v0 [0.0, 0.0, 0.0] -> v1 [3.3187, 2.4182, 2.7773], KE 0 -> 29980 J; between [0.0, 0.0, 0.0] aext [0.0, 0.0, 0.0] residual [0.0, -0.0, -0.0]
+      hull      35 pts  deepest +0.110 m  dv  +29.38 along,  -25.71 up m/s  work    +38336 J  pair   -170082 J  warm 0  new/moved/carried 35/0/0
+      standing  80 pts  deepest -0.001 m  dv  -10.25 along,  -13.58 up m/s  work   -114240 J  pair   -114240 J  warm 0  new/moved/carried 80/0/0
+      static    16 pts  deepest +0.526 m  dv  -14.83 along,  +42.01 up m/s  work   +106854 J  pair   +106854 J  warm 0  new/moved/carried 16/0/0

@@ -1,0 +1,9 @@
+// The wall-ram spring probe's drive end-0 (`OVERMATCH_HARNESS`, `net::harness::Script`), the
+// game's destruction model, game state only. end-on: the hull heads along house_0026's -Z axis on its west wall's centreline
+// (x_h -1.875), into that wall's end at the north corner;
+// start unnudged. The server drives the player's tank at full throttle after the lead.
+(
+    server_drives: true,
+    drive: Ram(hold_m_s: Full),
+    spawn_poses: [(at: (-440.7549, 120.7487), rot: (0.0, 0.925282, 0.0, -0.37927988))],
+)

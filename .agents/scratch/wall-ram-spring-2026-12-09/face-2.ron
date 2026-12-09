@@ -1,0 +1,9 @@
+// The wall-ram spring probe's drive face-2 (`OVERMATCH_HARNESS`, `net::harness::Script`), the
+// game's destruction model, game state only. face-on: the hull heads along house_0026's -Z axis on the north gable's
+// centreline (x_h 0), into the gable's face;
+// start nudged 3 cm the other way across and 2 cm forward. The server drives the player's tank at full throttle after the lead.
+(
+    server_drives: true,
+    drive: Ram(hold_m_s: Full),
+    spawn_poses: [(at: (-442.055, 122.0579), rot: (0.0, 0.925282, 0.0, -0.37927988))],
+)
