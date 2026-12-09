@@ -63,7 +63,7 @@ a plug's boundary and ends a walk at it when the push runs into the ground, `cut
 
 | number | job | owner |
 |---|---|---|
-| the ground line `τ`: `NarrowPhaseConfig::contact_tolerance` × `PhysicsLengthUnit`, 0.02 m (READ: the fork's default, `narrow_phase/mod.rs` l.225, kept by `net/physics.rs` l.43; the game sets no length unit) | `Resolution`: the distance inside which the narrow phase already holds a body and the ground touching, so the class tells apart nothing the contact does not. Not `ON_PLANE`, whose job is plane membership of baked faces | Avian's config; one function at the seam (`src/avian_ext/`) that `net::physics::extensions` installs from and siting reads |
+| the ground line `τ`: `NarrowPhaseConfig::contact_tolerance` × `PhysicsLengthUnit`, 0.02 m (READ: the fork's default, `narrow_phase/mod.rs` l.225, kept by `net/physics.rs` l.43; the game sets no length unit) | `Resolution`: the distance inside which the narrow phase already holds a body and the ground touching, above the ground, the gap inside which a contact exists; below it the solver answers any overlap, and a body born up to τ deep is pushed out at about 0.3 m/s, a 4 mm rise (DERIVED on an assumed bias form, unconfirmed in the fork). Changing τ re-classes chunks, so it moves `PROTOCOL_REV`; the seam function says so. Not `ON_PLANE`, whose job is plane membership of baked faces | Avian's config; one function at the seam (`src/avian_ext/`) that `net::physics::extensions` installs from and siting reads |
 | `LOOSE_GAP_M`, 1e-3 m (READ) | `Resolution`: the contact gap, here on the cut face too | `breakage.rs`, unchanged |
 | a seam foot's strengths and energies; its area and place | facts, the chunk's row's seam; `Derived` from the chunk's hull and the site's `HeightGrid` | `materials.ron` through `Material::seam`; built at siting (ADR-0014) |
 | the soil's grip on a lower part no attachment speaks for: unbounded | a stand-in with no number: the game has no soil strength law (backlog destruction-20) | `Footing`'s doc |
@@ -109,7 +109,7 @@ siting". A class that differs between peers with no foot named is not detected, 
 
 Rejected: a seam foot beside a baked anchor or beside the joints under the cut (holds in series
 priced in parallel, F1); re-seating a `Bonded` anchor at the cut (a replaced row in three shared
-tables for 3 % of house straddlers, DERIVED from 234 of 7,649: residual 6); a per-site copy of
+tables for between 3 % and 53 % of house straddlers (234 of 7,649 is a floor, DERIVED; the build's census states the share): residual 6); a per-site copy of
 structure, facts and hulls (the review's 0.1 GB and 635 more rest solves); a footed chunk standing
 as baked (its centroid can lie under its own foot, which `bondsolve::joint_normal` would turn
 over); `ON_PLANE` as the ground line (a second job); (g)'s pricing with no joint (nobody pays for
@@ -231,7 +231,7 @@ Then stock and the build from the same starts on all three bakes: 18 runs each (
 | kill line (one seen ends the build; no fix round) | reads |
 |---|---|
 | 1. a first-step launch (F3) | in a piece's first step (the physics step after its release) or the step the hull first touches it, its fastest chunk passes twice its pusher's speed, or twice the hull's where it has no pusher. Later steps are residual 1: reported, not killed on |
-| 2. a stall (F3) | a start whose hull at +0.25 s moves at under half the stock median for its pose and bake (ASSUMED factor, set between (e) face-1's stall at 0.17 of the median and stock's own lowest start at 0.72: 0.28 of 1.67 m/s and 2.86 of 3.99 m/s, DERIVED from MEASURED) |
+| 2. a stall (F3) | a start whose hull at +0.25 s moves at under half the stock median for its pose and bake (a decision made here before any build reading, neither measured nor tuned: any factor from 0.17 to 0.68 gives the same verdicts on trace 2's 24 starts; set between (e) face-1's stall at 0.17 of the median and stock's own lowest start at 0.72: 0.28 of 1.67 m/s and 2.86 of 3.99 m/s, DERIVED from MEASURED) |
 | 3. a body born in the ground (F4) | a freed body's first-step overlap on the terrain passes `τ` plus the cut's limit Δs·L/4, Δs its construction's from the census and L its longest hull edge |
 | 4. a broken invariant | either of section 2's asserts or the replica's panic firing, or a freed cell no piece holds |
 
@@ -240,7 +240,7 @@ speed at +0.25 s and +1 s; cells freed by 1 s; first-step pieces over 2V and the
 later pieces over twice their pusher's speed, count and highest multiple; overlap at birth in the
 terrain and in the hull, median and deepest (stock's deepest in the hull: 0.10 to 0.13 m end-on at
 0.5 m, MEASURED, the first trace); each bake's census; the largest overdraw; what moved on a level
-site (a level kind is footed too: its foundation reaches −0.45 m, READ by the review).
+site (a level kind is footed too: its foundation reaches −0.45 m, READ by the review); the law stage's time per tick on the ram runs, stock against build.
 
 ## 7. Named residuals, each with what reopens it
 
@@ -251,7 +251,7 @@ site (a level kind is footed too: its foundation reaches −0.45 m, READ by the 
 | 3. the warm start, stock, coefficient 1 | under (e) alone it carried two launches (11.38 and 9.72 m/s, MEASURED); under (g) none end-on | with both changes, a first-step piece over 2V; the release trace then shows whether it gains at warm starts while its presser's point separates |
 | 4. the drawn chunk | the view draws a freed footed chunk whole, so a tumbled one shows the end its body left in the soil | Yan's eye on the coarse bake. Then: `construction::view` cuts the mesh by the same depths |
 | 5. a joint between two footed chunks (the review's) | it bears whole as baked, wherever the ground crosses or covers its face | the census's footed pairs seen holding as one in the probe where the ground parts them. Then: the site clips the face to the parts, a replaced row |
-| 6. an anchored foot's seat | a footed chunk's `Bonded` baked anchor holds on the foundation plane with its baked area, not at the cut, where the review's fix seats it; at least 234 of 7,649 house straddlers (MEASURED census); a root plate is the same either way | the census showing such a chunk's cut area far from its baked area, and that chunk holding or giving in the probe. Then: its row replaced at the cut |
+| 6. an anchored foot's seat | a footed chunk's `Bonded` baked anchor holds on the foundation plane with its baked area, not at the cut, where the review's fix seats it; at least 234 of 7,649 house straddlers (MEASURED census, a floor: the build's census states the share, 3 % to 53 %). It errs one way: the baked seat lies below the cut, so the hold gives earlier in overturning, the side that does not hold the hull. A root plate is the same either way | the census showing such a chunk's seat far below its cut, not its area alone, and that chunk holding or giving in the probe. Then: its row replaced at the cut |
 | 7. the cut's planar limit | section 1.2: up to 20 mm at 0.8 m for a 10 % change of slope (DERIVED) | kill line 3, or a body seen lifted at birth on broken ground. Then: the cut adds the ground's vertices under the chunk |
 
 ## 8. The builder's brief
