@@ -1,0 +1,6 @@
+end-2-full-32-stock-trace.jsonl tick 492: body 6214, 2 contacts on standing cells (8 points); normal impulse held at each substep's end, N·s: 6126 0 0 0 0 0; work the bound counted for it 39289 J
+end-2-full-128-stock-trace.jsonl tick 1741: body 6214, 2 contacts on standing cells (8 points); normal impulse held at each substep's end, N·s: 6403 14 0 0 0 0; work the bound counted for it 39814 J
+face-0-full-32-stock-trace.jsonl tick 432: body 6422, 2 contacts on cells [3] (8 points); normal impulse held at each substep's end, N·s: 434 11 0 0 0 0; work the bound counted for it 43130 J
+end-2-full-32-a-trace.jsonl tick 413: 8 first-step points matched, normal impulse carried 0 N·s
+end-2-full-128-a-trace.jsonl tick 1731: 8 first-step points matched, normal impulse carried 0 N·s
+face-0-full-32-a-trace.jsonl tick 414: 0 first-step points matched, normal impulse carried 0 N·s

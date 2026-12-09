@@ -1,0 +1,5 @@
+face-0-full-32-stock     3; fastest 14.00 m/s (118 kg, +0.094 s, hull at 3.75, up +1.24) | work on it kJ standing-18.07 piece+29.70 | made kJ standing-18.07 piece+11.55
+face-0-full-32-a         3; fastest 14.00 m/s (118 kg, +0.094 s, hull at 3.75, up +1.24) | work on it kJ standing-18.07 piece+29.70 | made kJ standing-18.07 piece+11.55
+face-0-full-32-b         1; fastest 13.18 m/s (118 kg, +0.094 s, hull at 4.12, up +1.80) | work on it kJ standing-11.32 piece+21.86 | made kJ standing-11.32 piece+5.81
+face-0-full-32-c         1; fastest 0.31 m/s (92 kg, +0.406 s, hull at 0.13, up -0.31) | work on it kJ  | made kJ 
+face-0-full-32-d         4; fastest 4.90 m/s (133 kg, +0.719 s, hull at 1.86, up -3.33) | work on it kJ piece-0.29 | made kJ piece-0.28

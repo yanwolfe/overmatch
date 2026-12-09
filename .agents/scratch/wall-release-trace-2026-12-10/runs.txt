@@ -1,0 +1,15 @@
+end-2-full 32 stock
+end-2-full 128 stock
+face-0-full 32 stock
+end-2-full 32 a
+end-2-full 32 b
+end-2-full 32 c
+end-2-full 32 d
+end-2-full 128 a
+end-2-full 128 b
+end-2-full 128 c
+end-2-full 128 d
+face-0-full 32 a
+face-0-full 32 b
+face-0-full 32 c
+face-0-full 32 d

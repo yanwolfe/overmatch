@@ -1,0 +1,131 @@
+# face-0-full-32-d-trace.jsonl: tick 412, block 6622, 117.8 kg, chunks [3], its first step (born at rest after the release that ended the step before)
+# push u = the hull's level velocity at the step's start [0.7103, 0.0, 0.7039]; hull speed along u 3.782 m/s; dt 0.03125 s, 6 substeps
+# presser 6641 (192.6 kg): velocity at the step's start [2.989, 0.394, 3.188], along u 4.367 m/s
+# contacts on the block: piece 1 (4 points), standing-bounded 1 (4 points), standing-rigid 1 (4 points)
+
+## per phase (ph 0 forces+deal, 1 warm start, 2 biased solve, 3 relax, 4 restitution)
+## block v.u, hull v.u, presser v.u (m/s); block spin about u x up (rad/s; negative: its top goes forward);
+## per group: impulse held on the block along u N·s [normal sum N·s, friction sum N·s, cap N·s]
+sub ph | block v.u | hull v.u | presser v.u | spin | piece | standing-bounded | standing-rigid
+1 0 |   0.000 |  3.766 |  4.367 |  +0.00 |       +0 [      0       0       0] |       +0 [      0       0       0] |       +0 [      0       0       0]
+1 1 |   0.000 |  3.766 |  4.367 |  +0.00 |       +0 [      0       0       0] |       +0 [      0       0       0] |       +0 [      0       0       0]
+1 2 |   0.176 |  3.765 |  2.270 |  +1.07 |     +404 [    407       0     264] |     -383 [    383       0     249] |       +0 [      0       0       0]
+1 3 |   0.113 |  3.744 |  2.680 |  +0.09 |     +586 [    583      70     379] |     -573 [    573       7     372] |       +0 [      0       0       0]
+2 0 |   0.113 |  3.728 |  2.680 |  +0.09 |     +586 [    583      70     379] |     -573 [    573       7     372] |       +0 [      0       0       0]
+2 1 |   0.226 |  3.706 |  0.992 |  +0.19 |     +586 [    583      70     379] |     -573 [    573       7     372] |       +0 [      0       0       0]
+2 2 |   0.147 |  3.668 |  1.935 |  +0.53 |     +684 [    682      70     443] |     -701 [    701       7     456] |      +21 [     35       0      23]
+2 3 |   0.118 |  3.643 |  3.051 |  +1.09 |     +816 [    808     137     525] |     -817 [    817       9     531] |       +2 [      2       1       1]
+3 0 |   0.118 |  3.627 |  3.051 |  +1.09 |     +816 [    808     137     525] |     -817 [    817       9     531] |       +2 [      2       1       1]
+3 1 |   0.123 |  3.543 |  3.422 |  +2.09 |     +816 [    808     137     525] |     -817 [    817       9     531] |       +2 [      2       1       1]
+3 2 |   0.184 |  3.528 |  3.388 |  +0.61 |    +1107 [   1101     137     716] |    -1100 [   1100       9     715] |       +1 [      0       1       0]
+3 3 |   0.752 |  3.511 |  2.931 |  -0.65 |    +1353 [   1347     146     876] |    -1279 [   1279      18     831] |       +0 [      0       0       0]
+4 0 |   0.752 |  3.495 |  2.931 |  -0.65 |    +1353 [   1347     146     876] |    -1279 [   1279      18     831] |       +0 [      0       0       0]
+4 1 |   1.386 |  3.378 |  2.812 |  -2.40 |    +1353 [   1347     146     876] |    -1279 [   1279      18     831] |       +0 [      0       0       0]
+4 2 |  13.177 |  3.359 |  3.245 | -24.64 |    +1472 [   1467     146     954] |       -9 [      9      18       6] |       +0 [      0       0       0]
+4 3 |   6.444 |  3.357 |  4.296 |  -7.19 |     +691 [    674     201     438] |      -20 [     20      13      13] |       +0 [      0       0       0]
+5 0 |   6.444 |  3.341 |  4.296 |  -7.20 |     +691 [    674     201     438] |      -20 [     20      13      13] |       +0 [      0       0       0]
+5 1 |  12.136 |  3.202 |  5.661 | -13.74 |     +691 [    674     201     438] |      -20 [     20      13      13] |       +0 [      0       0       0]
+5 2 |   8.522 |  3.205 |  4.271 |  -2.10 |     +245 [    225     201     146] |       -0 [      0      13       0] |       +0 [      0       0       0]
+5 3 |   6.686 |  3.208 |  4.106 |  -6.06 |      +28 [     27      18      18] |       +0 [      0       0       0] |       +0 [      0       0       0]
+6 0 |   6.686 |  3.192 |  4.106 |  -6.06 |      +28 [     27      18      18] |       +0 [      0       0       0] |       +0 [      0       0       0]
+6 1 |   6.927 |  3.059 |  3.915 |  -4.92 |      +28 [     27      18      18] |       +0 [      0       0       0] |       +0 [      0       0       0]
+6 2 |   6.897 |  3.049 |  3.936 |  -5.04 |      +25 [     24      18      15] |       +0 [      0       0       0] |       +0 [      0       0       0]
+6 3 |   6.686 |  3.048 |  4.207 |  -6.06 |       +0 [      0       0       0] |       +0 [      0       0       0] |       +0 [      0       0       0]
+6 4 |   6.686 |  3.048 |  4.207 |  -6.06 |       +0 [      0       0       0] |       +0 [      0       0       0] |       +0 [      0       0       0]
+end: block v [4.479, -0.94, 4.978] w [3.367, 0.42, -5.195] KE 2828 J; e-speed 6.93 m/s
+
+## the block's velocity (m/s) and spin (rad/s) per phase, world
+1 0 | v [0.0, -0.051, 0.0] | w [0.0, 0.0, 0.0]
+1 1 | v [0.0, -0.051, 0.0] | w [0.0, 0.0, 0.0]
+1 2 | v [0.123, 0.351, 0.125] | w [-0.616, -1.404, 0.889]
+1 3 | v [0.033, -0.017, 0.127] | w [-0.041, 0.492, 0.092]
+2 0 | v [0.033, -0.068, 0.127] | w [-0.041, 0.492, 0.092]
+2 1 | v [0.066, -0.034, 0.255] | w [-0.082, 0.985, 0.183]
+2 2 | v [0.011, 0.297, 0.198] | w [-0.625, 0.541, 0.123]
+2 3 | v [0.037, -0.195, 0.13] | w [-0.739, 0.396, 0.807]
+3 0 | v [0.037, -0.246, 0.13] | w [-0.741, 0.396, 0.805]
+3 1 | v [0.041, -0.372, 0.134] | w [-1.439, 0.3, 1.52]
+3 2 | v [0.084, -0.093, 0.177] | w [-0.178, -1.798, 0.679]
+3 3 | v [0.482, 0.103, 0.582] | w [0.489, 0.401, -0.438]
+4 0 | v [0.482, 0.052, 0.582] | w [0.489, 0.401, -0.437]
+4 1 | v [0.927, 0.4, 1.033] | w [1.719, 0.406, -1.68]
+4 2 | v [9.204, 0.518, 9.432] | w [18.064, -6.222, -16.784]
+4 3 | v [4.371, -0.744, 4.744] | w [4.462, 1.785, -5.707]
+5 0 | v [4.371, -0.795, 4.744] | w [4.504, 1.799, -5.672]
+5 1 | v [8.259, -1.59, 8.906] | w [8.477, 3.183, -10.942]
+5 2 | v [5.723, -2.034, 6.332] | w [0.503, -0.54, -2.454]
+5 3 | v [4.479, -0.889, 4.978] | w [3.357, 0.406, -5.201]
+6 0 | v [4.479, -0.94, 4.978] | w [3.367, 0.42, -5.195]
+6 1 | v [4.587, -1.034, 5.212] | w [2.22, -0.973, -4.724]
+6 2 | v [4.566, -1.037, 5.19] | w [2.045, 1.814, -5.07]
+6 3 | v [4.479, -0.94, 4.978] | w [3.367, 0.42, -5.195]
+6 4 | v [4.479, -0.94, 4.978] | w [3.367, 0.42, -5.195]
+
+## per phase, change of the block's v.u by group (m/s): warm start (0->1), biased (1->2), relax (2->3)
+sub | piece: warm biased relax | standing-bounded: warm biased relax | standing-rigid: warm biased relax
+1 |  +0.00  +3.43  +1.55 |  +0.00  -3.25  -1.61 |  +0.00  +0.00  +0.00
+2 |  +4.98  +0.83  +1.12 |  -4.86  -1.09  -0.98 |  +0.00  +0.18  -0.17
+3 |  +6.92  +2.48  +2.09 |  -6.93  -2.41  -1.52 |  +0.01  -0.01  -0.01
+4 | +11.49  +1.01  -6.64 | -10.86 +10.78  -0.10 |  +0.00  +0.00  +0.00
+5 |  +5.86  -3.78  -1.84 |  -0.17  +0.17  +0.00 |  +0.00  +0.00  +0.00
+6 |  +0.24  -0.03  -0.21 |  +0.00  +0.00  +0.00 |  +0.00  +0.00  +0.00
+sum | +29.50  +3.93  -3.93 | -22.82  +4.20  -4.20 |  +0.01  +0.17  -0.17
+
+## spin about u x up held on the block by group (N·m·s), at each substep's end
+sub | piece | standing-bounded | standing-rigid
+1 |      -17 |      +17 |       +0
+2 |      -84 |      +90 |       +1
+3 |     -154 |     +142 |       +0
+4 |      -51 |       +5 |       +0
+5 |       +8 |       +0 |       +0
+6 |       +0 |       +0 |       +0
+
+## the bound's limiter on the block's points, per pass: calls, points cut, impulse refused (found - kept) and taken back (held - kept, where kept < held), N·s; least work left, J
+substep 1 biased | 4 calls, 0 cut | refused 0 | taken back 0 | least left 651
+substep 1 relax  | 4 calls, 0 cut | refused 0 | taken back 0 | least left 629
+substep 2 biased | 4 calls, 0 cut | refused 0 | taken back 26 | least left 553
+substep 2 relax  | 4 calls, 0 cut | refused 0 | taken back 26 | least left 551
+substep 3 biased | 4 calls, 0 cut | refused 0 | taken back 0 | least left 529
+substep 3 relax  | 4 calls, 0 cut | refused 0 | taken back 0 | least left 232
+substep 4 biased | 4 calls, 3 cut | refused 1559 | taken back 1270 | least left -940
+substep 4 relax  | 4 calls, 3 cut | refused 774 | taken back 0 | least left 0
+substep 5 biased | 4 calls, 2 cut | refused 158 | taken back 20 | least left -147
+substep 5 relax  | 4 calls, 2 cut | refused 90 | taken back 0 | least left -0
+substep 6 biased | 4 calls, 4 cut | refused 1023 | taken back 0 | least left -0
+substep 6 relax  | 4 calls, 4 cut | refused 865 | taken back 0 | least left -0
+
+## the presser's traced contacts on others than the block: other (kind entity cell), normal into the presser (along u, up); normal impulse held at each substep's end, N·s
+con 0: piece 6642 cell 110 n.u -0.01 n.up -0.01 | 0 28 56 75 86 11
+con 1: piece 6637 cell 2 n.u -0.61 n.up -0.79 | 0 0 0 0 0 0
+con 2: piece 6645 cell 114 n.u -0.01 n.up -0.01 | 0 26 31 44 31 0
+con 3: piece 6640 cell 6 n.u +0.52 n.up -0.85 | 52 115 164 197 131 139
+con 5: piece 6644 cell 112 n.u -0.01 n.up -0.01 | 0 18 24 46 28 0
+con 6: hull 6214 cell None n.u +1.00 n.up -0.08 | 214 950 1538 1124 136 14
+con 8: standing 3305 cell 8 n.u -0.13 n.up +0.99 | 25 206 414 349 216 85
+
+## work the bound counted on standing cells over the step, J, by pressing body
+6634:15 6633:3393 6630:12260 6622:675
+
+## per contact and substep: id, other (kind entity cell), standing law, cold or warm at the step's start, normal into the block (along u, up), points
+##   sub: warm (held at the start), +biased, +relax, = held at the end (normal N·s, sum over points); friction | cap at the end; least separation m; least normal speed m/s (negative closes)
+con 4: piece 6641 cell 7 - cold n.u +0.99 n.up +0.12, 4 points, mu 0.65
+   1:        0     +407     +177 =      583;      70 |     379; -0.1675; -4.81
+   2:      583      +99     +125 =      808;     137 |     525; -0.1878; -6.07
+   3:      808     +294     +246 =     1347;     146 |     876; -0.2125; -4.39
+   4:     1347     +120     -793 =      674;     201 |     438; -0.1465; +0.26
+   5:      674     -449     -198 =       27;      18 |      18; -0.1264; +0.64
+   6:       27       -4      -24 =        0;       0 |       0; -0.1184; -0.06
+con 9: standing 3305 cell 11 bounded cold n.u -1.00 n.up +0.00, 4 points, mu 0.65
+   1:        0     +383     +190 =      573;       7 |     372; -0.0036; -0.22
+   2:      573     +128     +115 =      817;       9 |     531; -0.0055; -0.72
+   3:      817     +283     +179 =     1279;      18 |     831; -0.0092; -0.90
+   4:     1279    -1270      +11 =       20;      13 |      13; -0.0922; -7.74
+   5:       20      -20       +0 =        0;       0 |       0; -0.1384; -7.64
+   6:        0       +0       +0 =        0;       0 |       0; -0.1764; -7.65
+con 7: standing 3305 cell 8 rigid cold n.u +0.61 n.up +0.79, 4 points, mu 0.65
+   1:        0       +0       +0 =        0;       0 |       0; +0.0027; +0.03
+   2:        0      +35      -33 =        2;       1 |       1; +0.0049; -0.04
+   3:        2       -2       +0 =        0;       0 |       0; +0.0044; +0.23
+   4:        0       +0       +0 =        0;       0 |       0; -0.0038; -0.03
+   5:        0       +0       +0 =        0;       0 |       0; +0.0112; +0.57
+   6:        0       +0       +0 =        0;       0 |       0; +0.0208; +0.53
