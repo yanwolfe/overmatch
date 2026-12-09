@@ -1,0 +1,51 @@
+== today (heap-today.jsonl): 24 starts, seeds [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  loose pieces at the drive: 454, total 12590 kg, mean 27.7 kg; mass q1/median/q3/max 13.7 / 22.5 / 32.0 / 467 kg
+  the house heap asleep after its fall (s), awake pieces at the drive: [(13.125, 0)]
+-- house-pivot (12 starts)
+  fastest piece, whole start (m/s): 10.2 [8.7, 11.1], max 13.5; over 2 m/s 12/12; its mass (kg) 4.03 [2.17, 9.16]; its phase {'drive': 4, 'approach': 6, 'stop': 2}
+  fastest piece, drive (m/s): 7.5 [4.85, 9.42], max 12.1; over 2 m/s 11/12; its mass (kg) 5.57 [4.42, 10.3]
+  hull rise in the drive (m): 0.132 [0.122, 0.148]; heave peak (m/s2): 1.05 [0.892, 1.53]
+  weight in the drive (%): ground 22.9 [19.3, 28.2]; runs on pieces 73.8 [68.3, 77.2]; bump stops 2.21 [1.66, 3.85]; underside 1.58 [1.06, 2.27]
+  heap asleep after the stop begins: 1/12 within 30 s, at (s) 25.8; awake pieces at the end 450 [444, 458]
+  drive, per step: constraints 2.29e+03 [2.24e+03, 2.31e+03]; pieces in the tank's island 444 [436, 446]
+-- straight (12 starts)
+  fastest piece, whole start (m/s): 7.36 [6.5, 9.02], max 14.7; over 2 m/s 12/12; its mass (kg) 4.95 [2.87, 27]; its phase {'drive': 12}
+  fastest piece, drive (m/s): 7.36 [6.5, 9.02], max 14.7; over 2 m/s 12/12; its mass (kg) 4.95 [2.87, 27]
+  hull rise in the drive (m): 0.346 [0.332, 0.362]; heave peak (m/s2): 13 [11.4, 14.6]
+  weight in the drive (%): ground 55.7 [55.3, 56.6]; runs on pieces 39.6 [39.2, 39.9]; bump stops 3.51 [3.22, 4.34]; underside 0.33 [0.307, 0.416]
+  heap asleep after the stop begins: 6/12 within 30 s, at (s) 13.7 [11.3, 16.5]; awake pieces at the end 163 [0, 411]
+  drive, per step: constraints 1.55e+03 [1.52e+03, 1.56e+03]; pieces in the tank's island 259 [255, 264]
+== p0.5 (heap-p0.5.jsonl): 24 starts, seeds [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  loose pieces at the drive: 95, total 12606 kg, mean 132.7 kg; mass q1/median/q3/max 29.6 / 119.2 / 160.9 / 1836 kg
+  the house heap asleep after its fall (s), awake pieces at the drive: [(3.3125, 0)]
+-- house-pivot (12 starts)
+  fastest piece, whole start (m/s): 5.9 [5.04, 6.94], max 7.77; over 2 m/s 12/12; its mass (kg) 29.6 [8.23, 29.6]; its phase {'approach': 11, 'stop': 1}
+  fastest piece, drive (m/s): 1.67 [1.17, 2.11], max 2.24; over 2 m/s 5/12; its mass (kg) 29.6 [29.6, 29.6]
+  hull rise in the drive (m): 0.2 [0.196, 0.207]; heave peak (m/s2): 1.23 [1.03, 1.42]
+  weight in the drive (%): ground 15.3 [10.4, 17.4]; runs on pieces 80 [77.4, 83.7]; bump stops 5.13 [4.12, 6.22]; underside 0.121 [0.047, 0.481]
+  heap asleep after the stop begins: 2/12 within 30 s, at (s) 23.2, 9.19; awake pieces at the end 91 [87.2, 93.8]
+  drive, per step: constraints 523 [513, 534]; pieces in the tank's island 92.7 [92, 93.1]
+-- straight (12 starts)
+  fastest piece, whole start (m/s): 6.11 [5.05, 7.21], max 8.08; over 2 m/s 12/12; its mass (kg) 29.6 [8.23, 29.6]; its phase {'drive': 12}
+  fastest piece, drive (m/s): 6.11 [5.05, 7.21], max 8.08; over 2 m/s 12/12; its mass (kg) 29.6 [8.23, 29.6]
+  hull rise in the drive (m): 0.421 [0.417, 0.422]; heave peak (m/s2): 12.7 [12.6, 14.2]
+  weight in the drive (%): ground 60.7 [60.5, 60.9]; runs on pieces 30.5 [30.3, 30.7]; bump stops 7.82 [7.56, 8.14]; underside 0.365 [0.269, 0.464]
+  heap asleep after the stop begins: 12/12 within 30 s, at (s) 2.75 [2.45, 3.6]; awake pieces at the end 0 [0, 0]
+  drive, per step: constraints 326 [324, 329]; pieces in the tank's island 54.9 [52.8, 55.7]
+== p0.8 (heap-p0.8.jsonl): 24 starts, seeds [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  loose pieces at the drive: 63, total 12776 kg, mean 202.8 kg; mass q1/median/q3/max 29.6 / 185.6 / 330.3 / 813 kg
+  the house heap asleep after its fall (s), awake pieces at the drive: [(7.40625, 0)]
+-- house-pivot (12 starts)
+  fastest piece, whole start (m/s): 2.74 [2.05, 5.41], max 10.4; over 2 m/s 10/12; its mass (kg) 32.3 [29.6, 32.3]; its phase {'approach': 4, 'stop': 2, 'drive': 6}
+  fastest piece, drive (m/s): 2.06 [1.42, 3.42], max 7.36; over 2 m/s 6/12; its mass (kg) 32.3 [29.6, 129]
+  hull rise in the drive (m): 0.139 [0.13, 0.161]; heave peak (m/s2): 1.29 [1.16, 1.94]
+  weight in the drive (%): ground 18.2 [16.7, 19.8]; runs on pieces 83.2 [82.4, 85]; bump stops 2.33 [1.9, 3.19]; underside 0.195 [0.00115, 0.335]
+  heap asleep after the stop begins: 0/12 within 30 s, at (s) -; awake pieces at the end 56.5 [53.8, 60]
+  drive, per step: constraints 359 [346, 376]; pieces in the tank's island 54.2 [53.3, 55.1]
+-- straight (12 starts)
+  fastest piece, whole start (m/s): 2.02 [1.93, 2.54], max 5.75; over 2 m/s 7/12; its mass (kg) 179 [29.6, 329]; its phase {'stop': 1, 'drive': 11}
+  fastest piece, drive (m/s): 2.02 [1.92, 2.54], max 5.75; over 2 m/s 7/12; its mass (kg) 29.6 [29.6, 329]
+  hull rise in the drive (m): 0.321 [0.316, 0.334]; heave peak (m/s2): 16.6 [7.48, 18.9]
+  weight in the drive (%): ground 56.8 [56.7, 57.5]; runs on pieces 29.1 [27.4, 34.2]; bump stops 15.2 [8.07, 16.3]; underside 1.03 [0.62, 1.7]
+  heap asleep after the stop begins: 12/12 within 30 s, at (s) 2.92 [2.29, 3.77]; awake pieces at the end 0 [0, 0]
+  drive, per step: constraints 239 [235, 242]; pieces in the tank's island 33.3 [32.9, 34.4]

@@ -1,0 +1,24 @@
+# bake-constructions (target/release/bake-constructions, overmatch-tools), MEASURED 2026-12-07.
+# One run per spec edit of tools/constructions/house_1.house.ron; the spec is restored after.
+# Each line: elements, chunks (volume, mass), joints (bond area), anchors; file bytes. The tool
+# refuses a bake over BAKED_BYTES_MAX = 1,000,000 bytes (tools/src/construction.rs).
+
+## walls pitch_m 0.5, timber size_m 0.357
+house_1: 55 elements, 201 chunks (15.711818 m³, 25761.748 kg), 530 joints (58.795746 m²), 32 anchors; 162970 bytes
+
+## walls pitch_m 0.8, timber size_m 0.571
+house_1: 55 elements, 100 chunks (15.711812 m³, 25761.748 kg), 245 joints (41.460360 m²), 24 anchors; 83328 bytes
+
+## the spec restored (walls 0.21, timber 0.15): today's bake, unchanged
+house_1: 55 elements, 1077 chunks (15.711822 m³, 25761.748 kg), 3240 joints (129.810360 m²), 76 anchors; 920284 bytes (unchanged)
+
+## every other construction, the same in every run
+fir_1: 1 elements, 37 chunks (1.192820 m³, 1013.895 kg), 126 joints (10.332994 m²), 6 anchors; 48142 bytes (unchanged)
+hall_1: 113 elements, 1007 chunks (91.028034 m³, 144780.866 kg), 3436 joints (293.105704 m²), 108 anchors; 939167 bytes (unchanged)
+wall_boards: 19 elements, 222 chunks (1.902507 m³, 2528.720 kg), 711 joints (15.692639 m²), 30 anchors; 192045 bytes (unchanged)
+wall_brick: 1 elements, 456 chunks (6.300000 m³, 11623.500 kg), 1284 joints (50.659724 m²), 30 anchors; 390908 bytes (unchanged)
+wall_brick_coarse: 1 elements, 72 chunks (6.300002 m³, 11623.500 kg), 184 joints (18.871844 m²), 10 anchors; 58519 bytes (unchanged)
+wall_brick_corner: 2 elements, 569 chunks (8.071858 m³, 14892.609 kg), 1613 joints (64.665732 m²), 43 anchors; 480845 bytes (unchanged)
+wall_brick_double: 2 elements, 812 chunks (12.600000 m³, 23247.000 kg), 4016 joints (121.156944 m²), 62 anchors; 915703 bytes (unchanged)
+wall_brick_fine: 1 elements, 820 chunks (6.300002 m³, 11623.500 kg), 2343 joints (69.110118 m²), 38 anchors; 708099 bytes (unchanged)
+wall_brick_long: 1 elements, 669 chunks (9.450010 m³, 17435.250 kg), 1885 joints (76.228577 m²), 50 anchors; 575315 bytes (unchanged)

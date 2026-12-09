@@ -1,0 +1,9 @@
+// The coarse-chunk look's ram check (`OVERMATCH_HARNESS`, `net::harness::Script`), the game's
+// destruction model, game state only. The server drives the player's tank itself: from
+// village-spawn.ron's pose, 27 m from house_0026 and facing it, the harness lead, then full
+// throttle straight ahead to the session's end, as a player holding W does.
+(
+    server_drives: true,
+    drive: Ram(hold_m_s: Full),
+    spawn_poses: [(at: (-440.0, 120.0), rot: (0.0, -0.9447, 0.0, 0.3280))],
+)

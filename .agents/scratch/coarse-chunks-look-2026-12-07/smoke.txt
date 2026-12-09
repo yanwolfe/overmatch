@@ -1,0 +1,78 @@
+# The smoke, per configuration: run_smoke.sh <label> [<bake>] (MEASURED, 2026-12-07, local).
+# The runner's lines, the key lines of the server and client logs, then each server_stats
+# line: its end in seconds after the tank spawned (the recorder's start plus the periods, so
+# within a frame), ticks, clients, tanks, construction (cracked and separated joints, departed
+# chunks, counted from server start) and debris (live, sleeping, frozen loose pieces).
+
+== today
+18:47:17 server pid 91090
+18:47:19 server: 2026-12-07T09:47:19.840340Z  INFO overmatch::net::server: server: starting, listening on 127.0.0.1:5888
+18:47:19 client pid 91154
+18:47:25 tank spawned; holding 75 s
+client alive at the end
+server alive at the end
+18:48:41 stopped pids 91154 and 91090
+  server: 2026-12-07T09:47:19.840340Z  INFO overmatch::net::server: server: starting, listening on 127.0.0.1:5888
+  server: 2026-12-07T09:47:25.436165Z  INFO overmatch::net::server: server: client connected: Netcode(8497534984458468484) (link 6204v0)
+  server: 2026-12-07T09:47:25.436348Z  INFO overmatch::net::server: server: spawned tank 6205v0 for client Netcode(8497534984458468484) — owner interpolates
+  client: 2026-12-07T09:47:21.987496Z  INFO overmatch::run_window: window: hidden
+  client: 2026-12-07T09:47:25.478307Z  INFO overmatch::net::diagnostics: client: connected (entity 896v0)
+  stats to +3.9 s: 311 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +13.9 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +23.9 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +33.9 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +43.9 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +54.0 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +64.0 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +74.0 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+
+== p0.5
+18:48:58 server pid 96620
+18:49:12 server: 2026-12-07T09:49:11.889531Z  INFO overmatch::net::server: server: starting, listening on 127.0.0.1:5888
+18:49:12 client pid 97093
+18:49:22 tank spawned; holding 75 s
+client alive at the end
+server alive at the end
+18:50:37 stopped pids 97093 and 96620
+  server: 2026-12-07T09:48:59.305633Z  INFO overmatch::construction: construction: OVERMATCH_CONSTRUCTION_BAKE loads house_1 from <bay>/assets/construction
+  server: 2026-12-07T09:49:05.644218Z  INFO overmatch::construction: construction: OVERMATCH_CONSTRUCTION_BAKE loads house_1 from <bay>/assets/construction
+  server: 2026-12-07T09:49:11.889531Z  INFO overmatch::net::server: server: starting, listening on 127.0.0.1:5888
+  server: 2026-12-07T09:49:21.714950Z  INFO overmatch::net::server: server: client connected: Netcode(16082567397583613520) (link 6204v0)
+  server: 2026-12-07T09:49:21.718283Z  INFO overmatch::net::server: server: spawned tank 6205v0 for client Netcode(16082567397583613520) — owner interpolates
+  client: 2026-12-07T09:49:12.894944Z  INFO overmatch::run_window: window: hidden
+  client: 2026-12-07T09:49:13.652575Z  INFO overmatch::construction: construction: OVERMATCH_CONSTRUCTION_BAKE loads house_1 from <bay>/assets/construction
+  client: 2026-12-07T09:49:16.285328Z  INFO overmatch::construction: construction: OVERMATCH_CONSTRUCTION_BAKE loads house_1 from <bay>/assets/construction
+  client: 2026-12-07T09:49:21.732300Z  INFO overmatch::net::diagnostics: client: connected (entity 896v0)
+  stats to -2.1 s: 254 ticks, clients 0, tanks 0, construction 0/0/0, debris 0/0/0
+  stats to +7.9 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +17.9 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +27.9 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +38.0 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +48.0 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +58.0 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +68.0 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+
+== p0.8
+18:51:00 server pid 5586
+18:51:02 server: 2026-12-07T09:51:02.021534Z  INFO overmatch::net::server: server: starting, listening on 127.0.0.1:5888
+18:51:02 client pid 5632
+18:51:05 tank spawned; holding 75 s
+client alive at the end
+server alive at the end
+18:52:21 stopped pids 5632 and 5586
+  server: 2026-12-07T09:51:00.879818Z  INFO overmatch::construction: construction: OVERMATCH_CONSTRUCTION_BAKE loads house_1 from <bay>/assets/construction
+  server: 2026-12-07T09:51:01.341197Z  INFO overmatch::construction: construction: OVERMATCH_CONSTRUCTION_BAKE loads house_1 from <bay>/assets/construction
+  server: 2026-12-07T09:51:02.021534Z  INFO overmatch::net::server: server: starting, listening on 127.0.0.1:5888
+  server: 2026-12-07T09:51:05.614764Z  INFO overmatch::net::server: server: client connected: Netcode(8414890112872324425) (link 6204v0)
+  server: 2026-12-07T09:51:05.615107Z  INFO overmatch::net::server: server: spawned tank 6205v0 for client Netcode(8414890112872324425) — owner interpolates
+  client: 2026-12-07T09:51:02.402545Z  INFO overmatch::run_window: window: hidden
+  client: 2026-12-07T09:51:02.536239Z  INFO overmatch::construction: construction: OVERMATCH_CONSTRUCTION_BAKE loads house_1 from <bay>/assets/construction
+  client: 2026-12-07T09:51:02.997184Z  INFO overmatch::construction: construction: OVERMATCH_CONSTRUCTION_BAKE loads house_1 from <bay>/assets/construction
+  client: 2026-12-07T09:51:05.618218Z  INFO overmatch::net::diagnostics: client: connected (entity 896v0)
+  stats to +6.0 s: 317 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +16.1 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +26.1 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +36.1 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +46.1 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +56.1 s: 321 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0
+  stats to +66.1 s: 320 ticks, clients 1, tanks 1, construction 0/0/0, debris 0/0/0

@@ -1,0 +1,8 @@
+// The coarse-chunk look's server script (`OVERMATCH_HARNESS`, `net::harness::Script`), the game's
+// destruction model, game state only. The server reads its `spawn_poses` alone: the player's tank
+// spawns, and respawns, on the map's own spawn point (-440, 120), turned to face house_0026 27 m
+// away (DERIVED from `assets/maps/kalinovo/level.json`). The client takes no script, so the player
+// drives.
+(
+    spawn_poses: [(at: (-440.0, 120.0), rot: (0.0, -0.9447, 0.0, 0.3280))],
+)

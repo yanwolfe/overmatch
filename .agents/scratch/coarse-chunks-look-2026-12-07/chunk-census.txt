@@ -1,0 +1,12 @@
+== house_1.construction.ron: 55 elements, 1077 chunks, 920284 bytes
+  walls: 949 chunks, mass mean 26.1 kg, median 24.5 kg, max 75.6 kg; volume mean 14.12 L (cube edge 0.242 m)
+  plates: 30 chunks, mass mean 8.7 kg, median 8.7 kg, max 20.6 kg; volume mean 19.38 L (cube edge 0.269 m)
+  roof: 98 chunks, mass mean 7.9 kg, median 5.9 kg, max 32.3 kg; volume mean 17.64 L (cube edge 0.260 m)
+== house_1.pitch-0.5.construction.ron: 55 elements, 201 chunks, 162970 bytes
+  walls: 170 chunks, mass mean 145.5 kg, median 130.0 kg, max 426.1 kg; volume mean 78.84 L (cube edge 0.429 m)
+  plates: 4 chunks, mass mean 65.1 kg, median 65.1 kg, max 124.7 kg; volume mean 145.31 L (cube edge 0.526 m)
+  roof: 27 chunks, mass mean 28.7 kg, median 29.6 kg, max 32.3 kg; volume mean 64.01 L (cube edge 0.400 m)
+== house_1.pitch-0.8.construction.ron: 55 elements, 100 chunks, 83328 bytes
+  walls: 72 chunks, mass mean 343.4 kg, median 315.7 kg, max 812.6 kg; volume mean 186.14 L (cube edge 0.571 m)
+  plates: 2 chunks, mass mean 130.2 kg, median 130.2 kg, max 130.2 kg; volume mean 290.62 L (cube edge 0.662 m)
+  roof: 26 chunks, mass mean 29.8 kg, median 29.6 kg, max 32.3 kg; volume mean 66.48 L (cube edge 0.405 m)

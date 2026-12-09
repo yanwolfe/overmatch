@@ -1,0 +1,45 @@
+== today (ram-today.jsonl)
+  to   1.3 s: tank   0.0 m out at  0.00 m/s; house_0026 fallen 0/1077, loose awake/asleep/frozen 0/0/0; all constructions: joints cracked 0, separated 0, chunks departed 0
+  to   6.3 s: tank   4.7 m out at  3.41 m/s; house_0026 fallen 0/1077, loose awake/asleep/frozen 0/0/0; all constructions: joints cracked 0, separated 0, chunks departed 0
+  to  11.3 s: tank  23.9 m out at  1.91 m/s; house_0026 fallen 597/1077, loose awake/asleep/frozen 489/17/0; all constructions: joints cracked 1283, separated 1283, chunks departed 597
+  to  16.3 s: tank  35.4 m out at  4.67 m/s; house_0026 fallen 920/1077, loose awake/asleep/frozen 789/70/21; all constructions: joints cracked 1899, separated 1899, chunks departed 920
+  to  21.4 s: tank  65.9 m out at  7.56 m/s; house_0026 fallen 920/1077, loose awake/asleep/frozen 687/94/100; all constructions: joints cracked 1899, separated 1899, chunks departed 920
+  to  26.4 s: tank  91.7 m out at  5.99 m/s; house_0026 fallen 920/1077, loose awake/asleep/frozen 642/99/141; all constructions: joints cracked 2779, separated 2779, chunks departed 1310
+  to  31.4 s: tank 126.0 m out at  7.76 m/s; house_0026 fallen 920/1077, loose awake/asleep/frozen 631/98/153; all constructions: joints cracked 2784, separated 2784, chunks departed 1312
+  to  36.4 s: tank 172.0 m out at 10.51 m/s; house_0026 fallen 920/1077, loose awake/asleep/frozen 631/97/154; all constructions: joints cracked 2784, separated 2784, chunks departed 1312
+  to  41.4 s: tank 225.4 m out at 10.65 m/s; house_0026 fallen 920/1077, loose awake/asleep/frozen 638/94/150; all constructions: joints cracked 2784, separated 2784, chunks departed 1312
+  fastest before the first slowing: 6.42 m/s (23.1 km/h) at tick 311, 20.6 m out
+  tick_us, whole run, 1327 ticks: mean 14008, p95 25900, max 81138
+  physics_us, whole run, 1327 ticks: mean 10814, p95 20228, max 61721
+  tick_us, house_0026 window, 202 ticks: mean 15649, p95 20008, max 25812
+  physics_us, house_0026 window, 202 ticks: mean 11839, p95 15894, max 21405
+== p0.5 (ram-p0.5.jsonl)
+  to   1.4 s: tank   0.0 m out at  0.03 m/s; house_0026 fallen 0/201, loose awake/asleep/frozen 0/0/0; all constructions: joints cracked 0, separated 0, chunks departed 0
+  to   6.4 s: tank   4.9 m out at  3.50 m/s; house_0026 fallen 0/201, loose awake/asleep/frozen 0/0/0; all constructions: joints cracked 0, separated 0, chunks departed 0
+  to  11.4 s: tank  25.0 m out at  2.25 m/s; house_0026 fallen 116/201, loose awake/asleep/frozen 111/3/0; all constructions: joints cracked 297, separated 297, chunks departed 116
+  to  16.4 s: tank  40.6 m out at  4.27 m/s; house_0026 fallen 154/201, loose awake/asleep/frozen 106/33/13; all constructions: joints cracked 385, separated 385, chunks departed 154
+  to  21.5 s: tank  69.5 m out at  7.22 m/s; house_0026 fallen 154/201, loose awake/asleep/frozen 59/63/30; all constructions: joints cracked 385, separated 385, chunks departed 154
+  to  26.5 s: tank 108.9 m out at  8.60 m/s; house_0026 fallen 154/201, loose awake/asleep/frozen 58/63/31; all constructions: joints cracked 385, separated 385, chunks departed 154
+  to  31.5 s: tank 159.1 m out at 10.87 m/s; house_0026 fallen 154/201, loose awake/asleep/frozen 58/60/34; all constructions: joints cracked 385, separated 385, chunks departed 154
+  to  36.5 s: tank 213.3 m out at 10.84 m/s; house_0026 fallen 154/201, loose awake/asleep/frozen 24/0/128; all constructions: joints cracked 385, separated 385, chunks departed 154
+  to  41.6 s: tank 267.6 m out at 10.92 m/s; house_0026 fallen 154/201, loose awake/asleep/frozen 24/0/128; all constructions: joints cracked 385, separated 385, chunks departed 154
+  fastest before the first slowing: 6.41 m/s (23.1 km/h) at tick 310, 20.5 m out
+  tick_us, whole run, 1337 ticks: mean 2926, p95 5823, max 12003
+  physics_us, whole run, 1337 ticks: mean 1657, p95 3985, max 9749
+  tick_us, house_0026 window, 203 ticks: mean 5455, p95 8371, max 12003
+  physics_us, house_0026 window, 203 ticks: mean 3601, p95 5752, max 9749
+== p0.8 (ram-p0.8.jsonl)
+  to   1.4 s: tank   0.0 m out at  0.04 m/s; house_0026 fallen 0/100, loose awake/asleep/frozen 0/0/0; all constructions: joints cracked 0, separated 0, chunks departed 0
+  to   6.4 s: tank   5.0 m out at  3.54 m/s; house_0026 fallen 0/100, loose awake/asleep/frozen 0/0/0; all constructions: joints cracked 0, separated 0, chunks departed 0
+  to  11.4 s: tank  25.0 m out at  3.12 m/s; house_0026 fallen 74/100, loose awake/asleep/frozen 73/1/0; all constructions: joints cracked 188, separated 185, chunks departed 74
+  to  16.5 s: tank  42.3 m out at  4.92 m/s; house_0026 fallen 74/100, loose awake/asleep/frozen 18/13/43; all constructions: joints cracked 188, separated 185, chunks departed 74
+  to  21.5 s: tank  72.6 m out at  4.02 m/s; house_0026 fallen 74/100, loose awake/asleep/frozen 5/0/69; all constructions: joints cracked 281, separated 278, chunks departed 110
+  to  26.5 s: tank  92.9 m out at  5.32 m/s; house_0026 fallen 74/100, loose awake/asleep/frozen 0/0/74; all constructions: joints cracked 294, separated 291, chunks departed 116
+  to  31.5 s: tank 125.8 m out at  7.41 m/s; house_0026 fallen 74/100, loose awake/asleep/frozen 0/0/74; all constructions: joints cracked 294, separated 291, chunks departed 116
+  to  36.6 s: tank 170.4 m out at 10.32 m/s; house_0026 fallen 74/100, loose awake/asleep/frozen 0/0/74; all constructions: joints cracked 294, separated 291, chunks departed 116
+  to  41.6 s: tank 224.1 m out at 10.70 m/s; house_0026 fallen 74/100, loose awake/asleep/frozen 0/0/74; all constructions: joints cracked 294, separated 291, chunks departed 116
+  fastest before the first slowing: 6.41 m/s (23.1 km/h) at tick 310, 20.5 m out
+  tick_us, whole run, 1337 ticks: mean 2014, p95 3551, max 8895
+  physics_us, whole run, 1337 ticks: mean 990, p95 2246, max 3245
+  tick_us, house_0026 window, 203 ticks: mean 3265, p95 4156, max 7200
+  physics_us, house_0026 window, 203 ticks: mean 1939, p95 2585, max 3245
