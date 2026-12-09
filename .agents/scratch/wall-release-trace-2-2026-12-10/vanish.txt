@@ -1,0 +1,53 @@
+== the (e) and (g) starts without the unburial
+end-0-full-e     | released by 1 s 21, no contact in their first step 4 | bound-freed cells 99, never held by a piece 57: [47, 48, 52, 57, 58, 59, 60, 65, 67, 72, 75, 76, 80, 81, 83, 84, 85, 86, 87, 88, 91, 92, 93, 99, 100, 101, 102, 103, 104, 117, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 142, 143, 144, 172, 173, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198]
+end-0-full-g     | released by 1 s 19, no contact in their first step 4 | bound-freed cells 96, never held by a piece 59: [47, 48, 52, 55, 57, 58, 59, 60, 65, 66, 67, 72, 74, 75, 77, 80, 81, 83, 84, 85, 86, 87, 88, 91, 92, 93, 99, 100, 101, 102, 103, 104, 117, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 155, 156, 172, 173, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198]
+end-1-full-e     | released by 1 s 29, no contact in their first step 4 | bound-freed cells 67, never held by a piece 26: [46, 47, 48, 49, 50, 51, 52, 60, 65, 72, 75, 76, 77, 80, 81, 83, 84, 85, 86, 88, 91, 92, 93, 98, 99, 102]
+end-1-full-g     | released by 1 s 26, no contact in their first step 2 | bound-freed cells 69, never held by a piece 24: [47, 48, 52, 57, 60, 65, 66, 72, 74, 75, 77, 80, 81, 83, 84, 85, 86, 88, 91, 92, 93, 98, 99, 102]
+end-2-full-e     | released by 1 s 31, no contact in their first step 5 | bound-freed cells 90, never held by a piece 27: [47, 48, 52, 55, 57, 58, 59, 60, 67, 71, 72, 73, 74, 75, 77, 83, 84, 85, 86, 87, 88, 89, 91, 92, 93, 102, 156]
+    {"retired": 6542, "tick": 500, "at": 500}
+    {"removed": 6542, "at": 500}
+    {"audit": 501, "body": 6542, "exists": false}
+    {"retired": 6639, "tick": 513, "at": 513}
+    {"removed": 6639, "at": 513}
+    {"audit": 514, "body": 6639, "exists": false}
+    {"retired": 6660, "tick": 515, "at": 515}
+    {"removed": 6660, "at": 515}
+    {"audit": 516, "body": 6660, "exists": false}
+    {"retired": 6673, "tick": 518, "at": 518}
+    {"removed": 6673, "at": 518}
+    {"audit": 519, "body": 6673, "exists": false}
+    {"retired": 6746, "tick": 528, "at": 528}
+    {"removed": 6746, "at": 528}
+    {"audit": 529, "body": 6746, "exists": false}
+end-2-full-g     | released by 1 s 16, no contact in their first step 2 | bound-freed cells 116, never held by a piece 53: [44, 48, 49, 50, 53, 54, 55, 57, 59, 60, 61, 62, 63, 64, 67, 68, 72, 73, 74, 75, 77, 78, 79, 83, 84, 85, 86, 87, 88, 89, 91, 92, 93, 102, 103, 104, 144, 146, 147, 150, 151, 153, 155, 156, 157, 158, 161, 162, 163, 167, 168, 169, 173]
+face-0-full-e    | released by 1 s 37, no contact in their first step 12 | bound-freed cells 97, never held by a piece 56: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 17, 19, 20, 27, 30, 31, 36, 38, 47, 48, 52, 58, 59, 60, 67, 72, 75, 77, 82, 83, 91, 92, 93, 94, 97, 98, 102, 107, 110, 111, 112, 114, 117, 119, 134, 140, 141, 170, 171, 182, 183, 184, 185, 186, 187]
+face-0-full-g    | released by 1 s 29, no contact in their first step 10 | bound-freed cells 86, never held by a piece 51: [0, 1, 2, 4, 5, 6, 7, 8, 9, 14, 17, 19, 20, 47, 48, 52, 58, 59, 60, 67, 72, 75, 77, 82, 83, 91, 92, 93, 94, 97, 98, 102, 107, 110, 111, 112, 114, 117, 119, 134, 136, 140, 141, 170, 171, 182, 183, 184, 185, 186, 187]
+face-1-full-e    | released by 1 s 45, no contact in their first step 13 | bound-freed cells 118, never held by a piece 62: [0, 1, 2, 3, 4, 8, 9, 14, 20, 27, 29, 30, 31, 32, 36, 37, 38, 40, 41, 42, 43, 47, 48, 52, 53, 54, 55, 57, 58, 59, 60, 65, 67, 72, 75, 76, 77, 82, 83, 90, 91, 92, 93, 94, 97, 98, 102, 105, 106, 107, 110, 111, 112, 117, 118, 138, 140, 147, 150, 151, 155, 156]
+face-1-full-g    | released by 1 s 29, no contact in their first step 8 | bound-freed cells 79, never held by a piece 45: [0, 1, 2, 4, 5, 6, 7, 8, 9, 14, 17, 19, 20, 47, 48, 52, 60, 72, 75, 77, 82, 83, 91, 92, 93, 94, 97, 98, 102, 107, 110, 111, 112, 114, 117, 118, 119, 170, 171, 182, 183, 184, 185, 186, 187]
+face-2-full-e    | released by 1 s 21, no contact in their first step 5 | bound-freed cells 80, never held by a piece 51: [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 14, 17, 19, 20, 27, 47, 48, 52, 58, 59, 60, 67, 72, 75, 77, 82, 83, 91, 92, 93, 94, 97, 98, 102, 107, 110, 111, 112, 114, 117, 119, 138, 140, 170, 171, 182, 183, 184, 185, 186, 187]
+face-2-full-g    | released by 1 s 20, no contact in their first step 5 | bound-freed cells 72, never held by a piece 43: [0, 1, 2, 4, 5, 6, 7, 8, 9, 11, 47, 48, 52, 58, 59, 60, 67, 72, 75, 77, 82, 83, 91, 93, 94, 97, 98, 102, 107, 110, 111, 112, 114, 117, 119, 170, 171, 182, 183, 184, 185, 186, 187]
+== the runs read
+end-0-full-e     | released by 1 s 40, no contact in their first step 0 | bound-freed cells 131, never held by a piece 0: []
+end-0-full-f     | released by 1 s 37, no contact in their first step 0 | bound-freed cells 113, never held by a piece 0: []
+end-0-full-g     | released by 1 s 28, no contact in their first step 0 | bound-freed cells 105, never held by a piece 0: []
+end-0-full-stock | released by 1 s 33, no contact in their first step 0 | bound-freed cells 109, never held by a piece 0: []
+end-1-full-e     | released by 1 s 34, no contact in their first step 0 | bound-freed cells 101, never held by a piece 0: []
+end-1-full-f     | released by 1 s 27, no contact in their first step 0 | bound-freed cells 66, never held by a piece 0: []
+end-1-full-g     | released by 1 s 31, no contact in their first step 0 | bound-freed cells 78, never held by a piece 0: []
+end-1-full-stock | released by 1 s 25, no contact in their first step 0 | bound-freed cells 52, never held by a piece 0: []
+end-2-full-e     | released by 1 s 33, no contact in their first step 0 | bound-freed cells 94, never held by a piece 0: []
+end-2-full-f     | released by 1 s 24, no contact in their first step 0 | bound-freed cells 102, never held by a piece 0: []
+end-2-full-g     | released by 1 s 30, no contact in their first step 0 | bound-freed cells 134, never held by a piece 0: []
+end-2-full-stock | released by 1 s 20, no contact in their first step 0 | bound-freed cells 96, never held by a piece 0: []
+face-0-full-e    | released by 1 s 44, no contact in their first step 0 | bound-freed cells 135, never held by a piece 0: []
+face-0-full-f    | released by 1 s 34, no contact in their first step 0 | bound-freed cells 82, never held by a piece 0: []
+face-0-full-g    | released by 1 s 46, no contact in their first step 0 | bound-freed cells 168, never held by a piece 0: []
+face-0-full-stock | released by 1 s 36, no contact in their first step 0 | bound-freed cells 84, never held by a piece 0: []
+face-1-full-e    | released by 1 s 41, no contact in their first step 0 | bound-freed cells 101, never held by a piece 0: []
+face-1-full-f    | released by 1 s 34, no contact in their first step 0 | bound-freed cells 100, never held by a piece 0: []
+face-1-full-g    | released by 1 s 34, no contact in their first step 0 | bound-freed cells 130, never held by a piece 0: []
+face-1-full-stock | released by 1 s 30, no contact in their first step 0 | bound-freed cells 92, never held by a piece 0: []
+face-2-full-e    | released by 1 s 33, no contact in their first step 0 | bound-freed cells 103, never held by a piece 0: []
+face-2-full-f    | released by 1 s 21, no contact in their first step 0 | bound-freed cells 56, never held by a piece 0: []
+face-2-full-g    | released by 1 s 46, no contact in their first step 0 | bound-freed cells 157, never held by a piece 0: []
+face-2-full-stock | released by 1 s 22, no contact in their first step 0 | bound-freed cells 55, never held by a piece 0: []

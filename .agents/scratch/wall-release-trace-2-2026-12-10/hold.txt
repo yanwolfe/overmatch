@@ -1,0 +1,35 @@
+end-0-full-e   | 28 born, deepest in the terrain at birth 0.547 m; hull's largest impulse on one 116842 N·s at +0.062 s, 6451 5050 kg, 0.488 m in, at 2.50 m/s; hull 5.72 -> 4.04 m/s
+    its first step: |v| 2.50 | by group hull +18.2 bounded -10.3 static -6.1 piece +0.8 | by pass warm +3.4 biased +11.0 relax -11.9 rest +0.0 | largest gain sub 1 biased +5.0 (hull +3.2) | take-back biased 43, relax 0 N·s; most in sub 2 biased, 43 on cells 90 | rigid cells -
+end-1-full-e   | 23 born, deepest in the terrain at birth 0.547 m; hull's largest impulse on one 47945 N·s at +0.094 s, 6440 2037 kg, 0.488 m in, at 8.18 m/s; hull 5.86 -> 5.03 m/s
+    its first step: |v| 8.18 | by group piece +15.8 bounded -7.9 hull +7.0 static -6.7 | by pass warm +6.6 biased +7.4 relax -5.7 rest +0.0 | largest gain sub 6 warm +2.9 (piece +3.3) | take-back biased 12854, relax 2119 N·s; most in sub 3 biased, 3748 on cells 100,172,89,el | rigid cells -
+end-2-full-e   | 13 born, deepest in the terrain at birth 0.547 m; hull's largest impulse on one 51305 N·s at +1.000 s, 6832 320 kg, 0.269 m in, at 0.28 m/s; hull 3.48 -> 3.27 m/s
+face-0-full-e  | 38 born, deepest in the terrain at birth 0.585 m; hull's largest impulse on one 110457 N·s at +0.062 s, 6424 3513 kg, 0.526 m in, at 4.56 m/s; hull 5.85 -> 4.34 m/s
+    its first step: |v| 4.56 | by group hull +23.4 bounded -13.8 static -4.5 bounded-buried -0.4 | by pass warm +4.9 biased +5.1 relax -5.4 rest +0.0 | largest gain sub 2 warm +3.4 (hull +7.8) | take-back biased 21612, relax 613 N·s; most in sub 3 biased, 11525 on cells 120,3,81,83,85,86... | rigid cells -
+face-1-full-e  | 21 born, deepest in the terrain at birth 0.585 m; hull's largest impulse on one 200350 N·s at +0.062 s, 6424 2447 kg, 0.522 m in, at 0.47 m/s; hull 5.66 -> 2.57 m/s
+    its first step: |v| 0.47 | by group hull +76.3 static -35.9 bounded -35.1 bounded-buried -4.9 piece +0.1 | by pass warm +3.0 biased +8.0 relax -10.6 rest +0.0 | largest gain sub 5 biased +4.8 (bounded +2.5) | take-back biased 48900, relax 9396 N·s; most in sub 5 biased, 22764 on cells 119,120,122,123,86,99... | rigid cells -
+face-2-full-e  | 27 born, deepest in the terrain at birth 0.585 m; hull's largest impulse on one 95133 N·s at +0.062 s, 6424 3513 kg, 0.526 m in, at 4.40 m/s; hull 5.71 -> 4.36 m/s
+    its first step: |v| 4.40 | by group hull +23.1 bounded -12.3 static -5.5 bounded-buried -0.6 piece -0.2 | by pass warm +4.7 biased +2.7 relax -2.9 rest +0.0 | largest gain sub 2 warm +3.4 (hull +8.8) | take-back biased 19660, relax 618 N·s; most in sub 3 biased, 13478 on cells 101,120,3,81,85,86... | rigid cells -
+end-0-full-g   | 23 born, deepest in the terrain at birth 0.547 m; hull's largest impulse on one 109513 N·s at +0.062 s, 6451 5050 kg, 0.488 m in, at 2.16 m/s; hull 5.70 -> 4.21 m/s
+    its first step: |v| 2.16 | by group hull +10.4 bounded -7.9 static -0.7 piece +0.4 | by pass warm +2.5 biased +15.1 relax -15.3 rest +0.0 | largest gain sub 1 biased +5.7 (static +3.6) | take-back biased 47, relax 0 N·s; most in sub 2 biased, 47 on cells 90 | rigid cells -
+end-1-full-g   | 24 born, deepest in the terrain at birth 0.547 m; hull's largest impulse on one 63594 N·s at +0.094 s, 6440 2037 kg, 0.488 m in, at 3.81 m/s; hull 5.78 -> 5.26 m/s
+    its first step: |v| 3.81 | by group static +22.2 bounded -10.3 hull -8.0 piece +0.2 | by pass warm +1.7 biased +19.3 relax -16.9 rest +0.0 | largest gain sub 5 biased +3.8 (static +2.4) | take-back biased 16871, relax 0 N·s; most in sub 6 biased, 6687 on cells 100,101,106,172,87 | rigid cells -
+end-2-full-g   | 23 born, deepest in the terrain at birth 0.547 m; hull's largest impulse on one 24950 N·s at +0.062 s, 6514 5486 kg, 0.488 m in, at 6.87 m/s; hull 5.46 -> 4.67 m/s
+    its first step: |v| 6.87 | by group piece +6.4 hull +3.2 static -1.6 bounded -1.1 | by pass warm +7.0 biased +3.8 relax -3.9 rest +0.0 | largest gain sub 1 biased +6.2 (hull +3.2) | take-back biased 1271, relax 0 N·s; most in sub 4 biased, 969 on cells 50,69 | rigid cells -
+face-0-full-g  | 45 born, deepest in the terrain at birth 0.585 m; hull's largest impulse on one 110552 N·s at +0.062 s, 6424 3513 kg, 0.526 m in, at 4.47 m/s; hull 5.85 -> 4.34 m/s
+    its first step: |v| 4.47 | by group hull +22.8 bounded -13.9 static -3.9 bounded-buried -0.4 | by pass warm +4.8 biased +5.8 relax -6.0 rest +0.0 | largest gain sub 2 warm +3.4 (hull +7.6) | take-back biased 22198, relax 0 N·s; most in sub 3 biased, 11539 on cells 120,81,83,85,86,88 | rigid cells -
+face-1-full-g  | 42 born, deepest in the terrain at birth 0.585 m; hull's largest impulse on one 95542 N·s at +0.062 s, 6424 3784 kg, 0.526 m in, at 4.91 m/s; hull 5.66 -> 4.43 m/s
+    its first step: |v| 4.91 | by group hull +19.3 bounded -8.2 static -5.8 bounded-buried -0.3 | by pass warm +5.2 biased +1.9 relax -2.2 rest +0.0 | largest gain sub 1 biased +4.0 (hull +3.7) | take-back biased 13807, relax 0 N·s; most in sub 3 biased, 10177 on cells 120,121,122,123,81,83... | rigid cells -
+face-2-full-g  | 41 born, deepest in the terrain at birth 0.585 m; hull's largest impulse on one 133029 N·s at +0.062 s, 6424 3513 kg, 0.526 m in, at 3.45 m/s; hull 5.70 -> 3.68 m/s
+    its first step: |v| 3.45 | by group hull +24.3 bounded -22.1 static +3.2 bounded-buried -1.7 | by pass warm +4.0 biased +12.1 relax -12.5 rest +0.0 | largest gain sub 4 biased +3.3 (bounded +2.8) | take-back biased 24591, relax 0 N·s; most in sub 4 biased, 15830 on cells 101,106,118,81,85,86... | rigid cells -
+== face-1-full-e, step by step
+  -0.031 hull 6.51 | 
+  +0.000 hull 6.51 | 
+  +0.031 hull 5.66 | 6390:975/0 31270 8.72 0.207
+  +0.062 hull 2.57 | 6424:2447/1 200350 0.47 0.522
+  +0.094 hull 1.25 | 6507:1612/0 68030 0.31 0.245 6503:313/0 2624 4.31 0.000 6508:729/1 913 2.29 0.441 6509:106/0 334 4.82 0.000
+  +0.125 hull 0.86 | 6570:193/0 11285 0.81 0.000 6560:184/0 5110 0.54 0.000 6569:120/0 3245 0.94 0.000 6563:144/0 2366 0.70 0.000 6562:209/0 273 0.49 0.000
+  +0.156 hull 0.69 | 6570:193/0 5532 3.29 0.000 6564:205/0 3094 1.07 0.000 6587:1388/0 2879 0.98 0.000 6560:184/0 2851 2.05 0.000 6569:120/0 970 3.20 0.000
+  +0.188 hull 0.56 | 6560:184/0 3176 3.91 0.000 6564:205/0 2707 1.18 0.000 6570:193/0 2616 2.72 0.000 6744:125/0 464 1.06 0.000 6569:120/0 252 2.14 0.000
+  +0.219 hull 0.42 | 6570:193/0 4454 1.88 0.000 6560:184/0 1808 2.67 0.000 6563:144/0 347 1.46 0.000 6564:205/0 265 1.02 0.000 6569:120/0 219 1.86 0.000
+  +0.250 hull 0.28 | 6560:184/0 2058 0.81 0.000 6569:120/0 798 1.73 0.000 6564:205/0 234 0.93 0.000 6563:144/0 149 0.91 0.000 6570:193/0 146 2.92 0.000
+  +0.281 hull 0.19 | 6560:184/0 2742 0.90 0.000 6569:120/0 515 1.83 0.000 6564:205/0 82 0.75 0.000 6563:144/0 24 1.06 0.000 6744:125/0 17 0.66 0.000

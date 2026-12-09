@@ -1,0 +1,40 @@
+== end-0-full-stock: chunk 3 never leaves the structure
+== end-1-full-stock: chunk 3 never leaves the structure
+== end-2-full-stock: chunk 3 never leaves the structure
+== face-0-full-stock: chunks [3], rising +1.24 m/s, in the terrain 0.000 m
+  piece 6636 +0.094s 118kg/1ch (0 buried) V 3.75 e-speed 14.00 = 1.86 x 2V, untouched | |v| 12.41 | by group piece +34.7 bounded -22.5 rigid-buried +0.3 | by pass warm +12.4 biased -10.1 relax +10.1 rest +0.0 | largest gain sub 5 warm +12.3 (piece +13.7) | take-back biased 188, relax 1249 N·s; most in sub 4 relax, 1249 on cells 11 | rigid cells 8
+== face-1-full-stock: chunks [3], rising +1.80 m/s, in the terrain 0.000 m
+  piece 6610 +0.094s 118kg/1ch (0 buried) V 4.09 e-speed 9.58 = 1.17 x 2V, untouched | |v| 9.10 | by group piece +12.3 bounded -3.1 | by pass warm +9.2 biased -5.1 relax +5.1 rest +0.0 | largest gain sub 2 warm +8.4 (piece +11.1) | take-back biased 351, relax 550 N·s; most in sub 1 relax, 476 on cells 11 | rigid cells 8
+== face-2-full-stock: chunks [3], rising -0.09 m/s, in the terrain 0.000 m
+  piece 6689 +0.125s 118kg/1ch (0 buried) V 3.22 e-speed 0.14 = 0.02 x 2V, untouched | |v| 0.10 | by group piece +4.7 bounded -4.5 rigid-buried -0.4 | by pass warm -0.1 biased +0.6 relax -0.6 rest +0.0 | largest gain sub 1 biased +0.4 (piece +0.4) | take-back biased 0, relax 0 N·s | rigid cells 8
+== end-0-full-e: chunks [2, 3, 6, 7, 8, 9, 107, 108], rising +0.00 m/s, in the terrain 0.585 m
+  piece 7091 +1.062s 1111kg/8ch (4 buried) V 1.95 e-speed 0.51 = 0.13 x 2V, untouched | |v| 0.41 | by group piece +1.7 static -1.3 | by pass warm +0.3 biased -0.8 relax +0.9 rest +0.0 | largest gain sub 4 relax +0.4 (static +0.4) | take-back biased 0, relax 0 N·s | rigid cells -
+== end-1-full-e: chunk 3 never leaves the structure
+== end-2-full-e: chunk 3 never leaves the structure
+== face-0-full-e: chunks [3], rising -1.38 m/s, in the terrain 0.000 m
+  piece 6747 +0.125s 118kg/1ch (0 buried) V 3.79 e-speed 18.93 = 2.50 x 2V, untouched | |v| 16.18 | by group piece +46.7 bounded -30.5 | by pass warm +16.1 biased -12.6 relax +12.6 rest +0.0 | largest gain sub 4 relax +15.9 (bounded +14.2) | take-back biased 238, relax 1684 N·s; most in sub 4 relax, 1684 on cells 11 | rigid cells -
+== face-1-full-e: chunks [1, 2, 3, 4, 5, 8, 9], rising +0.02 m/s, in the terrain 0.585 m
+  piece 6513 +0.125s 933kg/7ch (2 buried) V 1.25 e-speed 0.06 = 0.02 x 2V, untouched | |v| 0.05 | by group bounded -19.6 static +14.5 piece +5.1 bounded-buried +0.3 | by pass warm +0.3 biased +8.0 relax -8.0 rest +0.0 | largest gain sub 3 biased +2.3 (static +1.9) | take-back biased 1758, relax 105 N·s; most in sub 3 biased, 925 on cells 11 | rigid cells -
+== face-2-full-e: chunks [3], rising -2.19 m/s, in the terrain 0.000 m
+  piece 6699 +0.125s 118kg/1ch (0 buried) V 4.06 e-speed 17.29 = 2.13 x 2V, untouched | |v| 16.28 | by group piece +45.9 bounded -29.6 | by pass warm +16.2 biased -14.1 relax +14.1 rest +0.0 | largest gain sub 5 warm +13.9 (piece +17.1) | take-back biased 25, relax 1625 N·s; most in sub 4 relax, 1445 on cells 11 | rigid cells -
+== end-0-full-f: chunk 3 never leaves the structure
+== end-1-full-f: chunk 3 never leaves the structure
+== end-2-full-f: chunk 3 never leaves the structure
+== face-0-full-f: chunks [3], rising -0.75 m/s, in the terrain 0.000 m
+  piece 6636 +0.094s 118kg/1ch (0 buried) V 3.75 e-speed 7.70 = 1.03 x 2V, untouched | |v| 7.46 | by group piece +40.4 bounded -33.1 rigid-buried +0.2 | by pass warm +7.4 biased +8.2 relax -8.2 rest +0.0 | largest gain sub 5 biased +11.7 (bounded +12.1) | take-back biased 1435, relax 0 N·s; most in sub 5 biased, 1435 on cells 11 | rigid cells 8
+== face-1-full-f: chunks [3], rising +0.87 m/s, in the terrain 0.000 m
+  piece 6610 +0.094s 118kg/1ch (0 buried) V 4.09 e-speed 5.75 = 0.70 x 2V, untouched | |v| 5.72 | by group piece +12.6 bounded -6.9 | by pass warm +5.8 biased +1.2 relax -1.2 rest +0.0 | largest gain sub 2 warm +4.3 (piece +11.2) | take-back biased 834, relax 0 N·s; most in sub 2 biased, 834 on cells 11 | rigid cells 8
+== face-2-full-f: chunks [3], rising -0.55 m/s, in the terrain 0.000 m
+  piece 6636 +0.094s 118kg/1ch (0 buried) V 3.86 e-speed 7.82 = 1.01 x 2V, untouched | |v| 7.47 | by group piece +35.5 bounded -28.2 rigid-buried +0.2 | by pass warm +7.3 biased +8.6 relax -8.5 rest +0.0 | largest gain sub 4 biased +5.6 (bounded +3.7) | take-back biased 1340, relax 0 N·s; most in sub 5 biased, 782 on cells 11 | rigid cells 8
+== end-0-full-g: chunks [1, 2, 3], rising +0.98 m/s, in the terrain 0.000 m
+  piece 7026 +1.938s 365kg/3ch (0 buried) V 1.54 e-speed 1.30 = 0.42 x 2V, untouched | first step not traced
+== end-1-full-g: chunks [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 107, 112, 114, 115, 170], rising +0.09 m/s, in the terrain 0.585 m
+  piece 6989 +5.000s 1935kg/15ch (3 buried) V 3.61 e-speed 0.53 = 0.07 x 2V, untouched | first step not traced
+== end-2-full-g: chunks [3], rising +4.15 m/s, in the terrain 0.000 m
+  piece 7144 +1.438s 118kg/1ch (0 buried) V 3.23 e-speed 4.19 = 0.65 x 2V, untouched | first step not traced
+== face-0-full-g: chunks [3, 8, 9, 107, 108, 109], rising +3.43 m/s, in the terrain 0.585 m
+  piece 6637 +0.094s 799kg/6ch (5 buried) V 4.34 e-speed 5.70 = 0.66 x 2V, untouched | |v| 4.70 | by group static +3.4 piece +2.8 bounded -1.3 | by pass warm +4.7 biased +14.8 relax -14.6 rest +0.0 | largest gain sub 1 biased +4.4 (static +4.5) | take-back biased 1008, relax 0 N·s; most in sub 3 biased, 663 on cells 11 | rigid cells -
+== face-1-full-g: chunks [3, 8, 9, 107, 108, 109], rising +3.26 m/s, in the terrain 0.585 m
+  piece 6613 +0.094s 799kg/6ch (5 buried) V 4.43 e-speed 5.70 = 0.64 x 2V, untouched | |v| 4.69 | by group piece +3.2 static +2.2 bounded -0.5 | by pass warm +4.9 biased +11.1 relax -11.1 rest +0.0 | largest gain sub 1 biased +5.2 (static +4.2) | take-back biased 509, relax 0 N·s; most in sub 2 biased, 495 on cells 11 | rigid cells -
+== face-2-full-g: chunks [3, 8, 9, 107, 108, 109], rising +4.32 m/s, in the terrain 0.585 m
+  piece 6637 +0.094s 799kg/6ch (5 buried) V 3.68 e-speed 6.93 = 0.94 x 2V, untouched | |v| 5.78 | by group piece +3.8 static +3.4 bounded -1.2 | by pass warm +6.0 biased +12.3 relax -12.3 rest +0.0 | largest gain sub 2 biased +4.9 (static +3.2) | take-back biased 1345, relax 0 N·s; most in sub 2 biased, 863 on cells 11 | rigid cells -

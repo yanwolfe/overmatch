@@ -1,0 +1,2 @@
+probe: lines 674 and 674, decimals 484221, lines that differ 0
+trace: lines 1175 and 1175, decimals 827856, lines that differ 0
