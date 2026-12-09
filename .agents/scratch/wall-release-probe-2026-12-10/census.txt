@@ -1,0 +1,90 @@
+== census-p0.21.jsonl: bake shipped, 717 constructions
+  fir_1                  x635: 23495 chunks, 2920 reach under the ground (0 wholly, 2920 straddling), 0 held (0 of the straddling); rule broken by 0; ground-jointed 2920 (2920 not held)
+      not held: 2920, deepest corner under the ground m: median 0.008, p90 0.022, max 0.052; centroid above the ground m: median 0.684; kg median 28
+  hall_1                 x  1: 1007 chunks, 170 reach under the ground (21 wholly, 149 straddling), 91 held (70 of the straddling); rule broken by 0; ground-jointed 108 (17 not held)
+      not held: 79, deepest corner under the ground m: median 0.173, p90 0.453, max 0.577; centroid above the ground m: median 0.237; kg median 194
+      held: 91, centroid under the ground m: median 0.212, max 0.389; highest corner above the ground m: max 0.685
+  house_1                x 74: 79698 chunks, 15169 reach under the ground (7520 wholly, 7649 straddling), 11322 held (3802 of the straddling); rule broken by 1; ground-jointed 5495 (234 not held)
+      not held: 3847, deepest corner under the ground m: median 0.082, p90 0.167, max 0.316; centroid above the ground m: median 0.082; kg median 26
+      held: 11322, centroid under the ground m: median 0.244, max 1.446; highest corner above the ground m: max 0.296
+  wall_boards            x  1: 222 chunks, 80 reach under the ground (42 wholly, 38 straddling), 61 held (19 of the straddling); rule broken by 0; ground-jointed 30 (0 not held)
+      not held: 19, deepest corner under the ground m: median 0.092, p90 0.173, max 0.179; centroid above the ground m: median 0.036; kg median 25
+      held: 61, centroid under the ground m: median 0.252, max 0.413; highest corner above the ground m: max 0.231
+  wall_brick             x  1: 456 chunks, 88 reach under the ground (42 wholly, 46 straddling), 66 held (24 of the straddling); rule broken by 0; ground-jointed 30 (0 not held)
+      not held: 22, deepest corner under the ground m: median 0.029, p90 0.116, max 0.157; centroid above the ground m: median 0.099; kg median 26
+      held: 66, centroid under the ground m: median 0.230, max 0.427; highest corner above the ground m: max 0.180
+  wall_brick_coarse      x  1: 72 chunks, 17 reach under the ground (3 wholly, 14 straddling), 10 held (7 of the straddling); rule broken by 0; ground-jointed 10 (0 not held)
+      not held: 7, deepest corner under the ground m: median 0.178, p90 0.310, max 0.380; centroid above the ground m: median 0.231; kg median 193
+      held: 10, centroid under the ground m: median 0.190, max 0.300; highest corner above the ground m: max 0.570
+  wall_brick_corner      x  1: 569 chunks, 120 reach under the ground (56 wholly, 64 straddling), 85 held (29 of the straddling); rule broken by 0; ground-jointed 43 (0 not held)
+      not held: 35, deepest corner under the ground m: median 0.065, p90 0.134, max 0.177; centroid above the ground m: median 0.106; kg median 25
+      held: 85, centroid under the ground m: median 0.227, max 0.470; highest corner above the ground m: max 0.158
+  wall_brick_double      x  1: 812 chunks, 167 reach under the ground (79 wholly, 88 straddling), 120 held (41 of the straddling); rule broken by 0; ground-jointed 62 (0 not held)
+      not held: 47, deepest corner under the ground m: median 0.064, p90 0.148, max 0.257; centroid above the ground m: median 0.091; kg median 25
+      held: 120, centroid under the ground m: median 0.234, max 0.465; highest corner above the ground m: max 0.196
+  wall_brick_fine        x  1: 820 chunks, 133 reach under the ground (73 wholly, 60 straddling), 108 held (35 of the straddling); rule broken by 0; ground-jointed 38 (0 not held)
+      not held: 25, deepest corner under the ground m: median 0.038, p90 0.084, max 0.161; centroid above the ground m: median 0.075; kg median 14
+      held: 108, centroid under the ground m: median 0.205, max 0.410; highest corner above the ground m: max 0.147
+  wall_brick_long        x  1: 669 chunks, 132 reach under the ground (65 wholly, 67 straddling), 94 held (29 of the straddling); rule broken by 0; ground-jointed 50 (0 not held)
+      not held: 38, deepest corner under the ground m: median 0.051, p90 0.139, max 0.163; centroid above the ground m: median 0.081; kg median 25
+      held: 94, centroid under the ground m: median 0.269, max 0.481; highest corner above the ground m: max 0.185
+== census-p0.5.jsonl: bake house_1.pitch-0.5, 717 constructions
+  fir_1                  x635: 23495 chunks, 2920 reach under the ground (0 wholly, 2920 straddling), 0 held (0 of the straddling); rule broken by 0; ground-jointed 2920 (2920 not held)
+      not held: 2920, deepest corner under the ground m: median 0.008, p90 0.022, max 0.052; centroid above the ground m: median 0.684; kg median 28
+  hall_1                 x  1: 1007 chunks, 170 reach under the ground (21 wholly, 149 straddling), 91 held (70 of the straddling); rule broken by 0; ground-jointed 108 (17 not held)
+      not held: 79, deepest corner under the ground m: median 0.173, p90 0.453, max 0.577; centroid above the ground m: median 0.237; kg median 194
+      held: 91, centroid under the ground m: median 0.212, max 0.389; highest corner above the ground m: max 0.685
+  house_1                x 74: 14874 chunks, 3646 reach under the ground (570 wholly, 3076 straddling), 1944 held (1374 of the straddling); rule broken by 1; ground-jointed 2328 (584 not held)
+      not held: 1702, deepest corner under the ground m: median 0.197, p90 0.432, max 0.715; centroid above the ground m: median 0.202; kg median 147
+      held: 1944, centroid under the ground m: median 0.215, max 1.276; highest corner above the ground m: max 0.722
+  wall_boards            x  1: 222 chunks, 80 reach under the ground (42 wholly, 38 straddling), 61 held (19 of the straddling); rule broken by 0; ground-jointed 30 (0 not held)
+      not held: 19, deepest corner under the ground m: median 0.092, p90 0.173, max 0.179; centroid above the ground m: median 0.036; kg median 25
+      held: 61, centroid under the ground m: median 0.252, max 0.413; highest corner above the ground m: max 0.231
+  wall_brick             x  1: 456 chunks, 88 reach under the ground (42 wholly, 46 straddling), 66 held (24 of the straddling); rule broken by 0; ground-jointed 30 (0 not held)
+      not held: 22, deepest corner under the ground m: median 0.029, p90 0.116, max 0.157; centroid above the ground m: median 0.099; kg median 26
+      held: 66, centroid under the ground m: median 0.230, max 0.427; highest corner above the ground m: max 0.180
+  wall_brick_coarse      x  1: 72 chunks, 17 reach under the ground (3 wholly, 14 straddling), 10 held (7 of the straddling); rule broken by 0; ground-jointed 10 (0 not held)
+      not held: 7, deepest corner under the ground m: median 0.178, p90 0.310, max 0.380; centroid above the ground m: median 0.231; kg median 193
+      held: 10, centroid under the ground m: median 0.190, max 0.300; highest corner above the ground m: max 0.570
+  wall_brick_corner      x  1: 569 chunks, 120 reach under the ground (56 wholly, 64 straddling), 85 held (29 of the straddling); rule broken by 0; ground-jointed 43 (0 not held)
+      not held: 35, deepest corner under the ground m: median 0.065, p90 0.134, max 0.177; centroid above the ground m: median 0.106; kg median 25
+      held: 85, centroid under the ground m: median 0.227, max 0.470; highest corner above the ground m: max 0.158
+  wall_brick_double      x  1: 812 chunks, 167 reach under the ground (79 wholly, 88 straddling), 120 held (41 of the straddling); rule broken by 0; ground-jointed 62 (0 not held)
+      not held: 47, deepest corner under the ground m: median 0.064, p90 0.148, max 0.257; centroid above the ground m: median 0.091; kg median 25
+      held: 120, centroid under the ground m: median 0.234, max 0.465; highest corner above the ground m: max 0.196
+  wall_brick_fine        x  1: 820 chunks, 133 reach under the ground (73 wholly, 60 straddling), 108 held (35 of the straddling); rule broken by 0; ground-jointed 38 (0 not held)
+      not held: 25, deepest corner under the ground m: median 0.038, p90 0.084, max 0.161; centroid above the ground m: median 0.075; kg median 14
+      held: 108, centroid under the ground m: median 0.205, max 0.410; highest corner above the ground m: max 0.147
+  wall_brick_long        x  1: 669 chunks, 132 reach under the ground (65 wholly, 67 straddling), 94 held (29 of the straddling); rule broken by 0; ground-jointed 50 (0 not held)
+      not held: 38, deepest corner under the ground m: median 0.051, p90 0.139, max 0.163; centroid above the ground m: median 0.081; kg median 25
+      held: 94, centroid under the ground m: median 0.269, max 0.481; highest corner above the ground m: max 0.185
+== census-p0.8.jsonl: bake house_1.pitch-0.8, 717 constructions
+  fir_1                  x635: 23495 chunks, 2920 reach under the ground (0 wholly, 2920 straddling), 0 held (0 of the straddling); rule broken by 0; ground-jointed 2920 (2920 not held)
+      not held: 2920, deepest corner under the ground m: median 0.008, p90 0.022, max 0.052; centroid above the ground m: median 0.684; kg median 28
+  hall_1                 x  1: 1007 chunks, 170 reach under the ground (21 wholly, 149 straddling), 91 held (70 of the straddling); rule broken by 0; ground-jointed 108 (17 not held)
+      not held: 79, deepest corner under the ground m: median 0.173, p90 0.453, max 0.577; centroid above the ground m: median 0.237; kg median 194
+      held: 91, centroid under the ground m: median 0.212, max 0.389; highest corner above the ground m: max 0.685
+  house_1                x 74: 7400 chunks, 2043 reach under the ground (86 wholly, 1957 straddling), 629 held (543 of the straddling); rule broken by 0; ground-jointed 1752 (1137 not held)
+      not held: 1414, deepest corner under the ground m: median 0.387, p90 0.586, max 1.006; centroid above the ground m: median 0.260; kg median 346
+      held: 629, centroid under the ground m: median 0.166, max 1.243; highest corner above the ground m: max 0.871
+  wall_boards            x  1: 222 chunks, 80 reach under the ground (42 wholly, 38 straddling), 61 held (19 of the straddling); rule broken by 0; ground-jointed 30 (0 not held)
+      not held: 19, deepest corner under the ground m: median 0.092, p90 0.173, max 0.179; centroid above the ground m: median 0.036; kg median 25
+      held: 61, centroid under the ground m: median 0.252, max 0.413; highest corner above the ground m: max 0.231
+  wall_brick             x  1: 456 chunks, 88 reach under the ground (42 wholly, 46 straddling), 66 held (24 of the straddling); rule broken by 0; ground-jointed 30 (0 not held)
+      not held: 22, deepest corner under the ground m: median 0.029, p90 0.116, max 0.157; centroid above the ground m: median 0.099; kg median 26
+      held: 66, centroid under the ground m: median 0.230, max 0.427; highest corner above the ground m: max 0.180
+  wall_brick_coarse      x  1: 72 chunks, 17 reach under the ground (3 wholly, 14 straddling), 10 held (7 of the straddling); rule broken by 0; ground-jointed 10 (0 not held)
+      not held: 7, deepest corner under the ground m: median 0.178, p90 0.310, max 0.380; centroid above the ground m: median 0.231; kg median 193
+      held: 10, centroid under the ground m: median 0.190, max 0.300; highest corner above the ground m: max 0.570
+  wall_brick_corner      x  1: 569 chunks, 120 reach under the ground (56 wholly, 64 straddling), 85 held (29 of the straddling); rule broken by 0; ground-jointed 43 (0 not held)
+      not held: 35, deepest corner under the ground m: median 0.065, p90 0.134, max 0.177; centroid above the ground m: median 0.106; kg median 25
+      held: 85, centroid under the ground m: median 0.227, max 0.470; highest corner above the ground m: max 0.158
+  wall_brick_double      x  1: 812 chunks, 167 reach under the ground (79 wholly, 88 straddling), 120 held (41 of the straddling); rule broken by 0; ground-jointed 62 (0 not held)
+      not held: 47, deepest corner under the ground m: median 0.064, p90 0.148, max 0.257; centroid above the ground m: median 0.091; kg median 25
+      held: 120, centroid under the ground m: median 0.234, max 0.465; highest corner above the ground m: max 0.196
+  wall_brick_fine        x  1: 820 chunks, 133 reach under the ground (73 wholly, 60 straddling), 108 held (35 of the straddling); rule broken by 0; ground-jointed 38 (0 not held)
+      not held: 25, deepest corner under the ground m: median 0.038, p90 0.084, max 0.161; centroid above the ground m: median 0.075; kg median 14
+      held: 108, centroid under the ground m: median 0.205, max 0.410; highest corner above the ground m: max 0.147
+  wall_brick_long        x  1: 669 chunks, 132 reach under the ground (65 wholly, 67 straddling), 94 held (29 of the straddling); rule broken by 0; ground-jointed 50 (0 not held)
+      not held: 38, deepest corner under the ground m: median 0.051, p90 0.139, max 0.163; centroid above the ground m: median 0.081; kg median 25
+      held: 94, centroid under the ground m: median 0.269, max 0.481; highest corner above the ground m: max 0.185

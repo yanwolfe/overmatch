@@ -1,0 +1,8 @@
+// The wall-release probe's drive face-0-h2.2 (`OVERMATCH_HARNESS`), the game's
+// destruction model, game state only. face-on: along house_0026's -Z axis on the north gable's centreline, into its face; start unnudged; the server drives
+// the player's tank, hold_m_s Hold(2.2), after the lead.
+(
+    server_drives: true,
+    drive: Ram(hold_m_s: Hold(2.2)),
+    spawn_poses: [(at: (-442.0904, 122.0647), rot: (0.0, 0.925282, 0.0, -0.37927988))],
+)

@@ -1,0 +1,8 @@
+// The wall-release probe's drive end-2-h1.2 (`OVERMATCH_HARNESS`), the game's
+// destruction model, game state only. end-on: along house_0026's -Z axis on its west wall's centreline, into that wall's north end; start nudged 3 cm the other way and 2 cm forward; the server drives
+// the player's tank, hold_m_s Hold(1.2), after the lead.
+(
+    server_drives: true,
+    drive: Ram(hold_m_s: Hold(1.2)),
+    spawn_poses: [(at: (-440.7194, 120.7419), rot: (0.0, 0.925282, 0.0, -0.37927988))],
+)
