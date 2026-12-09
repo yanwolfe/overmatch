@@ -822,7 +822,7 @@ satisfy it. Both stamp facts remain on the wire, so the flip needs no new field.
 
 ## F22 — A breach advances once per tick: the simulation at 32 Hz
 
-**Status:** open · default chosen 2026-12-01 for hosted cost
+**Status:** default kept · 2026-12-10, Yan: the release is redesigned instead of raising the rate
 
 Subject: the game's environment destruction model and driving, game state only.
 
@@ -849,6 +849,12 @@ watch for any of five things, each of which would overturn the default:
 3. a hole narrower than the hull, with the hull wedged in it;
 4. a wall that stops a tank at 32 Hz but gives at 64 Hz;
 5. rubble packed ahead of the hull like a blade.
+
+**Seen in play, 2026-12-09: watch item 2.** In the coarse-chunk build, Yan saw a wall rammed along its length spring out, mostly upward. The cause is the release, not the rate (`.agents/scratch/wall-ram-spring-2026-12-09.md`):
+- a cell spent partway through a step stops answering while the hull drives about 0.11 m into it;
+- the block is freed after the step, inside the hull, pinched against standing cells, and at the wall's foot partly inside the ground.
+
+64 Hz would halve the overlap but keep the pinch, at twice the hosted price (DERIVED there; `.agents/scratch/wall-release-probe-2026-12-10.md` measures it). Yan, 2026-12-10: "i don't think it's worth hiding it by increasing the tickrate, i think we can find a core design that will make it better, while perhaps even also more performant." So the release is being redesigned, and the 64 Hz arm stays rejected.
 
 **Revert cost.** One constant: `SIM_STEP`'s timestep back to 15.625 ms, with a `PROTOCOL_REV`
 bump. Every reader derives from the owner; fixtures read it.
