@@ -581,6 +581,24 @@ impl Live {
         Self::sited(kind, Site::Level)
     }
 
+    /// A fixture's way from standing matter to a group's state ([`Self::group`]): `group` freed as
+    /// the laws free it, its ground joints cracked and separated. Its joints to the rest need no
+    /// parting: the rest is dust to it.
+    #[cfg(test)]
+    fn freed(&self, group: &ChunkGroup) -> Self {
+        let mut placed = self.clone();
+        let anchors: Vec<usize> = (group.iter())
+            .flat_map(|&c| placed.state.incident(c))
+            .copied()
+            .filter(|&j| placed.structure.joints[j].b == Side::Ground)
+            .collect();
+        for j in anchors {
+            placed.state.cracked[j] = true;
+            placed.state.separated[j] = true;
+        }
+        placed.group(group)
+    }
+
     /// `kind` standing on `site`. A site that buries what level ground does shares the kind's
     /// structure and equilibrium; any other holds its own.
     fn sited(kind: &ConstructionKind, site: Site) -> Self {
@@ -625,8 +643,23 @@ impl Live {
         *self = Self::from_shared(self.structure.clone(), self.swapped.len());
     }
 
-    /// State for one owned group, retaining the data and wear it had before separation.
+    /// State for one owned group, retaining the data and wear it had before separation. The group
+    /// leaves loose: no member buried and every ground joint of a member separated. The laws a
+    /// moving group runs rely on it: their support check ([`fracture::loose_groups`]) floods from
+    /// what the ground holds, so a held member would keep every chunk joined to it out of the
+    /// groups the moving arm of [`evaluate_owner`] splits it into.
     fn group(&self, group: &ChunkGroup) -> Self {
+        for &c in group {
+            let anchor = (self.state.incident(c).iter())
+                .find(|&&j| self.structure.joints[j].b == Side::Ground && !self.state.separated[j]);
+            assert!(
+                !self.structure.chunks[c].buried && anchor.is_none(),
+                "chunk {c} leaves held by the ground (buried: {}, closed anchor: {anchor:?}): the \
+                 laws free no buried chunk, and the support check and the contact cut separate \
+                 every ground joint of what they free",
+                self.structure.chunks[c].buried
+            );
+        }
         let mut child = Self {
             structure: self.structure.clone(),
             state: self.state.clone(),
@@ -1503,6 +1536,21 @@ fn evaluate_owner(
         .chain(blast)
         .collect();
     let changes = run_laws(&kind.layout.element_of, live, &loads, holes, spin, step);
+    if let Some(owned) = moving {
+        let mut carried: Vec<usize> = (changes.groups.iter())
+            .flat_map(|(group, _)| group.iter().copied())
+            .collect();
+        carried.sort_unstable();
+        let left =
+            (owned.iter().map(|&c| usize::from(c))).filter(|&c| live.state.fate[c] != Fate::Dust);
+        assert!(
+            carried.iter().copied().eq(left),
+            "moving group {root:?} of construction {construction} owns {owned:?} and its groups \
+             carry {carried:?} of what the tick's strikes left: a split moves matter and never \
+             drops it, and the support check of a group that left loose (`Live::group`) puts each \
+             standing chunk in one group"
+        );
+    }
     // A carrier which did not split releases no new fragment.
     let unchanged = moving.is_some_and(|owned| {
         changes.groups.len() == 1
@@ -2705,7 +2753,7 @@ fn spawn_piece(
     launch: Launch,
 ) {
     let group = ChunkGroup::new(group.to_vec());
-    let live = Live::new(kind).group(&group);
+    let live = Live::new(kind).freed(&group);
     spawn_group(
         commands,
         Departure {

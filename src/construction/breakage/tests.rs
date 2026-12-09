@@ -3975,7 +3975,7 @@ fn split_preparation_keeps_child_order_and_state_across_workers() {
     let split = PendingSplit {
         children: groups
             .iter()
-            .map(|group| (group.clone(), breakage.live.group(group)))
+            .map(|group| (group.clone(), breakage.live.freed(group)))
             .collect(),
         tick: 11,
     };
@@ -4015,6 +4015,67 @@ fn split_preparation_keeps_child_order_and_state_across_workers() {
             .collect::<Vec<_>>()
     };
     assert_eq!(run(1), run(2));
+}
+
+/// The game's environment destruction: a moving group's support check floods from what the
+/// ground holds, so a group that left held would keep the matter joined to its held member out of
+/// every group its split carries. Its one constructor, `Live::group`, refuses a member on a closed
+/// ground joint or buried. Fixture: the column, whose base chunk is anchored; then the column sunk
+/// a metre, its base chunk buried and its anchor parted. Mutant: either half of the check
+/// removed, the group built and later retired with no child carrying that matter.
+#[test]
+fn a_group_the_ground_holds_cannot_leave() {
+    let refusal = |live: &Live| {
+        let group = ChunkGroup::new(vec![0, 1]);
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| live.group(&group)))
+            .err()
+            .expect("the constructor refuses a group the ground holds");
+        *payload.downcast::<String>().expect("an assert's message")
+    };
+    let anchored = Live::new(&column_construction());
+    assert!(
+        !anchored.structure.chunks[0].buried,
+        "level ground buries no cube"
+    );
+    assert!(refusal(&anchored).starts_with("chunk 0 leaves held by the ground"));
+    let mut sunk = Live::new(&crate::construction::tests::column_construction_from(-1.0));
+    assert!(
+        sunk.structure.chunks[0].buried,
+        "the ground covers the base cube's centroid"
+    );
+    for (j, joint) in sunk.structure.joints.iter().enumerate() {
+        sunk.state.separated[j] |= joint.b == Side::Ground;
+    }
+    assert!(refusal(&sunk).starts_with("chunk 0 leaves held by the ground"));
+}
+
+/// The game's environment destruction: a moving group's split carries every chunk the tick's
+/// strikes left it, each once, because the parent retires as its children spawn: a chunk no child
+/// carries leaves the server with no event a replica reads. The state that drops one is the one
+/// `Live::group` refuses ([`a_group_the_ground_holds_cannot_leave`]), so the fixture writes it past
+/// the constructor: the column freed whole, then its base chunk buried, which holds the column, so
+/// the support check finds no group. Mutant: the reader's assert removed, the piece retired with
+/// no child.
+#[test]
+#[should_panic(expected = "a split moves matter and never drops it")]
+fn a_split_carries_every_standing_chunk() {
+    let mut breakage = Breakage::new(column_construction(), 0);
+    breakage.live = breakage.live.freed(&ChunkGroup::new(vec![0, 1, 2]));
+    breakage.live.structure = Arc::new(breakage.live.structure.buried(&[true, false, false]));
+    evaluate_owner(
+        Entity::PLACEHOLDER,
+        &mut breakage,
+        Some(&[0, 1, 2]),
+        Transform::IDENTITY,
+        OwnerInputs {
+            pool: &bevy::tasks::TaskPool::new(),
+            reusable: &ReusableColliders::Standing(BTreeMap::new()),
+            taken: &Taken::default(),
+            spin: Vec3::ZERO,
+            tick: 1,
+            step: STEP,
+        },
+    );
 }
 
 /// Replicas rely on append-only records within one generation; silently resetting colliders
