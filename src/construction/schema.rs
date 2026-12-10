@@ -11,10 +11,11 @@
 //! # Elements, chunks, joints, anchors
 //!
 //! - An [`Element`] is a construction's piece (a pier, a sill, a lintel, a gable, a wall plate, a
-//!   roof plane, a tree's trunk): a convex solid, the hull of its corners. Intact, each is one
-//!   convex collider; elements tile the construction and never overlap.
+//!   roof plane, a tree's trunk): a convex solid, the hull of its corners, laid along its run.
+//!   Intact, each is one convex collider; elements tile the construction and never overlap.
 //! - A [`Chunk`] is the fracture bake's piece: a convex hull inside one element. An element's
-//!   chunks are a contiguous run of [`ConstructionAsset::chunks`] ([`Element::chunks`]) and tile it.
+//!   chunks are a contiguous range of [`ConstructionAsset::chunks`] ([`Element::chunks`]) and tile
+//!   it.
 //! - A component is a part the generator builds as one (a brick wall, a wall plate, a roof plane):
 //!   each element names its own ([`Element::component`]).
 //! - A [`Joint`] is a contact face between two chunks: its area, centroid and the normal from the
@@ -28,17 +29,17 @@
 //! The simulation reads chunks and joints only; it never reads how the bake chose the cuts.
 //!
 //! [`ConstructionAsset::check`] is the format's contract: every coordinate finite, every index in
-//! range, every element's hull of four corners or more, every element's chunk run contiguous and
-//! covering, every joint and anchor of positive area, every joint normal unit, every attachment
-//! kind named once, every anchor on the foundation plane. The game refuses a file that breaks it,
-//! one whose element or chunk hull bounds no solid, and one naming a material or an attachment kind
-//! its registries do not hold (ADR-0011).
+//! range, every element's hull of four corners or more and its run unit, every element's chunk
+//! range contiguous and covering, every joint and anchor of positive area, every joint normal unit,
+//! every attachment kind named once, every anchor on the foundation plane. The game refuses a file
+//! that breaks it, one whose element or chunk hull bounds no solid, and one naming a material or an
+//! attachment kind its registries do not hold (ADR-0011).
 
 use bevy::math::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// The format revision this build reads and writes. A file of another revision is refused.
-pub const FORMAT: u32 = 8;
+pub const FORMAT: u32 = 9;
 
 /// How far a vertex, a centroid or a plane may sit from where the contract places it, metres:
 /// the f32 rounding of a construction-sized coordinate, many times over, and far below any modelled
@@ -104,6 +105,10 @@ pub struct Element {
     pub surface_frame: SurfaceFrame,
     /// The convex hull's corners, construction frame.
     pub hull: Vec<[f32; 3]>,
+    /// The level way it is laid, in plan `(x, z)`, unit: a wall's length, a board's, beam's or
+    /// rafter's seen from above. Its generator states it; its hull's shape never decides it (a pier
+    /// narrower than its wall is thick still runs along the wall).
+    pub run: [f32; 2],
     /// This element's chunks: `chunks[first..end]` of [`ConstructionAsset::chunks`].
     pub chunks: [u32; 2],
 }
@@ -112,6 +117,11 @@ impl Element {
     /// The hull's corners, construction frame.
     pub fn points(&self) -> Vec<Vec3> {
         self.hull.iter().map(|p| Vec3::from_array(*p)).collect()
+    }
+
+    /// [`Self::run`] in the construction frame: level, unit.
+    pub fn run(&self) -> Vec3 {
+        Vec3::new(self.run[0], 0.0, self.run[1])
     }
 }
 
@@ -252,16 +262,24 @@ impl ConstructionAsset {
                     element.hull.len()
                 ));
             }
+            if !finite(&element.run) || !unit(element.run()) {
+                return Err(format!(
+                    "element {name}'s run {:?} is no unit direction in plan; author its generator's \
+                     run and rebake the construction",
+                    element.run
+                ));
+            }
             let [first, end] = element.chunks;
             if first != next || end <= first || end as usize > self.chunks.len() {
                 return Err(format!(
-                    "element {name}'s chunks {first}..{end} do not continue the run at {next}"
+                    "element {name}'s chunks {first}..{end} do not continue the chunk range at \
+                     {next}"
                 ));
             }
             for chunk in &self.chunks[first as usize..end as usize] {
                 if usize::from(chunk.element) != index || chunk.material != element.material {
                     return Err(format!(
-                        "a chunk in element {name}'s run names element {} material {}",
+                        "a chunk in element {name}'s range names element {} material {}",
                         chunk.element, chunk.material
                     ));
                 }
@@ -270,7 +288,7 @@ impl ConstructionAsset {
         }
         if next as usize != self.chunks.len() {
             return Err(format!(
-                "the elements' runs cover {next} of {} chunks",
+                "the elements' ranges cover {next} of {} chunks",
                 self.chunks.len()
             ));
         }

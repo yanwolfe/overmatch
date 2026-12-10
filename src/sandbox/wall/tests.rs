@@ -19,9 +19,6 @@ const FIXTURE_BLAST: Blast = Blast {
     products: FIT_ONLY_PRODUCTS,
 };
 
-/// Support follows cohesive or closed-contact paths to an anchor. Separating every joint
-/// across a region's boundary frees that region as one group; separating every anchor frees
-/// the whole wall. The sandbox and replica departure derivations rely on this integer graph.
 /// A DEPOSIT'S OWN CRACKS ARE COUNTED, NOT INFERRED: a structural failure that separates a joint
 /// an earlier tick cracked brings no crack this tick, so the inspector's local count is the cracks
 /// no failure made, never cracks less failures. A mutant subtracting underflows (a panic with
@@ -56,6 +53,9 @@ fn a_separation_of_an_earlier_crack_counts_no_local_crack() {
     assert_eq!(super::local_cracks(&events, &failures, structure), 1);
 }
 
+/// Support follows cohesive or closed-contact paths to an anchor. Separating every joint
+/// across a region's boundary frees that region as one group; separating every anchor frees
+/// the whole wall. The sandbox and replica departure derivations rely on this integer graph.
 #[test]
 fn a_group_with_no_intact_path_to_the_ground_falls_as_one() {
     let layout = layout();
@@ -66,11 +66,33 @@ fn a_group_with_no_intact_path_to_the_ground_falls_as_one() {
         "an intact wall stands"
     );
 
+    // Fixture: the chunks over the wall's top fifth joined to its highest chunk through them, a
+    // region of one piece however the cut runs.
     let top = layout.min.y + 0.8 * layout.size.y;
-    let region: Vec<usize> = (0..structure.chunks.len())
-        .filter(|&i| structure.chunks[i].centroid.y > top)
-        .collect();
-    assert!(!region.is_empty());
+    let height = |i: usize| structure.chunks[i].centroid.y;
+    let highest = (0..structure.chunks.len())
+        .max_by(|&a, &b| height(a).total_cmp(&height(b)))
+        .expect("the wall has chunks");
+    let mut region = vec![highest];
+    let mut next = 0;
+    while let Some(&c) = region.get(next) {
+        for &j in state.incident(c) {
+            let joint = &structure.joints[j];
+            let other = if joint.a == c {
+                joint.b
+            } else {
+                Side::Chunk(joint.a)
+            };
+            if let Side::Chunk(o) = other
+                && height(o) > top
+                && !region.contains(&o)
+            {
+                region.push(o);
+            }
+        }
+        next += 1;
+    }
+    region.sort_unstable();
     let mut state = State::new(structure);
     for (j, joint) in structure.joints.iter().enumerate() {
         let inside = |side: Side| match side {

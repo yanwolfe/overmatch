@@ -8,10 +8,9 @@ Wall(
         "leaf": (
             material: "Brick",
             surface_frame: Upright,
-            cut: Planar((
-                pitch_m: (0.21, Resolution("the village house's wall cell, so a pass through this wall reads against a pass through that house")),
-                keep_share: (0.82, Taste("masonry break look, the village house's")),
-            )),
+            // The buildings' cut, so a pass through this wall reads against a pass through a
+            // building.
+            cut: Building(Planar(keep_share: (0.82, Taste("masonry break look, the village house's")))),
         ),
     },
     runs: [

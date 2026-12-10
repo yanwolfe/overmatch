@@ -468,6 +468,7 @@ pub(crate) mod tests {
                 material: 0,
                 surface_frame: schema::SurfaceFrame::Upright,
                 hull: hull(low, low + size),
+                run: [1.0, 0.0],
                 chunks: [0, (nx * ny * nz) as u32],
             }],
             chunks,
@@ -559,6 +560,7 @@ pub(crate) mod tests {
                 material: 0,
                 surface_frame: schema::SurfaceFrame::Upright,
                 hull: hull(base, base + 3.0),
+                run: [1.0, 0.0],
                 chunks: [0, 3],
             }],
             chunks: (0..3)
@@ -663,19 +665,29 @@ pub(crate) mod tests {
         }
     }
 
-    /// The shipped house with its material table's `from` entry named `to`, resolved through the
-    /// loader: a fixture for a substance no shipped asset places.
-    pub(crate) fn shipped_house_of(from: &str, to: &str) -> Result<ConstructionKind, String> {
+    /// The shipped house's text after `edit`, resolved through the loader: a fixture for what no
+    /// shipped asset holds.
+    pub(crate) fn shipped_house_with(
+        edit: impl FnOnce(String) -> String,
+    ) -> Result<ConstructionKind, String> {
         let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");
         let text = std::fs::read_to_string(path).expect("the shipped house's file");
-        let (head, table) = text.split_once("materials: [").expect("a material table");
-        let table = table.replacen(&format!("\"{from}\""), &format!("\"{to}\""), 1);
         ConstructionKind::resolve(
             "house_1",
-            &format!("{head}materials: [{table}"),
+            &edit(text),
             SubstanceRegistry::shipped_static(),
             Attachments::shipped_static(),
         )
+    }
+
+    /// The shipped house with its material table's `from` entry named `to`
+    /// ([`shipped_house_with`]): a fixture for a substance no shipped asset places.
+    pub(crate) fn shipped_house_of(from: &str, to: &str) -> Result<ConstructionKind, String> {
+        shipped_house_with(|text| {
+            let (head, table) = text.split_once("materials: [").expect("a material table");
+            let table = table.replacen(&format!("\"{from}\""), &format!("\"{to}\""), 1);
+            format!("{head}materials: [{table}")
+        })
     }
 
     /// AN ELEMENT THAT NEVER BREAKS HAS A FACE: a substance with no bulk law states a metal's
@@ -723,9 +735,8 @@ pub(crate) mod tests {
     /// THE INTACT BODY IS ITS ELEMENTS (the game's environment destruction model): one static root
     /// and, under it, one convex collider per element on the layers rounds and hulls read, each a
     /// ballistic volume of its element's own substance from the shipped registry, and no chunk is
-    /// a collider. A spawn that built a collider per chunk (1163 per house, MEASURED for
-    /// `house_1`), dropped the armour layer (rounds would fly through walls) or wore one
-    /// substance for the whole house (a brick roof) fails here.
+    /// a collider. A spawn that built a collider per chunk, dropped the armour layer (rounds would
+    /// fly through walls) or wore one substance for the whole house (a brick roof) fails here.
     #[test]
     fn a_house_spawns_one_ballistic_collider_per_element() {
         let kind = shipped_house();
@@ -920,7 +931,7 @@ pub(crate) mod tests {
             asset
                 .check()
                 .unwrap_err()
-                .contains("do not continue the run")
+                .contains("do not continue the chunk range")
         );
         let asset = ConstructionAsset::from_ron(&text).unwrap();
         let attached = |bond: schema::Bond| matches!(bond, schema::Bond::Attached(_));
@@ -981,8 +992,9 @@ pub(crate) mod tests {
 
     /// A NON-FINITE OR MALFORMED GEOMETRIC FACT DOES NOT LOAD: NaN passes every `>` and `<`
     /// comparison the contract once made, so a NaN element or chunk hull corner, joint normal or
-    /// anchor centroid, or an element hull of three corners, would reach the colliders, faces and
-    /// laws that read them. Each is refused naming its element, chunk, joint or anchor.
+    /// anchor centroid, an element hull of three corners, or an element run that is NaN or no unit
+    /// direction, would reach the colliders, faces and laws that read them. Each is refused naming
+    /// its element, chunk, joint or anchor.
     #[test]
     fn a_non_finite_or_malformed_geometric_fact_is_refused() {
         let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");
@@ -997,6 +1009,8 @@ pub(crate) mod tests {
         refused(&|a| a.foundation_y_m = f32::NAN, "foundation_y_m");
         refused(&|a| a.elements[0].hull[0][0] = f32::NAN, "hull");
         refused(&|a| a.elements[0].hull.truncate(3), "four");
+        refused(&|a| a.elements[0].run = [f32::NAN, 0.0], "run");
+        refused(&|a| a.elements[0].run = [0.6, 0.6], "run");
         refused(&|a| a.chunks[0].hull[0][1] = f32::NAN, "hull or centroid");
         refused(
             &|a| a.joints[0].normal = [f32::NAN; 3],

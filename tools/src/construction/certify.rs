@@ -256,6 +256,7 @@ mod tests {
                 component: "cube".into(),
                 material: "Brick".into(),
                 surface_frame: SurfaceFrame::Upright,
+                run: glam::DVec2::X,
                 solid,
                 pattern: Pattern::Whole,
             }],

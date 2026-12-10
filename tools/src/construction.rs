@@ -135,6 +135,7 @@ fn assemble(
             material,
             surface_frame: piece.surface_frame,
             hull: hull(&piece.solid),
+            run: [canon(piece.run.x), canon(piece.run.y)],
             chunks: [
                 first,
                 u32::try_from(solids.len()).expect("chunk count fits u32"),
@@ -280,7 +281,7 @@ pub fn admitted(asset: &ConstructionAsset, spec: &str) -> Result<String, String>
 /// Resolution: the most bytes a baked construction's text may hold, the orchestrator's standing
 /// repository rule that no file over 1 MB is committed outside LFS (a rule of practice, written
 /// nowhere else in the repository), read here as 10⁶ bytes. The text grows with the chunk and joint
-/// counts, so this is the one budget a spec's cut sizes answer to.
+/// counts, so this is the one budget the cut sizes answer to.
 pub const BAKED_BYTES_MAX: usize = 1_000_000;
 
 /// `text`, the admitted bake of `spec`, refused when it is over [`BAKED_BYTES_MAX`].
@@ -290,7 +291,8 @@ fn within_budget(spec: &str, text: &str) -> Result<(), String> {
     }
     Err(format!(
         "{spec}: its bake is {} bytes, over the {BAKED_BYTES_MAX} a construction file may hold; \
-         coarsen a cut (`pitch_m`, `size_m`)",
+         coarsen a cut (a spec's own `pitch_m` or `size_m`, or the buildings' \
+         `spec::BUILDING_PITCH_M` and `spec::BUILDING_CELL_M`)",
         text.len()
     ))
 }

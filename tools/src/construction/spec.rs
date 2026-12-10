@@ -9,16 +9,16 @@
 //!   outright, so a new object needs data, not a generator.
 //!
 //! Either way each piece names its material (a key of `assets/materials/materials.ron`), its
-//! surface frame, its component and its cut [`Pattern`], and the joins name the attachment kind
-//! between components (`assets/materials/attachments.ron`). The bake infers none of these from
-//! another.
+//! surface frame, its run, its component and its cut [`Pattern`], and the joins name the
+//! attachment kind between components (`assets/materials/attachments.ron`). The bake infers none
+//! of these from another.
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use overmatch::construction::attachments::Attachments;
-use overmatch::construction::schema::SurfaceFrame;
+use overmatch::construction::schema::{PLANE_TOLERANCE_M, SurfaceFrame};
 use serde::Deserialize;
 
-use super::fracture::{Pattern, PlanarRule};
+use super::fracture::{Cells, Pattern, Planar, PlanarRule};
 use super::geom::Polyhedron;
 
 /// A cut parameter and its job, authored `(value, Taste("…"))` or `(value, Resolution("…"))`: how
@@ -113,6 +113,9 @@ pub struct Piece {
     /// A key of `assets/materials/materials.ron`.
     pub material: String,
     pub surface_frame: SurfaceFrame,
+    /// The level way it is laid, in plan `(x, z)`, unit
+    /// ([`overmatch::construction::schema::Element::run`]).
+    pub run: DVec2,
     pub solid: Polyhedron,
     pub pattern: Pattern,
 }
@@ -202,6 +205,8 @@ pub struct PieceSpec {
     pub component: String,
     pub material: String,
     pub surface_frame: SurfaceFrame,
+    /// In plan `(x, z)`, unit ([`Piece::run`]).
+    pub run: DVec2,
     /// Construction frame, m.
     pub corners: Vec<DVec3>,
     /// Corner indices, counter-clockwise seen from outside; together a closed convex solid.
@@ -219,8 +224,9 @@ impl ConstructionSpec {
 
     /// The construction its pieces state, refusing a piece whose name repeats, whose index leaves
     /// its corners, whose solid is no closed convex cell at `tolerance` m ([`Polyhedron::certify`]),
-    /// whose frame or pattern is unusable, overlapping interiors (at the clip's weld resolution),
-    /// and an attachment kind the shared list does not hold. Shared boundaries are allowed.
+    /// whose frame, run or pattern is unusable, overlapping interiors (at the clip's weld
+    /// resolution), and an attachment kind the shared list does not hold. Shared boundaries are
+    /// allowed.
     pub fn resolve(self) -> Result<Construction, String> {
         check_holds(&self.foundation_attachment, &self.joins)?;
         if !self.foundation_y_m.is_finite() {
@@ -239,6 +245,14 @@ impl ConstructionSpec {
                 return Err(format!("{what}.part: author a non-blank part name"));
             }
             check_frame(&what, piece.surface_frame)?;
+            // The game's load gate holds every unit direction to the format's tolerance.
+            if !(piece.run.is_finite()
+                && (piece.run.length() - 1.0).abs() <= f64::from(PLANE_TOLERANCE_M))
+            {
+                return Err(format!(
+                    "{what}.run: author a unit direction in plan, (x, z)"
+                ));
+            }
             piece
                 .pattern
                 .check()
@@ -261,6 +275,7 @@ impl ConstructionSpec {
                 component: piece.component,
                 material: piece.material,
                 surface_frame: piece.surface_frame,
+                run: piece.run,
                 solid,
                 pattern: piece.pattern,
             });
@@ -326,7 +341,7 @@ pub struct CrossWall {
 pub struct RoofFrame {
     /// A key of `assets/materials/materials.ron`.
     pub material: String,
-    pub cut: PartCut,
+    pub cut: BuildingCut,
     pub rafter_width_m: f64,
     /// Across the slope.
     pub rafter_depth_m: f64,
@@ -345,20 +360,83 @@ pub struct RoofFrame {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Parts {
-    pub walls: Part,
-    pub plates: Part,
-    pub roof: Part,
+    pub walls: Part<BuildingCut>,
+    pub plates: Part<BuildingCut>,
+    pub roof: Part<BuildingCut>,
 }
 
-/// One part's data, a house's or a wall's.
+/// One part's data: a house's, cut at the buildings' cell ([`BuildingCut`]), or a wall's
+/// ([`WallCut`]).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Part {
+pub struct Part<Cut> {
     /// A key of `assets/materials/materials.ron`.
     pub material: String,
     /// Authored mapping and grain, in the construction frame.
     pub surface_frame: SurfaceFrame,
-    pub cut: PartCut,
+    pub cut: Cut,
+}
+
+/// Resolution: the pitch, m, every building is cut at where its masonry is cut `Planar`. One for
+/// every building, for two reasons that are the game's and no building's: the lightest piece the
+/// solver carries a push through, and the server's cost per collapse. On the village house
+/// (`house_1`), 0.8 m against 0.5 m, MEASURED: one ram from the map's spawn ran the server tick at
+/// 3.3 ms against 5.5 ms mean over the 6.3 s after impact (local, indicative), and a hull driven
+/// over its settled heap rose 0.139 m against 0.200 m (twelve starts each)
+/// (`.agents/scratch/coarse-chunks-look-2026-12-07.md`); on the wall-release build, no piece over
+/// kill line 1's speed against one at 0.5 m, and no near-stall face-on
+/// (`.agents/scratch/wall-release-build-2026-12-10.md`, "Kill line 1 restated, and the coarse
+/// bakes").
+pub const BUILDING_PITCH_M: f64 = 0.8;
+
+/// Resolution: the size across the grain, m, every building is cut at where its timber is cut in
+/// `Cells`, for [`BUILDING_PITCH_M`]'s reasons and in proportion to it: the timber's cell to the
+/// masonry's as the village house was first authored, a hand-and-a-half beam cell (0.15 m) to a
+/// seven-brick wall cell (0.21 m): 0.15 × 0.8 / 0.21 to the millimetre (DERIVED).
+pub const BUILDING_CELL_M: f64 = 0.571;
+
+/// A part's cut at the buildings' cell ([`BUILDING_PITCH_M`], [`BUILDING_CELL_M`]): its pattern
+/// and its look. A building states only how its break looks.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum BuildingCut {
+    Whole,
+    Planar { keep_share: Choice<f64> },
+    Cells { stretch: Choice<f64> },
+}
+
+impl From<&BuildingCut> for PartCut {
+    fn from(cut: &BuildingCut) -> Self {
+        let cell = |m| Choice(m, Job::Resolution("the buildings' cell".to_owned()));
+        match cut {
+            BuildingCut::Whole => Self::Whole,
+            BuildingCut::Planar { keep_share } => Self::Planar(PlanarRule {
+                pitch_m: cell(BUILDING_PITCH_M),
+                keep_share: keep_share.clone(),
+            }),
+            BuildingCut::Cells { stretch } => Self::Cells(Cells {
+                size_m: cell(BUILDING_CELL_M),
+                stretch: stretch.clone(),
+            }),
+        }
+    }
+}
+
+/// A wall part's cut: the buildings' own, so a pass through the wall reads against a pass through
+/// a building, or a cell of its own (a cut-independence arm, a member's own section).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub enum WallCut {
+    Building(BuildingCut),
+    Own(PartCut),
+}
+
+impl From<&WallCut> for PartCut {
+    fn from(cut: &WallCut) -> Self {
+        match cut {
+            WallCut::Building(cut) => cut.into(),
+            WallCut::Own(cut) => cut.clone(),
+        }
+    }
 }
 
 /// A generated part's cut: a [`Pattern`] whose frame the generator supplies.
@@ -367,7 +445,7 @@ pub enum PartCut {
     Whole,
     /// Cells through the element's depth, the wall's thickness.
     Planar(PlanarRule),
-    Cells(super::fracture::Cells),
+    Cells(Cells),
 }
 
 impl PartCut {
@@ -376,6 +454,15 @@ impl PartCut {
             Self::Whole => Ok(()),
             Self::Planar(rule) => rule.check(),
             Self::Cells(cells) => cells.check(),
+        }
+    }
+
+    /// The cutter's pattern of this cut, a planar one running through `depth`.
+    pub(super) fn pattern(self, depth: DVec3) -> Pattern {
+        match self {
+            Self::Whole => Pattern::Whole,
+            Self::Planar(rule) => Pattern::Planar(Planar { depth, rule }),
+            Self::Cells(cells) => Pattern::Cells(cells),
         }
     }
 }
@@ -414,7 +501,7 @@ impl House {
             ("parts.roof", &self.parts.roof),
         ] {
             check_frame(name, part.surface_frame)?;
-            (part.cut.check()).map_err(|err| format!("{name}.cut: {err}"))?;
+            (PartCut::from(&part.cut).check()).map_err(|err| format!("{name}.cut: {err}"))?;
         }
         let positive = |v: f64| v.is_finite() && v > 0.0;
         for (name, value) in [
@@ -513,8 +600,7 @@ impl House {
     /// gable-carrying wall must hold its rafter within its thickness, and the ridge beam's seat
     /// must lie in each gable, above the roof's underside at the long walls' inner faces.
     fn check_frame_members(&self, frame: &RoofFrame) -> Result<(), String> {
-        frame
-            .cut
+        PartCut::from(&frame.cut)
             .check()
             .map_err(|err| format!("roof_frame.cut: {err}"))?;
         for (name, value) in [

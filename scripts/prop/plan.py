@@ -238,6 +238,7 @@ def construction_ron(stem: str, trunk: dict, ring_rows: List[tuple], header: str
         "    pieces: [",
     ]
     corners, faces = solid(ring_rows)
+    # A standing trunk is laid no level way; its run is the one a level face's surface takes, `+X`.
     lines += [
         "        (",
         '            name: "trunk",',
@@ -245,6 +246,7 @@ def construction_ron(stem: str, trunk: dict, ring_rows: List[tuple], header: str
         '            component: "trunk",',
         "            material: {},".format(_ron_string(trunk["material"])),
         "            surface_frame: Grain((0.0, 1.0, 0.0)),",
+        "            run: (1.0, 0.0),",
         "            corners: [",
     ]
     lines += ["                ({}, {}, {}),".format(*(_num(c) for c in corner))

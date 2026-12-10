@@ -3582,8 +3582,10 @@ mod reverse_throw {
 }
 
 /// The game's environment destruction model: the shipped simulation must activate every map
-/// construction through the common spawn, with complete state before any contact or view load.
-/// Every placed construction contributes its declared roots and intact element colliders.
+/// construction through the common spawn, with complete state before any contact or view load:
+/// full pools, every chunk standing, and parted only the joints its site's cut parts
+/// ([`crate::construction::fracture::Structure::born_parted`]). Every placed construction
+/// contributes its declared roots and intact element colliders.
 #[test]
 fn shipped_map_constructions_use_complete_common_spawn_state() {
     use crate::construction::{Body, Element, breakage::Breakage};
@@ -3623,10 +3625,7 @@ fn shipped_map_constructions_use_complete_common_spawn_state() {
             body.live.state.fate,
             vec![crate::construction::fracture::Fate::Standing; body.live.structure.chunks.len()]
         );
-        assert_eq!(
-            body.live.state.cracked,
-            vec![false; body.live.structure.joints.len()]
-        );
+        assert_eq!(body.live.state.cracked, body.live.structure.born_parted());
         assert_eq!(
             body.live.swapped,
             vec![false; body.kind.asset.elements.len()]

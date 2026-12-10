@@ -795,6 +795,29 @@ mod tests {
         ElementLook::of(&kind.asset, usize::from(kind.layout.element_of[c])).relief
     }
 
+    /// The shipped brick wall cut finest, finer than the buildings' cell: chunks small beside
+    /// their element, so the hull planes leave a break's relief free to fold their faces.
+    fn fine_wall() -> std::sync::Arc<ConstructionKind> {
+        let id = "wall_brick_fine";
+        crate::construction::ConstructionLibrary::load(&crate::map::tests::shipped_assets(), [id])
+            .get(id)
+            .expect("the shipped fine wall")
+            .clone()
+    }
+
+    /// `kind`'s relieved chunks and their mean cell width, m: the cube root of their mean volume.
+    fn relieved_cell(kind: &ConstructionKind) -> (Vec<usize>, f32) {
+        let relieved: Vec<usize> = (0..kind.layout.blocks.len())
+            .filter(|&c| relief_of(kind, c).is_some())
+            .collect();
+        let volume: f32 = relieved
+            .iter()
+            .map(|&c| kind.structure.chunks[c].volume)
+            .sum();
+        let cell = (volume / relieved.len() as f32).cbrt();
+        (relieved, cell)
+    }
+
     /// The chunks across `c`'s faces.
     fn neighbours(kind: &ConstructionKind, c: usize) -> impl Iterator<Item = usize> + '_ {
         kind.dressing.across[c]
@@ -1101,24 +1124,17 @@ mod tests {
 
     /// NO BREAK BRINGS A FACE THE LOAD GATE PASSES NEAR FOLDING: under a fixture relief stated in
     /// the bake's own mean cell width, steep enough that the gate holds some faces, each relieved
-    /// chunk of the shipped house is drawn beside each of its own edges broken alone; every face
-    /// the gate passes ([`Relief::face_may_fold`]), hull or cut, draws an outline clear of folding
-    /// ([`unfolded`]) that clips. Some such faces draw moved points, and some face the gate holds
-    /// is not drawn clear. The margin makes it one verdict on every platform: the gate's own
-    /// allowance ([`ROUNDING_ULPS`]) covers how far their rounding parts two draws. The draw's
+    /// chunk of the fine wall ([`fine_wall`]) is drawn beside each of its own edges broken alone;
+    /// every face the gate passes ([`Relief::face_may_fold`]), hull or cut, draws an outline clear
+    /// of folding ([`unfolded`]) that clips. Some such faces draw moved points, and some face the
+    /// gate holds is not drawn clear. The margin makes it one verdict on every platform: the gate's
+    /// own allowance ([`ROUNDING_ULPS`]) covers how far their rounding parts two draws. The draw's
     /// never-fold panic relies on it for every face any break draws. A gate over a face's law
     /// corners alone, blind to the chords the draw joins its edge points by, fails here.
     #[test]
     fn no_break_brings_a_face_the_load_gate_passes_near_folding() {
-        let kind = shipped_house();
-        let relieved: Vec<usize> = (0..kind.layout.blocks.len())
-            .filter(|&c| relief_of(&kind, c).is_some())
-            .collect();
-        let volume: f32 = relieved
-            .iter()
-            .map(|&c| kind.structure.chunks[c].volume)
-            .sum();
-        let cell = (volume / relieved.len() as f32).cbrt();
+        let kind = fine_wall();
+        let (relieved, cell) = relieved_cell(&kind);
         let steep = Relief {
             amplitude_m: Sourced(0.26 * cell),
             wavelength_m: Sourced(0.37 * cell),
@@ -1157,21 +1173,27 @@ mod tests {
         }
         assert!(
             moved > 0 && near > 0,
-            "the steep relief moves faces the gate passes and brings faces it holds near folding"
+            "the steep relief moves faces the gate passes ({moved} drawn) and brings faces it \
+             holds near folding ({near} drawn)"
         );
     }
 
-    /// A RELIEF THAT COULD FOLD A FACE IS REFUSED AT LOAD: the shipped house at a tenth of its
-    /// size (fixture), its cells a few centimetres across, near the shipped relief's amplitude, is
-    /// refused by the loader ([`ConstructionKind::resolve`]) naming a chunk and the relief's
-    /// amplitude. The draw's never-fold panic relies on the loader sweeping every relieved chunk
-    /// ([`refuse_folds`]); a loader that skips the sweep fails here.
+    /// A RELIEF THAT COULD FOLD A FACE IS REFUSED AT LOAD: the fine wall ([`fine_wall`]) scaled
+    /// until its mean relieved cell is the shipped relief's amplitude across (fixture), a few
+    /// centimetres, is refused by the loader ([`ConstructionKind::resolve`]) naming a chunk and the
+    /// relief's amplitude. The draw's never-fold panic relies on the loader sweeping every relieved
+    /// chunk ([`refuse_folds`]); a loader that skips the sweep fails here.
     #[test]
     fn a_relief_that_could_fold_a_face_is_refused_at_load() {
-        let house = shipped_house().asset.clone();
-        let err = crate::construction::tests::scaled(house, 0.1)
+        let wall = fine_wall();
+        let (relieved, cell) = relieved_cell(&wall);
+        let amplitude = relief_of(&wall, relieved[0])
+            .expect("a relieved chunk")
+            .amplitude_m
+            .0;
+        let err = crate::construction::tests::scaled(wall.asset.clone(), amplitude / cell)
             .map(drop)
-            .expect_err("the tenth-scale house's faces could fold under the shipped relief");
+            .expect_err("the scaled wall's faces could fold under the shipped relief");
         assert!(
             err.contains("chunk")
                 && err.contains("could fold")

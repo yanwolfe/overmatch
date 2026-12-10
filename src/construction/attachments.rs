@@ -511,6 +511,7 @@ mod tests {
             material: 0,
             surface_frame: SurfaceFrame::Upright,
             hull: cuboid([0.0, 2.0], [0.0, 2.0]),
+            run: [1.0, 0.0],
             chunks: [0, cuts.len() as u32],
         };
         let mut chunks = Vec::new();
