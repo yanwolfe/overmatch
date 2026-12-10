@@ -15,7 +15,7 @@
 
 use glam::{DVec2, DVec3};
 use overmatch::construction::attachments::Attachments;
-use overmatch::construction::schema::{PLANE_TOLERANCE_M, SurfaceFrame};
+use overmatch::construction::schema::{self, SurfaceFrame};
 use serde::Deserialize;
 
 use super::fracture::{Pattern, Planar, PlanarRule};
@@ -244,12 +244,13 @@ impl ConstructionSpec {
                 return Err(format!("{what}.part: author a non-blank part name"));
             }
             check_frame(&what, piece.surface_frame)?;
-            // The game's load gate holds every unit direction to the format's tolerance.
-            if !(piece.run.is_finite()
-                && (piece.run.length() - 1.0).abs() <= f64::from(PLANE_TOLERANCE_M))
-            {
+            // The run as the bake writes it, held to the game's load gate.
+            let written =
+                glam::Vec3::new(super::canon(piece.run.x), 0.0, super::canon(piece.run.y));
+            if !schema::is_unit(written) {
                 return Err(format!(
-                    "{what}.run: author a unit direction in plan, (x, z)"
+                    "{what}.run {}: author a unit direction in plan, (x, z)",
+                    piece.run
                 ));
             }
             piece

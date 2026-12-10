@@ -541,7 +541,7 @@ mod tests {
         }
         ConstructionAsset {
             id: "fixture".into(),
-            format: FORMAT,
+            format: Revision,
             foundation_y_m: 0.0,
             materials: vec!["Brick".into()],
             attachments: vec!["fixture".into()],

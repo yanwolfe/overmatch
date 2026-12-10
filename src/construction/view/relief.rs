@@ -562,9 +562,7 @@ pub(super) fn across(layout: &Layout) -> Result<Vec<Vec<Option<Vec<u16>>>>, Stri
             let face = (0..planes.len())
                 .filter(|&k| aligned(k) > ON_PLANE_MIN_COS && on(planes[k]))
                 .max_by(|&i, &j| aligned(i).total_cmp(&aligned(j)))
-                .ok_or_else(|| {
-                    format!("joint {j} lies on no face of its chunk {c}; re-bake the construction")
-                })?;
+                .ok_or_else(|| format!("joint {j} lies on no face of its chunk {c}"))?;
             across[c][face]
                 .as_mut()
                 .ok_or_else(|| {

@@ -188,8 +188,7 @@ impl ConstructionKind {
         if let Some(group) = fracture::loose_groups(&baked, &fracture::State::new(&baked)).first() {
             return Err(format!(
                 "chunk {} reaches no ground joint through `joints`: a site that bares it would \
-                 leave it loose; rebake so every chunk is joined to an anchor on the foundation \
-                 plane",
+                 leave it loose; join every chunk to an anchor on the foundation plane",
                 group[0]
             ));
         }
@@ -258,7 +257,12 @@ impl ConstructionLibrary {
                 panic!("construction: {} cannot be read: {err}", path.display())
             });
             let mut kind = ConstructionKind::resolve(id, &text, registry, attachments)
-                .unwrap_or_else(|err| panic!("construction: {}: {err}", path.display()));
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "construction: {}: {err}; rebake it (`bake-constructions`)",
+                        path.display()
+                    )
+                });
             let dressed = path.with_file_name(format!("{id}.dressing.ron"));
             let dressing = std::fs::read_to_string(&dressed).unwrap_or_else(|err| {
                 panic!("construction: {} cannot be read: {err}", dressed.display())
@@ -456,7 +460,7 @@ pub(crate) mod tests {
         joints.sort_by_key(|joint| (joint.a, joint.b));
         let asset = ConstructionAsset {
             id: "wall_fixture".into(),
-            format: schema::FORMAT,
+            format: schema::Revision,
             foundation_y_m: 0.0,
             materials: vec![material.into()],
             attachments: vec!["mortared".into()],
@@ -548,7 +552,7 @@ pub(crate) mod tests {
         };
         let asset = ConstructionAsset {
             id: "column_fixture".into(),
-            format: schema::FORMAT,
+            format: schema::Revision,
             foundation_y_m: base,
             materials: vec!["Brick".into()],
             attachments: vec![attachment.into()],
@@ -968,6 +972,42 @@ pub(crate) mod tests {
         let unknown = text.replacen("\"Brick\"", "\"Adobe\"", 1);
         let err = resolve("house_1", &unknown).unwrap_err();
         assert!(err.contains("Adobe"), "{err}");
+    }
+
+    /// A FILE OF ANOTHER REVISION IS REFUSED BY ITS REVISION, NAMING THE FIX: the shipped house
+    /// written back to format 8 (fixture data: that revision, and no element's run, which 9 added)
+    /// is refused at its revision rather than at the field it lacks, and the map's loader names the
+    /// bake that renews it. An operator relies on the message to tell a stale file from a broken
+    /// one. Mutants: a reader that checks the revision after the full parse, or a loader that drops
+    /// the fix.
+    #[test]
+    fn a_file_of_another_revision_is_refused_naming_the_fix() {
+        let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut stale = text.replacen(&format!("format: {},", schema::FORMAT), "format: 8,", 1);
+        while let Some(at) = stale.find(", run: (") {
+            let end = at + stale[at..].find(')').expect("a run closes") + 1;
+            stale.replace_range(at..end, "");
+        }
+        assert!(
+            stale.contains("format: 8,") && !stale.contains("run:"),
+            "a format 8 file"
+        );
+        let root = std::env::temp_dir().join(format!("overmatch-stale-{}", std::process::id()));
+        let dir = root.join(CONSTRUCTIONS_DIR).join("house_1");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("house_1.construction.ron"), &stale).unwrap();
+        let refused = std::panic::catch_unwind(|| ConstructionLibrary::load(&root, ["house_1"]));
+        std::fs::remove_dir_all(&root).unwrap();
+        let payload = refused.expect_err("a format 8 file is refused");
+        let message = payload
+            .downcast_ref::<String>()
+            .expect("a formatted refusal");
+        let fix = format!(
+            "format 8 where this build reads {}; rebake it (`bake-constructions`)",
+            schema::FORMAT
+        );
+        assert!(message.contains(&fix), "{message}");
     }
 
     /// A CHUNK NO JOINT PATH HOLDS TO THE GROUND DOES NOT LOAD: a site buries only what its ground

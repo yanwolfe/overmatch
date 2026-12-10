@@ -1711,7 +1711,7 @@ mod tests {
         ];
         let mut asset = ConstructionAsset {
             id: "opening_fixture".into(),
-            format: schema::FORMAT,
+            format: schema::Revision,
             foundation_y_m: 0.0,
             materials: vec!["Brick".into()],
             attachments: vec!["mortared".into()],

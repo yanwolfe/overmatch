@@ -1515,7 +1515,7 @@ fn shielding_cube() -> Arc<ConstructionKind> {
     let volume = 0.2_f32.powi(3);
     let asset = ConstructionAsset {
         id: "shielding_fixture".to_owned(),
-        format: schema::FORMAT,
+        format: schema::Revision,
         foundation_y_m: 0.0,
         materials: vec!["Brick".to_owned()],
         attachments: vec!["mortared".to_owned()],

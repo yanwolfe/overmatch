@@ -38,7 +38,7 @@
 use bevy::math::Vec3;
 use serde::{Deserialize, Serialize};
 
-/// The format revision this build reads and writes. A file of another revision is refused.
+/// The format revision this build reads and writes ([`Revision`]).
 pub const FORMAT: u32 = 9;
 
 /// How far a vertex, a centroid or a plane may sit from where the contract places it, metres:
@@ -46,14 +46,44 @@ pub const FORMAT: u32 = 9;
 /// feature (a brick course is 75 mm).
 pub const PLANE_TOLERANCE_M: f32 = 1.0e-4;
 
+/// How far a unit direction's length may sit from one (Resolution, dimensionless): ten times what
+/// the writer's rounding moves it, each component to 1e-6 and then to f32 (DERIVED: under 1e-6).
+pub const UNIT_TOLERANCE: f32 = 1.0e-5;
+
+/// Whether `axis` is a unit direction, to [`UNIT_TOLERANCE`]. A NaN or infinite component fails
+/// the comparison, so this alone refuses one.
+pub fn is_unit(axis: Vec3) -> bool {
+    (axis.length() - 1.0).abs() <= UNIT_TOLERANCE
+}
+
+/// A file's format revision, which holds only [`FORMAT`]: a file stating another is refused as
+/// it is read, naming both. The bake writes it second, after the id, so a stale file is refused
+/// here, before any field its revision lacks or adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Revision;
+
+impl Serialize for Revision {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(FORMAT)
+    }
+}
+
+impl<'de> Deserialize<'de> for Revision {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let format = u32::deserialize(deserializer)?;
+        (format == FORMAT).then_some(Self).ok_or_else(|| {
+            serde::de::Error::custom(format!("format {format} where this build reads {FORMAT}"))
+        })
+    }
+}
+
 /// One construction (module doc).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConstructionAsset {
     /// The asset id: the folder and the file stem.
     pub id: String,
-    /// [`FORMAT`].
-    pub format: u32,
+    pub format: Revision,
     /// The foundation plane's height in the construction frame, metres. Every anchor lies on it.
     pub foundation_y_m: f32,
     /// The substance keys (`assets/materials/materials.ron`) elements and chunks name, by index.
@@ -82,10 +112,7 @@ impl SurfaceFrame {
     pub fn is_valid(self) -> bool {
         match self {
             Self::Upright => true,
-            Self::Grain(axis) => {
-                let axis = Vec3::from_array(axis);
-                axis.is_finite() && (axis.length() - 1.0).abs() <= PLANE_TOLERANCE_M
-            }
+            Self::Grain(axis) => is_unit(Vec3::from_array(axis)),
         }
     }
 }
@@ -107,7 +134,8 @@ pub struct Element {
     pub hull: Vec<[f32; 3]>,
     /// The level way it is laid, in plan `(x, z)`, unit: a wall's length, a board's, beam's or
     /// rafter's seen from above. Its generator states it; its hull's shape never decides it (a pier
-    /// narrower than its wall is thick still runs along the wall).
+    /// narrower than its wall is thick still runs along the wall). A standing element laid no level
+    /// way states `+X` (fir_1's trunk).
     pub run: [f32; 2],
     /// This element's chunks: `chunks[first..end]` of [`ConstructionAsset::chunks`].
     pub chunks: [u32; 2],
@@ -193,15 +221,9 @@ impl ConstructionAsset {
 
     /// The format's contract (module doc). Names the first violation.
     pub fn check(&self) -> Result<(), String> {
-        if self.format != FORMAT {
-            return Err(format!(
-                "format {} where this build reads {FORMAT}",
-                self.format
-            ));
-        }
         if !self.foundation_y_m.is_finite() {
             return Err(format!(
-                "foundation_y_m {} is not finite; rebake the construction",
+                "foundation_y_m {} is not finite",
                 self.foundation_y_m
             ));
         }
@@ -228,8 +250,6 @@ impl ConstructionAsset {
             }
         }
         let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
-        // NaN fails this comparison, so a NaN normal is refused with the rest.
-        let unit = |axis: Vec3| (axis.length() - 1.0).abs() <= PLANE_TOLERANCE_M;
         let material = |index: u8, what: &str| {
             (usize::from(index) < self.materials.len())
                 .then_some(())
@@ -240,7 +260,7 @@ impl ConstructionAsset {
             let name = &element.name;
             if element.part.trim().is_empty() {
                 return Err(format!(
-                    "element {name}.part is blank; author its construction part name and rebake"
+                    "element {name}.part is blank; author its construction part name"
                 ));
             }
             material(element.material, name)?;
@@ -252,20 +272,21 @@ impl ConstructionAsset {
             }
             if !element.surface_frame.is_valid() {
                 return Err(format!(
-                    "element {name}'s surface_frame is no finite unit grain; author Upright or a unit Grain direction and rebake the construction"
+                    "element {name}'s surface_frame is no finite unit grain; author Upright or a \
+                     unit Grain direction"
                 ));
             }
             if element.hull.len() < 4 || !element.hull.iter().all(|p| finite(p)) {
                 return Err(format!(
                     "element {name}'s hull has {} corners, or one not finite: a solid needs four \
-                     finite corners or more; rebake the construction",
+                     finite corners or more",
                     element.hull.len()
                 ));
             }
-            if !finite(&element.run) || !unit(element.run()) {
+            if !is_unit(element.run()) {
                 return Err(format!(
                     "element {name}'s run {:?} is no unit direction in plan; author its generator's \
-                     run and rebake the construction",
+                     run",
                     element.run
                 ));
             }
@@ -298,9 +319,7 @@ impl ConstructionAsset {
                 return Err(format!("chunk {index} has no volume or no mass"));
             }
             if !chunk.hull.iter().all(|p| finite(p)) || !finite(&chunk.centroid) {
-                return Err(format!(
-                    "chunk {index}'s hull or centroid is not finite; rebake the construction"
-                ));
+                return Err(format!("chunk {index}'s hull or centroid is not finite"));
             }
         }
         let count = self.chunks.len() as u32;
@@ -313,15 +332,11 @@ impl ConstructionAsset {
             if !(joint.area_m2.is_finite() && joint.area_m2 > 0.0) {
                 return Err(format!("joint {pair:?} has area {}", joint.area_m2));
             }
-            if !finite(&joint.normal) || !unit(Vec3::from_array(joint.normal)) {
-                return Err(format!(
-                    "joint {pair:?}'s normal is not unit; rebake the construction"
-                ));
+            if !is_unit(Vec3::from_array(joint.normal)) {
+                return Err(format!("joint {pair:?}'s normal is not unit"));
             }
             if !finite(&joint.centroid) {
-                return Err(format!(
-                    "joint {pair:?}'s centroid is not finite; rebake the construction"
-                ));
+                return Err(format!("joint {pair:?}'s centroid is not finite"));
             }
             let component = |c: u32| {
                 let element = self.chunks[c as usize].element;
@@ -360,7 +375,7 @@ impl ConstructionAsset {
             }
             if usize::from(anchor.attachment) >= self.attachments.len() {
                 return Err(format!(
-                    "anchor on chunk {} names attachment kind {}, past the table; rebake with a declared attachment",
+                    "anchor on chunk {} names attachment kind {}, past the table",
                     anchor.chunk, anchor.attachment
                 ));
             }
@@ -383,7 +398,7 @@ impl ConstructionAsset {
                 .all(|coordinate| coordinate.is_finite())
             {
                 return Err(format!(
-                    "anchor on chunk {}'s centroid is not finite; rebake the construction",
+                    "anchor on chunk {}'s centroid is not finite",
                     anchor.chunk
                 ));
             }

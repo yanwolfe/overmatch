@@ -179,7 +179,7 @@ fn assemble(
     .map_err(|_| "more attachment kinds than a u8 names")?;
     let asset = ConstructionAsset {
         id: construction.id.clone(),
-        format: schema::FORMAT,
+        format: schema::Revision,
         foundation_y_m: canon(construction.foundation_y),
         materials: materials.iter().map(|&m| m.to_owned()).collect(),
         attachments,
