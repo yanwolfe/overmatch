@@ -3,7 +3,7 @@
 Subject: the game's environment destruction model, game state only: how a rammed masonry wall's
 cells give way, how freed blocks first move, and how the soil holds a chunk. This file reviews the
 build of `wall-release-build-design-2026-12-10.md`, reported in `wall-release-build-2026-12-10.md`,
-at its tip `bde841ac8`. One reviewer applied each lens to every commit. Line numbers are at that tip.
+at its tip `e612621b8`. One reviewer applied each lens to every commit. Line numbers are at that tip.
 
 Base-truths, code-branching and parallel-work pass. Error-handling, brevity and testing do not.
 Each item below states its decision. The lane fixes every item in an item it edits (the ratchet).
@@ -170,7 +170,7 @@ Brevity:
   `bounded/tests.rs`. Each points at the place its row moved to (commit `8f2111eec` lists the moves;
   destruction-07 went to #416), or the citation goes.
 
-## Re-check of the fix commits (`22dff269f`, `18b78cf41`)
+## Re-check of the fix commits (`959683f61`, `46a09969e`)
 
 Error-handling, brevity, testing, code-branching and parallel-work pass. Base-truths does not
 pass, because of one blocking item. The lane fixes every item below in one more round.
@@ -218,3 +218,7 @@ pass, because of one blocking item. The lane fixes every item below in one more 
   treats it as legitimate: make them agree. Assert the fact the N3 skip relies on (a joint that
   finds no face has no face corner over the ground line), so a broken case panics instead of
   dropping a joint without anyone seeing.
+
+## Final check (`1d3ccd3b2`)
+
+All six lenses pass on A1's fix and the last ratchet items. Three P3 doc items remain for the lane's follow-up: `State::contacts`' doc (an opened seam is no contact), `State::separated`'s field doc (a joint under the cut is born separated yet touching), and one clause in `breakage::footed` naming a joint on no face of the whole block. Lane hashes are as merged; the lane's history was rewritten once to drop a local path from three probe scripts.

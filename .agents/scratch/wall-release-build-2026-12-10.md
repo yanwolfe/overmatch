@@ -171,7 +171,7 @@ and `bounded/tests.rs` destruction-24, rows gone from the backlog (destruction-0
 
 ## The lens fixes
 
-The review's blocking items are `22dff269f`; its ratchet is the commit adding this section.
+The review's blocking items are `959683f61`; its ratchet is the commit adding this section.
 
 - E1: `Entry::admitted` reads each ordinal's site and refuses a seam foot it did not build
   (`EntryError::NoSeamFoot`, naming construction and chunk); the receipt test holds the case.
