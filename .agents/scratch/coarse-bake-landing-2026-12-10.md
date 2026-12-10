@@ -1,59 +1,59 @@
-# Coarse bake landing, 2026-12-10
+# Coarse bake landing, 2026-12-10 (fix round 2026-12-11)
 
 Subject: the game's environment destruction model, game state only: how a building's walls and
 timbers are cut into the chunks the server simulates. MEASURED: a bake, test or run named here;
 DERIVED: inputs named; READ: a file or another report.
 
 ## Kinds, values, owner, decisions
-One cell for every building, in `tools/src/construction/spec.rs`: `BUILDING_PITCH_M` 0.8 m
-(masonry, `Planar`) and `BUILDING_CELL_M` 0.571 m (timber, `Cells`; 0.15 × 0.8 / 0.21, DERIVED),
-both `Resolution`: the lightest piece the solver carries a push through and the server's cost per
-collapse (`coarse-chunks-look-2026-12-07.md`, `wall-release-build-2026-12-10.md`, READ). One owner,
-as every kind takes it for the same reason: a house spec states only its break look (`BuildingCut`),
-a wall the buildings' cut or its own (`WallCut`); code, as the two generators are its only readers.
-It cuts house_1, hall_1 and the proving walls that read against a house (wall_brick, _long,
-_corner, _double, wall_boards' plinth), which the map places. The cut-independence arms bracket
-it: wall_brick_fine 0.15 m, wall_brick_coarse 1.6 m (twice the cell, about five cells along its
-8 m leaf and two up, DERIVED). Kept: wall_boards' timber (0.1 m), fir_1 (trees are out of scope).
-Against the brief: the proving walls moved with the houses, as the map places them; destruction-26
-names the parked landing law, so it stays open, re-sited to `BUILDING_PITCH_M`.
+`tools/src/construction/spec.rs`: a building's masonry is cut at `BUILDING_PITCH_M` 0.8 m
+(`Resolution`; its doc gives its two reasons and their scope), and its timber members bake whole
+(`BuildingCut::Whole`, the carry law's reason stated there once). D1: `BuildingCut` is `Whole` or
+`Planar { keep_share }`; `Cells`, `BUILDING_CELL_M` and the timber's stretch Tastes are gone. The
+pitch cuts house_1, hall_1, wall_brick, _long, _corner, _double and wall_boards' plinth; the arms
+bracket it: _fine 0.15 m, _coarse 1.6 m. fir_1 keeps its cut. Open: destruction-26, on the pitch.
+
+wall_boards' sill, posts and boards take `Building(Whole)` for consistency with the buildings'
+timber, in fewer, far heavier pieces, not because they are carried. By the track plan's
+ρ = L / (m_e ω² t) (L 12.4 kN, ω² 91 kN/m per kg, m_e 0.15 to 0.22 of the mass, t the least
+extent), from the baked masses (DERIVED): a flat board (17.9 kg, 25 mm) 1.4 to 2.0, past the edge;
+a post (11.0 kg, 100 mm) 0.56 to 0.83, astride the measured pass 0.58 and fail 0.76, where the
+review took about 7 kg (ρ ≈ 1.1); the sill (44.8 kg, 100 mm) 0.14 to 0.20. The wall is a limit.
 
 ## Bakes, MEASURED (`bake-constructions`; before: the files at the base)
 Chunks, joints, anchors, bytes: house_1 1,077 → 100, 3,240 → 245, 76 → 24, 920,284 → 84,292;
-hall_1 1,007 → 459, 3,436 → 1,742, 108 → 77, 939,167 → 466,162. Chunks, bytes: wall_brick 456 →
+hall_1 1,007 → 458, 3,436 → 1,740, 108 → 77, 939,167 → 465,453. Chunks, bytes: wall_brick 456 →
 32, 390,908 → 25,524; _long 669 → 50, 575,315 → 40,021; _corner 569 → 34, 480,845 → 26,492;
-_double 812 → 65, 915,703 → 65,590; _coarse 72 → 6, 58,519 → 4,401; wall_boards 222 → 145,
-192,045 → 126,393; _fine and fir_1 +17 bytes, the run. house_1 is the prototype's 0.8 m bake
-(`b5c49693e`) but for the run and format; each of its timber elements is one chunk.
+_double 812 → 65, 915,703 → 65,590; _coarse 72 → 6, 58,519 → 4,401; wall_boards 222 → 25,
+192,045 → 25,683; _fine and fir_1 +17 bytes, the run. D1 against the lane's first bake: house_1
+none (each timber element was one chunk already); hall_1 459 → 458 chunks, 1,742 → 1,740 joints,
+466,162 → 465,453 bytes (west/board_15 now whole); wall_boards 145 → 25 chunks, 494 → 91 joints,
+126,393 → 25,683 bytes, lightest piece 0.22 → 11.0 kg. Lightest chunk shipped: 3.9 kg (_fine).
 
-## FORMAT 8 → 9, and the wall release build
-`Element.run`: the level way an element is laid, `(x, z)` unit, stated by its generator (fir_1's
-+X, its certificate re-stamped), refused unless unit at the spec and the load gate; the view reads
-it, not its hull's longest level edge (backlog view-26 closed). No replicated type carries an
-element and the map digest folds every construction's bytes (`map.rs`, READ): `PROTOCOL_REV`
-stays 110. Rebased on `58cbd88d3`, one conflict (the backlog's destruction-26 row); `footings`
-and the view's derive call needed no change. A site is now born with the joints under its cut
-parted, and the map spawn test still expected none: main fails it at `58cbd88d3` (CI run
-48555007573, READ), and this lane's bake fails it too (MEASURED); it now expects exactly those.
+## Observations moved out of `BUILDING_PITCH_M`'s doc (READ)
+A hull over house_1's settled heap rose 0.139 m at 0.8 m, 0.200 m at 0.5 m and 0.132 m on the
+base's bake, twelve starts each (`coarse-chunks-look-2026-12-07/heap-table.txt`). Face-on on the
+wall-release build, it ran 1.08 m/s at +1 s at 0.8 m, 0.07 m/s at 0.5 m
+(`wall-release-build-2026-12-10.md`, "Kill line 1 restated, and the coarse bakes").
+
+## FORMAT 9 and the format revision
+`Element.run`, an element's level way (fir_1's +X), is held to `schema::is_unit` by the spec and
+the load gate; the view reads it (view-26 closed). `format` is a `Revision`, read second: "format
+8 where this build reads 9; rebake it (`bake-constructions`)". The map digest folds every
+construction's bytes and no replicated type carries an element (READ): `PROTOCOL_REV` stays 110.
 
 ## Tests (fixture data; no count pinned)
-- Map spawn: parted exactly where its site's cut parts (`Structure::born_parted`), not nowhere.
-- Breakage: fixture chunks are three a level site leaves clear; the gone-chunk probe stops a disc
-  radius short of the far face (the pier abuts a wall); the hole line takes a thousandth of the
-  pool, its cylinder narrower than the ball; the soil test lifts the house till one chunk's lowest
-  corner lies half the ground line under. Sandbox wall: it frees the connected run of top chunks.
-- Relief: at this cell the hull planes leave no house face free to fold (MEASURED: not refused at a
-  tenth or at the relief's amplitude; the steep relief drew no held face near folding), so the
-  fold tests read wall_brick_fine: the gate now guards only finer cuts.
-- View: the bare house swaps its brick for spruce grown upright; a level face's tangent follows the
-  run; a non-unit or skew run is refused. Rubble yard: 12 of house_1's pieces, three a row, 1.55 m³
-  and 2,853 kg, where 108 held 1.52 m³ and 2,813 kg at the old cut (DERIVED, the bakes).
-- Ran once, green: the game crate's targeted tests and readers with the three tree guards (511),
-  CI clippy, the server check, `cargo fmt --all --check`, the tools package's tests.
+Breakage probes enter along `Element::outward`; the fold tests take the shipped construction cut
+finest (wall_brick_fine today), asserted finer than the house; the mesh check's turn bound is
+derived (view-27 closed); the map spawn test expects the joints under a site's cut cracked and
+separated. Ran once, green: fmt, CI clippy, the targeted tests and readers with the three tree
+guards (596), the tools package's (52, the shipped-bytes check among them), the server check.
 
-## Smoke (MEASURED; local and indicative, one release run on the owner's Mac)
-`run_ram.sh` of the coarse-chunks look, shipped bake: the client joined, its tank spawned and drove
-into house_0026 (one server ERROR, the known `ClearColor` extract at start). It lost 98 of 100
-chunks by 11.7 s, 99 by 16.8 s; server tick over its 6.3 s window (203 ticks) mean 3,434 µs, p95
-3,936 µs, whole run 1,782 and 3,535. The prototype's 0.8 m run before the wall release build
-(READ, `ram-table.txt`): 74 of 100, mean 3,265, p95 4,156 µs.
+## Smoke (MEASURED unless READ; one release run each on the owner's Mac, local and indicative)
+`run_ram.sh` of the coarse-chunks look into house_0026 (one server ERROR each, the known
+`ClearColor` extract); server tick over the house's 203 ticks and over the whole run.
+
+| bake | fallen of 100 | house mean, p95 µs | run mean, p95 µs |
+|---|---|---|---|
+| prototype 0.8 m, before the wall release build (READ, `ram-table.txt`) | 74 | 3,265, 4,156 | |
+| the lane's first | 98 by 11.7 s, 99 by 16.8 s | 3,434, 3,936 | 1,782, 3,535 |
+| after D1 (house_1 unchanged) | 98 by 11.9 s, 99 by 16.9 s | 3,495, 4,016 | 1,811, 3,607 |
