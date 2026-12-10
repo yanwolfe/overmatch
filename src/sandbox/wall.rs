@@ -1210,18 +1210,20 @@ fn cut_holes(
     )
 }
 
-/// The cracks among `events` no structural failure among `failures` made: a deposit's own. A
-/// failure may separate a joint an earlier tick cracked, with no crack this tick to count.
+/// The cracks among `events` no structural failure among `failures` of `structure` made: a
+/// deposit's own. A failure may separate a joint an earlier tick cracked, with no crack this tick
+/// to count.
 fn local_cracks(
     events: &[crate::construction::breakage::Event],
     failures: &[crate::construction::fracture::Failure],
+    structure: &crate::construction::fracture::bound::Built,
 ) -> usize {
-    events
-        .iter()
-        .filter(|event| {
-            matches!(event, crate::construction::breakage::Event::Crack(j)
-                if !failures.iter().any(|failure| failure.joint == usize::from(*j)))
-        })
+    use crate::construction::breakage::{Event, RecordJoint};
+    let failed = |j: RecordJoint| {
+        (failures.iter()).any(|failure| RecordJoint(structure.wire(failure.joint)) == j)
+    };
+    (events.iter())
+        .filter(|event| matches!(event, Event::Crack(j) if !failed(*j)))
         .count()
 }
 
@@ -1329,7 +1331,7 @@ fn apply_deposit(
             _ => None,
         })
         .collect();
-    applied.local = local_cracks(&changes.events, &changes.failures);
+    applied.local = local_cracks(&changes.events, &changes.failures, &wall.live.structure);
     applied.failures = changes.failures;
     applied.solves = changes.solves;
     for failure in &applied.failures {

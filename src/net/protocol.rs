@@ -35,7 +35,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// Every wire change bumps this revision and re-pins the affected manifest hashes (ADR-0018).
 /// The game's environment destruction model carries shared causes and chunk-addressed groups;
 /// replacement and departure derive from the admitted graph each peer sites on its ground, a seam
-/// foot numbered after the joints by its chunk (`construction::breakage::Shape`). The construction ledger
+/// foot numbered by its chunk (`construction::breakage::RecordJoint`). The construction ledger
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
 /// history; the hull marks replicate whole.
@@ -859,7 +859,7 @@ const WIRE_SURFACE_HASH: u64 = 0xe0c58ef85843197d;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0xb293a73aca5427a8;
+const WIRE_TYPES_HASH: u64 = 0x7a7aded66bba1ec7;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -1678,6 +1678,7 @@ mod tests {
         ("src/net/construction.rs", "Appended"),
         ("src/construction/breakage.rs", "Entry"),
         ("src/construction/breakage.rs", "Event"),
+        ("src/construction/breakage.rs", "RecordJoint"),
         ("src/construction/breakage.rs", "Hole"),
         ("src/construction/breakage.rs", "Piece"),
         ("src/net/score.rs", "Scoreboard"),

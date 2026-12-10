@@ -2701,9 +2701,9 @@ mod tests {
     /// before the cursor. Ticks are fixture data.
     #[test]
     fn each_card_is_drawn_once_by_the_matter_holding_its_base() {
+        use crate::construction::breakage::RecordJoint;
         let source = Breakage::new(shipped_house(), 3);
         let structure = &source.live.structure;
-        // A clear chunk's joints are all baked, each numbered on the wire as in the law.
         let fallen = (0..structure.chunks.len())
             .find(|&c| structure.footing(c) == crate::construction::fracture::Footing::Clear)
             .unwrap();
@@ -2717,7 +2717,7 @@ mod tests {
             .filter(|(_, joint)| {
                 joint.a == fallen || joint.b == super::super::fracture::Side::Chunk(fallen)
             })
-            .map(|(j, _)| Event::Separate(j as u16));
+            .map(|(j, _)| Event::Separate(RecordJoint(structure.wire(j))));
         let (kind, firsts) = carded_house(&[fallen, dusted]);
         let kind = std::sync::Arc::new(kind);
         let mut app = App::new();

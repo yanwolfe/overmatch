@@ -161,29 +161,14 @@ impl Built {
         }
     }
 
-    /// The record's index of law joint `j`: a baked joint's own, a seam foot's its kind's baked
-    /// joint count plus its chunk, the same on every site of the kind.
-    pub(crate) fn wire(&self, j: usize) -> usize {
+    /// The number the record gives law joint `j` (`breakage::RecordJoint`).
+    pub(crate) fn wire(&self, j: usize) -> u16 {
         let baked = self.facts.bonds.len();
-        match j.checked_sub(baked) {
+        let wire = match j.checked_sub(baked) {
             Some(k) => baked + self.structure.joints.own()[k].a,
             None => j,
-        }
-    }
-
-    /// The law joint the record names `wire` on construction `construction`, this site. A seam
-    /// foot this site did not build is a bug: siting is a pure function of asset, pose and
-    /// heightmap in fixed-order `f32` arithmetic, so every peer builds the feet the authority does.
-    pub(crate) fn joint(&self, wire: usize, construction: u16) -> usize {
-        match wire.checked_sub(self.facts.bonds.len()) {
-            Some(c) => self.structure.foot(c).unwrap_or_else(|| {
-                panic!(
-                    "construction {construction}'s record names a seam foot at chunk {c}, which \
-                     its site did not build: siting is the same on every peer"
-                )
-            }),
-            None => wire,
-        }
+        };
+        u16::try_from(wire).expect("`Layout::of` refuses a kind whose record joints pass 16 bits")
     }
 
     /// The same rows where the soil holds whole the chunks `buried` marks ([`Structure::burying`]).

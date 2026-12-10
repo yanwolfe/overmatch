@@ -29,8 +29,11 @@ const FIXTURE_BLAST: Blast = Blast {
 /// joint 7 cracked by a failure.
 #[test]
 fn a_separation_of_an_earlier_crack_counts_no_local_crack() {
-    use crate::construction::breakage::Event;
+    use crate::construction::breakage::{Event, RecordJoint};
     use crate::construction::fracture::{Cause, Failure};
+    let live =
+        crate::construction::breakage::Live::from_structure(layout().cut.structure.clone(), 1);
+    let structure = &live.structure;
     let failure = |joint, cause| Failure {
         joint,
         cause,
@@ -38,11 +41,19 @@ fn a_separation_of_an_earlier_crack_counts_no_local_crack() {
         capacity: 1.0,
         work: 0.0,
     };
+    let wire = |j| RecordJoint(structure.wire(j));
     let separated = [failure(3, Cause::LiftForce)];
-    assert_eq!(super::local_cracks(&[Event::Separate(3)], &separated), 0);
-    let events = [Event::Separate(3), Event::Crack(5), Event::Crack(7)];
+    assert_eq!(
+        super::local_cracks(&[Event::Separate(wire(3))], &separated, structure),
+        0
+    );
+    let events = [
+        Event::Separate(wire(3)),
+        Event::Crack(wire(5)),
+        Event::Crack(wire(7)),
+    ];
     let failures = [failure(3, Cause::LiftForce), failure(7, Cause::Tension)];
-    assert_eq!(super::local_cracks(&events, &failures), 1);
+    assert_eq!(super::local_cracks(&events, &failures, structure), 1);
 }
 
 #[test]

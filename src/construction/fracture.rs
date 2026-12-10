@@ -366,16 +366,18 @@ impl Joint {
 /// ground line (`breakage::Site`): a corner is under past the line, over past its negative, and on
 /// the ground between. The soil grips what is in it without bound: a stand-in with no number, for
 /// the soil strength law the game does not have.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Footing {
     /// No corner under.
-    #[default]
     Clear,
-    /// Corners under and over, and a solid part over: on its site the chunk is that part in every
-    /// law, the site's [`FootedPart`] in this slot, and what is under makes no body.
+    /// Corners under and over, a solid part over and a ground hold for it: on its site the chunk
+    /// is that part in every law, the site's [`FootedPart`] in this slot, and what is under makes
+    /// no body.
     Footed(u16),
-    /// No corner over, or no solid part over: ground. Never a cell, the end of a walk, a fixed part
-    /// of the support solve, never in a group that leaves.
+    /// Ground: no corner over; or no solid part over; or a cut that spans no seam foot, its outline
+    /// seen from above spanning no area or its area moments degenerate (`breakage::seam_foot`), a
+    /// stand-in for the hold across a cut seen edge-on, which the game does not have. Never a cell,
+    /// the end of a walk, a fixed part of the support solve, never in a group that leaves.
     Buried,
 }
 
@@ -427,12 +429,6 @@ impl<T> Rows<T> {
     }
 }
 
-impl<T> Default for Rows<T> {
-    fn default() -> Self {
-        Vec::new().into()
-    }
-}
-
 impl<T> FromIterator<T> for Rows<T> {
     fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
         rows.into_iter().collect::<Vec<T>>().into()
@@ -461,7 +457,7 @@ impl<T> std::ops::Index<usize> for Rows<T> {
 
 /// A site's chunk rows: its kind's, shared by every site of the kind, with a footed chunk's part
 /// read in its place.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Chunks {
     baked: Arc<[Chunk]>,
     /// Per chunk.
@@ -519,7 +515,7 @@ impl Ground {
 
 /// A chunk table and its joint graph as one site holds it: its kind's rows, shared by every site of
 /// the kind, under the site's own ground ([`Ground`]), so a clone copies none of the kind's rows.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Structure {
     pub chunks: Chunks,
     /// Per chunk: its part, the element it was baked in ([`parts::Part`]).
@@ -707,8 +703,6 @@ impl Block {
     /// thicker across than [`ON_PLANE`].
     fn is_solid(&self) -> bool {
         let mut edges = std::collections::BTreeMap::<(usize, usize), usize>::new();
-        let centre = self.center().as_dvec3();
-        let mut six_volume = 0.0;
         for ((normal, _), ring) in self.planes.iter().zip(&self.rings) {
             if !normal.is_normalized() || ring.len() < 3 {
                 return false;
@@ -718,17 +712,15 @@ impl Block {
                     .entry((ring[k], ring[(k + 1) % ring.len()]))
                     .or_default() += 1;
             }
-            let corner = |k: usize| self.points[ring[k]].as_dvec3() - centre;
-            for k in 1..ring.len() - 1 {
-                six_volume += corner(0).dot(corner(k).cross(corner(k + 1)));
-            }
         }
         self.planes.len() >= 4
-            && six_volume.is_finite()
-            && six_volume > 0.0
             && edges
                 .iter()
                 .all(|(&(a, b), &count)| count == 1 && edges.get(&(b, a)) == Some(&1))
+            && {
+                let (volume, _) = self.moments();
+                volume.is_finite() && volume > 0.0
+            }
             && {
                 let (_, lo, hi) = self.thinnest();
                 hi - lo > ON_PLANE
@@ -1835,7 +1827,10 @@ fn cross(o: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
 
 /// Per chunk of `count`, the indices of the `joints` it is a side of, in joint order: source
 /// adjacency shared by owners; cracks are filtered when reading it.
-fn incident<'a>(count: usize, joints: impl Iterator<Item = &'a Joint>) -> Vec<Vec<usize>> {
+pub(crate) fn incident<'a>(
+    count: usize,
+    joints: impl Iterator<Item = &'a Joint>,
+) -> Vec<Vec<usize>> {
     let mut incident = vec![Vec::new(); count];
     for (index, joint) in joints.enumerate() {
         incident[joint.a].push(index);

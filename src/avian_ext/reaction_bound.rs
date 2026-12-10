@@ -469,15 +469,11 @@ fn cap(left: f32, sum: f32, k: f32) -> f32 {
     4.0 * left / (sum + (sum * sum - 8.0 * k * left).max(0.0).sqrt())
 }
 
-/// The fork's normal limiter (`NORMAL_LIMIT`), for a point [`locate`] gave a budget's token.
-/// `ContactNormalPart::limit_state` is the point's closing speed before the substep's forces
-/// and the work it does this substep as of its last solve. A solve, the biased one if `biased`,
-/// found the point's impulse, `increment` more than it held, the bodies closing at `closing` m/s
-/// there before it. Where that impulse does more work than the point's budget has left after
-/// the budget's other points, a biased solve cuts it to the impulse that does what is left
-/// ([`cap`]), and a relax solve cuts only a rise, to that impulse or the one held, whichever is
-/// more; one that does less is left alone. A budget that opened the substep with nothing left
-/// has its points cut to nothing (the module doc).
+/// The fork's normal limiter (`NORMAL_LIMIT`), for a point [`locate`] gave a budget's token: a
+/// solve, the biased one if `biased`, found the point's impulse, `increment` more than it held,
+/// the bodies closing at `closing` m/s there before it; returns the increment the budget lets the
+/// point keep, by the module doc's law. `ContactNormalPart::limit_state` is the point's closing
+/// speed before the substep's forces and the work it does this substep as of its last solve.
 fn limit(
     part: &mut ContactNormalPart,
     body1: &mut SolverBody,
@@ -496,10 +492,8 @@ fn limit(
     let does = |impulse: f32| 0.5 * impulse * (sum - impulse * k);
     let spent = body.limit_scratch[cell] <= 0.0;
     if spent || does(found) > left {
-        // A spent budget's biased solve leaves its relax solve no hold.
         let to = if spent { 0.0 } else { cap(left, sum, k) };
-        // The root lies under `found`, where the `min` holds it against rounding; a relax solve
-        // keeps the hold, or the fall the solve found.
+        // The root lies under `found`, where the `min` holds it against rounding.
         part.impulse = if biased { to } else { to.max(held) }.min(found);
         part.total_impulse -= found - part.impulse;
         // Held by the budget, not at the impulse bound: `deal` does not read it as wanting more.

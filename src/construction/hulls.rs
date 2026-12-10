@@ -8,7 +8,7 @@ use avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::{
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use super::fracture::{Block, Side, Structure};
+use super::fracture::{Block, Structure};
 
 /// Per chunk of a kind, or per footed part of a site in slot order (`fracture::Footing::Footed`).
 #[derive(Debug, Clone, Default)]
@@ -68,13 +68,7 @@ impl Hulls {
     /// Refuses a joint on no face of its chunks or a contact hull that cannot be built; the
     /// caller names the asset file.
     pub(crate) fn new(blocks: &[Block], structure: &Structure) -> Result<Self, String> {
-        let mut incident = vec![Vec::new(); blocks.len()];
-        for (j, joint) in structure.joints.iter().enumerate() {
-            incident[joint.a].push(j);
-            if let Side::Chunk(b) = joint.b {
-                incident[b].push(j);
-            }
-        }
+        let incident = super::fracture::incident(blocks.len(), structure.joints.iter());
         let mut contact = Vec::with_capacity(blocks.len());
         let mut occupied = Vec::with_capacity(blocks.len());
         for (c, (block, chunk)) in blocks.iter().zip(structure.chunks.iter()).enumerate() {
@@ -123,7 +117,7 @@ impl Hulls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::construction::fracture::{Bond, Chunk, Joint, Material};
+    use crate::construction::fracture::{Bond, Chunk, Joint, Material, Side};
 
     /// Fixture: a row of unit-section brick slabs along x, `widths` m thick, each joined to the
     /// next on their shared face; `off_face` moves the joint after slab `a` to `at`.
@@ -168,7 +162,7 @@ mod tests {
             }
         }
         let part_of = (0..widths.len()).collect();
-        let geometry = crate::construction::fracture::bondsolve::Geometry::default();
+        let geometry = crate::construction::fracture::bondsolve::Geometry::CircularFixture;
         (blocks, Structure::new(chunks, part_of, joints, geometry))
     }
 

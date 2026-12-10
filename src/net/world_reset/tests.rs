@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::construction::Element;
-use crate::construction::breakage::{Breakage, ChunkCollider, Entry, Event, Piece, Record};
+use crate::construction::breakage::{
+    Breakage, ChunkCollider, Entry, Event, Piece, Record, RecordJoint,
+};
 use crate::construction::fracture::Fate;
 use crate::net::battle::BattlePhase;
 use crate::net::construction::Ledger;
@@ -124,7 +126,6 @@ fn topology(world: &mut World) -> Vec<Entry> {
         .iter(world)
     {
         let structure = &breakage.live.structure;
-        // A clear chunk's joints are all baked, each numbered on the wire as in the law.
         let chunk = (0..structure.chunks.len())
             .find(|&c| structure.footing(c) == crate::construction::fracture::Footing::Clear)
             .unwrap();
@@ -138,7 +139,7 @@ fn topology(world: &mut World) -> Vec<Entry> {
                 })
                 .map(|(j, _)| Entry {
                     construction: identity.ordinal,
-                    event: Event::Separate(j as u16),
+                    event: Event::Separate(RecordJoint(structure.wire(j))),
                     tick: 0,
                 }),
         );

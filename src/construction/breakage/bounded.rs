@@ -687,7 +687,7 @@ pub(super) fn cut(
         }
         entries.push(Entry {
             construction: breakage.construction,
-            event: Event::Separate(live.structure.wire(j) as u16),
+            event: Event::Separate(RecordJoint(live.structure.wire(j))),
             tick,
         });
     }

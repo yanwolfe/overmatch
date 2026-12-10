@@ -658,7 +658,7 @@ fn the_record_a_replica_derives_from_is_the_authoritys() {
     let derived = world.get::<Breakage>(root).unwrap().shape();
     assert_eq!(
         derived,
-        authority.shape(),
+        authority.shape(&kind.layout),
         "the replica's shape is the authority's"
     );
     let present: usize = (0..kind.layout.chunks.len())
@@ -5127,7 +5127,7 @@ fn the_soil_holds_only_what_is_in_it() {
         "a root plate holds its chunk as baked, no seam foot beside it"
     );
     assert!(
-        (0..structure.joints.len()).all(|j| structure.wire(j) == j),
+        (0..structure.joints.len()).all(|j| usize::from(structure.wire(j)) == j),
         "the record numbers the rooted column's joints as its kind's"
     );
 }
@@ -5249,40 +5249,39 @@ fn a_freed_footed_chunk_is_its_part_above_the_ground() {
 }
 
 /// A REPLICA DERIVES A FOOTED DEPARTURE (the game's environment destruction model, ADR-0037).
-/// From the authority's entries a replica on the same site finds the same fallen chunks, keeps the
-/// separations its site was born with, and admits the piece at the authority's origin, the
-/// footed chunk's part's; an entry naming a seam foot the replica's site did not build is a bug,
-/// which panics naming the construction and the chunk. The view relies on it. Fixture:
-/// [`crate::construction::tests::two_course_wall`] with its upper course across ground rising
-/// 0.1 m a metre, one footed cell cut out. Mutants: wire and law index swapped; the origin from
-/// the asset's whole chunk; births overwritten by the record's vector.
+/// The authority's entries reach a replica on the same site through its record in two updates, so
+/// the second derivation starts from what the first left ([`Live::shape`]): the replica parts what
+/// the authority parted and finds its fallen chunks, keeping the separations its site was born
+/// with, and admits the piece at the authority's origin, the footed chunk's part's. An entry naming
+/// a seam foot the replica's site did not build is a bug, which panics naming the construction and
+/// the chunk. The view relies on it. Fixture: [`crate::construction::tests::two_course_wall`] with
+/// its upper course across ground rising 0.1 m a metre, two seam-footed cells cut out in turn.
+/// Mutants: wire and law index swapped in `Live::shape`; the record's vectors copied over the
+/// derived state, which drops births; the origin from the asset's whole chunk.
 #[test]
 fn a_replica_derives_a_footed_departure() {
-    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let kind = crate::construction::tests::two_course_wall();
     let grid = crate::construction::tests::planar_ground(0.1);
     let pose = Isometry3d::from_translation(Vec3::new(0.0, -0.3, 0.0));
     let site = Site::Terrain(&grid, pose);
-    let (construction, tick) = (5, 9);
+    let (mut app, root) = composed_at(true, &kind, pose, site);
+    let construction = app.world().get::<Breakage>(root).unwrap().construction;
     let mut authority = Breakage::sited(kind.clone(), construction, site);
-    let replica = Breakage::sited(kind.clone(), construction, site);
-    let structure = &replica.live.structure;
-    let c = (0..structure.chunks.len())
-        .find(|&c| structure.foot(c).is_some())
+    let structure = authority.live.structure.clone();
+    let mut footed = (0..structure.chunks.len()).filter(|&c| structure.foot(c).is_some());
+    let c = footed
+        .next()
         .expect("the slope foots the upper course on seam feet");
+    let next = footed.next().expect("fixture: two seam-footed cells");
     let foot = structure.foot(c).unwrap();
     assert_ne!(
         foot,
-        structure.wire(foot),
+        usize::from(structure.wire(foot)),
         "fixture: the foot's law and wire indices differ"
     );
-    let mut entries = Vec::new();
-    let fragments = bounded::cut(
-        &mut authority,
-        &ChunkGroup::new(vec![c]),
-        tick,
-        &mut entries,
-    );
+    let tick = 9;
+    let mut first = Vec::new();
+    let fragments = bounded::cut(&mut authority, &ChunkGroup::new(vec![c]), tick, &mut first);
     let departures = bounded::depart(
         &authority,
         Transform::from_isometry(pose),
@@ -5290,37 +5289,50 @@ fn a_replica_derives_a_footed_departure() {
         tick,
         &ReusableColliders::Standing(BTreeMap::new()),
     );
-    let derive = |live: &Live| {
-        let mut shape = Shape::intact(&kind.layout);
-        for entry in &entries {
-            shape.apply(entry.event, &kind.layout);
-        }
-        shape.derive_departures(&kind.layout, live, construction)
+    let mut second = Vec::new();
+    bounded::cut(
+        &mut authority,
+        &ChunkGroup::new(vec![next]),
+        tick + 1,
+        &mut second,
+    );
+    assert!(
+        first.contains(&Entry {
+            construction,
+            event: Event::Separate(RecordJoint(structure.wire(foot))),
+            tick,
+        }),
+        "fixture: the first update parts the foot, which the second derivation reads back"
+    );
+    for entries in [&first, &second] {
+        let mut record = app.world_mut().resource_mut::<Record>();
+        record.entries.extend(entries.iter().copied());
+        app.update();
+    }
+    let replica = app.world().get::<Breakage>(root).unwrap();
+    let parted = |live: &Live| {
+        let state = &live.state;
+        (
+            state.fate.clone(),
+            state.cracked.clone(),
+            state.separated.clone(),
+        )
     };
-    let derived = derive(&replica.live);
     assert_eq!(
-        derived.fate, authority.live.state.fate,
-        "the replica finds the authority's fallen chunks"
+        parted(&replica.live),
+        parted(&authority.live),
+        "the replica's fates and parted joints are the authority's"
     );
     let born: Vec<usize> = (0..structure.joints.len())
         .filter(|&j| structure.under_cut(j))
         .collect();
     assert!(
         !born.is_empty(),
-        "fixture: the cell stands on buried matter"
+        "fixture: the cells stand on buried matter"
     );
     assert!(
-        born.iter()
-            .all(|&j| derived.cracked[j] && derived.separated[j]),
+        (born.iter()).all(|&j| replica.live.state.cracked[j] && replica.live.state.separated[j]),
         "the replica keeps the separations its site was born with"
-    );
-    assert_eq!(
-        (&derived.cracked, &derived.separated),
-        (
-            &authority.live.state.cracked,
-            &authority.live.state.separated
-        ),
-        "the replica parts what the authority parted"
     );
     assert_eq!(departures.len(), 1, "the cell leaves alone");
     let departure = &departures[0].departure;
@@ -5331,7 +5343,7 @@ fn a_replica_derives_a_footed_departure() {
         retired: None,
     };
     let origin = piece
-        .admitted(Some((Entity::PLACEHOLDER, &replica)))
+        .admitted(Some((Entity::PLACEHOLDER, replica)))
         .unwrap()
         .origin;
     // Resolution: f32 against f64 sums of one chunk's row.
@@ -5345,8 +5357,14 @@ fn a_replica_derives_a_footed_departure() {
         "fixture: the part's centroid lies off its whole chunk's"
     );
     let level = Breakage::new(kind.clone(), construction);
-    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| derive(&level.live)))
-        .expect_err("a record naming a seam foot its site did not build is a bug");
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut shape = Shape::intact(&kind.layout);
+        for entry in &first {
+            shape.apply(entry.event, &kind.layout);
+        }
+        shape.derive_departures(&kind.layout, &level.live, construction)
+    }))
+    .expect_err("a record naming a seam foot its site did not build is a bug");
     let message = failure.downcast_ref::<String>().unwrap();
     assert!(
         message.contains(&format!("construction {construction}"))
