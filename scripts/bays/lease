@@ -11,7 +11,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 bays_locked "$@"
 
-[[ $# -eq 1 ]] || die "usage: scripts/bays/lease <lane>"
+[[ $# -eq 1 && $1 != -* ]] || die "usage: scripts/bays/lease <lane> (a lane name never starts with '-')"
 lane=$1
 git check-ref-format --branch "lane/$lane" >/dev/null 2>&1 || die "'lane/$lane' is not a branch name"
 
