@@ -854,7 +854,7 @@ watch for any of five things, each of which would overturn the default:
 - a cell spent partway through a step stops answering while the hull drives about 0.11 m into it;
 - the block is freed after the step, inside the hull, pinched against standing cells, and at the wall's foot partly inside the ground.
 
-64 Hz would halve the overlap but keep the pinch, at twice the hosted price (DERIVED there; `.agents/scratch/wall-release-probe-2026-12-10.md` measures it). Yan, 2026-12-10: "i don't think it's worth hiding it by increasing the tickrate, i think we can find a core design that will make it better, while perhaps even also more performant." So the release is being redesigned, and the 64 Hz arm stays rejected.
+64 Hz would halve the overlap but keep the pinch, at twice the hosted price (DERIVED there; `.agents/scratch/wall-release-probe-2026-12-10.md` measures it). Yan, 2026-12-10: "i don't think it's worth hiding it by increasing the tickrate, i think we can find a core design that will make it better, while perhaps even also more performant." So the release was redesigned (`.agents/scratch/wall-release-build-design-2026-12-10.md`): a relax solve takes back no hold, so a presser's impulse no longer lands on a block just freed, and the soil holds only what is in it, so a block at the wall's foot leaves as its part above the ground. A block freed inside the hull's nose remains (that design's residual 2), and the 64 Hz arm stays rejected.
 
 **Revert cost.** One constant: `SIM_STEP`'s timestep back to 15.625 ms, with a `PROTOCOL_REV`
 bump. Every reader derives from the owner; fixtures read it.

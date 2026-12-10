@@ -45,10 +45,7 @@ pub(super) fn physics_app_on(mut app: App) -> App {
         PhysicsPlugins::default(),
     ))
     .add_plugins(crate::avian_ext::plugin)
-    .insert_resource(NarrowPhaseConfig {
-        recycle_distance: 0.0,
-        ..default()
-    })
+    .insert_resource(crate::avian_ext::narrow_phase::config())
     .init_asset::<Mesh>()
     .insert_resource(Time::<Fixed>::from_duration(
         crate::sim_tick::SIM_STEP.timestep,

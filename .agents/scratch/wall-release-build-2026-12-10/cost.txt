@@ -1,0 +1,13 @@
+label-run | library_ms (two loads) | construct_ms | rss_mb (stats lines 1, 2) | digest
+c2-0 | 524.4 508.8 | 337.4 | 888.5 888.6 | 
+c2-1 | 523.7 505.7 | 330.5 | 889.5 889.7 | spawn_digest sites=717 buried=11957 shared=638 unsettled=0 hash=653b8928f6a05854
+c2-2 | 494.6 493.0 | 330.3 | 888.3 888.4 | spawn_digest sites=717 buried=11957 shared=638 unsettled=0 hash=653b8928f6a05854
+c3-0 | 528.9 517.3 | 331.3 | 821.9 822.0 | spawn_digest sites=717 buried=11957 shared=638 unsettled=0 hash=653b8928f6a05854
+c3-1 | 520.7 516.1 | 332.1 | 822.6 822.7 | spawn_digest sites=717 buried=11957 shared=638 unsettled=0 hash=653b8928f6a05854
+c3-2 | 501.9 516.6 | 327.3 | 822.1 822.2 | spawn_digest sites=717 buried=11957 shared=638 unsettled=0 hash=653b8928f6a05854
+c3-3 | 513.1 509.3 | 328.3 | 821.9 822.0 | spawn_digest sites=717 buried=11957 shared=638 unsettled=0 hash=653b8928f6a05854
+c3-4 | 593.0 651.2 | 328.5 | 825.8 825.8 | spawn_digest sites=717 buried=11957 shared=638 unsettled=0 hash=653b8928f6a05854
+c3-5 | 492.1 498.7 | 328.5 | 822.0 822.1 | spawn_digest sites=717 buried=11957 shared=638 unsettled=0 hash=653b8928f6a05854
+c4-0 | 545.5 527.3 | 588.4 | 914.9 915.0 | spawn_digest sites=717 buried=8407 footed=7534 shared=473 unsettled=0 hash=286e5eb613982124
+c4-1 | 521.0 519.3 | 591.6 | 915.3 915.4 | spawn_digest sites=717 buried=8407 footed=7534 shared=473 unsettled=0 hash=286e5eb613982124
+c4-2 | 511.8 511.7 | 577.7 | 915.7 915.9 | spawn_digest sites=717 buried=8407 footed=7534 shared=473 unsettled=0 hash=286e5eb613982124

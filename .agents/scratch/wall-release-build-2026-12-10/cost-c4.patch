@@ -1,0 +1,109 @@
+diff --git a/src/construction.rs b/src/construction.rs
+index a92651a77..c52c8e147 100644
+--- a/src/construction.rs
++++ b/src/construction.rs
+@@ -324,6 +324,7 @@ pub(crate) fn spawn(
+         pose.rotation,
+     );
+     let breakage = breakage::Breakage::sited(kind.clone(), identity.ordinal, site);
++    spawn_digest(kind, &breakage);
+     let root = commands
+         .spawn((
+             Name::new(format!("construction {}", identity.id)),
+@@ -341,6 +342,52 @@ pub(crate) fn spawn(
+     root
+ }
+ 
++pub(crate) static DIGEST: std::sync::Mutex<(u64, usize, usize, usize, usize)> =
++    std::sync::Mutex::new((0xcbf2_9ce4_8422_2325, 0, 0, 0, 0));
++
++fn spawn_digest(kind: &Arc<ConstructionKind>, breakage: &breakage::Breakage) {
++    let mut d = DIGEST.lock().unwrap();
++    let mut eat = |h: &mut u64, bytes: &[u8]| {
++        for &b in bytes {
++            *h ^= u64::from(b);
++            *h = h.wrapping_mul(0x0100_0000_01b3);
++        }
++    };
++    let (mut h, mut buried, mut footed) = (d.0, 0, 0);
++    eat(&mut h, &breakage.construction.to_le_bytes());
++    for c in 0..breakage.live.structure.chunks.len() {
++        let b = DIGEST_BURIED(&breakage.live.structure, c);
++        buried += usize::from(b);
++        let f = matches!(breakage.live.structure.footing(c), fracture::Footing::Footed(_));
++        footed += usize::from(f);
++        eat(&mut h, &[u8::from(b), u8::from(f)]);
++    }
++    let shared = Arc::ptr_eq(&breakage.live.structure, &kind.structure);
++    eat(&mut h, &[u8::from(shared)]);
++    let needs = breakage.live.assessment.needs_tick();
++    eat(&mut h, &[u8::from(needs)]);
++    let support = &breakage.live.assessment.support;
++    for g in support {
++        for &c in g {
++            eat(&mut h, &c.to_le_bytes());
++        }
++    }
++    for p in &breakage.live.state.pool {
++        eat(&mut h, &p.to_bits().to_le_bytes());
++    }
++    d.0 = h;
++    d.1 += 1;
++    d.2 += buried;
++    DIGEST_FOOTED.fetch_add(footed, std::sync::atomic::Ordering::Relaxed);
++    d.3 += usize::from(shared);
++    d.4 += usize::from(needs) + support.len();
++}
++
++pub(crate) static DIGEST_FOOTED: std::sync::atomic::AtomicUsize =
++    std::sync::atomic::AtomicUsize::new(0);
++
++const DIGEST_BURIED: fn(&fracture::Structure, usize) -> bool = |s, c| s.buried(c);
++
+ /// A construction's bounds at `pose`, in the [`crate::world::TerrainMap`] block encoding (a unit cube
+ /// posed and scaled): what spawn avoidance refuses a spawn inside of.
+ pub(crate) fn footprint(kind: &ConstructionKind, pose: Isometry3d) -> Transform {
+diff --git a/src/map.rs b/src/map.rs
+index 5faa478ab..43a8c363b 100644
+--- a/src/map.rs
++++ b/src/map.rs
+@@ -571,7 +571,12 @@ pub(crate) fn load(root: &Path) -> MapManifest {
+         &parsed.level.terrain.heightmap.asset,
+     );
+     let masks = read("terrain.masks.asset", &parsed.level.terrain.masks.asset);
++    let started = std::time::Instant::now();
+     let constructions = ConstructionLibrary::load(root, construction_assets(&parsed.prototypes));
++    println!(
++        "spawn_cost library_ms={:.1}",
++        started.elapsed().as_secs_f64() * 1e3
++    );
+     let play_area = PlayArea::checked(&boundary, parsed.extent, &boundary_path);
+     parsed.check_play_area(&play_area, &constructions, &path);
+     let mut files = vec![
+diff --git a/src/scatter.rs b/src/scatter.rs
+index e97c0f071..215170f7b 100644
+--- a/src/scatter.rs
++++ b/src/scatter.rs
+@@ -227,7 +227,22 @@ pub(crate) fn spawn(
+         grid: grid.clone(),
+         view,
+     };
++    let started = std::time::Instant::now();
+     let obstacles = scene.construct(commands);
++    println!(
++        "spawn_cost construct_ms={:.1}",
++        started.elapsed().as_secs_f64() * 1e3
++    );
++    let d = *crate::construction::DIGEST.lock().unwrap();
++    println!(
++        "spawn_digest sites={} buried={} footed={} shared={} unsettled={} hash={:016x}",
++        d.1,
++        d.2,
++        crate::construction::DIGEST_FOOTED.load(std::sync::atomic::Ordering::Relaxed),
++        d.3,
++        d.4,
++        d.0
++    );
+     commands.insert_resource(scene);
+     obstacles
+ }

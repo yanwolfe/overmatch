@@ -1,0 +1,65 @@
+== the build, shipped 0.21 m bake: kill line 1's pieces, each with what it brought into its step
+build-0.21-end-0 release, release +8: piece 7243 3 kg parent -1 freed 0 chunks 1 ['above']: fastest 1.84 (before -) V 0.09 (push), hull 4.89, x 3.79; {'standing': [8, 0.0, 5, -2.4], 'piece': [8, 0.0, 9, 7.8]}
+build-0.21-end-1 carried, hull step +42: piece 7115 20 kg parent 7084 freed 0 chunks 1 ['above']: fastest 6.50 (before 6.34) V 2.85 (push), hull 2.85, x 1.08; {'hull': [4, 0.012, 71, -2.0], 'run': [4, 0.015, 1, 0.2]}
+build-0.21-end-1 carried, hull step +52: piece 8155 8 kg parent 7431 freed 0 chunks 1 ['above']: fastest 8.03 (before 7.74) V 2.25 (hull), hull 2.25, x 1.67; {'hull': [1, 0.014, 0, 0.0]}
+build-0.21-end-1 carried, hull step +81: piece 8560 18 kg parent 8152 freed 0 chunks 2 ['above']: fastest 5.95 (before 5.79) V 2.41 (push), hull 2.43, x 1.16; {'piece': [4, 0.003, 0, 0.0], 'hull': [4, 0.0, 3, -5.5], 'run': [4, 0.0, 0, 0.0]}
+build-0.21-end-1 carried, hull step +69: piece 8736 34 kg parent 8653 freed 0 chunks 1 ['above']: fastest 4.92 (before 4.68) V 2.12 (hull), hull 2.12, x 1.08; {'hull': [3, 0.0, 0, 0.0], 'run': [2, 0.0, 0, 0.0]}
+build-0.21-end-2 carried, hull step +61: piece 7275 25 kg parent 7247 freed 0 chunks 1 ['above']: fastest 5.51 (before 5.53) V 2.20 (push), hull 2.20, x 1.17; {'hull': [4, 0.0, 49, -11.8], 'run': [4, 0.0, 0, 0.0]}
+build-0.21-end-2 carried, hull step +72: piece 8841 4 kg parent 8106 freed 0 chunks 2 ['above']: fastest 5.31 (before 5.82) V 1.90 (push), hull 1.87, x 1.29; {'piece': [3, 0.0, 0, 0.0], 'hull': [3, 0.0, 10, -19.0]}
+build-0.21-face-0 carried, hull step +41: piece 7717 26 kg parent 7397 freed 0 chunks 1 ['above']: fastest 0.70 (before 0.76) V 0.16 (push), hull 2.09, x 1.12; {'piece': [14, 0.0, 10, -2.0], 'run': [4, 0.0, 0, 0.0]}
+build-0.21-face-0 carried, hull step +52: piece 8587 28 kg parent 8324 freed 0 chunks 2 ['above']: fastest 6.59 (before 6.12) V 1.47 (hull), hull 1.47, x 2.03; {'hull': [1, 0.0, 0, 0.0], 'run': [3, 0.0, 0, 0.0]}
+build-0.21-face-0 gained, hull step +49: piece 8698 5 kg parent 8684 freed 0 chunks 1 ['above']: fastest 4.03 (before 3.78) V 1.76 (push), hull 1.73, x 1.06; {'piece': [5, 0.0, 0, 0.0], 'hull': [4, 0.0, 1, -1.9]}
+build-0.21-face-0 carried, hull step +58: piece 8801 6 kg parent 7488 freed 0 chunks 1 ['above']: fastest 3.04 (before 3.07) V 1.29 (push), hull 1.29, x 1.05; {'piece': [3, 0.0, 0, 0.0], 'hull': [4, 0.001, 6, -11.7]}
+build-0.21-face-0 carried, hull step +106: piece 8904 15 kg parent 7476 freed 0 chunks 1 ['above']: fastest 2.52 (before 2.57) V 0.98 (push), hull 0.97, x 1.11; {'standing': [3, 0.0, 3, -1.2], 'hull': [5, 0.006, 4, -8.6]}
+build-0.21-face-0 carried, hull step +66: piece 8941 5 kg parent 7475 freed 0 chunks 1 ['above']: fastest 3.13 (before 3.00) V 1.08 (push), hull 0.90, x 1.27; {'piece': [2, 0.001, 0, 0.0], 'hull': [4, 0.0, 1, -2.8]}
+build-0.21-face-0 release, release +30: piece 9028 6 kg parent -1 freed 1 chunks 1 ['above']: fastest 1.91 (before -) V 0.77 (push), hull 2.45, x 1.03; {'piece': [10, 0.021, 13, 11.8], 'standing': [7, 0.0, 0, 0.0]}
+build-0.21-face-0 carried, hull step +54: piece 9127 6 kg parent 8895 freed 0 chunks 1 ['above']: fastest 4.59 (before 4.38) V 1.41 (push), hull 1.39, x 1.47; {'piece': [4, 0.019, 0, 0.0], 'run': [4, 0.045, 17, -15.3], 'hull': [4, 0.047, 5, -3.4]}
+build-0.21-face-0 carried, hull step +66: piece 9136 5 kg parent 8853 freed 0 chunks 1 ['above']: fastest 3.69 (before 4.27) V 0.92 (push), hull 0.90, x 1.72; {'piece': [6, 0.006, 4, -5.9], 'hull': [3, 0.018, 3, -5.4], 'run': [3, 0.015, 4, -7.7]}
+build-0.21-face-1 gained, hull step +81: piece 8597 21 kg parent -1 freed 1 chunks 1 ['above']: fastest 4.80 (before 4.13) V 1.95 (push), hull 2.00, x 1.14; {'piece': [2, 0.0, 0, 0.0], 'run': [3, 0.002, 23, 9.7], 'hull': [3, 0.002, 14, 4.8]}
+build-0.21-face-2 born on the hull, hull step +3: piece 6846 27 kg parent 6551 freed 0 chunks 1 ['above']: fastest 6.27 (before -) V 0.46 (push), hull 5.18, x 5.09; {'piece': [16, 0.0, 6, -19.5], 'hull': [4, 0.111, 0, 0.0]}
+build-0.21-face-2 gained, hull step +84: piece 8298 69 kg parent 8170 freed 0 chunks 7 ['above']: fastest 2.79 (before 2.50) V 1.11 (push), hull 1.13, x 1.11; {'piece': [3, 0.019, 0, 0.0], 'hull': [3, 0.0, 29, -5.2]}
+build-0.21-face-2 gained, hull step +26: piece 8367 30 kg parent 8325 freed 0 chunks 1 ['above']: fastest 1.07 (before 0.87) V 0.34 (push), hull 2.06, x 1.09; {'piece': [11, 0.01, 6, 1.8], 'run': [4, 0.0, 0, 0.0]}
+build-0.21-face-2 carried, hull step +151: piece 3345 5 kg parent 7496 freed 0 chunks 1 ['above']: fastest 3.34 (before 3.05) V 0.19 (hull), hull 0.19, x 4.87; {'run': [1, 0.0, 0, 0.0]}
+build-0.21-face-2 gained, hull step +88: piece 8812 20 kg parent 8799 freed 0 chunks 1 ['above']: fastest 2.50 (before 2.26) V 1.09 (push), hull 1.16, x 1.01; {'piece': [2, 0.0, 0, 0.0], 'hull': [3, 0.0, 7, 1.4], 'run': [2, 0.0, 0, 0.0]}
+build-0.21-face-2 carried, hull step +119: piece 8821 4 kg parent 8765 freed 0 chunks 2 ['above']: fastest 3.77 (before 3.73) V 1.00 (push), hull 1.04, x 1.63; {'piece': [4, 0.0, 0, 0.0], 'run': [8, 0.016, 3, -4.3], 'hull': [8, 0.016, 0, 0.0]}
+build-0.21-face-2 carried, hull step +129: piece 9303 15 kg parent 7483 freed 0 chunks 1 ['above']: fastest 0.93 (before 0.97) V 0.17 (push), hull 0.09, x 1.43; {'piece': [4, 0.0, 0, 0.0], 'standing': [3, 0.0, 0, 0.0], 'hull': [2, 0.0, 6, -3.6]}
+build-0.21-face-2 carried, hull step +153: piece 9380 23 kg parent 9112 freed 0 chunks 1 ['above']: fastest 2.70 (before 2.41) V 0.25 (hull), hull 0.25, x 3.33; {'piece': [2, 0.0, 0, 0.0], 'hull': [4, 0.003, 0, 0.0]}
+{'release': 2, 'carried': 17, 'gained': 5, 'born on the hull': 1}
+
+== stock, shipped 0.21 m bake: the same reading, a reference
+stock-0.21-end-0 release, release +1: piece 6384 210 kg parent -1 freed 9 chunks 9 ['above']: fastest 14.11 (before -) V 6.48 (push), hull 6.29, x 1.06; {'hull': [12, 0.112, 9821, 3930.6], 'standing': [108, 0.0, 7724, -48620.8]}
+stock-0.21-end-0 gained, hull step +78: piece 7757 26 kg parent -1 freed 1 chunks 1 ['above']: fastest 4.50 (before 3.92) V 1.92 (push), hull 1.94, x 1.08; {'piece': [4, 0.0, 0, 0.0], 'hull': [4, 0.011, 46, -8.1], 'run': [3, 0.015, 0, 0.0]}
+stock-0.21-end-0 carried, hull step +52: piece 7783 8 kg parent 7252 freed 0 chunks 1 ['above']: fastest 4.99 (before 6.52) V 2.29 (push), hull 2.09, x 1.02; {'hull': [3, 0.0, 16, -25.6]}
+stock-0.21-end-0 carried, hull step +121: piece 8726 18 kg parent 8689 freed 0 chunks 1 ['above']: fastest 0.48 (before 0.45) V 0.00 (push), hull 3.15, x 1.52; {'piece': [3, 0.0, 5, 0.2], 'run': [3, 0.0, 0, 0.0]}
+stock-0.21-end-0 carried, hull step +77: piece 8772 7 kg parent 7045 freed 0 chunks 1 ['above']: fastest 4.40 (before 6.37) V 1.86 (push), hull 1.89, x 1.09; {'hull': [4, 0.036, 16, -58.6]}
+stock-0.21-end-1 release, release +1: piece 6384 210 kg parent -1 freed 9 chunks 9 ['above']: fastest 14.12 (before -) V 6.49 (push), hull 6.30, x 1.06; {'hull': [12, 0.112, 9814, 4012.3], 'standing': [108, 0.0, 7713, -48628.9]}
+stock-0.21-end-2 release, release +1: piece 6384 328 kg parent -1 freed 14 chunks 14 ['above']: fastest 26.88 (before -) V 6.49 (push), hull 6.00, x 2.02; {'hull': [23, 0.112, 27025, 20003.0], 'standing': [165, 0.0, 21833, -138750.8]}
+stock-0.21-end-2 gained, hull step +111: piece 8222 39 kg parent -1 freed 1 chunks 1 ['above']: fastest 5.99 (before 5.36) V 2.60 (push), hull 2.54, x 1.09; {'piece': [2, 0.0, 0, 0.0], 'hull': [4, 0.023, 64, 80.3], 'run': [4, 0.023, 0, 0.0]}
+stock-0.21-end-2 carried, hull step +65: piece 8221 29 kg parent -1 freed 1 chunks 1 ['above']: fastest 4.61 (before 4.58) V 2.00 (push), hull 1.98, x 1.07; {'hull': [4, 0.035, 26, -36.6], 'run': [3, 0.038, 7, -9.5]}
+stock-0.21-end-2 carried, hull step +76: piece 8473 31 kg parent 8388 freed 0 chunks 1 ['above']: fastest 5.22 (before 5.50) V 2.16 (push), hull 2.17, x 1.13; {'hull': [4, 0.02, 49, -127.8], 'run': [4, 0.016, 10, -21.9]}
+stock-0.21-face-0 carried, hull step +18: piece 7630 25 kg parent 6866 freed 0 chunks 1 ['above']: fastest 5.29 (before 5.07) V 2.37 (hull), hull 2.37, x 1.05; {'hull': [4, 0.013, 0, 0.0]}
+stock-0.21-face-0 gained, hull step +69: piece 8108 7 kg parent 7861 freed 0 chunks 1 ['above']: fastest 3.58 (before 3.39) V 1.58 (hull), hull 1.58, x 1.03; {'piece': [4, 0.0, 0, 0.0], 'hull': [2, 0.0, 0, 0.0]}
+stock-0.21-face-0 carried, hull step +87: piece 8511 10 kg parent 7302 freed 0 chunks 1 ['above']: fastest 3.41 (before 3.13) V 0.47 (hull), hull 0.47, x 2.74; {'hull': [2, 0.0, 0, 0.0]}
+stock-0.21-face-0 carried, hull step +45: piece 8582 5 kg parent 7298 freed 0 chunks 2 ['above']: fastest 5.24 (before 5.58) V 2.45 (push), hull 2.43, x 1.01; {'hull': [3, 0.006, 10, -15.2]}
+stock-0.21-face-0 carried, hull step +109: piece 8785 16 kg parent -1 freed 2 chunks 2 ['above']: fastest 3.36 (before 3.27) V 1.48 (push), hull 1.39, x 1.03; {'piece': [2, 0.0, 0, 0.0], 'hull': [3, 0.0, 7, -5.4]}
+stock-0.21-face-0 carried, hull step +93: piece 8885 8 kg parent 8770 freed 0 chunks 1 ['above']: fastest 3.00 (before 3.17) V 0.59 (push), hull 0.32, x 2.01; {'hull': [3, 0.0, 5, -1.5]}
+stock-0.21-face-0 gained, hull step +107: piece 9035 21 kg parent 8980 freed 0 chunks 1 ['above']: fastest 3.34 (before 3.10) V 1.46 (push), hull 1.42, x 1.03; {'piece': [5, 0.001, 0, 0.0], 'hull': [3, 0.0, 13, -1.7], 'run': [3, 0.002, 10, -9.2]}
+stock-0.21-face-0 gained, hull step +147: piece 9594 9 kg parent 8517 freed 0 chunks 3 ['above']: fastest 5.46 (before 1.44) V 2.11 (push), hull 2.12, x 1.21; {'piece': [12, 0.0, 45, -3.5], 'static': [1, 0.0, 12, -3.1], 'run': [12, 0.0, 0, 0.0], 'hull': [12, 0.0, 67, -23.6]}
+stock-0.21-face-1 release, release +9: piece 7801 85 kg parent -1 freed 4 chunks 4 ['above']: fastest 9.10 (before -) V 3.20 (push), hull 3.68, x 1.36; {'piece': [27, 0.056, 1439, 77.2], 'standing': [44, 0.0, 868, -1289.4], 'static': [4, 0.005, 10, 3.2]}
+stock-0.21-face-1 carried, hull step +78: piece 3353 5 kg parent 7656 freed 0 chunks 1 ['above']: fastest 6.10 (before 6.13) V 2.08 (push), hull 1.70, x 1.37; {'hull': [4, 0.018, 5, -18.7]}
+stock-0.21-face-1 carried, hull step +58: piece 8733 14 kg parent -1 freed 1 chunks 1 ['above']: fastest 3.93 (before 3.65) V 1.64 (hull), hull 1.64, x 1.09; {'hull': [2, 0.0, 0, 0.0], 'run': [2, 0.0, 0, 0.0]}
+stock-0.21-face-1 carried, hull step +100: piece 9051 2 kg parent 3355 freed 0 chunks 1 ['above']: fastest 5.45 (before 5.98) V 1.99 (push), hull 2.02, x 1.27; {'run': [4, 0.054, 5, -17.5], 'hull': [4, 0.053, 1, -2.1]}
+stock-0.21-face-1 release, release +89: piece 9345 160 kg parent -1 freed 5 chunks 5 ['above']: fastest 7.20 (before -) V 3.16 (push), hull 1.95, x 1.09; {'piece': [72, 0.048, 245, -179.9], 'standing': [40, 0.0, 3524, -7560.1], 'run': [8, 0.0, 0, 0.0], 'hull': [8, 0.0, 4094, 2118.6]}
+stock-0.21-face-1 carried, hull step +150: piece 9860 37 kg parent 9606 freed 0 chunks 1 ['above']: fastest 1.02 (before 0.92) V 0.06 (push), hull 3.32, x 2.43; {'piece': [3, 0.0, 20, 6.6], 'static': [3, 0.0, 0, 0.0], 'run': [4, 0.0, 0, 0.0]}
+stock-0.21-face-1 carried, hull step +104: piece 9933 21 kg parent 9673 freed 0 chunks 1 ['above']: fastest 1.02 (before 0.78) V 0.13 (push), hull 2.11, x 1.78; {'piece': [8, 0.001, 2, -0.8], 'hull': [3, 0.0, 0, 0.0], 'run': [3, 0.0, 0, 0.0]}
+stock-0.21-face-2 carried, hull step +78: piece 8708 22 kg parent 8620 freed 0 chunks 1 ['above']: fastest 3.28 (before 3.08) V 1.28 (hull), hull 1.28, x 1.14; {'piece': [6, 0.014, 0, 0.0], 'hull': [1, 0.0, 0, 0.0], 'run': [2, 0.0, 0, 0.0]}
+stock-0.21-face-2 carried, hull step +76: piece 8773 40 kg parent 8756 freed 0 chunks 1 ['above']: fastest 4.11 (before 3.92) V 1.42 (push), hull 1.34, x 1.31; {'run': [4, 0.0, 0, 0.0], 'hull': [4, 0.0, 32, 11.7]}
+stock-0.21-face-2 carried, hull step +96: piece 8896 12 kg parent -1 freed 1 chunks 1 ['above']: fastest 5.36 (before 5.27) V 2.24 (push), hull 2.18, x 1.12; {'hull': [1, 0.018, 2, -3.7], 'run': [1, 0.02, 3, -6.5]}
+stock-0.21-face-2 gained, hull step +122: piece 9347 22 kg parent 9329 freed 0 chunks 1 ['above']: fastest 0.67 (before 0.54) V 0.15 (push), hull 2.90, x 1.08; {'piece': [10, 0.004, 2, -0.3], 'run': [4, 0.0, 0, 0.0]}
+stock-0.21-face-2 born on the hull, hull step +102: piece 9656 24 kg parent 9336 freed 0 chunks 1 ['above']: fastest 4.58 (before -) V 2.10 (hull), hull 2.10, x 1.01; {'piece': [4, 0.0, 0, 0.0], 'hull': [4, 0.02, 0, 0.0]}
+{'release': 5, 'gained': 6, 'carried': 18, 'born on the hull': 1}
+
+== stock, 0.5 m bake, counts
+{'release': 6, 'carried': 8, 'gained': 2}
+== stock, 0.8 m bake, counts
+{'carried': 5}

@@ -1,0 +1,1059 @@
+start | hull m/s +0.25 +1 s | freed by 1 s | first/hull-step over 2V + g dt: count, highest (over 2V alone) | later over 2x pusher + g dt: count, highest (over 2x pusher alone) | birth overlap terrain med/max, hull med/max m | law us/tick | overdraw J | line 1 restated: judged (carried), failing by speed, by energy; highest end speed over line, largest net J | kills
+build-0.21-end-0 | 4.89 4.49 | 327 | 1, 3.79 (11) | 466, 13.26 (3552) | 0.000/0.018, 0.032/0.189 | 1267 | 407.6 | 442 (2), 1, 32; 3.79, 2312.95 | 1
+    over: 3.79 x (2V + g dt), inf x 2V (push), 3 kg, step +8
+    line 1 fails by energy: piece 6614 (hull step +53, parent 6385, freed 0) 30 kg, energy speed 0.03 -> 0.03 m/s against 6.78, net 0.04 J {'piece': 0.0, 'static': 0.04, 'run': 0.0}
+    line 1 fails by energy: piece 6621 (hull step +2, parent 6384, freed 0) 20 kg, energy speed 10.46 -> 5.81 m/s against 23.45, net 454.06 J {'hull': 651.53, 'piece': -197.47}
+    line 1 fails by energy: piece 6754 (hull step +12, parent 6546, freed 0) 23 kg, energy speed 5.57 -> 3.55 m/s against 16.45, net 104.03 J {'piece': 129.83, 'hull': -25.8}
+    line 1 fails by energy: piece 6759 (hull step +9, parent 6546, freed 0) 19 kg, energy speed 1.03 -> 10.83 m/s against 22.37, net 17.55 J {'piece': 39.08, 'hull': -21.53}
+    line 1 fails by energy: piece 7008 (hull step +118, parent 6830, freed 0) 25 kg, energy speed 4.64 -> 5.00 m/s against 9.72, net 0.84 J {'piece': 0.12, 'hull': 0.72}
+    line 1 fails by energy: piece 7211 (hull step +28, parent 7079, freed 0) 61 kg, energy speed 6.27 -> 6.35 m/s against 12.85, net 1.18 J {'piece': 1.18, 'hull': 0.0}
+    line 1 fails by energy: piece 7224 (hull step +15, parent 7051, freed 0) 39 kg, energy speed 1.23 -> 1.86 m/s against 31.51, net 2312.95 J {'piece': 2312.95, 'hull': 0.0}
+    line 1 fails by speedenergy: piece 7243 (release +8, parent -1, freed 0) 3 kg, energy speed 0.00 -> 1.84 m/s against 0.48, net 5.36 J {'standing': -2.43, 'piece': 7.79}
+    line 1 fails by energy: piece 7394 (hull step +69, parent 7373, freed 0) 55 kg, energy speed 4.20 -> 4.37 m/s against 8.71, net 43.18 J {'piece': 43.18, 'hull': 0.0}
+    line 1 fails by energy: piece 7401 (hull step +22, parent 7373, freed 0) 25 kg, energy speed 4.89 -> 5.13 m/s against 10.02, net 11.19 J {'piece': 0.48, 'hull': 10.71}
+    line 1 fails by energy: piece 7402 (hull step +36, parent 7373, freed 0) 27 kg, energy speed 2.73 -> 3.07 m/s against 9.12, net 0.35 J {'run': 0.35, 'hull': 0.0}
+    line 1 fails by energy: piece 7403 (hull step +19, parent 7373, freed 0) 27 kg, energy speed 4.38 -> 4.35 m/s against 12.41, net 109.39 J {'piece': 148.37, 'hull': -38.98}
+    line 1 fails by energy: piece 7428 (hull step +38, parent 7111, freed 0) 15 kg, energy speed 4.78 -> 5.02 m/s against 11.96, net 7.47 J {'piece': -0.93, 'hull': 8.4}
+    line 1 fails by energy: piece 7486 (hull step +60, parent 7472, freed 0) 30 kg, energy speed 0.42 -> 0.20 m/s against 1.07, net 0.16 J {'piece': 0.16, 'hull': 0.0}
+    line 1 fails by energy: piece 7585 (hull step +33, parent 7548, freed 0) 37 kg, energy speed 6.94 -> 7.59 m/s against 9.67, net 91.60 J {'hull': 91.6}
+    line 1 fails by energy: piece 7644 (hull step +18, parent 7594, freed 0) 8 kg, energy speed 5.92 -> 5.87 m/s against 12.21, net 0.33 J {'piece': 0.33, 'hull': 0.0}
+    line 1 fails by energy: piece 7696 (hull step +23, parent 7615, freed 0) 22 kg, energy speed 6.01 -> 5.84 m/s against 11.78, net 1.56 J {'piece': -0.9, 'hull': 2.46}
+    line 1 fails by energy: piece 7707 (hull step +71, parent 7613, freed 0) 22 kg, energy speed 4.05 -> 3.62 m/s against 8.15, net 16.81 J {'piece': 16.53, 'hull': 0.28}
+    line 1 fails by energy: piece 7984 (hull step +97, parent 7970, freed 0) 28 kg, energy speed 4.86 -> 6.46 m/s against 10.86, net 21.49 J {'piece': 0.65, 'hull': 20.84, 'run': 0.0}
+    line 1 fails by energy: piece 7986 (hull step +79, parent 7961, freed 0) 23 kg, energy speed 3.69 -> 3.92 m/s against 8.37, net 7.37 J {'piece': 7.37, 'hull': 0.0}
+    line 1 fails by energy: piece 8094 (release +32, parent -1, freed 1) 20 kg, energy speed 0.00 -> 0.67 m/s against 2.91, net 0.17 J {'piece': -3.05, 'standing': 3.22}
+    line 1 fails by energy: piece 8131 (hull step +34, parent 7754, freed 0) 30 kg, energy speed 1.26 -> 1.84 m/s against 5.91, net 0.88 J {'piece': 0.88, 'hull': 0.0}
+    line 1 fails by energy: piece 8146 (hull step +50, parent 8121, freed 0) 12 kg, energy speed 4.42 -> 4.52 m/s against 8.90, net 1.36 J {'piece': -0.3, 'hull': 1.66}
+    line 1 fails by energy: piece 8215 (hull step +74, parent 8180, freed 0) 10 kg, energy speed 1.98 -> 2.20 m/s against 6.96, net 0.45 J {'piece': 0.0, 'hull': 0.45, 'run': 0.0}
+    line 1 fails by energy: piece 8373 (hull step +49, parent 8270, freed 0) 19 kg, energy speed 0.95 -> 1.10 m/s against 7.45, net 126.01 J {'piece': 27.62, 'hull': 139.31, 'standing': -33.73, 'run': -7.19}
+    line 1 fails by energy: piece 8491 (hull step +45, parent 8460, freed 0) 24 kg, energy speed 3.31 -> 3.82 m/s against 10.39, net 6.08 J {'piece': 6.08, 'hull': 0.0}
+    line 1 fails by energy: piece 8552 (hull step +83, parent 8261, freed 0) 25 kg, energy speed 3.38 -> 3.40 m/s against 7.67, net 3.72 J {'piece': 5.15, 'hull': -1.43}
+    line 1 fails by energy: piece 8574 (release +47, parent -1, freed 1) 5 kg, energy speed 0.00 -> 0.04 m/s against 0.97, net 0.04 J {'piece': 0.06, 'static': -0.02}
+    line 1 fails by energy: piece 8597 (hull step +68, parent 8509, freed 0) 31 kg, energy speed 4.22 -> 5.04 m/s against 6.99, net 4.91 J {'hull': 4.92, 'run': -0.01}
+    line 1 fails by energy: piece 8645 (release +49, parent -1, freed 1) 20 kg, energy speed 0.00 -> 0.21 m/s against 7.61, net 0.44 J {'piece': 0.76, 'standing': -0.32}
+    line 1 fails by energy: piece 8572 (release +62, parent -1, freed 1) 42 kg, energy speed 0.00 -> 1.15 m/s against 4.48, net 3.77 J {'piece': 6.42, 'standing': -2.65}
+    line 1 fails by energy: piece 7418 (hull step +99, parent 8709, freed 0) 32 kg, energy speed 4.29 -> 4.39 m/s against 8.97, net 0.15 J {'piece': 0.15, 'hull': 0.0}
+build-0.21-end-1 | 4.64 3.73 | 302 | 4, 1.67 (21) | 578, 19.45 (3310) | 0.000/0.018, 0.076/0.204 | 1305 | 627.0 | 470 (4), 0, 30; 0.99, 4557.56 | 1
+    over: 1.08 x (2V + g dt), 1.14 x 2V (push), 20 kg, step +42
+    over: 1.67 x (2V + g dt), 1.78 x 2V (hull), 8 kg, step +52
+    over: 1.16 x (2V + g dt), 1.25 x 2V (push), 18 kg, step +81
+    over: 1.08 x (2V + g dt), 1.16 x 2V (hull), 34 kg, step +69
+    line 1 fails by energy: piece 6621 (hull step +2, parent 6384, freed 0) 20 kg, energy speed 10.60 -> 5.59 m/s against 23.86, net 613.05 J {'piece': -84.74, 'hull': 697.79}
+    line 1 fails by energy: piece 6754 (hull step +8, parent 6546, freed 0) 23 kg, energy speed 6.50 -> 5.57 m/s against 16.88, net 467.89 J {'piece': 396.9, 'hull': 70.99}
+    line 1 fails by energy: piece 6758 (hull step +7, parent 6546, freed 0) 38 kg, energy speed 7.89 -> 5.79 m/s against 22.21, net 4557.56 J {'piece': 5144.58, 'hull': -587.02}
+    line 1 fails by energy: piece 6826 (hull step +14, parent 6751, freed 0) 30 kg, energy speed 3.58 -> 3.84 m/s against 8.89, net 32.27 J {'piece': 136.34, 'hull': -104.07}
+    line 1 fails by energy: piece 6934 (hull step +33, parent 6830, freed 0) 19 kg, energy speed 0.57 -> 0.68 m/s against 7.64, net 0.17 J {'static': 0.17, 'run': 0.0}
+    line 1 fails by energy: piece 6938 (hull step +17, parent 6829, freed 0) 41 kg, energy speed 4.46 -> 5.04 m/s against 8.88, net 9.63 J {'run': 0.0, 'hull': 9.63}
+    line 1 fails by energy: piece 6939 (hull step +6, parent 6829, freed 0) 61 kg, energy speed 3.51 -> 3.97 m/s against 13.38, net 47.50 J {'piece': 47.5, 'hull': 0.0}
+    line 1 fails by energy: piece 7019 (hull step +18, parent 6945, freed 0) 43 kg, energy speed 0.69 -> 0.36 m/s against 9.01, net 8.84 J {'piece': 0.0, 'static': -3.07, 'run': 11.91}
+    line 1 fails by energy: piece 7217 (hull step +61, parent 7094, freed 0) 27 kg, energy speed 0.55 -> 0.85 m/s against 3.44, net 1.82 J {'piece': 1.82, 'run': 0.0}
+    line 1 fails by energy: piece 7311 (release +12, parent -1, freed 1) 20 kg, energy speed 0.00 -> 0.31 m/s against 1.07, net 0.05 J {'piece': 0.05, 'standing': 0.0}
+    line 1 fails by energy: piece 7381 (hull step +53, parent 7364, freed 0) 23 kg, energy speed 3.87 -> 4.12 m/s against 5.09, net 12.17 J {'hull': 12.17}
+    line 1 fails by energy: piece 7457 (hull step +22, parent -1, freed 1) 27 kg, energy speed 4.39 -> 5.30 m/s against 17.28, net 554.74 J {'piece': 353.77, 'hull': 200.97}
+    line 1 fails by energy: piece 7705 (hull step +21, parent 7279, freed 0) 35 kg, energy speed 4.74 -> 4.85 m/s against 8.74, net 0.28 J {'piece': 0.28, 'standing': 0.0, 'hull': 0.0}
+    line 1 fails by energy: piece 7731 (release +22, parent -1, freed 1) 13 kg, energy speed 0.00 -> 0.74 m/s against 3.18, net 8.18 J {'piece': 10.07, 'standing': -1.89}
+    line 1 fails by energy: piece 7830 (release +23, parent -1, freed 1) 15 kg, energy speed 0.00 -> 0.55 m/s against 2.16, net 10.41 J {'piece': 10.41, 'standing': 0.0}
+    line 1 fails by energy: piece 7878 (release +24, parent -1, freed 2) 30 kg, energy speed 0.00 -> 0.21 m/s against 2.52, net 0.57 J {'piece': -0.03, 'standing': 0.6}
+    line 1 fails by energy: piece 8360 (hull step +80, parent 8251, freed 0) 42 kg, energy speed 0.14 -> 0.27 m/s against 5.09, net 0.10 J {'static': 0.1, 'run': 0.0}
+    line 1 fails by energy: piece 6945 (hull step +115, parent 3333, freed 0) 41 kg, energy speed 0.21 -> 0.03 m/s against 6.74, net 40.26 J {'piece': 15.26, 'static': -4.43, 'run': 29.43}
+    line 1 fails by energy: piece 6829 (hull step +91, parent 3331, freed 0) 17 kg, energy speed 0.01 -> 0.03 m/s against 0.37, net 0.13 J {'piece': 0.26, 'static': -0.13, 'run': 0.0}
+    line 1 fails by energy: piece 3353 (hull step +100, parent 3320, freed 0) 23 kg, energy speed 0.13 -> 0.10 m/s against 6.83, net 0.42 J {'run': 14.31, 'piece': -10.07, 'static': -3.82}
+    line 1 fails by energy: piece 8632 (release +53, parent -1, freed 0) 23 kg, energy speed 0.00 -> 1.12 m/s against 3.91, net 0.72 J {'piece': 0.72, 'standing': 0.0}
+    line 1 fails by energy: piece 8686 (hull step +54, parent 8631, freed 0) 42 kg, energy speed 2.53 -> 2.64 m/s against 6.07, net 0.07 J {'piece': 0.07, 'hull': 0.0}
+    line 1 fails by energy: piece 8688 (hull step +54, parent 8631, freed 0) 28 kg, energy speed 2.49 -> 2.61 m/s against 5.89, net 0.05 J {'piece': 0.05, 'hull': 0.0}
+    line 1 fails by energy: piece 8689 (hull step +54, parent 8631, freed 0) 24 kg, energy speed 2.87 -> 2.91 m/s against 5.95, net 0.03 J {'piece': 0.03, 'hull': 0.0}
+    line 1 fails by energy: piece 8690 (hull step +54, parent 8631, freed 0) 27 kg, energy speed 3.03 -> 3.06 m/s against 5.98, net 0.04 J {'piece': 0.04, 'hull': 0.0}
+    line 1 fails by energy: piece 8746 (hull step +82, parent 8651, freed 0) 32 kg, energy speed 0.00 -> 0.15 m/s against 5.40, net 0.32 J {'piece': -0.0, 'static': 2.78, 'run': -2.46}
+    line 1 fails by energy: piece 8782 (hull step +130, parent 8712, freed 0) 18 kg, energy speed 0.76 -> 0.86 m/s against 8.02, net 0.24 J {'static': 0.24, 'run': 0.0}
+    line 1 fails by energy: piece 8791 (hull step +70, parent 8711, freed 0) 5 kg, energy speed 0.47 -> 0.53 m/s against 1.21, net 0.21 J {'piece': 0.13, 'static': 0.08, 'run': 0.0}
+    line 1 fails by energy: piece 8871 (hull step +119, parent -1, freed 1) 33 kg, energy speed 6.08 -> 7.00 m/s against 7.06, net 25.91 J {'piece': 0.0, 'hull': 23.5, 'run': 2.41}
+    line 1 fails by energy: piece 8897 (release +82, parent -1, freed 2) 67 kg, energy speed 0.00 -> 0.38 m/s against 3.84, net 0.34 J {'piece': 0.15, 'standing': 0.19}
+build-0.21-end-2 | 4.70 3.70 | 305 | 2, 1.29 (31) | 485, 19.37 (2968) | 0.000/0.018, 0.035/0.200 | 1157 | 445.0 | 463 (4), 0, 29; 0.88, 1227.00 | 1
+    over: 1.17 x (2V + g dt), 1.25 x 2V (push), 25 kg, step +61
+    over: 1.29 x (2V + g dt), 1.40 x 2V (push), 4 kg, step +72
+    line 1 fails by energy: piece 6607 (hull step +2, parent 6384, freed 0) 20 kg, energy speed 10.73 -> 5.98 m/s against 25.34, net 1227.00 J {'hull': 414.52, 'piece': 812.48}
+    line 1 fails by energy: piece 6734 (hull step +23, parent 6541, freed 0) 43 kg, energy speed 1.17 -> 1.24 m/s against 8.71, net 0.42 J {'piece': 0.0, 'static': 0.42, 'run': 0.0}
+    line 1 fails by energy: piece 6738 (hull step +3, parent 6541, freed 0) 41 kg, energy speed 10.51 -> 7.45 m/s against 23.46, net 22.51 J {'piece': 22.51, 'hull': 0.0}
+    line 1 fails by energy: piece 6739 (hull step +3, parent 6541, freed 0) 40 kg, energy speed 10.27 -> 6.66 m/s against 23.07, net 719.42 J {'piece': 693.62, 'hull': 25.8}
+    line 1 fails by energy: piece 7037 (hull step +17, parent 6782, freed 0) 25 kg, energy speed 3.90 -> 3.99 m/s against 10.74, net 0.06 J {'piece': 8.45, 'hull': -8.39}
+    line 1 fails by energy: piece 7093 (hull step +47, parent 6793, freed 0) 61 kg, energy speed 0.03 -> 0.02 m/s against 0.33, net 0.03 J {'piece': 0.03, 'hull': 0.0}
+    line 1 fails by energy: piece 7159 (hull step +11, parent 7132, freed 0) 17 kg, energy speed 0.15 -> 0.58 m/s against 4.51, net 53.05 J {'piece': 49.88, 'run': 0.0, 'static': 3.09, 'standing': 0.08}
+    line 1 fails by energy: piece 7164 (hull step +21, parent 7069, freed 0) 14 kg, energy speed 1.67 -> 0.41 m/s against 6.36, net 159.89 J {'piece': 159.89, 'hull': 0.0}
+    line 1 fails by energy: piece 7452 (release +16, parent -1, freed 0) 8 kg, energy speed 0.00 -> 0.17 m/s against 0.34, net 0.01 J {'piece': 0.01}
+    line 1 fails by energy: piece 7608 (hull step +56, parent 7587, freed 0) 55 kg, energy speed 2.72 -> 2.86 m/s against 7.26, net 0.43 J {'piece': 2.13, 'hull': -1.7}
+    line 1 fails by energy: piece 7680 (release +21, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.35 m/s against 6.61, net 6.59 J {'piece': 7.19, 'standing': -0.6}
+    line 1 fails by energy: piece 7655 (release +21, parent -1, freed 1) 10 kg, energy speed 0.00 -> 0.02 m/s against 1.05, net 0.97 J {'piece': -0.98, 'static': -0.35, 'standing': 2.3}
+    line 1 fails by energy: piece 7679 (release +21, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.73 m/s against 7.98, net 20.30 J {'piece': 14.28, 'standing': 6.02}
+    line 1 fails by energy: piece 7823 (hull step +21, parent 7637, freed 0) 28 kg, energy speed 4.20 -> 4.28 m/s against 9.55, net 2.06 J {'piece': 1.97, 'hull': 0.09}
+    line 1 fails by energy: piece 7826 (hull step +21, parent 7637, freed 0) 14 kg, energy speed 4.01 -> 4.77 m/s against 11.08, net 8.78 J {'piece': 14.07, 'hull': -5.29}
+    line 1 fails by energy: piece 7827 (hull step +21, parent 7637, freed 0) 8 kg, energy speed 4.30 -> 4.55 m/s against 9.82, net 3.77 J {'piece': 4.69, 'hull': -0.92}
+    line 1 fails by energy: piece 7862 (release +22, parent -1, freed 0) 32 kg, energy speed 0.00 -> 0.62 m/s against 2.01, net 2.15 J {'piece': 2.13, 'standing': 0.02}
+    line 1 fails by energy: piece 7930 (hull step +22, parent 7656, freed 0) 30 kg, energy speed 4.88 -> 2.87 m/s against 16.37, net 240.69 J {'piece': 64.52, 'hull': 176.17}
+    line 1 fails by energy: piece 8109 (hull step +97, parent 8065, freed 0) 12 kg, energy speed 3.63 -> 3.63 m/s against 6.19, net 0.36 J {'piece': 0.0, 'hull': 0.36}
+    line 1 fails by energy: piece 8290 (hull step +88, parent 8259, freed 0) 18 kg, energy speed 0.05 -> 0.13 m/s against 1.16, net 0.32 J {'piece': 0.6, 'static': -0.28, 'run': 0.0}
+    line 1 fails by energy: piece 8020 (hull step +83, parent 8450, freed 0) 28 kg, energy speed 0.30 -> 0.33 m/s against 0.55, net 0.18 J {'piece': 0.18, 'run': 0.0}
+    line 1 fails by energy: piece 8557 (release +54, parent -1, freed 3) 72 kg, energy speed 0.00 -> 0.69 m/s against 3.81, net 1042.29 J {'piece': 1222.44, 'standing': -180.15}
+    line 1 fails by energy: piece 8635 (hull step +56, parent 8571, freed 0) 28 kg, energy speed 2.50 -> 3.14 m/s against 6.34, net 7.85 J {'piece': 7.71, 'hull': 0.14}
+    line 1 fails by energy: piece 8638 (hull step +56, parent 8571, freed 0) 24 kg, energy speed 2.60 -> 2.89 m/s against 6.35, net 5.61 J {'piece': 6.77, 'hull': -1.16}
+    line 1 fails by energy: piece 8814 (release +60, parent -1, freed 1) 19 kg, energy speed 0.00 -> 0.83 m/s against 3.02, net 8.05 J {'piece': 8.11, 'standing': -0.06}
+    line 1 fails by energy: piece 8827 (release +62, parent -1, freed 2) 28 kg, energy speed 0.00 -> 0.27 m/s against 2.89, net 2.05 J {'piece': 5.93, 'static': -3.72, 'standing': -0.16}
+    line 1 fails by energy: piece 8852 (hull step +114, parent 7428, freed 0) 5 kg, energy speed 0.37 -> 1.12 m/s against 3.73, net 1.01 J {'run': 0.0, 'piece': 1.06, 'static': -0.05}
+    line 1 fails by energy: piece 8874 (hull step +114, parent 8783, freed 0) 37 kg, energy speed 4.14 -> 4.23 m/s against 7.23, net 13.98 J {'piece': 12.46, 'hull': 1.52}
+    line 1 fails by energy: piece 8888 (hull step +90, parent 8869, freed 0) 43 kg, energy speed 2.95 -> 3.09 m/s against 6.60, net 1.81 J {'piece': 1.81, 'hull': 0.0}
+build-0.21-face-0 | 4.32 2.35 | 371 | 9, 2.03 (25) | 977, 24.14 (4558) | 0.000/0.019, 0.052/0.116 | 1300 | 1196.2 | 626 (10), 1, 75; 1.04, 3729.53 | 1
+    over: 1.12 x (2V + g dt), 2.19 x 2V (push), 26 kg, step +41
+    over: 2.03 x (2V + g dt), 2.24 x 2V (hull), 28 kg, step +52
+    over: 1.06 x (2V + g dt), 1.15 x 2V (push), 5 kg, step +49
+    over: 1.05 x (2V + g dt), 1.18 x 2V (push), 6 kg, step +58
+    over: 1.11 x (2V + g dt), 1.28 x 2V (push), 15 kg, step +106
+    over: 1.27 x (2V + g dt), 1.45 x 2V (push), 5 kg, step +66
+    over: 1.03 x (2V + g dt), 6.53 x 2V (push), 6 kg, step +30
+    over: 1.47 x (2V + g dt), 1.63 x 2V (push), 6 kg, step +54
+    over: 1.72 x (2V + g dt), 2.01 x 2V (push), 5 kg, step +66
+    line 1 fails by energy: piece 6996 (hull step +3, parent 6488, freed 0) 30 kg, energy speed 6.52 -> 7.08 m/s against 13.99, net 11.96 J {'piece': 11.96, 'hull': 0.0}
+    line 1 fails by energy: piece 6999 (hull step +3, parent 6488, freed 0) 25 kg, energy speed 6.27 -> 7.10 m/s against 14.32, net 8.40 J {'piece': 8.4, 'hull': 0.0}
+    line 1 fails by energy: piece 7000 (hull step +3, parent 6488, freed 0) 31 kg, energy speed 6.54 -> 6.50 m/s against 14.85, net 10.49 J {'piece': 10.49, 'hull': 0.0}
+    line 1 fails by energy: piece 7010 (hull step +3, parent 6488, freed 0) 23 kg, energy speed 5.89 -> 5.43 m/s against 12.70, net 12.26 J {'hull': 74.44, 'piece': -62.18}
+    line 1 fails by energy: piece 7013 (hull step +3, parent 6488, freed 0) 12 kg, energy speed 5.60 -> 5.71 m/s against 12.82, net 0.06 J {'piece': 0.06, 'hull': 0.0}
+    line 1 fails by energy: piece 7014 (hull step +3, parent 6488, freed 0) 19 kg, energy speed 5.90 -> 6.07 m/s against 12.58, net 13.65 J {'piece': 13.65, 'hull': 0.0}
+    line 1 fails by energy: piece 7017 (hull step +3, parent 6488, freed 0) 38 kg, energy speed 5.05 -> 5.60 m/s against 12.05, net 13.89 J {'piece': 18.0, 'hull': -4.11}
+    line 1 fails by energy: piece 7019 (hull step +3, parent 6488, freed 0) 33 kg, energy speed 5.06 -> 5.84 m/s against 11.68, net 12.33 J {'piece': 18.69, 'hull': -6.36}
+    line 1 fails by energy: piece 7390 (hull step +6, parent 6803, freed 0) 8 kg, energy speed 3.42 -> 7.84 m/s against 9.71, net 12.84 J {'hull': 8.97, 'run': 3.87}
+    line 1 fails by energy: piece 7678 (hull step +5, parent 7401, freed 0) 35 kg, energy speed 4.50 -> 5.40 m/s against 13.46, net 3.80 J {'piece': 69.98, 'hull': -66.18}
+    line 1 fails by energy: piece 7679 (hull step +5, parent 7401, freed 0) 30 kg, energy speed 3.41 -> 3.28 m/s against 11.08, net 175.74 J {'piece': 175.74, 'hull': 0.0}
+    line 1 fails by energy: piece 7681 (hull step +5, parent 7401, freed 0) 14 kg, energy speed 2.99 -> 2.69 m/s against 11.09, net 73.77 J {'piece': 73.77, 'hull': 0.0}
+    line 1 fails by energy: piece 7684 (hull step +31, parent 7400, freed 0) 30 kg, energy speed 0.15 -> 0.12 m/s against 0.78, net 0.31 J {'piece': 0.31, 'run': 0.0}
+    line 1 fails by energy: piece 7685 (hull step +21, parent 7400, freed 0) 35 kg, energy speed 0.39 -> 0.44 m/s against 0.76, net 0.57 J {'piece': 0.57, 'run': 0.0}
+    line 1 fails by energy: piece 7686 (hull step +24, parent 7400, freed 0) 28 kg, energy speed 0.28 -> 0.54 m/s against 1.79, net 3.39 J {'piece': 3.42, 'static': -0.03, 'run': 0.0}
+    line 1 fails by energy: piece 7689 (hull step +46, parent 7400, freed 0) 5 kg, energy speed 0.00 -> 0.00 m/s against 0.55, net 0.37 J {'piece': 0.44, 'static': -0.07, 'run': 0.0}
+    line 1 fails by energy: piece 7702 (hull step +30, parent 7400, freed 0) 54 kg, energy speed 0.22 -> 0.21 m/s against 5.20, net 0.07 J {'static': 0.07, 'run': 0.0}
+    line 1 fails by energy: piece 7706 (hull step +5, parent 7400, freed 0) 38 kg, energy speed 4.76 -> 5.46 m/s against 13.29, net 5.93 J {'piece': 5.54, 'hull': 0.39, 'run': 0.0}
+    line 1 fails by energy: piece 7713 (hull step +6, parent 7399, freed 0) 9 kg, energy speed 4.22 -> 6.15 m/s against 11.57, net 27.03 J {'piece': -3.62, 'hull': 13.69, 'run': 16.96}
+    line 1 fails by energy: piece 7730 (hull step +5, parent 7102, freed 0) 24 kg, energy speed 5.96 -> 5.50 m/s against 14.27, net 203.77 J {'piece': 55.35, 'hull': 0.0, 'run': 148.42}
+    line 1 fails by energy: piece 7734 (hull step +6, parent 7102, freed 0) 21 kg, energy speed 2.15 -> 2.24 m/s against 6.57, net 12.37 J {'piece': 12.37, 'run': 0.0}
+    line 1 fails by energy: piece 7817 (release +6, parent -1, freed 1) 23 kg, energy speed 0.00 -> 0.12 m/s against 1.22, net 3.79 J {'piece': 4.08, 'standing': -0.29}
+    line 1 fails by energy: piece 8034 (release +7, parent -1, freed 0) 392 kg, energy speed 0.00 -> 0.03 m/s against 9.13, net 1.37 J {'static': 2.19, 'standing': -0.82}
+    line 1 fails by energy: piece 8102 (hull step +7, parent 7960, freed 0) 20 kg, energy speed 11.30 -> 7.04 m/s against 27.02, net 3729.53 J {'piece': 187.18, 'hull': 3416.01, 'run': 126.34}
+    line 1 fails by energy: piece 8104 (hull step +7, parent 7960, freed 0) 20 kg, energy speed 7.29 -> 5.33 m/s against 19.40, net 544.50 J {'piece': 352.45, 'hull': 155.19, 'run': 36.86}
+    line 1 fails by energy: piece 8109 (hull step +7, parent 7820, freed 0) 26 kg, energy speed 13.90 -> 8.84 m/s against 30.59, net 2625.74 J {'piece': -7185.52, 'hull': 9682.32, 'run': 128.94}
+    line 1 fails by energy: piece 8118 (hull step +21, parent 7820, freed 0) 48 kg, energy speed 0.07 -> 0.19 m/s against 1.05, net 79.69 J {'piece': 120.0, 'static': -40.31, 'run': 0.0}
+    line 1 fails by energy: piece 8146 (release +8, parent -1, freed 2) 37 kg, energy speed 0.00 -> 0.01 m/s against 1.68, net 1.74 J {'piece': 2.24, 'static': 0.14, 'standing': -0.64}
+    line 1 fails by energy: piece 8166 (hull step +24, parent 8116, freed 0) 30 kg, energy speed 0.15 -> 0.13 m/s against 0.90, net 23.37 J {'piece': 23.37, 'run': 0.0}
+    line 1 fails by energy: piece 8179 (hull step +25, parent 8017, freed 0) 29 kg, energy speed 0.12 -> 0.18 m/s against 0.97, net 11.02 J {'piece': 11.02, 'run': 0.0}
+    line 1 fails by energy: piece 8207 (release +9, parent -1, freed 2) 80 kg, energy speed 0.00 -> 0.04 m/s against 0.92, net 3.37 J {'piece': 3.49, 'standing': -0.12}
+    line 1 fails by energy: piece 8243 (hull step +23, parent 8147, freed 0) 31 kg, energy speed 0.12 -> 0.36 m/s against 1.63, net 44.53 J {'piece': 44.53, 'run': 0.0}
+    line 1 fails by energy: piece 8354 (hull step +62, parent 8271, freed 0) 12 kg, energy speed 0.10 -> 0.07 m/s against 0.62, net 12.88 J {'piece': 12.88, 'run': 0.0}
+    line 1 fails by energy: piece 8448 (hull step +11, parent 7822, freed 0) 33 kg, energy speed 3.89 -> 4.15 m/s against 10.00, net 8.82 J {'piece': 38.19, 'hull': -29.37}
+    line 1 fails by energy: piece 8450 (hull step +114, parent 7818, freed 0) 13 kg, energy speed 0.11 -> 0.24 m/s against 0.71, net 11.75 J {'piece': 11.55, 'static': 0.2, 'run': 0.0}
+    line 1 fails by energy: piece 8577 (hull step +33, parent 8353, freed 0) 20 kg, energy speed 0.27 -> 0.17 m/s against 1.01, net 42.26 J {'piece': 42.26, 'run': 0.0}
+    line 1 fails by energy: piece 8578 (hull step +45, parent 8353, freed 0) 21 kg, energy speed 0.10 -> 0.20 m/s against 1.11, net 8.57 J {'piece': 8.57, 'run': 0.0}
+    line 1 fails by energy: piece 8680 (release +15, parent -1, freed 1) 19 kg, energy speed 0.00 -> 0.08 m/s against 1.05, net 1.55 J {'piece': -0.39, 'standing': 1.94}
+    line 1 fails by energy: piece 8680 (hull step +80, parent -1, freed 1) 19 kg, energy speed 0.82 -> 1.78 m/s against 6.20, net 144.75 J {'piece': 144.75, 'run': 0.0}
+    line 1 fails by energy: piece 8713 (hull step +54, parent 8180, freed 0) 12 kg, energy speed 0.19 -> 0.10 m/s against 0.85, net 5.29 J {'piece': 5.29, 'run': 0.0}
+    line 1 fails by energy: piece 8714 (hull step +92, parent 8180, freed 0) 18 kg, energy speed 0.19 -> 0.10 m/s against 1.03, net 11.63 J {'piece': 11.63, 'run': 0.0}
+    line 1 fails by energy: piece 8751 (hull step +52, parent 8661, freed 0) 39 kg, energy speed 0.08 -> 0.10 m/s against 0.82, net 14.86 J {'piece': 14.86, 'run': 0.0}
+    line 1 fails by energy: piece 9026 (hull step +60, parent -1, freed 1) 50 kg, energy speed 0.31 -> 0.18 m/s against 1.27, net 15.18 J {'piece': 15.18, 'run': 0.0}
+    line 1 fails by speedenergy: piece 9028 (release +30, parent -1, freed 1) 6 kg, energy speed 0.00 -> 1.93 m/s against 1.85, net 11.75 J {'piece': 11.75, 'standing': 0.0}
+    line 1 fails by energy: piece 9072 (release +34, parent -1, freed 0) 14 kg, energy speed 0.00 -> 0.33 m/s against 0.59, net 0.03 J {'piece': 0.03}
+    line 1 fails by energy: piece 9144 (release +40, parent -1, freed 2) 43 kg, energy speed 0.00 -> 0.05 m/s against 3.12, net 9.27 J {'piece': 5.81, 'standing': 3.46}
+    line 1 fails by energy: piece 9149 (hull step +91, parent 9140, freed 0) 65 kg, energy speed 0.41 -> 0.35 m/s against 3.19, net 161.15 J {'piece': 161.15, 'run': 0.0}
+    line 1 fails by energy: piece 9153 (hull step +139, parent 9144, freed 0) 31 kg, energy speed 0.05 -> 0.03 m/s against 0.53, net 8.18 J {'piece': 13.8, 'static': -5.62, 'run': 0.0}
+    line 1 fails by energy: piece 9213 (hull step +147, parent -1, freed 1) 43 kg, energy speed 0.08 -> 0.17 m/s against 0.98, net 0.91 J {'piece': 9.68, 'static': -8.77, 'run': 0.0}
+    line 1 fails by energy: piece 9308 (hull step +61, parent 9280, freed 0) 35 kg, energy speed 0.31 -> 2.29 m/s against 9.57, net 231.64 J {'piece': 231.64, 'run': 0.0, 'hull': 0.0}
+    line 1 fails by energy: piece 9324 (release +56, parent -1, freed 1) 16 kg, energy speed 0.00 -> 0.01 m/s against 2.71, net 1.01 J {'piece': 1.0, 'standing': 0.01}
+    line 1 fails by energy: piece 9357 (hull step +85, parent 9339, freed 0) 19 kg, energy speed 0.36 -> 0.43 m/s against 1.81, net 0.13 J {'piece': 6.72, 'hull': -6.59, 'run': 0.0}
+    line 1 fails by energy: piece 9390 (hull step +150, parent 9370, freed 0) 29 kg, energy speed 0.18 -> 0.08 m/s against 5.37, net 1.21 J {'piece': -0.1, 'run': 1.31}
+    line 1 fails by energy: piece 9392 (hull step +142, parent 9369, freed 0) 19 kg, energy speed 0.18 -> 0.30 m/s against 1.23, net 24.34 J {'piece': 24.34, 'run': 0.0}
+    line 1 fails by energy: piece 9397 (hull step +153, parent 9290, freed 0) 3 kg, energy speed 0.11 -> 0.05 m/s against 5.91, net 3.85 J {'piece': 0.42, 'static': 0.0, 'run': 3.43}
+    line 1 fails by energy: piece 9409 (hull step +111, parent 9382, freed 0) 22 kg, energy speed 0.44 -> 0.31 m/s against 1.49, net 15.32 J {'piece': 15.32, 'run': 0.0}
+    line 1 fails by energy: piece 9523 (hull step +125, parent 9511, freed 0) 32 kg, energy speed 0.17 -> 0.27 m/s against 1.05, net 2.77 J {'piece': 2.77, 'run': 0.0}
+    line 1 fails by energy: piece 9544 (release +75, parent -1, freed 1) 27 kg, energy speed 0.00 -> 0.92 m/s against 2.32, net 6.62 J {'piece': 20.78, 'standing': -14.16}
+    line 1 fails by energy: piece 9548 (release +77, parent -1, freed 3) 60 kg, energy speed 0.00 -> 0.01 m/s against 1.35, net 5.10 J {'piece': 9.2, 'standing': -4.1}
+    line 1 fails by energy: piece 9567 (release +89, parent -1, freed 2) 50 kg, energy speed 0.00 -> 0.01 m/s against 0.59, net 15.07 J {'piece': 16.35, 'standing': -1.28}
+    line 1 fails by energy: piece 9571 (release +90, parent -1, freed 1) 5 kg, energy speed 0.00 -> 0.00 m/s against 0.49, net 0.35 J {'piece': 0.32, 'static': 0.03, 'standing': 0.0}
+    line 1 fails by energy: piece 9671 (hull step +154, parent 9597, freed 0) 19 kg, energy speed 0.00 -> 0.00 m/s against 5.98, net 5.45 J {'static': 0.0, 'run': 5.45}
+    line 1 fails by energy: piece 9677 (release +98, parent -1, freed 1) 14 kg, energy speed 0.00 -> 0.27 m/s against 5.06, net 9.78 J {'piece': 8.92, 'standing': 0.86}
+    line 1 fails by energy: piece 9681 (release +99, parent -1, freed 2) 55 kg, energy speed 0.00 -> 0.07 m/s against 12.58, net 61.84 J {'piece': 61.88, 'standing': -0.04}
+    line 1 fails by energy: piece 9773 (hull step +100, parent 9680, freed 0) 18 kg, energy speed 1.00 -> 1.46 m/s against 4.17, net 5.56 J {'piece': 5.56, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 9862 (release +104, parent -1, freed 1) 20 kg, energy speed 0.00 -> 1.02 m/s against 3.51, net 5.36 J {'piece': 9.31, 'standing': -3.95}
+    line 1 fails by energy: piece 9878 (hull step +142, parent 9853, freed 0) 31 kg, energy speed 0.04 -> 0.03 m/s against 0.42, net 2.31 J {'piece': 2.36, 'static': -0.05, 'run': 0.0}
+    line 1 fails by energy: piece 9893 (release +105, parent -1, freed 2) 24 kg, energy speed 0.00 -> 0.02 m/s against 0.46, net 3.46 J {'piece': 3.3, 'static': -0.19, 'standing': 0.35}
+    line 1 fails by energy: piece 9952 (release +109, parent -1, freed 2) 35 kg, energy speed 0.00 -> 0.06 m/s against 0.61, net 0.47 J {'piece': 0.47}
+    line 1 fails by energy: piece 10149 (hull step +110, parent 9954, freed 0) 28 kg, energy speed 1.00 -> 1.60 m/s against 4.27, net 0.51 J {'piece': 0.51, 'hull': 0.0}
+    line 1 fails by energy: piece 10150 (hull step +110, parent 9954, freed 0) 24 kg, energy speed 1.02 -> 1.81 m/s against 4.40, net 3.39 J {'piece': 3.39, 'hull': 0.0}
+    line 1 fails by energy: piece 10261 (hull step +124, parent 9681, freed 0) 30 kg, energy speed 2.54 -> 2.68 m/s against 4.44, net 0.82 J {'piece': -0.02, 'hull': 0.84}
+    line 1 fails by energy: piece 10270 (hull step +144, parent 9835, freed 0) 23 kg, energy speed 0.32 -> 0.09 m/s against 1.31, net 1.43 J {'piece': 1.43, 'run': 0.0}
+    line 1 fails by energy: piece 10283 (hull step +127, parent 9902, freed 0) 15 kg, energy speed 1.22 -> 1.25 m/s against 4.45, net 3.08 J {'piece': -4.1, 'hull': 2.18, 'run': 5.0}
+    line 1 fails by energy: piece 10303 (release +137, parent -1, freed 2) 15 kg, energy speed 0.00 -> 0.00 m/s against 0.46, net 0.13 J {'piece': 0.13, 'static': 0.0, 'standing': 0.0}
+build-0.21-face-1 | 2.10 1.66 | 252 | 1, 1.14 (27) | 945, 13.65 (4412) | 0.000/0.018, 0.042/0.113 | 1382 | 234.5 | 538 (2), 3, 56; 1.16, 145.06 | 1
+    over: 1.14 x (2V + g dt), 1.26 x 2V (push), 21 kg, step +81
+    line 1 fails by energy: piece 7029 (hull step +4, parent 6779, freed 0) 30 kg, energy speed 5.68 -> 5.61 m/s against 12.93, net 10.80 J {'piece': 10.8, 'hull': 0.0}
+    line 1 fails by energy: piece 7032 (hull step +4, parent 6779, freed 0) 25 kg, energy speed 6.44 -> 6.64 m/s against 13.75, net 12.77 J {'piece': 12.77, 'hull': 0.0}
+    line 1 fails by energy: piece 7033 (hull step +4, parent 6779, freed 0) 31 kg, energy speed 6.10 -> 5.83 m/s against 14.59, net 39.80 J {'piece': 39.8, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 7038 (hull step +113, parent 6779, freed 0) 41 kg, energy speed 0.13 -> 0.21 m/s against 1.24, net 0.28 J {'piece': 0.11, 'static': 0.17, 'run': 0.0}
+    line 1 fails by energy: piece 7047 (hull step +4, parent 6779, freed 0) 19 kg, energy speed 6.17 -> 6.08 m/s against 13.03, net 0.05 J {'piece': 0.05, 'hull': 0.0}
+    line 1 fails by energy: piece 7054 (hull step +4, parent 6778, freed 0) 23 kg, energy speed 6.29 -> 4.85 m/s against 14.30, net 140.75 J {'piece': 38.31, 'hull': 102.44, 'run': 0.0}
+    line 1 fails by energy: piece 7058 (hull step +5, parent 6778, freed 0) 14 kg, energy speed 3.66 -> 3.13 m/s against 11.40, net 145.06 J {'piece': -73.91, 'hull': 204.53, 'run': 14.44}
+    line 1 fails by energy: piece 7078 (hull step +83, parent 6751, freed 0) 21 kg, energy speed 0.09 -> 0.04 m/s against 0.53, net 1.09 J {'piece': 2.01, 'static': -0.92, 'run': 0.0}
+    line 1 fails by energy: piece 7347 (hull step +5, parent 6784, freed 0) 27 kg, energy speed 2.95 -> 2.69 m/s against 9.54, net 12.27 J {'piece': 9.7, 'standing': 0.0, 'hull': 0.0, 'run': 2.57}
+    line 1 fails by energy: piece 7348 (hull step +5, parent 6784, freed 0) 20 kg, energy speed 4.38 -> 4.60 m/s against 10.42, net 12.18 J {'piece': 0.74, 'standing': 0.0, 'run': 0.8, 'hull': 10.64}
+    line 1 fails by energy: piece 7349 (hull step +5, parent 6784, freed 0) 27 kg, energy speed 3.99 -> 4.56 m/s against 10.49, net 23.83 J {'piece': 0.82, 'run': 23.01, 'hull': 0.0}
+    line 1 fails by energy: piece 7359 (hull step +8, parent 6784, freed 0) 8 kg, energy speed 5.19 -> 5.20 m/s against 11.24, net 0.02 J {'piece': 0.02, 'hull': 0.0}
+    line 1 fails by energy: piece 7374 (hull step +37, parent 6782, freed 0) 32 kg, energy speed 0.29 -> 0.09 m/s against 3.72, net 1.27 J {'piece': 0.3, 'run': 0.0, 'hull': 0.97}
+    line 1 fails by energy: piece 7375 (hull step +35, parent 6782, freed 0) 16 kg, energy speed 0.13 -> 0.10 m/s against 0.98, net 0.21 J {'piece': 0.22, 'static': -0.01, 'run': 0.0}
+    line 1 fails by energy: piece 7494 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.11 m/s against 0.55, net 0.02 J {'piece': 0.06, 'standing': -0.04}
+    line 1 fails by energy: piece 7493 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.12 m/s against 0.58, net 0.04 J {'piece': 0.08, 'standing': -0.04}
+    line 1 fails by energy: piece 7483 (release +6, parent -1, freed 0) 32 kg, energy speed 0.00 -> 0.10 m/s against 0.87, net 0.14 J {'piece': 0.17, 'standing': -0.03}
+    line 1 fails by energy: piece 7484 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.10 m/s against 0.91, net 0.19 J {'piece': 0.23, 'standing': -0.04}
+    line 1 fails by energy: piece 7485 (release +6, parent -1, freed 0) 59 kg, energy speed 0.00 -> 0.09 m/s against 0.99, net 0.55 J {'piece': 0.61, 'standing': -0.06}
+    line 1 fails by energy: piece 7486 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.04 m/s against 1.04, net 0.38 J {'piece': 0.44, 'standing': -0.06}
+    line 1 fails by energy: piece 7488 (release +6, parent -1, freed 0) 32 kg, energy speed 0.00 -> 0.16 m/s against 0.83, net 0.53 J {'piece': 0.54, 'standing': -0.01}
+    line 1 fails by energy: piece 7489 (release +6, parent -1, freed 0) 59 kg, energy speed 0.00 -> 0.15 m/s against 0.78, net 0.75 J {'piece': 0.81, 'standing': -0.06}
+    line 1 fails by energy: piece 7490 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.15 m/s against 0.69, net 0.27 J {'piece': 0.3, 'standing': -0.03}
+    line 1 fails by energy: piece 7491 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.14 m/s against 0.65, net 0.21 J {'piece': 0.23, 'standing': -0.02}
+    line 1 fails by energy: piece 7492 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.14 m/s against 0.61, net 0.12 J {'piece': 0.14, 'standing': -0.02}
+    line 1 fails by energy: piece 7843 (hull step +6, parent 7369, freed 0) 31 kg, energy speed 3.08 -> 3.32 m/s against 10.75, net 44.32 J {'piece': 2.84, 'run': 41.48, 'hull': 0.0}
+    line 1 fails by energy: piece 7895 (release +7, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.12 m/s against 1.08, net 0.16 J {'piece': 0.19, 'standing': -0.03}
+    line 1 fails by energy: piece 7896 (release +7, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.10 m/s against 1.13, net 0.24 J {'piece': 0.27, 'standing': -0.03}
+    line 1 fails by energy: piece 7897 (release +7, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.10 m/s against 1.17, net 0.26 J {'piece': 0.31, 'standing': -0.05}
+    line 1 fails by energy: piece 7898 (release +7, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.08 m/s against 1.22, net 0.37 J {'piece': 0.44, 'standing': -0.07}
+    line 1 fails by energy: piece 7899 (release +7, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.07 m/s against 1.27, net 0.51 J {'piece': 0.56, 'standing': -0.05}
+    line 1 fails by energy: piece 7961 (hull step +89, parent 7422, freed 0) 11 kg, energy speed 0.05 -> 0.10 m/s against 0.60, net 3.16 J {'piece': 7.75, 'static': -4.59, 'run': 0.0}
+    line 1 fails by energy: piece 7968 (hull step +28, parent 7422, freed 0) 48 kg, energy speed 0.24 -> 0.38 m/s against 3.25, net 14.69 J {'piece': 17.29, 'static': -2.6, 'run': 0.0}
+    line 1 fails by energy: piece 8032 (release +8, parent -1, freed 7) 92 kg, energy speed 0.00 -> 0.16 m/s against 1.32, net 9.40 J {'piece': 9.04, 'standing': 0.36}
+    line 1 fails by energy: piece 8126 (hull step +85, parent 7947, freed 0) 15 kg, energy speed 0.58 -> 0.49 m/s against 2.49, net 0.09 J {'piece': -0.01, 'static': 0.1, 'run': 0.0}
+    line 1 fails by energy: piece 8227 (release +10, parent -1, freed 1) 15 kg, energy speed 0.00 -> 0.01 m/s against 0.72, net 0.04 J {'piece': 0.05, 'static': -0.01, 'standing': 0.0}
+    line 1 fails by speed: piece 8389 (hull step +23, parent 8374, freed 0) 18 kg, energy speed 3.59 -> 3.80 m/s against 3.77, net 0.00 J {'piece': 0.0, 'hull': 0.0}
+    line 1 fails by energy: piece 8417 (hull step +31, parent 8259, freed 0) 32 kg, energy speed 0.87 -> 1.00 m/s against 3.34, net 1.70 J {'piece': 4.61, 'hull': -2.91}
+    line 1 fails by energy: piece 8419 (hull step +21, parent 8236, freed 0) 30 kg, energy speed 1.64 -> 1.25 m/s against 4.88, net 24.84 J {'piece': 24.84, 'hull': 0.0}
+    line 1 fails by energy: piece 8480 (release +25, parent -1, freed 4) 99 kg, energy speed 0.00 -> 0.02 m/s against 13.87, net 82.88 J {'piece': 83.69, 'standing': -0.81}
+    line 1 fails by speedenergy: piece 8597 (hull step +81, parent -1, freed 1) 21 kg, energy speed 4.14 -> 4.87 m/s against 4.21, net 14.54 J {'piece': 0.0, 'run': 9.71, 'hull': 4.83}
+    line 1 fails by energy: piece 8691 (hull step +32, parent 8630, freed 0) 17 kg, energy speed 1.77 -> 2.11 m/s against 5.38, net 0.46 J {'piece': 0.46, 'hull': 0.0}
+    line 1 fails by energy: piece 8611 (release +33, parent -1, freed 1) 10 kg, energy speed 0.00 -> 0.07 m/s against 0.89, net 0.50 J {'piece': -0.37, 'standing': 0.87}
+    line 1 fails by energy: piece 6784 (hull step +42, parent 7945, freed 0) 8 kg, energy speed 1.48 -> 1.72 m/s against 5.60, net 0.03 J {'piece': 0.02, 'hull': 0.01}
+    line 1 fails by energy: piece 8753 (release +53, parent -1, freed 0) 18 kg, energy speed 0.00 -> 3.17 m/s against 8.13, net 9.26 J {'piece': 9.26, 'standing': 0.0}
+    line 1 fails by energy: piece 8933 (release +68, parent -1, freed 3) 54 kg, energy speed 0.00 -> 0.03 m/s against 0.77, net 3.72 J {'piece': 4.47, 'standing': 0.04, 'static': -0.79}
+    line 1 fails by energy: piece 8946 (hull step +143, parent 8785, freed 0) 25 kg, energy speed 2.96 -> 2.99 m/s against 6.60, net 0.45 J {'piece': 0.45, 'hull': 0.0}
+    line 1 fails by energy: piece 9087 (hull step +91, parent 9072, freed 0) 35 kg, energy speed 0.60 -> 1.42 m/s against 12.30, net 113.62 J {'piece': 130.71, 'standing': 0.0, 'hull': -17.09}
+    line 1 fails by speedenergy: piece 9162 (hull step +128, parent 9143, freed 0) 27 kg, energy speed 0.40 -> 0.45 m/s against 0.40, net 0.02 J {'piece': 0.02, 'hull': 0.0}
+    line 1 fails by energy: piece 9189 (hull step +154, parent -1, freed 1) 28 kg, energy speed 0.18 -> 0.09 m/s against 1.47, net 8.82 J {'piece': 6.36, 'static': 2.46, 'run': 0.0}
+    line 1 fails by energy: piece 9328 (hull step +106, parent 9319, freed 0) 23 kg, energy speed 2.41 -> 2.44 m/s against 4.24, net 0.08 J {'piece': 0.0, 'standing': 0.0, 'hull': 0.0, 'run': 0.08}
+    line 1 fails by energy: piece 9329 (hull step +106, parent 9319, freed 0) 32 kg, energy speed 2.50 -> 2.56 m/s against 5.62, net 0.66 J {'piece': -0.04, 'standing': 0.0, 'hull': 0.0, 'run': 0.7}
+    line 1 fails by energy: piece 9425 (hull step +109, parent 9345, freed 0) 46 kg, energy speed 1.97 -> 2.25 m/s against 5.46, net 1.41 J {'piece': 0.08, 'hull': 1.33, 'run': 0.0}
+    line 1 fails by energy: piece 9430 (hull step +109, parent 9345, freed 0) 30 kg, energy speed 2.57 -> 2.77 m/s against 6.91, net 1.44 J {'piece': -6.48, 'run': 7.92, 'hull': 0.0}
+    line 1 fails by energy: piece 9486 (hull step +134, parent 9383, freed 0) 41 kg, energy speed 4.16 -> 4.37 m/s against 5.40, net 4.69 J {'hull': 4.69}
+    line 1 fails by energy: piece 9590 (hull step +132, parent 9514, freed 0) 22 kg, energy speed 0.00 -> 0.00 m/s against 1.99, net 12.65 J {'piece': 13.3, 'static': -0.65, 'run': 0.0}
+    line 1 fails by energy: piece 9603 (release +113, parent -1, freed 1) 14 kg, energy speed 0.00 -> 0.00 m/s against 4.68, net 0.01 J {'standing': 0.01}
+build-0.21-face-2 | 2.46 1.88 | 270 | 8, 5.09 (46) | 1018, 10.79 (4305) | 0.000/0.018, 0.101/0.118 | 1601 | 3360.3 | 477 (7), 1, 46; 1.04, 37452.28 | 1
+    over: 5.09 x (2V + g dt), inf x 2V (push), 27 kg, step +3
+    over: 1.11 x (2V + g dt), 1.28 x 2V (push), 69 kg, step +84
+    over: 1.09 x (2V + g dt), 1.59 x 2V (push), 30 kg, step +26
+    over: 4.87 x (2V + g dt), 8.81 x 2V (hull), 5 kg, step +151
+    over: 1.01 x (2V + g dt), 1.15 x 2V (push), 20 kg, step +88
+    over: 1.63 x (2V + g dt), 1.88 x 2V (push), 4 kg, step +119
+    over: 1.43 x (2V + g dt), 2.71 x 2V (push), 15 kg, step +129
+    over: 3.33 x (2V + g dt), 5.35 x 2V (hull), 23 kg, step +153
+    line 1 fails by energy: piece 6751 (release +3, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.99 m/s against 2.32, net 6.30 J {'piece': 7.39, 'standing': -1.09}
+    line 1 fails by energy: piece 6816 (hull step +5, parent 6551, freed 0) 33 kg, energy speed 0.41 -> 3.60 m/s against 34.20, net 307.59 J {'piece': 368.8, 'run': -29.46, 'hull': -31.75}
+    line 1 fails by energy: piece 6832 (hull step +3, parent 6551, freed 0) 25 kg, energy speed 6.25 -> 6.58 m/s against 13.39, net 3.91 J {'piece': 3.91, 'hull': 0.0}
+    line 1 fails by energy: piece 6833 (hull step +3, parent 6551, freed 0) 31 kg, energy speed 6.28 -> 6.40 m/s against 13.36, net 1.57 J {'piece': 1.57, 'hull': 0.0}
+    line 1 fails by energy: piece 6837 (hull step +5, parent 6551, freed 0) 23 kg, energy speed 3.81 -> 4.31 m/s against 12.59, net 9.74 J {'piece': 12.41, 'hull': -2.67}
+    line 1 fails by energy: piece 6839 (hull step +5, parent 6551, freed 0) 61 kg, energy speed 5.34 -> 6.07 m/s against 11.52, net 19.22 J {'piece': -6.19, 'hull': 25.41}
+    line 1 fails by energy: piece 6863 (hull step +5, parent 6551, freed 0) 17 kg, energy speed 5.89 -> 6.36 m/s against 10.89, net 8.07 J {'piece': 0.0, 'hull': 8.07}
+    line 1 fails by energy: piece 6915 (release +4, parent -1, freed 2) 63 kg, energy speed 0.00 -> 2.47 m/s against 8.32, net 1.63 J {'piece': 1.63, 'standing': 0.0}
+    line 1 fails by energy: piece 7096 (hull step +4, parent 6749, freed 0) 33 kg, energy speed 2.36 -> 5.11 m/s against 12.88, net 138.92 J {'piece': 145.8, 'standing': 0.0, 'hull': 0.0, 'run': -6.88}
+    line 1 fails by energy: piece 7115 (hull step +5, parent 6748, freed 0) 277 kg, energy speed 0.46 -> 14.05 m/s against 39.85, net 37452.28 J {'piece': -41158.35, 'standing': 0.0, 'run': 1475.72, 'hull': 77134.91}
+    line 1 fails by energy: piece 7393 (hull step +5, parent 7114, freed 0) 31 kg, energy speed 3.13 -> 2.63 m/s against 11.78, net 108.14 J {'piece': -17.49, 'hull': 0.0, 'run': 125.63}
+    line 1 fails by energy: piece 7418 (release +6, parent -1, freed 5) 132 kg, energy speed 0.00 -> 0.36 m/s against 3.16, net 1.77 J {'piece': 1.77}
+    line 1 fails by energy: piece 7482 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.13 m/s against 1.12, net 0.11 J {'piece': 0.31, 'standing': -0.2}
+    line 1 fails by energy: piece 7483 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.22 m/s against 0.85, net 0.18 J {'piece': 0.15, 'standing': 0.03}
+    line 1 fails by energy: piece 7488 (release +6, parent -1, freed 0) 72 kg, energy speed 0.00 -> 1.15 m/s against 4.92, net 219.65 J {'piece': 242.1, 'standing': -22.45}
+    line 1 fails by energy: piece 7489 (release +6, parent -1, freed 0) 17 kg, energy speed 0.00 -> 0.44 m/s against 4.92, net 3.92 J {'piece': 3.73, 'standing': 0.19}
+    line 1 fails by energy: piece 7490 (release +6, parent -1, freed 0) 32 kg, energy speed 0.00 -> 0.24 m/s against 0.93, net 0.81 J {'piece': 0.88, 'standing': -0.07}
+    line 1 fails by energy: piece 7491 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.23 m/s against 0.92, net 0.45 J {'piece': 0.53, 'standing': -0.08}
+    line 1 fails by energy: piece 7492 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.21 m/s against 0.92, net 0.22 J {'piece': 0.28, 'standing': -0.06}
+    line 1 fails by energy: piece 8110 (hull step +8, parent 7416, freed 0) 18 kg, energy speed 0.91 -> 2.23 m/s against 8.47, net 110.19 J {'piece': 110.19, 'run': 0.0, 'hull': 0.0}
+    line 1 fails by energy: piece 8283 (hull step +68, parent 8213, freed 0) 18 kg, energy speed 0.27 -> 0.24 m/s against 1.18, net 3.58 J {'piece': 3.58, 'run': 0.0}
+    line 1 fails by energy: piece 8376 (hull step +158, parent 8081, freed 0) 48 kg, energy speed 0.03 -> 0.07 m/s against 0.74, net 0.04 J {'piece': 0.15, 'run': 0.0, 'static': -0.11}
+    line 1 fails by energy: piece 8469 (hull step +15, parent 8423, freed 0) 48 kg, energy speed 1.75 -> 1.79 m/s against 4.93, net 0.06 J {'piece': 0.06, 'hull': 0.0}
+    line 1 fails by energy: piece 8569 (hull step +64, parent -1, freed 1) 34 kg, energy speed 0.18 -> 0.22 m/s against 0.90, net 9.78 J {'piece': 9.78, 'run': 0.0}
+    line 1 fails by energy: piece 8583 (hull step +18, parent 8456, freed 0) 31 kg, energy speed 2.42 -> 2.48 m/s against 6.05, net 1.01 J {'piece': 1.12, 'hull': -0.11}
+    line 1 fails by energy: piece 8594 (hull step +23, parent 8583, freed 0) 9 kg, energy speed 2.40 -> 2.39 m/s against 4.72, net 1.75 J {'piece': 1.75, 'hull': 0.0}
+    line 1 fails by energy: piece 8639 (hull step +87, parent 8077, freed 0) 30 kg, energy speed 0.41 -> 0.14 m/s against 2.82, net 0.99 J {'piece': 1.32, 'run': 0.0, 'hull': -0.33}
+    line 1 fails by energy: piece 8661 (hull step +117, parent 8559, freed 0) 14 kg, energy speed 0.78 -> 0.69 m/s against 2.12, net 20.30 J {'piece': 20.3, 'hull': 0.0}
+    line 1 fails by energy: piece 8559 (release +27, parent -1, freed 3) 89 kg, energy speed 0.00 -> 0.01 m/s against 1.05, net 1.62 J {'piece': 1.47, 'standing': 0.15}
+    line 1 fails by energy: piece 7946 (release +29, parent -1, freed 1) 50 kg, energy speed 0.00 -> 0.05 m/s against 3.41, net 28.64 J {'piece': 27.15, 'standing': 1.49}
+    line 1 fails by energy: piece 8089 (hull step +94, parent -1, freed 1) 26 kg, energy speed 0.16 -> 0.12 m/s against 0.90, net 19.36 J {'piece': 19.36, 'run': 0.0}
+    line 1 fails by energy: piece 7892 (release +31, parent -1, freed 1) 10 kg, energy speed 0.00 -> 0.06 m/s against 0.42, net 0.07 J {'piece': 0.83, 'static': -1.95, 'standing': 1.19}
+    line 1 fails by energy: piece 3327 (hull step +80, parent 7115, freed 0) 23 kg, energy speed 0.09 -> 0.18 m/s against 0.83, net 3.70 J {'piece': 3.7, 'run': 0.0}
+    line 1 fails by energy: piece 8748 (hull step +74, parent 8714, freed 0) 30 kg, energy speed 0.42 -> 0.54 m/s against 4.28, net 147.71 J {'piece': 147.71, 'run': 0.0}
+    line 1 fails by energy: piece 8791 (release +44, parent -1, freed 0) 50 kg, energy speed 0.00 -> 1.81 m/s against 3.93, net 1.77 J {'piece': 3.25, 'standing': -1.48}
+    line 1 fails by energy: piece 8811 (hull step +94, parent 8799, freed 0) 14 kg, energy speed 2.56 -> 2.99 m/s against 6.02, net 0.93 J {'piece': -0.21, 'hull': 1.14, 'run': 0.0}
+    line 1 fails by speedenergy: piece 8812 (hull step +88, parent 8799, freed 0) 20 kg, energy speed 2.30 -> 2.59 m/s against 2.49, net 1.37 J {'piece': 0.0, 'hull': 1.37, 'run': 0.0}
+    line 1 fails by energy: piece 8932 (hull step +104, parent 8922, freed 0) 25 kg, energy speed 0.53 -> 0.65 m/s against 6.87, net 35.41 J {'piece': 49.89, 'hull': -14.48}
+    line 1 fails by energy: piece 8972 (hull step +154, parent 8967, freed 0) 29 kg, energy speed 0.14 -> 0.21 m/s against 0.90, net 1.51 J {'piece': 1.51, 'hull': 0.0}
+    line 1 fails by energy: piece 9059 (hull step +103, parent 8963, freed 0) 28 kg, energy speed 0.89 -> 3.42 m/s against 17.67, net 38.65 J {'piece': 65.07, 'hull': -26.42}
+    line 1 fails by energy: piece 9179 (release +113, parent -1, freed 3) 50 kg, energy speed 0.00 -> 0.02 m/s against 3.66, net 110.85 J {'piece': 118.59, 'standing': -7.74}
+    line 1 fails by energy: piece 9284 (hull step +153, parent 9189, freed 0) 10 kg, energy speed 0.10 -> 0.16 m/s against 0.93, net 11.51 J {'piece': 11.51, 'hull': 0.0}
+    line 1 fails by energy: piece 9287 (hull step +139, parent 9280, freed 0) 37 kg, energy speed 0.10 -> 0.13 m/s against 0.90, net 14.98 J {'piece': 27.85, 'standing': -12.87, 'hull': 0.0}
+    line 1 fails by energy: piece 9307 (release +131, parent -1, freed 2) 66 kg, energy speed 0.00 -> 0.16 m/s against 1.11, net 1.35 J {'piece': 2.51, 'standing': -1.16, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 9308 (release +131, parent -1, freed 1) 17 kg, energy speed 0.00 -> 0.54 m/s against 0.60, net 1.27 J {'piece': 4.54, 'standing': -3.27}
+    line 1 fails by energy: piece 9384 (release +143, parent -1, freed 1) 24 kg, energy speed 0.00 -> 0.00 m/s against 0.83, net 1.82 J {'piece': 1.94, 'standing': -0.12}
+build-0.5-end-0 | 4.23 2.82 | 64 | 1, 1.38 (8) | 270, 13.22 (795) | 0.000/0.012, 0.011/0.126 | 374 | 567.5 | 135 (7), 0, 6; 0.80, 3320.24 | 1
+    over: 1.38 x (2V + g dt), 73.17 x 2V (push), 183 kg, step +105
+    line 1 fails by energy: piece 6547 (hull step +5, parent 6434, freed 0) 306 kg, energy speed 0.77 -> 4.74 m/s against 13.43, net 306.68 J {'piece': 1823.18, 'hull': -1516.5}
+    line 1 fails by energy: piece 6663 (release +12, parent -1, freed 1) 19 kg, energy speed 0.00 -> 0.02 m/s against 2.31, net 1.49 J {'piece': 1.54, 'static': -0.05}
+    line 1 fails by energy: piece 6710 (hull step +49, parent 6698, freed 0) 185 kg, energy speed 0.92 -> 2.29 m/s against 23.75, net 3320.24 J {'piece': 6383.54, 'hull': -3063.3}
+    line 1 fails by energy: piece 6716 (hull step +143, parent -1, freed 1) 92 kg, energy speed 0.09 -> 0.10 m/s against 7.37, net 0.21 J {'static': 0.21, 'run': 0.0}
+    line 1 fails by energy: piece 6767 (release +49, parent -1, freed 1) 58 kg, energy speed 0.00 -> 4.39 m/s against 18.98, net 151.73 J {'piece': 170.96, 'standing': -19.23}
+    line 1 fails by energy: piece 6861 (hull step +66, parent 6796, freed 0) 193 kg, energy speed 0.97 -> 1.01 m/s against 4.40, net 2.11 J {'piece': 0.16, 'standing': 2.06, 'hull': -0.11}
+build-0.5-end-1 | 4.15 3.36 | 65 | 0, 0.87 (3) | 189, 9.27 (813) | 0.000/0.012, 0.041/0.137 | 367 | 729.6 | 114 (0), 0, 8; 0.97, 23.83 | 1
+    line 1 fails by energy: piece 6578 (hull step +68, parent 6475, freed 0) 30 kg, energy speed 0.05 -> 0.04 m/s against 0.41, net 0.14 J {'piece': 0.14, 'static': -0.0, 'run': 0.0}
+    line 1 fails by energy: piece 6614 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.12 m/s against 6.93, net 7.98 J {'piece': 8.04, 'standing': -0.06}
+    line 1 fails by energy: piece 6612 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.08 m/s against 0.68, net 0.05 J {'piece': 0.16, 'standing': -0.11}
+    line 1 fails by energy: piece 6613 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.12 m/s against 0.73, net 0.14 J {'piece': 0.22, 'standing': -0.08}
+    line 1 fails by energy: piece 6757 (hull step +43, parent 6735, freed 0) 143 kg, energy speed 0.35 -> 0.29 m/s against 1.12, net 1.18 J {'piece': 19.49, 'static': -18.31, 'hull': 0.0}
+    line 1 fails by energy: piece 6816 (hull step +118, parent 6811, freed 0) 167 kg, energy speed 0.05 -> 0.55 m/s against 6.79, net 23.83 J {'piece': -42.03, 'static': 1.2, 'run': 64.66}
+    line 1 fails by energy: piece 6862 (hull step +158, parent 6851, freed 0) 177 kg, energy speed 0.01 -> 0.00 m/s against 0.43, net 0.50 J {'piece': 0.76, 'run': 0.0, 'static': -0.26}
+    line 1 fails by energy: piece 6887 (release +48, parent -1, freed 1) 173 kg, energy speed 0.00 -> 0.01 m/s against 4.32, net 0.05 J {'piece': 0.0, 'static': 0.05, 'standing': 0.0}
+build-0.5-end-2 | 3.18 3.08 | 70 | 1, 1.02 (18) | 466, 14.31 (1305) | 0.011/0.017, 0.135/0.450 | 241 | 261.9 | 129 (1), 1, 15; 1.18, 3833.28 | 1
+    over: 1.02 x (2V + g dt), 8.61 x 2V (push), 100 kg, step +92
+    line 1 fails by energy: piece 6563 (hull step +123, parent 6384, freed 0) 189 kg, energy speed 0.00 -> 0.01 m/s against 0.32, net 0.10 J {'piece': 0.09, 'static': 0.01, 'run': 0.0}
+    line 1 fails by energy: piece 6566 (hull step +120, parent 6384, freed 0) 135 kg, energy speed 0.01 -> 0.01 m/s against 0.31, net 0.25 J {'piece': 0.23, 'static': 0.02, 'run': 0.0}
+    line 1 fails by energy: piece 6572 (hull step +4, parent 6384, freed 0) 184 kg, energy speed 4.58 -> 3.79 m/s against 14.24, net 3833.28 J {'piece': 2797.29, 'hull': 1035.99}
+    line 1 fails by energy: piece 6573 (hull step +4, parent 6384, freed 0) 204 kg, energy speed 4.56 -> 5.74 m/s against 14.63, net 1096.22 J {'piece': 1096.22, 'hull': 0.0}
+    line 1 fails by energy: piece 6574 (hull step +4, parent 6384, freed 0) 128 kg, energy speed 4.50 -> 5.05 m/s against 11.12, net 336.68 J {'piece': 330.95, 'hull': 5.73}
+    line 1 fails by energy: piece 6576 (hull step +112, parent 6384, freed 0) 110 kg, energy speed 0.17 -> 0.22 m/s against 0.32, net 0.25 J {'piece': 0.25, 'run': 0.0}
+    line 1 fails by energy: piece 6580 (hull step +4, parent 6384, freed 0) 113 kg, energy speed 4.53 -> 4.79 m/s against 12.03, net 277.57 J {'piece': 248.54, 'hull': 29.03}
+    line 1 fails by energy: piece 6737 (release +6, parent -1, freed 0) 1373 kg, energy speed 0.00 -> 0.01 m/s against 1.82, net 181.81 J {'piece': 181.57, 'standing': -4.63, 'static': 4.87}
+    line 1 fails by energy: piece 6882 (release +8, parent -1, freed 0) 1524 kg, energy speed 0.00 -> 0.10 m/s against 1.93, net 20.94 J {'piece': 20.94}
+    line 1 fails by energy: piece 6875 (release +8, parent -1, freed 1) 94 kg, energy speed 0.00 -> 0.23 m/s against 0.55, net 1.51 J {'piece': 1.51}
+    line 1 fails by energy: piece 6878 (release +8, parent -1, freed 0) 3036 kg, energy speed 0.00 -> 0.06 m/s against 1.00, net 15.37 J {'piece': 15.06, 'static': 0.31, 'standing': 0.0}
+    line 1 fails by energy: piece 6879 (release +8, parent -1, freed 0) 2953 kg, energy speed 0.00 -> 0.03 m/s against 0.57, net 61.26 J {'piece': 63.44, 'static': -2.18, 'standing': 0.0}
+    line 1 fails by energy: piece 6880 (release +8, parent -1, freed 0) 1524 kg, energy speed 0.00 -> 0.10 m/s against 2.51, net 16.52 J {'piece': 30.75, 'static': -14.23}
+    line 1 fails by speedenergy: piece 7101 (hull step +92, parent 7042, freed 0) 100 kg, energy speed 0.04 -> 0.55 m/s against 0.47, net 23.97 J {'piece': 24.14, 'static': -0.17, 'run': 0.0}
+    line 1 fails by energy: piece 7104 (hull step +88, parent 7042, freed 0) 101 kg, energy speed 0.00 -> 0.14 m/s against 9.01, net 58.49 J {'piece': 0.0, 'static': -7.84, 'run': 66.33}
+build-0.5-face-0 | 3.49 1.81 | 98 | 2, 2.15 (9) | 376, 11.18 (1421) | 0.000/0.017, 0.057/0.110 | 362 | 717.9 | 132 (4), 0, 11; 0.85, 23157.73 | 1
+    over: 2.15 x (2V + g dt), 2.41 x 2V (push), 72 kg, step +51
+    over: 1.84 x (2V + g dt), 25.00 x 2V (push), 108 kg, step +86
+    line 1 fails by energy: piece 6690 (hull step +6, parent 6675, freed 0) 218 kg, energy speed 4.06 -> 3.14 m/s against 11.17, net 1316.34 J {'piece': 5102.63, 'hull': -3721.05, 'run': -65.24}
+    line 1 fails by energy: piece 6691 (hull step +4, parent 6675, freed 0) 184 kg, energy speed 5.92 -> 5.72 m/s against 14.46, net 23157.73 J {'piece': 871.52, 'hull': 22102.25, 'run': 183.96}
+    line 1 fails by energy: piece 6694 (hull step +4, parent 6675, freed 0) 205 kg, energy speed 5.99 -> 5.81 m/s against 14.07, net 57.78 J {'piece': 57.47, 'hull': 0.0, 'run': 0.31, 'static': 0.0}
+    line 1 fails by energy: piece 6695 (hull step +4, parent 6675, freed 0) 144 kg, energy speed 5.02 -> 4.61 m/s against 11.94, net 128.88 J {'hull': 17.56, 'piece': 95.1, 'run': 16.22}
+    line 1 fails by energy: piece 6975 (release +14, parent -1, freed 1) 119 kg, energy speed 0.00 -> 0.06 m/s against 0.53, net 0.13 J {'piece': 0.58, 'standing': -0.45}
+    line 1 fails by energy: piece 7065 (release +82, parent -1, freed 1) 58 kg, energy speed 0.00 -> 1.82 m/s against 3.88, net 22.45 J {'piece': 33.55, 'standing': -11.1}
+    line 1 fails by energy: piece 7098 (release +97, parent -1, freed 2) 148 kg, energy speed 0.00 -> 0.08 m/s against 3.88, net 865.13 J {'piece': 850.0, 'static': -2.93, 'standing': 18.06}
+    line 1 fails by energy: piece 7114 (release +99, parent -1, freed 1) 111 kg, energy speed 0.00 -> 0.01 m/s against 0.33, net 0.04 J {'piece': 0.0, 'static': 0.04, 'standing': 0.0}
+    line 1 fails by energy: piece 7130 (release +100, parent -1, freed 1) 80 kg, energy speed 0.00 -> 0.13 m/s against 0.81, net 1.83 J {'piece': 1.83, 'standing': 0.0}
+    line 1 fails by energy: piece 7148 (hull step +102, parent 7137, freed 0) 101 kg, energy speed 0.26 -> 0.15 m/s against 3.50, net 18.99 J {'piece': -11.69, 'run': 20.52, 'hull': 10.16}
+    line 1 fails by energy: piece 7202 (release +156, parent -1, freed 1) 173 kg, energy speed 0.00 -> 0.01 m/s against 0.85, net 1.77 J {'piece': 1.6, 'static': 0.17}
+build-0.5-face-1 | 1.63 0.07 | 86 | 4, 2.78 (10) | 467, 11.26 (1471) | 0.000/0.015, 0.135/0.249 | 411 | 294.8 | 133 (4), 0, 7; 0.93, 143.80 | 1
+    over: 2.78 x (2V + g dt), 3.80 x 2V (push), 125 kg, step +29
+    over: 1.10 x (2V + g dt), 1.49 x 2V (push), 72 kg, step +30
+    over: 1.84 x (2V + g dt), 2.42 x 2V (push), 200 kg, step +47
+    over: 1.74 x (2V + g dt), 2.28 x 2V (push), 86 kg, step +46
+    line 1 fails by energy: piece 6541 (hull step +8, parent 6384, freed 0) 156 kg, energy speed 1.51 -> 0.17 m/s against 4.59, net 143.80 J {'piece': 96.83, 'hull': 39.97, 'static': 7.0, 'run': 0.0}
+    line 1 fails by energy: piece 6679 (hull step +7, parent 6651, freed 0) 205 kg, energy speed 1.42 -> 1.76 m/s against 6.12, net 91.75 J {'piece': 128.98, 'hull': -37.23, 'standing': 0.0}
+    line 1 fails by energy: piece 6708 (release +8, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.47 m/s against 1.44, net 0.27 J {'piece': 0.27}
+    line 1 fails by energy: piece 6957 (hull step +119, parent 6949, freed 0) 103 kg, energy speed 0.22 -> 0.13 m/s against 0.95, net 0.26 J {'piece': 0.26, 'hull': 0.0}
+    line 1 fails by energy: piece 6996 (release +91, parent -1, freed 1) 19 kg, energy speed 0.00 -> 0.09 m/s against 0.76, net 10.88 J {'piece': 7.15, 'static': 3.73}
+    line 1 fails by energy: piece 7004 (release +97, parent -1, freed 3) 195 kg, energy speed 0.00 -> 0.04 m/s against 0.44, net 0.18 J {'piece': 0.19, 'static': -0.01, 'standing': 0.0}
+    line 1 fails by energy: piece 7048 (release +135, parent -1, freed 1) 92 kg, energy speed 0.00 -> 0.36 m/s against 2.07, net 6.14 J {'piece': 6.14, 'standing': 0.0}
+build-0.5-face-2 | 2.42 0.07 | 77 | 3, 8.13 (10) | 369, 14.87 (1084) | 0.000/0.015, 0.054/0.116 | 364 | 566.5 | 148 (4), 0, 11; 0.81, 73.98 | 1
+    over: 1.52 x (2V + g dt), 1.83 x 2V (push), 61 kg, step +24
+    over: 8.13 x (2V + g dt), 24.42 x 2V (push), 194 kg, step +34
+    over: 1.22 x (2V + g dt), 1.34 x 2V (hull), 86 kg, step +51
+    line 1 fails by energy: piece 6550 (hull step +6, parent 6384, freed 0) 28 kg, energy speed 1.12 -> 0.72 m/s against 2.81, net 6.40 J {'piece': 6.66, 'static': -0.26, 'run': 0.0}
+    line 1 fails by energy: piece 6694 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.27 m/s against 1.29, net 0.22 J {'piece': 0.22}
+    line 1 fails by energy: piece 6829 (release +8, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.33 m/s against 4.78, net 4.03 J {'piece': 4.03}
+    line 1 fails by energy: piece 6846 (hull step +123, parent 6827, freed 0) 101 kg, energy speed 0.10 -> 0.09 m/s against 0.54, net 0.16 J {'piece': 0.07, 'static': 0.09, 'run': 0.0}
+    line 1 fails by energy: piece 6856 (release +10, parent -1, freed 1) 116 kg, energy speed 0.00 -> 0.21 m/s against 4.25, net 0.23 J {'piece': 0.0, 'standing': 0.23}
+    line 1 fails by energy: piece 6900 (release +15, parent -1, freed 1) 10 kg, energy speed 0.00 -> 0.01 m/s against 0.96, net 0.05 J {'piece': 0.12, 'static': 0.0, 'standing': -0.07}
+    line 1 fails by energy: piece 6937 (hull step +32, parent 6929, freed 0) 204 kg, energy speed 0.53 -> 0.74 m/s against 2.88, net 0.62 J {'piece': -0.04, 'hull': 0.66}
+    line 1 fails by energy: piece 7009 (release +111, parent -1, freed 1) 92 kg, energy speed 0.00 -> 2.93 m/s against 13.25, net 73.98 J {'piece': 73.98, 'standing': 0.0}
+    line 1 fails by energy: piece 7018 (release +113, parent -1, freed 1) 141 kg, energy speed 0.00 -> 0.19 m/s against 3.67, net 19.33 J {'piece': 42.56, 'standing': -23.23}
+    line 1 fails by energy: piece 7019 (hull step +128, parent -1, freed 1) 107 kg, energy speed 1.08 -> 1.22 m/s against 4.41, net 13.31 J {'piece': 14.94, 'standing': -1.63, 'hull': 0.0}
+    line 1 fails by energy: piece 7036 (release +124, parent -1, freed 1) 58 kg, energy speed 0.00 -> 0.69 m/s against 0.85, net 9.31 J {'piece': 9.54, 'standing': -0.23}
+build-0.8-end-0 | 3.15 2.10 | 37 | 3, 1.43 (16) | 151, 14.26 (486) | 0.000/0.005, 0.060/0.405 | 220 | 1275.4 | 98 (6), 0, 12; 0.62, 1740.62 | 1
+    over: 1.07 x (2V + g dt), 1.15 x 2V (push), 208 kg, step +55
+    over: 1.17 x (2V + g dt), 1.26 x 2V (hull), 146 kg, step +39
+    over: 1.43 x (2V + g dt), 1.56 x 2V (push), 244 kg, step +78
+    line 1 fails by energy: piece 6434 (hull step +4, parent 6384, freed 0) 360 kg, energy speed 5.27 -> 4.69 m/s against 13.40, net 156.90 J {'piece': 138.39, 'hull': 18.51}
+    line 1 fails by energy: piece 6440 (hull step +4, parent 6384, freed 0) 167 kg, energy speed 5.19 -> 5.68 m/s against 11.31, net 37.34 J {'piece': -36.55, 'hull': 96.43, 'run': -22.54, 'standing': 0.0}
+    line 1 fails by energy: piece 6441 (hull step +4, parent 6384, freed 0) 161 kg, energy speed 5.26 -> 5.04 m/s against 11.07, net 100.77 J {'piece': 86.21, 'hull': 14.56, 'standing': 0.0}
+    line 1 fails by energy: piece 6442 (hull step +4, parent 6384, freed 0) 231 kg, energy speed 5.35 -> 2.84 m/s against 11.39, net 1740.62 J {'piece': 416.37, 'hull': 2263.8, 'standing': -939.55}
+    line 1 fails by energy: piece 6443 (hull step +4, parent 6384, freed 0) 163 kg, energy speed 5.12 -> 6.35 m/s against 10.38, net 205.71 J {'piece': 16.86, 'hull': 0.0, 'run': 188.85}
+    line 1 fails by energy: piece 6478 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 4.13 m/s against 13.73, net 45.35 J {'piece': 45.35}
+    line 1 fails by energy: piece 6477 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 4.10 m/s against 15.23, net 34.28 J {'piece': 34.28, 'standing': 0.0}
+    line 1 fails by energy: piece 6556 (release +6, parent -1, freed 1) 32 kg, energy speed 0.00 -> 0.29 m/s against 1.02, net 0.96 J {'piece': 0.94, 'standing': 0.02}
+    line 1 fails by energy: piece 6617 (release +7, parent -1, freed 0) 208 kg, energy speed 0.00 -> 0.79 m/s against 2.82, net 1259.04 J {'piece': 1227.73, 'standing': 31.31}
+    line 1 fails by energy: piece 6623 (hull step +54, parent 6554, freed 0) 205 kg, energy speed 0.47 -> 0.49 m/s against 4.28, net 2.15 J {'hull': 2.67, 'run': 0.0, 'static': -0.52}
+    line 1 fails by energy: piece 6626 (hull step +142, parent -1, freed 1) 233 kg, energy speed 0.00 -> 0.00 m/s against 3.75, net 1.39 J {'piece': 0.57, 'run': 0.82, 'static': -0.0}
+    line 1 fails by energy: piece 6698 (hull step +79, parent 6690, freed 0) 437 kg, energy speed 0.51 -> 0.75 m/s against 4.00, net 74.80 J {'piece': -293.66, 'static': 13.64, 'standing': -179.5, 'hull': 528.7, 'run': 5.62}
+build-0.8-end-1 | 3.17 2.66 | 35 | 1, 1.39 (11) | 198, 15.56 (523) | 0.000/0.005, 0.034/0.404 | 248 | 1401.3 | 95 (1), 0, 9; 0.53, 1868.85 | 1
+    over: 1.39 x (2V + g dt), 1.67 x 2V (push), 146 kg, step +46
+    line 1 fails by energy: piece 6434 (hull step +4, parent 6384, freed 0) 360 kg, energy speed 5.40 -> 4.58 m/s against 14.08, net 148.27 J {'piece': -280.7, 'hull': 428.97}
+    line 1 fails by energy: piece 6441 (hull step +4, parent 6384, freed 0) 161 kg, energy speed 5.46 -> 5.39 m/s against 11.60, net 113.60 J {'piece': 102.56, 'hull': 11.04, 'standing': 0.0}
+    line 1 fails by energy: piece 6442 (hull step +4, parent 6384, freed 0) 231 kg, energy speed 5.57 -> 2.78 m/s against 12.87, net 1275.77 J {'piece': 217.62, 'hull': 2345.74, 'standing': -1287.59}
+    line 1 fails by energy: piece 6443 (hull step +4, parent 6384, freed 0) 163 kg, energy speed 5.33 -> 6.28 m/s against 13.72, net 219.96 J {'piece': 36.8, 'hull': 6.5, 'run': 176.66}
+    line 1 fails by energy: piece 6478 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 4.42 m/s against 13.73, net 46.58 J {'piece': 46.58}
+    line 1 fails by energy: piece 6477 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 4.30 m/s against 15.25, net 14.05 J {'piece': 14.05, 'standing': 0.0}
+    line 1 fails by energy: piece 6556 (release +6, parent -1, freed 1) 32 kg, energy speed 0.00 -> 0.13 m/s against 0.66, net 0.11 J {'piece': 0.14, 'standing': -0.03}
+    line 1 fails by energy: piece 6603 (hull step +154, parent 6455, freed 0) 130 kg, energy speed 0.21 -> 0.51 m/s against 2.22, net 36.99 J {'piece': 27.11, 'run': 0.0, 'static': 9.88}
+    line 1 fails by energy: piece 6617 (release +7, parent -1, freed 0) 208 kg, energy speed 0.00 -> 1.03 m/s against 3.14, net 1868.85 J {'piece': 1358.62, 'standing': 510.23}
+build-0.8-end-2 | 3.52 3.47 | 39 | 1, 1.01 (9) | 199, 11.95 (563) | 0.001/0.005, 0.160/0.431 | 196 | 442.4 | 82 (1), 0, 3; 0.92, 3739.02 | 1
+    over: 1.01 x (2V + g dt), 1.08 x 2V (push), 146 kg, step +40
+    line 1 fails by energy: piece 6471 (hull step +4, parent 6384, freed 0) 360 kg, energy speed 4.84 -> 3.99 m/s against 10.42, net 3739.02 J {'piece': 686.61, 'hull': 3052.41}
+    line 1 fails by energy: piece 6499 (hull step +143, parent -1, freed 1) 693 kg, energy speed 0.01 -> 0.02 m/s against 0.60, net 18.00 J {'piece': 64.27, 'static': -46.27, 'run': 0.0}
+    line 1 fails by energy: piece 6683 (hull step +58, parent 6679, freed 0) 242 kg, energy speed 0.68 -> 0.60 m/s against 7.27, net 3599.55 J {'piece': -3.4, 'hull': 4411.11, 'run': 81.33, 'static': -889.49}
+build-0.8-face-0 | 1.77 1.08 | 57 | 0, 0.79 (2) | 305, 21.21 (763) | 0.000/0.005, 0.128/0.245 | 206 | 419.1 | 85 (0), 0, 11; 0.90, 3805.36 | 1
+    line 1 fails by energy: piece 6472 (release +5, parent -1, freed 0) 597 kg, energy speed 0.00 -> 2.08 m/s against 5.95, net 534.05 J {'standing': 0.0, 'piece': 534.05}
+    line 1 fails by energy: piece 6540 (hull step +5, parent 6384, freed 0) 431 kg, energy speed 3.67 -> 3.92 m/s against 10.36, net 73.00 J {'piece': -2317.03, 'hull': 2377.55, 'run': 12.48}
+    line 1 fails by energy: piece 6542 (hull step +7, parent 6384, freed 0) 415 kg, energy speed 1.91 -> 2.83 m/s against 8.91, net 3805.36 J {'piece': 5307.96, 'hull': -1503.99, 'run': 1.39}
+    line 1 fails by energy: piece 6546 (hull step +5, parent 6384, freed 0) 296 kg, energy speed 3.54 -> 3.68 m/s against 8.33, net 32.10 J {'piece': 23.45, 'hull': 0.0, 'run': 8.65}
+    line 1 fails by energy: piece 6547 (hull step +5, parent 6384, freed 0) 167 kg, energy speed 3.45 -> 3.22 m/s against 8.91, net 24.11 J {'piece': 36.12, 'hull': -12.01}
+    line 1 fails by energy: piece 6556 (hull step +5, parent 6384, freed 0) 196 kg, energy speed 3.41 -> 3.44 m/s against 7.46, net 3.18 J {'piece': 3.18, 'hull': 0.0}
+    line 1 fails by energy: piece 6599 (hull step +40, parent 6472, freed 0) 30 kg, energy speed 2.46 -> 1.21 m/s against 15.02, net 17.21 J {'piece': 22.25, 'hull': -5.04}
+    line 1 fails by energy: piece 6637 (hull step +73, parent -1, freed 1) 208 kg, energy speed 0.04 -> 0.10 m/s against 0.61, net 0.66 J {'piece': 0.45, 'static': 0.21, 'run': 0.0}
+    line 1 fails by energy: piece 6655 (hull step +7, parent 6603, freed 0) 555 kg, energy speed 2.77 -> 2.39 m/s against 8.52, net 2648.46 J {'piece': 2213.61, 'hull': 376.25, 'run': 58.6}
+    line 1 fails by energy: piece 6705 (hull step +8, parent 6655, freed 0) 360 kg, energy speed 2.45 -> 1.89 m/s against 6.19, net 2282.47 J {'piece': 839.12, 'run': 58.3, 'hull': 1385.05}
+    line 1 fails by energy: piece 6771 (hull step +115, parent 6758, freed 0) 267 kg, energy speed 1.18 -> 1.15 m/s against 6.75, net 183.93 J {'piece': -51.62, 'static': 37.3, 'hull': 191.15, 'run': 7.1}
+build-0.8-face-1 | 1.85 0.26 | 60 | 1, 1.00 (6) | 248, 10.07 (687) | 0.000/0.005, 0.160/0.246 | 205 | 360.8 | 68 (3), 0, 8; 0.97, 11708.69 | 1
+    over: 1.00 x (2V + g dt), 1.42 x 2V (push), 30 kg, step +30
+    line 1 fails by energy: piece 6472 (release +5, parent -1, freed 0) 597 kg, energy speed 0.00 -> 1.37 m/s against 4.92, net 109.03 J {'standing': 0.0, 'piece': 109.03}
+    line 1 fails by energy: piece 6550 (hull step +123, parent 6384, freed 0) 407 kg, energy speed 0.00 -> 0.01 m/s against 0.32, net 0.03 J {'piece': -0.02, 'run': 0.0, 'static': 0.05}
+    line 1 fails by energy: piece 6556 (hull step +5, parent 6384, freed 0) 196 kg, energy speed 3.47 -> 3.60 m/s against 7.75, net 6.22 J {'piece': 6.38, 'hull': -0.16}
+    line 1 fails by energy: piece 6603 (hull step +6, parent 6471, freed 0) 3547 kg, energy speed 0.65 -> 4.29 m/s against 18.10, net 7390.73 J {'piece': 10931.96, 'hull': -1337.85, 'run': -202.96, 'static': 0.0, 'standing': -2000.42}
+    line 1 fails by energy: piece 6646 (hull step +7, parent 6603, freed 0) 360 kg, energy speed 5.08 -> 4.23 m/s against 11.81, net 11708.69 J {'piece': 11780.21, 'hull': 0.0, 'run': -71.52}
+    line 1 fails by energy: piece 6693 (release +8, parent -1, freed 0) 208 kg, energy speed 0.00 -> 1.64 m/s against 5.45, net 164.26 J {'piece': 2520.47, 'standing': -2356.21}
+    line 1 fails by energy: piece 6714 (release +10, parent -1, freed 1) 233 kg, energy speed 0.00 -> 0.05 m/s against 0.88, net 0.49 J {'piece': 0.54, 'static': 0.09, 'standing': -0.14}
+    line 1 fails by energy: piece 6760 (release +140, parent -1, freed 1) 777 kg, energy speed 0.00 -> 0.04 m/s against 3.38, net 21.36 J {'piece': 2.71, 'standing': 1.84, 'run': 4.1, 'hull': 12.71}
+build-0.8-face-2 | 3.67 3.20 | 43 | 1, 1.09 (9) | 199, 10.45 (742) | 0.000/0.005, 0.023/0.120 | 186 | 1887.6 | 95 (1), 0, 6; 0.91, 10760.20 | 1
+    over: 1.09 x (2V + g dt), 1.18 x 2V (push), 419 kg, step +48
+    line 1 fails by energy: piece 6517 (hull step +57, parent 6419, freed 0) 334 kg, energy speed 0.00 -> 0.00 m/s against 0.32, net 0.09 J {'run': 0.0, 'piece': 0.03, 'static': 0.06}
+    line 1 fails by energy: piece 6526 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.42 m/s against 1.02, net 4.30 J {'piece': 4.3, 'standing': 0.0}
+    line 1 fails by energy: piece 6527 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.27 m/s against 1.01, net 1.69 J {'piece': 1.69}
+    line 1 fails by energy: piece 6587 (hull step +4, parent 6454, freed 0) 360 kg, energy speed 4.60 -> 5.00 m/s against 16.39, net 10760.20 J {'hull': 9284.27, 'piece': 1475.93, 'run': 0.0}
+    line 1 fails by energy: piece 6594 (hull step +24, parent 6453, freed 0) 175 kg, energy speed 0.05 -> 0.53 m/s against 6.60, net 44.42 J {'run': 78.93, 'piece': -34.51}
+    line 1 fails by energy: piece 6774 (hull step +87, parent 6766, freed 0) 160 kg, energy speed 0.02 -> 0.01 m/s against 5.61, net 0.32 J {'static': 0.32, 'run': 0.0}
+stock-0.21-end-0 | 4.59 3.34 | 282 | 5, 1.52 (10) | 507, 19.24 (2832) | 0.095/0.209, 0.054/0.119 | 1257 | 3235.7 | 466 (4), 1, 49; 1.10, 903.95 | none
+    over: 1.06 x (2V + g dt), 1.09 x 2V (push), 210 kg, step +1
+    over: 1.08 x (2V + g dt), 1.20 x 2V (push), 26 kg, step +78
+    over: 1.02 x (2V + g dt), 1.09 x 2V (push), 8 kg, step +52
+    over: 1.52 x (2V + g dt), 79.33 x 2V (push), 18 kg, step +121
+    over: 1.09 x (2V + g dt), 1.21 x 2V (push), 7 kg, step +77
+    line 1 fails by energy: piece 6606 (hull step +57, parent 6385, freed 0) 30 kg, energy speed 0.42 -> 0.46 m/s against 4.08, net 0.04 J {'static': 0.04, 'run': 0.0}
+    line 1 fails by energy: piece 6607 (hull step +91, parent 6385, freed 0) 25 kg, energy speed 0.03 -> 0.01 m/s against 0.41, net 1.40 J {'piece': 0.88, 'standing': 0.0, 'static': 0.52, 'run': 0.0}
+    line 1 fails by energy: piece 6737 (hull step +8, parent 6541, freed 0) 19 kg, energy speed 6.45 -> 5.77 m/s against 26.78, net 903.95 J {'piece': -2260.03, 'hull': 3163.98}
+    line 1 fails by energy: piece 6740 (hull step +3, parent 6541, freed 0) 34 kg, energy speed 9.45 -> 1.31 m/s against 20.15, net 25.92 J {'piece': 25.92, 'hull': 0.0}
+    line 1 fails by energy: piece 6741 (hull step +8, parent 6541, freed 0) 33 kg, energy speed 2.70 -> 3.60 m/s against 9.96, net 18.23 J {'piece': -0.64, 'hull': 18.87, 'run': 0.0}
+    line 1 fails by energy: piece 6742 (hull step +3, parent 6541, freed 0) 41 kg, energy speed 8.93 -> 6.39 m/s against 20.23, net 86.42 J {'piece': 86.42, 'hull': 0.0}
+    line 1 fails by energy: piece 6743 (hull step +3, parent 6541, freed 0) 40 kg, energy speed 8.72 -> 5.05 m/s against 19.84, net 665.29 J {'piece': 697.45, 'hull': -32.16}
+    line 1 fails by energy: piece 6746 (hull step +3, parent 6541, freed 0) 38 kg, energy speed 7.86 -> 5.81 m/s against 21.04, net 218.55 J {'piece': 131.24, 'hull': 87.31}
+    line 1 fails by energy: piece 6965 (hull step +22, parent 6800, freed 0) 19 kg, energy speed 0.84 -> 0.48 m/s against 8.43, net 51.22 J {'static': 3.01, 'run': 48.21}
+    line 1 fails by energy: piece 6974 (hull step +7, parent 6798, freed 0) 27 kg, energy speed 1.34 -> 1.78 m/s against 10.26, net 82.80 J {'piece': -195.11, 'hull': 269.16, 'run': 8.75}
+    line 1 fails by energy: piece 6990 (hull step +9, parent 6797, freed 0) 22 kg, energy speed 6.90 -> 5.63 m/s against 18.26, net 160.60 J {'piece': 143.0, 'hull': 17.6}
+    line 1 fails by energy: piece 6993 (hull step +7, parent 6788, freed 0) 19 kg, energy speed 1.29 -> 0.25 m/s against 10.28, net 139.21 J {'piece': -13.26, 'hull': 75.63, 'run': -132.27, 'static': 204.48, 'standing': 4.63}
+    line 1 fails by energy: piece 7252 (release +7, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.15 m/s against 0.62, net 0.11 J {'piece': 0.03, 'standing': 0.08}
+    line 1 fails by energy: piece 7319 (hull step +9, parent 7028, freed 0) 28 kg, energy speed 6.93 -> 5.30 m/s against 18.12, net 210.22 J {'piece': 210.22, 'hull': 0.0}
+    line 1 fails by energy: piece 7328 (hull step +139, parent -1, freed 1) 15 kg, energy speed 5.14 -> 4.85 m/s against 9.79, net 11.05 J {'piece': 13.63, 'hull': -2.58}
+    line 1 fails by energy: piece 7395 (hull step +20, parent 7327, freed 0) 31 kg, energy speed 2.30 -> 5.82 m/s against 25.16, net 594.69 J {'piece': 1613.36, 'hull': -1018.67}
+    line 1 fails by energy: piece 7451 (hull step +63, parent 7422, freed 0) 27 kg, energy speed 3.23 -> 3.21 m/s against 7.03, net 39.89 J {'piece': 40.54, 'run': 0.0, 'hull': -0.65}
+    line 1 fails by energy: piece 7463 (hull step +42, parent 7405, freed 0) 37 kg, energy speed 3.47 -> 4.42 m/s against 15.46, net 12.87 J {'piece': 12.87, 'hull': 0.0}
+    line 1 fails by energy: piece 7504 (hull step +12, parent 7428, freed 0) 28 kg, energy speed 0.51 -> 0.61 m/s against 1.92, net 0.04 J {'piece': 0.04, 'standing': -0.0, 'hull': 0.0}
+    line 1 fails by energy: piece 7531 (hull step +41, parent 7484, freed 0) 10 kg, energy speed 3.23 -> 2.87 m/s against 7.41, net 0.84 J {'piece': 0.84, 'hull': 0.0}
+    line 1 fails by energy: piece 7718 (release +16, parent -1, freed 4) 77 kg, energy speed 0.00 -> 0.42 m/s against 4.21, net 74.99 J {'piece': 80.64, 'standing': -5.65}
+    line 1 fails by energy: piece 7734 (hull step +58, parent 7571, freed 0) 48 kg, energy speed 3.68 -> 3.62 m/s against 9.09, net 12.62 J {'piece': -0.14, 'hull': 12.76}
+    line 1 fails by speed: piece 7757 (hull step +78, parent -1, freed 1) 26 kg, energy speed 3.94 -> 4.55 m/s against 4.15, net -8.11 J {'piece': 0.0, 'hull': -8.11, 'run': 0.0}
+    line 1 fails by energy: piece 8091 (release +30, parent -1, freed 1) 12 kg, energy speed 0.00 -> 0.06 m/s against 0.72, net 9.09 J {'piece': 8.86, 'standing': 0.23}
+    line 1 fails by energy: piece 8128 (hull step +148, parent 8110, freed 0) 20 kg, energy speed 4.38 -> 4.50 m/s against 9.33, net 0.55 J {'piece': 0.55, 'hull': 0.0}
+    line 1 fails by energy: piece 8144 (release +34, parent -1, freed 2) 67 kg, energy speed 0.00 -> 0.10 m/s against 1.43, net 23.77 J {'piece': 22.54, 'static': 30.29, 'standing': -29.06}
+    line 1 fails by energy: piece 8278 (hull step +110, parent 8184, freed 0) 47 kg, energy speed 0.00 -> 0.01 m/s against 6.81, net 12.89 J {'piece': 0.0, 'static': 0.03, 'run': 12.86}
+    line 1 fails by energy: piece 8328 (hull step +67, parent 8308, freed 0) 22 kg, energy speed 3.07 -> 3.27 m/s against 5.11, net 1.03 J {'piece': 1.03, 'hull': 0.0}
+    line 1 fails by energy: piece 8068 (hull step +105, parent 8308, freed 0) 25 kg, energy speed 0.09 -> 0.06 m/s against 6.64, net 47.91 J {'piece': 0.0, 'static': -3.69, 'run': 51.6}
+    line 1 fails by energy: piece 8060 (hull step +51, parent 8308, freed 0) 25 kg, energy speed 1.16 -> 2.01 m/s against 13.64, net 598.05 J {'piece': 598.05, 'hull': 0.0}
+    line 1 fails by energy: piece 7791 (hull step +63, parent -1, freed 1) 32 kg, energy speed 0.85 -> 0.99 m/s against 2.94, net 2.29 J {'piece': 2.29, 'hull': 0.0}
+    line 1 fails by energy: piece 7465 (release +45, parent -1, freed 3) 99 kg, energy speed 0.00 -> 0.00 m/s against 7.12, net 119.83 J {'piece': 119.76, 'standing': 0.07}
+    line 1 fails by energy: piece 7456 (release +45, parent -1, freed 1) 22 kg, energy speed 0.00 -> 0.23 m/s against 4.32, net 74.18 J {'piece': 80.37, 'standing': -6.19}
+    line 1 fails by energy: piece 8370 (hull step +54, parent 7772, freed 0) 15 kg, energy speed 1.75 -> 2.60 m/s against 7.51, net 74.44 J {'piece': 74.44, 'hull': 0.0}
+    line 1 fails by energy: piece 8431 (hull step +64, parent 8416, freed 0) 23 kg, energy speed 0.73 -> 0.22 m/s against 2.91, net 3.83 J {'piece': 6.56, 'hull': 0.0, 'standing': -2.73, 'run': 0.0}
+    line 1 fails by energy: piece 8451 (hull step +52, parent 7483, freed 0) 5 kg, energy speed 2.90 -> 3.00 m/s against 5.41, net 0.10 J {'piece': 0.0, 'hull': 0.1}
+    line 1 fails by energy: piece 8490 (release +55, parent -1, freed 1) 38 kg, energy speed 0.00 -> 0.24 m/s against 4.27, net 377.55 J {'piece': 392.47, 'standing': -14.92}
+    line 1 fails by energy: piece 8521 (release +56, parent -1, freed 3) 61 kg, energy speed 0.00 -> 0.13 m/s against 3.40, net 44.47 J {'piece': 42.92, 'standing': 8.63, 'static': -7.08}
+    line 1 fails by energy: piece 8666 (hull step +89, parent 8491, freed 0) 53 kg, energy speed 0.15 -> 0.20 m/s against 5.22, net 0.02 J {'piece': 0.0, 'static': 0.02, 'run': 0.0}
+    line 1 fails by energy: piece 8691 (release +59, parent -1, freed 3) 97 kg, energy speed 0.00 -> 1.04 m/s against 3.80, net 42.36 J {'piece': 17.49, 'standing': 0.0, 'static': 24.87}
+    line 1 fails by energy: piece 8727 (hull step +84, parent 8689, freed 0) 22 kg, energy speed 2.97 -> 3.40 m/s against 4.76, net 1.13 J {'piece': 0.0, 'hull': 1.13}
+    line 1 fails by energy: piece 8736 (release +61, parent -1, freed 1) 10 kg, energy speed 0.00 -> 0.39 m/s against 1.78, net 0.29 J {'piece': 0.58, 'standing': -0.29}
+    line 1 fails by energy: piece 8737 (hull step +100, parent -1, freed 1) 16 kg, energy speed 4.17 -> 5.21 m/s against 6.34, net 6.51 J {'piece': 0.0, 'hull': 4.71, 'run': 1.8}
+    line 1 fails by energy: piece 8777 (hull step +78, parent 8642, freed 0) 31 kg, energy speed 3.17 -> 3.50 m/s against 7.28, net 4.22 J {'piece': -0.42, 'hull': 4.64, 'run': 0.0}
+    line 1 fails by energy: piece 8783 (hull step +112, parent -1, freed 1) 20 kg, energy speed 2.87 -> 2.99 m/s against 6.49, net 0.16 J {'piece': 0.16, 'hull': 0.0}
+    line 1 fails by energy: piece 8786 (release +74, parent -1, freed 1) 14 kg, energy speed 0.00 -> 0.24 m/s against 3.79, net 0.02 J {'piece': 0.0, 'standing': 0.02}
+    line 1 fails by energy: piece 8800 (release +78, parent -1, freed 2) 70 kg, energy speed 0.00 -> 0.56 m/s against 3.90, net 23.54 J {'piece': 23.69, 'standing': -0.15}
+    line 1 fails by energy: piece 8817 (hull step +137, parent 8800, freed 0) 37 kg, energy speed 4.41 -> 4.66 m/s against 9.09, net 4.92 J {'piece': -0.16, 'hull': 5.08}
+    line 1 fails by energy: piece 8827 (release +83, parent -1, freed 1) 18 kg, energy speed 0.00 -> 0.06 m/s against 3.19, net 15.24 J {'piece': 14.92, 'static': 0.32, 'standing': 0.0}
+    line 1 fails by energy: piece 8850 (hull step +101, parent 8799, freed 0) 23 kg, energy speed 0.00 -> 0.05 m/s against 6.19, net 3.60 J {'piece': -29.96, 'static': -0.01, 'standing': -8.18, 'run': 41.75}
+stock-0.21-end-1 | 4.82 3.70 | 280 | 1, 1.06 (6) | 596, 22.27 (2983) | 0.093/0.209, 0.015/0.235 | 1318 | 3200.2 | 479 (1), 0, 41; 0.97, 1240.61 | none
+    over: 1.06 x (2V + g dt), 1.09 x 2V (push), 210 kg, step +1
+    line 1 fails by energy: piece 6610 (hull step +2, parent 6384, freed 0) 40 kg, energy speed 11.99 -> 5.87 m/s against 27.22, net 437.54 J {'piece': -1164.73, 'hull': 1602.27}
+    line 1 fails by energy: piece 6613 (hull step +2, parent 6384, freed 0) 36 kg, energy speed 10.34 -> 7.39 m/s against 25.18, net 45.14 J {'piece': -30.22, 'hull': 75.36}
+    line 1 fails by energy: piece 6738 (hull step +8, parent 6541, freed 0) 33 kg, energy speed 2.09 -> 3.16 m/s against 10.75, net 48.17 J {'piece': 0.0, 'hull': 29.27, 'run': 18.9}
+    line 1 fails by energy: piece 6795 (release +5, parent -1, freed 1) 37 kg, energy speed 0.00 -> 0.02 m/s against 4.80, net 2.75 J {'piece': 2.31, 'standing': 0.44}
+    line 1 fails by energy: piece 6958 (hull step +16, parent 6786, freed 0) 28 kg, energy speed 4.81 -> 6.83 m/s against 9.53, net 101.06 J {'piece': 15.68, 'hull': 85.38}
+    line 1 fails by energy: piece 6967 (hull step +10, parent 6786, freed 0) 31 kg, energy speed 7.36 -> 6.96 m/s against 16.11, net 44.95 J {'piece': 44.95, 'hull': 0.0}
+    line 1 fails by energy: piece 6996 (release +6, parent -1, freed 6) 159 kg, energy speed 0.00 -> 0.13 m/s against 2.35, net 27.44 J {'piece': 13.74, 'static': 16.4, 'standing': -2.7}
+    line 1 fails by energy: piece 7300 (release +8, parent -1, freed 3) 73 kg, energy speed 0.00 -> 0.78 m/s against 2.40, net 84.54 J {'piece': 175.25, 'run': 0.0, 'standing': 20.79, 'static': -111.5}
+    line 1 fails by energy: piece 7315 (hull step +14, parent 7205, freed 0) 28 kg, energy speed 4.17 -> 6.60 m/s against 17.00, net 521.69 J {'piece': 492.87, 'hull': 28.82}
+    line 1 fails by energy: piece 7341 (hull step +32, parent 7309, freed 0) 20 kg, energy speed 0.57 -> 0.20 m/s against 1.86, net 0.53 J {'piece': 0.52, 'static': 0.01, 'run': 0.0}
+    line 1 fails by energy: piece 7404 (hull step +10, parent 7300, freed 0) 36 kg, energy speed 0.15 -> 0.10 m/s against 10.84, net 98.98 J {'piece': -11.38, 'static': 5.25, 'run': 105.11}
+    line 1 fails by energy: piece 7476 (release +12, parent -1, freed 1) 17 kg, energy speed 0.00 -> 1.10 m/s against 5.09, net 92.28 J {'piece': 69.73, 'standing': 22.55}
+    line 1 fails by energy: piece 7559 (hull step +39, parent 7525, freed 0) 23 kg, energy speed 5.36 -> 4.94 m/s against 6.11, net 38.69 J {'hull': 38.69}
+    line 1 fails by energy: piece 7695 (hull step +21, parent 7660, freed 0) 15 kg, energy speed 4.87 -> 4.71 m/s against 10.50, net 1.24 J {'piece': 1.24, 'hull': 0.0}
+    line 1 fails by energy: piece 7696 (hull step +21, parent 7660, freed 0) 14 kg, energy speed 5.07 -> 4.87 m/s against 11.06, net 2.01 J {'piece': 2.0, 'hull': 0.01}
+    line 1 fails by energy: piece 7698 (hull step +21, parent 7660, freed 0) 26 kg, energy speed 5.08 -> 4.85 m/s against 11.51, net 3.39 J {'piece': 3.36, 'hull': 0.03}
+    line 1 fails by energy: piece 7702 (hull step +21, parent 7526, freed 0) 25 kg, energy speed 3.24 -> 4.18 m/s against 9.92, net 89.69 J {'piece': -25.73, 'hull': 115.42}
+    line 1 fails by energy: piece 7739 (hull step +22, parent 7675, freed 0) 30 kg, energy speed 5.14 -> 3.74 m/s against 11.34, net 95.27 J {'piece': 30.58, 'hull': 64.69}
+    line 1 fails by energy: piece 7745 (hull step +23, parent 7674, freed 0) 23 kg, energy speed 0.50 -> 7.81 m/s against 20.23, net 306.75 J {'piece': 469.84, 'hull': -163.09}
+    line 1 fails by energy: piece 7746 (hull step +24, parent 7674, freed 0) 37 kg, energy speed 3.28 -> 2.59 m/s against 20.61, net 1240.61 J {'piece': 1240.61, 'hull': 0.0}
+    line 1 fails by energy: piece 7795 (hull step +40, parent 7761, freed 0) 32 kg, energy speed 1.17 -> 1.20 m/s against 14.95, net 132.49 J {'piece': 132.49, 'hull': 0.0}
+    line 1 fails by energy: piece 7796 (hull step +35, parent 7761, freed 0) 30 kg, energy speed 1.07 -> 1.69 m/s against 29.80, net 381.23 J {'piece': 677.94, 'hull': -296.71}
+    line 1 fails by energy: piece 7917 (hull step +46, parent -1, freed 1) 22 kg, energy speed 3.02 -> 2.50 m/s against 8.03, net 3.10 J {'piece': 3.1, 'hull': 0.0}
+    line 1 fails by energy: piece 8095 (release +31, parent -1, freed 1) 23 kg, energy speed 0.00 -> 0.09 m/s against 2.92, net 115.18 J {'piece': 111.06, 'static': 2.39, 'standing': 1.73}
+    line 1 fails by energy: piece 8133 (hull step +42, parent 8108, freed 0) 25 kg, energy speed 2.80 -> 1.91 m/s against 13.63, net 265.74 J {'piece': 356.38, 'hull': -90.64}
+    line 1 fails by energy: piece 8221 (hull step +102, parent 8183, freed 0) 24 kg, energy speed 0.53 -> 0.68 m/s against 1.54, net 0.14 J {'piece': 0.14, 'run': 0.0}
+    line 1 fails by energy: piece 8312 (hull step +113, parent 8289, freed 0) 25 kg, energy speed 0.26 -> 0.18 m/s against 6.48, net 3.72 J {'piece': -11.06, 'static': 5.69, 'run': 9.09}
+    line 1 fails by energy: piece 8315 (hull step +119, parent 8289, freed 0) 19 kg, energy speed 0.04 -> 0.03 m/s against 0.43, net 3.25 J {'piece': -1.18, 'static': 4.43, 'run': 0.0}
+    line 1 fails by energy: piece 8405 (release +58, parent -1, freed 0) 23 kg, energy speed 0.00 -> 2.63 m/s against 5.56, net 13.13 J {'piece': 13.13, 'standing': 0.0}
+    line 1 fails by energy: piece 8480 (hull step +59, parent 8404, freed 0) 46 kg, energy speed 2.41 -> 2.42 m/s against 5.36, net 9.86 J {'piece': 9.74, 'hull': 0.12}
+    line 1 fails by energy: piece 8482 (hull step +59, parent 8404, freed 0) 36 kg, energy speed 2.42 -> 2.54 m/s against 5.38, net 1.73 J {'piece': 1.73, 'hull': 0.0}
+    line 1 fails by energy: piece 8483 (hull step +59, parent 8404, freed 0) 28 kg, energy speed 2.43 -> 2.56 m/s against 5.70, net 12.36 J {'piece': 12.36, 'hull': 0.0}
+    line 1 fails by energy: piece 8487 (hull step +59, parent 8404, freed 0) 30 kg, energy speed 2.52 -> 2.41 m/s against 7.80, net 21.17 J {'piece': 19.95, 'hull': 1.22}
+    line 1 fails by energy: piece 8488 (hull step +59, parent 8404, freed 0) 24 kg, energy speed 2.47 -> 2.55 m/s against 5.96, net 0.78 J {'piece': 0.78, 'hull': 0.0}
+    line 1 fails by energy: piece 8684 (release +69, parent -1, freed 2) 77 kg, energy speed 0.00 -> 0.43 m/s against 2.99, net 528.29 J {'piece': 664.31, 'static': -119.94, 'standing': -16.08}
+    line 1 fails by energy: piece 8684 (hull step +71, parent -1, freed 2) 77 kg, energy speed 0.20 -> 0.21 m/s against 4.73, net 1222.43 J {'piece': 1342.84, 'static': -115.44, 'standing': -19.93, 'run': 14.96}
+    line 1 fails by energy: piece 8688 (hull step +69, parent 8669, freed 0) 42 kg, energy speed 0.13 -> 0.69 m/s against 4.56, net 55.78 J {'piece': 71.85, 'standing': -15.49, 'run': -0.58, 'hull': 0.0}
+    line 1 fails by energy: piece 8689 (hull step +69, parent 8669, freed 0) 23 kg, energy speed 0.15 -> 0.83 m/s against 4.56, net 94.66 J {'piece': 74.69, 'run': 0.87, 'hull': 19.1}
+    line 1 fails by energy: piece 8707 (hull step +70, parent 8653, freed 0) 26 kg, energy speed 0.45 -> 0.16 m/s against 4.60, net 75.42 J {'piece': 39.65, 'run': 11.99, 'hull': 23.78}
+    line 1 fails by energy: piece 8722 (hull step +72, parent 8684, freed 0) 27 kg, energy speed 0.29 -> 0.17 m/s against 4.74, net 177.19 J {'piece': 179.48, 'run': -2.29, 'hull': 0.0}
+    line 1 fails by energy: piece 8764 (release +80, parent -1, freed 1) 18 kg, energy speed 0.00 -> 0.12 m/s against 3.09, net 26.91 J {'piece': 26.93, 'static': -0.02, 'standing': 0.0}
+stock-0.21-end-2 | 4.36 3.11 | 277 | 4, 2.02 (35) | 568, 11.30 (2682) | 0.095/0.209, 0.030/0.120 | 1307 | 370.5 | 480 (6), 3, 40; 1.31, 5035.01 | none
+    over: 2.02 x (2V + g dt), 2.07 x 2V (push), 328 kg, step +1
+    over: 1.09 x (2V + g dt), 1.16 x 2V (push), 39 kg, step +111
+    over: 1.07 x (2V + g dt), 1.17 x 2V (push), 29 kg, step +65
+    over: 1.13 x (2V + g dt), 1.22 x 2V (push), 31 kg, step +76
+    line 1 fails by speed: piece 6384 (release +1, parent -1, freed 14) 328 kg, energy speed 0.00 -> 17.37 m/s against 13.29, net -118747.81 J {'hull': 20002.99, 'standing': -138750.8}
+    line 1 fails by energy: piece 6612 (hull step +2, parent 6384, freed 0) 13 kg, energy speed 12.13 -> 5.40 m/s against 34.89, net 1469.79 J {'hull': 1221.72, 'piece': 248.07}
+    line 1 fails by energy: piece 6616 (hull step +2, parent 6384, freed 0) 20 kg, energy speed 18.50 -> 6.66 m/s against 48.42, net 5035.01 J {'piece': -77.15, 'hull': 5112.16}
+    line 1 fails by energy: piece 6755 (hull step +7, parent 6546, freed 0) 19 kg, energy speed 3.41 -> 7.16 m/s against 20.12, net 233.59 J {'piece': 114.24, 'hull': 119.35}
+    line 1 fails by energy: piece 6763 (hull step +3, parent 6546, freed 0) 40 kg, energy speed 6.02 -> 4.75 m/s against 19.88, net 116.15 J {'piece': 116.08, 'hull': 0.07}
+    line 1 fails by energy: piece 6769 (hull step +3, parent 6546, freed 0) 30 kg, energy speed 8.82 -> 5.81 m/s against 23.56, net 21.59 J {'piece': 21.59, 'hull': 0.0}
+    line 1 fails by energy: piece 7075 (hull step +11, parent 6832, freed 0) 15 kg, energy speed 0.07 -> 0.03 m/s against 3.91, net 21.12 J {'piece': 21.27, 'run': 0.0, 'standing': -0.15}
+    line 1 fails by energy: piece 7076 (hull step +6, parent 6832, freed 0) 19 kg, energy speed 0.09 -> 0.40 m/s against 10.09, net 288.51 J {'piece': -16.26, 'hull': 287.68, 'run': -0.66, 'standing': 17.75}
+    line 1 fails by energy: piece 7077 (hull step +6, parent 6832, freed 0) 22 kg, energy speed 0.16 -> 0.24 m/s against 10.19, net 349.46 J {'piece': 0.0, 'hull': 343.96, 'run': -12.62, 'standing': 18.12}
+    line 1 fails by energy: piece 7080 (hull step +6, parent 6818, freed 0) 23 kg, energy speed 5.73 -> 4.33 m/s against 12.37, net 8.18 J {'piece': -352.74, 'hull': 360.92}
+    line 1 fails by energy: piece 7081 (hull step +8, parent 6818, freed 0) 41 kg, energy speed 2.06 -> 6.12 m/s against 8.65, net 16.62 J {'piece': 660.41, 'hull': -464.31, 'run': -179.48}
+    line 1 fails by energy: piece 7105 (release +7, parent -1, freed 8) 173 kg, energy speed 0.00 -> 3.03 m/s against 7.75, net 270.73 J {'piece': 602.41, 'standing': -331.68}
+    line 1 fails by energy: piece 7133 (release +7, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.89 m/s against 6.11, net 3.26 J {'piece': 5.29, 'standing': -2.03}
+    line 1 fails by energy: piece 7348 (release +8, parent -1, freed 0) 32 kg, energy speed 0.00 -> 0.36 m/s against 1.31, net 0.78 J {'piece': 0.76, 'standing': 0.02}
+    line 1 fails by energy: piece 7417 (hull step +103, parent 7105, freed 0) 17 kg, energy speed 2.05 -> 2.20 m/s against 4.89, net 0.13 J {'piece': 0.13, 'hull': 0.0}
+    line 1 fails by energy: piece 7424 (hull step +30, parent 7103, freed 0) 20 kg, energy speed 4.65 -> 5.02 m/s against 6.70, net 5.06 J {'piece': 0.0, 'hull': 5.06}
+    line 1 fails by energy: piece 7501 (hull step +20, parent 7313, freed 0) 31 kg, energy speed 5.44 -> 5.77 m/s against 7.32, net 23.28 J {'hull': 23.28}
+    line 1 fails by energy: piece 7586 (hull step +82, parent 7557, freed 0) 18 kg, energy speed 0.35 -> 0.14 m/s against 1.27, net 4.96 J {'piece': 4.96, 'hull': 0.0}
+    line 1 fails by energy: piece 7598 (hull step +26, parent 7524, freed 0) 37 kg, energy speed 0.50 -> 1.05 m/s against 3.27, net 2.42 J {'piece': 2.42, 'hull': 0.0}
+    line 1 fails by energy: piece 7658 (release +14, parent -1, freed 1) 17 kg, energy speed 0.00 -> 0.45 m/s against 1.56, net 1.08 J {'piece': 1.08, 'standing': 0.0}
+    line 1 fails by energy: piece 7706 (hull step +24, parent 7680, freed 0) 38 kg, energy speed 1.03 -> 5.85 m/s against 53.45, net 4225.39 J {'piece': 4338.52, 'standing': -366.37, 'hull': 253.24}
+    line 1 fails by energy: piece 7740 (hull step +24, parent -1, freed 1) 27 kg, energy speed 0.52 -> 9.56 m/s against 23.49, net 1638.18 J {'piece': -61.82, 'hull': 1700.0}
+    line 1 fails by energy: piece 7780 (release +22, parent -1, freed 1) 20 kg, energy speed 0.00 -> 0.02 m/s against 1.76, net 0.16 J {'piece': 0.12, 'standing': 0.04}
+    line 1 fails by energy: piece 7976 (hull step +63, parent 7916, freed 0) 14 kg, energy speed 3.21 -> 2.87 m/s against 5.69, net 11.53 J {'piece': 8.62, 'hull': 2.91}
+    line 1 fails by energy: piece 8024 (release +28, parent -1, freed 1) 23 kg, energy speed 0.00 -> 0.31 m/s against 6.40, net 292.70 J {'piece': 271.64, 'static': 32.97, 'standing': -11.91}
+    line 1 fails by energy: piece 8222 (release +34, parent -1, freed 1) 39 kg, energy speed 0.00 -> 0.06 m/s against 1.32, net 5.95 J {'piece': 2.29, 'standing': 3.66}
+    line 1 fails by speedenergy: piece 8222 (hull step +111, parent -1, freed 1) 39 kg, energy speed 5.45 -> 6.12 m/s against 5.50, net 80.30 J {'piece': 0.0, 'hull': 80.3, 'run': 0.0}
+    line 1 fails by energy: piece 8257 (release +37, parent -1, freed 0) 8 kg, energy speed 0.00 -> 0.45 m/s against 1.68, net 0.05 J {'piece': 0.05}
+    line 1 fails by energy: piece 8282 (release +38, parent -1, freed 2) 46 kg, energy speed 0.00 -> 0.13 m/s against 6.01, net 41.86 J {'piece': 8.62, 'standing': 27.73, 'static': 3.95, 'run': 1.56}
+    line 1 fails by energy: piece 8302 (release +39, parent -1, freed 2) 19 kg, energy speed 0.00 -> 0.63 m/s against 3.62, net 24.38 J {'piece': 63.81, 'standing': -39.43}
+    line 1 fails by energy: piece 8301 (release +39, parent -1, freed 1) 24 kg, energy speed 0.00 -> 0.02 m/s against 1.23, net 14.17 J {'piece': 11.13, 'static': 1.61, 'standing': 1.43}
+    line 1 fails by energy: piece 8338 (hull step +40, parent 8282, freed 0) 26 kg, energy speed 0.03 -> 0.05 m/s against 5.50, net 158.06 J {'piece': 143.44, 'static': 9.25, 'standing': -0.41, 'run': 5.78}
+    line 1 fails by speedenergy: piece 8580 (hull step +131, parent -1, freed 1) 24 kg, energy speed 0.05 -> 1.35 m/s against 1.27, net 21.21 J {'piece': 21.45, 'static': -0.24, 'run': 0.0}
+    line 1 fails by energy: piece 3328 (release +70, parent -1, freed 1) 41 kg, energy speed 0.00 -> 0.65 m/s against 3.06, net 2.61 J {'piece': 2.61, 'standing': 0.0}
+    line 1 fails by energy: piece 8638 (hull step +70, parent 7640, freed 0) 32 kg, energy speed 2.84 -> 3.51 m/s against 7.60, net 2.15 J {'piece': 2.15, 'hull': 0.0}
+    line 1 fails by energy: piece 8682 (release +71, parent -1, freed 1) 41 kg, energy speed 0.00 -> 0.44 m/s against 2.12, net 38.75 J {'piece': 39.42, 'static': 3.79, 'standing': -4.46}
+    line 1 fails by energy: piece 8707 (release +72, parent -1, freed 1) 30 kg, energy speed 0.00 -> 0.89 m/s against 2.83, net 10.03 J {'piece': 10.03, 'standing': 0.0}
+    line 1 fails by energy: piece 8739 (release +76, parent -1, freed 5) 90 kg, energy speed 0.00 -> 0.40 m/s against 3.97, net 106.41 J {'piece': 115.95, 'static': -9.54, 'standing': 0.0}
+    line 1 fails by energy: piece 8750 (hull step +78, parent 8723, freed 0) 26 kg, energy speed 1.08 -> 0.56 m/s against 4.24, net 13.36 J {'piece': 13.36, 'run': 0.0}
+    line 1 fails by energy: piece 8762 (release +77, parent -1, freed 1) 49 kg, energy speed 0.00 -> 0.07 m/s against 3.61, net 638.58 J {'piece': 647.29, 'static': -8.14, 'standing': -0.57}
+    line 1 fails by energy: piece 8779 (hull step +157, parent -1, freed 1) 21 kg, energy speed 4.47 -> 5.52 m/s against 10.28, net 0.15 J {'piece': -9.7, 'run': 0.0, 'hull': 9.85}
+stock-0.21-face-0 | 2.74 2.27 | 312 | 8, 2.74 (32) | 987, 13.88 (4541) | 0.053/0.227, 0.031/0.113 | 1369 | 1728.0 | 584 (7), 2, 60; 1.05, 2846.82 | none
+    over: 1.05 x (2V + g dt), 1.12 x 2V (hull), 25 kg, step +18
+    over: 1.03 x (2V + g dt), 1.13 x 2V (hull), 7 kg, step +69
+    over: 2.74 x (2V + g dt), 3.64 x 2V (hull), 10 kg, step +87
+    over: 1.01 x (2V + g dt), 1.08 x 2V (push), 5 kg, step +45
+    over: 1.03 x (2V + g dt), 1.14 x 2V (push), 16 kg, step +109
+    over: 2.01 x (2V + g dt), 2.54 x 2V (push), 8 kg, step +93
+    over: 1.03 x (2V + g dt), 1.17 x 2V (push), 21 kg, step +107
+    over: 1.21 x (2V + g dt), 1.32 x 2V (push), 9 kg, step +147
+    line 1 fails by energy: piece 6741 (hull step +89, parent 6386, freed 0) 45 kg, energy speed 0.02 -> 0.03 m/s against 0.43, net 0.24 J {'piece': 0.24, 'standing': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 6758 (release +3, parent -1, freed 8) 155 kg, energy speed 0.00 -> 3.17 m/s against 12.04, net 2846.82 J {'piece': 2659.52, 'standing': -828.82, 'static': 1016.12}
+    line 1 fails by energy: piece 6822 (hull step +3, parent 6551, freed 0) 23 kg, energy speed 7.08 -> 4.78 m/s against 15.39, net 733.34 J {'piece': -1015.82, 'hull': 1729.33, 'run': 19.83}
+    line 1 fails by energy: piece 7186 (hull step +4, parent 6813, freed 0) 30 kg, energy speed 3.72 -> 3.97 m/s against 11.79, net 12.10 J {'hull': -13.02, 'piece': 25.12}
+    line 1 fails by energy: piece 7189 (hull step +4, parent 6813, freed 0) 25 kg, energy speed 5.66 -> 5.58 m/s against 11.93, net 5.64 J {'piece': 5.71, 'hull': -0.07}
+    line 1 fails by energy: piece 7196 (hull step +106, parent 6813, freed 0) 61 kg, energy speed 0.10 -> 0.14 m/s against 0.96, net 0.05 J {'piece': 0.11, 'static': -0.06, 'run': 0.0}
+    line 1 fails by energy: piece 7199 (hull step +6, parent 6760, freed 0) 17 kg, energy speed 1.33 -> 6.27 m/s against 13.56, net 76.65 J {'piece': 76.65, 'hull': 0.0}
+    line 1 fails by energy: piece 7274 (hull step +8, parent -1, freed 1) 16 kg, energy speed 2.70 -> 2.10 m/s against 6.12, net 109.79 J {'piece': 113.35, 'hull': -3.56, 'run': 0.0}
+    line 1 fails by energy: piece 7275 (release +5, parent -1, freed 2) 60 kg, energy speed 0.00 -> 1.21 m/s against 7.24, net 209.89 J {'piece': 133.74, 'static': 91.71, 'standing': -15.56}
+    line 1 fails by energy: piece 7276 (hull step +23, parent -1, freed 1) 23 kg, energy speed 0.41 -> 0.31 m/s against 5.22, net 0.41 J {'piece': -0.51, 'hull': 0.92, 'run': 0.0}
+    line 1 fails by energy: piece 7607 (hull step +5, parent 7211, freed 0) 23 kg, energy speed 3.11 -> 3.36 m/s against 9.97, net 54.90 J {'piece': -5.6, 'run': 40.12, 'hull': 20.38}
+    line 1 fails by energy: piece 7617 (hull step +7, parent 6866, freed 0) 26 kg, energy speed 3.23 -> 1.79 m/s against 8.69, net 169.44 J {'piece': 809.94, 'hull': -579.44, 'run': -61.06}
+    line 1 fails by energy: piece 7621 (hull step +17, parent 6866, freed 0) 37 kg, energy speed 0.63 -> 0.44 m/s against 4.77, net 67.50 J {'piece': 67.57, 'run': -0.07}
+    line 1 fails by energy: piece 7735 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.99 m/s against 3.09, net 3.85 J {'piece': 3.93, 'standing': -0.08}
+    line 1 fails by energy: piece 7731 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.79 m/s against 3.61, net 0.28 J {'piece': 0.39, 'standing': -0.11}
+    line 1 fails by energy: piece 7732 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.82 m/s against 3.34, net 1.19 J {'piece': 1.36, 'standing': -0.17}
+    line 1 fails by energy: piece 7733 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.91 m/s against 3.15, net 4.10 J {'piece': 4.26, 'standing': -0.16}
+    line 1 fails by energy: piece 7734 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.94 m/s against 3.03, net 4.48 J {'piece': 4.62, 'standing': -0.14}
+    line 1 fails by energy: piece 8103 (hull step +34, parent 7861, freed 0) 15 kg, energy speed 0.91 -> 4.44 m/s against 11.59, net 95.04 J {'piece': 144.46, 'hull': -49.42}
+    line 1 fails by energy: piece 8106 (hull step +23, parent 7861, freed 0) 31 kg, energy speed 0.73 -> 1.19 m/s against 5.31, net 94.14 J {'piece': 193.82, 'hull': -96.22, 'run': -3.46}
+    line 1 fails by energy: piece 8270 (release +10, parent -1, freed 1) 18 kg, energy speed 0.00 -> 0.14 m/s against 4.07, net 12.05 J {'piece': 11.32, 'static': 0.12, 'standing': 0.61}
+    line 1 fails by energy: piece 8272 (release +10, parent -1, freed 5) 127 kg, energy speed 0.00 -> 0.00 m/s against 3.04, net 51.21 J {'piece': 51.64, 'standing': -0.43, 'static': 0.0}
+    line 1 fails by energy: piece 8288 (hull step +35, parent 8228, freed 0) 37 kg, energy speed 0.17 -> 0.16 m/s against 1.47, net 84.29 J {'piece': 84.29, 'run': 0.0}
+    line 1 fails by energy: piece 8289 (hull step +36, parent 8228, freed 0) 13 kg, energy speed 0.05 -> 0.16 m/s against 0.83, net 29.93 J {'piece': 29.93, 'run': 0.0}
+    line 1 fails by energy: piece 8290 (hull step +57, parent 8166, freed 0) 19 kg, energy speed 0.09 -> 0.09 m/s against 1.42, net 57.24 J {'piece': 53.08, 'static': 1.48, 'standing': 2.68, 'run': 0.0}
+    line 1 fails by energy: piece 8316 (release +11, parent -1, freed 4) 52 kg, energy speed 0.00 -> 0.02 m/s against 1.69, net 1.71 J {'piece': 1.76, 'standing': -0.05}
+    line 1 fails by energy: piece 8361 (release +17, parent -1, freed 3) 76 kg, energy speed 0.00 -> 0.00 m/s against 0.50, net 0.05 J {'piece': -0.02, 'standing': 0.07}
+    line 1 fails by energy: piece 8495 (hull step +36, parent 8370, freed 0) 47 kg, energy speed 0.96 -> 1.32 m/s against 6.58, net 245.22 J {'piece': 436.02, 'run': -41.12, 'hull': -149.68}
+    line 1 fails by energy: piece 8531 (release +22, parent -1, freed 2) 51 kg, energy speed 0.00 -> 0.05 m/s against 1.04, net 8.93 J {'piece': 6.74, 'static': 10.52, 'standing': -8.33}
+    line 1 fails by energy: piece 8554 (hull step +63, parent 8301, freed 0) 14 kg, energy speed 0.90 -> 2.76 m/s against 10.10, net 58.20 J {'piece': 249.95, 'hull': -191.75}
+    line 1 fails by energy: piece 8555 (hull step +120, parent 8301, freed 0) 37 kg, energy speed 0.16 -> 0.02 m/s against 2.81, net 63.81 J {'piece': 56.08, 'static': 7.73, 'run': 0.0}
+    line 1 fails by energy: piece 8596 (hull step +74, parent 7303, freed 0) 12 kg, energy speed 0.64 -> 0.55 m/s against 8.05, net 41.55 J {'piece': 38.78, 'hull': -0.91, 'standing': 3.68}
+    line 1 fails by energy: piece 8676 (hull step +29, parent 8337, freed 0) 27 kg, energy speed 3.71 -> 3.41 m/s against 9.74, net 11.75 J {'piece': -7.23, 'run': 6.68, 'hull': 12.3}
+    line 1 fails by energy: piece 8677 (hull step +31, parent 8337, freed 0) 15 kg, energy speed 3.42 -> 3.92 m/s against 9.80, net 13.83 J {'piece': -3.69, 'run': 13.88, 'hull': 3.64}
+    line 1 fails by energy: piece 7732 (release +30, parent -1, freed 1) 18 kg, energy speed 0.00 -> 0.14 m/s against 0.58, net 7.09 J {'piece': 5.06, 'static': 2.95, 'standing': -0.92}
+    line 1 fails by energy: piece 3311 (release +33, parent -1, freed 1) 7 kg, energy speed 0.00 -> 0.11 m/s against 1.62, net 5.51 J {'piece': 11.02, 'standing': -5.51}
+    line 1 fails by energy: piece 8699 (hull step +56, parent 3348, freed 0) 32 kg, energy speed 3.31 -> 4.55 m/s against 5.92, net 18.20 J {'piece': 0.0, 'hull': 18.2, 'run': 0.0}
+    line 1 fails by energy: piece 8702 (hull step +140, parent 3348, freed 0) 27 kg, energy speed 0.08 -> 0.41 m/s against 3.94, net 5.47 J {'piece': 5.54, 'static': 0.42, 'run': -0.49}
+    line 1 fails by speed: piece 8785 (hull step +109, parent -1, freed 2) 16 kg, energy speed 3.21 -> 3.41 m/s against 3.26, net -5.43 J {'piece': 0.0, 'hull': -5.43}
+    line 1 fails by energy: piece 8793 (release +40, parent -1, freed 1) 23 kg, energy speed 0.00 -> 0.21 m/s against 2.28, net 94.16 J {'piece': 93.16, 'static': 7.87, 'standing': -6.87}
+    line 1 fails by energy: piece 8830 (release +47, parent -1, freed 1) 35 kg, energy speed 0.00 -> 0.23 m/s against 3.14, net 151.44 J {'piece': 154.92, 'static': -2.34, 'standing': -1.14}
+    line 1 fails by energy: piece 8858 (hull step +67, parent 8847, freed 0) 13 kg, energy speed 1.26 -> 1.37 m/s against 4.49, net 6.21 J {'piece': 6.21, 'hull': 0.0}
+    line 1 fails by energy: piece 9017 (hull step +117, parent 8996, freed 0) 32 kg, energy speed 0.60 -> 0.61 m/s against 2.31, net 25.26 J {'piece': 25.26, 'hull': 0.0}
+    line 1 fails by speed: piece 9035 (hull step +107, parent 8980, freed 0) 21 kg, energy speed 3.11 -> 3.39 m/s against 3.23, net -10.99 J {'piece': 0.0, 'hull': -1.74, 'run': -9.25}
+    line 1 fails by energy: piece 9036 (hull step +122, parent 8980, freed 0) 20 kg, energy speed 0.16 -> 0.17 m/s against 1.32, net 1.13 J {'piece': 1.13, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 9138 (release +74, parent -1, freed 1) 17 kg, energy speed 0.00 -> 0.66 m/s against 19.60, net 55.36 J {'piece': 61.14, 'standing': -5.78}
+    line 1 fails by energy: piece 9147 (hull step +143, parent 9120, freed 0) 40 kg, energy speed 0.02 -> 0.01 m/s against 1.94, net 1.03 J {'piece': 1.09, 'static': -0.06, 'run': 0.0}
+    line 1 fails by energy: piece 9150 (hull step +115, parent 9120, freed 0) 14 kg, energy speed 0.48 -> 0.66 m/s against 2.50, net 0.55 J {'piece': 0.55, 'run': 0.0}
+    line 1 fails by energy: piece 9182 (release +78, parent -1, freed 2) 55 kg, energy speed 0.00 -> 2.14 m/s against 5.53, net 11.59 J {'piece': 18.82, 'standing': -7.23}
+    line 1 fails by energy: piece 9258 (release +79, parent -1, freed 4) 139 kg, energy speed 0.00 -> 2.47 m/s against 9.31, net 75.92 J {'piece': 103.58, 'standing': -27.66}
+    line 1 fails by energy: piece 9310 (release +85, parent -1, freed 2) 25 kg, energy speed 0.00 -> 0.09 m/s against 3.64, net 24.41 J {'piece': 26.91, 'static': -2.34, 'standing': -0.16}
+    line 1 fails by energy: piece 9320 (hull step +103, parent 9260, freed 0) 27 kg, energy speed 0.11 -> 0.28 m/s against 1.79, net 21.82 J {'piece': 21.82, 'run': 0.0}
+    line 1 fails by energy: piece 9338 (release +88, parent -1, freed 3) 75 kg, energy speed 0.00 -> 1.75 m/s against 2.83, net 98.17 J {'piece': -423.23, 'static': 520.51, 'standing': 0.89}
+    line 1 fails by energy: piece 9378 (release +89, parent -1, freed 0) 68 kg, energy speed 0.00 -> 0.63 m/s against 2.24, net 12.00 J {'piece': 12.0}
+    line 1 fails by energy: piece 9432 (hull step +98, parent 9338, freed 0) 44 kg, energy speed 0.48 -> 0.51 m/s against 1.87, net 10.32 J {'piece': 10.32, 'run': 0.0}
+    line 1 fails by energy: piece 9480 (release +93, parent -1, freed 0) 1413 kg, energy speed 0.00 -> 0.12 m/s against 0.74, net 1.43 J {'piece': 0.71, 'standing': 0.72}
+    line 1 fails by energy: piece 9538 (release +94, parent -1, freed 2) 92 kg, energy speed 0.00 -> 0.48 m/s against 5.51, net 528.81 J {'piece': 541.8, 'standing': -34.8, 'static': 21.81}
+    line 1 fails by energy: piece 9538 (hull step +95, parent -1, freed 2) 92 kg, energy speed 0.48 -> 0.07 m/s against 5.28, net 1153.36 J {'piece': 1093.48, 'standing': 77.76, 'static': -47.03, 'hull': 29.15, 'run': 0.0}
+    line 1 fails by energy: piece 9550 (hull step +96, parent 9538, freed 0) 42 kg, energy speed 0.09 -> 0.46 m/s against 2.30, net 451.71 J {'piece': 426.14, 'standing': -3.19, 'run': 15.6, 'hull': 13.16}
+    line 1 fails by energy: piece 9570 (hull step +102, parent 9432, freed 0) 32 kg, energy speed 0.70 -> 0.76 m/s against 2.79, net 10.19 J {'piece': -2.24, 'hull': 9.59, 'run': 2.84}
+    line 1 fails by energy: piece 9604 (hull step +129, parent 9480, freed 0) 18 kg, energy speed 3.82 -> 4.50 m/s against 7.84, net 0.80 J {'piece': -1.08, 'run': 0.0, 'hull': 1.88}
+    line 1 fails by energy: piece 9787 (hull step +151, parent 9594, freed 0) 5 kg, energy speed 2.33 -> 1.97 m/s against 8.16, net 0.34 J {'piece': -6.71, 'hull': 2.04, 'run': 5.01}
+stock-0.21-face-1 | 3.79 2.57 | 240 | 7, 2.43 (30) | 1257, 11.43 (4599) | 0.073/0.210, 0.022/0.111 | 1365 | 769.4 | 677 (5), 1, 71; 1.08, 638.00 | none
+    over: 1.36 x (2V + g dt), 1.42 x 2V (push), 85 kg, step +9
+    over: 1.37 x (2V + g dt), 1.47 x 2V (push), 5 kg, step +78
+    over: 1.09 x (2V + g dt), 1.20 x 2V (hull), 14 kg, step +58
+    over: 1.27 x (2V + g dt), 1.39 x 2V (push), 2 kg, step +100
+    over: 1.09 x (2V + g dt), 1.14 x 2V (push), 160 kg, step +89
+    over: 2.43 x (2V + g dt), 9.07 x 2V (push), 37 kg, step +150
+    over: 1.78 x (2V + g dt), 5.54 x 2V (push), 21 kg, step +104
+    line 1 fails by energy: piece 6737 (hull step +97, parent 6386, freed 0) 70 kg, energy speed 0.24 -> 0.12 m/s against 1.31, net 0.51 J {'piece': -2.08, 'static': 2.59, 'run': 0.0}
+    line 1 fails by energy: piece 6739 (hull step +119, parent 6386, freed 0) 33 kg, energy speed 0.08 -> 0.13 m/s against 0.76, net 0.82 J {'piece': 1.56, 'static': -0.74, 'run': 0.0}
+    line 1 fails by energy: piece 6795 (hull step +3, parent 6553, freed 0) 30 kg, energy speed 5.58 -> 5.52 m/s against 13.23, net 1.71 J {'piece': 5.61, 'hull': -3.9}
+    line 1 fails by energy: piece 6798 (hull step +3, parent 6553, freed 0) 25 kg, energy speed 6.02 -> 6.37 m/s against 11.93, net 12.57 J {'piece': 12.77, 'hull': -0.2}
+    line 1 fails by energy: piece 6799 (hull step +3, parent 6553, freed 0) 31 kg, energy speed 5.91 -> 5.98 m/s against 12.34, net 11.56 J {'piece': 10.8, 'hull': 0.76, 'run': 0.0}
+    line 1 fails by energy: piece 6971 (release +5, parent -1, freed 1) 12 kg, energy speed 0.00 -> 0.33 m/s against 1.64, net 3.58 J {'piece': 4.36, 'standing': -0.78}
+    line 1 fails by energy: piece 7047 (hull step +12, parent 6885, freed 0) 35 kg, energy speed 0.30 -> 0.15 m/s against 0.94, net 1.09 J {'piece': 0.71, 'run': 0.0, 'static': 0.69, 'standing': -0.31}
+    line 1 fails by energy: piece 7070 (release +6, parent -1, freed 1) 20 kg, energy speed 0.00 -> 0.32 m/s against 8.80, net 1.72 J {'static': 1.88, 'standing': -0.16}
+    line 1 fails by energy: piece 7236 (release +7, parent -1, freed 2) 30 kg, energy speed 0.00 -> 0.08 m/s against 3.10, net 67.72 J {'piece': 65.04, 'standing': 2.68}
+    line 1 fails by energy: piece 7639 (hull step +13, parent 7069, freed 0) 37 kg, energy speed 1.52 -> 2.50 m/s against 8.20, net 60.54 J {'piece': -345.77, 'hull': 406.31, 'run': 0.0}
+    line 1 fails by energy: piece 7659 (release +8, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.29 m/s against 1.11, net 0.25 J {'piece': 0.25, 'standing': 0.0}
+    line 1 fails by energy: piece 7789 (hull step +8, parent 7237, freed 0) 58 kg, energy speed 0.92 -> 0.56 m/s against 8.94, net 389.67 J {'hull': 276.65, 'piece': -9.35, 'static': 106.72, 'standing': 22.94, 'run': -7.29}
+    line 1 fails by energy: piece 7792 (hull step +13, parent 7068, freed 0) 20 kg, energy speed 3.17 -> 3.20 m/s against 8.43, net 14.00 J {'piece': 14.0, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by speed: piece 7801 (release +9, parent -1, freed 4) 85 kg, energy speed 0.00 -> 7.25 m/s against 6.71, net -1209.02 J {'piece': 77.19, 'standing': -1289.39, 'static': 3.18}
+    line 1 fails by energy: piece 7871 (hull step +103, parent 7786, freed 0) 22 kg, energy speed 2.12 -> 2.17 m/s against 5.64, net 3.12 J {'piece': 3.12, 'hull': 0.0}
+    line 1 fails by energy: piece 7875 (hull step +106, parent 7786, freed 0) 31 kg, energy speed 3.35 -> 3.69 m/s against 10.08, net 0.27 J {'piece': 0.11, 'run': 0.0, 'hull': 0.16}
+    line 1 fails by energy: piece 7976 (release +10, parent -1, freed 1) 16 kg, energy speed 0.00 -> 0.22 m/s against 0.56, net 0.16 J {'piece': 0.16, 'standing': 0.0}
+    line 1 fails by energy: piece 7979 (release +10, parent -1, freed 1) 19 kg, energy speed 0.00 -> 0.29 m/s against 1.17, net 0.32 J {'piece': -1.0, 'static': 4.67, 'standing': -3.35}
+    line 1 fails by energy: piece 8032 (hull step +10, parent 7830, freed 0) 89 kg, energy speed 2.47 -> 3.87 m/s against 11.88, net 638.00 J {'piece': -268.63, 'run': 114.45, 'hull': 792.18}
+    line 1 fails by energy: piece 8126 (hull step +11, parent 8032, freed 0) 25 kg, energy speed 4.80 -> 3.65 m/s against 11.05, net 38.79 J {'piece': 27.12, 'hull': 0.0, 'run': 11.67}
+    line 1 fails by energy: piece 8142 (hull step +11, parent 7789, freed 0) 32 kg, energy speed 0.24 -> 0.37 m/s against 7.86, net 54.80 J {'piece': -23.45, 'run': 78.25, 'hull': 0.0}
+    line 1 fails by energy: piece 8174 (release +12, parent -1, freed 2) 59 kg, energy speed 0.00 -> 0.03 m/s against 5.25, net 51.06 J {'piece': 47.21, 'standing': 5.16, 'static': -1.31}
+    line 1 fails by energy: piece 8223 (release +13, parent -1, freed 7) 114 kg, energy speed 0.00 -> 0.05 m/s against 2.04, net 2.42 J {'piece': 2.4, 'standing': 0.02}
+    line 1 fails by energy: piece 8293 (release +14, parent -1, freed 2) 44 kg, energy speed 0.00 -> 0.11 m/s against 1.50, net 3.50 J {'piece': 1.52, 'standing': 1.98}
+    line 1 fails by energy: piece 8317 (hull step +15, parent 8145, freed 0) 13 kg, energy speed 2.27 -> 2.30 m/s against 7.35, net 0.17 J {'piece': 0.17, 'hull': 0.0}
+    line 1 fails by energy: piece 8373 (release +21, parent -1, freed 2) 46 kg, energy speed 0.00 -> 0.01 m/s against 6.84, net 0.02 J {'piece': 0.0, 'standing': 0.02}
+    line 1 fails by energy: piece 8420 (hull step +25, parent 8409, freed 0) 15 kg, energy speed 0.47 -> 0.45 m/s against 2.21, net 5.40 J {'piece': 5.4, 'standing': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 8421 (hull step +38, parent 8409, freed 0) 20 kg, energy speed 0.21 -> 0.23 m/s against 0.98, net 0.21 J {'piece': 0.03, 'static': 0.18, 'run': 0.0}
+    line 1 fails by energy: piece 8481 (release +26, parent -1, freed 2) 70 kg, energy speed 0.00 -> 0.03 m/s against 4.63, net 180.16 J {'piece': 184.28, 'static': -5.75, 'standing': 1.63}
+    line 1 fails by energy: piece 8506 (hull step +35, parent 8481, freed 0) 44 kg, energy speed 0.11 -> 0.05 m/s against 0.96, net 15.86 J {'piece': 16.29, 'static': -0.43, 'standing': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 8507 (hull step +88, parent 7865, freed 0) 13 kg, energy speed 0.90 -> 0.74 m/s against 3.26, net 25.96 J {'piece': 25.96, 'hull': 0.0}
+    line 1 fails by energy: piece 8293 (release +32, parent -1, freed 1) 7 kg, energy speed 0.00 -> 0.03 m/s against 0.86, net 0.52 J {'piece': 0.69, 'standing': -0.17}
+    line 1 fails by energy: piece 7237 (release +33, parent -1, freed 1) 18 kg, energy speed 0.00 -> 0.04 m/s against 0.94, net 7.06 J {'piece': 6.55, 'static': 0.51, 'standing': 0.0}
+    line 1 fails by energy: piece 7237 (hull step +58, parent -1, freed 1) 18 kg, energy speed 0.07 -> 0.07 m/s against 0.73, net 0.11 J {'piece': 0.3, 'static': -0.19, 'standing': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 6968 (hull step +34, parent 8223, freed 0) 20 kg, energy speed 0.20 -> 0.26 m/s against 1.01, net 0.94 J {'piece': 0.94, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 3317 (hull step +35, parent 3329, freed 0) 23 kg, energy speed 0.26 -> 3.99 m/s against 6.83, net 29.98 J {'piece': 34.85, 'standing': 0.0, 'run': 0.07, 'hull': -4.94}
+    line 1 fails by energy: piece 8594 (release +36, parent -1, freed 1) 18 kg, energy speed 0.00 -> 0.05 m/s against 2.33, net 59.03 J {'piece': 63.74, 'static': -1.74, 'standing': -2.97}
+    line 1 fails by energy: piece 8648 (hull step +96, parent 3314, freed 0) 28 kg, energy speed 0.10 -> 0.13 m/s against 0.65, net 4.96 J {'piece': 4.96, 'run': 0.0}
+    line 1 fails by energy: piece 8660 (release +37, parent -1, freed 5) 204 kg, energy speed 0.00 -> 0.16 m/s against 3.68, net 230.55 J {'piece': 140.19, 'standing': -136.38, 'static': 226.74}
+    line 1 fails by energy: piece 8672 (hull step +51, parent 8593, freed 0) 23 kg, energy speed 0.45 -> 0.28 m/s against 1.51, net 16.90 J {'piece': 16.9, 'run': 0.0}
+    line 1 fails by energy: piece 8688 (hull step +75, parent 8593, freed 0) 9 kg, energy speed 0.28 -> 0.42 m/s against 2.65, net 5.97 J {'piece': 5.97, 'run': 0.0}
+    line 1 fails by energy: piece 8715 (hull step +134, parent 8660, freed 0) 25 kg, energy speed 0.14 -> 0.09 m/s against 0.93, net 53.85 J {'piece': 53.85, 'run': 0.0}
+    line 1 fails by energy: piece 8774 (hull step +68, parent 8676, freed 0) 12 kg, energy speed 1.15 -> 0.96 m/s against 3.05, net 29.99 J {'piece': 29.99, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 8886 (hull step +74, parent 8871, freed 0) 35 kg, energy speed 0.43 -> 0.61 m/s against 2.06, net 7.03 J {'piece': 7.03, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 8894 (release +60, parent -1, freed 1) 24 kg, energy speed 0.00 -> 0.24 m/s against 1.56, net 61.50 J {'piece': 40.91, 'static': 21.15, 'standing': -0.56}
+    line 1 fails by energy: piece 8967 (hull step +83, parent 8952, freed 0) 22 kg, energy speed 1.57 -> 1.44 m/s against 8.26, net 4.28 J {'piece': 14.82, 'hull': -10.54}
+    line 1 fails by energy: piece 9045 (release +69, parent -1, freed 1) 27 kg, energy speed 0.00 -> 0.09 m/s against 1.33, net 23.09 J {'piece': 14.77, 'static': 8.32, 'standing': 0.0}
+    line 1 fails by energy: piece 9146 (hull step +102, parent 9131, freed 0) 21 kg, energy speed 0.24 -> 0.16 m/s against 1.21, net 9.80 J {'piece': 9.8, 'run': 0.0}
+    line 1 fails by energy: piece 9177 (hull step +144, parent 9162, freed 0) 28 kg, energy speed 0.00 -> 0.01 m/s against 0.57, net 1.07 J {'piece': 1.17, 'static': -0.1, 'run': 0.0}
+    line 1 fails by energy: piece 9319 (hull step +88, parent 9283, freed 0) 15 kg, energy speed 2.53 -> 2.56 m/s against 6.01, net 0.16 J {'piece': 0.16, 'standing': 0.0, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 9326 (hull step +129, parent 9283, freed 0) 27 kg, energy speed 0.00 -> 0.06 m/s against 5.62, net 4.80 J {'piece': 0.0, 'run': 3.58, 'static': 1.22}
+    line 1 fails by energy: piece 9346 (release +89, parent -1, freed 1) 30 kg, energy speed 0.00 -> 0.44 m/s against 3.63, net 2.97 J {'piece': 3.8, 'standing': -0.83}
+    line 1 fails by energy: piece 9443 (hull step +90, parent 9344, freed 0) 37 kg, energy speed 2.27 -> 3.42 m/s against 8.03, net 8.79 J {'piece': 8.79, 'run': 0.0, 'hull': 0.0}
+    line 1 fails by energy: piece 9458 (release +91, parent -1, freed 1) 41 kg, energy speed 0.00 -> 0.01 m/s against 1.26, net 0.12 J {'piece': 0.1, 'standing': 0.02}
+    line 1 fails by energy: piece 9455 (release +91, parent -1, freed 1) 20 kg, energy speed 0.00 -> 0.27 m/s against 1.76, net 0.93 J {'piece': -0.29, 'standing': 1.22}
+    line 1 fails by energy: piece 9479 (hull step +91, parent 9366, freed 0) 34 kg, energy speed 1.68 -> 1.88 m/s against 4.06, net 0.16 J {'piece': -1.32, 'hull': 1.48}
+    line 1 fails by energy: piece 9489 (hull step +107, parent 9364, freed 0) 38 kg, energy speed 3.14 -> 3.50 m/s against 4.46, net 6.12 J {'run': 0.0, 'hull': 6.12}
+    line 1 fails by energy: piece 9511 (release +92, parent -1, freed 4) 118 kg, energy speed 0.00 -> 0.53 m/s against 2.17, net 7.57 J {'piece': -14.05, 'standing': 35.04, 'static': -13.42}
+    line 1 fails by energy: piece 9605 (release +93, parent -1, freed 1) 21 kg, energy speed 0.00 -> 0.37 m/s against 1.12, net 0.04 J {'piece': 0.04, 'standing': 0.0}
+    line 1 fails by energy: piece 9660 (release +94, parent -1, freed 0) 23 kg, energy speed 0.00 -> 1.06 m/s against 2.72, net 13.93 J {'piece': 13.93}
+    line 1 fails by energy: piece 9660 (hull step +98, parent -1, freed 0) 23 kg, energy speed 0.90 -> 1.03 m/s against 3.29, net 3.08 J {'piece': 3.08, 'hull': 0.0}
+    line 1 fails by energy: piece 9673 (release +94, parent -1, freed 0) 4444 kg, energy speed 0.00 -> 0.09 m/s against 5.53, net 22.57 J {'piece': -4.89, 'static': 23.58, 'standing': 3.88, 'run': 0.0, 'hull': 0.0}
+    line 1 fails by energy: piece 9866 (hull step +131, parent 9603, freed 0) 24 kg, energy speed 0.26 -> 0.14 m/s against 0.86, net 1.73 J {'piece': 1.73, 'run': 0.0}
+    line 1 fails by energy: piece 9914 (release +95, parent -1, freed 1) 18 kg, energy speed 0.00 -> 0.53 m/s against 3.23, net 74.23 J {'piece': 70.44, 'static': 18.19, 'standing': -14.4}
+    line 1 fails by energy: piece 9934 (hull step +102, parent 9658, freed 0) 17 kg, energy speed 1.30 -> 1.45 m/s against 3.91, net 0.83 J {'piece': 0.83, 'hull': 0.0}
+    line 1 fails by energy: piece 9977 (release +98, parent -1, freed 1) 11 kg, energy speed 0.00 -> 0.14 m/s against 1.61, net 8.00 J {'piece': 9.91, 'static': -2.13, 'standing': 0.22}
+    line 1 fails by energy: piece 10104 (release +110, parent -1, freed 4) 123 kg, energy speed 0.00 -> 0.55 m/s against 3.34, net 11.27 J {'piece': -16.58, 'static': 51.55, 'standing': -23.7}
+    line 1 fails by energy: piece 10126 (release +111, parent -1, freed 1) 19 kg, energy speed 0.00 -> 0.38 m/s against 2.44, net 8.81 J {'piece': 8.71, 'standing': 0.1}
+    line 1 fails by energy: piece 10163 (release +115, parent -1, freed 1) 31 kg, energy speed 0.00 -> 0.34 m/s against 3.20, net 41.15 J {'piece': 50.81, 'static': -8.95, 'standing': -0.71}
+    line 1 fails by energy: piece 9058 (release +124, parent -1, freed 1) 21 kg, energy speed 0.00 -> 0.09 m/s against 0.72, net 0.05 J {'piece': -0.01, 'standing': 0.06}
+    line 1 fails by energy: piece 7660 (hull step +144, parent 9981, freed 0) 1 kg, energy speed 4.52 -> 2.21 m/s against 12.77, net 1.01 J {'piece': 1.01, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 10211 (hull step +147, parent 9913, freed 0) 38 kg, energy speed 0.02 -> 0.15 m/s against 7.24, net 4.01 J {'piece': 10.12, 'run': 0.53, 'standing': -6.64}
+stock-0.21-face-2 | 2.84 2.43 | 336 | 5, 1.31 (20) | 872, 11.31 (4313) | 0.060/0.227, 0.096/0.110 | 1375 | 1785.9 | 594 (6), 1, 72; 1.05, 2222.10 | none
+    over: 1.14 x (2V + g dt), 1.28 x 2V (hull), 22 kg, step +78
+    over: 1.31 x (2V + g dt), 1.45 x 2V (push), 40 kg, step +76
+    over: 1.12 x (2V + g dt), 1.20 x 2V (push), 12 kg, step +96
+    over: 1.08 x (2V + g dt), 2.15 x 2V (push), 22 kg, step +122
+    over: 1.01 x (2V + g dt), 1.09 x 2V (hull), 24 kg, step +102
+    line 1 fails by energy: piece 6750 (release +3, parent -1, freed 0) 32 kg, energy speed 0.00 -> 0.09 m/s against 1.41, net 0.60 J {'piece': -2.07, 'standing': 2.67}
+    line 1 fails by energy: piece 6749 (release +3, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.08 m/s against 1.14, net 0.03 J {'piece': -0.25, 'standing': 0.28}
+    line 1 fails by energy: piece 6841 (release +4, parent -1, freed 8) 155 kg, energy speed 0.00 -> 0.56 m/s against 11.57, net 41.74 J {'piece': 15.52, 'standing': 30.01, 'static': -3.79}
+    line 1 fails by energy: piece 7115 (hull step +4, parent 6796, freed 0) 13 kg, energy speed 7.08 -> 1.35 m/s against 19.37, net 1052.12 J {'piece': 679.59, 'hull': 372.53, 'run': 0.0}
+    line 1 fails by energy: piece 7121 (hull step +4, parent 6796, freed 0) 30 kg, energy speed 7.49 -> 9.08 m/s against 22.64, net 15.11 J {'piece': 15.11, 'hull': 0.0}
+    line 1 fails by energy: piece 7122 (hull step +4, parent 6796, freed 0) 40 kg, energy speed 6.76 -> 2.19 m/s against 19.15, net 974.08 J {'piece': 974.08, 'run': 0.0}
+    line 1 fails by energy: piece 7124 (hull step +4, parent 6796, freed 0) 25 kg, energy speed 9.64 -> 10.43 m/s against 22.71, net 42.50 J {'piece': 42.5, 'hull': 0.0}
+    line 1 fails by energy: piece 7125 (hull step +4, parent 6796, freed 0) 31 kg, energy speed 8.77 -> 7.15 m/s against 24.57, net 839.08 J {'piece': 839.08, 'hull': 0.0}
+    line 1 fails by energy: piece 7166 (release +5, parent -1, freed 2) 60 kg, energy speed 0.00 -> 0.16 m/s against 6.71, net 721.94 J {'piece': 694.65, 'static': 64.21, 'standing': -36.92}
+    line 1 fails by energy: piece 7165 (hull step +7, parent -1, freed 1) 16 kg, energy speed 3.94 -> 1.82 m/s against 11.07, net 109.64 J {'piece': -36.68, 'hull': 146.32}
+    line 1 fails by energy: piece 7530 (hull step +5, parent 7138, freed 0) 158 kg, energy speed 0.47 -> 7.57 m/s against 24.62, net 2222.10 J {'piece': 1629.62, 'hull': 592.48, 'run': 0.0}
+    line 1 fails by energy: piece 7777 (hull step +6, parent 7547, freed 0) 27 kg, energy speed 1.91 -> 0.90 m/s against 7.00, net 341.43 J {'piece': -168.99, 'hull': 462.38, 'run': 48.04}
+    line 1 fails by energy: piece 7779 (hull step +6, parent 7547, freed 0) 27 kg, energy speed 3.63 -> 3.59 m/s against 14.13, net 332.72 J {'piece': 178.89, 'hull': 97.21, 'run': 56.62}
+    line 1 fails by energy: piece 7780 (hull step +6, parent 7547, freed 0) 56 kg, energy speed 2.44 -> 2.87 m/s against 12.18, net 564.12 J {'piece': 358.29, 'hull': 169.23, 'run': 36.6}
+    line 1 fails by energy: piece 7795 (hull step +9, parent 7166, freed 0) 25 kg, energy speed 1.26 -> 0.87 m/s against 7.27, net 3.83 J {'piece': -1.54, 'run': 5.37}
+    line 1 fails by energy: piece 7806 (hull step +6, parent 6841, freed 0) 74 kg, energy speed 0.26 -> 0.52 m/s against 7.62, net 10.59 J {'piece': 12.43, 'hull': -1.8, 'standing': -0.04}
+    line 1 fails by energy: piece 7906 (hull step +7, parent 7780, freed 0) 23 kg, energy speed 3.17 -> 1.98 m/s against 9.00, net 183.05 J {'piece': -542.76, 'hull': 678.35, 'run': 47.46}
+    line 1 fails by energy: piece 7910 (hull step +32, parent 7611, freed 0) 23 kg, energy speed 1.80 -> 1.42 m/s against 8.53, net 13.02 J {'piece': 18.1, 'hull': -5.08}
+    line 1 fails by energy: piece 7919 (hull step +27, parent 7610, freed 0) 25 kg, energy speed 2.20 -> 2.40 m/s against 5.49, net 1.75 J {'piece': 1.75, 'hull': 0.0}
+    line 1 fails by energy: piece 7937 (hull step +26, parent 7608, freed 0) 48 kg, energy speed 0.32 -> 0.26 m/s against 2.86, net 94.52 J {'piece': 94.52, 'run': 0.0}
+    line 1 fails by energy: piece 8050 (hull step +26, parent 7850, freed 0) 14 kg, energy speed 0.19 -> 0.61 m/s against 5.86, net 261.95 J {'piece': 242.97, 'run': 18.98}
+    line 1 fails by energy: piece 8059 (hull step +31, parent 7850, freed 0) 41 kg, energy speed 0.27 -> 0.53 m/s against 2.57, net 51.27 J {'piece': 51.27, 'run': 0.0}
+    line 1 fails by energy: piece 8061 (hull step +40, parent 7850, freed 0) 15 kg, energy speed 1.94 -> 2.31 m/s against 6.96, net 34.66 J {'piece': 34.66, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 8068 (hull step +8, parent 7806, freed 0) 19 kg, energy speed 2.39 -> 2.44 m/s against 4.76, net 0.49 J {'piece': 0.49, 'hull': 0.0}
+    line 1 fails by energy: piece 8113 (hull step +63, parent 8054, freed 0) 19 kg, energy speed 0.13 -> 0.12 m/s against 0.77, net 11.53 J {'piece': 11.53, 'static': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 8121 (hull step +9, parent 8038, freed 0) 18 kg, energy speed 2.48 -> 2.16 m/s against 7.82, net 38.16 J {'piece': -7.74, 'run': 6.28, 'hull': 39.62}
+    line 1 fails by energy: piece 8187 (hull step +127, parent 7566, freed 0) 26 kg, energy speed 0.02 -> 0.02 m/s against 0.45, net 0.21 J {'piece': -0.49, 'static': 0.7, 'run': 0.0}
+    line 1 fails by energy: piece 8219 (hull step +42, parent 8161, freed 0) 19 kg, energy speed 0.30 -> 0.63 m/s against 2.34, net 7.64 J {'piece': 7.64, 'run': 0.0}
+    line 1 fails by energy: piece 8324 (release +15, parent -1, freed 4) 78 kg, energy speed 0.00 -> 0.16 m/s against 1.20, net 13.98 J {'piece': 4.1, 'standing': 18.55, 'static': -8.67}
+    line 1 fails by energy: piece 8380 (hull step +19, parent 8331, freed 0) 98 kg, energy speed 1.31 -> 1.31 m/s against 4.57, net 17.02 J {'piece': 17.02, 'hull': 0.0}
+    line 1 fails by energy: piece 8410 (release +19, parent -1, freed 2) 51 kg, energy speed 0.00 -> 0.05 m/s against 1.55, net 38.60 J {'piece': 41.82, 'static': -1.75, 'standing': -1.47}
+    line 1 fails by energy: piece 8345 (release +20, parent -1, freed 1) 8 kg, energy speed 0.00 -> 0.39 m/s against 0.48, net 0.37 J {'piece': 0.47, 'standing': -0.1}
+    line 1 fails by energy: piece 8331 (release +20, parent -1, freed 1) 31 kg, energy speed 0.00 -> 1.03 m/s against 4.29, net 210.48 J {'piece': 202.71, 'static': 13.07, 'standing': -5.3}
+    line 1 fails by energy: piece 8252 (hull step +99, parent 8409, freed 0) 43 kg, energy speed 0.24 -> 0.17 m/s against 0.94, net 0.79 J {'piece': 0.8, 'static': -0.01, 'run': 0.0}
+    line 1 fails by energy: piece 7610 (hull step +101, parent -1, freed 1) 27 kg, energy speed 0.04 -> 0.02 m/s against 4.54, net 0.14 J {'static': 0.14, 'run': 0.0}
+    line 1 fails by energy: piece 7560 (release +24, parent -1, freed 1) 19 kg, energy speed 0.00 -> 0.02 m/s against 0.92, net 0.11 J {'piece': 0.17, 'standing': -0.06}
+    line 1 fails by energy: piece 3352 (hull step +29, parent 8382, freed 0) 14 kg, energy speed 2.21 -> 2.45 m/s against 6.26, net 6.06 J {'piece': 7.09, 'hull': -1.03}
+    line 1 fails by energy: piece 3350 (hull step +25, parent 8382, freed 0) 54 kg, energy speed 1.81 -> 2.47 m/s against 6.81, net 20.25 J {'piece': 20.25, 'hull': 0.0}
+    line 1 fails by energy: piece 3340 (hull step +26, parent 8382, freed 0) 28 kg, energy speed 1.47 -> 1.61 m/s against 4.73, net 4.70 J {'piece': 7.76, 'hull': -3.06}
+    line 1 fails by energy: piece 8619 (release +28, parent -1, freed 1) 22 kg, energy speed 0.00 -> 0.01 m/s against 2.47, net 2.56 J {'piece': 3.25, 'standing': -0.69}
+    line 1 fails by energy: piece 8658 (hull step +84, parent 8191, freed 0) 39 kg, energy speed 0.07 -> 0.20 m/s against 3.76, net 0.79 J {'piece': 1.35, 'static': -0.56, 'run': 0.0}
+    line 1 fails by energy: piece 8775 (hull step +130, parent 8747, freed 0) 12 kg, energy speed 0.07 -> 0.07 m/s against 0.59, net 0.19 J {'piece': 0.19, 'static': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 8780 (release +34, parent -1, freed 2) 52 kg, energy speed 0.00 -> 0.05 m/s against 12.44, net 47.07 J {'piece': 33.24, 'standing': 13.83}
+    line 1 fails by energy: piece 8837 (hull step +96, parent 8808, freed 0) 35 kg, energy speed 4.37 -> 5.23 m/s against 8.82, net 33.88 J {'piece': 25.0, 'run': 0.0, 'hull': 8.88}
+    line 1 fails by energy: piece 8844 (hull step +52, parent 8825, freed 0) 29 kg, energy speed 0.25 -> 0.23 m/s against 2.37, net 8.27 J {'piece': 8.27, 'run': 0.0}
+    line 1 fails by energy: piece 8860 (release +39, parent -1, freed 1) 37 kg, energy speed 0.00 -> 0.35 m/s against 2.75, net 25.88 J {'piece': 23.18, 'static': -9.56, 'standing': 12.26}
+    line 1 fails by energy: piece 8870 (release +40, parent -1, freed 0) 8 kg, energy speed 0.00 -> 1.50 m/s against 3.38, net 0.34 J {'piece': 0.34, 'standing': 0.0}
+    line 1 fails by energy: piece 8870 (hull step +88, parent -1, freed 0) 8 kg, energy speed 4.14 -> 4.20 m/s against 4.40, net 5.23 J {'hull': 5.23}
+    line 1 fails by energy: piece 8912 (hull step +89, parent 8869, freed 0) 21 kg, energy speed 3.29 -> 3.53 m/s against 8.62, net 0.13 J {'piece': -0.31, 'hull': 0.44}
+    line 1 fails by energy: piece 8924 (hull step +113, parent 7207, freed 0) 10 kg, energy speed 0.58 -> 0.40 m/s against 5.10, net 0.39 J {'piece': -0.71, 'hull': 1.1, 'run': 0.0}
+    line 1 fails by energy: piece 8958 (hull step +72, parent 8945, freed 0) 41 kg, energy speed 0.34 -> 0.37 m/s against 2.45, net 6.57 J {'piece': 6.57, 'hull': 0.0}
+    line 1 fails by energy: piece 8972 (release +45, parent -1, freed 1) 35 kg, energy speed 0.00 -> 0.23 m/s against 6.06, net 126.65 J {'piece': 192.04, 'static': -60.36, 'standing': -5.03}
+    line 1 fails by energy: piece 9006 (release +48, parent -1, freed 5) 112 kg, energy speed 0.00 -> 0.02 m/s against 0.92, net 98.12 J {'piece': 123.61, 'standing': -27.3, 'static': 1.81}
+    line 1 fails by energy: piece 9039 (release +53, parent -1, freed 1) 25 kg, energy speed 0.00 -> 0.12 m/s against 1.54, net 0.47 J {'piece': 0.74, 'standing': -0.27}
+    line 1 fails by energy: piece 9064 (release +55, parent -1, freed 1) 47 kg, energy speed 0.00 -> 0.13 m/s against 1.19, net 35.59 J {'piece': 12.94, 'static': 24.48, 'standing': -1.83}
+    line 1 fails by energy: piece 9073 (hull step +138, parent 9053, freed 0) 28 kg, energy speed 0.06 -> 0.12 m/s against 1.85, net 12.85 J {'piece': 10.49, 'static': 2.36, 'run': 0.0}
+    line 1 fails by energy: piece 9077 (hull step +123, parent 9005, freed 0) 34 kg, energy speed 4.04 -> 3.11 m/s against 8.68, net 53.12 J {'piece': 67.12, 'hull': -14.0}
+    line 1 fails by energy: piece 9125 (release +58, parent -1, freed 2) 36 kg, energy speed 0.00 -> 0.81 m/s against 8.56, net 1.16 J {'piece': 2.33, 'standing': -1.17}
+    line 1 fails by energy: piece 9126 (release +58, parent -1, freed 6) 107 kg, energy speed 0.00 -> 0.07 m/s against 2.32, net 356.00 J {'piece': 355.79, 'static': 0.21, 'standing': 0.0}
+    line 1 fails by energy: piece 9123 (release +58, parent -1, freed 2) 43 kg, energy speed 0.00 -> 0.20 m/s against 3.37, net 148.11 J {'piece': 110.35, 'standing': 37.76}
+    line 1 fails by energy: piece 9147 (hull step +93, parent 9104, freed 0) 14 kg, energy speed 0.78 -> 0.88 m/s against 3.65, net 9.68 J {'piece': 9.68, 'run': 0.0}
+    line 1 fails by energy: piece 9151 (hull step +69, parent 9103, freed 0) 24 kg, energy speed 1.53 -> 1.27 m/s against 9.08, net 125.04 J {'piece': 125.04, 'hull': 0.0}
+    line 1 fails by energy: piece 9246 (release +60, parent -1, freed 1) 24 kg, energy speed 0.00 -> 0.06 m/s against 1.34, net 27.03 J {'piece': 25.8, 'static': 1.85, 'standing': -0.62}
+    line 1 fails by energy: piece 9260 (hull step +93, parent 9148, freed 0) 32 kg, energy speed 1.56 -> 1.72 m/s against 4.44, net 0.27 J {'piece': 0.27, 'run': 0.0}
+    line 1 fails by energy: piece 9308 (hull step +121, parent 9284, freed 0) 16 kg, energy speed 0.94 -> 0.25 m/s against 3.33, net 44.42 J {'piece': 44.22, 'static': 0.2, 'run': 0.0}
+    line 1 fails by energy: piece 9352 (hull step +74, parent 9032, freed 0) 1 kg, energy speed 2.91 -> 2.95 m/s against 5.55, net 0.30 J {'piece': 0.3, 'run': 0.0}
+    line 1 fails by energy: piece 9399 (hull step +121, parent 9375, freed 0) 19 kg, energy speed 0.08 -> 0.15 m/s against 0.47, net 0.15 J {'piece': 0.15, 'run': 0.0}
+    line 1 fails by energy: piece 9412 (hull step +86, parent 8713, freed 0) 2 kg, energy speed 0.97 -> 0.42 m/s against 2.88, net 2.79 J {'piece': 2.79, 'run': 0.0}
+    line 1 fails by energy: piece 9468 (release +76, parent -1, freed 1) 37 kg, energy speed 0.00 -> 0.72 m/s against 2.28, net 17.39 J {'piece': 22.8, 'standing': -5.41}
+    line 1 fails by energy: piece 9618 (release +87, parent -1, freed 1) 49 kg, energy speed 0.00 -> 0.23 m/s against 8.81, net 123.40 J {'piece': 118.3, 'static': 4.58, 'standing': 0.52}
+    line 1 fails by energy: piece 9618 (hull step +94, parent -1, freed 1) 49 kg, energy speed 0.12 -> 0.14 m/s against 0.92, net 3.58 J {'piece': 0.83, 'static': 2.75, 'standing': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 9632 (hull step +108, parent 9605, freed 0) 43 kg, energy speed 2.42 -> 2.35 m/s against 5.91, net 4.66 J {'piece': 4.66, 'hull': 0.0}
+    line 1 fails by speed: piece 9656 (hull step +102, parent 9336, freed 0) 24 kg, energy speed 4.51 -> 4.74 m/s against 4.51, net 0.00 J {'piece': 0.0, 'hull': 0.0}
+stock-0.5-end-0 | 4.06 3.02 | 99 | 3, 1.90 (11) | 469, 14.43 (1418) | 0.096/0.384, 0.061/0.112 | 329 | 566.1 | 142 (3), 2, 18; 1.18, 10618.22 | none
+    over: 1.90 x (2V + g dt), 1.95 x 2V (push), 1250 kg, step +1
+    over: 1.77 x (2V + g dt), 9.51 x 2V (push), 220 kg, step +47
+    over: 1.18 x (2V + g dt), inf x 2V (push), 223 kg, step +15
+    line 1 fails by speed: piece 6384 (release +1, parent -1, freed 9) 1250 kg, energy speed 0.00 -> 14.77 m/s against 12.84, net -377680.20 J {'hull': -157559.23, 'run': 0.0, 'standing': -236189.52, 'static': 16068.55}
+    line 1 fails by energy: piece 6446 (release +2, parent -1, freed 3) 513 kg, energy speed 0.00 -> 4.87 m/s against 12.38, net 10618.22 J {'hull': -5401.21, 'run': -67.88, 'piece': 22886.64, 'standing': -8182.68, 'static': 1383.35}
+    line 1 fails by energy: piece 6624 (hull step +3, parent 6446, freed 0) 211 kg, energy speed 0.65 -> 3.44 m/s against 14.82, net 5008.01 J {'piece': 1714.49, 'hull': 1223.38, 'run': -72.18, 'static': 2782.87, 'standing': -640.55}
+    line 1 fails by energy: piece 6625 (hull step +3, parent 6446, freed 0) 189 kg, energy speed 4.30 -> 4.36 m/s against 17.20, net 498.92 J {'piece': 301.77, 'hull': 88.45, 'run': 51.61, 'static': 57.09}
+    line 1 fails by energy: piece 6708 (release +4, parent -1, freed 1) 174 kg, energy speed 0.00 -> 0.81 m/s against 2.21, net 358.65 J {'piece': 361.09, 'standing': -2.44}
+    line 1 fails by energy: piece 6736 (release +6, parent -1, freed 1) 161 kg, energy speed 0.00 -> 0.91 m/s against 1.98, net 82.61 J {'piece': 185.38, 'standing': -102.77}
+    line 1 fails by energy: piece 6788 (release +12, parent -1, freed 2) 257 kg, energy speed 0.00 -> 0.08 m/s against 51.62, net 1114.30 J {'piece': 1113.37, 'standing': 0.93}
+    line 1 fails by energy: piece 6811 (release +13, parent -1, freed 9) 1251 kg, energy speed 0.00 -> 0.08 m/s against 9.06, net 713.31 J {'piece': 682.28, 'standing': -553.88, 'static': 584.91}
+    line 1 fails by energy: piece 6813 (release +13, parent -1, freed 1) 145 kg, energy speed 0.00 -> 0.02 m/s against 2.80, net 468.09 J {'piece': 484.51, 'static': -13.34, 'standing': -3.08}
+    line 1 fails by speedenergy: piece 6892 (release +15, parent -1, freed 0) 223 kg, energy speed 0.00 -> 0.98 m/s against 0.83, net 143.48 J {'piece': 143.48}
+    line 1 fails by energy: piece 6936 (release +32, parent -1, freed 2) 425 kg, energy speed 0.00 -> 0.13 m/s against 6.46, net 1653.25 J {'piece': 1503.1, 'static': -208.29, 'standing': 358.44}
+    line 1 fails by energy: piece 6943 (release +33, parent -1, freed 1) 138 kg, energy speed 0.00 -> 2.50 m/s against 6.14, net 837.17 J {'piece': 882.56, 'standing': -45.39}
+    line 1 fails by energy: piece 6946 (release +34, parent -1, freed 1) 223 kg, energy speed 0.00 -> 0.14 m/s against 1.49, net 184.03 J {'piece': 104.33, 'static': 249.29, 'standing': -169.59}
+    line 1 fails by energy: piece 6961 (release +36, parent -1, freed 1) 85 kg, energy speed 0.00 -> 0.92 m/s against 2.39, net 88.01 J {'piece': 168.32, 'standing': -80.31}
+    line 1 fails by energy: piece 6986 (hull step +86, parent 6975, freed 0) 141 kg, energy speed 1.13 -> 1.13 m/s against 4.34, net 1.43 J {'run': 0.0, 'static': 1.43}
+    line 1 fails by energy: piece 7045 (hull step +104, parent -1, freed 1) 80 kg, energy speed 0.82 -> 0.81 m/s against 4.32, net 14.48 J {'piece': -8.94, 'run': 0.0, 'static': 23.42}
+    line 1 fails by energy: piece 7050 (release +58, parent -1, freed 2) 305 kg, energy speed 0.00 -> 1.86 m/s against 11.02, net 2520.56 J {'piece': 4239.46, 'static': -8.35, 'standing': -1710.55}
+    line 1 fails by energy: piece 7062 (release +67, parent -1, freed 1) 282 kg, energy speed 0.00 -> 0.60 m/s against 3.93, net 451.63 J {'piece': 428.18, 'static': 51.27, 'standing': -27.82}
+    line 1 fails by energy: piece 7065 (hull step +95, parent -1, freed 1) 131 kg, energy speed 0.69 -> 0.64 m/s against 2.95, net 0.49 J {'piece': 0.0, 'run': 0.0, 'static': 0.0, 'standing': 0.49}
+stock-0.5-end-1 | 4.34 3.54 | 60 | 0, 0.88 (17) | 306, 13.92 (878) | 0.087/0.384, 0.021/0.137 | 321 | 657.8 | 153 (1), 0, 10; 0.88, 11458.77 | none
+    line 1 fails by energy: piece 6435 (release +3, parent -1, freed 1) 211 kg, energy speed 0.00 -> 1.72 m/s against 13.30, net 11458.77 J {'piece': 768.73, 'hull': 10489.22, 'run': 0.0, 'static': 249.22, 'standing': -48.4}
+    line 1 fails by energy: piece 6466 (hull step +3, parent 6400, freed 0) 113 kg, energy speed 6.82 -> 7.49 m/s against 27.43, net 989.23 J {'piece': 1100.14, 'hull': -110.91}
+    line 1 fails by energy: piece 6467 (hull step +3, parent 6400, freed 0) 144 kg, energy speed 11.59 -> 8.66 m/s against 30.31, net 444.47 J {'piece': 444.47, 'hull': 0.0}
+    line 1 fails by energy: piece 6588 (release +6, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.09 m/s against 10.48, net 7.42 J {'piece': 7.22, 'standing': 0.2}
+    line 1 fails by energy: piece 6820 (hull step +128, parent -1, freed 1) 171 kg, energy speed 0.00 -> 0.00 m/s against 0.31, net 0.02 J {'piece': 0.02, 'static': -0.0, 'run': 0.0}
+    line 1 fails by energy: piece 6858 (release +53, parent -1, freed 1) 282 kg, energy speed 0.00 -> 0.17 m/s against 12.69, net 7686.62 J {'piece': 7784.4, 'static': -113.9, 'standing': 16.12}
+    line 1 fails by energy: piece 6875 (release +54, parent -1, freed 2) 201 kg, energy speed 0.00 -> 3.06 m/s against 12.87, net 517.34 J {'piece': 517.34, 'standing': 0.0}
+    line 1 fails by energy: piece 6873 (release +54, parent -1, freed 1) 101 kg, energy speed 0.00 -> 2.80 m/s against 15.21, net 2.97 J {'piece': -85.93, 'standing': 88.9}
+    line 1 fails by energy: piece 6924 (hull step +64, parent -1, freed 1) 205 kg, energy speed 0.23 -> 0.12 m/s against 6.99, net 1059.56 J {'piece': 1171.23, 'static': 12.62, 'standing': 10.08, 'run': -134.37}
+    line 1 fails by energy: piece 6927 (hull step +65, parent -1, freed 1) 131 kg, energy speed 0.33 -> 0.20 m/s against 3.05, net 195.64 J {'piece': 319.36, 'static': -119.31, 'standing': -4.41, 'run': 0.0}
+stock-0.5-end-2 | 2.86 1.43 | 99 | 4, 1.92 (14) | 441, 12.59 (1251) | 0.095/0.384, 0.058/0.112 | 312 | 660.2 | 82 (5), 1, 16; 1.02, 28092.25 | none
+    over: 1.03 x (2V + g dt), 2.56 x 2V (push), 2606 kg, step +1
+    over: 1.92 x (2V + g dt), 2.23 x 2V (push), 58 kg, step +58
+    over: 1.06 x (2V + g dt), 1.19 x 2V (push), 149 kg, step +53
+    over: 1.52 x (2V + g dt), 1.90 x 2V (push), 142 kg, step +60
+    line 1 fails by energy: piece 6509 (release +2, parent -1, freed 3) 513 kg, energy speed 0.00 -> 2.76 m/s against 12.57, net 28092.25 J {'hull': 2655.86, 'run': 3.09, 'piece': 27821.62, 'standing': -7063.65, 'static': 4675.33}
+    line 1 fails by energy: piece 6623 (release +3, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.33 m/s against 7.77, net 4.19 J {'piece': 2.83, 'standing': 1.36}
+    line 1 fails by energy: piece 6624 (release +3, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.26 m/s against 5.48, net 13.08 J {'piece': 12.31, 'standing': 0.77}
+    line 1 fails by energy: piece 6625 (release +3, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.13 m/s against 4.50, net 7.89 J {'piece': 7.53, 'standing': 0.36}
+    line 1 fails by energy: piece 6663 (hull step +3, parent 6589, freed 0) 209 kg, energy speed 4.39 -> 3.76 m/s against 10.86, net 44.18 J {'piece': 44.7, 'hull': -0.52, 'standing': 0.0}
+    line 1 fails by energy: piece 6665 (hull step +3, parent 6589, freed 0) 113 kg, energy speed 4.74 -> 4.30 m/s against 11.50, net 32.34 J {'hull': 3.5, 'piece': 28.84}
+    line 1 fails by energy: piece 6666 (hull step +3, parent 6589, freed 0) 144 kg, energy speed 5.21 -> 4.47 m/s against 12.37, net 3.41 J {'piece': -2.2, 'hull': 5.61}
+    line 1 fails by energy: piece 6669 (hull step +105, parent 6589, freed 0) 253 kg, energy speed 0.34 -> 0.79 m/s against 3.32, net 72.06 J {'piece': -58.64, 'hull': 130.7, 'run': 0.0}
+    line 1 fails by energy: piece 6674 (hull step +3, parent 6509, freed 0) 189 kg, energy speed 2.77 -> 2.96 m/s against 9.70, net 138.87 J {'piece': 140.03, 'hull': 0.0, 'run': 0.0, 'static': -1.16}
+    line 1 fails by energy: piece 6675 (hull step +3, parent 6509, freed 0) 113 kg, energy speed 3.34 -> 3.45 m/s against 9.08, net 11.96 J {'piece': 11.96, 'hull': 0.0, 'run': 0.0, 'standing': 0.0}
+    line 1 fails by speed: piece 6740 (hull step +49, parent 6676, freed 0) 204 kg, energy speed 2.86 -> 3.00 m/s against 2.95, net -140.44 J {'piece': 0.0, 'hull': -140.44}
+    line 1 fails by energy: piece 6830 (release +10, parent -1, freed 1) 145 kg, energy speed 0.00 -> 0.05 m/s against 2.54, net 107.40 J {'piece': 134.81, 'static': -15.34, 'standing': -12.07}
+    line 1 fails by energy: piece 6830 (hull step +94, parent -1, freed 1) 145 kg, energy speed 1.02 -> 1.42 m/s against 4.00, net 86.59 J {'piece': 55.72, 'hull': -203.95, 'static': 234.82}
+    line 1 fails by energy: piece 6840 (release +12, parent -1, freed 1) 141 kg, energy speed 0.00 -> 0.17 m/s against 1.26, net 68.37 J {'piece': -23.01, 'static': 128.06, 'standing': -36.68}
+    line 1 fails by energy: piece 6899 (release +30, parent -1, freed 3) 563 kg, energy speed 0.00 -> 1.99 m/s against 9.26, net 2751.02 J {'piece': 2495.31, 'static': -66.33, 'standing': 322.04}
+    line 1 fails by energy: piece 6960 (release +40, parent -1, freed 1) 223 kg, energy speed 0.00 -> 0.39 m/s against 2.24, net 94.61 J {'piece': -13.25, 'static': 405.5, 'standing': -297.64}
+    line 1 fails by energy: piece 7021 (release +102, parent -1, freed 1) 187 kg, energy speed 0.00 -> 0.41 m/s against 0.92, net 2.03 J {'piece': 2.03, 'standing': 0.0}
+stock-0.5-face-0 | 1.47 2.16 | 58 | 1, 1.14 (22) | 520, 18.60 (1684) | 0.158/0.563, 0.025/0.110 | 297 | 132.2 | 137 (2), 2, 22; 1.21, 4465.30 | none
+    over: 1.14 x (2V + g dt), 1.21 x 2V (push), 124 kg, step +89
+    line 1 fails by energy: piece 6467 (release +2, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.11 m/s against 0.69, net 0.78 J {'piece': 0.8, 'standing': -0.02}
+    line 1 fails by energy: piece 6468 (release +2, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.09 m/s against 0.71, net 0.28 J {'piece': 0.45, 'standing': -0.17}
+    line 1 fails by energy: piece 6469 (release +2, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.24 m/s against 1.36, net 7.13 J {'piece': 6.71, 'standing': 0.42}
+    line 1 fails by energy: piece 6650 (hull step +3, parent 6418, freed 0) 120 kg, energy speed 4.62 -> 4.60 m/s against 12.08, net 345.03 J {'piece': 831.07, 'hull': -486.04, 'run': 0.0}
+    line 1 fails by energy: piece 6653 (hull step +23, parent 6418, freed 0) 100 kg, energy speed 0.09 -> 0.06 m/s against 3.89, net 0.02 J {'run': 0.0, 'static': 0.02}
+    line 1 fails by energy: piece 6654 (hull step +3, parent 6418, freed 0) 85 kg, energy speed 4.43 -> 4.55 m/s against 11.16, net 219.84 J {'piece': 219.84, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 6770 (hull step +5, parent 6700, freed 0) 218 kg, energy speed 3.80 -> 2.66 m/s against 9.71, net 71.16 J {'piece': 71.16, 'hull': 0.0, 'run': 0.0}
+    line 1 fails by speed: piece 6771 (hull step +32, parent 6700, freed 0) 157 kg, energy speed 4.41 -> 4.51 m/s against 4.51, net -391.11 J {'piece': 0.0, 'hull': -391.11}
+    line 1 fails by energy: piece 6776 (hull step +71, parent 6700, freed 0) 125 kg, energy speed 0.58 -> 0.67 m/s against 3.82, net 0.55 J {'piece': 0.0, 'static': 0.55, 'run': 0.0}
+    line 1 fails by energy: piece 6784 (hull step +31, parent 6700, freed 0) 72 kg, energy speed 4.79 -> 5.06 m/s against 7.74, net 1.38 J {'piece': 21.41, 'hull': -20.03}
+    line 1 fails by energy: piece 6857 (release +9, parent -1, freed 0) 532 kg, energy speed 0.00 -> 0.92 m/s against 2.29, net 348.18 J {'piece': 504.53, 'standing': -156.35}
+    line 1 fails by energy: piece 6912 (release +28, parent -1, freed 1) 98 kg, energy speed 0.00 -> 0.01 m/s against 0.60, net 0.56 J {'piece': 0.54, 'static': 0.03, 'standing': -0.01}
+    line 1 fails by speed: piece 6952 (release +89, parent -1, freed 1) 124 kg, energy speed 0.00 -> 6.12 m/s against 5.07, net -4577.44 J {'standing': -5448.5, 'hull': 871.06}
+    line 1 fails by energy: piece 6980 (hull step +109, parent -1, freed 1) 185 kg, energy speed 3.53 -> 2.47 m/s against 6.80, net 376.56 J {'piece': 4959.15, 'hull': -4582.59}
+    line 1 fails by energy: piece 6981 (release +92, parent -1, freed 1) 92 kg, energy speed 0.00 -> 1.91 m/s against 13.83, net 154.70 J {'piece': 160.73, 'standing': -6.03}
+    line 1 fails by energy: piece 7012 (release +106, parent -1, freed 1) 240 kg, energy speed 0.00 -> 1.31 m/s against 5.42, net 2731.26 J {'piece': 3054.82, 'static': -271.58, 'standing': -51.98}
+    line 1 fails by energy: piece 7013 (release +106, parent -1, freed 3) 349 kg, energy speed 0.00 -> 1.05 m/s against 6.25, net 3066.78 J {'piece': 4043.93, 'standing': -937.85, 'static': -39.3}
+    line 1 fails by energy: piece 7044 (release +107, parent -1, freed 2) 209 kg, energy speed 0.00 -> 0.67 m/s against 3.21, net 165.87 J {'piece': 56.96, 'static': 155.84, 'standing': -46.93}
+    line 1 fails by energy: piece 7048 (release +107, parent -1, freed 0) 1445 kg, energy speed 0.00 -> 0.38 m/s against 2.62, net 372.22 J {'piece': 95.99, 'static': 508.63, 'standing': -232.4}
+    line 1 fails by energy: piece 7063 (hull step +158, parent 7013, freed 0) 80 kg, energy speed 0.12 -> 0.44 m/s against 3.60, net 1631.29 J {'piece': 1526.08, 'run': 0.0, 'static': 105.21}
+    line 1 fails by energy: piece 7074 (release +110, parent -1, freed 2) 475 kg, energy speed 0.00 -> 0.65 m/s against 10.05, net 1521.40 J {'piece': 1879.26, 'static': -309.49, 'standing': -48.37}
+    line 1 fails by energy: piece 7078 (hull step +112, parent 7074, freed 0) 193 kg, energy speed 0.72 -> 1.49 m/s against 7.69, net 4465.30 J {'piece': 5433.59, 'run': 169.81, 'standing': 0.0, 'hull': -1138.1}
+    line 1 fails by energy: piece 7127 (release +132, parent -1, freed 1) 256 kg, energy speed 0.00 -> 1.37 m/s against 8.68, net 4300.35 J {'piece': 2995.34, 'static': 573.5, 'standing': 731.51}
+    line 1 fails by energy: piece 7133 (release +133, parent -1, freed 1) 131 kg, energy speed 0.00 -> 0.46 m/s against 2.69, net 39.05 J {'piece': 41.38, 'static': -2.33, 'standing': 0.0}
+stock-0.5-face-1 | 1.05 1.37 | 103 | 3, 1.31 (27) | 604, 39.19 (1816) | 0.165/0.563, 0.055/0.110 | 282 | 1025.8 | 123 (6), 1, 17; 1.14, 13349.47 | none
+    over: 1.12 x (2V + g dt), 1.16 x 2V (push), 118 kg, step +3
+    over: 1.31 x (2V + g dt), 1.41 x 2V (push), 146 kg, step +55
+    over: 1.12 x (2V + g dt), 1.33 x 2V (push), 223 kg, step +109
+    line 1 fails by energy: piece 6472 (release +2, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.36 m/s against 5.48, net 0.06 J {'piece': 0.31, 'standing': -0.25}
+    line 1 fails by speed: piece 6606 (release +3, parent -1, freed 1) 118 kg, energy speed 0.00 -> 10.66 m/s against 9.31, net -837.95 J {'piece': 4820.83, 'standing': -5658.78}
+    line 1 fails by energy: piece 6634 (hull step +154, parent -1, freed 0) 30 kg, energy speed 0.09 -> 0.25 m/s against 7.39, net 11.69 J {'piece': -57.01, 'static': -4.83, 'run': 73.53}
+    line 1 fails by energy: piece 6636 (hull step +156, parent -1, freed 0) 30 kg, energy speed 0.04 -> 0.20 m/s against 1.49, net 17.41 J {'piece': 24.1, 'static': -6.69, 'run': 0.0}
+    line 1 fails by energy: piece 6739 (hull step +4, parent 6667, freed 0) 209 kg, energy speed 4.19 -> 3.41 m/s against 9.93, net 62.18 J {'piece': 62.18, 'hull': 0.0, 'run': 0.0, 'standing': 0.0}
+    line 1 fails by energy: piece 6740 (hull step +4, parent 6667, freed 0) 144 kg, energy speed 5.00 -> 3.60 m/s against 10.59, net 29.25 J {'hull': 0.0, 'piece': 28.24, 'run': 1.01}
+    line 1 fails by energy: piece 6796 (hull step +5, parent 6742, freed 0) 120 kg, energy speed 2.84 -> 3.19 m/s against 8.28, net 68.36 J {'piece': 31.38, 'hull': 14.97, 'run': 22.01}
+    line 1 fails by energy: piece 6797 (hull step +5, parent 6742, freed 0) 193 kg, energy speed 3.90 -> 3.99 m/s against 9.60, net 3.41 J {'piece': -2.07, 'hull': 0.0, 'run': 5.48}
+    line 1 fails by energy: piece 6800 (hull step +5, parent 6742, freed 0) 223 kg, energy speed 4.50 -> 4.57 m/s against 10.76, net 3.50 J {'piece': 3.5, 'hull': 0.0, 'run': 0.0, 'static': 0.0, 'standing': 0.0}
+    line 1 fails by energy: piece 6802 (hull step +5, parent 6742, freed 0) 85 kg, energy speed 3.62 -> 4.06 m/s against 9.52, net 24.75 J {'piece': 5.84, 'hull': 0.0, 'run': 18.91}
+    line 1 fails by energy: piece 6803 (hull step +5, parent 6742, freed 0) 106 kg, energy speed 2.67 -> 3.10 m/s against 7.91, net 37.72 J {'piece': 10.74, 'hull': 1.72, 'run': 25.26}
+    line 1 fails by energy: piece 6935 (release +19, parent -1, freed 2) 493 kg, energy speed 0.00 -> 0.02 m/s against 2.42, net 61.07 J {'piece': 62.21, 'static': 4.84, 'standing': -5.98}
+    line 1 fails by energy: piece 6970 (release +30, parent -1, freed 2) 243 kg, energy speed 0.00 -> 0.71 m/s against 4.19, net 601.45 J {'piece': 601.71, 'static': -0.26, 'standing': 0.0}
+    line 1 fails by energy: piece 6972 (release +30, parent -1, freed 0) 82 kg, energy speed 0.00 -> 2.87 m/s against 2.90, net 245.45 J {'piece': 245.45}
+    line 1 fails by energy: piece 7004 (release +39, parent -1, freed 2) 343 kg, energy speed 0.00 -> 0.25 m/s against 2.68, net 239.65 J {'piece': 63.07, 'static': 239.24, 'standing': -62.66}
+    line 1 fails by energy: piece 7008 (release +40, parent -1, freed 0) 4514 kg, energy speed 0.00 -> 2.36 m/s against 7.34, net 13349.47 J {'piece': -486.47, 'standing': 19642.63, 'static': -5806.69}
+    line 1 fails by energy: piece 7048 (release +41, parent -1, freed 1) 114 kg, energy speed 0.00 -> 0.70 m/s against 2.47, net 85.63 J {'piece': 34.4, 'static': 131.41, 'standing': -80.18}
+    line 1 fails by energy: piece 7108 (hull step +156, parent 7060, freed 0) 128 kg, energy speed 0.00 -> 0.23 m/s against 7.84, net 194.45 J {'static': -23.77, 'run': 218.22}
+stock-0.5-face-2 | 1.40 2.11 | 78 | 5, 1.35 (23) | 492, 13.26 (1376) | 0.104/0.563, 0.018/0.110 | 337 | 2523.7 | 145 (5), 0, 14; 0.87, 881.89 | none
+    over: 1.11 x (2V + g dt), 1.14 x 2V (push), 975 kg, step +1
+    over: 1.06 x (2V + g dt), 1.13 x 2V (hull), 91 kg, step +29
+    over: 1.09 x (2V + g dt), 1.16 x 2V (push), 204 kg, step +35
+    over: 1.09 x (2V + g dt), 1.22 x 2V (push), 107 kg, step +126
+    over: 1.35 x (2V + g dt), 1.59 x 2V (push), 119 kg, step +121
+    line 1 fails by energy: piece 6467 (release +2, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.16 m/s against 0.82, net 1.21 J {'piece': 1.25, 'standing': -0.04}
+    line 1 fails by energy: piece 6468 (release +2, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.14 m/s against 0.92, net 0.86 J {'piece': 1.14, 'standing': -0.28}
+    line 1 fails by energy: piece 6469 (release +2, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.28 m/s against 1.61, net 7.61 J {'piece': 7.1, 'standing': 0.51}
+    line 1 fails by energy: piece 6650 (hull step +3, parent 6418, freed 0) 120 kg, energy speed 4.64 -> 4.16 m/s against 11.30, net 87.67 J {'piece': 970.43, 'hull': -882.76, 'run': 0.0}
+    line 1 fails by energy: piece 6653 (hull step +23, parent 6418, freed 0) 100 kg, energy speed 0.45 -> 0.46 m/s against 4.04, net 0.38 J {'run': 0.0, 'static': 0.38}
+    line 1 fails by energy: piece 6791 (hull step +5, parent 6711, freed 0) 218 kg, energy speed 3.69 -> 2.81 m/s against 9.74, net 29.80 J {'piece': 29.8, 'run': 0.0, 'hull': 0.0}
+    line 1 fails by energy: piece 6794 (hull step +82, parent 6711, freed 0) 142 kg, energy speed 0.02 -> 0.00 m/s against 4.73, net 0.05 J {'piece': 0.0, 'static': 0.05, 'run': 0.0}
+    line 1 fails by energy: piece 6868 (release +8, parent -1, freed 0) 140 kg, energy speed 0.00 -> 0.80 m/s against 1.29, net 47.08 J {'piece': 47.08}
+    line 1 fails by energy: piece 6932 (hull step +142, parent 6910, freed 0) 211 kg, energy speed 0.77 -> 0.54 m/s against 3.65, net 216.75 J {'piece': 127.81, 'static': 88.94, 'standing': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 6968 (hull step +102, parent -1, freed 1) 115 kg, energy speed 1.19 -> 3.11 m/s against 7.80, net 67.52 J {'piece': 41.43, 'hull': 32.61, 'run': -6.52}
+    line 1 fails by energy: piece 7019 (release +36, parent -1, freed 1) 103 kg, energy speed 0.00 -> 0.02 m/s against 0.78, net 0.18 J {'piece': 0.31, 'standing': -0.13}
+    line 1 fails by energy: piece 7037 (hull step +98, parent 7010, freed 0) 230 kg, energy speed 0.23 -> 0.26 m/s against 0.54, net 0.03 J {'piece': -0.1, 'static': 0.13, 'run': 0.0}
+    line 1 fails by energy: piece 7074 (release +95, parent -1, freed 1) 240 kg, energy speed 0.00 -> 1.39 m/s against 7.95, net 881.89 J {'piece': -471.15, 'static': 513.32, 'standing': 839.72}
+    line 1 fails by energy: piece 7081 (release +105, parent -1, freed 2) 252 kg, energy speed 0.00 -> 0.02 m/s against 0.66, net 1.25 J {'piece': 1.71, 'standing': 0.44, 'static': -0.9}
+stock-0.8-end-0 | 3.28 3.47 | 37 | 1, 1.14 (19) | 295, 14.98 (838) | 0.385/0.570, 0.175/0.490 | 214 | 264.9 | 96 (3), 0, 17; 0.60, 15706.98 | none
+    over: 1.14 x (2V + g dt), 1.28 x 2V (push), 30 kg, step +86
+    line 1 fails by energy: piece 6442 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 9.41 m/s against 29.14, net 999.47 J {'piece': 999.47}
+    line 1 fails by energy: piece 6435 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.21 m/s against 1.04, net 1.04 J {'piece': 1.41, 'standing': -0.37}
+    line 1 fails by energy: piece 6436 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.13 m/s against 1.09, net 1.62 J {'piece': 1.79, 'standing': -0.17}
+    line 1 fails by energy: piece 6437 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.16 m/s against 1.28, net 7.43 J {'piece': 7.44, 'standing': -0.01}
+    line 1 fails by energy: piece 6439 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 3.18 m/s against 11.83, net 35.43 J {'piece': 41.9, 'standing': -6.47}
+    line 1 fails by energy: piece 6440 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 9.11 m/s against 17.50, net 618.51 J {'piece': 600.87, 'standing': 17.64}
+    line 1 fails by energy: piece 6441 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 10.04 m/s against 41.93, net 871.23 J {'piece': 871.23, 'standing': 0.0}
+    line 1 fails by energy: piece 6519 (hull step +4, parent 6384, freed 0) 135 kg, energy speed 4.79 -> 3.09 m/s against 13.40, net 602.69 J {'piece': -20.77, 'hull': 580.96, 'run': 42.5, 'static': 0.0}
+    line 1 fails by energy: piece 6520 (hull step +4, parent 6384, freed 0) 346 kg, energy speed 4.43 -> 2.68 m/s against 11.46, net 9326.79 J {'piece': -1247.61, 'hull': 2419.59, 'static': 10716.67, 'standing': -2561.86}
+    line 1 fails by energy: piece 6531 (hull step +83, parent -1, freed 1) 623 kg, energy speed 0.22 -> 0.11 m/s against 1.32, net 317.63 J {'piece': 166.8, 'static': 150.83, 'run': 0.0}
+    line 1 fails by energy: piece 6550 (release +5, parent -1, freed 0) 32 kg, energy speed 0.00 -> 0.06 m/s against 0.85, net 0.11 J {'piece': 0.17, 'standing': -0.06}
+    line 1 fails by energy: piece 6584 (release +6, parent -1, freed 0) 330 kg, energy speed 0.00 -> 3.88 m/s against 8.94, net 618.92 J {'piece': 618.92}
+    line 1 fails by energy: piece 6603 (hull step +6, parent 6576, freed 0) 161 kg, energy speed 4.63 -> 4.30 m/s against 10.50, net 2807.01 J {'hull': 2175.46, 'piece': 631.55}
+    line 1 fails by energy: piece 6674 (release +11, parent -1, freed 1) 299 kg, energy speed 0.00 -> 0.26 m/s against 4.69, net 490.33 J {'piece': 476.59, 'static': -18.29, 'standing': 32.03}
+    line 1 fails by energy: piece 6720 (release +85, parent -1, freed 1) 382 kg, energy speed 0.00 -> 0.27 m/s against 5.93, net 15706.98 J {'piece': 2815.13, 'static': -1574.24, 'standing': -231.91, 'hull': 14655.27, 'run': 42.73}
+    line 1 fails by energy: piece 6738 (release +137, parent -1, freed 2) 1294 kg, energy speed 0.00 -> 1.14 m/s against 9.79, net 11462.21 J {'piece': 13667.53, 'static': -2141.69, 'standing': -63.63}
+    line 1 fails by energy: piece 6739 (release +137, parent -1, freed 0) 1054 kg, energy speed 0.00 -> 2.95 m/s against 6.77, net 5265.51 J {'piece': 5265.51, 'standing': 0.0}
+stock-0.8-end-1 | 3.58 3.71 | 48 | 0, 0.83 (17) | 278, 18.18 (617) | 0.386/0.570, 0.387/0.488 | 194 | 606.2 | 95 (1), 0, 19; 0.84, 11165.84 | none
+    line 1 fails by energy: piece 6442 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 9.69 m/s against 18.72, net 1070.56 J {'piece': 1070.56}
+    line 1 fails by energy: piece 6435 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.22 m/s against 1.05, net 1.51 J {'piece': 1.8, 'standing': -0.29}
+    line 1 fails by energy: piece 6436 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.12 m/s against 1.11, net 2.07 J {'piece': 2.17, 'standing': -0.1}
+    line 1 fails by energy: piece 6437 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.18 m/s against 1.32, net 8.20 J {'piece': 8.13, 'standing': 0.07}
+    line 1 fails by energy: piece 6439 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 3.23 m/s against 11.91, net 54.35 J {'piece': 60.25, 'standing': -5.9}
+    line 1 fails by energy: piece 6440 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 8.99 m/s against 19.33, net 607.12 J {'piece': 583.01, 'standing': 24.11}
+    line 1 fails by energy: piece 6441 (release +4, parent -1, freed 0) 30 kg, energy speed 0.00 -> 10.12 m/s against 20.65, net 853.37 J {'piece': 853.37, 'standing': 0.0}
+    line 1 fails by energy: piece 6519 (hull step +4, parent 6384, freed 0) 135 kg, energy speed 4.49 -> 2.72 m/s against 12.47, net 714.20 J {'piece': 9.01, 'hull': 688.48, 'run': 19.86, 'static': -3.15}
+    line 1 fails by energy: piece 6520 (hull step +4, parent 6384, freed 0) 346 kg, energy speed 4.01 -> 2.98 m/s against 12.17, net 11165.84 J {'piece': -898.71, 'hull': 2043.61, 'static': 13431.52, 'standing': -3410.58}
+    line 1 fails by energy: piece 6522 (hull step +4, parent 6384, freed 0) 231 kg, energy speed 7.15 -> 7.23 m/s against 16.02, net 112.54 J {'piece': 104.47, 'hull': 8.07}
+    line 1 fails by energy: piece 6523 (hull step +4, parent 6384, freed 0) 163 kg, energy speed 6.04 -> 6.17 m/s against 14.62, net 7.38 J {'piece': -276.19, 'hull': 0.0, 'run': 283.57}
+    line 1 fails by energy: piece 6550 (release +5, parent -1, freed 0) 32 kg, energy speed 0.00 -> 0.05 m/s against 0.86, net 0.27 J {'piece': 0.35, 'standing': -0.08}
+    line 1 fails by energy: piece 6583 (release +6, parent -1, freed 0) 330 kg, energy speed 0.00 -> 4.38 m/s against 9.77, net 668.09 J {'piece': 668.09}
+    line 1 fails by energy: piece 6619 (hull step +7, parent 6576, freed 0) 161 kg, energy speed 4.19 -> 4.50 m/s against 10.94, net 621.86 J {'piece': 722.94, 'hull': -101.08}
+    line 1 fails by energy: piece 6639 (release +8, parent -1, freed 1) 419 kg, energy speed 0.00 -> 3.14 m/s against 7.67, net 2864.49 J {'piece': 2864.49}
+    line 1 fails by energy: piece 6651 (release +10, parent -1, freed 1) 323 kg, energy speed 0.00 -> 0.88 m/s against 14.68, net 85.12 J {'piece': 36.55, 'static': 28.72, 'standing': 19.85}
+    line 1 fails by energy: piece 6664 (release +12, parent -1, freed 1) 299 kg, energy speed 0.00 -> 0.65 m/s against 16.91, net 96.07 J {'piece': 0.0, 'static': 95.31, 'standing': 0.76}
+    line 1 fails by energy: piece 6738 (hull step +95, parent 6731, freed 0) 382 kg, energy speed 0.29 -> 1.39 m/s against 5.29, net 107.46 J {'piece': 181.86, 'run': 0.0, 'static': -74.4}
+    line 1 fails by energy: piece 6746 (release +78, parent -1, freed 1) 481 kg, energy speed 0.00 -> 0.64 m/s against 10.51, net 1008.00 J {'piece': 705.47, 'static': 377.28, 'standing': -74.75}
+stock-0.8-end-2 | 3.00 2.96 | 43 | 2, 2.45 (16) | 356, 11.51 (818) | 0.405/0.570, 0.145/0.511 | 217 | 349.9 | 98 (3), 0, 19; 0.80, 41110.95 | none
+    over: 1.13 x (2V + g dt), 1.31 x 2V (push), 30 kg, step +88
+    over: 2.45 x (2V + g dt), 3.12 x 2V (push), 677 kg, step +97
+    line 1 fails by energy: piece 6439 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 9.12 m/s against 29.94, net 1037.01 J {'piece': 1037.01}
+    line 1 fails by energy: piece 6432 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.11 m/s against 0.74, net 0.48 J {'piece': 0.66, 'standing': -0.18}
+    line 1 fails by energy: piece 6433 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.06 m/s against 0.72, net 0.62 J {'piece': 0.71, 'standing': -0.09}
+    line 1 fails by energy: piece 6434 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 0.07 m/s against 0.71, net 2.24 J {'piece': 2.26, 'standing': -0.02}
+    line 1 fails by energy: piece 6436 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 2.54 m/s against 22.48, net 8.12 J {'piece': 9.97, 'standing': -1.85}
+    line 1 fails by energy: piece 6437 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 9.12 m/s against 11.44, net 749.14 J {'piece': 695.22, 'standing': 53.92}
+    line 1 fails by energy: piece 6438 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 9.74 m/s against 41.42, net 927.41 J {'piece': 927.41, 'standing': 0.0}
+    line 1 fails by energy: piece 6511 (hull step +5, parent 6384, freed 0) 135 kg, energy speed 3.21 -> 2.16 m/s against 10.78, net 932.41 J {'piece': -143.99, 'hull': 990.53, 'run': 85.87, 'static': 0.0}
+    line 1 fails by energy: piece 6512 (hull step +5, parent 6384, freed 0) 346 kg, energy speed 3.01 -> 2.82 m/s against 12.53, net 21766.51 J {'piece': 1344.64, 'hull': 2852.78, 'static': 22592.77, 'standing': -5023.68}
+    line 1 fails by energy: piece 6513 (hull step +5, parent 6384, freed 0) 167 kg, energy speed 5.50 -> 5.69 m/s against 10.48, net 300.12 J {'piece': 806.12, 'hull': -404.25, 'run': -101.75}
+    line 1 fails by energy: piece 6515 (hull step +5, parent 6384, freed 0) 163 kg, energy speed 4.76 -> 5.86 m/s against 10.58, net 350.10 J {'piece': -7.97, 'hull': 0.0, 'run': 358.07}
+    line 1 fails by energy: piece 6526 (release +6, parent -1, freed 1) 32 kg, energy speed 0.00 -> 3.00 m/s against 10.16, net 12.76 J {'piece': 16.35, 'standing': -3.59}
+    line 1 fails by energy: piece 6524 (release +6, parent -1, freed 1) 459 kg, energy speed 0.00 -> 1.49 m/s against 9.96, net 41110.95 J {'piece': 86.79, 'hull': 42339.05, 'run': 3747.8, 'static': -889.32, 'standing': -4173.37}
+    line 1 fails by energy: piece 6595 (hull step +7, parent 6576, freed 0) 161 kg, energy speed 5.42 -> 4.21 m/s against 12.03, net 3006.71 J {'piece': 2454.16, 'hull': 552.55}
+    line 1 fails by energy: piece 6617 (release +8, parent -1, freed 2) 987 kg, energy speed 0.00 -> 0.10 m/s against 9.01, net 285.61 J {'piece': 476.35, 'standing': -61.76, 'static': -128.98}
+    line 1 fails by energy: piece 6708 (release +37, parent -1, freed 3) 1136 kg, energy speed 0.00 -> 0.10 m/s against 9.89, net 190.50 J {'piece': 178.93, 'standing': -61.78, 'static': 73.35}
+    line 1 fails by energy: piece 6726 (release +46, parent -1, freed 1) 553 kg, energy speed 0.00 -> 4.29 m/s against 13.51, net 3453.43 J {'piece': 16614.83, 'static': -13144.05, 'standing': -17.35}
+    line 1 fails by energy: piece 6745 (release +62, parent -1, freed 1) 382 kg, energy speed 0.00 -> 2.17 m/s against 9.35, net 4354.59 J {'piece': 6999.2, 'static': -494.24, 'standing': -2150.37}
+    line 1 fails by energy: piece 6766 (release +100, parent -1, freed 1) 623 kg, energy speed 0.00 -> 1.00 m/s against 15.99, net 1840.70 J {'piece': 1205.83, 'static': 712.13, 'standing': -77.26}
+stock-0.8-face-0 | 1.44 1.21 | 54 | 1, 1.05 (11) | 435, 11.05 (1114) | 0.386/0.575, 0.003/0.110 | 196 | 193.3 | 92 (1), 0, 11; 0.91, 10683.17 | none
+    over: 1.05 x (2V + g dt), 1.13 x 2V (push), 146 kg, step +48
+    line 1 fails by energy: piece 6483 (release +3, parent -1, freed 3) 533 kg, energy speed 0.00 -> 2.62 m/s against 8.48, net 3427.32 J {'piece': 5216.0, 'standing': -3318.58, 'static': 1529.9}
+    line 1 fails by energy: piece 6580 (hull step +5, parent 6550, freed 0) 245 kg, energy speed 1.68 -> 2.50 m/s against 11.37, net 3847.37 J {'piece': 3521.18, 'run': -199.79, 'hull': 525.98}
+    line 1 fails by energy: piece 6584 (hull step +4, parent 6549, freed 0) 651 kg, energy speed 0.15 -> 1.46 m/s against 10.90, net 1511.58 J {'piece': 2691.88, 'run': 69.0, 'hull': 0.0, 'static': -1228.37, 'standing': -20.93}
+    line 1 fails by energy: piece 6616 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.06 m/s against 3.95, net 2.13 J {'piece': 2.13}
+    line 1 fails by energy: piece 6637 (hull step +108, parent 6582, freed 0) 231 kg, energy speed 0.00 -> 0.01 m/s against 0.31, net 0.10 J {'piece': 0.1, 'run': 0.0, 'static': -0.0}
+    line 1 fails by energy: piece 6674 (release +7, parent -1, freed 2) 648 kg, energy speed 0.00 -> 0.40 m/s against 8.82, net 7177.53 J {'piece': 7113.72, 'static': 253.06, 'standing': -189.25}
+    line 1 fails by energy: piece 6724 (release +26, parent -1, freed 6) 3240 kg, energy speed 0.00 -> 0.03 m/s against 10.85, net 3800.98 J {'piece': 3779.99, 'standing': -65.15, 'static': 86.14}
+    line 1 fails by energy: piece 6725 (release +26, parent -1, freed 0) 379 kg, energy speed 0.00 -> 3.64 m/s against 8.18, net 3287.58 J {'piece': 3287.58, 'standing': 0.0}
+    line 1 fails by energy: piece 6773 (release +112, parent -1, freed 2) 1365 kg, energy speed 0.00 -> 0.58 m/s against 14.68, net 4937.38 J {'piece': 5026.18, 'static': -10.06, 'standing': -78.74}
+    line 1 fails by energy: piece 6782 (release +114, parent -1, freed 1) 183 kg, energy speed 0.00 -> 1.59 m/s against 1.74, net 238.63 J {'piece': 508.68, 'static': -270.05, 'standing': 0.0}
+    line 1 fails by energy: piece 6788 (release +131, parent -1, freed 4) 2405 kg, energy speed 0.00 -> 1.53 m/s against 12.79, net 10683.17 J {'piece': 11801.06, 'static': -1117.89}
+stock-0.8-face-1 | 1.21 1.75 | 54 | 1, 1.83 (5) | 334, 10.33 (793) | 0.380/0.575, 0.027/0.110 | 203 | 545.7 | 83 (2), 0, 18; 0.78, 11915.80 | none
+    over: 1.83 x (2V + g dt), 2.10 x 2V (push), 529 kg, step +37
+    line 1 fails by energy: piece 6484 (release +3, parent -1, freed 0) 597 kg, energy speed 0.00 -> 2.18 m/s against 5.10, net 1057.80 J {'standing': 0.0, 'piece': 1057.8}
+    line 1 fails by energy: piece 6483 (release +3, parent -1, freed 1) 175 kg, energy speed 0.00 -> 0.47 m/s against 3.29, net 117.60 J {'piece': 64.54, 'standing': 53.06}
+    line 1 fails by energy: piece 6550 (hull step +3, parent 6419, freed 0) 1082 kg, energy speed 1.58 -> 1.23 m/s against 12.98, net 9755.74 J {'piece': 2956.54, 'hull': 0.0, 'run': 50.28, 'standing': 66.09, 'static': 6682.83}
+    line 1 fails by energy: piece 6559 (hull step +65, parent 6553, freed 0) 364 kg, energy speed 0.32 -> 0.41 m/s against 2.98, net 734.88 J {'piece': 734.88, 'static': 0.0, 'run': 0.0}
+    line 1 fails by energy: piece 6565 (hull step +4, parent 6550, freed 0) 651 kg, energy speed 0.77 -> 1.22 m/s against 7.62, net 792.34 J {'piece': 2013.46, 'hull': 0.0, 'run': 0.0, 'static': -893.75, 'standing': -327.37}
+    line 1 fails by energy: piece 6584 (hull step +4, parent 6482, freed 0) 3467 kg, energy speed 1.13 -> 1.86 m/s against 10.67, net 414.30 J {'piece': 559.5, 'hull': 0.0, 'run': 0.0, 'standing': 28.79, 'static': -173.99}
+    line 1 fails by energy: piece 6644 (release +6, parent -1, freed 1) 623 kg, energy speed 0.00 -> 0.22 m/s against 8.08, net 2110.06 J {'piece': 2264.39, 'static': -57.59, 'standing': -96.74}
+    line 1 fails by energy: piece 6689 (release +19, parent -1, freed 2) 648 kg, energy speed 0.00 -> 0.35 m/s against 8.73, net 6929.34 J {'piece': 7958.42, 'static': -359.24, 'standing': -669.84}
+    line 1 fails by energy: piece 6712 (hull step +143, parent 6685, freed 0) 330 kg, energy speed 0.13 -> 0.56 m/s against 1.40, net 1.13 J {'piece': 2.15, 'static': -1.02, 'run': 0.0}
+    line 1 fails by energy: piece 6717 (release +26, parent -1, freed 1) 481 kg, energy speed 0.00 -> 1.22 m/s against 13.02, net 5373.50 J {'piece': 3644.15, 'static': 486.19, 'standing': 1243.16}
+    line 1 fails by energy: piece 6721 (release +29, parent -1, freed 1) 623 kg, energy speed 0.00 -> 0.48 m/s against 7.98, net 521.75 J {'piece': 513.83, 'static': 56.59, 'standing': -48.67}
+    line 1 fails by energy: piece 6744 (release +43, parent -1, freed 1) 323 kg, energy speed 0.00 -> 0.39 m/s against 11.28, net 1232.63 J {'piece': 1019.23, 'static': 380.8, 'standing': -167.4}
+    line 1 fails by energy: piece 6758 (release +66, parent -1, freed 1) 299 kg, energy speed 0.00 -> 0.34 m/s against 5.17, net 227.42 J {'piece': 122.74, 'static': 154.77, 'standing': -50.09}
+    line 1 fails by energy: piece 6765 (hull step +120, parent 6761, freed 0) 693 kg, energy speed 1.94 -> 1.92 m/s against 4.49, net 0.67 J {'piece': 0.67, 'hull': 0.0, 'standing': 0.0}
+    line 1 fails by energy: piece 6778 (hull step +141, parent 6769, freed 0) 331 kg, energy speed 1.39 -> 4.59 m/s against 6.08, net 2839.06 J {'piece': 3472.04, 'hull': -384.57, 'run': -248.41}
+    line 1 fails by energy: piece 6779 (hull step +149, parent 6769, freed 0) 336 kg, energy speed 0.88 -> 0.88 m/s against 1.13, net 27.03 J {'piece': 22.28, 'static': 4.75, 'run': 0.0}
+    line 1 fails by energy: piece 6782 (release +142, parent -1, freed 1) 553 kg, energy speed 0.00 -> 1.36 m/s against 9.57, net 11915.80 J {'piece': 14356.19, 'static': -2440.39}
+    line 1 fails by energy: piece 6786 (hull step +142, parent 6773, freed 0) 308 kg, energy speed 1.33 -> 2.91 m/s against 9.87, net 1379.50 J {'piece': 1712.06, 'hull': -332.56}
+stock-0.8-face-2 | 1.46 1.06 | 46 | 0, 0.69 (9) | 348, 12.03 (1117) | 0.386/0.575, 0.019/0.110 | 209 | 123.9 | 97 (1), 0, 13; 0.76, 15105.27 | none
+    line 1 fails by energy: piece 6483 (release +3, parent -1, freed 3) 533 kg, energy speed 0.00 -> 2.50 m/s against 8.50, net 3474.66 J {'piece': 5305.42, 'standing': -3194.74, 'static': 1363.98}
+    line 1 fails by energy: piece 6549 (hull step +3, parent 6419, freed 0) 1586 kg, energy speed 0.78 -> 0.26 m/s against 11.29, net 10249.52 J {'hull': 10580.35, 'run': 45.55, 'piece': -3728.28, 'standing': -9162.08, 'static': 12513.98}
+    line 1 fails by energy: piece 6580 (hull step +5, parent 6550, freed 0) 245 kg, energy speed 1.69 -> 2.52 m/s against 11.27, net 2324.82 J {'piece': 2443.6, 'run': -191.38, 'hull': 72.6}
+    line 1 fails by energy: piece 6585 (hull step +4, parent 6549, freed 0) 651 kg, energy speed 0.13 -> 1.46 m/s against 11.19, net 1570.33 J {'piece': 2942.98, 'run': 100.14, 'hull': 0.0, 'static': -1472.79, 'standing': 0.0}
+    line 1 fails by energy: piece 6617 (hull step +98, parent -1, freed 1) 208 kg, energy speed 0.18 -> 0.29 m/s against 2.61, net 363.38 J {'piece': 396.87, 'static': -33.49, 'run': 0.0}
+    line 1 fails by energy: piece 6618 (release +5, parent -1, freed 0) 30 kg, energy speed 0.00 -> 1.04 m/s against 4.20, net 3.68 J {'piece': 3.68}
+    line 1 fails by energy: piece 6669 (release +7, parent -1, freed 3) 1067 kg, energy speed 0.00 -> 0.46 m/s against 8.74, net 1856.01 J {'piece': 2439.05, 'standing': -73.79, 'static': -509.25}
+    line 1 fails by energy: piece 6683 (hull step +159, parent -1, freed 1) 135 kg, energy speed 0.04 -> 0.85 m/s against 3.76, net 65.74 J {'piece': 0.0, 'hull': 62.64, 'run': 0.0, 'standing': 0.35, 'static': 2.75}
+    line 1 fails by energy: piece 6718 (release +32, parent -1, freed 1) 623 kg, energy speed 0.00 -> 0.03 m/s against 3.43, net 100.86 J {'piece': 75.64, 'static': 0.35, 'standing': 24.87}
+    line 1 fails by energy: piece 6726 (release +34, parent -1, freed 7) 2663 kg, energy speed 0.00 -> 1.26 m/s against 4.67, net 1566.33 J {'piece': 1666.23, 'standing': -3.68, 'static': -96.22}
+    line 1 fails by energy: piece 6755 (release +54, parent -1, freed 2) 805 kg, energy speed 0.00 -> 1.10 m/s against 10.81, net 8577.39 J {'piece': 8721.75, 'static': -144.36, 'standing': 0.0}
+    line 1 fails by energy: piece 6785 (release +151, parent -1, freed 2) 718 kg, energy speed 0.00 -> 1.00 m/s against 7.92, net 12108.54 J {'piece': 12455.53, 'static': -296.08, 'standing': -50.91}
+    line 1 fails by energy: piece 6797 (release +153, parent -1, freed 1) 553 kg, energy speed 0.00 -> 1.63 m/s against 9.42, net 15105.27 J {'piece': 18592.72, 'static': -3487.45}
+
+arm bake pose | medians: hull +0.25, +1 s | freed by 1 s | first-step over 2V (sum), highest | later over 2x pusher (sum), highest | birth overlap terrain median, deepest; hull median, deepest | law us/tick | largest overdraw J | line 1 restated (sums): judged (carried), failing by speed, by energy; highest end speed over line, largest net J
+build 0.21 end | 4.70, 3.73 | 305 | 7, 3.79 | 1529, 19.45 | 0.000, 0.018; 0.054, 0.204 | 1267 | 627.0 | 1375 (10), 1, 91; 3.79, 4557.56
+build 0.21 face | 2.46, 1.88 | 270 | 18, 5.09 | 2940, 24.14 | 0.000, 0.019; 0.060, 0.118 | 1382 | 3360.3 | 1641 (19), 5, 177; 1.16, 37452.28
+build 0.5 end | 4.15, 3.08 | 65 | 2, 1.38 | 925, 14.31 | 0.000, 0.017; 0.048, 0.450 | 367 | 729.6 | 378 (8), 1, 29; 1.18, 3833.28
+build 0.5 face | 2.42, 0.07 | 86 | 9, 8.13 | 1212, 14.87 | 0.000, 0.017; 0.055, 0.249 | 364 | 717.9 | 413 (12), 0, 29; 0.93, 23157.73
+build 0.8 end | 3.17, 2.66 | 37 | 5, 1.43 | 548, 15.56 | 0.000, 0.005; 0.089, 0.431 | 220 | 1401.3 | 275 (8), 0, 24; 0.92, 3739.02
+build 0.8 face | 1.85, 1.08 | 57 | 2, 1.09 | 752, 21.21 | 0.000, 0.005; 0.071, 0.246 | 205 | 1887.6 | 248 (4), 0, 25; 0.97, 11708.69
+stock 0.21 end | 4.59, 3.34 | 280 | 10, 2.02 | 1671, 22.27 | 0.095, 0.209; 0.028, 0.235 | 1307 | 3235.7 | 1425 (11), 4, 130; 1.31, 5035.01
+stock 0.21 face | 2.84, 2.43 | 312 | 20, 2.74 | 3116, 13.88 | 0.060, 0.227; 0.027, 0.113 | 1369 | 1785.9 | 1855 (18), 4, 203; 1.08, 2846.82
+stock 0.5 end | 4.06, 3.02 | 99 | 7, 1.92 | 1216, 14.43 | 0.096, 0.384; 0.021, 0.137 | 321 | 660.2 | 377 (9), 3, 44; 1.18, 28092.25
+stock 0.5 face | 1.40, 2.11 | 78 | 9, 1.35 | 1616, 39.19 | 0.151, 0.563; 0.018, 0.110 | 297 | 2523.7 | 405 (13), 3, 53; 1.21, 13349.47
+stock 0.8 end | 3.28, 3.47 | 43 | 3, 2.45 | 929, 18.18 | 0.386, 0.570; 0.194, 0.511 | 214 | 606.2 | 289 (7), 0, 55; 0.84, 41110.95
+stock 0.8 face | 1.44, 1.21 | 54 | 2, 1.83 | 1117, 12.03 | 0.386, 0.575; 0.019, 0.110 | 203 | 545.7 | 272 (4), 0, 42; 0.91, 15105.27

@@ -11,6 +11,7 @@ pub mod compliance;
 pub mod contact_match;
 pub mod contact_reduction;
 pub mod island_wake;
+pub mod narrow_phase;
 pub mod reaction_bound;
 pub mod required_state;
 pub mod rest_test;

@@ -878,7 +878,7 @@ fn present_record(
                 holes.0[usize::from(c)].push(hole);
             }
         }
-        shape.derive_departures(&breakage.kind.layout, &breakage.live);
+        shape.derive_departures(&breakage.kind.layout, &breakage.live, breakage.construction);
         match shown {
             Some(mut shown) => {
                 shown.set_if_neq(ShownShape(shape));
@@ -2701,10 +2701,13 @@ mod tests {
     /// before the cursor. Ticks are fixture data.
     #[test]
     fn each_card_is_drawn_once_by_the_matter_holding_its_base() {
+        use crate::construction::breakage::RecordJoint;
         let source = Breakage::new(shipped_house(), 3);
         let structure = &source.live.structure;
-        let fallen = structure.chunks.iter().position(|c| !c.buried).unwrap();
-        let dusted = structure.chunks.iter().position(|c| c.buried).unwrap();
+        let fallen = structure.clear().next().expect("fixture: a clear chunk");
+        let dusted = (0..structure.chunks.len())
+            .find(|&c| structure.buried(c))
+            .unwrap();
         let causes = structure
             .joints
             .iter()
@@ -2712,7 +2715,7 @@ mod tests {
             .filter(|(_, joint)| {
                 joint.a == fallen || joint.b == super::super::fracture::Side::Chunk(fallen)
             })
-            .map(|(j, _)| Event::Separate(j as u16));
+            .map(|(j, _)| Event::Separate(RecordJoint(structure.wire(j))));
         let (kind, firsts) = carded_house(&[fallen, dusted]);
         let kind = std::sync::Arc::new(kind);
         let mut app = App::new();

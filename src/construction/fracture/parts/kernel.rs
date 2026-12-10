@@ -76,10 +76,10 @@ impl Kernel {
             .iter()
             .map(|&c| Node {
                 centre: structure.chunks[c].centroid.as_dvec3(),
-                fixed: structure.chunks[c].buried,
+                fixed: structure.buried(c),
             })
             .collect();
-        let soil = |c: usize| structure.chunks[c].buried;
+        let soil = |c: usize| structure.buried(c);
         let mut edges = Vec::new();
         let mut joints = Vec::new();
         #[cfg(test)]

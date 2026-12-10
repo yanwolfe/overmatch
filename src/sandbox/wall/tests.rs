@@ -29,8 +29,11 @@ const FIXTURE_BLAST: Blast = Blast {
 /// joint 7 cracked by a failure.
 #[test]
 fn a_separation_of_an_earlier_crack_counts_no_local_crack() {
-    use crate::construction::breakage::Event;
+    use crate::construction::breakage::{Event, RecordJoint};
     use crate::construction::fracture::{Cause, Failure};
+    let live =
+        crate::construction::breakage::Live::from_structure(layout().cut.structure.clone(), 1);
+    let structure = &live.structure;
     let failure = |joint, cause| Failure {
         joint,
         cause,
@@ -38,11 +41,19 @@ fn a_separation_of_an_earlier_crack_counts_no_local_crack() {
         capacity: 1.0,
         work: 0.0,
     };
+    let wire = |j| RecordJoint(structure.wire(j));
     let separated = [failure(3, Cause::LiftForce)];
-    assert_eq!(super::local_cracks(&[Event::Separate(3)], &separated), 0);
-    let events = [Event::Separate(3), Event::Crack(5), Event::Crack(7)];
+    assert_eq!(
+        super::local_cracks(&[Event::Separate(wire(3))], &separated, structure),
+        0
+    );
+    let events = [
+        Event::Separate(wire(3)),
+        Event::Crack(wire(5)),
+        Event::Crack(wire(7)),
+    ];
     let failures = [failure(3, Cause::LiftForce), failure(7, Cause::Tension)];
-    assert_eq!(super::local_cracks(&events, &failures), 1);
+    assert_eq!(super::local_cracks(&events, &failures, structure), 1);
 }
 
 #[test]
@@ -188,18 +199,19 @@ fn the_shared_blast_path_reports_pressure_work_and_rear_scabs() {
         // Fixture: fixed planar 4 m by 4 m panel, 0.25 m thick, one central normal ray.
         let block = Block::cuboid(Vec3::new(-2.0, -2.0, -0.25), Vec3::new(2.0, 2.0, 0.0));
         let material = brick();
-        let structure = Structure {
-            geometry: crate::construction::fracture::bondsolve::Geometry::CircularFixture,
-            part_of: vec![0],
-            chunks: vec![Chunk {
-                volume: 4.0,
-                mass: 4.0 * material.density,
-                centroid: block.center(),
-                material,
-                buried: true,
-            }],
-            joints: Vec::new(),
+        let chunk = Chunk {
+            volume: 4.0,
+            mass: 4.0 * material.density,
+            centroid: block.center(),
+            material,
         };
+        let structure = Structure::new(
+            vec![chunk],
+            vec![0],
+            Vec::new(),
+            crate::construction::fracture::bondsolve::Geometry::CircularFixture,
+        )
+        .burying(&[true]);
         let live = crate::construction::breakage::Live::from_structure(structure.clone(), 1);
         let mut wall = Wall {
             cut: Cut {
@@ -360,7 +372,7 @@ fn inspector_app(held: bool) -> (bevy::prelude::App, crate::ballistics::Delivere
     use bevy::prelude::*;
     let cut = &layout().cut;
     let c = (0..cut.blocks.len())
-        .filter(|&c| !cut.structure.chunks[c].buried)
+        .filter(|&c| !cut.structure.buried(c))
         .max_by(|&a, &b| {
             cut.structure.chunks[a]
                 .volume
@@ -368,14 +380,14 @@ fn inspector_app(held: bool) -> (bevy::prelude::App, crate::ballistics::Delivere
         })
         .unwrap();
     let block = cut.blocks[c].clone();
-    let mut chunk = cut.structure.chunks[c];
-    chunk.buried = held;
-    let structure = Structure {
-        geometry: crate::construction::fracture::bondsolve::Geometry::CircularFixture,
-        part_of: vec![0],
-        chunks: vec![chunk],
-        joints: Vec::new(),
-    };
+    let chunk = cut.structure.chunks[c];
+    let structure = Structure::new(
+        vec![chunk],
+        vec![0],
+        Vec::new(),
+        crate::construction::fracture::bondsolve::Geometry::CircularFixture,
+    )
+    .burying(&[held]);
     let live = crate::construction::breakage::Live::from_structure(structure.clone(), 1);
     let energy = live.state.pool[0] * chunk.material.crush * 0.01;
     let reach = (block.max - block.min).length();

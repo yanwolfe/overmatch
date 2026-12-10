@@ -27,10 +27,10 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 /// Shared offline/network policy and the game-owned Avian seams.
-/// Recycling stays off: `OVERMATCH_PATCH.md`, Contact recycling.
-/// The narrow-phase settings are written here, before play, and by nothing after: the fork's
-/// bounds test before the geometry query relies on every collider's bounds holding the contact
-/// tolerance the query runs with.
+/// The narrow-phase settings and the length unit ([`crate::avian_ext::narrow_phase`]) are written
+/// here, after Avian's plugins install theirs, before play, and by nothing after: the fork's bounds
+/// test before the geometry query relies on every collider's bounds holding the contact tolerance
+/// the query runs with.
 pub(crate) fn extensions(app: &mut App) {
     app.insert_resource(Time::<Fixed>::from_duration(
         crate::sim_tick::SIM_STEP.timestep,
@@ -40,10 +40,8 @@ pub(crate) fn extensions(app: &mut App) {
     ))
     .add_systems(PreStartup, (certify_step, log_step).chain())
     .add_systems(FixedFirst, certify_step)
-    .insert_resource(avian3d::prelude::NarrowPhaseConfig {
-        recycle_distance: 0.0,
-        ..default()
-    })
+    .insert_resource(crate::avian_ext::narrow_phase::config())
+    .insert_resource(crate::avian_ext::narrow_phase::length_unit())
     .add_plugins(crate::avian_ext::plugin);
 }
 

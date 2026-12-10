@@ -1,5 +1,6 @@
-//! Each chunk's collision hulls, built once when its kind is admitted (the game's environment
-//! destruction): a standing or departing chunk clones them, and a collapse builds none.
+//! Each chunk's collision hulls, built once when its kind is admitted, and each footed chunk's
+//! part's when its site is (the game's environment destruction): a standing or departing chunk
+//! clones them, and a collapse builds none.
 
 use avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::{
     ComputeMassProperties3d, MassProperties3d,
@@ -7,16 +8,32 @@ use avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::{
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use super::fracture::{Block, Side, Structure};
+use super::fracture::{Block, Structure};
 
-#[derive(Debug, Clone)]
+/// Per chunk of a kind, or per footed part of a site in slot order (`fracture::Footing::Footed`).
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Hulls {
-    /// Per chunk: its contact hull about its centroid ([`super::breakage::contact_collider`]),
-    /// what a freed chunk meets other bodies with.
+    /// Its contact hull about its centroid ([`super::breakage::contact_collider`]), what a freed
+    /// chunk meets other bodies with.
     contact: Vec<Collider>,
-    /// Per chunk: its occupied hull about its centroid and that hull's mass properties at its
-    /// material's density.
+    /// Its occupied hull about its centroid and that hull's mass properties at its material's
+    /// density.
     occupied: Vec<(Collider, MassProperties3d)>,
+}
+
+/// The occupied hull of `block` about `centroid`, and its mass properties at `density`.
+pub(crate) fn occupied(
+    block: &Block,
+    centroid: Vec3,
+    density: f32,
+) -> (Collider, MassProperties3d) {
+    let points: Vec<Vec3> = (block.points.iter())
+        .map(|point| *point - centroid)
+        .collect();
+    let centred = Collider::convex_hull(&points)
+        .expect("a law block's corners bound a solid the collision library hulls about any origin");
+    let props = centred.mass_properties(density);
+    (centred, props)
 }
 
 /// Two kinds' hulls are one when their occupied masses are: both are functions of the kind's
@@ -51,23 +68,15 @@ impl Hulls {
     /// Refuses a joint on no face of its chunks or a contact hull that cannot be built; the
     /// caller names the asset file.
     pub(crate) fn new(blocks: &[Block], structure: &Structure) -> Result<Self, String> {
-        let mut incident = vec![Vec::new(); blocks.len()];
-        for (j, joint) in structure.joints.iter().enumerate() {
-            incident[joint.a].push(j);
-            if let Side::Chunk(b) = joint.b {
-                incident[b].push(j);
-            }
-        }
+        let incident = super::fracture::incident(blocks.len(), structure.joints.iter());
         let mut contact = Vec::with_capacity(blocks.len());
         let mut occupied = Vec::with_capacity(blocks.len());
-        for (c, (block, chunk)) in blocks.iter().zip(&structure.chunks).enumerate() {
-            let points: Vec<Vec3> = (block.points.iter())
-                .map(|point| *point - chunk.centroid)
-                .collect();
-            let centred = Collider::convex_hull(&points)
-                .expect("admitted chunk hulls stay solid about any origin");
-            let props = centred.mass_properties(chunk.material.density);
-            occupied.push((centred, props));
+        for (c, (block, chunk)) in blocks.iter().zip(structure.chunks.iter()).enumerate() {
+            occupied.push(self::occupied(
+                block,
+                chunk.centroid,
+                chunk.material.density,
+            ));
             let joints = incident[c].iter().map(|&j| (j, &structure.joints[j]));
             let faces = super::breakage::joint_faces(block, joints).map_err(|j| {
                 format!(
@@ -89,6 +98,13 @@ impl Hulls {
         Ok(Self { contact, occupied })
     }
 
+    /// The next footed part's, in slot order: its contact hull and its occupied hull with their
+    /// mass properties.
+    pub(crate) fn push(&mut self, contact: Collider, occupied: (Collider, MassProperties3d)) {
+        self.contact.push(contact);
+        self.occupied.push(occupied);
+    }
+
     pub(crate) fn contact(&self, chunk: usize) -> &Collider {
         &self.contact[chunk]
     }
@@ -102,7 +118,7 @@ impl Hulls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::construction::fracture::{Bond, Chunk, Joint, Material};
+    use crate::construction::fracture::{Bond, Chunk, Joint, Material, Side};
 
     /// Fixture: a row of unit-section brick slabs along x, `widths` m thick, each joined to the
     /// next on their shared face; `off_face` moves the joint after slab `a` to `at`.
@@ -113,7 +129,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let (mut blocks, mut structure, mut x) = (Vec::new(), Structure::default(), 0.0);
+        let (mut blocks, mut chunks, mut joints, mut x) = (Vec::new(), Vec::new(), Vec::new(), 0.0);
         for (c, &width) in widths.iter().enumerate() {
             let points = [x, x + width]
                 .into_iter()
@@ -124,12 +140,11 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             blocks.push(Block::hull(points).unwrap());
-            structure.chunks.push(Chunk {
+            chunks.push(Chunk {
                 volume: width,
                 mass: width * material.density,
                 centroid: Vec3::new(x + width / 2.0, 0.0, 0.0),
                 material,
-                buried: false,
             });
             x += width;
             if c > 0 {
@@ -137,7 +152,7 @@ mod tests {
                     Some((a, at)) if a + 1 == c => at,
                     _ => Vec3::new(x - width, 0.0, 0.0),
                 };
-                structure.joints.push(Joint {
+                joints.push(Joint {
                     a: c - 1,
                     b: Side::Chunk(c),
                     area: 1.0,
@@ -147,8 +162,9 @@ mod tests {
                 });
             }
         }
-        structure.part_of = (0..widths.len()).collect();
-        (blocks, structure)
+        let part_of = (0..widths.len()).collect();
+        let geometry = crate::construction::fracture::bondsolve::Geometry::CircularFixture;
+        (blocks, Structure::new(chunks, part_of, joints, geometry))
     }
 
     /// The game's environment destruction: the load gate refuses a joint between chunks that lies

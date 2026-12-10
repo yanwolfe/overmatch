@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::construction::Element;
-use crate::construction::breakage::{Breakage, ChunkCollider, Entry, Event, Piece, Record};
+use crate::construction::breakage::{
+    Breakage, ChunkCollider, Entry, Event, Piece, Record, RecordJoint,
+};
 use crate::construction::fracture::Fate;
 use crate::net::battle::BattlePhase;
 use crate::net::construction::Ledger;
@@ -124,7 +126,7 @@ fn topology(world: &mut World) -> Vec<Entry> {
         .iter(world)
     {
         let structure = &breakage.live.structure;
-        let chunk = structure.chunks.iter().position(|c| !c.buried).unwrap();
+        let chunk = structure.clear().next().expect("fixture: a clear chunk");
         entries.extend(
             structure
                 .joints
@@ -135,7 +137,7 @@ fn topology(world: &mut World) -> Vec<Entry> {
                 })
                 .map(|(j, _)| Entry {
                     construction: identity.ordinal,
-                    event: Event::Separate(j as u16),
+                    event: Event::Separate(RecordJoint(structure.wire(j))),
                     tick: 0,
                 }),
         );
@@ -412,7 +414,7 @@ fn publish_fixture_departures(world: &mut World) {
         {
             shape.apply(entry.event, &kind.layout);
         }
-        shape.derive_departures(&kind.layout, &breakage.live);
+        shape.derive_departures(&kind.layout, &breakage.live, breakage.construction);
         let chunks: Vec<_> = shape
             .fate
             .iter()

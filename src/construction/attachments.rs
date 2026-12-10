@@ -626,7 +626,7 @@ mod tests {
         let layout = super::super::breakage::Layout::of(&asset, &masonry, &list).unwrap();
         let structure = layout.structure(&asset);
         assert_eq!(structure.joints.len(), asset.anchors.len());
-        for joint in structure.joints {
+        for joint in structure.joints.iter() {
             assert_eq!(joint.bond, expected);
         }
     }
@@ -664,29 +664,28 @@ mod tests {
                     mass,
                     material,
                     centroid: centre + Vec3::Y * scale,
-                    buried: false,
                 };
                 let seam = plate.seam(area, mass).unwrap();
-                let structure = Structure {
-                    geometry: crate::construction::fracture::bondsolve::Geometry::CircularFixture,
-                    part_of: vec![0],
-                    chunks: vec![chunk],
-                    joints: cuts
-                        .windows(2)
-                        .map(|ends| Joint {
-                            a: 0,
-                            b: Side::Ground,
-                            area: (ends[1] - ends[0]) * scale.powi(2),
-                            centroid: Vec3::new((ends[0] + ends[1]) / 2.0, 0.0, 0.5) * scale,
-                            normal: Vec3::Y,
-                            bond: Bond::AreaShare {
-                                seam,
-                                footprint_area: area,
-                                footprint_centroid: centre,
-                            },
-                        })
-                        .collect(),
-                };
+                let joints = (cuts.windows(2))
+                    .map(|ends| Joint {
+                        a: 0,
+                        b: Side::Ground,
+                        area: (ends[1] - ends[0]) * scale.powi(2),
+                        centroid: Vec3::new((ends[0] + ends[1]) / 2.0, 0.0, 0.5) * scale,
+                        normal: Vec3::Y,
+                        bond: Bond::AreaShare {
+                            seam,
+                            footprint_area: area,
+                            footprint_centroid: centre,
+                        },
+                    })
+                    .collect();
+                let structure = Structure::new(
+                    vec![chunk],
+                    vec![0],
+                    joints,
+                    crate::construction::fracture::bondsolve::Geometry::CircularFixture,
+                );
                 for across in [Vec3::X, Vec3::Z] {
                     for ratio in [0.99, 1.01] {
                         let moment = ratio * plate.overturning_nm_per_kg * mass;

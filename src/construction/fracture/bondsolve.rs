@@ -89,6 +89,22 @@ fn outer(v: DVec3) -> DMat3 {
     DMat3::from_cols(v * v.x, v * v.y, v * v.z)
 }
 
+/// A convex polygon's area, m², and centroid: its corners `face` in order about unit `normal`,
+/// summed over the fan of triangles from its first corner, each triangle's area its cross product
+/// along `normal`. A baked face is checked against it ([`Patch::face`]); a seam foot is built from
+/// it (`breakage::seam_foot`).
+pub(crate) fn polygon(face: &[bevy::math::Vec3], normal: DVec3) -> (f64, DVec3) {
+    let origin = face[0].as_dvec3();
+    let (mut area, mut first) = (0.0, DVec3::ZERO);
+    for pair in face[1..].windows(2) {
+        let (p, q) = (pair[0].as_dvec3() - origin, pair[1].as_dvec3() - origin);
+        let triangle = normal.dot(p.cross(q)).abs() / 2.0;
+        area += triangle;
+        first += (p + q) * (triangle / 3.0);
+    }
+    (area, origin + first / area)
+}
+
 impl Patch {
     /// Equivalent circular footprints are explicit root-plate data; analytical fixtures also
     /// use disks. Authored chunk contacts use their actual polygon through `Self::face`.
@@ -102,8 +118,9 @@ impl Patch {
         }
     }
 
-    /// Integrate a convex face by triangle fans. The load gate checks the baked area and
-    /// centre against the hull overlap; disagreement beyond boundary rounding requires rebaking.
+    /// The patch over a baked joint's convex face ([`polygon`]). The load gate checks the baked
+    /// area and centre against the hull overlap; disagreement beyond boundary rounding requires
+    /// rebaking.
     pub(crate) fn face(joint: &super::Joint, face: &[bevy::math::Vec3]) -> Result<Self, String> {
         if let super::Bond::AreaShare {
             footprint_area,
@@ -124,15 +141,7 @@ impl Patch {
             );
         }
         let normal = joint.normal.as_dvec3().normalize();
-        let origin = face[0].as_dvec3();
-        let mut area = 0.0;
-        let mut first = DVec3::ZERO;
-        for pair in face[1..].windows(2) {
-            let (p, q) = (pair[0].as_dvec3() - origin, pair[1].as_dvec3() - origin);
-            let triangle = normal.dot(p.cross(q)).abs() / 2.0;
-            area += triangle;
-            first += (p + q) * (triangle / 3.0);
-        }
+        let (area, centre) = polygon(face, normal);
         let perimeter: f64 = face
             .iter()
             .zip(face.iter().cycle().skip(1))
@@ -148,13 +157,25 @@ impl Patch {
                 joint.area
             ));
         }
-        let centre = origin + first / area;
         if centre.distance(joint.centroid.as_dvec3()) > tolerance {
             return Err(format!(
                 "centroid: baked {:?}, hull overlap {centre}; rebake the interface",
                 joint.centroid
             ));
         }
+        Self::moments(face, normal, area, centre).ok_or_else(|| {
+            "area moments: degenerate contact polygon; rebake a nondegenerate interface".into()
+        })
+    }
+
+    /// The patch over convex `face`, its corners in order about unit `normal`, of area `area` and
+    /// centroid `centre` ([`polygon`]); `None` where its area moments are degenerate (a sliver).
+    pub(crate) fn moments(
+        face: &[bevy::math::Vec3],
+        normal: DVec3,
+        area: f64,
+        centre: DVec3,
+    ) -> Option<Self> {
         let corners: Vec<_> = face.iter().map(|p| p.as_dvec3() - centre).collect();
         let mut second = DMat3::ZERO;
         for (p, q) in corners.iter().zip(corners.iter().cycle().skip(1)) {
@@ -164,14 +185,8 @@ impl Patch {
         second /= area;
         let polar = second.x_axis.x + second.y_axis.y + second.z_axis.z;
         let bending = (DMat3::IDENTITY - outer(normal)) * polar - second;
-        if !(bending + outer(normal)).determinant().is_finite()
-            || (bending + outer(normal)).determinant() <= 0.0
-        {
-            return Err(
-                "area moments: degenerate contact polygon; rebake a nondegenerate interface".into(),
-            );
-        }
-        Ok(Self {
+        let determinant = (bending + outer(normal)).determinant();
+        (determinant.is_finite() && determinant > 0.0).then(|| Self {
             centre,
             bending,
             polar,
@@ -184,18 +199,31 @@ impl Patch {
 /// a production graph cannot silently substitute a disk for a missing face.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Geometry {
-    Faces(Vec<Patch>),
+    /// Per joint ([`super::Rows`]): the kind's baked joints', then the site's seam feet's.
+    Faces(super::Rows<Patch>),
     #[cfg(test)]
     CircularFixture,
 }
 
-impl Default for Geometry {
-    fn default() -> Self {
-        Self::Faces(Vec::new())
-    }
-}
-
 impl Geometry {
+    /// The same baked faces with `feet` the site's seam feet's; a fixture's disks stand for both.
+    pub(crate) fn sited(&self, feet: Vec<Patch>) -> Self {
+        match self {
+            Self::Faces(patches) => Self::Faces(patches.with_own(feet)),
+            #[cfg(test)]
+            Self::CircularFixture => Self::CircularFixture,
+        }
+    }
+
+    /// The site's seam feet's faces.
+    pub(crate) fn feet(&self) -> &[Patch] {
+        match self {
+            Self::Faces(patches) => patches.own(),
+            #[cfg(test)]
+            Self::CircularFixture => &[],
+        }
+    }
+
     fn patch(&self, _joint: &super::Joint, index: usize) -> Patch {
         match self {
             Self::Faces(patches) => patches[index].clone(),

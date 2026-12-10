@@ -1,0 +1,20 @@
+The probe's three hooks (the game's environment destruction model, game state only), one
+instrument commit on each probe branch with the arm's probe as `src/wall_ram_probe.rs` and the
+coarse bakes' commit `b5c49693e` cherry-picked first. Stock is main at `26963eb80`; the build is
+the lane's fourth commit. The build's probe is `wall_ram_probe.rs`; stock's is it patched:
+`patch -o <stock's> wall_ram_probe.rs wall_ram_probe.stock.patch`.
+
+src/lib.rs, after `mod view;`:
+    /// INSTRUMENT, never merged: the wall-ram probe (`WALL_RAM_PROBE`).
+    mod wall_ram_probe;
+
+src/net/server.rs, after `harness::install_server_drive(&mut app, harness::script(), bot_count.0);`:
+    crate::wall_ram_probe::install(&mut app);
+
+src/avian_ext/reaction_bound.rs, in `account`, before `scratch[0] -= count;`:
+    crate::wall_ram_probe::overdraw(count, scratch[0]);
+
+Binaries: `scripts/serial-cargo build --locked --profile perf --features dev_ui,bitprobe --bin
+overmatch --bin overmatch-server`, copied to the bay's tmp/bin/<arm>/ (`run_wall.sh`,
+`run_census.sh`). The spawn cost readings apply `cost-c<n>.patch` to commit n's tree, the server
+alone (`cost.sh`).

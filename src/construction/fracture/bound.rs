@@ -11,7 +11,7 @@
 use bevy::math::DVec3;
 
 use super::bondsolve::{JointStrength, joint_normal, pair_friction};
-use super::{Block, Joint, Side, State, Structure};
+use super::{Block, Joint, Rows, Side, State, Structure};
 
 /// A neighbour is behind a cell along a push when the push closes their joint more than it
 /// slides along it. DERIVED: cos 45°, where the two modes of one rigid translation are equal.
@@ -53,82 +53,110 @@ struct Bond {
     energy: Option<[f64; 2]>,
 }
 
-/// What the law reads of a structure's joints that neither state nor burial changes.
-struct Joints {
-    /// Per chunk, where its faces start in `faces`; their count last.
-    first: Vec<usize>,
-    /// Each chunk's joints as it meets them, in its incident joints' order.
-    faces: Vec<Face>,
-    /// Per joint.
-    bonds: Vec<Bond>,
-}
-
-impl Joints {
-    fn of(structure: &Structure) -> Self {
-        let mut first = Vec::with_capacity(structure.chunks.len() + 1);
-        let mut faces = Vec::with_capacity(2 * structure.joints.len());
-        for (c, incident) in super::incident(structure).iter().enumerate() {
-            first.push(faces.len());
-            faces.extend(incident.iter().map(|&j| {
-                let joint = &structure.joints[j];
-                let toward_a = joint_normal(structure, joint);
-                Face {
-                    joint: j,
-                    across: across(joint, c),
-                    toward: if joint.a == c { toward_a } else { -toward_a },
-                }
-            }));
-        }
-        first.push(faces.len());
-        let bonds = (structure.joints.iter())
-            .map(|joint| Bond {
-                area: f64::from(joint.area),
-                friction: pair_friction(structure, joint),
-                strength: [false, true].map(|cracked| JointStrength::of(structure, joint, cracked)),
-                energy: (joint.seam())
-                    .map(|seam| [seam.fracture_energy, seam.shear.energy].map(f64::from)),
-            })
-            .collect();
-        Self {
-            first,
-            faces,
-            bonds,
-        }
-    }
-
-    fn faces(&self, c: usize) -> &[Face] {
-        &self.faces[self.first[c]..self.first[c + 1]]
+/// Joint `j` of `structure` as its side `c` meets it.
+fn face(structure: &Structure, j: usize, c: usize) -> Face {
+    let joint = &structure.joints[j];
+    let toward_a = joint_normal(structure, joint);
+    Face {
+        joint: j,
+        across: across(joint, c),
+        toward: if joint.a == c { toward_a } else { -toward_a },
     }
 }
 
-/// A structure with its joints' facts, which only [`Built::new`] derives: the table a pricing
-/// reads is its structure's.
+/// What joint `j` of `structure` holds by.
+fn bond(structure: &Structure, j: usize) -> Bond {
+    let joint = &structure.joints[j];
+    Bond {
+        area: f64::from(joint.area),
+        friction: pair_friction(structure, joint),
+        strength: [false, true].map(|cracked| JointStrength::of(structure, joint, cracked)),
+        energy: (joint.seam()).map(|seam| [seam.fracture_energy, seam.shear.energy].map(f64::from)),
+    }
+}
+
+/// A structure with its joints' facts, which only [`Built::new`] and [`Built::sited`] derive: the
+/// table a pricing reads is its structure's. A baked joint's facts are its kind's, which neither
+/// state nor site changes: its chunks keep their side of its plane on a site, a footed chunk's part
+/// lying inside its whole chunk.
 pub(crate) struct Built {
     structure: Structure,
-    facts: std::sync::Arc<Joints>,
+    /// Per chunk, where its baked joints' faces start in `faces`; their count last.
+    first: std::sync::Arc<[usize]>,
+    /// Each chunk's baked joints as it meets them, in its incident joints' order, then each seam
+    /// foot's, the last of its chunk's faces.
+    faces: Rows<Face>,
+    /// Per joint, what it holds by.
+    bonds: Rows<Bond>,
 }
 
 impl Built {
     pub(crate) fn new(structure: Structure) -> Self {
+        let baked = structure.joints.baked();
+        let mut first = Vec::with_capacity(structure.chunks.len() + 1);
+        let mut faces = Vec::with_capacity(2 * baked.len());
+        let incident = super::incident(structure.chunks.len(), baked.iter());
+        for (c, incident) in incident.iter().enumerate() {
+            first.push(faces.len());
+            faces.extend(incident.iter().map(|&j| face(&structure, j, c)));
+        }
+        first.push(faces.len());
+        let bonds: Vec<Bond> = (0..baked.len()).map(|j| bond(&structure, j)).collect();
+        Self::with_feet(structure, first.into(), &faces.into(), &bonds.into())
+    }
+
+    /// The same kind on a site whose ground makes `ground` of it ([`Structure::sited`]): the
+    /// kind's rows and their facts are shared, the seam feet's facts the site's.
+    pub(crate) fn sited(&self, ground: super::Ground) -> Self {
+        let structure = self.structure.sited(ground);
+        Self::with_feet(structure, self.first.clone(), &self.faces, &self.bonds)
+    }
+
+    /// `structure` with its kind's facts, `first`, `faces` and `bonds`, and its seam feet's own.
+    fn with_feet(
+        structure: Structure,
+        first: std::sync::Arc<[usize]>,
+        faces: &Rows<Face>,
+        bonds: &Rows<Bond>,
+    ) -> Self {
+        let feet = structure.joints.baked().len()..structure.joints.len();
         Self {
-            facts: std::sync::Arc::new(Joints::of(&structure)),
+            faces: faces.with_own(
+                (feet.clone())
+                    .map(|j| face(&structure, j, structure.joints[j].a))
+                    .collect(),
+            ),
+            bonds: bonds.with_own(feet.map(|j| bond(&structure, j)).collect()),
+            first,
             structure,
         }
     }
 
-    /// The same matter where the ground buries the chunks `buried` marks, per chunk. Burial is
-    /// read from the chunks at each walk and is no joint fact ([`Joints`]), so the facts are
-    /// shared.
-    pub(crate) fn buried(&self, buried: &[bool]) -> Self {
-        let mut structure = self.structure.clone();
-        assert_eq!(buried.len(), structure.chunks.len(), "one mark per chunk");
-        for (chunk, &buried) in structure.chunks.iter_mut().zip(buried) {
-            chunk.buried = buried;
-        }
-        Self {
-            structure,
-            facts: self.facts.clone(),
-        }
+    /// The faces of chunk `c`, each with its number.
+    fn faces(&self, c: usize) -> impl Iterator<Item = (usize, &Face)> {
+        let baked = &self.faces.baked()[self.first[c]..self.first[c + 1]];
+        let foot = self.structure.foot(c).map(|j| {
+            let f = self.faces.baked().len() + j - self.bonds.baked().len();
+            (f, &self.faces[f])
+        });
+        (self.first[c]..).zip(baked).chain(foot)
+    }
+
+    /// The number the record gives law joint `j` (`breakage::RecordJoint`).
+    pub(crate) fn wire(&self, j: usize) -> u16 {
+        let baked = self.structure.joints.baked().len();
+        let wire = if j < baked {
+            j
+        } else {
+            baked + self.structure.joints[j].a
+        };
+        u16::try_from(wire).expect("`Layout::of` refuses a kind whose record joints pass 16 bits")
+    }
+
+    /// The same rows where the soil holds whole the chunks `buried` marks ([`Structure::burying`]).
+    #[cfg(test)]
+    pub(crate) fn burying(&self, buried: &[bool]) -> Self {
+        self.sited(super::Ground::burying(buried))
     }
 }
 
@@ -158,7 +186,7 @@ impl std::fmt::Debug for Built {
 struct Plug {
     /// Ordered once walked ([`Standing::parting`]).
     cells: Vec<usize>,
-    /// Its boundary: indices into its structure's faces ([`Joints`]), in the order its force
+    /// Its boundary: indices into its structure's faces ([`Built`]), in the order its force
     /// summed them.
     faces: Vec<usize>,
     /// The way it leaves: unit once walked, zero before.
@@ -318,9 +346,10 @@ pub(crate) struct Rationed {
     pub crossing: bool,
 }
 
-/// One structure as the law reads it: its graph with its joints' facts, its live state, its
-/// chunk shapes, its gravity preload per joint (N, tension positive; `parts::Gravity`), and the
-/// work each chunk's bonds have taken from the bodies that pressed it, J.
+/// One structure as the law reads it: its graph with its joints' facts, its live state, its kind's
+/// whole chunk shapes (a footed chunk's is its part's, [`Structure::block`]), its gravity preload
+/// per joint (N, tension positive; `parts::Gravity`), and the work each chunk's bonds have taken
+/// from the bodies that pressed it, J.
 #[derive(Clone, Copy)]
 pub(crate) struct Standing<'a> {
     pub structure: &'a Built,
@@ -331,6 +360,11 @@ pub(crate) struct Standing<'a> {
 }
 
 impl Standing<'_> {
+    /// Chunk `c`'s shape on its site.
+    fn shape(&self, c: usize) -> &Block {
+        self.structure.block(c, self.shapes)
+    }
+
     /// Whether `face`, a face of a standing chunk, still presses it and what is across together:
     /// its joint has not separated and the chunk across, if any, stands.
     fn pressing(&self, face: &Face) -> bool {
@@ -341,8 +375,9 @@ impl Standing<'_> {
     /// connect: each is pressed as one block.
     pub(crate) fn connected(&self, cells: &[usize]) -> Vec<Vec<usize>> {
         assert!(
-            (cells.iter()).all(|&c| self.state.standing(c) && !self.structure.chunks[c].buried),
-            "a body presses standing matter above grade"
+            (cells.iter()).all(|&c| self.state.standing(c) && !self.structure.buried(c)),
+            "a body presses only standing matter that is no ground: `bounded::cell` takes no \
+             buried chunk"
         );
         let mut left: std::collections::BTreeSet<usize> = cells.iter().copied().collect();
         let mut blocks = Vec::new();
@@ -350,7 +385,7 @@ impl Standing<'_> {
             let mut block = vec![first];
             let mut open = vec![first];
             while let Some(c) = open.pop() {
-                for face in self.structure.facts.faces(c) {
+                for (_, face) in self.structure.faces(c) {
                     if let Some(other) = face.across
                         && self.pressing(face)
                         && left.remove(&other)
@@ -383,20 +418,21 @@ impl Standing<'_> {
         open.extend_from_slice(pressed);
         for &c in pressed {
             assert!(
-                self.state.standing(c) && !self.structure.chunks[c].buried,
-                "a body presses standing matter above grade"
+                self.state.standing(c) && !self.structure.buried(c),
+                "a body presses only standing matter that is no ground: `bounded::cell` takes no \
+                 buried chunk"
             );
             if !std::mem::replace(&mut inside[c], true) {
                 cells.push(c);
             }
         }
         while let Some(c) = open.pop() {
-            for face in self.structure.facts.faces(c) {
+            for (_, face) in self.structure.faces(c) {
                 if !self.pressing(face) || -face.toward.dot(along) <= BEHIND {
                     continue;
                 }
                 match face.across {
-                    Some(d) if self.structure.chunks[d].buried => return false,
+                    Some(d) if self.structure.buried(d) => return false,
                     Some(d) if !inside[d] => {
                         inside[d] = true;
                         cells.push(d);
@@ -455,12 +491,11 @@ impl Standing<'_> {
         push: Option<DVec3>,
         bound: f64,
     ) -> Option<f64> {
-        let facts = &*self.structure.facts;
         let mut force = 0.0;
         let (mut closed, mut rough) = (0.0, 0.0);
         plug.faces.clear();
         for &c in &plug.cells {
-            for (f, face) in (facts.first[c]..).zip(facts.faces(c)) {
+            for (f, face) in self.structure.faces(c) {
                 let internal = face.across.is_some_and(|d| inside[d]);
                 if internal || !self.pressing(face) {
                     continue;
@@ -471,7 +506,7 @@ impl Standing<'_> {
                     friction,
                     ref strength,
                     ..
-                } = facts.bonds[j];
+                } = self.structure.bonds[j];
                 if push.is_some_and(|push| -normal.dot(push) > BEHIND) {
                     closed += area;
                     rough += area * friction;
@@ -524,7 +559,7 @@ impl Standing<'_> {
     fn price(&self, plug: &Plug, force: f64) -> Price {
         let slide = plug.slide;
         let reach =
-            |c: &usize| (self.shapes[*c].points.iter()).map(|point| point.as_dvec3().dot(slide));
+            |c: &usize| (self.shape(*c).points.iter()).map(|point| point.as_dvec3().dot(slide));
         let (near, far) = (plug.cells.iter().flat_map(reach))
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), at| {
                 (lo.min(at), hi.max(at))
@@ -532,14 +567,14 @@ impl Standing<'_> {
         let depth = far - near;
         let mut work = 0.0;
         for &f in &plug.faces {
-            let face = &self.structure.facts.faces[f];
+            let face = &self.structure.faces[f];
             let (j, normal) = (face.joint, face.toward);
             let Bond {
                 area,
                 friction,
                 energy,
                 ..
-            } = self.structure.facts.bonds[j];
+            } = self.structure.bonds[j];
             let opening = normal.dot(slide).max(0.0);
             let sliding = normal.cross(slide).length();
             if let Some([fracture, shear]) = energy.filter(|_| !self.state.cracked[j]) {
@@ -585,7 +620,7 @@ impl Standing<'_> {
     fn sides(&self, pressed: &[usize], along: DVec3, sides: &mut Vec<DVec3>) {
         sides.clear();
         for &c in pressed {
-            for &(normal, _) in &self.shapes[c].planes {
+            for &(normal, _) in &self.shape(c).planes {
                 let normal = normal.as_dvec3();
                 if normal.dot(along).abs() >= BEHIND {
                     continue; // The push closes or opens this face more than it slides along it.

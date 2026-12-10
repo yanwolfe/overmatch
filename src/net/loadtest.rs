@@ -867,7 +867,7 @@ mod tests {
                 ticks.insert(entry.tick);
                 shape.apply(entry.event, &kind.layout);
             }
-            shape.derive_departures(&kind.layout, &body.live);
+            shape.derive_departures(&kind.layout, &body.live, ordinal);
             let fallen = shape
                 .fate
                 .iter()

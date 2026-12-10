@@ -286,10 +286,6 @@ pub(crate) struct Chunk {
     /// kg.
     pub mass: f32,
     pub material: Material,
-    /// Held by the soil: the ground its construction stands on covers its centroid
-    /// (`breakage::Site`). The soil bears it as an anchor does and no crack frees it, so a group
-    /// still joined to it stands and no body is ever released with its centroid under the ground.
-    pub buried: bool,
 }
 
 impl Chunk {
@@ -366,14 +362,307 @@ impl Joint {
     }
 }
 
-/// A chunk table and its joint graph.
+/// How a site's ground holds one chunk, classed at siting by the chunk's hull corners against the
+/// ground line (`breakage::Site`): a corner is under past the line, over past its negative, and on
+/// the ground between. The soil grips what is in it without bound: a stand-in with no number, for
+/// the soil strength law the game does not have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Footing {
+    /// No corner under.
+    Clear,
+    /// Corners under and over, a solid part over and a ground hold for it: on its site the chunk
+    /// is that part as a body and in every law but the damage model's intake (`breakage`'s module
+    /// doc), the site's [`FootedPart`] in this slot, and what is under makes no body.
+    Footed(u16),
+    /// Ground: no corner over; or no solid part over; or a cut that spans no seam foot
+    /// (`breakage::seam_foot`), a stand-in for the hold across a cut seen edge-on, which the game
+    /// does not have. Never a cell, the end of a walk, a fixed part of the support solve, never in
+    /// a group that leaves.
+    Buried,
+}
+
+/// A footed chunk's part over the ground, as the laws read it ([`Footing::Footed`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FootedPart {
+    /// The part's volume, centroid and mass at its chunk's material.
+    pub chunk: Chunk,
+    /// The part's shape, where the bound prices a plug ([`Structure::block`]).
+    pub block: Block,
+    /// Its seam foot's place among its site's, `None` where baked anchors hold it.
+    pub foot: Option<u16>,
+}
+
+/// One table's rows on a site: its kind's, shared by every site of the kind, then the site's own.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Rows<T> {
+    baked: Arc<[T]>,
+    own: Vec<T>,
+}
+
+impl<T> Rows<T> {
+    pub(crate) fn len(&self) -> usize {
+        self.baked.len() + self.own.len()
+    }
+
+    pub(crate) fn iter(
+        &self,
+    ) -> std::iter::Chain<std::slice::Iter<'_, T>, std::slice::Iter<'_, T>> {
+        self.baked.iter().chain(&self.own)
+    }
+
+    /// The kind's rows alone.
+    pub(crate) fn baked(&self) -> &[T] {
+        &self.baked
+    }
+
+    /// The site's rows alone.
+    pub(crate) fn own(&self) -> &[T] {
+        &self.own
+    }
+
+    /// The same kind's rows with `own` the site's.
+    pub(crate) fn with_own(&self, own: Vec<T>) -> Self {
+        Self {
+            baked: self.baked.clone(),
+            own,
+        }
+    }
+}
+
+impl<T> FromIterator<T> for Rows<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
+        rows.into_iter().collect::<Vec<T>>().into()
+    }
+}
+
+impl<T> From<Vec<T>> for Rows<T> {
+    fn from(baked: Vec<T>) -> Self {
+        Self {
+            baked: baked.into(),
+            own: Vec::new(),
+        }
+    }
+}
+
+impl<T> std::ops::Index<usize> for Rows<T> {
+    type Output = T;
+
+    fn index(&self, i: usize) -> &T {
+        match i.checked_sub(self.baked.len()) {
+            Some(own) => &self.own[own],
+            None => &self.baked[i],
+        }
+    }
+}
+
+/// A site's chunk rows: its kind's, shared as [`Rows`]' are, with a footed chunk's part read in
+/// its place.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Chunks {
+    baked: Arc<[Chunk]>,
+    /// Per chunk.
+    footing: Vec<Footing>,
+    /// Per footed chunk, in chunk order.
+    parts: Vec<FootedPart>,
+}
+
+impl Chunks {
+    pub(crate) fn len(&self) -> usize {
+        self.baked.len()
+    }
+
+    /// The kind's rows alone, every chunk whole as baked.
+    pub(crate) fn baked(&self) -> &[Chunk] {
+        &self.baked
+    }
+
+    pub(crate) fn iter(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &Chunk> + DoubleEndedIterator + Clone + '_ {
+        (0..self.len()).map(|c| &self[c])
+    }
+}
+
+impl std::ops::Index<usize> for Chunks {
+    type Output = Chunk;
+
+    fn index(&self, c: usize) -> &Chunk {
+        match self.footing[c] {
+            Footing::Footed(slot) => &self.parts[usize::from(slot)].chunk,
+            Footing::Clear | Footing::Buried => &self.baked[c],
+        }
+    }
+}
+
+/// What a site's ground makes of its kind's chunks ([`Structure::sited`]).
 #[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Ground {
+    /// Per chunk.
+    pub footing: Vec<Footing>,
+    /// Per footed chunk, in chunk order.
+    pub parts: Vec<FootedPart>,
+    /// Per seam foot, in chunk order: its joint and its cut's bond patch.
+    pub feet: Vec<(Joint, bondsolve::Patch)>,
+}
+
+#[cfg(test)]
+impl Ground {
+    /// The soil holding whole the chunks `buried` marks, one mark a chunk, every other clear.
+    pub(crate) fn burying(buried: &[bool]) -> Self {
+        Self {
+            footing: (buried.iter())
+                .map(|&b| if b { Footing::Buried } else { Footing::Clear })
+                .collect(),
+            ..Self::default()
+        }
+    }
+}
+
+/// A chunk table and its joint graph as one site holds it: its kind's rows ([`Rows`]) under the
+/// site's own ground ([`Ground`]), so a clone copies none of the kind's rows.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Structure {
-    pub chunks: Vec<Chunk>,
+    pub chunks: Chunks,
     /// Per chunk: its part, the element it was baked in ([`parts::Part`]).
-    pub part_of: Vec<usize>,
-    pub joints: Vec<Joint>,
+    pub part_of: Arc<[usize]>,
+    /// The kind's joints, then the site's seam feet in chunk order: one a footed chunk no baked
+    /// anchor holds, `Joint { a: chunk, b: Side::Ground, bond: Bond::Bonded(seam) }` over its
+    /// part's cut.
+    pub joints: Rows<Joint>,
     pub geometry: bondsolve::Geometry,
+}
+
+impl Structure {
+    /// The rows as baked: every chunk clear, no seam foot.
+    pub(crate) fn new(
+        chunks: Vec<Chunk>,
+        part_of: Vec<usize>,
+        joints: Vec<Joint>,
+        geometry: bondsolve::Geometry,
+    ) -> Self {
+        Self {
+            chunks: Chunks {
+                footing: vec![Footing::Clear; chunks.len()],
+                baked: chunks.into(),
+                parts: Vec::new(),
+            },
+            part_of: part_of.into(),
+            joints: joints.into(),
+            geometry,
+        }
+    }
+
+    /// The same kind's rows on a site whose ground makes `ground` of them.
+    pub(crate) fn sited(&self, ground: Ground) -> Self {
+        assert_eq!(
+            ground.footing.len(),
+            self.chunks.len(),
+            "a site foots each chunk once"
+        );
+        let (feet, patches) = ground.feet.into_iter().unzip();
+        Self {
+            chunks: Chunks {
+                baked: self.chunks.baked.clone(),
+                footing: ground.footing,
+                parts: ground.parts,
+            },
+            part_of: self.part_of.clone(),
+            joints: self.joints.with_own(feet),
+            geometry: self.geometry.sited(patches),
+        }
+    }
+
+    /// Whether `other`, a site of the same kind, stands on the same ground: footings, parts and seam
+    /// feet alike, so every law reads the two alike.
+    pub(crate) fn same_ground(&self, other: &Self) -> bool {
+        self.chunks.footing == other.chunks.footing
+            && self.chunks.parts == other.chunks.parts
+            && self.joints.own == other.joints.own
+            && self.geometry.feet() == other.geometry.feet()
+    }
+
+    /// How the ground holds chunk `c`.
+    pub(crate) fn footing(&self, c: usize) -> Footing {
+        self.chunks.footing[c]
+    }
+
+    /// Whether the soil holds chunk `c` whole: [`Footing::Buried`], the one footing that is ground.
+    pub(crate) fn buried(&self, c: usize) -> bool {
+        self.footing(c) == Footing::Buried
+    }
+
+    /// Chunk `c`'s shape as its site holds it: a footed chunk's part's, any other `whole[c]`, the
+    /// kind's.
+    pub(crate) fn block<'a>(&'a self, c: usize, whole: &'a [Block]) -> &'a Block {
+        match self.footing(c) {
+            Footing::Footed(slot) => &self.chunks.parts[usize::from(slot)].block,
+            Footing::Clear | Footing::Buried => &whole[c],
+        }
+    }
+
+    /// The law index of chunk `c`'s seam foot, if its site built one.
+    pub(crate) fn foot(&self, c: usize) -> Option<usize> {
+        match self.footing(c) {
+            Footing::Footed(slot) => (self.chunks.parts[usize::from(slot)].foot)
+                .map(|k| self.joints.baked.len() + usize::from(k)),
+            Footing::Clear | Footing::Buried => None,
+        }
+    }
+
+    /// Whether joint `j` lies under the cut: a baked joint between a footed chunk and a buried one,
+    /// soil on both sides. Every peer's site is born with it cracked and separated, which no entry
+    /// records ([`Self::born_parted`]). It loses its hold, not its contact: the readers of a hold
+    /// (the support check, the part solve, the bound, the contact cut) find it parted, and every
+    /// footed chunk has a ground hold of its own, so nothing is loose by it; [`State::contacts`]
+    /// finds it touching while both its chunks stand. Any other joint of a footed chunk bears its
+    /// whole baked area, even where the ground crosses or covers its face: a stand-in, erring
+    /// toward holding, for a face clipped to the parts, which the game does not have (design
+    /// residual 5).
+    pub(crate) fn under_cut(&self, j: usize) -> bool {
+        let joint = &self.joints[j];
+        let Side::Chunk(b) = joint.b else {
+            return false; // A ground joint is the ground's, cut or not.
+        };
+        matches!(
+            (self.footing(joint.a), self.footing(b)),
+            (Footing::Footed(_), Footing::Buried) | (Footing::Buried, Footing::Footed(_))
+        )
+    }
+
+    /// Per joint, whether its site is born with it parted ([`Self::under_cut`]).
+    pub(crate) fn born_parted(&self) -> Vec<bool> {
+        (0..self.joints.len()).map(|j| self.under_cut(j)).collect()
+    }
+
+    /// The same rows where the soil holds whole the chunks `buried` marks ([`Ground::burying`]).
+    #[cfg(test)]
+    pub(crate) fn burying(&self, buried: &[bool]) -> Self {
+        self.sited(Ground::burying(buried))
+    }
+
+    /// The chunks its site leaves clear, in chunk order.
+    #[cfg(test)]
+    pub(crate) fn clear(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.chunks.len()).filter(|&c| self.footing(c) == Footing::Clear)
+    }
+
+    /// Each chunk its site foots on a seam foot, with that foot, in chunk order.
+    #[cfg(test)]
+    pub(crate) fn seam_footed(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        (0..self.chunks.len()).filter_map(|c| self.foot(c).map(|foot| (c, foot)))
+    }
+
+    /// A fixture's own rows to edit in place, copied first if another structure shares them.
+    #[cfg(test)]
+    pub(crate) fn chunks_mut(&mut self) -> &mut [Chunk] {
+        Arc::make_mut(&mut self.chunks.baked)
+    }
+
+    /// A fixture's own joints to edit in place, copied first if another structure shares them.
+    #[cfg(test)]
+    pub(crate) fn joints_mut(&mut self) -> &mut [Joint] {
+        Arc::make_mut(&mut self.joints.baked)
+    }
 }
 
 /// A convex chunk shape as the collision library reconstructs its hull ([`Block::hull`]): its
@@ -442,8 +731,6 @@ impl Block {
     /// thicker across than [`ON_PLANE`].
     fn is_solid(&self) -> bool {
         let mut edges = std::collections::BTreeMap::<(usize, usize), usize>::new();
-        let centre = self.center().as_dvec3();
-        let mut six_volume = 0.0;
         for ((normal, _), ring) in self.planes.iter().zip(&self.rings) {
             if !normal.is_normalized() || ring.len() < 3 {
                 return false;
@@ -453,17 +740,15 @@ impl Block {
                     .entry((ring[k], ring[(k + 1) % ring.len()]))
                     .or_default() += 1;
             }
-            let corner = |k: usize| self.points[ring[k]].as_dvec3() - centre;
-            for k in 1..ring.len() - 1 {
-                six_volume += corner(0).dot(corner(k).cross(corner(k + 1)));
-            }
         }
         self.planes.len() >= 4
-            && six_volume.is_finite()
-            && six_volume > 0.0
             && edges
                 .iter()
                 .all(|(&(a, b), &count)| count == 1 && edges.get(&(b, a)) == Some(&1))
+            && {
+                let (volume, _) = self.moments();
+                volume.is_finite() && volume > 0.0
+            }
             && {
                 let (_, lo, hi) = self.thinnest();
                 hi - lo > ON_PLANE
@@ -488,6 +773,69 @@ impl Block {
             }
         }
         Self::hull(points).expect("a box thicker than the plane tolerance is a closed solid")
+    }
+
+    /// The part of this block the ground leaves over it, `depths` each corner's depth under the
+    /// ground in `points` order (m, positive under) and `line` the ground line: the convex hull of
+    /// the corners not under (depth at most `line`) and of the point of zero depth on each edge
+    /// from a corner under to a corner over (depth under `-line`). Those crossings and the corners
+    /// on the ground (depth within `line`) are its cut. `None` when they bound no solid
+    /// ([`Self::hull`]).
+    ///
+    /// Resolution: the cut follows the depths at the corners, linear along each edge, not the
+    /// ground between them. Exact where the ground under the block is one plane; where its slope
+    /// changes by Δs under an edge of length L, the part lies up to Δs·L/4 into a ridge (DERIVED:
+    /// 5, 12.5 and 20 mm at 0.21, 0.5 and 0.8 m edges for a change of 10 %).
+    pub fn above(&self, depths: &[f32], line: f32) -> Option<Above> {
+        assert_eq!(depths.len(), self.points.len(), "a depth per corner");
+        let under = |k: usize| depths[k] > line;
+        let mut kept: Vec<Vec3> = (0..self.points.len())
+            .filter(|&k| !under(k))
+            .map(|k| self.points[k])
+            .collect();
+        let mut cut: Vec<Vec3> = (0..self.points.len())
+            .filter(|&k| depths[k].abs() <= line)
+            .map(|k| self.points[k])
+            .collect();
+        for ring in &self.rings {
+            for (i, &p) in ring.iter().enumerate() {
+                let q = ring[(i + 1) % ring.len()];
+                // A solid's edge runs once each way round its two faces: met once, from under.
+                if under(p) && depths[q] < -line {
+                    let at = depths[p] / (depths[p] - depths[q]);
+                    let crossing = self.points[p] + (self.points[q] - self.points[p]) * at;
+                    kept.push(crossing);
+                    cut.push(crossing);
+                }
+            }
+        }
+        let part = Self::hull(kept)?;
+        // The collision library keeps its input corners exactly, so a cut point is found by value.
+        let on_cut = (part.rings.iter())
+            .map(|ring| ring.iter().all(|&k| cut.contains(&part.points[k])))
+            .collect();
+        Some(Above { part, cut, on_cut })
+    }
+
+    /// Its volume, m³ (the shape's units cubed), and that volume's centroid.
+    pub fn moments(&self) -> (f32, Vec3) {
+        let origin = self.center().as_dvec3();
+        let (mut six_volume, mut first) = (0.0, DVec3::ZERO);
+        for ring in &self.rings {
+            let corner = |k: usize| self.points[ring[k]].as_dvec3() - origin;
+            for k in 1..ring.len() - 1 {
+                let (a, b, c) = (corner(0), corner(k), corner(k + 1));
+                // Six times the tetrahedron from the origin, positive for a ring counter-clockwise
+                // seen from outside; its centroid is the corners' sum over four.
+                let six = a.dot(b.cross(c));
+                six_volume += six;
+                first += (a + b + c) * six;
+            }
+        }
+        (
+            (six_volume / 6.0) as f32,
+            (origin + first / (4.0 * six_volume)).as_vec3(),
+        )
     }
 
     /// How far `at` lies outside this shape past its farthest bounding plane, m; 0 inside or on
@@ -620,6 +968,16 @@ impl Block {
     }
 }
 
+/// What the ground leaves of a block ([`Block::above`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Above {
+    pub part: Block,
+    /// The crossings and the corners on the ground, each once.
+    pub cut: Vec<Vec3>,
+    /// Per face of `part`: whether it lies on the cut, every corner of it a point of `cut`.
+    pub on_cut: Vec<bool>,
+}
+
 /// The face of `block` that `joint` lies on, if any: its plane through the joint's centroid,
 /// with the joint's normal.
 pub(crate) fn joint_face(block: &Block, joint: &Joint) -> Option<usize> {
@@ -739,7 +1097,7 @@ struct Topology {
 impl Topology {
     fn new(structure: &Structure) -> Self {
         let mut topology = Self {
-            incident: incident(structure),
+            incident: incident(structure.chunks.len(), structure.joints.iter()),
             neighbours: vec![Vec::new(); structure.chunks.len()],
             anchors: vec![Vec::new(); structure.chunks.len()],
         };
@@ -762,13 +1120,15 @@ impl State {
         &self.topology.incident[c]
     }
 
-    /// Every chunk standing with a full pool, every joint intact.
+    /// Every chunk standing with a full pool, its joints as its site is born with them
+    /// ([`Structure::born_parted`]).
     pub fn new(structure: &Structure) -> Self {
+        let parted = structure.born_parted();
         Self {
             pool: structure.chunks.iter().map(full_pool).collect(),
             fate: vec![Fate::Standing; structure.chunks.len()],
-            cracked: vec![false; structure.joints.len()],
-            separated: vec![false; structure.joints.len()],
+            cracked: parted.clone(),
+            separated: parted,
             topology: Arc::new(Topology::new(structure)),
             members: (0..structure.chunks.len()).collect(),
             joints: (0..structure.joints.len()).collect(),
@@ -802,13 +1162,14 @@ impl State {
     }
 
     /// The contacts between standing matter: every seam, cracked or not (a crack opens a seam's
-    /// tension, never its contact, so the chunks either side still touch), and every rest not
-    /// yet opened. Each occupies area where a blast's rear boundary would otherwise be free; an
-    /// opened rest or a departed neighbour occupies none.
+    /// tension, never its contact, so the chunks either side still touch), every rest not yet
+    /// opened, and every joint under the cut, parted at birth with soil on both sides
+    /// ([`Structure::under_cut`]). Each occupies area where a blast's rear boundary would
+    /// otherwise be free; an opened rest or a departed neighbour occupies none.
     pub fn contacts<'a>(&'a self, structure: &'a Structure) -> impl Iterator<Item = Joint> + 'a {
         self.joints.iter().copied().filter_map(|j| {
             let joint = &structure.joints[j];
-            let touching = !self.separated[j];
+            let touching = !self.separated[j] || structure.under_cut(j);
             (touching && self.live(joint)).then_some(*joint)
         })
     }
@@ -1159,13 +1520,13 @@ impl PartialEq<Vec<usize>> for ChunkGroup {
 }
 
 /// The groups of standing chunks with no path of cohesive or closed contact joints to a ground
-/// anchor or a buried chunk, ordered by their first chunk. Reads the joint graph and the burial
-/// only: no float enters, so every peer that holds the same fates and cracks finds the same
-/// groups.
+/// joint (an anchor or a seam foot) or a buried chunk, ordered by their first chunk. Reads the sited
+/// graph and footings only: no float enters after siting, so every peer that holds the same fates
+/// and cracks finds the same groups.
 pub(crate) fn loose_groups(structure: &Structure, state: &State) -> Vec<ChunkGroup> {
     let count = structure.chunks.len();
     let grounded = |c: usize| {
-        structure.chunks[c].buried
+        structure.buried(c)
             || state.topology.anchors[c]
                 .iter()
                 .any(|&j| !state.separated[j] && state.live(&structure.joints[j]))
@@ -1452,7 +1813,9 @@ pub(crate) fn debit_work(
     loads
 }
 
-fn convex_hull<T: Copy>(points: &mut [T], project: impl Fn(T) -> (f32, f32)) -> Vec<T> {
+/// The convex hull of `points` in the plane `project` maps them to, counter-clockwise there, with
+/// no point collinear with its neighbours.
+pub(crate) fn convex_hull<T: Copy>(points: &mut [T], project: impl Fn(T) -> (f32, f32)) -> Vec<T> {
     points.sort_by(|&a, &b| {
         let (a, b) = (project(a), project(b));
         a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
@@ -1488,12 +1851,14 @@ fn cross(o: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
     (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
 }
 
-/// How far `p` lies outside the counter-clockwise convex `hull`, m: the largest of its distances
-/// past the hull's edges, at most 0 inside, infinite when the hull spans no area.
-/// Source adjacency shared by owners; cracks are filtered when reading it.
-fn incident(structure: &Structure) -> Vec<Vec<usize>> {
-    let mut incident = vec![Vec::new(); structure.chunks.len()];
-    for (index, joint) in structure.joints.iter().enumerate() {
+/// Per chunk of `count`, the indices of the `joints` it is a side of, in joint order: source
+/// adjacency shared by owners; cracks are filtered when reading it.
+pub(crate) fn incident<'a>(
+    count: usize,
+    joints: impl Iterator<Item = &'a Joint>,
+) -> Vec<Vec<usize>> {
+    let mut incident = vec![Vec::new(); count];
+    for (index, joint) in joints.enumerate() {
         incident[joint.a].push(index);
         if let Side::Chunk(b) = joint.b {
             incident[b].push(index);
@@ -2063,6 +2428,118 @@ mod tests {
         }
     }
 
+    /// THE PART ABOVE THE GROUND IS WHAT THE GROUND LEAVES (the game's environment destruction
+    /// model, [`Block::above`]). Over ground that is one plane, a block's part over it and its part
+    /// under it (the same depths negated) fill the block, and their cut lies in the plane; over any
+    /// ground, the part holds no corner under it and nothing off the block. A footed chunk's body
+    /// and its seam foot are that part and its cut (`breakage::footings`). Mutants: a level cut
+    /// (its cut leaves the tilted plane); an under corner kept; a crossing taken from a corner on
+    /// the ground (a point past that corner, or beside it on its edge). Fixtures: a unit cube and a
+    /// sheared hexagonal prism under a tilted plane through their centres, seeded depths, and the
+    /// cube with a corner on the ground to either side of it, its part stated by hand.
+    #[test]
+    fn the_part_above_the_ground_is_what_the_ground_leaves() {
+        let line = crate::avian_ext::narrow_phase::touching_distance();
+        let hexagon = |y: f32, shift: Vec3| {
+            (0..6).map(move |k| {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_3;
+                Vec3::new(0.6 * angle.cos(), y, 0.6 * angle.sin()) + shift
+            })
+        };
+        let prism = hexagon(0.0, Vec3::ZERO)
+            .chain(hexagon(1.2, Vec3::new(0.3, 0.0, 0.1)))
+            .collect();
+        let blocks = [
+            Block::cuboid(Vec3::ZERO, Vec3::ONE),
+            Block::hull(prism).expect("a sheared prism is a closed solid"),
+        ];
+        let normal = Vec3::new(0.3, 1.0, -0.2).normalize();
+        for block in &blocks {
+            let (volume, centre) = block.moments();
+            let depth = |p: Vec3| normal.dot(centre - p);
+            let depths: Vec<f32> = block.points.iter().map(|&p| depth(p)).collect();
+            assert!(
+                depths.iter().all(|d| d.abs() > line),
+                "fixture: no corner on the ground"
+            );
+            let negated: Vec<f32> = depths.iter().map(|d| -d).collect();
+            let over = block
+                .above(&depths, line)
+                .expect("the plane leaves a part over");
+            let under = block.above(&negated, line).expect("and a part under");
+            let filled = over.part.moments().0 + under.part.moments().0;
+            // Resolution: f32 sums of tetrahedra over unit blocks.
+            assert!(
+                (filled - volume).abs() <= 1e-4 * volume,
+                "the parts over and under fill the block: {filled} of {volume} m³"
+            );
+            for &p in over.cut.iter().chain(&under.cut) {
+                // Resolution: a crossing interpolated in f32 between corners of a unit block lies
+                // a few roundings off the plane (ulp 1.2e-7 m at 1 m).
+                assert!(
+                    depth(p).abs() <= 1e-5,
+                    "the cut lies in the ground's plane: {p} lies {} m off it",
+                    depth(p)
+                );
+            }
+        }
+        // Fixture: a reproducible stream of depths in [-1, 1) m.
+        let mut stream = crate::tests::Xorshift(0x9E37_79B9_7F4A_7C15);
+        for block in &blocks {
+            for _ in 0..200 {
+                let depths: Vec<f32> = block.points.iter().map(|_| stream.signed()).collect();
+                // No part when every corner is under.
+                if let Some(above) = block.above(&depths, line) {
+                    for &p in &above.part.points {
+                        match block.points.iter().position(|&q| q == p) {
+                            Some(k) => assert!(
+                                depths[k] <= line,
+                                "corner {p} is kept {} m under the ground",
+                                depths[k]
+                            ),
+                            None => assert!(above.cut.contains(&p), "{p} is a cut point"),
+                        }
+                        // Resolution: as the cut's, a kept point's f32 interpolation.
+                        assert!(block.outside(p) <= 1e-5, "{p} lies off the block");
+                    }
+                }
+            }
+        }
+        // Fixture: the bottom corners under 0.5 m but one, under by half the line, and the top
+        // corners over 0.5 m but one, over by half the line: those two are on the ground, and only
+        // the two edges from a corner under to a corner over cross it, at their middles.
+        let cube = &blocks[0];
+        let (on_under, on_over) = (Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 1.0, 0.0));
+        let depths: Vec<f32> = (cube.points.iter())
+            .map(|&p| match p {
+                p if p == on_under => line / 2.0,
+                p if p == on_over => -line / 2.0,
+                p if p.y == 0.0 => 0.5,
+                _ => -0.5,
+            })
+            .collect();
+        let above = cube
+            .above(&depths, line)
+            .expect("the cube's top stands over");
+        let crossings = [Vec3::new(1.0, 0.5, 0.0), Vec3::new(0.0, 0.5, 1.0)];
+        let over = [
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 1.0),
+            Vec3::ONE,
+        ];
+        let same = |got: &[Vec3], want: &[Vec3]| {
+            got.len() == want.len() && want.iter().all(|p| got.contains(p))
+        };
+        let cut = [[on_under, on_over].as_slice(), &crossings].concat();
+        assert!(same(&above.cut, &cut), "the cut: {:?}", above.cut);
+        let part = [cut.as_slice(), &over].concat();
+        assert!(
+            same(&above.part.points, &part),
+            "the part: {:?}",
+            above.part.points
+        );
+    }
+
     use super::*;
     use crate::physical_laws::gravity_mps2;
 
@@ -2158,7 +2635,6 @@ mod tests {
                 centroid: Vec3::new(0.2 * i as f32, 0.1, 0.0),
                 mass: material.density * 0.01,
                 material,
-                buried: false,
             })
             .collect();
         let mut joints: Vec<Joint> = (1..n)
@@ -2179,21 +2655,25 @@ mod tests {
             normal: Vec3::Y,
             bond: Bond::Bonded(material.seam),
         });
-        Structure {
-            // Each fixture chunk is its own part.
-            part_of: (0..chunks.len()).collect(),
+        // Each fixture chunk is its own part.
+        let part_of = (0..chunks.len()).collect();
+        Structure::new(
             chunks,
+            part_of,
             joints,
-            geometry: bondsolve::Geometry::CircularFixture,
-        }
+            bondsolve::Geometry::CircularFixture,
+        )
     }
 
     /// ASSUMED characterization: a three-chunk slab with one weaker opening seam. These
     /// values discriminate contact response; they are not a material calibration or asset gate.
     fn unsupported_slab(n: usize) -> Structure {
         let mut slab = row(n);
-        slab.joints.retain(|joint| !matches!(joint.b, Side::Ground));
-        for (j, joint) in slab.joints.iter_mut().enumerate() {
+        slab.joints = (slab.joints.iter())
+            .filter(|joint| !matches!(joint.b, Side::Ground))
+            .copied()
+            .collect();
+        for (j, joint) in slab.joints_mut().iter_mut().enumerate() {
             let mut seam = joint.seam().expect("the fixture row has bonded seams");
             seam.tensile = if j == 0 { 1.0e5 } else { 1.0e9 };
             seam.fracture_energy = if j == 0 { 1.0 } else { 1.0e6 };
@@ -2233,15 +2713,16 @@ mod tests {
     /// relative acceleration and finite pulse work analytically separable from bending.
     fn axial_pair() -> Structure {
         let mut pair = unsupported_slab(2);
-        for (c, chunk) in pair.chunks.iter_mut().enumerate() {
+        for (c, chunk) in pair.chunks_mut().iter_mut().enumerate() {
             chunk.centroid = Vec3::X * c as f32;
             chunk.volume = 1.0;
             chunk.mass = chunk.material.density;
         }
-        let joint = &mut pair.joints[0];
+        let seam = pair.chunks[0].material.seam;
+        let joint = &mut pair.joints_mut()[0];
         joint.area = 1.0;
         joint.centroid = Vec3::X * 0.5;
-        joint.bond = Bond::Bonded(pair.chunks[0].material.seam);
+        joint.bond = Bond::Bonded(seam);
         pair
     }
 
@@ -2322,7 +2803,7 @@ mod tests {
             .seam()
             .expect("the fixture row has bonded seams");
         seam.tensile = 1.0e4;
-        slab.joints[0].bond = Bond::Bonded(seam);
+        slab.joints_mut()[0].bond = Bond::Bonded(seam);
         let mut touch = slab_contact(&slab, 1.0e-6);
         touch.press = Vec3::Y * 1.0e-6;
         let (state, changes) = assess_slab(slab, &[touch]);
@@ -2337,7 +2818,7 @@ mod tests {
     #[test]
     fn dusting_the_only_source_does_not_restore_gravity_to_a_free_group() {
         let mut slab = unsupported_slab(3);
-        slab.joints[0].bond = Bond::Resting;
+        slab.joints_mut()[0].bond = Bond::Resting;
         let load = Load {
             chunk: 2,
             at: slab.chunks[2].centroid,
@@ -2378,7 +2859,7 @@ mod tests {
             (0, Vec3::NEG_X, false),
         ] {
             let mut slab = unsupported_slab(2);
-            slab.joints[0].bond = Bond::Resting;
+            slab.joints_mut()[0].bond = Bond::Resting;
             let mut load = slab_contact(&slab, 0.0);
             load.chunk = chunk;
             load.at = slab.chunks[chunk].centroid;
@@ -2454,10 +2935,10 @@ mod tests {
         for lift in [false, true] {
             for ratio in [0.99, 1.01] {
                 let mut stack = unsupported_slab(2);
-                stack.chunks[1].centroid = Vec3::Y * 0.3;
-                stack.joints[0].centroid = Vec3::Y * 0.2;
-                stack.joints[0].normal = Vec3::Y;
-                stack.joints[0].bond = Bond::Resting;
+                stack.chunks_mut()[1].centroid = Vec3::Y * 0.3;
+                stack.joints_mut()[0].centroid = Vec3::Y * 0.2;
+                stack.joints_mut()[0].normal = Vec3::Y;
+                stack.joints_mut()[0].bond = Bond::Resting;
                 let weight = stack.chunks[1].mass * gravity_mps2();
                 let mu = crate::substances::pair_friction(
                     stack.chunks[0].material.friction,
@@ -2565,7 +3046,6 @@ mod tests {
                 centroid: at((i % w) as f32 + 0.5, (i / w) as f32 + 0.5),
                 mass: material.density * volume,
                 material,
-                buried: false,
             })
             .collect();
         let mut joints = Vec::new();
@@ -2605,13 +3085,14 @@ mod tests {
                 }
             }
         }
-        Structure {
-            // Each fixture chunk is its own part.
-            part_of: (0..chunks.len()).collect(),
+        // Each fixture chunk is its own part.
+        let part_of = (0..chunks.len()).collect();
+        Structure::new(
             chunks,
+            part_of,
             joints,
-            geometry: bondsolve::Geometry::CircularFixture,
-        }
+            bondsolve::Geometry::CircularFixture,
+        )
     }
 
     fn brick() -> Material {
@@ -2752,7 +3233,7 @@ mod tests {
             crush: brick.crush / 8.0,
             ..brick
         };
-        for (i, chunk) in structure.chunks.iter_mut().enumerate() {
+        for (i, chunk) in structure.chunks_mut().iter_mut().enumerate() {
             if i % w >= w / 2 {
                 chunk.material = soft;
             }
@@ -3455,24 +3936,23 @@ mod tests {
             &ball_directions(16_384),
         );
         let pools = |blocks: &[Block], joints: &[Joint], part_of: Vec<usize>, hits: &[_]| {
-            let structure = Structure {
-                chunks: blocks
-                    .iter()
-                    .map(|block| {
-                        let volume = (block.max - block.min).element_product();
-                        Chunk {
-                            volume,
-                            centroid: (block.min + block.max) / 2.0,
-                            mass: material.density * volume,
-                            material,
-                            buried: false,
-                        }
-                    })
-                    .collect(),
+            let chunks = (blocks.iter())
+                .map(|block| {
+                    let volume = (block.max - block.min).element_product();
+                    Chunk {
+                        volume,
+                        centroid: (block.min + block.max) / 2.0,
+                        mass: material.density * volume,
+                        material,
+                    }
+                })
+                .collect();
+            let structure = Structure::new(
+                chunks,
                 part_of,
-                joints: joints.to_vec(),
-                geometry: bondsolve::Geometry::CircularFixture,
-            };
+                joints.to_vec(),
+                bondsolve::Geometry::CircularFixture,
+            );
             // The faces' loads alone: Law 2 reads each face's own rays, so a scab is no part of
             // this law.
             let (loads, _) = Load::blast(hits, |c| Backing {
@@ -3644,10 +4124,10 @@ mod tests {
         };
         let mut timber = plate.clone();
         for c in (0..w * w).filter(|&c| past(c)) {
-            timber.chunks[c].material = wood();
+            timber.chunks_mut()[c].material = wood();
         }
         let mut fixed = plate.clone();
-        for joint in fixed.joints.iter_mut().filter(|joint| crosses(joint)) {
+        for joint in fixed.joints_mut().iter_mut().filter(|joint| crosses(joint)) {
             let seam = joint.seam().expect("the fixture plate's joints are seams");
             joint.bond = Bond::Bonded(Seam {
                 fixing: Some(Fixing {
@@ -4056,7 +4536,7 @@ mod tests {
             assert_eq!(loads[0].blow, hit.impulse, "the face retains its blow");
         }
         let mut structure = row(2);
-        structure.joints = vec![contact];
+        structure.joints = vec![contact].into();
         let mut state = State::new(&structure);
         assert!(
             thrown(&state.contacts(&structure).collect::<Vec<_>>())
@@ -4070,7 +4550,7 @@ mod tests {
                 .is_empty(),
             "a cracked seam's chunks still touch"
         );
-        structure.joints[0].bond = Bond::Resting;
+        structure.joints_mut()[0].bond = Bond::Resting;
         state.separated[0] = true;
         assert_eq!(
             thrown(&state.contacts(&structure).collect::<Vec<_>>())
@@ -4081,7 +4561,7 @@ mod tests {
         );
         state.cracked[0] = false;
         state.separated[0] = false;
-        structure.joints[0].bond = contact.bond;
+        structure.joints_mut()[0].bond = contact.bond;
         for fate in [Fate::Dust, Fate::Fallen] {
             state.fate[1] = fate;
             assert_eq!(

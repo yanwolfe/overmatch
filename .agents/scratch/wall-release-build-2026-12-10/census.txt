@@ -1,0 +1,141 @@
+== tmp/probe/census/census-build-0.21.jsonl: bake shipped, 717 constructions
+  fir_1                  x635: 23495 chunks, 2920 reach under the ground: 2551 clear, 0 buried, 369 footed (369 on anchors, 0 on a seam foot); anchored-seat share 1.000; 0 joints born separated
+      anchored: seat under the ground m median 0.013 max 0.044; seat over the part's height median 0.008 p90 0.014 max 0.026
+      part's deepest corner under the ground m: median 0.017 max 0.020
+      greatest change of slope under it: median 0.010 max 0.118
+  hall_1                 x  1: 1007 chunks, 170 reach under the ground: 4 clear, 29 buried, 137 footed (79 on anchors, 58 on a seam foot); anchored-seat share 0.577; 67 joints born separated
+      anchored: seat under the ground m median 0.430 max 0.574; seat over the part's height median 1.532 p90 9.106 max 21.024
+      seam feet: area over the joints born under the cut median 1.059 p10 0.759 p90 1.532; 31 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.019
+      greatest change of slope under it: median 0.006 max 0.006
+  house_1                x 74: 79698 chunks, 15169 reach under the ground: 463 clear, 7985 buried, 6721 footed (903 on anchors, 5818 on a seam foot); anchored-seat share 0.134; 10773 joints born separated
+      anchored: seat under the ground m median 0.223 max 0.578; seat over the part's height median 2.082 p90 9.007 max 22.113
+      seam feet: area over the joints born under the cut median 0.878 p10 0.298 p90 2.047; 775 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.033 max 0.260
+  wall_boards            x  1: 222 chunks, 80 reach under the ground: 2 clear, 45 buried, 33 footed (2 on anchors, 31 on a seam foot); anchored-seat share 0.061; 61 joints born separated
+      anchored: seat under the ground m median 0.499 max 0.499; seat over the part's height median 4.801 p90 4.801 max 4.801
+      seam feet: area over the joints born under the cut median 0.847 p10 0.302 p90 2.225; 4 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.015
+      greatest change of slope under it: median 0.006 max 0.006
+  wall_brick             x  1: 456 chunks, 88 reach under the ground: 4 clear, 49 buried, 35 footed (0 on anchors, 35 on a seam foot); anchored-seat share 0.000; 64 joints born separated
+      seam feet: area over the joints born under the cut median 0.874 p10 0.454 p90 1.175; 5 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.019
+      greatest change of slope under it: median 0.002 max 0.002
+  wall_brick_coarse      x  1: 72 chunks, 17 reach under the ground: 0 clear, 3 buried, 14 footed (7 on anchors, 7 on a seam foot); anchored-seat share 0.500; 10 joints born separated
+      anchored: seat under the ground m median 0.451 max 0.458; seat over the part's height median 1.721 p90 2.805 max 2.805
+      seam feet: area over the joints born under the cut median 1.120 p10 0.828 p90 1.604; 2 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.000
+      greatest change of slope under it: median 0.002 max 0.002
+  wall_brick_corner      x  1: 569 chunks, 120 reach under the ground: 8 clear, 60 buried, 52 footed (0 on anchors, 52 on a seam foot); anchored-seat share 0.000; 92 joints born separated
+      seam feet: area over the joints born under the cut median 0.874 p10 0.241 p90 2.343; 8 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.019
+      greatest change of slope under it: median 0.011 max 0.011
+  wall_brick_double      x  1: 812 chunks, 167 reach under the ground: 8 clear, 87 buried, 72 footed (4 on anchors, 68 on a seam foot); anchored-seat share 0.056; 204 joints born separated
+      anchored: seat under the ground m median 0.437 max 0.446; seat over the part's height median 17.362 p90 21.106 max 21.106
+      seam feet: area over the joints born under the cut median 0.846 p10 0.293 p90 1.783; 5 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.005 max 0.005
+  wall_brick_fine        x  1: 820 chunks, 133 reach under the ground: 8 clear, 79 buried, 46 footed (0 on anchors, 46 on a seam foot); anchored-seat share 0.000; 94 joints born separated
+      seam feet: area over the joints born under the cut median 0.767 p10 0.344 p90 1.978; 3 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.003 max 0.003
+  wall_brick_long        x  1: 669 chunks, 132 reach under the ground: 7 clear, 70 buried, 55 footed (0 on anchors, 55 on a seam foot); anchored-seat share 0.000; 102 joints born separated
+      seam feet: area over the joints born under the cut median 0.869 p10 0.374 p90 1.714; 5 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.004 max 0.004
+  house_0026: {'construction': 'house_0026', 'asset': 'house_1', 'ordinal': 660, 'chunks': 1077, 'under': 201, 'clear': 6, 'buried': 108, 'footed_anchor': 4, 'footed_seam': 83, 'born_separated': 160, 'slope_change': 0.0097}
+== tmp/probe/census/census-build-0.5.jsonl: bake house_1.pitch-0.5, 717 constructions
+  fir_1                  x635: 23495 chunks, 2920 reach under the ground: 2551 clear, 0 buried, 369 footed (369 on anchors, 0 on a seam foot); anchored-seat share 1.000; 0 joints born separated
+      anchored: seat under the ground m median 0.013 max 0.044; seat over the part's height median 0.008 p90 0.014 max 0.026
+      part's deepest corner under the ground m: median 0.017 max 0.020
+      greatest change of slope under it: median 0.010 max 0.118
+  hall_1                 x  1: 1007 chunks, 170 reach under the ground: 4 clear, 29 buried, 137 footed (79 on anchors, 58 on a seam foot); anchored-seat share 0.577; 67 joints born separated
+      anchored: seat under the ground m median 0.430 max 0.574; seat over the part's height median 1.532 p90 9.106 max 21.024
+      seam feet: area over the joints born under the cut median 1.059 p10 0.759 p90 1.532; 31 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.019
+      greatest change of slope under it: median 0.006 max 0.006
+  house_1                x 74: 14874 chunks, 3646 reach under the ground: 83 clear, 628 buried, 2935 footed (1699 on anchors, 1236 on a seam foot); anchored-seat share 0.579; 1684 joints born separated
+      anchored: seat under the ground m median 0.401 max 0.967; seat over the part's height median 1.303 p90 6.395 max 39.534
+      seam feet: area over the joints born under the cut median 0.925 p10 0.575 p90 2.449; 487 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.033 max 0.260
+  wall_boards            x  1: 222 chunks, 80 reach under the ground: 2 clear, 45 buried, 33 footed (2 on anchors, 31 on a seam foot); anchored-seat share 0.061; 61 joints born separated
+      anchored: seat under the ground m median 0.499 max 0.499; seat over the part's height median 4.801 p90 4.801 max 4.801
+      seam feet: area over the joints born under the cut median 0.847 p10 0.302 p90 2.225; 4 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.015
+      greatest change of slope under it: median 0.006 max 0.006
+  wall_brick             x  1: 456 chunks, 88 reach under the ground: 4 clear, 49 buried, 35 footed (0 on anchors, 35 on a seam foot); anchored-seat share 0.000; 64 joints born separated
+      seam feet: area over the joints born under the cut median 0.874 p10 0.454 p90 1.175; 5 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.019
+      greatest change of slope under it: median 0.002 max 0.002
+  wall_brick_coarse      x  1: 72 chunks, 17 reach under the ground: 0 clear, 3 buried, 14 footed (7 on anchors, 7 on a seam foot); anchored-seat share 0.500; 10 joints born separated
+      anchored: seat under the ground m median 0.451 max 0.458; seat over the part's height median 1.721 p90 2.805 max 2.805
+      seam feet: area over the joints born under the cut median 1.120 p10 0.828 p90 1.604; 2 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.000
+      greatest change of slope under it: median 0.002 max 0.002
+  wall_brick_corner      x  1: 569 chunks, 120 reach under the ground: 8 clear, 60 buried, 52 footed (0 on anchors, 52 on a seam foot); anchored-seat share 0.000; 92 joints born separated
+      seam feet: area over the joints born under the cut median 0.874 p10 0.241 p90 2.343; 8 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.019
+      greatest change of slope under it: median 0.011 max 0.011
+  wall_brick_double      x  1: 812 chunks, 167 reach under the ground: 8 clear, 87 buried, 72 footed (4 on anchors, 68 on a seam foot); anchored-seat share 0.056; 204 joints born separated
+      anchored: seat under the ground m median 0.437 max 0.446; seat over the part's height median 17.362 p90 21.106 max 21.106
+      seam feet: area over the joints born under the cut median 0.846 p10 0.293 p90 1.783; 5 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.005 max 0.005
+  wall_brick_fine        x  1: 820 chunks, 133 reach under the ground: 8 clear, 79 buried, 46 footed (0 on anchors, 46 on a seam foot); anchored-seat share 0.000; 94 joints born separated
+      seam feet: area over the joints born under the cut median 0.767 p10 0.344 p90 1.978; 3 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.003 max 0.003
+  wall_brick_long        x  1: 669 chunks, 132 reach under the ground: 7 clear, 70 buried, 55 footed (0 on anchors, 55 on a seam foot); anchored-seat share 0.000; 102 joints born separated
+      seam feet: area over the joints born under the cut median 0.869 p10 0.374 p90 1.714; 5 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.004 max 0.004
+  house_0026: {'construction': 'house_0026', 'asset': 'house_1', 'ordinal': 660, 'chunks': 201, 'under': 49, 'clear': 2, 'buried': 7, 'footed_anchor': 25, 'footed_seam': 15, 'born_separated': 20, 'slope_change': 0.0097}
+== tmp/probe/census/census-build-0.8.jsonl: bake house_1.pitch-0.8, 717 constructions
+  fir_1                  x635: 23495 chunks, 2920 reach under the ground: 2551 clear, 0 buried, 369 footed (369 on anchors, 0 on a seam foot); anchored-seat share 1.000; 0 joints born separated
+      anchored: seat under the ground m median 0.013 max 0.044; seat over the part's height median 0.008 p90 0.014 max 0.026
+      part's deepest corner under the ground m: median 0.017 max 0.020
+      greatest change of slope under it: median 0.010 max 0.118
+  hall_1                 x  1: 1007 chunks, 170 reach under the ground: 4 clear, 29 buried, 137 footed (79 on anchors, 58 on a seam foot); anchored-seat share 0.577; 67 joints born separated
+      anchored: seat under the ground m median 0.430 max 0.574; seat over the part's height median 1.532 p90 9.106 max 21.024
+      seam feet: area over the joints born under the cut median 1.059 p10 0.759 p90 1.532; 31 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.019
+      greatest change of slope under it: median 0.006 max 0.006
+  house_1                x 74: 7400 chunks, 2043 reach under the ground: 25 clear, 101 buried, 1917 footed (1647 on anchors, 270 on a seam foot); anchored-seat share 0.859; 253 joints born separated
+      anchored: seat under the ground m median 0.439 max 1.216; seat over the part's height median 0.570 p90 1.966 max 31.738
+      seam feet: area over the joints born under the cut median 0.951 p10 0.836 p90 1.009; 214 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.033 max 0.260
+  wall_boards            x  1: 222 chunks, 80 reach under the ground: 2 clear, 45 buried, 33 footed (2 on anchors, 31 on a seam foot); anchored-seat share 0.061; 61 joints born separated
+      anchored: seat under the ground m median 0.499 max 0.499; seat over the part's height median 4.801 p90 4.801 max 4.801
+      seam feet: area over the joints born under the cut median 0.847 p10 0.302 p90 2.225; 4 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.015
+      greatest change of slope under it: median 0.006 max 0.006
+  wall_brick             x  1: 456 chunks, 88 reach under the ground: 4 clear, 49 buried, 35 footed (0 on anchors, 35 on a seam foot); anchored-seat share 0.000; 64 joints born separated
+      seam feet: area over the joints born under the cut median 0.874 p10 0.454 p90 1.175; 5 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.019
+      greatest change of slope under it: median 0.002 max 0.002
+  wall_brick_coarse      x  1: 72 chunks, 17 reach under the ground: 0 clear, 3 buried, 14 footed (7 on anchors, 7 on a seam foot); anchored-seat share 0.500; 10 joints born separated
+      anchored: seat under the ground m median 0.451 max 0.458; seat over the part's height median 1.721 p90 2.805 max 2.805
+      seam feet: area over the joints born under the cut median 1.120 p10 0.828 p90 1.604; 2 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.000
+      greatest change of slope under it: median 0.002 max 0.002
+  wall_brick_corner      x  1: 569 chunks, 120 reach under the ground: 8 clear, 60 buried, 52 footed (0 on anchors, 52 on a seam foot); anchored-seat share 0.000; 92 joints born separated
+      seam feet: area over the joints born under the cut median 0.874 p10 0.241 p90 2.343; 8 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.019
+      greatest change of slope under it: median 0.011 max 0.011
+  wall_brick_double      x  1: 812 chunks, 167 reach under the ground: 8 clear, 87 buried, 72 footed (4 on anchors, 68 on a seam foot); anchored-seat share 0.056; 204 joints born separated
+      anchored: seat under the ground m median 0.437 max 0.446; seat over the part's height median 17.362 p90 21.106 max 21.106
+      seam feet: area over the joints born under the cut median 0.846 p10 0.293 p90 1.783; 5 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.005 max 0.005
+  wall_brick_fine        x  1: 820 chunks, 133 reach under the ground: 8 clear, 79 buried, 46 footed (0 on anchors, 46 on a seam foot); anchored-seat share 0.000; 94 joints born separated
+      seam feet: area over the joints born under the cut median 0.767 p10 0.344 p90 1.978; 3 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.003 max 0.003
+  wall_brick_long        x  1: 669 chunks, 132 reach under the ground: 7 clear, 70 buried, 55 footed (0 on anchors, 55 on a seam foot); anchored-seat share 0.000; 102 joints born separated
+      seam feet: area over the joints born under the cut median 0.869 p10 0.374 p90 1.714; 5 with no such joint
+      part's deepest corner under the ground m: median 0.000 max 0.020
+      greatest change of slope under it: median 0.004 max 0.004
+  house_0026: {'construction': 'house_0026', 'asset': 'house_1', 'ordinal': 660, 'chunks': 100, 'under': 28, 'clear': 0, 'buried': 1, 'footed_anchor': 23, 'footed_seam': 4, 'born_separated': 2, 'slope_change': 0.0097}

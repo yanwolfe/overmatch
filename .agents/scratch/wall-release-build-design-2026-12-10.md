@@ -50,11 +50,11 @@ ground under a corner less the corner's height; a corner is *under* past the gro
 | term | law |
 |---|---|
 | **Clear** | no corner under. Today's unburied chunk |
-| **Buried** | no corner over, or no solid part over. It stays ground: never a cell of the bound, the end of a walk, a fixed part of the support solve, never in a group that leaves |
+| **Buried** | no corner over, or no solid part over, or a cut that spans no seam foot: seen from above its outline spans no area, or its area moments are degenerate (a stand-in for a hold across a cut seen edge-on, which the game does not have; reachable, as by a chunk whose waist on the ground stands in a vertical plane; MEASURED by the census, no buried chunk of the map has a corner over the ground line at any of the three bakes). It stays ground: never a cell of the bound, the end of a walk, a fixed part of the support solve, never in a group that leaves |
 | **Footed** | corners under and over, and a solid part over. On this site the chunk *is* that part: its volume, centroid, mass and pool in every law, its block where the bound prices a plug, its hulls and mass properties as a collider and as a body. What is under makes no body |
 | the part | the convex hull of the corners not under and the point of zero depth on each hull edge from a corner under to a corner over. Solid when `Block::hull` takes it and `contact_collider` leaves a hull once its joint faces stand back `LOOSE_GAP_M` |
 | one ground hold a footed chunk (F1) | a chunk with baked anchors keeps them as baked: bond, area, seat and index; a root plate's `AreaShare` is the asset's own soil law, and no seam stands beside it. Any other footed chunk gets one **seam foot**: `Joint { a: chunk, b: Side::Ground, bond: Bond::Bonded(material.seam) }` with the cut's area, centroid, normal and patch |
-| under the cut (F1) | a baked joint between a footed chunk and a `Buried` one has soil on both sides. The site's state is born with it separated (`State::new`), on every peer: no law reads it, no entry records it, and since every footed chunk has its own hold, nothing is loose by it |
+| under the cut (F1) | a baked joint between a footed chunk and a `Buried` one has soil on both sides. The site's state is born with it cracked and separated (`State::new`), on every peer, and no entry records it. It loses its hold, not its contact: the readers of a hold (`loose_groups`, the part solve, `fracture::bound`, the contact cut) find it parted, and since every footed chunk has its own hold, nothing is loose by it; `State::contacts`, the scab law's backing, finds it touching while both its chunks stand |
 | the cut's limit (F4) | exact where the ground under the chunk is one plane. Where its slope changes by Δs under a hull edge of length L, the part lies up to Δs·L/4 under a ridge: 5, 12.5 and 20 mm at 0.21, 0.5 and 0.8 m for Δs of 10 % (DERIVED; the heightmap's sample is 0.366 m, DERIVED by the review, 1500 m / 4096). Stated beside `Block::above` as its `Resolution`: a part is cut by the depths at its corners, not by the surface between them |
 
 Every law reads a foot as any ground anchor, with no line of its own: `loose_groups` holds the
@@ -94,18 +94,21 @@ rest state; a site whose law half equals it (its `Buried` set, footed rows, seam
 separations) shares that rest state, and any other solves its own, as today.
 
 **A seam foot's index.** Law index: the kind's baked joints, then the site's seam feet in chunk
-order. Wire index: `baked + chunk`, the same on every site. `Built` owns both maps, crossed only
-at `cut` and `run_laws` (they emit `Event::Crack` and `Separate`), `Shape::apply` (a foot's entry
-touches its chunk's element), `Live::shape`, `Shape::derive_departures` (which keeps the site's
-born separations: a state's separations are its site's births or the record's) and
-`derive_from_record`. `Shape`'s joint vectors and `Layout::admits` take `baked + chunks`;
-`Layout::of` refuses, before play, a kind whose joints plus chunks pass the wire's `u16` (the
-largest needs 4,890 of 65,536, DERIVED by the review). The view reads `layout.joints`, baked only.
-**An entry naming a seam foot the replica's site did not build is a bug (F5):**
-`Built::joint(wire)` panics naming the construction and the chunk. Its invariant: siting (class,
+order. Record index (`RecordJoint`): `baked + chunk`, the same on every site. `Layout` owns the
+count (`Layout::record_joints`) and decodes (`Layout::recorded`: a baked joint, or a chunk's
+foot); the site's `Built` encodes (`Built::wire`). The laws encode where they emit `Event::Crack`
+and `Separate` (`run_laws`, `bounded::cut`), and so does `Live::shape`; `Shape::apply` decodes (a
+foot's entry touches its chunk's element), and so do `Live::recorded`, through
+`Shape::derive_departures` (which keeps the site's born separations: a state's separations are
+its site's births or the record's), and the receipt gate. `Shape`'s joint vectors and
+`Layout::admits` take `record_joints`; `Layout::of` refuses, before play, a kind whose record
+joints pass the wire's `u16`, 65,535 (the largest needs 4,890, DERIVED by the review). The view
+reads `layout.joints`, baked only. **An entry naming a seam foot the replica's site did not build
+is refused at receipt (F5):** `EntryError::NoSeamFoot` names the construction and the chunk, and
+the match closes; past that gate, `Live::recorded` panics. The gate's invariant: siting (class,
 cut and both hull acceptances) is a pure function of asset, pose and heightmap in fixed-order
-`f32` arithmetic, the same on every peer; `loose_groups`' doc becomes "no float enters after
-siting". A class that differs between peers with no foot named is not detected, as today's burial.
+`f32` arithmetic, the same on every peer; `loose_groups`' doc says no float enters after siting.
+A class that differs between peers with no foot named is not detected, as today's burial.
 
 Rejected: a seam foot beside a baked anchor or beside the joints under the cut (holds in series
 priced in parallel, F1); re-seating a `Bonded` anchor at the cut (a replaced row in three shared

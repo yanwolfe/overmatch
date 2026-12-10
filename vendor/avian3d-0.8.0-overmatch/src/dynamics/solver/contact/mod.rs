@@ -44,10 +44,11 @@ pub static SURFACE_FRICTION: std::sync::OnceLock<SurfaceFrictionFn> = std::sync:
 /// OVERMATCH PATCH: a limiter of a point's normal impulse, called under the constraint's
 /// exclusive body ownership for a point that names one ([`ContactNormalPart::limit`]), after
 /// each normal solve of the point and before its increment moves the bodies: with the bodies'
-/// closing speed there before the solve and the increment the solve found. It returns the
-/// increment to apply, having taken what it cut from the part's `impulse` and `total_impulse`.
+/// closing speed there before the solve, the increment the solve found and whether the solve is
+/// the biased one. It returns the increment to apply, having taken what it cut from the part's
+/// `impulse` and `total_impulse`.
 pub type NormalLimitFn =
-    fn(&mut ContactNormalPart, &mut SolverBody, &mut SolverBody, f32, f32) -> f32;
+    fn(&mut ContactNormalPart, &mut SolverBody, &mut SolverBody, f32, f32, bool) -> f32;
 
 /// OVERMATCH PATCH: process-wide limiter dispatch, installed before any point names a limiter.
 pub static NORMAL_LIMIT: std::sync::OnceLock<NormalLimitFn> = std::sync::OnceLock::new();
@@ -374,7 +375,7 @@ impl ContactConstraint {
                     .expect("a limiter registers before a point names it");
                 let closing = -relative_velocity.dot(self.normal);
                 let part = &mut point.normal_part;
-                impulse_magnitude = limit(part, body1, body2, closing, impulse_magnitude);
+                impulse_magnitude = limit(part, body1, body2, closing, impulse_magnitude, USE_BIAS);
             }
 
             let impulse = impulse_magnitude * self.normal;

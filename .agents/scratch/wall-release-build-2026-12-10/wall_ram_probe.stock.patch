@@ -1,0 +1,204 @@
+--- a/wall_ram_probe.rs
++++ b/wall_ram_probe.rs
+@@ -15,8 +15,7 @@
+ //!
+ //! The census (`WALL_RAM_CENSUS=<path>`): once the map's constructions stand, one JSON line per
+ //! law chunk of a placed construction that reaches under the ground (`HeightGrid::height_at` at
+-//! any hull corner), with how its site holds it ([`census`]), and one line per construction
+-//! with its counts and the greatest change of slope under it.
++//! any hull corner), with whether the soil holds it (`buried`), and one line per construction.
+ 
+ use std::collections::{HashMap, HashSet, VecDeque};
+ use std::fmt::Write as _;
+@@ -918,60 +917,13 @@
+     &'static Breakage,
+ );
+ 
+-/// The greatest change of slope between two ground triangles that share an edge, over the grid's
+-/// cells meeting the box `lo`..`hi` (world x, z): the norm of their gradients' difference. The
+-/// triangles are `HeightGrid::height_at`'s: per cell (p00, p10, p01) and (p10, p11, p01).
+-fn slope_change(grid: &crate::terrain_grid::HeightGrid, lo: Vec2, hi: Vec2) -> f32 {
+-    let n = grid.size() as usize;
+-    let s = grid.world_size() / (n - 1) as f32;
+-    let half = grid.half_extent();
+-    let cell = |x: f32| (((x + half) / s).floor().max(0.0) as usize).min(n - 2);
+-    let gradients = |i: usize, j: usize| {
+-        let h = |a: usize, b: usize| grid.sample(a, b);
+-        let lower = Vec2::new(h(i + 1, j) - h(i, j), h(i, j + 1) - h(i, j)) / s;
+-        let upper = Vec2::new(h(i + 1, j + 1) - h(i, j + 1), h(i + 1, j + 1) - h(i + 1, j)) / s;
+-        (lower, upper)
+-    };
+-    let mut most = 0.0_f32;
+-    for i in cell(lo.x)..=cell(hi.x) {
+-        for j in cell(lo.y)..=cell(hi.y) {
+-            let (lower, upper) = gradients(i, j);
+-            most = most.max((lower - upper).length());
+-            if i + 2 < n {
+-                most = most.max((upper - gradients(i + 1, j).0).length());
+-            }
+-            if j + 2 < n {
+-                most = most.max((upper - gradients(i, j + 1).0).length());
+-            }
+-        }
+-    }
+-    most
+-}
+-
+-/// The greatest distance between two of `points`, m.
+-fn diameter(points: &[Vec3]) -> f32 {
+-    let mut most = 0.0_f32;
+-    for (k, a) in points.iter().enumerate() {
+-        for b in &points[k + 1..] {
+-            most = most.max(a.distance(*b));
+-        }
+-    }
+-    most
+-}
+-
+ /// Once the map's constructions stand on its ground: every law chunk with a hull corner under the
+-/// ground, how the site holds it (`fracture::Footing`) and by what, and each construction's counts
+-/// with the greatest change of slope between ground triangles under it. Per chunk: `class` (clear,
+-/// buried, footed), `hold` (anchor, seam, ground, joints), its whole hull's deepest and shallowest
+-/// corner under the ground and its diameter, m; a footed chunk's part's kg, its deepest corner
+-/// under the ground and highest over it, m; its seam foot's area and the area of its baked joints
+-/// born separated under the cut, m²; an anchored one's deepest anchor seat under the ground, m.
++/// ground, its depth there and whether the soil holds it, and each construction's counts.
+ fn census(
+     mut state: ResMut<Census>,
+     grid: Option<Res<crate::terrain_grid::HeightGrid>>,
+     roots: Query<CensusRoot, (With<crate::construction::Body>, Without<Piece>)>,
+ ) {
+-    use crate::construction::fracture::{Footing, Side};
+     if state.done {
+         return;
+     }
+@@ -985,103 +937,53 @@
+     for (instance, pose, breakage) in &roots {
+         let kind = &breakage.kind;
+         let layout = &kind.layout;
+-        let structure = &breakage.live.structure;
+-        let depth_at = |p: Vec3| {
+-            let w = pose.transform_point(p);
+-            grid.height_at(w.x, w.z) - w.y
+-        };
+-        // Reaching under, clear, buried, footed on anchors, footed on a seam foot.
+-        let mut counts = [0_usize; 5];
+-        let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
++        let (mut under, mut held) = (0_usize, 0_usize);
+         let mut lines = String::new();
+         for c in 0..layout.chunks.len() {
+-            let block = &layout.blocks[c];
+-            for &p in &block.points {
+-                let w = pose.transform_point(p);
+-                lo = lo.min(w.xz());
+-                hi = hi.max(w.xz());
+-            }
+-            let depths: Vec<f32> = block.points.iter().map(|&p| depth_at(p)).collect();
++            let corners: Vec<Vec3> = (layout.blocks[c].points.iter())
++                .map(|&p| pose.transform_point(p))
++                .collect();
++            let depths: Vec<f32> = (corners.iter())
++                .map(|p| grid.height_at(p.x, p.z) - p.y)
++                .collect();
+             let deepest = depths.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+             if deepest <= 0.0 {
+                 continue; // Every corner stands above the ground.
+             }
+             let shallowest = depths.iter().copied().fold(f32::INFINITY, f32::min);
+-            let anchors: Vec<_> = (structure.joints.baked().iter())
+-                .filter(|joint| joint.a == c && joint.b == Side::Ground)
+-                .collect();
+-            let footing = structure.footing(c);
+-            let (class, hold) = match footing {
+-                Footing::Clear if anchors.is_empty() => ("clear", "joints"),
+-                Footing::Clear => ("clear", "anchor"),
+-                Footing::Buried => ("buried", "ground"),
+-                Footing::Footed(_) if structure.foot(c).is_some() => ("footed", "seam"),
+-                Footing::Footed(_) => ("footed", "anchor"),
+-            };
+-            counts[0] += 1;
+-            counts[match (class, hold) {
+-                ("clear", _) => 1,
+-                ("buried", _) => 2,
+-                (_, "anchor") => 3,
+-                _ => 4,
+-            }] += 1;
++            let chunk = &breakage.live.structure.chunks[c];
++            let centroid = pose.transform_point(chunk.centroid);
++            let ground = grid.height_at(centroid.x, centroid.z);
++            let low = corners.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
++            let high = corners
++                .iter()
++                .map(|p| p.y)
++                .fold(f32::NEG_INFINITY, f32::max);
++            let anchored = (layout.joints.iter()).any(|joint| {
++                joint.a == c && matches!(joint.b, crate::construction::fracture::Side::Ground)
++            });
+             let element = &kind.asset.elements[usize::from(layout.element_of[c])];
+-            let _ = write!(
++            under += 1;
++            held += usize::from(chunk.buried);
++            let _ = writeln!(
+                 lines,
+-                "{{\"chunk\":{c},\"instance\":\"{}\",\"asset\":\"{}\",\"element\":\"{}\",\"part\":\"{}\",\"class\":\"{class}\",\"hold\":\"{hold}\",\"deepest\":{deepest:.4},\"shallowest\":{shallowest:.4},\"diameter\":{:.4}",
++                "{{\"chunk\":{c},\"instance\":\"{}\",\"asset\":\"{}\",\"element\":\"{}\",\"part\":\"{}\",\"kg\":{:.1},\"low\":{low:.4},\"high\":{high:.4},\"centroid_y\":{:.4},\"ground_at_centroid\":{ground:.4},\"deepest\":{deepest:.4},\"shallowest\":{shallowest:.4},\"buried\":{},\"anchored\":{anchored}}}",
+                 instance.id,
+                 kind.asset.id,
+                 element.name,
+                 element.part,
+-                diameter(&block.points),
++                chunk.mass,
++                centroid.y,
++                chunk.buried,
+             );
+-            if matches!(footing, Footing::Footed(_)) {
+-                let part = structure.block(c, &layout.blocks);
+-                let part_depths: Vec<f32> = part.points.iter().map(|&p| depth_at(p)).collect();
+-                let under: f32 = (structure.joints.baked().iter().enumerate())
+-                    .filter(|&(j, joint)| {
+-                        (joint.a == c || joint.b == Side::Chunk(c)) && structure.under_cut(j)
+-                    })
+-                    .map(|(_, joint)| joint.area)
+-                    .sum();
+-                let foot = structure.foot(c).map_or(0.0, |j| structure.joints[j].area);
+-                let seat = (anchors.iter())
+-                    .map(|joint| depth_at(joint.centroid))
+-                    .fold(f32::NEG_INFINITY, f32::max);
+-                let _ = write!(
+-                    lines,
+-                    ",\"part_kg\":{:.2},\"part_deepest\":{:.4},\"part_high\":{:.4},\"foot_area\":{foot:.4},\"under_cut_area\":{under:.4},\"seat\":{}",
+-                    structure.chunks[c].mass,
+-                    part_depths
+-                        .iter()
+-                        .copied()
+-                        .fold(f32::NEG_INFINITY, f32::max),
+-                    -part_depths.iter().copied().fold(f32::INFINITY, f32::min),
+-                    if seat.is_finite() {
+-                        format!("{seat:.4}")
+-                    } else {
+-                        "null".to_owned()
+-                    },
+-                );
+-            }
+-            lines.push_str("}\n");
+         }
+-        let born = (0..structure.joints.baked().len())
+-            .filter(|&j| structure.under_cut(j))
+-            .count();
+         let _ = write!(
+             lines,
+-            "{{\"construction\":\"{}\",\"asset\":\"{}\",\"ordinal\":{},\"chunks\":{},\"under\":{},\"clear\":{},\"buried\":{},\"footed_anchor\":{},\"footed_seam\":{},\"born_separated\":{born},\"slope_change\":{:.4}}}",
++            "{{\"construction\":\"{}\",\"asset\":\"{}\",\"ordinal\":{},\"chunks\":{},\"under\":{under},\"held\":{held}}}",
+             instance.id,
+             kind.asset.id,
+             instance.ordinal,
+             layout.chunks.len(),
+-            counts[0],
+-            counts[1],
+-            counts[2],
+-            counts[3],
+-            counts[4],
+-            slope_change(&grid, lo, hi),
+         );
+         rows.push((instance.ordinal, lines));
+     }

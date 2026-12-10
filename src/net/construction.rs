@@ -8,7 +8,8 @@
 //! which `construction::breakage` derives the colliders and `construction::view` the drawn constructions: the
 //! fates, cracks, swaps and holes the clients derive are the authority's, entry for entry. A construction's
 //! index is its `MapInstance.ordinal` (bound into the map digest the handshake compares); a chunk's
-//! and a joint's are the bake's, read from the same construction file on both ends.
+//! and a joint's are the bake's, read from the same construction file on both ends, and whether a
+//! seam foot stands is its site's ([`crate::construction::breakage::RecordJoint`]).
 //!
 //! A fallen group rides its own carrier (`debris_stress::Carrier`), its chunks on it once.
 
@@ -22,8 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::world_reset::AuthorityWorld;
 use crate::construction::breakage::{
-    AdmittedPiece, Breakage, Entry, EntryError, LawSet, Layout, Piece, PieceError, Record,
-    ReplicaSet,
+    AdmittedPiece, Breakage, Entry, EntryError, LawSet, Piece, PieceError, Record, ReplicaSet,
 };
 use crate::world::{CurrentWorld, WorldGeneration};
 use std::collections::HashMap;
@@ -246,13 +246,13 @@ fn receive_ledger(
     if !replaced && fresh.is_empty() {
         return;
     }
-    let layouts: HashMap<u16, &Layout> = constructions
+    let sites: HashMap<u16, &Breakage> = constructions
         .iter()
-        .map(|breakage| (breakage.construction, &breakage.kind.layout))
+        .map(|breakage| (breakage.construction, breakage))
         .collect();
     let admitted = fresh
         .iter()
-        .map(|entry| entry.admitted(|ordinal| layouts.get(&ordinal).copied()))
+        .map(|entry| entry.admitted(|ordinal| sites.get(&ordinal).copied()))
         .collect::<std::result::Result<Vec<_>, _>>();
     let admitted = match admitted {
         Ok(entries) => entries,
@@ -401,7 +401,7 @@ fn refuse_peer_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::construction::breakage::{Event, Hole};
+    use crate::construction::breakage::{Event, Hole, RecordJoint, Recorded, Site};
     use lightyear::prelude::client::NetcodeClient;
 
     fn entry(event: Event, tick: u32) -> Entry {
@@ -414,13 +414,18 @@ mod tests {
 
     /// A replica's receive edge with the shipped house placed as construction 1 (fixture ordinal).
     fn replica() -> App {
+        replica_with(Breakage::new(
+            crate::construction::tests::shipped_house(),
+            1,
+        ))
+    }
+
+    /// A replica's receive edge with `site` placed.
+    fn replica_with(site: Breakage) -> App {
         let mut app = App::new();
         app.init_resource::<Record>();
         install_client(&mut app);
-        app.world_mut().spawn(Breakage::new(
-            crate::construction::tests::shipped_house(),
-            1,
-        ));
+        app.world_mut().spawn(site);
         app
     }
 
@@ -451,8 +456,43 @@ mod tests {
 
     /// A malformed entry refuses the entire batch visibly, preserving the previous admitted
     /// record. Accepting surrounding entries would leave the player's destruction record incomplete.
+    /// A seam foot is admitted where the construction's site built one and only there, so the record
+    /// a replica derives from names no joint its site lacks. Fixture: the shipped house on level
+    /// ground for a foot its site did not build, the footed wall on its slope for one it did.
+    /// Mutants: the gate reading the kind's level ground; the gate refusing every seam foot.
     #[test]
     fn a_peer_entry_the_map_cannot_hold_is_refused_at_receipt() {
+        let (kind, grid, pose) = crate::construction::tests::footed_wall();
+        let footed = Breakage::sited(kind, 1, Site::Terrain(&grid, pose));
+        let (_, foot) = (footed.live.structure.seam_footed().next())
+            .expect("the slope foots the upper course on seam feet");
+        let built = entry(
+            Event::Separate(RecordJoint(footed.live.structure.wire(foot))),
+            3,
+        );
+        let mut app = replica_with(footed);
+        app.world_mut()
+            .spawn((Ledger::from(vec![built]), WorldGeneration::default()));
+        app.update();
+        assert_eq!(
+            app.world().resource::<Record>().entries,
+            [built],
+            "a seam foot its site built reaches the record"
+        );
+        let (unbuilt, chunk) = {
+            let mut app = replica();
+            let mut sites = app.world_mut().query::<&Breakage>();
+            let site = sites.iter(app.world()).next().unwrap();
+            let layout = &site.kind.layout;
+            (0..layout.record_joints())
+                .map(|w| RecordJoint(u16::try_from(w).unwrap()))
+                .find_map(|w| match layout.recorded(w) {
+                    Recorded::Foot(c) if site.live.structure.foot(c).is_none() => Some((w, c)),
+                    _ => None,
+                })
+                .expect("fixture: a chunk whose site built no seam foot")
+        };
+        let max = RecordJoint(u16::MAX);
         for (bad, error) in [
             (
                 Entry {
@@ -466,12 +506,16 @@ mod tests {
                 EntryError::OutsideLayout(1, Event::Dust(u16::MAX)),
             ),
             (
-                entry(Event::Crack(u16::MAX), 6),
-                EntryError::OutsideLayout(1, Event::Crack(u16::MAX)),
+                entry(Event::Crack(max), 6),
+                EntryError::OutsideLayout(1, Event::Crack(max)),
             ),
             (
-                entry(Event::Separate(u16::MAX), 6),
-                EntryError::OutsideLayout(1, Event::Separate(u16::MAX)),
+                entry(Event::Separate(max), 6),
+                EntryError::OutsideLayout(1, Event::Separate(max)),
+            ),
+            (
+                entry(Event::Separate(unbuilt), 6),
+                EntryError::NoSeamFoot(1, chunk),
             ),
             (
                 entry(Event::Wear(u16::MAX), 7),
@@ -483,7 +527,11 @@ mod tests {
                 .get_mut::<Ledger>(ledger)
                 .unwrap()
                 .entries
-                .extend([entry(Event::Crack(2), 4), bad, entry(Event::Dust(0), 9)]);
+                .extend([
+                    entry(Event::Crack(RecordJoint(2)), 4),
+                    bad,
+                    entry(Event::Dust(0), 9),
+                ]);
             app.update();
             assert_eq!(
                 *app.world().resource::<Record>(),
@@ -527,12 +575,12 @@ mod tests {
         let generation = record.generation;
         app.world_mut().entity_mut(first).despawn();
         app.world_mut().spawn((
-            Ledger::from(vec![entry(Event::Crack(2), 9)]),
+            Ledger::from(vec![entry(Event::Crack(RecordJoint(2)), 9)]),
             WorldGeneration::default(),
         ));
         app.update();
         let record = app.world().resource::<Record>();
-        assert_eq!(record.entries, vec![entry(Event::Crack(2), 9)]);
+        assert_eq!(record.entries, vec![entry(Event::Crack(RecordJoint(2)), 9)]);
         assert_ne!(record.generation, generation);
     }
 

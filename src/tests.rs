@@ -53,6 +53,34 @@ pub(crate) fn tank_views(gunner_fov: f32) -> crate::tank::TankViews {
     }
 }
 
+/// Fixture: a reproducible stream (xorshift64*), so a failing test names the same sample every
+/// run.
+pub(crate) struct Xorshift(pub(crate) u64);
+
+impl Xorshift {
+    pub(crate) fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// In `[0, 1)`, at f64's 53 bits.
+    pub(crate) fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// In `[-1, 1)`, at f32's 24 bits.
+    pub(crate) fn signed(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+    }
+
+    /// In `0..n`.
+    pub(crate) fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
 /// `OVERMATCH_BLESS=1`, the one switch of every pinned-output test: set, a test that pins an output
 /// to a file writes today's output to that file, and the diff is the review. Its
 /// users: `ballistics::pen_cam::bless_scenarios` and the spall cone's direction bits

@@ -114,8 +114,6 @@ pub(crate) fn wall_cut(
                 centroid: place(Vec3::from_array(c.centroid)),
                 mass: c.mass_kg,
                 material,
-                // The range's wall stands on its foundation's bottom: nothing lies below grade.
-                buried: false,
             }
         })
         .collect();
@@ -194,24 +192,20 @@ pub(crate) fn wall_cut(
         });
         faces.push(polygon);
     }
+    let patches = (joints.iter().zip(&faces))
+        .map(|(joint, face)| crate::construction::fracture::bondsolve::Patch::face(joint, face))
+        .collect::<Result<_, _>>()?;
+    let part_of = (chunks_of.iter())
+        .map(|&c| usize::from(asset.chunks[c].element))
+        .collect();
     Ok(Cut {
-        structure: Structure {
-            geometry: crate::construction::fracture::bondsolve::Geometry::Faces(
-                joints
-                    .iter()
-                    .zip(&faces)
-                    .map(|(joint, face)| {
-                        crate::construction::fracture::bondsolve::Patch::face(joint, face)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            ),
-            part_of: chunks_of
-                .iter()
-                .map(|&c| usize::from(asset.chunks[c].element))
-                .collect(),
+        // The range's wall stands on its foundation's bottom: nothing lies below grade.
+        structure: Structure::new(
             chunks,
+            part_of,
             joints,
-        },
+            crate::construction::fracture::bondsolve::Geometry::Faces(patches),
+        ),
         blocks,
         faces,
         element_of: chunks_of.iter().map(|&c| asset.chunks[c].element).collect(),

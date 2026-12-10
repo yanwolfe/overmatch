@@ -140,7 +140,7 @@ impl Graph {
             if let Side::Chunk(b) = joint.b
                 && bonded(j)
                 && structure.part_of[joint.a] == structure.part_of[b]
-                && structure.chunks[joint.a].buried == structure.chunks[b].buried
+                && structure.buried(joint.a) == structure.buried(b)
             {
                 let (x, y) = (find(&mut root, joint.a), find(&mut root, b));
                 root[x.max(y)] = x.min(y);
@@ -174,7 +174,7 @@ impl Graph {
                 .map(|c| c.centroid.as_dvec3() * f64::from(c.mass))
                 .sum::<DVec3>()
                 / p.mass;
-            p.node.fixed = chunks().any(|c| c.buried);
+            p.node.fixed = p.chunks.iter().any(|&c| structure.buried(c));
             p.inertia = chunks()
                 .map(|c| {
                     let r = c.centroid.as_dvec3() - p.node.centre;
@@ -1238,8 +1238,8 @@ impl Assessment {
         // A design assessment keeps no cache: every owner's first factorization is cold.
         assessment.stiffness = StiffnessCache::default();
         let mut elements = vec![Vec::new(); structure.part_of.iter().max().map_or(0, |&e| e + 1)];
-        for (c, chunk) in structure.chunks.iter().enumerate() {
-            if !chunk.buried {
+        for c in 0..structure.chunks.len() {
+            if !structure.buried(c) {
                 elements[structure.part_of[c]].push(c);
             } // Buried chunks are the soil's: a kernel's anchors.
         }

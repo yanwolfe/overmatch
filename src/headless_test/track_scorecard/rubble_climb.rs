@@ -452,18 +452,14 @@ fn collapse_house(bed: &mut Bed) {
     let body = world
         .get::<Breakage>(root)
         .expect("the query matched a breakable construction");
-    let anchored: Vec<u32> = body.kind.asset.anchors.iter().map(|a| a.chunk).collect();
+    let supports = crate::construction::breakage::felling::supports(body);
     let lines: Vec<DeliveredLine> = body
         .live
         .structure
         .chunks
         .iter()
         .enumerate()
-        .filter(|(c, chunk)| {
-            chunk.buried
-                || anchored.contains(&body.kind.layout.chunks[*c])
-                || chunk.centroid.y < COLLAPSE_BAND_M
-        })
+        .filter(|(c, chunk)| supports.contains(c) || chunk.centroid.y < COLLAPSE_BAND_M)
         .map(|(c, chunk)| {
             let element = body.kind.layout.element_of[c];
             let volume = volumes

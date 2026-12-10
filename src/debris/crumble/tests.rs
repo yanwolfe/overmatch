@@ -44,7 +44,7 @@ fn released_part() -> Part {
         .expect("the house has elements");
     let group = ChunkGroup::new(
         (0..structure.chunks.len())
-            .filter(|&c| layout.element_of[c] as usize == element && !structure.chunks[c].buried)
+            .filter(|&c| layout.element_of[c] as usize == element && !structure.buried(c))
             .collect(),
     );
     let mut state = breakage.live.state.clone();
@@ -57,8 +57,7 @@ fn released_part() -> Part {
     let low = group
         .iter()
         .map(|&c| {
-            layout.blocks[c]
-                .points
+            (structure.block(c, &layout.blocks).points)
                 .iter()
                 .map(|p| p.y)
                 .fold(f32::INFINITY, f32::min)
