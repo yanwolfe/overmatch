@@ -885,10 +885,10 @@ mod tests {
     /// back no hold: it cuts only a rise, never under what the point held entering it, and a
     /// rise past the hold does no more than is left; a biased solve cuts to the impulse that
     /// does what is left, under the hold included. The game's building model relies on the hold
-    /// (`breakage::bounded`): the relax solve is the substep's last, so a presser solved before
-    /// the point found its impulse against it. Fixture ([`solve`]): a point rising from 1 to
-    /// 3 N·s at 1.5 m/s before the solve (3.75 J) on budgets of 2 J (the cut above the hold),
-    /// 1 J (under it) and 10 J (no cut), and falling from 3 to 1 N·s at 0.5 m/s (1.75 J) on 1 J.
+    /// (`breakage::bounded`; its reason, the module doc's **Work**). Fixture ([`solve`]): a point
+    /// rising from 1 to 3 N·s at 1.5 m/s before the solve (3.75 J) on budgets of 2 J (the cut
+    /// above the hold), 1 J (under it) and 10 J (no cut), and falling from 3 to 1 N·s at 0.5 m/s
+    /// (1.75 J) on 1 J.
     /// Mutants: the flag ignored, either way; a rise in a relax solve left whole.
     #[test]
     fn a_relax_solve_takes_nothing_back() {

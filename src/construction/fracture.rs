@@ -371,8 +371,8 @@ pub(crate) enum Footing {
     /// No corner under.
     Clear,
     /// Corners under and over, a solid part over and a ground hold for it: on its site the chunk
-    /// is that part in every law, the site's [`FootedPart`] in this slot, and what is under makes
-    /// no body.
+    /// is that part as a body and in every law but the damage model's intake (`breakage`'s module
+    /// doc), the site's [`FootedPart`] in this slot, and what is under makes no body.
     Footed(u16),
     /// Ground: no corner over; or no solid part over; or a cut that spans no seam foot, its outline
     /// seen from above spanning no area or its area moments degenerate (`breakage::seam_foot`), a
@@ -455,8 +455,8 @@ impl<T> std::ops::Index<usize> for Rows<T> {
     }
 }
 
-/// A site's chunk rows: its kind's, shared by every site of the kind, with a footed chunk's part
-/// read in its place.
+/// A site's chunk rows: its kind's, shared as [`Rows`]' are, with a footed chunk's part read in
+/// its place.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Chunks {
     baked: Arc<[Chunk]>,
@@ -469,6 +469,11 @@ pub(crate) struct Chunks {
 impl Chunks {
     pub(crate) fn len(&self) -> usize {
         self.baked.len()
+    }
+
+    /// The kind's rows alone, every chunk whole as baked.
+    pub(crate) fn baked(&self) -> &[Chunk] {
+        &self.baked
     }
 
     pub(crate) fn iter(
@@ -513,8 +518,8 @@ impl Ground {
     }
 }
 
-/// A chunk table and its joint graph as one site holds it: its kind's rows, shared by every site of
-/// the kind, under the site's own ground ([`Ground`]), so a clone copies none of the kind's rows.
+/// A chunk table and its joint graph as one site holds it: its kind's rows ([`Rows`]) under the
+/// site's own ground ([`Ground`]), so a clone copies none of the kind's rows.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Structure {
     pub chunks: Chunks,
@@ -605,8 +610,11 @@ impl Structure {
     }
 
     /// Whether joint `j` lies under the cut: a baked joint between a footed chunk and a buried one,
-    /// soil on both sides. A site is born with it parted ([`State::new`]); every footed chunk has a
-    /// ground hold of its own, so nothing is loose by it.
+    /// soil on both sides. Every peer's site is born with it cracked and separated, which no law
+    /// reads and no entry records ([`Self::born_parted`]); every footed chunk has a ground hold of
+    /// its own, so nothing is loose by it. Any other joint of a footed chunk bears its whole baked
+    /// area, even where the ground crosses or covers its face: a stand-in, erring toward holding,
+    /// for a face clipped to the parts, which the game does not have (design residual 5).
     pub(crate) fn under_cut(&self, j: usize) -> bool {
         let joint = &self.joints[j];
         let Side::Chunk(b) = joint.b else {
@@ -618,10 +626,27 @@ impl Structure {
         )
     }
 
+    /// Per joint, whether its site is born with it parted ([`Self::under_cut`]).
+    pub(crate) fn born_parted(&self) -> Vec<bool> {
+        (0..self.joints.len()).map(|j| self.under_cut(j)).collect()
+    }
+
     /// The same rows where the soil holds whole the chunks `buried` marks ([`Ground::burying`]).
     #[cfg(test)]
-    pub(crate) fn burying(&self, buried: Vec<bool>) -> Self {
-        self.sited(Ground::burying(&buried))
+    pub(crate) fn burying(&self, buried: &[bool]) -> Self {
+        self.sited(Ground::burying(buried))
+    }
+
+    /// The chunks its site leaves clear, in chunk order.
+    #[cfg(test)]
+    pub(crate) fn clear(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.chunks.len()).filter(|&c| self.footing(c) == Footing::Clear)
+    }
+
+    /// The chunks its site foots on a seam foot, in chunk order.
+    #[cfg(test)]
+    pub(crate) fn seam_footed(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.chunks.len()).filter(|&c| self.foot(c).is_some())
     }
 
     /// A fixture's own rows to edit in place, copied first if another structure shares them.
@@ -1092,13 +1117,10 @@ impl State {
         &self.topology.incident[c]
     }
 
-    /// Every chunk standing with a full pool, every joint intact but those under the cut
-    /// ([`Structure::under_cut`]), born cracked and separated on every peer: no law reads them and
-    /// no entry records them.
+    /// Every chunk standing with a full pool, its joints as its site is born with them
+    /// ([`Structure::born_parted`]).
     pub fn new(structure: &Structure) -> Self {
-        let parted: Vec<bool> = (0..structure.joints.len())
-            .map(|j| structure.under_cut(j))
-            .collect();
+        let parted = structure.born_parted();
         Self {
             pool: structure.chunks.iter().map(full_pool).collect(),
             fate: vec![Fate::Standing; structure.chunks.len()],
@@ -2448,6 +2470,8 @@ mod tests {
                 "the parts over and under fill the block: {filled} of {volume} m³"
             );
             for &p in over.cut.iter().chain(&under.cut) {
+                // Resolution: a crossing interpolated in f32 between corners of a unit block lies
+                // a few roundings off the plane (ulp 1.2e-7 m at 1 m).
                 assert!(
                     depth(p).abs() <= 1e-5,
                     "the cut lies in the ground's plane: {p} lies {} m off it",
@@ -2455,17 +2479,11 @@ mod tests {
                 );
             }
         }
-        // Fixture: a reproducible stream (xorshift64*) of depths in [-1, 1] m.
-        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
-        let mut next = || {
-            state ^= state >> 12;
-            state ^= state << 25;
-            state ^= state >> 27;
-            (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1 << 23) as f32 - 1.0
-        };
+        // Fixture: a reproducible stream of depths in [-1, 1) m.
+        let mut stream = crate::tests::Xorshift(0x9E37_79B9_7F4A_7C15);
         for block in &blocks {
             for _ in 0..200 {
-                let depths: Vec<f32> = block.points.iter().map(|_| next()).collect();
+                let depths: Vec<f32> = block.points.iter().map(|_| stream.signed()).collect();
                 // No part when every corner is under.
                 if let Some(above) = block.above(&depths, line) {
                     for &p in &above.part.points {
@@ -2477,6 +2495,7 @@ mod tests {
                             ),
                             None => assert!(above.cut.contains(&p), "{p} is a cut point"),
                         }
+                        // Resolution: as the cut's, a kept point's f32 interpolation.
                         assert!(block.outside(p) <= 1e-5, "{p} lies off the block");
                     }
                 }

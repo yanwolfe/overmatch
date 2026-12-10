@@ -57,8 +57,7 @@ fn released_part() -> Part {
     let low = group
         .iter()
         .map(|&c| {
-            layout.blocks[c]
-                .points
+            (structure.block(c, &layout.blocks).points)
                 .iter()
                 .map(|p| p.y)
                 .fold(f32::INFINITY, f32::min)

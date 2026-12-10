@@ -383,8 +383,7 @@ struct BoundContacts<'w, 's> {
 }
 
 /// Resolution: owners' prefixes are tasks from this many; one owner has nothing to split. Not
-/// measured: a higher floor waits on the prefixes' wall time on a hosted step (backlog
-/// destruction-07).
+/// measured: a higher floor waits on the prefixes' wall time on a hosted step (#416).
 const PARALLEL_OWNERS: usize = 2;
 
 /// `work` on each of `owners`, in their order whichever of `pool`'s workers takes which. An
@@ -408,7 +407,7 @@ fn per_owner<T: Send, R: Send + 'static>(
 /// the whole stage's 2.83 to 2.92 CPU ms a tick in the hosted junction rubble before force-first
 /// pricing (`.agents/scratch/hosted-profile-32hz-2026-12-01.md`) over the local junction drive's
 /// mean of 307 units, so it overstates today's unit. 2 × 50 / 9.2 rounds up to 11. DERIVED,
-/// hosted not measured (backlog destruction-07).
+/// hosted not measured (#416).
 const PARALLEL_UNITS: usize = 11;
 
 /// `work` on each of `units`, from [`PARALLEL_UNITS`] units by as many of `pool`'s workers as it
@@ -513,7 +512,7 @@ impl BoundContacts<'_, '_> {
     /// touching pairs (`avian_ext::contact_reduction`). Serial: one walk of a few lookups a pair,
     /// over about 1,486 pairs a tick in the hosted junction rubble (6,850 active less 5,364 that
     /// do not touch, MEASURED, `.agents/scratch/hosted-profile-32hz-2026-12-01.md`); whether it
-    /// pays a region is not measured (backlog destruction-07).
+    /// pays a region is not measured (#416).
     fn gather(&self) -> Touched {
         let mut touches = Touched::new();
         for pair in self.contacts.iter_active_touching() {
@@ -536,8 +535,7 @@ impl Prefix<'_> {
     /// The owner's bodies' blocks are found here, serially: a body's units are its blocks'
     /// pushes, so they exist only once its blocks do. Finding them walks the body's touches and
     /// its pressed cells' faces ([`Standing::connected`]), where a unit walks a plug; whether the
-    /// prefix of an owner holding most of a tick's units needs splitting is not measured
-    /// (backlog destruction-07).
+    /// prefix of an owner holding most of a tick's units needs splitting is not measured (#416).
     fn run(&mut self, movers: &Movers, gravity: Vec3) {
         let (owner, to_owner, bodies) = self.pressed.take().expect("an owner's prefix runs once");
         let standing = standing(owner);

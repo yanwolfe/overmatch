@@ -61,19 +61,6 @@ fn through_rule_fns<C: Component<Mutability: MutWrite<C>> + Clone>(
     (data.len(), decoded)
 }
 
-/// A reproducible stream in `[−1, 1)` (xorshift64*), so a failure names the same sample every run.
-struct Samples(u64);
-
-impl Samples {
-    fn next(&mut self) -> f32 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        let bits = self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40;
-        bits as f32 / (1u64 << 23) as f32 - 1.0
-    }
-}
-
 /// The angle (rad) of the rotation between unit quaternions `a` and `b`, in f64 and stable at
 /// small angles: `4·asin(|a − b|/2)` with `b` taken into `a`'s hemisphere.
 fn angle_between(a: Quat, b: Quat) -> f64 {
@@ -123,13 +110,13 @@ fn rotation_samples() -> Vec<Quat> {
         let c = std::array::from_fn(|i| if signs >> i & 1 == 1 { -0.5 } else { 0.5 });
         out.push(Quat::from_array(c));
     }
-    let mut samples = Samples(0x9E37_79B9_7F4A_7C15);
+    let mut samples = crate::tests::Xorshift(0x9E37_79B9_7F4A_7C15);
     while out.len() < 200_000 {
         let c = [
-            samples.next(),
-            samples.next(),
-            samples.next(),
-            samples.next(),
+            samples.signed(),
+            samples.signed(),
+            samples.signed(),
+            samples.signed(),
         ];
         let q = Quat::from_array(c);
         if q.length_squared() > 1e-3 && q.length_squared() <= 1.0 {
@@ -137,7 +124,7 @@ fn rotation_samples() -> Vec<Quat> {
         }
     }
     for _ in 0..20_000 {
-        let c = std::array::from_fn(|_| 0.5 + 1e-3 * samples.next());
+        let c = std::array::from_fn(|_| 0.5 + 1e-3 * samples.signed());
         out.push(Quat::from_array(c).normalize());
     }
     out
@@ -186,9 +173,9 @@ fn position_samples() -> Vec<Vec3> {
             }
         }
     }
-    let mut samples = Samples(0xD1B5_4A32_D192_ED03);
+    let mut samples = crate::tests::Xorshift(0xD1B5_4A32_D192_ED03);
     for _ in 0..200_000 {
-        out.push(Vec3::new(samples.next(), samples.next(), samples.next()) * 1100.0);
+        out.push(Vec3::new(samples.signed(), samples.signed(), samples.signed()) * 1100.0);
     }
     out
 }
@@ -251,9 +238,9 @@ fn a_velocity_round_trips_within_half_a_step_or_clamps() {
             assert_eq!(len, 6);
             assert_eq!(back, expected, "{v:?} at {steps} steps");
         }
-        let mut samples = Samples(0x94D0_49BB_1331_11EB);
+        let mut samples = crate::tests::Xorshift(0x94D0_49BB_1331_11EB);
         for _ in 0..100_000 {
-            let v = Vec3::new(samples.next(), samples.next(), samples.next()) * top;
+            let v = Vec3::new(samples.signed(), samples.signed(), samples.signed()) * top;
             let (len, back) = round_trip(v, write, read);
             assert_eq!(len, 6);
             for axis in 0..3 {
@@ -297,11 +284,11 @@ fn a_belt_round_trips_within_half_a_step_modulo_its_wrap() {
         assert_eq!(back.sides.map(|side| side.speed), expected_speeds);
         assert_eq!(back.sides.map(|side| side.phase), [0.0, 0.0], "{drive:?}");
     }
-    let mut samples = Samples(0xBF58_476D_1CE4_E5B9);
+    let mut samples = crate::tests::Xorshift(0xBF58_476D_1CE4_E5B9);
     for _ in 0..100_000 {
-        let speed = samples.next() * top;
+        let speed = samples.signed() * top;
         // Up to ±50 km of travel: a long match's belt, far past one wrap, either direction.
-        let phase = f64::from(samples.next()) * 5.0e4;
+        let phase = f64::from(samples.signed()) * 5.0e4;
         let drive = belt((speed, phase), (-speed, phase + 0.5));
         let (len, back) = round_trip(drive, |d, m| write_track_drive(&d, m), read_track_drive);
         assert_eq!(len, 10);

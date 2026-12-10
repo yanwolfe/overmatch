@@ -10,8 +10,13 @@
 //!   wire.
 //! * **The ground a construction stands on** ([`Site`], at spawn, on every peer): a chunk is clear,
 //!   footed or buried by its corners ([`fracture::Footing`]). A footed chunk is its part over the
-//!   ground in every law and as a body, held by its baked anchors or else one seam foot over its
-//!   cut, which the record numbers by its chunk ([`RecordJoint`]).
+//!   ground as a body and in every law but the intake, held by its baked anchors or else one seam
+//!   foot over its cut, which the record numbers by its chunk ([`RecordJoint`]). The damage
+//!   model's intake reads whole blocks: where a field's ray stops and the face it meets
+//!   ([`first_chunk`]), the chords a round's line is shared by, [`nearest_chunk`], a blast's loads
+//!   ([`blast_loads`]) and the holes left ([`holes_of`]). The ground stops a round's line and a
+//!   field's ray, so they enter a chunk over it, where part and whole agree; a back face read past
+//!   the entry may lie under the ground.
 //! * **First touch swaps an element.** An element stays one collider until a deposit, a crack, a
 //!   fall or dust touches one of its chunks; from then on each of its standing chunks is a static
 //!   collider of its substance ([`ChunkCollider`]) and the element's own collider is gone. A
@@ -236,11 +241,17 @@ fn footed(
     let (volume, centroid) = above.part.moments();
     let mut faces = above.on_cut;
     for joint in joints {
+        // A face of the block with a corner over the ground line is a face of its part. A joint
+        // on no face of the part lies covered: an anchor's, or one to a neighbour, which bears
+        // whole as baked (`fracture::Structure::under_cut`).
         if let Some(f) = fracture::joint_face(&above.part, joint) {
             faces[f] = true;
         }
     }
     let contact = contact_collider(&above.part, &faces, centroid).ok_or(Whole::NoPart)?;
+    // Baked anchors hold as baked, seated on the foundation plane: a stand-in for a seat at the
+    // cut. The seat under the cut lengthens the lever, so the part gives earlier in overturning
+    // (design residual 6).
     let foot = if joints.iter().any(|joint| joint.b == Side::Ground) {
         None
     } else {
@@ -325,8 +336,8 @@ pub(crate) struct Layout {
 impl Layout {
     /// The layout of `asset`, its materials' values `law_materials` (per asset material, `None` for a
     /// substance that never breaks), its attachment kinds read in `attachments`. Refuses an asset
-    /// naming a kind the list does not hold, and one whose law chunks or joints overrun the wire's
-    /// 16-bit numbers.
+    /// naming a kind the list does not hold, and one whose record joints ([`RecordJoint`]) pass
+    /// the wire's 16-bit numbers.
     pub(crate) fn of(
         asset: &ConstructionAsset,
         law_materials: &[Option<Material>],
@@ -460,17 +471,19 @@ impl Layout {
         let wire = usize::from(u16::MAX);
         if layout.record_joints() > wire {
             return Err(format!(
-                "{} breakable chunks and {} joints, past the wire's {wire} together",
+                "{} joints and {} breakable chunks number {} record joints, past the wire's \
+                 {wire}: bake the construction in fewer cells",
+                layout.joints.len(),
                 layout.chunks.len(),
-                layout.joints.len()
+                layout.record_joints()
             ));
         }
         Ok(layout)
     }
 
     /// Certify authored hulls as convex colliders with finite positive mass and inertia, then
-    /// retain the structure all instances share, as baked: every chunk clear. No placement changes
-    /// its dimensions.
+    /// retain the structure all instances share, as baked ([`Structure::new`]). No placement
+    /// changes its dimensions.
     pub(crate) fn checked_structure(&self, asset: &ConstructionAsset) -> Result<Structure, String> {
         let elements = asset.elements.iter().enumerate().map(|(e, element)| {
             (
@@ -521,8 +534,8 @@ impl Layout {
         ))
     }
 
-    /// The authored structure as baked, every chunk clear ([`Self::checked_structure`]): what an
-    /// instrument reads of the rows where it places no site.
+    /// The authored structure as baked ([`Self::checked_structure`]): what an instrument reads of
+    /// the rows where it places no site.
     #[cfg(any(test, feature = "dev_ui"))]
     pub(crate) fn structure(&self, asset: &ConstructionAsset) -> Structure {
         self.checked_structure(asset)
@@ -914,8 +927,8 @@ impl Live {
         child
     }
 
-    /// Its fates, cracks and swaps as the record says them ([`Shape`]) on `layout`, its kind's: a
-    /// joint under the cut is its site's birth, which no entry records.
+    /// Its fates, cracks and swaps as the record says them ([`Shape`]) on `layout`, its kind's,
+    /// less its site's births ([`fracture::Structure::under_cut`]).
     pub(crate) fn shape(&self, layout: &Layout) -> Shape {
         let structure = &self.structure;
         let mut shape = Shape {
@@ -932,16 +945,15 @@ impl Live {
     }
 
     /// Its state as `shape` says it on `layout`, its kind's, `construction` its ordinal: the
-    /// record's fates, and a joint parted where the record parts it or its site was born with it
-    /// parted ([`fracture::Structure::under_cut`]).
+    /// record's fates, and its joints as its site is born with them
+    /// ([`fracture::Structure::born_parted`]), parted further where the record parts them.
     fn recorded(&self, layout: &Layout, shape: &Shape, construction: u16) -> State {
         let structure = &self.structure;
         let mut state = self.state.clone();
         state.fate.clone_from(&shape.fate);
-        for j in 0..structure.joints.len() {
-            state.cracked[j] = structure.under_cut(j);
-            state.separated[j] = structure.under_cut(j);
-        }
+        let born = structure.born_parted();
+        state.cracked.clone_from(&born);
+        state.separated = born;
         let parted = shape.cracked.iter().zip(&shape.separated);
         for ((&cracked, &separated), wire) in parted.zip((0..).map(RecordJoint)) {
             if !(cracked || separated) {
@@ -3423,6 +3435,7 @@ fn prepare_reconcile(
         } else if let Ok(&ChunkCollider(c)) = chunks.get(*child) {
             have_chunks.insert(usize::from(c), *child);
         }
+        // Its other child is its view (`super::view::View`), which no collider change touches.
     }
     let pose = (
         Position(transform.translation),

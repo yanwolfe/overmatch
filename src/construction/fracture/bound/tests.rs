@@ -6,6 +6,7 @@ use super::*;
 use crate::construction::ConstructionKind;
 use crate::construction::fracture::parts::Gravity;
 use crate::construction::tests::wall_construction;
+use crate::tests::Xorshift;
 
 /// Fixture: a construction standing intact under its own weight.
 struct Owner {
@@ -298,7 +299,7 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
     let buried: Vec<bool> = (wall.kind.structure.chunks.iter())
         .map(|chunk| chunk.centroid.x > 1.75)
         .collect();
-    let buried = wall.kind.structure.burying(buried);
+    let buried = wall.kind.structure.burying(&buried);
     let standing = Standing {
         structure: &buried,
         ..wall.standing()
@@ -314,20 +315,19 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
 
 /// Invariant: a level push on a cell the ground crosses, held by a seam foot
 /// (`fracture::Footing::Footed`), prices as the same cell clear on level ground with its foot in
-/// place of the joint its site parted under the cut, each as the joint facts hold it ([`Joints`],
-/// [`Built::sited`]); a push into the ground through it is shut. Relied on by
+/// place of the joint its site parted under the cut, each as the joint facts hold it
+/// ([`Built::sited`]); a push into the ground through it is shut. Relied on by
 /// `breakage::bounded`'s release of a footed cell. Mutants: the foot off the boundary (priced
 /// without it, and pushed into the ground); `Footed` read as `Buried` (no cell to press); a joint
-/// under the cut priced (dearer by it). Fixture: a two-course wall on level ground and on ground
-/// 0.3 m over its foot, which buries its lower course and foots its upper course on seam feet; no
-/// preload, so each joint holds by its bonds alone.
+/// under the cut priced (dearer by it). Fixture: a two-course wall on level ground and on the
+/// footed wall's site ([`crate::construction::tests::footed_wall`]); no preload, so each joint
+/// holds by its bonds alone. A joint of a footed cell to another footed cell bears whole as baked,
+/// wherever the ground crosses its face (`fracture::Structure::under_cut`, design residual 5).
 #[test]
 fn a_footed_cell_gives_at_its_foot() {
     use crate::construction::breakage::{Site, footings};
     use crate::construction::fracture::Footing;
-    let kind = crate::construction::tests::two_course_wall();
-    let grid = crate::construction::tests::planar_ground(0.0);
-    let pose = bevy::math::Isometry3d::from_translation(Vec3::new(0.0, -0.3, 0.0));
+    let (kind, grid, pose) = crate::construction::tests::footed_wall();
     let site = Site::Terrain(&grid, pose);
     let (ground, _) = footings(&kind.layout.blocks, &kind.structure, site);
     let (clear, footed) = (&*kind.structure, &kind.structure.sited(ground));
@@ -339,8 +339,8 @@ fn a_footed_cell_gives_at_its_foot() {
             })
             .count()
     };
-    let c = (0..footed.chunks.len())
-        .find(|&c| footed.foot(c).is_some() && between_footed(c) == 2)
+    let c = (footed.seam_footed())
+        .find(|&c| between_footed(c) == 2)
         .expect("the ground foots the upper course on seam feet, a footed cell each side");
     let work = vec![0.0; kind.structure.chunks.len()];
     let (clear_state, footed_state) = (State::new(clear), State::new(footed));
@@ -371,7 +371,7 @@ fn a_footed_cell_gives_at_its_foot() {
     // Each joint's hold as its facts give it: the slide runs along every face of the cell, so each
     // joint slides at its cohesion and takes its shear energy.
     let hold = |built: &Built, face: &Face| {
-        let bond = built.bond(face.joint);
+        let bond = &built.bonds[face.joint];
         let force = bond.strength[0].translation_resistance(bond.area, face.toward, THROUGH, 0.0);
         (
             force,
@@ -388,6 +388,7 @@ fn a_footed_cell_gives_at_its_foot() {
         .expect("a footed cell's foot is its last face");
     assert_eq!(Some(face.joint), footed.foot(c));
     let foot = hold(footed, face);
+    // Resolution: f64 sums of the same terms in another order.
     assert!(
         close(sited.force, level.force - bed.0 + foot.0, 1e-9)
             && close(sited.work, level.work - bed.1 + foot.1, 1e-9),
@@ -597,27 +598,6 @@ fn a_plugs_price_is_its_boundary_faces_strengths_and_energies() {
     );
 }
 
-/// Fixture: a reproducible stream (xorshift64*), so a failure names the same push every run.
-struct Stream(u64);
-
-impl Stream {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    /// In `[0, 1)`.
-    fn unit(&mut self) -> f64 {
-        (self.next() >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
-
 /// Fixture: the states pricing is compared on. The shipped house (irregular cells of brick and
 /// wood, mortared, nailed and resting joints) intact under its weight; the same with a quarter of
 /// its joints cracked, some separated, some cells fallen and work taken; the same with every joint
@@ -626,7 +606,7 @@ impl Stream {
 fn owners() -> Vec<Owner> {
     let house = crate::construction::tests::shipped_house;
     let mut worn = Owner::of(house());
-    let stream = &mut Stream(0x5EA4_0001);
+    let stream = &mut Xorshift(0x5EA4_0001);
     for j in 0..worn.state.cracked.len() {
         worn.state.cracked[j] = stream.unit() < 0.25;
         worn.state.separated[j] = stream.unit() < 0.05;
@@ -649,7 +629,7 @@ fn owners() -> Vec<Owner> {
 /// across the joints that press them together, each pushed along a random direction, the six
 /// axes and two of its cells' face normals into them, at random closing speeds and leans, some
 /// leaning none.
-fn presses(owner: &Owner, stream: &mut Stream, blocks: usize) -> Vec<(Vec<usize>, Push)> {
+fn presses(owner: &Owner, stream: &mut Xorshift, blocks: usize) -> Vec<(Vec<usize>, Push)> {
     let standing = owner.standing();
     let structure = &owner.kind.structure;
     let free = |c: usize| owner.state.standing(c) && !structure.buried(c);
@@ -772,7 +752,7 @@ fn dropping_a_dearer_way_early_changes_no_yield() {
     for (o, owner) in owners().iter().enumerate() {
         let standing = owner.standing();
         let (scratch, full) = (&mut Scratch::default(), &mut Scratch::default());
-        for (cells, push) in presses(owner, &mut Stream(0xB10C_0000 + o as u64), 300) {
+        for (cells, push) in presses(owner, &mut Xorshift(0xB10C_0000 + o as u64), 300) {
             let ways = in_full(&standing, &cells, push, full);
             let force = |way: &Yield| way.price.force;
             let least = first_least(&ways, force);

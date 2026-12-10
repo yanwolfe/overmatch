@@ -152,9 +152,11 @@ way open. The soil holds only what is in it. At spawn a site classes each chunk 
 corners against the ground line, the narrow phase's touching distance (`breakage::footings`):
 clear with no corner under the ground, buried with none over it, footed between. Buried matter
 is ground: never pressed, the end of a walk, fixed in the support solve, never in a group that
-leaves. A footed chunk is its part over the ground in every law and as a body; its baked anchors
-hold it, or else one seam foot of its material's seam over the cut, which the record numbers
-after the joints by its chunk; a baked joint between it and buried matter is born parted. What
+leaves. A footed chunk is its part over the ground as a body and in every law but the damage
+model's intake, which reads whole blocks where a round's line or a field's ray enters over the
+ground (`breakage`'s module doc); its baked anchors hold it, or else one seam foot of its
+material's seam over the cut, which the record numbers after the joints by its chunk; a baked
+joint between it and buried matter is born parted. What
 the soil grips is held without bound, a stand-in for the soil's strength, which the game does
 not have. A kind whose baked graph leaves a chunk loose on bare ground is refused at load.
 

@@ -199,7 +199,7 @@ impl Patch {
 /// a production graph cannot silently substitute a disk for a missing face.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Geometry {
-    /// The kind's baked joints', shared by every site of the kind, then the site's seam feet's.
+    /// Per joint ([`super::Rows`]): the kind's baked joints', then the site's seam feet's.
     Faces(super::Rows<Patch>),
     #[cfg(test)]
     CircularFixture,

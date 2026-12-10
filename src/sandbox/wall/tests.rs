@@ -211,7 +211,7 @@ fn the_shared_blast_path_reports_pressure_work_and_rear_scabs() {
             Vec::new(),
             crate::construction::fracture::bondsolve::Geometry::CircularFixture,
         )
-        .burying(vec![true]);
+        .burying(&[true]);
         let live = crate::construction::breakage::Live::from_structure(structure.clone(), 1);
         let mut wall = Wall {
             cut: Cut {
@@ -387,7 +387,7 @@ fn inspector_app(held: bool) -> (bevy::prelude::App, crate::ballistics::Delivere
         Vec::new(),
         crate::construction::fracture::bondsolve::Geometry::CircularFixture,
     )
-    .burying(vec![held]);
+    .burying(&[held]);
     let live = crate::construction::breakage::Live::from_structure(structure.clone(), 1);
     let energy = live.state.pool[0] * chunk.material.crush * 0.01;
     let reach = (block.max - block.min).length();

@@ -102,7 +102,7 @@ mod tests {
         let extra = body.live.structure.chunks.len() - 1;
         let mut buried: Vec<bool> = (0..=extra).map(|c| body.live.structure.buried(c)).collect();
         buried[extra] = true;
-        body.live.structure = std::sync::Arc::new(body.live.structure.burying(buried));
+        body.live.structure = std::sync::Arc::new(body.live.structure.burying(&buried));
         let selected = supports(&body);
         assert!(selected.contains(&extra));
         for anchor in &body.kind.asset.anchors {
@@ -118,5 +118,30 @@ mod tests {
                 "authored anchors also support the construction"
             );
         }
+    }
+
+    /// A seam foot holds its chunk to the ground: felling takes a seam-footed chunk for a support
+    /// while its foot holds, and not once its foot is separated, so a felled construction does not
+    /// stand on its feet. Fixture: the footed wall's first seam-footed cell
+    /// ([`crate::construction::tests::footed_wall`]). Mutants: the kind's joints read alone (the
+    /// foot is its site's); a separated foot still read as holding.
+    #[test]
+    fn a_seam_footed_chunk_supports_while_its_foot_holds() {
+        use crate::construction::breakage::Site;
+        let (kind, grid, pose) = crate::construction::tests::footed_wall();
+        let mut body = Breakage::sited(kind, 0, Site::Terrain(&grid, pose));
+        let c = (body.live.structure.seam_footed().next())
+            .expect("the slope foots the upper course on seam feet");
+        let foot = body
+            .live
+            .structure
+            .foot(c)
+            .expect("a seam-footed chunk has a foot");
+        assert!(supports(&body).contains(&c), "its foot holds chunk {c}");
+        body.live.state.separated[foot] = true;
+        assert!(
+            !supports(&body).contains(&c),
+            "chunk {c}'s separated foot holds nothing"
+        );
     }
 }

@@ -62,7 +62,7 @@ fn wall_and_box(mass: f32, at: Vec3, speed: f32) -> (App, Entity, Entity) {
 }
 
 /// Fixture: a bound on the points a box lays on the leaf, which [`rounding`] asserts
-/// (MEASURED: 4 on the steps read; backlog destruction-24).
+/// (MEASURED: 4 on the steps read; #412).
 const POINTS: usize = 16;
 
 fn substeps(app: &App) -> f64 {

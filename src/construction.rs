@@ -146,19 +146,8 @@ impl ConstructionKind {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let layout = breakage::Layout::of(&asset, &law_materials, attachments)?;
-        let baked = fracture::bound::Built::new(layout.checked_structure(&asset)?);
-        // Whatever a site foots ([`breakage::Site`]): the ground holds nothing here.
-        if let Some(group) = fracture::loose_groups(&baked, &fracture::State::new(&baked)).first() {
-            return Err(format!(
-                "chunk {} reaches no ground joint through `joints`: a site that bares it would \
-                 leave it loose; rebake so every chunk is joined to an anchor on the foundation \
-                 plane",
-                group[0]
-            ));
-        }
+        let (baked, structure, equilibrium) = Self::law_state(&layout, &asset)?;
         let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
-        let structure = Arc::new(breakage::on_level(&layout.blocks, &baked));
-        let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
         let kind = Self {
             hulls,
             dressing: view::Dressing::bare(&layout)?,
@@ -178,6 +167,35 @@ impl ConstructionKind {
             })
         })?;
         Ok(kind)
+    }
+
+    /// The law state of `layout`, `asset`'s: its structure as baked, the structure every level
+    /// site shares ([`breakage::on_level`]) and the equilibrium its weight finds there. Refuses a
+    /// chunk no ground joint holds through its joints.
+    pub(crate) fn law_state(
+        layout: &breakage::Layout,
+        asset: &ConstructionAsset,
+    ) -> Result<
+        (
+            fracture::bound::Built,
+            Arc<fracture::bound::Built>,
+            Arc<fracture::parts::Assessment>,
+        ),
+        String,
+    > {
+        let baked = fracture::bound::Built::new(layout.checked_structure(asset)?);
+        // Whatever a site foots ([`breakage::Site`]): the ground holds nothing here.
+        if let Some(group) = fracture::loose_groups(&baked, &fracture::State::new(&baked)).first() {
+            return Err(format!(
+                "chunk {} reaches no ground joint through `joints`: a site that bares it would \
+                 leave it loose; rebake so every chunk is joined to an anchor on the foundation \
+                 plane",
+                group[0]
+            ));
+        }
+        let structure = Arc::new(breakage::on_level(&layout.blocks, &baked));
+        let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
+        Ok((baked, structure, equilibrium))
     }
 
     /// The friction element `k`'s colliders carry, standing or loose: its substance's.
@@ -305,8 +323,8 @@ fn element_bundle(kind: &ConstructionKind, k: usize) -> impl Bundle {
 }
 
 /// Spawn one construction of `kind` at `pose`, the ground pose: the authored XZ, the grid's Y, the
-/// authored yaw, on `site`, the ground under that pose, which buries what it covers. A tilted
-/// instance is refused (ADR-0011):
+/// authored yaw, on `site`, the ground under that pose, which foots each chunk by its corners
+/// ([`breakage::footings`]). A tilted instance is refused (ADR-0011):
 /// a construction stands on its foundation plane. Returns the root; the body is whole without a view.
 /// The root carries `Visibility` because a view, where one draws, is its child and inherits
 /// visibility through it.
@@ -481,9 +499,22 @@ pub(crate) mod tests {
             ..crate::terrain_grid::FIXTURE_EXTENT
         };
         let side = 9_usize;
-        let node = |i: usize| -extent.half_extent() + extent.world_size_m * i as f32 / 8.0;
+        let node =
+            |i: usize| -extent.half_extent() + extent.world_size_m * i as f32 / (side - 1) as f32;
         let samples: Vec<f32> = (0..side * side).map(|k| rise * node(k % side)).collect();
         crate::terrain_grid::HeightGrid::new(samples.into(), side as u32, extent)
+    }
+
+    /// Fixture: [`two_course_wall`] 0.3 m down in ground rising 0.1 m a metre along x
+    /// ([`planar_ground`]), which buries its lower course and foots its upper course on seam feet
+    /// ([`fracture::Structure::seam_footed`]): the kind, the ground and the pose.
+    pub(crate) fn footed_wall() -> (
+        Arc<ConstructionKind>,
+        crate::terrain_grid::HeightGrid,
+        Isometry3d,
+    ) {
+        let pose = Isometry3d::from_translation(Vec3::new(0.0, -0.3, 0.0));
+        (two_course_wall(), planar_ground(0.1), pose)
     }
 
     /// [`column_construction`] with its base at height `base` in its frame, m.

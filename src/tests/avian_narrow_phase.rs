@@ -580,11 +580,8 @@ fn stationary_hook_rejection_is_reconsidered_on_the_next_step() {
     ))
     .init_asset::<Mesh>()
     .insert_resource(Gravity::ZERO)
-    // Recycling off, as the game composes physics: a recycled pair returns before its hook.
-    .insert_resource(NarrowPhaseConfig {
-        recycle_distance: 0.0,
-        ..default()
-    })
+    // The game's settings, recycling off: a recycled pair returns before its hook.
+    .insert_resource(crate::avian_ext::narrow_phase::config())
     .insert_resource(AdmitContact(false));
     crate::headless_test::start_fixed_clock(&mut app);
     crate::headless_test::finish_plugins(&mut app);

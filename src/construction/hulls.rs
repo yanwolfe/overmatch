@@ -98,7 +98,8 @@ impl Hulls {
         Ok(Self { contact, occupied })
     }
 
-    /// One more's: its contact hull and its occupied hull with their mass properties.
+    /// The next footed part's, in slot order: its contact hull and its occupied hull with their
+    /// mass properties.
     pub(crate) fn push(&mut self, contact: Collider, occupied: (Collider, MassProperties3d)) {
         self.contact.push(contact);
         self.occupied.push(occupied);

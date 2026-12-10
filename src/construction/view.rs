@@ -2704,9 +2704,7 @@ mod tests {
         use crate::construction::breakage::RecordJoint;
         let source = Breakage::new(shipped_house(), 3);
         let structure = &source.live.structure;
-        let fallen = (0..structure.chunks.len())
-            .find(|&c| structure.footing(c) == crate::construction::fracture::Footing::Clear)
-            .unwrap();
+        let fallen = structure.clear().next().expect("fixture: a clear chunk");
         let dusted = (0..structure.chunks.len())
             .find(|&c| structure.buried(c))
             .unwrap();

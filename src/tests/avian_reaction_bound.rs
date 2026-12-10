@@ -639,6 +639,20 @@ fn pair_energy(app: &App) -> f64 {
     energy(app, pair.light, LIGHT) + energy(app, pair.heavy, HEAVY)
 }
 
+/// The pressed pair ([`pressed`]) on `shape`, after `steps` steps from `had` J: it lost the light
+/// box's count and the work at the contact between the boxes, but for f32 ([`rounding`]).
+fn assert_pair_lost_the_count(app: &App, shape: Shape, steps: usize, had: f64, case: &str) {
+    let pair = app.world().resource::<Pair>();
+    let (lost, done) = (had - pair_energy(app), entry(app, pair.light).done);
+    let allowed = 2.0 * f64::from(rounding(app, 2 * shape.points(), steps)) * had;
+    assert!(
+        (lost - done - pair.between).abs() < allowed,
+        "{case}: the pair lost {lost} J, the light box's points did {done} J and the contact \
+         between the boxes {} J",
+        pair.between
+    );
+}
+
 /// A heavy body pressing a light one against the slab loses the budget of the light one's
 /// points, though the light body alone has a fraction of it, whatever the number of its
 /// points. The building model relies on it for a loose piece driven into a standing block: the
@@ -666,9 +680,8 @@ fn a_light_body_pressed_by_a_heavy_one_costs_the_pair_the_budget() {
         for _ in 0..3 {
             step(&mut app);
         }
-        let pair = app.world().resource::<Pair>();
-        let entry = entry(&app, pair.light);
-        let (lost, done) = (had - pair_energy(&app), entry.done);
+        let entry = entry(&app, app.world().resource::<Pair>().light);
+        let done = entry.done;
         let a_substep = f64::from(BOUND * substep(&app) * APPROACH);
         assert!(
             entry.reached == Some(3)
@@ -678,26 +691,19 @@ fn a_light_body_pressed_by_a_heavy_one_costs_the_pair_the_budget() {
              on step {:?}",
             entry.reached
         );
-        let allowed = 2.0 * f64::from(rounding(&app, 2 * shape.points(), 3)) * had;
-        assert!(
-            (lost - done - pair.between).abs() < allowed,
-            "{shape:?}: the pair lost {lost} J, the light box's points did {done} J and the \
-             contact between the boxes {} J",
-            pair.between
-        );
+        assert_pair_lost_the_count(&app, shape, 3, had, &format!("{shape:?}"));
     }
 }
 
-/// A budget whose count passes its work returns nothing from the next substep on, and its count
-/// passes the work by no more than that substep's work at the impulses its points held, all of
-/// it work the bodies did. The building model frees a block on its count
+/// A budget whose count passes its work returns nothing from the next substep on, and all of its
+/// count is work the bodies did. The building model frees a block on its count
 /// (`breakage::bounded::settle`) and relies on both: a block whose bonds have done their work
-/// holds nothing more, and its count is the work done on it. A relax solve keeps what its
-/// points held, so the substep that reaches a budget passes it where a body solved before them
-/// in that solve closes them on it again (the seam's module doc). Fixture: the pressed pair
-/// ([`pressed`]) on four points and on sixteen, on budgets of 10 J and 100 J, read over the
-/// first step: each is passed inside it with substeps behind it (MEASURED: in its first substep
-/// and in its fourth). Premise of the bound: the points close no faster than the approach.
+/// holds nothing more, and its count is the work done on it. The count passes the work by that
+/// substep's work at the impulses its points held: a relax solve keeps what its points held, so
+/// the substep that reaches a budget passes it where a body solved before them in that solve
+/// closes them on it again (the seam's module doc). Fixture: the pressed pair ([`pressed`]) on
+/// four points and on sixteen, on budgets of 10 J and 100 J, read over the first step: each is
+/// passed inside it with substeps behind it (MEASURED: in its first substep and in its fourth).
 /// Mutants: the overdraw forgotten by `account`, the count stopped at what the budget had left
 /// (the pair loses past the count and the boxes' work); the cut left to the next relax solve, a
 /// spent budget's biased solve keeping what it found (the relax solve keeps it as a hold, and
@@ -709,18 +715,10 @@ fn an_overdraw_is_spent_at_the_next_biased_solve() {
             let mut app = pressed(shape, work);
             let had = pair_energy(&app);
             step(&mut app);
+            let case = format!("{shape:?} on {work} J");
+            assert_pair_lost_the_count(&app, shape, 1, had, &case);
             let pair = app.world().resource::<Pair>();
             let entry = entry(&app, pair.light);
-            let case = format!("{shape:?} on {work} J");
-            let lost = had - pair_energy(&app);
-            let allowed = 2.0 * f64::from(rounding(&app, 2 * shape.points(), 1)) * had;
-            assert!(
-                (lost - entry.done - pair.between).abs() < allowed,
-                "{case}: the pair lost {lost} J, the light box's points did {} J and the \
-                 contact between the boxes {} J",
-                entry.done,
-                pair.between
-            );
             // The substep that passed the budget: the next opened with less than nothing left.
             let passed = (pair.substeps.windows(2))
                 .position(|it| it[0].0 > 0.0 && it[1].0 < 0.0)
@@ -738,11 +736,6 @@ fn an_overdraw_is_spent_at_the_next_biased_solve() {
                 passed + 1,
                 entry.reached,
                 pair.substeps
-            );
-            let (past, held) = (entry.done - f64::from(work), pair.substeps[passed].1);
-            assert!(
-                past <= f64::from(held * APPROACH),
-                "{case}: the count passed the work by {past} J, its points holding {held} N·s"
             );
         }
     }

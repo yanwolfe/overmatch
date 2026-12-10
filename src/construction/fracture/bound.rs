@@ -11,7 +11,7 @@
 use bevy::math::DVec3;
 
 use super::bondsolve::{JointStrength, joint_normal, pair_friction};
-use super::{Block, Joint, Side, State, Structure};
+use super::{Block, Joint, Rows, Side, State, Structure};
 
 /// A neighbour is behind a cell along a push when the push closes their joint more than it
 /// slides along it. DERIVED: cos 45°, where the two modes of one rigid translation are equal.
@@ -75,95 +75,76 @@ fn bond(structure: &Structure, j: usize) -> Bond {
     }
 }
 
-/// What the law reads of a kind's baked joints, which neither state nor site changes: a baked
-/// joint's chunks keep their side of its plane on a site, a footed chunk's part lying inside its
-/// whole chunk.
-struct Joints {
-    /// Per chunk, where its faces start in `faces`; their count last.
-    first: Vec<usize>,
-    /// Each chunk's baked joints as it meets them, in its incident joints' order.
-    faces: Vec<Face>,
-    /// Per baked joint.
-    bonds: Vec<Bond>,
+/// A structure with its joints' facts, which only [`Built::new`] and [`Built::sited`] derive: the
+/// table a pricing reads is its structure's. A baked joint's facts are its kind's, which neither
+/// state nor site changes: its chunks keep their side of its plane on a site, a footed chunk's part
+/// lying inside its whole chunk.
+pub(crate) struct Built {
+    structure: Structure,
+    /// Per chunk, where its baked joints' faces start in `faces`; their count last.
+    first: std::sync::Arc<[usize]>,
+    /// Each chunk's baked joints as it meets them, in its incident joints' order, then each seam
+    /// foot's, the last of its chunk's faces.
+    faces: Rows<Face>,
+    /// Per joint, what it holds by.
+    bonds: Rows<Bond>,
 }
 
-impl Joints {
-    fn of(structure: &Structure) -> Self {
+impl Built {
+    pub(crate) fn new(structure: Structure) -> Self {
         let baked = structure.joints.baked();
         let mut first = Vec::with_capacity(structure.chunks.len() + 1);
         let mut faces = Vec::with_capacity(2 * baked.len());
         let incident = super::incident(structure.chunks.len(), baked.iter());
         for (c, incident) in incident.iter().enumerate() {
             first.push(faces.len());
-            faces.extend(incident.iter().map(|&j| face(structure, j, c)));
+            faces.extend(incident.iter().map(|&j| face(&structure, j, c)));
         }
         first.push(faces.len());
-        Self {
-            first,
-            faces,
-            bonds: (0..baked.len()).map(|j| bond(structure, j)).collect(),
-        }
-    }
-}
-
-/// A structure with its joints' facts, which only [`Built::new`] and [`Built::sited`] derive: the
-/// table a pricing reads is its structure's. Faces are numbered the kind's first, then each seam
-/// foot's, the last of its chunk's.
-pub(crate) struct Built {
-    structure: Structure,
-    facts: std::sync::Arc<Joints>,
-    /// Per seam foot: its face as its chunk meets it, and its bond.
-    feet: Vec<(Face, Bond)>,
-}
-
-impl Built {
-    pub(crate) fn new(structure: Structure) -> Self {
-        Self {
-            facts: std::sync::Arc::new(Joints::of(&structure)),
-            feet: feet_of(&structure),
-            structure,
-        }
+        let bonds: Vec<Bond> = (0..baked.len()).map(|j| bond(&structure, j)).collect();
+        Self::with_feet(structure, first.into(), &faces.into(), &bonds.into())
     }
 
     /// The same kind on a site whose ground makes `ground` of it ([`Structure::sited`]): the
     /// kind's rows and their facts are shared, the seam feet's facts the site's.
     pub(crate) fn sited(&self, ground: super::Ground) -> Self {
         let structure = self.structure.sited(ground);
+        Self::with_feet(structure, self.first.clone(), &self.faces, &self.bonds)
+    }
+
+    /// `structure` with its kind's facts, `first`, `faces` and `bonds`, and its seam feet's own.
+    fn with_feet(
+        structure: Structure,
+        first: std::sync::Arc<[usize]>,
+        faces: &Rows<Face>,
+        bonds: &Rows<Bond>,
+    ) -> Self {
+        let feet = structure.joints.baked().len()..structure.joints.len();
         Self {
-            feet: feet_of(&structure),
-            facts: self.facts.clone(),
+            faces: faces.with_own(
+                (feet.clone())
+                    .map(|j| face(&structure, j, structure.joints[j].a))
+                    .collect(),
+            ),
+            bonds: bonds.with_own(feet.map(|j| bond(&structure, j)).collect()),
+            first,
             structure,
         }
     }
 
     /// The faces of chunk `c`, each with its number.
     fn faces(&self, c: usize) -> impl Iterator<Item = (usize, &Face)> {
-        let facts = &*self.facts;
-        let baked = &facts.faces[facts.first[c]..facts.first[c + 1]];
+        let baked = &self.faces.baked()[self.first[c]..self.first[c + 1]];
         let foot = self.structure.foot(c).map(|j| {
-            let k = j - facts.bonds.len();
-            (facts.faces.len() + k, &self.feet[k].0)
+            let f = self.faces.baked().len() + j - self.bonds.baked().len();
+            (f, &self.faces[f])
         });
-        (facts.first[c]..).zip(baked).chain(foot)
-    }
-
-    fn face(&self, f: usize) -> &Face {
-        match f.checked_sub(self.facts.faces.len()) {
-            Some(k) => &self.feet[k].0,
-            None => &self.facts.faces[f],
-        }
-    }
-
-    fn bond(&self, j: usize) -> &Bond {
-        match j.checked_sub(self.facts.bonds.len()) {
-            Some(k) => &self.feet[k].1,
-            None => &self.facts.bonds[j],
-        }
+        (self.first[c]..).zip(baked).chain(foot)
     }
 
     /// The number the record gives law joint `j` (`breakage::RecordJoint`).
     pub(crate) fn wire(&self, j: usize) -> u16 {
-        let baked = self.facts.bonds.len();
+        let baked = self.bonds.baked().len();
         let wire = match j.checked_sub(baked) {
             Some(k) => baked + self.structure.joints.own()[k].a,
             None => j,
@@ -173,22 +154,9 @@ impl Built {
 
     /// The same rows where the soil holds whole the chunks `buried` marks ([`Structure::burying`]).
     #[cfg(test)]
-    pub(crate) fn burying(&self, buried: Vec<bool>) -> Self {
-        self.sited(super::Ground::burying(&buried))
+    pub(crate) fn burying(&self, buried: &[bool]) -> Self {
+        self.sited(super::Ground::burying(buried))
     }
-}
-
-/// The facts of `structure`'s seam feet, in its joint order.
-fn feet_of(structure: &Structure) -> Vec<(Face, Bond)> {
-    let baked = structure.joints.baked().len();
-    (baked..structure.joints.len())
-        .map(|j| {
-            (
-                face(structure, j, structure.joints[j].a),
-                bond(structure, j),
-            )
-        })
-        .collect()
 }
 
 impl std::ops::Deref for Built {
@@ -217,7 +185,7 @@ impl std::fmt::Debug for Built {
 struct Plug {
     /// Ordered once walked ([`Standing::parting`]).
     cells: Vec<usize>,
-    /// Its boundary: indices into its structure's faces ([`Joints`]), in the order its force
+    /// Its boundary: indices into its structure's faces ([`Built`]), in the order its force
     /// summed them.
     faces: Vec<usize>,
     /// The way it leaves: unit once walked, zero before.
@@ -537,7 +505,7 @@ impl Standing<'_> {
                     friction,
                     ref strength,
                     ..
-                } = *self.structure.bond(j);
+                } = self.structure.bonds[j];
                 if push.is_some_and(|push| -normal.dot(push) > BEHIND) {
                     closed += area;
                     rough += area * friction;
@@ -598,14 +566,14 @@ impl Standing<'_> {
         let depth = far - near;
         let mut work = 0.0;
         for &f in &plug.faces {
-            let face = self.structure.face(f);
+            let face = &self.structure.faces[f];
             let (j, normal) = (face.joint, face.toward);
             let Bond {
                 area,
                 friction,
                 energy,
                 ..
-            } = *self.structure.bond(j);
+            } = self.structure.bonds[j];
             let opening = normal.dot(slide).max(0.0);
             let sliding = normal.cross(slide).length();
             if let Some([fracture, shear]) = energy.filter(|_| !self.state.cracked[j]) {

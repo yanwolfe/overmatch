@@ -5,8 +5,9 @@ cells come free and how the freed blocks first move, built to
 `wall-release-build-design-2026-12-10.md` (main at `26963eb80`; its section numbers). Labels:
 MEASURED (this lane's runs: perf build, 32 Hz, `house_0026` rammed by the six starts of
 `wall-ram-spring-2026-12-09/`, one run a start and arm), DERIVED (inputs named), READ (code or a
-file). Files, `wall-release-build-2026-12-10/`: the ported probe (`wall_ram_probe.<arm>.rs`,
-`hooks.txt`), runners, readers, tables. Probe branches deleted.
+file). Files, `wall-release-build-2026-12-10/`: the ported probe (`wall_ram_probe.rs`, stock's
+arm by `wall_ram_probe.stock.patch`, `hooks.txt`), runners, readers, tables. Probe branches
+deleted.
 
 ## Verdict
 
@@ -167,3 +168,32 @@ missing material fact) and -22 (waits on it); sim-step-04 (a test the lane does 
 cut destruction-26's clause. Logged and left: `bounded.rs` cites backlog destruction-07 four times
 and `bounded/tests.rs` destruction-24, rows gone from the backlog (destruction-07 to issue I8 of
 `track-contact-build-design-2026-12-04.md`), in items the lane does not edit.
+
+## The lens fixes
+
+The review's blocking items are `22dff269f`; its ratchet is the commit adding this section.
+
+- E1: `Entry::admitted` reads each ordinal's site and refuses a seam foot it did not build
+  (`EntryError::NoSeamFoot`, naming construction and chunk); the receipt test holds the case.
+- E2: one outline integral, `bondsolve::polygon`, for `Patch::face` and `seam_foot`; a cut that
+  spans no foot is reachable, so it is a named outcome, `Whole::NoFoot`, held whole by the soil.
+- R1: `RecordJoint` numbers the record; `Layout` owns its count and decode, `Built::wire` its one
+  encode (a `u16` that `breakage` wraps). `WIRE_TYPES_HASH` re-pinned; `PROTOCOL_REV` stays 110.
+- T1: the replica test drives the shipped record path. Each mutant, run once, now fails it
+  (MEASURED): copying the record's vectors reads the births as intact; swapping law and wire
+  indices in `Live::shape` parts a foot the replica's site did not build, which panics.
+- B2 to B5 as decided. Census after E2 (MEASURED, 717 placements): every row byte-identical at
+  0.21, 0.5 and 0.8 m, none `NoPart` or `NoFoot`. No footing changed; the readings stand.
+
+The ratchet follows the file, but for these decisions:
+
+- N3: a joint between chunks, not under the cut, on no face of the part is common (1,991, 864 and
+  427 at the three bakes), and none has a face corner over the ground line: the highest lies
+  0.03997 m over the line's under edge, short of its 0.04 m (MEASURED). Its face lies covered, so
+  the skip names a legitimate absence: the bond bears whole as baked, residual 5's stand-in.
+- Base-truths 5: the ram share reads each chunk whole as baked (`Chunks::baked`), the design's
+  one definition for stock and build, which the footing had moved unseen; a test holds it.
+- The energy identity is one helper, not a case table: its two tests assert different laws.
+- `Over` became `footed` with E2. The footed test's step: the deposit's update parts the piece
+  after the physics step, so the next update is its first.
+- N5 keeps the bound, 65,535 record joints. The stale backlog cites now name #416 and #412.

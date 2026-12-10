@@ -126,9 +126,7 @@ fn topology(world: &mut World) -> Vec<Entry> {
         .iter(world)
     {
         let structure = &breakage.live.structure;
-        let chunk = (0..structure.chunks.len())
-            .find(|&c| structure.footing(c) == crate::construction::fracture::Footing::Clear)
-            .unwrap();
+        let chunk = structure.clear().next().expect("fixture: a clear chunk");
         entries.extend(
             structure
                 .joints

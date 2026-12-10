@@ -7,8 +7,9 @@
 //! it (its fate there is standing) with its displacement within the recipe's `in_place_m`, one
 //! `Unit` for every chunk whose note says why that scale. A standing chunk and a roof resting on
 //! its walls count, a heap does not. The share counts volume built above grade ([`GRADE_M`], the
-//! centroid's height); chunks built below it are counted apart. The volume-weighted displacement of
-//! what a body still carries above grade is read beside it, for a reader judging the limit.
+//! centroid's height), each chunk whole as baked, so the ground a site stands on moves no matter
+//! across grade; chunks built below it are counted apart. The volume-weighted displacement of what
+//! a body still carries above grade is read beside it, for a reader judging the limit.
 //!
 //! PANEL. The construction component the approaching tank meets first: the element that a ray
 //! along the recipe's heading from any point of the tank's collision construction enters first.
@@ -143,7 +144,7 @@ pub(super) fn read<'a>(
     (root, built): (&Breakage, Transform),
     pieces: impl Iterator<Item = (&'a Piece, &'a Breakage, Transform, f32)>,
 ) -> Reading {
-    let chunks = &root.live.structure.chunks;
+    let chunks = root.live.structure.chunks.baked();
     let mut carried: Vec<Option<Transform>> = (root.live.state.fate.iter())
         .map(|fate| (*fate == Fate::Standing).then_some(built))
         .collect();
@@ -305,5 +306,36 @@ pub(super) mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// ONE GRADE ON EVERY SITE: the share reads each chunk whole as baked, so the ground under a
+    /// site moves no matter across grade and every pass's share means the same, whatever its
+    /// ground. The ram investigation compares passes by it. Fixture: the column 1.6 m down on level
+    /// ground, which foots its middle cube: its centroid under grade, its part over it. A mutant
+    /// reading the site's rows counts that part above grade.
+    #[test]
+    fn the_share_reads_each_chunk_whole_as_baked() {
+        let kind = column_construction_from(-1.6);
+        let (panel, _) = Panel::met(&kind, [Vec3::new(-5.0, 1.0, 0.0)], Vec3::X)
+            .expect("the column faces the ray");
+        let root = Breakage::new(kind, 3);
+        assert!(
+            matches!(
+                root.live.structure.footing(1),
+                crate::construction::fracture::Footing::Footed(_)
+            ),
+            "fixture: the ground crosses the middle cube"
+        );
+        let reading = read(
+            &panel,
+            0.5,
+            (&root, Transform::IDENTITY),
+            std::iter::empty(),
+        );
+        assert_eq!(
+            (reading.above_grade_m3, reading.below_grade_chunks),
+            (1.0, 2),
+            "the top cube alone is built above grade"
+        );
     }
 }
