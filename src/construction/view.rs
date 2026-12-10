@@ -2703,8 +2703,16 @@ mod tests {
     fn each_card_is_drawn_once_by_the_matter_holding_its_base() {
         let source = Breakage::new(shipped_house(), 3);
         let structure = &source.live.structure;
-        let fallen = structure.chunks.iter().position(|c| !c.buried).unwrap();
-        let dusted = structure.chunks.iter().position(|c| c.buried).unwrap();
+        let fallen = structure
+            .burial()
+            .iter()
+            .position(|&buried| !buried)
+            .unwrap();
+        let dusted = structure
+            .burial()
+            .iter()
+            .position(|&buried| buried)
+            .unwrap();
         let causes = structure
             .joints
             .iter()

@@ -335,26 +335,28 @@ impl Layout {
                 ));
             }
         }
-        Ok(Structure {
-            geometry: fracture::bondsolve::Geometry::Faces(self.patches.clone()),
-            part_of: self.element_of.iter().map(|&e| usize::from(e)).collect(),
-            chunks: self
-                .chunks
-                .iter()
-                .zip(&self.materials)
-                .map(|(&c, &material)| {
-                    let chunk = &asset.chunks[c as usize];
-                    Chunk {
-                        volume: chunk.volume_m3,
-                        centroid: Vec3::from_array(chunk.centroid),
-                        mass: chunk.mass_kg,
-                        material,
-                        buried: Site::Level.covers(Vec3::from_array(chunk.centroid)),
-                    }
-                })
-                .collect(),
-            joints: self.joints.clone(),
-        })
+        let chunks: Vec<Chunk> = (self.chunks.iter())
+            .zip(&self.materials)
+            .map(|(&c, &material)| {
+                let chunk = &asset.chunks[c as usize];
+                Chunk {
+                    volume: chunk.volume_m3,
+                    centroid: Vec3::from_array(chunk.centroid),
+                    mass: chunk.mass_kg,
+                    material,
+                }
+            })
+            .collect();
+        let level = (chunks.iter())
+            .map(|chunk| Site::Level.covers(chunk.centroid))
+            .collect();
+        let structure = Structure::new(
+            chunks,
+            self.element_of.iter().map(|&e| usize::from(e)).collect(),
+            self.joints.clone(),
+            fracture::bondsolve::Geometry::Faces(self.patches.clone().into()),
+        );
+        Ok(structure.sited(level))
     }
 
     /// Instruments use the same authored structure as gameplay.
@@ -600,20 +602,18 @@ impl Live {
     }
 
     /// `kind` standing on `site`. A site that buries what level ground does shares the kind's
-    /// structure and equilibrium; any other holds its own.
+    /// structure and equilibrium; any other shares its rows and holds its own burial and
+    /// equilibrium.
     fn sited(kind: &ConstructionKind, site: Site) -> Self {
         let buried: Vec<bool> = (kind.structure.chunks.iter())
             .map(|chunk| site.covers(chunk.centroid))
             .collect();
-        let shared = (kind.structure.chunks.iter())
-            .zip(&buried)
-            .all(|(chunk, &buried)| chunk.buried == buried);
-        if shared {
+        if kind.structure.burial() == buried {
             let mut live = Self::from_shared(kind.structure.clone(), kind.layout.elements.len());
             live.assessment = Assessed::new(kind.equilibrium.clone());
             return live;
         }
-        let structure = Arc::new(kind.structure.buried(&buried));
+        let structure = Arc::new(kind.structure.sited(buried));
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
         let mut live = Self::from_shared(structure, kind.layout.elements.len());
         live.assessment = Assessed::new(equilibrium);
@@ -653,11 +653,11 @@ impl Live {
             let anchor = (self.state.incident(c).iter())
                 .find(|&&j| self.structure.joints[j].b == Side::Ground && !self.state.separated[j]);
             assert!(
-                !self.structure.chunks[c].buried && anchor.is_none(),
+                !self.structure.buried(c) && anchor.is_none(),
                 "chunk {c} leaves held by the ground (buried: {}, closed anchor: {anchor:?}): the \
                  laws free no buried chunk, and the support check and the contact cut separate \
                  every ground joint of what they free",
-                self.structure.chunks[c].buried
+                self.structure.buried(c)
             );
         }
         let mut child = Self {

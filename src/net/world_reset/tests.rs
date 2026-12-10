@@ -124,7 +124,11 @@ fn topology(world: &mut World) -> Vec<Entry> {
         .iter(world)
     {
         let structure = &breakage.live.structure;
-        let chunk = structure.chunks.iter().position(|c| !c.buried).unwrap();
+        let chunk = structure
+            .burial()
+            .iter()
+            .position(|&buried| !buried)
+            .unwrap();
         entries.extend(
             structure
                 .joints

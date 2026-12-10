@@ -44,7 +44,7 @@ fn released_part() -> Part {
         .expect("the house has elements");
     let group = ChunkGroup::new(
         (0..structure.chunks.len())
-            .filter(|&c| layout.element_of[c] as usize == element && !structure.chunks[c].buried)
+            .filter(|&c| layout.element_of[c] as usize == element && !structure.buried(c))
             .collect(),
     );
     let mut state = breakage.live.state.clone();

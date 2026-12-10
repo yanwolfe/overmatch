@@ -31,7 +31,7 @@ fn seam(tensile: f32, cohesion: f32) -> Seam {
 }
 
 /// A fixture cube chunk of side `side` m centred at `centre`.
-fn cube(centre: Vec3, side: f32, buried: bool) -> Chunk {
+fn cube(centre: Vec3, side: f32) -> Chunk {
     let material = brick();
     let volume = side * side * side;
     Chunk {
@@ -39,7 +39,6 @@ fn cube(centre: Vec3, side: f32, buried: bool) -> Chunk {
         centroid: centre,
         mass: material.density * volume,
         material,
-        buried,
     }
 }
 
@@ -54,13 +53,14 @@ fn joint(a: usize, b: Side, centroid: Vec3, normal: Vec3, area: f32, bond: Bond)
     }
 }
 
+/// The fixture's rows with nothing buried; a fixture the soil holds sites it ([`Structure::sited`]).
 fn structure(chunks: Vec<Chunk>, part_of: Vec<usize>, joints: Vec<Joint>) -> Structure {
-    Structure {
+    Structure::new(
         chunks,
         part_of,
         joints,
-        geometry: bondsolve::Geometry::CircularFixture,
-    }
+        bondsolve::Geometry::CircularFixture,
+    )
 }
 
 fn press(chunk: usize, at: Vec3, force: Vec3) -> Load {
@@ -136,9 +136,9 @@ fn a_lintel_on_two_piers_shares_its_load() {
     let (s, side, area) = (1.0_f32, 0.4_f32, 0.04_f32);
     let bond = Bond::Bonded(seam(1e9, 1e9));
     let chunks = vec![
-        cube(Vec3::new(-s, -side / 2.0, 0.0), side, true),
-        cube(Vec3::new(s, -side / 2.0, 0.0), side, true),
-        cube(Vec3::new(0.0, side / 2.0, 0.0), side, false),
+        cube(Vec3::new(-s, -side / 2.0, 0.0), side),
+        cube(Vec3::new(s, -side / 2.0, 0.0), side),
+        cube(Vec3::new(0.0, side / 2.0, 0.0), side),
     ];
     let joints = vec![
         joint(
@@ -158,7 +158,7 @@ fn a_lintel_on_two_piers_shares_its_load() {
             bond,
         ),
     ];
-    let structure = structure(chunks, vec![0, 1, 2], joints);
+    let structure = structure(chunks, vec![0, 1, 2], joints).sited(vec![true, true, false]);
     let weight = f64::from(structure.chunks[2].mass) * g();
     let (load, at) = (2000.0_f64, 0.5_f64);
     let mut state = State::new(&structure);
@@ -207,8 +207,8 @@ fn tick(
 fn a_cantilever_carries_its_load_and_falls_past_its_navier_limit() {
     let (side, area, tensile) = (0.4_f32, 0.04_f32, 1.0e6_f32);
     let chunks = vec![
-        cube(Vec3::new(-side / 2.0, 0.0, 0.0), side, true),
-        cube(Vec3::new(side / 2.0, 0.0, 0.0), side, false),
+        cube(Vec3::new(-side / 2.0, 0.0, 0.0), side),
+        cube(Vec3::new(side / 2.0, 0.0, 0.0), side),
     ];
     let joints = vec![joint(
         1,
@@ -218,7 +218,7 @@ fn a_cantilever_carries_its_load_and_falls_past_its_navier_limit() {
         area,
         Bond::Bonded(seam(tensile, 1e9)),
     )];
-    let structure = structure(chunks, vec![0, 1], joints);
+    let structure = structure(chunks, vec![0, 1], joints).sited(vec![true, false]);
     let weight = f64::from(structure.chunks[1].mass) * g();
     let (d, lever) = (f64::from(side) / 2.0, f64::from(side));
     let radius = (f64::from(area) / std::f64::consts::PI).sqrt();
@@ -262,8 +262,8 @@ fn damage_inside_a_part_lowers_its_base_capacity_through_the_joints_left() {
     let (s, side, area, tensile) = (0.2_f32, 0.4_f32, 0.04_f32, 1.0e5_f32);
     let bond = Bond::Bonded(seam(tensile, 1e9));
     let chunks = vec![
-        cube(Vec3::new(-s, side / 2.0, 0.0), side, false),
-        cube(Vec3::new(s, side / 2.0, 0.0), side, false),
+        cube(Vec3::new(-s, side / 2.0, 0.0), side),
+        cube(Vec3::new(s, side / 2.0, 0.0), side),
     ];
     let joints = vec![
         joint(
@@ -324,8 +324,8 @@ fn a_wall_part_is_pushed_over_at_its_base_capacity() {
     let (s, side, area, tensile) = (0.2_f32, 0.4_f32, 0.04_f32, 1.0e5_f32);
     let bond = Bond::Bonded(seam(tensile, 1e9));
     let chunks = vec![
-        cube(Vec3::new(-s, side / 2.0, 0.0), side, false),
-        cube(Vec3::new(s, side / 2.0, 0.0), side, false),
+        cube(Vec3::new(-s, side / 2.0, 0.0), side),
+        cube(Vec3::new(s, side / 2.0, 0.0), side),
     ];
     let joints = vec![
         joint(
@@ -404,9 +404,9 @@ fn a_wall_part_is_pushed_over_at_its_base_capacity() {
 fn a_part_resting_on_two_others_bears_and_slips_at_friction() {
     let (s, side, area) = (1.0_f32, 0.4_f32, 0.04_f32);
     let chunks = vec![
-        cube(Vec3::new(-s, -side / 2.0, 0.0), side, true),
-        cube(Vec3::new(s, -side / 2.0, 0.0), side, true),
-        cube(Vec3::new(0.0, side / 2.0, 0.0), side, false),
+        cube(Vec3::new(-s, -side / 2.0, 0.0), side),
+        cube(Vec3::new(s, -side / 2.0, 0.0), side),
+        cube(Vec3::new(0.0, side / 2.0, 0.0), side),
     ];
     let joints = vec![
         joint(
@@ -426,7 +426,7 @@ fn a_part_resting_on_two_others_bears_and_slips_at_friction() {
             Bond::Resting,
         ),
     ];
-    let structure = structure(chunks, vec![0, 1, 2], joints);
+    let structure = structure(chunks, vec![0, 1, 2], joints).sited(vec![true, true, false]);
     let weight = f64::from(structure.chunks[2].mass) * g();
     let mu = bondsolve::pair_friction(&structure, &structure.joints[0]);
     let push = |factor: f64| press(2, Vec3::ZERO, Vec3::X * (factor * mu * weight) as f32);
@@ -474,10 +474,7 @@ fn a_slipping_rest_carries_friction_and_hands_the_excess_to_its_fixing() {
         let u = Vec3::new(theta.cos() as f32, theta.sin() as f32, 0.0);
         let centre = n * side / 2.0;
         structure(
-            vec![
-                cube(centre, side, false),
-                cube(centre + u * side, side, true),
-            ],
+            vec![cube(centre, side), cube(centre + u * side, side)],
             vec![0, 1],
             vec![
                 joint(0, Side::Ground, Vec3::ZERO, n, rest_area, Bond::Resting),
@@ -491,6 +488,7 @@ fn a_slipping_rest_carries_friction_and_hands_the_excess_to_its_fixing() {
                 ),
             ],
         )
+        .sited(vec![false, true])
     };
     let probe = slope(0.0);
     let mu = bondsolve::pair_friction(&probe, &probe.joints[0]);
@@ -584,7 +582,6 @@ fn wall(courses: usize, bricks: usize, seam: Seam) -> (Structure, Vec<(usize, f3
                 centroid: Vec3::new((w[0] + w[1]) / 2.0, h * (k as f32 + 0.5), 0.0),
                 mass: material.density * volume,
                 material,
-                buried: false,
             });
             layout.push((k, w[0], w[1]));
         }
@@ -748,7 +745,7 @@ fn rest_stiffness(block: &Chunk, area: f32) -> f64 {
 /// structure and its fixing's area.
 fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Structure, f32) {
     let (side, rest_area, fixing_area) = (0.4_f32, 0.04_f32, 0.01_f32);
-    let mut block = cube(Vec3::ZERO, side, false);
+    let mut block = cube(Vec3::ZERO, side);
     block.material.friction = 0.5;
     let k = rest_stiffness(&block, rest_area);
     let weight = f64::from(block.mass) * g();
@@ -766,7 +763,7 @@ fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Struct
         ..seam(1e12, cohesion(weight, fixing_area))
     };
     let structure = structure(
-        vec![block, cube(Vec3::new(1.0, 0.0, 0.0), side, true)],
+        vec![block, cube(Vec3::new(1.0, 0.0, 0.0), side)],
         vec![0, 1],
         vec![
             joint(
@@ -786,7 +783,8 @@ fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Struct
                 Bond::Bonded(seam),
             ),
         ],
-    );
+    )
+    .sited(vec![false, true]);
     (structure, fixing_area)
 }
 
@@ -882,7 +880,7 @@ fn a_fixing_cracks_only_past_its_settled_demand() {
 #[test]
 fn an_uplift_opens_the_rest_and_the_fixing_carries_it_all() {
     let (side, rest_area, fixing_area, tensile) = (0.4_f32, 0.04_f32, 0.01_f32, 1.0e5_f32);
-    let block = cube(Vec3::new(0.0, side / 2.0, 0.0), side, false);
+    let block = cube(Vec3::new(0.0, side / 2.0, 0.0), side);
     let k = rest_stiffness(&block, rest_area);
     let weight = f64::from(block.mass) * g();
     let slope = (k / 1000.0 / f64::from(fixing_area)) as f32;
@@ -894,7 +892,7 @@ fn an_uplift_opens_the_rest_and_the_fixing_carries_it_all() {
         ..seam(tensile, 1e12)
     });
     let structure = structure(
-        vec![block, cube(Vec3::new(0.0, -side / 2.0, 0.0), side, true)],
+        vec![block, cube(Vec3::new(0.0, -side / 2.0, 0.0), side)],
         vec![0, 1],
         vec![
             joint(
@@ -907,7 +905,8 @@ fn an_uplift_opens_the_rest_and_the_fixing_carries_it_all() {
             ),
             joint(0, Side::Chunk(1), Vec3::ZERO, Vec3::Y, fixing_area, fixing),
         ],
-    );
+    )
+    .sited(vec![false, true]);
     let uplift = weight + 1.5 * f64::from(tensile * fixing_area);
     let mut state = State::new(&structure);
     let mut assessment = Assessment::default();
@@ -948,8 +947,8 @@ fn a_yaw_couple_past_the_twist_capacity_slips_the_rest() {
     let (side, area, arm) = (0.4_f32, 0.04_f32, 0.15_f32);
     let structure = structure(
         vec![
-            cube(Vec3::new(0.0, -side / 2.0, 0.0), side, true),
-            cube(Vec3::new(0.0, side / 2.0, 0.0), side, false),
+            cube(Vec3::new(0.0, -side / 2.0, 0.0), side),
+            cube(Vec3::new(0.0, side / 2.0, 0.0), side),
         ],
         vec![0, 1],
         vec![joint(
@@ -960,7 +959,8 @@ fn a_yaw_couple_past_the_twist_capacity_slips_the_rest() {
             area,
             Bond::Resting,
         )],
-    );
+    )
+    .sited(vec![true, false]);
     let weight = f64::from(structure.chunks[1].mass) * g();
     let mu = bondsolve::pair_friction(&structure, &structure.joints[0]);
     let radius = (f64::from(area) / std::f64::consts::PI).sqrt();
@@ -992,9 +992,9 @@ fn a_yaw_couple_past_the_twist_capacity_slips_the_rest() {
 fn a_mixed_friction_face_holds_the_sum_of_its_patches() {
     let (s, side, area, x) = (0.5_f32, 0.4_f32, 0.04_f32, 0.3_f32);
     let mut chunks = vec![
-        cube(Vec3::new(-s, -side / 2.0, 0.0), side, true),
-        cube(Vec3::new(s, -side / 2.0, 0.0), side, true),
-        cube(Vec3::new(x, side / 2.0, 0.0), side, false),
+        cube(Vec3::new(-s, -side / 2.0, 0.0), side),
+        cube(Vec3::new(s, -side / 2.0, 0.0), side),
+        cube(Vec3::new(x, side / 2.0, 0.0), side),
     ];
     chunks[0].material.friction = 0.1;
     chunks[1].material.friction = 0.9;
@@ -1029,7 +1029,8 @@ fn a_mixed_friction_face_holds_the_sum_of_its_patches() {
                 Bond::Resting,
             ),
         ],
-    );
+    )
+    .sited(vec![true, true, false]);
     let weight = f64::from(structure.chunks[2].mass) * g();
     let (s, x) = (f64::from(s), f64::from(x));
     let lever = weight * x * s / (2.0 * s * s + f64::from(area) / std::f64::consts::PI / 2.0);
@@ -1070,9 +1071,9 @@ fn ligament(tensile: f32) -> Structure {
     let strong = Bond::Bonded(seam(1e12, 1e12));
     structure(
         vec![
-            cube(Vec3::new(-side / 2.0, 0.0, 0.0), side, false),
-            cube(Vec3::new(side / 2.0, 0.0, 0.0), side, false),
-            cube(Vec3::new(side / 2.0, -side, 0.0), side, false),
+            cube(Vec3::new(-side / 2.0, 0.0, 0.0), side),
+            cube(Vec3::new(side / 2.0, 0.0, 0.0), side),
+            cube(Vec3::new(side / 2.0, -side, 0.0), side),
         ],
         vec![0, 0, 0],
         vec![
@@ -1192,9 +1193,9 @@ fn hung(sliver: f32) -> Structure {
     let bond = Bond::Bonded(seam(1e12, 1e12));
     structure(
         vec![
-            cube(Vec3::new(0.0, -side / 2.0, 0.0), side, true),
-            cube(Vec3::new(0.0, side / 2.0, 0.0), side, false),
-            cube(Vec3::new(side, side / 2.0, 0.0), side, false),
+            cube(Vec3::new(0.0, -side / 2.0, 0.0), side),
+            cube(Vec3::new(0.0, side / 2.0, 0.0), side),
+            cube(Vec3::new(side, side / 2.0, 0.0), side),
         ],
         vec![0, 1, 2],
         vec![
@@ -1209,6 +1210,7 @@ fn hung(sliver: f32) -> Structure {
             ),
         ],
     )
+    .sited(vec![true, false, false])
 }
 
 /// A disk's rocking stiffness is `K_n A / 4π`, `K_n ∝ A` (bondsolve's joint law), so it scales
@@ -1283,7 +1285,7 @@ fn a_part_hung_on_a_sliver_parts_the_sliver_and_is_released() {
 fn a_friction_lowered_diagonal_still_finds_the_mechanism() {
     let side = 0.4_f32;
     let steep = Vec3::new(0.96, 0.28, 0.0);
-    let chunks = vec![cube(Vec3::new(0.0, side / 2.0, 0.0), side, false)];
+    let chunks = vec![cube(Vec3::new(0.0, side / 2.0, 0.0), side)];
     let joints = vec![
         joint(0, Side::Ground, Vec3::ZERO, steep, 0.04, Bond::Resting),
         joint(
@@ -1326,7 +1328,7 @@ fn one_factorization_parts_every_independent_mechanism() {
     let blocks = [Vec3::ZERO, Vec3::X * 2.0];
     let chunks = blocks
         .iter()
-        .map(|&at| cube(at + Vec3::Y * (side / 2.0), side, false))
+        .map(|&at| cube(at + Vec3::Y * (side / 2.0), side))
         .collect();
     let joints = blocks
         .iter()
@@ -1609,9 +1611,7 @@ fn the_shipped_map_census_at_spawn() {
 fn gravity_preloads_cover_internal_joints_and_refresh_after_structure_changes() {
     bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     // Fixture: three unit-mass cubes, the bottom two one bonded part, the top another.
-    let mut chunks: Vec<_> = (0..3)
-        .map(|y| cube(Vec3::Y * y as f32, 1.0, false))
-        .collect();
+    let mut chunks: Vec<_> = (0..3).map(|y| cube(Vec3::Y * y as f32, 1.0)).collect();
     for chunk in &mut chunks {
         chunk.mass = 1.0;
     }
@@ -1658,7 +1658,7 @@ fn grounded_singletons_prepare_preload_with_linear_joint_visits() {
     let count = 2048;
     let chunks = (0..count)
         .map(|x| {
-            let mut chunk = cube(Vec3::X * x as f32, 1.0, false);
+            let mut chunk = cube(Vec3::X * x as f32, 1.0);
             chunk.mass = 1.0;
             chunk
         })
@@ -1730,7 +1730,7 @@ fn grounded_singletons_prepare_preload_with_linear_joint_visits() {
 fn a_reused_pattern_reassembles_stiffness_and_tracks_anchors() {
     // Fixture: one unit cube bonded to the ground, then twice the normal stiffness.
     let structure = structure(
-        vec![cube(Vec3::ZERO, 1.0, false)],
+        vec![cube(Vec3::ZERO, 1.0)],
         vec![0],
         vec![joint(
             0,
@@ -1785,7 +1785,7 @@ fn a_new_interface_invalidates_the_factor_pattern() {
     // Fixture: two separately grounded cubes; then a bonded interface joins them.
     let bond = Bond::Bonded(seam(1e9, 1e9));
     let structure = structure(
-        vec![cube(Vec3::ZERO, 1.0, false), cube(Vec3::X, 1.0, false)],
+        vec![cube(Vec3::ZERO, 1.0), cube(Vec3::X, 1.0)],
         vec![0, 1],
         vec![
             joint(0, Side::Ground, Vec3::NEG_Y * 0.5, Vec3::Y, 1.0, bond),
@@ -1832,7 +1832,7 @@ fn free_chain(inner: Bond) -> (Structure, f32) {
     let (side, area) = (0.4_f32, 0.04_f32);
     let strong = Bond::Bonded(seam(1e12, 1e12));
     let at = |x: f32| Vec3::new(x, 0.0, 0.0);
-    let chunks = (0..4).map(|i| cube(at(i as f32), side, false)).collect();
+    let chunks = (0..4).map(|i| cube(at(i as f32), side)).collect();
     let joints = vec![
         joint(1, Side::Chunk(0), at(0.5), Vec3::X, area, strong),
         joint(2, Side::Chunk(1), at(1.5), Vec3::X, area, strong),
@@ -1874,7 +1874,7 @@ fn a_landing_with_no_energy_parts_a_rest_and_cracks_no_bond() {
     let at = |x: f32| Vec3::new(x, 0.0, 0.0);
     let bond = Bond::Bonded(seam(1.0, 1e12));
     let structure = structure(
-        (0..3).map(|i| cube(at(i as f32), side, false)).collect(),
+        (0..3).map(|i| cube(at(i as f32), side)).collect(),
         vec![0, 1, 2],
         vec![
             joint(1, Side::Chunk(0), at(0.5), Vec3::X, area, Bond::Resting),
@@ -1927,7 +1927,7 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     use crate::cost::stages::Stages;
     // Fixture: one grounded cube, then stiffness only along X, so the Y pivot is a mechanism.
     let structure = structure(
-        vec![cube(Vec3::ZERO, 1.0, false)],
+        vec![cube(Vec3::ZERO, 1.0)],
         vec![0],
         vec![joint(
             0,
@@ -1977,7 +1977,7 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
 fn kernel_counts_name_the_input_population_once() {
     use crate::cost::stages::Stages;
     let structure = structure(
-        vec![cube(Vec3::ZERO, 1.0, true), cube(Vec3::X, 1.0, false)],
+        vec![cube(Vec3::ZERO, 1.0), cube(Vec3::X, 1.0)],
         vec![0, 1],
         vec![joint(
             0,
@@ -1987,7 +1987,8 @@ fn kernel_counts_name_the_input_population_once() {
             1.0,
             Bond::Bonded(seam(1e9, 1e9)),
         )],
-    );
+    )
+    .sited(vec![true, false]);
     let stages = Stages::default();
     record_factors(Some(&stages), || {
         Kernel::of(
@@ -2011,10 +2012,10 @@ fn stack() -> Structure {
     let bond = Bond::Bonded(seam(1e9, 1e9));
     let at = |y: f32| Vec3::new(0.0, y, 0.0);
     let chunks = vec![
-        cube(at(0.5), 1.0, false),
-        cube(at(1.4), 0.8, false),
-        cube(at(2.1), 0.6, false),
-        cube(at(2.6), 0.4, false),
+        cube(at(0.5), 1.0),
+        cube(at(1.4), 0.8),
+        cube(at(2.1), 0.6),
+        cube(at(2.6), 0.4),
     ];
     let joints = vec![
         joint(0, Side::Ground, at(0.0), Vec3::Y, 0.81, bond),

@@ -286,10 +286,6 @@ pub(crate) struct Chunk {
     /// kg.
     pub mass: f32,
     pub material: Material,
-    /// Held by the soil: the ground its construction stands on covers its centroid
-    /// (`breakage::Site`). The soil bears it as an anchor does and no crack frees it, so a group
-    /// still joined to it stands and no body is ever released with its centroid under the ground.
-    pub buried: bool,
 }
 
 impl Chunk {
@@ -366,14 +362,68 @@ impl Joint {
     }
 }
 
-/// A chunk table and its joint graph.
+/// A chunk table and its joint graph as one site holds it: its kind's rows, shared by every site
+/// of the kind, and the site's own burial mark beside them, so a clone copies no row.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Structure {
-    pub chunks: Vec<Chunk>,
+    pub chunks: Arc<[Chunk]>,
     /// Per chunk: its part, the element it was baked in ([`parts::Part`]).
-    pub part_of: Vec<usize>,
-    pub joints: Vec<Joint>,
+    pub part_of: Arc<[usize]>,
+    pub joints: Arc<[Joint]>,
     pub geometry: bondsolve::Geometry,
+    /// Per chunk: held by the soil, the ground its site stands on covering its centroid
+    /// (`breakage::Site`). The soil bears it as an anchor does and no crack frees it, so a group
+    /// still joined to it stands and no body is ever released with its centroid under the ground.
+    buried: Vec<bool>,
+}
+
+impl Structure {
+    /// The rows with nothing buried.
+    pub(crate) fn new(
+        chunks: Vec<Chunk>,
+        part_of: Vec<usize>,
+        joints: Vec<Joint>,
+        geometry: bondsolve::Geometry,
+    ) -> Self {
+        Self {
+            buried: vec![false; chunks.len()],
+            chunks: chunks.into(),
+            part_of: part_of.into(),
+            joints: joints.into(),
+            geometry,
+        }
+    }
+
+    /// The same rows where the ground buries the chunks `buried` marks, one mark a chunk.
+    pub(crate) fn sited(&self, buried: Vec<bool>) -> Self {
+        assert_eq!(buried.len(), self.chunks.len(), "one mark per chunk");
+        Self {
+            buried,
+            ..self.clone()
+        }
+    }
+
+    /// Whether the soil holds chunk `c` ([`Self::sited`]).
+    pub(crate) fn buried(&self, c: usize) -> bool {
+        self.buried[c]
+    }
+
+    /// Every chunk's burial mark, in chunk order.
+    pub(crate) fn burial(&self) -> &[bool] {
+        &self.buried
+    }
+
+    /// A fixture's own rows to edit in place, copied first if another structure shares them.
+    #[cfg(test)]
+    pub(crate) fn chunks_mut(&mut self) -> &mut [Chunk] {
+        Arc::make_mut(&mut self.chunks)
+    }
+
+    /// A fixture's own joints to edit in place, copied first if another structure shares them.
+    #[cfg(test)]
+    pub(crate) fn joints_mut(&mut self) -> &mut [Joint] {
+        Arc::make_mut(&mut self.joints)
+    }
 }
 
 /// A convex chunk shape as the collision library reconstructs its hull ([`Block::hull`]): its
@@ -1165,7 +1215,7 @@ impl PartialEq<Vec<usize>> for ChunkGroup {
 pub(crate) fn loose_groups(structure: &Structure, state: &State) -> Vec<ChunkGroup> {
     let count = structure.chunks.len();
     let grounded = |c: usize| {
-        structure.chunks[c].buried
+        structure.buried(c)
             || state.topology.anchors[c]
                 .iter()
                 .any(|&j| !state.separated[j] && state.live(&structure.joints[j]))
@@ -2158,7 +2208,6 @@ mod tests {
                 centroid: Vec3::new(0.2 * i as f32, 0.1, 0.0),
                 mass: material.density * 0.01,
                 material,
-                buried: false,
             })
             .collect();
         let mut joints: Vec<Joint> = (1..n)
@@ -2179,21 +2228,25 @@ mod tests {
             normal: Vec3::Y,
             bond: Bond::Bonded(material.seam),
         });
-        Structure {
-            // Each fixture chunk is its own part.
-            part_of: (0..chunks.len()).collect(),
+        // Each fixture chunk is its own part.
+        let part_of = (0..chunks.len()).collect();
+        Structure::new(
             chunks,
+            part_of,
             joints,
-            geometry: bondsolve::Geometry::CircularFixture,
-        }
+            bondsolve::Geometry::CircularFixture,
+        )
     }
 
     /// ASSUMED characterization: a three-chunk slab with one weaker opening seam. These
     /// values discriminate contact response; they are not a material calibration or asset gate.
     fn unsupported_slab(n: usize) -> Structure {
         let mut slab = row(n);
-        slab.joints.retain(|joint| !matches!(joint.b, Side::Ground));
-        for (j, joint) in slab.joints.iter_mut().enumerate() {
+        slab.joints = (slab.joints.iter())
+            .filter(|joint| !matches!(joint.b, Side::Ground))
+            .copied()
+            .collect();
+        for (j, joint) in slab.joints_mut().iter_mut().enumerate() {
             let mut seam = joint.seam().expect("the fixture row has bonded seams");
             seam.tensile = if j == 0 { 1.0e5 } else { 1.0e9 };
             seam.fracture_energy = if j == 0 { 1.0 } else { 1.0e6 };
@@ -2233,15 +2286,16 @@ mod tests {
     /// relative acceleration and finite pulse work analytically separable from bending.
     fn axial_pair() -> Structure {
         let mut pair = unsupported_slab(2);
-        for (c, chunk) in pair.chunks.iter_mut().enumerate() {
+        for (c, chunk) in pair.chunks_mut().iter_mut().enumerate() {
             chunk.centroid = Vec3::X * c as f32;
             chunk.volume = 1.0;
             chunk.mass = chunk.material.density;
         }
-        let joint = &mut pair.joints[0];
+        let seam = pair.chunks[0].material.seam;
+        let joint = &mut pair.joints_mut()[0];
         joint.area = 1.0;
         joint.centroid = Vec3::X * 0.5;
-        joint.bond = Bond::Bonded(pair.chunks[0].material.seam);
+        joint.bond = Bond::Bonded(seam);
         pair
     }
 
@@ -2322,7 +2376,7 @@ mod tests {
             .seam()
             .expect("the fixture row has bonded seams");
         seam.tensile = 1.0e4;
-        slab.joints[0].bond = Bond::Bonded(seam);
+        slab.joints_mut()[0].bond = Bond::Bonded(seam);
         let mut touch = slab_contact(&slab, 1.0e-6);
         touch.press = Vec3::Y * 1.0e-6;
         let (state, changes) = assess_slab(slab, &[touch]);
@@ -2337,7 +2391,7 @@ mod tests {
     #[test]
     fn dusting_the_only_source_does_not_restore_gravity_to_a_free_group() {
         let mut slab = unsupported_slab(3);
-        slab.joints[0].bond = Bond::Resting;
+        slab.joints_mut()[0].bond = Bond::Resting;
         let load = Load {
             chunk: 2,
             at: slab.chunks[2].centroid,
@@ -2378,7 +2432,7 @@ mod tests {
             (0, Vec3::NEG_X, false),
         ] {
             let mut slab = unsupported_slab(2);
-            slab.joints[0].bond = Bond::Resting;
+            slab.joints_mut()[0].bond = Bond::Resting;
             let mut load = slab_contact(&slab, 0.0);
             load.chunk = chunk;
             load.at = slab.chunks[chunk].centroid;
@@ -2454,10 +2508,10 @@ mod tests {
         for lift in [false, true] {
             for ratio in [0.99, 1.01] {
                 let mut stack = unsupported_slab(2);
-                stack.chunks[1].centroid = Vec3::Y * 0.3;
-                stack.joints[0].centroid = Vec3::Y * 0.2;
-                stack.joints[0].normal = Vec3::Y;
-                stack.joints[0].bond = Bond::Resting;
+                stack.chunks_mut()[1].centroid = Vec3::Y * 0.3;
+                stack.joints_mut()[0].centroid = Vec3::Y * 0.2;
+                stack.joints_mut()[0].normal = Vec3::Y;
+                stack.joints_mut()[0].bond = Bond::Resting;
                 let weight = stack.chunks[1].mass * gravity_mps2();
                 let mu = crate::substances::pair_friction(
                     stack.chunks[0].material.friction,
@@ -2565,7 +2619,6 @@ mod tests {
                 centroid: at((i % w) as f32 + 0.5, (i / w) as f32 + 0.5),
                 mass: material.density * volume,
                 material,
-                buried: false,
             })
             .collect();
         let mut joints = Vec::new();
@@ -2605,13 +2658,14 @@ mod tests {
                 }
             }
         }
-        Structure {
-            // Each fixture chunk is its own part.
-            part_of: (0..chunks.len()).collect(),
+        // Each fixture chunk is its own part.
+        let part_of = (0..chunks.len()).collect();
+        Structure::new(
             chunks,
+            part_of,
             joints,
-            geometry: bondsolve::Geometry::CircularFixture,
-        }
+            bondsolve::Geometry::CircularFixture,
+        )
     }
 
     fn brick() -> Material {
@@ -2752,7 +2806,7 @@ mod tests {
             crush: brick.crush / 8.0,
             ..brick
         };
-        for (i, chunk) in structure.chunks.iter_mut().enumerate() {
+        for (i, chunk) in structure.chunks_mut().iter_mut().enumerate() {
             if i % w >= w / 2 {
                 chunk.material = soft;
             }
@@ -3455,24 +3509,23 @@ mod tests {
             &ball_directions(16_384),
         );
         let pools = |blocks: &[Block], joints: &[Joint], part_of: Vec<usize>, hits: &[_]| {
-            let structure = Structure {
-                chunks: blocks
-                    .iter()
-                    .map(|block| {
-                        let volume = (block.max - block.min).element_product();
-                        Chunk {
-                            volume,
-                            centroid: (block.min + block.max) / 2.0,
-                            mass: material.density * volume,
-                            material,
-                            buried: false,
-                        }
-                    })
-                    .collect(),
+            let chunks = (blocks.iter())
+                .map(|block| {
+                    let volume = (block.max - block.min).element_product();
+                    Chunk {
+                        volume,
+                        centroid: (block.min + block.max) / 2.0,
+                        mass: material.density * volume,
+                        material,
+                    }
+                })
+                .collect();
+            let structure = Structure::new(
+                chunks,
                 part_of,
-                joints: joints.to_vec(),
-                geometry: bondsolve::Geometry::CircularFixture,
-            };
+                joints.to_vec(),
+                bondsolve::Geometry::CircularFixture,
+            );
             // The faces' loads alone: Law 2 reads each face's own rays, so a scab is no part of
             // this law.
             let (loads, _) = Load::blast(hits, |c| Backing {
@@ -3644,10 +3697,10 @@ mod tests {
         };
         let mut timber = plate.clone();
         for c in (0..w * w).filter(|&c| past(c)) {
-            timber.chunks[c].material = wood();
+            timber.chunks_mut()[c].material = wood();
         }
         let mut fixed = plate.clone();
-        for joint in fixed.joints.iter_mut().filter(|joint| crosses(joint)) {
+        for joint in fixed.joints_mut().iter_mut().filter(|joint| crosses(joint)) {
             let seam = joint.seam().expect("the fixture plate's joints are seams");
             joint.bond = Bond::Bonded(Seam {
                 fixing: Some(Fixing {
@@ -4056,7 +4109,7 @@ mod tests {
             assert_eq!(loads[0].blow, hit.impulse, "the face retains its blow");
         }
         let mut structure = row(2);
-        structure.joints = vec![contact];
+        structure.joints = [contact].into();
         let mut state = State::new(&structure);
         assert!(
             thrown(&state.contacts(&structure).collect::<Vec<_>>())
@@ -4070,7 +4123,7 @@ mod tests {
                 .is_empty(),
             "a cracked seam's chunks still touch"
         );
-        structure.joints[0].bond = Bond::Resting;
+        structure.joints_mut()[0].bond = Bond::Resting;
         state.separated[0] = true;
         assert_eq!(
             thrown(&state.contacts(&structure).collect::<Vec<_>>())
@@ -4081,7 +4134,7 @@ mod tests {
         );
         state.cracked[0] = false;
         state.separated[0] = false;
-        structure.joints[0].bond = contact.bond;
+        structure.joints_mut()[0].bond = contact.bond;
         for fate in [Fate::Dust, Fate::Fallen] {
             state.fate[1] = fate;
             assert_eq!(

@@ -21,7 +21,9 @@ pub(crate) fn supports(body: &Breakage) -> BTreeSet<usize> {
         .chunks
         .iter()
         .enumerate()
-        .filter(|(c, chunk)| chunk.buried || anchored.contains(&body.kind.layout.chunks[*c]))
+        .filter(|(c, _)| {
+            body.live.structure.buried(*c) || anchored.contains(&body.kind.layout.chunks[*c])
+        })
         .map(|(c, _)| c)
         .collect()
 }
@@ -99,11 +101,9 @@ mod tests {
         let mut body = Breakage::new(kind, 0);
         // Fixture: a second ground-held chunk has no authored anchor face.
         let extra = body.live.structure.chunks.len() - 1;
-        let mut buried: Vec<bool> = (body.live.structure.chunks.iter())
-            .map(|chunk| chunk.buried)
-            .collect();
+        let mut buried = body.live.structure.burial().to_vec();
         buried[extra] = true;
-        body.live.structure = std::sync::Arc::new(body.live.structure.buried(&buried));
+        body.live.structure = std::sync::Arc::new(body.live.structure.sited(buried));
         let selected = supports(&body);
         assert!(selected.contains(&extra));
         for anchor in &body.kind.asset.anchors {

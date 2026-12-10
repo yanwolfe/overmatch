@@ -201,7 +201,7 @@ fn cell(
         )?,
         (None, None) => panic!("a standing owner's colliders are elements and chunks"),
     };
-    (owner.live.state.standing(c) && !owner.live.structure.chunks[c].buried).then_some(c)
+    (owner.live.state.standing(c) && !owner.live.structure.buried(c)).then_some(c)
 }
 
 /// One contact point on a standing cell.

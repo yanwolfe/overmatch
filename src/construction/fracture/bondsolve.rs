@@ -184,14 +184,15 @@ impl Patch {
 /// a production graph cannot silently substitute a disk for a missing face.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Geometry {
-    Faces(Vec<Patch>),
+    /// Shared by every site of a kind.
+    Faces(std::sync::Arc<[Patch]>),
     #[cfg(test)]
     CircularFixture,
 }
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self::Faces(Vec::new())
+        Self::Faces(std::sync::Arc::default())
     }
 }
 

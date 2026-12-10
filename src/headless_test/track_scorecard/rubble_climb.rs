@@ -460,7 +460,7 @@ fn collapse_house(bed: &mut Bed) {
         .iter()
         .enumerate()
         .filter(|(c, chunk)| {
-            chunk.buried
+            body.live.structure.buried(*c)
                 || anchored.contains(&body.kind.layout.chunks[*c])
                 || chunk.centroid.y < COLLAPSE_BAND_M
         })

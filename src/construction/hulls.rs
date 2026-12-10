@@ -60,7 +60,7 @@ impl Hulls {
         }
         let mut contact = Vec::with_capacity(blocks.len());
         let mut occupied = Vec::with_capacity(blocks.len());
-        for (c, (block, chunk)) in blocks.iter().zip(&structure.chunks).enumerate() {
+        for (c, (block, chunk)) in blocks.iter().zip(structure.chunks.iter()).enumerate() {
             let points: Vec<Vec3> = (block.points.iter())
                 .map(|point| *point - chunk.centroid)
                 .collect();
@@ -113,7 +113,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let (mut blocks, mut structure, mut x) = (Vec::new(), Structure::default(), 0.0);
+        let (mut blocks, mut chunks, mut joints, mut x) = (Vec::new(), Vec::new(), Vec::new(), 0.0);
         for (c, &width) in widths.iter().enumerate() {
             let points = [x, x + width]
                 .into_iter()
@@ -124,12 +124,11 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             blocks.push(Block::hull(points).unwrap());
-            structure.chunks.push(Chunk {
+            chunks.push(Chunk {
                 volume: width,
                 mass: width * material.density,
                 centroid: Vec3::new(x + width / 2.0, 0.0, 0.0),
                 material,
-                buried: false,
             });
             x += width;
             if c > 0 {
@@ -137,7 +136,7 @@ mod tests {
                     Some((a, at)) if a + 1 == c => at,
                     _ => Vec3::new(x - width, 0.0, 0.0),
                 };
-                structure.joints.push(Joint {
+                joints.push(Joint {
                     a: c - 1,
                     b: Side::Chunk(c),
                     area: 1.0,
@@ -147,8 +146,9 @@ mod tests {
                 });
             }
         }
-        structure.part_of = (0..widths.len()).collect();
-        (blocks, structure)
+        let part_of = (0..widths.len()).collect();
+        let geometry = crate::construction::fracture::bondsolve::Geometry::default();
+        (blocks, Structure::new(chunks, part_of, joints, geometry))
     }
 
     /// The game's environment destruction: the load gate refuses a joint between chunks that lies

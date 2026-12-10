@@ -298,7 +298,7 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
     let buried: Vec<bool> = (wall.kind.structure.chunks.iter())
         .map(|chunk| chunk.centroid.x > 1.75)
         .collect();
-    let buried = wall.kind.structure.buried(&buried);
+    let buried = wall.kind.structure.sited(buried);
     let standing = Standing {
         structure: &buried,
         ..wall.standing()
@@ -563,9 +563,9 @@ fn owners() -> Vec<Owner> {
 /// leaning none.
 fn presses(owner: &Owner, stream: &mut Stream, blocks: usize) -> Vec<(Vec<usize>, Push)> {
     let standing = owner.standing();
-    let chunks = &owner.kind.structure.chunks;
-    let free = |c: usize| owner.state.standing(c) && !chunks[c].buried;
-    let seeds: Vec<usize> = (0..chunks.len()).filter(|&c| free(c)).collect();
+    let structure = &owner.kind.structure;
+    let free = |c: usize| owner.state.standing(c) && !structure.buried(c);
+    let seeds: Vec<usize> = (0..structure.chunks.len()).filter(|&c| free(c)).collect();
     let mut presses = Vec::new();
     for _ in 0..blocks {
         let mut cells = vec![seeds[stream.below(seeds.len())]];

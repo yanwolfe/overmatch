@@ -149,10 +149,7 @@ impl ConstructionKind {
             layout.checked_structure(&asset)?,
         ));
         // Whatever a site buries or bares ([`breakage::Site`]): burial holds nothing here.
-        let mut bared = fracture::Structure::clone(&structure);
-        for chunk in &mut bared.chunks {
-            chunk.buried = false;
-        }
+        let bared = structure.sited(vec![false; structure.chunks.len()]);
         if let Some(group) = fracture::loose_groups(&bared, &fracture::State::new(&bared)).first() {
             return Err(format!(
                 "chunk {} reaches no ground joint through `joints`: a site that bares it would \

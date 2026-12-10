@@ -116,17 +116,12 @@ impl Built {
         }
     }
 
-    /// The same matter where the ground buries the chunks `buried` marks, per chunk. Burial is
-    /// read from the chunks at each walk and is no joint fact ([`Joints`]), so the facts are
-    /// shared.
-    pub(crate) fn buried(&self, buried: &[bool]) -> Self {
-        let mut structure = self.structure.clone();
-        assert_eq!(buried.len(), structure.chunks.len(), "one mark per chunk");
-        for (chunk, &buried) in structure.chunks.iter_mut().zip(buried) {
-            chunk.buried = buried;
-        }
+    /// The same matter where the ground buries the chunks `buried` marks, one mark a chunk
+    /// ([`Structure::sited`]). Burial is read at each walk and is no joint fact ([`Joints`]), so
+    /// the rows and the facts are shared.
+    pub(crate) fn sited(&self, buried: Vec<bool>) -> Self {
         Self {
-            structure,
+            structure: self.structure.sited(buried),
             facts: self.facts.clone(),
         }
     }
@@ -341,7 +336,7 @@ impl Standing<'_> {
     /// connect: each is pressed as one block.
     pub(crate) fn connected(&self, cells: &[usize]) -> Vec<Vec<usize>> {
         assert!(
-            (cells.iter()).all(|&c| self.state.standing(c) && !self.structure.chunks[c].buried),
+            (cells.iter()).all(|&c| self.state.standing(c) && !self.structure.buried(c)),
             "a body presses standing matter above grade"
         );
         let mut left: std::collections::BTreeSet<usize> = cells.iter().copied().collect();
@@ -383,7 +378,7 @@ impl Standing<'_> {
         open.extend_from_slice(pressed);
         for &c in pressed {
             assert!(
-                self.state.standing(c) && !self.structure.chunks[c].buried,
+                self.state.standing(c) && !self.structure.buried(c),
                 "a body presses standing matter above grade"
             );
             if !std::mem::replace(&mut inside[c], true) {
@@ -396,7 +391,7 @@ impl Standing<'_> {
                     continue;
                 }
                 match face.across {
-                    Some(d) if self.structure.chunks[d].buried => return false,
+                    Some(d) if self.structure.buried(d) => return false,
                     Some(d) if !inside[d] => {
                         inside[d] = true;
                         cells.push(d);

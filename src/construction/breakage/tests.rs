@@ -365,7 +365,7 @@ fn freed_matter_of_any_size_stays_a_body_with_centroid_local_colliders() {
         let kind = &kind;
         let structure = &kind.structure;
         let Some(chunk) = (0..structure.chunks.len())
-            .filter(|&c| !structure.chunks[c].buried)
+            .filter(|&c| !structure.buried(c))
             .min_by(|&a, &b| {
                 structure.chunks[a]
                     .volume
@@ -595,7 +595,7 @@ fn the_record_a_replica_derives_from_is_the_authoritys() {
     let structure = authority.structure.clone();
     let anchored: Vec<bool> = (0..structure.chunks.len())
         .map(|c| {
-            structure.chunks[c].buried
+            structure.buried(c)
                 || structure
                     .joints
                     .iter()
@@ -836,8 +836,8 @@ fn settled_freed_matter_rests_within_avians_rest_window() {
     let supports: BTreeSet<_> = kind.asset.anchors.iter().map(|a| a.chunk).collect();
     // Fixture: every support turned to dust in place, so the rest comes loose with no launch.
     let mut owner = app.world_mut().get_mut::<Breakage>(root).unwrap();
-    for (c, chunk) in kind.structure.chunks.iter().enumerate() {
-        if chunk.buried || supports.contains(&kind.layout.chunks[c]) {
+    for c in 0..kind.structure.chunks.len() {
+        if kind.structure.buried(c) || supports.contains(&kind.layout.chunks[c]) {
             owner.live.state.fate[c] = Fate::Dust;
         }
     }
@@ -1232,7 +1232,7 @@ fn past_the_cap_a_chunk_stands_until_its_pool_is_spent() {
     assert_eq!(holes.len(), 1);
     let loads = line_loads(&live.structure, &[line]);
     let mut strong = Structure::clone(&live.structure);
-    for joint in &mut strong.joints {
+    for joint in strong.joints_mut() {
         if let Bond::Bonded(seam) = &mut joint.bond {
             *seam = fracture::Seam {
                 fixing: seam.fixing,
@@ -2186,9 +2186,8 @@ fn a_launch_from_baked_chunk_mass_matches_the_chunks_hulls() {
     use crate::debris::launch::launch_colliders;
     let kind = shipped_house();
     let live = Live::new(&kind);
-    let chunks = &kind.structure.chunks;
-    let group: Vec<usize> = (0..chunks.len())
-        .filter(|&c| !chunks[c].buried)
+    let group: Vec<usize> = (0..kind.structure.chunks.len())
+        .filter(|&c| !kind.structure.buried(c))
         .take(64)
         .collect();
     let baked = launch(&kind, &live.structure, &group, &[]);
@@ -2196,7 +2195,12 @@ fn a_launch_from_baked_chunk_mass_matches_the_chunks_hulls() {
         .iter()
         .map(|&c| (c, chunk_collider(&kind, c, baked.centroid)))
         .collect();
-    let direct = launch_colliders(baked.centroid, hulls, |c| chunks[c].material.density, &[]);
+    let direct = launch_colliders(
+        baked.centroid,
+        hulls,
+        |c| kind.structure.chunks[c].material.density,
+        &[],
+    );
     let (a, b) = (baked.mass_properties, direct.mass_properties);
     // DERIVED allowance: f32 rounding of a 64-term sum of hull properties.
     assert!((a.mass - b.mass).abs() <= 1e-3 * b.mass);
@@ -2342,7 +2346,7 @@ fn landing_slab() -> (Arc<ConstructionKind>, ChunkGroup) {
             joint.b == Side::Chunk(b) && joint.a == a || joint.b == Side::Chunk(a) && joint.a == b
         })
     };
-    let open = |c: usize| !structure.chunks[c].buried;
+    let open = |c: usize| !structure.buried(c);
     let chosen = (0..structure.chunks.len()).find_map(|b| {
         let e = kind.layout.element_of[b];
         let mut ends = kind
@@ -2744,7 +2748,7 @@ fn a_seeded_blast_deposit_priced_by_loaded_chunks() {
     let kind = shipped_house();
     let base = Live::new(&kind);
     let mut candidates: Vec<usize> = (0..base.structure.chunks.len())
-        .filter(|&c| !base.structure.chunks[c].buried)
+        .filter(|&c| !base.structure.buried(c))
         .collect();
     let centre = base.structure.chunks[candidates[0]].centroid;
     let face = candidates
@@ -3442,7 +3446,7 @@ fn a_chunk_freed_in_place_takes_no_energy_from_its_neighbours() {
         let chunks = layout.chunks_of(*e);
         let c = chunks.start + chunks.len() / 2;
         // No release frees a chunk the soil holds.
-        if structure.chunks[c].buried {
+        if structure.buried(c) {
             continue;
         }
         for offset in [Vec3::ZERO, Vec3::splat(1000.0)] {
@@ -4033,14 +4037,11 @@ fn a_group_the_ground_holds_cannot_leave() {
         *payload.downcast::<String>().expect("an assert's message")
     };
     let anchored = Live::new(&column_construction());
-    assert!(
-        !anchored.structure.chunks[0].buried,
-        "level ground buries no cube"
-    );
+    assert!(!anchored.structure.buried(0), "level ground buries no cube");
     assert!(refusal(&anchored).starts_with("chunk 0 leaves held by the ground"));
     let mut sunk = Live::new(&crate::construction::tests::column_construction_from(-1.0));
     assert!(
-        sunk.structure.chunks[0].buried,
+        sunk.structure.buried(0),
         "the ground covers the base cube's centroid"
     );
     for (j, joint) in sunk.structure.joints.iter().enumerate() {
@@ -4061,7 +4062,7 @@ fn a_group_the_ground_holds_cannot_leave() {
 fn a_split_carries_every_standing_chunk() {
     let mut breakage = Breakage::new(column_construction(), 0);
     breakage.live = breakage.live.freed(&ChunkGroup::new(vec![0, 1, 2]));
-    breakage.live.structure = Arc::new(breakage.live.structure.buried(&[true, false, false]));
+    breakage.live.structure = Arc::new(breakage.live.structure.sited(vec![true, false, false]));
     evaluate_owner(
         Entity::PLACEHOLDER,
         &mut breakage,
@@ -4269,27 +4270,26 @@ fn released_owners_share_one_openings_work_and_each_load_has_one_owner() {
     let mass = material.density;
     let work = material.seam.fracture_energy * area;
     let impulse = (4.0 * work * mass).sqrt();
-    let structure = Structure {
-        geometry: crate::construction::fracture::bondsolve::Geometry::CircularFixture,
-        part_of: vec![0, 1],
-        chunks: [-0.5, 0.5]
-            .map(|x| Chunk {
-                volume: 1.0,
-                mass,
-                centroid: Vec3::X * x,
-                material,
-                buried: false,
-            })
-            .to_vec(),
-        joints: vec![Joint {
-            a: 0,
-            b: Side::Chunk(1),
-            area,
-            centroid: Vec3::ZERO,
-            normal: Vec3::X,
-            bond: Bond::Bonded(material.seam),
-        }],
+    let chunks = [-0.5, 0.5].map(|x| Chunk {
+        volume: 1.0,
+        mass,
+        centroid: Vec3::X * x,
+        material,
+    });
+    let joint = Joint {
+        a: 0,
+        b: Side::Chunk(1),
+        area,
+        centroid: Vec3::ZERO,
+        normal: Vec3::X,
+        bond: Bond::Bonded(material.seam),
     };
+    let structure = Structure::new(
+        chunks.to_vec(),
+        vec![0, 1],
+        vec![joint],
+        crate::construction::fracture::bondsolve::Geometry::CircularFixture,
+    );
     let loads: Vec<_> = structure
         .chunks
         .iter()
@@ -5036,11 +5036,12 @@ fn the_ground_under_a_placed_construction_buries_what_it_covers() {
         }
         let under = height < 0.0;
         assert_eq!(
-            sited.live.structure.chunks[c].buried, under,
+            sited.live.structure.buried(c),
+            under,
             "chunk {c}, centroid {height} m over the ground"
         );
-        covered += usize::from(under && !level.live.structure.chunks[c].buried);
-        bared += usize::from(!under && level.live.structure.chunks[c].buried);
+        covered += usize::from(under && !level.live.structure.buried(c));
+        bared += usize::from(!under && level.live.structure.buried(c));
         cut += usize::from(under && block.points.iter().any(|&corner| over(corner) > 0.0));
     }
     assert!(
