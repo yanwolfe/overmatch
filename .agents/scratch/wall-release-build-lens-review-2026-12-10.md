@@ -169,3 +169,52 @@ Brevity:
 - **Fixed in the lane after all:** the stale citations of destruction-07 and -24 in `bounded.rs` and
   `bounded/tests.rs`. Each points at the place its row moved to (commit `8f2111eec` lists the moves;
   destruction-07 went to #416), or the citation goes.
+
+## Re-check of the fix commits (`22dff269f`, `18b78cf41`)
+
+Error-handling, brevity, testing, code-branching and parallel-work pass. Base-truths does not
+pass, because of one blocking item. The lane fixes every item below in one more round.
+
+**Blocking. A1, a joint born parted under the cut keeps its contact** (base-truths).
+- **What happens:** `State::contacts` drops separated joints, and the birth rule separates every
+  joint under the cut. The scab law (`fracture::scab`, fed by `breakage::blast_loads`) then reads a
+  footed chunk's whole bottom face as free, though that face rests on buried masonry in the soil.
+  A burst on the chunk's top can throw a scab out of that face. Stock counted the joint as a
+  contact. The design (l.57) and `under_cut`'s doc both say that no law reads the birth.
+- **Decision:** a joint born parted under the cut loses its hold, not its contact. Soil holds both
+  sides of it, just as a crack opens tension but not contact. `State::contacts` counts an
+  `under_cut` joint as touching while both of its chunks stand.
+- Check every reader of `State::contacts`, and keep "touching" meaning the same for each. A freed
+  footed part must not stay in contact with the buried chunk below it.
+- `under_cut`'s doc and design l.57 name the readers that see the birth.
+- Add a test: a burst on such a chunk's top throws no scab off its bottom face. The mutant reads
+  the birth as an open face.
+
+**The ratchet: non-blocking items in edited items.**
+- **Testing 1.** The receipt test admits a seam foot its site built. Use a construction on the
+  footed wall's slope, assert that a `Separate` for one of its feet reaches the `Record`, and keep
+  the existing refusal. Today a gate that reads the kind's level structure, or one that refuses
+  every seam foot, passes the whole suite.
+- **Testing 2.** The overdraw test's doc says "by at most that substep's work".
+- **Brevity 1.** One `rests(world, piece)` serves both
+  `a_freed_footed_chunk_is_its_part_above_the_ground` and
+  `settled_freed_matter_rests_within_avians_rest_window`.
+- **Brevity 2.** `Structure::seam_footed` yields `(chunk, foot)`.
+- **Brevity 3.** `Footing::Buried`'s doc stops repeating `seam_foot`'s condition. The overdraw
+  test's doc points to the module doc's **Work** instead of restating it.
+- **Brevity 4.** `Built::wire` decodes through `Rows`' indexing, and takes the baked count from
+  `structure.joints`.
+- **Error-handling 1.** `breakage::footed`'s comment (l.244–246) names all three covered cases: an
+  anchor's joint, which holds as baked; a joint to buried matter, born parted under the cut and
+  still touching; and a joint to another neighbour, which bears whole as baked (residual 5).
+- **Base-truths B.** The one intake statement in `breakage`'s module doc also names its two
+  stand-ins: the burst cone share's silhouette (`owner_geometry`), and the scab's free rear area,
+  which count faces the soil covers. The orchestrator files the missing truth: a face under the
+  ground line is no free boundary and shows no silhouette.
+- **Code-branching C.** Rewrite `wall-release-build-design-2026-12-10.md` l.96–108 to match the
+  code: `Layout::recorded` decodes, `Built::wire` encodes, and `EntryError::NoSeamFoot` refuses at
+  receipt.
+- **N3's fact.** `set_back_at_joints` treats a chunk-to-chunk joint on no face as a bug, while N3
+  treats it as legitimate: make them agree. Assert the fact the N3 skip relies on (a joint that
+  finds no face has no face corner over the ground line), so a broken case panics instead of
+  dropping a joint without anyone seeing.
