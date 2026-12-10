@@ -30,8 +30,8 @@
 //! by square root), so no angle and no trigonometry enters the bake.
 //!
 //! Every element runs the way it is laid: a wall's elements along the wall, a plate, board or
-//! ridge segment along the ridge, a rafter down its slope in plan. Every part is cut at the
-//! buildings' cell ([`spec::BuildingCut`]).
+//! ridge segment along the ridge, a rafter down its slope in plan. Every part is cut the buildings'
+//! way ([`spec::BuildingCut`]).
 
 use glam::{DVec2, DVec3};
 use overmatch::construction::schema::SurfaceFrame;

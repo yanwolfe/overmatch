@@ -37,8 +37,8 @@ House(
     // plates and the roof boards. The intrinsic seams' sourced c (Pa) and G_II (J/m²) live in
     // the materials' bulk rows; the registry refuses either missing on a breakable material, and
     // the separate attachment kinds below do not inherit a timber's intrinsic seam. A cut states
-    // its look alone, never a strength: the cell it is drawn in is every building's
-    // (`BUILDING_PITCH_M` and `BUILDING_CELL_M`, `tools/src/construction/spec.rs`).
+    // its look alone, never a strength: masonry is cut at every building's pitch, and a member is
+    // whole (`BUILDING_PITCH_M` and `BuildingCut`, `tools/src/construction/spec.rs`).
     parts: (
         walls: (
             material: "Brick",
@@ -54,21 +54,15 @@ House(
             material: "Wood",
             // ASSUMED authoring choice: plates run along the authored Z ridge.
             surface_frame: Grain((0.0, 0.0, 1.0)),
-            cut: Cells(
-                stretch: (5.0, Taste("timber break look: beam pieces several times their breadth
-                    long, their broken ends running slant along the grain")),
-            ),
+            cut: Whole,
         ),
         roof: (
             material: "Wood",
             // ASSUMED authoring choice: boards run along the authored Z ridge.
             surface_frame: Grain((0.0, 0.0, 1.0)),
-            // Each board is its own piece and component, cut alone; the joins below hold it to the
-            // boards beside it, the plates and the gables.
-            cut: Cells(
-                stretch: (5.0, Taste("timber break look: a board breaks across its length into
-                    pieces of uneven length, their broken ends running slant along the grain")),
-            ),
+            // Each board is its own piece and component; the joins below hold it to the boards
+            // beside it, the plates and the gables.
+            cut: Whole,
         ),
     ),
     // Openings per wall, `u` along the wall in its own frame (east and west: `u` = −z and +z; north

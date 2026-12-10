@@ -38,13 +38,13 @@ House(
             material: "Wood",
             // ASSUMED authoring choice: plates run along the authored Z ridge.
             surface_frame: Grain((0.0, 0.0, 1.0)),
-            cut: Cells(stretch: (5.0, Taste("timber break look, the village house's"))),
+            cut: Whole,
         ),
         roof: (
             material: "Wood",
             // ASSUMED authoring choice: boards run along the authored Z ridge.
             surface_frame: Grain((0.0, 0.0, 1.0)),
-            cut: Cells(stretch: (5.0, Taste("timber break look, the village house's"))),
+            cut: Whole,
         ),
     ),
     // Taste, the plan: a window 1.0 m wide from 0.9 m to 2.25 m over the ground point at each end
@@ -69,7 +69,7 @@ House(
     // (`assets/materials/attachments.ron`), and that kind's lateral strength is itself Unknown.
     roof_frame: Some((
         material: "Wood",
-        cut: Cells(stretch: (5.0, Taste("timber break look, the village house's"))),
+        cut: Whole,
         rafter_width_m: 0.10,
         rafter_depth_m: 0.20,
         rafter_spacing_m: 1.0,

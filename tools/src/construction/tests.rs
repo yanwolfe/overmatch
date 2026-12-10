@@ -276,9 +276,9 @@ fn each_roof_board_is_its_own_piece_and_component() {
     }
 }
 
-/// FIXTURE DATA: a constructed house with solid walls and a pitched board roof. No shipped house
-/// is required to keep its openings, joins or attachment choices for mutation tests. Every cut
-/// choice is a fixture's.
+/// FIXTURE DATA: a constructed house with solid walls and a pitched board roof, its masonry cut at
+/// the buildings' pitch with a fixture's kept share and its timber whole. No shipped house is
+/// required to keep its openings, joins or attachment choices for mutation tests.
 const FIXTURE_HOUSE: &str = r#"House(
     id: "fixture", width_m: 4.0, length_m: 6.0, wall_thickness_m: 0.25,
     course_m: 0.1, foundation_courses: 1, foundation_attachment: "mortared",
@@ -288,12 +288,8 @@ const FIXTURE_HOUSE: &str = r#"House(
         walls: (material: "Brick", surface_frame: Upright, cut: Planar(
             keep_share: (0.8, Fixture("fixture")),
         )),
-        plates: (material: "Wood", surface_frame: Grain((0.0, 0.0, 1.0)), cut: Cells(
-            stretch: (4.0, Fixture("fixture")),
-        )),
-        roof: (material: "Wood", surface_frame: Grain((0.0, 0.0, 1.0)), cut: Cells(
-            stretch: (3.0, Fixture("fixture")),
-        )),
+        plates: (material: "Wood", surface_frame: Grain((0.0, 0.0, 1.0)), cut: Whole),
+        roof: (material: "Wood", surface_frame: Grain((0.0, 0.0, 1.0)), cut: Whole),
     ),
     walls: (east: [], west: [], north: [], south: []),
     cross_walls: [],
@@ -662,8 +658,8 @@ fn a_wall_run_is_cut_through_its_thickness_wherever_it_points() {
     let text = |part: &str| {
         format!(
             "Wall(id: \"fixture\", foundation_y_m: 0.0, foundation_attachment: \"mortared\", \
-             parts: {{\"leaf\": (material: \"Brick\", surface_frame: Upright, cut: Own(Planar((\
-             pitch_m: (0.3, Fixture(\"fixture\")), keep_share: (1.0, Fixture(\"fixture\"))))))}}, \
+             parts: {{\"leaf\": (material: \"Brick\", surface_frame: Upright, cut: Own((\
+             pitch_m: (0.3, Fixture(\"fixture\")), keep_share: (1.0, Fixture(\"fixture\")))))}}, \
              runs: [(name: \"leaf\", part: \"{part}\", component: \"leaf\", from: (1.0, 2.0), \
              to: (4.0, 6.0), thickness_m: 0.25, y_m: (0.0, 2.0))], joins: [])"
         )
@@ -736,11 +732,11 @@ fn the_grain_axis_is_the_surface_frames() {
     );
 }
 
-/// FASTENING FOLLOWS THE JOINS, NEVER THE PATTERN: whichever pattern cuts the walls and the roof,
-/// every joint between components is held by the kind its join names, and inside a component by
-/// the seam. The fixture's joins name kinds a pattern would not suggest (a nailed wall, a
-/// mortared roof). Mutant: a bake that reads mortar from a planar cut, nails from boards or
-/// cells, fails.
+/// FASTENING FOLLOWS THE JOINS, NEVER THE PATTERN: whether the walls are cut or whole, every joint
+/// between components is held by the kind its join names, each join makes an attachment of that
+/// kind, and inside a component the seam holds, inside one element only where its cut made one.
+/// The fixture's joins name kinds a pattern would not suggest (a nailed wall, a mortared roof).
+/// Mutant: a bake that reads mortar from a planar cut or nails from a whole member fails.
 #[test]
 fn fastening_follows_the_joins_never_the_pattern() {
     use super::spec::BuildingCut;
@@ -750,22 +746,30 @@ fn fastening_follows_the_joins_never_the_pattern() {
         "nailed" => "resting",
         _ => "mortared",
     };
-    let cells_cut =
-        || ron::from_str::<BuildingCut>("Cells(stretch: (2.0, Fixture(\"fixture\")))").unwrap();
-    for (walls, roof) in [
-        (base.parts.walls.cut.clone(), base.parts.roof.cut.clone()),
-        (cells_cut(), BuildingCut::Whole),
-        (BuildingCut::Whole, cells_cut()),
+    for (arm, walls, cut) in [
+        ("planar walls", base.parts.walls.cut.clone(), true),
+        ("whole walls", BuildingCut::Whole, false),
     ] {
         let mut house = base.clone();
         house.parts.walls.cut = walls;
-        house.parts.roof.cut = roof;
         for join in &mut house.joins {
             join.by = rotate(&join.by).to_owned();
         }
         let built = house::construction(&house).unwrap();
         let asset = bake(&built, schema::substance_density).unwrap();
         assert_bond_kinds(&built, &asset);
+        let element = |c: u32| usize::from(asset.chunks[c as usize].element);
+        let seams = (asset.joints.iter()).filter(|joint| element(joint.a) == element(joint.b));
+        assert_eq!(seams.count() > 0, cut, "{arm}: seams inside an element");
+        let part = |c: u32| asset.elements[element(c)].part.as_str();
+        for join in &house.joins {
+            let made = asset.joints.iter().any(|joint| {
+                join.joins((part(joint.a), part(joint.b)))
+                    && matches!(joint.bond,
+                        Bond::Attached(k) if asset.attachments[usize::from(k)] == join.by)
+            });
+            assert!(made, "{arm}: {join:?} makes no attachment of its kind");
+        }
     }
 }
 
@@ -827,10 +831,11 @@ fn a_cut_states_its_job_never_a_strength() {
     assert!(err.contains("size_m"), "{err}");
 }
 
-/// AN AUTHORED PIECE IS A CLOSED CONVEX SOLID LAID SOME LEVEL WAY, OR REFUSED: a face wound
-/// inward, a face naming a corner past the list and a run that is no unit direction in plan are
-/// refused before any cut, naming the piece. The cutter relies on every piece it reads being a
-/// solid, and the view on its run.
+/// AN AUTHORED PIECE IS A CLOSED CONVEX SOLID LAID SOME LEVEL WAY AND CUT FINITELY, OR REFUSED: a
+/// face wound inward, a face naming a corner past the list, a run that is no unit direction in
+/// plan, a cell with no finite size, a planar pitch of zero and a kept share past one are refused
+/// before any cut, naming the piece and the field. The cutter relies on every piece it reads being
+/// a solid whose cut ends, and the view on its run.
 #[test]
 fn an_authored_piece_the_bake_cannot_read_is_refused() {
     let good = box_piece(
@@ -849,10 +854,22 @@ fn an_authored_piece_the_bake_cannot_read_is_refused() {
     let skew = good.replacen("run: (1.0, 0.0)", "run: (1.0, 1.0)", 1);
     assert_ne!(inward, good, "the fixture's far cap is [4, 5, 6, 7]");
     assert_ne!(skew, good, "the fixture runs along X");
+    let cut = |pattern: &str| good.replacen("pattern: Whole", &format!("pattern: {pattern}"), 1);
+    // FIXTURE DATA: an endless cell, a pitch of zero and a kept share past one.
+    let endless = cut(&cells(f64::INFINITY, 3.0));
+    let pitchless = cut(&planar(DVec3::Z, 0.0));
+    let overkept = cut(&planar(DVec3::Z, 0.3).replacen("keep_share: (1.0", "keep_share: (1.5", 1));
+    assert!(
+        overkept.contains("keep_share: (1.5"),
+        "the fixture keeps every site"
+    );
     for (case, text, breach) in [
         ("inward", inward, "no closed convex solid"),
         ("past", past, "past corners"),
         ("skew", skew, "run"),
+        ("endless", endless, "size_m"),
+        ("pitchless", pitchless, "pitch_m"),
+        ("overkept", overkept, "keep_share"),
     ] {
         let err = ConstructionSpec::from_ron(&construction(&[text], "")).unwrap_err();
         assert!(
@@ -1198,12 +1215,10 @@ fn a_join_that_holds_nothing_or_names_no_kind_is_refused() {
 
 /// A HOUSE THE GENERATOR CANNOT LAY OUT IS REFUSED BEFORE ANY GEOMETRY: the generator lays a pier
 /// before, between and after a wall's openings in `u` order, so an opening past the wall's face or
-/// one over the next leaves a negative pier, and a cell stretched without end is a cut that never
-/// ends. Mutant: a check that drops the span, the order or a part's cut passes one of these to the
-/// generator.
+/// one over the next leaves a negative pier. Mutant: a check that drops the span or the order
+/// passes one of these to the generator.
 #[test]
 fn a_house_the_generator_cannot_lay_out_is_refused() {
-    use super::spec::BuildingCut;
     let mut house = fixture_house();
     house.walls.east = vec![spec::Opening {
         u: (-1.0, 0.0),
@@ -1215,16 +1230,11 @@ fn a_house_the_generator_cannot_lay_out_is_refused() {
     let (_, end) = house.wall_span("east");
     let mut past = house.clone();
     past.walls.east[0].u.1 = end + 1.0;
-    let mut over = house.clone();
+    let mut over = house;
     over.walls.east.push(spec::Opening {
         u: (-0.1, 0.1),
         courses: (0, 10),
     });
-    let mut endless = house;
-    let BuildingCut::Cells { stretch } = &mut endless.parts.plates.cut else {
-        unreachable!("the fixture's plates are cut in cells")
-    };
-    stretch.0 = f64::INFINITY;
     let framed = framed_fixture_house();
     framed.check().expect("the constructed frame stands");
     let mut outside = framed.clone();
@@ -1238,7 +1248,6 @@ fn a_house_the_generator_cannot_lay_out_is_refused() {
     for (case, broken, field) in [
         ("past the wall", past, "pier"),
         ("over the next", over, "pier"),
-        ("an endless piece", endless, "parts.plates.cut"),
         ("a cross wall in a gable wall", outside, "cross_walls[0]"),
         ("a cross wall's name taken", twice, "cross_walls[1].name"),
         (

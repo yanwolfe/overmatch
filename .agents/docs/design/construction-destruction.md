@@ -408,9 +408,10 @@ piece's mid-depth plane, a `keep_share` of them kept, a site whose cell holds a 
 thickness at an angle owing nothing to courses or head joints: a StandIn for the rate-dependent
 masonry fracture law (an impulsive load cracks through units, not only along joints), which the
 game does not have. The pitch is `Resolution`: the cell a breach is drawn in and the count the
-laws and the view pay for, one for every building (`BUILDING_PITCH_M`, its timber's
-`BUILDING_CELL_M`, `tools/src/construction/spec.rs`, which state the reasons). The cut that
-followed bed and head joints is gone. The village house (`house_1`) bakes 100 chunks of 15.71 m³,
+laws and the view pay for, one for every building (`BUILDING_PITCH_M`,
+`tools/src/construction/spec.rs`, which states the reasons). A building's timber member is baked
+whole, for the solver's carry law (`BuildingCut::Whole`, there). The cut that followed bed and
+head joints is gone. The village house (`house_1`) bakes 100 chunks of 15.71 m³,
 245 joints, 84 KB at 0.8 m (MEASURED; at the 0.21 m it was first cut at, 1,077 chunks, 3,240
 joints, 920 KB; the running-bond bake: 1,122 chunks, 3,177 joints, 763 KB). In the experiment that
 chose the cells, a rammed wall gave way sooner than the bond had: an observation, not a target.

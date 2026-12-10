@@ -18,7 +18,7 @@ use overmatch::construction::attachments::Attachments;
 use overmatch::construction::schema::{PLANE_TOLERANCE_M, SurfaceFrame};
 use serde::Deserialize;
 
-use super::fracture::{Cells, Pattern, Planar, PlanarRule};
+use super::fracture::{Pattern, Planar, PlanarRule};
 use super::geom::Polyhedron;
 
 /// A cut parameter and its job, authored `(value, Taste("…"))` or `(value, Resolution("…"))`: how
@@ -365,8 +365,7 @@ pub struct Parts {
     pub roof: Part<BuildingCut>,
 }
 
-/// One part's data: a house's, cut at the buildings' cell ([`BuildingCut`]), or a wall's
-/// ([`WallCut`]).
+/// One part's data: a house's ([`BuildingCut`]) or a wall's ([`WallCut`]).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part<Cut> {
@@ -377,75 +376,79 @@ pub struct Part<Cut> {
     pub cut: Cut,
 }
 
-/// Resolution: the pitch, m, every building is cut at where its masonry is cut `Planar`. One for
-/// every building, for two reasons that are the game's and no building's: the lightest piece the
-/// solver carries a push through, and the server's cost per collapse. On the village house
-/// (`house_1`), 0.8 m against 0.5 m, MEASURED: one ram from the map's spawn ran the server tick at
-/// 3.3 ms against 5.5 ms mean over the 6.3 s after impact (local, indicative), and a hull driven
-/// over its settled heap rose 0.139 m against 0.200 m (twelve starts each)
-/// (`.agents/scratch/coarse-chunks-look-2026-12-07.md`); on the wall-release build, no piece over
-/// kill line 1's speed against one at 0.5 m, and no near-stall face-on
-/// (`.agents/scratch/wall-release-build-2026-12-10.md`, "Kill line 1 restated, and the coarse
-/// bakes").
+/// Resolution: the pitch, m, a building's masonry is cut at ([`BuildingCut::Planar`]), for two
+/// reasons that are the game's and no building's. The solver carries a push only through a piece
+/// inside its carry law's range ([`BuildingCut::Whole`]): at this pitch the shipped masonry's
+/// lightest chunk lies deep inside it (ρ 0.03 to 0.04 on fixed ground, at most 0.18 on a loose
+/// piece, DERIVED: `.agents/scratch/track-slice-2-landing-plan-2026-12-10.md`, decision 2), and on
+/// the wall-release build no piece passed kill line 1's speed, against one at 0.5 m (MEASURED,
+/// `.agents/scratch/wall-release-build-2026-12-10.md`, "Kill line 1 restated, and the coarse
+/// bakes"). That reason is derived for the shipped masonry alone: a new material or wall thickness
+/// must pass the carry check. And the server pays per piece: one ram on the village house
+/// (`house_1`) ran the server tick at 3.3 ms against 5.5 ms at 0.5 m, mean over the 6.3 s after
+/// impact (MEASURED, local, indicative, `.agents/scratch/coarse-chunks-look-2026-12-07.md`).
 pub const BUILDING_PITCH_M: f64 = 0.8;
+const _: () = assert!(
+    BUILDING_PITCH_M.is_finite() && BUILDING_PITCH_M > 0.0,
+    "BUILDING_PITCH_M: a planar cut needs a finite pitch above zero"
+);
 
-/// Resolution: the size across the grain, m, every building is cut at where its timber is cut in
-/// `Cells`, for [`BUILDING_PITCH_M`]'s reasons and in proportion to it: the timber's cell to the
-/// masonry's as the village house was first authored, a hand-and-a-half beam cell (0.15 m) to a
-/// seven-brick wall cell (0.21 m): 0.15 × 0.8 / 0.21 to the millimetre (DERIVED).
-pub const BUILDING_CELL_M: f64 = 0.571;
-
-/// A part's cut at the buildings' cell ([`BUILDING_PITCH_M`], [`BUILDING_CELL_M`]): its pattern
-/// and its look. A building states only how its break looks.
+/// A building part's cut: its masonry's look at the buildings' pitch, or a member whole.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum BuildingCut {
+    /// Resolution: one chunk, the member itself, for the solver's carry law: a station's load `L`
+    /// sinks a piece `ρ = L / (m_e ω² t)` of its thickness `t`, where `m_e ω²` is the solver's
+    /// spring under the least mass `m_e` a station meets, and at `ρ = 1` the station lets the piece
+    /// go (`.agents/scratch/track-slice-2-landing-plan-2026-12-10.md`, decisions 1 and 2). The
+    /// lightest member the shipped buildings hold, `house_1`'s roof board (29.6 kg, MEASURED in its
+    /// bake; 50 mm thick), sits on that range's edge (ρ 0.37 to 0.63 on fixed ground, past 1 on a
+    /// loose piece; DERIVED there); a cut member is lighter, so further out. Derived for the shipped
+    /// timber sections: a new section must pass the carry check.
     Whole,
+    /// Cells through the element's depth at [`BUILDING_PITCH_M`], `keep_share` of their sites
+    /// kept.
     Planar { keep_share: Choice<f64> },
-    Cells { stretch: Choice<f64> },
+}
+
+/// A wall part's cut: the buildings', so a pass through the wall reads against a pass through a
+/// building, or a planar cut of its own, a cut-independence arm.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub enum WallCut {
+    Building(BuildingCut),
+    Own(PlanarRule),
+}
+
+/// A generated part's cut: a [`Pattern`] whose depth the generator supplies.
+#[derive(Debug)]
+pub enum PartCut {
+    Whole,
+    /// Cells through the element's depth, the wall's thickness.
+    Planar(PlanarRule),
 }
 
 impl From<&BuildingCut> for PartCut {
     fn from(cut: &BuildingCut) -> Self {
-        let cell = |m| Choice(m, Job::Resolution("the buildings' cell".to_owned()));
         match cut {
             BuildingCut::Whole => Self::Whole,
             BuildingCut::Planar { keep_share } => Self::Planar(PlanarRule {
-                pitch_m: cell(BUILDING_PITCH_M),
+                pitch_m: Choice(
+                    BUILDING_PITCH_M,
+                    Job::Resolution("the buildings' pitch".to_owned()),
+                ),
                 keep_share: keep_share.clone(),
-            }),
-            BuildingCut::Cells { stretch } => Self::Cells(Cells {
-                size_m: cell(BUILDING_CELL_M),
-                stretch: stretch.clone(),
             }),
         }
     }
-}
-
-/// A wall part's cut: the buildings' own, so a pass through the wall reads against a pass through
-/// a building, or a cell of its own (a cut-independence arm, a member's own section).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub enum WallCut {
-    Building(BuildingCut),
-    Own(PartCut),
 }
 
 impl From<&WallCut> for PartCut {
     fn from(cut: &WallCut) -> Self {
         match cut {
             WallCut::Building(cut) => cut.into(),
-            WallCut::Own(cut) => cut.clone(),
+            WallCut::Own(rule) => Self::Planar(rule.clone()),
         }
     }
-}
-
-/// A generated part's cut: a [`Pattern`] whose frame the generator supplies.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub enum PartCut {
-    Whole,
-    /// Cells through the element's depth, the wall's thickness.
-    Planar(PlanarRule),
-    Cells(Cells),
 }
 
 impl PartCut {
@@ -453,7 +456,6 @@ impl PartCut {
         match self {
             Self::Whole => Ok(()),
             Self::Planar(rule) => rule.check(),
-            Self::Cells(cells) => cells.check(),
         }
     }
 
@@ -462,7 +464,6 @@ impl PartCut {
         match self {
             Self::Whole => Pattern::Whole,
             Self::Planar(rule) => Pattern::Planar(Planar { depth, rule }),
-            Self::Cells(cells) => Pattern::Cells(cells),
         }
     }
 }

@@ -281,7 +281,8 @@ pub fn admitted(asset: &ConstructionAsset, spec: &str) -> Result<String, String>
 /// Resolution: the most bytes a baked construction's text may hold, the orchestrator's standing
 /// repository rule that no file over 1 MB is committed outside LFS (a rule of practice, written
 /// nowhere else in the repository), read here as 10⁶ bytes. The text grows with the chunk and joint
-/// counts, so this is the one budget the cut sizes answer to.
+/// counts, so this bounds every cut; the buildings' pitch has reasons of its own
+/// ([`spec::BUILDING_PITCH_M`]).
 pub const BAKED_BYTES_MAX: usize = 1_000_000;
 
 /// `text`, the admitted bake of `spec`, refused when it is over [`BAKED_BYTES_MAX`].
@@ -292,7 +293,7 @@ fn within_budget(spec: &str, text: &str) -> Result<(), String> {
     Err(format!(
         "{spec}: its bake is {} bytes, over the {BAKED_BYTES_MAX} a construction file may hold; \
          coarsen a cut (a spec's own `pitch_m` or `size_m`, or the buildings' \
-         `spec::BUILDING_PITCH_M` and `spec::BUILDING_CELL_M`)",
+         `spec::BUILDING_PITCH_M`)",
         text.len()
     ))
 }

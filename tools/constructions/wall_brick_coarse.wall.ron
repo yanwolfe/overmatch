@@ -1,5 +1,6 @@
-// `wall_brick.wall.ron`'s wall at a coarser cut of its own: the same run, foot and top, so passes
-// that differ only in the cut say how far the laws' results follow it.
+// `wall_brick.wall.ron`'s wall at a cut of its own coarser than the buildings' pitch
+// (`BUILDING_PITCH_M`, `tools/src/construction/spec.rs`), as `wall_brick_fine`'s is finer: the same
+// run, foot and top, so passes that differ only in the cut say how far the laws' results follow it.
 Wall(
     id: "wall_brick_coarse",
     foundation_y_m: -0.45,
@@ -8,10 +9,10 @@ Wall(
         "leaf": (
             material: "Brick",
             surface_frame: Upright,
-            cut: Own(Planar((
-                pitch_m: (1.6, Resolution("twice the buildings' cell across (`BUILDING_PITCH_M`, `tools/src/construction/spec.rs`): the coarse arm of the cut-independence check, above the shipped cut as the fine arm is below it, and the next doubling past that cut that still leaves this 8 m by 3.15 m leaf about five cells along and two high (DERIVED: its length and height over the pitch)")),
+            cut: Own((
+                pitch_m: (1.6, Resolution("the buildings' pitch doubled, which still leaves this 8 m by 3.15 m leaf about five cells along and two high (DERIVED: its length and height over the pitch)")),
                 keep_share: (0.82, Taste("masonry break look, the village house's")),
-            ))),
+            )),
         ),
     },
     runs: [
