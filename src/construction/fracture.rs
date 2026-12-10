@@ -1078,7 +1078,8 @@ pub(crate) struct State {
     pub pool: Vec<f32>,
     pub fate: Vec<Fate>,
     pub cracked: Vec<bool>,
-    /// Contact separation is distinct from loss of cohesion: a closed crack still bears load.
+    /// Contact separation is distinct from loss of cohesion: a closed crack still bears load. A
+    /// joint under the cut is born separated yet touching ([`Self::contacts`]).
     pub separated: Vec<bool>,
     topology: Arc<Topology>,
     members: Vec<usize>,
@@ -1161,11 +1162,11 @@ impl State {
         self.fate[chunk] == Fate::Standing
     }
 
-    /// The contacts between standing matter: every seam, cracked or not (a crack opens a seam's
-    /// tension, never its contact, so the chunks either side still touch), every rest not yet
-    /// opened, and every joint under the cut, parted at birth with soil on both sides
-    /// ([`Structure::under_cut`]). Each occupies area where a blast's rear boundary would
-    /// otherwise be free; an opened rest or a departed neighbour occupies none.
+    /// The contacts between standing matter: every joint not opened (a crack opens a seam's
+    /// tension, never its contact, so the chunks either side still touch), and every joint under
+    /// the cut, parted at birth with soil on both sides ([`Structure::under_cut`]). Each occupies
+    /// area where a blast's rear boundary would otherwise be free; any other opened joint, or a
+    /// departed neighbour, occupies none.
     pub fn contacts<'a>(&'a self, structure: &'a Structure) -> impl Iterator<Item = Joint> + 'a {
         self.joints.iter().copied().filter_map(|j| {
             let joint = &structure.joints[j];
