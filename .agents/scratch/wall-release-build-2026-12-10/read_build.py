@@ -17,9 +17,17 @@ speeds at the step's start and end (a pusher released at rest the step before ca
 hull's push through the step from no speed), or the hull's where nothing moving presses it; it
 is over when its fastest chunk passes 2V + g dt, g dt the speed a step of gravity adds. The line
 as the design writes it, the pusher's speed at the step's start and 2V alone, is counted beside.
+Both are section 6's readings; kill line 1 is the restated one below.
 
-Kill lines (the design's section 6; on the build):
-1. at its first step or its hull step, a piece's fastest chunk passes 2V + g dt;
+Kill lines (the design's section 6, line 1 as restated; on the build):
+1. in a piece's judged step, its release at rest or its hull step: carried when its energy speed
+   sqrt(2 KE / m), spin included, already passed 2V + g dt at the step's start, which is reported
+   and not judged; else it fails if its energy speed passes 2V + g dt at the step's end, or if its
+   contacts in the step give it and the bodies it touches net energy (the pair energy summed over
+   every kind) past the reading's rounding, half a hundredth of a joule for each kind summed (the
+   probe writes each to 0.01 J). Its speed at the step's start: none for a release, its row the
+   step before, none when it had none (asleep), or for a split's child born that step the speed
+   its birth line gives it, its parent's motion at its centre, spin left out;
 2. the hull at +0.25 s under half stock's median for the pose and bake;
 3. a piece's first-step overlap on the terrain past tau + ds * L / 4: tau the ground line, ds its
    construction's greatest change of slope (census), L the greatest diameter of its chunks' hulls
@@ -109,6 +117,16 @@ class Start:
                         out.append((step, r))
         return out
 
+    def energy_speed(self, row):
+        return math.sqrt(2 * row[5] / row[1])
+
+    def before(self, birth, rows, step):
+        """A piece's energy speed at its step's start (kill line 1's carried test)."""
+        if step == birth['step']:
+            return 0.0 if birth['parent'] == -1 else norm(birth['v'])
+        prior = next((r for s, r in rows if s == step - 1), None)
+        return self.energy_speed(prior) if prior else 0.0
+
     def reference(self, step, row):
         """V at the step, and V as the design writes it: the pusher's speeds, or the hull's."""
         if row[10] is None:
@@ -119,6 +137,7 @@ class Start:
         g_dt = G * self.dt
         # (fastest over 2V + g dt, fastest over 2V, piece kg, step after touch, by pusher or hull)
         self.first_step = []
+        self.judged = []  # kill line 1's judged steps, carried ones included
         self.unjudged = 0  # first or hull steps with neither a pusher nor a hull row: none expected
         self.later = []  # (fastest over 2 x pusher + g dt, over 2 x pusher), past those steps
         self.terrain, self.hull_pen = [], []
@@ -142,6 +161,16 @@ class Start:
                     continue
                 self.first_step.append((r[6] / (2 * v + g_dt), over(r[6], plain), r[1],
                                         step - self.first, 'push' if r[10] is not None else 'hull'))
+                line = 2 * v + g_dt
+                start = self.before(b, rows, step)
+                net = sum(x[4] for x in r[9].values())
+                self.judged.append({
+                    'birth': b['birth'], 'parent': b['parent'], 'freed': b['freed'], 'kg': r[1],
+                    'at': step - self.first, 'clause': 'release' if pick is released else 'hull step',
+                    'start': start, 'end': self.energy_speed(r), 'line': line, 'net': net,
+                    'rounding': 0.005 * len(r[9]), 'carried': start > line,
+                    'kinds': {k: round(x[4], 2) for k, x in r[9].items()},
+                })
             for step, r in rows:
                 if step not in judged and r[10] is not None:
                     self.later.append((r[6] / (2 * max(r[10], r[11]) + g_dt), over(r[6], r[10])))
@@ -170,6 +199,27 @@ class Start:
                     self.freed_by_1s.add((construction, c))
                 if not any(f['step'] <= s <= f['step'] + 2 for s in held.get((construction, c), [])):
                     self.unheld += 1
+
+    def fails(self):
+        """Kill line 1's judged steps that fail: by energy speed, by contact energy, or both."""
+        out = []
+        for j in self.judged:
+            if j['carried']:
+                continue
+            why = ('speed' if j['end'] > j['line'] else '') + ('energy' if j['net'] > j['rounding'] else '')
+            if why:
+                out.append((why, j))
+        return out
+
+    def restated(self):
+        """(judged, carried, failing by speed, failing by energy, highest end over line, largest net J)
+        over the judged steps not carried, the carried counted apart."""
+        free = [j for j in self.judged if not j['carried']]
+        fails = self.fails()
+        return (len(self.judged), len(self.judged) - len(free),
+                sum(1 for why, _ in fails if 'speed' in why), sum(1 for why, _ in fails if 'energy' in why),
+                max((j['end'] / j['line'] for j in free), default=None),
+                max((j['net'] for j in free), default=None))
 
     def law_per_tick(self):
         us, ticks = sum(x for x, _ in self.law_us), sum(t for _, t in self.law_us)
@@ -218,15 +268,17 @@ def main():
             stock.setdefault((s.bake, s.pose), []).append(s.at(0.25))
     print('start | hull m/s +0.25 +1 s | freed by 1 s | first/hull-step over 2V + g dt: count, highest '
           '(over 2V alone) | later over 2x pusher + g dt: count, highest (over 2x pusher alone) | '
-          'birth overlap terrain med/max, hull med/max m | law us/tick | overdraw J | kills')
+          'birth overlap terrain med/max, hull med/max m | law us/tick | overdraw J | line 1 restated: '
+          'judged (carried), failing by speed, by energy; highest end speed over line, largest net J | kills')
     for s in starts:
         over = [m for m, *_ in s.first_step if m > 1]
         literal = [m for _, m, *_ in s.first_step if m > 1]
         later = [m for m, _ in s.later if m > 1]
         later_literal = [m for _, m in s.later if m > 1]
+        judged, carried, by_speed, by_energy, top, net = s.restated()
         kills = []
         if s.arm == 'build':
-            if over:
+            if s.fails():
                 kills.append('1')
             ref = median(stock.get((s.bake, s.pose), []))
             if ref is not None and s.at(0.25) is not None and s.at(0.25) < 0.5 * ref:
@@ -240,7 +292,8 @@ def main():
               f'{len(later)}, {fmt(max((m for m, _ in s.later), default=None))} ({len(later_literal)}) | '
               f'{fmt(median(s.terrain), 3)}/{fmt(max(s.terrain, default=None), 3)}, '
               f'{fmt(median(s.hull_pen), 3)}/{fmt(max(s.hull_pen, default=None), 3)} | '
-              f'{fmt(s.law_per_tick(), 0)} | {s.done["overdraw"]:.1f} | {",".join(kills) or "none"}'
+              f'{fmt(s.law_per_tick(), 0)} | {s.done["overdraw"]:.1f} | '
+              f'{judged} ({carried}), {by_speed}, {by_energy}; {fmt(top)}, {fmt(net)} | {",".join(kills) or "none"}'
               f'{" panics " + str(s.panics) if s.panics else ""}{" unheld " + str(s.unheld) if s.unheld else ""}'
               f'{" unjudged " + str(s.unjudged) if s.unjudged else ""}')
         for pen, limit, chunks in s.ground_breaches:
@@ -248,16 +301,26 @@ def main():
         for m, plain, kg, rel, by in s.first_step:
             if m > 1:
                 print(f'    over: {m:.2f} x (2V + g dt), {plain:.2f} x 2V ({by}), {kg:.0f} kg, step +{rel}')
+        for why, j in s.fails():
+            print(f"    line 1 fails by {why}: piece {j['birth']} ({j['clause']} +{j['at']}, parent {j['parent']}, "
+                  f"freed {j['freed']}) {j['kg']:.0f} kg, energy speed {j['start']:.2f} -> {j['end']:.2f} m/s "
+                  f"against {j['line']:.2f}, net {j['net']:.2f} J {j['kinds']}")
     print()
     print('arm bake pose | medians: hull +0.25, +1 s | freed by 1 s | first-step over 2V (sum), highest | '
           'later over 2x pusher (sum), highest | birth overlap terrain median, deepest; hull median, deepest | '
-          'law us/tick | largest overdraw J')
+          'law us/tick | largest overdraw J | line 1 restated (sums): judged (carried), failing by speed, '
+          'by energy; highest end speed over line, largest net J')
     groups = {}
     for s in starts:
         groups.setdefault((s.arm, s.bake, s.pose), []).append(s)
     for (arm, bake, pose), ss in sorted(groups.items()):
         terrain = [p for s in ss for p in s.terrain]
         hull = [p for s in ss for p in s.hull_pen]
+        r = [s.restated() for s in ss]
+        tops = [x[4] for x in r if x[4] is not None]
+        nets = [x[5] for x in r if x[5] is not None]
+        restated = (f'{sum(x[0] for x in r)} ({sum(x[1] for x in r)}), {sum(x[2] for x in r)}, '
+                    f'{sum(x[3] for x in r)}; {fmt(max(tops, default=None))}, {fmt(max(nets, default=None))}')
         print(f'{arm} {bake} {pose} | {fmt(median([s.at(0.25) for s in ss]))}, {fmt(median([s.at(1.0) for s in ss]))} | '
               f'{median([len(s.freed_by_1s) for s in ss])} | '
               f'{sum(1 for s in ss for m, *_ in s.first_step if m > 1)}, '
@@ -266,7 +329,7 @@ def main():
               f'{fmt(median(terrain), 3)}, {fmt(max(terrain, default=None), 3)}; '
               f'{fmt(median(hull), 3)}, {fmt(max(hull, default=None), 3)} | '
               f'{fmt(median([s.law_per_tick() for s in ss if s.law_per_tick() is not None]), 0)} | '
-              f'{max(s.done["overdraw"] for s in ss):.1f}')
+              f'{max(s.done["overdraw"] for s in ss):.1f} | {restated}')
 
 
 if __name__ == '__main__':

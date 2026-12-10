@@ -12,10 +12,10 @@ file). Files, `wall-release-build-2026-12-10/`: the ported probe (`wall_ram_prob
 
 Kill line 1, a first-step launch, is seen on the build at the shipped 0.21 m bake, in all six
 starts: 25 pieces over it (MEASURED). Kill lines 2, 3 and 4 are not seen. By the design's rule ("one
-seen ends the build; no fix round") the probe stopped there and nothing was patched: the build did
-not run on the 0.5 m and 0.8 m bakes, where stock ran (18 runs in all) and the build's census did.
-What the line caught is mostly not the launch the design aimed at: stock's end-on plug no longer
-gains from the hull, and stock meets the same reading at a like rate (30 pieces).
+seen ends the build; no fix round") the probe stopped there and nothing was patched. What the line
+caught is mostly not the launch the design aimed at: stock's end-on plug no longer gains from the
+hull, and stock meets the same reading at a like rate (30 pieces). With the line restated, the build
+ran the 0.5 m and 0.8 m bakes too: see "Kill line 1 restated, and the coarse bakes".
 
 ## The commits, and commit 2's two findings (kept)
 
@@ -106,6 +106,56 @@ of slope under a house: median 0.033, max 0.260; under `house_0026`, 0.0097. The
 0.21 m, 13.4 %, is inside the design's 3 % to 53 %. Residual 6's census half: anchored seats lie a
 median 0.22 to 0.44 m under the ground, 2.08 to 0.57 times their part's height over it; its probe
 half was not read. No level site was read (each house, the ram's too, has its own footings).
+
+## Kill line 1 restated, and the coarse bakes
+
+Restated, the line judges only a piece's step of release at rest or first touch by the hull or run
+gear; a piece whose energy speed, √(2·KE/m) with spin, starts that step over 2V + g·dt is carried:
+reported, not judged. A judged piece fails if its energy speed ends the step over the line, or its
+contacts give it and the bodies they touch net energy past the reading's rounding, taken as 0.005 J
+a kind, all kinds summed (the probe writes each to 0.01 J); start speeds per `read_build.py`. The
+coarse probe, from this folder and `b5c49693e`, had the first build probe's tree: its binaries ran.
+
+**Verdict.** The restated line is seen on the build at every bake, in every start, by energy, and by
+speed in 7 pieces; stock meets it alike, by speed in 14 (readings MEASURED unless marked;
+`readings.txt`, `energy.txt`). The probe stopped there; nothing was patched. Kill lines 2, 3 and 4
+are not seen on the coarse bakes. The speed clause parts the arms; the energy clause does not.
+
+| bake | build: judged (carried); failing by speed; by energy, of them 1 kJ or more, in a pinch; highest end speed, times the line; largest net, J | stock, the same |
+|---|---|---|
+| 0.21 | 3,016 (29); 6; 268, 7, 168; 3.79; 37,452.3 | 3,280 (29); 8; 333, 10, 230; 1.31; 5,035.0 |
+| 0.5 | 791 (20); 1; 58, 5, 44; 1.18; 23,157.7 | 782 (22); 6; 97, 17, 79; 1.21; 28,092.3 |
+| 0.8 | 523 (12); 0; 49, 12, 39; 0.97; 11,708.7 | 561 (11); 0; 97, 42, 81; 0.91; 41,111.0 |
+
+By speed, stock's 14 hold the end-on plug once each at 0.21 and 0.5 m (328 kg, 1.31 times the line;
+1,250 kg, 1.15), four more releases of 85 to 223 kg (1.08 to 1.21) and eight hull steps. The build's
+7: four hull steps of pieces 0.01 to 0.18 m/s under the line ending 0.03 to 0.66 m/s over, nets 0 to
++14.5 J; at 0.5 m a 100 kg piece 41 mm into a piece, pushed by it at 0.08 m/s to 0.55 m/s, net +24.0
+J; and residual 3's measure, 0.21 m's light releases: 3 kg to 1.84 m/s, net +5.4 J (+7.8 J from a
+piece at 0.09 m/s, −2.4 J to standing); 6 kg to 1.93 m/s, 21 mm into a piece at 0.77 m/s, +11.8 J.
+
+By energy, a pusher under 0.1 m/s can give at most 0.02 J a kilogram (DERIVED): there the build
+fails 4 steps by 1 J or more, +2.3 to +24.0 J, and stock 2, +1.4 and +3.3 J. Elsewhere the reading,
+a contact's impulse at its bodies' mean velocities over the step, cannot part creation from
+transfer: a 277 kg child reads +77.1 kJ from the hull and −41.2 kJ from pieces in a step the hull
+lost 141 kJ (DERIVED). On a piece's own side the impulses read close its momentum change to 1.3 %,
+its energy change less gravity's work only to a median 10 to 16 % of its contacts' work on the build
+and 2 to 10 % on stock (`identity.txt`; the build's wider gap is unexplained).
+
+| arm, bake, pose | hull +0.25 s, +1 s, m/s | cells freed by 1 s | first/hull-step pieces over the line, sum; highest multiple | over 2V alone, sum | later piece-steps over 2× pusher + g·dt, sum; highest | overlap at birth in the terrain, median, deepest, m | in the hull, m | law stage, µs a tick | largest overdraw, J |
+|---|---|---|---|---|---|---|---|---|---|
+| build 0.5 end | 4.15, 3.08 | 65 | 2; 1.38 | 29 | 925; 14.31 | 0.000, 0.017 | 0.048, 0.450 | 367 | 729.6 |
+| build 0.5 face | 2.42, 0.07 | 86 | 9; 8.13 | 29 | 1,212; 14.87 | 0.000, 0.017 | 0.055, 0.249 | 364 | 717.9 |
+| build 0.8 end | 3.17, 2.66 | 37 | 5; 1.43 | 36 | 548; 15.56 | 0.000, 0.005 | 0.089, 0.431 | 220 | 1,401.3 |
+| build 0.8 face | 1.85, 1.08 | 57 | 2; 1.09 | 17 | 752; 21.21 | 0.000, 0.005 | 0.071, 0.246 | 205 | 1,887.6 |
+
+Section 6's readings (MEASURED; stock's rows are there; the 8.13 times is a piece carried in). Kill
+line 2: half stock's +0.25 s median, 2.03 and 1.64 m/s end-on, 0.70 and 0.72 face-on at 0.5 and 0.8
+m (DERIVED), is under the build's slowest starts, 3.18, 3.15, 1.63 and 1.77. Kill line 3: the
+deepest first-step terrain overlap, 0.017 m, is under the ground line alone. Kill line 4: no panic,
+no freed cell unheld. Face-on the hull is slowest (`hull.txt`) at 0.15 to 0.96 m/s at +0.41 to +0.47
+s on stock, 0.07 to 1.91 m/s at +0.53 to +1.69 s on the build. Residual 2 stays shut: the deepest
+hull overlaps at birth, 0.450 and 0.431 m, leave at 0.40 and 0.16 times the line.
 
 ## Backlog and pre-existing findings
 
