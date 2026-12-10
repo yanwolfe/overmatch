@@ -878,7 +878,7 @@ fn present_record(
                 holes.0[usize::from(c)].push(hole);
             }
         }
-        shape.derive_departures(&breakage.kind.layout, &breakage.live);
+        shape.derive_departures(&breakage.kind.layout, &breakage.live, breakage.construction);
         match shown {
             Some(mut shown) => {
                 shown.set_if_neq(ShownShape(shape));
@@ -2703,15 +2703,12 @@ mod tests {
     fn each_card_is_drawn_once_by_the_matter_holding_its_base() {
         let source = Breakage::new(shipped_house(), 3);
         let structure = &source.live.structure;
-        let fallen = structure
-            .burial()
-            .iter()
-            .position(|&buried| !buried)
+        // A clear chunk's joints are all baked, each numbered on the wire as in the law.
+        let fallen = (0..structure.chunks.len())
+            .find(|&c| structure.footing(c) == crate::construction::fracture::Footing::Clear)
             .unwrap();
-        let dusted = structure
-            .burial()
-            .iter()
-            .position(|&buried| buried)
+        let dusted = (0..structure.chunks.len())
+            .find(|&c| structure.buried(c))
             .unwrap();
         let causes = structure
             .joints

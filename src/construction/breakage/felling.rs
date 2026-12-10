@@ -12,19 +12,18 @@ use crate::ballistics::{
     BallisticVolume, DeliveredLine, PenetrationMarks, ShellMarched, VolumeCrossing,
 };
 use crate::construction::Element;
+use crate::construction::fracture::Side;
 
-/// The chunks of `body` that hold it to the ground: buried or anchored.
+/// The chunks of `body` that hold it to the ground: buried, or a side of a closed ground joint, an
+/// anchor or its site's seam foot.
 pub(crate) fn supports(body: &Breakage) -> BTreeSet<usize> {
-    let anchored: BTreeSet<_> = body.kind.asset.anchors.iter().map(|a| a.chunk).collect();
-    body.live
-        .structure
-        .chunks
-        .iter()
-        .enumerate()
-        .filter(|(c, _)| {
-            body.live.structure.buried(*c) || anchored.contains(&body.kind.layout.chunks[*c])
-        })
-        .map(|(c, _)| c)
+    let (structure, state) = (&body.live.structure, &body.live.state);
+    let held = (structure.joints.iter().enumerate())
+        .filter(|&(j, joint)| joint.b == Side::Ground && !state.separated[j])
+        .map(|(_, joint)| joint.a);
+    (0..structure.chunks.len())
+        .filter(|&c| structure.buried(c))
+        .chain(held)
         .collect()
 }
 
@@ -101,9 +100,9 @@ mod tests {
         let mut body = Breakage::new(kind, 0);
         // Fixture: a second ground-held chunk has no authored anchor face.
         let extra = body.live.structure.chunks.len() - 1;
-        let mut buried = body.live.structure.burial().to_vec();
+        let mut buried: Vec<bool> = (0..=extra).map(|c| body.live.structure.buried(c)).collect();
         buried[extra] = true;
-        body.live.structure = std::sync::Arc::new(body.live.structure.sited(buried));
+        body.live.structure = std::sync::Arc::new(body.live.structure.burying(buried));
         let selected = supports(&body);
         assert!(selected.contains(&extra));
         for anchor in &body.kind.asset.anchors {

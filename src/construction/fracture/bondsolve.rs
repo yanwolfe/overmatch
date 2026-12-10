@@ -184,19 +184,37 @@ impl Patch {
 /// a production graph cannot silently substitute a disk for a missing face.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Geometry {
-    /// Shared by every site of a kind.
-    Faces(std::sync::Arc<[Patch]>),
+    /// The kind's baked joints', shared by every site of the kind, then the site's seam feet's.
+    Faces(super::Rows<Patch>),
     #[cfg(test)]
     CircularFixture,
 }
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self::Faces(std::sync::Arc::default())
+        Self::Faces(super::Rows::default())
     }
 }
 
 impl Geometry {
+    /// The same baked faces with `feet` the site's seam feet's; a fixture's disks stand for both.
+    pub(crate) fn sited(&self, feet: Vec<Patch>) -> Self {
+        match self {
+            Self::Faces(patches) => Self::Faces(patches.with_own(feet)),
+            #[cfg(test)]
+            Self::CircularFixture => Self::CircularFixture,
+        }
+    }
+
+    /// The site's seam feet's faces.
+    pub(crate) fn feet(&self) -> &[Patch] {
+        match self {
+            Self::Faces(patches) => patches.own(),
+            #[cfg(test)]
+            Self::CircularFixture => &[],
+        }
+    }
+
     fn patch(&self, _joint: &super::Joint, index: usize) -> Patch {
         match self {
             Self::Faces(patches) => patches[index].clone(),

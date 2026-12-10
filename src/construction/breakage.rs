@@ -8,6 +8,11 @@
 //!   a component; between two, what the attachment kind it names holds by
 //!   ([`super::attachments`]: a seam, or a rest)). A chunk and a joint keep that number on the
 //!   wire.
+//! * **The ground a construction stands on** ([`Site`], at spawn, on every peer): a chunk is clear,
+//!   footed or buried by its corners ([`fracture::Footing`]). A footed chunk is its part over the
+//!   ground in every law and as a body, held by its baked anchors or else one seam foot over its
+//!   cut, which the record numbers after the joints, one a chunk
+//!   ([`fracture::bound::Built::wire`]).
 //! * **First touch swaps an element.** An element stays one collider until a deposit, a crack, a
 //!   fall or dust touches one of its chunks; from then on each of its standing chunks is a static
 //!   collider of its substance ([`ChunkCollider`]) and the element's own collider is gone. A
@@ -89,9 +94,10 @@ use serde::{Deserialize, Serialize};
 
 use super::attachments::Attachments;
 use super::fracture::{
-    self, Blast, Block, Bond, Chunk, ChunkGroup, Fate, Joint, Load, Material, Origin, Side, State,
-    Structure,
+    self, Blast, Block, Bond, Chunk, ChunkGroup, Fate, Footing, Joint, Load, Material, Origin,
+    Seam, Side, State, Structure,
 };
+use super::hulls::Hulls;
 use super::schema::{self, ConstructionAsset};
 use super::{ConstructionKind, Element};
 use crate::ballistics::{
@@ -109,28 +115,204 @@ const STOP_TOLERANCE_M: f32 = 0.01;
 /// below).
 pub(crate) const GRADE_M: f32 = 0.0;
 
-/// The ground a construction stands on. The soil holds a chunk whose centroid is under the
-/// ground: that chunk is buried.
+/// The ground a construction stands on, which foots each of its chunks by the depths of its
+/// corners under it ([`footings`]).
 #[derive(Clone, Copy)]
 pub(crate) enum Site<'a> {
-    /// Level ground at the frame's grade: a fixture's, and the site a kind's shared structure is
-    /// built for ([`Live::sited`]).
+    /// Level ground at the frame's grade: a fixture's, and the site whose ground a kind's shared
+    /// structure stands on ([`Live::sited`]).
     Level,
     /// The map's ground under a construction placed at this pose.
     Terrain(&'a crate::terrain_grid::HeightGrid, Isometry3d),
 }
 
 impl Site<'_> {
-    /// Whether the ground covers `centroid`, given in the construction frame.
-    fn covers(self, centroid: Vec3) -> bool {
+    /// How deep `corner`, given in the construction frame, lies under the ground, m: negative over
+    /// it.
+    fn depth(self, corner: Vec3) -> f32 {
         match self {
-            Site::Level => centroid.y <= GRADE_M,
+            Site::Level => GRADE_M - corner.y,
             Site::Terrain(grid, pose) => {
-                let world = pose * centroid;
-                world.y <= grid.height_at(world.x, world.z)
+                let world = pose * corner;
+                grid.height_at(world.x, world.z) - world.y
             }
         }
     }
+
+    /// The ground's up, in the construction frame.
+    fn up(self) -> Vec3 {
+        match self {
+            Site::Level => Vec3::Y,
+            Site::Terrain(_, pose) => pose.rotation.inverse() * Vec3::Y,
+        }
+    }
+}
+
+/// `baked`, a kind's structure as baked, `blocks` its whole shapes, on level ground: the structure
+/// the kind shares with every site on the same ground ([`Live::sited`]).
+pub(crate) fn on_level(blocks: &[Block], baked: &fracture::bound::Built) -> fracture::bound::Built {
+    let (level, _) = footings(blocks, baked, Site::Level);
+    baked.sited(level)
+}
+
+/// What `site`'s ground makes of the chunks of `structure`, a kind's, `blocks` their whole shapes
+/// ([`fracture::Footing`]), and each footed part's hulls in slot order. Its ground line is the
+/// narrow phase's touching distance ([`crate::avian_ext::narrow_phase::touching_distance`]).
+/// Resolution: over the ground, a body within it of the ground already touches it; under, the
+/// solver answers any overlap, and a body born that deep rises out at about 0.3 m/s, 4 mm (DERIVED
+/// on an assumed bias form, unconfirmed in the fork), under what a player sees.
+pub(crate) fn footings(
+    blocks: &[Block],
+    structure: &Structure,
+    site: Site,
+) -> (fracture::Ground, Hulls) {
+    let line = crate::avian_ext::narrow_phase::touching_distance();
+    let mut joints = vec![Vec::new(); blocks.len()];
+    for joint in structure.joints.baked() {
+        joints[joint.a].push(joint);
+        if let Side::Chunk(b) = joint.b {
+            joints[b].push(joint);
+        }
+    }
+    let (mut ground, mut hulls) = (fracture::Ground::default(), Hulls::default());
+    for (c, block) in blocks.iter().enumerate() {
+        let depths: Vec<f32> = block.points.iter().map(|&p| site.depth(p)).collect();
+        let footing = if depths.iter().all(|&d| d <= line) {
+            Footing::Clear
+        } else if depths.iter().all(|&d| d >= -line) {
+            Footing::Buried
+        } else {
+            let over = Over {
+                chunk: c,
+                block,
+                depths: &depths,
+                line,
+                up: site.up(),
+                material: structure.chunks[c].material,
+                joints: &joints[c],
+            };
+            match over.part() {
+                Some((part, foot, contact, occupied)) => {
+                    let slot = u16::try_from(ground.parts.len())
+                        .expect("`Layout::of` refuses a kind past the wire's 16-bit chunks");
+                    let foot = foot.map(|foot| {
+                        ground.feet.push(foot);
+                        u16::try_from(ground.feet.len() - 1).expect("a seam foot a chunk at most")
+                    });
+                    ground.parts.push(fracture::FootedPart { foot, ..part });
+                    hulls.push(contact, occupied);
+                    Footing::Footed(slot)
+                }
+                None => Footing::Buried,
+            }
+        };
+        ground.footing.push(footing);
+    }
+    (ground, hulls)
+}
+
+/// A chunk with corners under the ground and over it.
+struct Over<'a> {
+    chunk: usize,
+    /// Its whole shape.
+    block: &'a Block,
+    /// Its corners' depths under the ground ([`Site::depth`]).
+    depths: &'a [f32],
+    line: f32,
+    up: Vec3,
+    material: Material,
+    /// Its baked joints.
+    joints: &'a [&'a Joint],
+}
+
+impl Over<'_> {
+    /// Its part over the ground ([`Block::above`]), with its seam foot unless baked anchors hold
+    /// it, and that part's contact and occupied hulls. `None` when no solid part stands over the
+    /// ground: the part bounds no solid, leaves none once its joint faces and its cut stand back
+    /// [`LOOSE_GAP_M`], or its cut spans no seam foot ([`seam_foot`]).
+    fn part(
+        &self,
+    ) -> Option<(
+        fracture::FootedPart,
+        Option<(Joint, fracture::bondsolve::Patch)>,
+        Collider,
+        (
+            Collider,
+            avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::MassProperties3d,
+        ),
+    )> {
+        let above = self.block.above(self.depths, self.line)?;
+        let (volume, centroid) = above.part.moments();
+        let mut faces = above.on_cut.clone();
+        for joint in self.joints {
+            if let Some(f) = fracture::joint_face(&above.part, joint) {
+                faces[f] = true;
+            }
+        }
+        let contact = contact_collider(&above.part, &faces, centroid)?;
+        let anchored = self.joints.iter().any(|joint| joint.b == Side::Ground);
+        let foot = match anchored {
+            true => None,
+            false => Some(seam_foot(
+                self.chunk,
+                &above.cut,
+                self.up,
+                self.material.seam,
+            )?),
+        };
+        let occupied = super::hulls::occupied(&above.part, centroid, self.material.density);
+        let part = fracture::FootedPart {
+            chunk: Chunk {
+                volume,
+                centroid,
+                mass: volume * self.material.density,
+                material: self.material,
+            },
+            block: above.part,
+            foot: None,
+        };
+        Some((part, foot, contact, occupied))
+    }
+}
+
+/// Chunk `c`'s seam foot over `cut`, its part's cut, `up` the ground's up, and its bond patch:
+/// `Joint { a: c, b: Side::Ground, bond: Bond::Bonded(seam) }` over the cut's outline seen from
+/// above, its normal the outline's own (exact where the cut is a plane), its area and centroid as
+/// its patch reads them. `None` when the outline spans no area.
+fn seam_foot(
+    c: usize,
+    cut: &[Vec3],
+    up: Vec3,
+    seam: Seam,
+) -> Option<(Joint, fracture::bondsolve::Patch)> {
+    let (u, v) = fracture::plane_axes(up);
+    let outline = fracture::convex_hull(&mut cut.to_vec(), |p| (p.dot(u), p.dot(v)));
+    if outline.len() < 3 {
+        return None;
+    }
+    let origin = outline[0].as_dvec3();
+    let corner = |k: usize| outline[k].as_dvec3() - origin;
+    let fan = || (1..outline.len() - 1).map(|k| (corner(k), corner(k + 1)));
+    let normal = fan()
+        .map(|(p, q)| p.cross(q))
+        .sum::<DVec3>()
+        .try_normalize()?;
+    let (mut area, mut first) = (0.0, DVec3::ZERO);
+    for (p, q) in fan() {
+        let triangle = normal.dot(p.cross(q)).abs() / 2.0;
+        area += triangle;
+        first += (p + q) * (triangle / 3.0);
+    }
+    let joint = Joint {
+        a: c,
+        b: Side::Ground,
+        area: area as f32,
+        centroid: (origin + first / area).as_vec3(),
+        normal: normal.as_vec3(),
+        bond: Bond::Bonded(seam),
+    };
+    let patch = fracture::bondsolve::Patch::face(&joint, &outline).ok()?;
+    Some((joint, patch))
 }
 
 /// The most holes one chunk draws and the record carries (module doc), the earliest cut kept; a
@@ -237,10 +419,11 @@ impl Layout {
                 });
             }
         }
+        // The record numbers a seam foot after the joints, one a chunk ([`Shape`]).
         let wire = usize::from(u16::MAX);
-        if chunks.len() > wire || joints.len() > wire {
+        if joints.len() + chunks.len() > wire {
             return Err(format!(
-                "{} breakable chunks and {} joints, past the wire's {wire}",
+                "{} breakable chunks and {} joints, past the wire's {wire} together",
                 chunks.len(),
                 joints.len()
             ));
@@ -303,8 +486,9 @@ impl Layout {
         })
     }
 
-    /// Certify authored hulls as convex colliders with finite positive mass and inertia,
-    /// then retain the structure all instances share. No placement changes its dimensions.
+    /// Certify authored hulls as convex colliders with finite positive mass and inertia, then
+    /// retain the structure all instances share, as baked: every chunk clear. No placement changes
+    /// its dimensions.
     pub(crate) fn checked_structure(&self, asset: &ConstructionAsset) -> Result<Structure, String> {
         let elements = asset.elements.iter().enumerate().map(|(e, element)| {
             (
@@ -347,32 +531,32 @@ impl Layout {
                 }
             })
             .collect();
-        let level = (chunks.iter())
-            .map(|chunk| Site::Level.covers(chunk.centroid))
-            .collect();
-        let structure = Structure::new(
+        Ok(Structure::new(
             chunks,
             self.element_of.iter().map(|&e| usize::from(e)).collect(),
             self.joints.clone(),
             fracture::bondsolve::Geometry::Faces(self.patches.clone().into()),
-        );
-        Ok(structure.sited(level))
+        ))
     }
 
-    /// Instruments use the same authored structure as gameplay.
+    /// The authored structure as baked, every chunk clear ([`Self::checked_structure`]): what an
+    /// instrument reads of the rows where it places no site.
     #[cfg(any(test, feature = "dev_ui"))]
     pub(crate) fn structure(&self, asset: &ConstructionAsset) -> Structure {
         self.checked_structure(asset)
             .expect("instrument data names an admitted construction")
     }
 
-    /// Whether `event` names an element, law chunk or joint of this layout: what a record entry
-    /// for this construction must name ([`Shape::apply`]).
+    /// Whether `event` names an element, law chunk or joint of this layout, a joint a baked one or
+    /// a chunk's seam foot ([`Shape`]): what a record entry for this construction must name
+    /// ([`Shape::apply`]).
     pub(crate) fn admits(&self, event: Event) -> bool {
         let within = |len: usize, i: u16| usize::from(i) < len;
         match event {
             Event::Wear(c) | Event::Dust(c) | Event::Hole(c, _) => within(self.chunks.len(), c),
-            Event::Crack(j) | Event::Separate(j) => within(self.joints.len(), j),
+            Event::Crack(j) | Event::Separate(j) => {
+                within(self.joints.len() + self.chunks.len(), j)
+            }
         }
     }
 
@@ -491,6 +675,8 @@ pub(crate) struct Record {
 }
 
 /// A construction's fates and cracks and which elements are swapped: what the record says of it.
+/// Its joints are the record's: the layout's, then one a chunk for its seam foot, wherever its site
+/// built one ([`fracture::bound::Built::wire`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Shape {
     pub(crate) swapped: Vec<bool>,
@@ -502,11 +688,12 @@ pub(crate) struct Shape {
 impl Shape {
     /// Every element whole, every chunk standing, every joint intact.
     pub(crate) fn intact(layout: &Layout) -> Self {
+        let joints = layout.joints.len() + layout.chunks.len();
         Self {
             swapped: vec![false; layout.elements.len()],
             fate: vec![Fate::Standing; layout.chunks.len()],
-            cracked: vec![false; layout.joints.len()],
-            separated: vec![false; layout.joints.len()],
+            cracked: vec![false; joints],
+            separated: vec![false; joints],
         }
     }
 
@@ -530,27 +717,37 @@ impl Shape {
                     self.separated[usize::from(j)] = true;
                 }
                 self.cracked[usize::from(j)] = true;
-                let joint = &layout.joints[usize::from(j)];
-                touch(joint.a);
-                if let Side::Chunk(b) = joint.b {
-                    touch(b);
+                match usize::from(j).checked_sub(layout.joints.len()) {
+                    Some(c) => touch(c), // A seam foot's.
+                    None => {
+                        let joint = &layout.joints[usize::from(j)];
+                        touch(joint.a);
+                        if let Side::Chunk(b) = joint.b {
+                            touch(b);
+                        }
+                    }
                 }
             }
         }
     }
 
-    /// Connectivity is integer-only. Reuse the owner's admitted topology and burial facts;
-    /// the authority's wear pools never enter this derivation. Already departed chunks stay out
-    /// of the placed owner even when later causes split their moving carriers.
-    pub(crate) fn derive_departures(&mut self, layout: &Layout, live: &Live) {
-        let mut state = live.state.clone();
-        state.fate.clone_from(&self.fate);
-        state.cracked.clone_from(&self.cracked);
-        state.separated.clone_from(&self.separated);
+    /// Derive the departures of `live`, construction `construction`, from this record and return
+    /// the state they leave ([`Live::recorded`]). Connectivity is integer-only: it reuses the
+    /// owner's admitted topology and footings, and the authority's wear pools never enter it.
+    /// Already departed chunks stay out of the placed owner even when later causes split their
+    /// moving carriers.
+    pub(crate) fn derive_departures(
+        &mut self,
+        layout: &Layout,
+        live: &Live,
+        construction: u16,
+    ) -> State {
+        let mut state = live.recorded(self, construction);
         for &c in fracture::fall(&live.structure, &mut state).iter().flatten() {
             self.swapped[usize::from(layout.element_of[c])] = true;
         }
-        self.fate = state.fate;
+        self.fate.clone_from(&state.fate);
+        state
     }
 
     /// Whether law chunk `c` stands as a collider of its own: its element swapped, it standing.
@@ -564,6 +761,9 @@ impl Shape {
 #[derive(Clone)]
 pub(crate) struct Live {
     pub(crate) structure: Arc<fracture::bound::Built>,
+    /// Per footed chunk of its site, in slot order, its part's hulls
+    /// ([`fracture::Footing::Footed`]).
+    pub(crate) parts: Arc<Hulls>,
     pub(crate) state: State,
     pub(crate) swapped: Vec<bool>,
     pub(crate) assessment: Assessed,
@@ -601,34 +801,41 @@ impl Live {
         placed.group(group)
     }
 
-    /// `kind` standing on `site`. A site that buries what level ground does shares the kind's
-    /// structure and equilibrium; any other shares its rows and holds its own burial and
-    /// equilibrium.
+    /// `kind` standing on `site` ([`footings`]). A site on the ground the kind's structure stands
+    /// on shares that structure and its equilibrium; any other shares its rows and holds its own
+    /// ground and equilibrium. Every site holds its own parts' hulls.
     fn sited(kind: &ConstructionKind, site: Site) -> Self {
-        let buried: Vec<bool> = (kind.structure.chunks.iter())
-            .map(|chunk| site.covers(chunk.centroid))
-            .collect();
-        if kind.structure.burial() == buried {
-            let mut live = Self::from_shared(kind.structure.clone(), kind.layout.elements.len());
+        let (ground, parts) = footings(&kind.layout.blocks, &kind.structure, site);
+        let structure = kind.structure.sited(ground);
+        let (parts, elements) = (Arc::new(parts), kind.layout.elements.len());
+        if structure.same_ground(&kind.structure) {
+            let mut live = Self::from_shared(kind.structure.clone(), parts, elements);
             live.assessment = Assessed::new(kind.equilibrium.clone());
             return live;
         }
-        let structure = Arc::new(kind.structure.sited(buried));
+        let structure = Arc::new(structure);
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
-        let mut live = Self::from_shared(structure, kind.layout.elements.len());
+        let mut live = Self::from_shared(structure, parts, elements);
         live.assessment = Assessed::new(equilibrium);
         live
     }
 
-    /// Complete live state built synchronously from a structure and its authored element count.
+    /// Complete live state built synchronously from a structure with no footed chunk and its
+    /// authored element count.
     #[cfg(any(test, feature = "dev_ui"))]
     pub(crate) fn from_structure(structure: Structure, elements: usize) -> Self {
-        Self::from_shared(Arc::new(fracture::bound::Built::new(structure)), elements)
+        let structure = Arc::new(fracture::bound::Built::new(structure));
+        Self::from_shared(structure, Arc::default(), elements)
     }
 
-    fn from_shared(structure: Arc<fracture::bound::Built>, elements: usize) -> Self {
+    fn from_shared(
+        structure: Arc<fracture::bound::Built>,
+        parts: Arc<Hulls>,
+        elements: usize,
+    ) -> Self {
         Self {
             state: State::new(&structure),
+            parts,
             swapped: vec![false; elements],
             assessment: Assessed::default(),
             gravity: fracture::parts::Gravity::default(),
@@ -640,7 +847,20 @@ impl Live {
 
     /// A replacement ledger starts intact without rebuilding immutable construction geometry.
     fn reset(&mut self) {
-        *self = Self::from_shared(self.structure.clone(), self.swapped.len());
+        *self = Self::from_shared(
+            self.structure.clone(),
+            self.parts.clone(),
+            self.swapped.len(),
+        );
+    }
+
+    /// The hulls chunk `c` is a body with, and its index among them: a footed chunk's part's, any
+    /// other's its kind's whole chunk's.
+    fn hulls<'a>(&'a self, kind: &'a ConstructionKind, c: usize) -> (&'a Hulls, usize) {
+        match self.structure.footing(c) {
+            Footing::Footed(slot) => (&self.parts, usize::from(slot)),
+            Footing::Clear | Footing::Buried => (&kind.hulls, c),
+        }
     }
 
     /// State for one owned group, retaining the data and wear it had before separation. The group
@@ -650,18 +870,19 @@ impl Live {
     /// groups the moving arm of [`evaluate_owner`] splits it into.
     fn group(&self, group: &ChunkGroup) -> Self {
         for &c in group {
-            let anchor = (self.state.incident(c).iter())
+            let held = (self.state.incident(c).iter())
                 .find(|&&j| self.structure.joints[j].b == Side::Ground && !self.state.separated[j]);
             assert!(
-                !self.structure.buried(c) && anchor.is_none(),
-                "chunk {c} leaves held by the ground (buried: {}, closed anchor: {anchor:?}): the \
-                 laws free no buried chunk, and the support check and the contact cut separate \
+                !self.structure.buried(c) && held.is_none(),
+                "chunk {c} leaves held by the ground (buried: {}, closed ground joint: {held:?}): \
+                 the laws free no buried chunk, and the support check and the contact cut separate \
                  every ground joint of what they free",
                 self.structure.buried(c)
             );
         }
         let mut child = Self {
             structure: self.structure.clone(),
+            parts: self.parts.clone(),
             state: self.state.clone(),
             swapped: vec![true; self.swapped.len()],
             assessment: Assessed::default(),
@@ -673,14 +894,45 @@ impl Live {
         child
     }
 
-    /// Its fates, cracks and swaps as a [`Shape`].
+    /// Its fates, cracks and swaps as the record says them ([`Shape`]): a joint under the cut is
+    /// its site's birth, which no entry records.
     pub(crate) fn shape(&self) -> Shape {
+        let structure = &self.structure;
+        let joints = structure.joints.baked().len() + structure.chunks.len();
+        let (mut cracked, mut separated) = (vec![false; joints], vec![false; joints]);
+        for j in (0..structure.joints.len()).filter(|&j| !structure.under_cut(j)) {
+            cracked[structure.wire(j)] = self.state.cracked[j];
+            separated[structure.wire(j)] = self.state.separated[j];
+        }
         Shape {
             swapped: self.swapped.clone(),
             fate: self.state.fate.clone(),
-            cracked: self.state.cracked.clone(),
-            separated: self.state.separated.clone(),
+            cracked,
+            separated,
         }
+    }
+
+    /// Its state as `shape` says it, `construction` its ordinal: the record's fates, and a joint
+    /// parted where the record parts it or its site was born with it parted
+    /// ([`fracture::Structure::under_cut`]). A record parting a seam foot its site did not build is
+    /// a bug ([`fracture::bound::Built::joint`]).
+    fn recorded(&self, shape: &Shape, construction: u16) -> State {
+        let structure = &self.structure;
+        let mut state = self.state.clone();
+        state.fate.clone_from(&shape.fate);
+        for j in 0..structure.joints.len() {
+            state.cracked[j] = structure.under_cut(j);
+            state.separated[j] = structure.under_cut(j);
+        }
+        for (wire, (&cracked, &separated)) in shape.cracked.iter().zip(&shape.separated).enumerate()
+        {
+            if cracked || separated {
+                let j = structure.joint(wire, construction);
+                state.cracked[j] |= cracked;
+                state.separated[j] |= separated;
+            }
+        }
+        state
     }
 }
 
@@ -906,16 +1158,17 @@ impl Piece {
         if self.chunks.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(PieceError::Unordered(self.construction));
         }
-        let kind = &breakage.kind;
+        // Its site's rows: a footed chunk's part's.
+        let structure = &breakage.live.structure;
         let (mut weighted, mut mass) = (DVec3::ZERO, 0.0);
         for &c in &self.chunks {
-            let chunk = &kind.asset.chunks[kind.layout.chunks[usize::from(c)] as usize];
-            weighted += DVec3::from_array(chunk.centroid.map(f64::from)) * f64::from(chunk.mass_kg);
-            mass += f64::from(chunk.mass_kg);
+            let chunk = &structure.chunks[usize::from(c)];
+            weighted += chunk.centroid.as_dvec3() * f64::from(chunk.mass);
+            mass += f64::from(chunk.mass);
         }
         Ok(AdmittedPiece {
             construction: root,
-            kind: kind.clone(),
+            kind: breakage.kind.clone(),
             chunks: self.chunks.clone(),
             origin: (weighted / mass).as_vec3(),
             born: self.born,
@@ -1600,7 +1853,7 @@ fn evaluate_owner(
             let live = &*live;
             for (group, loads) in changes.groups {
                 scope.spawn(async move {
-                    let launch = launch(kind, &live.structure, &group, &loads);
+                    let launch = launch(kind, live, &group, &loads);
                     prepare_group(
                         Departure {
                             kind: kind.clone(),
@@ -2225,10 +2478,11 @@ pub(crate) fn run_laws(
     events.extend(struck.dusted.iter().map(|&c| Event::Dust(c as u16)));
     events.extend(holes.iter().map(|&(c, hole)| Event::Hole(c as u16, hole)));
     events.extend(struck.cracked.iter().chain(&structural).map(|&j| {
+        let wire = live.structure.wire(j) as u16;
         if live.state.separated[j] {
-            Event::Separate(j as u16)
+            Event::Separate(wire)
         } else {
-            Event::Crack(j as u16)
+            Event::Crack(wire)
         }
     }));
     let groups = departure_loads(&live.structure, groups, &loads, &failures);
@@ -2451,19 +2705,30 @@ type OccupiedCollider = (
 /// A freed chunk's contact surface in the same frame: its contact hull ([`contact_collider`]).
 type ContactCollider = (Collider, avian3d::prelude::Friction, ChunkCollider);
 
-fn occupied_collider(kind: &ConstructionKind, c: usize, rotation: Quat) -> OccupiedCollider {
-    let hull = kind.hulls.occupied(c).0.clone();
+fn occupied_collider(
+    kind: &ConstructionKind,
+    live: &Live,
+    c: usize,
+    rotation: Quat,
+) -> OccupiedCollider {
+    let (hulls, at) = live.hulls(kind, c);
     (
-        super::hulls::posed(hull, rotation),
+        super::hulls::posed(hulls.occupied(at).0.clone(), rotation),
         kind.chunk_friction(c),
         chunk_volume(kind, c),
         ChunkCollider(c as u16),
     )
 }
 
-fn freed_contact(kind: &ConstructionKind, c: usize, rotation: Quat) -> ContactCollider {
+fn freed_contact(
+    kind: &ConstructionKind,
+    live: &Live,
+    c: usize,
+    rotation: Quat,
+) -> ContactCollider {
+    let (hulls, at) = live.hulls(kind, c);
     (
-        with_insertion_mass(super::hulls::posed(kind.hulls.contact(c).clone(), rotation)),
+        with_insertion_mass(super::hulls::posed(hulls.contact(at).clone(), rotation)),
         kind.chunk_friction(c),
         ChunkCollider(c as u16),
     )
@@ -2680,7 +2945,7 @@ fn count_prepared(stages: Option<&Stages>, departures: &[PreparedDeparture]) {
 
 /// Rehoming retains each collider and its mass cache; query geometry is prepared before spawn.
 fn prepare_group(departure: Departure, reusable: &ReusableColliders) -> PreparedDeparture {
-    let kind = &departure.kind;
+    let (kind, live) = (&departure.kind, &departure.live);
     let rotation = departure.root.rotation;
     let chunks = departure
         .group
@@ -2690,9 +2955,9 @@ fn prepare_group(departure: Departure, reusable: &ReusableColliders) -> Prepared
                 ReusableColliders::Standing(occupied) => (
                     match occupied.get(&(c as u16)) {
                         Some(&entity) => ColliderSource::Rehome(entity),
-                        None => ColliderSource::Fresh(occupied_collider(kind, c, rotation)),
+                        None => ColliderSource::Fresh(occupied_collider(kind, live, c, rotation)),
                     },
-                    ColliderSource::Fresh(freed_contact(kind, c, rotation)),
+                    ColliderSource::Fresh(freed_contact(kind, live, c, rotation)),
                 ),
                 ReusableColliders::Piece(both) => {
                     let [occupied, contact] = *both
@@ -2706,7 +2971,7 @@ fn prepare_group(departure: Departure, reusable: &ReusableColliders) -> Prepared
             };
             PreparedChunk {
                 local: Transform::from_translation(
-                    kind.structure.chunks[c].centroid - departure.launch.centroid,
+                    live.structure.chunks[c].centroid - departure.launch.centroid,
                 ),
                 occupied,
                 contact,
@@ -2716,15 +2981,16 @@ fn prepare_group(departure: Departure, reusable: &ReusableColliders) -> Prepared
     PreparedDeparture { departure, chunks }
 }
 
-/// Occupied free-group geometry and motion from its field impulses, in construction coordinates.
+/// Occupied free-group geometry and motion from its field impulses, in construction coordinates:
+/// `group`'s chunks as `live`'s site holds them.
 pub(crate) fn launch(
     kind: &ConstructionKind,
-    structure: &Structure,
+    live: &Live,
     group: &[usize],
     loads: &[Load],
 ) -> Launch {
     use avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::MassProperties3d;
-    let chunks = &structure.chunks;
+    let chunks = &live.structure.chunks;
     let mass: f32 = group.iter().map(|&i| chunks[i].mass).sum();
     let centroid = group
         .iter()
@@ -2735,7 +3001,8 @@ pub(crate) fn launch(
     let total = group
         .iter()
         .map(|&c| {
-            let (_, props) = kind.hulls.occupied(c);
+            let (hulls, at) = live.hulls(kind, c);
+            let (_, props) = hulls.occupied(at);
             props.transformed_by(Isometry3d::from_translation(chunks[c].centroid - centroid))
         })
         .fold(MassProperties3d::default(), |sum, part| sum + part);
@@ -2943,7 +3210,7 @@ impl PendingSplit {
         pool.scope(|scope| {
             for (group, live) in &self.children {
                 scope.spawn(async move {
-                    let mut launch = launch(&breakage.kind, &live.structure, group, &[]);
+                    let mut launch = launch(&breakage.kind, live, group, &[]);
                     // DERIVED rigid velocity field: every new COM gets v + omega cross r; every
                     // child retains omega. Occupied hulls partition the parent's mass and inertia.
                     launch.velocity = motion.velocity
@@ -3073,7 +3340,7 @@ fn derive_from_record(
             // This construction has no new entries in the ledger.
             continue;
         };
-        let kind = breakage.kind.clone();
+        let (kind, construction) = (breakage.kind.clone(), breakage.construction);
         let live = &mut breakage.live;
         let mut shape = live.shape();
         for event in events {
@@ -3082,11 +3349,8 @@ fn derive_from_record(
                 live.holes[usize::from(c)].push(hole);
             }
         }
-        shape.derive_departures(&kind.layout, live);
+        live.state = shape.derive_departures(&kind.layout, live, construction);
         live.swapped = shape.swapped;
-        live.state.fate = shape.fate;
-        live.state.cracked = shape.cracked;
-        live.state.separated = shape.separated;
     }
     assert!(
         by_ordinal.is_empty(),
@@ -3154,20 +3418,19 @@ fn prepare_reconcile(
             (false, Some(entity)) => effects.push(ColliderChange::Despawn(*entity)),
             (true, None) => {
                 let (hull, friction, volume, chunk) =
-                    occupied_collider(kind, c, transform.rotation);
+                    occupied_collider(kind, &breakage.live, c, transform.rotation);
+                let centroid = breakage.live.structure.chunks[c].centroid;
                 effects.push(ColliderChange::Chunk((
                     ChildOf(root),
-                    Transform::from_translation(kind.structure.chunks[c].centroid),
+                    Transform::from_translation(centroid),
                     (with_insertion_mass(hull), friction, volume, chunk),
                     super::element_layers(),
                     (
                         Position::PLACEHOLDER,
                         Rotation::PLACEHOLDER,
                         GlobalTransform::from(
-                            Transform::from_translation(
-                                transform.transform_point(kind.structure.chunks[c].centroid),
-                            )
-                            .with_rotation(transform.rotation),
+                            Transform::from_translation(transform.transform_point(centroid))
+                                .with_rotation(transform.rotation),
                         ),
                     ),
                 )));

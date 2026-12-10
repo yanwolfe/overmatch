@@ -158,7 +158,7 @@ fn a_lintel_on_two_piers_shares_its_load() {
             bond,
         ),
     ];
-    let structure = structure(chunks, vec![0, 1, 2], joints).sited(vec![true, true, false]);
+    let structure = structure(chunks, vec![0, 1, 2], joints).burying(vec![true, true, false]);
     let weight = f64::from(structure.chunks[2].mass) * g();
     let (load, at) = (2000.0_f64, 0.5_f64);
     let mut state = State::new(&structure);
@@ -218,7 +218,7 @@ fn a_cantilever_carries_its_load_and_falls_past_its_navier_limit() {
         area,
         Bond::Bonded(seam(tensile, 1e9)),
     )];
-    let structure = structure(chunks, vec![0, 1], joints).sited(vec![true, false]);
+    let structure = structure(chunks, vec![0, 1], joints).burying(vec![true, false]);
     let weight = f64::from(structure.chunks[1].mass) * g();
     let (d, lever) = (f64::from(side) / 2.0, f64::from(side));
     let radius = (f64::from(area) / std::f64::consts::PI).sqrt();
@@ -426,7 +426,7 @@ fn a_part_resting_on_two_others_bears_and_slips_at_friction() {
             Bond::Resting,
         ),
     ];
-    let structure = structure(chunks, vec![0, 1, 2], joints).sited(vec![true, true, false]);
+    let structure = structure(chunks, vec![0, 1, 2], joints).burying(vec![true, true, false]);
     let weight = f64::from(structure.chunks[2].mass) * g();
     let mu = bondsolve::pair_friction(&structure, &structure.joints[0]);
     let push = |factor: f64| press(2, Vec3::ZERO, Vec3::X * (factor * mu * weight) as f32);
@@ -488,7 +488,7 @@ fn a_slipping_rest_carries_friction_and_hands_the_excess_to_its_fixing() {
                 ),
             ],
         )
-        .sited(vec![false, true])
+        .burying(vec![false, true])
     };
     let probe = slope(0.0);
     let mu = bondsolve::pair_friction(&probe, &probe.joints[0]);
@@ -784,7 +784,7 @@ fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Struct
             ),
         ],
     )
-    .sited(vec![false, true]);
+    .burying(vec![false, true]);
     (structure, fixing_area)
 }
 
@@ -906,7 +906,7 @@ fn an_uplift_opens_the_rest_and_the_fixing_carries_it_all() {
             joint(0, Side::Chunk(1), Vec3::ZERO, Vec3::Y, fixing_area, fixing),
         ],
     )
-    .sited(vec![false, true]);
+    .burying(vec![false, true]);
     let uplift = weight + 1.5 * f64::from(tensile * fixing_area);
     let mut state = State::new(&structure);
     let mut assessment = Assessment::default();
@@ -960,7 +960,7 @@ fn a_yaw_couple_past_the_twist_capacity_slips_the_rest() {
             Bond::Resting,
         )],
     )
-    .sited(vec![true, false]);
+    .burying(vec![true, false]);
     let weight = f64::from(structure.chunks[1].mass) * g();
     let mu = bondsolve::pair_friction(&structure, &structure.joints[0]);
     let radius = (f64::from(area) / std::f64::consts::PI).sqrt();
@@ -1030,7 +1030,7 @@ fn a_mixed_friction_face_holds_the_sum_of_its_patches() {
             ),
         ],
     )
-    .sited(vec![true, true, false]);
+    .burying(vec![true, true, false]);
     let weight = f64::from(structure.chunks[2].mass) * g();
     let (s, x) = (f64::from(s), f64::from(x));
     let lever = weight * x * s / (2.0 * s * s + f64::from(area) / std::f64::consts::PI / 2.0);
@@ -1210,7 +1210,7 @@ fn hung(sliver: f32) -> Structure {
             ),
         ],
     )
-    .sited(vec![true, false, false])
+    .burying(vec![true, false, false])
 }
 
 /// A disk's rocking stiffness is `K_n A / 4π`, `K_n ∝ A` (bondsolve's joint law), so it scales
@@ -1988,7 +1988,7 @@ fn kernel_counts_name_the_input_population_once() {
             Bond::Bonded(seam(1e9, 1e9)),
         )],
     )
-    .sited(vec![true, false]);
+    .burying(vec![true, false]);
     let stages = Stages::default();
     record_factors(Some(&stages), || {
         Kernel::of(

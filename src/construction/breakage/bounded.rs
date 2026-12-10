@@ -11,7 +11,7 @@
 //!   ([`Standing::give_along`]), bounds what the points leaning each way return between them at
 //!   that way's strength, and bounds the work all the block's points do between them at the
 //!   least work its ways have left (`avian_ext::reaction_bound`). A point the law does not move
-//!   (an unbreakable element, a buried cell, a face slid along) stays rigid.
+//!   (an unbreakable element, buried matter, a face slid along) stays rigid.
 //! * [`BeltYield`], inside the step at the belts' Settle (`track::contact`), before
 //!   [`bound_contacts`]: what standing matter returns a belt, which has no solver point.
 //! * [`release`], after the step: counts the step's work on each cell ([`Live::work`]) and frees
@@ -687,7 +687,7 @@ pub(super) fn cut(
         }
         entries.push(Entry {
             construction: breakage.construction,
-            event: Event::Separate(j as u16),
+            event: Event::Separate(live.structure.wire(j) as u16),
             tick,
         });
     }
@@ -715,7 +715,7 @@ pub(super) fn depart(
         let kind = &breakage.kind;
         for group in fragments {
             scope.spawn(async move {
-                let launch = launch(kind, &breakage.live.structure, &group, &[]);
+                let launch = launch(kind, &breakage.live, &group, &[]);
                 prepare_group(
                     Departure {
                         kind: kind.clone(),

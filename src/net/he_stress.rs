@@ -437,7 +437,7 @@ mod tests {
         {
             derived.apply(entry.event, &kind.layout);
         }
-        derived.derive_departures(&kind.layout, &fixture.live);
+        derived.derive_departures(&kind.layout, &fixture.live, ordinal);
         let fallen: BTreeSet<_> = derived
             .fate
             .iter()

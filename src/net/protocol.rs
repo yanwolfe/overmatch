@@ -34,11 +34,12 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// Each tick carries its frame-start time and departure offset on the global scoreboard.
 /// Every wire change bumps this revision and re-pins the affected manifest hashes (ADR-0018).
 /// The game's environment destruction model carries shared causes and chunk-addressed groups;
-/// replacement and departure derive from the admitted graph on each peer. The construction ledger
+/// replacement and departure derive from the admitted graph each peer sites on its ground, a seam
+/// foot numbered after the joints by its chunk (`construction::breakage::Shape`). The construction ledger
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
 /// history; the hull marks replicate whole.
-pub const PROTOCOL_REV: u32 = 109;
+pub const PROTOCOL_REV: u32 = 110;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or

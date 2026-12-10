@@ -148,8 +148,15 @@ nothing on the parting step in 109 of 530 partings by the hull (21 %) and 1,307 
 pieces (38 %).
 
 What stays rigid: an unbreakable element, a buried cell, a face slid along, and a block with no
-way open. `buried` is judged against the terrain at spawn (`Breakage::sited`), and a sited
-construction with a loose group is refused.
+way open. The soil holds only what is in it. At spawn a site classes each chunk by its hull's
+corners against the ground line, the narrow phase's touching distance (`breakage::footings`):
+clear with no corner under the ground, buried with none over it, footed between. Buried matter
+is ground: never pressed, the end of a walk, fixed in the support solve, never in a group that
+leaves. A footed chunk is its part over the ground in every law and as a body; its baked anchors
+hold it, or else one seam foot of its material's seam over the cut, which the record numbers
+after the joints by its chunk; a baked joint between it and buried matter is born parted. What
+the soil grips is held without bound, a stand-in for the soil's strength, which the game does
+not have. A kind whose baked graph leaves a chunk loose on bare ground is refused at load.
 
 ### What was tried and lost
 
@@ -162,6 +169,11 @@ construction with a loose group is refused.
   taken back at the next biased solve, 7.70, 5.75 and 7.82 m/s (1.03, 0.70 and 1.01 times) in
   the three starts (MEASURED, `.agents/scratch/wall-release-trace-2-2026-12-10.md`, stock and
   (f)).
+- **Burial by the centroid** (the law until the same build): a chunk whose centroid lay under
+  the ground was ground whole, and any other stood whole. One up to half proud was
+  unbreakable, the fulcrum of an end-on lever (cells 83 and 92), and one up to half in the
+  ground was freed whole, born up to 0.59 m inside the terrain (MEASURED, the same trace: the
+  fulcrum in stock, the depth under (g)).
 - **A budget marked spent by a cut** (the budget's first build, `b6b776d5`): a block also
   parted when a solve had cut one of its points with budget left. The limiter runs twice a
   point a substep, and a cut made in a pass reads a closing speed the pass then takes back,

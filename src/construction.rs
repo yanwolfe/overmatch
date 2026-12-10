@@ -71,7 +71,8 @@ pub(crate) struct ConstructionKind {
     /// What its view adds to the law geometry, view only: `<id>.dressing.ron`, read with the
     /// library ([`ConstructionLibrary::load`]); bare for a kind resolved from its text alone.
     pub(crate) dressing: view::Dressing,
-    /// The kind's checked geometry with its joints' facts, as level ground buries it.
+    /// The kind's checked geometry with its joints' facts, as level ground holds it
+    /// ([`breakage::footings`]).
     pub(crate) structure: Arc<fracture::bound::Built>,
     /// `structure`'s gravity at rest.
     pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
@@ -145,12 +146,9 @@ impl ConstructionKind {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let layout = breakage::Layout::of(&asset, &law_materials, attachments)?;
-        let structure = Arc::new(fracture::bound::Built::new(
-            layout.checked_structure(&asset)?,
-        ));
-        // Whatever a site buries or bares ([`breakage::Site`]): burial holds nothing here.
-        let bared = structure.sited(vec![false; structure.chunks.len()]);
-        if let Some(group) = fracture::loose_groups(&bared, &fracture::State::new(&bared)).first() {
+        let baked = fracture::bound::Built::new(layout.checked_structure(&asset)?);
+        // Whatever a site foots ([`breakage::Site`]): the ground holds nothing here.
+        if let Some(group) = fracture::loose_groups(&baked, &fracture::State::new(&baked)).first() {
             return Err(format!(
                 "chunk {} reaches no ground joint through `joints`: a site that bares it would \
                  leave it loose; rebake so every chunk is joined to an anchor on the foundation \
@@ -158,9 +156,11 @@ impl ConstructionKind {
                 group[0]
             ));
         }
+        let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
+        let structure = Arc::new(breakage::on_level(&layout.blocks, &baked));
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
         let kind = Self {
-            hulls: hulls::Hulls::new(&layout.blocks, &structure)?,
+            hulls,
             dressing: view::Dressing::bare(&layout)?,
             asset,
             materials,
@@ -467,8 +467,38 @@ pub(crate) mod tests {
         )
     }
 
+    /// Fixture: a wall 1 m long and one 0.25 m cell thick, two courses of 0.2 m high cells, four a
+    /// course, the bottom course anchored ([`wall_construction`]).
+    pub(crate) fn two_course_wall() -> Arc<ConstructionKind> {
+        wall_construction(Vec3::new(1.0, 0.4, 0.25), [4, 2, 1], "Brick")
+    }
+
+    /// Fixture: ground rising `rise` m a metre along world x through the origin, 80 m square on a
+    /// nine-sample side: a plane, which the grid's triangles hold exactly.
+    pub(crate) fn planar_ground(rise: f32) -> crate::terrain_grid::HeightGrid {
+        let extent = crate::terrain_grid::TerrainExtent {
+            world_size_m: 80.0,
+            ..crate::terrain_grid::FIXTURE_EXTENT
+        };
+        let side = 9_usize;
+        let node = |i: usize| -extent.half_extent() + extent.world_size_m * i as f32 / 8.0;
+        let samples: Vec<f32> = (0..side * side).map(|k| rise * node(k % side)).collect();
+        crate::terrain_grid::HeightGrid::new(samples.into(), side as u32, extent)
+    }
+
     /// [`column_construction`] with its base at height `base` in its frame, m.
     pub(crate) fn column_construction_from(base: f32) -> Arc<ConstructionKind> {
+        column_of(base, "mortared")
+    }
+
+    /// Fixture: [`column_construction`] anchored by a root plate, which holds its base by an area
+    /// share of its footprint ([`fracture::Bond::AreaShare`]).
+    pub(crate) fn rooted_column() -> Arc<ConstructionKind> {
+        column_of(0.0, "norway_spruce_root_plate")
+    }
+
+    /// [`column_construction`] with its base at height `base`, anchored by `attachment`.
+    fn column_of(base: f32, attachment: &str) -> Arc<ConstructionKind> {
         let registry = crate::substances::SubstanceRegistry::shipped_static();
         let density = fracture::Material::of(registry, "Brick")
             .unwrap()
@@ -489,7 +519,7 @@ pub(crate) mod tests {
             format: schema::FORMAT,
             foundation_y_m: base,
             materials: vec!["Brick".into()],
-            attachments: vec!["mortared".into()],
+            attachments: vec![attachment.into()],
             components: vec!["column".into()],
             elements: vec![schema::Element {
                 name: "column".into(),

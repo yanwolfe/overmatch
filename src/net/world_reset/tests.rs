@@ -124,10 +124,9 @@ fn topology(world: &mut World) -> Vec<Entry> {
         .iter(world)
     {
         let structure = &breakage.live.structure;
-        let chunk = structure
-            .burial()
-            .iter()
-            .position(|&buried| !buried)
+        // A clear chunk's joints are all baked, each numbered on the wire as in the law.
+        let chunk = (0..structure.chunks.len())
+            .find(|&c| structure.footing(c) == crate::construction::fracture::Footing::Clear)
             .unwrap();
         entries.extend(
             structure
@@ -416,7 +415,7 @@ fn publish_fixture_departures(world: &mut World) {
         {
             shape.apply(entry.event, &kind.layout);
         }
-        shape.derive_departures(&kind.layout, &breakage.live);
+        shape.derive_departures(&kind.layout, &breakage.live, breakage.construction);
         let chunks: Vec<_> = shape
             .fate
             .iter()

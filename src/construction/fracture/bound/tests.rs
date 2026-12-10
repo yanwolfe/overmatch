@@ -298,7 +298,7 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
     let buried: Vec<bool> = (wall.kind.structure.chunks.iter())
         .map(|chunk| chunk.centroid.x > 1.75)
         .collect();
-    let buried = wall.kind.structure.sited(buried);
+    let buried = wall.kind.structure.burying(buried);
     let standing = Standing {
         structure: &buried,
         ..wall.standing()
@@ -310,6 +310,94 @@ fn a_plug_is_grounded_only_by_what_is_behind_it() {
     standing.shear_out(&beside, THROUGH, scratch).unwrap();
     let leaves = scratch.leaves(Way::ShearOut);
     assert_eq!(leaves, beside);
+}
+
+/// Invariant: a level push on a cell the ground crosses, held by a seam foot
+/// (`fracture::Footing::Footed`), prices as the same cell clear on level ground with its foot in
+/// place of the joint its site parted under the cut, each as the joint facts hold it ([`Joints`],
+/// [`Built::sited`]); a push into the ground through it is shut. Relied on by
+/// `breakage::bounded`'s release of a footed cell. Mutants: the foot off the boundary (priced
+/// without it, and pushed into the ground); `Footed` read as `Buried` (no cell to press); a joint
+/// under the cut priced (dearer by it). Fixture: a two-course wall on level ground and on ground
+/// 0.3 m over its foot, which buries its lower course and foots its upper course on seam feet; no
+/// preload, so each joint holds by its bonds alone.
+#[test]
+fn a_footed_cell_gives_at_its_foot() {
+    use crate::construction::breakage::{Site, footings};
+    use crate::construction::fracture::Footing;
+    let kind = crate::construction::tests::two_course_wall();
+    let grid = crate::construction::tests::planar_ground(0.0);
+    let pose = bevy::math::Isometry3d::from_translation(Vec3::new(0.0, -0.3, 0.0));
+    let site = Site::Terrain(&grid, pose);
+    let (ground, _) = footings(&kind.layout.blocks, &kind.structure, site);
+    let (clear, footed) = (&*kind.structure, &kind.structure.sited(ground));
+    let between_footed = |c: usize| {
+        (footed.faces(c))
+            .filter(|(_, face)| {
+                face.across
+                    .is_some_and(|d| matches!(footed.footing(d), Footing::Footed(_)))
+            })
+            .count()
+    };
+    let c = (0..footed.chunks.len())
+        .find(|&c| footed.foot(c).is_some() && between_footed(c) == 2)
+        .expect("the ground foots the upper course on seam feet, a footed cell each side");
+    let work = vec![0.0; kind.structure.chunks.len()];
+    let (clear_state, footed_state) = (State::new(clear), State::new(footed));
+    let (clear_preload, footed_preload) = (
+        vec![0.0; clear.joints.len()],
+        vec![0.0; footed.joints.len()],
+    );
+    let on_level = Standing {
+        structure: clear,
+        state: &clear_state,
+        shapes: &kind.layout.blocks,
+        preload: &clear_preload,
+        work: &work,
+    };
+    let on_site = Standing {
+        structure: footed,
+        state: &footed_state,
+        preload: &footed_preload,
+        ..on_level
+    };
+    let scratch = &mut Scratch::default();
+    let level = on_level
+        .shear_out(&[c], THROUGH, scratch)
+        .expect("a clear cell shears out");
+    let sited = on_site
+        .shear_out(&[c], THROUGH, scratch)
+        .expect("a footed cell shears out at its foot");
+    // Each joint's hold as its facts give it: the slide runs along every face of the cell, so each
+    // joint slides at its cohesion and takes its shear energy.
+    let hold = |built: &Built, face: &Face| {
+        let bond = built.bond(face.joint);
+        let force = bond.strength[0].translation_resistance(bond.area, face.toward, THROUGH, 0.0);
+        (
+            force,
+            bond.area * bond.energy.expect("a seam takes work")[1],
+        )
+    };
+    let bed = (clear.faces(c))
+        .find(|(_, face)| face.across.is_some_and(|d| footed.buried(d)))
+        .map(|(_, face)| hold(clear, face))
+        .expect("the clear cell's bed joint on the course the site buries");
+    let (_, face) = footed
+        .faces(c)
+        .last()
+        .expect("a footed cell's foot is its last face");
+    assert_eq!(Some(face.joint), footed.foot(c));
+    let foot = hold(footed, face);
+    assert!(
+        close(sited.force, level.force - bed.0 + foot.0, 1e-9)
+            && close(sited.work, level.work - bed.1 + foot.1, 1e-9),
+        "{sited:?} on the site, {level:?} on level ground, bed {bed:?}, foot {foot:?}"
+    );
+    assert_eq!(
+        on_site.shear_out(&[c], DVec3::NEG_Y, scratch),
+        None,
+        "a push into the ground through a footed cell is shut"
+    );
 }
 
 /// Invariant: a price does not depend on the pricings before it, a grounded one included,
@@ -570,11 +658,11 @@ fn presses(owner: &Owner, stream: &mut Stream, blocks: usize) -> Vec<(Vec<usize>
     for _ in 0..blocks {
         let mut cells = vec![seeds[stream.below(seeds.len())]];
         for _ in 0..stream.below(4) {
-            let faces = standing
-                .structure
-                .facts
-                .faces(cells[stream.below(cells.len())]);
-            let face = &faces[stream.below(faces.len())];
+            let faces: Vec<&Face> = (standing.structure)
+                .faces(cells[stream.below(cells.len())])
+                .map(|(_, face)| face)
+                .collect();
+            let face = faces[stream.below(faces.len())];
             if let Some(d) = face.across
                 && standing.pressing(face)
                 && free(d)
