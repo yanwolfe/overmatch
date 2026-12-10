@@ -249,7 +249,8 @@ fn footed(
             // (`Block::above`), so a joint on none lies covered: an anchor's, which holds as baked;
             // one to buried matter, born parted under the cut and still touching
             // (`fracture::Structure::under_cut`); or one to another neighbour, which bears whole
-            // as baked (design residual 5).
+            // as baked (design residual 5). One on no face of the whole block is an anchor bearing
+            // on the chunk's side: loading the kind refuses one between chunks (`joint_faces`).
             let over = fracture::joint_face(block, joint).is_some_and(|f| {
                 let (normal, offset) = block.planes[f];
                 (block.points.iter().zip(depths)).any(|(&p, &depth)| {
