@@ -401,7 +401,7 @@ fn refuse_peer_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::construction::breakage::{Event, Hole, RecordJoint, Recorded};
+    use crate::construction::breakage::{Event, Hole, RecordJoint, Recorded, Site};
     use lightyear::prelude::client::NetcodeClient;
 
     fn entry(event: Event, tick: u32) -> Entry {
@@ -414,13 +414,18 @@ mod tests {
 
     /// A replica's receive edge with the shipped house placed as construction 1 (fixture ordinal).
     fn replica() -> App {
+        replica_with(Breakage::new(
+            crate::construction::tests::shipped_house(),
+            1,
+        ))
+    }
+
+    /// A replica's receive edge with `site` placed.
+    fn replica_with(site: Breakage) -> App {
         let mut app = App::new();
         app.init_resource::<Record>();
         install_client(&mut app);
-        app.world_mut().spawn(Breakage::new(
-            crate::construction::tests::shipped_house(),
-            1,
-        ));
+        app.world_mut().spawn(site);
         app
     }
 
@@ -451,10 +456,29 @@ mod tests {
 
     /// A malformed entry refuses the entire batch visibly, preserving the previous admitted
     /// record. Accepting surrounding entries would leave the player's destruction record incomplete.
-    /// A seam foot is admitted only where the construction's site built one, so the record a replica
-    /// derives from names no joint its site lacks.
+    /// A seam foot is admitted where the construction's site built one and only there, so the record
+    /// a replica derives from names no joint its site lacks. Fixture: the shipped house on level
+    /// ground for a foot its site did not build, the footed wall on its slope for one it did.
+    /// Mutants: the gate reading the kind's level ground; the gate refusing every seam foot.
     #[test]
     fn a_peer_entry_the_map_cannot_hold_is_refused_at_receipt() {
+        let (kind, grid, pose) = crate::construction::tests::footed_wall();
+        let footed = Breakage::sited(kind, 1, Site::Terrain(&grid, pose));
+        let (_, foot) = (footed.live.structure.seam_footed().next())
+            .expect("the slope foots the upper course on seam feet");
+        let built = entry(
+            Event::Separate(RecordJoint(footed.live.structure.wire(foot))),
+            3,
+        );
+        let mut app = replica_with(footed);
+        app.world_mut()
+            .spawn((Ledger::from(vec![built]), WorldGeneration::default()));
+        app.update();
+        assert_eq!(
+            app.world().resource::<Record>().entries,
+            [built],
+            "a seam foot its site built reaches the record"
+        );
         let (unbuilt, chunk) = {
             let mut app = replica();
             let mut sites = app.world_mut().query::<&Breakage>();

@@ -16,7 +16,10 @@
 //!   ([`first_chunk`]), the chords a round's line is shared by, [`nearest_chunk`], a blast's loads
 //!   ([`blast_loads`]) and the holes left ([`holes_of`]). The ground stops a round's line and a
 //!   field's ray, so they enter a chunk over it, where part and whole agree; a back face read past
-//!   the entry may lie under the ground.
+//!   the entry may lie under the ground. Two readings count faces the soil covers, stand-ins for
+//!   a truth the game does not have (a face under the ground line is no free boundary and shows
+//!   no silhouette): a burst cone's share of a chunk, by its whole block's silhouette
+//!   ([`owner_geometry`]), and a scab's free rear area ([`fracture::scab`]).
 //! * **First touch swaps an element.** An element stays one collider until a deposit, a crack, a
 //!   fall or dust touches one of its chunks; from then on each of its standing chunks is a static
 //!   collider of its substance ([`ChunkCollider`]) and the element's own collider is gone. A
@@ -241,12 +244,27 @@ fn footed(
     let (volume, centroid) = above.part.moments();
     let mut faces = above.on_cut;
     for joint in joints {
-        // A face of the block with a corner over the ground line is a face of its part. A joint
-        // on no face of the part lies covered: an anchor's, or one to a neighbour, which bears
-        // whole as baked (`fracture::Structure::under_cut`).
-        if let Some(f) = fracture::joint_face(&above.part, joint) {
-            faces[f] = true;
-        }
+        let Some(f) = fracture::joint_face(&above.part, joint) else {
+            // A face of the block with a corner over the ground line is a face of its part
+            // (`Block::above`), so a joint on none lies covered: an anchor's, which holds as baked;
+            // one to buried matter, born parted under the cut and still touching
+            // (`fracture::Structure::under_cut`); or one to another neighbour, which bears whole
+            // as baked (design residual 5).
+            let over = fracture::joint_face(block, joint).is_some_and(|f| {
+                let (normal, offset) = block.planes[f];
+                (block.points.iter().zip(depths)).any(|(&p, &depth)| {
+                    depth < -line && (normal.dot(p) - offset).abs() <= fracture::ON_PLANE
+                })
+            });
+            assert!(
+                !over,
+                "chunk {c}'s joint at {} has a face corner over the ground line and no face on \
+                 its part",
+                joint.centroid
+            );
+            continue;
+        };
+        faces[f] = true;
     }
     let contact = contact_collider(&above.part, &faces, centroid).ok_or(Whole::NoPart)?;
     // Baked anchors hold as baked, seated on the foundation plane: a stand-in for a seat at the

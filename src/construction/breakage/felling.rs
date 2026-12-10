@@ -130,13 +130,8 @@ mod tests {
         use crate::construction::breakage::Site;
         let (kind, grid, pose) = crate::construction::tests::footed_wall();
         let mut body = Breakage::sited(kind, 0, Site::Terrain(&grid, pose));
-        let c = (body.live.structure.seam_footed().next())
+        let (c, foot) = (body.live.structure.seam_footed().next())
             .expect("the slope foots the upper course on seam feet");
-        let foot = body
-            .live
-            .structure
-            .foot(c)
-            .expect("a seam-footed chunk has a foot");
         assert!(supports(&body).contains(&c), "its foot holds chunk {c}");
         body.live.state.separated[foot] = true;
         assert!(

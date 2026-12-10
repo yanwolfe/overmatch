@@ -339,8 +339,8 @@ fn a_footed_cell_gives_at_its_foot() {
             })
             .count()
     };
-    let c = (footed.seam_footed())
-        .find(|&c| between_footed(c) == 2)
+    let (c, foot) = (footed.seam_footed())
+        .find(|&(c, _)| between_footed(c) == 2)
         .expect("the ground foots the upper course on seam feet, a footed cell each side");
     let work = vec![0.0; kind.structure.chunks.len()];
     let (clear_state, footed_state) = (State::new(clear), State::new(footed));
@@ -386,13 +386,13 @@ fn a_footed_cell_gives_at_its_foot() {
         .faces(c)
         .last()
         .expect("a footed cell's foot is its last face");
-    assert_eq!(Some(face.joint), footed.foot(c));
-    let foot = hold(footed, face);
+    assert_eq!(face.joint, foot);
+    let held = hold(footed, face);
     // Resolution: f64 sums of the same terms in another order.
     assert!(
-        close(sited.force, level.force - bed.0 + foot.0, 1e-9)
-            && close(sited.work, level.work - bed.1 + foot.1, 1e-9),
-        "{sited:?} on the site, {level:?} on level ground, bed {bed:?}, foot {foot:?}"
+        close(sited.force, level.force - bed.0 + held.0, 1e-9)
+            && close(sited.work, level.work - bed.1 + held.1, 1e-9),
+        "{sited:?} on the site, {level:?} on level ground, bed {bed:?}, foot {held:?}"
     );
     assert_eq!(
         on_site.shear_out(&[c], DVec3::NEG_Y, scratch),

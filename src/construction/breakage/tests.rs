@@ -853,7 +853,6 @@ fn settled_freed_matter_rests_within_avians_rest_window() {
         .timestep()
         .as_secs_f32();
     let rest = app.world().resource::<TimeToSleep>().0;
-    let length_unit = app.world().resource::<PhysicsLengthUnit>().0;
     // DERIVED: one step exposes the contact solve and one commits island sleeping.
     let allowance = 2.0 * dt;
     let mut quiet = 0.0;
@@ -865,40 +864,11 @@ fn settled_freed_matter_rests_within_avians_rest_window() {
             .query_filtered::<Entity, With<Piece>>()
             .iter(app.world())
             .collect();
-        let at_rest = |piece| {
-            let world = app.world();
-            world.get::<Sleeping>(piece).is_some()
-                || world.get::<crate::debris::freeze::Frozen>(piece).is_some()
-        };
-        let resting = !pieces.is_empty()
-            && pieces.iter().all(|&piece| {
-                let world = app.world();
-                let threshold = world.get::<SleepThreshold>(piece).unwrap();
-                if at_rest(piece) {
-                    return true;
-                }
-                crate::avian_ext::rest_test::at_rest(
-                    world
-                        .resource::<avian3d::dynamics::solver::solver_body::SolverBodies>()
-                        .get(
-                            *world
-                                .get::<avian3d::dynamics::solver::solver_body::SolverBodyIndex>(
-                                    piece,
-                                )
-                                .unwrap(),
-                        )
-                        .unwrap(),
-                    threshold,
-                    length_unit,
-                    *world.get::<ComputedMass>(piece).unwrap(),
-                    *world.get::<ComputedAngularInertia>(piece).unwrap(),
-                    *world.get::<Rotation>(piece).unwrap(),
-                )
-            });
+        let resting = !pieces.is_empty() && pieces.iter().all(|&piece| rests(app.world(), piece));
         quiet = if resting { quiet + dt } else { 0.0 };
         if quiet >= rest + allowance {
             assert!(
-                pieces.iter().all(|&piece| at_rest(piece)),
+                pieces.iter().all(|&piece| asleep(app.world(), piece)),
                 "every piece rested for {quiet} s without a mover, exceeding Avian's {rest} s rest window"
             );
             for piece in pieces {
@@ -3491,9 +3461,14 @@ fn contact_hulls_set_back_only_joint_faces_by_the_contact_gap() {
         // The kind's hulls are its chunks' whole, as baked.
         let structure = &kind.layout.structure(&kind.asset);
         for (c, block) in kind.layout.blocks.iter().enumerate() {
-            let joints = structure.joints.iter().enumerate();
             let centroid = structure.chunks[c].centroid;
-            set_back_at_joints(c, block, centroid, joints, kind.hulls.contact(c));
+            set_back_at_joints(
+                c,
+                block,
+                centroid,
+                structure.joints.iter(),
+                kind.hulls.contact(c),
+            );
         }
     }
     let (kind, grid, pose) = crate::construction::tests::footed_wall();
@@ -3504,30 +3479,29 @@ fn contact_hulls_set_back_only_joint_faces_by_the_contact_gap() {
         let Footing::Footed(slot) = structure.footing(c) else {
             continue; // A clear or buried chunk keeps its kind's hulls.
         };
-        let joints =
-            (structure.joints.iter().enumerate()).filter(|&(j, _)| !structure.under_cut(j));
         let block = structure.block(c, &kind.layout.blocks);
         let hull = live.parts.contact(usize::from(slot));
-        set_back_at_joints(c, block, structure.chunks[c].centroid, joints, hull);
+        let centroid = structure.chunks[c].centroid;
+        set_back_at_joints(c, block, centroid, structure.joints.iter(), hull);
         parts += 1;
     }
     assert!(parts > 0, "fixture: the slope foots the upper course");
 }
 
-/// Chunk `c`'s contact hull `hull` about `centroid`, `block` its shape: its half-spaces with the
-/// face at each of `joints` that is a side of `c` set back `LOOSE_GAP_M`, and no other
+/// Chunk `c`'s contact hull `hull` about `centroid`, `block` its shape: its half-spaces with each
+/// face of `block` that one of `c`'s `joints` lies on set back `LOOSE_GAP_M`, and no other
 /// ([`contact_hulls_set_back_only_joint_faces_by_the_contact_gap`]).
 fn set_back_at_joints<'a>(
     c: usize,
     block: &Block,
     centroid: Vec3,
-    joints: impl Iterator<Item = (usize, &'a Joint)>,
+    joints: impl Iterator<Item = &'a Joint>,
     hull: &Collider,
 ) {
     // Resolution: f32 construction-frame coordinates (ulp 3.8 µm below 32 m, DERIVED).
     let tolerance = 2e-5;
     let mut expected = BTreeSet::new();
-    for (j, joint) in joints.filter(|(_, joint)| joint.a == c || joint.b == Side::Chunk(c)) {
+    for joint in joints.filter(|joint| joint.a == c || joint.b == Side::Chunk(c)) {
         let inward = if joint.normal.dot(centroid - joint.centroid) > 0.0 {
             joint.normal
         } else {
@@ -3543,12 +3517,10 @@ fn set_back_at_joints<'a>(
         let on_face =
             (normal.dot(joint.centroid) - offset).abs() <= crate::construction::fracture::ON_PLANE;
         if !on_face {
-            assert_eq!(
-                joint.b,
-                Side::Ground,
-                "joint {j} lies on a face of chunk {c}"
-            );
-            continue; // An anchor on no face sets none back.
+            // A joint on no face sets none back: an anchor's, or on a part one the ground covers
+            // (`footed` asserts it). A kind refuses one between chunks on no face of a whole block
+            // (`joint_faces`).
+            continue;
         }
         expected.insert(face);
     }
@@ -5151,6 +5123,73 @@ fn the_soil_holds_only_what_is_in_it() {
     );
 }
 
+/// Whether `piece` is asleep or frozen ([`crate::debris::freeze::Frozen`]).
+fn asleep(world: &World, piece: Entity) -> bool {
+    world.get::<Sleeping>(piece).is_some()
+        || world.get::<crate::debris::freeze::Frozen>(piece).is_some()
+}
+
+/// Whether `piece` rests this step: asleep ([`asleep`]) or at rest by the rest law
+/// (`avian_ext::rest_test`).
+fn rests(world: &World, piece: Entity) -> bool {
+    use avian3d::dynamics::solver::solver_body::{SolverBodies, SolverBodyIndex};
+    asleep(world, piece)
+        || crate::avian_ext::rest_test::at_rest(
+            (world.resource::<SolverBodies>())
+                .get(*world.get::<SolverBodyIndex>(piece).unwrap())
+                .expect("an awake body's solver index addresses its state"),
+            world.get::<SleepThreshold>(piece).unwrap(),
+            world.resource::<PhysicsLengthUnit>().0,
+            *world.get::<ComputedMass>(piece).unwrap(),
+            *world.get::<ComputedAngularInertia>(piece).unwrap(),
+            *world.get::<Rotation>(piece).unwrap(),
+        )
+}
+
+/// A JOINT UNDER THE CUT STILL TOUCHES (the game's environment destruction model). Born parted,
+/// it holds nothing, but the soil holds both its sides: while both its chunks stand, a blast on the
+/// footed chunk's top throws no scab off the face it shares with buried matter
+/// ([`fracture::State::contacts`]); freed, the footed chunk touches nothing below. The scab law
+/// relies on it. Fixture: the column 2.6 m down on level ground, its top cube footed on buried
+/// ones; one patch straight down on that top, its peak twice the brick's dynamic tensile strength
+/// 1 m behind (`σ = F / 2π r²`), its pulse half the ligament long (`λ = 2cJ / F`). Mutants: the
+/// birth read as an open face; a contact kept past its chunk's departure.
+#[test]
+fn a_joint_under_the_cut_still_touches() {
+    let kind = crate::construction::tests::column_construction_from(-2.6);
+    let live = Live::new(&kind);
+    let (buried, footed) = (1, 2);
+    let under = (live.structure.joints.iter())
+        .position(|joint| joint.a == buried && joint.b == Side::Chunk(footed))
+        .expect("the column joins its middle cube to its top one");
+    assert!(
+        live.structure.under_cut(under),
+        "fixture: the ground buries the middle cube and crosses the top one"
+    );
+    let material = kind.layout.materials[footed];
+    let force = 4.0 * std::f32::consts::PI * material.spall.tensile;
+    let hit = fracture::RayHit {
+        at: Vec3::new(0.0, 0.4, 0.0),
+        normal: Vec3::Y,
+        energy: 0.0,
+        impulse: Vec3::NEG_Y * force / (4.0 * material.spall.bar_speed),
+        peak: Vec3::NEG_Y * force,
+        pressure: material.compaction.strength,
+        crushed: 0.0,
+        depth: 0.0,
+    };
+    let scabs = |live: &Live| blast_loads(&kind, &[(footed, hit)], live).1;
+    assert!(
+        scabs(&live).is_empty(),
+        "the buried cube backs the footed one's bottom face"
+    );
+    assert_eq!(
+        scabs(&live.freed(&ChunkGroup::new(vec![footed]))).len(),
+        1,
+        "freed, the footed cube touches nothing below"
+    );
+}
+
 /// A FREED FOOTED CHUNK IS ITS PART ABOVE THE GROUND (the game's environment destruction model).
 /// A chunk the ground crosses leaves as its part over the ground: at its first step the body lies
 /// in the terrain no deeper than the ground line its owner states, it holds the part's mass and
@@ -5179,7 +5218,7 @@ fn a_freed_footed_chunk_is_its_part_above_the_ground() {
     app.update();
     let (c, part) = {
         let live = &app.world().get::<Breakage>(root).unwrap().live;
-        let c = (live.structure.seam_footed().next())
+        let (c, _) = (live.structure.seam_footed().next())
             .expect("the slope foots the upper course on seam feet");
         let slot = match live.structure.footing(c) {
             Footing::Footed(slot) => usize::from(slot),
@@ -5258,29 +5297,14 @@ fn a_freed_footed_chunk_is_its_part_above_the_ground() {
             .any(|(chunk, parent)| usize::from(chunk.0) == c && parent.parent() == piece),
         "the piece carries its chunk a tick later"
     );
-    let length_unit = app.world().resource::<PhysicsLengthUnit>().0;
     for tick in 0..crate::sim_tick::seconds(1) {
         app.update();
         let world = app.world();
-        let held = world.get::<Sleeping>(piece).is_some()
-            || world.get::<crate::debris::freeze::Frozen>(piece).is_some();
-        let rests = held
-            || crate::avian_ext::rest_test::at_rest(
-                (world.resource::<avian3d::dynamics::solver::solver_body::SolverBodies>())
-                    .get(
-                        *(world
-                            .get::<avian3d::dynamics::solver::solver_body::SolverBodyIndex>(piece))
-                        .unwrap(),
-                    )
-                    .expect("an awake body's solver index addresses its state"),
-                world.get::<SleepThreshold>(piece).unwrap(),
-                length_unit,
-                *world.get::<ComputedMass>(piece).unwrap(),
-                *world.get::<ComputedAngularInertia>(piece).unwrap(),
-                *world.get::<Rotation>(piece).unwrap(),
-            );
         let speed = world.get::<LinearVelocity>(piece).unwrap().0.length();
-        assert!(rests, "tick {tick}: the piece moves at {speed} m/s");
+        assert!(
+            rests(world, piece),
+            "tick {tick}: the piece moves at {speed} m/s"
+        );
     }
 }
 
@@ -5303,11 +5327,10 @@ fn a_replica_derives_a_footed_departure() {
     let mut authority = Breakage::sited(kind.clone(), construction, site);
     let structure = authority.live.structure.clone();
     let mut footed = structure.seam_footed();
-    let c = footed
+    let (c, foot) = footed
         .next()
         .expect("the slope foots the upper course on seam feet");
-    let next = footed.next().expect("fixture: two seam-footed cells");
-    let foot = structure.foot(c).unwrap();
+    let (next, _) = footed.next().expect("fixture: two seam-footed cells");
     assert_ne!(
         foot,
         usize::from(structure.wire(foot)),

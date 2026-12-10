@@ -144,10 +144,11 @@ impl Built {
 
     /// The number the record gives law joint `j` (`breakage::RecordJoint`).
     pub(crate) fn wire(&self, j: usize) -> u16 {
-        let baked = self.bonds.baked().len();
-        let wire = match j.checked_sub(baked) {
-            Some(k) => baked + self.structure.joints.own()[k].a,
-            None => j,
+        let baked = self.structure.joints.baked().len();
+        let wire = if j < baked {
+            j
+        } else {
+            baked + self.structure.joints[j].a
         };
         u16::try_from(wire).expect("`Layout::of` refuses a kind whose record joints pass 16 bits")
     }

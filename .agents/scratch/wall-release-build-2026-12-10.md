@@ -197,3 +197,13 @@ The ratchet follows the file, but for these decisions:
 - `Over` became `footed` with E2. The footed test's step: the deposit's update parts the piece
   after the physics step, so the next update is its first.
 - N5 keeps the bound, 65,535 record joints. The stale backlog cites now name #416 and #412.
+
+The re-check's blocking item, A1, and its ratchet are the commit adding what follows.
+
+- A1: a joint under the cut loses its hold, not its contact: `State::contacts` counts it touching
+  while both its chunks stand, so a burst on a footed chunk's top throws no scab off the face it
+  shares with buried matter, and freed, the chunk touches nothing below. Hold readers still find it
+  parted. Its test fails under the mutant that reads the birth as an open face (MEASURED, one run).
+  No footing or ram reading moved, so the census stands.
+- N3's fact is asserted at siting, on the joint's face of the whole block; `set_back_at_joints`
+  skips what siting skips. All 717 shipped placements site without it firing (MEASURED, 0.21 m).

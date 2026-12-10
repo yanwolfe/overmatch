@@ -698,16 +698,14 @@ fn a_light_body_pressed_by_a_heavy_one_costs_the_pair_the_budget() {
 /// A budget whose count passes its work returns nothing from the next substep on, and all of its
 /// count is work the bodies did. The building model frees a block on its count
 /// (`breakage::bounded::settle`) and relies on both: a block whose bonds have done their work
-/// holds nothing more, and its count is the work done on it. The count passes the work by that
-/// substep's work at the impulses its points held: a relax solve keeps what its points held, so
-/// the substep that reaches a budget passes it where a body solved before them in that solve
-/// closes them on it again (the seam's module doc). Fixture: the pressed pair ([`pressed`]) on
-/// four points and on sixteen, on budgets of 10 J and 100 J, read over the first step: each is
-/// passed inside it with substeps behind it (MEASURED: in its first substep and in its fourth).
-/// Mutants: the overdraw forgotten by `account`, the count stopped at what the budget had left
-/// (the pair loses past the count and the boxes' work); the cut left to the next relax solve, a
-/// spent budget's biased solve keeping what it found (the relax solve keeps it as a hold, and
-/// the points return it).
+/// holds nothing more, and its count is the work done on it. The count passes the work by at most
+/// that substep's work at the impulses its points held (why: `reaction_bound`'s module doc,
+/// **Work**). Fixture: the pressed pair ([`pressed`]) on four points and on sixteen, on budgets of
+/// 10 J and 100 J, read over the first step: each is passed inside it with substeps behind it
+/// (MEASURED: in its first substep and in its fourth). Mutants: the overdraw forgotten by
+/// `account`, the count stopped at what the budget had left (the pair loses past the count and the
+/// boxes' work); the cut left to the next relax solve, a spent budget's biased solve keeping what
+/// it found (the relax solve keeps it as a hold, and the points return it).
 #[test]
 fn an_overdraw_is_spent_at_the_next_biased_solve() {
     for shape in [Shape::Four, Shape::Sixteen] {

@@ -374,10 +374,10 @@ pub(crate) enum Footing {
     /// is that part as a body and in every law but the damage model's intake (`breakage`'s module
     /// doc), the site's [`FootedPart`] in this slot, and what is under makes no body.
     Footed(u16),
-    /// Ground: no corner over; or no solid part over; or a cut that spans no seam foot, its outline
-    /// seen from above spanning no area or its area moments degenerate (`breakage::seam_foot`), a
-    /// stand-in for the hold across a cut seen edge-on, which the game does not have. Never a cell,
-    /// the end of a walk, a fixed part of the support solve, never in a group that leaves.
+    /// Ground: no corner over; or no solid part over; or a cut that spans no seam foot
+    /// (`breakage::seam_foot`), a stand-in for the hold across a cut seen edge-on, which the game
+    /// does not have. Never a cell, the end of a walk, a fixed part of the support solve, never in
+    /// a group that leaves.
     Buried,
 }
 
@@ -610,11 +610,14 @@ impl Structure {
     }
 
     /// Whether joint `j` lies under the cut: a baked joint between a footed chunk and a buried one,
-    /// soil on both sides. Every peer's site is born with it cracked and separated, which no law
-    /// reads and no entry records ([`Self::born_parted`]); every footed chunk has a ground hold of
-    /// its own, so nothing is loose by it. Any other joint of a footed chunk bears its whole baked
-    /// area, even where the ground crosses or covers its face: a stand-in, erring toward holding,
-    /// for a face clipped to the parts, which the game does not have (design residual 5).
+    /// soil on both sides. Every peer's site is born with it cracked and separated, which no entry
+    /// records ([`Self::born_parted`]). It loses its hold, not its contact: the readers of a hold
+    /// (the support check, the part solve, the bound, the contact cut) find it parted, and every
+    /// footed chunk has a ground hold of its own, so nothing is loose by it; [`State::contacts`]
+    /// finds it touching while both its chunks stand. Any other joint of a footed chunk bears its
+    /// whole baked area, even where the ground crosses or covers its face: a stand-in, erring
+    /// toward holding, for a face clipped to the parts, which the game does not have (design
+    /// residual 5).
     pub(crate) fn under_cut(&self, j: usize) -> bool {
         let joint = &self.joints[j];
         let Side::Chunk(b) = joint.b else {
@@ -643,10 +646,10 @@ impl Structure {
         (0..self.chunks.len()).filter(|&c| self.footing(c) == Footing::Clear)
     }
 
-    /// The chunks its site foots on a seam foot, in chunk order.
+    /// Each chunk its site foots on a seam foot, with that foot, in chunk order.
     #[cfg(test)]
-    pub(crate) fn seam_footed(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.chunks.len()).filter(|&c| self.foot(c).is_some())
+    pub(crate) fn seam_footed(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        (0..self.chunks.len()).filter_map(|c| self.foot(c).map(|foot| (c, foot)))
     }
 
     /// A fixture's own rows to edit in place, copied first if another structure shares them.
@@ -1159,13 +1162,14 @@ impl State {
     }
 
     /// The contacts between standing matter: every seam, cracked or not (a crack opens a seam's
-    /// tension, never its contact, so the chunks either side still touch), and every rest not
-    /// yet opened. Each occupies area where a blast's rear boundary would otherwise be free; an
-    /// opened rest or a departed neighbour occupies none.
+    /// tension, never its contact, so the chunks either side still touch), every rest not yet
+    /// opened, and every joint under the cut, parted at birth with soil on both sides
+    /// ([`Structure::under_cut`]). Each occupies area where a blast's rear boundary would
+    /// otherwise be free; an opened rest or a departed neighbour occupies none.
     pub fn contacts<'a>(&'a self, structure: &'a Structure) -> impl Iterator<Item = Joint> + 'a {
         self.joints.iter().copied().filter_map(|j| {
             let joint = &structure.joints[j];
-            let touching = !self.separated[j];
+            let touching = !self.separated[j] || structure.under_cut(j);
             (touching && self.live(joint)).then_some(*joint)
         })
     }
