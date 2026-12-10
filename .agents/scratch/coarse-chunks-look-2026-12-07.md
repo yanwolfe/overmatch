@@ -6,6 +6,8 @@ then `b5c49693e` (bakes, switch), `4d1e39f3d` (heap probe), `30357862b` (probe r
 strength changed. MEASURED: a run or bake named here; DERIVED: inputs named; READ: another lane's
 file or authored data. Files: `coarse-chunks-look-2026-12-07/`.
 
+The switch below lived only on the prototype lane and never reached main; no build reads it. The 0.8 m cut ships as the one bake since 2026-12-10 (`coarse-bake-landing-2026-12-10.md`), so the commands here run the shipped bake whatever bake they name.
+
 ## The switch and the bakes
 The game reads a bake at run time, so the switch is an env var and one binary pair runs all three:
 `OVERMATCH_CONSTRUCTION_BAKE=house_1.pitch-0.5` (or `.pitch-0.8`) loads `house_1.<variant>.construction.ron`
