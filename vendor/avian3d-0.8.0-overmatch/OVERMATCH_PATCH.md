@@ -23,7 +23,7 @@ Each patch takes one form, named in its section:
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1270 in all (MEASURED), 1192 in upstream files and 78 in the
+of `src/` against the published crate: 1271 in all (MEASURED), 1193 in upstream files and 78 in the
 fork-only `src/collision/narrow_phase/stationary_miss.rs`.
 
 Guards run as the game's own tests, each named in its patch's section.
@@ -768,9 +768,9 @@ the contact is Avian's bit for bit:
   `limit_scratch`, a `Vec<f32>` of the limiter's own. `NORMAL_LIMIT` is a process-wide function
   beside `SURFACE_FRICTION`: for a point that names a limiter, `ContactConstraint::solve` calls
   it after each normal solve of the point and before the increment moves the bodies, with the
-  part, both solver bodies, the closing speed before the solve and the increment the solve
-  found, and applies the increment it returns. The fork states nothing about what a limiter
-  limits.
+  part, both solver bodies, the closing speed before the solve, the increment the solve found
+  and whether the solve is the biased one, and applies the increment it returns. The fork
+  states nothing about what a limiter limits or why it reads the solve.
 
 The limiter writes a solver body's scratch from inside the parallel solve. That is sound under
 the graph colouring, which the limiter relies on and `constraint_graph.rs` states: a colour's
@@ -783,8 +783,8 @@ The bound, the budget, their writers and their arithmetic are the game's (the se
 doc). Friction needs no patch: the tangent solve clamps to the normal impulse.
 
 Not game-side: the clamp and the call sit inside the solve's inner loop, and no public field or
-schedule slot reaches an impulse between two solves. 53 fork lines (MEASURED: 22 in the normal
-part, 27 in the contact constraint, 5 of them the restitution pass, and 4 in the solver body).
+schedule slot reaches an impulse between two solves. 54 fork lines (MEASURED: 22 in the normal
+part, 28 in the contact constraint, 5 of them the restitution pass, and 4 in the solver body).
 
 Guard: `src/tests/avian_reaction_bound.rs`.
 

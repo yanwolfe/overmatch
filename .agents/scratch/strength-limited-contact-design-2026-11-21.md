@@ -57,11 +57,14 @@ bounded twice, and a seam in `avian_ext` (`reaction_bound`) carries both into th
   to the points that did positive work by their share of it. Inside a solve the seam cuts only
   an impulse the solve found (`limit`), so a body that cannot do the work is stopped at the
   block's strength and the block stands, and a body held still does none however hard it
-  presses. Cutting whenever some lesser impulse would do the work left is rejected: a point's
-  own response is not the response of the bodies behind it, so at a lesser impulse a light
-  body a heavy one holds against a block reads as flying into it alone. Counterexample
-  (MEASURED, the seam's fixtures at `b6b776d5`): a 2 kg box held still under a 2,000 kg box
-  had its 100 J budget used up at rest by step 19.
+  presses. The relax solve, the substep's last, never takes back what a point held entering
+  it, so the substep that reaches a budget may pass it; the count books what it passed, and
+  from the next substep on the budget's points hold nothing. Cutting whenever some lesser
+  impulse would do the work left is rejected: a point's own response is not the response of
+  the bodies behind it, so at a lesser impulse a light body a heavy one holds against a block
+  reads as flying into it alone. Counterexample (MEASURED, the seam's fixtures at
+  `b6b776d5`): a 2 kg box held still under a 2,000 kg box had its 100 J budget used up at rest
+  by step 19.
 
 The fork carries the per-point impulse clamp and the limiter's call (`OVERMATCH_PATCH.md`,
 "Bounded contact"); the arithmetic is the seam's.
@@ -77,14 +80,21 @@ Residuals of the form (sizes MEASURED; the fixtures are `src/tests/avian_reactio
 and `breakage/bounded/tests.rs`, the passes `work-form.md`, "One budget: fix pass"):
 
 - **Overshoot within one substep.** The cut reads the speed at a point's own solve, and a later
-  solve of another constraint moves it, so the substep that reaches a budget may pass it by
-  less than that substep's work at the block's strength, `F · dt / substeps · v` (DERIVED). A
-  body nothing else touches does not pass it: the free and held fixtures lose and count the
-  budget to f32 rounding on one, four and sixteen points. A piece under a driver 1,000 times
-  its mass counts 1.5 to 1.8 % over (1,015.5 J and 1,018.0 J of 1,000 on four and sixteen
-  points). In the pass set, read at the reaching substep (1,253 partings): the hull passes
-  its budget by at most 0.1 % of the work and 0.6 % of the bound; a piece by 0.8 % of the work
-  at the median and 13 % at the 90th percentile, at most 24 % of the bound; none beyond it.
+  solve of another constraint moves it; and the relax solve keeps what a point held, so a body
+  solved before the point in that solve may close it on the block again at the hold. The
+  substep that reaches a budget may pass it by up to that substep's work at the impulses held,
+  at most its work at the block's strength, `F · dt / substeps · v` (DERIVED). A body nothing
+  else touches does not pass it: the free and held fixtures lose and count the budget to f32
+  rounding on one, four and sixteen points. A piece under a driver 1,000 times its mass
+  counts 2.8 and 1.5 % over (1,027.9 J and 1,015.3 J of 1,000 on four and sixteen points;
+  1,015.4 J and 1,018.1 J when the relax solve took back the hold), and passes budgets of
+  10 J and 100 J, reached in a step's first substep and at the bound, by 3.5 to 25.8 J
+  (MEASURED, the seam's fixtures). In the pass set, read at the reaching substep when the
+  relax solve took back the hold (1,253 partings): the hull passed its budget by at most
+  0.1 % of the work and 0.6 % of the bound; a piece by 0.8 % of the work at the median and
+  13 % at the 90th percentile, at most 24 % of the bound; none beyond it. With the hold, the
+  wall-release build's probe reads the largest overdraw
+  (`.agents/scratch/wall-release-build-design-2026-12-10.md`, section 6).
 - **What rounding leaves.** A step hands the points what is left, and the count meets it but
   for the rounding of the points' moves; the comparison is exact, so the block may stand one
   more step on a remainder under a millionth of its work, returning almost nothing in it
@@ -102,7 +112,11 @@ and `breakage/bounded/tests.rs`, the passes `work-form.md`, "One budget: fix pas
   1,465 J; at 30,000 not within 64 steps, the driver having lost 9,445 J and 8,432 J and
   sunk through the piece. The same readings precede the count-only form. A 57 t hull on a
   piece of 2 to 6 kg is a ratio of 10,000 to 30,000. Not fixed (backlog destruction-20); the missing truth is
-  what a small rigid piece passes on between a heavy body and a block.
+  what a small rigid piece passes on between a heavy body and a block. At ratio 1,000 the pair
+  loses past the count what the contact between the two takes where they part and rejoin:
+  67.8 and 62.4 J on four and sixteen points, 55.1 and 23.1 J of it in the first step, where
+  the points first take the load and no cut acts (20.4 and 34.8 J when the relax solve took
+  back the hold; MEASURED, the seam's fixture, which books that contact's work).
 - **Several bodies.** The work left is read once, before the step, and a budget is one body's:
   `n` bodies parting one block in one step do up to `n` times the work it had left (MEASURED:
   two boxes on one block of 3,111 J did 6,222 J). In the pass set the count on a parting block
@@ -139,6 +153,15 @@ construction with a loose group is refused.
 
 ### What was tried and lost
 
+- **A relax solve that takes back what a point held** (the law until the wall-release build,
+  `.agents/scratch/wall-release-build-design-2026-12-10.md`): the relax solve cut like the
+  biased one, to the impulse that does what is left, under the hold included. A presser
+  solved before the point in that solve found its impulse against the hold, and letting go
+  sent it on to a free block: face-on, the limiter took back 1249 N·s on a sill cell and the
+  118 kg block left at 14.00 m/s, 1.86 times twice the ram's speed; with the hold kept and
+  taken back at the next biased solve, 7.70, 5.75 and 7.82 m/s (1.03, 0.70 and 1.01 times) in
+  the three starts (MEASURED, `.agents/scratch/wall-release-trace-2-2026-12-10.md`, stock and
+  (f)).
 - **A budget marked spent by a cut** (the budget's first build, `b6b776d5`): a block also
   parted when a solve had cut one of its points with budget left. The limiter runs twice a
   point a substep, and a cut made in a pass reads a closing speed the pass then takes back,

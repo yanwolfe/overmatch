@@ -28,12 +28,16 @@
 //! points' work this substep, each at its last solve: with `u` the closing speed there less
 //! the point's own impulse and `K` its inverse effective mass, `p` ends the solve closing at
 //! `u − pK`, so it does `½ p (c0 + u − pK)`, and the cut is to that solved for `p` ([`cap`]).
-//! An impulse that does less is left alone: a body the contact stops did what it had. A
-//! budget is one dynamic body's, and its cell lives on that solver body, which has one writer
-//! at a time (the fork's `OVERMATCH_PATCH.md`, "Bounded contact"). A budget whose count has
-//! reached its work has nothing left: its points do no more work for the rest of the step.
-//! What the form leaves over is the design narrative's ("Residuals of the form",
-//! `.agents/scratch/strength-limited-contact-design-2026-11-21.md`).
+//! An impulse that does less is left alone: a body the contact stops did what it had. The relax
+//! solve, the substep's last, cuts only a rise, and never under what the point held entering
+//! it: a presser solved before the point in that solve found its impulse against the hold, and
+//! no later solve would take back what letting go sends on; [`account`] counts what it keeps
+//! past the budget. A budget whose count has reached its work has nothing left: from the next
+//! substep on, its points are cut to nothing in both solves whatever work they would do, so it
+//! returns nothing for the rest of the step. A budget is one dynamic body's, and its cell lives
+//! on that solver body, which has one writer at a time (the fork's `OVERMATCH_PATCH.md`,
+//! "Bounded contact"). What the form leaves over is the design narrative's
+//! ("Residuals of the form", `.agents/scratch/strength-limited-contact-design-2026-11-21.md`).
 //!
 //! A manifold point in no group and no budget is Avian's rigid contact bit for bit, and may
 //! still be read ([`Bounds::read`]).
@@ -361,6 +365,12 @@ fn clear_bounds(mut bounds: ResMut<Bounds>) {
 /// left at the substep's start, J, and what its points do this substep, each at its last solve.
 const CELL: usize = 2;
 
+/// The work `body`'s first budget had left at the start of the substep, J ([`CELL`]).
+#[cfg(test)]
+pub(crate) fn left(body: &SolverBody) -> f32 {
+    body.limit_scratch[0]
+}
+
 /// Finds each read manifold's prepared constraint, bounded or not, and gives each budget its
 /// cell on its body and each of its points the cell's token: the cell's index on the body, and
 /// in the low bit which of the constraint's bodies holds it. A body's cells are this step's
@@ -461,17 +471,20 @@ fn cap(left: f32, sum: f32, k: f32) -> f32 {
 
 /// The fork's normal limiter (`NORMAL_LIMIT`), for a point [`locate`] gave a budget's token.
 /// `ContactNormalPart::limit_state` is the point's closing speed before the substep's forces
-/// and the work it does this substep as of its last solve. A solve found the point's impulse,
-/// `increment` more than it held, the bodies closing at `closing` m/s there before it; where
-/// that impulse does more work than the point's budget has left after the budget's other
-/// points, it is cut to the impulse that does what is left ([`cap`]); one that does less is
-/// left alone (the module doc).
+/// and the work it does this substep as of its last solve. A solve, the biased one if `biased`,
+/// found the point's impulse, `increment` more than it held, the bodies closing at `closing` m/s
+/// there before it. Where that impulse does more work than the point's budget has left after
+/// the budget's other points, a biased solve cuts it to the impulse that does what is left
+/// ([`cap`]), and a relax solve cuts only a rise, to that impulse or the one held, whichever is
+/// more; one that does less is left alone. A budget that opened the substep with nothing left
+/// has its points cut to nothing (the module doc).
 fn limit(
     part: &mut ContactNormalPart,
     body1: &mut SolverBody,
     body2: &mut SolverBody,
     closing: f32,
     increment: f32,
+    biased: bool,
 ) -> f32 {
     let body = if part.limit & 1 == 0 { body1 } else { body2 };
     let cell = (part.limit >> 1) as usize * CELL;
@@ -481,10 +494,13 @@ fn limit(
     let (found, held) = (part.impulse, part.impulse - increment);
     let sum = before + closing + held * k;
     let does = |impulse: f32| 0.5 * impulse * (sum - impulse * k);
-    let cut = does(found) > left;
-    if cut {
-        // A root lies under `found`; the `min` holds it there against rounding.
-        part.impulse = cap(left, sum, k).min(found);
+    let spent = body.limit_scratch[cell] <= 0.0;
+    if spent || does(found) > left {
+        // A spent budget's biased solve leaves its relax solve no hold.
+        let to = if spent { 0.0 } else { cap(left, sum, k) };
+        // The root lies under `found`, where the `min` holds it against rounding; a relax solve
+        // keeps the hold, or the fall the solve found.
+        part.impulse = if biased { to } else { to.max(held) }.min(found);
         part.total_impulse -= found - part.impulse;
         // Held by the budget, not at the impulse bound: `deal` does not read it as wanting more.
         part.clamped = false;
@@ -833,6 +849,111 @@ mod tests {
         world.init_resource::<ConstraintGraph>();
         world.insert_resource(SubstepCount(6));
         world.run_system_once(deal).unwrap();
+    }
+
+    const MASS: f32 = 2.0;
+    const BEFORE: f32 = 2.0;
+
+    /// Fixture: a point of effective mass [`MASS`] kg whose bodies closed at [`BEFORE`] m/s
+    /// before the substep, alone in a budget with `left` J at the substep's start. A solve, the
+    /// biased one if `biased`, found `found` N·s where the point held `held`, the bodies closing
+    /// at `closing` m/s before it; returns the increment [`limit`] applies and the impulse it
+    /// keeps.
+    fn solve(held: f32, found: f32, closing: f32, left: f32, biased: bool) -> (f32, f32) {
+        use avian3d::dynamics::solver::softness_parameters::SoftnessCoefficients;
+        let softness = SoftnessCoefficients {
+            bias: 0.0,
+            mass_scale: 1.0,
+            impulse_scale: 0.0,
+        };
+        let mut part = ContactNormalPart {
+            impulse: found,
+            total_impulse: found,
+            effective_mass: MASS,
+            softness,
+            compliant: false,
+            spring: softness,
+            max_impulse: f32::INFINITY,
+            limit: 0,
+            limit_state: [BEFORE, 0.0],
+            clamped: false,
+        };
+        let mut body = SolverBody {
+            limit_scratch: vec![left, 0.0],
+            ..default()
+        };
+        let other = &mut SolverBody::default();
+        let applied = limit(&mut part, &mut body, other, closing, found - held, biased);
+        (applied, part.impulse)
+    }
+
+    /// Where a point's impulse would do more work than its budget has left, a relax solve takes
+    /// back no hold: it cuts only a rise, never under what the point held entering it, and a
+    /// rise past the hold does no more than is left; a biased solve cuts to the impulse that
+    /// does what is left, under the hold included. The game's building model relies on the hold
+    /// (`breakage::bounded`): the relax solve is the substep's last, so a presser solved before
+    /// the point found its impulse against it. Fixture ([`solve`]): a point rising from 1 to
+    /// 3 N·s at 1.5 m/s before the solve (3.75 J) on budgets of 2 J (the cut above the hold),
+    /// 1 J (under it) and 10 J (no cut), and falling from 3 to 1 N·s at 0.5 m/s (1.75 J) on 1 J.
+    /// Mutants: the flag ignored, either way; a rise in a relax solve left whole.
+    #[test]
+    fn a_relax_solve_takes_nothing_back() {
+        // Resolution: the root and the work are a dozen f32 operations on numbers under 8.
+        let rounding = 12.0 * 8.0 * f32::EPSILON;
+        // The law (module doc): `p` ends the solve closing at the speed before it, less what
+        // the point's impulse moves.
+        let does =
+            |p: f32, held: f32, closing: f32| 0.5 * p * (BEFORE + closing + (held - p) / MASS);
+        for (held, found, closing, left) in [
+            (1.0, 3.0, 1.5, 2.0),
+            (1.0, 3.0, 1.5, 1.0),
+            (1.0, 3.0, 1.5, 10.0),
+            (3.0, 1.0, 0.5, 1.0),
+        ] {
+            for biased in [true, false] {
+                let (applied, kept) = solve(held, found, closing, left, biased);
+                let work = does(kept, held, closing);
+                let case = format!("held {held}, found {found}, left {left}, biased {biased}");
+                assert!(kept <= found, "{case}: kept {kept}");
+                if does(found, held, closing) <= left {
+                    assert_eq!(kept, found, "{case}");
+                } else if biased {
+                    assert!(
+                        (work - left).abs() < rounding,
+                        "{case}: kept {kept} does {work}"
+                    );
+                } else {
+                    assert!(
+                        applied >= found.min(held) - held
+                            && (kept <= held || work < left + rounding),
+                        "{case}: applied {applied}, kept {kept} does {work}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A budget that opened the substep with nothing left has its points cut to nothing by the
+    /// biased solve, whatever work they would do, so the relax solve behind it holds nothing:
+    /// a budget whose count has reached its work returns nothing for the rest of the step. The
+    /// game's building model relies on it (`breakage::bounded`): a block whose bonds have done
+    /// their work parts at the step's end and holds nothing until then. Fixture ([`solve`]): a
+    /// point pushing its bodies apart, 1 N·s rising to 3 N·s at 3 m/s apart before the solve, so
+    /// that what it found does −3 J, under what is left; and its relax solve, which finds 3 N·s
+    /// where the biased one left nothing; on budgets of nothing and of 1 J under it. Mutant: the
+    /// spent check dropped (the push does less than is left and is kept, and the relax solve
+    /// keeps its hold).
+    #[test]
+    fn a_spent_budget_holds_nothing() {
+        for left in [0.0, -1.0] {
+            for (held, biased) in [(1.0, true), (0.0, false)] {
+                let (applied, kept) = solve(held, 3.0, -3.0, left, biased);
+                assert!(
+                    kept == 0.0 && applied == -held,
+                    "left {left}, held {held}, biased {biased}: applied {applied}, kept {kept}"
+                );
+            }
+        }
     }
 
     /// The points' bounds sum to the group's, whatever the split, so a group never returns

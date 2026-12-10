@@ -3,17 +3,21 @@
 //! game's building model (game state only). A standing block returns no more than its bonds can
 //! and gives when the bodies on it have done its bonds' work (`construction::fracture::bound`), so
 //! a group must return its bound over the step and no more, a budget's points must do its work
-//! and no more whatever their number, and a point in neither must stay Avian's rigid contact.
+//! whatever their number and hold nothing once they have, and a point in neither must stay
+//! Avian's rigid contact.
 //!
 //! Fixture throughout: a static slab, no gravity unless a test says so, no friction, and bodies
 //! of an isotropic angular inertia, so a body's kinetic energy is `½ m v² + ½ I ω²`.
 
+use avian3d::dynamics::solver::constraint_graph::ConstraintGraph;
+use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
+use avian3d::dynamics::solver::solver_body::{SolverBodies, SolverBodyIndex};
 use avian3d::prelude::*;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
-use crate::avian_ext::reaction_bound::{At, Bounds, Member};
+use crate::avian_ext::reaction_bound::{self, At, Bounds, Member};
 
 /// Fixture: what every body touching the slab is handed for its points on it, each step.
 #[derive(Resource, Clone, Copy, Default)]
@@ -420,10 +424,12 @@ fn a_point_in_two_groups_returns_the_lesser_deal() {
 /// block parts on that count, having cost the body its bonds' work and no more
 /// (`breakage::bounded::settle`). Fixture: a 2,000 kg body at 4 m/s, 16,000 J, on a budget of
 /// 400 J and no impulse bound. The budget is met in the step's first substep by the first point
-/// solved, so no other point's work is estimated: the loss and the count are the budget but
-/// for f32 ([`rounding`]). Mutants: the limiter's cut removed (the body stops and loses
-/// 16,000 J); a budget for each point (four points lose four times one's); the count taken
-/// from the impulse and the speed after it alone (MEASURED: it reads 397.5 J of the 400).
+/// solved, so no other point's work is estimated, and nothing moves the body between that
+/// point's two solves, so the hold its relax solve keeps does what is left: the loss and the
+/// count are the budget but for f32 ([`rounding`]). Mutants: the limiter's cut removed (the
+/// body stops and loses 16,000 J); a rise in a relax solve kept whole (the same); a budget for
+/// each point (four points lose four times one's); the count taken from the impulse and the
+/// speed after it alone (MEASURED: it reads 397.5 J of the 400).
 #[test]
 fn a_body_that_can_pay_loses_the_budget_whatever_its_points() {
     let (mass, approach, work) = (2_000.0_f32, 4.0, 400.0);
@@ -529,47 +535,141 @@ fn points_held_at_their_bound_do_the_budget_whatever_their_number() {
     }
 }
 
+/// Fixture: the pressed pair, a light box on the slab under a heavy one, both closing at
+/// [`APPROACH`] m/s: the light box's mass and the heavy box's, kg, the approach, and the group
+/// of the light box's points, N·s a step.
+const LIGHT: f32 = 2.0;
+const HEAVY: f32 = 2_000.0;
+const APPROACH: f32 = 4.0;
+const BOUND: f32 = 100.0;
+
+/// Fixture: what the pressed pair did, substep by substep: what the light box's budget had left
+/// at each substep's start, J, and what its points held at the substep's end, N·s; and the work
+/// done at the contact between the boxes, J, each point's impulse at the mean of its closing
+/// speeds at the substep's start and end, the form that counts the budget's points
+/// (`reaction_bound`'s module doc).
+#[derive(Resource)]
+struct Pair {
+    light: Entity,
+    heavy: Entity,
+    substeps: Vec<(f32, f32)>,
+    between: f64,
+    /// Each box's linear and angular velocity at the last substep's end.
+    last: [(Vec3, Vec3); 2],
+}
+
+/// After each substep's last solve: the light box's budget and points, and the work between the
+/// boxes ([`Pair`]).
+fn record(
+    mut pair: ResMut<Pair>,
+    ledger: Res<Ledger>,
+    graph: Res<ConstraintGraph>,
+    bodies: Res<SolverBodies>,
+    indices: Query<&SolverBodyIndex>,
+) {
+    let index = |body| *indices.get(body).expect("the pair is awake");
+    let ends = [index(pair.light), index(pair.heavy)];
+    let solver = |index| bodies.get(index).expect("an awake body has a solver body");
+    let constraints = || (graph.colors.iter()).flat_map(|color| &color.contact_constraints);
+    // A point whose manifold has no constraint holds nothing.
+    let held = |at: &At| {
+        constraints()
+            .find(|it| it.contact_id == at.contact && it.manifold_index == at.manifold)
+            .map_or(0.0, |it| it.points[at.point].normal_part.impulse)
+    };
+    let returned = ledger.bodies[&pair.light].points.iter().map(held).sum();
+    let left = reaction_bound::left(solver(ends[0]));
+    let now = ends.map(|index| {
+        (
+            solver(index).linear_velocity,
+            solver(index).angular_velocity,
+        )
+    });
+    let (last, mut between) = (pair.last, 0.0);
+    for constraint in constraints() {
+        let (Some(one), Some(two)) = (
+            ends.iter().position(|&end| end == constraint.body_index1),
+            ends.iter().position(|&end| end == constraint.body_index2),
+        ) else {
+            continue; // On the slab: the budget counts it.
+        };
+        for point in &constraint.points {
+            let closing = |speeds: [(Vec3, Vec3); 2]| {
+                let at =
+                    |(linear, angular): (Vec3, Vec3), anchor: Vec3| linear + angular.cross(anchor);
+                (at(speeds[one], point.anchor1) - at(speeds[two], point.anchor2))
+                    .dot(constraint.normal)
+            };
+            between += f64::from(point.normal_part.impulse)
+                * 0.5
+                * f64::from(closing(last) + closing(now));
+        }
+    }
+    pair.substeps.push((left, returned));
+    pair.between += between;
+    pair.last = now;
+}
+
+/// The pressed pair ([`LIGHT`]), the light box's points in their group on a budget of `work` J,
+/// recorded ([`Pair`]). Face to face, the boxes touch at as many points as the light box has on
+/// the slab.
+fn pressed(shape: Shape, work: f32) -> App {
+    let mut app = world(Hands {
+        group: Some(BOUND),
+        work: Some(work),
+        ..default()
+    });
+    let light = body(&mut app, shape, LIGHT, INTO, APPROACH);
+    let heavy = body(&mut app, Shape::Four, HEAVY, 1.0 + 2.0 * INTO, APPROACH);
+    let start = (Vec3::NEG_Y * APPROACH, Vec3::ZERO);
+    app.insert_resource(Pair {
+        light,
+        heavy,
+        substeps: Vec::new(),
+        between: 0.0,
+        last: [start; 2],
+    })
+    .add_systems(SubstepSchedule, record.after(SubstepSolverSystems::Damping));
+    app
+}
+
+/// The pressed pair's kinetic energy, J.
+fn pair_energy(app: &App) -> f64 {
+    let pair = app.world().resource::<Pair>();
+    energy(app, pair.light, LIGHT) + energy(app, pair.heavy, HEAVY)
+}
+
 /// A heavy body pressing a light one against the slab loses the budget of the light one's
 /// points, though the light body alone has a fraction of it, whatever the number of its
 /// points. The building model relies on it for a loose piece driven into a standing block: the
 /// block gives to whatever does the work through the piece, and costs it the bonds' work.
-/// Fixture: a 2 kg box on the slab, on four points and on sixteen, under a 2,000 kg box, both
-/// at 4 m/s; the light box's points in a group of 100 N·s a step and a budget of 1,000 J, the
-/// contact between the boxes Avian's. A step does about 400 J, so the count is due on the
-/// third. The substep that reaches the budget may pass it (the cause: the design narrative,
-/// "Overshoot within one substep"). Premise of the bound on that: the
-/// points return at most the group's bound a substep, closing no faster than the approach
-/// (MEASURED: the count is 1,015.5 J on four points and 1,018.0 J on sixteen). The pair's
-/// energy is counted too: each solve that raises the points' impulse parts the boxes and lets
-/// the contact between them rejoin them, losing at most the light box's energy at the
-/// approach speed; the impulse rises by at most the light box's momentum a solve, so the rise
-/// to the bound takes at most the bound a substep over that momentum, in solves. Mutants: the
-/// work judged against the pressed body's own energy (the budget is never met and the heavy
-/// box stops, losing 16,000 J); the limiter's cut removed (MEASURED: the points do 1,122 J).
-///
-/// The driver's mass over the piece's is 1,000 here; what a far heavier driver does is the
-/// design narrative's ("Residuals of the form", the driven light piece).
+/// Fixture: the pressed pair ([`pressed`]) on four points and on sixteen, on a budget of
+/// 1,000 J; a step does about 400 J, so the count is due on the third. The substep that reaches
+/// the budget may pass it, by at most that substep's work at the impulses its points held (the
+/// design narrative, "Overshoot within one substep"). Premise of that bound: the points return
+/// at most the group's bound a substep, closing no faster than the approach. The pair's energy
+/// is counted too: it loses the count and the work at the contact between the boxes, each
+/// impulse at the mean of its speeds ([`Pair`]), but for f32 ([`rounding`]). Premise: no
+/// substep's signed sum is negative here, so the floor takes nothing off the count. What the
+/// contact between the boxes takes is Avian's (the design narrative, "Residuals of the form",
+/// the driven light piece, where a far heavier driver is too). Mutants: the work judged against
+/// the pressed body's own energy (the budget is never met and the heavy box stops, losing
+/// 16,000 J); the limiter's cut removed (MEASURED: the points do 1,122 J); the count read at the
+/// substep's end speed alone (the points' work in the substeps where the light box is stopped
+/// goes uncounted).
 #[test]
 fn a_light_body_pressed_by_a_heavy_one_costs_the_pair_the_budget() {
-    let (light, heavy, approach, bound, work) = (2.0_f32, 2_000.0, 4.0, 100.0, 1_000.0);
+    let work = 1_000.0;
     for shape in [Shape::Four, Shape::Sixteen] {
-        let mut app = world(Hands {
-            group: Some(bound),
-            work: Some(work),
-            ..default()
-        });
-        let piece = body(&mut app, shape, light, INTO, approach);
-        let driver = body(&mut app, Shape::Four, heavy, 1.0 + 2.0 * INTO, approach);
-        let energy = |app: &App| energy(app, piece, light) + energy(app, driver, heavy);
-        let had = energy(&app);
+        let mut app = pressed(shape, work);
+        let had = pair_energy(&app);
         for _ in 0..3 {
             step(&mut app);
         }
-        let entry = entry(&app, piece);
-        let (lost, done) = (had - energy(&app), entry.done);
-        let a_substep = f64::from(bound * substep(&app) * approach);
-        let rise = (bound * substep(&app) / (light * approach)).ceil();
-        let rejoined = f64::from(rise * 0.5 * light * approach * approach);
+        let pair = app.world().resource::<Pair>();
+        let entry = entry(&app, pair.light);
+        let (lost, done) = (had - pair_energy(&app), entry.done);
+        let a_substep = f64::from(BOUND * substep(&app) * APPROACH);
         assert!(
             entry.reached == Some(3)
                 && done >= f64::from(work)
@@ -578,11 +678,73 @@ fn a_light_body_pressed_by_a_heavy_one_costs_the_pair_the_budget() {
              on step {:?}",
             entry.reached
         );
+        let allowed = 2.0 * f64::from(rounding(&app, 2 * shape.points(), 3)) * had;
         assert!(
-            lost > done - a_substep && lost < done + rejoined,
-            "{shape:?}: the pair lost {lost} J, its points did {done} J, and rejoining takes \
-             up to {rejoined} J"
+            (lost - done - pair.between).abs() < allowed,
+            "{shape:?}: the pair lost {lost} J, the light box's points did {done} J and the \
+             contact between the boxes {} J",
+            pair.between
         );
+    }
+}
+
+/// A budget whose count passes its work returns nothing from the next substep on, and its count
+/// passes the work by no more than that substep's work at the impulses its points held, all of
+/// it work the bodies did. The building model frees a block on its count
+/// (`breakage::bounded::settle`) and relies on both: a block whose bonds have done their work
+/// holds nothing more, and its count is the work done on it. A relax solve keeps what its
+/// points held, so the substep that reaches a budget passes it where a body solved before them
+/// in that solve closes them on it again (the seam's module doc). Fixture: the pressed pair
+/// ([`pressed`]) on four points and on sixteen, on budgets of 10 J and 100 J, read over the
+/// first step: each is passed inside it with substeps behind it (MEASURED: in its first substep
+/// and in its fourth). Premise of the bound: the points close no faster than the approach.
+/// Mutants: the overdraw forgotten by `account`, the count stopped at what the budget had left
+/// (the pair loses past the count and the boxes' work); the cut left to the next relax solve, a
+/// spent budget's biased solve keeping what it found (the relax solve keeps it as a hold, and
+/// the points return it).
+#[test]
+fn an_overdraw_is_spent_at_the_next_biased_solve() {
+    for shape in [Shape::Four, Shape::Sixteen] {
+        for work in [10.0_f32, 100.0] {
+            let mut app = pressed(shape, work);
+            let had = pair_energy(&app);
+            step(&mut app);
+            let pair = app.world().resource::<Pair>();
+            let entry = entry(&app, pair.light);
+            let case = format!("{shape:?} on {work} J");
+            let lost = had - pair_energy(&app);
+            let allowed = 2.0 * f64::from(rounding(&app, 2 * shape.points(), 1)) * had;
+            assert!(
+                (lost - entry.done - pair.between).abs() < allowed,
+                "{case}: the pair lost {lost} J, the light box's points did {} J and the \
+                 contact between the boxes {} J",
+                entry.done,
+                pair.between
+            );
+            // The substep that passed the budget: the next opened with less than nothing left.
+            let passed = (pair.substeps.windows(2))
+                .position(|it| it[0].0 > 0.0 && it[1].0 < 0.0)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{case}: fixture: the budget is passed inside the step, with substeps \
+                         behind it: {:?}",
+                        pair.substeps
+                    )
+                });
+            let after = &pair.substeps[passed + 1..];
+            assert!(
+                entry.reached == Some(1) && after.iter().all(|&(_, held)| held == 0.0),
+                "{case}: passed in substep {}, reached on step {:?}, held after: {:?}",
+                passed + 1,
+                entry.reached,
+                pair.substeps
+            );
+            let (past, held) = (entry.done - f64::from(work), pair.substeps[passed].1);
+            assert!(
+                past <= f64::from(held * APPROACH),
+                "{case}: the count passed the work by {past} J, its points holding {held} N·s"
+            );
+        }
     }
 }
 
