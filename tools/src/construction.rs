@@ -71,8 +71,8 @@ pub fn bake(
     assemble(construction, cut, density)
 }
 
-/// The construction `cut` makes of `construction` (one run of chunks per piece, in order), certified
-/// ([`certify`]): [`bake`] past its cutter.
+/// The construction `cut` makes of `construction` (one range of chunks per piece, in order),
+/// certified ([`certify`]): [`bake`] past its cutter.
 fn assemble(
     construction: &Construction,
     cut: Vec<Vec<geom::Polyhedron>>,
@@ -106,11 +106,11 @@ fn assemble(
     let mut elements = Vec::new();
     let mut chunks = Vec::new();
     let hull = |solid: &geom::Polyhedron| solid.corners.iter().map(|&p| canon3(p)).collect();
-    for (e, (piece, run)) in pieces.iter().zip(&cut).enumerate() {
+    for (e, (piece, range)) in pieces.iter().zip(&cut).enumerate() {
         let material = index(&piece.material)?;
         let rho = densities[e];
         let first = u32::try_from(solids.len()).expect("chunk count fits u32");
-        for solid in run.iter().cloned() {
+        for solid in range.iter().cloned() {
             let volume = solid.volume();
             chunks.push(schema::Chunk {
                 element: u16::try_from(e).map_err(|_| "more elements than a u16 names")?,

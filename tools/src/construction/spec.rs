@@ -113,8 +113,7 @@ pub struct Piece {
     /// A key of `assets/materials/materials.ron`.
     pub material: String,
     pub surface_frame: SurfaceFrame,
-    /// The level way it is laid, in plan `(x, z)`, unit
-    /// ([`overmatch::construction::schema::Element::run`]).
+    /// What the bake writes as [`overmatch::construction::schema::Element::run`].
     pub run: DVec2,
     pub solid: Polyhedron,
     pub pattern: Pattern,
@@ -205,7 +204,7 @@ pub struct PieceSpec {
     pub component: String,
     pub material: String,
     pub surface_frame: SurfaceFrame,
-    /// In plan `(x, z)`, unit ([`Piece::run`]).
+    /// [`Piece::run`].
     pub run: DVec2,
     /// Construction frame, m.
     pub corners: Vec<DVec3>,
@@ -224,9 +223,9 @@ impl ConstructionSpec {
 
     /// The construction its pieces state, refusing a piece whose name repeats, whose index leaves
     /// its corners, whose solid is no closed convex cell at `tolerance` m ([`Polyhedron::certify`]),
-    /// whose frame, run or pattern is unusable, overlapping interiors (at the clip's weld
-    /// resolution), and an attachment kind the shared list does not hold. Shared boundaries are
-    /// allowed.
+    /// whose frame, run or pattern is unusable or whose run is not square to its planar cut's
+    /// depth, overlapping interiors (at the clip's weld resolution), and an attachment kind the
+    /// shared list does not hold. Shared boundaries are allowed.
     pub fn resolve(self) -> Result<Construction, String> {
         check_holds(&self.foundation_attachment, &self.joins)?;
         if !self.foundation_y_m.is_finite() {
@@ -257,6 +256,16 @@ impl ConstructionSpec {
                 .pattern
                 .check()
                 .map_err(|err| format!("{what}.pattern: {err}"))?;
+            if let Pattern::Planar(Planar { depth, .. }) = piece.pattern
+                && DVec3::new(piece.run.x, 0.0, piece.run.y).dot(depth).abs()
+                    > super::fracture::UNIT
+            {
+                return Err(format!(
+                    "{what}.run {}: it leans along the depth {depth} its Planar cut runs through; \
+                     author the run square to that depth, the way the element is laid",
+                    piece.run
+                ));
+            }
             if piece
                 .faces
                 .iter()
@@ -518,11 +527,20 @@ impl House {
                 return Err(format!("{name} {value} is not a positive length"));
             }
         }
-        if 2.0 * self.wall_thickness_m >= self.width_m.min(self.length_m) {
-            return Err("the walls leave no inside".into());
+        let span = self.width_m.min(self.length_m);
+        if 2.0 * self.wall_thickness_m >= span {
+            return Err(format!(
+                "wall_thickness_m {}: two walls fill the house's {span} m span; author thinner \
+                 walls or a wider width_m and length_m",
+                self.wall_thickness_m
+            ));
         }
         if self.pitch.0 == 0 || self.pitch.1 == 0 || self.boards_per_slope == 0 {
-            return Err("a roof needs a pitch and boards".into());
+            return Err(format!(
+                "pitch {:?}, boards_per_slope {}: author a rise and a run above zero and a board \
+                 or more",
+                self.pitch, self.boards_per_slope
+            ));
         }
         let inner_l = 0.5 * self.length_m - self.wall_thickness_m;
         for (i, wall) in self.cross_walls.iter().enumerate() {
@@ -553,43 +571,42 @@ impl House {
         }
         check_holds(&self.foundation_attachment, &self.joins)?;
         let interior = 0.5 * self.width_m - self.wall_thickness_m;
-        let walls = self
-            .walls
-            .iter()
-            .into_iter()
-            .chain((self.cross_walls.iter()).map(|w| (w.name.as_str(), w.openings.as_slice())));
-        for (wall, openings) in walls {
+        let walls = (self.walls.iter().into_iter())
+            .map(|(wall, openings)| (format!("walls.{wall}"), self.wall_span(wall), openings))
+            .chain((self.cross_walls.iter().enumerate()).map(|(k, w)| {
+                let field = format!("cross_walls[{k}].openings");
+                (field, (-interior, interior), w.openings.as_slice())
+            }));
+        for (field, (start, end), openings) in walls {
             for opening in openings {
                 let (bottom, head) = opening.courses;
                 if !(opening.u.0 < opening.u.1 && bottom < head && head <= self.eaves_course) {
                     return Err(format!(
-                        "{wall} has an opening that is empty or above the eaves"
+                        "{field}: an opening at u {:?}, courses {:?}, is empty or above the eaves; \
+                         author u and courses each rising, its head course at most eaves_course \
+                         {}",
+                        opening.u, opening.courses, self.eaves_course
                     ));
                 }
             }
             // The generator splits the wall into a pier before, between and after the openings,
             // in `u` order: each one lies inside the wall's face with a pier of some width on
             // either side, so no two overlap or touch and none reaches a corner.
-            let (start, end) = if self.cross_walls.iter().any(|w| w.name == wall) {
-                (-interior, interior)
-            } else {
-                self.wall_span(wall)
-            };
             let mut spans: Vec<(f64, f64)> = openings.iter().map(|opening| opening.u).collect();
             spans.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut from = start;
             for (low, high) in spans {
                 if !(low.is_finite() && high.is_finite() && from < low) {
                     return Err(format!(
-                        "{wall} has an opening at u {low}..{high} that leaves no pier before it \
-                         (the wall's face runs {start}..{end}; openings may not overlap)"
+                        "{field}: an opening at u {low}..{high} leaves no pier before it (the \
+                         wall's face runs {start}..{end}; openings may not overlap)"
                     ));
                 }
                 from = high;
             }
             if from >= end {
                 return Err(format!(
-                    "{wall}'s last opening ends at u {from}, leaving no pier before the wall's \
+                    "{field}: the last opening ends at u {from}, leaving no pier before the wall's \
                      end at {end}"
                 ));
             }

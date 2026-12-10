@@ -30,8 +30,8 @@
 //! by square root), so no angle and no trigonometry enters the bake.
 //!
 //! Every element runs the way it is laid: a wall's elements along the wall, a plate, board or
-//! ridge segment along the ridge, a rafter down its slope in plan. Every part is cut the buildings'
-//! way ([`spec::BuildingCut`]).
+//! ridge segment along the ridge, a rafter down its slope in plan. Each part's cut is a
+//! [`spec::BuildingCut`].
 
 use glam::{DVec2, DVec3};
 use overmatch::construction::schema::SurfaceFrame;
@@ -40,11 +40,6 @@ use super::geom::{Frame, Prism};
 use super::spec::{
     self, BuildingCut, Construction, House, Opening, Part, PartCut, Piece, RoofFrame,
 };
-
-/// `v` in plan, `(x, z)`.
-fn plan(v: DVec3) -> DVec2 {
-    DVec2::new(v.x, v.z)
-}
 
 /// The rectangle `[u0, u1] × [y0, y1]`, counter-clockwise.
 fn rectangle(u0: f64, u1: f64, y0: f64, y1: f64) -> Vec<DVec2> {
@@ -79,7 +74,7 @@ fn piece(
         component,
         material: part.material.clone(),
         surface_frame: part.surface_frame,
-        run: plan(run),
+        run: DVec2::new(run.x, run.z),
         solid: prism.solid(),
         pattern: PartCut::from(&part.cut).pattern(prism.frame.w()),
     }
@@ -297,7 +292,7 @@ fn framing(
         u: DVec3::X,
         v: DVec3::Y,
     };
-    // A member's grain runs along its length, and it runs along its length seen from above.
+    // A member's grain runs along its length.
     let mut push = |name: String, label: &str, length: DVec3, prism: Prism| {
         let part = Part {
             material: f.material.clone(),

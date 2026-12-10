@@ -8,6 +8,15 @@ use super::geom::{Face, Polyhedron};
 use super::spec::Piece;
 use super::*;
 
+/// Every shipped spec's construction as its generator or reader gives it, unbaked, then the
+/// fixture house's.
+fn generated() -> Vec<Construction> {
+    let specs = specs(&crate::repo_root()).expect("the shipped specs parse");
+    let mut built: Vec<Construction> = specs.into_iter().map(|spec| spec.construction).collect();
+    built.push(house::construction(&fixture_house()).unwrap());
+    built
+}
+
 /// The shipped specs, baked once per test against the shipped registry.
 fn shipped() -> Vec<(Spec, ConstructionAsset)> {
     specs(&crate::repo_root())
@@ -579,15 +588,24 @@ fn cells_partition_their_piece() {
 #[test]
 fn a_planar_cut_runs_through_the_depth_and_leaves_no_sliver() {
     let depth = DVec3::new(1.0, 0.3, 2.0).normalize();
-    let mut piece = lone(box_piece(
-        "slab",
-        "Pier",
-        "Brick",
-        "Upright",
-        DVec3::ZERO,
-        DVec3::ONE,
-        &planar(depth, 0.06),
-    ));
+    // Laid square to the depth in plan, as a wall runs across its thickness.
+    let run = glam::DVec2::new(2.0, -1.0).normalize();
+    let mut piece = lone(
+        box_piece(
+            "slab",
+            "Pier",
+            "Brick",
+            "Upright",
+            DVec3::ZERO,
+            DVec3::ONE,
+            &planar(depth, 0.06),
+        )
+        .replacen(
+            "run: (1.0, 0.0)",
+            &format!("run: ({:?}, {:?})", run.x, run.y),
+            1,
+        ),
+    );
     let (u, v) = geom::plane_basis(depth);
     let slab = |far: f64| {
         geom::Prism {
@@ -667,13 +685,16 @@ fn a_wall_run_is_cut_through_its_thickness_wherever_it_points() {
     let built = wall::Wall::from_ron(&text("leaf")).unwrap();
     let piece = &built.pieces[0];
     let (along, across) = (DVec3::new(0.6, 0.0, 0.8), DVec3::new(0.8, 0.0, -0.6));
-    assert!((piece.run - glam::DVec2::new(along.x, along.z)).length() < 1e-12);
+    // The run and the solid are f64 arithmetic on the fixture's decimals: equal to far under any
+    // authored length, at f64 rounding many times over.
+    let (exact, length) = (1e-12, 1e-9);
+    assert!((piece.run - glam::DVec2::new(along.x, along.z)).length() < exact);
     let span = |solid: &Polyhedron, axis: DVec3| {
         let (lo, hi) = solid.extent(axis);
         hi - lo
     };
-    assert!((span(&piece.solid, along) - 5.0).abs() < 1e-9);
-    assert!((span(&piece.solid, across) - 0.25).abs() < 1e-9);
+    assert!((span(&piece.solid, along) - 5.0).abs() < length);
+    assert!((span(&piece.solid, across) - 0.25).abs() < length);
     assert_eq!(
         piece.solid.extent(along).0,
         along.dot(DVec3::new(1.0, 0.0, 2.0))
@@ -682,7 +703,7 @@ fn a_wall_run_is_cut_through_its_thickness_wherever_it_points() {
     assert!(cut.len() > 1, "the fixture is cut");
     for (k, chunk) in cut.iter().enumerate() {
         let through = span(chunk, across);
-        assert!((through - 0.25).abs() < 1e-9, "chunk {k} spans {through}");
+        assert!((through - 0.25).abs() < length, "chunk {k} spans {through}");
     }
     let err = wall::Wall::from_ron(&text("pier")).unwrap_err();
     assert!(err.contains("runs[0]") && err.contains("pier"), "{err}");
@@ -696,22 +717,23 @@ fn a_wall_run_is_cut_through_its_thickness_wherever_it_points() {
 #[test]
 fn every_element_runs_the_way_it_is_laid() {
     use overmatch::construction::schema::SurfaceFrame;
-    let mut built: Vec<Construction> = shipped()
-        .into_iter()
-        .map(|(spec, _)| spec.construction)
-        .collect();
-    built.push(house::construction(&fixture_house()).unwrap());
-    for construction in &built {
+    // An authored grain is f32: its level part and its skew from the run are rounding below this.
+    let grain_rounding = 1e-6;
+    for construction in &generated() {
         for piece in &construction.pieces {
             let what = format!("{}: {}", construction.id, piece.name);
             let run = DVec3::new(piece.run.x, 0.0, piece.run.y);
             if let Pattern::Planar(planar) = &piece.pattern {
-                assert!(run.dot(planar.depth).abs() < 1e-9, "{what}: {run}");
+                assert!(
+                    run.dot(planar.depth).abs() <= fracture::UNIT,
+                    "{what}: {run}"
+                );
             }
             if let SurfaceFrame::Grain([x, _, z]) = piece.surface_frame {
                 let level = DVec3::new(x.into(), 0.0, z.into());
                 assert!(
-                    level.length() < 1e-6 || run.cross(level.normalize()).length() < 1e-6,
+                    level.length() < grain_rounding
+                        || run.cross(level.normalize()).length() < grain_rounding,
                     "{what}: {run} across {level}"
                 );
             }
@@ -833,9 +855,10 @@ fn a_cut_states_its_job_never_a_strength() {
 
 /// AN AUTHORED PIECE IS A CLOSED CONVEX SOLID LAID SOME LEVEL WAY AND CUT FINITELY, OR REFUSED: a
 /// face wound inward, a face naming a corner past the list, a run that is no unit direction in
-/// plan, a cell with no finite size, a planar pitch of zero and a kept share past one are refused
-/// before any cut, naming the piece and the field. The cutter relies on every piece it reads being
-/// a solid whose cut ends, and the view on its run.
+/// plan, a cell with no finite size, a planar pitch of zero, a kept share past one and a run not
+/// square to its planar cut's depth are refused before any cut, naming the piece and the field.
+/// The cutter relies on every piece it reads being a solid whose cut ends, and the view on its run
+/// lying across the cut's depth, as a wall's length lies across its thickness.
 #[test]
 fn an_authored_piece_the_bake_cannot_read_is_refused() {
     let good = box_piece(
@@ -855,9 +878,11 @@ fn an_authored_piece_the_bake_cannot_read_is_refused() {
     assert_ne!(inward, good, "the fixture's far cap is [4, 5, 6, 7]");
     assert_ne!(skew, good, "the fixture runs along X");
     let cut = |pattern: &str| good.replacen("pattern: Whole", &format!("pattern: {pattern}"), 1);
-    // FIXTURE DATA: an endless cell, a pitch of zero and a kept share past one.
+    // FIXTURE DATA: an endless cell, a pitch of zero, a kept share past one, and a cut through the
+    // run's own axis.
     let endless = cut(&cells(f64::INFINITY, 3.0));
     let pitchless = cut(&planar(DVec3::Z, 0.0));
+    let lengthwise = cut(&planar(DVec3::X, 0.3));
     let overkept = cut(&planar(DVec3::Z, 0.3).replacen("keep_share: (1.0", "keep_share: (1.5", 1));
     assert!(
         overkept.contains("keep_share: (1.5"),
@@ -870,6 +895,7 @@ fn an_authored_piece_the_bake_cannot_read_is_refused() {
         ("endless", endless, "size_m"),
         ("pitchless", pitchless, "pitch_m"),
         ("overkept", overkept, "keep_share"),
+        ("lengthwise", lengthwise, "run"),
     ] {
         let err = ConstructionSpec::from_ron(&construction(&[text], "")).unwrap_err();
         assert!(
@@ -1003,12 +1029,7 @@ fn every_bond_between_components_is_the_kind_its_spec_names() {
 /// holding kind, from a name fails here.
 #[test]
 fn fastening_never_reads_an_element_name() {
-    let mut built: Vec<Construction> = shipped()
-        .into_iter()
-        .map(|(spec, _)| spec.construction)
-        .collect();
-    built.push(house::construction(&fixture_house()).unwrap());
-    for construction in built {
+    for construction in generated() {
         let names: Vec<String> = construction
             .pieces
             .iter()
@@ -1215,8 +1236,9 @@ fn a_join_that_holds_nothing_or_names_no_kind_is_refused() {
 
 /// A HOUSE THE GENERATOR CANNOT LAY OUT IS REFUSED BEFORE ANY GEOMETRY: the generator lays a pier
 /// before, between and after a wall's openings in `u` order, so an opening past the wall's face or
-/// one over the next leaves a negative pier. Mutant: a check that drops the span or the order
-/// passes one of these to the generator.
+/// one over the next leaves a negative pier, and an opening above the eaves, walls that fill the
+/// span or a roof of no boards leave it nothing to lay; each refusal names its field. Mutant: a
+/// check that drops the span, the order or a bound passes one of these to the generator.
 #[test]
 fn a_house_the_generator_cannot_lay_out_is_refused() {
     let mut house = fixture_house();
@@ -1230,11 +1252,17 @@ fn a_house_the_generator_cannot_lay_out_is_refused() {
     let (_, end) = house.wall_span("east");
     let mut past = house.clone();
     past.walls.east[0].u.1 = end + 1.0;
-    let mut over = house;
+    let mut over = house.clone();
     over.walls.east.push(spec::Opening {
         u: (-0.1, 0.1),
         courses: (0, 10),
     });
+    let mut high = house.clone();
+    high.walls.east[0].courses.1 = high.eaves_course + 1;
+    let mut thick = house.clone();
+    thick.wall_thickness_m = 0.5 * thick.width_m;
+    let mut boardless = house;
+    boardless.boards_per_slope = 0;
     let framed = framed_fixture_house();
     framed.check().expect("the constructed frame stands");
     let mut outside = framed.clone();
@@ -1248,6 +1276,9 @@ fn a_house_the_generator_cannot_lay_out_is_refused() {
     for (case, broken, field) in [
         ("past the wall", past, "pier"),
         ("over the next", over, "pier"),
+        ("above the eaves", high, "walls.east"),
+        ("walls that fill the span", thick, "wall_thickness_m"),
+        ("a roof of no boards", boardless, "boards_per_slope"),
         ("a cross wall in a gable wall", outside, "cross_walls[0]"),
         ("a cross wall's name taken", twice, "cross_walls[1].name"),
         (
