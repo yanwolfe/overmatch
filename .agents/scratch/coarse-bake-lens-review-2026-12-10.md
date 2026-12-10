@@ -41,10 +41,14 @@ members whole. The decision states the job instead:
 - **`wall_boards`' sill, posts and boards take `Building(Whole)`.**
   - Their own 0.1 m cells were a look labelled as Resolution (base-truths 4).
   - Their pieces lie far outside the carried range: the lightest is 0.22 kg (MEASURED).
-  - Whole members do not bring the wall inside that range either. A whole 25 mm board lying flat
-    is at ρ ≈ 1.7 and a whole 100 mm post at ρ ≈ 1.1 (DERIVED, by the slice 2 plan's form), both
-    past the edge. So the wall is named as a limit, like the plan's instruments below the cell.
-    The move is for consistency with the buildings' timber and for far fewer, heavier pieces.
+  - Whole members do not bring the whole wall inside that range. The fix round derives ρ from the
+    baked masses (DERIVED, by the slice 2 plan's form):
+    - a 25 mm board, 17.9 kg: ρ 1.4 to 2.0, past the edge;
+    - a post, 11.0 kg: ρ 0.56 to 0.83, astride the measured pass (0.58) and fail (0.76);
+    - the sill, 44.8 kg: ρ 0.14 to 0.20, inside.
+  - So the wall is named as a limit, like the plan's instruments below the cell. The move is for
+    consistency with the buildings' timber, and for far fewer, heavier pieces: 145 chunks become 25,
+    and the lightest goes from 0.22 kg to 11.0 kg (MEASURED).
   - `WallCut`'s doc drops "a member's own section".
 - **Any cut arm left with no shipped user goes**, with its check and its tests' arms. For example,
   `PartCut::Cells` goes if only `wall_boards` used it. `Pattern::Whole` keeps a shipped user, which
