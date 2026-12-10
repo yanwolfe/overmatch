@@ -3625,7 +3625,9 @@ fn shipped_map_constructions_use_complete_common_spawn_state() {
             body.live.state.fate,
             vec![crate::construction::fracture::Fate::Standing; body.live.structure.chunks.len()]
         );
-        assert_eq!(body.live.state.cracked, body.live.structure.born_parted());
+        let parted = body.live.structure.born_parted();
+        assert_eq!(body.live.state.cracked, parted);
+        assert_eq!(body.live.state.separated, parted);
         assert_eq!(
             body.live.swapped,
             vec![false; body.kind.asset.elements.len()]

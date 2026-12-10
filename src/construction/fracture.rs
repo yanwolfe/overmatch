@@ -360,6 +360,17 @@ impl Joint {
             Bond::Resting => None,
         }
     }
+
+    /// The chunk across it from its side `c`; none across a ground joint.
+    pub(crate) fn across(&self, c: usize) -> Option<usize> {
+        if self.a != c {
+            return Some(self.a);
+        }
+        match self.b {
+            Side::Chunk(b) => Some(b),
+            Side::Ground => None,
+        }
+    }
 }
 
 /// How a site's ground holds one chunk, classed at siting by the chunk's hull corners against the
@@ -854,7 +865,7 @@ impl Block {
 
     /// The axis this shape is thinnest across and its extent along it, `(axis, lo, hi)`: the
     /// outward normal of the bounding plane over which its corners span least (the first such
-    /// plane on a tie), and their least and greatest offsets along it. A wall's is its thickness.
+    /// plane on a tie), and their least and greatest offsets along it.
     pub fn thinnest(&self) -> (Vec3, f32, f32) {
         self.planes
             .iter()

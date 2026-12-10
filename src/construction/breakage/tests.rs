@@ -490,9 +490,9 @@ fn freed_matter_of_any_size_stays_a_body_with_centroid_local_colliders() {
     }
 }
 
-/// A breakable element with at least three chunks level ground leaves clear, and the three of them
-/// whose centroids lie nearest the element's centre, nearest first: the fixture's choice by class.
-/// The ground holds none of them, so a fixture may write their fates without parting a joint.
+/// The fixture's choice by class: a breakable element with at least three chunks level ground
+/// leaves clear, so a fixture may write their fates without parting a joint, and the three of them
+/// whose centroids lie nearest the element's centre, nearest first.
 fn fixture_chunks(kind: &ConstructionKind) -> (usize, [usize; 3]) {
     let layout = &kind.layout;
     let clear = |e: usize| -> Vec<usize> {
@@ -515,15 +515,19 @@ fn fixture_chunks(kind: &ConstructionKind) -> (usize, [usize; 3]) {
     (e, [chunks[0], chunks[1], chunks[2]])
 }
 
-/// Element `e`'s thickness axis: across its thinnest span ([`Block::thinnest`]).
+/// Element `e`'s outward thickness axis ([`schema::Element::outward`]).
 fn across(kind: &ConstructionKind, e: usize) -> Vec3 {
-    kind.layout.element_blocks[e].thinnest().0
+    let (lo, hi) = kind.bounds();
+    kind.asset.elements[e].outward((lo + hi) / 2.0)
 }
 
-/// A probe ray through chunk `c` across its element's thinnest span ([`Block::thinnest`]), from
-/// half a metre before its near face to `beyond` m past its far face.
+/// A probe ray through chunk `c` inward along its element's thickness axis ([`across`]), from
+/// half a metre outside its outer face to `beyond` m past its inner face.
 fn through(kind: &ConstructionKind, e: usize, c: usize, beyond: f32) -> (Vec3, Dir3, f32) {
-    let (w, near, far) = kind.layout.element_blocks[e].thinnest();
+    let w = -across(kind, e);
+    let along = || (kind.layout.element_blocks[e].points.iter()).map(|p| p.dot(w));
+    let near = along().fold(f32::INFINITY, f32::min);
+    let far = along().fold(f32::NEG_INFINITY, f32::max);
     let centroid = Vec3::from_array(kind.asset.chunks[kind.layout.chunks[c] as usize].centroid);
     let start = centroid + w * (near - 0.5 - centroid.dot(w));
     (start, Dir3::new(w).unwrap(), far - near + 0.5 + beyond)
@@ -542,6 +546,7 @@ fn a_chunk_gone_never_blocks_as_the_intact_element() {
     let (e, [dusted, fallen, standing]) = fixture_chunks(&kind);
     {
         let mut probe = app.world_mut().resource_mut::<MarchProbe>();
+        // Fixture: a probe disc 88 mm across.
         probe.radius = 0.044;
         // Each ray stops its disc's radius short of the far face: past it, another element may
         // abut this one.
@@ -5023,6 +5028,7 @@ fn the_soil_holds_only_what_is_in_it() {
         RISE * world.x - world.y
     };
     let kind = shipped_house();
+    // Fixture: a root off the origin and turned 0.4 rad, so no wall lies square to the slope.
     let at = Vec3::new(3.0, 0.0, -2.0);
     let lifted =
         |lift: f32| Isometry3d::new(at.with_y(RISE * at.x + lift), Quat::from_rotation_y(0.4));

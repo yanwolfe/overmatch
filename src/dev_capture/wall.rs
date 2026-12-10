@@ -249,15 +249,7 @@ fn the_wall((root, breakage): (&Transform, &Breakage)) -> Option<(Dir3, Vec3, Ve
     let kind = &breakage.kind;
     let layout = &kind.layout;
     let (lo, hi) = kind.bounds();
-    let outward_of = |e: usize| {
-        let w = layout.element_blocks[e].thinnest().0;
-        let centre = layout.element_blocks[e].center();
-        if (centre - (lo + hi) / 2.0).dot(w) >= 0.0 {
-            w
-        } else {
-            -w
-        }
-    };
+    let middle = (lo + hi) / 2.0;
     // An element's chunks tile it, so their volumes sum to its own.
     let volume = |e: usize| -> f32 {
         let [first, end] = kind.asset.elements[e].chunks;
@@ -271,7 +263,7 @@ fn the_wall((root, breakage): (&Transform, &Breakage)) -> Option<(Dir3, Vec3, Ve
         .max_by(|&a, &b| volume(a).total_cmp(&volume(b)).then(b.cmp(&a)))?;
     let block = &layout.element_blocks[e];
     let centre = block.center();
-    let outward = outward_of(e);
+    let outward = kind.asset.elements[e].outward(middle);
     let outer = block
         .points
         .iter()
@@ -284,7 +276,6 @@ fn the_wall((root, breakage): (&Transform, &Breakage)) -> Option<(Dir3, Vec3, Ve
         .min_by(|a, b| a.distance(centre).total_cmp(&b.distance(centre)))?;
     let foot = Vec3::new(centre.x, block.min.y.max(0.0), centre.z);
     let world = |p: Vec3| root.translation + root.rotation * p;
-    let middle = (lo + hi) / 2.0;
     let inside = Vec3::new(middle.x, aim.y, middle.z) - outward * staging().inside_inset_m.0;
     Some((
         Dir3::new(root.rotation * outward)

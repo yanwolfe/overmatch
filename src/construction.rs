@@ -656,6 +656,27 @@ pub(crate) mod tests {
             .clone()
     }
 
+    /// Every construction under `assets/constructions/`, resolved through the real loader once per
+    /// test process.
+    pub(crate) fn shipped_library() -> &'static ConstructionLibrary {
+        static LIBRARY: std::sync::OnceLock<ConstructionLibrary> = std::sync::OnceLock::new();
+        LIBRARY.get_or_init(|| {
+            let assets = shipped_assets();
+            let ids: Vec<String> = std::fs::read_dir(assets.join(CONSTRUCTIONS_DIR))
+                .expect("the shipped constructions folder")
+                .map(|entry| entry.expect("a readable entry").path())
+                .filter_map(|dir| {
+                    let id = dir.file_name()?.to_str()?.to_owned();
+                    dir.join(format!("{id}.construction.ron"))
+                        .is_file()
+                        .then_some(id)
+                })
+                .collect();
+            assert!(!ids.is_empty(), "no shipped construction");
+            ConstructionLibrary::load(&assets, ids.iter().map(String::as_str))
+        })
+    }
+
     /// A library holding `kinds`, keyed by their asset ids, for a fixture map that places them.
     pub(crate) fn library_of(
         kinds: impl IntoIterator<Item = Arc<ConstructionKind>>,
@@ -684,14 +705,17 @@ pub(crate) mod tests {
         )
     }
 
+    /// A construction file's `text` with its material table's `from` entry named `to`.
+    pub(crate) fn material_renamed(text: &str, from: &str, to: &str) -> String {
+        let (head, table) = text.split_once("materials: [").expect("a material table");
+        let table = table.replacen(&format!("\"{from}\""), &format!("\"{to}\""), 1);
+        format!("{head}materials: [{table}")
+    }
+
     /// The shipped house with its material table's `from` entry named `to`
     /// ([`shipped_house_with`]): a fixture for a substance no shipped asset places.
     pub(crate) fn shipped_house_of(from: &str, to: &str) -> Result<ConstructionKind, String> {
-        shipped_house_with(|text| {
-            let (head, table) = text.split_once("materials: [").expect("a material table");
-            let table = table.replacen(&format!("\"{from}\""), &format!("\"{to}\""), 1);
-            format!("{head}materials: [{table}")
-        })
+        shipped_house_with(|text| material_renamed(&text, from, to))
     }
 
     /// AN ELEMENT THAT NEVER BREAKS HAS A FACE: a substance with no bulk law states a metal's
@@ -744,8 +768,13 @@ pub(crate) mod tests {
     #[test]
     fn a_house_spawns_one_ballistic_collider_per_element() {
         let kind = shipped_house();
-        let (mut world, root) = spawned(&kind, Transform::from_xyz(5.0, 2.0, -3.0));
         let elements = kind.asset.elements.len();
+        assert!(
+            kind.asset.chunks.len() > elements,
+            "premise: an element of the fixture house holds more than one chunk, so a collider per \
+             chunk differs from one per element"
+        );
+        let (mut world, root) = spawned(&kind, Transform::from_xyz(5.0, 2.0, -3.0));
         let mut seen = 0;
         let mut children = world.query::<(
             &ChildOf,
@@ -794,22 +823,7 @@ pub(crate) mod tests {
     /// construction that does not stand as built fails here.
     #[test]
     fn every_shipped_construction_is_admitted_and_stands_as_its_elements() {
-        let assets = shipped_assets();
-        let mut ids: Vec<String> = std::fs::read_dir(assets.join(CONSTRUCTIONS_DIR))
-            .expect("the shipped constructions folder")
-            .map(|entry| entry.expect("a readable entry").path())
-            .filter_map(|dir| {
-                let id = dir.file_name()?.to_str()?.to_owned();
-                dir.join(format!("{id}.construction.ron"))
-                    .is_file()
-                    .then_some(id)
-            })
-            .collect();
-        ids.sort();
-        assert!(!ids.is_empty(), "no shipped construction");
-        let library = ConstructionLibrary::load(&assets, ids.iter().map(String::as_str));
-        for id in &ids {
-            let kind = library.get(id).expect("the library holds every loaded id");
+        for (id, kind) in &shipped_library().kinds {
             let overloads = kind.equilibrium.initial_verdict();
             assert!(overloads.is_empty(), "{id}: {overloads:?}");
             let (mut world, root) = spawned(kind, Transform::IDENTITY);
@@ -900,11 +914,11 @@ pub(crate) mod tests {
 
     /// A FILE THAT BREAKS THE CONTRACT DOES NOT LOAD: the shipped house parses and holds, and the
     /// same text naming another id, with an anchor lifted off the foundation plane, a joint out
-    /// of order, an element whose run skips a chunk, a seam between two components or a bond
-    /// inside one, a bond naming an attachment kind past the table, a kind named twice, a kind
-    /// the shared list does not hold, or a material the registry does not know, is refused naming
-    /// why. The laws read a joint's strength from its bond, so a mislabelled joint would hold a
-    /// rest in tension, let a wall's own seam fall open, or nail a roof down by nothing.
+    /// of order, an element whose chunk range skips a chunk, a seam between two components or a
+    /// bond inside one, a bond naming an attachment kind past the table, a kind named twice, a
+    /// kind the shared list does not hold, or a material the registry does not know, is refused
+    /// naming why. The laws read a joint's strength from its bond, so a mislabelled joint would
+    /// hold a rest in tension, let a wall's own seam fall open, or nail a roof down by nothing.
     #[test]
     fn a_construction_file_that_breaks_the_contract_is_refused() {
         let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");

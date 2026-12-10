@@ -1397,7 +1397,7 @@ mod tests {
 
     use super::*;
     use crate::construction::fracture::Block;
-    use crate::construction::tests::{shipped_house, shipped_house_with};
+    use crate::construction::tests::{material_renamed, shipped_house, shipped_house_with};
 
     /// Every triangle of `mesh`, as its three corners.
     fn triangles(mesh: &Mesh) -> Vec<[Vec3; 3]> {
@@ -1904,19 +1904,22 @@ mod tests {
         packs.iter().map(|pack| pack[1]).collect()
     }
 
-    /// The shipped house with its brick, material 0 and the first string its text names, swapped
-    /// for green spruce grown upright (fixture data): a breakable substance the view draws bare,
-    /// bearing by a grain its walls then declare. Its chunked walls draw bare however its timber
-    /// is cut.
+    /// The shipped house with its brick, material 0, swapped for green spruce grown upright
+    /// (fixture data): a breakable substance the view draws bare, bearing by a grain its walls then
+    /// declare. Its chunked walls draw bare however its timber is cut.
     fn bare_house() -> std::sync::Arc<ConstructionKind> {
         let spruce = |text: String| {
-            text.replacen("\"Brick\"", "\"GreenNorwaySpruce\"", 1)
-                .replace(
-                    "material: 0, surface_frame: Upright",
-                    "material: 0, surface_frame: Grain((0.0, 1.0, 0.0))",
-                )
+            material_renamed(&text, "Brick", "GreenNorwaySpruce").replace(
+                "material: 0, surface_frame: Upright",
+                "material: 0, surface_frame: Grain((0.0, 1.0, 0.0))",
+            )
         };
-        std::sync::Arc::new(shipped_house_with(spruce).expect("a bare wall is admitted"))
+        let kind = shipped_house_with(spruce).expect("a bare wall is admitted");
+        assert_eq!(
+            kind.asset.materials[0], "GreenNorwaySpruce",
+            "premise: the house's brick is material 0"
+        );
+        std::sync::Arc::new(kind)
     }
 
     /// The first element of `kind` its layout splits into two chunks or more and its visual draws

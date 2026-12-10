@@ -213,6 +213,10 @@ pub struct PieceSpec {
     pub pattern: Pattern,
 }
 
+/// How far a piece's run may lean along its planar cut's depth, as the cosine between them
+/// (Resolution: far above a decimal's f64 rounding, far below any visible skew of the cut).
+pub(super) const SQUARE: f64 = 1.0e-9;
+
 impl ConstructionSpec {
     /// Parse a construction's text and resolve it, refusing what [`Self::resolve`] refuses.
     pub fn from_ron(text: &str) -> Result<Construction, String> {
@@ -258,8 +262,7 @@ impl ConstructionSpec {
                 .check()
                 .map_err(|err| format!("{what}.pattern: {err}"))?;
             if let Pattern::Planar(Planar { depth, .. }) = piece.pattern
-                && DVec3::new(piece.run.x, 0.0, piece.run.y).dot(depth).abs()
-                    > super::fracture::UNIT
+                && DVec3::new(piece.run.x, 0.0, piece.run.y).dot(depth).abs() > SQUARE
             {
                 return Err(format!(
                     "{what}.run {}: it leans along the depth {depth} its Planar cut runs through; \

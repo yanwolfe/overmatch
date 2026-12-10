@@ -724,10 +724,7 @@ fn every_element_runs_the_way_it_is_laid() {
             let what = format!("{}: {}", construction.id, piece.name);
             let run = DVec3::new(piece.run.x, 0.0, piece.run.y);
             if let Pattern::Planar(planar) = &piece.pattern {
-                assert!(
-                    run.dot(planar.depth).abs() <= fracture::UNIT,
-                    "{what}: {run}"
-                );
+                assert!(run.dot(planar.depth).abs() <= spec::SQUARE, "{what}: {run}");
             }
             if let SurfaceFrame::Grain([x, _, z]) = piece.surface_frame {
                 let level = DVec3::new(x.into(), 0.0, z.into());

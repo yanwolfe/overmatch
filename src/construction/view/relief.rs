@@ -793,14 +793,21 @@ mod tests {
         ElementLook::of(&kind.asset, usize::from(kind.layout.element_of[c])).relief
     }
 
-    /// The shipped brick wall cut finest, finer than the buildings' cell: chunks small beside
-    /// their element, so the hull planes leave a break's relief free to fold their faces.
-    fn fine_wall() -> std::sync::Arc<ConstructionKind> {
-        let id = "wall_brick_fine";
-        crate::construction::ConstructionLibrary::load(&crate::map::tests::shipped_assets(), [id])
-            .get(id)
-            .expect("the shipped fine wall")
-            .clone()
+    /// The fold tests' corpus, chosen by class: the shipped construction whose relieved chunks are
+    /// smallest ([`relieved_cell`]), so its hull planes leave a break's relief most free to fold
+    /// their faces. Its premise, asserted: it is cut finer than the shipped house, whose masonry is
+    /// cut at the buildings' pitch.
+    fn finest() -> std::sync::Arc<ConstructionKind> {
+        let cell = |kind: &ConstructionKind| relieved_cell(kind).1;
+        let finest = (crate::construction::tests::shipped_library().kinds.values())
+            .filter(|kind| !relieved_cell(kind).0.is_empty())
+            .min_by(|a, b| cell(a).total_cmp(&cell(b)))
+            .expect("a shipped construction draws relief");
+        assert!(
+            cell(finest) < cell(&shipped_house()),
+            "premise: the corpus is cut finer than the buildings"
+        );
+        finest.clone()
     }
 
     /// `kind`'s relieved chunks and their mean cell width, m: the cube root of their mean volume.
@@ -894,13 +901,34 @@ mod tests {
                 unfolded(&face.flat(&face.drawn)),
                 "chunk {c}: an outline within the margin of folding"
             );
+            // With `w` its `wander_m`: a run that turned back along its chord would bring a point
+            // within `2w` of an edge it does not end, and the grid's snap moves a point under
+            // `1 / GRID_PER_M`, so in an outline clear of folding every run advances.
+            assert!(
+                2.0 * face.wander_m + 2.0 / GRID_PER_M < FOLD_MARGIN_M,
+                "chunk {c}: premise, the runs of an unfolded outline advance"
+            );
             let mut used: HashMap<(u32, u32), usize> = HashMap::new();
             for triangle in triangles.by_ref().take(n - 2) {
-                let [a, b, d] = [0, 1, 2].map(|k| at(triangle[k]));
-                let [a, b, d] = [a, b, d].map(|p| face.flat(&[p])[0].as_dvec2());
-                let longest = a.distance(b).max(b.distance(d)).max(d.distance(a));
+                let grid = snapped(&face.flat(&[0, 1, 2].map(|k| at(triangle[k]))));
+                let side = |i: usize, j: usize| {
+                    let [dx, dy] = [0, 1].map(|k| grid[j][k] - grid[i][k]);
+                    ((dx * dx + dy * dy) as f64).sqrt()
+                };
+                let longest = side(0, 1).max(side(1, 2)).max(side(2, 0));
+                // Twice its area, on the grid `ears` reads. An ear turns left there, and a face at
+                // its law corners is a convex polygon's fan. A run's fan triangle `[p, q, A]` may
+                // turn away a sliver. With `s` a point's place along the run's chord, `n` its
+                // offset and `h` the apex's, twice its area is
+                // `(s_q − s_p) h − n_q (s_A − s_p) − n_p (s_q − s_A)`, where `s_q ≥ s_p` (the
+                // premise above), `|n| ≤ w` (how `ears` reads a run) and `h ≥ −w`: the apex is a
+                // corner of the clipped polygon, left of the chord, or, where a neighbouring run's
+                // fan took that triangle first, that run's point beside the shared corner, where
+                // the polygon turns left. So it is at least `−2w` times the span of `s_p`, `s_q`
+                // and `s_A`, which is under the longest side (DERIVED).
                 assert!(
-                    (b - a).perp_dot(d - a) > -2.0 * face.wander_m * longest,
+                    turn(grid[0], grid[1], grid[2]) as f64
+                        >= -2.0 * face.wander_m * GRID_PER_M * longest,
                     "chunk {c}: a triangle turned away"
                 );
                 for k in 0..3 {
@@ -1122,16 +1150,17 @@ mod tests {
 
     /// NO BREAK BRINGS A FACE THE LOAD GATE PASSES NEAR FOLDING: under a fixture relief stated in
     /// the bake's own mean cell width, steep enough that the gate holds some faces, each relieved
-    /// chunk of the fine wall ([`fine_wall`]) is drawn beside each of its own edges broken alone;
-    /// every face the gate passes ([`Relief::face_may_fold`]), hull or cut, draws an outline clear
-    /// of folding ([`unfolded`]) that clips. Some such faces draw moved points, and some face the
-    /// gate holds is not drawn clear. The margin makes it one verdict on every platform: the gate's
-    /// own allowance ([`ROUNDING_ULPS`]) covers how far their rounding parts two draws. The draw's
-    /// never-fold panic relies on it for every face any break draws. A gate over a face's law
-    /// corners alone, blind to the chords the draw joins its edge points by, fails here.
+    /// chunk of the finest shipped construction ([`finest`]) is drawn beside each of its own edges
+    /// broken alone; every face the gate passes ([`Relief::face_may_fold`]), hull or cut, draws an
+    /// outline clear of folding ([`unfolded`]) that clips. Some such faces draw moved points, and
+    /// some face the gate holds is not drawn clear. The margin makes it one verdict on every
+    /// platform: the gate's own allowance ([`ROUNDING_ULPS`]) covers how far their rounding parts
+    /// two draws. The draw's never-fold panic relies on it for every face any break draws. A gate
+    /// over a face's law corners alone, blind to the chords the draw joins its edge points by,
+    /// fails here.
     #[test]
     fn no_break_brings_a_face_the_load_gate_passes_near_folding() {
-        let kind = fine_wall();
+        let kind = finest();
         let (relieved, cell) = relieved_cell(&kind);
         let steep = Relief {
             amplitude_m: Sourced(0.26 * cell),
@@ -1176,22 +1205,22 @@ mod tests {
         );
     }
 
-    /// A RELIEF THAT COULD FOLD A FACE IS REFUSED AT LOAD: the fine wall ([`fine_wall`]) scaled
-    /// until its mean relieved cell is the shipped relief's amplitude across (fixture), a few
-    /// centimetres, is refused by the loader ([`ConstructionKind::resolve`]) naming a chunk and the
-    /// relief's amplitude. The draw's never-fold panic relies on the loader sweeping every relieved
-    /// chunk ([`refuse_folds`]); a loader that skips the sweep fails here.
+    /// A RELIEF THAT COULD FOLD A FACE IS REFUSED AT LOAD: the finest shipped construction
+    /// ([`finest`]) scaled until its mean relieved cell is the shipped relief's amplitude across
+    /// (fixture), a few centimetres, is refused by the loader ([`ConstructionKind::resolve`])
+    /// naming a chunk and the relief's amplitude. The draw's never-fold panic relies on the loader
+    /// sweeping every relieved chunk ([`refuse_folds`]); a loader that skips the sweep fails here.
     #[test]
     fn a_relief_that_could_fold_a_face_is_refused_at_load() {
-        let wall = fine_wall();
-        let (relieved, cell) = relieved_cell(&wall);
-        let amplitude = relief_of(&wall, relieved[0])
+        let kind = finest();
+        let (relieved, cell) = relieved_cell(&kind);
+        let amplitude = relief_of(&kind, relieved[0])
             .expect("a relieved chunk")
             .amplitude_m
             .0;
-        let err = crate::construction::tests::scaled(wall.asset.clone(), amplitude / cell)
+        let err = crate::construction::tests::scaled(kind.asset.clone(), amplitude / cell)
             .map(drop)
-            .expect_err("the scaled wall's faces could fold under the shipped relief");
+            .expect_err("the scaled construction's faces could fold under the shipped relief");
         assert!(
             err.contains("chunk")
                 && err.contains("could fold")

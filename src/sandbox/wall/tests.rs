@@ -77,13 +77,7 @@ fn a_group_with_no_intact_path_to_the_ground_falls_as_one() {
     let mut next = 0;
     while let Some(&c) = region.get(next) {
         for &j in state.incident(c) {
-            let joint = &structure.joints[j];
-            let other = if joint.a == c {
-                joint.b
-            } else {
-                Side::Chunk(joint.a)
-            };
-            if let Side::Chunk(o) = other
+            if let Some(o) = structure.joints[j].across(c)
                 && height(o) > top
                 && !region.contains(&o)
             {

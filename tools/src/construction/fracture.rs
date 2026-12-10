@@ -117,9 +117,9 @@ pub fn grain(frame: SurfaceFrame) -> DVec3 {
     }
 }
 
-/// How far an authored axis may sit from unit length, or a run from square to its cut's depth
-/// (Resolution: far above a decimal's f64 rounding, far below any visible skew of the cut).
-pub(super) const UNIT: f64 = 1.0e-9;
+/// How far an authored axis may sit from unit length (Resolution: far above a decimal's f64
+/// rounding, far below any visible skew of the cut).
+const UNIT: f64 = 1.0e-9;
 
 fn positive(name: &str, value: f64) -> Result<(), String> {
     (value.is_finite() && value > 0.0)

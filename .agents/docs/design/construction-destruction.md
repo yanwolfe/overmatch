@@ -561,11 +561,11 @@ so its section at grade is an interface rather than the inside of an immovable p
 interface is every live joint crossing between two parts, or from a part to the ground. Its
 stiffness and capacity are its joints': damage inside a part (removal, a cavity crack that splits
 it into two nodes) reaches an interface only through the joint area that remains, never through a
-factor. MEASURED (`parts::tests`, the shipped data): house_1 has 72 parts (its 55 elements, 17
-split at grade; 18 parts fixed in all), 198 interfaces (44 push-only), 973 bonded and 81 push-only
-joints crossing them, 324 unknowns and 7,362 factor entries; its factorization costs 351,018
-scalar operations and one load column 28,476 (DERIVED loop counts, no timing). fir_1 is one part
-on one root-plate interface, 6 unknowns. The shipped map places 74 houses and 635 firs.
+factor. MEASURED (`parts::tests`, the shipped data): house_1 has 55 parts, one per element (none
+split at grade; one fixed), 145 interfaces (44 push-only, 18 to the ground), 153 bonded and 48
+push-only joints crossing them, 324 unknowns and 7,362 factor entries; its factorization costs
+351,018 scalar operations and one load column 28,476 (DERIVED loop counts, no timing). fir_1 is
+one part on one root-plate interface, 6 unknowns. The shipped map places 74 houses and 635 firs.
 
 **The joint law** (`fracture::bondsolve::Edge`). Each joint is a compliant patch over the actual
 convex overlap of its authored chunk faces; the load gate reconstructs that overlap and refuses an
@@ -733,17 +733,17 @@ different pair frictions past `μ₁N₁ + μ₂N₂`, not the mean `μ` times `
 ligament cracks it past `f_t = 4 W d/(r A)`, and a press beside the hole loads it:
 `P* = (f_t r A/4 − W d)/L`; only the chunk-scale solve sees either.
 
-**The unit house under gravity** (MEASURED, `parts::tests`, observations). Its 71 roof-board rests
+**The unit house under gravity** (MEASURED, `parts::tests`, observations). Its 48 roof-board rests
 lie on the gables' 36.87° slopes, where a board needs friction `tan 36.87° = 0.75` against the pair
 friction 0.57 (DERIVED from the slope normal and the shipped wood): every rest slips at load, keeps
 bearing, and hands the excess to the boards' nails. The house stands: no joint fails, nothing is
 released, and its compiled field is already at rest: its first tick solves nothing and does zero
 work, as does every tick after. In the settled sustained field the most loaded bonded joint uses
-0.198 of its tensile strength and the most loaded in shear 0.245 of its cohesion plus friction
-(margins 5.1× and 4.1×). Its 55 element kernels cost 8,553,917 scalar operations to factor at
-load; the largest has 66 chunks, 396 unknowns and 13,230 entries, factors in 985,830 operations
-and solves one column in 51,732. A fixture 1 MN press on a wall part's top fails parts in
-tension, shear, lift, tip and slip (as mechanisms) and comes to rest 7 ticks after, every value
+0.199 of its tensile strength and the most loaded in shear 0.245 of its cohesion plus friction
+(margins 5.0× and 4.1×). Its 55 element kernels cost 92,746 scalar operations to factor at load;
+the largest has 8 chunks, 48 unknowns and 600 entries, factors in 16,408 operations and solves
+one column in 2,256. A fixture 1 MN press on a wall part's top fails parts in tension, shear,
+lift, tip and slip (as mechanisms) and comes to rest 4 ticks after, every value
 finite (an observation: every house part is held by several interfaces, so no part capacity has
 a closed form to bracket).
 
@@ -977,12 +977,11 @@ a small plug per block per tick; its server cost was never priced (#306). A mass
 rejected before it, because it ties the floor to material. The pricing and the readings behind
 the deletion are in `.agents/scratch/rubble-explore/cutter/brick-account.md`.
 
-**MEASURED** on the shipped house's element with the most internal joints (74 chunks, 1,792 kg),
-landing on the ground on its lowest chunks: it cracks nothing below a 1.1 cm drop (0.46 m/s,
-DERIVED from the seams' strengths and the two sides' stiffness, `a_short_drop_lands_whole`), its
-weakest seam slipping in cohesion-only shear first; at four times that speed it cracks 121 bonds and
-parts 109 joints into 20 fragments, the cracks taking 79 J of 3,081 J. The rest of this paragraph
-was measured on the running-bond bake, whose element was 66 chunks of 0.74–48 kg, 1,712 kg: from
+**MEASURED** on the shipped house's element with the most internal joints (7 chunks, 1,427 kg),
+landing on the ground on its lowest chunks: it cracks nothing below a 0.56 m drop (3.32 m/s,
+searched on the field verdict, `a_short_drop_lands_whole`); at four times that speed it cracks 11
+bonds and parts 9 joints into 4 fragments, the cracks taking 32 J of 125,642 J. The rest of this
+paragraph was measured on the running-bond bake, whose element was 66 chunks of 0.74–48 kg, 1,712 kg: from
 10 m it cracked 28 bonds and parted 19 joints. Through one corner chunk, a 1 cm drop (28.6 kN
 peak) cracks nothing; 10 cm (114 kN) cracks 108 bonds into 21 fragments; 10 m, 44 fragments. The cracks absorb 82–117 J of the landing's 1.7–168 kJ. The corner's
 peak against this ground is close to the step-based force it replaced, so the corner's breakup

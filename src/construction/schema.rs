@@ -151,6 +151,21 @@ impl Element {
     pub fn run(&self) -> Vec3 {
         Vec3::new(self.run[0], 0.0, self.run[1])
     }
+
+    /// Its outward axis: level and square to its run, signed away from `middle`, a point the
+    /// construction stands around. A wall's face normal, whatever its hull's shape.
+    pub fn outward(&self, middle: Vec3) -> Vec3 {
+        let axis = self.run().cross(Vec3::Y);
+        let (lo, hi) = (self.points().into_iter())
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p), hi.max(p))
+            });
+        if ((lo + hi) / 2.0 - middle).dot(axis) >= 0.0 {
+            axis
+        } else {
+            -axis
+        }
+    }
 }
 
 /// One fracture piece (module doc).

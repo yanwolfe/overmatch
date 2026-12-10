@@ -24,12 +24,6 @@ This file only shrinks, and a closed row is deleted, never struck through.
 | net-12 | P2 | `src/net/ram/structure.rs::Panel::met` | base-truths: Compensation | The approach meets a panel only where a ray from one of the hull's collision points enters an element, so a target thinner than the gaps between those points on the centre line is refused as unmet. `scripts/perf/ram-fir.json` and `ram-wall-long-along.json` state `lateral_m` ±1.035, one hull point's offset, a fact of the shipped tank in a pass file; the sign in the latter also buys back a MEASURED 1.2 m unsteered drift; `ram-fir.json`'s `at_most_m_s` 1.0 was widened from a run's 0.54 m/s. | Find the met face and the gap from the hull's frontal outline (its points' convex outline across the heading), return both files to `lateral_m` 0 and `at_most_m_s` 0.5. | ratchet |
 | net-15 | P3 | `scripts/perf/proving.py`, `assets/maps/kalinovo/prototypes.ron` | brevity: Stale or repeated | `prototypes.ron` cites `scripts/perf/proving/`, which does not exist; `proving.py` holds a fourth copy of port 5888. | Fix each line; export the port from `collapse`. | ratchet |
 
-## view
-
-| id | P | file::symbol | lens: class | finding, one line with the concrete case | fix, one line | owner |
-|---|---|---|---|---|---|---|
-| view-27 | P3 | `src/construction/view/relief.rs::tests::assert_drawn` | testing: Tolerance without a derivation | The mesh check lets a fan triangle of a straight run turn away by up to twice the rounding allowance; the factor is an estimate, so a real inside-out triangle within it would pass. | Derive the bound from how far a fan's apex can sit from its chord under `Relief::rounding`, or assert the fan's triangles by construction instead of by turn. | ratchet |
-
 ## dev
 
 | id | P | file::symbol | lens: class | finding, one line with the concrete case | fix, one line | owner |
