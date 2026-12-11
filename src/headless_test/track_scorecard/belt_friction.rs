@@ -633,17 +633,41 @@ fn belt_friction_probe() {
 }
 
 /// Completed-step contacts can outlive their piece; the probe must end its motion series rather
-/// than read a retired body or invent a stationary sample for downstream comparisons.
+/// than read a retired body or invent a stationary sample for downstream comparisons. Fixture: a
+/// low block ahead of the right run, which the belts meet free (no station bears on it yet) as the
+/// tank creeps into it, within a four-second watchdog.
 #[test]
 fn a_retired_piece_ends_its_probe_track() {
-    let mut bed = slab_bed();
-    bed.tick(0.0, 1.0);
+    // Fixture: the creep's throttle, the block's size (m) and its gap ahead of the belts (m).
+    let (creep, size, gap) = (0.3, Vec3::new(0.3, 0.2, 0.3), 0.3);
+    let mut bed = resting_on_flat();
+    let hull = bed.hull();
+    // The belts' front-most route point, ahead of the hull origin along -z.
+    let front = (Side::ALL.iter())
+        .flat_map(|&side| bed.geom().rest.get(side).iter())
+        .map(|&(c, r)| c.x - r)
+        .fold(f32::INFINITY, f32::min);
+    let columns = bed.geom().grip_columns(Side::Right);
+    let x = (columns[0].0 + columns[2].0) / 2.0;
+    let at = hull.position + hull.rotation * Vec3::new(x, 0.0, front - gap - size.z / 2.0);
+    bed.spawn_piece(Vec3::new(at.x, size.y / 2.0, at.z), size);
     let mut pieces = BTreeMap::new();
-    track_pieces(&bed, 0, &mut pieces);
-    let (&piece, track) = pieces.first_key_value().expect("the slab bears the belts");
+    let mut tick = 0;
+    while pieces.is_empty() {
+        assert!(
+            tick < 4 * TICKS,
+            "the belts meet the block within the watchdog"
+        );
+        bed.tick(creep, 0.0);
+        track_pieces(&bed, tick, &mut pieces);
+        tick += 1;
+    }
+    let (&piece, track) = pieces
+        .first_key_value()
+        .expect("the loop ends on a tracked piece");
     let samples = track.samples.len();
     assert!(bed.app.world_mut().despawn(piece));
-    track_pieces(&bed, 1, &mut pieces);
+    track_pieces(&bed, tick, &mut pieces);
     assert_eq!(pieces[&piece].samples.len(), samples);
-    assert_eq!(pieces[&piece].absent_at, Some(1));
+    assert_eq!(pieces[&piece].absent_at, Some(tick));
 }
