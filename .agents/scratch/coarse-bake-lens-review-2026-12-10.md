@@ -142,3 +142,26 @@ Testing:
   (main `fa9d096a0`).
 
 **Re-check:** one reviewer goes over the fix commits under all six lenses.
+
+## Re-check of the fix round (`4cfc78da2..1c678b3d2`)
+
+Two reviewers re-checked the round: one under base-truths, code-branching and error-handling, the other under brevity, testing and parallel-work. Both pass, and nothing blocks. The lane takes the items below in one last round. They are small, and each sits in an item the lane edits or is a consequence of its own change.
+
+1. `Element::outward`'s doc covers the centred case: an element on `middle` has no outward side, and gets the run turned a quarter.
+2. The relief refusal in `relief.rs::across` states what must change and drops its cut-off fix. The loader names the rebake.
+3. The refusals that now read "rebake X; rebake it" at the loader state what must change and drop the verb. These are in `bondsolve.rs`, `attachments.rs` and `breakage.rs`.
+4. `sandbox/wall.rs::layout`'s `expect` names the rebake, as item 2 asks of every caller.
+5. "Pass the carry check" names the gate's owner: the track slice 2 guard (#354), not yet on main. This applies at `BuildingCut::Whole` and at `BUILDING_PITCH_M`.
+6. `wall_boards`' header names it a limit of the carry law, like the plan's instruments. The deleted cell and the edit-history phrasing go.
+7. Item 18, finished: the tolerances in `a_planar_cut_runs_through_the_depth_and_leaves_no_sliver` and the pose in `a_house_spawns_one_ballistic_collider_per_element` are labelled.
+8. `Joint::across` matches both sides and panics otherwise, naming the chunk and the joint.
+9. One `written_run` helper, which `assemble` writes and `resolve` checks.
+10. `SQUARE`'s doc points to `fracture::UNIT`'s reason instead of restating it.
+11. One `shipped_house_path()` replaces the six copies of the house path literal in `src/construction.rs`'s tests.
+12. The anchor test calls `schema::is_unit`.
+13. The report says why the fold tests' premise compares against the house's mean cell: the game crate cannot read the tools' pitch.
+
+Logged, in items the lane does not edit:
+- The redundant `is_finite` in `tools/.../fracture.rs::Pattern::check`. That file's row destruction-01 waits on a cutter fix.
+- The bare `1.0e-9` in `geom.rs::Polyhedron::certify`.
+- The face-normal check in `Block::is_solid`, which uses glam's own tolerance.
