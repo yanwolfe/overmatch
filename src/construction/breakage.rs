@@ -491,7 +491,7 @@ impl Layout {
         if layout.record_joints() > wire {
             return Err(format!(
                 "{} joints and {} breakable chunks number {} record joints, past the wire's \
-                 {wire}: bake the construction in fewer cells",
+                 {wire}: the construction must be cut in fewer cells",
                 layout.joints.len(),
                 layout.chunks.len(),
                 layout.record_joints()

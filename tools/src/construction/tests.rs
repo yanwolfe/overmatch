@@ -639,8 +639,8 @@ fn a_planar_cut_runs_through_the_depth_and_leaves_no_sliver() {
     );
     let cut = fracture::chunks(&piece, "fixture").unwrap();
     assert!(cut.len() > 1, "the fixture is cut");
-    // The bounds below are f64 rounding on the cut's arithmetic many times over, and far under
-    // the micrometre the writer keeps (`PLANE_M`).
+    // Resolution: the four bounds below are f64 rounding on the cut's arithmetic many times over,
+    // and far under the micrometre the writer keeps (`PLANE_M`).
     let volume: f64 = cut.iter().map(Polyhedron::volume).sum();
     assert!((volume - slab.volume()).abs() < 1e-9 * volume, "{volume}");
     let on_slab = |face: &Face| {

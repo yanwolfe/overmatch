@@ -395,9 +395,7 @@ pub fn bake_to(root: &Path, spec: &Spec) -> Result<Written, BakeError> {
 
 /// Where the game reads construction `id` from, under the repository root.
 pub fn asset_path(root: &Path, id: &str) -> PathBuf {
-    root.join("assets/constructions")
-        .join(id)
-        .join(format!("{id}.construction.ron"))
+    overmatch::construction::construction_file(&root.join("assets"), id)
 }
 
 /// Each authored form's file suffix and its reader.
