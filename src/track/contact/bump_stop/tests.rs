@@ -17,7 +17,6 @@ fn physics(gravity: Vec3) -> App {
         AssetPlugin::default(),
         crate::offline_physics(),
         crate::contact_transfer::sim_plugin,
-        super::super::soft_run::plugin,
     ))
     .init_asset::<Mesh>()
     .insert_resource(Gravity(gravity))
@@ -126,24 +125,16 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
     assert!(layers.interacts_with(crate::construction::element_layers()));
     assert!(
         !layers.interacts_with(crate::construction::breakage::piece_layers()),
-        "loose pieces meet the soft run and the stop, never a side plate"
+        "loose pieces meet the run face and the stop, never a side plate"
     );
     assert!(layers.interacts_with(CollisionLayers::new([Layer::Vehicle], LayerMask::ALL)));
     assert!(layers.interacts_with(layers));
     assert!(!layers.interacts_with(CollisionLayers::new([Layer::Armor], LayerMask::NONE)));
 }
 
-/// The running gear's calibrated support law, as the shipped tank's construction publishes it.
-fn shipped_law() -> super::super::forces::SupportLaw {
-    let mut app = App::new();
-    app.add_plugins((crate::bake::plugin, crate::track::sim::sim_plugin));
-    app.world_mut().run_schedule(Startup);
-    app.world_mut().run_schedule(PreUpdate);
-    *app.world().resource::<super::super::forces::SupportLaw>()
-}
-
 /// A piece beside any shoe face starts OUTSIDE every collider it meets and entirely below the
-/// stop. A pivot must shove it sideways through the run's soft contact, carrying the shipped law,
+/// stop. A pivot must shove it sideways through the run's own contact (no pass runs here, so no
+/// station clamps it),
 /// within the run's maximum surface speed plus 0.1 m/s (Resolution: the discrete contact's
 /// allowance, well below the solver's 4 m/s default overlap separation speed), by more than its
 /// width. Driving relies on this to push pieces aside rather than throw them at first contact.
@@ -151,7 +142,6 @@ fn shipped_law() -> super::super::forces::SupportLaw {
 /// it.
 #[test]
 fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
-    let law = shipped_law();
     let geom = crate::track::rig_geom::tiger_rig();
     let params = crate::track::rig_geom::tiger_spec()
         .track
@@ -178,7 +168,6 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
         let run = shapes.runs.get(side).collider();
         for edge_index in 0..2 {
             let mut app = physics(Vec3::NEG_Y * crate::track::derive::G);
-            app.insert_resource(law);
             let tank = body(&mut app, &geom, &shapes, RigidBody::Kinematic);
             let out = if edge_index == 0 {
                 -side.sign()
@@ -192,7 +181,7 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
                 shapes
                     .runs
                     .values()
-                    .map(super::super::soft_run::RunShape::collider),
+                    .map(super::super::run_face::RunShape::collider),
             ) {
                 assert!(
                     !intersection_test(
@@ -263,7 +252,7 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
                     "{side:?} edge {edge_index}: piece {speed} m/s, run {surface_speed} m/s"
                 );
                 for pair in world.resource::<ContactGraph>().iter_active_touching() {
-                    let is_run = |e| world.get::<super::super::soft_run::SoftRun>(e).is_some();
+                    let is_run = |e| world.get::<super::super::run_face::RunFace>(e).is_some();
                     assert!(
                         !((is_run(pair.collider1) && pair.collider2 == terrain)
                             || (is_run(pair.collider2) && pair.collider1 == terrain)),

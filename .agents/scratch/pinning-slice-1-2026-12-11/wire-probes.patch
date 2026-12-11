@@ -1,0 +1,53 @@
+--- a/src/track/contact/pin.rs
++++ b/src/track/contact/pin.rs
+@@ -68,6 +68,10 @@
+     pinned: EntityHashMap<Pin>,
+     /// Each pinned piece's momentum, as forces on the dynamic bodies at its chain's ends.
+     pushes: Vec<Push>,
++    /// Probe: the pieces a station bore on that the test freed.
++    pub(crate) freed: Vec<Entity>,
++    /// Probe: each piece a station bore on, and the stations' normal force on it (N).
++    pub(crate) loaded: Vec<(Entity, f32)>,
+ }
+ 
+ /// One pinned piece's step.
+@@ -278,6 +282,8 @@
+     let last: Vec<Entity> = pins.pinned.keys().copied().collect();
+     pins.pinned.clear();
+     pins.pushes.clear();
++    pins.freed.clear();
++    pins.loaded.clear();
+     let loads = station_loads(&tanks);
+     if loads.is_empty() && last.is_empty() {
+         return;
+@@ -300,6 +306,19 @@
+             .expect("a gathered piece's height is finite")
+     });
+     let held = verdicts(&pieces, &order, dt, gravity.0);
++    pins.freed = (pieces.iter().zip(&held))
++        .filter(|(piece, held)| held.is_none() && !piece.loads.stations.is_empty())
++        .map(|(piece, _)| piece.body)
++        .collect();
++    pins.loaded = (pieces.iter())
++        .filter(|piece| !piece.loads.stations.is_empty())
++        .map(|piece| {
++            (
++                piece.body,
++                piece.loads.stations.iter().map(|(_, f)| f.length()).sum(),
++            )
++        })
++        .collect();
+     let pinned = carry(&pieces, &order, held);
+     let changed = commit(&mut pins, &mut bodies.p1(), &pieces, pinned, last, dt);
+     let read = bodies.p0();
+--- a/src/headless_test/track_scorecard.rs
++++ b/src/headless_test/track_scorecard.rs
+@@ -30,6 +30,8 @@
+ mod rubble_climb;
+ mod swept_ccd_probe;
+ mod turn_probe;
++// Pinning slice 1's probes (`.agents/scratch/pinning-slice-1-2026-12-11/`), never landed.
++mod park_probe;
+ 
+ use super::*;
+ use avian3d::prelude::*;

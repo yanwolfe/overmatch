@@ -115,14 +115,14 @@ struct Tick {
     /// The part of `solver_up` from bodies that are no loose piece (standing construction).
     structure_up: [f32; 4],
     /// Solver contacts with another body, by the tank collider's role: upward force (N) and
-    /// points, as [soft run, bump stop, side plate, hull proxy].
+    /// points, as [run face, bump stop, side plate, hull proxy].
     solver_up: [f32; 4],
     solver_points: [usize; 4],
     /// The hull proxies' summed normal force (N) and the distinct pieces they touch.
     hull_normal: f32,
     hull_pieces: usize,
     /// Upward force near each road-wheel station (N), left side then right, front to rear:
-    /// sampled support, soft runs and bump stops.
+    /// sampled support, run faces and bump stops.
     stations: Vec<f32>,
     /// The terrain field's clearance under each road-wheel station's rest contact point (m),
     /// the only ground the drawn wheels and belt read (`track::view::drive_track_views`).
@@ -135,7 +135,7 @@ struct Tick {
     sensed: Option<crate::track::driver::Sensed>,
 }
 
-const ROLES: [&str; 4] = ["soft run", "bump stop", "side plate", "hull proxy"];
+const ROLES: [&str; 4] = ["run face", "bump stop", "side plate", "hull proxy"];
 
 fn read(
     bed: &Bed,
@@ -348,14 +348,14 @@ fn carried(ticks: &[&Tick], weight: f32, wheels_per_side: usize) -> Value {
         "share_sampled_support": share(&|t| t.spring_up),
         "share_sampled_on_solids": share(&|t| t.spring_solid_up),
         "share_on_structure_by_role": (0..4).map(|ri| share(&|t| t.structure_up[ri])).collect::<Vec<_>>(),
-        "share_soft_runs": share(&|t| t.solver_up[0]),
+        "share_run_faces": share(&|t| t.solver_up[0]),
         "share_bump_stops": share(&|t| t.solver_up[1]),
         "share_side_plates": share(&|t| t.solver_up[2]),
         "share_hull_proxies": share(&|t| t.solver_up[3]),
         "hull_proxy_normal_share": share(&|t| t.hull_normal),
         "hull_proxy_points": mean(ticks, |t| t.solver_points[3] as f32),
         "hull_proxy_pieces": mean(ticks, |t| t.hull_pieces as f32),
-        "soft_run_points": mean(ticks, |t| t.solver_points[0] as f32),
+        "run_face_points": mean(ticks, |t| t.solver_points[0] as f32),
         "bump_stop_points": mean(ticks, |t| t.solver_points[1] as f32),
         "station_share_left": stations[..wheels_per_side],
         "station_share_right": stations[wheels_per_side..],
@@ -1339,8 +1339,8 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str) {
 
 /// Each piece in the tank's island still failing the rest test this tick (awake, its rest timer
 /// under `TimeToSleep`), with its motion and every touching manifold in the hull's frame: the other
-/// collider's role, the normal into the piece, the deepest overlap, the compliant law and the solver's mean force on the piece over the step. The force
-/// is the collider pair's, repeated on each of its manifolds.
+/// collider's role, the normal into the piece, the deepest overlap and the solver's mean force on
+/// the piece over the step. The force is the collider pair's, repeated on each of its manifolds.
 fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
     use avian3d::dynamics::solver::islands::BodyIslandNode;
     bed.pieces = live_pieces(bed);
@@ -1395,9 +1395,7 @@ fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
                     })
                     .sum::<Vec3>()
                     / transfers.dt();
-                for (manifold_index, manifold) in pair.manifolds.iter().enumerate() {
-                    let laws = world.resource::<crate::avian_ext::compliance::Laws>();
-                    let law = laws.get(pair.contact_id, manifold_index);
+                for manifold in &pair.manifolds {
                     let into = if first {
                         -manifold.normal
                     } else {
@@ -1413,8 +1411,6 @@ fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
                         "n": local(into),
                         "pen": pen,
                         "points": manifold.points.len(),
-                        "k": law.as_ref().map(|c| c.stiffness),
-                        "c": law.as_ref().map(|c| c.damping),
                         "force": local(force),
                     }));
                 }

@@ -340,8 +340,8 @@ pub struct ForceParams {
     pub grip: Option<GripParams>,
 }
 
-/// The support law per metre of belt, which the soft run carries against loose pieces
-/// (`super::soft_run`): the sampled support's own, published from the [`ForceParams`] of whichever
+/// The support law per metre of belt, at which the belt's face clamps its rows against a free piece
+/// (`super::run_face`): the sampled support's own, published from the [`ForceParams`] of whichever
 /// driver calibrated it, the game's `TrackGear` or the sandbox's rig.
 #[derive(bevy::prelude::Resource, Clone, Copy, Debug)]
 pub(crate) struct SupportLaw {
@@ -578,10 +578,31 @@ impl ReactionSlope {
 /// outward normal, at least zero): an intrusion, the band the belt there has risen out of, not the
 /// shoe's displacement. An edge's matter is its column's: the field at its edge probes and the
 /// solids over its strip, deepest along the link, which is rigid.
+///
+/// `lift` is how far the belt there stands inside its droop face (m): the deepest patch the link
+/// bears on, read from the droop envelope as the support law is, so the spring's compression. A
+/// judged reading ([`SideReading::judge`]) keeps only the patches it still bears on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LinkRise {
     pub(crate) face: [Vec2; 2],
     pub(crate) rise: [f32; 2],
+    pub(crate) lift: f32,
+}
+
+impl LinkRise {
+    /// The place in `links` of the link whose rest face is nearest hull-frame side-plane point
+    /// `p`, `None` for no links: the station a point on the run belongs to.
+    pub(crate) fn nearest(links: &[Self], p: Vec2) -> Option<usize> {
+        let distance = |link: &Self| {
+            let [a, b] = link.face;
+            let run = b - a;
+            (a + run * ((p - a).dot(run) / run.length_squared()).clamp(0.0, 1.0))
+                .distance_squared(p)
+        };
+        (links.iter().enumerate())
+            .min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)))
+            .map(|(at, _)| at)
+    }
 }
 
 /// What one side's tick produced.
@@ -709,6 +730,9 @@ pub struct SideReading {
 
 /// One patch a station column bears on, as [`read`] found it.
 struct Bearing {
+    /// Its link's place in [`SideReading::rise`], and its deepest depth from the droop envelope (m).
+    link: usize,
+    depth: f32,
     point: Vec3,
     normal: Vec3,
     /// The surface's own world velocity at `point` (m/s).
@@ -743,6 +767,42 @@ impl SideReading {
     /// The collider under each patch, in bearing order; the terrain field's patches have none.
     pub(crate) fn colliders(&self) -> impl Iterator<Item = Entity> + '_ {
         self.bearings.iter().filter_map(|bearing| bearing.collider)
+    }
+
+    /// Each patch on a collider, its point and the support force it presses the collider with
+    /// against the hull's velocity field `vel_at` (N, world): the normal part of the law
+    /// [`Self::settle`] loads, the shear left out.
+    pub(crate) fn loads(&self, vel_at: impl Fn(Vec3) -> Vec3) -> Vec<(Entity, Vec3, Vec3)> {
+        (self.bearings.iter())
+            .filter_map(|b| {
+                let closing = -b.normal.dot(vel_at(b.point) - b.surface_velocity);
+                let load = support_load(
+                    &self.params,
+                    (b.weight, b.engage),
+                    (b.area, b.length),
+                    closing,
+                );
+                Some((b.collider?, b.point, -b.normal * load))
+            })
+            .collect()
+    }
+
+    /// Keep the patches whose collider `held` answers, each with its friction capped at the answer:
+    /// the most shear per newton of load its body returns. `None` sets the patch aside: the belt's
+    /// face meets that body instead (`super::pin`). Each link's lift is the deepest patch it keeps.
+    pub(crate) fn judge(&mut self, held: impl Fn(Entity) -> Option<f32>) {
+        for link in &mut self.rise {
+            link.lift = 0.0;
+        }
+        let rise = &mut self.rise;
+        self.bearings.retain_mut(|bearing| {
+            let Some(most) = bearing.collider.map_or(Some(f32::INFINITY), &held) else {
+                return false;
+            };
+            bearing.mu = bearing.mu.min(most);
+            rise[bearing.link].lift = rise[bearing.link].lift.max(bearing.depth);
+            true
+        });
     }
 
     /// Load the reading against the hull's velocity field `vel_at` over a tick of `dt`: support +
@@ -1006,6 +1066,7 @@ fn collect_bearings<O: TerrainOracle>(
         reading.rise.push(LinkRise {
             face: [a, b].map(|pin| pin + out2 * params.face_offset),
             rise: [0.0; 2],
+            lift: 0.0,
         });
 
         let wa = affine.transform_point3(Vec3::new(input.plane_x, a.y, a.x));
@@ -1153,7 +1214,10 @@ fn collect_bearings<O: TerrainOracle>(
                     // The loaded profile bridges a gap or a buried probe; neither is a surface.
                     continue;
                 };
+                reading.rise[link].lift = reading.rise[link].lift.max(pen_max);
                 reading.bearings.push(Bearing {
+                    link,
+                    depth: pen_max,
                     point: surface.point,
                     normal: surface.normal,
                     surface_velocity: surface.velocity,
@@ -1572,6 +1636,8 @@ mod tests {
         /// read are unit or zero.
         fn fixture(normal: Vec3, mu: f32, shear_length_m: f32) -> Self {
             Self {
+                link: 0,
+                depth: 0.0,
                 point: Vec3::ZERO,
                 normal,
                 surface_velocity: Vec3::ZERO,

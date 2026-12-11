@@ -2344,7 +2344,7 @@ mod tests {
         );
     }
 
-    /// A hull whose weight rests wholly on solver belt-face rows (a soft run or a bump stop on
+    /// A hull whose weight rests wholly on solver belt-face rows (a run face or a bump stop on
     /// loose pieces) reports the sum of both sides' grip limits as its capacity. A stopping
     /// forecast relies on it (`TrackGear::braking_deceleration`): a sum over sampled contacts
     /// alone reads zero here and plans a stop with no grip; one side alone, or the greater side,

@@ -11,7 +11,7 @@ Numbers are MEASURED on 2026-11-08 unless labelled DERIVED or dated otherwise.
 |---|---|---|---|
 | ground, standing construction, map blocks, another hull | sampled support | no | `track::contact::forces` |
 | a wall or a step past the belt's travel | outer-face stop and side plates | yes, with finite-inertia surface coordinates | `track::contact::bump_stop`, `track::contact::stop_contacts` |
-| loose pieces | one soft run per side on `Layer::TrackBelt` | yes, as compliant contacts | `track::contact::soft_run` |
+| loose pieces | pinned: the sampled support, as ground; free: one run face per side on `Layer::TrackBelt` | free: yes, each station's rows clamped at its law | `track::contact::pin`, `track::contact::run_face` |
 
 **The pass.** The sampled support is read and its forces set inside each physics step, at three
 instants `track::contact` owns: Read, between the broad and narrow phases; Settle, in the solver
@@ -167,6 +167,10 @@ The scorecard's sand above-limit assertion fails on both `main` (`7b046e22`, rel
 this row (edit): the stated acceleration lower bound is -0.58139 m/s², observed acceleration
 and window travel are zero, and the assertion additionally requires positive travel.
 The other scorecard law lines pass. The existing slope expectation is unchanged.
+
+Pinning superseded the soft run on 2026-12-11 (ADR-0041's amendment; the design is
+`.agents/scratch/pinning-design-2026-12-11.md`): the compliant contact below is deleted, and what
+follows records the law it replaced and its measurements.
 
 **The soft run.** Per side, one convex collider: the rest belt's outer outline across the shoe's
 measured faces, on `Layer::TrackBelt`, which meets only `Layer::Debris`. It is read as links of the

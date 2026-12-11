@@ -23,7 +23,7 @@ Each patch takes one form, named in its section:
 - **dropped**: upstream 0.8.0 does it; the old witness runs against unpatched code.
 
 Patched sites in upstream files are tagged `OVERMATCH PATCH`. Fork lines are counted by `diff --minimal -ruN`
-of `src/` against the published crate: 1271 in all (MEASURED), 1193 in upstream files and 78 in the
+of `src/` against the published crate: 1246 in all (MEASURED), 1168 in upstream files and 78 in the
 fork-only `src/collision/narrow_phase/stationary_miss.rs`.
 
 Guards run as the game's own tests, each named in its patch's section.
@@ -714,41 +714,6 @@ Kept as a hook: the test sits inside an upstream system. 84 fork lines (MEASURED
 
 Guards: in `src/tests/avian_island_sleep.rs`, the rest-law tests. The dispatch-only compute-pool
 witness is removed with the parallel implementation; the energy and velocity-law assertions stay.
-
-## Compliant contact (`src/dynamics/solver/contact/normal_part.rs`): hook
-
-Subject: the game's tank driving physics (the track belt against loose pieces), game state only.
-
-`ContactNormalPart` gains `compliant: bool` and `spring: SoftnessCoefficients`, and
-`solve_impulse` two arms for a compliant point. At positive separation it removes its accumulated
-impulse, so it pushes only while its spring is compressed and never stops a body short of it. In
-overlap it solves `spring` in the biased and the relaxing pass alike, uncapped by the overlap solve
-speed, so its compression under a steady load is the spring's static deflection. A new part is
-rigid (`compliant` false, `spring` a copy of `softness`).
-
-The law and its writers are the game's (`avian_ext::compliance`): a writer sets a manifold's
-`ContactCompliance` in the `Laws` resource, keyed by contact and manifold index, after the narrow
-phase; the store is cleared at the start of every step. After `SolverSystems::PrepareContactConstraints`
-the game finds each constraint of a manifold with a law by its `contact_id` and `manifold_index`,
-subtracts the law's `rest` from each point's initial separation, and sets `compliant` and `spring`
-at the point's effective mass and the substep. A point the law does not bear at the narrow phase
-starts cold (its warm-start impulses zeroed) and solves inert. The 0.7 fork's
-`ContactManifold::compliance` field, its narrow-phase reset and the substep argument of constraint
-preparation are gone. A law of zero stiffness and damping solves inert at any effective mass, as a
-point the law does not bear: each solve returns its accumulated impulse. The 0.7 fork reached the
-same impulse through a bias of zero over zero, whose NaN its accumulated-impulse clamp read as zero;
-the formula's coefficients with a finite bias in its place carry a cached impulse through every
-solve of a point of zero effective mass (MEASURED: a locked box's cached 5 N·s kept, 60 N·s stored
-as load over the step's solves).
-
-Not game-side: no public field makes the relaxing pass soft, so the two arms must sit in the solve.
-25 fork lines (MEASURED).
-
-Guard: `src/tests/avian_compliant_contact.rs`, 3 of 3 green. Mutants, each red (MEASURED): `rest`
-not subtracted (the resting test); a free point's warm start kept, the spring arm removed, the
-speculative arm removed, or the law tested on overlap in place of the spring (the free-point test;
-the spring arm also the resting test); the zero law given the formula's coefficients (the zero-law
-test). Record: `upstream/avian-compliant-contact.md`.
 
 ## Bounded contact (`src/dynamics/solver/contact/normal_part.rs`, `src/dynamics/solver/contact/mod.rs`, `src/dynamics/solver/solver_body/mod.rs`): hook
 

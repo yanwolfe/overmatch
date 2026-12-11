@@ -11,6 +11,16 @@ Amended 2026-11-14 by the owner: loose pieces meet one soft run per side in plac
 segments, and no side plate meets them. The segments' outer face followed the droop envelope; the
 run's datum is the rest outer face, so a tank carried on pieces alone rides lower than on ground.
 
+Amended 2026-12-11 for pinning (#354; the design is `.agents/scratch/pinning-design-2026-12-11.md`,
+its first build and measurements `.agents/scratch/pinning-slice-1-2026-12-11.md`). A loose piece a
+station bears on is judged each step by one statics test: pinned where its rests return the load,
+it is ground to the sampled support, one solver rank above free bodies, its load delivered to the
+dynamic bodies at its chain's end; free, it is an ordinary body the run's face meets, each
+station's rows sharing one impulse clamp. The compliant contact and its fork patch are deleted.
+This supersedes the 2026-11-14 amendment's last sentence (the run's datum), the bullet *Loose
+pieces take one soft run per side*, *The boundary is the layer a collider was built on*, the
+second sentence of *One support law*, and the consequence *pieces leave the spring channel*.
+
 ## Decision
 
 - **Ground and fixed structure take the sampled support**: spring, damper and per-element grip at

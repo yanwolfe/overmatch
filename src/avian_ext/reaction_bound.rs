@@ -326,9 +326,7 @@ pub(super) fn plugin(app: &mut App) {
         .expect("avian_ext::plugin is added after Avian's PhysicsPlugins")
         .add_systems((
             clear_bounds.in_set(PhysicsStepSystems::First),
-            // `apply_laws` writes the constraints this reads.
             locate
-                .after(super::compliance::apply_laws)
                 .after(SolverSystems::PrepareContactConstraints)
                 .before(SolverSystems::PreSubstep),
             // The last substep's work, before restitution moves the bodies.
@@ -377,7 +375,7 @@ pub(crate) fn left(body: &SolverBody) -> f32 {
 /// from its first budget on, appended on one thread in the order its budgets were named (a walk
 /// of the size [`account`] bounds), so each of a body's budgets has a cell of its own; a body no
 /// budget names keeps floats no token points at.
-fn locate(
+pub(crate) fn locate(
     mut bounds: ResMut<Bounds>,
     mut constraints: ResMut<ConstraintGraph>,
     mut bodies: ResMut<SolverBodies>,
@@ -865,8 +863,6 @@ mod tests {
             total_impulse: found,
             effective_mass: MASS,
             softness,
-            compliant: false,
-            spring: softness,
             max_impulse: f32::INFINITY,
             limit: 0,
             limit_state: [BEFORE, 0.0],

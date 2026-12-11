@@ -3353,7 +3353,7 @@ fn split_groups(
     }
 }
 
-/// A loose chunk's contact filter: debris meets ground, constructions, hulls, the belts' soft runs
+/// A loose chunk's contact filter: debris meets ground, constructions, hulls, the belts' run faces
 /// and other pieces, never a tank's armour volumes or side plates.
 pub(crate) fn piece_layers() -> CollisionLayers {
     CollisionLayers::new(

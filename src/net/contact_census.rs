@@ -30,7 +30,7 @@ use crate::cost::stages::{Capture, Stage, Stages};
 use crate::construction::{Body, breakage::Piece};
 use crate::debris::{DebrisPiece, freeze::Frozen};
 use crate::tank::Tank;
-use crate::track::contact::soft_run::SoftRun;
+use crate::track::contact::run_face::RunFace;
 
 /// Resolution: a pair whose normal impulse over the step is at most this does no work. DERIVED:
 /// the weight of 3.3 g over a 32 Hz tick, three orders under the lightest chunk any shipped
@@ -91,9 +91,9 @@ enum Side {
     Standing,
     /// Terrain or any other static body, a standalone collider included.
     Ground,
-    /// A tank collider that is no soft run: a hull proxy, bump stop or side plate.
+    /// A tank collider that is no run face: a hull proxy, bump stop or side plate.
     Hull,
-    /// A belt's soft run.
+    /// A belt's run face.
     Belt,
     Other,
 }
@@ -222,7 +222,7 @@ pub(crate) struct Islands {
     awake_pieces_with_tank: u32,
 }
 
-/// Tanks that loose pieces hold up through their soft runs, each as of its latest awake step: a
+/// Tanks that loose pieces hold up through their run faces, each as of its latest awake step: a
 /// sleeping tank's contacts leave the solver, so it keeps the reading it fell asleep with, and a
 /// wake reads afresh. `scripts/perf/pile_park.py` gates a parked tank's pile on it.
 #[derive(Clone, Copy, Default, Serialize)]
@@ -605,7 +605,7 @@ pub(super) struct ContactCensus<'w, 's> {
     standing: Query<'w, 's, (), With<Body>>,
     tanks: Query<'w, 's, (Entity, &'static BodyIslandNode, Has<Sleeping>), With<Tank>>,
     tank_marks: Query<'w, 's, (), With<Tank>>,
-    belts: Query<'w, 's, (), With<SoftRun>>,
+    belts: Query<'w, 's, (), With<RunFace>>,
     pieces: Query<'w, 's, PieceFields, With<DebrisPiece>>,
     piece_marks: Query<'w, 's, (), With<DebrisPiece>>,
     frozen: Query<'w, 's, (), With<Frozen>>,
@@ -640,7 +640,7 @@ pub(super) struct ContactCensus<'w, 's> {
     /// Each worker's awake-piece counts and awake pieces per island, awaiting the merge.
     awake_parts: Local<'s, bevy::utils::Parallel<(Airborne, HashMap<u32, u32>)>>,
     tank_islands: Local<'s, HashSet<u32>>,
-    /// Each tank's upward momentum from loose pieces through its soft runs (N·s, [`PieceLift`]).
+    /// Each tank's upward momentum from loose pieces through its run faces (N·s, [`PieceLift`]).
     lifts: Local<'s, EntityHashMap<f32>>,
     /// Each worker's evaluated piece records, awaiting the commit ([`Self::record_motion`]).
     observed: Local<'s, bevy::utils::Parallel<Vec<(Entity, PieceRecord, Thresholds)>>>,
@@ -831,7 +831,7 @@ impl ContactCensus<'_, '_> {
                 if self.belts.contains(run) && self.piece_marks.contains(piece) {
                     *lifts
                         .get_mut(&tank)
-                        .expect("a soft run's tank is awake while its contacts solve") +=
+                        .expect("a run face's tank is awake while its contacts solve") +=
                         into_tank.y;
                 }
             }
@@ -1104,7 +1104,7 @@ mod tests {
         app.world_mut()
             .spawn((RigidBody::Static, Body, cube_at(20.0, 5.5)));
         piece(&mut app, 20.0, 6.5);
-        // Fixture: pieces on a tank's hull and on its soft run.
+        // Fixture: pieces on a tank's hull and on its run face.
         let tank = app
             .world_mut()
             .spawn((
@@ -1122,7 +1122,7 @@ mod tests {
             ChildOf(tank),
             Transform::from_xyz(3.0, 0.0, 0.0),
             Collider::cuboid(CUBE, CUBE, CUBE),
-            SoftRun::fixture(),
+            RunFace::fixture(),
         ));
         piece(&mut app, 30.0, 6.5);
         piece(&mut app, 33.0, 6.5);
@@ -1409,7 +1409,7 @@ mod tests {
         }
     }
 
-    /// A tank with a loose piece under each of its two soft runs, once the census has seen them;
+    /// A tank with a loose piece under each of its two run faces, once the census has seen them;
     /// each case then hands it the solver's transfers.
     fn lift_fixture() -> (App, Entity, [(Entity, Entity); 2]) {
         let mut app = app(Vec3::ZERO);
@@ -1424,7 +1424,7 @@ mod tests {
                     ChildOf(tank),
                     Transform::from_xyz(x, 0.0, 0.0),
                     Collider::cuboid(CUBE, CUBE, CUBE),
-                    SoftRun::fixture(),
+                    RunFace::fixture(),
                 ))
                 .id();
             (run, piece(&mut app, x, -1.0))
@@ -1467,11 +1467,11 @@ mod tests {
     }
 
     /// The pile gate (`scripts/perf/pile_park.py`) counts a tank as resting on loose pieces only
-    /// when they push it up through its soft runs, whichever way Avian orders the pair: a press
+    /// when they push it up through its run faces, whichever way Avian orders the pair: a press
     /// on a run's side or down onto it lifts nothing, however hard. Reading the momentum's size,
     /// one ordering's sign, or counting runs for tanks breaks this.
     #[test]
-    fn only_upward_momentum_through_a_soft_run_lifts_a_tank() {
+    fn only_upward_momentum_through_a_run_face_lifts_a_tank() {
         let (mut app, tank, runs) = lift_fixture();
         let up = Vec3::Y * SEAM_IMPULSE_NS * 2.0;
         let side = Vec3::X * SEAM_IMPULSE_NS * 1.0e3; // Fixture: a press far past the lift.
