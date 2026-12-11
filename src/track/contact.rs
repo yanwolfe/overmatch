@@ -24,8 +24,9 @@
 //! - **Close** ([`BeltClose`]), after the solver and before Avian's sleep pass: the pass's rest
 //!   verdict and the drivetrain's ([`BeltHold`]) restart the sleep timer of a tank not at rest.
 //!   Avian's rest test reads motion alone; the pass finds a tank at rest only with no sliding
-//!   grip, only fixed supports (a moving one supplies no resting reference), and standing matter
-//!   that returned all it was asked (matter that gives holds nothing at rest).
+//!   grip, only fixed supports (a moving one supplies no resting reference; a pinned piece whose
+//!   chain ends at fixed matter or standing construction is one, `pin::Pins::rests`), and
+//!   standing matter that returned all it was asked (matter that gives holds nothing at rest).
 //!
 //! Both readings are of one world: nothing integrates between Read and Settle, and the commands
 //! applied between them are wakes (Read's and the faces' hook's), so every collider read is still
@@ -887,8 +888,15 @@ fn settle_tank(
     let grips = reports.iter().any(|report| report.grip_budget > 0.0);
     let grip_slides = grips && !reports.iter().any(|report| report.grip_reserve);
     let contacts = || reports.iter().flat_map(|report| &report.contacts);
-    let rest =
-        !grip_slides && contacts().all(|contact| contact.collider.is_none_or(|c| solids.fixed(c)));
+    let rest = !grip_slides
+        && contacts().all(|contact| {
+            contact.collider.is_none_or(|c| {
+                solids.fixed(c)
+                    || solids
+                        .loose_body(c)
+                        .is_some_and(|body| shared.pins.rests(body))
+            })
+        });
     tank.pass.0 = Phase::Settled { step, rest };
     let mut colliders: Vec<Entity> = contacts().filter_map(|contact| contact.collider).collect();
     colliders.sort_unstable();

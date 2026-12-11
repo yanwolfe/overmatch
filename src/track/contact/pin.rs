@@ -107,6 +107,14 @@ impl Pins {
         self.pinned.contains_key(&body)
     }
 
+    /// Whether pinned `body` is a resting reference as fixed matter is: its chain ends at fixed
+    /// matter or standing construction alone, never on a hull that moves.
+    pub(crate) fn rests(&self, body: Entity) -> bool {
+        (self.pinned.get(&body)).is_some_and(|pin| {
+            (pin.ends.iter()).all(|end| matches!(end.taker, Taker::Structure { .. }))
+        })
+    }
+
     /// Where the stations' force on pinned `body` goes.
     pub(crate) fn ends(&self, body: Entity) -> &[End] {
         &(self.pinned.get(&body))
