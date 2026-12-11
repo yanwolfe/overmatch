@@ -1,113 +1,119 @@
 # Pinning: a piece trapped under a track is part of the ground (#354), 2026-12-11
 
 Subject: the game's track physics on the loose pieces a building breaks into, game state only. A
-paper design: nothing was built or run. MEASURED: a cited report's run. DERIVED: arithmetic here.
-READ: a cited file. ASSUMED: an input chosen here. AUDIT is `track-contact-audit-a-2026-12-11.md`,
-B its counterpart's last section, EXP `track-contact-experiments-2026-12-11.md`, LAND the landing
-report, BUILD-B `pinned-piece-build-2026-12-07.md`. Step 31.25 ms, substep `h` 5.208 ms (READ).
+paper design, revised after its attack: nothing was built or run. MEASURED: a cited report's run.
+DERIVED: arithmetic here or in the cited file. READ: a cited file. ASSUMED: an input chosen here.
+ATTACK is `pinning-attack-2026-12-11.md`, EXP `track-contact-experiments-2026-12-11.md`, BUILD-B
+`pinned-piece-build-2026-12-07.md`, LAND the landing report. Step Δt 31.25 ms, substep `h` 5.208 ms.
 
 ## 1. The state
 
 **Free, pinned, released.** A piece is *pinned* in a step when a station's footprint bears on it
-and its rests can carry that load to a chain end. Otherwise it is *free*, an ordinary Avian body.
-*Released* is the step a pinned piece is judged free. The verdict is taken anew each step from that
-step's poses and contacts: no memory, so no hysteresis and no timer.
+and the test below finds its rests return its loads. Otherwise it is *free*, an ordinary Avian
+body. *Released* is the step a pinned piece is judged free. The verdict is taken anew each step.
 
-**What decides it: statics.** The loads on the piece are its stations' forces this step (the
-support law along the surface normal, and the grip law's shear up to what the rests return) and its
-own weight. It is pinned when reactions exist at its touching rests that balance them: each along
-its normal, none pulling, each inside its pair's friction cone (data). A rest counts only on fixed
-matter, standing construction, a body the support law carries, or another pinned piece. So the walk
-runs top-down and repeats until no verdict changes; verdicts only fall, so it ends. Nothing in it
-reads a mass limit, a size or a body type: a piece's weight enters as one of its loads.
+**The test, for one piece.**
+- *Rest points:* every point the narrow phase reports, before reduction, on the piece's pairs with
+  its supports: fixed matter, standing construction, a hull the support law carries, a piece
+  already judged pinned. Each has its normal and its pair's friction μ (data). Depth is not read.
+- *Loads, one wrench over the step:* each bearing station's normal force (the support law,
+  evaluated here); the piece's weight; its momentum against its supports, `m(v − v_s)/Δt` and its
+  angular twin; the reactions pinned pieces above pass down.
+- *Solve* for the piece's small rigid displacement ξ, six unknowns, against one equal spring at
+  each rest point: normal force `k·max(0, press)`, shear `k·slide`. A point whose shear passes
+  `μ·normal` slips: its shear is held at `μ·normal` against its slide, and the solve repeats.
+  Points only go stick, slip, open. `k` cancels: a `StandIn` (READ BUILD-B).
+- *Pinned* when the solve ends with the wrench returned. *Free* when the points left cannot return
+  it: the system is singular along some motion, or every point resisting that motion slips.
+- *No self-stress:* a reaction exists only where ξ presses a point, so two opposed rests return
+  nothing the load does not press into them. A piece loose in a notch slides; a wedged one holds.
+- *One candidate, not existence.* A piece only another split would hold is judged free (risk 2).
+- *The chain:* top-down from the stations. A support judged free takes its points from the pieces
+  above, which are solved again. Verdicts only fall, so it ends. No mass, size or type is read.
 
-**What a pinned piece is.** A dynamic body that the pin holds on its supports:
+**The grip's shear is not a load.** After the verdict the station's shear on a pinned piece is
+capped at what each rest's cone has left, and the hull gets that. So belt shear never frees a
+piece: the verdict is a support-polygon, slope and momentum test. A piece the belt would carry
+stays. That is a stated difference (*carried*, section 7), chosen because the alternative leaves a
+flat piece that cannot leave under the run's force for as long as the run stands on it.
+
+**What a pinned piece is.** A dynamic body the pin holds on its supports:
 - *The solver cannot move it.* It carries Avian's `Dominance` one rank above free bodies and tanks,
-  so every row with them treats it as fixed matter does (READ `contact/mod.rs:158`): they take the
-  impulse, it takes none. The owner's first idea put the rank on the tank, the wrong half. Here the
-  rank is on the trapped piece, and statics, not weight, awards it.
-- *Its own rests keep answering its weight.* Ground outranks every dynamic body (READ
-  `solver_body/mod.rs:324`), and two pinned pieces are equals, so those rows are Avian's own.
-- *It passes the load on.* The sampled support reads its top as it reads any solid. The hull takes
-  the station's force. The chain end takes the opposite: nothing on terrain, `Ask` on standing
-  construction, `Push` on a hull. The pieces between take none.
-- *Its velocity is its supports'.* The pin writes it each step the piece is pinned: zero on fixed
-  matter. This is the clamp's stick law: 1 m/s under 23.6 kN stops in about 1 mm (DERIVED: μ 0.57,
-  29.6 kg). Zero means zero: EXP's stock half board reports 0.47 m/s every step while it lies
-  still, and no reader of a pinned piece may see that.
-- *At the step it becomes pinned its rows start cold*, as a zero law's row does on the lane. What
-  they stored balanced a load that no longer passes through them.
+  so their rows treat it as fixed matter does (READ `contact/mod.rs:158`). Ground outranks it (READ
+  `solver_body/mod.rs:324`) and pinned pieces are equals, so its own rests answer its weight.
+- *It passes the load on.* The sampled support reads its top as any solid's. The hull takes the
+  station's force; the chain end its opposite: nothing on terrain, `Ask` on standing construction,
+  `Push` on a hull.
+- *Its velocity is its supports'.* That is the test's result, not a rule: the reactions returned
+  its momentum, so the pin writes `v_s`. A piece whose momentum the rests cannot return in the step
+  is free and keeps moving: 827 kg at 1 m/s holds 827 N·s where a full station and its weight
+  return 365 (DERIVED, ATTACK).
+- *On the step it becomes pinned, its rows with its supports start cold.* Rows with free
+  neighbours keep what they store: those neighbours' weight.
 
-**ADR-0014.** Every loose piece is spawned with `Dominance(0)`, required by its kind. The pin
-changes that value and the velocity, both present from spawn. Nothing is inserted on a replicated
-entity, and the verdict is a per-step result in a resource cleared each step, as `Laws` is.
+**ADR-0014.** Every loose piece spawns with `Dominance(0)`, required by its kind (unwritten in
+`src/` today, READ ATTACK). The pin changes values present from spawn; the verdict is a per-step
+result in a resource cleared each step.
 
-**Instant.** After the narrow phase, before `SolverSystems::PrepareSolverBodies`, which reads the
-rank each step (READ `solver_body/plugin.rs:130, 236`). The builder checks that order first.
+**Instant.** In `NarrowPhaseSystems::Last`, before `reduce_contacts`, the rank's other reader (READ
+`contact_reduction.rs:985, 1037`), and so before `SolverSystems::PrepareSolverBodies` (READ
+`solver_body/plugin.rs:130`). The support law for stations over pieces is evaluated there.
 
-**The run's face.** The run stays one collider per side, cut at the droop outline, Avian's own
-contact. Against a free piece its row starts from the belt's face under that station, its force
-bounded by that station's law at the overlap (the fork's `NORMAL_LIMIT`): a shoe presses no harder
-than its spring is compressed, 12.4 kN a station at full travel (READ landing plan). Against a
-pinned piece the row answers from the travel's end, where the stop answers ground.
+**The run's face.** One collider per side, cut at the droop outline, Avian's own contact. Against
+a free piece its row starts from the belt's face under its station, and its impulse is clamped at
+that station's law: `reaction_bound`'s impulse clamp, one `Bounds::group` a station, no work
+budget (READ ATTACK, the fork's ledger). A clamped row still answers. A station's law is the
+sampled support's own spring and damper over that station's length (72 kN/m, READ LAND), at the
+row's overlap; a face point belongs to the station whose span holds it. One row gives a piece its
+overlap speed and no more, 7.26/s × overlap: 1.25 m/s over the 0.1726 m travel, at any mass
+(DERIVED). Against a pinned piece the row answers from the travel's end, as the stop answers ground.
 
 ## 2. Audit B's attacks
 
-- **Two books (A2).** There is one book. A pinned piece's grip is not its weight's (0.17 kN for the
-  board against a 13.7 kN clamp, B's figures): the solver cannot move it at all. That over-grips,
-  so slice 3 puts every load in the same balance: the reactions the solver measured on the piece
-  from bodies that are not its supports, one step late. A push the clamp cannot return fails the
-  balance, and the piece is released. Named difference: an impact shorter than a step is absorbed,
-  as ground absorbs it, so a struck board does not swing.
-- **The face readmits the squeeze (A3).** For a pinned piece it cannot: the piece takes nothing,
-  and the hull's 29 mm of travel inside a step (B, DERIVED) meets the station's law, then the stop.
-  For a free piece the law bounds it: one station's 12.4 kN for the one step before the verdict,
-  where AUDIT priced an unbounded 36 to 51 kN.
-- **The arm cannot fail (A4).** Agreed, and withdrawn. Slice 1's fixture (section 7) exercises the
-  yield, the face, the bound and the flip, and names what fails it.
+- **Two books.** One book: the solver cannot move a pinned piece, so its grip is not its weight's
+  (0.17 kN against a 13.7 kN clamp for the board, DERIVED by B). That over-grips: risk 4.
+- **The face readmits the squeeze.** Not on a pinned piece, which takes nothing. On a free piece
+  the clamp bounds the force, 12.4 kN a station (READ landing plan), not the time (risk 2).
+- **The arm cannot fail.** Withdrawn. Section 7's fixtures name their absurd ends before they run.
 
 ## 3. The risks
 
-- **A heap of pinned chunks rides like fixed rubble.** It can. The heap gives where the balance
-  fails: a chunk on edge, a rest past its friction cone, a stack whose base slips (a rest on a
-  free piece does not count). The face pushes freed pieces down and out until they rest and pin:
-  packing. Crushing is not modelled. Bounds: the 16 times heap rose 0.339 to 0.582 m (MEASURED,
-  mass scaling), the fixed heap 0.94 m (MEASURED, slice 2 report). The owner's eye decides.
-- **The indeterminate split.** The verdict asks only whether a balance exists, which no split
-  changes. The split apportions load to lower pieces and chain ends: equal rest springs, a
-  `StandIn` whose value cancels (READ BUILD-B). It can misjudge a lower piece, never throw one.
-- **Yield, then jam.** A freed piece that lands is squeezed for at most the rest of that step, at
-  the law's bound. One substep of it unreturned is 1.1 m/s on 58 kg (DERIVED: 12.4 kN). Next step
-  it pins: cold rows, its supports' velocity. A piece at a cone's edge may pin and free on
-  alternate steps, each free step moving it toward rest; slice 2 counts the flips.
-- **The stop pressing rigidly.** On a pinned piece it presses fixed matter, as on a map block.
-- **Arrival.** The verdict is taken in the step the load arrives, before the solver. A touching
-  piece pins in that step and the load never enters it. A piece with air under it is free until
-  the face closes the gap at Avian's overlap speed, 7.26/s × overlap (DERIVED at 24 Hz). EXP's
-  first step, 71 to 74 mm into the bricks in both arms, is rigid rows 1 mm apart taking 24 to
-  51 kN at once: under pinning no row takes it.
-- **Release.** A pinned piece holds its own weight's impulses and its supports' velocity, so it
-  leaves pinning at rest with nothing stored. Released under a face, it gets one bounded push at
-  the overlap speed: at most 1.26 m/s over the 0.1726 m travel (DERIVED).
-- **A load step.** EXP's hop comes 0.4 to 0.6 m before the run last bears the piece, the law on it
-  halving in a tick in 4 of 7 (54 to 27 kN). Under pinning that step is the hull's: 27 kN on 57 t
-  is 0.47 m/s² (DERIVED). The piece feels none of it.
-- **The pivot's free length.** The whole board is pinned, so its unloaded length lies where it
-  lay while the belt slips over the held end. EXP's lift and slap came from the end's load. Named
-  difference: a real board's end may follow the belt. *Carried* (the lower face slips, the piece
-  moves at the belt's speed) is a playtest fork, section 7.
+1. **A heap of pinned chunks rides like fixed rubble.** It gives where the test fails: a chunk on
+   edge, a rest past its cone, a stack whose base slips. Crushing is not modelled. Bounds: the 16
+   times heap rose 0.339 to 0.582 m, the fixed heap 0.94 m (MEASURED). The owner's eye decides.
+2. **A trapped piece judged free.** The test is one split. A piece it frees that cannot leave
+   stays under the clamped face: the force is bounded, the time is not. On a 48 Hz rest ρ is 1.1
+   for fir_1's 9.4 kg (READ ATTACK, from the landing plan), and timber cut again raises it.
+3. **The wedge.** The stop, side plates and belly are rigid rows with no law, and a pinned piece
+   under a free one no longer gives way. That is BUILD-B's reading of its own throw: 50.8 and
+   59.1 m/s against 8.9 and 7.3 (MEASURED). Not excluded. The remedy, if the heap probe shows it:
+   the stop as the support law's last slope, a bump-stop stiffness in tank data, `Unknown` today.
+4. **The anvil.** Until slice 2 a pinned piece is bedrock to a side plate or a second tank: a hull
+   at 1 m/s can lose 57 kN·s to a chunk whose clamp returns 231 N·s a step (DERIVED, ATTACK).
+5. **Flips.** The test's input moves: under load the reported points change every tick (29 to
+   35 % warm, MEASURED EXP E2), and a pinned piece's sink relaxes, 4.6 to 0.1 mm for the board
+   (DERIVED, ATTACK). The test reads no depth, only which points are reported. Each flip steps the
+   hull's support and moves the piece's pairs between 24 and 48 Hz (READ `contact/mod.rs:182`).
+   That free steps converge is unargued. Absurd end: any change of verdict in a parked scene.
+6. **Arrival.** A touching piece pins in the step the load arrives, before the solver, so no row
+   takes it. A piece with air under it is free until the face closes the gap. EXP's first step,
+   71 to 74 mm into the bricks, was rigid rows taking 24 to 51 kN at once (MEASURED).
+7. **Release.** A pinned piece holds its own weight's impulses and its supports' velocity: it
+   leaves pinning at rest. Released under a face it gets one push at the overlap speed.
+8. **A load step.** EXP's hop comes 0.4 to 0.6 m before the run last bears the piece, the law
+   halving in 4 of 7 (54 to 27 kN, MEASURED). Here that step is the hull's: 0.47 m/s² on 57 t
+   (DERIVED). And in a pivot the whole board is pinned, so its unloaded length lies still.
 
 ## 4. The standing ban, item by item
 
-- *No contact stops answering.* Every pair is generated and solved. A pinned piece's rows with
-  tanks and free pieces change role: it answers them as ground does, and its own rests answer its
-  weight. The role follows a physical state, recomputed each step. The cost: momentum given to a
-  pinned piece is absorbed (section 2).
+- *No contact stops answering.* Every pair is generated and solved. A pinned piece answers tanks
+  and free pieces as ground does; its rests answer its weight; a clamped face row still answers.
+  The role follows the test, each step. The cost is the anvil.
 - *No phasing.* A pinned piece is solid to everything; a free one meets the face.
-- *No tuned number, size or count limit.* None. The ranks 0 and 1 are an order, not a magnitude.
-- *No admission by type or mass.* The balance alone, for every body without a suspension.
-- *No damping, decay, threshold or grace period.* The verdict has no memory. The stick law and the
-  cold rows are stated in section 1, to be attacked.
+- *No tuned number, size or count limit; no admission by type or mass.* Ranks 0 and 1 are an
+  order, not a magnitude. The test alone admits, for every body without a suspension.
+- *No damping, decay, threshold or grace period.* No memory. The stop of a pinned piece is the
+  test's own cones in impulse form; nothing acts on a speed or at a load above zero.
 
 ## 5. What pinning deletes, and what remains
 
@@ -115,109 +121,130 @@ pinned piece the row answers from the travel's end, where the stop answers groun
   note and `upstream/` draft; `avian_ext/compliance.rs` and `tests/avian_compliant_contact.rs`;
   `soft_run.rs`'s law (`RunContacts`, `shared`, `read_runs`, `write_runs`); `rubble.rs`'s clause
   hiding run-meeting colliders from `supports`; ADR-0041's layer boundary and its sentence that a
-  piece takes its reaction through the solver.
-- **Slice 2:** its aim, one budget per station, is met by the reader. Its code goes: `admit`,
-  `rest`, `run_laws`, `SolvedClaim`, `StationLaw`, the join's solved share, the run's
-  `CollisionMargin`. Its probes and the slab test stay as fixtures, re-laid to start clear.
-- **#434:** closes with the cap `StandIn`. No face has a law of its own.
-- **The carried range:** ρ and the solver's reason for `BuildingCut::Whole` go. #436 is unblocked:
-  a cut is chosen by wood's strength and by look.
-- **Not built:** B's clauses (a) and (c). EXP's E2 gate fix moves no kill line; pinning needs none.
+  piece takes its reaction through the solver. They go only when a piece on a piece pins.
+- **Slice 2 of the lane:** its aim, one budget per station, is met by the reader. `admit`, `rest`,
+  `run_laws`, `SolvedClaim`, `StationLaw`, the solved share and the run's `CollisionMargin` go.
+  What the face needs instead is one function: a point's station, and that station's law.
+- **#434** closes with the cap `StandIn`. **The carried range** goes with ρ, and #436 is unblocked.
+  Audit B's clauses (a) and (c) are not built.
 
 ## 6. The cases, by hand
 
-Each fixture starts clear and drives or lowers the run onto the piece. EXP found the spawn step
-alone gives 1.25 to 1.29 m/s in every arm.
+Each fixture starts clear, lowers or drives the run on, and runs from three nudged starts: EXP's
+spawn step alone gives 1.25 to 1.29 m/s in every arm (MEASURED).
 
 **The board held by one end** (29.6 kg, 0.05 × 0.20 × 6.60 m; 23.6 kN, MEASURED EXP). The wrap's
-stations reach its top; it lies on ground, so it pins in that step. Reactions sit under the load:
-no moment. The hull stands 0.05 m up there. Its rows hold 290 N. In a pivot the belt slips over it
-and all 6.6 m stay. *Believable:* still; with the carried fork, its end following the belt.
-*Absurd:* any reported speed; the free length lifting. *Fixture:* EXP's phases 1 and 3, driven on.
+stations reach its top. It lies on ground: ξ presses the points under the load, they return it,
+pinned. The hull stands 0.05 m up there. In a pivot the belt slips over it and all 6.6 m stay.
+*Believable:* still. *Absurd:* its pose moving; the free length lifting. *Fixture:* EXP's phases
+1 and 3.
 
-**The masonry chunk at the rear hand-off** (57.7 kg). Carried by no one: it pins where it lies and
-the run passes over. Each station leaving its top takes at most 9.3 kN from the hull (DERIVED:
-72 kN/m × 0.129 m). When the last one leaves it is free, at rest. *Believable:* it lies where it
-lay. *Absurd:* a hop at z −2.03 to −2.18 m. *Fixture:* EXP's hand-off probe, 16 s.
+**The masonry chunk at the rear hand-off** (57.7 kg). It pins where it lies and the run passes
+over. Each station leaving its top takes at most 9.3 kN from the hull (DERIVED: 72 kN/m ×
+0.129 m). When the last leaves it is free, at rest. *Believable:* it lies where it lay. *Absurd:*
+a hop at z −2.03 to −2.18 m (MEASURED EXP). *Fixture:* EXP's hand-off probe, 16 s.
 
 **The board on two bricks: run, board, bricks, ground** (bricks 88.5 kg, 0.250 m tall).
-1. The run arrives. The board touches both bricks; the bricks touch terrain.
-2. Board: a station at `a` and `b` from the bricks over span `L` needs `F·b/L` and `F·a/L`, both
-   pushing: balanced.
-3. Each brick: that load falls inside its base: balanced. With the belt's shear it tips before it
-   slides if shear over load passes 0.52 (DERIVED: half of 0.259 m over 0.250 m, lay ASSUMED).
-   Then the belt slips on the board instead; under the carried fork the brick would tip.
-4. All three pin. The hull climbs a 0.30 m step, past its 0.1726 m travel, so the stop bears on the
-   board as on a ledge. No row carries more than a piece's weight.
-5. Station outside the span: the far brick's reaction would pull. Not balanced: the board is free,
-   the face presses its end down, it see-saws, and it pins when it rests.
-*Believable:* the board stays on the bricks and the tank climbs it, or the board snaps (below).
-*Absurd:* the board inside the bricks (71 to 74 mm in one step, then 1.5 to 3.8 m/s, MEASURED
-EXP); a stack that stands when stepped on outside its span. *Fixture:* EXP's phase 2, lowered on.
+1. The run is lowered on. The board touches both bricks; the bricks touch terrain.
+2. Board: a station `a` and `b` from the bricks over span `L` presses both; they return `F·b/L`
+   and `F·a/L`. Returned.
+3. Each brick takes that at its top, inside its base. Returned by terrain.
+4. All three pin. The hull climbs 0.30 m, past its travel, so the stop bears on the board as on a
+   ledge. No row carries more than a piece's weight.
+5. Station outside the span: ξ lifts the board off the far brick, so that point opens, and the
+   near brick alone cannot return the moment. Free: the face presses the end down at the overlap
+   speed and the board see-saws until it rests.
+*Believable:* the board stays on the bricks and the tank climbs it, or the board snaps. *Absurd:*
+the board inside the bricks (71 to 74 mm in a step, then 1.5 to 3.8 m/s, MEASURED EXP); a stack
+standing when stepped on outside its span. *Fixture:* EXP's phase 2.
 
-**An 800 kg chunk under a pivot.** Pinned: 7.8 kN of weight and the load inside its base. The belt
-slips over it; the hull's grip there is the pair's friction. *Believable:* still, or slewed at up
-to the belt's speed under the carried fork. *Absurd:* rattle, sink, or a spin. *Fixture:* the carry
-probe's heaviest chunk under the creeping pivot.
+**An 800 kg chunk under a pivot.** Pinned: 7.8 kN of weight, the load inside its base. The belt
+slips over it. Sliding in at 1 m/s it is free until its momentum fits its cones, then it stops.
+*Believable:* still. *Absurd:* rattle, sink or spin. *Fixture:* the carry probe's heaviest chunk.
 
-**The heap climb.** The nose meets a chunk on a surface leaning α. Load and grip lean α − atan μ,
-and the rest holds inside its own cone: balanced to α = 61.6° (DERIVED: μ 0.624 and 0.570, READ
-BUILD-B). Below that it pins and the nose climbs it; above, it is free and the face shoves it
-ahead until it rests. Under the hull the loaded chunks pin down to terrain; a chunk whose rest
-slips frees what stands on it. *Believable:* a rise between 0.34 and 0.94 m, flank chunks pushed
-at up to hull speed. *Absurd:* a piece thrown; the hull on a chunk on edge; a crest that never
-gives. *Fixture:* the 48-start drive on the 0.8 m heap, then the owner's drive.
+**The heap climb.** The nose's stations press a chunk along its surface normal, leaning α. The
+rest returns it inside its cone to α = atan 0.570, 29.7° (DERIVED; μ READ BUILD-B). Past that the
+chunk is free and the face shoves it ahead until it rests. Under the hull the loaded chunks pin
+down to terrain; a chunk whose rest slips frees what stands on it. *Believable:* a rise between
+0.34 and 0.94 m, flank chunks pushed at up to hull speed. *Absurd:* a piece thrown; the hull on a
+chunk on edge; a crest that never gives. *Fixture:* section 7's heap probe, then the owner's drive.
 
-**A long board pinned and snapping (#436).** The same board over a 1 m gap (ASSUMED) with a station
-at mid-span. The balance gives the reactions, so the section's moment is known before the solve:
-`F·L/4`, 6 kN·m at 24 kN, 72 MPa on the board's section (DERIVED: W 8.3e-5 m³). The hall's rafter
-(0.100 × 0.206 m) over the same gap reads 17.5 MPa (DERIVED: W 3.4e-4 m³). Wood's bending strength
-is `Unknown` in data; a softwood's lies between the two (ASSUMED, 30 to 60 MPa). With timber cut
-again, the pin asks each bond with its section's force, as the support law asks standing
-construction. The refused bond parts; next step each half is judged alone, its broken end free
-until the face lays it down. Weight enters nowhere. *Believable:* the board snaps, the rafter
-holds. *Absurd:* a plank carrying a tank across a gap. *Fixture:* #436's done-when.
+**A long board pinned and snapping (#436).** The same board over a 1 m gap (ASSUMED), a station at
+mid-span. The test gives the reactions, so the section's moment is known before the solve:
+`F·L/4`, 6 kN·m at 24 kN, 72 MPa (DERIVED: W 8.3e-5 m³). The hall's rafter (0.100 × 0.206 m) over
+the same gap reads 17.5 MPa laid flat and 8.5 MPa on edge (DERIVED). Wood's bending strength is
+`Unknown` in data; a softwood's lies between board and rafter (ASSUMED, 30 to 60 MPa). With timber
+cut again the pin asks each bond with its section's force, as the support law asks standing
+construction. The refused bond parts; next step each half is judged alone. Weight enters nowhere.
+*Believable:* the board snaps, the rafter holds. *Absurd:* a plank carrying a tank across a gap.
+*Fixture:* #436's done-when.
 
-## 7. The build, in slices
+## 7. The build
 
-1. **Pin on fixed matter.** The reader, the verdict for rests on fixed matter, the rank, the
-   velocity, the face and its bound; the compliant law deleted. *Kill lines:* a pinned piece
-   reports any velocity but its supports'; a loose slab and the same slab fixed lift the hull
-   differently; a piece passes the belt's speed plus the overlap speed. *Cheapest refuting
-   fixture:* a chunk stood on end, the run driven onto it. It must tip (free), land (jam) and pin.
-   It fails on a speed gained in the landing step past the 1.1 m/s bound, on a verdict that
-   alternates without the chunk coming to rest, or on a kick to the hull past one station's law.
-2. **Chains.** Piece on piece, the split, deliveries to `Ask` and `Push`. *Kill lines:* the board's
-   underside below the bricks' tops; the stack standing when stepped on outside its span; on the
-   heap, every touched piece pinned and none freed while the owner calls the ride a lump.
-3. **The clamp's grip.** Measured loads enter the balance. *Fixture:* B's struck board, the hall
-   chunk slid into its free end at 1 m/s. *Kill lines:* the board slides out from under its
-   station; a tank is held by a plank for longer than the step's lag.
-4. **Snap (#436).** Section forces to bonds; timber cut again.
-5. **Forks, each after the owner has felt slice 2.** *Carried.* *Frozen stays frozen:* a run
-   bearing on a frozen heap reads it as fixed matter, and thaw waits for a failed balance.
+**Slice 1: pinning, pieces on pieces included.** The reader, the test and its chain, the rank,
+the face and its clamp, deliveries to `Ask` and `Push`. One set of kill lines:
+- a pinned piece's pose, read after the solve, moves other than as its supports do;
+- a parked scene changes a verdict, or leaves a piece free under a footprint;
+- a loose slab and the same slab fixed lift the hull differently;
+- any piece passes the belt's speed plus the 1.25 m/s overlap speed, read at each material's
+  lightest chunk of the fixture building;
+- the hull is kicked at a flip by more than one station's law.
+
+Fixtures, in this order, each absurd end written down before the run:
+1. *The parked piece.* A hull lowered onto a flat piece, then onto the board on two bricks (EXP's
+   phase 1, 1b and 2 probes, started clear). Absurd: any kill line above.
+2. *The chunk on end,* driven onto. It must tip (free), land and pin. Absurd: a verdict that
+   alternates without the chunk at rest; speed past the line above.
+3. *BUILD-B's heap probe* (commit `1a072368d`). Absurd: a fastest piece over the hull's speed plus
+   1.25 m/s (it read 50.8 and 59.1 m/s there, MEASURED); a rise over the fixed heap's 0.94 m; the
+   heap awake after the tank has left. It also counts piece-steps free under a footprint, notes
+   which fast pieces lie under a stop, plate or belly, and times the pin's stages.
+
+**Slice 2: the clamp's grip.** Momentum is a load for what strikes the piece too: each touching
+body that is not a support brings the impulse that stopping it takes, known before the solve; the
+solver's reaction at rank 1 is the striker's whole momentum, so it is not read. *Fixture:* B's
+struck board. *Absurd:* a tank held by a plank; the board sliding out from under its station.
+
+**Slice 3: snap (#436).** Section forces to bonds; timber cut again.
+
+**Forks, each after the owner has felt slice 1.** *Carried.* *The stop's last slope* (risk 3).
+*Frozen stays frozen:* a run bearing on a frozen heap reads it as fixed matter.
 
 ## 8. Server cost (2 cores, 32 Hz, 6 substeps; budget 31.25 ms, mean bar 18.75 ms)
 
-- **Once a step, never per substep.** The reader adds N + L × P bounds checks and the clips that
-  pass (READ `rubble.rs`). The walk is one balance a piece: BUILD-B's cost 22 to 31 µs in the edit
-  profile, 246 at most (MEASURED). All 63 pieces of the 0.8 m heap: 1.4 to 2.0 ms at that profile
-  (DERIVED); the release cost is Unknown. Proposed kill line: over 5 % of the budget, 1.6 ms mean
-  (DERIVED), for one tank on the house heap.
-- **The solver.** Row counts are unchanged and no saving is claimed.
-- **Thaw.** EXP's E0 peak, 1,498 to 1,553 candidates, is the step a frozen heap turns dynamic and
-  112 to 137 proxies move (MEASURED). Pinning changes a rank, not a body's kind or tree, so
-  releasing any number of pieces in one step moves no proxy: the spike does not recur. The
-  freeze's own thaw stays, until slice 5's fork.
+- **Unknown.** The test is a six-unknown solve over at most 22 points and 5 passes a piece
+  (MEASURED counts, BUILD-B). Its 22 to 31 µs was BUILD-B's predictor on one piece; the heap,
+  1,320 to 2,860 points a step, was not timed (MEASURED). Fixture 3 times it. Proposed kill line:
+  1.6 ms mean, 5 % of the budget (DERIVED), for one tank on the house heap.
+- **Once a step.** The reader adds N + L × P bounds checks and the clips that pass (READ
+  `rubble.rs`). Solver row counts are unchanged; no saving is claimed.
+- **Thaw.** EXP's peak, 1,498 to 1,553 candidates, is the step a frozen heap turns dynamic and 112
+  to 137 proxies move (MEASURED). Pinning changes a rank, not a body's kind or tree: releasing any
+  number of pieces moves no proxy, so the spike does not recur. The freeze's own thaw stays.
 - **Ownership.** Each tank's verdicts compute from its stations and the step's immutable poses and
-  manifolds. Tanks that share a chain piece form one group: that piece's balance sums their loads.
-  Ranks, velocities, face rows and deliveries commit at the pass's boundary in entity order, face
-  rows by constraint colour as `apply_laws` writes today.
+  points. Tanks sharing a chain piece form one group: its wrench sums their loads. Ranks,
+  velocities, clamps and deliveries commit at the boundary in entity order.
 
 ## Decision
 
-Pin by statics and hold by rank: a trapped piece is a dynamic body one `Dominance` rank up, at its
-supports' velocity, read by the sampled support as ground, its load delivered to the chain end.
-EXP's E4 held the lone board and failed on the stack, the lever and 14 of 36 carry runs: a load
-through a stack does not hold, and pinning is built for that. Build slice 1 and try to break it
-with the chunk stood on end. Still open: Avian's schedule order, the heap's ride, wood's strength.
+Pin by one test and hold by rank. A piece under a station is pinned when equal springs at its
+reported rest points return its stations' load, its weight and its momentum inside their cones.
+Pinned, it is a dynamic body one `Dominance` rank up, read by the sampled support as ground, its
+load delivered to the chain end. Build slice 1 whole, pieces on pieces included, and try to break
+it in order: the parked piece, the chunk on end, the heap probe.
+
+## Changes from the attack
+
+1. *Momentum is a load.* Taken: section 1 (the test's loads; "its velocity is its supports'"),
+   section 4's last item, the 800 kg case. The stick rule is gone.
+2. *Name the bound.* Taken: section 1, "The run's face" (`Bounds::group`, no budget, the station's
+   law named); section 5 keeps one function from the lane.
+3. *Order.* Taken: section 1, "Instant" (before `reduce_contacts`).
+4. *Kill lines.* Taken: section 7 (pose after the solve; one verdict when parked; the mass-free
+   speed line at each material's lightest chunk). "1.1 m/s" is gone; the release figure is 1.25.
+5. *Fixtures.* Taken: section 7's order, three nudged starts (section 6), absurd ends first.
+6. *Slices 1 and 2 together.* Taken: section 7, and section 5's "only when a piece on a piece pins".
+7. *Text.* Taken: one test (section 1), self-stress answered, the split named as one candidate
+   (risk 2); "never throw one" gone; the wedge and the anvil are risks 3 and 4; the cost Unknown
+   (section 8). Also: the shear is stated as capped, not tested; the rafter's lay is given; the
+   heap case's angle is the rest's cone alone, since the shear is no longer a load.
