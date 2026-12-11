@@ -24,7 +24,14 @@ Three findings meet at the timber cut:
   - The two `stretch` Tastes name a look that the bake no longer draws.
 
 Deriving the cell from the pitch would keep a number that never states its real job: keeping the
-members whole. The decision states the job instead:
+members whole. The decision states the job instead.
+
+D1 is provisional. On 2026-12-11 the owner pointed out that whole members make a long board
+impossibly resistant to snapping. A solver limit should not decide how strong wood is. The
+reversal, a timber cut whose bonds carry wood's own strength, is #436. It waits on the track
+contact design that carries light pieces (#354).
+
+The decision as landed:
 
 - **`BuildingCut` holds `Whole` and `Planar { keep_share }`.**
   - `BuildingCut::Cells`, `BUILDING_CELL_M` and the timber `stretch` Tastes go.
