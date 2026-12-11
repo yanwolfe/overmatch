@@ -14,9 +14,11 @@ DESIGN section 7's; each fixture reads them as below.
 
 **Fixture 1, the parked piece.** The hull is held 0.30 m above its rest over flat ground with the
 piece under its right run's middle station, then let down and parked, 4 s from first touch:
-(a) house_1's lightest timber held by one end (EXP phase 1), (b) its half and quarter (EXP phase
-1b), (c) the board on two of house_1's lightest brick chunks (EXP phase 2), (d) the board of (a)
-fixed in place of loose, for the lift. Absurd:
+(a) house_1's lightest timber held by one end (EXP phase 1), (b) its half, quarter and eighth
+(EXP phase 1b; the eighth, 3.7 kg, is the timber cut's lightest shipped piece,
+`timber-fracture-design-2026-12-11.md` section 6), each in its own rows, (c) the board on two of
+house_1's lightest brick chunks (EXP phase 2), (d) the board of (a) fixed in place of loose, for
+the lift. Absurd:
 - KL1: a piece judged pinned that, read after the solve, moves other than as its supports do: its
   speed past its supports' by more than its own rest rows' push-out of its sink (7.26/s × sink,
   DERIVED from Avian's 24 Hz, ζ 10 softness, READ `solver/plugin.rs:593, 640`).
@@ -24,7 +26,7 @@ fixed in place of loose, for the lift. Absurd:
 - KL3: the hull's parked height or pitch over the loose board other than over the fixed board,
   past the parked hull's own step-to-step jitter.
 - KL4: any piece past the belt's speed plus 1.25 m/s, read for each material's lightest chunk
-  (timber: the board and its half and quarter; masonry: the brick).
+  (timber: the board and its half, quarter and eighth; masonry: the brick).
 - KL5: at a verdict flip, the hull's vertical momentum stepping by more than one station's law
   over the step (12.4 kN × 31.25 ms = 388 N·s, DERIVED).
 
