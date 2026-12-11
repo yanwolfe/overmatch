@@ -52,7 +52,7 @@ tools package's (52, the shipped-bytes check among them), the server check.
 ## Smoke (MEASURED unless READ; one release run each on the owner's Mac, local and indicative)
 `run_ram.sh` (coarse-chunks look) into house_0026; one server ERROR each, the known `ClearColor`.
 
-| bake | fallen of 100 | server tick over the house: mean, p95 µs | over the run |
+| bake | fallen of 100 | server tick over the house's 203 ticks: mean, p95 µs | over the run |
 |---|---|---|---|
 | prototype 0.8 m, before the wall release build (READ, `ram-table.txt`) | 74 | 3,265, 4,156 | |
 | the lane's first | 98 by 11.7 s, 99 by 16.8 s | 3,434, 3,936 | 1,782, 3,535 |

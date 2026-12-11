@@ -48,8 +48,9 @@ use schema::ConstructionAsset;
 /// Directory under the asset root holding one folder per construction asset.
 const CONSTRUCTIONS_DIR: &str = "constructions";
 
-/// Asset `id`'s file under the asset `root`: `constructions/<id>/<id>.construction.ron`.
-fn construction_file(root: &Path, id: &str) -> PathBuf {
+/// The file the bake (`bake-constructions`) writes asset `id` to under the asset `root`, and the
+/// loader reads.
+pub fn construction_file(root: &Path, id: &str) -> PathBuf {
     root.join(CONSTRUCTIONS_DIR)
         .join(id)
         .join(format!("{id}.construction.ron"))
@@ -646,23 +647,27 @@ pub(crate) mod tests {
         )
     }
 
+    /// The fixture house: the shipped construction these helpers read.
+    const HOUSE_ID: &str = "house_1";
+
     /// The immutable shipped fixture, resolved through the real loader once per test process.
     /// Loader refusal tests read their own inputs; sharing this fixture repeats no hull construction.
     pub(crate) fn shipped_house() -> Arc<ConstructionKind> {
         static HOUSE: std::sync::OnceLock<Arc<ConstructionKind>> = std::sync::OnceLock::new();
         HOUSE
             .get_or_init(|| {
-                ConstructionLibrary::load(&shipped_assets(), ["house_1"])
-                    .get("house_1")
+                ConstructionLibrary::load(&shipped_assets(), [HOUSE_ID])
+                    .get(HOUSE_ID)
                     .expect("the shipped house")
                     .clone()
             })
             .clone()
     }
 
-    /// The shipped house's file ([`shipped_house`]).
-    pub(crate) fn shipped_house_path() -> PathBuf {
-        construction_file(&shipped_assets(), "house_1")
+    /// The shipped house's file text ([`shipped_house`]).
+    pub(crate) fn shipped_house_text() -> String {
+        std::fs::read_to_string(construction_file(&shipped_assets(), HOUSE_ID))
+            .expect("the shipped house's file")
     }
 
     /// Every construction under `assets/constructions/`, resolved through the real loader once per
@@ -702,11 +707,9 @@ pub(crate) mod tests {
     pub(crate) fn shipped_house_with(
         edit: impl FnOnce(String) -> String,
     ) -> Result<ConstructionKind, String> {
-        let path = shipped_house_path();
-        let text = std::fs::read_to_string(path).expect("the shipped house's file");
         ConstructionKind::resolve(
-            "house_1",
-            &edit(text),
+            HOUSE_ID,
+            &edit(shipped_house_text()),
             SubstanceRegistry::shipped_static(),
             Attachments::shipped_static(),
         )
@@ -929,13 +932,12 @@ pub(crate) mod tests {
     /// hold a rest in tension, let a wall's own seam fall open, or nail a roof down by nothing.
     #[test]
     fn a_construction_file_that_breaks_the_contract_is_refused() {
-        let path = shipped_house_path();
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = shipped_house_text();
         let registry = SubstanceRegistry::shipped_static();
         let attachments = Attachments::shipped_static();
         let resolve =
             |id: &str, text: &str| ConstructionKind::resolve(id, text, registry, attachments);
-        resolve("house_1", &text).expect("the shipped house holds");
+        resolve(HOUSE_ID, &text).expect("the shipped house holds");
         assert!(resolve("house_2", &text).is_err());
         let mut asset = ConstructionAsset::from_ron(&text).unwrap();
         asset.elements[0].part = " ".into();
@@ -987,12 +989,12 @@ pub(crate) mod tests {
         assert!(wrong.check().unwrap_err().contains("named twice"));
         let glued = text.replacen("\"nailed\"", "\"glued\"", 1);
         assert_ne!(glued, text, "the shipped house names a nailed joint");
-        let err = resolve("house_1", &glued).unwrap_err();
+        let err = resolve(HOUSE_ID, &glued).unwrap_err();
         for part in ["attachments[", "\"glued\"", attachments::ATTACHMENTS_PATH] {
             assert!(err.contains(part), "{part}: {err}");
         }
         let unknown = text.replacen("\"Brick\"", "\"Adobe\"", 1);
-        let err = resolve("house_1", &unknown).unwrap_err();
+        let err = resolve(HOUSE_ID, &unknown).unwrap_err();
         assert!(err.contains("Adobe"), "{err}");
     }
 
@@ -1004,8 +1006,7 @@ pub(crate) mod tests {
     /// the fix.
     #[test]
     fn a_file_of_another_revision_is_refused_naming_the_fix() {
-        let path = shipped_house_path();
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = shipped_house_text();
         let mut stale = text.replacen(&format!("format: {},", schema::FORMAT), "format: 8,", 1);
         while let Some(at) = stale.find(", run: (") {
             let end = at + stale[at..].find(')').expect("a run closes") + 1;
@@ -1016,10 +1017,10 @@ pub(crate) mod tests {
             "a format 8 file"
         );
         let root = std::env::temp_dir().join(format!("overmatch-stale-{}", std::process::id()));
-        let file = construction_file(&root, "house_1");
+        let file = construction_file(&root, HOUSE_ID);
         std::fs::create_dir_all(file.parent().expect("a construction's folder")).unwrap();
         std::fs::write(&file, &stale).unwrap();
-        let refused = std::panic::catch_unwind(|| ConstructionLibrary::load(&root, ["house_1"]));
+        let refused = std::panic::catch_unwind(|| ConstructionLibrary::load(&root, [HOUSE_ID]));
         std::fs::remove_dir_all(&root).unwrap();
         let payload = refused.expect_err("a format 8 file is refused");
         let message = payload
@@ -1038,12 +1039,10 @@ pub(crate) mod tests {
     /// house without its anchors. Mutant: the refusal removed (the house loads).
     #[test]
     fn a_chunk_no_joints_hold_to_the_ground_is_refused_before_play() {
-        let path = shipped_house_path();
-        let mut asset =
-            ConstructionAsset::from_ron(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut asset = ConstructionAsset::from_ron(&shipped_house_text()).unwrap();
         asset.anchors.clear();
         let err = ConstructionKind::resolve(
-            "house_1",
+            HOUSE_ID,
             &ron::ser::to_string(&asset).unwrap(),
             SubstanceRegistry::shipped_static(),
             Attachments::shipped_static(),
@@ -1059,9 +1058,7 @@ pub(crate) mod tests {
     /// its element, chunk, joint or anchor.
     #[test]
     fn a_non_finite_or_malformed_geometric_fact_is_refused() {
-        let path = shipped_house_path();
-        let text = std::fs::read_to_string(&path).unwrap();
-        let asset = ConstructionAsset::from_ron(&text).unwrap();
+        let asset = ConstructionAsset::from_ron(&shipped_house_text()).unwrap();
         let refused = |edit: &dyn Fn(&mut ConstructionAsset), part: &str| {
             let mut wrong = asset.clone();
             edit(&mut wrong);
@@ -1094,16 +1091,14 @@ pub(crate) mod tests {
     /// before play naming the element's field, never left to fail when its collider is built.
     #[test]
     fn an_element_hull_that_bounds_no_solid_is_refused_before_play() {
-        let path = shipped_house_path();
-        let mut asset =
-            ConstructionAsset::from_ron(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut asset = ConstructionAsset::from_ron(&shipped_house_text()).unwrap();
         let height = asset.elements[0].hull[0][1];
         for corner in &mut asset.elements[0].hull {
             corner[1] = height;
         }
         let text = ron::ser::to_string(&asset).unwrap();
         let err = ConstructionKind::resolve(
-            "house_1",
+            HOUSE_ID,
             &text,
             SubstanceRegistry::shipped_static(),
             Attachments::shipped_static(),

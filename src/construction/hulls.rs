@@ -89,7 +89,7 @@ impl Hulls {
                 .ok_or_else(|| {
                     format!(
                         "chunk {c} leaves no solid once its joint faces stand {} m back for \
-                         contact: author it thicker across its joints",
+                         contact: it must be thicker across its joints",
                         super::breakage::LOOSE_GAP_M
                     )
                 })?;
@@ -169,7 +169,8 @@ mod tests {
 
     /// The game's environment destruction: the load gate refuses a joint between chunks that lies
     /// on no face of one of them, naming the joint and the chunk, since its contact hull could not
-    /// stand back there; and a chunk thinner than its two setbacks, naming the chunk and the fix.
+    /// stand back there; and a chunk thinner than its two setbacks, naming the chunk and what must
+    /// change.
     /// Mutants: silently skip the unmatched joint, or build no contact hull for the sliver.
     #[test]
     fn the_load_gate_refuses_a_joint_off_its_faces_and_a_chunk_its_setbacks_consume() {

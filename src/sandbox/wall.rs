@@ -198,14 +198,18 @@ impl Layout {
     }
 }
 
-/// The wall's layout, read once from [`CONSTRUCTION`]. A construction the bake wrote and the build
-/// shipped: one this build refuses is a stale bake, and the refusal names the rebake.
+/// The wall's layout, read once from [`CONSTRUCTION`], a construction the bake wrote and the build
+/// shipped. It is refused for one of two causes, each with its fix: a stale bake (rebake it), or a
+/// [`WALL`] and [`SUBSTANCE`] that name no brick wall it holds (point them at one).
 fn layout() -> &'static Layout {
     static LAYOUT: std::sync::LazyLock<Layout> = std::sync::LazyLock::new(|| {
         let cut = ConstructionAsset::from_ron(CONSTRUCTION)
             .and_then(|asset| baked::wall_cut(&asset, WALL, SUBSTANCE, brick(), PLACE))
             .unwrap_or_else(|err| {
-                panic!("the wall's construction: {err}; rebake it (`bake-constructions`)")
+                panic!(
+                    "the wall's construction: {err}; rebake it (`bake-constructions`), or point \
+                     `WALL`/`SUBSTANCE` at a brick wall it holds"
+                )
             });
         let (min, max) = cut.blocks.iter().fold(
             (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),

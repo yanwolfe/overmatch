@@ -2,10 +2,13 @@
 //! wall's chunks and joints, set down in the sandbox. The bake chose the cut; this only selects
 //! and places it.
 
+use std::path::Path;
+
 use bevy::math::{Quat, Vec3};
 
 use super::model::{Block, Bond, Chunk, Cut, Joint, Material, Side, Structure, clip_polygon};
 use crate::construction::attachments::Attachments;
+use crate::construction::fracture::bondsolve::{Geometry, Patch};
 use crate::construction::schema::ConstructionAsset;
 
 /// Where a wall is set down: the world x its centre stands at, the world z its back face stands
@@ -84,6 +87,8 @@ pub(crate) fn wall_cut(
         at.back_z - low.z,
     );
     let place = |p: Vec3| turn * p + shift;
+    let path = crate::construction::construction_file(Path::new("assets"), &asset.id);
+    let file = path.display();
     let blocks: Vec<Block> = chunks_of
         .iter()
         .map(|&old| {
@@ -94,7 +99,7 @@ pub(crate) fn wall_cut(
                     .map(|p| place(Vec3::from_array(*p)))
                     .collect(),
             )
-            .ok_or_else(|| format!("chunks[{old}].hull is no closed solid law block"))
+            .ok_or_else(|| format!("{file} chunks[{old}].hull is no closed solid law block"))
         })
         .collect::<Result<_, _>>()?;
     let chunks = chunks_of
@@ -109,8 +114,7 @@ pub(crate) fn wall_cut(
             }
         })
         .collect();
-    let mut joints = Vec::new();
-    let mut faces = Vec::new();
+    let (mut joints, mut faces, mut patches) = (Vec::new(), Vec::new(), Vec::new());
     for (index, j) in asset.joints.iter().enumerate() {
         let (Some(a), Some(b)) = (new_index[j.a as usize], new_index[j.b as usize]) else {
             continue;
@@ -124,31 +128,28 @@ pub(crate) fn wall_cut(
         let polygon = clip_polygon(&face_a, &face_b, normal);
         if face_a.len() < 3 || face_b.len() < 3 || polygon.len() < 3 {
             return Err(format!(
-                "assets/constructions/{id}/{id}.construction.ron joints[{index}].centroid/normal: \
-                 no shared face reconstructs from chunks {} and {}; the interface must lie on both hulls",
-                j.a,
-                j.b,
-                id = asset.id,
+                "{file} joints[{index}].centroid/normal: no shared face reconstructs from chunks \
+                 {} and {}; the interface must lie on both hulls",
+                j.a, j.b,
             ));
         }
-        joints.push(Joint {
+        let joint = Joint {
             a,
             b: Side::Chunk(b),
             area: j.area_m2,
             centroid,
             normal,
             bond: Bond::Bonded(material.seam),
-        });
+        };
+        patches.push(
+            Patch::face(&joint, &polygon).map_err(|err| format!("{file} joints[{index}].{err}"))?,
+        );
+        joints.push(joint);
         faces.push(polygon);
     }
     let anchors = Attachments::shipped_static()
         .anchors(asset)
-        .map_err(|err| {
-            format!(
-                "assets/constructions/{id}/{id}.construction.ron: {err}",
-                id = asset.id,
-            )
-        })?;
+        .map_err(|err| format!("{file}: {err}"))?;
     for (index, (anchor, bond)) in asset.anchors.iter().zip(anchors).enumerate() {
         let Some(a) = new_index[anchor.chunk as usize] else {
             continue;
@@ -157,13 +158,12 @@ pub(crate) fn wall_cut(
         let polygon = blocks[a].face_on(centroid, Vec3::Y);
         if polygon.len() < 3 {
             return Err(format!(
-                "assets/constructions/{id}/{id}.construction.ron anchors[{index}].centroid: \
-                 no foundation face reconstructs from chunk {}; the anchor must lie on its hull",
+                "{file} anchors[{index}].centroid: no foundation face reconstructs from chunk {}; \
+                 the anchor must lie on its hull",
                 anchor.chunk,
-                id = asset.id,
             ));
         }
-        joints.push(Joint {
+        let joint = Joint {
             a,
             b: Side::Ground,
             area: anchor.area_m2,
@@ -181,23 +181,20 @@ pub(crate) fn wall_cut(
                 },
                 bond => bond,
             },
-        });
+        };
+        patches.push(
+            Patch::face(&joint, &polygon)
+                .map_err(|err| format!("{file} anchors[{index}].{err}"))?,
+        );
+        joints.push(joint);
         faces.push(polygon);
     }
-    let patches = (joints.iter().zip(&faces))
-        .map(|(joint, face)| crate::construction::fracture::bondsolve::Patch::face(joint, face))
-        .collect::<Result<_, _>>()?;
     let part_of = (chunks_of.iter())
         .map(|&c| usize::from(asset.chunks[c].element))
         .collect();
     Ok(Cut {
         // The range's wall stands on its foundation's bottom: nothing lies below grade.
-        structure: Structure::new(
-            chunks,
-            part_of,
-            joints,
-            crate::construction::fracture::bondsolve::Geometry::Faces(patches),
-        ),
+        structure: Structure::new(chunks, part_of, joints, Geometry::Faces(patches.into())),
         blocks,
         faces,
         element_of: chunks_of.iter().map(|&c| asset.chunks[c].element).collect(),
