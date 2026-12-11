@@ -1,5 +1,6 @@
-//! Pinning slice 1's fixture 1, the parked piece (the game's track physics on loose building
-//! pieces, game state only), kept out of the tree. The tank rests on the flat card; its right
+//! Pinning slice 1's fixtures (the game's track physics on loose building pieces, game state
+//! only), kept out of the tree: fixture 1 here, fixtures 2 and 3 at [`chunk_probe`] and
+//! [`heap_probe`]. Fixture 1, the parked piece: the tank rests on the flat card; its right
 //! run's middle station marks where the piece goes; the hull is raised clear and the pieces are
 //! laid. A crane holds the hull up by a force at its centre of mass alone, never more than its
 //! weight and never down: a damped spring to a target height that holds while the scene settles,
@@ -12,7 +13,7 @@
 //! (a) house_1's lightest timber, the board, laid across the run and held by one end, as the carry
 //! probe lays it; (b) its half, quarter and eighth (same section and material, that share of its
 //! length and mass); (c) the board on two of house_1's lightest brick chunks; (d) the board of (a)
-//! as a static body on the same layers, for the lift.
+//! as a static body on the same layers, for the lift; (e) (c) all static, the stack's control.
 //!
 //! Wire it as the report's "How to re-run" says, then:
 //!
@@ -645,7 +646,9 @@ fn parked(bed: &Bed) -> bool {
 /// driven through it (`straight`) or onto its middle, parked, rested and pivoted (`pivot`), then
 /// braked to park and left until it sleeps. One `HEAP {json}` line per tick: the hull's speed and
 /// rise over its start, the fastest piece (speed, verdict, the tank colliders it touches), the
-/// verdict census, awake pieces, and the pin's stage time, wall and CPU (µs).
+/// verdict census, awake pieces, and the pin's stage time, wall and CPU (µs). A step whose hull
+/// speed changes by more than 3 m/s adds a `HEAP-KICK` line: the tank's piece rows, the sampled
+/// support's force by what it reads, and the solver's eight largest points on the hull.
 fn heap_run(pivot: bool, seed: u32) {
     use super::rubble_climb::{APPROACH_M, Case as Climb, Heap, Mode, live_pieces, settle};
     use crate::cost::stages::{Stage, Stages};
