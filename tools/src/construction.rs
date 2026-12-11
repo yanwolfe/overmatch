@@ -14,7 +14,7 @@
 
 use std::path::{Path, PathBuf};
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use overmatch::construction::schema::{self, ConstructionAsset};
 
 pub mod certify;
@@ -55,6 +55,12 @@ fn canon3(v: DVec3) -> [f32; 3] {
     [canon(v.x), canon(v.y), canon(v.z)]
 }
 
+/// A piece's `run` as the bake writes its element's ([`canon`]), which the spec's check holds to
+/// the game's load gate.
+fn written_run(run: DVec2) -> [f32; 2] {
+    [canon(run.x), canon(run.y)]
+}
+
 /// Bake `construction` (module doc), weighing each chunk by `density` (kg/m³) of its piece's
 /// material key: the shipped registry's through [`schema::substance_density`]. Refuses a material
 /// `density` refuses, a cut [`certify`] refuses, two components' parts touching where no join says
@@ -71,8 +77,8 @@ pub fn bake(
     assemble(construction, cut, density)
 }
 
-/// The construction `cut` makes of `construction` (one run of chunks per piece, in order), certified
-/// ([`certify`]): [`bake`] past its cutter.
+/// The construction `cut` makes of `construction` (one range of chunks per piece, in order),
+/// certified ([`certify`]): [`bake`] past its cutter.
 fn assemble(
     construction: &Construction,
     cut: Vec<Vec<geom::Polyhedron>>,
@@ -106,11 +112,11 @@ fn assemble(
     let mut elements = Vec::new();
     let mut chunks = Vec::new();
     let hull = |solid: &geom::Polyhedron| solid.corners.iter().map(|&p| canon3(p)).collect();
-    for (e, (piece, run)) in pieces.iter().zip(&cut).enumerate() {
+    for (e, (piece, range)) in pieces.iter().zip(&cut).enumerate() {
         let material = index(&piece.material)?;
         let rho = densities[e];
         let first = u32::try_from(solids.len()).expect("chunk count fits u32");
-        for solid in run.iter().cloned() {
+        for solid in range.iter().cloned() {
             let volume = solid.volume();
             chunks.push(schema::Chunk {
                 element: u16::try_from(e).map_err(|_| "more elements than a u16 names")?,
@@ -135,6 +141,7 @@ fn assemble(
             material,
             surface_frame: piece.surface_frame,
             hull: hull(&piece.solid),
+            run: written_run(piece.run),
             chunks: [
                 first,
                 u32::try_from(solids.len()).expect("chunk count fits u32"),
@@ -178,7 +185,7 @@ fn assemble(
     .map_err(|_| "more attachment kinds than a u8 names")?;
     let asset = ConstructionAsset {
         id: construction.id.clone(),
-        format: schema::FORMAT,
+        format: schema::Revision,
         foundation_y_m: canon(construction.foundation_y),
         materials: materials.iter().map(|&m| m.to_owned()).collect(),
         attachments,
@@ -280,7 +287,8 @@ pub fn admitted(asset: &ConstructionAsset, spec: &str) -> Result<String, String>
 /// Resolution: the most bytes a baked construction's text may hold, the orchestrator's standing
 /// repository rule that no file over 1 MB is committed outside LFS (a rule of practice, written
 /// nowhere else in the repository), read here as 10⁶ bytes. The text grows with the chunk and joint
-/// counts, so this is the one budget a spec's cut sizes answer to.
+/// counts, so this bounds every cut; the buildings' pitch has reasons of its own
+/// ([`spec::BUILDING_PITCH_M`]).
 pub const BAKED_BYTES_MAX: usize = 1_000_000;
 
 /// `text`, the admitted bake of `spec`, refused when it is over [`BAKED_BYTES_MAX`].
@@ -290,7 +298,8 @@ fn within_budget(spec: &str, text: &str) -> Result<(), String> {
     }
     Err(format!(
         "{spec}: its bake is {} bytes, over the {BAKED_BYTES_MAX} a construction file may hold; \
-         coarsen a cut (`pitch_m`, `size_m`)",
+         coarsen a cut (a spec's own `pitch_m` or `size_m`, or the buildings' \
+         `spec::BUILDING_PITCH_M`)",
         text.len()
     ))
 }

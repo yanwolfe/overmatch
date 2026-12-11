@@ -10,6 +10,7 @@ Construction(
             component: "trunk",
             material: "GreenNorwaySpruce",
             surface_frame: Grain((0.0, 1.0, 0.0)),
+            run: (1.0, 0.0),
             corners: [
                 (0.210108864697, 0.0, 0.0),
                 (0.181959614388, 0.0, -0.105054432348),

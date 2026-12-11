@@ -435,7 +435,7 @@ impl Layout {
         let solid = |points: Vec<Vec3>, what: String| {
             Block::hull(points).ok_or_else(|| {
                 format!(
-                    "{what} cannot form a closed solid law block thicker than {} m across; rebake a finite, thicker or better-separated hull",
+                    "{what} cannot form a closed solid law block thicker than {} m across; its hull must be finite, thicker or better separated",
                     fracture::ON_PLANE
                 )
             })
@@ -528,7 +528,7 @@ impl Layout {
                 schema::substance_density(&asset.materials[usize::from(material)])? as f32;
             if !solid_collider(points, density) {
                 return Err(format!(
-                    "construction {:?}: {field} cannot form a convex collider of finite positive mass and invertible inertia at its material density; rebake a nondegenerate hull at representable authored dimensions",
+                    "construction {:?}: {field} cannot form a convex collider of finite positive mass and invertible inertia at its material density; its hull must be nondegenerate at representable authored dimensions",
                     asset.id
                 ));
             }
@@ -2648,9 +2648,9 @@ pub(crate) fn chunk_collider(kind: &ConstructionKind, c: usize, origin: Vec3) ->
 /// 1 km out (`a_chunk_freed_in_place_takes_no_energy_from_its_neighbours`). Only contacts read
 /// it ([`OccupiedCollider`]). Set back on both sides, a joint leaves 2 mm of void, which is all
 /// the walk bridges in one run (`WalkLaws::weld_perp` and `weld_run_gap_budget`, 2 mm each). So
-/// a round crossing two such joints would read two plates where the intact element reads one. An
-/// oblique round can cross two: the shipped house's 0.25 m walls are cut into chunks 0.225 to
-/// 0.26 m across (DERIVED from its construction file).
+/// a round crossing two such joints would read two plates where the intact element reads one, and
+/// an oblique round crosses two wherever its path through a wall runs farther along the wall than
+/// a chunk is wide.
 /// Avian's minimum speculative margin retains a resting pair; support after release still needs
 /// the gravity cast to cross this gap: DERIVED 5.6 mm at 32 Hz with 6 substeps, against 1 mm.
 /// Tick-rate or substep changes must recheck that reach.

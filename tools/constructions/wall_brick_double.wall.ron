@@ -10,10 +10,7 @@ Wall(
         "leaf": (
             material: "Brick",
             surface_frame: Upright,
-            cut: Planar((
-                pitch_m: (0.22, Resolution("the nearest cell to the reference wall's 0.21 m whose bake fits the byte budget (`BAKED_BYTES_MAX`, `tools/src/construction.rs`): at 0.21 m the two leaves and the joints across their collar bake 1,000,824 bytes (MEASURED)")),
-                keep_share: (0.82, Taste("masonry break look, the village house's")),
-            )),
+            cut: Building(Planar(keep_share: (0.82, Taste("masonry break look, the village house's")))),
         ),
     },
     runs: [

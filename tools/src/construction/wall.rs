@@ -5,17 +5,16 @@
 //! is its part's data, and what holds two runs of different components is the spec's joins.
 //!
 //! The construction frame of [`overmatch::construction::schema`]: `+Y` up, the origin on the
-//! ground point. A planar cut's depth is the run's thickness axis, the horizontal normal of its
-//! centre line.
+//! ground point. Each element runs along its run's centre line, and a planar cut's depth is the
+//! run's thickness axis, the horizontal normal of that line.
 
 use std::collections::BTreeMap;
 
 use glam::{DVec2, DVec3};
 use serde::Deserialize;
 
-use super::fracture::{Pattern, Planar};
 use super::geom::{Frame, Prism};
-use super::spec::{self, Construction, Join, Part, PartCut, Piece};
+use super::spec::{self, Construction, Join, Part, PartCut, Piece, WallCut};
 
 /// One wall (the shipped files' own comments carry each number's source).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -26,7 +25,7 @@ pub struct Wall {
     pub foundation_y_m: f64,
     pub foundation_attachment: String,
     /// What each part is made of, how its surface runs and how it is cut, by part name.
-    pub parts: BTreeMap<String, Part>,
+    pub parts: BTreeMap<String, Part<WallCut>>,
     pub runs: Vec<Run>,
     pub joins: Vec<Join>,
 }
@@ -70,7 +69,8 @@ impl Wall {
         }
         for (name, part) in &self.parts {
             spec::check_frame(&format!("parts[{name:?}]"), part.surface_frame)?;
-            (part.cut.check()).map_err(|err| format!("parts[{name:?}].cut: {err}"))?;
+            (PartCut::from(&part.cut).check())
+                .map_err(|err| format!("parts[{name:?}].cut: {err}"))?;
         }
         let mut pieces: Vec<Piece> = Vec::with_capacity(self.runs.len());
         for (k, run) in self.runs.into_iter().enumerate() {
@@ -110,15 +110,9 @@ impl Wall {
                 component: run.component,
                 material: part.material.clone(),
                 surface_frame: part.surface_frame,
+                run: along,
                 solid: prism.solid(),
-                pattern: match &part.cut {
-                    PartCut::Whole => Pattern::Whole,
-                    PartCut::Planar(rule) => Pattern::Planar(Planar {
-                        depth: prism.frame.w(),
-                        rule: rule.clone(),
-                    }),
-                    PartCut::Cells(cells) => Pattern::Cells(cells.clone()),
-                },
+                pattern: PartCut::from(&part.cut).pattern(prism.frame.w()),
             });
         }
         spec::check_disjoint(&pieces)?;

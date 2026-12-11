@@ -1,5 +1,7 @@
-// `wall_brick.wall.ron`'s wall at a finer cut: the same run, foot and top, so two passes that differ
-// only in this file's `pitch_m` say how far the laws' results follow the cut.
+// `wall_brick.wall.ron`'s wall at a cut of its own finer than the buildings' pitch
+// (`BUILDING_PITCH_M`, `tools/src/construction/spec.rs`), as `wall_brick_coarse`'s is coarser: the
+// same run, foot and top, so passes that differ only in the cut say how far the laws' results
+// follow it.
 Wall(
     id: "wall_brick_fine",
     foundation_y_m: -0.45,
@@ -8,8 +10,8 @@ Wall(
         "leaf": (
             material: "Brick",
             surface_frame: Upright,
-            cut: Planar((
-                pitch_m: (0.15, Resolution("0.7 of the reference wall's cell across, the finest whose bake stays well inside the byte budget (`BAKED_BYTES_MAX`, `tools/src/construction.rs`): the fine arm of the cut-independence check")),
+            cut: Own((
+                pitch_m: (0.15, Resolution("the finest whose bake stays well inside the byte budget (`BAKED_BYTES_MAX`, `tools/src/construction.rs`)")),
                 keep_share: (0.82, Taste("masonry break look, the village house's")),
             )),
         ),

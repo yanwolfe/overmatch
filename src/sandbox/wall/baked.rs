@@ -18,8 +18,8 @@ pub(crate) struct Placement {
 
 /// The chunks and joints of the elements of `substance` in component `wall` (the bake's declared
 /// membership, [`crate::construction::schema::Element::component`]), as one [`Cut`] of `material`,
-/// placed by `at`. The wall's outer face is its first
-/// element's face across its thinnest span ([`Block::thinnest`]) away from the construction's middle.
+/// placed by `at`. The wall's outer face is its first element's outward side
+/// ([`crate::construction::schema::Element::outward`]) from the construction's middle.
 /// A joint to a chunk outside the selection (another wall, or another substance) is dropped.
 pub(crate) fn wall_cut(
     asset: &ConstructionAsset,
@@ -46,8 +46,6 @@ pub(crate) fn wall_cut(
     let first = kept
         .first()
         .ok_or_else(|| format!("no {substance} element in wall {wall:?}"))?;
-    let element = Block::hull(asset.elements[*first].points())
-        .ok_or_else(|| format!("elements[{first}].hull is no closed solid law block"))?;
     let (middle_low, middle_high) = asset
         .elements
         .iter()
@@ -55,13 +53,7 @@ pub(crate) fn wall_cut(
         .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
             (lo.min(p), hi.max(p))
         });
-    let middle = (middle_low + middle_high) / 2.0;
-    let (axis, ..) = element.thinnest();
-    let outward = if (element.center() - middle).dot(axis) >= 0.0 {
-        axis
-    } else {
-        -axis
-    };
+    let outward = asset.elements[*first].outward((middle_low + middle_high) / 2.0);
     let turn = Quat::from_rotation_arc(outward, Vec3::Z);
     let mut chunks_of: Vec<usize> = Vec::new();
     for &e in &kept {
@@ -133,7 +125,7 @@ pub(crate) fn wall_cut(
         if face_a.len() < 3 || face_b.len() < 3 || polygon.len() < 3 {
             return Err(format!(
                 "assets/constructions/{id}/{id}.construction.ron joints[{index}].centroid/normal: \
-                 no shared face reconstructs from chunks {} and {}; rebake the interface on both hulls",
+                 no shared face reconstructs from chunks {} and {}; the interface must lie on both hulls",
                 j.a,
                 j.b,
                 id = asset.id,
@@ -166,7 +158,7 @@ pub(crate) fn wall_cut(
         if polygon.len() < 3 {
             return Err(format!(
                 "assets/constructions/{id}/{id}.construction.ron anchors[{index}].centroid: \
-                 no foundation face reconstructs from chunk {}; rebake the anchor on its hull",
+                 no foundation face reconstructs from chunk {}; the anchor must lie on its hull",
                 anchor.chunk,
                 id = asset.id,
             ));
@@ -369,7 +361,7 @@ mod tests {
             assert!(
                 error.contains(&format!("{}/{}.construction.ron", asset.id, asset.id))
                     && error.contains("joints[0]")
-                    && error.contains("rebake"),
+                    && error.contains("must lie on both hulls"),
                 "{error}"
             );
         }
@@ -405,7 +397,7 @@ mod tests {
         assert!(
             error.contains(&format!("{}/{}.construction.ron", asset.id, asset.id))
                 && error.contains("anchors[0]")
-                && error.contains("rebake"),
+                && error.contains("must lie on its hull"),
             "{error}"
         );
     }

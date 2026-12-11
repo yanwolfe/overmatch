@@ -94,7 +94,7 @@ own (`tools/constructions/wall_*.wall.ron`):
 |---|---|---|---|
 | `wall_brick_double_0001` | (0, -50) | two one-brick leaves, 8 m | `ram-wall-double` (south) |
 | `wall_brick_0001` | (25, -50) | one-brick leaf, 8 m × 2.7 m, the reference | `ram-wall-brick` (north), `ram-wall-brick-45` (south-east) |
-| `wall_brick_coarse_0001` | (50, -50) | the reference at a 0.55 m cell | `ram-wall-coarse` (north) |
+| `wall_brick_coarse_0001` | (50, -50) | the reference at a 1.6 m cell | `ram-wall-coarse` (north) |
 | `wall_brick_fine_0001` | (75, -50) | the reference at a 0.15 m cell | `ram-wall-fine` (north) |
 | `wall_boards_0001` | (100, -50) | boards on posts over a brick plinth, 8 m | `ram-wall-boards` (north, meeting the posts' side) |
 | `wall_brick_corner_0001` | (125, -50) | an L of two 5 m runs, turned 45° so its inside faces north | `ram-wall-corner` (south, into the inside) |

@@ -4,6 +4,7 @@ use bevy::math::{DVec3, Vec3};
 
 use super::*;
 use crate::construction::ConstructionKind;
+use crate::construction::fracture::Side;
 use crate::construction::fracture::parts::Gravity;
 use crate::construction::tests::wall_construction;
 use crate::tests::Xorshift;

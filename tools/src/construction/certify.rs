@@ -26,7 +26,7 @@ use super::spec::Construction;
 /// many times the clip's welded-corner rounding, far below a chunk's share of any piece).
 const VOLUME_REL: f64 = 1.0e-6;
 
-/// Addresses, closure, partition and mass of `cut` (one run of chunks per piece of
+/// Addresses, closure, partition and mass of `cut` (one range of chunks per piece of
 /// `construction`, in order), each chunk weighed at `densities` (kg/m³, per piece). Names the
 /// piece and chunk of the first breach.
 pub fn cut(
@@ -117,7 +117,8 @@ fn inertia(chunk: &Polyhedron, rho: f64) -> Result<DMat3, String> {
     Ok(tensor)
 }
 
-/// Interfaces and reach of `asset`, baked from `cut` (one run per piece, the asset's chunk order).
+/// Interfaces and reach of `asset`, baked from `cut` (one range of chunks per piece, the asset's
+/// chunk order).
 pub fn graph(
     construction: &Construction,
     cut: &[Vec<Polyhedron>],
@@ -256,6 +257,7 @@ mod tests {
                 component: "cube".into(),
                 material: "Brick".into(),
                 surface_frame: SurfaceFrame::Upright,
+                run: glam::DVec2::X,
                 solid,
                 pattern: Pattern::Whole,
             }],

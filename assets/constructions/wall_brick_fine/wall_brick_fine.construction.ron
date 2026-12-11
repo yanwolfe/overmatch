@@ -2,7 +2,7 @@
 // Do not edit: change the spec or the bake and bake again.
 ConstructionAsset(
     id: "wall_brick_fine",
-    format: 8,
+    format: 9,
     foundation_y_m: -0.45,
     materials: [
         "Brick",
@@ -14,7 +14,7 @@ ConstructionAsset(
         "leaf",
     ],
     elements: [
-        Element(name: "leaf", part: "leaf", component: 0, material: 0, surface_frame: Upright, hull: [(-4.0, -0.45, -0.125), (4.0, -0.45, -0.125), (4.0, 2.7, -0.125), (-4.0, 2.7, -0.125), (-4.0, -0.45, 0.125), (4.0, -0.45, 0.125), (4.0, 2.7, 0.125), (-4.0, 2.7, 0.125)], chunks: (0, 820)),
+        Element(name: "leaf", part: "leaf", component: 0, material: 0, surface_frame: Upright, hull: [(-4.0, -0.45, -0.125), (4.0, -0.45, -0.125), (4.0, 2.7, -0.125), (-4.0, 2.7, -0.125), (-4.0, -0.45, 0.125), (4.0, -0.45, 0.125), (4.0, 2.7, 0.125), (-4.0, 2.7, 0.125)], run: (1.0, 0.0), chunks: (0, 820)),
     ],
     chunks: [
         Chunk(element: 0, material: 0, hull: [(4.0, -0.45, -0.125), (4.0, -0.45, 0.125), (3.911137, -0.45, 0.125), (3.911137, -0.45, -0.125), (3.898958, -0.25771, 0.125), (3.898958, -0.25771, -0.125), (4.0, -0.253101, 0.125), (3.933252, -0.250855, 0.125), (4.0, -0.253101, -0.125), (3.933252, -0.250855, -0.125)], volume_m3: 0.00469, centroid: (3.952511, -0.349217, 0.0), mass_kg: 8.652406),

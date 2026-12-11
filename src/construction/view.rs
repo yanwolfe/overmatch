@@ -11,7 +11,7 @@
 //! tangent `t`, image-up `b = n × t`, `uv = (p·t, −p·b)` at every corner `p`, here in metres of
 //! the construction frame, at authored size. A wall face stands its image
 //! upright (`t = Y × n`) when its surface frame declares Upright; a Grain frame projects its
-//! authored direction onto the face; a level face runs along its element's longest level edge
+//! authored direction onto the face; a level face runs along its element's baked run
 //! ([`tangent`]). The second UV channel selects the visual's declared palette lane, resolved through
 //! its substance and the visual library.
 //!
@@ -259,8 +259,9 @@ const FRAME_PROJECTION_MIN_SQUARED: f32 = 1e-6;
 
 /// A face's tangent: its element's authored grain projected into its plane; on an end face the
 /// grain crosses, and on every face of an Upright element, the upright image (`Y × n`). A level
-/// face has no upright, so its image runs along its element's level `run` ([`run`]), which lies
-/// in the face within the upright test's tolerance: no level face is left without a tangent.
+/// face has no upright, so its image runs along its element's baked level `run`
+/// ([`super::schema::Element::run`]), which lies in the face within the upright test's
+/// tolerance: no level face is left without a tangent.
 fn tangent(n: Vec3, frame: SurfaceFrame, run: Vec3) -> Vec3 {
     let in_face = |axis: Vec3| axis - n * axis.dot(n);
     if let SurfaceFrame::Grain(grain) = frame {
@@ -276,25 +277,9 @@ fn tangent(n: Vec3, frame: SurfaceFrame, run: Vec3) -> Vec3 {
     in_face(run).normalize()
 }
 
-/// An element's run: the level direction of its hull's edge longest seen from above, unit. A
-/// bounded solid has an edge off the vertical, so every element has one; a wall's runs along the
-/// wall wherever it is longer than thick.
-fn run(points: &[Vec3]) -> Vec3 {
-    let mut longest = Vec3::ZERO;
-    for (_, corners) in hull_faces(points) {
-        for k in 0..corners.len() {
-            let edge = corners[(k + 1) % corners.len()] - corners[k];
-            let level = Vec3::new(edge.x, 0.0, edge.z);
-            if level.length_squared() > longest.length_squared() {
-                longest = level;
-            }
-        }
-    }
-    longest.normalize()
-}
-
 struct ElementLook {
     frame: SurfaceFrame,
+    /// [`super::schema::Element::run`].
     run: Vec3,
     /// Across its depth (`run × Y`, unit), and its hull's least extent along it: the face its
     /// leaves are laid from.
@@ -315,10 +300,9 @@ impl ElementLook {
             .hard(material)
             .expect("an admitted construction's material is a hard substance")
             .feedback;
-        let points = element.points();
-        let run = run(&points);
+        let run = element.run();
         let depth = run.cross(Vec3::Y);
-        let from = (points.iter())
+        let from = (element.points().iter())
             .map(|p| p.dot(depth))
             .fold(f32::INFINITY, f32::min);
         Self {
@@ -1413,7 +1397,7 @@ mod tests {
 
     use super::*;
     use crate::construction::fracture::Block;
-    use crate::construction::tests::shipped_house;
+    use crate::construction::tests::{material_renamed, shipped_house, shipped_house_with};
 
     /// Every triangle of `mesh`, as its three corners.
     fn triangles(mesh: &Mesh) -> Vec<[Vec3; 3]> {
@@ -1595,32 +1579,31 @@ mod tests {
         }
     }
 
-    /// A LEVEL FACE RUNS ALONG ITS ELEMENT, NEVER ALONG A WORLD AXIS: an element's run is its
-    /// hull's edge longest seen from above, so a box 2 m long, 1 m tall and 0.25 m thick (fixture
-    /// data), yawed off every world axis, gives a level face drawn with its look, on the mesh path
-    /// (`Faces::face`), a unit tangent in the face along its length. A run read from a world axis,
-    /// or from the shortest edge, draws a yawed sill's bricks across it.
+    /// A LEVEL FACE RUNS ALONG ITS ELEMENT'S BAKED RUN, WHATEVER ITS HULL'S SHAPE: a pier 0.1 m
+    /// along its wall, 0.25 m through it and 1 m tall (fixture data), yawed off every world axis
+    /// and baked running along the wall, draws a level face on the mesh path (`Faces::face`) with
+    /// a unit tangent in the face along that run. A run read from the hull's longest level edge
+    /// runs through the wall, and one read from a world axis runs off it: either draws the pier's
+    /// bricks across it.
     #[test]
-    fn a_level_face_runs_along_its_element() {
+    fn a_level_face_runs_along_its_element_s_baked_run() {
+        let mut asset = shipped_house().asset.clone();
         for yaw in [0.0_f32, 0.7, 1.57, 2.5] {
             let heading = Quat::from_rotation_y(yaw);
-            let length = heading * Vec3::X;
+            let along = heading * Vec3::X;
             let mut corners = Vec::new();
-            for x in [-1.0, 1.0] {
+            for x in [-0.05, 0.05] {
                 for y in [0.0, 1.0] {
                     for z in [-0.125, 0.125] {
-                        corners.push(heading * Vec3::new(x, y, z));
+                        corners.push((heading * Vec3::new(x, y, z)).to_array());
                     }
                 }
             }
-            let look = ElementLook {
-                frame: SurfaceFrame::Upright,
-                run: run(&corners),
-                depth: (Vec3::Z, 0.0),
-                secondary: false,
-                relief: None,
-                core: [1.0; 3],
-            };
+            let element = &mut asset.elements[0];
+            element.surface_frame = SurfaceFrame::Upright;
+            element.hull = corners;
+            element.run = [along.x, along.z];
+            let look = ElementLook::of(&asset, 0);
             for n in [Vec3::Y, Vec3::NEG_Y] {
                 let mut faces = Faces::default();
                 faces.face(
@@ -1632,7 +1615,7 @@ mod tests {
                 );
                 let t = Vec4::from_array(faces.tangents[0]).truncate();
                 assert!((t.length() - 1.0).abs() < 1e-6 && t.dot(n).abs() < 1e-6);
-                assert!(t.dot(length).abs() > 0.999, "yaw {yaw}: {t} along {length}");
+                assert!(t.dot(along).abs() > 0.999, "yaw {yaw}: {t} along {along}");
             }
         }
     }
@@ -1728,7 +1711,7 @@ mod tests {
         ];
         let mut asset = ConstructionAsset {
             id: "opening_fixture".into(),
-            format: schema::FORMAT,
+            format: schema::Revision,
             foundation_y_m: 0.0,
             materials: vec!["Brick".into()],
             attachments: vec!["mortared".into()],
@@ -1754,6 +1737,7 @@ mod tests {
                 material: 0,
                 surface_frame: SurfaceFrame::Upright,
                 hull: hull.clone(),
+                run: [1.0, 0.0],
                 chunks: [index as u32, index as u32 + 1],
             });
             asset.chunks.push(schema::Chunk {
@@ -1920,6 +1904,24 @@ mod tests {
         packs.iter().map(|pack| pack[1]).collect()
     }
 
+    /// The shipped house with its brick, material 0, swapped for green spruce grown upright
+    /// (fixture data): a breakable substance the view draws bare, bearing by a grain its walls then
+    /// declare. Its chunked walls draw bare however its timber is cut.
+    fn bare_house() -> std::sync::Arc<ConstructionKind> {
+        let spruce = |text: String| {
+            material_renamed(&text, "Brick", "GreenNorwaySpruce").replace(
+                "material: 0, surface_frame: Upright",
+                "material: 0, surface_frame: Grain((0.0, 1.0, 0.0))",
+            )
+        };
+        let kind = shipped_house_with(spruce).expect("a bare wall is admitted");
+        assert_eq!(
+            kind.asset.materials[0], "GreenNorwaySpruce",
+            "premise: the house's brick is material 0"
+        );
+        std::sync::Arc::new(kind)
+    }
+
     /// The first element of `kind` its layout splits into two chunks or more and its visual draws
     /// bare, so each drawn vertex lies on its chunk's hull ([`relief`] moves a break's), and its
     /// chunks.
@@ -1929,7 +1931,7 @@ mod tests {
             .find(|(e, chunks)| {
                 chunks.len() >= 2 && ElementLook::of(&kind.asset, *e).relief.is_none()
             })
-            .expect("the shipped house has a chunked element drawn bare")
+            .expect("the bare house has a chunked element drawn bare")
     }
 
     /// The shader's tags name authored solids, irrespective of the renderer's vertex topology.
@@ -2007,7 +2009,7 @@ mod tests {
     /// chunk; a tag on a whole element reads a header that is not its own.
     #[test]
     fn a_swapped_chunk_s_faces_carry_its_index_and_nothing_else_carries_one() {
-        let kind = shipped_house();
+        let kind = bare_house();
         let layout = &kind.layout;
         let (e, chunks) = chunked_element(&kind);
         let mut shape = Shape::intact(layout);
@@ -2052,7 +2054,7 @@ mod tests {
     /// directly rather than cut by law.
     #[test]
     fn the_hole_table_carries_each_standing_chunk_s_holes_and_hull() {
-        let kind = shipped_house();
+        let kind = bare_house();
         let (asset, layout) = (&kind.asset, &kind.layout);
         let (e, chunks) = chunked_element(&kind);
         let (c, dust) = (chunks.start, chunks.start + 1);
@@ -2166,7 +2168,7 @@ mod tests {
         let mut world = World::new();
         shared_look(&mut world);
         world.insert_resource(CurrentWorld(None));
-        let kind = shipped_house();
+        let kind = bare_house();
         let (_, chunks) = chunked_element(&kind);
         let old = world
             .spawn((
@@ -2234,7 +2236,7 @@ mod tests {
     /// fixture data.
     #[test]
     fn a_construction_with_a_hole_wears_its_own_masked_material_until_the_hole_goes() {
-        let kind = shipped_house();
+        let kind = bare_house();
         let mut world = World::new();
         let shared = shared_look(&mut world);
         let (e, chunks) = chunked_element(&kind);
@@ -2304,7 +2306,7 @@ mod tests {
     /// fates and the hole are ASSUMED fixture state, set directly rather than reached by law.
     #[test]
     fn a_fallen_piece_wears_its_chunks_holes() {
-        let kind = shipped_house();
+        let kind = bare_house();
         let (asset, layout) = (&kind.asset, &kind.layout);
         let mut world = World::new();
         let shared = shared_look(&mut world);
@@ -2456,7 +2458,7 @@ mod tests {
     /// law.
     #[test]
     fn a_fallen_chunk_stays_on_its_construction_until_its_piece_shows() {
-        let kind = shipped_house();
+        let kind = bare_house();
         let mut app = App::new();
         shared_look(app.world_mut());
         app.init_resource::<Record>()
@@ -2528,7 +2530,7 @@ mod tests {
     }
 
     fn split_handover(offset: u32) {
-        let kind = shipped_house();
+        let kind = bare_house();
         let (_, range) = chunked_element(&kind);
         let chunks: Vec<_> = range.take(2).map(|c| c as u16).collect();
         assert_eq!(chunks.len(), 2);

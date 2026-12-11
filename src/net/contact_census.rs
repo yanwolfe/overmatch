@@ -33,8 +33,8 @@ use crate::tank::Tank;
 use crate::track::contact::soft_run::SoftRun;
 
 /// Resolution: a pair whose normal impulse over the step is at most this does no work. DERIVED:
-/// the weight of 3.3 g over a 32 Hz tick, two orders under the lightest chunk of the shipped house
-/// bake (0.74 kg, MEASURED).
+/// the weight of 3.3 g over a 32 Hz tick, three orders under the lightest chunk any shipped
+/// construction bakes (3.9 kg, MEASURED: the bakes' least `mass_kg`).
 const SEAM_IMPULSE_NS: f32 = 1.0e-3;
 /// Resolution: the separation bands the study asked for, metres.
 const SEAM_NEAR_M: f32 = 2.0e-3;

@@ -28,13 +28,18 @@
 //!
 //! Every slope is the spec's pitch as a ratio (rise over run, a Pythagorean pair's hypotenuse taken
 //! by square root), so no angle and no trigonometry enters the bake.
+//!
+//! Every element runs the way it is laid: a wall's elements along the wall, a plate, board or
+//! ridge segment along the ridge, a rafter down its slope in plan. Each part's cut is a
+//! [`spec::BuildingCut`].
 
 use glam::{DVec2, DVec3};
 use overmatch::construction::schema::SurfaceFrame;
 
-use super::fracture::{Pattern, Planar};
 use super::geom::{Frame, Prism};
-use super::spec::{self, Construction, House, Opening, Part, PartCut, Piece, RoofFrame};
+use super::spec::{
+    self, BuildingCut, Construction, House, Opening, Part, PartCut, Piece, RoofFrame,
+};
 
 /// The rectangle `[u0, u1] × [y0, y1]`, counter-clockwise.
 fn rectangle(u0: f64, u1: f64, y0: f64, y1: f64) -> Vec<DVec2> {
@@ -56,23 +61,22 @@ struct Wall<'a> {
     gable: bool,
 }
 
-/// One element of `part`, its planar cut running through the prism's depth.
-fn piece(part: &Part, (name, label, component): (String, &str, String), prism: &Prism) -> Piece {
+/// One element of `part`, laid along `run`, its planar cut running through the prism's depth.
+fn piece(
+    part: &Part<BuildingCut>,
+    (name, label, component): (String, &str, String),
+    prism: &Prism,
+    run: DVec3,
+) -> Piece {
     Piece {
         name,
         part: label.to_owned(),
         component,
         material: part.material.clone(),
         surface_frame: part.surface_frame,
+        run: DVec2::new(run.x, run.z),
         solid: prism.solid(),
-        pattern: match &part.cut {
-            PartCut::Whole => Pattern::Whole,
-            PartCut::Planar(rule) => Pattern::Planar(Planar {
-                depth: prism.frame.w(),
-                rule: rule.clone(),
-            }),
-            PartCut::Cells(cells) => Pattern::Cells(cells.clone()),
-        },
+        pattern: PartCut::from(&part.cut).pattern(prism.frame.w()),
     }
 }
 
@@ -205,7 +209,7 @@ pub fn construction(house: &House) -> Result<Construction, String> {
             "wall_plate",
             format!("{name}/plate"),
         );
-        pieces.push(piece(&house.parts.plates, names, &prism));
+        pieces.push(piece(&house.parts.plates, names, &prism, prism.frame.w()));
     }
     // The boards' underside lies the rafters' depth above the roof's underside.
     let lift = house.roof_frame.as_ref().map_or(0.0, |f| f.rafter_depth_m);
@@ -257,7 +261,7 @@ pub fn construction(house: &House) -> Result<Construction, String> {
             };
             let board = format!("{name}/board_{board}");
             let names = (board.clone(), "roof", board);
-            pieces.push(piece(&house.parts.roof, names, &prism));
+            pieces.push(piece(&house.parts.roof, names, &prism, plane.w()));
         }
     }
     spec::check_disjoint(&pieces)?;
@@ -295,7 +299,8 @@ fn framing(
             surface_frame: SurfaceFrame::Grain(length.as_vec3().to_array()),
             cut: f.cut.clone(),
         };
-        pieces.push(piece(&part, (name.clone(), label, name), &prism));
+        let run = length.with_y(0.0).normalize();
+        pieces.push(piece(&part, (name.clone(), label, name), &prism, run));
     };
     let mut pairs = Vec::new();
     for (k, &z) in walls.iter().enumerate() {
@@ -379,7 +384,7 @@ fn wall_elements(
             far: wall.depth.1,
         };
         let names = (name, part, wall.name.to_owned());
-        pieces.push(piece(&house.parts.walls, names, &prism));
+        pieces.push(piece(&house.parts.walls, names, &prism, wall.frame.u));
     };
     let mut push = |part: &str, index: usize, profile: Vec<DVec2>| {
         place(format!("{part}_{index}"), part, profile);

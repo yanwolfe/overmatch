@@ -273,9 +273,7 @@ impl Attachments {
                         })
                     }
                 },
-            }.map_err(|err| {
-                format!("anchor on chunk {}, attachment {name:?}: {err}; rebake a representable footprint", anchor.chunk)
-            })?;
+            }.map_err(|err| format!("anchor on chunk {}, attachment {name:?}: {err}", anchor.chunk))?;
             resolved.insert(component, bond);
             Ok(bond)
         }).collect()
@@ -511,6 +509,7 @@ mod tests {
             material: 0,
             surface_frame: SurfaceFrame::Upright,
             hull: cuboid([0.0, 2.0], [0.0, 2.0]),
+            run: [1.0, 0.0],
             chunks: [0, cuts.len() as u32],
         };
         let mut chunks = Vec::new();
@@ -540,7 +539,7 @@ mod tests {
         }
         ConstructionAsset {
             id: "fixture".into(),
-            format: FORMAT,
+            format: Revision,
             foundation_y_m: 0.0,
             materials: vec!["Brick".into()],
             attachments: vec!["fixture".into()],
@@ -740,17 +739,18 @@ mod tests {
         )
         .unwrap();
         let error = list.anchors(&footprint()).unwrap_err();
-        for part in ["anchor on chunk", "fixture", "converted tensile", "rebake"] {
+        for part in ["anchor on chunk", "fixture", "converted tensile", "must be"] {
             assert!(error.contains(part), "{error}");
         }
         // Fixture: finite authored areas whose sum and weighted centroid overflow in f32.
-        // The load refusal must keep the same anchor identity and repair as a bad hold.
+        // The load refusal must keep the same anchor identity and say what must change, as a bad
+        // hold does.
         let mut overflow = footprint();
         for anchor in &mut overflow.anchors {
             anchor.area_m2 = f32::MAX;
         }
         let error = list.anchors(&overflow).unwrap_err();
-        for part in ["anchor on chunk", "fixture", "centroid", "rebake"] {
+        for part in ["anchor on chunk", "fixture", "centroid", "must be"] {
             assert!(error.contains(part), "{error}");
         }
         let text = ron::ser::to_string(&footprint()).unwrap();

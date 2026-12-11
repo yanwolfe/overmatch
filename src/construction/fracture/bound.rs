@@ -11,7 +11,7 @@
 use bevy::math::DVec3;
 
 use super::bondsolve::{JointStrength, joint_normal, pair_friction};
-use super::{Block, Joint, Rows, Side, State, Structure};
+use super::{Block, Rows, State, Structure};
 
 /// A neighbour is behind a cell along a push when the push closes their joint more than it
 /// slides along it. DERIVED: cos 45°, where the two modes of one rigid translation are equal.
@@ -21,17 +21,6 @@ const BEHIND: f64 = std::f64::consts::FRAC_1_SQRT_2;
 /// through, since each side priced costs a plug and a boundary sum. The faces of one wall plane
 /// differ by rounding only, far inside it; the angle itself is not measured.
 const SAME_SIDE: f64 = 0.99;
-
-/// The chunk across `joint` from its side `c`; none across a ground joint.
-fn across(joint: &Joint, c: usize) -> Option<usize> {
-    if joint.a != c {
-        return Some(joint.a);
-    }
-    match joint.b {
-        Side::Chunk(b) => Some(b),
-        Side::Ground => None,
-    }
-}
 
 /// One joint as the chunk on one of its sides meets it.
 struct Face {
@@ -59,7 +48,7 @@ fn face(structure: &Structure, j: usize, c: usize) -> Face {
     let toward_a = joint_normal(structure, joint);
     Face {
         joint: j,
-        across: across(joint, c),
+        across: joint.across(c),
         toward: if joint.a == c { toward_a } else { -toward_a },
     }
 }

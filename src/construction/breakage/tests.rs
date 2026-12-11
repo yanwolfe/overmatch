@@ -490,17 +490,23 @@ fn freed_matter_of_any_size_stays_a_body_with_centroid_local_colliders() {
     }
 }
 
-/// A breakable element with at least three chunks, and its three chunks whose centroids lie
-/// nearest the element's centre, nearest first: the fixture's choice by class.
+/// The fixture's choice by class: a breakable element with at least three chunks level ground
+/// leaves clear, so a fixture may write their fates without parting a joint, and the three of them
+/// whose centroids lie nearest the element's centre, nearest first.
 fn fixture_chunks(kind: &ConstructionKind) -> (usize, [usize; 3]) {
     let layout = &kind.layout;
-    let e = (0..layout.elements.len())
-        .find(|&e| layout.chunks_of(e).len() >= 3)
-        .expect("the house has a breakable element of three chunks");
+    let clear = |e: usize| -> Vec<usize> {
+        (layout.chunks_of(e))
+            .filter(|&c| kind.structure.footing(c) == fracture::Footing::Clear)
+            .collect()
+    };
+    let (e, mut chunks) = (0..layout.elements.len())
+        .map(|e| (e, clear(e)))
+        .find(|(_, chunks)| chunks.len() >= 3)
+        .expect("the house has a breakable element with three chunks clear of the ground");
     let centre = layout.element_blocks[e].center();
     let centroid =
         |c: usize| Vec3::from_array(kind.asset.chunks[layout.chunks[c] as usize].centroid);
-    let mut chunks: Vec<usize> = layout.chunks_of(e).collect();
     chunks.sort_by(|&a, &b| {
         centroid(a)
             .distance(centre)
@@ -509,15 +515,19 @@ fn fixture_chunks(kind: &ConstructionKind) -> (usize, [usize; 3]) {
     (e, [chunks[0], chunks[1], chunks[2]])
 }
 
-/// Element `e`'s thickness axis: across its thinnest span ([`Block::thinnest`]).
+/// Element `e`'s outward thickness axis ([`schema::Element::outward`]).
 fn across(kind: &ConstructionKind, e: usize) -> Vec3 {
-    kind.layout.element_blocks[e].thinnest().0
+    let (lo, hi) = kind.bounds();
+    kind.asset.elements[e].outward((lo + hi) / 2.0)
 }
 
-/// A probe ray through chunk `c` across its element's thinnest span ([`Block::thinnest`]), from
-/// half a metre before its near face to `beyond` m past its far face.
+/// A probe ray through chunk `c` inward along its element's thickness axis ([`across`]), from
+/// half a metre outside its outer face to `beyond` m past its inner face.
 fn through(kind: &ConstructionKind, e: usize, c: usize, beyond: f32) -> (Vec3, Dir3, f32) {
-    let (w, near, far) = kind.layout.element_blocks[e].thinnest();
+    let w = -across(kind, e);
+    let along = || (kind.layout.element_blocks[e].points.iter()).map(|p| p.dot(w));
+    let near = along().fold(f32::INFINITY, f32::min);
+    let far = along().fold(f32::NEG_INFINITY, f32::max);
     let centroid = Vec3::from_array(kind.asset.chunks[kind.layout.chunks[c] as usize].centroid);
     let start = centroid + w * (near - 0.5 - centroid.dot(w));
     (start, Dir3::new(w).unwrap(), far - near + 0.5 + beyond)
@@ -536,9 +546,13 @@ fn a_chunk_gone_never_blocks_as_the_intact_element() {
     let (e, [dusted, fallen, standing]) = fixture_chunks(&kind);
     {
         let mut probe = app.world_mut().resource_mut::<MarchProbe>();
+        // Fixture: a probe disc 88 mm across.
         probe.radius = 0.044;
+        // Each ray stops its disc's radius short of the far face: past it, another element may
+        // abut this one.
+        let short = -probe.radius;
         probe.rays = [dusted, fallen, standing]
-            .map(|c| through(&kind, e, c, 0.3))
+            .map(|c| through(&kind, e, c, short))
             .to_vec();
     }
     app.update();
@@ -1285,7 +1299,9 @@ fn a_hole_holds_the_volume_its_load_crushed() {
     let crush = structure.chunks[c].material.crush;
     let metres = |p: [i16; 3]| Vec3::from_array(p.map(|v| f32::from(v) / 1000.0));
 
-    let line = line_through_chunk(&structure, across(&kind, e), c, 0.01);
+    // Fixture: a thousandth of the pool, whose cylinder about the 0.1 m chord is the narrower for
+    // any chunk under 1.7 m³ (DERIVED: under 9πL³/16 crushed).
+    let line = line_through_chunk(&structure, across(&kind, e), c, 0.001);
     let [(_, channel)] = holes_of(&kind, &[line], &[])[..] else {
         panic!("one channel");
     };
@@ -1293,8 +1309,8 @@ fn a_hole_holds_the_volume_its_load_crushed() {
     let length = metres(channel.from).distance(metres(channel.to));
     let crushed = line.3 / crush;
     assert!(
-        r < (0.75 * crushed / PI).cbrt(),
-        "the cylinder is the narrower"
+        (crushed / (PI * line.1.distance(line.2))).sqrt() < (0.75 * crushed / PI).cbrt(),
+        "fixture: the cylinder is the narrower"
     );
     // DERIVED bounds: the radius rounds by up to half a millimetre, each end by up to half a
     // millimetre per axis (the chord by up to √3 mm).
@@ -1498,12 +1514,13 @@ fn shielding_cube() -> Arc<ConstructionKind> {
             .flat_map(|x| [0.0, 0.2].map(|y| [-0.1, 0.1].map(|z| [x, y, z])))
             .flatten()
             .collect(),
+        run: [1.0, 0.0],
         chunks: [0, 1],
     };
     let volume = 0.2_f32.powi(3);
     let asset = ConstructionAsset {
         id: "shielding_fixture".to_owned(),
-        format: schema::FORMAT,
+        format: schema::Revision,
         foundation_y_m: 0.0,
         materials: vec!["Brick".to_owned()],
         attachments: vec!["mortared".to_owned()],
@@ -1908,7 +1925,8 @@ fn a_march_without_its_shell_is_a_bug() {
 
 /// DEGENERATE CHUNK HULLS ARE REFUSED BEFORE PLAY (the game's environment destruction model).
 /// Launch and collider reconciliation rely on solid baked hulls; four coplanar corners or a
-/// nonfinite corner must fail the load gate with the field and fix, rather than panic on contact.
+/// nonfinite corner must fail the load gate naming the field and what must change, rather than
+/// panic on contact.
 #[test]
 fn degenerate_chunk_hulls_are_refused_before_play() {
     let kind = shipped_house();
@@ -1935,7 +1953,7 @@ fn degenerate_chunk_hulls_are_refused_before_play() {
         asset.chunks[c].hull = hull;
         let error = Layout::of(&asset, &masonry, attachments).unwrap_err();
         assert!(
-            error.contains(&format!("chunks[{c}].hull")) && error.contains("rebake"),
+            error.contains(&format!("chunks[{c}].hull")) && error.contains("its hull must be"),
             "{error}"
         );
     }
@@ -1989,7 +2007,7 @@ fn collider_valid_hulls_with_collapsed_law_boundaries_are_refused_at_load() {
         let Err(error) = Layout::of(&asset, &masonry, Attachments::shipped_static()) else {
             panic!("collider admission must also certify the law boundary");
         };
-        for required in [field.as_str(), "law block", "rebake"] {
+        for required in [field.as_str(), "law block", "its hull must be"] {
             assert!(error.contains(required), "{error}");
         }
     }
@@ -4996,8 +5014,9 @@ fn staged_members_leave_from_the_back_and_the_rest_keep_their_order() {
 /// ([`fracture::Footing`]). A footed chunk holds by exactly one ground hold, its baked anchors or
 /// one seam foot on the ground; no closed joint joins it to the matter the soil holds; nothing is
 /// loose at spawn. The bound (`fracture::bound`) and the support solve rely on it. Fixtures: the
-/// shipped house on ground rising 0.25 m a metre along world x through its root, judged against
-/// the same plane stated analytically, and a rooted column the same ground crosses at its base.
+/// shipped house on ground rising 0.25 m a metre along world x, its root lifted off it until one
+/// chunk's lowest corner lies half the ground line under it, judged against the same plane stated
+/// analytically, and a rooted column the same ground crosses at its base.
 /// Mutants: the centroid rule (a chunk with its centroid under and a corner over buried); a seam
 /// foot beside an anchor; a joint under the cut left bearing; `ON_PLANE` as the ground line.
 #[test]
@@ -5010,8 +5029,20 @@ fn the_soil_holds_only_what_is_in_it() {
         RISE * world.x - world.y
     };
     let kind = shipped_house();
+    // Fixture: a root off the origin and turned 0.4 rad, so no wall lies square to the slope.
     let at = Vec3::new(3.0, 0.0, -2.0);
-    let pose = Isometry3d::new(at.with_y(RISE * at.x), Quat::from_rotation_y(0.4));
+    let lifted =
+        |lift: f32| Isometry3d::new(at.with_y(RISE * at.x + lift), Quat::from_rotation_y(0.4));
+    let lift = (kind.layout.blocks.iter())
+        .map(|block| {
+            let lowest = (block.points.iter())
+                .map(|&p| depth(lifted(0.0), p))
+                .fold(f32::NEG_INFINITY, f32::max);
+            lowest - line / 2.0
+        })
+        .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+        .expect("the house has chunks");
+    let pose = lifted(lift);
     let sited = Breakage::sited(kind.clone(), 0, Site::Terrain(&grid, pose));
     let (structure, state) = (&sited.live.structure, &sited.live.state);
     let (mut covered, mut shallow) = (0, 0);
