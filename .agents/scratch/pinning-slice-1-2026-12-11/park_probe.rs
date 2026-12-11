@@ -1,9 +1,14 @@
 //! Pinning slice 1's fixture 1, the parked piece (the game's track physics on loose building
 //! pieces, game state only), kept out of the tree. The tank rests on the flat card; its right
-//! run's middle station marks where the piece goes; the hull is raised clear, the pieces are laid,
-//! the scene settles with the hull held weightless, then a crane lowers its origin at a creep, its
-//! turn and sway free, until its support carries its weight over a step; the crane lets go and the
-//! tank parks for four seconds, kept awake throughout so loose and fixed read alike. Cases, three nudged placements each (0, +0.5 and -0.5 mm along world x and z):
+//! run's middle station marks where the piece goes; the hull is raised clear and the pieces are
+//! laid. A crane holds the hull up by a force at its centre of mass alone, never more than its
+//! weight and never down: a damped spring to a target height that holds while the scene settles,
+//! then sinks at a creep. Once the supports take the hull, the target sinks away from it and the
+//! crane's share of the weight falls to nothing, so the hull's own weight and suspension set every
+//! press. When its spring alone would hold nothing (the target a weight's stretch below the hull,
+//! so the supports carry the weight at rest), it lets go, and the tank parks for four seconds, kept awake
+//! throughout so loose and fixed read alike. Cases, three nudged placements each (0, +0.5 and
+//! -0.5 mm along world x and z):
 //! (a) house_1's lightest timber, the board, laid across the run and held by one end, as the carry
 //! probe lays it; (b) its half, quarter and eighth (same section and material, that share of its
 //! length and mass); (c) the board on two of house_1's lightest brick chunks; (d) the board of (a)
@@ -30,8 +35,10 @@ const NUDGES_MM: [f32; 3] = [0.0, 0.5, -0.5];
 /// FIXTURE: how far the hull is raised above its rest, past the tallest piece's top (m): clear of
 /// every piece by more than the run's droop travel (printed).
 const CLEAR_M: f32 = 0.30;
-/// FIXTURE: the lowering speed (m/s).
+/// FIXTURE: the crane target's sinking speed (m/s).
 const LOWER: f32 = 0.1;
+/// FIXTURE: the crane spring's frequency against the hull's mass (Hz), critically damped.
+const CRANE_HZ: f32 = 2.0;
 /// FIXTURE: ticks the held scene settles before the hull is lowered.
 const SETTLE_TICKS: usize = TICKS;
 /// FIXTURE: ticks parked after the crane lets go, 4 s.
@@ -50,6 +57,8 @@ enum Case {
     OnBricks,
     /// (d): the board of (a), static.
     Fixed,
+    /// (e): (c) all static, the stack's control.
+    StackFixed,
 }
 
 impl Case {
@@ -58,6 +67,7 @@ impl Case {
             Self::Length(name, _) => name,
             Self::OnBricks => "on bricks",
             Self::Fixed => "fixed",
+            Self::StackFixed => "bricks fixed",
         }
     }
 }
@@ -245,7 +255,7 @@ fn against_supports(world: &World, piece: Entity, tank: Entity) -> (f32, f32, f3
 
 /// Each of the tank's pairs with `piece` that touches: the tank collider's role, its deepest
 /// point's overlap (m) and the normal impulse its points applied over the step (N s).
-fn tank_rows(bed: &Bed, piece: Entity) -> Vec<(String, f32, f32)> {
+fn tank_rows(bed: &Bed, piece: Entity) -> Vec<(String, f32, f32, [f32; 3])> {
     let world = bed.app.world();
     (world.resource::<ContactGraph>().contact_pairs_with(piece))
         .filter(|pair| {
@@ -262,7 +272,25 @@ fn tank_rows(bed: &Bed, piece: Entity) -> Vec<(String, f32, f32)> {
                 .map(|p| p.penetration)
                 .fold(f32::NEG_INFINITY, f32::max);
             let impulse = points().map(|p| p.normal_impulse).sum();
-            (bed.role(collider), deepest, impulse)
+            // The deepest manifold's normal, from the tank into the piece.
+            let normal = (pair.manifolds.iter())
+                .max_by(|a, b| {
+                    let depth = |m: &ContactManifold| {
+                        m.points
+                            .iter()
+                            .map(|p| p.penetration)
+                            .fold(f32::NEG_INFINITY, f32::max)
+                    };
+                    depth(a).total_cmp(&depth(b))
+                })
+                .map_or(Vec3::ZERO, |m| {
+                    if pair.collider1 == piece {
+                        -m.normal
+                    } else {
+                        m.normal
+                    }
+                });
+            (bed.role(collider), deepest, impulse, normal.to_array())
         })
         .collect()
 }
@@ -291,51 +319,47 @@ fn run(case: Case, nudge_mm: f32) {
     let outboard = side.sign() * Vec3::X;
     let share = match case {
         Case::Length(_, share) => share,
-        Case::OnBricks | Case::Fixed => 1.0,
+        Case::OnBricks | Case::Fixed | Case::StackFixed => 1.0,
     };
     let (long, mass) = (board.long * share, board.mass * share);
     let size = Vec3::new(long, board.height, board.short);
     let mut pieces: Vec<(&'static str, Entity)> = Vec::new();
     let mut lift = 0.0;
-    if let Case::OnBricks = case {
+    let kind = match case {
+        Case::Fixed | Case::StackFixed => RigidBody::Static,
+        _ => RigidBody::Dynamic,
+    };
+    if let Case::OnBricks | Case::StackFixed = case {
         let masonry = (lightest.iter())
             .find(|l| l.material == "Brick")
             .expect("house_1 bakes brick");
         let block = Vec3::new(masonry.short, masonry.height, masonry.long);
         for (name, k) in [("brick 1", 0.5), ("brick 2", 1.5)] {
             let at = under + outboard * masonry.short * k + Vec3::Y * masonry.height / 2.0;
-            let brick = spawn(
-                &mut bed,
-                at,
-                block,
-                (masonry.mass, masonry.friction),
-                RigidBody::Dynamic,
-            );
+            let brick = spawn(&mut bed, at, block, (masonry.mass, masonry.friction), kind);
             pieces.push((name, brick));
         }
         lift = masonry.height + 0.001;
     }
-    let kind = match case {
-        Case::Fixed => RigidBody::Static,
-        _ => RigidBody::Dynamic,
-    };
     let centre = under + outboard * long / 2.0 + Vec3::Y * (lift + board.height / 2.0);
     let piece = spawn(&mut bed, centre, size, (mass, board.friction), kind);
     pieces.insert(0, ("board", piece));
     let top = lift + board.height;
-    // Raised clear, its pose otherwise kept, held weightless until the crane lets go.
+    // Raised clear, its pose otherwise kept, held by the crane until it lets go.
     let ground = rest.position - rest.rotation * Vec3::Y * bed.rest_y;
     bed.place(ground + Vec3::Y * (top + CLEAR_M), rest.rotation);
     let tank = bed.tank;
-    (bed.app.world_mut().entity_mut(tank)).insert((SleepingDisabled, GravityScale(0.0)));
+    (bed.app.world_mut().entity_mut(tank)).insert((SleepingDisabled, ConstantForce::default()));
     let gravity = bed.app.world().resource::<Gravity>().0.y;
-    let raised = bed.hull().position.y;
     let droop = {
         let geom = bed.geom();
         let params = shipped_spec().track.suspension.params();
         geom.side_droop_travel(side, &params).effective
     };
     let mass_hull = bed.mass();
+    let weight = -gravity * mass_hull;
+    let omega = std::f32::consts::TAU * CRANE_HZ;
+    let raised = bed.hull().position.y;
     let label = format!("{} {:+.1}", case.name(), nudge_mm);
     println!(
         "PARK-SETUP {}",
@@ -354,16 +378,20 @@ fn run(case: Case, nudge_mm: f32) {
             None if tick < SETTLE_TICKS => "settle",
             None => "lower",
         };
+        let (mut crane, mut slack) = (0.0, false);
         if released.is_none() {
-            let lowered = LOWER * DT * tick.saturating_sub(SETTLE_TICKS) as f32;
+            // The weight, plus the spring and damper toward the target, within [0, weight]: the
+            // crane only ever holds back part of the weight.
+            let sunk = LOWER * DT * tick.saturating_sub(SETTLE_TICKS) as f32;
+            let sinking = if phase == "settle" { 0.0 } else { -LOWER };
+            let hull = bed.hull();
+            let spring = omega * omega * (raised - sunk - hull.position.y);
+            let damper = 2.0 * omega * (sinking - hull.velocity.y);
+            crane = (weight + mass_hull * (spring + damper)).clamp(0.0, weight);
+            // The damper alone can zero the force for a step when a stop kicks the hull up.
+            slack = weight + mass_hull * spring <= 0.0;
             let mut hull = bed.app.world_mut().entity_mut(tank);
-            hull.get_mut::<Position>().expect("tank position").0.y = raised - lowered;
-            if phase == "settle" {
-                hull.get_mut::<LinearVelocity>().expect("tank velocity").0 = Vec3::ZERO;
-                hull.get_mut::<AngularVelocity>().expect("tank spin").0 = Vec3::ZERO;
-            } else {
-                hull.get_mut::<LinearVelocity>().expect("tank velocity").0.y = -LOWER;
-            }
+            hull.get_mut::<ConstantForce>().expect("the crane").0 = Vec3::Y * crane;
         }
         bed.tick(0.0, 0.0);
         let world = bed.app.world();
@@ -403,21 +431,21 @@ fn run(case: Case, nudge_mm: f32) {
             "PARK {}",
             json!({
                 "case": label, "t": tick, "phase": phase, "touch": touch,
-                "y": hull.position.y - rest.position.y, "vy": hull.velocity.y,
+                "y": hull.position.y - rest.position.y, "hx": hull.position.x - rest.position.x, "hz": hull.position.z - rest.position.z, "w": hull.angular.to_array(), "vy": hull.velocity.y,
                 "py": hull.velocity.y * mass_hull, "pitch": hull.pitch(), "roll": hull.roll(),
-                "belt": belt, "pieces": readings,
+                "belt": belt, "crane": crane, "pieces": readings,
             })
         );
         if touch && touched.is_none() {
             touched = Some(tick);
         }
-        // The crane lets go once the support's vertical impulse over a step carries the hull's
-        // weight, and gives the hull that step's gravity, which it held off.
-        if phase == "lower" && hull.velocity.y + LOWER >= -gravity * DT {
+        // The crane lets go once its spring holds nothing: the supports carry the weight.
+        if phase == "lower" && slack {
             released = Some(tick);
-            let mut hull = bed.app.world_mut().entity_mut(tank);
-            hull.remove::<GravityScale>();
-            hull.get_mut::<LinearVelocity>().expect("tank velocity").0.y += gravity * DT;
+            bed.app
+                .world_mut()
+                .entity_mut(tank)
+                .remove::<ConstantForce>();
             println!(
                 "PARK-RELEASE {}",
                 json!({"case": label, "t": tick, "touch": touched})
@@ -441,6 +469,7 @@ fn park_probe() {
         Case::Length("eighth", 0.125),
         Case::OnBricks,
         Case::Fixed,
+        Case::StackFixed,
     ];
     let jobs: Vec<(Case, f32)> = (cases.iter())
         .flat_map(|&case| NUDGES_MM.map(|nudge| (case, nudge)))
@@ -460,4 +489,373 @@ fn park_probe() {
         }
     });
     assert_eq!(failed.into_inner(), 0, "a run panicked: see PARK-FAILED");
+}
+
+/// FIXTURE: where the +0.0 run's chunk came to rest, lying (MEASURED, its step 133), for the
+/// control that lays it there static.
+const LANDED: Vec3 = Vec3::new(1.547, 0.1295, -3.964);
+/// FIXTURE: BUILD-B's creep (READ `soft_run_probe.rs` at `1a072368d`, `CREEP_THROTTLE`).
+const CREEP_THROTTLE: f32 = 0.3;
+/// FIXTURE: the gap between the belt loop's front-most face and the standing chunk (m).
+const AHEAD_M: f32 = 0.3;
+/// FIXTURE: ticks driven at the creep, 12 s, then parked for `PARK_TICKS`.
+const DRIVE_TICKS: usize = 12 * TICKS;
+
+/// Fixture 2, the chunk on end: house_1's lightest masonry chunk stood on its smallest face ahead
+/// of the right run, the tank driven onto it at the creep from rest on flat ground, then parked.
+/// One `CHUNK {json}` line per tick.
+fn chunk_run(nudge_mm: f32, fixed: bool) {
+    use crate::track::sim::TrackRise;
+    let house = crate::construction::tests::shipped_library()
+        .get("house_1")
+        .expect("a shipped construction")
+        .clone();
+    let lightest = Laid::lightest(&house);
+    let masonry = (lightest.iter())
+        .find(|l| l.material == "Brick")
+        .expect("house_1 bakes brick");
+    let side = Side::Right;
+    let mut bed = resting_on_flat();
+    let hull = bed.hull();
+    let links = &(bed.app.world().get::<TrackRise>(bed.tank))
+        .expect("a driving tank")
+        .0[side.index()];
+    // The loop's front-most face, body-local z (forward is body -z): the chunk stands clear of
+    // every station round the belt.
+    let front = (links.iter().flat_map(|link| link.face))
+        .map(|p| p.x)
+        .fold(f32::INFINITY, f32::min);
+    let mut spans = [masonry.height, masonry.short, masonry.long];
+    spans.sort_by(f32::total_cmp);
+    let [across, along, up] = spans;
+    let columns = bed.geom().grip_columns(side);
+    let x = (columns[0].0 + columns[2].0) / 2.0;
+    let at = hull.position + hull.rotation * Vec3::new(x, 0.0, front - AHEAD_M - along / 2.0);
+    let nudge = Vec3::new(nudge_mm, 0.0, nudge_mm) * 1e-3;
+    let chunk = if fixed {
+        // Lying as the loose chunk landed: its long side along the travel.
+        let size = Vec3::new(across, along, up);
+        let landed = LANDED + nudge;
+        spawn(
+            &mut bed,
+            landed,
+            size,
+            (masonry.mass, masonry.friction),
+            RigidBody::Static,
+        )
+    } else {
+        let centre = Vec3::new(at.x, up / 2.0, at.z) + nudge;
+        let size = Vec3::new(across, up, along);
+        spawn(
+            &mut bed,
+            centre,
+            size,
+            (masonry.mass, masonry.friction),
+            RigidBody::Dynamic,
+        )
+    };
+    let tank = bed.tank;
+    let label = format!("chunk{} {nudge_mm:+.1}", if fixed { " fixed" } else { "" });
+    println!(
+        "CHUNK-SETUP {}",
+        json!({"case": label, "size": [across, up, along], "mass": masonry.mass, "hull_mass": bed.mass()})
+    );
+    for tick in 0..SETTLE_TICKS + DRIVE_TICKS + PARK_TICKS {
+        let (phase, throttle) = match tick {
+            t if t < SETTLE_TICKS => ("settle", 0.0),
+            t if t < SETTLE_TICKS + DRIVE_TICKS => ("drive", CREEP_THROTTLE),
+            _ => ("parked", 0.0),
+        };
+        bed.tick(throttle, 0.0);
+        let world = bed.app.world();
+        let pins = world.resource::<Pins>();
+        let load = (pins.loaded.iter())
+            .find(|(body, _)| *body == chunk)
+            .map_or(0.0, |(_, force)| *force);
+        let v = world
+            .get::<LinearVelocity>(chunk)
+            .map_or(Vec3::ZERO, |v| v.0);
+        let pose = world.get::<Rotation>(chunk).expect("a piece's pose").0;
+        let centre = world.get::<Position>(chunk).expect("a piece's pose").0;
+        let (past, sink, rate) = against_supports(world, chunk, tank);
+        let belt = (world
+            .get::<TrackDrive>(tank)
+            .expect("a driving tank")
+            .sides
+            .iter())
+        .map(|s| s.speed.abs())
+        .fold(0.0_f32, f32::max);
+        let hull = bed.hull();
+        println!(
+            "CHUNK {}",
+            json!({
+                "case": label, "t": tick, "phase": phase, "belt": belt, "hull_v": hull.speed(),
+                "hv": hull.velocity.to_array(),
+                "pin": pins.is_pinned(chunk), "freed": pins.freed.contains(&chunk), "load": load,
+                "v": v.length(), "at": centre.to_array(),
+                "tilt": (pose * Vec3::Y).dot(Vec3::Y).clamp(-1.0, 1.0).acos().to_degrees(),
+                "past": past, "sink": sink, "rate": rate, "tank": tank_rows(&bed, chunk),
+            })
+        );
+    }
+}
+
+#[test]
+#[ignore = "fixture 2 of pinning slice 1, run once on demand"]
+fn chunk_probe() {
+    std::thread::scope(|scope| {
+        for nudge in NUDGES_MM {
+            for fixed in [false, true] {
+                scope.spawn(move || chunk_run(nudge, fixed));
+            }
+        }
+    });
+}
+
+/// FIXTURE: BUILD-B's heap probe's bounds (READ `soft_run_probe.rs` at `1a072368d`): the straight
+/// drive's and the pivot's (s), the approach's and the rest's (s), the rest speed (m/s), and how long
+/// a stopped tank may take to sleep (s).
+const STRAIGHT_S: usize = 25;
+const PIVOT_S: usize = 8;
+const APPROACH_S: usize = 10;
+const REST_S: usize = 15;
+const REST_M_S: f32 = 0.05;
+const SLEEP_BOUND_S: usize = 15;
+
+/// BUILD-B's nudge of seed `seed`: none for seed 0, else sideways and along each within half a
+/// millimetre, spread by the golden-ratio sequences (READ `soft_run_probe.rs`, `nudge`).
+fn heap_nudge(seed: u32) -> Vec3 {
+    let spread = |step: f64| ((f64::from(seed) * step).fract() - 0.5) as f32 * 1e-3;
+    match seed {
+        0 => Vec3::ZERO,
+        _ => Vec3::new(spread(0.618_034), 0.0, spread(0.754_878)),
+    }
+}
+
+fn parked(bed: &Bed) -> bool {
+    (bed.app
+        .world()
+        .get::<crate::track::sim::TankTransmission>(bed.tank))
+    .expect("a tank carries its transmission")
+    .0
+    .park
+}
+
+/// Fixture 3, BUILD-B's heap probe on the pinning tree: house_1 felled to its heap, the tank
+/// driven through it (`straight`) or onto its middle, parked, rested and pivoted (`pivot`), then
+/// braked to park and left until it sleeps. One `HEAP {json}` line per tick: the hull's speed and
+/// rise over its start, the fastest piece (speed, verdict, the tank colliders it touches), the
+/// verdict census, awake pieces, and the pin's stage time, wall and CPU (µs).
+fn heap_run(pivot: bool, seed: u32) {
+    use super::rubble_climb::{APPROACH_M, Case as Climb, Heap, Mode, live_pieces, settle};
+    use crate::cost::stages::{Stage, Stages};
+    let shift = heap_nudge(seed);
+    let label = format!("{}-{seed}", if pivot { "pivot" } else { "straight" });
+    let (mut bed, site) = settle(&Climb {
+        label: label.clone(),
+        heap: Heap::House,
+        throttle: 1.0,
+        offset: shift.x,
+        approach_m: APPROACH_M + shift.z,
+        mode: Mode::Through,
+    });
+    let stages = Stages::default();
+    bed.app.insert_resource(stages.clone());
+    let pieces = live_pieces(&mut bed);
+    let start_y = bed.hull().position.y;
+    let mut tick = 0;
+    let mut before = bed.hull().velocity;
+    let mut step = |bed: &mut Bed, throttle: f32, steer: f32, phase: &str| {
+        bed.tick(throttle, steer);
+        // A step whose hull speed changes by more than 3 m/s lists every piece row of the tank.
+        let now = bed.hull().velocity;
+        if (now - before).length() > 3.0 {
+            let world = bed.app.world();
+            let pins = world.resource::<Pins>();
+            let rows: Vec<Value> = (pieces.iter())
+                .filter(|&&p| world.get::<Position>(p).is_some())
+                .filter_map(|&p| {
+                    let rows = tank_rows(bed, p);
+                    (!rows.is_empty()).then(|| {
+                        json!({"piece": p.to_bits(), "pin": pins.is_pinned(p),
+                            "freed": pins.freed.contains(&p), "rows": rows})
+                    })
+                })
+                .collect();
+            // The sampled support's force on the hull (normal load plus traction), by what it
+            // reads: terrain, fixed matter, a pinned piece, anything else; and its largest load.
+            let mut support = [Vec3::ZERO; 4];
+            let mut largest: f32 = 0.0;
+            for c in (world
+                .get::<TrackContacts>(bed.tank)
+                .expect("a driving tank")
+                .0
+                .iter())
+            .flatten()
+            {
+                let kind = match c.collider {
+                    None => 0,
+                    Some(collider) => {
+                        let body = world
+                            .get::<ColliderOf>(collider)
+                            .map_or(collider, |of| of.body);
+                        if pins.is_pinned(body) {
+                            2
+                        } else if world.get::<RigidBody>(body).is_some_and(|b| b.is_static()) {
+                            1
+                        } else {
+                            3
+                        }
+                    }
+                };
+                support[kind] += c.normal * c.load + c.traction;
+                largest = largest.max(c.load);
+            }
+            // The solver's force on the hull, by the tank collider's role.
+            let mut solver: std::collections::BTreeMap<String, Vec3> = Default::default();
+            for (point, force) in bed.solver_points() {
+                let (collider, force) = if point.other == bed.tank {
+                    (point.other_collider, force)
+                } else if point.reference == bed.tank {
+                    (point.reference_collider, -force)
+                } else {
+                    continue;
+                };
+                *solver.entry(bed.role(collider)).or_default() += force;
+            }
+            let solver: std::collections::BTreeMap<String, [f32; 3]> =
+                solver.into_iter().map(|(k, v)| (k, v.to_array())).collect();
+            // The eight largest solver points on the hull: role, the other body (pinned or not),
+            // normal into the hull, force (N).
+            let mut points: Vec<(f32, Value)> = (bed.solver_points().into_iter())
+                .filter_map(|(point, force)| {
+                    let (collider, other, normal, force) = if point.other == bed.tank {
+                        (point.other_collider, point.reference, point.normal, force)
+                    } else if point.reference == bed.tank {
+                        (point.reference_collider, point.other, -point.normal, -force)
+                    } else {
+                        return None;
+                    };
+                    let line = json!([
+                        bed.role(collider),
+                        other.to_bits(),
+                        pins.is_pinned(other),
+                        normal.to_array(),
+                        force.to_array(),
+                        point.closing_speed
+                    ]);
+                    Some((force.length(), line))
+                })
+                .collect();
+            points.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let points: Vec<Value> = points.into_iter().take(8).map(|(_, line)| line).collect();
+            println!(
+                "HEAP-KICK {}",
+                json!({"case": label, "t": tick, "dv": (now - before).to_array(), "rows": rows,
+                    "support": support.map(|f| f.to_array()), "largest": largest, "solver": solver,
+                    "points": points})
+            );
+        }
+        before = now;
+        let pin_us = stages.take_us()[Stage::Pin as usize];
+        let pin_cpu_us = stages.take_cpu_us().values[Stage::Pin as usize];
+        let world = bed.app.world();
+        let pins = world.resource::<Pins>();
+        let live = || (pieces.iter()).filter(|&&p| world.get::<Position>(p).is_some());
+        let (fastest, fast) = live()
+            .map(|&p| {
+                (
+                    p,
+                    world.get::<LinearVelocity>(p).map_or(0.0, |v| v.0.length()),
+                )
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("the heap keeps pieces");
+        let awake = live()
+            .filter(|&&p| world.get::<Sleeping>(p).is_none())
+            .count();
+        let roles: Vec<String> = (tank_rows(bed, fastest).into_iter())
+            .filter(|row| row.1 > 0.0)
+            .map(|row| row.0)
+            .collect();
+        let hull = bed.hull();
+        println!(
+            "HEAP {}",
+            json!({
+                "case": label, "t": tick, "phase": phase, "hull_v": hull.velocity.length(),
+                "rise": hull.position.y - start_y, "fast": fast, "fast_pin": pins.is_pinned(fastest),
+                "fast_freed": pins.freed.contains(&fastest), "fast_tank": roles,
+                "pinned": live().filter(|&&p| pins.is_pinned(p)).count(), "freed": pins.freed.len(), "awake": awake,
+                "tank_asleep": world.get::<Sleeping>(bed.tank).is_some(),
+                "pin_us": pin_us, "pin_cpu_us": pin_cpu_us,
+            })
+        );
+        tick += 1;
+    };
+    if pivot {
+        let middle = (site.near + site.far) / 2.0;
+        let mut k = 0;
+        while bed.hull().position.z > middle && k < APPROACH_S * TICKS {
+            step(&mut bed, 1.0, 0.0, "approach");
+            k += 1;
+        }
+        k = 0;
+        while !parked(&bed) && k < APPROACH_S * TICKS {
+            step(&mut bed, -1.0, 0.0, "approach");
+            k += 1;
+        }
+        let (mut rested, mut k) = (0, 0);
+        while rested < TICKS && k < REST_S * TICKS {
+            step(&mut bed, 0.0, 0.0, "rest");
+            rested = if bed.hull().speed().abs() < REST_M_S {
+                rested + 1
+            } else {
+                0
+            };
+            k += 1;
+        }
+        for _ in 0..PIVOT_S * TICKS {
+            step(&mut bed, 0.0, 1.0, "drive");
+        }
+    } else {
+        // The belts' rear point, behind the hull origin along +z.
+        let rear = (Side::ALL.iter())
+            .flat_map(|&side| bed.geom().rest.get(side).iter())
+            .map(|&(c, r)| c.x + r)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let mut k = 0;
+        while bed.hull().position.z + rear > site.far && k < STRAIGHT_S * TICKS {
+            step(&mut bed, 1.0, 0.0, "drive");
+            k += 1;
+        }
+    }
+    let mut k = 0;
+    while !parked(&bed) && k < APPROACH_S * TICKS {
+        step(&mut bed, -1.0, 0.0, "stop");
+        k += 1;
+    }
+    for _ in 0..SLEEP_BOUND_S * TICKS {
+        step(&mut bed, 0.0, 0.0, "stop");
+        if bed.app.world().get::<Sleeping>(bed.tank).is_some() {
+            break;
+        }
+    }
+}
+
+#[test]
+#[ignore = "fixture 3 of pinning slice 1, run once on demand"]
+fn heap_probe() {
+    let jobs: Vec<(bool, u32)> = (0..3_u32)
+        .flat_map(|seed| [false, true].map(|pivot| (pivot, seed)))
+        .collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                while let Some(&(pivot, seed)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    heap_run(pivot, seed);
+                }
+            });
+        }
+    });
 }
