@@ -180,6 +180,9 @@ vertical speed under 0.12. Each one rattles at the rear end, less than K1's:
 - About 0.36 m of a 6.1 to 6.6 m piece lies under the run.
 - *At rest.* With no pivot yet, the piece bounces:
   - the board's vertical speed changes sign every one to three steps, up to 1.25 m/s, at 24 kN;
+    - That 1.25 m/s is the spawn's first step: the probe lays the board under a run already
+      pressing. Read from tick 8, the stock board at rest still bounces at 0.99 to 1.26 m/s
+      (MEASURED, `track-contact-experiments-2026-12-11.md`), so the bullet stands.
   - the rafter's reaches 0.83 m/s at 29 kN.
 - *In the pivot.* The law rises to 51 and 59 kN, at 217 kN/m. The bounce becomes a four-step
   cycle, and the piece's touching ground manifolds cycle from 14 to 17 down to 2 or 3: its outboard
