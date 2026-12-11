@@ -1,0 +1,9 @@
+house_1 1 Along +0.0     mid: speed 0.309 |vy| 0.200 k 215-325 | end: speed 0.427 |vy| 0.350
+house_1 1 Across +0.0    mid: speed 2.772 |vy| 2.753 k 108-217 | end: speed 3.666 |vy| 3.593
+hall_1 0 Across +0.0     mid: speed 0.207 |vy| 0.112 k 108-325 | end: speed 1.411 |vy| 1.364
+hall_1 0 Across -0.5     mid: speed 0.187 |vy| 0.115 k 108-325 | end: speed 1.478 |vy| 1.426
+hall_1 1 Across +0.0     mid: speed 1.602 |vy| 1.579 k 108-217 | end: speed 1.042 |vy| 0.539
+house_1 0 Across +0.0    mid: speed 0.183 |vy| 0.032 k 108-217 | end: speed 0.387 |vy| 0.332
+house_1 0 Along +0.0     mid: speed 0.221 |vy| 0.093 k 216-325 | end: speed 0.274 |vy| 0.067
+house_1 0 Across +0.5    mid: speed 0.181 |vy| 0.065 k 108-217 | end: speed 0.395 |vy| 0.339
+hall_1 0 Along +0.0      mid: speed 0.212 |vy| 0.082 k 216-217 | end: speed 0.462 |vy| 0.272

@@ -1,0 +1,16 @@
+diff --git a/src/headless_test/track_scorecard.rs b/src/headless_test/track_scorecard.rs
+index 803041f43..b0d3534a3 100644
+--- a/src/headless_test/track_scorecard.rs
++++ b/src/headless_test/track_scorecard.rs
+@@ -30,6 +30,11 @@ mod heap;
+ mod rubble_climb;
+ mod swept_ccd_probe;
+ mod turn_probe;
++// The landing report's probes (`.agents/scratch/track-slice-2-landing-2026-12-11/`), never landed.
++#[cfg(feature = "dev_ui")]
++mod bp_probe;
++mod carry_probe;
++mod park_probe;
+ 
+ use super::*;
+ use avian3d::prelude::*;

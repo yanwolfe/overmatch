@@ -1,0 +1,9 @@
+house_1 1 Along +0.0     rest  46.4- 47.1 kN mean  46.6 | pivot 128-255  46.4- 48.1 mean  47.1
+house_1 1 Across +0.0    rest  24.0- 24.5 kN mean  24.4 | pivot 128-255  23.9- 51.1 mean  39.6
+hall_1 0 Across +0.0     rest  30.9- 32.6 kN mean  31.3 | pivot 128-255  30.1- 89.8 mean  70.0
+hall_1 0 Across -0.5     rest  30.9- 32.6 kN mean  31.3 | pivot 128-255  53.9- 87.7 mean  67.5
+hall_1 1 Across +0.0     rest  29.0- 29.6 kN mean  29.2 | pivot 128-255  28.6- 58.5 mean  47.7
+house_1 0 Across +0.0    rest  45.6- 90.6 kN mean  79.8 | pivot 128-255  74.5- 79.6 mean  77.7
+house_1 0 Along +0.0     rest  83.8- 91.5 kN mean  85.7 | pivot 128-255  73.4- 79.6 mean  77.9
+house_1 0 Across +0.5    rest  43.7- 86.2 kN mean  77.1 | pivot 128-255  74.2- 79.9 mean  77.8
+hall_1 0 Along +0.0      rest  62.2- 65.2 kN mean  63.0 | pivot 128-255  54.8- 61.3 mean  58.1

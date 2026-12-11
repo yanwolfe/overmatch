@@ -1,0 +1,9 @@
+house_1 1 Along +0.0     rest max 0.007@23 | window max 0.309@310 vy-share 0.60 z -1.87 | whole max 0.427@337 vy-share 0.82 z -2.08 | last run tick 447 | non-Ground run manifolds 0
+house_1 1 Across +0.0    rest max 1.253@2 | window max 2.772@195 vy-share 0.99 z -1.50 | whole max 3.666@323 vy-share 0.98 z -2.92 | last run tick 362 | non-Ground run manifolds 0
+hall_1 0 Across +0.0     rest max 0.017@3 | window max 0.498@318 vy-share 0.98 z -2.04 | whole max 1.411@324 vy-share 0.97 z -2.09 | last run tick 366 | non-Ground run manifolds 0
+hall_1 0 Across -0.5     rest max 0.017@3 | window max 0.728@319 vy-share 0.98 z -2.05 | whole max 1.478@328 vy-share 0.96 z -2.13 | last run tick 369 | non-Ground run manifolds 0
+hall_1 1 Across +0.0     rest max 0.830@49 | window max 1.602@208 vy-share 0.99 z -1.44 | whole max 1.602@208 vy-share 0.99 z -1.44 | last run tick 353 | non-Ground run manifolds 0
+house_1 0 Across +0.0    rest max 0.039@4 | window max 0.183@279 vy-share 0.02 z -1.69 | whole max 0.387@321 vy-share 0.86 z -2.03 | last run tick 389 | non-Ground run manifolds 0
+house_1 0 Along +0.0     rest max 0.058@0 | window max 0.224@315 vy-share 0.02 z -1.95 | whole max 0.274@336 vy-share 0.03 z -2.11 | last run tick 433 | non-Ground run manifolds 0
+house_1 0 Across +0.5    rest max 0.043@6 | window max 0.395@319 vy-share 0.86 z -2.02 | whole max 0.395@319 vy-share 0.86 z -2.02 | last run tick 387 | non-Ground run manifolds 0
+hall_1 0 Along +0.0      rest max 0.017@2 | window max 0.216@319 vy-share 0.01 z -1.95 | whole max 0.462@393 vy-share 0.14 z -2.55 | last run tick 428 | non-Ground run manifolds 0
