@@ -1,0 +1,157 @@
+diff --git a/src/track/contact.rs b/src/track/contact.rs
+index 3de87c478..4ea6613e6 100644
+--- a/src/track/contact.rs
++++ b/src/track/contact.rs
+@@ -45,6 +45,7 @@
+ //! `.agents/scratch/track-contact-build-design-2026-12-04.md`.
+ 
+ pub(crate) mod bump_stop;
++pub(crate) mod carried;
+ pub(crate) mod envelope;
+ pub mod forces;
+ pub(crate) mod rubble;
+@@ -1240,6 +1241,11 @@ where
+                 stop_contacts::prepare_belt_surfaces
+                     .in_set(SolverSystems::PreSubstep)
+                     .before(crate::contact_transfer::PrepareReading),
++                // Rows with no law, disjoint from `apply_laws`'; before it, so the rows
++                // reaction_bound's `locate` reads after `apply_laws` are final.
++                carried::carry_rows
++                    .after(SolverSystems::PrepareContactConstraints)
++                    .before(crate::avian_ext::compliance::apply_laws),
+             ),
+         );
+ }
+diff --git a/src/track/contact/carried.rs b/src/track/contact/carried.rs
+new file mode 100644
+index 000000000..621d6309a
+--- /dev/null
++++ b/src/track/contact/carried.rs
+@@ -0,0 +1,127 @@
++//! EXPERIMENT ARM, never landed: audit B's clause (a), a support row referenced to the mass it
++//! carries (the game's track physics on loose building pieces, game state only).
++//!
++//! Avian states a contact row's spring and damper per unit of the row's effective mass `m_eff` at
++//! its frequency and damping ratio. A support row here states them per unit of
++//! `M = m_eff + L_g / g`: with Avian's `a₂ = ωh(2ζ + ωh)`, read back from the row as prepared
++//! (`mass_scale / impulse_scale`), and `q = M / m_eff`, the row takes
++//! `mass_scale = q·a₂ / (1 + q·a₂)` and `impulse_scale = 1 / (1 + q·a₂)`, its bias unchanged.
++//!
++//! - `L_g`, the law load of a touching group: over every touching run manifold that has a law this
++//!   step and bears on a piece of the group, the sum over its points of
++//!   `stiffness · (penetration + rest)` where that is positive, at the penetrations the narrow phase
++//!   and the faces' hook left. That is each point's spring at the step's start, without damping.
++//! - A touching group: the loose pieces a run bears on, and the loose pieces joined to them by
++//!   touching pairs, never through a body that is not a loose piece.
++//! - A support row: a prepared contact constraint with no law whose two bodies are pieces of one
++//!   group, or a piece of a group and fixed matter (no body, or a static one).
++
++use avian3d::dynamics::solver::constraint_graph::ConstraintGraph;
++use avian3d::prelude::*;
++use bevy::platform::collections::HashMap;
++use bevy::prelude::*;
++
++use super::soft_run::SoftRun;
++use crate::avian_ext::compliance::Laws;
++use crate::debris::DebrisPiece;
++
++#[expect(
++    clippy::too_many_arguments,
++    reason = "experiment arm: the step's laws, constraints, contacts, runs, pieces and gravity"
++)]
++pub(crate) fn carry_rows(
++    laws: Res<Laws>,
++    mut constraints: ResMut<ConstraintGraph>,
++    graph: Res<ContactGraph>,
++    runs: Query<Entity, With<SoftRun>>,
++    pieces: Query<&RigidBodyColliders, With<DebrisPiece>>,
++    bodies: Query<&RigidBody>,
++    gravity: Res<Gravity>,
++) {
++    let mut load: HashMap<Entity, f32> = HashMap::default();
++    for run in &runs {
++        for pair in graph.contact_pairs_with(run) {
++            if !pair.is_touching() {
++                continue;
++            }
++            let piece = if pair.collider1 == run {
++                pair.body2
++            } else {
++                pair.body1
++            }
++            .expect("a run meets loose pieces alone, each a body");
++            for (index, manifold) in pair.manifolds.iter().enumerate() {
++                if let Some(law) = laws.get(pair.contact_id, index) {
++                    *load.entry(piece).or_default() += (manifold.points.iter())
++                        .map(|p| law.stiffness * (p.penetration + law.rest).max(0.0))
++                        .sum::<f32>();
++                }
++            }
++        }
++    }
++    if load.is_empty() {
++        return;
++    }
++    let mut seeds: Vec<Entity> = load.keys().copied().collect();
++    seeds.sort_unstable();
++    let mut group_of: HashMap<Entity, usize> = HashMap::default();
++    let mut carried: Vec<f32> = Vec::new();
++    for seed in seeds {
++        if group_of.contains_key(&seed) {
++            continue;
++        }
++        let group = carried.len();
++        carried.push(0.0);
++        group_of.insert(seed, group);
++        let mut open = vec![seed];
++        while let Some(body) = open.pop() {
++            carried[group] += load.get(&body).copied().unwrap_or(0.0);
++            let colliders = pieces.get(body).expect("a group holds loose pieces alone");
++            for collider in colliders {
++                for pair in graph.contact_pairs_with(collider) {
++                    if !pair.is_touching() {
++                        continue;
++                    }
++                    for other in [pair.body1, pair.body2].into_iter().flatten() {
++                        if other != body && pieces.contains(other) && !group_of.contains_key(&other)
++                        {
++                            group_of.insert(other, group);
++                            open.push(other);
++                        }
++                    }
++                }
++            }
++        }
++    }
++    let g = gravity.0.length();
++    let fixed = |body: Option<Entity>| {
++        body.is_none_or(|body| bodies.get(body).is_ok_and(|rb| rb.is_static()))
++    };
++    for constraint in (constraints.colors.iter_mut()).flat_map(|c| &mut c.contact_constraints) {
++        if laws
++            .get(constraint.contact_id, constraint.manifold_index)
++            .is_some()
++        {
++            continue; // A run row: its law, not a support row.
++        }
++        let (_, pair) = graph
++            .get_by_id(constraint.contact_id)
++            .expect("a prepared constraint's pair is in the contact graph");
++        let side = |body: Option<Entity>| body.and_then(|body| group_of.get(&body).copied());
++        let group = match (side(pair.body1), side(pair.body2)) {
++            (Some(a), Some(b)) if a == b => a,
++            (Some(a), None) if fixed(pair.body2) => a,
++            (None, Some(b)) if fixed(pair.body1) => b,
++            _ => continue,
++        };
++        let extra = carried[group] / g;
++        for point in &mut constraint.points {
++            let part = &mut point.normal_part;
++            let m = part.effective_mass;
++            assert!(m > 0.0, "a support row moves a piece, so it sees a mass");
++            let qa2 = (m + extra) / m * (part.softness.mass_scale / part.softness.impulse_scale);
++            part.softness.mass_scale = qa2 / (1.0 + qa2);
++            part.softness.impulse_scale = 1.0 / (1.0 + qa2);
++        }
++    }
++}

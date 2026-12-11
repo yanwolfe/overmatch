@@ -1,0 +1,17 @@
+diff --git a/src/headless_test/track_scorecard.rs b/src/headless_test/track_scorecard.rs
+index 803041f43..f12a2ca6f 100644
+--- a/src/headless_test/track_scorecard.rs
++++ b/src/headless_test/track_scorecard.rs
+@@ -30,6 +30,12 @@ mod heap;
+ mod rubble_climb;
+ mod swept_ccd_probe;
+ mod turn_probe;
++// The experiments report's probes (`.agents/scratch/track-contact-experiments-2026-12-11/`), never landed.
++mod board_probe;
++#[cfg(feature = "dev_ui")]
++mod bp_probe;
++mod carry_probe;
++mod handoff_probe;
+ 
+ use super::*;
+ use avian3d::prelude::*;

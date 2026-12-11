@@ -1,0 +1,212 @@
+| Arm | Drive | Seed | Pieces | Frozen at start | Steps | Crossed | Candidates mean / p50 / p99 | Peak (tick) | Moved proxies at peak (pieces', bodies) | Thawed / woken at peak | Awake / frozen at peak |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| lane | creep | 0 | 63 | 63 | 791 | True | 104 / 79 / 426 | 1498 (139) | 112 (112, 56) | 56 / 0 | 56 / 7 |
+| lane | creep | 1 | 63 | 63 | 848 | True | 96 / 79 / 381 | 1498 (139) | 112 (112, 56) | 56 / 0 | 56 / 7 |
+| lane | creep | 2 | 63 | 63 | 822 | True | 97 / 76 / 383 | 1498 (139) | 112 (112, 56) | 56 / 0 | 56 / 7 |
+| lane | straight | 0 | 63 | 63 | 189 | True | 241 / 258 / 761 | 1550 (52) | 123 (112, 56) | 56 / 0 | 56 / 7 |
+| lane | straight | 1 | 63 | 63 | 189 | True | 246 / 270 / 697 | 1550 (52) | 123 (112, 56) | 56 / 0 | 56 / 7 |
+| lane | straight | 2 | 63 | 63 | 188 | True | 244 / 260 / 735 | 1550 (52) | 123 (112, 56) | 56 / 0 | 56 / 7 |
+
+== lane creep seed 0: top five steps
+    139 cand   1498 contacts   393 moved  112 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.51
+    229 cand    532 contacts   468 moved   21 (pieces   10 proxies,    5 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 1.08 hull_z -15.77
+    737 cand    484 contacts   436 moved   24 (pieces   13 proxies,    7 bodies) thawed    0 woken    0 awake   46 frozen    7 fastest 1.40 hull_z -25.79
+    223 cand    462 contacts   462 moved   20 (pieces    9 proxies,    5 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 0.59 hull_z -15.64
+    740 cand    452 contacts   436 moved   21 (pieces   10 proxies,    5 bodies) thawed    0 woken    0 awake   46 frozen    7 fastest 0.61 hull_z -25.96
+   around the peak:
+    136 cand     48 contacts     1 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.43
+    137 cand      0 contacts     1 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.45
+    138 cand     52 contacts     3 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.48
+    139 cand   1498 contacts   393 moved  112 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.51
+    140 cand     56 contacts   395 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.13 hull_z -13.53
+    141 cand      0 contacts   395 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.10 hull_z -13.56
+   3 steps thawed pieces; the five largest:
+    139 cand   1498 contacts   393 moved  112 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.51
+    157 cand      7 contacts   401 moved    2 (pieces    2 proxies,    1 bodies) thawed    1 woken    0 awake    1 frozen    8 fastest 0.03 hull_z -14.01
+    166 cand    118 contacts   411 moved   13 (pieces    2 proxies,    1 bodies) thawed    1 woken    0 awake   56 frozen    7 fastest 0.04 hull_z -14.28
+== lane creep seed 1: top five steps
+    139 cand   1498 contacts   393 moved  112 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.51
+    228 cand    479 contacts   463 moved   17 (pieces    7 proxies,    4 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 1.13 hull_z -15.70
+    798 cand    479 contacts   440 moved   19 (pieces    8 proxies,    4 bodies) thawed    0 woken    0 awake   51 frozen    7 fastest 1.74 hull_z -26.05
+    795 cand    452 contacts   439 moved   21 (pieces   10 proxies,    5 bodies) thawed    0 woken    0 awake   51 frozen    7 fastest 0.51 hull_z -25.87
+    231 cand    433 contacts   465 moved   16 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 0.91 hull_z -15.75
+   around the peak:
+    136 cand     48 contacts     1 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.43
+    137 cand      0 contacts     1 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.45
+    138 cand     52 contacts     3 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.48
+    139 cand   1498 contacts   393 moved  112 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.51
+    140 cand     56 contacts   395 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.13 hull_z -13.53
+    141 cand      0 contacts   395 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.10 hull_z -13.56
+   4 steps thawed pieces; the five largest:
+    139 cand   1498 contacts   393 moved  112 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.51
+    207 cand    291 contacts   464 moved   24 (pieces   14 proxies,    7 bodies) thawed    7 woken    0 awake   62 frozen    0 fastest 0.20 hull_z -15.29
+    157 cand      7 contacts   401 moved    2 (pieces    2 proxies,    1 bodies) thawed    1 woken    0 awake    1 frozen    8 fastest 0.03 hull_z -14.01
+    166 cand    118 contacts   411 moved   13 (pieces    2 proxies,    1 bodies) thawed    1 woken    0 awake   56 frozen    7 fastest 0.04 hull_z -14.28
+== lane creep seed 2: top five steps
+    139 cand   1498 contacts   393 moved  112 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.51
+    228 cand    496 contacts   465 moved   19 (pieces    8 proxies,    4 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 0.98 hull_z -15.75
+    222 cand    471 contacts   458 moved   21 (pieces   10 proxies,    5 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 0.61 hull_z -15.63
+    225 cand    445 contacts   461 moved   17 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 0.79 hull_z -15.69
+    240 cand    421 contacts   466 moved   17 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   53 frozen    7 fastest 1.78 hull_z -15.99
+   around the peak:
+    136 cand     48 contacts     1 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.43
+    137 cand      0 contacts     1 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.45
+    138 cand     52 contacts     3 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.48
+    139 cand   1498 contacts   393 moved  112 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.51
+    140 cand     56 contacts   395 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.13 hull_z -13.53
+    141 cand      0 contacts   395 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.10 hull_z -13.56
+   3 steps thawed pieces; the five largest:
+    139 cand   1498 contacts   393 moved  112 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.51
+    157 cand      7 contacts   401 moved    2 (pieces    2 proxies,    1 bodies) thawed    1 woken    0 awake    1 frozen    8 fastest 0.03 hull_z -14.01
+    166 cand    118 contacts   411 moved   13 (pieces    2 proxies,    1 bodies) thawed    1 woken    0 awake   56 frozen    7 fastest 0.04 hull_z -14.28
+== lane straight seed 0: top five steps
+     52 cand   1550 contacts   393 moved  123 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.50
+     82 cand    761 contacts   491 moved   33 (pieces   22 proxies,   11 bodies) thawed    0 woken    0 awake   62 frozen    0 fastest 3.61 hull_z -16.30
+     80 cand    725 contacts   490 moved   31 (pieces   20 proxies,   10 bodies) thawed    0 woken    0 awake   62 frozen    0 fastest 2.39 hull_z -16.09
+     79 cand    720 contacts   488 moved   42 (pieces   31 proxies,   16 bodies) thawed    7 woken    0 awake   62 frozen    0 fastest 2.02 hull_z -15.99
+     85 cand    712 contacts   480 moved   31 (pieces   20 proxies,   10 bodies) thawed    0 woken    0 awake   62 frozen    0 fastest 3.13 hull_z -16.60
+   around the peak:
+     49 cand     46 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.32
+     50 cand     46 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.38
+     51 cand     48 contacts     1 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.44
+     52 cand   1550 contacts   393 moved  123 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.50
+     53 cand     60 contacts   396 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.13 hull_z -13.57
+     54 cand     66 contacts   397 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.10 hull_z -13.64
+   2 steps thawed pieces; the five largest:
+     52 cand   1550 contacts   393 moved  123 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.50
+     79 cand    720 contacts   488 moved   42 (pieces   31 proxies,   16 bodies) thawed    7 woken    0 awake   62 frozen    0 fastest 2.02 hull_z -15.99
+== lane straight seed 1: top five steps
+     52 cand   1550 contacts   393 moved  123 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.50
+     80 cand    697 contacts   459 moved   29 (pieces   18 proxies,    9 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 2.15 hull_z -16.09
+     84 cand    656 contacts   458 moved   27 (pieces   16 proxies,    8 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 1.64 hull_z -16.50
+     79 cand    649 contacts   463 moved   27 (pieces   16 proxies,    8 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 2.05 hull_z -15.99
+     82 cand    626 contacts   458 moved   25 (pieces   14 proxies,    7 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 2.22 hull_z -16.29
+   around the peak:
+     49 cand     46 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.32
+     50 cand     46 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.38
+     51 cand     48 contacts     1 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.44
+     52 cand   1550 contacts   393 moved  123 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.50
+     53 cand     60 contacts   396 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.13 hull_z -13.57
+     54 cand     63 contacts   396 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.10 hull_z -13.64
+   2 steps thawed pieces; the five largest:
+     52 cand   1550 contacts   393 moved  123 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.50
+    152 cand    408 contacts   464 moved   33 (pieces   22 proxies,   11 bodies) thawed    8 woken    0 awake   57 frozen    0 fastest 1.22 hull_z -23.77
+== lane straight seed 2: top five steps
+     52 cand   1550 contacts   393 moved  123 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.50
+     83 cand    735 contacts   464 moved   31 (pieces   20 proxies,   10 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 1.40 hull_z -16.40
+     79 cand    643 contacts   465 moved   25 (pieces   14 proxies,    7 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 1.76 hull_z -15.99
+     81 cand    639 contacts   463 moved   25 (pieces   14 proxies,    7 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 1.46 hull_z -16.19
+     80 cand    634 contacts   468 moved   27 (pieces   16 proxies,    8 bodies) thawed    0 woken    0 awake   55 frozen    7 fastest 1.58 hull_z -16.09
+   around the peak:
+     49 cand     46 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.32
+     50 cand     46 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.38
+     51 cand     48 contacts     1 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.44
+     52 cand   1550 contacts   393 moved  123 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.50
+     53 cand     60 contacts   396 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.13 hull_z -13.57
+     54 cand     66 contacts   397 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   56 frozen    7 fastest 0.10 hull_z -13.64
+   1 steps thawed pieces; the five largest:
+     52 cand   1550 contacts   393 moved  123 (pieces  112 proxies,   56 bodies) thawed   56 woken    0 awake   56 frozen    7 fastest 0.11 hull_z -13.50
+
+| Arm | Drive | Seed | Pieces | Frozen at start | Steps | Crossed | Candidates mean / p50 / p99 | Peak (tick) | Moved proxies at peak (pieces', bodies) | Thawed / woken at peak | Awake / frozen at peak |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| main | creep | 0 | 63 | 63 | 620 | True | 93 / 30 / 349 | 1502 (145) | 126 (126, 63) | 63 / 0 | 63 / 0 |
+| main | creep | 1 | 63 | 63 | 663 | True | 91 / 91 / 287 | 1502 (145) | 126 (126, 63) | 63 / 0 | 63 / 0 |
+| main | creep | 2 | 63 | 63 | 647 | True | 91 / 50 / 318 | 1502 (145) | 126 (126, 63) | 63 / 0 | 63 / 0 |
+| main | straight | 0 | 63 | 63 | 184 | True | 185 / 210 / 437 | 1553 (55) | 137 (126, 63) | 63 / 0 | 63 / 0 |
+| main | straight | 1 | 63 | 63 | 184 | True | 191 / 230 / 434 | 1553 (55) | 137 (126, 63) | 63 / 0 | 63 / 0 |
+| main | straight | 2 | 63 | 63 | 184 | True | 190 / 222 / 419 | 1553 (55) | 137 (126, 63) | 63 / 0 | 63 / 0 |
+
+== main creep seed 0: top five steps
+    145 cand   1502 contacts   396 moved  126 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.73
+    556 cand    397 contacts   443 moved   17 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   47 frozen    5 fastest 0.55 hull_z -24.45
+    452 cand    379 contacts   480 moved   14 (pieces    4 proxies,    2 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 0.97 hull_z -20.17
+    446 cand    376 contacts   478 moved   16 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 1.04 hull_z -19.93
+    466 cand    371 contacts   476 moved   16 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 0.57 hull_z -20.69
+   around the peak:
+    142 cand     48 contacts     2 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.64
+    143 cand      0 contacts     2 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.67
+    144 cand     48 contacts     2 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.70
+    145 cand   1502 contacts   396 moved  126 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.73
+    146 cand     50 contacts   397 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.75
+    147 cand      0 contacts   397 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.78
+   2 steps thawed pieces; the five largest:
+    145 cand   1502 contacts   396 moved  126 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.73
+    163 cand    107 contacts   401 moved   18 (pieces   18 proxies,    9 bodies) thawed    6 woken    0 awake   53 frozen    3 fastest 0.13 hull_z -14.25
+== main creep seed 1: top five steps
+    145 cand   1502 contacts   396 moved  126 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.72
+    611 cand    318 contacts   435 moved   15 (pieces    4 proxies,    2 bodies) thawed    0 woken    0 awake   49 frozen    5 fastest 0.30 hull_z -25.49
+    612 cand    308 contacts   435 moved   15 (pieces    4 proxies,    2 bodies) thawed    0 woken    0 awake   49 frozen    5 fastest 0.22 hull_z -25.55
+    604 cand    296 contacts   437 moved   14 (pieces    3 proxies,    2 bodies) thawed    0 woken    0 awake   50 frozen    5 fastest 0.32 hull_z -25.10
+    617 cand    290 contacts   438 moved   13 (pieces    2 proxies,    1 bodies) thawed    0 woken    0 awake   49 frozen    5 fastest 0.24 hull_z -25.85
+   around the peak:
+    142 cand     48 contacts     2 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.64
+    143 cand      0 contacts     2 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.67
+    144 cand     48 contacts     2 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.70
+    145 cand   1502 contacts   396 moved  126 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.72
+    146 cand     50 contacts   397 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.75
+    147 cand      0 contacts   397 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.78
+   3 steps thawed pieces; the five largest:
+    145 cand   1502 contacts   396 moved  126 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.72
+    163 cand    107 contacts   401 moved   18 (pieces   18 proxies,    9 bodies) thawed    6 woken    0 awake   53 frozen    3 fastest 0.13 hull_z -14.25
+    564 cand    101 contacts   453 moved    7 (pieces    4 proxies,    2 bodies) thawed    2 woken    0 awake   51 frozen    3 fastest 0.34 hull_z -23.37
+== main creep seed 2: top five steps
+    145 cand   1502 contacts   396 moved  126 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.73
+    497 cand    378 contacts   473 moved   17 (pieces    9 proxies,    5 bodies) thawed    0 woken    0 awake   50 frozen    3 fastest 0.36 hull_z -21.37
+    590 cand    344 contacts   448 moved   15 (pieces    4 proxies,    2 bodies) thawed    0 woken    0 awake   52 frozen    3 fastest 0.19 hull_z -25.11
+    589 cand    340 contacts   449 moved   15 (pieces    4 proxies,    2 bodies) thawed    0 woken    0 awake   52 frozen    3 fastest 0.21 hull_z -25.05
+    465 cand    323 contacts   480 moved   14 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 0.96 hull_z -20.18
+   around the peak:
+    142 cand     48 contacts     2 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.64
+    143 cand      0 contacts     2 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.67
+    144 cand     48 contacts     2 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.70
+    145 cand   1502 contacts   396 moved  126 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.73
+    146 cand     50 contacts   397 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.75
+    147 cand      0 contacts   397 moved    0 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.78
+   2 steps thawed pieces; the five largest:
+    145 cand   1502 contacts   396 moved  126 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.73
+    163 cand    107 contacts   401 moved   18 (pieces   18 proxies,    9 bodies) thawed    6 woken    0 awake   53 frozen    3 fastest 0.13 hull_z -14.25
+== main straight seed 0: top five steps
+     55 cand   1553 contacts   397 moved  137 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.77
+    120 cand    437 contacts   475 moved   19 (pieces    8 proxies,    4 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 4.07 hull_z -20.13
+    119 cand    416 contacts   471 moved   19 (pieces    8 proxies,    4 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 2.81 hull_z -20.01
+    131 cand    414 contacts   473 moved   17 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   50 frozen    3 fastest 0.63 hull_z -21.46
+    124 cand    406 contacts   473 moved   19 (pieces    8 proxies,    4 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 2.67 hull_z -20.60
+   around the peak:
+     52 cand     42 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.56
+     53 cand     42 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.62
+     54 cand     48 contacts     2 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.69
+     55 cand   1553 contacts   397 moved  137 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.77
+     56 cand     57 contacts   398 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.84
+     57 cand     65 contacts   401 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.92
+   1 steps thawed pieces; the five largest:
+     55 cand   1553 contacts   397 moved  137 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.77
+== main straight seed 1: top five steps
+     55 cand   1553 contacts   397 moved  137 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.76
+    130 cand    434 contacts   475 moved   19 (pieces    8 proxies,    4 bodies) thawed    0 woken    0 awake   50 frozen    3 fastest 0.94 hull_z -21.32
+    118 cand    405 contacts   468 moved   19 (pieces    8 proxies,    4 bodies) thawed    0 woken    0 awake   55 frozen    3 fastest 2.83 hull_z -19.89
+    122 cand    404 contacts   479 moved   17 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   55 frozen    3 fastest 2.19 hull_z -20.35
+     89 cand    399 contacts   462 moved   17 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 1.01 hull_z -17.07
+   around the peak:
+     52 cand     42 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.56
+     53 cand     42 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.62
+     54 cand     48 contacts     2 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.69
+     55 cand   1553 contacts   397 moved  137 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.76
+     56 cand     57 contacts   398 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.84
+     57 cand     65 contacts   401 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.92
+   1 steps thawed pieces; the five largest:
+     55 cand   1553 contacts   397 moved  137 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.76
+== main straight seed 2: top five steps
+     55 cand   1553 contacts   397 moved  137 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.77
+    153 cand    419 contacts   443 moved   21 (pieces   10 proxies,    5 bodies) thawed    0 woken    4 awake   54 frozen    3 fastest 0.50 hull_z -24.32
+    110 cand    411 contacts   459 moved   17 (pieces    6 proxies,    3 bodies) thawed    0 woken    0 awake   49 frozen    3 fastest 1.01 hull_z -19.04
+    119 cand    408 contacts   473 moved   21 (pieces   10 proxies,    5 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 2.91 hull_z -19.98
+    118 cand    404 contacts   465 moved   19 (pieces    8 proxies,    4 bodies) thawed    0 woken    0 awake   51 frozen    3 fastest 2.80 hull_z -19.87
+   around the peak:
+     52 cand     42 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.56
+     53 cand     42 contacts     0 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.62
+     54 cand     48 contacts     2 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake    0 frozen   63 fastest 0.00 hull_z -13.69
+     55 cand   1553 contacts   397 moved  137 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.77
+     56 cand     57 contacts   398 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.84
+     57 cand     65 contacts   401 moved   11 (pieces    0 proxies,    0 bodies) thawed    0 woken    0 awake   63 frozen    0 fastest 0.13 hull_z -13.92
+   1 steps thawed pieces; the five largest:
+     55 cand   1553 contacts   397 moved  137 (pieces  126 proxies,   63 bodies) thawed   63 woken    0 awake   63 frozen    0 fastest 0.15 hull_z -13.77

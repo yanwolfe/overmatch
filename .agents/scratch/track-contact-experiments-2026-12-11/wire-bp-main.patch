@@ -1,0 +1,14 @@
+diff --git a/src/headless_test/track_scorecard.rs b/src/headless_test/track_scorecard.rs
+index c13d60708..eb234da83 100644
+--- a/src/headless_test/track_scorecard.rs
++++ b/src/headless_test/track_scorecard.rs
+@@ -30,6 +30,9 @@ mod heap;
+ mod rubble_climb;
+ mod swept_ccd_probe;
+ mod turn_probe;
++// The experiments report's broad-phase probe, never landed.
++#[cfg(feature = "dev_ui")]
++mod bp_probe;
+ 
+ use super::*;
+ use avian3d::prelude::*;
