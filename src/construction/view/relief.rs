@@ -567,8 +567,8 @@ pub(super) fn across(layout: &Layout) -> Result<Vec<Vec<Option<Vec<u16>>>>, Stri
                 .as_mut()
                 .ok_or_else(|| {
                     format!(
-                        "chunk {c}'s face holding joint {j} lies on its element's hull: a cell \
-                         there is thinner than {CRACK_FACE_TOLERANCE_M} m; re-bake it without"
+                        "chunk {c}'s face holding joint {j} lies on its element's hull: the cell \
+                         there must be thicker than {CRACK_FACE_TOLERANCE_M} m"
                     )
                 })?
                 .push(u16::try_from(other).expect("law chunks fit the wire's u16"));

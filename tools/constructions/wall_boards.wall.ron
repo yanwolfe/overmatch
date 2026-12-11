@@ -12,15 +12,14 @@
 // that holds timber to the ground side.
 //
 // Every member is whole, as a building's are (`BuildingCut::Whole`,
-// `tools/src/construction/spec.rs`): the wall is cut as a building is, in 18 timber pieces where a
-// cell of its own made 138, the lightest 11.0 kg where it was 0.22 kg (MEASURED, the bakes). It
-// stays a limit of the solver's carry law stated there, not a wall the solver carries, as the
-// track plan names its proving arms below the buildings' cell instruments
-// (`.agents/scratch/track-slice-2-landing-plan-2026-12-10.md`). DERIVED from the baked masses and
-// extents by the plan's ρ = L / (m_e ω² t), L 12.4 kN, ω² 91 kN/m per kg, m_e 0.15 to 0.22 of the
-// mass, t the least extent: a board lying flat (17.9 kg, 25 mm) at ρ 1.4 to 2.0, past the edge
-// where a station lets it go; a post (11.0 kg, 100 mm) at 0.56 to 0.83, astride the plan's
-// measured pass at 0.58 and fail at 0.76; the sill (44.8 kg, 100 mm) at 0.14 to 0.20.
+// `tools/src/construction/spec.rs`): 18 timber pieces, the lightest 11.0 kg (MEASURED, the bake).
+// The wall is a limit of the solver's carry law stated there, an instrument as the track plan
+// names its proving arms (`.agents/scratch/track-slice-2-landing-plan-2026-12-10.md`), not a wall
+// the solver carries. DERIVED from the baked masses and extents by the plan's ρ = L / (m_e ω² t),
+// L 12.4 kN, ω² 91 kN/m per kg, m_e 0.15 to 0.22 of the mass, t the least extent: a board lying
+// flat (17.9 kg, 25 mm) at ρ 1.4 to 2.0, past the edge where a station lets it go; a post (11.0
+// kg, 100 mm) at 0.56 to 0.83, astride the plan's measured pass at 0.58 and fail at 0.76; the sill
+// (44.8 kg, 100 mm) at 0.14 to 0.20.
 Wall(
     id: "wall_boards",
     foundation_y_m: -0.45,

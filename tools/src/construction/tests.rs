@@ -81,8 +81,10 @@ fn every_chunk_is_joined_to_the_ground_and_anchors_lie_on_the_foundation() {
         }
         for joint in &asset.joints {
             assert!(joint.area_m2 > 0.0, "{id}: joint {joint:?}");
-            let normal = glam::Vec3::from_array(joint.normal);
-            assert!((normal.length() - 1.0).abs() < 1e-5, "{joint:?}");
+            assert!(
+                schema::is_unit(glam::Vec3::from_array(joint.normal)),
+                "{id}: joint {joint:?}"
+            );
             let (a, b) = (
                 root(&mut parent, joint.a as usize),
                 root(&mut parent, joint.b as usize),
@@ -637,6 +639,8 @@ fn a_planar_cut_runs_through_the_depth_and_leaves_no_sliver() {
     );
     let cut = fracture::chunks(&piece, "fixture").unwrap();
     assert!(cut.len() > 1, "the fixture is cut");
+    // The bounds below are f64 rounding on the cut's arithmetic many times over, and far under
+    // the micrometre the writer keeps (`PLANE_M`).
     let volume: f64 = cut.iter().map(Polyhedron::volume).sum();
     assert!((volume - slab.volume()).abs() < 1e-9 * volume, "{volume}");
     let on_slab = |face: &Face| {
@@ -1064,7 +1068,7 @@ fn a_hull_that_collapses_in_f32_is_refused_before_it_is_written() {
     let spec = "tools/constructions/fixture.pieces.ron";
     let err = admitted(&asset, spec).unwrap_err();
     assert!(
-        err.contains(spec) && err.contains("chunks[0].hull") && err.contains("rebake"),
+        err.contains(spec) && err.contains("chunks[0].hull") && err.contains("its hull must be"),
         "{err}"
     );
 }
@@ -1103,7 +1107,9 @@ fn the_bake_entry_refuses_before_creating_output() {
         .expect("the game's load gate refuses the rounded hull")
         .to_string();
     assert!(
-        err.contains(&spec.path) && err.contains("chunks[0].hull") && err.contains("rebake"),
+        err.contains(&spec.path)
+            && err.contains("chunks[0].hull")
+            && err.contains("its hull must be"),
         "{err}"
     );
 }

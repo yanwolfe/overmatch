@@ -24,7 +24,7 @@
 //! construction's bounds through [`crate::world::SpawnObstacles`] instead ([`footprint`]).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use avian3d::prelude::{Collider, CollisionLayers, LayerMask, RigidBody};
@@ -47,6 +47,13 @@ use schema::ConstructionAsset;
 
 /// Directory under the asset root holding one folder per construction asset.
 const CONSTRUCTIONS_DIR: &str = "constructions";
+
+/// Asset `id`'s file under the asset `root`: `constructions/<id>/<id>.construction.ron`.
+fn construction_file(root: &Path, id: &str) -> PathBuf {
+    root.join(CONSTRUCTIONS_DIR)
+        .join(id)
+        .join(format!("{id}.construction.ron"))
+}
 
 /// Resolution: upright-vector tolerance for pure-yaw rounding, never a lean; anchored
 /// constructions stand on their foundation plane.
@@ -249,10 +256,7 @@ impl ConstructionLibrary {
         let attachments = Attachments::shipped_static();
         let mut library = Self::default();
         for id in ids {
-            let path = root
-                .join(CONSTRUCTIONS_DIR)
-                .join(id)
-                .join(format!("{id}.construction.ron"));
+            let path = construction_file(root, id);
             let text = std::fs::read_to_string(&path).unwrap_or_else(|err| {
                 panic!("construction: {} cannot be read: {err}", path.display())
             });
@@ -656,6 +660,11 @@ pub(crate) mod tests {
             .clone()
     }
 
+    /// The shipped house's file ([`shipped_house`]).
+    pub(crate) fn shipped_house_path() -> PathBuf {
+        construction_file(&shipped_assets(), "house_1")
+    }
+
     /// Every construction under `assets/constructions/`, resolved through the real loader once per
     /// test process.
     pub(crate) fn shipped_library() -> &'static ConstructionLibrary {
@@ -667,9 +676,7 @@ pub(crate) mod tests {
                 .map(|entry| entry.expect("a readable entry").path())
                 .filter_map(|dir| {
                     let id = dir.file_name()?.to_str()?.to_owned();
-                    dir.join(format!("{id}.construction.ron"))
-                        .is_file()
-                        .then_some(id)
+                    construction_file(&assets, &id).is_file().then_some(id)
                 })
                 .collect();
             assert!(!ids.is_empty(), "no shipped construction");
@@ -695,7 +702,7 @@ pub(crate) mod tests {
     pub(crate) fn shipped_house_with(
         edit: impl FnOnce(String) -> String,
     ) -> Result<ConstructionKind, String> {
-        let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");
+        let path = shipped_house_path();
         let text = std::fs::read_to_string(path).expect("the shipped house's file");
         ConstructionKind::resolve(
             "house_1",
@@ -774,6 +781,7 @@ pub(crate) mod tests {
             "premise: an element of the fixture house holds more than one chunk, so a collider per \
              chunk differs from one per element"
         );
+        // Fixture: any pose; no count, layer or substance below depends on it.
         let (mut world, root) = spawned(&kind, Transform::from_xyz(5.0, 2.0, -3.0));
         let mut seen = 0;
         let mut children = world.query::<(
@@ -921,7 +929,7 @@ pub(crate) mod tests {
     /// hold a rest in tension, let a wall's own seam fall open, or nail a roof down by nothing.
     #[test]
     fn a_construction_file_that_breaks_the_contract_is_refused() {
-        let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");
+        let path = shipped_house_path();
         let text = std::fs::read_to_string(&path).unwrap();
         let registry = SubstanceRegistry::shipped_static();
         let attachments = Attachments::shipped_static();
@@ -996,7 +1004,7 @@ pub(crate) mod tests {
     /// the fix.
     #[test]
     fn a_file_of_another_revision_is_refused_naming_the_fix() {
-        let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");
+        let path = shipped_house_path();
         let text = std::fs::read_to_string(&path).unwrap();
         let mut stale = text.replacen(&format!("format: {},", schema::FORMAT), "format: 8,", 1);
         while let Some(at) = stale.find(", run: (") {
@@ -1008,9 +1016,9 @@ pub(crate) mod tests {
             "a format 8 file"
         );
         let root = std::env::temp_dir().join(format!("overmatch-stale-{}", std::process::id()));
-        let dir = root.join(CONSTRUCTIONS_DIR).join("house_1");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("house_1.construction.ron"), &stale).unwrap();
+        let file = construction_file(&root, "house_1");
+        std::fs::create_dir_all(file.parent().expect("a construction's folder")).unwrap();
+        std::fs::write(&file, &stale).unwrap();
         let refused = std::panic::catch_unwind(|| ConstructionLibrary::load(&root, ["house_1"]));
         std::fs::remove_dir_all(&root).unwrap();
         let payload = refused.expect_err("a format 8 file is refused");
@@ -1030,7 +1038,7 @@ pub(crate) mod tests {
     /// house without its anchors. Mutant: the refusal removed (the house loads).
     #[test]
     fn a_chunk_no_joints_hold_to_the_ground_is_refused_before_play() {
-        let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");
+        let path = shipped_house_path();
         let mut asset =
             ConstructionAsset::from_ron(&std::fs::read_to_string(&path).unwrap()).unwrap();
         asset.anchors.clear();
@@ -1051,7 +1059,7 @@ pub(crate) mod tests {
     /// its element, chunk, joint or anchor.
     #[test]
     fn a_non_finite_or_malformed_geometric_fact_is_refused() {
-        let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");
+        let path = shipped_house_path();
         let text = std::fs::read_to_string(&path).unwrap();
         let asset = ConstructionAsset::from_ron(&text).unwrap();
         let refused = |edit: &dyn Fn(&mut ConstructionAsset), part: &str| {
@@ -1086,7 +1094,7 @@ pub(crate) mod tests {
     /// before play naming the element's field, never left to fail when its collider is built.
     #[test]
     fn an_element_hull_that_bounds_no_solid_is_refused_before_play() {
-        let path = shipped_assets().join("constructions/house_1/house_1.construction.ron");
+        let path = shipped_house_path();
         let mut asset =
             ConstructionAsset::from_ron(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let height = asset.elements[0].hull[0][1];

@@ -1925,7 +1925,8 @@ fn a_march_without_its_shell_is_a_bug() {
 
 /// DEGENERATE CHUNK HULLS ARE REFUSED BEFORE PLAY (the game's environment destruction model).
 /// Launch and collider reconciliation rely on solid baked hulls; four coplanar corners or a
-/// nonfinite corner must fail the load gate with the field and fix, rather than panic on contact.
+/// nonfinite corner must fail the load gate naming the field and what must change, rather than
+/// panic on contact.
 #[test]
 fn degenerate_chunk_hulls_are_refused_before_play() {
     let kind = shipped_house();
@@ -1952,7 +1953,7 @@ fn degenerate_chunk_hulls_are_refused_before_play() {
         asset.chunks[c].hull = hull;
         let error = Layout::of(&asset, &masonry, attachments).unwrap_err();
         assert!(
-            error.contains(&format!("chunks[{c}].hull")) && error.contains("rebake"),
+            error.contains(&format!("chunks[{c}].hull")) && error.contains("its hull must be"),
             "{error}"
         );
     }
@@ -2006,7 +2007,7 @@ fn collider_valid_hulls_with_collapsed_law_boundaries_are_refused_at_load() {
         let Err(error) = Layout::of(&asset, &masonry, Attachments::shipped_static()) else {
             panic!("collider admission must also certify the law boundary");
         };
-        for required in [field.as_str(), "law block", "rebake"] {
+        for required in [field.as_str(), "law block", "its hull must be"] {
             assert!(error.contains(required), "{error}");
         }
     }

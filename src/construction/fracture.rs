@@ -363,12 +363,13 @@ impl Joint {
 
     /// The chunk across it from its side `c`; none across a ground joint.
     pub(crate) fn across(&self, c: usize) -> Option<usize> {
-        if self.a != c {
-            return Some(self.a);
-        }
-        match self.b {
-            Side::Chunk(b) => Some(b),
-            Side::Ground => None,
+        match (self.a == c, self.b) {
+            (true, Side::Chunk(b)) => Some(b),
+            (true, Side::Ground) => None,
+            (false, Side::Chunk(b)) if b == c => Some(self.a),
+            (false, _) => panic!(
+                "chunk {c} is on neither side of joint {self:?}: a caller passes one of its sides"
+            ),
         }
     }
 }

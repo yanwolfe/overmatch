@@ -153,7 +153,8 @@ impl Element {
     }
 
     /// Its outward axis: level and square to its run, signed away from `middle`, a point the
-    /// construction stands around. A wall's face normal, whatever its hull's shape.
+    /// construction stands around. A wall's face normal, whatever its hull's shape. An element
+    /// centred on `middle` has no outward side and gets `run × Y`, its run turned a quarter.
     pub fn outward(&self, middle: Vec3) -> Vec3 {
         let axis = self.run().cross(Vec3::Y);
         let (lo, hi) = (self.points().into_iter())

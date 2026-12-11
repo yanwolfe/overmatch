@@ -434,7 +434,7 @@ impl Layout {
         let solid = |points: Vec<Vec3>, what: String| {
             Block::hull(points).ok_or_else(|| {
                 format!(
-                    "{what} cannot form a closed solid law block thicker than {} m across; rebake a finite, thicker or better-separated hull",
+                    "{what} cannot form a closed solid law block thicker than {} m across; its hull must be finite, thicker or better separated",
                     fracture::ON_PLANE
                 )
             })
@@ -527,7 +527,7 @@ impl Layout {
                 schema::substance_density(&asset.materials[usize::from(material)])? as f32;
             if !solid_collider(points, density) {
                 return Err(format!(
-                    "construction {:?}: {field} cannot form a convex collider of finite positive mass and invertible inertia at its material density; rebake a nondegenerate hull at representable authored dimensions",
+                    "construction {:?}: {field} cannot form a convex collider of finite positive mass and invertible inertia at its material density; its hull must be nondegenerate at representable authored dimensions",
                     asset.id
                 ));
             }

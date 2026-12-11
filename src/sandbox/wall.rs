@@ -199,13 +199,14 @@ impl Layout {
 }
 
 /// The wall's layout, read once from [`CONSTRUCTION`]. A construction the bake wrote and the build
-/// shipped: one that does not parse is a broken build.
+/// shipped: one this build refuses is a stale bake, and the refusal names the rebake.
 fn layout() -> &'static Layout {
     static LAYOUT: std::sync::LazyLock<Layout> = std::sync::LazyLock::new(|| {
-        let asset =
-            ConstructionAsset::from_ron(CONSTRUCTION).expect("the shipped construction parses");
-        let cut = baked::wall_cut(&asset, WALL, SUBSTANCE, brick(), PLACE)
-            .expect("the shipped construction has the wall");
+        let cut = ConstructionAsset::from_ron(CONSTRUCTION)
+            .and_then(|asset| baked::wall_cut(&asset, WALL, SUBSTANCE, brick(), PLACE))
+            .unwrap_or_else(|err| {
+                panic!("the wall's construction: {err}; rebake it (`bake-constructions`)")
+            });
         let (min, max) = cut.blocks.iter().fold(
             (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
             |(lo, hi), block| (lo.min(block.min), hi.max(block.max)),

@@ -214,7 +214,7 @@ pub struct PieceSpec {
 }
 
 /// How far a piece's run may lean along its planar cut's depth, as the cosine between them
-/// (Resolution: far above a decimal's f64 rounding, far below any visible skew of the cut).
+/// (Resolution, for the reason `fracture::UNIT` gives).
 pub(super) const SQUARE: f64 = 1.0e-9;
 
 impl ConstructionSpec {
@@ -248,10 +248,8 @@ impl ConstructionSpec {
                 return Err(format!("{what}.part: author a non-blank part name"));
             }
             check_frame(&what, piece.surface_frame)?;
-            // The run as the bake writes it, held to the game's load gate.
-            let written =
-                glam::Vec3::new(super::canon(piece.run.x), 0.0, super::canon(piece.run.y));
-            if !schema::is_unit(written) {
+            let [x, z] = super::written_run(piece.run);
+            if !schema::is_unit(glam::Vec3::new(x, 0.0, z)) {
                 return Err(format!(
                     "{what}.run {}: author a unit direction in plan, (x, z)",
                     piece.run
@@ -397,9 +395,10 @@ pub struct Part<Cut> {
 /// the wall-release build no piece passed kill line 1's speed, against one at 0.5 m (MEASURED,
 /// `.agents/scratch/wall-release-build-2026-12-10.md`, "Kill line 1 restated, and the coarse
 /// bakes"). That reason is derived for the shipped masonry alone: a new material or wall thickness
-/// must pass the carry check. And the server pays per piece: one ram on the village house
-/// (`house_1`) ran the server tick at 3.3 ms against 5.5 ms at 0.5 m, mean over the 6.3 s after
-/// impact (MEASURED, local, indicative, `.agents/scratch/coarse-chunks-look-2026-12-07.md`).
+/// must pass the carry check, the track slice 2 guard (#354, not yet on main). And the server pays
+/// per piece: one ram on the village house (`house_1`) ran the server tick at 3.3 ms against
+/// 5.5 ms at 0.5 m, mean over the 6.3 s after impact (MEASURED, local, indicative,
+/// `.agents/scratch/coarse-chunks-look-2026-12-07.md`).
 pub const BUILDING_PITCH_M: f64 = 0.8;
 const _: () = assert!(
     BUILDING_PITCH_M.is_finite() && BUILDING_PITCH_M > 0.0,
@@ -417,7 +416,8 @@ pub enum BuildingCut {
     /// lightest member the shipped buildings hold, `house_1`'s roof board (29.6 kg, MEASURED in its
     /// bake; 50 mm thick), sits on that range's edge (ρ 0.37 to 0.63 on fixed ground, past 1 on a
     /// loose piece; DERIVED there); a cut member is lighter, so further out. Derived for the shipped
-    /// timber sections: a new section must pass the carry check.
+    /// timber sections: a new section must pass the carry check, the track slice 2 guard (#354, not
+    /// yet on main).
     Whole,
     /// Cells through the element's depth at [`BUILDING_PITCH_M`], `keep_share` of their sites
     /// kept.

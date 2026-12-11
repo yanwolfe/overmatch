@@ -14,7 +14,7 @@
 
 use std::path::{Path, PathBuf};
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use overmatch::construction::schema::{self, ConstructionAsset};
 
 pub mod certify;
@@ -53,6 +53,12 @@ fn canon(value: f64) -> f32 {
 
 fn canon3(v: DVec3) -> [f32; 3] {
     [canon(v.x), canon(v.y), canon(v.z)]
+}
+
+/// A piece's `run` as the bake writes its element's ([`canon`]), which the spec's check holds to
+/// the game's load gate.
+fn written_run(run: DVec2) -> [f32; 2] {
+    [canon(run.x), canon(run.y)]
 }
 
 /// Bake `construction` (module doc), weighing each chunk by `density` (kg/m³) of its piece's
@@ -135,7 +141,7 @@ fn assemble(
             material,
             surface_frame: piece.surface_frame,
             hull: hull(&piece.solid),
-            run: [canon(piece.run.x), canon(piece.run.y)],
+            run: written_run(piece.run),
             chunks: [
                 first,
                 u32::try_from(solids.len()).expect("chunk count fits u32"),

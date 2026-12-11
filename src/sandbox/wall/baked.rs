@@ -125,7 +125,7 @@ pub(crate) fn wall_cut(
         if face_a.len() < 3 || face_b.len() < 3 || polygon.len() < 3 {
             return Err(format!(
                 "assets/constructions/{id}/{id}.construction.ron joints[{index}].centroid/normal: \
-                 no shared face reconstructs from chunks {} and {}; rebake the interface on both hulls",
+                 no shared face reconstructs from chunks {} and {}; the interface must lie on both hulls",
                 j.a,
                 j.b,
                 id = asset.id,
@@ -158,7 +158,7 @@ pub(crate) fn wall_cut(
         if polygon.len() < 3 {
             return Err(format!(
                 "assets/constructions/{id}/{id}.construction.ron anchors[{index}].centroid: \
-                 no foundation face reconstructs from chunk {}; rebake the anchor on its hull",
+                 no foundation face reconstructs from chunk {}; the anchor must lie on its hull",
                 anchor.chunk,
                 id = asset.id,
             ));
@@ -361,7 +361,7 @@ mod tests {
             assert!(
                 error.contains(&format!("{}/{}.construction.ron", asset.id, asset.id))
                     && error.contains("joints[0]")
-                    && error.contains("rebake"),
+                    && error.contains("must lie on both hulls"),
                 "{error}"
             );
         }
@@ -397,7 +397,7 @@ mod tests {
         assert!(
             error.contains(&format!("{}/{}.construction.ron", asset.id, asset.id))
                 && error.contains("anchors[0]")
-                && error.contains("rebake"),
+                && error.contains("must lie on its hull"),
             "{error}"
         );
     }

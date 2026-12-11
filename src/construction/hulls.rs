@@ -81,8 +81,8 @@ impl Hulls {
             let faces = super::breakage::joint_faces(block, joints).map_err(|j| {
                 format!(
                     "joint {j} lies on no face of chunk {c}, so freed the chunk would meet its \
-                     neighbour there with no contact gap: bake the construction again so each \
-                     joint between chunks lies on a face of both"
+                     neighbour there with no contact gap: each joint between chunks must lie on a \
+                     face of both"
                 )
             })?;
             let hull = super::breakage::contact_collider(block, &faces, chunk.centroid)
@@ -179,7 +179,9 @@ mod tests {
         let (blocks, structure) = slab_row(&[0.5, 0.5], Some((0, Vec3::new(0.25, 0.0, 0.0))));
         let refusal = Hulls::new(&blocks, &structure).unwrap_err();
         assert!(
-            refusal.contains("joint 0") && refusal.contains("chunk 0") && refusal.contains("bake"),
+            refusal.contains("joint 0")
+                && refusal.contains("chunk 0")
+                && refusal.contains("must lie on a face"),
             "{refusal}"
         );
         // Fixture: a sliver between jointed slabs, thinner than its two face setbacks.

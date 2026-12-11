@@ -42,17 +42,17 @@ the load gate; the view reads it (view-26 closed). `format` is a `Revision`, rea
 construction's bytes and no replicated type carries an element (READ): `PROTOCOL_REV` stays 110.
 
 ## Tests (fixture data; no count pinned)
-Breakage probes enter along `Element::outward`; the fold tests take the shipped construction cut
-finest (wall_brick_fine today), asserted finer than the house; the mesh check's turn bound is
-derived (view-27 closed); the map spawn test expects the joints under a site's cut cracked and
-separated. Ran once, green: fmt, CI clippy, the targeted tests and readers with the three tree
-guards (596), the tools package's (52, the shipped-bytes check among them), the server check.
+Breakage probes enter along `Element::outward`. The fold tests take the shipped construction cut
+finest (wall_brick_fine today), asserted finer than the house's mean cell, as the game crate
+cannot read the tools' pitch. The mesh check's turn bound is derived (view-27 closed); the map
+spawn test expects the joints under a site's cut cracked and separated. Ran once a round, green:
+fmt, CI clippy, the targeted tests and readers with the three tree guards (596, then 312), the
+tools package's (52, the shipped-bytes check among them), the server check.
 
 ## Smoke (MEASURED unless READ; one release run each on the owner's Mac, local and indicative)
-`run_ram.sh` of the coarse-chunks look into house_0026 (one server ERROR each, the known
-`ClearColor` extract); server tick over the house's 203 ticks and over the whole run.
+`run_ram.sh` (coarse-chunks look) into house_0026; one server ERROR each, the known `ClearColor`.
 
-| bake | fallen of 100 | house mean, p95 µs | run mean, p95 µs |
+| bake | fallen of 100 | server tick over the house: mean, p95 µs | over the run |
 |---|---|---|---|
 | prototype 0.8 m, before the wall release build (READ, `ram-table.txt`) | 74 | 3,265, 4,156 | |
 | the lane's first | 98 by 11.7 s, 99 by 16.8 s | 3,434, 3,936 | 1,782, 3,535 |

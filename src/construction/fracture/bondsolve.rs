@@ -136,7 +136,7 @@ impl Patch {
         }
         if face.len() < 3 {
             return Err(
-                "centroid/normal: no shared contact polygon; rebake the interface on both hulls"
+                "centroid/normal: no shared contact polygon; the interface must lie on both hulls"
                     .into(),
             );
         }
@@ -153,18 +153,18 @@ impl Patch {
             || (area - f64::from(joint.area)).abs() > perimeter * tolerance
         {
             return Err(format!(
-                "area: baked {} m², hull overlap {area} m²; rebake the interface",
+                "area: baked {} m², hull overlap {area} m²; the two must agree",
                 joint.area
             ));
         }
         if centre.distance(joint.centroid.as_dvec3()) > tolerance {
             return Err(format!(
-                "centroid: baked {:?}, hull overlap {centre}; rebake the interface",
+                "centroid: baked {:?}, hull overlap {centre}; the two must agree",
                 joint.centroid
             ));
         }
         Self::moments(face, normal, area, centre).ok_or_else(|| {
-            "area moments: degenerate contact polygon; rebake a nondegenerate interface".into()
+            "area moments: degenerate contact polygon; the interface must be nondegenerate".into()
         })
     }
 
