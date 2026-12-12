@@ -426,16 +426,27 @@ head joints is gone. The village house (`house_1`) bakes 100 chunks of 15.71 m³
 joints, 920 KB; the running-bond bake: 1,122 chunks, 3,177 joints, 763 KB). In the experiment that
 chose the cells, a rammed wall gave way sooner than the bond had: an observation, not a target.
 
-**A break is drawn rough; its collider stays the cell** (view only, `construction::view::relief`,
-`assets/materials/fracture.ron`). A face a departed neighbour opened, and the matter within a
-wavelength of its edges, moves, by one field of position (value noise, `amplitude_m` and
-`wavelength_m`, both `Taste`) scaled down to nothing a wavelength from the break and faded against
-its element's hull planes: faces sharing an edge draw one curve, a piece fits the hole it left, and
-the element's silhouette never moves. Every other face draws exactly as it did. The load gate
-(`view::refuse_folds`) proves every face of a relieved chunk, hull or cut, unfolded at every reach
-its breaks could give it, so no drawn outline folds. A bound on the field alone was rejected: a
-contraction keeps the continuous image of a face simple but not the chords the draw joins its
-points by, and a face a few millimetres wide folds under it. Displaced geometry was chosen over a shader that erodes the silhouette: it gives a real
+**A break is drawn broken; its collider stays the cell** (view only, `construction::view::relief`,
+`assets/materials/fracture.ron`). A face a departed neighbour opened, and the matter near its
+edges, moves, by one field of position scaled down to nothing at the field's reach from the break
+and faded against its element's hull planes: faces sharing an edge draw one curve, a piece fits the
+hole it left, and the element's silhouette never moves. Every other face draws exactly as it did.
+A visual's row picks the field's form. *Rough* (masonry) moves matter every way by value noise
+(`amplitude_m` and `wavelength_m`, both `Taste`), reaching a wavelength. *Torn* (timber, slice 2 of
+`.agents/scratch/timber-fracture-design-2026-12-11.md`) opens a break only at an end, a cut square
+to the grain, and moves matter along the grain alone, by up to `tear` (one `Taste`, 4) times the
+member's thickness, its hull's least width across the grain; across the grain the tear varies on a
+lattice one thickness wide, and along it the tear fades and varies over eight amplitudes
+(`Resolution`), which keeps any length along the grain over half itself (DERIVED). A lengthwise
+split, such as a trunk's shards, draws bare. The load gate (`view::refuse_folds`) proves every face
+of a relieved chunk, hull or cut, unfolded at every reach the breaks its form can draw could give
+it, a point none of them reaches staying put, so no drawn outline folds. A point apart from an edge
+across their largest shift stays clear of it: that certificate passes a torn face, all of whose
+points move along one direction, where the edge-line tests alone refused the fence at the shipped
+tear (MEASURED). A bound on the
+field alone was rejected: a contraction keeps the continuous image of a face simple but not the
+chords the draw joins its points by, and a face a few millimetres wide folds under it. Displaced
+geometry was chosen over a shader that erodes the silhouette: it gives a real
 outline, self-shadowing and shadows. Relief on every face of every swapped chunk was rejected: an
 intact house drew 16,804 triangles in 14.2 ms (MEASURED on the first experiment). A break face shows
 its substance's exposed colour, with mortar where the wall's bed, head and leaf joint planes cross
@@ -463,6 +474,18 @@ along its edges. A piece of several chunks draws fewer, its inner faces flat. No
 triangles are far inside a frame's budget, and the build cost falls on the frames pieces are
 born in: 76 µs a single-chunk piece (MEASURED), a few milliseconds when one element crumbles into
 single chunks at once.
+
+The torn form is held to 1.0 ms for a snapped board's frame, its section's cached rebuild and its
+piece: an eighth of a 120 fps frame, beside the brick's fresh section at 1.09 ms. MEASURED, `edit`
+profile, best of five, the wall_boards fence's board_6 with its middle chunk gone:
+
+| | square ends | torn ends |
+|---|---|---|
+| section, fresh | 264 tris, 0.12 ms | 536 tris, 0.29 ms |
+| section, cached rebuild | 0.008 ms | 0.18 ms |
+| piece | 12 tris, 0.002 ms | 284 tris, 0.18 ms |
+| snapped board's frame | 0.010 ms | 0.36 ms |
+| fold sweep at load: wall_boards, house_1, hall_1 | 1.5, 14.7, 75 ms | 41, 11.5, 80 ms |
 
 **A blast removes the fractured zone about what it crushes** (`fracture::fractured` states the
 law and its assumptions). The pulse loads on cells joined by intact seams of one material are one

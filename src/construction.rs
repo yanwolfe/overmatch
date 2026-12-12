@@ -79,6 +79,8 @@ pub(crate) struct ConstructionKind {
     /// What its view adds to the law geometry, view only: `<id>.dressing.ron`, read with the
     /// library ([`ConstructionLibrary::load`]); bare for a kind resolved from its text alone.
     pub(crate) dressing: view::Dressing,
+    /// How its view draws each element's breaks, view only.
+    pub(crate) relief: view::Reliefs,
     /// The kind's checked geometry with its joints' facts, as level ground holds it
     /// ([`breakage::footings`]).
     pub(crate) structure: Arc<fracture::bound::Built>,
@@ -154,11 +156,13 @@ impl ConstructionKind {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let layout = breakage::Layout::of(&asset, &law_materials, attachments)?;
+        let relief = view::Reliefs::of(&asset, &layout, registry)?;
         let (baked, structure, equilibrium) = Self::law_state(&layout, &asset)?;
         let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
         let kind = Self {
             hulls,
             dressing: view::Dressing::bare(&layout)?,
+            relief,
             asset,
             materials,
             friction,
@@ -168,12 +172,7 @@ impl ConstructionKind {
             structure,
             equilibrium,
         };
-        view::refuse_folds(&kind, |e| {
-            let name = &kind.asset.materials[usize::from(kind.asset.elements[e].material)];
-            registry.visual(name).ok_or_else(|| {
-                format!("substance {name:?} names no visual; author one in materials.ron")
-            })
-        })?;
+        view::refuse_folds(&kind)?;
         Ok(kind)
     }
 

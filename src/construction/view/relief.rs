@@ -1,22 +1,29 @@
 //! Break relief, view only (ADR-0014): an element whose visual has an entry in
 //! `assets/materials/fracture.ron` draws each chunk face a departed neighbour opened, and the
-//! matter within a wavelength of it, displaced by one bounded field, so a break reads rough while
-//! the collider stays the law hull. A face no break reaches draws its bare hull face.
+//! matter near it, displaced by one bounded field ([`Field`]), so a break reads broken while the
+//! collider stays the law hull. A face no break reaches draws its bare hull face.
 //!
+//! - **Forms.** A rough relief moves matter every way, on a lattice `wavelength_m` wide, fading over
+//!   a wavelength from a break. A torn one moves a grained element's matter along its grain alone,
+//!   and only at an end: an open face square to the grain ([`ON_PLANE_MIN_COS`]). Its size is its
+//!   member's thickness, its hull's least width across the grain: the tear varies across the grain
+//!   on a lattice one thickness wide, moves a point `tear` thicknesses at most, and fades and varies
+//!   along the grain over [`TORN_REACH`] times that.
 //! - **Breaks.** A chunk's face on none of its element's hull planes is a cut; it is open while a
 //!   chunk across it ([`across`]) is not drawn with it (gone, or on another piece). The edges of
-//!   the open faces one mesh draws of an element are its breaks ([`Breaks`]).
-//! - **One field.** A point moves by [`Relief::shift`] times its reach, one less its distance to
-//!   the nearest break over `wavelength_m`, at least zero: a function of its asset-frame position,
+//!   the open faces one mesh draws of an element, those its form draws, are its breaks ([`Breaks`]).
+//! - **One field.** A point moves by [`Field::shift`] times its reach, one less its distance to the
+//!   nearest break over the field's reach, at least zero: a function of its asset-frame position,
 //!   its element's hull and the mesh's breaks alone, so faces sharing an edge draw one curve and a
-//!   piece's open face, all of whose points lie on breaks, fits the hole it left. Within
-//!   `wavelength_m` of a hull plane the field fades its component along that plane's normal, so a
-//!   point on the hull stays on it and the element's silhouette never moves. No point moves farther
-//!   than `amplitude_m`. An edge a break reaches is cut every `edge_pitch_m` from its lexically
-//!   first end, so each face drawing it draws the same points.
+//!   piece's open face, all of whose points lie on breaks, fits the hole it left. Within the reach
+//!   of a hull plane the field fades its component along that plane's normal, so a point on the
+//!   hull stays on it and the element's silhouette never moves. No point moves farther than the
+//!   amplitude. An edge a break reaches is cut every pitch from its lexically first end, so each
+//!   face drawing it draws the same points; one along a torn relief's grain, whose points the tear
+//!   slides along it, draws its ends alone.
 //! - **Triangles.** A face with a moved point ear-clips its drawn outline seen along its normal,
 //!   which the load gate proves no break folds ([`refuse_folds`]). An open face takes the
-//!   field's normals ([`Relief::normal`]); another keeps its plane's.
+//!   field's normals ([`Field::normal`]); another keeps its plane's.
 //! - **Optics.** A cut face is core: its substance's exposed colour, with its visual's [`Units`]
 //!   drawn where the construction's joint planes cross it (`construction_surface.wesl` owns the
 //!   vertex contract), read at its asset-frame position so they move with a fallen piece.
@@ -35,13 +42,60 @@ const SHIPPED: &str = include_str!("../../../assets/materials/fracture.ron");
 /// A visual's break look (module doc), its entry in [`FILE`].
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Relief {
-    amplitude_m: Sourced<f32>,
-    wavelength_m: Sourced<f32>,
-    edge_pitch_m: Sourced<f32>,
-    /// The units a break face shows, `None` for matter laid in none.
-    units: Option<Units>,
+enum Relief {
+    Rough {
+        amplitude_m: Sourced<f32>,
+        wavelength_m: Sourced<f32>,
+        edge_pitch_m: Sourced<f32>,
+        /// The units a break face shows, `None` for matter laid in none.
+        units: Option<Units>,
+    },
+    Torn {
+        /// The farthest a point moves, in its member's thicknesses.
+        tear: Sourced<f32>,
+    },
 }
+
+/// Resolution: a torn relief fades over this many amplitudes from a break and from a hull plane,
+/// and its tear varies along the grain on a lattice as long. Along the grain it then stretches
+/// matter by at most 4/8: value noise changes by one a lattice step, two amplitudes, and the reach
+/// and the fade by one amplitude each (DERIVED). So no length along the grain is drawn under half
+/// itself, and every face along the grain draws unfolded however far it tears.
+const TORN_REACH: f32 = 8.0;
+
+/// Resolution: a torn relief's edges are cut every quarter of its member's thickness, the lattice
+/// its tear varies on across the grain: two samples to a half wavelength.
+const TORN_PITCH: f32 = 0.25;
+
+/// A relief as one element draws it (module doc): its visual's row resolved against the element at
+/// load ([`Reliefs`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Field {
+    /// Its visual, whose row a refusal names.
+    visual: &'static str,
+    form: Form,
+    /// The farthest a point moves, m.
+    amplitude_m: f32,
+    /// The lattice its noise varies on, every way or across the grain, m.
+    wavelength_m: f32,
+    /// How far from a break, and from a hull plane, it fades out, m; a torn relief's lattice along
+    /// its grain.
+    reach_m: f32,
+    /// How often an edge a break reaches is cut, m.
+    pitch_m: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Form {
+    /// Every way, at every open face.
+    Rough,
+    /// Along unit `grain` at an end, read across it on the unit axes `across`.
+    Torn { grain: Vec3, across: [Vec3; 2] },
+}
+
+/// Every row of [`FILE`], by visual.
+static RELIEFS: LazyLock<BTreeMap<String, Relief>> =
+    LazyLock::new(|| parse(SHIPPED).unwrap_or_else(|err| panic!("{err}")));
 
 /// The units a construction is laid in, as its break faces show them: a joint of `mortar_linear`
 /// colour and `joint_m` wide on each bed plane every `course_m` (one through `course_phase_m`
@@ -59,31 +113,67 @@ struct Units {
     stagger: Sourced<f32>,
 }
 
-/// The relief of `visual`, `None` for a visual drawn as its bare hull.
-pub(super) fn of(visual: &str) -> Option<&'static Relief> {
-    static RELIEFS: LazyLock<BTreeMap<String, Relief>> =
-        LazyLock::new(|| parse(SHIPPED).unwrap_or_else(|err| panic!("{err}")));
-    RELIEFS.get(visual)
-}
-
 /// The construction material's break records for the visual a palette lane draws
 /// ([`crate::construction_surface::SurfaceParams`], laid out as `construction_surface.wesl`'s
 /// header states); zero for a visual without units, whose break faces show no joint.
 pub(crate) fn break_params(visual: &str) -> [Vec4; 3] {
-    of(visual)
-        .and_then(|relief| relief.units.as_ref())
-        .map_or([Vec4::ZERO; 3], |units| {
-            [
-                Vec3::from_array(units.mortar_linear.0).extend(units.joint_m.0),
-                Vec4::new(
-                    1.0 / units.course_m.0,
-                    units.course_phase_m.0,
-                    1.0 / units.head_m.0,
-                    1.0 / units.leaf_m.0,
-                ),
-                Vec4::new(units.stagger.0, 0.0, 0.0, 0.0),
-            ]
-        })
+    match RELIEFS.get(visual) {
+        Some(Relief::Rough {
+            units: Some(units), ..
+        }) => [
+            Vec3::from_array(units.mortar_linear.0).extend(units.joint_m.0),
+            Vec4::new(
+                1.0 / units.course_m.0,
+                units.course_phase_m.0,
+                1.0 / units.head_m.0,
+                1.0 / units.leaf_m.0,
+            ),
+            Vec4::new(units.stagger.0, 0.0, 0.0, 0.0),
+        ],
+        _ => [Vec4::ZERO; 3],
+    }
+}
+
+/// Per element, how its view draws a break ([`Field`]): `None` for an element that never breaks or
+/// whose visual draws bare.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Reliefs(Vec<Option<Field>>);
+
+impl Reliefs {
+    /// `asset`'s, laid out as `layout`, its substances' visuals named in `registry`. Refuses a
+    /// substance naming no visual, and what [`Field::of`] refuses, naming the element.
+    pub(crate) fn of(
+        asset: &ConstructionAsset,
+        layout: &Layout,
+        registry: &crate::substances::SubstanceRegistry,
+    ) -> Result<Self, String> {
+        let field = |e: usize| {
+            let element = &asset.elements[e];
+            let name = &asset.materials[usize::from(element.material)];
+            let visual = registry.visual(name).ok_or_else(|| {
+                format!("substance {name:?} names no visual; author one in materials.ron")
+            })?;
+            if layout.elements[e].is_none() {
+                return Ok(None); // It never breaks.
+            }
+            let Some((visual, relief)) = RELIEFS.get_key_value(visual) else {
+                return Ok(None); // Its visual draws bare.
+            };
+            let hull = &layout.element_blocks[e];
+            Field::of(visual, relief, element.surface_frame, hull)
+                .map(Some)
+                .map_err(|fix| format!("element {}: {fix}", element.name))
+        };
+        (0..layout.element_blocks.len())
+            .map(field)
+            .collect::<Result<_, String>>()
+            .map(Self)
+    }
+
+    /// Element `e`'s.
+    pub(super) fn of_element(&self, e: usize) -> Option<Field> {
+        self.0[e]
+    }
 }
 
 fn parse(text: &str) -> Result<BTreeMap<String, Relief>, String> {
@@ -106,19 +196,22 @@ fn parse(text: &str) -> Result<BTreeMap<String, Relief>, String> {
 }
 
 /// Refuses construction `kind` where some break could fold a face of a relieved chunk
-/// ([`Relief::may_fold`]), so no face the draw ear-clips folds. `visual` names each element's.
-pub(crate) fn refuse_folds<'a>(
-    kind: &ConstructionKind,
-    visual: impl Fn(usize) -> Result<&'a str, String>,
-) -> Result<(), String> {
-    for e in 0..kind.layout.element_blocks.len() {
-        let visual = visual(e)?;
-        if let Some(relief) = of(visual)
-            && let Some(c) = kind.layout.chunks_of(e).find(|&c| relief.may_fold(kind, c))
-        {
+/// ([`Field::may_fold`]), so no face the draw ear-clips folds.
+pub(crate) fn refuse_folds(kind: &ConstructionKind) -> Result<(), String> {
+    for (e, field) in kind.relief.0.iter().enumerate() {
+        let Some(field) = field else {
+            continue; // Drawn bare.
+        };
+        let possible = Breaks::possible(kind, e, field);
+        if let Some(c) = (kind.layout.chunks_of(e)).find(|&c| field.may_fold(kind, c, &possible)) {
+            let visual = field.visual;
+            let knob = match field.form {
+                Form::Rough => "amplitude_m",
+                Form::Torn { .. } => "tear",
+            };
             return Err(format!(
                 "chunk {c}: a break could fold a face's outline under {visual}'s relief; lower \
-                 {FILE}: {visual}.amplitude_m"
+                 {FILE}: {visual}.{knob}"
             ));
         }
     }
@@ -194,17 +287,43 @@ pub(super) struct Breaks {
 }
 
 impl Breaks {
-    /// Element `e`'s breaks where the chunks `drawn` names are drawn together.
-    pub(super) fn of(kind: &ConstructionKind, e: usize, drawn: &dyn Fn(usize) -> bool) -> Self {
+    /// Element `e`'s breaks under `field` where the chunks `drawn` names are drawn together.
+    pub(super) fn of(
+        kind: &ConstructionKind,
+        e: usize,
+        field: &Field,
+        drawn: &dyn Fn(usize) -> bool,
+    ) -> Self {
+        let open = |across: &[u16]| across.iter().any(|&o| !drawn(usize::from(o)));
+        Self::opened(kind, e, field, drawn, &open)
+    }
+
+    /// Every break `field` can draw of element `e`: each cut face it draws, open.
+    fn possible(kind: &ConstructionKind, e: usize, field: &Field) -> Self {
+        Self::opened(kind, e, field, &|_| true, &|across| !across.is_empty())
+    }
+
+    /// Element `e`'s breaks under `field` among the chunks `drawn` names, a cut face open where
+    /// `open` holds of the chunks across it.
+    fn opened(
+        kind: &ConstructionKind,
+        e: usize,
+        field: &Field,
+        drawn: &dyn Fn(usize) -> bool,
+        open: &dyn Fn(&[u16]) -> bool,
+    ) -> Self {
         let mut breaks = Self::default();
         let mut seen = HashSet::new();
         for c in kind.layout.chunks_of(e).filter(|&c| drawn(c)) {
+            let planes = &kind.layout.blocks[c].planes;
             let open: Vec<usize> = (kind.dressing.across[c].iter().enumerate())
-                .filter(|(_, across)| across.iter().flatten().any(|&o| !drawn(usize::from(o))))
+                .filter(|(k, across)| {
+                    across.as_deref().is_some_and(open) && field.draws(planes[*k].0)
+                })
                 .map(|(k, _)| k)
                 .collect();
             if open.is_empty() {
-                continue; // Every face shut, or on the hull.
+                continue; // Every face shut, on the hull, or one its form draws bare.
             }
             let faces = kind.layout.blocks[c].faces();
             for k in open {
@@ -216,9 +335,14 @@ impl Breaks {
         breaks
     }
 
-    /// Those that can reach the box `min`–`max`: within `wavelength` of it.
-    fn near(&self, (min, max): (Vec3, Vec3), wavelength: f32) -> Vec<(Vec3, Vec3)> {
-        let (lo, hi) = (min - wavelength, max + wavelength);
+    /// Whether it holds none, so every face draws bare.
+    pub(super) fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+
+    /// Those that can reach the box `min`–`max`: within `reach` of it.
+    fn near(&self, (min, max): (Vec3, Vec3), reach: f32) -> Vec<(Vec3, Vec3)> {
+        let (lo, hi) = (min - reach, max + reach);
         self.edges
             .iter()
             .filter(|(a, b)| a.min(*b).cmple(hi).all() && a.max(*b).cmpge(lo).all())
@@ -227,8 +351,8 @@ impl Breaks {
     }
 }
 
-/// One less `p`'s distance to the nearest of `breaks` over `wavelength`, at least zero.
-fn reach(breaks: &[(Vec3, Vec3)], p: Vec3, wavelength: f32) -> f32 {
+/// One less `p`'s distance to the nearest of `breaks` over `span`, at least zero.
+fn reach(breaks: &[(Vec3, Vec3)], p: Vec3, span: f32) -> f32 {
     let nearest = breaks
         .iter()
         .map(|&(a, b)| {
@@ -236,34 +360,137 @@ fn reach(breaks: &[(Vec3, Vec3)], p: Vec3, wavelength: f32) -> f32 {
             p.distance(a.lerp(b, t))
         })
         .fold(f32::INFINITY, f32::min);
-    (1.0 - nearest / wavelength).max(0.0)
+    (1.0 - nearest / span).max(0.0)
 }
 
 impl Relief {
     /// The field it breaks, and the fix.
     fn check(&self) -> Result<(), (&'static str, String)> {
-        for (field, value) in [
-            ("amplitude_m", self.amplitude_m.0),
-            ("wavelength_m", self.wavelength_m.0),
-            ("edge_pitch_m", self.edge_pitch_m.0),
-        ] {
+        let (lengths, units): (&[(&'static str, f32)], _) = match self {
+            Self::Rough {
+                amplitude_m,
+                wavelength_m,
+                edge_pitch_m,
+                units,
+            } => (
+                &[
+                    ("amplitude_m", amplitude_m.0),
+                    ("wavelength_m", wavelength_m.0),
+                    ("edge_pitch_m", edge_pitch_m.0),
+                ],
+                units.as_ref(),
+            ),
+            Self::Torn { tear } => (&[("tear", tear.0)], None),
+        };
+        for &(field, value) in lengths {
             if !(value.is_finite() && value > 0.0) {
-                return Err((field, "use a positive finite length".into()));
+                return Err((field, "use a positive finite value".into()));
             }
         }
-        self.units.as_ref().map_or(Ok(()), Units::check)
+        units.map_or(Ok(()), Units::check)
+    }
+}
+
+impl Field {
+    /// `relief`, `visual`'s row, as an element framed `frame` with hull `hull` draws it. Refuses a
+    /// torn relief where the element declares no grain.
+    fn of(
+        visual: &'static str,
+        relief: &Relief,
+        frame: SurfaceFrame,
+        hull: &Block,
+    ) -> Result<Self, String> {
+        match relief {
+            Relief::Rough {
+                amplitude_m,
+                wavelength_m,
+                edge_pitch_m,
+                ..
+            } => Ok(Self {
+                visual,
+                form: Form::Rough,
+                amplitude_m: amplitude_m.0,
+                wavelength_m: wavelength_m.0,
+                reach_m: wavelength_m.0,
+                pitch_m: edge_pitch_m.0,
+            }),
+            Relief::Torn { tear } => {
+                let SurfaceFrame::Grain(axis) = frame else {
+                    return Err(format!(
+                        "{visual}'s relief tears along a grain; declare surface_frame: Grain(axis)"
+                    ));
+                };
+                let grain = Vec3::from_array(axis).normalize();
+                let (u, v) = grain.any_orthonormal_pair();
+                // The member's thickness: its hull's least width across the grain, which lies
+                // square to an edge of the hull's shadow along the grain, so to a line joining two
+                // of its points there.
+                let shadow: Vec<Vec2> = (hull.points.iter())
+                    .map(|p| Vec2::new(p.dot(u), p.dot(v)))
+                    .collect();
+                let width = |toward: Vec2| {
+                    let along = shadow.iter().map(|q| q.dot(toward));
+                    along.clone().fold(f32::NEG_INFINITY, f32::max)
+                        - along.fold(f32::INFINITY, f32::min)
+                };
+                let thickness = (shadow.iter())
+                    .flat_map(|a| {
+                        shadow
+                            .iter()
+                            .filter_map(|b| (*b - *a).perp().try_normalize())
+                    })
+                    .map(width)
+                    .reduce(f32::min)
+                    .expect("an admitted hull is solid, so its shadow holds two points apart");
+                let amplitude = tear.0 * thickness;
+                Ok(Self {
+                    visual,
+                    form: Form::Torn {
+                        grain,
+                        across: [u, v],
+                    },
+                    amplitude_m: amplitude,
+                    wavelength_m: thickness,
+                    reach_m: TORN_REACH * amplitude,
+                    pitch_m: TORN_PITCH * thickness,
+                })
+            }
+        }
+    }
+
+    /// Whether an open face of outward normal `n` draws relief: any under a rough relief, an end
+    /// under a torn one.
+    fn draws(&self, n: Vec3) -> bool {
+        match self.form {
+            Form::Rough => true,
+            Form::Torn { grain, .. } => n.dot(grain).abs() > ON_PLANE_MIN_COS,
+        }
     }
 
     /// The field's displacement at `p` in the element bounded by `hull` (its planes), before its
     /// reach (module doc).
     fn shift(&self, p: Vec3, hull: &[(Vec3, f32)]) -> Vec3 {
-        let wavelength = self.wavelength_m.0;
-        let at = p / wavelength;
-        let mut d = Vec3::new(noise(at, 0), noise(at, 1), noise(at, 2)) * 2.0 - Vec3::ONE;
-        d *= self.amplitude_m.0 / 3.0_f32.sqrt();
+        let mut d = match self.form {
+            Form::Rough => {
+                let at = p / self.wavelength_m;
+                let d = Vec3::new(noise(at, 0), noise(at, 1), noise(at, 2)) * 2.0 - Vec3::ONE;
+                d * (self.amplitude_m / 3.0_f32.sqrt())
+            }
+            Form::Torn {
+                grain,
+                across: [u, v],
+            } => {
+                let at = Vec3::new(
+                    u.dot(p) / self.wavelength_m,
+                    v.dot(p) / self.wavelength_m,
+                    grain.dot(p) / self.reach_m,
+                );
+                grain * ((noise(at, 0) * 2.0 - 1.0) * self.amplitude_m)
+            }
+        };
         let mut near: Vec<(Vec3, f32)> = hull
             .iter()
-            .map(|&(n, offset)| (n, 1.0 - (n.dot(p) - offset).abs() / wavelength))
+            .map(|&(n, offset)| (n, 1.0 - (n.dot(p) - offset).abs() / self.reach_m))
             .filter(|(_, weight)| *weight > 0.0)
             .collect();
         // Nearest first, each against the directions already taken out, so a point on several hull
@@ -286,7 +513,7 @@ impl Relief {
 
     /// `p` as drawn in the element bounded by `hull` beside the breaks `near` it.
     fn drawn(&self, p: Vec3, hull: &[(Vec3, f32)], near: &[(Vec3, Vec3)]) -> Vec3 {
-        let reach = reach(near, p, self.wavelength_m.0);
+        let reach = reach(near, p, self.reach_m);
         if reach > 0.0 {
             p + self.shift(p, hull) * reach
         } else {
@@ -300,7 +527,7 @@ impl Relief {
     /// plane of the shift's height along `n` ([`SLOPE_STEP`]). Its part along `n` is one before
     /// it is scaled, so no outline, however thin its triangles, leaves a vertex without a normal.
     fn normal(&self, p: Vec3, n: Vec3, hull: &[(Vec3, f32)]) -> Vec3 {
-        let step = self.wavelength_m.0 * SLOPE_STEP;
+        let step = self.wavelength_m * SLOPE_STEP;
         let (t, b) = n.any_orthonormal_pair();
         let slope = |along: Vec3| {
             let rise = self.shift(p + along * step, hull) - self.shift(p - along * step, hull);
@@ -312,17 +539,22 @@ impl Relief {
     /// How far (m) f32 rounding can part a point and an edge of a face of law `corners` as the
     /// draw computes its outline from where the gate's reasoning has them ([`ROUNDING_ULPS`]).
     fn rounding(&self, corners: &[Vec3]) -> f64 {
-        let steepness = 1.0 + f64::from(self.amplitude_m.0 / self.wavelength_m.0);
-        let extent = (corners.iter().map(|p| p.abs().max_element())).fold(0.0, f32::max)
-            + self.amplitude_m.0;
+        let steepness = 1.0 + f64::from(self.amplitude_m / self.reach_m);
+        let extent =
+            (corners.iter().map(|p| p.abs().max_element())).fold(0.0, f32::max) + self.amplitude_m;
         ROUNDING_ULPS * f64::from(f32::EPSILON * extent) * steepness
     }
 
     /// Edge `a`–`b`'s points from `a` as a reached edge draws them, its far end left to the next
-    /// edge: `a`, then a point every `edge_pitch_m` (module doc).
+    /// edge: `a`, then a point every pitch (module doc); `a` alone along a torn relief's grain.
     fn samples(&self, a: Vec3, b: Vec3) -> Vec<Vec3> {
+        if let Form::Torn { grain, .. } = self.form
+            && (b - a).normalize().dot(grain).abs() > ON_PLANE_MIN_COS
+        {
+            return vec![a];
+        }
         let (lo, hi) = if key(a) <= key(b) { (a, b) } else { (b, a) };
-        let steps = (lo.distance(hi) / self.edge_pitch_m.0).ceil().max(1.0) as usize;
+        let steps = (lo.distance(hi) / self.pitch_m).ceil().max(1.0) as usize;
         let mut inner: Vec<Vec3> = (1..steps)
             .map(|k| lo.lerp(hi, k as f32 / steps as f32))
             .collect();
@@ -341,8 +573,7 @@ impl Relief {
             return vec![a];
         }
         let samples = self.samples(a, b);
-        let reached =
-            (samples.iter().chain([&b])).any(|&p| reach(near, p, self.wavelength_m.0) > 0.0);
+        let reached = (samples.iter().chain([&b])).any(|&p| reach(near, p, self.reach_m) > 0.0);
         if reached { samples } else { vec![a] }
     }
 
@@ -350,7 +581,7 @@ impl Relief {
     fn outlines(&self, kind: &ConstructionKind, c: usize, breaks: &Breaks) -> Vec<Outline> {
         let hull = &kind.layout.element_blocks[usize::from(kind.layout.element_of[c])].planes;
         let block = &kind.layout.blocks[c];
-        let near = breaks.near((block.min, block.max), self.wavelength_m.0);
+        let near = breaks.near((block.min, block.max), self.reach_m);
         block
             .faces()
             .into_iter()
@@ -383,7 +614,7 @@ impl Relief {
         (a, b): (Vec3, Vec3),
     ) -> Vec<Vec3> {
         let hull = &kind.layout.element_blocks[e].planes;
-        let near = breaks.near((a.min(b), a.max(b)), self.wavelength_m.0);
+        let near = breaks.near((a.min(b), a.max(b)), self.reach_m);
         let mut points = self.points(a, b, &near);
         points.push(b);
         (points.into_iter())
@@ -391,22 +622,33 @@ impl Relief {
             .collect()
     }
 
-    /// Whether some break could fold a face of chunk `c`, hull or cut ([`Self::face_may_fold`]).
-    fn may_fold(&self, kind: &ConstructionKind, c: usize) -> bool {
+    /// Whether some break of the `possible` ones could fold a face of chunk `c`, hull or cut
+    /// ([`Self::face_may_fold`]).
+    fn may_fold(&self, kind: &ConstructionKind, c: usize, possible: &Breaks) -> bool {
         let hull = &kind.layout.element_blocks[usize::from(kind.layout.element_of[c])].planes;
-        (kind.layout.blocks[c].faces().into_iter())
-            .any(|(n, corners)| self.face_may_fold(hull, n, &corners))
+        let block = &kind.layout.blocks[c];
+        let near = possible.near((block.min, block.max), self.reach_m);
+        !near.is_empty()
+            && (block.faces().into_iter())
+                .any(|(n, corners)| self.face_may_fold(hull, n, &corners, &near))
     }
 
-    /// Whether some break could fold the face of outward normal `n` and law `corners` in the
-    /// element bounded by `hull` ([`folds`]): its edges sampled as a reached edge is, each point
-    /// moved by its shift times its reach, which changes by at most `1 / wavelength_m` per metre
-    /// ([`reach`]). Any break draws the face as that outline at the reach the break gives, less the
-    /// points no break reaches, which lie on its law edges. The margin is [`FOLD_MARGIN_M`] and
-    /// twice [`Self::rounding`]: once for the draw computing that outline in f32, once for the
-    /// clipper straightening each run of it by as much ([`ears`]).
-    fn face_may_fold(&self, hull: &[(Vec3, f32)], n: Vec3, corners: &[Vec3]) -> bool {
-        let slope = 1.0 / f64::from(self.wavelength_m.0);
+    /// Whether some break among `near` could fold the face of outward normal `n` and law
+    /// `corners` in the element bounded by `hull` ([`folds`]): its edges sampled as a reached edge
+    /// is, each point one of them reaches moved by its shift times its reach, which changes by at
+    /// most one over the field's reach per metre ([`reach`]). Any break draws the face as that
+    /// outline at the reach the break gives, less the points no break reaches, which lie on its law
+    /// edges. The margin is [`FOLD_MARGIN_M`] and twice [`Self::rounding`]: once for the draw
+    /// computing that outline in f32, once for the clipper straightening each run of it by as much
+    /// ([`ears`]).
+    fn face_may_fold(
+        &self,
+        hull: &[(Vec3, f32)],
+        n: Vec3,
+        corners: &[Vec3],
+        near: &[(Vec3, Vec3)],
+    ) -> bool {
+        let slope = 1.0 / f64::from(self.reach_m);
         let t = (corners[1] - corners[0]).normalize();
         let b = n.cross(t);
         let flat = |v: Vec3| DVec2::new(f64::from(v.dot(t)), f64::from(v.dot(b)));
@@ -414,8 +656,15 @@ impl Relief {
             .flat_map(|(a, b)| self.samples(a, b))
             .collect();
         let law: Vec<DVec2> = points.iter().map(|&p| flat(p)).collect();
+        let moves = |p: Vec3| reach(near, p, self.reach_m) > 0.0;
         let shift: Vec<DVec2> = (points.iter())
-            .map(|&p| flat(self.shift(p, hull)))
+            .map(|&p| {
+                if moves(p) {
+                    flat(self.shift(p, hull))
+                } else {
+                    DVec2::ZERO
+                }
+            })
             .collect();
         folds(
             &law,
@@ -491,7 +740,7 @@ impl Units {
     }
 }
 
-/// One face of a chunk as drawn ([`Relief::outlines`]).
+/// One face of a chunk as drawn ([`Field::outlines`]).
 struct Outline {
     /// Outward unit normal of its law plane.
     n: Vec3,
@@ -499,12 +748,12 @@ struct Outline {
     corners: Vec<Vec3>,
     /// Its corners with the points its reached edges add, in order, as drawn.
     drawn: Vec<Vec3>,
-    /// Each drawn point's unit normal: the field's where a chunk across the face is not drawn
-    /// with its own ([`Relief::normal`]), else `n`.
+    /// Each drawn point's unit normal: the field's on a face its breaks open ([`Field::normal`]),
+    /// else `n`.
     normals: Vec<Vec3>,
     /// Whether it lies on none of its element's hull planes.
     cut: bool,
-    /// How far (m) rounding moves a drawn point off a straight run ([`Relief::rounding`]).
+    /// How far (m) rounding moves a drawn point off a straight run ([`Field::rounding`]).
     wander_m: f64,
 }
 
@@ -586,11 +835,11 @@ const FOLD_MARGIN_M: f64 = 1e-4;
 
 /// Resolution: the most f32 rounding parts a point and an edge of the outline the draw computes
 /// from the one [`folds`] reasons about, in ulps of the face's farthest coordinate (shift
-/// included) times one more than `amplitude_m / wavelength_m` (DERIVED). Per point: adding the
-/// shift rounds each component half an ulp (0.9 together); seeing it along the normal rounds
-/// each of two coordinates under 2.6 (three products, two sums; 3.7 together), in the draw and
-/// in the gate; and its reach, off by under four ulps over `wavelength_m`, carries a shift of at
-/// most `amplitude_m`. That is under 8.3 a point and 16.6 a pair; 32 is 1.9 times that.
+/// included) times one more than the field's amplitude over its reach (DERIVED). Per point:
+/// adding the shift rounds each component half an ulp (0.9 together); seeing it along the normal
+/// rounds each of two coordinates under 2.6 (three products, two sums; 3.7 together), in the draw
+/// and in the gate; and its reach, off by under four ulps over the field's reach, carries a shift
+/// of at most the amplitude. That is under 8.3 a point and 16.6 a pair; 32 is 1.9 times that.
 const ROUNDING_ULPS: f64 = 32.0;
 
 /// Whether some reach could fold the outline `law`, seen along its normal and counter-clockwise,
@@ -598,7 +847,9 @@ const ROUNDING_ULPS: f64 = 32.0;
 /// metre: bring a point within `margin` (m) of an edge it does not end. At no reach it is its law
 /// face, simple; a reach scaled down to none stays a reach, and an outline turns non-simple only
 /// through a point meeting such an edge, so one that no reach brings that close is simple and
-/// counter-clockwise at every reach (DERIVED).
+/// counter-clockwise at every reach (DERIVED). A point stays clear of an edge at every reach when
+/// it lies apart from the edge across their largest shift, or on the edge line's inner side,
+/// before its start or past its end.
 fn folds(law: &[DVec2], shift: &[DVec2], slope: f64, margin: f64) -> bool {
     let n = law.len();
     (0..n).any(|i| {
@@ -619,6 +870,25 @@ fn folds(law: &[DVec2], shift: &[DVec2], slope: f64, margin: f64) -> bool {
                     b + shift[k] * (rho + beta),
                 )
             };
+            // Apart across the largest shift: a relief that moves every point along one direction,
+            // as a torn one does, keeps each point where it was across it.
+            let largest = [shift[i], shift[j], shift[k]]
+                .into_iter()
+                .max_by(|u, v| u.length_squared().total_cmp(&v.length_squared()))
+                .expect("three shifts");
+            let across = largest.perp().normalize_or_zero();
+            let apart = |side: f64| {
+                let gap = |end: usize| {
+                    least(offsets, |r, x, y| {
+                        let (p, a, b) = at(r, x, y);
+                        side * ([a, b][end] - p).dot(across)
+                    })
+                };
+                gap(0).min(gap(1))
+            };
+            if apart(1.0).max(apart(-1.0)) >= margin {
+                return false;
+            }
             let longest = a.distance(b)
                 + shift[j].length() * (1.0 + offsets.0)
                 + shift[k].length() * (1.0 + offsets.1);
@@ -784,25 +1054,27 @@ fn ears(points: &[Vec2], wander_m: f64) -> Option<Vec<[usize; 3]>> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     use super::*;
-    use crate::construction::tests::shipped_house;
+    use crate::construction::tests::{shipped_house, shipped_library};
 
-    /// The relief chunk `c`'s element draws, if any.
-    fn relief_of(kind: &ConstructionKind, c: usize) -> Option<&'static Relief> {
-        ElementLook::of(&kind.asset, usize::from(kind.layout.element_of[c])).relief
+    /// How chunk `c`'s element draws a break, if it draws one.
+    fn field_of(kind: &ConstructionKind, c: usize) -> Option<Field> {
+        kind.relief
+            .of_element(usize::from(kind.layout.element_of[c]))
     }
 
-    /// The fold tests' corpus, chosen by class: the shipped construction whose relieved chunks are
-    /// smallest ([`relieved_cell`]), so its hull planes leave a break's relief most free to fold
-    /// their faces. Its premise, asserted: it is cut finer than the shipped house, whose masonry is
-    /// cut at the buildings' pitch.
-    fn finest() -> std::sync::Arc<ConstructionKind> {
-        let cell = |kind: &ConstructionKind| relieved_cell(kind).1;
-        let finest = (crate::construction::tests::shipped_library().kinds.values())
-            .filter(|kind| !relieved_cell(kind).0.is_empty())
+    /// The rough fold tests' corpus, chosen by class: the shipped construction whose chunks drawn
+    /// rough are smallest ([`rough_cell`]), so its hull planes leave a break's relief most free to
+    /// fold their faces. Its premise, asserted: it is cut finer than the shipped house, whose
+    /// masonry is cut at the buildings' pitch.
+    fn finest() -> Arc<ConstructionKind> {
+        let cell = |kind: &ConstructionKind| rough_cell(kind).1;
+        let finest = (shipped_library().kinds.values())
+            .filter(|kind| !rough_cell(kind).0.is_empty())
             .min_by(|a, b| cell(a).total_cmp(&cell(b)))
-            .expect("a shipped construction draws relief");
+            .expect("a shipped construction draws rough relief");
         assert!(
             cell(finest) < cell(&shipped_house()),
             "premise: the corpus is cut finer than the buildings"
@@ -810,10 +1082,29 @@ mod tests {
         finest.clone()
     }
 
-    /// `kind`'s relieved chunks and their mean cell width, m: the cube root of their mean volume.
-    fn relieved_cell(kind: &ConstructionKind) -> (Vec<usize>, f32) {
+    /// The torn tests' corpus, chosen by class: every shipped construction with an end its relief
+    /// tears at.
+    fn torn() -> Vec<Arc<ConstructionKind>> {
+        let tears = |kind: &ConstructionKind| {
+            (0..kind.layout.element_blocks.len()).any(|e| {
+                kind.relief.of_element(e).is_some_and(|field| {
+                    field.form != Form::Rough && !Breaks::possible(kind, e, &field).is_empty()
+                })
+            })
+        };
+        let torn: Vec<Arc<ConstructionKind>> = (shipped_library().kinds.values())
+            .filter(|kind| tears(kind))
+            .cloned()
+            .collect();
+        assert!(!torn.is_empty(), "premise: a shipped construction tears");
+        torn
+    }
+
+    /// `kind`'s chunks drawn rough and their mean cell width, m: the cube root of their mean
+    /// volume.
+    fn rough_cell(kind: &ConstructionKind) -> (Vec<usize>, f32) {
         let relieved: Vec<usize> = (0..kind.layout.blocks.len())
-            .filter(|&c| relief_of(kind, c).is_some())
+            .filter(|&c| field_of(kind, c).is_some_and(|field| field.form == Form::Rough))
             .collect();
         let volume: f32 = relieved
             .iter()
@@ -887,15 +1178,15 @@ mod tests {
     /// using each outline edge once, as the outline runs; every
     /// outline edge is drawn back by another face, so the surface closes; every vertex carries
     /// `tag` and a unit normal leaning out of its face.
-    fn assert_drawn(kind: &ConstructionKind, relief: &Relief, c: usize, breaks: &Breaks) {
-        let look = ElementLook::of(&kind.asset, usize::from(kind.layout.element_of[c]));
+    fn assert_drawn(kind: &ConstructionKind, field: &Field, c: usize, breaks: &Breaks) {
+        let look = ElementLook::of(kind, usize::from(kind.layout.element_of[c]));
         let tag = (c + 1) as f32;
         let mut faces = Faces::default();
-        relief.chunk(&mut faces, kind, c, &look, (Vec3::ZERO, tag), breaks);
+        field.chunk(&mut faces, kind, c, &look, (Vec3::ZERO, tag), breaks);
         let at = |v: u32| Vec3::from_array(faces.positions[v as usize]);
         let (mut first, mut triangles) = (0, faces.indices.chunks(3));
         let mut rims = HashSet::new();
-        for face in relief.outlines(kind, c, breaks) {
+        for face in field.outlines(kind, c, breaks) {
             let n = face.drawn.len();
             assert!(
                 unfolded(&face.flat(&face.drawn)),
@@ -968,93 +1259,106 @@ mod tests {
     }
 
     /// A BREAK DRAWS CLOSED SURFACES THAT AGREE ACROSS IT. Each relieved chunk of the shipped
-    /// house in turn is gone (the rest of its element drawn without it) and alone (a piece of
-    /// one): it and every chunk the break reaches draw a closed mesh of unfolded outlines and
-    /// outward triangles ([`assert_drawn`]), a neighbour's face toward the gone chunk matches the
+    /// house, and of each shipped construction that tears ([`torn`]), in turn is gone (the rest of
+    /// its element drawn without it) and alone (a piece of one): it and every chunk the break
+    /// reaches draw a closed mesh of unfolded outlines and outward triangles ([`assert_drawn`]), a
+    /// neighbour's face toward the gone chunk is open where its form draws it and matches the
     /// piece's face toward it, and two neighbours draw the face they share alike. The view relies
     /// on it for a rim without slits or dark facets and a piece that fits its hole. An open set
-    /// per chunk, an edge sampled from its own start, or a warp read in a piece's frame fails it.
+    /// per chunk, an edge sampled from its own start, or a field read in a piece's frame fails it.
     #[test]
     fn a_break_draws_closed_surfaces_that_agree_across_it() {
-        let kind = shipped_house();
-        let layout = &kind.layout;
-        let mut breaks = 0;
-        for gone in 0..layout.blocks.len() {
-            let Some(relief) = relief_of(&kind, gone) else {
-                continue; // A bare visual draws no relief.
-            };
-            let e = usize::from(layout.element_of[gone]);
-            let alone = Breaks::of(&kind, e, &|o| o == gone);
-            assert_drawn(&kind, relief, gone, &alone);
-            let piece = relief.outlines(&kind, gone, &alone);
-            let rim = Breaks::of(&kind, e, &|o| o != gone);
-            let reached = layout.chunks_of(e).filter(|&c| {
-                let block = &layout.blocks[c];
-                c != gone
-                    && !rim
-                        .near((block.min, block.max), relief.wavelength_m.0)
-                        .is_empty()
-            });
-            for c in reached {
-                assert_drawn(&kind, relief, c, &rim);
-            }
-            let near: Vec<(usize, Vec<Outline>)> = neighbours(&kind, gone)
-                .map(|c| (c, relief.outlines(&kind, c, &rim)))
-                .collect();
-            for (c, faces) in &near {
-                let (face, back) = (
-                    toward(&kind, faces, *c, gone),
-                    toward(&kind, &piece, gone, *c),
-                );
-                assert!(
-                    rim.open.contains(&(*c, facing(&kind, *c, gone))) && alike(face, back),
-                    "chunk {c} and its piece {gone}"
-                );
-                for (d, other) in near
-                    .iter()
-                    .filter(|(d, _)| neighbours(&kind, *c).any(|o| o == *d))
-                {
-                    let (shared, back) =
-                        (toward(&kind, faces, *c, *d), toward(&kind, other, *d, *c));
-                    assert!(alike(shared, back), "chunks {c} and {d} beside {gone}");
+        let house = shipped_house();
+        let others = torn()
+            .into_iter()
+            .filter(|kind| kind.asset.id != house.asset.id);
+        for kind in [house.clone()].into_iter().chain(others) {
+            let layout = &kind.layout;
+            let mut breaks = 0;
+            for gone in 0..layout.blocks.len() {
+                let Some(field) = field_of(&kind, gone) else {
+                    continue; // Drawn bare.
+                };
+                let e = usize::from(layout.element_of[gone]);
+                let alone = Breaks::of(&kind, e, &field, &|o| o == gone);
+                assert_drawn(&kind, &field, gone, &alone);
+                let piece = field.outlines(&kind, gone, &alone);
+                let rim = Breaks::of(&kind, e, &field, &|o| o != gone);
+                let reached = layout.chunks_of(e).filter(|&c| {
+                    let block = &layout.blocks[c];
+                    c != gone && !rim.near((block.min, block.max), field.reach_m).is_empty()
+                });
+                for c in reached {
+                    assert_drawn(&kind, &field, c, &rim);
                 }
+                let near: Vec<(usize, Vec<Outline>)> = neighbours(&kind, gone)
+                    .map(|c| (c, field.outlines(&kind, c, &rim)))
+                    .collect();
+                for (c, faces) in &near {
+                    let (face, back) = (
+                        toward(&kind, faces, *c, gone),
+                        toward(&kind, &piece, gone, *c),
+                    );
+                    let open = rim.open.contains(&(*c, facing(&kind, *c, gone)));
+                    assert!(
+                        open == field.draws(face.n) && alike(face, back),
+                        "chunk {c} and its piece {gone}"
+                    );
+                    for (d, other) in near
+                        .iter()
+                        .filter(|(d, _)| neighbours(&kind, *c).any(|o| o == *d))
+                    {
+                        let (shared, back) =
+                            (toward(&kind, faces, *c, *d), toward(&kind, other, *d, *c));
+                        assert!(alike(shared, back), "chunks {c} and {d} beside {gone}");
+                    }
+                }
+                breaks += usize::from(!alone.is_empty());
             }
-            breaks += 1;
+            assert!(breaks > 0, "{} draws a break", kind.asset.id);
         }
-        assert!(breaks > 0, "the shipped house draws relief");
     }
 
-    /// A FACE NO BREAK REACHES DRAWS ITS BARE FACE. The shipped house with every element swapped:
-    /// with nothing fallen every chunk, and with one relieved chunk fallen every chunk farther than
-    /// `wavelength_m` from it, draws exactly the vertices and triangles its bare law faces draw
-    /// ([`Faces::hull`]). The view relies on it for a wall that reads unchanged until a chunk goes.
-    /// Relief drawn on every cut face, or a field reaching past its wavelength, fails it.
+    /// A FACE NO BREAK REACHES DRAWS ITS BARE FACE. The shipped house, and each shipped
+    /// construction that tears ([`torn`]), with every element swapped: with nothing fallen every
+    /// chunk, and with a chunk fallen that its relief (torn, where it tears) draws a break beside,
+    /// every chunk farther than the field's reach from it, draws exactly the vertices and triangles
+    /// its bare law faces draw ([`Faces::hull`]). The view relies on it for a wall that reads
+    /// unchanged until a chunk goes. Relief drawn on every cut face, or a field reaching past its
+    /// reach, fails it.
     #[test]
     fn a_face_no_break_reaches_draws_its_bare_face() {
-        let kind = shipped_house();
-        let layout = &kind.layout;
-        let gone = (0..layout.blocks.len())
-            .find(|&c| relief_of(&kind, c).is_some())
-            .expect("the shipped house draws relief");
-        let wavelength = relief_of(&kind, gone).expect("relieved").wavelength_m.0;
-        let apart = |c: usize| {
-            let (a, b) = (&layout.blocks[c], &layout.blocks[gone]);
-            (a.min - b.max).max(b.min - a.max).max(Vec3::ZERO).length()
-        };
-        for fallen in [None, Some(gone)] {
-            let drawn = |c: usize| Some(c) != fallen;
-            for e in 0..layout.element_blocks.len() {
-                let look = ElementLook::of(&kind.asset, e);
-                let breaks = Breaks::of(&kind, e, &drawn);
-                for c in layout.chunks_of(e) {
-                    if fallen.is_some_and(|_| apart(c) <= wavelength) {
-                        continue; // The break reaches it.
+        let corpus = [(shipped_house(), false)].into_iter();
+        for (kind, tears) in corpus.chain(torn().into_iter().map(|kind| (kind, true))) {
+            let layout = &kind.layout;
+            let (gone, field) = (0..layout.blocks.len())
+                .find_map(|c| {
+                    let field = field_of(&kind, c)?;
+                    let e = usize::from(layout.element_of[c]);
+                    let rim = Breaks::of(&kind, e, &field, &|o| o != c);
+                    let torn = field.form != Form::Rough;
+                    (!rim.is_empty() && torn == tears).then_some((c, field))
+                })
+                .expect("the corpus draws a break");
+            let apart = |c: usize| {
+                let (a, b) = (&layout.blocks[c], &layout.blocks[gone]);
+                (a.min - b.max).max(b.min - a.max).max(Vec3::ZERO).length()
+            };
+            for fallen in [None, Some(gone)] {
+                let drawn = |c: usize| Some(c) != fallen;
+                for e in 0..layout.element_blocks.len() {
+                    let look = ElementLook::of(&kind, e);
+                    let breaks = look.breaks(&kind, e, &drawn);
+                    for c in layout.chunks_of(e) {
+                        if fallen.is_some_and(|_| apart(c) <= field.reach_m) {
+                            continue; // The break reaches it.
+                        }
+                        let (mut relieved, mut bare) = (Faces::default(), Faces::default());
+                        relieved.chunk(&kind, c, &look, (Vec3::ZERO, 1.0), &breaks);
+                        bare.hull(&kind, c, &look, (Vec3::ZERO, 1.0));
+                        bare.cards(&kind, &look, |owner| owner == c, Vec3::ZERO);
+                        assert!(relieved == bare, "chunk {c} beside {fallen:?}");
                     }
-                    let (mut relieved, mut bare) = (Faces::default(), Faces::default());
-                    relieved.chunk(&kind, c, &look, (Vec3::ZERO, 1.0), &breaks);
-                    bare.hull(&kind, c, &look, (Vec3::ZERO, 1.0));
-                    bare.cards(&kind, &look, |owner| owner == c, Vec3::ZERO);
-                    assert!(relieved == bare, "chunk {c} beside {fallen:?}");
                 }
             }
         }
@@ -1099,7 +1403,7 @@ mod tests {
     /// carries it through the opposite side folds at some reach; no shift, and a corner shifted a
     /// third of the way in, never do. A slab 0.3 deep whose corners all shift 2 across it moves
     /// whole under one reach, and folds where the reach may differ by one per metre: its far side
-    /// overtakes its near one. The load gate is this predicate ([`Relief::face_may_fold`]): one
+    /// overtakes its near one. The load gate is this predicate ([`Field::face_may_fold`]): one
     /// that passes every outline, or reads the reach at an edge's ends as the reach at the point
     /// facing it, lets the draw's never-fold panic fire in play, and one that holds every outline
     /// refuses every relieved construction.
@@ -1122,15 +1426,17 @@ mod tests {
     /// leaves a straight run there, draws the two triangles that meet at the far corner; neither
     /// joins the run's three vertices. The view relies on it for a break face that follows its
     /// edge at any size of construction: the run is read at the wander its relief's rounding
-    /// states there ([`Relief::rounding`]). A run read at one tolerance whatever the coordinates'
+    /// states there ([`Field::rounding`]). A run read at one tolerance whatever the coordinates'
     /// size fails it.
     #[test]
     fn a_run_fans_from_the_corner_across_it_however_far_out() {
-        let relief = Relief {
-            amplitude_m: Sourced(0.02),
-            wavelength_m: Sourced(0.1),
-            edge_pitch_m: Sourced(0.04),
-            units: None,
+        let relief = Field {
+            visual: "fixture",
+            form: Form::Rough,
+            amplitude_m: 0.02,
+            wavelength_m: 0.1,
+            reach_m: 0.1,
+            pitch_m: 0.04,
         };
         for far in [16.0_f32, 40.0] {
             let outside = far.next_down().next_down();
@@ -1148,43 +1454,83 @@ mod tests {
         }
     }
 
-    /// NO BREAK BRINGS A FACE THE LOAD GATE PASSES NEAR FOLDING: under a fixture relief stated in
-    /// the bake's own mean cell width, steep enough that the gate holds some faces, each relieved
-    /// chunk of the finest shipped construction ([`finest`]) is drawn beside each of its own edges
-    /// broken alone; every face the gate passes ([`Relief::face_may_fold`]), hull or cut, draws an
-    /// outline clear of folding ([`unfolded`]) that clips. Some such faces draw moved points, and
-    /// some face the gate holds is not drawn clear. The margin makes it one verdict on every
-    /// platform: the gate's own allowance ([`ROUNDING_ULPS`]) covers how far their rounding parts
-    /// two draws. The draw's never-fold panic relies on it for every face any break draws. A gate
-    /// over a face's law corners alone, blind to the chords the draw joins its edge points by,
-    /// fails here.
+    /// NO BREAK BRINGS A FACE THE LOAD GATE PASSES NEAR FOLDING, in either form, under a fixture
+    /// steep enough that the gate holds some faces: a rough relief stated in the bake's own mean
+    /// cell width over the finest shipped construction ([`finest`]), and a torn one of 40 of each
+    /// member's thicknesses, fading over 10, over each that tears ([`torn`]). Each relieved chunk is
+    /// drawn beside each break its relief can draw on its own faces, alone; every face the gate
+    /// passes ([`Field::face_may_fold`]), hull or cut, draws an outline clear of folding
+    /// ([`unfolded`]) that clips. Some such faces draw moved points, and some face the gate holds
+    /// is not drawn clear. The margin makes it one verdict on every platform: the gate's own
+    /// allowance ([`ROUNDING_ULPS`]) covers how far their rounding parts two draws. The draw's
+    /// never-fold panic relies on it for every face any break draws. A gate over a face's law
+    /// corners alone, blind to the chords the draw joins its edge points by, or one blind to a
+    /// break its form draws, fails here.
     #[test]
     fn no_break_brings_a_face_the_load_gate_passes_near_folding() {
         let kind = finest();
-        let (relieved, cell) = relieved_cell(&kind);
-        let steep = Relief {
-            amplitude_m: Sourced(0.26 * cell),
-            wavelength_m: Sourced(0.37 * cell),
-            edge_pitch_m: Sourced(0.17 * cell),
-            units: None,
+        let (relieved, cell) = rough_cell(&kind);
+        let steep = |field: Field| Field {
+            amplitude_m: 0.26 * cell,
+            wavelength_m: 0.37 * cell,
+            reach_m: 0.37 * cell,
+            pitch_m: 0.17 * cell,
+            ..field
         };
+        let (moved, near) = drawn_beside_the_gate(&kind, &relieved, steep);
+        assert!(
+            moved > 0 && near > 0,
+            "the steep rough relief moves faces the gate passes ({moved} drawn) and brings faces \
+             it holds near folding ({near} drawn)"
+        );
         let (mut moved, mut near) = (0, 0);
-        for c in relieved {
-            let hull = &kind.layout.element_blocks[usize::from(kind.layout.element_of[c])].planes;
-            let faces = kind.layout.blocks[c].faces();
-            let held: Vec<bool> = (faces.iter())
-                .map(|(n, corners)| steep.face_may_fold(hull, *n, corners))
+        for kind in torn() {
+            let chunks: Vec<usize> = (0..kind.layout.blocks.len())
+                .filter(|&c| field_of(&kind, c).is_some_and(|field| field.form != Form::Rough))
                 .collect();
-            let mut seen = HashSet::new();
-            for broken in (faces.iter())
-                .flat_map(|(_, corners)| edges(corners))
-                .filter(|&(a, b)| seen.insert(edge(a, b)))
-            {
+            let steep = |field: Field| Field {
+                amplitude_m: 40.0 * field.wavelength_m,
+                reach_m: 10.0 * field.wavelength_m,
+                ..field
+            };
+            let (kind_moved, kind_near) = drawn_beside_the_gate(&kind, &chunks, steep);
+            (moved, near) = (moved + kind_moved, near + kind_near);
+        }
+        assert!(
+            moved > 0 && near > 0,
+            "the steep torn relief moves faces the gate passes ({moved} drawn) and brings faces \
+             it holds near folding ({near} drawn)"
+        );
+    }
+
+    /// Each of `chunks` of `kind`, under the fixture `steep` makes of its field, drawn beside each
+    /// break its relief can draw on its own faces, alone: asserts every face the gate passes draws
+    /// clear, and counts those that draw moved points and the faces it holds drawn near folding.
+    fn drawn_beside_the_gate(
+        kind: &ConstructionKind,
+        chunks: &[usize],
+        steep: impl Fn(Field) -> Field,
+    ) -> (usize, usize) {
+        let (mut moved, mut near) = (0, 0);
+        for &c in chunks {
+            let field = steep(field_of(kind, c).expect("a relieved chunk"));
+            let e = usize::from(kind.layout.element_of[c]);
+            let (hull, block) = (
+                &kind.layout.element_blocks[e].planes,
+                &kind.layout.blocks[c],
+            );
+            let reaching =
+                Breaks::possible(kind, e, &field).near((block.min, block.max), field.reach_m);
+            let held: Vec<bool> = (block.faces().iter())
+                .map(|(n, corners)| field.face_may_fold(hull, *n, corners, &reaching))
+                .collect();
+            let own = Breaks::opened(kind, e, &field, &|o| o == c, &|across| !across.is_empty());
+            for &broken in &own.edges {
                 let breaks = Breaks {
                     open: HashSet::new(),
                     edges: vec![broken],
                 };
-                for (face, held) in steep.outlines(&kind, c, &breaks).iter().zip(&held) {
+                for (face, held) in field.outlines(kind, c, &breaks).iter().zip(&held) {
                     let flat = face.flat(&face.drawn);
                     if *held {
                         near += usize::from(!unfolded(&flat));
@@ -1198,34 +1544,180 @@ mod tests {
                 }
             }
         }
-        assert!(
-            moved > 0 && near > 0,
-            "the steep relief moves faces the gate passes ({moved} drawn) and brings faces it \
-             holds near folding ({near} drawn)"
-        );
+        (moved, near)
     }
 
     /// A RELIEF THAT COULD FOLD A FACE IS REFUSED AT LOAD: the finest shipped construction
-    /// ([`finest`]) scaled until its mean relieved cell is the shipped relief's amplitude across
-    /// (fixture), a few centimetres, is refused by the loader ([`ConstructionKind::resolve`])
-    /// naming a chunk and the relief's amplitude. The draw's never-fold panic relies on the loader
-    /// sweeping every relieved chunk ([`refuse_folds`]); a loader that skips the sweep fails here.
+    /// ([`finest`]) scaled until its mean rough cell is its relief's amplitude across (fixture), a
+    /// few centimetres, is refused by the loader ([`ConstructionKind::resolve`]) naming a chunk and
+    /// the relief's amplitude. The draw's never-fold panic relies on the loader sweeping every
+    /// relieved chunk ([`refuse_folds`]); a loader that skips the sweep fails here.
     #[test]
     fn a_relief_that_could_fold_a_face_is_refused_at_load() {
         let kind = finest();
-        let (relieved, cell) = relieved_cell(&kind);
-        let amplitude = relief_of(&kind, relieved[0])
-            .expect("a relieved chunk")
-            .amplitude_m
-            .0;
-        let err = crate::construction::tests::scaled(kind.asset.clone(), amplitude / cell)
+        let (relieved, cell) = rough_cell(&kind);
+        let field = field_of(&kind, relieved[0]).expect("a relieved chunk");
+        let err = crate::construction::tests::scaled(kind.asset.clone(), field.amplitude_m / cell)
             .map(drop)
             .expect_err("the scaled construction's faces could fold under the shipped relief");
         assert!(
             err.contains("chunk")
                 && err.contains("could fold")
-                && err.contains("brick.amplitude_m"),
+                && err.contains(&format!("{}.amplitude_m", field.visual)),
             "{err}"
         );
+    }
+
+    /// The width (m) of `points` across unit `grain`, from above: the narrowest of their extents
+    /// along a fan of directions square to it, a tenth of a degree apart, none under their least.
+    fn least_width(points: &[Vec3], grain: Vec3) -> f32 {
+        let (u, v) = grain.any_orthonormal_pair();
+        (0..1800)
+            .map(|k| {
+                let angle = k as f32 * std::f32::consts::PI / 1800.0;
+                let toward = u * angle.cos() + v * angle.sin();
+                let along = points.iter().map(|p| p.dot(toward));
+                along.clone().fold(f32::NEG_INFINITY, f32::max)
+                    - along.fold(f32::INFINITY, f32::min)
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// A TORN END MOVES ALONG ITS GRAIN, BY ITS MEMBER'S SIZE. Each chunk of each shipped
+    /// construction that tears ([`torn`]) in turn is gone: every point the rest of its element
+    /// draws moves along the element's grain alone, no farther than its row's `tear` times its
+    /// member's thickness, measured here as its hull's least width across the grain; some point
+    /// moves. The construction at half size (fixture) draws every one of those points at half. The
+    /// VFX doctrine relies on it (a tear's size follows its member, one taste scaling it), and so
+    /// does the collider keeping the square end: a tear never leaves the member's section. A tear
+    /// read in fixed metres, or one moving matter across the grain, fails it.
+    #[test]
+    fn a_torn_end_moves_along_its_grain_by_its_member_s_size() {
+        for kind in torn() {
+            let half = crate::construction::tests::scaled(kind.asset.clone(), 0.5)
+                .expect("the construction at half size is admitted");
+            let mut moved = 0;
+            for gone in 0..kind.layout.blocks.len() {
+                let (Some(field), Some(halved)) = (field_of(&kind, gone), field_of(&half, gone))
+                else {
+                    continue; // Drawn bare.
+                };
+                let Form::Torn { grain, .. } = field.form else {
+                    continue; // Drawn rough.
+                };
+                let Relief::Torn { tear } = &RELIEFS[field.visual] else {
+                    panic!("a torn field reads a torn row");
+                };
+                let e = usize::from(kind.layout.element_of[gone]);
+                let bound = tear.0 * least_width(&kind.layout.element_blocks[e].points, grain);
+                let rim = |o: usize| o != gone;
+                let breaks = Breaks::of(&kind, e, &field, &rim);
+                let half_breaks = Breaks::of(&half, e, &halved, &rim);
+                for c in kind.layout.chunks_of(e).filter(|&c| rim(c)) {
+                    let block = &kind.layout.blocks[c];
+                    let near = breaks.near((block.min, block.max), field.reach_m);
+                    let faces = field.outlines(&kind, c, &breaks);
+                    for (face, at_half) in faces.iter().zip(halved.outlines(&half, c, &half_breaks))
+                    {
+                        let law = edges(&face.corners).flat_map(|(a, b)| field.points(a, b, &near));
+                        assert_eq!(face.drawn.len(), at_half.drawn.len(), "chunk {c}");
+                        for ((p, at), half) in law.zip(&face.drawn).zip(&at_half.drawn) {
+                            let step = *at - p;
+                            assert!(
+                                step.reject_from_normalized(grain).length() < 1e-6
+                                    && step.length() <= bound * (1.0 + 1e-5),
+                                "chunk {c} beside {gone}: {p} drawn at {at}"
+                            );
+                            assert!(
+                                (*at * 0.5).distance(*half) <= 1e-6,
+                                "chunk {c} beside {gone}: {at} at half size drawn at {half}"
+                            );
+                            moved += usize::from(step != Vec3::ZERO);
+                        }
+                    }
+                }
+            }
+            assert!(moved > 0, "{}: a torn end moves", kind.asset.id);
+        }
+    }
+
+    /// A TORN RELIEF DRAWS NO CUT BUT AN END. Each chunk of every shipped construction its relief
+    /// tears, alone, whose cut faces all cross its grain more than [`ON_PLANE_MIN_COS`] reads as
+    /// square, draws exactly its bare faces ([`Faces::hull`]); some chunk is one. A trunk's shards
+    /// rely on it to stay as they are cut, the fold gate's verdict on them resting on it. A torn
+    /// relief drawn at every open face fails it.
+    #[test]
+    fn a_torn_relief_draws_no_cut_but_an_end() {
+        let mut bare = 0;
+        for kind in shipped_library().kinds.values() {
+            for c in 0..kind.layout.blocks.len() {
+                let Some(field) = field_of(kind, c) else {
+                    continue; // Drawn bare.
+                };
+                let Form::Torn { grain, .. } = field.form else {
+                    continue; // Drawn rough.
+                };
+                let planes = &kind.layout.blocks[c].planes;
+                let end = (kind.dressing.across[c].iter().zip(planes)).any(|(across, (n, _))| {
+                    across.is_some() && n.dot(grain).abs() > ON_PLANE_MIN_COS
+                });
+                if end {
+                    continue; // Torn at an end.
+                }
+                let e = usize::from(kind.layout.element_of[c]);
+                let look = ElementLook::of(kind, e);
+                let (mut drawn, mut hull) = (Faces::default(), Faces::default());
+                field.chunk(
+                    &mut drawn,
+                    kind,
+                    c,
+                    &look,
+                    (Vec3::ZERO, 1.0),
+                    &look.breaks(kind, e, &|o| o == c),
+                );
+                hull.hull(kind, c, &look, (Vec3::ZERO, 1.0));
+                assert!(drawn == hull, "{}: chunk {c}", kind.asset.id);
+                bare += 1;
+            }
+        }
+        assert!(bare > 0, "premise: a shipped torn chunk has no end");
+    }
+
+    /// A TORN RELIEF NEEDS ITS ELEMENT'S GRAIN, OR THE LOADER REFUSES (fixture): the shipped
+    /// house, the visual its walls draw rough renamed to a torn one in a registry of its own, is
+    /// refused naming the grain its upright walls lack. The torn field reads its direction from
+    /// that grain alone: one read from a stand-in axis fails here.
+    #[test]
+    fn a_torn_relief_without_a_grain_is_refused_at_load() {
+        let house = shipped_house();
+        let rough = (0..house.layout.blocks.len())
+            .find_map(|c| field_of(&house, c).filter(|field| field.form == Form::Rough))
+            .expect("the shipped house draws a rough relief");
+        let tearing = (torn().iter())
+            .find_map(|kind| {
+                (0..kind.layout.blocks.len())
+                    .find_map(|c| field_of(kind, c).filter(|field| field.form != Form::Rough))
+            })
+            .expect("a shipped construction tears");
+        let materials = include_str!("../../../assets/materials/materials.ron");
+        let pattern = format!("visual: \"{}\"", rough.visual);
+        assert_eq!(
+            materials.matches(&pattern).count(),
+            1,
+            "premise: one substance draws {}",
+            rough.visual
+        );
+        let renamed = materials.replace(&pattern, &format!("visual: \"{}\"", tearing.visual));
+        let registry = crate::substances::SubstanceRegistry::from_ron(&renamed)
+            .expect("the renamed registry parses");
+        let err = ConstructionKind::resolve(
+            &house.asset.id,
+            &crate::construction::tests::shipped_house_text(),
+            &registry,
+            crate::construction::attachments::Attachments::shipped_static(),
+        )
+        .map(drop)
+        .expect_err("a torn relief on an ungrained wall");
+        assert!(err.contains("surface_frame: Grain"), "{err}");
     }
 }
