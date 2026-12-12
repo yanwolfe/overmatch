@@ -102,3 +102,22 @@ report's Fix round, the law item). No run had to wait.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | fir creep, law 0 | rest | 0.516 | -0.401 | 3.84375 | 0.1875 | 37 | 11 | 1.47 | 2420 | 4358 | 6444 | 0 | 18.4 | 22 |
 | fence south, law 0 | rest | 0.779 | 0.888 | 2.71875 | 0.0 | 70 | 5 | 1.60 | 3048 | 5457 | 5958 | 0 | 24.6 | 27 |
+
+## The fir's trajectories, MEASURED at `6acfc507b` and `d0da0963d`
+
+The fir creep from the three starts (0, +, -: the recipe's approach, then moved 0.5 mm to either
+side), on the law tip and on main's code, each built in this bay. Held counts the ticks from
+contact until the crossing with forward speed under 0.05 m/s; stall is the harness's, the ticks
+from contact on at or under 0. The shedding blocks are the block law's `shed` ways over that
+span. No run had to wait. The law's 0 start, run before at contact tick 151 (the table above),
+reads the same hold, rebound, crossing, blocks and pieces at 158, where its hull runs the fix
+round's 0 start's bit for bit until contact.
+
+| run | contact tick | held s, under 0.05 m/s | stall s, at or under 0 | least forward m/s | crossing s | shedding blocks MN | chunks that leave | largest piece, chunks |
+|---|---|---|---|---|---|---|---|---|
+| fir creep, law 0 | 158 | 0.3125 | 0.1875 | -0.401 | 3.84375 | 5.2 to 16.0 | 37 | 11 |
+| fir creep, law + | 159 | 0 | 0 | 0.074 | 3.96875 | 1.8 to 16.0 | 37 | 11 |
+| fir creep, law - | 159 | 0.1562 | 0.09375 | -0.057 | 3.96875 | 4.1 to 14.0 | 37 | 12 |
+| fir creep, main 0 | 158 | 0.8438 | 0.09375 | -0.187 | 5.0625 | 16.8 to 44.6 | 37 | 17 |
+| fir creep, main + | 158 | 0.8438 | 0.09375 | -0.187 | 5.0625 | 17.8 to 44.6 | 37 | 17 |
+| fir creep, main - | 159 | 0.8438 | 0.09375 | -0.187 | 5.0625 | 14.7 to 44.6 | 37 | 17 |

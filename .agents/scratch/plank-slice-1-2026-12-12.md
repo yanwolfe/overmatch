@@ -313,6 +313,20 @@ difference found tick by tick, hull and blocks, bit for bit.
   (round 1's fine wall parted alike, by the driver's packet timing). It goes to the owner, as the
   note directs; nudged starts beside this one would separate the two.
 
+**The trajectories: the law moves the fir past main's spread, to a shorter hold** (`rams.md`, the
+fir's trajectories, three starts 0.5 mm apart on this tip and on main's code, `d0da0963d`; held is
+the time from contact to the crossing under 0.05 m/s). The approach is not the cause: rerun, the
+law's 0 start meets the trunk at tick 158, its hull the fix round's bit for bit until then, and
+reads the same rebound, hold and crossing as it did at 151. Main holds the hull 0.84 s at all
+three starts, rebounding at −0.187 m/s with 0.094 s at or under zero, and is across at 5.06 s, its
+shedding blocks at 14.7 to 44.6 MN and its largest piece 17 chunks. The law holds it 0.31, 0 and
+0.16 s at the 0, + and − starts, 0.53 to 0.84 s less than main, and is across at 3.84 to 3.97 s,
+1.1 to 1.2 s sooner, its blocks at 1.8 to 16.0 MN and its largest piece 11 or 12. Every run fells
+the trunk, all 37 of its chunks leaving. One reading passes main's on the absurd side, at the 0
+start alone: the hull rebounds at −0.401 m/s and sits at or under zero 0.19 s, twice main's 0.094,
+where the + and − starts read 0 and 0.094 s. That rebound is the 0.1875 s the first run read; it is
+not a longer hold.
+
 ### Gates, the law item
 
 The fmt check and CI clippy clean; the targeted modules, the wire pin among them, 439 passed;
