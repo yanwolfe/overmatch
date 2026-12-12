@@ -196,9 +196,9 @@ tests' 1.47 MJ burst 1 m up, from +x. This lane reproduces it to the digit, 0.01
 removed at 0.05 and 0.25 m with 3 chunks worn and none at 0.5 and 1 m, and measured the other three
 sides: 0.0072 to 0.0097 m³ at 0.05 m, 0.0008 to 0.0037 at 0.25 m, at most 0.0056 at 0.5 m and none
 at 1 m, 1 to 3 chunks worn (MEASURED, a test build not kept). No chunk falls and no joint cracks
-from any side. The trunk's scab reads 2.4 MPa, its row's across value, as it did before this lane
-(`Spall::of` read the row's `tensile` on main); what moved off 36 MPa is its oblique seams (item
-2, the fir above). The pine and birch rows (46 and 63 MPa) have no shipped tree. R1's run stands.
+from any side. This slice moved the trunk's scab from 36 MPa, the row's `tensile` that main's
+`Spall::of` read, to 2.4, its across value, as well as its oblique seams (item 2, the fir above).
+The pine and birch rows (46 and 63 MPa) have no shipped tree. R1's run stands either way.
 
 ### Gates
 
@@ -257,7 +257,7 @@ shadow, area `A|n·g|`, bearing the row's along values, and the grain shadow, ar
 bearing its across values. Each takes the seam's own wrench and is checked as a seam on its own
 plane is (EN 1995-1-1 eq. 6.17 and 6.13); the seam parts when both have failed, each paying its
 own work in the mode it failed by. `Joint::planes` is the one place every reader asks a seam's
-strengths: the kernel and the part law (`Edge::reading`, `bondsolve::Crack`), the block law (each
+strengths: the kernel and the part law (`Edge::readings`, `bondsolve::Crack`), the block law (each
 plane priced as a face, with its share of the preload) and the push rule (the Lamé stress on each
 plane). `Material::seam_toward`, its doc and D3 go; the rejected forms stay as prose in
 `Grained`'s doc, naming the note. A seam square to the grain or along it keeps its own plane and
@@ -291,8 +291,10 @@ reading 80.0 MPa against 8.9, so at 4.0 MPa.
 - **The note's bound is the pull's.** "Up to atan(along/shear)" holds pulled, to 76° on the spruce
   row. Bent, the bound rests on the axis (DERIVED in the test): about the cut's tilt axis the grain
   shadow opens at `σ/tan²θ` against the across bending, to 75.5°; about the other it takes a twist,
-  its corner shear `σ cos²θ/sinθ`, to 62°. The note's other derivations stand as the code reads
-  them.
+  its corner shear `σ cos²θ/sinθ`, to 62° for the test's square section. Only the twist's bound
+  rests on the section's aspect: about 60° for a round trunk, 54° to 68° for rectangles from 2:1
+  to 1:2 (DERIVED by the third round's reviewer). The note's other derivations stand as the code
+  reads them.
 
 ### What moved, MEASURED once each, the law item
 
@@ -328,6 +330,40 @@ where the + and − starts read 0 and 0.094 s. That rebound is the 0.1875 s the 
 not a longer hold.
 
 ### Gates, the law item
+
+The fmt check and CI clippy clean; the targeted modules, the wire pin among them, 439 passed;
+`headless_test` 54; the server-only check; the tools' tests 55. No replicated type moved.
+
+### Third round
+
+The six final checks of `74d306ee2..6acfc507b` found no P1 or P2; each P3 is fixed on top, in
+`b042fabb0`. The fir's trajectories are accepted, and the 0 start's rebound goes to the owner as
+an observation.
+
+| item | disposition |
+|---|---|
+| 1 | `Edge::readings` asserts that a bond's edge is read on some plane, naming `Interface::bonded`. The part law's rows and the kernel's verdict both read through it, so a row read on no plane, which would hold unseen, stops there. |
+| 2 | A seam between two ungrained substances reads each mode on the side weaker in it, where a crack in that mode runs (DERIVED; `breakage::shared_seam`): pull, bending and opening work from the side weaker in both pull and bending, which eq. 6.17 reads together, and shear, its cohesion and work, from the side of lesser cohesion. Where one side is weaker in pull and the other in bending, the side it opens on rests on the load, so the loader refuses the seam, naming the joint, as it refuses one joining a grained chunk to one laid otherwise. Both arms reach the bond through `Material::seam_bond`. No shipped bake has such a seam (MEASURED by the reviewer: none in all ten), so no value moves and no fixture pins the arm. |
+| 3 | `Patch::shadow` returns the projected `bending` and `polar` alone, and `Patch::traction` takes them beside the patch's own rim: no rim is cloned per reading. |
+| 4 | `Failure::contact(joint, cause)` builds the zero-work failure at the four sites. |
+| 5 | `Edge::readings` reads a joint's planes at its pair friction for both readers; `Readings` is declared beside `Reading`; `Reading::over_in` serves `over` and the part law's `fails_in`; `Reading::CAUSES` maps a mode to its cause, and `Crack` carries the cause. |
+| 6 | Both comments are cut as named. |
+| 7 | `joint_load` is `push_cracks`, its doc keeping the precondition: `joint` is a bond, since a rest is read on no plane and would crack vacuously, and the caller checks. |
+| 8 | The far-drop test asserts its premise: the element bears alike every way, so each seam keeps its own plane and its crack takes its area times its energy in the mode it cracks by. |
+| 9 | The shadow-law test asserts that at 80° the grain shadow governs each of its three loads. Its mutant, the grain shadow's check dropped, still fails it, run once: the 80° member pulled at 0.99 parts, its section reading 49.97 MPa against 36 (MEASURED). |
+| 10 | The 62° bound names the test's square section and the aspect's reach ("The note's bound is the pull's", above). |
+| 11 | The scab line is restored: this slice moved the trunk's scab from 36 MPa to 2.4, as well as its oblique seams. |
+| 12 | This section. |
+
+Only item 2 changes a law, on a seam no shipped bake has; the rest move no value by construction,
+and one run says so (MEASURED): the fir's 0 start on `b042fabb0` reads the law tip's
+(`6acfc507b`, the trajectories' 0 start) in every game-state field of all 450 ticks, bit for bit:
+the hull, its blocks, contacts, awake bodies and the piece census. Only three pose and query
+counters before the drive (ticks 15 to 100) and the run's timing statistics differ. The harness's
+driver starts at tick 136 or 137 from run to run on either code (129 once); this tip's first two
+runs started at 137 and match each other in every field, and its third met the law run's 136.
+
+### Gates, third round
 
 The fmt check and CI clippy clean; the targeted modules, the wire pin among them, 439 passed;
 `headless_test` 54; the server-only check; the tools' tests 55. No replicated type moved.
