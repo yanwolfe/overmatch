@@ -1224,6 +1224,7 @@ fn past_the_cap_a_chunk_stands_until_its_pool_is_spent() {
             *seam = fracture::Seam {
                 fixing: seam.fixing,
                 tensile: 1e12,
+                bending: 1e12,
                 fracture_energy: 1e12,
                 shear: fracture::Shear {
                     cohesion: 1e12,
@@ -1931,7 +1932,7 @@ fn a_march_without_its_shell_is_a_bug() {
 #[test]
 fn degenerate_chunk_hulls_are_refused_before_play() {
     let kind = shipped_house();
-    let masonry: Vec<Option<Material>> = kind
+    let masonry: Vec<Option<fracture::Unlaid>> = kind
         .asset
         .materials
         .iter()
@@ -3303,6 +3304,7 @@ fn geometry_fixture(kind: &Arc<ConstructionKind>) -> Arc<ConstructionKind> {
     let seam = fracture::Seam {
         fixing: None,
         tensile: 1e12,
+        bending: 1e12,
         fracture_energy: 1e12,
         shear: fracture::Shear {
             cohesion: 1e12,
@@ -4278,6 +4280,8 @@ fn released_owners_share_one_openings_work_and_each_load_has_one_owner() {
         "Brick",
     )
     .unwrap()
+    .unwrap()
+    .laid(crate::construction::schema::SurfaceFrame::Upright)
     .unwrap();
     // Fixture: two unit-volume nodes, a unit-area seam and a central impulse on each side.
     let area = 1.0;

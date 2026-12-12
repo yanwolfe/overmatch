@@ -26,10 +26,11 @@ use crate::substances::{AlongGrain, BlastFacts, REFERENCE_FACTOR, SubstanceRegis
 /// 20 cm chunk (Resolution).
 pub(crate) const LINE_STEP: f32 = 0.05;
 
-/// One material's values, as the laws read them, all from its substance row
-/// ([`Material::of`]).
+/// One material's values, as the laws read them, all from its substance row ([`Material::of`]).
+/// `G` is its grain: the substance's facts along one, [`Unlaid`], until its element lays it
+/// ([`Material::laid`]), then [`Grain`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Material {
+pub(crate) struct Material<G = Grain> {
     /// kg/m³.
     pub density: f32,
     /// Young's modulus, across its grain where [`Self::grain`] states one, and the shear modulus,
@@ -42,31 +43,28 @@ pub(crate) struct Material {
     /// converts their crushing work into the volume their loads take from a pool
     /// ([`Load::crushed`]). A blast's pulse crushes by [`Self::compaction`] instead.
     pub crush: f32,
-    /// Quasi-static bulk compression, Pa, from `bulk.blast.compressive_strength`: across its grain
-    /// where [`Self::grain`] states one.
-    pub compressive_strength: f64,
-    /// Its grain, laid along its element's ([`Self::laid`]). The joint law reads the modulus along
-    /// it ([`Self::young_toward`]); no law reads the strength along it.
-    pub grain: Grain,
+    /// Its grain. The joint law reads the modulus along it ([`Material::young_toward`]) and the
+    /// seam ([`Material::seam_toward`]).
+    pub grain: G,
     /// How a blast's pulse crushes it (Law 1, [`Compaction`]).
     pub compaction: Compaction,
     /// How a blast's pulse throws a rear scab off it (Law 2, [`Spall`]).
     pub spall: Spall,
-    /// The seam between its chunks.
+    /// The seam between its chunks, across its grain where [`Self::grain`] states one.
     pub seam: Seam,
     /// The friction coefficient its surface brings to a contact, dimensionless: one side of a
     /// rest's pair ([`crate::substances::pair_friction`]).
     pub friction: f32,
 }
 
-/// A material's grain, the direction it bears compression best and stiffens most along.
+/// A substance's material before an element lays its grain: the facts along one, if it has one.
+pub(crate) type Unlaid = Material<Option<AlongGrain>>;
+
+/// A laid material's grain, the direction it stiffens most along and its seam holds best across.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Grain {
-    /// None: it bears [`Material::compressive_strength`] and stiffens by [`Material::young`] every
-    /// way.
+    /// None: it stiffens by [`Material::young`] and holds by [`Material::seam`] every way.
     None,
-    /// Its substance's facts along a grain, which no element has laid yet ([`Material::laid`]).
-    Unlaid(AlongGrain),
     /// Its substance's facts along unit `axis`, its element's grain in the construction frame.
     Laid { along: AlongGrain, axis: Vec3 },
 }
@@ -74,8 +72,11 @@ pub(crate) enum Grain {
 /// A bonded seam's strength.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Seam {
-    /// The tensile strength across it, Pa.
+    /// The tension it bears pulled straight across it, Pa.
     pub tensile: f32,
+    /// The peak tension it bears bent, Pa: its modulus of rupture, [`Self::tensile`] where its
+    /// source states one strength for both.
+    pub bending: f32,
     /// Its mode-I fracture energy, J/m².
     pub fracture_energy: f32,
     /// How it answers sliding along it.
@@ -129,9 +130,8 @@ pub(crate) struct Spall {
     /// what turns the pulse's duration into its length `λ = c τ`.
     pub bar_speed: f32,
     /// The dynamic tensile strength `σ_t,d`, Pa: the row's least static tension
-    /// ([`crate::substances::least_tension`], the plane a scab parts along) times its stated
-    /// tensile dynamic increase factor, read as one effective plateau (ASSUMED, as
-    /// [`Compaction::strength`] is).
+    /// ([`crate::substances::BulkFacts::tensile`]) times its stated tensile dynamic increase
+    /// factor, read as one effective plateau (ASSUMED, as [`Compaction::strength`] is).
     pub tensile: f32,
 }
 
@@ -162,7 +162,7 @@ impl Compaction {
     }
 }
 
-impl Material {
+impl<G> Material<G> {
     /// The volume (m³) a face patch of this material taking impulse `impulse` (N·s, its
     /// magnitude) at peak pressure `pressure` (Pa) crushes: `Δm / ρ`, `Δm = J f(σ_c,d / P) / u_c`
     /// ([`Compaction`]). Linear in the impulse at a fixed pressure, so the volume a face takes is
@@ -176,24 +176,26 @@ impl Material {
         } = self.compaction;
         impulse * crush_factor(strength / pressure) / (front_speed * self.density)
     }
+}
 
+impl Unlaid {
     /// Substance `name`'s values, or `None` where its row states no bulk facts (an element of it
     /// never breaks). The density and the seam's strengths and fracture energies, opening and
     /// shear, are the row's bulk facts (the registry refuses a row stating some of the seam's
-    /// four without the others); the
-    /// crush energy is the static term of the walk's own force law at the row's factor
-    /// (`factor / 1000 × a`, `a` the reference's cavity strength): the energy per volume the walk
-    /// spends opening a cavity in it; the compaction is the row's blast facts' ([`Compaction`]);
-    /// the friction is the row's. Refuses a name the registry does not hold as hard matter, and a
-    /// row stating bulk facts but no seam (its chunks would have no law to part by), no friction
-    /// (a part of it laid on another would have none to stand by) or no blast facts (a blast
-    /// would have no law to crush it by; the registry refuses such a breakable row first).
+    /// four without the others), its one tension read pulled and bent alike; the crush energy is
+    /// the static term of the walk's own force law at the row's factor (`factor / 1000 × a`, `a`
+    /// the reference's cavity strength): the energy per volume the walk spends opening a cavity in
+    /// it; the compaction is the row's blast facts' ([`Compaction`]); the friction is the row's.
+    /// Refuses a name the registry does not hold as hard matter, and a row stating bulk facts but
+    /// no seam (its chunks would have no law to part by), no friction (a part of it laid on
+    /// another would have none to stand by) or no blast facts (a blast would have no law to crush
+    /// it by; the registry refuses such a breakable row first).
     pub(crate) fn of(registry: &SubstanceRegistry, name: &str) -> Result<Option<Self>, String> {
         let hard = registry.hard(name).map_err(|err| err.to_string())?;
         let Some(bulk) = hard.bulk else {
             return Ok(None);
         };
-        let (seam, static_tensile) = bulk
+        let (seam, least) = bulk
             .tensile
             .zip(bulk.fracture_energy)
             .zip(bulk.shear_cohesion.zip(bulk.shear_fracture_energy))
@@ -202,6 +204,7 @@ impl Material {
                     Seam {
                         fixing: None,
                         tensile: tensile as f32,
+                        bending: tensile as f32,
                         fracture_energy: energy as f32,
                         shear: Shear {
                             cohesion: cohesion as f32,
@@ -224,8 +227,6 @@ impl Material {
         let shear_modulus = bulk.shear_modulus.map(f64::from).ok_or_else(|| {
             format!("substance {name:?}: bulk.shear_modulus missing; author G (Pa) with its source")
         })?;
-        let least =
-            crate::substances::least_tension(static_tensile, bulk.across_grain_tensile_strength);
         Ok(Some(Self {
             density: bulk.density as f32,
             young: blast.youngs_modulus,
@@ -233,8 +234,7 @@ impl Material {
             contact: crate::substances::Compliance::of(blast.youngs_modulus, shear_modulus)
                 .map_err(|reason| format!("substance {name:?}: {reason}"))?,
             crush: (share * registry.reference_facts().cavity_strength()) as f32,
-            compressive_strength: blast.compressive_strength,
-            grain: bulk.along_grain.map_or(Grain::None, Grain::Unlaid),
+            grain: bulk.along_grain,
             compaction: Compaction::of(&blast, bulk.density, least),
             spall: Spall::of(&blast, bulk.density, least),
             seam,
@@ -245,14 +245,26 @@ impl Material {
     /// This substance's material as an element framed `frame` lays it: a grained substance along
     /// the element's grain. Refuses a grained substance in an element that declares no grain, and
     /// a grain declared on a substance that bears alike every way.
-    pub(crate) fn laid(self, frame: SurfaceFrame) -> Result<Self, String> {
-        let grain = match (self.grain, frame) {
-            (Grain::None, SurfaceFrame::Upright) => Grain::None,
-            (Grain::Unlaid(along), SurfaceFrame::Grain(axis)) => Grain::Laid {
+    pub(crate) fn laid(self, frame: SurfaceFrame) -> Result<Material, String> {
+        let Self {
+            density,
+            young,
+            shear_modulus,
+            contact,
+            crush,
+            grain,
+            compaction,
+            spall,
+            seam,
+            friction,
+        } = self;
+        let grain = match (grain, frame) {
+            (None, SurfaceFrame::Upright) => Grain::None,
+            (Some(along), SurfaceFrame::Grain(axis)) => Grain::Laid {
                 along,
                 axis: Vec3::from_array(axis).normalize(),
             },
-            (Grain::Unlaid(_), SurfaceFrame::Upright) => {
+            (Some(_), SurfaceFrame::Upright) => {
                 return Err(
                     "its substance bears by its grain (bulk.along_grain_*) but the \
                      element declares none: declare surface_frame: Grain(axis) along the \
@@ -260,20 +272,32 @@ impl Material {
                         .into(),
                 );
             }
-            (Grain::None, SurfaceFrame::Grain(_)) => {
+            (None, SurfaceFrame::Grain(_)) => {
                 return Err(
                     "the element declares a grain its substance does not bear by: author \
-                     the substance's bulk.along_grain_compressive_strength and \
-                     bulk.along_grain_youngs_modulus with their sources, or frame the element \
-                     Upright"
+                     the substance's bulk.along_grain_youngs_modulus, tensile_strength, \
+                     bending_strength and fracture_energy with their sources, or frame the \
+                     element Upright"
                         .into(),
                 );
             }
-            (Grain::Laid { .. }, _) => panic!("a substance's material is laid once"),
         };
-        Ok(Self { grain, ..self })
+        Ok(Material {
+            density,
+            young,
+            shear_modulus,
+            contact,
+            crush,
+            grain,
+            compaction,
+            spall,
+            seam,
+            friction,
+        })
     }
+}
 
+impl Material {
     /// Young's modulus toward unit `direction` in the construction frame, Pa. At angle θ to a
     /// laid grain it is Hankinson's form with the exponent the Wood Handbook gives a modulus,
     /// n = 2 (FPL-GTR-190, 2010, eq. 5-2 and its table), in compliance: `1/E = cos²θ / E_along +
@@ -285,10 +309,34 @@ impl Material {
                 let cos2 = direction.dot(axis.as_dvec3()).powi(2);
                 (cos2 / along.youngs_modulus + (1.0 - cos2) / self.young).recip()
             }
-            Grain::Unlaid(_) => panic!(
-                "a construction's chunks are laid by their elements at load \
-                 (`Material::laid`), so no joint reads an unlaid grain"
-            ),
+        }
+    }
+
+    /// The seam whose normal is unit `direction` in the construction frame. At angle θ to a laid
+    /// grain its pull, bending and opening work each take Hankinson's form at n = 2, as
+    /// [`Self::young_toward`]'s modulus does: `1/f = cos²θ / f_along + sin²θ / f_across`, the
+    /// grain's value along it and [`Self::seam`]'s across it. n = 2 is the top of the range the
+    /// Wood Handbook gives tensile and bending strength and toughness, 1.5 to 2 (FPL-GTR-190,
+    /// 2010, p. 5-29, read in the Internet Archive's copy). Its shear is [`Self::seam`]'s at every
+    /// angle: shear on a section is met by equal shear along the grain, where the wood bears
+    /// least. Rejected: a strength linear in cos²θ
+    /// (`.agents/scratch/staged-breakdown-cutter-2026-11-18.md`), stronger on a plane the bake
+    /// fixes, which no source states.
+    pub(crate) fn seam_toward(&self, direction: DVec3) -> Seam {
+        match self.grain {
+            Grain::None => self.seam,
+            Grain::Laid { along, axis } => {
+                let cos2 = direction.dot(axis.as_dvec3()).powi(2);
+                let toward = |along: f64, across: f32| {
+                    (cos2 / along + (1.0 - cos2) / f64::from(across)).recip() as f32
+                };
+                Seam {
+                    tensile: toward(along.tensile_strength, self.seam.tensile),
+                    bending: toward(along.bending_strength, self.seam.bending),
+                    fracture_energy: toward(along.fracture_energy, self.seam.fracture_energy),
+                    ..self.seam
+                }
+            }
         }
     }
 }
@@ -1665,7 +1713,8 @@ fn continued<'a>(
             state.standing(n)
                 && !state.cracked[j]
                 && structure.chunks[n].material == material
-                && structure.joints[j].bond == Bond::Bonded(material.seam)
+                && (structure.joints[j].bond)
+                    == Bond::Bonded(material.seam_toward(structure.joints[j].normal.as_dvec3()))
         })
         .map(|&(n, _)| n)
 }
@@ -3134,6 +3183,8 @@ mod tests {
         Material::of(SubstanceRegistry::shipped_static(), "Brick")
             .expect("the shipped registry holds Brick")
             .expect("Brick states a seam strength")
+            .laid(SurfaceFrame::Upright)
+            .expect("Brick bears alike every way")
     }
 
     /// The game's environment destruction reads material facts from each admitted registry row.
@@ -4055,12 +4106,13 @@ mod tests {
     /// removes the cells whose equal-volume spheres come within `r_f = (3 k V_c / 2π)^⅓` of its
     /// point and touches no other, though the plate holds less inside than `k V_c`; and a column
     /// of another material, of fixed seams or of cracked seams beside the point bounds it, the
-    /// cells past the column untouched ([`fractured`]). A crushed cell past the radius gives its
-    /// own crushed volume alone, and where the volume binds the nearest cells give it. A breach
-    /// no wider than its burst's reach in a thin wall, and one that stops at a timber frame,
-    /// rest on it: a zone spending its volume with no radius, emptying a far crushed cell, taking
-    /// cells in any order but nearest first, or flooding past another material, a fixing or a
-    /// crack, fails here. Fixture geometry and crushed volumes.
+    /// cells past the column untouched ([`fractured`]), while a grained plate's own seams carry it
+    /// along and across the grain alike. A crushed cell past the radius gives its own crushed
+    /// volume alone, and where the volume binds the nearest cells give it. A breach no wider than
+    /// its burst's reach in a thin wall, and one that stops at a timber frame, rest on it: a zone
+    /// spending its volume with no radius, emptying a far crushed cell, taking cells in any order
+    /// but nearest first, flooding past another material, a fixing or a crack, or stopping at a
+    /// seam of its own grained solid, fails here. Fixture geometry and crushed volumes.
     #[test]
     fn a_zone_stops_at_its_radius_and_where_its_solid_ends() {
         let (w, cell) = (13_usize, 0.25_f32);
@@ -4184,6 +4236,27 @@ mod tests {
             let near: Vec<usize> = inside.iter().copied().filter(|&c| !past(c)).collect();
             assert_eq!(taken(structure, &mut state), near, "{name}");
         }
+
+        // The plate all wood laid along x, each joint bonded as the layout bonds an intrinsic one,
+        // and crushed to the same radius at wood's zone.
+        let wood = wood();
+        let mut grained = plate.clone();
+        for chunk in grained.chunks_mut() {
+            (chunk.material, chunk.mass) = (wood, wood.density * chunk.volume);
+        }
+        for joint in grained.joints_mut() {
+            joint.bond = Bond::Bonded(wood.seam_toward(joint.normal.as_dvec3()));
+        }
+        let pulse = Load {
+            crushed: 2.0 * PI * radius.powi(3) / (3.0 * wood.compaction.zone),
+            ..pulse
+        };
+        let mut state = State::new(&grained);
+        strike(&grained, &mut state, &[pulse]);
+        let reached: Vec<usize> = (0..w * w)
+            .filter(|&c| state.pool[c] < full_pool(&grained.chunks[c]))
+            .collect();
+        assert_eq!(reached, inside, "a grained solid's own seams");
     }
 
     /// A BLAST RAY'S PEAK FORCE IS ITS PEAK PRESSURE OVER THE PATCH ITS PUSH LOADS: square on, at
@@ -4332,18 +4405,20 @@ mod tests {
     /// The fixture cube's width, m, and so its faces' area, m².
     const CUBE: f32 = 0.25;
 
-    /// The shipped wood, as the laws read it.
+    /// The shipped wood, as the laws read it, laid along x (fixture grain).
     fn wood() -> Material {
         Material::of(SubstanceRegistry::shipped_static(), "Wood")
             .expect("the shipped registry holds Wood")
             .expect("Wood states bulk facts")
+            .laid(SurfaceFrame::Grain([1.0, 0.0, 0.0]))
+            .expect("Wood bears by its grain")
     }
 
-    /// The game's environment scab reads the least tension the material load gate validated, the
-    /// one across the grain where a row states it, raised by its dynamic ratio, with one final f32
-    /// rounding. Asset authors rely on this agreement, and a scab parts a board's face or a trunk's
-    /// side along the grain. Mutants: rounding the static strength first breaks it on this ASSUMED
-    /// fractional fixture datum; a scab read at the seam's tension breaks it on every grained row.
+    /// The game's environment scab reads the least tension the material load gate validated
+    /// ([`crate::substances::BulkFacts::tensile`]), raised by its dynamic ratio, with one final f32
+    /// rounding. Asset authors rely on this agreement. Mutants: rounding the static strength first
+    /// breaks it on this ASSUMED fractional fixture datum; a scab read along a grain breaks it on
+    /// every grained row.
     #[test]
     fn dynamic_tension_uses_the_validated_material_product() {
         let text = include_str!("../../assets/materials/materials.ron");
@@ -4364,23 +4439,14 @@ mod tests {
                 continue; // Unbreakable bulk matter supplies no scab law.
             };
             let material = Material::of(&registry, name).unwrap().unwrap();
-            let least = match bulk.across_grain_tensile_strength {
-                Some(across) => {
-                    grained += 1;
-                    across
-                }
-                None => bulk.tensile.unwrap(),
-            };
+            grained += usize::from(bulk.along_grain.is_some());
             assert_eq!(
                 material.spall.tensile,
-                (least * facts.tensile_dif) as f32,
+                (bulk.tensile.unwrap() * facts.tensile_dif) as f32,
                 "{name}: the load gate and simulation must use the same product"
             );
         }
-        assert!(
-            grained > 0,
-            "fixture: a shipped row states a grain's tensions"
-        );
+        assert!(grained > 0, "fixture: a shipped row states a grain");
     }
 
     /// One fixture patch at the centre of a 0.25 m slab's lower face, at `material`'s dynamic
@@ -4729,7 +4795,9 @@ mod tests {
             .expect("the shipped rows load under another name");
         let clinker = Material::of(&renamed, "Clinker")
             .unwrap()
-            .expect("the renamed row states bulk facts");
+            .expect("the renamed row states bulk facts")
+            .laid(SurfaceFrame::Upright)
+            .expect("the renamed row bears alike every way");
         let scab = |material: Material, loaded: &Material| {
             let (hit, slab) = scab_face(loaded, scab_blow(loaded, 0.1));
             let (_, scabs) = Load::blast(&[(0, hit)], |_| Backing {
@@ -4757,29 +4825,29 @@ mod tests {
 
     /// The game's environment destruction: an element that lays a grained substance with no grain,
     /// or declares a grain on a substance that bears alike every way, is refused at load naming
-    /// the field to author, so no laid chunk holds an unlaid grain.
+    /// the field to author.
     #[test]
     fn laying_refuses_a_grain_the_substance_and_its_element_disagree_on() {
         use crate::construction::schema::SurfaceFrame;
         let registry = SubstanceRegistry::shipped_static();
-        let materials: Vec<Material> = registry
+        let materials: Vec<Unlaid> = registry
             .keys()
             .into_iter()
             .filter_map(|name| Material::of(registry, name).ok().flatten())
             .collect();
         let grained = materials
             .iter()
-            .find(|m| matches!(m.grain, Grain::Unlaid { .. }))
+            .find(|m| m.grain.is_some())
             .expect("a shipped substance bears by its grain");
         let even = materials
             .iter()
-            .find(|m| m.grain == Grain::None)
+            .find(|m| m.grain.is_none())
             .expect("a shipped substance bears alike every way");
         let upright = grained.laid(SurfaceFrame::Upright).unwrap_err();
         assert!(upright.contains("surface_frame: Grain"), "{upright}");
         let declared = even.laid(SurfaceFrame::Grain([0.0, 1.0, 0.0])).unwrap_err();
         assert!(
-            declared.contains("along_grain_compressive_strength"),
+            declared.contains("along_grain_youngs_modulus"),
             "{declared}"
         );
         assert_eq!(even.laid(SurfaceFrame::Upright).unwrap().grain, Grain::None);

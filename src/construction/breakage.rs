@@ -102,7 +102,7 @@ use serde::{Deserialize, Serialize};
 use super::attachments::Attachments;
 use super::fracture::{
     self, Blast, Block, Bond, Chunk, ChunkGroup, Fate, Footing, Joint, Load, Material, Origin,
-    Seam, Side, State, Structure,
+    Side, State, Structure,
 };
 use super::hulls::Hulls;
 use super::schema::{self, ConstructionAsset};
@@ -274,7 +274,7 @@ fn footed(
     let foot = if joints.iter().any(|joint| joint.b == Side::Ground) {
         None
     } else {
-        Some(seam_foot(c, &above.cut, up, material.seam).ok_or(Whole::NoFoot)?)
+        Some(seam_foot(c, &above.cut, up, &material).ok_or(Whole::NoFoot)?)
     };
     let occupied = super::hulls::occupied(&above.part, centroid, material.density);
     let part = fracture::FootedPart {
@@ -293,13 +293,14 @@ fn footed(
 /// Chunk `c`'s seam foot over `cut`, its part's cut, `up` the ground's up, and its bond patch: a
 /// seam ([`fracture::Structure::joints`]) over the cut's outline seen from above, its normal the
 /// outline's own (exact where the cut is a plane), its area and centroid the outline's
-/// ([`fracture::bondsolve::polygon`]). `None` when the cut spans no seam foot: seen from above its
-/// outline spans no area, or its area moments are degenerate.
+/// ([`fracture::bondsolve::polygon`]), its strength `material`'s across that normal. `None` when
+/// the cut spans no seam foot: seen from above its outline spans no area, or its area moments are
+/// degenerate.
 fn seam_foot(
     c: usize,
     cut: &[Vec3],
     up: Vec3,
-    seam: Seam,
+    material: &Material,
 ) -> Option<(Joint, fracture::bondsolve::Patch)> {
     let (u, v) = fracture::plane_axes(up);
     let outline = fracture::convex_hull(&mut cut.to_vec(), |p| (p.dot(u), p.dot(v)));
@@ -322,7 +323,7 @@ fn seam_foot(
         area: area as f32,
         centroid: centroid.as_vec3(),
         normal,
-        bond: Bond::Bonded(seam),
+        bond: Bond::Bonded(material.seam_toward(unit)),
     };
     Some((joint, patch))
 }
@@ -359,7 +360,7 @@ impl Layout {
     /// the wire's 16-bit numbers.
     pub(crate) fn of(
         asset: &ConstructionAsset,
-        law_materials: &[Option<Material>],
+        law_materials: &[Option<fracture::Unlaid>],
         attachments: &Attachments,
     ) -> Result<Self, String> {
         for (k, kind) in asset.attachments.iter().enumerate() {
@@ -406,8 +407,17 @@ impl Layout {
             if let (Some(a), Some(b)) = (law_of[joint.a as usize], law_of[joint.b as usize]) {
                 let bond = match attached {
                     Some(bond) => bond,
-                    // An intrinsic joint takes its component material's seam.
-                    None => Bond::Bonded(materials[a].seam),
+                    // An intrinsic joint takes its component material's seam across its face at
+                    // each side's grain: the weaker side's, which parts first.
+                    None => {
+                        let normal = Vec3::from_array(joint.normal).as_dvec3();
+                        let [on_a, on_b] = [a, b].map(|c| materials[c].seam_toward(normal));
+                        Bond::Bonded(if on_b.tensile < on_a.tensile {
+                            on_b
+                        } else {
+                            on_a
+                        })
+                    }
                 };
                 joints.push(Joint {
                     a,

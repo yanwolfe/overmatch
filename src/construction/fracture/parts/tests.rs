@@ -20,12 +20,16 @@ fn brick() -> Material {
     )
     .expect("the shipped registry holds Brick")
     .expect("Brick states a seam strength")
+    .laid(crate::construction::schema::SurfaceFrame::Upright)
+    .expect("Brick bears alike every way")
 }
 
-/// Fixture seam: tensile strength `tensile` Pa, cohesion `cohesion` Pa, the brick's works.
+/// Fixture seam: tensile strength `tensile` Pa, pulled and bent alike, cohesion `cohesion` Pa,
+/// the brick's works.
 fn seam(tensile: f32, cohesion: f32) -> Seam {
     let mut seam = brick().seam;
     seam.tensile = tensile;
+    seam.bending = tensile;
     seam.shear.cohesion = cohesion;
     seam
 }
@@ -1529,7 +1533,8 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
             let joint = &kind.structure.joints[graph.joints[e]];
             let seam = joint.seam().expect("a bonded edge holds by a seam");
             let carried = edge.resultant(&graph.nodes, &assessment.answer[..n]);
-            let (t, s) = edge.stress(carried, edge.normal);
+            let traction = edge.stress(carried, edge.normal);
+            let (t, s) = (traction.tension(&seam), traction.shear);
             let compression = (-carried.linear.dot(edge.normal) / edge.area).max(0.0);
             let holds = f64::from(seam.shear.cohesion)
                 + bondsolve::pair_friction(&kind.structure, joint) * compression;

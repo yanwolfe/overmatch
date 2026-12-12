@@ -7,6 +7,8 @@
 
 use bevy::math::{DMat3, DVec3};
 
+use super::Seam;
+
 /// A force and moment, or a translation and rotation. SI units, with the origin at a node centre.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Wrench {
@@ -494,26 +496,26 @@ impl Edge {
         )
     }
 
-    /// Peak normal and tangential traction, Pa, of the affine spring field. A convex polygon's
-    /// extrema lie at vertices. A declared circular footprint has the analytical rim extrema.
-    pub(crate) fn stress(&self, carried: Wrench, toward_a: DVec3) -> (f64, f64) {
+    /// The affine spring field's tractions, Pa ([`Traction`]). A convex polygon's extrema lie at
+    /// vertices. A declared circular footprint has the analytical rim extrema.
+    pub(crate) fn stress(&self, carried: Wrench, toward_a: DVec3) -> Traction {
         let axial = carried.linear.dot(toward_a);
         let twist = carried.angular.dot(toward_a);
         let bend = carried.angular - toward_a * twist;
         let force = (carried.linear - toward_a * axial) / self.area;
         let gradient =
             toward_a.cross((self.patch.bending + outer(toward_a)).inverse() * bend) / self.area;
-        match &self.patch.rim {
+        let (bending, shear) = match &self.patch.rim {
             Rim::Circle(radius) => (
-                axial / self.area + gradient.length() * radius,
+                gradient.length() * radius,
                 force.length() + twist.abs() * radius / (self.area * self.patch.polar),
             ),
             Rim::Polygon(corners) => {
                 corners
                     .iter()
-                    .fold((f64::NEG_INFINITY, 0.0_f64), |(tension, shear), &r| {
+                    .fold((f64::NEG_INFINITY, 0.0_f64), |(bending, shear), &r| {
                         (
-                            tension.max(axial / self.area + gradient.dot(r)),
+                            bending.max(gradient.dot(r)),
                             shear.max(
                                 (force
                                     + toward_a.cross(r) * (twist / (self.area * self.patch.polar)))
@@ -522,7 +524,34 @@ impl Edge {
                         )
                     })
             }
+        };
+        Traction {
+            pull: axial / self.area,
+            bending,
+            shear,
         }
+    }
+}
+
+/// A patch's tractions, Pa: the pull its mean normal force spreads, positive opening; the peak
+/// normal traction its bending adds at the rim; and the peak tangential traction.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Traction {
+    pub(crate) pull: f64,
+    pub(crate) bending: f64,
+    pub(crate) shear: f64,
+}
+
+impl Traction {
+    /// The pull alone that loads `seam` as hard as these tractions do, Pa, to set against its
+    /// [`Seam::tensile`]: a pull reads against the seam's pull strength and the bending against
+    /// its bending strength, added linearly (Eurocode 5, EN 1995-1-1:2004+A1:2008 §6.2.3, eq.
+    /// 6.17, read in a third-party copy), and a compression closes the rim fibre's bending
+    /// tension at the bending strength. A seam of one strength reads its peak rim tension,
+    /// `pull + bending`.
+    pub(crate) fn tension(&self, seam: &Seam) -> f64 {
+        let share = f64::from(seam.tensile) / f64::from(seam.bending);
+        self.pull.max(0.0) + share * (self.pull.min(0.0) + self.bending)
     }
 }
 

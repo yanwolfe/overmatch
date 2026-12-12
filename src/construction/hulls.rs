@@ -128,6 +128,8 @@ mod tests {
             "Brick",
         )
         .unwrap()
+        .unwrap()
+        .laid(crate::construction::schema::SurfaceFrame::Upright)
         .unwrap();
         let (mut blocks, mut chunks, mut joints, mut x) = (Vec::new(), Vec::new(), Vec::new(), 0.0);
         for (c, &width) in widths.iter().enumerate() {

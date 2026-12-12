@@ -1770,10 +1770,13 @@ impl Assessment {
             let strength = super::bondsolve::JointStrength::of(structure, joint, false);
             let read = |field: &[Wrench]| {
                 let carried = edge.resultant(nodes, field);
-                let (tension, shear) = edge.stress(carried, edge.normal);
+                let traction = edge.stress(carried, edge.normal);
                 let compression = (-carried.linear.dot(edge.normal) / edge.area).max(0.0);
                 let [tensile, sliding] = strength.limits(compression);
-                [(tension, tensile), (shear, sliding)]
+                [
+                    (traction.tension(&seam), tensile),
+                    (traction.shear, sliding),
+                ]
             };
             let (opening, sliding) = edge.energy(nodes, total);
             let (held_opening, held_sliding) = edge.energy(nodes, steady);

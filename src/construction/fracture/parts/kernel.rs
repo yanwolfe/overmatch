@@ -294,8 +294,9 @@ impl Kernel {
             // Per verdict: its cause, demand and capacity (Pa for a bond).
             let verdict = match joint.seam().filter(|_| edge.push.is_none()) {
                 None => (pulled > idle).then_some((Cause::LiftForce, 0.0, 0.0)),
-                Some(_) => {
-                    let (tension, shear) = edge.stress(carried, edge.normal);
+                Some(seam) => {
+                    let traction = edge.stress(carried, edge.normal);
+                    let (tension, shear) = (traction.tension(&seam), traction.shear);
                     let compression = (-pulled / edge.area).max(0.0);
                     let [tensile, holds] =
                         super::super::bondsolve::JointStrength::of(structure, joint, false)

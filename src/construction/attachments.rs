@@ -79,6 +79,7 @@ impl RootPlate {
         Ok(Seam {
             fixing: None,
             tensile,
+            bending: tensile,
             fracture_energy: self.fracture_energy,
             shear: self.shear,
         })
@@ -161,6 +162,7 @@ impl Attachments {
                         Kind::Joint(Bond::Bonded(Seam {
                             fixing: Some(Fixing { normal: positive("normal_stiffness_n_per_m3", normal)?, shear: positive("shear_stiffness_n_per_m3", slip)? }),
                             tensile,
+                            bending: tensile,
                             fracture_energy: energy,
                             shear: Shear { cohesion: positive("shear_cohesion_pa", cohesion)?, energy: positive("shear_fracture_energy_j_per_m2", shear_energy)? },
                         }))
@@ -325,6 +327,7 @@ mod tests {
                         shear: slip as f32,
                     }),
                     tensile: tensile as f32,
+                    bending: tensile as f32,
                     fracture_energy: energy as f32,
                     shear: Shear {
                         cohesion: cohesion as f32,
@@ -615,6 +618,7 @@ mod tests {
                 shear: 1e6,
             }),
             tensile: 10.0,
+            bending: 10.0,
             fracture_energy: 5.0,
             shear: Shear {
                 cohesion: 1.0e6,
@@ -646,7 +650,11 @@ mod tests {
         let Kind::RootPlate(plate) = list.kind("fixture").unwrap() else {
             panic!("fixture declares a plate")
         };
-        let material = Material::of(registry(), "Brick").unwrap().unwrap();
+        let material = Material::of(registry(), "Brick")
+            .unwrap()
+            .unwrap()
+            .laid(crate::construction::schema::SurfaceFrame::Upright)
+            .unwrap();
         for cuts in [
             &[0.0, 2.0][..],
             &[0.0, 1.0, 2.0],

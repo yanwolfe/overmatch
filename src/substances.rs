@@ -158,12 +158,18 @@ pub struct BulkFacts {
     /// kg/m³.
     pub density: f64,
     /// The tensile strength across a seam between pre-cut chunks of this substance, Pa: what the
-    /// push rule compares the load at a joint with. `None` where none is sourced: the constructions'
-    /// laws then refuse the substance as a breakable material (`construction::fracture::Material::of`).
+    /// push rule compares the load at a joint with. Across its grain where the row states one
+    /// ([`Self::along_grain`], every value along it above this, checked at parse), so it is the
+    /// least tension the row bears. A blast's hoop tension about a cavity and the tension a scab
+    /// parts a face by both open matter on the plane that bears least, on a board's face or a
+    /// trunk's side along the grain, so the fractured-zone and scab laws read it. Error: a scab
+    /// off end grain reads it too, where the matter bears its section's tension. `None` where
+    /// none is sourced: the constructions' laws then refuse the substance as a breakable material
+    /// (`construction::fracture::Material::of`).
     pub tensile: Option<f64>,
     /// The seam's mode-I fracture energy `G_f`, J/m²: the energy that opens a square metre of
-    /// seam, what the structural check charges a section. The opening and shear facts are
-    /// stated together or not at all (checked at parse).
+    /// seam, what the structural check charges a section; across its grain where the row states
+    /// one. The opening and shear facts are stated together or not at all (checked at parse).
     pub fracture_energy: Option<f64>,
     /// Cohesive shear strength `c` of the seam without precompression, Pa. Required with the
     /// opening properties for a breakable row; absent on bulk-only, unbreakable matter. The
@@ -177,39 +183,26 @@ pub struct BulkFacts {
     /// Sourced inputs for the blast crush and scab laws, required on every breakable row. The
     /// crush law reads them (`construction::fracture::Compaction`).
     pub blast: Option<BlastFacts>,
-    /// Its grain, where it has one: across it the matter bears `blast.compressive_strength` and
-    /// stiffens by `blast.youngs_modulus`. `None`: it bears and stiffens alike every way. An
+    /// Its grain, where it has one: across it the matter stiffens by `blast.youngs_modulus` and its
+    /// seam holds [`Self::tensile`] and [`Self::fracture_energy`]. `None`: alike every way. An
     /// element's laying checks the grain it implies (`construction::fracture::Material::laid`).
     pub along_grain: Option<AlongGrain>,
-    /// The tension it bears across its grain, Pa, where its seam's [`Self::tensile`] is the
-    /// strength along it: below `tensile` and beside a blast block (checked at parse). `None`:
-    /// `tensile` is the least tension it bears. The fractured-zone and scab laws read the least
-    /// ([`least_tension`]).
-    pub across_grain_tensile_strength: Option<f64>,
 }
 
 /// A grain's facts along it, stated whole (checked at parse): each finite and positive, beside a
-/// blast block that states the values across it, the modulus above that block's.
+/// blast block and a seam that state the values across it, each above its value across. A seam at
+/// an angle to the grain reads between the two (`construction::fracture::Material::seam_toward`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AlongGrain {
-    /// The quasi-static compression it bears along its grain, Pa. No law reads it.
-    pub compressive_strength: f64,
     /// Young's modulus along its grain, Pa: what a joint whose normal runs along the grain reads
     /// (`construction::fracture::Material::young_toward`).
     pub youngs_modulus: f64,
-}
-
-/// The least static tension a row bears, Pa: across its grain where it states one, else its
-/// seam's `tensile` ([`BulkFacts::across_grain_tensile_strength`]). A blast's hoop tension about a
-/// cavity and the tension a scab parts a face by both open matter on the plane that bears least,
-/// on a board's face or a trunk's side along the grain. Error: a scab off end grain reads it too,
-/// where the matter bears its seam's tension; the law of strength at an angle to the grain (Wood
-/// Handbook FPL-GTR-282, eq. 5-2) is not built.
-pub fn least_tension(tensile: f64, across: Option<f64>) -> f64 {
-    match across {
-        Some(across) => across,
-        None => tensile,
-    }
+    /// The tension a section bears pulled straight, Pa: a seam square to the grain.
+    pub tensile_strength: f64,
+    /// The peak tension a section bears bent, its modulus of rupture, Pa.
+    pub bending_strength: f64,
+    /// The work that opens a section, J/m².
+    pub fracture_energy: f64,
 }
 
 /// An isotropic solid's plane-strain contact compliance `(1 − ν²) / E`, 1/Pa, with Poisson's ratio
@@ -242,7 +235,7 @@ impl Compliance {
 /// Material inputs of the game's environment blast laws. SI units. The crush law (Law 1,
 /// `construction::fracture::Compaction`) reads the compression, its ratio and the fully dense
 /// density; the scab law (Law 2, `construction::fracture::Spall`) reads the modulus and the tensile
-/// ratio, which raises the row's least tension ([`least_tension`]); the fractured-zone law reads
+/// ratio, which raises the row's least tension ([`BulkFacts::tensile`]); the fractured-zone law reads
 /// the dynamic compression and the tensile ratio. Sources and the scope of each analogue
 /// live in `assets/materials/materials.ron` and `.agents/scratch/blast-b3-material-sources.md`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -258,18 +251,18 @@ pub struct BlastFacts {
     pub solid_density: f64,
     /// Young's modulus in the direction represented by the material row, Pa.
     pub youngs_modulus: f64,
-    /// Dynamic/static tensile-strength ratio over the row's least tension ([`least_tension`]), at
-    /// least one: a reference-rate datum whose rate its provenance states, as
+    /// Dynamic/static tensile-strength ratio over the row's least tension ([`BulkFacts::tensile`]),
+    /// at least one: a reference-rate datum whose rate its provenance states, as
     /// [`Self::compressive_dif`] is.
     pub tensile_dif: f64,
 }
 
 impl BlastFacts {
     /// The fractured zone's volume per volume crushed, dimensionless, of a row whose least static
-    /// tension is `least` (Pa, [`least_tension`]). Lamé: a spherical cavity held at `σ_c,d` sets
-    /// the hoop tension `σ_c,d (r_c / r)³ / 2` about it, which falls to `σ_t,d` where
-    /// `(r / r_c)³ = σ_c,d / 2σ_t,d`. The hoop tension is alike every way about the cavity, so the
-    /// least tension parts it. A zone holds at least the volume it surrounds, so at least one.
+    /// tension is `least` (Pa, [`BulkFacts::tensile`]). Lamé: a spherical cavity held at `σ_c,d`
+    /// sets the hoop tension `σ_c,d (r_c / r)³ / 2` about it, which falls to `σ_t,d` where
+    /// `(r / r_c)³ = σ_c,d / 2σ_t,d`. A zone holds at least the volume it surrounds, so at least
+    /// one.
     pub fn fractured_zone(&self, least: f64) -> f64 {
         let strength = self.compressive_strength * self.compressive_dif;
         (strength / (2.0 * least * self.tensile_dif)).max(1.0)
@@ -499,9 +492,10 @@ struct BulkFile {
     shear_fracture_energy: Option<Sourced<f64>>,
     shear_modulus: Option<Sourced<f64>>,
     blast: Option<BlastFile>,
-    along_grain_compressive_strength: Option<Sourced<f64>>,
     along_grain_youngs_modulus: Option<Sourced<f64>>,
-    across_grain_tensile_strength: Option<Sourced<f64>>,
+    along_grain_tensile_strength: Option<Sourced<f64>>,
+    along_grain_bending_strength: Option<Sourced<f64>>,
+    along_grain_fracture_energy: Option<Sourced<f64>>,
 }
 
 impl BulkFile {
@@ -511,35 +505,8 @@ impl BulkFile {
             || self.shear_cohesion.is_some()
             || self.shear_fracture_energy.is_some();
         let tensile = self.tensile.as_ref().map(|value| value.0);
-        let across_grain_tensile_strength = self.across_grain_tensile_strength.map(|value| value.0);
-        if let Some(across) = across_grain_tensile_strength {
-            if !(across.is_finite() && across > 0.0) {
-                return Err(format!(
-                    "substance {name:?}: bulk.across_grain_tensile_strength must be finite and \
-                     positive (got {across}); author the tension across the grain in Pa with its \
-                     material-property source"
-                ));
-            }
-            if self.blast.is_none() {
-                return Err(format!(
-                    "substance {name:?}: bulk.across_grain_tensile_strength stands beside no \
-                     bulk.blast, whose fractured-zone and scab laws read it: author the blast \
-                     block, or drop the across-grain tension"
-                ));
-            }
-            if !tensile.is_some_and(|tensile| across < tensile) {
-                return Err(format!(
-                    "substance {name:?}: bulk.across_grain_tensile_strength ({across} Pa) must lie \
-                     below bulk.tensile ({tensile:?}), the seam's strength along the grain: author \
-                     the tension across the grain with its source, or drop it where the seam's is \
-                     the least"
-                ));
-            }
-        }
         let blast = match self.blast {
-            Some(file) => {
-                Some(file.facts(name, self.density.0, tensile, across_grain_tensile_strength)?)
-            }
+            Some(file) => Some(file.facts(name, self.density.0, tensile)?),
             None if breakable => {
                 return Err(format!(
                     "substance {name:?}: bulk.blast is missing from a breakable material: author \
@@ -562,77 +529,128 @@ impl BulkFile {
                 )
             })?;
         }
-        let along_grain = match (
-            self.along_grain_compressive_strength,
+        let stated = [
             self.along_grain_youngs_modulus,
-        ) {
-            (None, None) => None,
-            (Some(Sourced(strength)), Some(Sourced(modulus))) => {
-                Some(AlongGrain::of(name, strength, modulus, blast.as_ref())?)
-            }
-            (Some(_), None) | (None, Some(_)) => {
+            self.along_grain_tensile_strength,
+            self.along_grain_bending_strength,
+            self.along_grain_fracture_energy,
+        ];
+        let along_grain = match stated {
+            [None, None, None, None] => None,
+            [
+                Some(Sourced(youngs_modulus)),
+                Some(Sourced(tensile_strength)),
+                Some(Sourced(bending_strength)),
+                Some(Sourced(fracture_energy)),
+            ] => Some(AlongGrain::of(
+                name,
+                AlongGrain {
+                    youngs_modulus,
+                    tensile_strength,
+                    bending_strength,
+                    fracture_energy,
+                },
+                blast.as_ref(),
+                tensile.zip(self.fracture_energy.as_ref().map(|value| value.0)),
+            )?),
+            _ => {
                 return Err(format!(
-                    "substance {name:?}: a grain states bulk.along_grain_compressive_strength and \
-                     bulk.along_grain_youngs_modulus together: author the missing one in Pa with \
-                     its material-property source, or drop the grain"
+                    "substance {name:?}: a grain states bulk.along_grain_youngs_modulus, \
+                     along_grain_tensile_strength, along_grain_bending_strength and \
+                     along_grain_fracture_energy together: author the missing ones with their \
+                     material-property sources, or drop the grain"
                 ));
             }
         };
         Ok(BulkFacts {
             density: self.density.0,
-            tensile: self.tensile.map(|value| value.0),
+            tensile,
             fracture_energy: self.fracture_energy.map(|value| value.0),
             shear_cohesion: self.shear_cohesion.map(|value| value.0),
             shear_fracture_energy: self.shear_fracture_energy.map(|value| value.0),
             shear_modulus: self.shear_modulus.map(|value| value.0 as f32),
             blast,
             along_grain,
-            across_grain_tensile_strength,
         })
     }
 }
 
 impl AlongGrain {
-    /// Row `name`'s grain from its authored strength and modulus along it, Pa, beside `blast`,
-    /// which states both across it. Hankinson's law divides by both moduli and reads the grain as
-    /// the stiff way (`construction::fracture::Material::young_toward`).
+    /// Row `name`'s grain `along` it, beside `blast`, which states the modulus across it, and its
+    /// seam's tension and opening work `across` it, Pa and J/m². A seam at an angle reads between
+    /// the two (`construction::fracture::Material::seam_toward`) and the joint law divides by both
+    /// moduli (`young_toward`); the grain is the strong, stiff way, so the values across are the
+    /// least the row bears ([`BulkFacts::tensile`]).
     fn of(
         name: &str,
-        compressive_strength: f64,
-        youngs_modulus: f64,
+        along: Self,
         blast: Option<&BlastFacts>,
+        across: Option<(f64, f64)>,
     ) -> Result<Self, String> {
         for (field, value) in [
-            ("compressive_strength", compressive_strength),
-            ("youngs_modulus", youngs_modulus),
+            ("youngs_modulus", along.youngs_modulus),
+            ("tensile_strength", along.tensile_strength),
+            ("bending_strength", along.bending_strength),
+            ("fracture_energy", along.fracture_energy),
         ] {
-            if !(value.is_finite() && value > 0.0) {
+            // The seam it reads into holds f32 (`construction::fracture::Seam`).
+            let stored = value as f32;
+            if !(stored.is_finite() && stored > 0.0) {
                 return Err(format!(
                     "substance {name:?}: bulk.along_grain_{field} must be finite and positive \
-                     (got {value}); author it along the grain in Pa with its material-property \
-                     source"
+                     (got {value}); author it along the grain with its material-property source"
                 ));
             }
         }
         let Some(blast) = blast else {
             return Err(format!(
                 "substance {name:?}: its grain (bulk.along_grain_*) stands beside no bulk.blast, \
-                 whose compressive_strength and youngs_modulus are the values across it: author \
-                 the blast block, or drop the grain"
+                 whose youngs_modulus is the modulus across it: author the blast block, or drop \
+                 the grain"
             ));
         };
-        if youngs_modulus <= blast.youngs_modulus {
+        let Some((tensile, fracture_energy)) = across else {
             return Err(format!(
-                "substance {name:?}: bulk.along_grain_youngs_modulus ({youngs_modulus} Pa) must \
-                 lie above bulk.blast.youngs_modulus ({} Pa), the modulus across the grain: \
-                 author the modulus along the grain with its source",
-                blast.youngs_modulus
+                "substance {name:?}: its grain (bulk.along_grain_*) stands beside no seam: author \
+                 bulk.tensile and bulk.fracture_energy, the values across the grain, or drop the \
+                 grain"
             ));
+        };
+        for (field, value, across_field, across) in [
+            (
+                "youngs_modulus",
+                along.youngs_modulus,
+                "bulk.blast.youngs_modulus",
+                blast.youngs_modulus,
+            ),
+            (
+                "tensile_strength",
+                along.tensile_strength,
+                "bulk.tensile",
+                tensile,
+            ),
+            (
+                "bending_strength",
+                along.bending_strength,
+                "bulk.tensile",
+                tensile,
+            ),
+            (
+                "fracture_energy",
+                along.fracture_energy,
+                "bulk.fracture_energy",
+                fracture_energy,
+            ),
+        ] {
+            if value <= across {
+                return Err(format!(
+                    "substance {name:?}: bulk.along_grain_{field} ({value}) must lie above \
+                     {across_field} ({across}), its value across the grain: author the value \
+                     along the grain with its source"
+                ));
+            }
         }
-        Ok(Self {
-            compressive_strength,
-            youngs_modulus,
-        })
+        Ok(along)
     }
 }
 
@@ -649,16 +667,9 @@ struct BlastFile {
 }
 
 impl BlastFile {
-    /// The block's facts for a row of bulk `density` (kg/m³), static `tensile` strength (Pa) and
-    /// tension `across` its grain (Pa, below `tensile`, checked by the caller), or why the row is
-    /// refused.
-    fn facts(
-        self,
-        name: &str,
-        density: f64,
-        tensile: Option<f64>,
-        across: Option<f64>,
-    ) -> Result<BlastFacts, String> {
+    /// The block's facts for a row of bulk `density` (kg/m³) and static `tensile` strength, its
+    /// least ([`BulkFacts::tensile`], Pa), or why the row is refused.
+    fn facts(self, name: &str, density: f64, tensile: Option<f64>) -> Result<BlastFacts, String> {
         let required = |field, value: Option<Sourced<f64>>| {
             let value = value
                 .ok_or_else(|| {
@@ -686,11 +697,10 @@ impl BlastFile {
         let tensile = tensile.ok_or_else(|| {
             format!(
                 "substance {name:?}: bulk.tensile is missing beside bulk.blast: the scab law \
-                 raises the least tension, this or the one across the grain, by tensile_dif; \
-                 author the static tensile strength with its source"
+                 raises the least tension, the seam's, by tensile_dif; author the static tensile \
+                 strength with its source"
             )
         })?;
-        let least = least_tension(tensile, across);
         if facts.tensile_dif < 1.0 {
             return Err(format!(
                 "substance {name:?}: bulk.blast.tensile_dif must be at least one; author the \
@@ -732,7 +742,7 @@ impl BlastFile {
             ),
             (
                 "bulk.blast.tensile_dif (dynamic least tension)",
-                least * facts.tensile_dif,
+                tensile * facts.tensile_dif,
             ),
             (
                 "bulk.blast.youngs_modulus (bar wave speed)",
@@ -740,8 +750,8 @@ impl BlastFile {
             ),
             (
                 "the fractured zone, bulk.blast.compressive_strength * compressive_dif over twice \
-                 the least tension times bulk.blast.tensile_dif",
-                facts.fractured_zone(least),
+                 bulk.tensile times bulk.blast.tensile_dif",
+                facts.fractured_zone(tensile),
             ),
         ] {
             let stored = value as f32;
@@ -1242,6 +1252,10 @@ mod tests {
         )
     }
 
+    /// The fixture rows' head, up to their bulk facts: hard matter of no law's interest here.
+    const FIXTURE: &str = r#""Fixture": Hard(resistance: Effective((20.0, Fixture("fixture"))),
+                visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")),"#;
+
     /// The game's damage model relies on each kind preserving its walk interface: hard matter
     /// carries finite nonnegative resistance, witnesses carry none, and unworn rows supply only
     /// burst facts. Material authors may change or add rows within those domains.
@@ -1391,8 +1405,7 @@ mod tests {
     fn a_shear_modulus_no_solid_has_beside_its_youngs_is_refused_at_load() {
         let row = |shear: &str| {
             with(&format!(
-                r#""Fixture": Hard(resistance: Effective((20.0, Fixture("fixture"))),
-                visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")),
+                r#"{FIXTURE}
                 bulk: Some((density: (1800.0, Fixture("fixture")),
                     tensile: Some((1.0e6, Fixture("fixture"))),
                     fracture_energy: Some((10.0, Fixture("fixture"))),
@@ -1432,8 +1445,7 @@ mod tests {
         let energy = r#"shear_fracture_energy: Some((30.0, Fixture("fixture")))"#;
         let row = |shear: &str| {
             with(&format!(
-                r#""Fixture": Hard(resistance: Effective((20.0, Fixture("fixture"))),
-                visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")),
+                r#"{FIXTURE}
                 bulk: Some((density: (1800.0, Fixture("fixture")),
                     tensile: Some((1.0e6, Fixture("fixture"))),
                     fracture_energy: Some((10.0, Fixture("fixture"))),
@@ -1489,130 +1501,89 @@ mod tests {
         }
     }
 
-    /// A GRAIN IS STATED WHOLE, POSITIVE, BESIDE A BLAST BLOCK AND STIFFER ALONG THAN ACROSS (the
-    /// game's environment destruction model). The joint law reads a laid grain's modulus by
-    /// Hankinson's form, dividing by it and by the blast block's modulus across it, and reads the
-    /// grain as the stiff way; so a grain missing either fact, a zero, negative or non-finite
-    /// value, one on matter with no blast block, or a modulus along at or below the one across is
-    /// refused at load naming the row, the field and the repair. Fixture data.
+    /// A GRAIN IS STATED WHOLE, POSITIVE, BESIDE A BLAST BLOCK AND A SEAM, AND STRONGER AND STIFFER
+    /// ALONG THAN ACROSS (the game's environment destruction model). A seam reads between its
+    /// values along and across the grain (`construction::fracture::Material::seam_toward`), the
+    /// joint law divides by both moduli, and the fractured-zone and scab laws read the values
+    /// across as the least the row bears ([`BulkFacts::tensile`]); so a grain missing a fact, a
+    /// zero, negative or non-finite one, one beside no blast block or no seam, or a value along at
+    /// or below its value across is refused at load naming the row, the field and the repair.
+    /// Fixture data.
     #[test]
-    fn a_grain_loads_only_whole_positive_and_stiffer_along_beside_a_blast_block() {
-        let fixture = r#""Fixture": Hard(resistance: Effective((20.0, Fixture("fixture"))),
-                visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")),"#;
-        let fact = |field: &str, value: Option<&str>| {
-            value.map_or(String::new(), |value| {
-                format!(r#"along_grain_{field}: Some(({value}, Fixture("fixture"))),"#)
-            })
+    fn a_grain_loads_only_whole_positive_and_the_strong_way_beside_a_seam() {
+        let fields = [
+            ("youngs_modulus", "1e10", "bulk.blast.youngs_modulus", "1e9"),
+            ("tensile_strength", "3e7", "bulk.tensile", "1e6"),
+            ("bending_strength", "4e7", "bulk.tensile", "1e6"),
+            ("fracture_energy", "1e3", "bulk.fracture_energy", "10.0"),
+        ];
+        let grain = |field: usize, value: Option<&str>| -> String {
+            fields
+                .iter()
+                .enumerate()
+                .filter_map(|(k, &(name, along, ..))| {
+                    let value = if k == field { value } else { Some(along) };
+                    value
+                        .map(|v| format!(r#"along_grain_{name}: Some(({v}, Fixture("fixture"))),"#))
+                })
+                .collect()
         };
-        let grained = |strength: Option<&str>, modulus: Option<&str>| {
-            with(&format!(
-                r#"{fixture}
-                bulk: Some((density: (500.0, Fixture("fixture")),
-                    tensile: Some((1.0e6, Fixture("fixture"))),
-                    fracture_energy: Some((10.0, Fixture("fixture"))),
-                    shear_modulus: Some((4e8, Fixture("fixture"))),
-                    shear_cohesion: Some((200000.0, Fixture("fixture"))),
-                    shear_fracture_energy: Some((30.0, Fixture("fixture"))),
-                    blast: Some((compressive_strength: Some((5e6, Fixture("fixture"))),
+        let row = |seam: &str, blast: bool, grain: String| {
+            let blast = if blast {
+                r#"blast: Some((compressive_strength: Some((5e6, Fixture("fixture"))),
                         compressive_dif: Some((2.0, Fixture("fixture"))),
                         solid_density: Some((1500.0, Fixture("fixture"))),
                         youngs_modulus: Some((1e9, Fixture("fixture"))),
-                        tensile_dif: Some((3.0, Fixture("fixture"))))),
-                    {} {}))),"#,
-                fact("compressive_strength", strength),
-                fact("youngs_modulus", modulus),
+                        tensile_dif: Some((3.0, Fixture("fixture"))))),"#
+            } else {
+                ""
+            };
+            with(&format!(
+                r#"{FIXTURE}
+                bulk: Some((density: (500.0, Fixture("fixture")), {seam} {blast} {grain}))),"#
             ))
         };
+        let seam = r#"tensile: Some((1.0e6, Fixture("fixture"))),
+                    fracture_energy: Some((10.0, Fixture("fixture"))),
+                    shear_modulus: Some((4e8, Fixture("fixture"))),
+                    shear_cohesion: Some((200000.0, Fixture("fixture"))),
+                    shear_fracture_energy: Some((30.0, Fixture("fixture"))),"#;
         let refusal = |text: String, field: &str, cause: &str| {
             let err = SubstanceRegistry::from_ron(&text).unwrap_err().to_string();
             for required in ["Fixture", field, cause, "author"] {
                 assert!(err.contains(required), "{required}: {err}");
             }
         };
-        SubstanceRegistry::from_ron(&grained(Some("3e7"), Some("1e10")))
-            .expect("a whole grain, stiffer along than across, loads");
-        for invalid in ["0.0", "-1.0", "NaN", "inf"] {
-            refusal(
-                grained(Some(invalid), Some("1e10")),
-                "bulk.along_grain_compressive_strength",
-                "finite and positive",
-            );
-            refusal(
-                grained(Some("3e7"), Some(invalid)),
-                "bulk.along_grain_youngs_modulus",
-                "finite and positive",
-            );
-        }
-        for (strength, modulus) in [(Some("3e7"), None), (None, Some("1e10"))] {
-            refusal(
-                grained(strength, modulus),
-                "bulk.along_grain_youngs_modulus",
-                "together",
-            );
+        SubstanceRegistry::from_ron(&row(seam, true, grain(usize::MAX, None)))
+            .expect("a whole grain, stronger and stiffer along than across, loads");
+        for (k, &(name, _, across_field, across)) in fields.iter().enumerate() {
+            let field = format!("bulk.along_grain_{name}");
+            for invalid in ["0.0", "-1.0", "NaN", "inf"] {
+                refusal(
+                    row(seam, true, grain(k, Some(invalid))),
+                    &field,
+                    "finite and positive",
+                );
+            }
+            refusal(row(seam, true, grain(k, None)), "along_grain_", "together");
+            let at_across = row(seam, true, grain(k, Some(across)));
+            refusal(at_across, &field, &format!("above {across_field}"));
         }
         refusal(
-            grained(Some("3e7"), Some("1e9")),
-            "bulk.along_grain_youngs_modulus",
-            "above bulk.blast.youngs_modulus",
+            row("", false, grain(usize::MAX, None)),
+            "bulk.along_grain",
+            "bulk.blast",
         );
-        let bare = with(&format!(
-            r#"{fixture}
-                bulk: Some((density: (500.0, Fixture("fixture")),
-                    {} {}))),"#,
-            fact("compressive_strength", Some("3e7")),
-            fact("youngs_modulus", Some("1e10")),
-        ));
-        refusal(bare, "bulk.along_grain", "bulk.blast");
-    }
-
-    /// A TENSION ACROSS THE GRAIN IS POSITIVE, BELOW THE SEAM'S AND BESIDE A BLAST BLOCK (the
-    /// game's environment destruction model). The fractured-zone and scab laws read it as the
-    /// least tension the row bears and divide by it, so a zero, negative or non-finite value, one
-    /// not below `bulk.tensile`, or one on matter with no blast block is refused at load naming
-    /// the row, the field and the repair; one below the seam's loads. Fixture data.
-    #[test]
-    fn an_across_grain_tension_loads_only_positive_below_the_seams_beside_a_blast_block() {
-        let fixture = r#""Fixture": Hard(resistance: Effective((20.0, Fixture("fixture"))),
-                visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))), debris_half_angle_deg: (26.2, Fixture("fixture")),"#;
-        let breakable = |across: &str| {
-            with(&format!(
-                r#"{fixture}
-                bulk: Some((density: (1800.0, Fixture("fixture")),
-                    tensile: Some((1.0e6, Fixture("fixture"))),
-                    fracture_energy: Some((10.0, Fixture("fixture"))),
-                    shear_modulus: Some((3e9, Fixture("fixture"))),
-                    shear_cohesion: Some((200000.0, Fixture("fixture"))),
-                    shear_fracture_energy: Some((30.0, Fixture("fixture"))),
-                    blast: Some((compressive_strength: Some((20e6, Fixture("fixture"))),
-                        compressive_dif: Some((2.0, Fixture("fixture"))),
-                        solid_density: Some((2500.0, Fixture("fixture"))),
-                        youngs_modulus: Some((8e9, Fixture("fixture"))),
-                        tensile_dif: Some((3.0, Fixture("fixture"))))),
-                    across_grain_tensile_strength: Some(({across}, Fixture("fixture")))))),"#
-            ))
-        };
-        let refusal = |text: String, cause: &str| {
-            let err = SubstanceRegistry::from_ron(&text).unwrap_err().to_string();
-            for required in [
-                "Fixture",
-                "bulk.across_grain_tensile_strength",
-                cause,
-                "author",
-            ] {
-                assert!(err.contains(required), "{required}: {err}");
-            }
-        };
-        SubstanceRegistry::from_ron(&breakable("1e5")).expect("a tension below the seam's loads");
-        for invalid in ["0.0", "-1.0", "NaN", "inf"] {
-            refusal(breakable(invalid), "finite and positive");
-        }
-        refusal(breakable("1e6"), "below bulk.tensile");
-        let bare = with(&format!(
-            r#"{fixture}
-                bulk: Some((density: (500.0, Fixture("fixture")),
-                    across_grain_tensile_strength: Some((1e5, Fixture("fixture")))))),"#
-        ));
-        refusal(bare, "bulk.blast");
+        let opening = seam.replacen(
+            r#"fracture_energy: Some((10.0, Fixture("fixture"))),"#,
+            "",
+            1,
+        );
+        refusal(
+            row(&opening, true, grain(usize::MAX, None)),
+            "bulk.fracture_energy",
+            "no seam",
+        );
     }
 
     /// BREAKABLE BLAST INPUTS ARE COMPLETE AND SOURCED BEFORE PLAY (the game's environment
@@ -1636,9 +1607,7 @@ mod tests {
         let row = |blast: &str| {
             with(&format!(
                 r#"
-            "Fixture": Hard(resistance: Effective((20.0, Fixture("fixture"))),
-                visual: "fixture", feedback: (exposed_linear_rgb: ((0.5, 0.51, 0.53), Fixture("fixture")), powder_linear_rgb: ((0.47, 0.47, 0.47), Fixture("fixture")), metallic: (1.0, Fixture("fixture")), roughness_gain: (1.0, Fixture("fixture")), sparks: (true, Fixture("fixture"))),
-                debris_half_angle_deg: (26.2, Fixture("fixture")),
+            {FIXTURE}
                 bulk: Some((density: (1800.0, Fixture("fixture")),
                     tensile: Some((1e6, Fixture("fixture"))),
                     fracture_energy: Some((10.0, Fixture("fixture"))),

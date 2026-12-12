@@ -88,9 +88,6 @@ fn section(structure: &Structure, j: usize) -> bool {
         }
         // The ground, and matter alike every way, have no section.
         (Side::Ground, _) | (_, Grain::None) => false,
-        (_, Grain::Unlaid(_)) => {
-            panic!("a construction's chunks are laid by their elements at load (`Material::laid`)")
-        }
     }
 }
 

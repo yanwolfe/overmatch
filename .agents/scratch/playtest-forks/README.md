@@ -869,18 +869,18 @@ the tick decides"), `.agents/scratch/wall-yield-round2-design-2026-12-01.md`.
 
 Subject: the game's building destruction model, game state only.
 
-**Default — graded sawn timber, the population mean.** The dry `"Wood"` row's `tensile`, the
-strength of a bond across a member's section, is 40.2 MPa: the mean bending strength of ungraded
-Norway spruce sawn timber from seven countries (MEASURED, VTT W179 Table 5, n 2,776, CoV 0.32).
-Every expectation in the design is a formula in it: a load `P` at the middle of a gap `S` snaps a
-section of modulus `W` at `P* = 4 f W / S` (DERIVED, design section 3).
+**Default — graded sawn timber, the population mean.** The dry `"Wood"` row's
+`along_grain_bending_strength`, the strength of a member's section bent, is 40.2 MPa: the mean
+bending strength of ungraded Norway spruce sawn timber from seven countries (MEASURED, VTT W179
+Table 5, n 2,776, CoV 0.32). A section pulled straight reads the same population's 27.5 MPa beside
+it (`along_grain_tensile_strength`, W179 Table 7). Every expectation in the design is a formula in
+the bending strength: a load `P` at the middle of a gap `S` snaps a section of modulus `W` at
+`P* = 4 f W / S` (DERIVED, design section 3).
 
 **Alternatives kept alive.**
 - *The 5th percentile*, 22.9 MPa (DERIVED, lognormal from W179's mean and CoV): the weak board a
   village holds, every snap at 57 % of the default's load.
 - *Clear wood*, 74.0 MPa (red spruce, WH Table 5-3a): every snap at 1.84 times the default's load.
-- *A pure pull*, 27.5 MPa (W179 Table 7): the strength the row overstates 1.46 times where a seam is
-  pulled straight rather than bent (its named error).
 
 **Why it's a playtest call.** The grade decides how much it takes to snap a board, a rafter or a
 post, and village timber is no single grade. Watch a tank drive onto boards across rubble (slices
@@ -888,10 +888,11 @@ post, and village timber is no single grade. Watch a tank drive onto boards acro
 board that survives a track across a wide gap reads too strong; one that parts under its own weight
 or a light touch reads too weak.
 
-**Revert cost.** One number in `assets/materials/materials.ron` with its label; no code. Nothing
-derives from it but the laws that read the row.
+**Revert cost.** Two numbers in `assets/materials/materials.ron`, one grade's bending and pull,
+with their labels; no code. Nothing derives from them but the laws that read the row.
 
-**Lives in.** `assets/materials/materials.ron` (`"Wood"`, `tensile`),
+**Lives in.** `assets/materials/materials.ron` (`"Wood"`, `along_grain_bending_strength` and
+`along_grain_tensile_strength`),
 `.agents/scratch/timber-fracture-design-2026-12-11.md` (sections 2 and 3),
 `.agents/scratch/timber-slice-1-2026-12-11.md`.
 
