@@ -368,6 +368,25 @@ runs started at 137 and match each other in every field, and its third met the l
 The fmt check and CI clippy clean; the targeted modules, the wire pin among them, 439 passed;
 `headless_test` 54; the server-only check; the tools' tests 55. No replicated type moved.
 
+### Fourth round
+
+The checks of round 3 found base-truths, testing, code-branching and parallel-work clean; their
+three P3s are fixed on top, in `49cb61a28`.
+
+1. `Failure::contact` takes a `ContactCause` (lift, tip or slide), which converts into `Cause`, so
+   a crack's cause cannot build a failure that takes no work.
+2. `Failure::crack(joint, Crack, paid)` turns a crack into a failure for the kernel and the part
+   law; the kernel's verdict is an `Option<Failure>`, its lift arm a `Failure::contact`, with
+   every value and the separation rule kept.
+3. `Reading::CAUSES`'s doc and the layout's comment drop the clauses their neighbours say.
+
+All three are refactors, and one run says they move nothing (MEASURED): the fir's 0 start on
+`49cb61a28` drove from tick 136, as `b042fabb0`'s third run did, and reads it in every game-state
+field of all 450 ticks, bit for bit; only the same three pose and query counters before the drive
+and the timing statistics differ. Gates: the fmt check and CI clippy clean; the targeted modules,
+the wire pin among them, 439 passed; `headless_test` 54; the server-only check; the tools' tests
+55.
+
 ## Next
 
 Slice 2, the landing reads the member one crack at a time, waits. It edits `Assessment::landing`
