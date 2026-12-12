@@ -2,8 +2,8 @@
 //! presses it. Bonds hold up to a force and let go after a work, so a cell answers with at most
 //! `F` ([`Price::force`]) until the bodies pressing it have done `W` on it ([`Standing::work`]);
 //! its bonds are then spent and it is loose rubble. Nothing here predicts a path: the cells are the
-//! ones the narrow phase found pressed. The design narrative is
-//! `.agents/scratch/strength-limited-contact-design-2026-11-21.md`, "As built".
+//! ones the narrow phase found pressed, with their members' runs ([`Standing::blocks`]). The design
+//! narrative is `.agents/scratch/strength-limited-contact-design-2026-11-21.md`, "As built".
 //!
 //! Pure functions of one structure's state ([`Standing`]); `breakage::bounded` hands the
 //! result to the solver's contacts and frees what gave.
@@ -11,7 +11,7 @@
 use bevy::math::DVec3;
 
 use super::bondsolve::{JointStrength, joint_normal, pair_friction};
-use super::{Block, Rows, State, Structure};
+use super::{Block, Grain, Rows, Side, State, Structure};
 
 /// A neighbour is behind a cell along a push when the push closes their joint more than it
 /// slides along it. DERIVED: cos 45°, where the two modes of one rigid translation are equal.
@@ -21,6 +21,13 @@ const BEHIND: f64 = std::f64::consts::FRAC_1_SQRT_2;
 /// through, since each side priced costs a plug and a boundary sum. The faces of one wall plane
 /// differ by rounding only, far inside it; the angle itself is not measured.
 const SAME_SIDE: f64 = 0.99;
+
+/// Resolution: the most sine of the angle between a seam's normal and its member's grain that
+/// reads as a section ([`section`]). The bake writes a cut's normal to a millionth of a unit
+/// (`tools/src/construction.rs`, `canon`), so a cut square to its grain reads at most about 1e-6
+/// rad off it (DERIVED: half a millionth on each of three components); this holds that a hundred
+/// times over and reads a seam a degree off as oblique.
+const SECTION_TILT: f64 = 1e-4;
 
 /// One joint as the chunk on one of its sides meets it.
 struct Face {
@@ -40,6 +47,8 @@ struct Bond {
     strength: [JointStrength; 2],
     /// A seam's fracture and shear energies, J/m²; none for a rest.
     energy: Option<[f64; 2]>,
+    /// Whether it is a section ([`section`]).
+    section: bool,
 }
 
 /// Joint `j` of `structure` as its side `c` meets it.
@@ -61,6 +70,27 @@ fn bond(structure: &Structure, j: usize) -> Bond {
         friction: pair_friction(structure, joint),
         strength: [false, true].map(|cracked| JointStrength::of(structure, joint, cracked)),
         energy: (joint.seam()).map(|seam| [seam.fracture_energy, seam.shear.energy].map(f64::from)),
+        section: section(structure, j),
+    }
+}
+
+/// Whether joint `j` of `structure` is a section: a seam inside one element whose normal is the
+/// grain its chunks are laid along. Bending parts a section long before a plug could slide off it,
+/// so the block law moves a member's run whole ([`Standing::joins`]), and the kernel, which bends
+/// it (`parts::Kernel::hold`), is a section's only asker.
+fn section(structure: &Structure, j: usize) -> bool {
+    let joint = &structure.joints[j];
+    match (joint.b, structure.chunks[joint.a].material.grain) {
+        (Side::Chunk(b), Grain::Laid { axis, .. }) => {
+            joint.seam().is_some()
+                && structure.part_of[joint.a] == structure.part_of[b]
+                && (joint_normal(structure, joint).cross(axis.as_dvec3())).length() <= SECTION_TILT
+        }
+        // The ground, and matter alike every way, have no section.
+        (Side::Ground, _) | (_, Grain::None) => false,
+        (_, Grain::Unlaid(_)) => {
+            panic!("a construction's chunks are laid by their elements at load (`Material::laid`)")
+        }
     }
 }
 
@@ -129,6 +159,11 @@ impl Built {
             (f, &self.faces[f])
         });
         (self.first[c]..).zip(baked).chain(foot)
+    }
+
+    /// Whether joint `j` is a section ([`section`]).
+    pub(crate) fn section(&self, j: usize) -> bool {
+        self.bonds[j].section
     }
 
     /// The number the record gives law joint `j` (`breakage::RecordJoint`).
@@ -209,7 +244,7 @@ impl Scratch {
         };
         assert!(
             !leaves.is_empty(),
-            "a priced way's plug holds its pressed cells, and connected yields no empty block"
+            "a priced way's plug holds its pressed cells, and `blocks` yields no empty block"
         );
         leaves
     }
@@ -360,15 +395,38 @@ impl Standing<'_> {
         !self.state.separated[face.joint] && face.across.is_none_or(|d| self.state.standing(d))
     }
 
-    /// `cells`, standing, split into the ordered sets the joints still pressing them together
-    /// connect: each is pressed as one block.
-    pub(crate) fn connected(&self, cells: &[usize]) -> Vec<Vec<usize>> {
+    /// Whether `face`, a face of a standing chunk that still presses ([`Self::pressing`]), joins
+    /// that chunk's run: an uncracked section ([`Built::section`]) to matter that is no ground. A
+    /// section to buried matter stays a face.
+    fn joins(&self, face: &Face) -> bool {
+        self.structure.section(face.joint)
+            && !self.state.cracked[face.joint]
+            && face.across.is_some_and(|d| !self.structure.buried(d))
+    }
+
+    /// The blocks a body pressing `cells` presses: `cells`, standing, with every chunk their runs
+    /// join ([`Self::joins`]), split into the ordered sets the joints still pressing them together
+    /// connect. A body that presses a length of a member presses its run, as one block that
+    /// `breakage::bounded::settle` charges with the work all its lengths have taken ([`taken`]).
+    pub(crate) fn blocks(&self, cells: &[usize]) -> Vec<Vec<usize>> {
         assert!(
             (cells.iter()).all(|&c| self.state.standing(c) && !self.structure.buried(c)),
             "a body presses only standing matter that is no ground: `bounded::cell` takes no \
              buried chunk"
         );
         let mut left: std::collections::BTreeSet<usize> = cells.iter().copied().collect();
+        let mut open = cells.to_vec();
+        while let Some(c) = open.pop() {
+            for (_, face) in self.structure.faces(c) {
+                if let Some(d) = face.across
+                    && self.pressing(face)
+                    && self.joins(face)
+                    && left.insert(d)
+                {
+                    open.push(d);
+                }
+            }
+        }
         let mut blocks = Vec::new();
         while let Some(first) = left.pop_first() {
             let mut block = vec![first];
@@ -392,8 +450,9 @@ impl Standing<'_> {
 
     /// Walks the matter a push `along` on `pressed` moves into `scratch.walked`, unordered, and
     /// marks it in `scratch.inside`: joints between cells pressed together carry nothing, so the
-    /// cells behind go with them, up to a free face. False when the push runs into the ground or
-    /// buried matter, where the walk ends: nothing leaves that way.
+    /// cells behind go with them, up to a free face, each with its run ([`Self::joins`]), so no
+    /// plug parts a section. False when the push runs into the ground or buried matter, where the
+    /// walk ends: nothing leaves that way.
     fn walk(&self, pressed: &[usize], along: DVec3, scratch: &mut Scratch) -> bool {
         let Scratch {
             inside,
@@ -417,7 +476,8 @@ impl Standing<'_> {
         }
         while let Some(c) = open.pop() {
             for (_, face) in self.structure.faces(c) {
-                if !self.pressing(face) || -face.toward.dot(along) <= BEHIND {
+                let behind = -face.toward.dot(along) > BEHIND;
+                if !self.pressing(face) || !(behind || self.joins(face)) {
                     continue;
                 }
                 match face.across {

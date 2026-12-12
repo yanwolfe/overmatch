@@ -240,9 +240,9 @@ impl Geometry {
     }
 }
 
-/// An area-integrated linear elastic connection. Compliance is the sum of both sides' lengths
-/// over their moduli: `kn = A / (la/Ea + lb/Eb)`, and likewise for shear with `G`.
-/// A ground connection has only the occupied side's compliance.
+/// An area-integrated linear elastic connection. Compliance is the sum of both sides' levers over
+/// their moduli along the normal: `kn = A / (la/Ea + lb/Eb)`, and likewise for shear with `G`
+/// ([`joint_edge`]). A ground connection has only the occupied side's compliance.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Edge {
     pub a: usize,
@@ -584,40 +584,54 @@ pub(crate) fn joint_edge(
     push: bool,
 ) -> Edge {
     let joint = &structure.joints[j];
-    let compliance = |c: usize| {
-        let chunk = &structure.chunks[c];
-        // DERIVED representative half-length of the equal-volume cube. Compliance
-        // apportions the bulk, rather than treating a baked cut as a material flaw.
-        let length = f64::from(chunk.volume).cbrt() / 2.0;
-        (
-            length / chunk.material.young,
-            length / chunk.material.shear_modulus,
-        )
-    };
-    let (mut normal, mut shear) = compliance(joint.a);
-    if let super::Side::Chunk(b) = joint.b {
-        let other = compliance(b);
-        normal += other.0;
-        shear += other.1;
-    }
     let patch = structure.geometry.patch(joint, j);
+    let toward_a = joint_normal(structure, joint);
     let area = f64::from(joint.area);
     let fixing = if push {
         None
     } else {
         joint.seam().and_then(|s| s.fixing)
     };
+    let (normal_stiffness, shear_stiffness) = match fixing {
+        Some(f) => (area * f64::from(f.normal), area * f64::from(f.shear)),
+        None => {
+            // A side's lever is its centroid's distance to the joint plane, along the normal it
+            // reads its modulus toward: a chain of chunks so joined bends as its member does, a
+            // hinge of stiffness `E I` over the spacing (DERIVED; the parts test
+            // `a_chain_of_chunks_bends_as_its_member`).
+            let compliance = |c: usize, toward: DVec3| {
+                let chunk = &structure.chunks[c];
+                let lever = (chunk.centroid.as_dvec3() - patch.centre).dot(toward);
+                assert!(
+                    lever > 0.0,
+                    "a convex chunk's centroid lies off the plane of each of its faces, on its \
+                     own side: joint {j}'s chunk {c} is {lever} m from it"
+                );
+                (
+                    lever / chunk.material.young_toward(toward),
+                    lever / chunk.material.shear_modulus,
+                )
+            };
+            let (mut normal, mut shear) = compliance(joint.a, toward_a);
+            if let super::Side::Chunk(b) = joint.b {
+                let other = compliance(b, -toward_a);
+                normal += other.0;
+                shear += other.1;
+            }
+            (area / normal, area / shear)
+        }
+    };
     Edge {
         a,
         b,
         centre: patch.centre,
-        normal: joint_normal(structure, joint),
+        normal: toward_a,
         area,
         patch,
         push: push.then(|| pair_friction(structure, joint)),
         friction: None,
-        normal_stiffness: fixing.map_or(area / normal, |f| area * f64::from(f.normal)),
-        shear_stiffness: fixing.map_or(area / shear, |f| area * f64::from(f.shear)),
+        normal_stiffness,
+        shear_stiffness,
     }
 }
 

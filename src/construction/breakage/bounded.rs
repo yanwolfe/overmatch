@@ -2,12 +2,12 @@
 //! a body no more than its bonds can ([`fracture::bound`]), and its bonds take the work the body
 //! does on it; a block one of whose ways of giving is spent ([`settle`]) is freed at rest and is
 //! ordinary rubble from the next step on. Nothing is predicted: the cells are the ones the narrow
-//! phase found pressed, and no rule reads which dynamic body presses. A static or kinematic body
-//! is not read: the solver moves neither it nor a fixed owner, so their contact returns nothing
-//! to bound.
+//! phase found pressed, with their members' runs ([`Standing::blocks`]), and no rule reads which
+//! dynamic body presses. A static or kinematic body is not read: the solver moves neither it nor a
+//! fixed owner, so their contact returns nothing to bound.
 //!
 //! * [`bound_contacts`], inside the physics step after the narrow phase: groups each body's
-//!   contact points on one construction into blocks of connected pressed cells, prices each
+//!   contact points on one construction into blocks ([`Standing::blocks`]), prices each
 //!   ([`Standing::give_along`]), bounds what the points leaning each way return between them at
 //!   that way's strength, and bounds the work all the block's points do between them at the
 //!   least work its ways have left (`avian_ext::reaction_bound`). A point the law does not move
@@ -52,7 +52,7 @@ use bevy::tasks::ParallelSliceMut;
 use bevy::utils::Parallel;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// One body's connected pressed cells on one construction, as the step priced them.
+/// One body's blocks on one construction ([`Standing::blocks`]), as the step priced them.
 #[derive(Debug, Clone)]
 struct Block {
     body: Entity,
@@ -252,7 +252,7 @@ struct Pressing {
     blocks: Vec<Unpriced>,
 }
 
-/// One block of connected pressed cells before pricing: its cells (ordered), the touches on
+/// One block before pricing ([`Standing::blocks`]): its cells (ordered), the touches on
 /// them, the pushes it is priced along, and the work its cells' bonds have taken, J.
 struct Unpriced {
     cells: Vec<usize>,
@@ -323,7 +323,7 @@ fn pressing(
     let mut cells: Vec<usize> = touches.iter().map(|touch| touch.cell).collect();
     cells.sort_unstable();
     cells.dedup();
-    let blocks = (standing.connected(&cells).into_iter())
+    let blocks = (standing.blocks(&cells).into_iter())
         .map(|cells| {
             let on: Vec<Touch> = (touches.iter())
                 .filter(|touch| cells.binary_search(&touch.cell).is_ok())
@@ -534,7 +534,7 @@ struct Prefix<'a> {
 impl Prefix<'_> {
     /// The owner's bodies' blocks are found here, serially: a body's units are its blocks'
     /// pushes, so they exist only once its blocks do. Finding them walks the body's touches and
-    /// its pressed cells' faces ([`Standing::connected`]), where a unit walks a plug; whether the
+    /// its pressed cells' faces ([`Standing::blocks`]), where a unit walks a plug; whether the
     /// prefix of an owner holding most of a tick's units needs splitting is not measured (#416).
     fn run(&mut self, movers: &Movers, gravity: Vec3) {
         let (owner, to_owner, bodies) = self.pressed.take().expect("an owner's prefix runs once");
@@ -929,7 +929,7 @@ fn borne(
     let mut cells: Vec<usize> = belt.forces.iter().map(|&(_, cell, ..)| cell).collect();
     cells.sort_unstable();
     cells.dedup();
-    (standing.connected(&cells).into_iter())
+    (standing.blocks(&cells).into_iter())
         .map(|cells| {
             let forces: Vec<_> = (belt.forces.iter().copied())
                 .filter(|(_, cell, ..)| cells.binary_search(cell).is_ok())

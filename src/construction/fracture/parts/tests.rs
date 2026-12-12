@@ -253,6 +253,79 @@ fn a_cantilever_carries_its_load_and_falls_past_its_navier_limit() {
     assert_eq!(assessment.support, vec![vec![1]]);
 }
 
+/// A CHAIN OF CHUNKS BENDS AS ITS MEMBER DOES. Shipped wood laid along a cantilever of `n` equal
+/// lengths `s`, joined end to end by disk joints of area `A` and held at a ground joint, takes a
+/// load `P` across its tip. Each joint's lever is its two centroids' distance to its plane, `s/2`
+/// a side, so a hinge's stiffness is `E I / s` (`2 E I / s` at the ground, one side) with `I =
+/// A²/4π` and `E` the grain's modulus along the member, and a joint's slip stiffness `A G / s`.
+/// DERIVED tip deflection, the hinges' rotations times their arms plus the slips:
+/// `P s³/(E I) (n³/3 + n/6) + P s (n − ½)/(A G)`, whose bending is Euler–Bernoulli's
+/// `P L³/3EI` times `1 + 1/2n²`. Every kernel's reader relies on it: a hole, a landing and the
+/// gravity preload ([`Kernel::hold`]).
+/// Mutants: a lever of the equal-volume cube's half side stiffens a slender length's hinges
+/// several times; a joint reading the modulus across the grain softens them a hundredfold.
+#[test]
+fn a_chain_of_chunks_bends_as_its_member() {
+    use crate::construction::fracture::Grain;
+    use crate::construction::schema::SurfaceFrame;
+    // Fixture member: five 0.8 m lengths of a 0.005 m² section.
+    let (n, s, area, tip) = (5_usize, 0.8_f32, 0.005_f32, 1000.0_f64);
+    let wood = Material::of(
+        crate::substances::SubstanceRegistry::shipped_static(),
+        "Wood",
+    )
+    .expect("the shipped registry holds Wood")
+    .expect("Wood states a seam")
+    .laid(SurfaceFrame::Grain([1.0, 0.0, 0.0]))
+    .expect("Wood bears by its grain");
+    let Grain::Laid { along, .. } = wood.grain else {
+        panic!("a laid grained material holds its grain");
+    };
+    let chunks = (0..n)
+        .map(|i| Chunk {
+            volume: s * area,
+            centroid: Vec3::X * (i as f32 + 0.5) * s,
+            mass: wood.density * s * area,
+            material: wood,
+        })
+        .collect();
+    let bond = Bond::Bonded(wood.seam);
+    let joints = (0..n)
+        .map(|i| {
+            let side = if i == 0 {
+                Side::Ground
+            } else {
+                Side::Chunk(i - 1)
+            };
+            joint(i, side, Vec3::X * i as f32 * s, Vec3::X, area, bond)
+        })
+        .collect();
+    let structure = structure(chunks, vec![0; n], joints);
+    let state = State::new(&structure);
+    let kernel = Kernel::of(
+        &structure,
+        &state,
+        &(0..n).collect::<Vec<_>>(),
+        &StiffnessCache::default(),
+    )
+    .0;
+    let arm = DVec3::X * f64::from(s) / 2.0;
+    let mut loads = vec![Wrench::default(); n];
+    loads[n - 1] = Wrench::at(DVec3::NEG_Y * tip, arm);
+    let field = kernel.factor.solve(&loads);
+    let deflection = -(field[n - 1].linear + field[n - 1].angular.cross(arm)).y;
+    let (s, area) = (f64::from(s), f64::from(area));
+    let inertia = area * area / (4.0 * std::f64::consts::PI);
+    let n = n as f64;
+    let bending = tip * s.powi(3) / (along.youngs_modulus * inertia) * (n.powi(3) / 3.0 + n / 6.0);
+    let slip = tip * s * (n - 0.5) / (area * wood.shear_modulus);
+    assert!(
+        (deflection - (bending + slip)).abs() <= 1e-6 * (bending + slip),
+        "tip deflection {deflection} m against the chain's {} m",
+        bending + slip
+    );
+}
+
 /// DAMAGE INSIDE A PART LOWERS ITS INTERFACE'S CAPACITY ONLY THROUGH THE JOINT AREA LEFT. The
 /// two-cube wall part below loses one cube to wear; its base interface keeps one ground disk, under
 /// the remaining cube's centre. DERIVED single-disk capacity, pushed at height z: P* z =
@@ -719,8 +792,8 @@ fn a_hole_in_a_wall_drops_what_its_joints_cannot_hold_and_the_rest_arches() {
     }
 }
 
-/// The rest normal stiffness of a fixture block's ground rest of `area`, N/m: the unit the
-/// reviewer's normalized fixtures state stiffness in.
+/// The rest normal stiffness of a fixture cube's ground rest of `area` under its bottom face, N/m:
+/// the unit the reviewer's normalized fixtures state stiffness in.
 fn rest_stiffness(block: &Chunk, area: f32) -> f64 {
     let probe = structure(
         vec![*block],
@@ -728,7 +801,7 @@ fn rest_stiffness(block: &Chunk, area: f32) -> f64 {
         vec![joint(
             0,
             Side::Ground,
-            block.centroid,
+            block.centroid - Vec3::Y * block.volume.cbrt() / 2.0,
             Vec3::Y,
             area,
             Bond::Resting,
@@ -737,15 +810,16 @@ fn rest_stiffness(block: &Chunk, area: f32) -> f64 {
     bondsolve::joint_edge(&probe, 0, 0, None, true).normal_stiffness
 }
 
-/// A fixture block of the game's environment destruction model at the origin, friction ½, on a
-/// ground rest and fixed to a buried post by a fixing whose translational stiffness in the x–y
-/// plane is `fixing` (in units of the rest's normal stiffness, both patches at the block's centre
-/// so translation and rotation decouple). Its fixing normal points away from the block, so the
-/// block's weight pulls the fixing and its shear capacity is its cohesion alone. Returns the
-/// structure and its fixing's area.
+/// A fixture block of the game's environment destruction model standing on the origin, friction
+/// ½, on a ground rest and fixed to a buried post by a fixing whose translational stiffness in the
+/// x–y plane is `fixing` (in units of the rest's normal stiffness). Both patches lie at the centre
+/// of its bottom face, under its centroid, so its weight and every patch force meet on one
+/// vertical and translation and rotation decouple. The post's surface has no friction, so the
+/// pair's (their geometric mean) is none and the fixing's shear capacity is its cohesion alone.
+/// Returns the structure and its fixing's area.
 fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Structure, f32) {
     let (side, rest_area, fixing_area) = (0.4_f32, 0.04_f32, 0.01_f32);
-    let mut block = cube(Vec3::ZERO, side);
+    let mut block = cube(Vec3::Y * side / 2.0, side);
     block.material.friction = 0.5;
     let k = rest_stiffness(&block, rest_area);
     let weight = f64::from(block.mass) * g();
@@ -762,8 +836,11 @@ fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Struct
         }),
         ..seam(1e12, cohesion(weight, fixing_area))
     };
+    // The post lies beyond the fixing's plane, which the fixing's normal faces the block across.
+    let mut post = cube(-normal.as_vec3() * side / 2.0, side);
+    post.material.friction = 0.0;
     let structure = structure(
-        vec![block, cube(Vec3::new(1.0, 0.0, 0.0), side)],
+        vec![block, post],
         vec![0, 1],
         vec![
             joint(
@@ -778,7 +855,7 @@ fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Struct
                 0,
                 Side::Chunk(1),
                 Vec3::ZERO,
-                -normal.as_vec3(),
+                normal.as_vec3(),
                 fixing_area,
                 Bond::Bonded(seam),
             ),
@@ -1519,6 +1596,70 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
     }
 }
 
+/// EVERY MEMBER HOLDS ITS OWN WEIGHT AT CHUNK SCALE. At rest each part of a member, an element
+/// laid along a grain, is judged by its kernel ([`Kernel::hold`]) under its weight and what its
+/// interfaces hand it in the settled field, and none of its bonds passes its strength: the part
+/// scale already stands (`construction::tests`). Relied on by every event that asks a kernel (a
+/// hole, a landing, a pinned piece): a bond over its limit as built cracks at the first, whatever
+/// asked. A member's lengths are its own wood, so its sections hold what it held whole. Masonry is
+/// outside it: a mortared course over an opening may crack as built where its lintel does not
+/// carry it (MEASURED: one brick gable of the shipped hall), masonry's own question. Mutant: a
+/// member's bond holding by friction alone, as cracked. Fixture: the shipped members, one of whose
+/// bonds bears at rest a pull, or a shear over its friction, that such a bond would not hold.
+#[test]
+fn every_member_holds_its_own_weight_at_chunk_scale() {
+    let (mut kernels, mut frictional) = (0, 0);
+    for (id, kind) in &crate::construction::tests::shipped_library().kinds {
+        let (structure, rest) = (&kind.structure, &kind.equilibrium);
+        assert!(rest.initial_verdict.is_empty(), "{id}: its parts stand");
+        let state = State::new(structure);
+        let loads = rest.chunk_loads(structure, &rest.answer[..rest.graph.parts.len()], &[]);
+        let members = (rest.graph.parts.iter()).filter(|part| {
+            let grain = structure.chunks[part.chunks[0]].material.grain;
+            part.chunks.len() > 1
+                && matches!(grain, crate::construction::fracture::Grain::Laid { .. })
+        });
+        for part in members {
+            let design = &rest.kernels[part.element];
+            let built;
+            let kernel = if design.current(structure, &state, &part.chunks) {
+                design
+            } else {
+                built = Kernel::of(structure, &state, &part.chunks, &StiffnessCache::default()).0;
+                &built
+            };
+            let on_part: Vec<_> = part.chunks.iter().map(|&c| loads[c]).collect();
+            let hold = kernel.hold(structure, &on_part);
+            assert!(
+                hold.failures.is_empty(),
+                "{id}, element {}: {:?}",
+                part.element,
+                hold.failures
+            );
+            for &(j, carried) in &hold.carried {
+                let joint = &structure.joints[j];
+                if joint.seam().is_none() {
+                    continue; // A rest holds by friction already.
+                }
+                let (normal, area) = (
+                    bondsolve::joint_normal(structure, joint),
+                    f64::from(joint.area),
+                );
+                let pull = carried.linear.dot(normal) / area;
+                let shear = (carried.linear - normal * carried.linear.dot(normal)).length() / area;
+                let [_, holds] =
+                    bondsolve::JointStrength::of(structure, joint, true).limits((-pull).max(0.0));
+                frictional += usize::from(pull > 0.0 || shear > holds);
+            }
+            kernels += 1;
+        }
+    }
+    assert!(
+        kernels > 0 && frictional > 0,
+        "fixture: {kernels} members of several chunks, {frictional} bonds a cracked one would not hold"
+    );
+}
+
 /// A FIXTURE PRESS ON THE UNIT HOUSE ENDS ITS CASCADE WITH A FINITE FIELD. A 1 MN press pushes
 /// the highest chunk of the first part standing on the ground horizontally, through the game's own
 /// law pass (`run_laws`), which releases each unsupported group; [`settle`] asserts that it comes
@@ -1925,14 +2066,15 @@ fn a_design_kernel_is_current_only_on_its_own_intact_chunks() {
 #[test]
 fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     use crate::cost::stages::Stages;
-    // Fixture: one grounded cube, then stiffness only along X, so the Y pivot is a mechanism.
+    // Fixture: one cube grounded at a face, then stiffness only along X, so the Y pivot is a
+    // mechanism.
     let structure = structure(
         vec![cube(Vec3::ZERO, 1.0)],
         vec![0],
         vec![joint(
             0,
             Side::Ground,
-            Vec3::ZERO,
+            Vec3::NEG_X * 0.5,
             Vec3::X,
             1.0,
             Bond::Bonded(seam(1e9, 1e9)),

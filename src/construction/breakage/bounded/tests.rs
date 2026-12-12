@@ -925,3 +925,99 @@ fn each_written_block_holds_the_gives_of_its_own_cells() {
         "gives written on blocks whose cells give otherwise: {misplaced:?}"
     );
 }
+
+/// Invariant: the block law parts no intact section. A body that presses any standing chunk of the
+/// shipped board fence, its members cut in lengths, presses its member's run as one block
+/// ([`Standing::blocks`]), and every way that block gives along any axis, a body's
+/// ([`Standing::give_along`]) and a belt's at a creep, a drive and a ram
+/// ([`Standing::give_to_belt`]), leaves with cells that hold every intact section they meet on
+/// both sides. The release separates a leaving plug's faces ([`cut`]) and charges a block with
+/// its cells' work ([`settle`]); the kernel relies on being a section's only asker
+/// (`fracture::parts::Kernel::hold`). Mutants: the nearest length pressed alone, a gather not
+/// closed over sections; a walk that takes a length behind the pressed cells without its run,
+/// under which a shear-out from the plinth parts the sill and boards above it at their sections,
+/// and a belt at 10 m/s on a board the posts behind it. Fixture: every bond inside one of the
+/// fence's timber elements crosses its grain, no timber chunk is buried (both asserted), and some
+/// plug walks a cut member no press reached.
+#[test]
+fn the_block_law_parts_no_intact_section() {
+    use crate::construction::fracture::Grain;
+    let kind = (crate::construction::tests::shipped_library().get("wall_boards"))
+        .expect("the shipped board fence")
+        .clone();
+    // The gravity preload's solve runs its parts on the compute pool.
+    ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    let mut owner = Breakage::new(kind, 0);
+    let standing = standing(&mut owner);
+    let (structure, state) = (standing.structure, standing.state);
+    let count = structure.chunks.len();
+    let timber = |c: usize| matches!(structure.chunks[c].material.grain, Grain::Laid { .. });
+    let member = |c: usize| -> Vec<usize> {
+        (0..count)
+            .filter(|&d| structure.part_of[d] == structure.part_of[c])
+            .collect()
+    };
+    let sections: Vec<usize> = (0..structure.joints.len())
+        .filter(|&j| {
+            let joint = &structure.joints[j];
+            joint.seam().is_some()
+                && timber(joint.a)
+                && matches!(joint.b, Side::Chunk(b) if structure.part_of[joint.a] == structure.part_of[b])
+        })
+        .collect();
+    assert!(
+        sections.iter().all(|&j| structure.section(j))
+            && (0..count).all(|c| !(timber(c) && structure.buried(c))),
+        "fixture: the fence's members are cut only across their grain, and stand clear of the soil"
+    );
+    let dt = crate::sim_tick::SIM_STEP.dt_f64();
+    let (scratch, mut walked) = (&mut Scratch::default(), 0);
+    for c in (0..count).filter(|&c| state.standing(c) && !structure.buried(c)) {
+        let block = if timber(c) { member(c) } else { vec![c] };
+        assert_eq!(
+            standing.blocks(&[c]),
+            std::slice::from_ref(&block),
+            "chunk {c}: a pressed length presses its member's run"
+        );
+        let alongs = [DVec3::X, DVec3::Y, DVec3::Z]
+            .into_iter()
+            .flat_map(|a| [a, -a]);
+        for along in alongs {
+            // Fixture closings, m/s: a creep, a drive and a ram.
+            for closing in [0.1, 1.0, 10.0] {
+                let push = Push {
+                    along,
+                    closing,
+                    lean: 1.0,
+                };
+                let body = standing.give_along(&block, push, scratch);
+                let belt = standing.give_to_belt(&block, push, dt, scratch);
+                for given in body.into_iter().chain(belt.map(|belt| belt.given)) {
+                    let leaving = |d: usize| given.leaves.binary_search(&d).is_ok();
+                    walked += usize::from((given.leaves.iter()).any(|&d| {
+                        timber(d) && member(d).len() > 1 && block.binary_search(&d).is_err()
+                    }));
+                    for &l in &given.leaves {
+                        for &j in state.incident(l) {
+                            let across = structure.joints[j].across(l);
+                            let parted = across.is_some_and(|d| !leaving(d) && state.standing(d))
+                                && !state.separated[j]
+                                && !state.cracked[j]
+                                && sections.binary_search(&j).is_ok();
+                            assert!(
+                                !parted,
+                                "chunk {c} pressed along {along} at {closing} m/s leaves by {:?} \
+                                 through section {j}: {:?}",
+                                given.way, given.leaves
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        walked > 0,
+        "fixture: a plug walks a cut member no press reached"
+    );
+}

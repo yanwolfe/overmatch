@@ -357,6 +357,16 @@ that stood here until 2026-11-22 among them) and what is known and accepted are 
 `construction::fracture::bound` (the prices), `construction::breakage::bounded` (the step) and
 `avian_ext::reaction_bound` (the solver seam).
 
+**A member moves as its run in the block law.** A body that presses a length of a member presses
+its run, the lengths its intact sections join, and a plug that takes a length behind the pressed
+cells takes its run (`fracture::bound::Standing::blocks`, `Standing::walk`). So the block law,
+which translates matter, never parts a section: bending parts one first, and the kernel is its one
+asker. Only a member cut in lengths has a section (MEASURED: wall_boards' 57; no other shipped
+kind has one). The pick and its named errors are F1 of
+`.agents/scratch/plank-fracture-premise-2026-12-12.md`; the walk's closure is the slice's,
+since the gather's alone left the posts behind a pressed board and the sill above a pressed plinth
+to part at their sections (`.agents/scratch/plank-slice-1-2026-12-12.md`).
+
 **A standing construction's structure check hears no contact.** It reads its own weight and the
 field impulses of rounds and bursts; no solver transfer from any body, awake or asleep, enters it
 (`a_standing_structure_hears_no_contact`). What a body does to standing matter is the contact
@@ -570,11 +580,13 @@ one part on one root-plate interface, 6 unknowns. The shipped map places 74 hous
 **The joint law** (`fracture::bondsolve::Edge`). Each joint is a compliant patch over the actual
 convex overlap of its authored chunk faces; the load gate reconstructs that overlap and refuses an
 area or centre inconsistent with the bake. Normal and tangential compliances are the sum of the two
-sides' representative lengths over their moduli (a ground anchor has one side):
+sides' levers over their moduli (a ground anchor has one side), a lever being the chunk's centroid
+distance to the joint plane along its normal, and `E_i(n)` the modulus toward the normal: a laid
+grain's by Hankinson's form, n = 2 (`Material::young_toward`), else the row's one:
 
 ```text
-ell_i = cbrt(V_i) / 2
-K_n = A / sum(ell_i / E_i)
+ell_i = |(x_i - c) . n|
+K_n = A / sum(ell_i / E_i(n))
 K_s = A / sum(ell_i / G_i)
 Q = integral(r r^T dA) / A
 P = identity - n n^T
@@ -582,8 +594,12 @@ B = trace(Q) P - Q
 M = K_n B omega + K_s trace(Q) n (n dot omega)
 ```
 
-These are DERIVED stiffnesses, never tuned strengths; the half-side of the equal-volume cube
-apportions bulk compliance and is not a flaw size. Triangle fans integrate Q exactly; `AreaShare`
+These are DERIVED stiffnesses, never tuned strengths. With these levers a chain of chunks bends as
+its member does: a hinge between lengths `s` apart has stiffness `E I / s`, and a cantilever chain
+of `n` lengths deflects `P L³/3EI (1 + 1/2n²)` plus its joints' slip (DERIVED; the parts test
+`a_chain_of_chunks_bends_as_its_member`). The lever is geometry, not a flaw size: a face's lever is
+the chunk's depth behind it, so cutting a member into lengths leaves its faces' stiffness as it
+was. Triangle fans integrate Q exactly; `AreaShare`
 root plates integrate each cell's share over the common equivalent disk. A stated attachment's
 fixing carries the bond's whole stiffness, `K = A k_interface` from its own slip slopes (the nail's
 lateral slope derives from EN 1995-1-1 section 7.1's `K_ser`, sourced in `attachments.ron`); the

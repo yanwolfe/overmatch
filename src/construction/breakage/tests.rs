@@ -316,8 +316,9 @@ fn admitted_kinds() -> Vec<(String, Arc<ConstructionKind>)> {
 
 /// The game's environment destruction: on every admitted kind, each chunk bears by the grain its
 /// element declares, laid along that element's axis, and a chunk of an element that declares
-/// none bears alike every way. The bearing law (`fracture::Material::bearing`) reads no other
-/// grain, so a layout that drops or crosses an element's frame fails here.
+/// none bears alike every way. The joint law (`fracture::Material::young_toward`) and the block
+/// law's sections (`fracture::bound::Built::section`) read no other grain, so a layout that drops
+/// or crosses an element's frame fails here.
 #[test]
 fn admitted_kinds_lay_each_chunks_grain_along_its_elements() {
     use crate::construction::fracture::Grain;

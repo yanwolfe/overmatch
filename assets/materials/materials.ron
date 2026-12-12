@@ -398,19 +398,27 @@
                     mass over volume at 12 %; USDA FPL Wood Handbook, FPL-GTR-190, 2010, Table 5-3a,
                     read in a third-party copy of the chapter) × 1000 kg/m³ × 1.12 for the moisture
                     mass")),
-                tensile: Some((2.4e6, Measured("CLAIMED, not read: red spruce's tension
-                    perpendicular to grain at 12 % moisture, about 2.4 MPa (USDA FPL Wood Handbook,
-                    FPL-GTR-190, 2010, Table 5-3a, recalled; the spruces span about 2.4–2.6 MPa
-                    there). A seam between two chunks of one timber is the timber parting across
-                    its grain, the weaker way, and a bond between timbers is no stronger than the
-                    wood"))),
-                fracture_energy: Some((327.0, Derived("G = K_IC² / E_T: MEASURED red spruce
-                    mode I toughness, TL system, 420 kPa·√m (USDA FPL Wood Handbook,
-                    FPL-GTR-282, 2021, Chapter 5 Table 5-10, read primary), over the tangential
-                    modulus E_T ≈ 0.043 × E_L (Sitka spruce's ratio, Table 5-1, which lists no red
-                    spruce: ASSUMED). E_L ≈ 12.5 GPa: MEASURED red spruce bending modulus at 12 %
-                    moisture, 11,400 MPa (Table 5-3a, read primary), raised 10 % for shear
-                    deflection as Table 5-1's note directs. E_T ≈ 0.54 GPa: 327 J/m²"))),
+                tensile: Some((40.2e6, Measured("graded timber along the grain, a section's
+                    strength: mean bending strength of ungraded Norway spruce sawn timber from
+                    seven countries, Sweden to Ukraine, 40.2 MPa (CoV 0.32, n 2,776; country means
+                    34.8 to 43.7 MPa), tested to EN 408 and adjusted to EN 384's 12 % moisture and
+                    150 mm depth, sections mostly 38 x 100 to 44 x 200 mm; Ranta-Maunus, Denzler
+                    and Stapel, VTT Working Papers 179 (2011), Table 5, row 'All above',
+                    https://publications.vtt.fi/pdf/workingpapers/2011/W179.pdf, read primary. A
+                    seam between two chunks of one member is a section across its grain. A
+                    population mean: its lognormal 5th percentile is 22.9 MPa (DERIVED); clear red
+                    spruce reads 74.0 MPa (Wood Handbook FPL-GTR-282, 2021, Table 5-3a). The owner's
+                    anchor for village timber, which may move by feel. Error: a section's pure pull
+                    is weaker, 27.5 MPa in the same study's Table 7, so a seam pulled straight
+                    overstates it 1.46 times. The row mixes graded Norway spruce with red spruce's
+                    clear values"))),
+                fracture_energy: Some((23940.0, Unknown("across the fibres, the work that opens a
+                    section: Murray, FHWA-HRT-04-097 (2007), section 1.7.3, Table 10, parallel mode
+                    I at 12 % moisture 2.394 MPa cm = 23,940 J/m2 (DERIVED unit conversion), a
+                    model default fitted to post impacts for southern yellow pine and Douglas fir,
+                    no measured spruce data.
+                    https://www.fhwa.dot.gov/publications/research/safety/04097/04097.pdf. Settled
+                    by a measured across-fibre fracture energy of dry spruce"))),
                 // Blast inputs: the crush law reads this block. ASSUMED European-spruce
                 // analogue for the scalar forest timber; the existing density and seam data
                 // retain their own sources. Grain and moisture are not resolved by this row.
@@ -440,18 +448,22 @@
                         at the compressive_strength URL. Same specimens as compressive_strength,
                         ASSUMED analogue for the scalar timber; not the longitudinal modulus"))),
                     tensile_dif: Some((1.0, Unknown("ASSUMED: no dynamic tensile ratio for spruce
-                        across the grain was read, so the scab law holds this row's static tension
-                        perpendicular to grain (bulk.tensile); the #237 study's choice. A sourced
-                        across-grain tensile DIF is the missing truth; this one is not borrowed from
-                        the compressive DIF. Settled by a measured spruce dynamic/static tensile
-                        ratio at the stated reference rate"))),
+                        across the grain was read, so the scab law holds this row's least static
+                        tension, perpendicular to grain (bulk.across_grain_tensile_strength); the
+                        #237 study's choice. A sourced across-grain tensile DIF is the missing
+                        truth; this one is not borrowed from the compressive DIF. Settled by a
+                        measured spruce dynamic/static tensile ratio at the stated reference
+                        rate"))),
                 )),
                 shear_modulus: Some((47292000.0, Unknown("StandIn isotropic G = E / (2 (1 + nu)), with ASSUMED nu = 0.25 and E from this row's bulk.blast.youngs_modulus. No matched shear-modulus measurement was read; settled by a shear-compliance measurement for this material and construction direction"))),
                 shear_cohesion: Some((8.9e6, Measured("red spruce, clear straight-grained wood,
                     12 % moisture: shear parallel to grain 8900 kPa; USDA Forest Products
                     Laboratory, Wood Handbook FPL-GTR-282 (2021), Chapter 5 Table 5-3a,
                     https://research.fs.usda.gov/download/treesearch/62244.pdf, read primary.
-                    This is solid timber's seam, not the capacity of a nailed attachment"))),
+                    This is solid timber's seam, not the capacity of a nailed attachment. A
+                    section's transverse force shears the wood along its grain, so a seam across a
+                    member reads it too. Error: a seam's shear is its force over its area, where a
+                    rectangle's peaks at 1.5 times that"))),
                 shear_fracture_energy: Some((740.0, Derived("0.74 N/mm x 1000 = 740 J/m²:
                     MEASURED overall mean for clear Norway spruce in RL mode II, Fruehmann,
                     Tschegg and Stanzl-Tschegg, ICF10 (2001), paper ICF100694OR, A New
@@ -465,6 +477,22 @@
                     crushing strength) 38,200 kPa; USDA Forest Products Laboratory, Wood Handbook
                     FPL-GTR-282 (2021), Chapter 5 Table 5-3a,
                     https://research.fs.usda.gov/download/treesearch/62244.pdf, read primary"))),
+                along_grain_youngs_modulus: Some((11.2e9, Measured("graded timber along the grain:
+                    mean modulus of elasticity in edgewise bending of the same Norway spruce
+                    population as this row's tensile, 11,200 MPa (CoV 0.21, n 2,776), the local
+                    modulus where only it was measured, else 1.3 x the global less 2,690, tested to
+                    EN 408 and adjusted to EN 384's 12 % moisture; Ranta-Maunus, Denzler and
+                    Stapel, VTT Working Papers 179 (2011), Table 5, row 'All above',
+                    https://publications.vtt.fi/pdf/workingpapers/2011/W179.pdf, read primary.
+                    Clear red spruce at 12 % reads 11,400 MPa in centre-loaded bending with its
+                    shear deflection (Wood Handbook FPL-GTR-190, 2010, Chapter 5 Table 5-3a, read
+                    in the Internet Archive's copy)"))),
+                across_grain_tensile_strength: Some((2.4e6, Measured("red spruce, clear wood, 12 %
+                    moisture: tension perpendicular to grain 2,400 kPa; USDA Forest Products
+                    Laboratory, Wood Handbook FPL-GTR-282 (2021), Chapter 5 Table 5-3a, read in the
+                    Internet Archive's copy by .agents/scratch/timber-fracture-design-2026-12-11.md
+                    (the publisher's copy refuses a fetch). A scab and a fractured zone part the
+                    wood along its grain, the least tension it bears"))),
             )),
         ),
         // A living trunk's green wood, one row per species (`assets/trees/species.ron` names each):
@@ -516,7 +544,8 @@
                 shear_cohesion: Some((8.9e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce shear parallel to grain at 12 % moisture, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green Norway spruce measurement of this quantity"))),
                 shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green Norway spruce measurement of this quantity"))),
                 along_grain_compressive_strength: Some((18.8e6, Unknown("ASSUMED related-species value: red spruce's (Picea rubens) green compression parallel to grain, 18,800 kPa (USDA FPL Wood Handbook FPL-GTR-282, 2021, Chapter 5 Table 5-3a, read primary); no Norway spruce value read. Settled by a green Norway spruce measurement of this quantity"))),
-                across_grain_tensile_strength: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, about 2.4 MPa, Wood Handbook FPL-GTR-190 Table 5-3a, recalled, not read). Settled by a green Norway spruce measurement of this quantity"))),
+                along_grain_youngs_modulus: Some((9.2e9, Unknown("ASSUMED related-species value: red spruce's (Picea rubens) green modulus of elasticity, 9,200 MPa in centre-loaded static bending with its shear deflection (USDA FPL Wood Handbook FPL-GTR-190, 2010, Chapter 5 Table 5-3a, read in the Internet Archive's copy); no Norway spruce value read. Settled by a green Norway spruce measurement of this quantity"))),
+                across_grain_tensile_strength: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, 2,400 kPa, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green Norway spruce measurement of this quantity"))),
             )),
         ),
         "GreenScotsPine": Hard(
@@ -557,7 +586,8 @@
                 shear_cohesion: Some((8.9e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce shear parallel to grain at 12 % moisture, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green Scots pine measurement of this quantity"))),
                 shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green Scots pine measurement of this quantity"))),
                 along_grain_compressive_strength: Some((18.8e6, Unknown("ASSUMED related-species value: red pine's (Pinus resinosa) green compression parallel to grain, 18,800 kPa (USDA FPL Wood Handbook FPL-GTR-282, 2021, Chapter 5 Table 5-3a, read primary); no Scots pine value read. Settled by a green Scots pine measurement of this quantity"))),
-                across_grain_tensile_strength: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, about 2.4 MPa, Wood Handbook FPL-GTR-190 Table 5-3a, recalled, not read). Settled by a green Scots pine measurement of this quantity"))),
+                along_grain_youngs_modulus: Some((8.8e9, Unknown("ASSUMED related-species value: red pine's (Pinus resinosa) green modulus of elasticity, 8,800 MPa in centre-loaded static bending with its shear deflection (USDA FPL Wood Handbook FPL-GTR-190, 2010, Chapter 5 Table 5-3a, read in the Internet Archive's copy); no Scots pine value read. Settled by a green Scots pine measurement of this quantity"))),
+                across_grain_tensile_strength: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, 2,400 kPa, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green Scots pine measurement of this quantity"))),
             )),
         ),
         "GreenSilverBirch": Hard(
@@ -601,7 +631,8 @@
                 shear_cohesion: Some((8.9e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce shear parallel to grain at 12 % moisture, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green silver birch measurement of this quantity"))),
                 shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green silver birch measurement of this quantity"))),
                 along_grain_compressive_strength: Some((16.3e6, Unknown("ASSUMED related-species value: paper birch's (Betula papyrifera) green compression parallel to grain, 16,300 kPa (USDA FPL Wood Handbook FPL-GTR-282, 2021, Chapter 5 Table 5-3a, read primary); no silver birch value read. Settled by a green silver birch measurement of this quantity"))),
-                across_grain_tensile_strength: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, about 2.4 MPa, Wood Handbook FPL-GTR-190 Table 5-3a, recalled, not read). Settled by a green silver birch measurement of this quantity"))),
+                along_grain_youngs_modulus: Some((8.1e9, Unknown("ASSUMED related-species value: paper birch's (Betula papyrifera) green modulus of elasticity, 8,100 MPa in centre-loaded static bending with its shear deflection (USDA FPL Wood Handbook FPL-GTR-190, 2010, Chapter 5 Table 5-3a, read in the Internet Archive's copy); no silver birch value read. Settled by a green silver birch measurement of this quantity"))),
+                across_grain_tensile_strength: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, 2,400 kPa, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green silver birch measurement of this quantity"))),
             )),
         ),
         // Fired clay brick: every construction's masonry (`assets/constructions/<id>/<id>.construction.ron`

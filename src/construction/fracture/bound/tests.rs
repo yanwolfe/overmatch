@@ -653,7 +653,7 @@ fn presses(owner: &Owner, stream: &mut Xorshift, blocks: usize) -> Vec<(Vec<usiz
             }
         }
         cells.sort_unstable();
-        for block in standing.connected(&cells) {
+        for block in standing.blocks(&cells) {
             let random = loop {
                 let v = DVec3::new(stream.unit(), stream.unit(), stream.unit()) * 2.0 - 1.0;
                 if (0.01..=1.0).contains(&v.length_squared()) {
