@@ -80,3 +80,15 @@ CPU, 129 ticks after contact) and wall_brick main 0 (36.0 ms against 2.2 ms).
 | wall_brick ram, main 0 | deadline | 2.654 | 0.006 | 4.53125 | 0.0 | 21 | 1 | 15.46 | 2891 | 12675 | 35985 | 1 | 37.6 | 23 |
 | wall_brick ram, main + | deadline | 2.653 | -0.125 | 4.1875 | 0.15625 | 22 | 2 | 16.06 | 2535 | 6540 | 8970 | 0 | 34.2 | 25 |
 | wall_brick ram, main - | deadline | 2.656 | 0.575 | 3.625 | 0.0 | 21 | 1 | 15.64 | 2470 | 4091 | 4824 | 0 | 28.1 | 24 |
+
+## The fix round, MEASURED at `4df8f038d`
+
+The same recipes and harness, once each from the 0 start, on the slice with the fix round's two
+commits (the report's Fix round). No run had to wait.
+
+| run | end | impact m/s | least forward m/s | crossing s | stall s | displaced chunks | largest piece, chunks | opening m2 | tick mean us | p99 us | worst tick us | overruns | bound us a tick | peak awake |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fence north, fix 0 | deadline | 0.628 | 0.748 | 2.6875 | 0.0 | 75 | 5 | 0.65 | 3569 | 5656 | 5839 | 0 | 36.9 | 29 |
+| fence south, fix 0 | rest | 0.779 | 0.888 | 2.71875 | 0.0 | 70 | 5 | 1.60 | 3220 | 5636 | 6251 | 0 | 24.9 | 27 |
+| fine wall ram, fix 0 | deadline | 2.658 | 1.480 | 3.40625 | 0.0 | 283 | 3 | 8.62 | 7304 | 21531 | 31212 | 0 | 859.4 | 293 |
+| fir creep, fix 0 | deadline | 0.516 | -0.035 | 3.90625 | 0.03125 | 37 | 7 | 1.47 | 2863 | 4084 | 5665 | 0 | 16.0 | 17 |
