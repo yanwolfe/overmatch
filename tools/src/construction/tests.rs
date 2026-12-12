@@ -682,8 +682,8 @@ fn a_planar_cut_runs_through_the_depth_and_leaves_no_sliver() {
 /// hull the game rebuilds, and the game's load gate admits the bake. Authors rely on choosing a
 /// pitch for its look and cost, never to dodge a crease. Mutants: a cutter that keeps a creased
 /// cell, or reads a merge angle narrower than the library's. Fixture: `hall_1`'s `east/pier_2`
-/// cut alone at 0.21 m, a draft pitch whose own sites cut a crease (`.agents/lenses/backlog.md`
-/// held it as destruction-01).
+/// cut alone at 0.21 m under the hall's id, a draft pitch whose own sites, the ones the bake
+/// draws, cut a crease.
 #[test]
 fn a_planar_cut_leaves_no_crease_the_collision_library_flattens() {
     let hall = (specs(&crate::repo_root()).expect("the shipped specs parse"))
@@ -698,21 +698,54 @@ fn a_planar_cut_leaves_no_crease_the_collision_library_flattens() {
     };
     planar.rule.pitch_m.0 = 0.21;
     let planar = planar.clone();
-    let sites = fracture::planar_sites(&pier, "hall_1", &planar);
-    let solid = &pier.solid;
-    assert!(
-        (fracture::voronoi(solid, &sites, |v| v).iter()).any(|cell| fracture::creased(solid, cell)),
-        "the fixture's own sites cut a crease"
-    );
     let lone = Construction {
-        id: "fixture".to_owned(),
+        id: hall.construction.id,
         foundation_y: hall.construction.foundation_y,
         foundation_attachment: hall.construction.foundation_attachment,
         pieces: vec![pier],
         joins: Vec::new(),
     };
+    let (pier, id) = (&lone.pieces[0], lone.id.as_str());
+    let sites = fracture::planar_sites(pier, id, &planar);
+    let solid = &pier.solid;
+    assert!(
+        (fracture::voronoi(solid, &sites, |v| v).iter()).any(|cell| fracture::creased(solid, cell)),
+        "the fixture's own sites cut a crease"
+    );
     let asset = bake(&lone, schema::substance_density).expect("the lone pier bakes");
-    admitted(&asset, "fixture").expect("the game's gate admits every chunk's joints");
+    admitted(&asset, id).expect("the game's gate admits every chunk's joints");
+}
+
+/// A STRETCHED CUT HOLDING A CREASE IS REFUSED, NAMING ITS PIECE: a stretched cut keeps every cell
+/// (module doc), so one whose cell holds a crease ([`fracture::creased`]) would put a joint on no
+/// face of the hull the game rebuilds; the cutter refuses it, naming the fix. Mutant: stretched
+/// cells returned unchecked. Fixture: `fir_1`'s trunk cut 0.12 m across its grain, a draft size
+/// whose own cells crease.
+#[test]
+fn a_stretched_cut_holding_a_crease_is_refused_naming_its_piece() {
+    let fir = (specs(&crate::repo_root()).expect("the shipped specs parse"))
+        .into_iter()
+        .find(|spec| spec.construction.id == "fir_1")
+        .expect("the fir's spec");
+    let mut trunk = (fir.construction.pieces.into_iter())
+        .find(|piece| piece.name == "trunk")
+        .expect("the fir's trunk");
+    let Pattern::Cells(rule) = &mut trunk.pattern else {
+        panic!("the fir's trunk is cut in stretched cells")
+    };
+    rule.size_m.0 = 0.12;
+    let rule = rule.clone();
+    let id = fir.construction.id.as_str();
+    let cells = fracture::stretched(&trunk, &fracture::cell_sites(&trunk, id, &rule), &rule);
+    assert!(
+        (cells.iter()).any(|cell| fracture::creased(&trunk.solid, cell)),
+        "the fixture's own cells crease"
+    );
+    let refusal = fracture::chunks(&trunk, id).unwrap_err();
+    assert!(
+        refusal.starts_with("trunk:") && refusal.contains("crease"),
+        "{refusal}"
+    );
 }
 
 /// A MEMBER IS CUT SQUARE TO ITS GRAIN INTO A CHAIN OF LENGTHS: `round(L / pitch_m)` pieces, each
@@ -1031,8 +1064,7 @@ fn an_authored_piece_the_bake_cannot_read_is_refused() {
     assert_ne!(inward, good, "the fixture's far cap is [4, 5, 6, 7]");
     assert_ne!(skew, good, "the fixture runs along X");
     let cut = |pattern: &str| good.replacen("pattern: Whole", &format!("pattern: {pattern}"), 1);
-    // FIXTURE DATA: an endless cell, a pitch of zero, a kept share past one, a cut through the
-    // run's own axis, lengths of no pitch and a draw past its own length's share.
+    // FIXTURE DATA.
     let endless = cut(&cells(f64::INFINITY, 3.0));
     let pitchless = cut(&planar(DVec3::Z, 0.0));
     let lengthwise = cut(&planar(DVec3::X, 0.3));
@@ -1109,14 +1141,22 @@ fn anchors_name_the_authored_foundation_attachment() {
 }
 
 /// Every joint holds by the construction's declared join between components, or by its own seam
-/// inside one component. The runtime's fracture law relies on this distinction.
+/// inside one component: a section where it lies inside one element square to its grain, to the
+/// writer's millionth. The runtime's fracture law relies on this distinction.
 fn assert_bond_kinds(construction: &Construction, asset: &ConstructionAsset) {
+    use overmatch::construction::schema::SurfaceFrame;
     let id = &construction.id;
-    let element = |c: u32| &asset.elements[usize::from(asset.chunks[c as usize].element)];
+    let element = |c: u32| usize::from(asset.chunks[c as usize].element);
     for joint in &asset.joints {
-        let (a, b) = (element(joint.a), element(joint.b));
+        let (ea, eb) = (element(joint.a), element(joint.b));
+        let (a, b) = (&asset.elements[ea], &asset.elements[eb]);
+        let normal = DVec3::from(joint.normal.map(f64::from));
+        let section = ea == eb
+            && matches!(a.surface_frame, SurfaceFrame::Grain(axis)
+                if normal.dot(DVec3::from(axis.map(f64::from))).abs() > 1.0 - 1e-6);
         if a.component == b.component {
-            assert_eq!(joint.bond, Bond::Seam, "{id}: {joint:?}");
+            let own = if section { Bond::Section } else { Bond::Seam };
+            assert_eq!(joint.bond, own, "{id}: {joint:?}");
         } else {
             let declared = construction
                 .joins
@@ -1162,7 +1202,7 @@ fn every_bond_between_components_is_the_kind_its_spec_names() {
             assert_bond_kinds(&changed, &rebaked);
             assert_eq!(asset.joints.len(), rebaked.joints.len());
             let kind = |asset: &ConstructionAsset, bond| match bond {
-                Bond::Seam => None,
+                Bond::Seam | Bond::Section => None,
                 Bond::Attached(k) => Some(asset.attachments[usize::from(k)].clone()),
             };
             let mut differences = 0;

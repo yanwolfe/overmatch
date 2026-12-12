@@ -44,7 +44,7 @@
 //! sliver ([`SLIVER_M`]) or a crease ([`creased`]) is dropped and its matter goes to its
 //! neighbours. Stretched cells keep theirs: a Euclidean corner distance is no distance in their
 //! metric, and dropping by it would break their affine law (a stretched piece's cells are its
-//! unstretched cells, stretched).
+//! unstretched cells, stretched). So a stretched cut holding a crease is refused, naming the piece.
 
 use glam::DVec3;
 use overmatch::construction::schema::SurfaceFrame;
@@ -208,8 +208,9 @@ impl PlanarRule {
 }
 
 /// The chunks of `piece`, in its pattern's grid order; `asset` and the piece's name seed every
-/// draw. Refuses lengths cut across an upright piece, which has no grain, and a planar or length
-/// cut of a piece that is itself a sliver ([`SLIVER_M`]): no chunk of it could be kept.
+/// draw. Refuses lengths cut across an upright piece, which has no grain, a planar or length cut
+/// of a piece that is itself a sliver ([`SLIVER_M`]): no chunk of it could be kept, and a
+/// stretched cut holding a crease ([`creased`]).
 pub fn chunks(piece: &Piece, asset: &str) -> Result<Vec<Polyhedron>, String> {
     let solid = &piece.solid;
     match &piece.pattern {
@@ -227,41 +228,53 @@ pub fn chunks(piece: &Piece, asset: &str) -> Result<Vec<Polyhedron>, String> {
         Pattern::Planar(planar) => Ok(kept_cells(solid, planar_sites(piece, asset, planar))),
         Pattern::Lengths(lengths) => Ok(kept_cells(solid, length_sites(piece, asset, lengths))),
         Pattern::Cells(rule) => {
-            let (size, stretch) = (rule.size_m.0, rule.stretch.0);
-            let grain = grain(piece.surface_frame);
-            let (e1, e2) = plane_basis(grain);
-            let axes = [(e1, size), (e2, size), (grain, size * stretch)];
-            let [ri, rj, rl] = axes.map(|(axis, pitch)| squares(solid, axis, pitch));
-            let mut sites = Vec::new();
-            for i in ri {
-                for j in rj.clone() {
-                    for l in rl.clone() {
-                        let cell = [i, j, l].map(|k| k.to_string());
-                        let mut stream = Stream::new(&[
-                            asset,
-                            &piece.name,
-                            "cell",
-                            &cell[0],
-                            &cell[1],
-                            &cell[2],
-                        ]);
-                        let site = [i, j, l]
-                            .iter()
-                            .zip(axes)
-                            .map(|(&k, (axis, pitch))| axis * ((k as f64 + stream.unit()) * pitch))
-                            .sum::<DVec3>();
-                        if inside(solid, site) {
-                            sites.push(site);
-                        }
-                    }
-                }
+            let cells = stretched(piece, &cell_sites(piece, asset, rule), rule);
+            match cells.iter().position(|cell| creased(solid, cell)) {
+                None => Ok(cells),
+                Some(k) => Err(format!(
+                    "{}: stretched cell {k} holds a crease the collision library would flatten, \
+                     and a stretched cut keeps every cell; change its size_m or stretch",
+                    piece.name
+                )),
             }
-            let shrink = 1.0 / (stretch * stretch) - 1.0;
-            Ok(voronoi(solid, &sites, |v| {
-                v + grain * (shrink * grain.dot(v))
-            }))
         }
     }
+}
+
+/// The sites of `piece`'s `rule` cut (module doc).
+pub(super) fn cell_sites(piece: &Piece, asset: &str, rule: &Cells) -> Vec<DVec3> {
+    let solid = &piece.solid;
+    let (size, stretch) = (rule.size_m.0, rule.stretch.0);
+    let grain = grain(piece.surface_frame);
+    let (e1, e2) = plane_basis(grain);
+    let axes = [(e1, size), (e2, size), (grain, size * stretch)];
+    let [ri, rj, rl] = axes.map(|(axis, pitch)| squares(solid, axis, pitch));
+    let mut sites = Vec::new();
+    for i in ri {
+        for j in rj.clone() {
+            for l in rl.clone() {
+                let cell = [i, j, l].map(|k| k.to_string());
+                let mut stream =
+                    Stream::new(&[asset, &piece.name, "cell", &cell[0], &cell[1], &cell[2]]);
+                let site = [i, j, l]
+                    .iter()
+                    .zip(axes)
+                    .map(|(&k, (axis, pitch))| axis * ((k as f64 + stream.unit()) * pitch))
+                    .sum::<DVec3>();
+                if inside(solid, site) {
+                    sites.push(site);
+                }
+            }
+        }
+    }
+    sites
+}
+
+/// The cells of `sites` in `piece`, stretched along its grain by `rule` (module doc).
+pub(super) fn stretched(piece: &Piece, sites: &[DVec3], rule: &Cells) -> Vec<Polyhedron> {
+    let grain = grain(piece.surface_frame);
+    let shrink = 1.0 / (rule.stretch.0 * rule.stretch.0) - 1.0;
+    voronoi(&piece.solid, sites, |v| v + grain * (shrink * grain.dot(v)))
 }
 
 /// The sites of `piece`'s `planar` cut, before any sliver's is dropped: in each grid square of
@@ -288,9 +301,7 @@ pub(super) fn planar_sites(piece: &Piece, asset: &str, planar: &Planar) -> Vec<D
     sites
 }
 
-/// The sites of `piece`'s `lengths` cut, before any sliver's or crease's is dropped (module doc):
-/// one in each `n`-th of its length along the grain, on the line through its centroid, kept where
-/// it lies inside; `asset` and the piece's name seed every draw.
+/// The sites of `piece`'s `lengths` cut (module doc), before any sliver's or crease's is dropped.
 pub(super) fn length_sites(piece: &Piece, asset: &str, lengths: &Lengths) -> Vec<DVec3> {
     let solid = &piece.solid;
     let grain = grain(piece.surface_frame);

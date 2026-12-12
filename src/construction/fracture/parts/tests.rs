@@ -818,9 +818,8 @@ fn rest_stiffness(block: &Chunk, area: f32) -> f64 {
 /// ½, on a ground rest and fixed to a buried post by a fixing whose translational stiffness in the
 /// x–y plane is `fixing` (in units of the rest's normal stiffness). Both patches lie at the centre
 /// of its bottom face, under its centroid, so its weight and every patch force meet on one
-/// vertical and translation and rotation decouple. The post's surface has no friction, so the
-/// pair's (their geometric mean) is none and the fixing's shear capacity is its cohesion alone.
-/// Returns the structure and its fixing's area.
+/// vertical and translation and rotation decouple. The post's surface has no friction. Returns the
+/// structure and its fixing's area.
 fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Structure, f32) {
     let (side, rest_area, fixing_area) = (0.4_f32, 0.04_f32, 0.01_f32);
     let mut block = cube(Vec3::Y * side / 2.0, side);
@@ -925,7 +924,8 @@ fn friction_in_the_system_settles_where_a_fixed_point_cycles() {
 /// STRENGTH IS JUDGED ON THE SETTLED CONTACT FIELD ONLY. The reviewer's fixture with fixing
 /// stiffness k [[1, 2], [2, 5]]: DERIVED, the settled fixing carries a shear of ≈ 0.101 W / A
 /// (from [`oblique_slipped`]), while a first slipped iterate of a fixed point reads ≈ 0.146 W / A.
-/// A cohesion above the settled demand holds; one below it cracks.
+/// A cohesion above the settled demand, that shear less the pair's friction on the settled
+/// compression ([`bondsolve::pair_friction`]), holds; one below it cracks.
 #[test]
 fn a_fixing_cracks_only_past_its_settled_demand() {
     let fixing = [[1.0, 2.0], [2.0, 5.0]];
@@ -937,9 +937,12 @@ fn a_fixing_cracks_only_past_its_settled_demand() {
         (shear - 0.101).abs() < 1e-3,
         "DERIVED settled shear {shear} W / A"
     );
+    // The fixing's normal faces the block, so a force along it presses the block off the post.
+    let friction = bondsolve::pair_friction(&probe, &probe.joints[1]);
+    let demand = shear - friction * force.dot(normal).max(0.0);
     for (factor, cracks) in [(1.15, false), (0.9, true)] {
         let (structure, _) = oblique(fixing, |weight, area| {
-            (factor * shear * weight / f64::from(area)) as f32
+            (factor * demand * weight / f64::from(area)) as f32
         });
         let mut state = State::new(&structure);
         let mut assessment = Assessment::default();
@@ -955,9 +958,10 @@ fn a_fixing_cracks_only_past_its_settled_demand() {
 }
 
 /// A REST BEARS ON ITS OWN, WHATEVER BOND SHARES ITS FACE. A block rests on a buried pier and is
-/// fixed to it by a fixture fixing 1/1000 as stiff as the rest, both centred under the block.
-/// An uplift P past its weight W lifts the rest, so the fixing carries all of P − W (DERIVED); at
-/// P − W = 1.5 f_t A it cracks in tension. A bilateral rest would shield it to (P − W) / 1001.
+/// fixed to it by a fixture fixing 1/500 as stiff as the rest, both centred under the block: the
+/// rest's two sides each bend as one block does alone, and the fixing is 1/1000 of that. An
+/// uplift P past its weight W lifts the rest, so the fixing carries all of P − W (DERIVED); at
+/// P − W = 1.5 f_t A it cracks in tension. A bilateral rest would shield it to (P − W) / 501.
 #[test]
 fn an_uplift_opens_the_rest_and_the_fixing_carries_it_all() {
     let (side, rest_area, fixing_area, tensile) = (0.4_f32, 0.04_f32, 0.01_f32, 1.0e5_f32);
@@ -1607,10 +1611,13 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
 /// scale already stands (`construction::tests`). Relied on by every event that asks a kernel (a
 /// hole, a landing, a pinned piece): a bond over its limit as built cracks at the first, whatever
 /// asked. A member's lengths are its own wood, so its sections hold what it held whole. Masonry is
-/// outside it: a mortared course over an opening may crack as built where its lintel does not
-/// carry it (MEASURED: one brick gable of the shipped hall), masonry's own question. Mutant: a
-/// member's bond holding by friction alone, as cracked. Fixture: the shipped members, one of whose
-/// bonds bears at rest a pull, or a shear over its friction, that such a bond would not hold.
+/// outside it until #437's law lands, and then every element is in: the kernel's loads come from
+/// the rigid part field, which puts a support of the shipped hall's gable 1.47 m beyond its load
+/// (DERIVED), and the gable cracks at rest though solved with its wall it holds (MEASURED; both
+/// `.agents/scratch/hall-gable-at-rest-2026-12-12.md`).
+/// Mutant: a member's bond holding by friction alone, as cracked. Fixture: the shipped members, one
+/// of whose bonds bears at rest a pull, or a shear over its friction, that such a bond would not
+/// hold.
 #[test]
 fn every_member_holds_its_own_weight_at_chunk_scale() {
     let (mut kernels, mut frictional) = (0, 0);

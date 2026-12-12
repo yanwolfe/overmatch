@@ -1,10 +1,9 @@
 //! AUTHORITY: the game's building model meeting bodies (game state only). A standing cell returns
 //! a body no more than its bonds can ([`fracture::bound`]), and its bonds take the work the body
 //! does on it; a block one of whose ways of giving is spent ([`settle`]) is freed at rest and is
-//! ordinary rubble from the next step on. Nothing is predicted: the cells are the ones the narrow
-//! phase found pressed, with their members' runs ([`Standing::blocks`]), and no rule reads which
-//! dynamic body presses. A static or kinematic body is not read: the solver moves neither it nor a
-//! fixed owner, so their contact returns nothing to bound.
+//! ordinary rubble from the next step on. Which cells answer is [`fracture::bound`]'s, and no rule
+//! reads which dynamic body presses. A static or kinematic body is not read: the solver moves
+//! neither it nor a fixed owner, so their contact returns nothing to bound.
 //!
 //! * [`bound_contacts`], inside the physics step after the narrow phase: groups each body's
 //!   contact points on one construction into blocks ([`Standing::blocks`]), prices each
@@ -52,7 +51,7 @@ use bevy::tasks::ParallelSliceMut;
 use bevy::utils::Parallel;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// One body's blocks on one construction ([`Standing::blocks`]), as the step priced them.
+/// One block a body presses on one construction ([`Standing::blocks`]), as the step priced it.
 #[derive(Debug, Clone)]
 struct Block {
     body: Entity,
@@ -533,9 +532,11 @@ struct Prefix<'a> {
 
 impl Prefix<'_> {
     /// The owner's bodies' blocks are found here, serially: a body's units are its blocks'
-    /// pushes, so they exist only once its blocks do. Finding them walks the body's touches and
-    /// its pressed cells' faces ([`Standing::blocks`]), where a unit walks a plug; whether the
-    /// prefix of an owner holding most of a tick's units needs splitting is not measured (#416).
+    /// pushes, so they exist only once its blocks do. Finding them walks the pressed cells and
+    /// their members' runs ([`Standing::blocks`]): at most one element's chunks for each pressed
+    /// cell, and none past the cell in an ungrained element, where a unit walks a plug; whether
+    /// the prefix of an owner holding most of a tick's units needs splitting is not measured
+    /// (#416).
     fn run(&mut self, movers: &Movers, gravity: Vec3) {
         let (owner, to_owner, bodies) = self.pressed.take().expect("an owner's prefix runs once");
         let standing = standing(owner);

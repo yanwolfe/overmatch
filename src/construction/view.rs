@@ -106,19 +106,18 @@ pub(crate) struct Dressing {
     /// Per element: the planes of its hull that are original exterior of a skinned part.
     skin: Vec<Vec<(Vec3, f32)>>,
     cards: Vec<Card>,
-    /// Per law chunk, per face, the chunks across it ([`relief::across`]).
-    across: Vec<Vec<Option<Vec<u16>>>>,
+    /// Per law chunk, per face, its cut ([`relief::across`]).
+    across: Vec<Vec<Option<relief::Cut>>>,
 }
 
 /// Resolution: a card's corners lie within this distance (m) of their mean plane; the generator
 /// writes flat kites to `plan.CORNER_DECIMALS`.
 const CARD_PLANE_TOLERANCE_M: f32 = 1e-4;
 /// Resolution: least cosine between two directions read as one: an element plane and a face or
-/// joint read as lying on it, or a torn relief's grain and an end's normal or an edge read along it
-/// ([`relief`]). A chunk's faces and joints are refit from f32 corners, so a small one tilts off
-/// its element plane by more than [`PLANE_TOLERANCE_M`]; corners within
-/// [`CRACK_FACE_TOLERANCE_M`] of the plane decide, and this only keeps a crossing face out (about 8
-/// degrees).
+/// joint read as lying on it, or a torn relief's grain and an edge it slides along ([`relief`]).
+/// A chunk's faces and joints are refit from f32 corners, so a small one tilts off its element
+/// plane by more than [`PLANE_TOLERANCE_M`]; corners within [`CRACK_FACE_TOLERANCE_M`] of the plane
+/// decide, and this only keeps a crossing face out (about 8 degrees).
 const ON_PLANE_MIN_COS: f32 = 0.99;
 
 impl Dressing {

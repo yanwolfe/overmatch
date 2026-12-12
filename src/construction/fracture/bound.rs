@@ -11,7 +11,7 @@
 use bevy::math::DVec3;
 
 use super::bondsolve::{JointStrength, joint_normal, pair_friction};
-use super::{Block, Grain, Rows, Side, State, Structure};
+use super::{Block, Rows, State, Structure};
 
 /// A neighbour is behind a cell along a push when the push closes their joint more than it
 /// slides along it. DERIVED: cos 45°, where the two modes of one rigid translation are equal.
@@ -21,13 +21,6 @@ const BEHIND: f64 = std::f64::consts::FRAC_1_SQRT_2;
 /// through, since each side priced costs a plug and a boundary sum. The faces of one wall plane
 /// differ by rounding only, far inside it; the angle itself is not measured.
 const SAME_SIDE: f64 = 0.99;
-
-/// Resolution: the most sine of the angle between a seam's normal and its member's grain that
-/// reads as a section ([`section`]). The bake writes a cut's normal to a millionth of a unit
-/// (`tools/src/construction.rs`, `canon`), so a cut square to its grain reads at most about 1e-6
-/// rad off it (DERIVED: half a millionth on each of three components); this holds that a hundred
-/// times over and reads a seam a degree off as oblique.
-const SECTION_TILT: f64 = 1e-4;
 
 /// One joint as the chunk on one of its sides meets it.
 struct Face {
@@ -47,7 +40,6 @@ struct Bond {
     strength: [JointStrength; 2],
     /// A seam's fracture and shear energies, J/m²; none for a rest.
     energy: Option<[f64; 2]>,
-    /// Whether it is a section ([`section`]).
     section: bool,
 }
 
@@ -74,21 +66,12 @@ fn bond(structure: &Structure, j: usize) -> Bond {
     }
 }
 
-/// Whether joint `j` of `structure` is a section: a seam inside one element whose normal is the
-/// grain its chunks are laid along. Bending parts a section long before a plug could slide off it,
-/// so the block law moves a member's run whole ([`Standing::joins`]), and the kernel, which bends
-/// it (`parts::Kernel::hold`), is a section's only asker.
+/// Whether joint `j` of `structure` is a section, as the bake records one
+/// ([`super::Bond::Section`]). Bending parts a section long before a plug could slide off it, so
+/// the block law moves a member's run whole ([`Standing::joins`]), and the kernel, which bends it
+/// (`parts::Kernel::hold`), is a section's only asker.
 fn section(structure: &Structure, j: usize) -> bool {
-    let joint = &structure.joints[j];
-    match (joint.b, structure.chunks[joint.a].material.grain) {
-        (Side::Chunk(b), Grain::Laid { axis, .. }) => {
-            joint.seam().is_some()
-                && structure.part_of[joint.a] == structure.part_of[b]
-                && (joint_normal(structure, joint).cross(axis.as_dvec3())).length() <= SECTION_TILT
-        }
-        // The ground, and matter alike every way, have no section.
-        (Side::Ground, _) | (_, Grain::None) => false,
-    }
+    matches!(structure.joints[j].bond, super::Bond::Section(_))
 }
 
 /// A structure with its joints' facts, which only [`Built::new`] and [`Built::sited`] derive: the
@@ -395,6 +378,11 @@ impl Standing<'_> {
     /// Whether `face`, a face of a standing chunk that still presses ([`Self::pressing`]), joins
     /// that chunk's run: an uncracked section ([`Built::section`]) to matter that is no ground. A
     /// section to buried matter stays a face.
+    ///
+    /// Taking a run whole is statics only where a member's fixings give before its sections bend
+    /// through: a fence board's five nailed faces hold 324 N and its section 1.67 kN over its 2 m
+    /// span (DERIVED, `.agents/scratch/plank-fracture-premise-2026-12-12.md`, section 1). A member
+    /// fixed harder than its sections bend would part at one in place, which no law here asks.
     fn joins(&self, face: &Face) -> bool {
         self.structure.section(face.joint)
             && !self.state.cracked[face.joint]
@@ -403,8 +391,8 @@ impl Standing<'_> {
 
     /// The blocks a body pressing `cells` presses: `cells`, standing, with every chunk their runs
     /// join ([`Self::joins`]), split into the ordered sets the joints still pressing them together
-    /// connect. A body that presses a length of a member presses its run, as one block that
-    /// `breakage::bounded::settle` charges with the work all its lengths have taken ([`taken`]).
+    /// connect; `breakage::bounded::settle` charges a run's block with the work all its lengths
+    /// have taken ([`taken`]).
     pub(crate) fn blocks(&self, cells: &[usize]) -> Vec<Vec<usize>> {
         assert!(
             (cells.iter()).all(|&c| self.state.standing(c) && !self.structure.buried(c)),

@@ -5,7 +5,7 @@
 //!
 //! - **Forms.** A rough relief moves matter every way, on a lattice `wavelength_m` wide, fading over
 //!   a wavelength from a break. A torn one moves a grained element's matter along its grain alone,
-//!   and only at an end: an open face square to the grain ([`ON_PLANE_MIN_COS`]). Its size is its
+//!   and only at an end: an open section ([`Cut::section`]). Its size is its
 //!   member's thickness, its hull's least width across the grain: the tear varies across the grain
 //!   on a lattice one thickness wide, moves a point `tear` thicknesses at most, and fades and varies
 //!   along the grain over [`TORN_REACH`] times that.
@@ -170,7 +170,7 @@ impl Reliefs {
             .map(Self)
     }
 
-    /// Element `e`'s.
+    /// Element `e`'s; `None` where it never breaks or its visual draws bare.
     pub(super) fn of_element(&self, e: usize) -> Option<Field> {
         self.0[e]
     }
@@ -315,10 +315,10 @@ impl Breaks {
         let mut breaks = Self::default();
         let mut seen = HashSet::new();
         for c in kind.layout.chunks_of(e).filter(|&c| drawn(c)) {
-            let planes = &kind.layout.blocks[c].planes;
             let open: Vec<usize> = (kind.dressing.across[c].iter().enumerate())
-                .filter(|(k, across)| {
-                    across.as_deref().is_some_and(open) && field.draws(planes[*k].0)
+                .filter(|(_, cut)| {
+                    cut.as_ref()
+                        .is_some_and(|cut| open(&cut.across) && field.draws(cut))
                 })
                 .map(|(k, _)| k)
                 .collect();
@@ -351,7 +351,8 @@ impl Breaks {
     }
 }
 
-/// One less `p`'s distance to the nearest of `breaks` over `span`, at least zero.
+/// How deep `p` lies in the reach of `breaks`: one on a break, falling to zero `span` from the
+/// nearest.
 fn reach(breaks: &[(Vec3, Vec3)], p: Vec3, span: f32) -> f32 {
     let nearest = breaks
         .iter()
@@ -417,7 +418,9 @@ impl Field {
             Relief::Torn { tear } => {
                 let SurfaceFrame::Grain(axis) = frame else {
                     return Err(format!(
-                        "{visual}'s relief tears along a grain; declare surface_frame: Grain(axis)"
+                        "{visual}'s relief tears along a grain, and its element declares none: \
+                         frame it surface_frame: Grain(axis) in a substance that states its \
+                         grain, or give {visual} a Rough relief in assets/materials/fracture.ron"
                     ));
                 };
                 let grain = Vec3::from_array(axis).normalize();
@@ -458,12 +461,11 @@ impl Field {
         }
     }
 
-    /// Whether an open face of outward normal `n` draws relief: any under a rough relief, an end
-    /// under a torn one.
-    fn draws(&self, n: Vec3) -> bool {
+    /// Whether an open `cut` draws relief: any under a rough relief, a section under a torn one.
+    fn draws(&self, cut: &Cut) -> bool {
         match self.form {
             Form::Rough => true,
-            Form::Torn { grain, .. } => n.dot(grain).abs() > ON_PLANE_MIN_COS,
+            Form::Torn { .. } => cut.section,
         }
     }
 
@@ -777,11 +779,20 @@ impl Outline {
     }
 }
 
+/// A face of a law chunk inside its element ([`across`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Cut {
+    /// The chunks of its element whose joints lie on it.
+    pub(super) across: Vec<u16>,
+    /// Whether its joint is a section ([`crate::construction::fracture::Bond::Section`]).
+    pub(super) section: bool,
+}
+
 /// Per law chunk, per face of its block in [`Block::faces`] order: `None` on one of its element's
-/// hull planes, else the chunks of its element whose joints lie on that face. Refuses a joint on no
-/// face of its chunk, and one inside an element on a hull face (a cell too thin to tell apart).
-pub(super) fn across(layout: &Layout) -> Result<Vec<Vec<Option<Vec<u16>>>>, String> {
-    let mut across: Vec<Vec<Option<Vec<u16>>>> = (0..layout.blocks.len())
+/// hull planes, else its cut. Refuses a joint on no face of its chunk, and one inside an element on
+/// a hull face (a cell too thin to tell apart).
+pub(super) fn across(layout: &Layout) -> Result<Vec<Vec<Option<Cut>>>, String> {
+    let mut across: Vec<Vec<Option<Cut>>> = (0..layout.blocks.len())
         .map(|c| {
             let hull = &layout.element_blocks[usize::from(layout.element_of[c])].planes;
             layout.blocks[c]
@@ -789,7 +800,7 @@ pub(super) fn across(layout: &Layout) -> Result<Vec<Vec<Option<Vec<u16>>>>, Stri
                 .into_iter()
                 .map(|(n, corners)| {
                     let on_hull = hull.iter().any(|&plane| on_plane(plane, n, &corners));
-                    (!on_hull).then(Vec::new)
+                    (!on_hull).then(Cut::default)
                 })
                 .collect()
         })
@@ -812,15 +823,15 @@ pub(super) fn across(layout: &Layout) -> Result<Vec<Vec<Option<Vec<u16>>>>, Stri
                 .filter(|&k| aligned(k) > ON_PLANE_MIN_COS && on(planes[k]))
                 .max_by(|&i, &j| aligned(i).total_cmp(&aligned(j)))
                 .ok_or_else(|| format!("joint {j} lies on no face of its chunk {c}"))?;
-            across[c][face]
-                .as_mut()
-                .ok_or_else(|| {
-                    format!(
-                        "chunk {c}'s face holding joint {j} lies on its element's hull: the cell \
-                         there must be thicker than {CRACK_FACE_TOLERANCE_M} m"
-                    )
-                })?
+            let cut = across[c][face].as_mut().ok_or_else(|| {
+                format!(
+                    "chunk {c}'s face holding joint {j} lies on its element's hull: the cell \
+                     there must be thicker than {CRACK_FACE_TOLERANCE_M} m"
+                )
+            })?;
+            cut.across
                 .push(u16::try_from(other).expect("law chunks fit the wire's u16"));
+            cut.section |= matches!(joint.bond, crate::construction::fracture::Bond::Section(_));
         }
     }
     Ok(across)
@@ -1119,7 +1130,7 @@ mod tests {
         kind.dressing.across[c]
             .iter()
             .flatten()
-            .flatten()
+            .flat_map(|cut| &cut.across)
             .map(|&o| usize::from(o))
     }
 
@@ -1127,7 +1138,9 @@ mod tests {
     fn facing(kind: &ConstructionKind, c: usize, other: usize) -> usize {
         kind.dressing.across[c]
             .iter()
-            .position(|across| across.iter().flatten().any(|&o| usize::from(o) == other))
+            .position(|cut| {
+                (cut.iter()).any(|cut| cut.across.iter().any(|&o| usize::from(o) == other))
+            })
             .expect("a neighbour lies across one face")
     }
 
@@ -1299,9 +1312,11 @@ mod tests {
                         toward(&kind, faces, *c, gone),
                         toward(&kind, &piece, gone, *c),
                     );
-                    let open = rim.open.contains(&(*c, facing(&kind, *c, gone)));
+                    let k = facing(&kind, *c, gone);
+                    let cut = (kind.dressing.across[*c][k].as_ref())
+                        .expect("a face toward a neighbour is a cut");
                     assert!(
-                        open == field.draws(face.n) && alike(face, back),
+                        rim.open.contains(&(*c, k)) == field.draws(cut) && alike(face, back),
                         "chunk {c} and its piece {gone}"
                     );
                     for (d, other) in near
@@ -1642,10 +1657,10 @@ mod tests {
     }
 
     /// A TORN RELIEF DRAWS NO CUT BUT AN END. Each chunk of every shipped construction its relief
-    /// tears, alone, whose cut faces all cross its grain more than [`ON_PLANE_MIN_COS`] reads as
-    /// square, draws exactly its bare faces ([`Faces::hull`]); some chunk is one. A trunk's shards
-    /// rely on it to stay as they are cut, the fold gate's verdict on them resting on it. A torn
-    /// relief drawn at every open face fails it.
+    /// tears, alone, with no section among its cuts, draws exactly its bare faces
+    /// ([`Faces::hull`]); some chunk is one. A trunk's shards rely on it to stay as they are cut,
+    /// the fold gate's verdict on them resting on it. A torn relief drawn at every open face fails
+    /// it.
     #[test]
     fn a_torn_relief_draws_no_cut_but_an_end() {
         let mut bare = 0;
@@ -1654,14 +1669,14 @@ mod tests {
                 let Some(field) = field_of(kind, c) else {
                     continue; // Drawn bare.
                 };
-                let Form::Torn { grain, .. } = field.form else {
+                let Form::Torn { .. } = field.form else {
                     continue; // Drawn rough.
                 };
-                let planes = &kind.layout.blocks[c].planes;
-                let end = (kind.dressing.across[c].iter().zip(planes)).any(|(across, (n, _))| {
-                    across.is_some() && n.dot(grain).abs() > ON_PLANE_MIN_COS
-                });
-                if end {
+                if kind.dressing.across[c]
+                    .iter()
+                    .flatten()
+                    .any(|cut| cut.section)
+                {
                     continue; // Torn at an end.
                 }
                 let e = usize::from(kind.layout.element_of[c]);
@@ -1685,8 +1700,8 @@ mod tests {
 
     /// A TORN RELIEF NEEDS ITS ELEMENT'S GRAIN, OR THE LOADER REFUSES (fixture): the shipped
     /// house, the visual its walls draw rough renamed to a torn one in a registry of its own, is
-    /// refused naming the grain its upright walls lack. The torn field reads its direction from
-    /// that grain alone: one read from a stand-in axis fails here.
+    /// refused naming both ways out: the grain its upright walls lack, or a rough relief. The torn
+    /// field reads its direction from that grain alone: one read from a stand-in axis fails here.
     #[test]
     fn a_torn_relief_without_a_grain_is_refused_at_load() {
         let house = shipped_house();
@@ -1701,10 +1716,9 @@ mod tests {
             .expect("a shipped construction tears");
         let materials = include_str!("../../../assets/materials/materials.ron");
         let pattern = format!("visual: \"{}\"", rough.visual);
-        assert_eq!(
-            materials.matches(&pattern).count(),
-            1,
-            "premise: one substance draws {}",
+        assert!(
+            materials.contains(&pattern),
+            "premise: a substance draws {}",
             rough.visual
         );
         let renamed = materials.replace(&pattern, &format!("visual: \"{}\"", tearing.visual));
@@ -1718,6 +1732,9 @@ mod tests {
         )
         .map(drop)
         .expect_err("a torn relief on an ungrained wall");
-        assert!(err.contains("surface_frame: Grain"), "{err}");
+        assert!(
+            err.contains("surface_frame: Grain") && err.contains("Rough relief"),
+            "{err}"
+        );
     }
 }

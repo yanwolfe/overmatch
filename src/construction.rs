@@ -925,10 +925,11 @@ pub(crate) mod tests {
     /// A FILE THAT BREAKS THE CONTRACT DOES NOT LOAD: the shipped house parses and holds, and the
     /// same text naming another id, with an anchor lifted off the foundation plane, a joint out
     /// of order, an element whose chunk range skips a chunk, a seam between two components or a
-    /// bond inside one, a bond naming an attachment kind past the table, a kind named twice, a
-    /// kind the shared list does not hold, or a material the registry does not know, is refused
-    /// naming why. The laws read a joint's strength from its bond, so a mislabelled joint would
-    /// hold a rest in tension, let a wall's own seam fall open, or nail a roof down by nothing.
+    /// bond inside one, a section between two components or inside an upright wall, a bond
+    /// naming an attachment kind past the table, a kind named twice, a kind the shared list does
+    /// not hold, or a material the registry does not know, is refused naming why. The laws read a
+    /// joint's strength from its bond, so a mislabelled joint would hold a rest in tension, let a
+    /// wall's own seam fall open, nail a roof down by nothing, or carry a wall whole as a member.
     #[test]
     fn a_construction_file_that_breaks_the_contract_is_refused() {
         let text = shipped_house_text();
@@ -965,6 +966,8 @@ pub(crate) mod tests {
         for (from, to, refusal) in [
             (true, schema::Bond::Seam, "seam between"),
             (false, schema::Bond::Attached(0), "inside one"),
+            (true, schema::Bond::Section, "is a section"),
+            (false, schema::Bond::Section, "is a section"),
         ] {
             let mut wrong = asset.clone();
             let joint = wrong

@@ -397,7 +397,7 @@ impl Layout {
         let mut joints = Vec::new();
         for joint in &asset.joints {
             let attached = match joint.bond {
-                schema::Bond::Seam => None,
+                schema::Bond::Seam | schema::Bond::Section => None,
                 schema::Bond::Attached(k) => Some(
                     attachments
                         .bond(&asset.attachments[usize::from(k)])
@@ -412,11 +412,16 @@ impl Layout {
                     None => {
                         let normal = Vec3::from_array(joint.normal).as_dvec3();
                         let [on_a, on_b] = [a, b].map(|c| materials[c].seam_toward(normal));
-                        Bond::Bonded(if on_b.tensile < on_a.tensile {
+                        let seam = if on_b.tensile < on_a.tensile {
                             on_b
                         } else {
                             on_a
-                        })
+                        };
+                        if joint.bond == schema::Bond::Section {
+                            Bond::Section(seam)
+                        } else {
+                            Bond::Bonded(seam)
+                        }
                     }
                 };
                 joints.push(Joint {
@@ -473,11 +478,26 @@ impl Layout {
             .map(|(j, joint)| {
                 let a = blocks[joint.a].face_on(joint.centroid, joint.normal);
                 let face = match joint.b {
-                    Side::Chunk(b) => fracture::clip_polygon(
-                        &a,
-                        &blocks[b].face_on(joint.centroid, joint.normal),
-                        joint.normal,
-                    ),
+                    Side::Chunk(b) => {
+                        // The joint law reads each side's lever toward its own chunk
+                        // (`fracture::bondsolve::joint_edge`).
+                        let side = |c: usize| {
+                            let centroid = asset.chunks[chunks[c] as usize].centroid;
+                            (Vec3::from_array(centroid) - joint.centroid).dot(joint.normal)
+                        };
+                        if side(joint.a) * side(b) >= 0.0 {
+                            return Err(format!(
+                                "joints[{j}]: chunks {} and {} lie on one side of their shared \
+                                 face; a joint parts two chunks that tile their element",
+                                chunks[joint.a], chunks[b]
+                            ));
+                        }
+                        fracture::clip_polygon(
+                            &a,
+                            &blocks[b].face_on(joint.centroid, joint.normal),
+                            joint.normal,
+                        )
+                    }
                     Side::Ground => a,
                 };
                 fracture::bondsolve::Patch::face(joint, &face)

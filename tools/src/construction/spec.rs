@@ -405,13 +405,14 @@ const _: () = assert!(
     "BUILDING_PITCH_M: a planar cut needs a finite pitch above zero"
 );
 
-/// Resolution: the length, m, a building's timber is cut at ([`BuildingCut::Lengths`]): a member
-/// snaps only at a cut, and the server pays per piece. At half this pitch the shipped buildings
-/// would hold 933 more chunks, 11 to 21 ms a tick at the measured 12 to 22 µs a chunk, past the
-/// tick's mean bar on their own, and the hall's 0.40 m roof courses would part into slabs one to
-/// three widths long (DERIVED, `.agents/scratch/timber-fracture-design-2026-12-11.md`, sections 1
-/// and 5). Its error is the loose length, a piece with no bond in it that never snaps again (that
-/// design, section 3).
+/// Resolution: the length, m, a building's timber is cut at ([`BuildingCut::Lengths`]), playtest
+/// fork F24: a member snaps only at a cut, and the server pays per piece. At half this pitch the
+/// shipped buildings would hold 933 more chunks, 11 to 21 ms a tick at the measured 12 to 22 µs a
+/// chunk, past the tick's mean bar on their own (DERIVED,
+/// `.agents/scratch/timber-fracture-design-2026-12-11.md`, section 1). Its error is the loose
+/// length, a piece with no bond in it that never snaps again (that design, section 3). Where a
+/// member may snap is a look it holds until a collider for each intact run lets a member snap
+/// anywhere, which deletes it (`.agents/scratch/plank-fracture-premise-2026-12-12.md`, section 4).
 pub const TIMBER_PITCH_M: f64 = 1.6;
 const _: () = assert!(
     TIMBER_PITCH_M.is_finite() && TIMBER_PITCH_M > 0.0,
@@ -455,7 +456,6 @@ pub enum PartCut {
     Whole,
     /// Cells through the element's depth, the wall's thickness.
     Planar(PlanarRule),
-    /// Lengths across the element's grain.
     Lengths(Lengths),
 }
 

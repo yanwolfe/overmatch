@@ -634,7 +634,8 @@ pub(crate) fn joint_edge(
                 assert!(
                     lever > 0.0,
                     "a convex chunk's centroid lies off the plane of each of its faces, on its \
-                     own side: joint {j}'s chunk {c} is {lever} m from it"
+                     own side, and the load gate refuses a joint whose chunks lie on one side of \
+                     it (`breakage::Layout::of`): joint {j}'s chunk {c} is {lever} m from it"
                 );
                 (
                     lever / chunk.material.young_toward(toward),

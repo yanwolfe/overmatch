@@ -221,9 +221,11 @@ fn attachment_kinds(construction: &Construction) -> Vec<String> {
     kinds
 }
 
-/// What holds the joint between chunks `a` and `b`: inside one component its seam; between two,
-/// the kind in `attachments` that the construction's join for their elements' part names names
-/// ([`spec::Join`]), marked in `used` (one flag per join). Refuses a pair of part names no join holds.
+/// What holds the joint between chunks `a` and `b`: inside one component its seam, a section
+/// between two lengths of one member ([`fracture::Pattern::Lengths`], whose every cut lies square
+/// to the grain); between two, the kind in `attachments` that the construction's join for their
+/// elements' part names names ([`spec::Join`]), marked in `used` (one flag per join). Refuses a
+/// pair of part names no join holds.
 fn bond(
     construction: &Construction,
     attachments: &[String],
@@ -235,6 +237,11 @@ fn bond(
         &construction.pieces[usize::from(chunks[a].element)],
         &construction.pieces[usize::from(chunks[b].element)],
     );
+    if chunks[a].element == chunks[b].element
+        && let fracture::Pattern::Lengths(_) = pa.pattern
+    {
+        return Ok(schema::Bond::Section);
+    }
     if pa.component == pb.component {
         return Ok(schema::Bond::Seam);
     }

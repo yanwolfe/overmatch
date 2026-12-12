@@ -378,6 +378,10 @@ pub(crate) enum Side {
 pub(crate) enum Bond {
     /// A seam: it opens under tension at its strength, and a push spends its fracture energy.
     Bonded(Seam),
+    /// A seam the bake cut square to its member's grain ([`super::schema::Bond::Section`]): it
+    /// holds as [`Self::Bonded`] does, and a block-law plug carries the member across it whole
+    /// (`bound::Standing::joins`).
+    Section(Seam),
     /// A uniform area share of one bonded footprint. StandIn: the footprint is an equivalent
     /// disk; each cell contributes its fraction of that disk's area and second moment, so cutting
     /// it more finely cannot change its hold. The seam is converted from the whole footprint.
@@ -420,7 +424,7 @@ impl Joint {
     /// Its seam, `None` for a rest.
     pub(crate) fn seam(&self) -> Option<Seam> {
         match self.bond {
-            Bond::Bonded(seam) | Bond::AreaShare { seam, .. } => Some(seam),
+            Bond::Bonded(seam) | Bond::Section(seam) | Bond::AreaShare { seam, .. } => Some(seam),
             Bond::Resting => None,
         }
     }
@@ -1710,11 +1714,12 @@ fn continued<'a>(
     let material = structure.chunks[c].material;
     (state.topology.neighbours[c].iter())
         .filter(move |&&(n, j)| {
+            let joint = &structure.joints[j];
             state.standing(n)
                 && !state.cracked[j]
                 && structure.chunks[n].material == material
-                && (structure.joints[j].bond)
-                    == Bond::Bonded(material.seam_toward(structure.joints[j].normal.as_dvec3()))
+                && matches!(joint.bond, Bond::Bonded(seam) | Bond::Section(seam)
+                    if seam == material.seam_toward(joint.normal.as_dvec3()))
         })
         .map(|&(n, _)| n)
 }

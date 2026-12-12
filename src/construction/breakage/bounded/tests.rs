@@ -926,90 +926,112 @@ fn each_written_block_holds_the_gives_of_its_own_cells() {
     );
 }
 
-/// Invariant: the block law parts no intact section. A body that presses any standing chunk of the
-/// shipped board fence, its members cut in lengths, presses its member's run as one block
-/// ([`Standing::blocks`]), and every way that block gives along any axis, a body's
-/// ([`Standing::give_along`]) and a belt's at a creep, a drive and a ram
-/// ([`Standing::give_to_belt`]), leaves with cells that hold every intact section they meet on
-/// both sides. The release separates a leaving plug's faces ([`cut`]) and charges a block with
-/// its cells' work ([`settle`]); the kernel relies on being a section's only asker
-/// (`fracture::parts::Kernel::hold`). Mutants: the nearest length pressed alone, a gather not
-/// closed over sections; a walk that takes a length behind the pressed cells without its run,
-/// under which a shear-out from the plinth parts the sill and boards above it at their sections,
-/// and a belt at 10 m/s on a board the posts behind it. Fixture: every bond inside one of the
-/// fence's timber elements crosses its grain, no timber chunk is buried (both asserted), and some
-/// plug walks a cut member no press reached.
+/// Invariant: the block law parts no intact section but one to buried matter, which stays a face
+/// ([`Standing::joins`]). A body that presses a standing length of a member presses the member's
+/// run as one block ([`Standing::blocks`]), and every way that block gives along any axis, a
+/// body's ([`Standing::give_along`]) and a belt's at a creep, a drive and a ram
+/// ([`Standing::give_to_belt`]), leaves with cells that hold every intact section they meet to
+/// standing matter that is no ground. A seam the bake did not record as a section is a face,
+/// however it lies to the grain. The release separates a leaving plug's faces ([`cut`]) and
+/// charges a block with its cells' work ([`settle`]); the kernel relies on being a section's only
+/// asker (`fracture::parts::Kernel::hold`). Mutants: the nearest length pressed alone, a gather
+/// not closed over sections; a walk that takes a length behind the pressed cells without its run,
+/// under which the fence's plinth pressed up parts its sill and boards at their sections; a run
+/// joined into buried matter; a seam read as a section by its angle. Corpus, chosen by class:
+/// every shipped construction with a section, its sectioned members cut only across their grain
+/// and clear of the soil (asserted), some plug walking a cut member no press reached; and a
+/// fixture post ([`post`]).
 #[test]
 fn the_block_law_parts_no_intact_section() {
-    use crate::construction::fracture::Grain;
-    let kind = (crate::construction::tests::shipped_library().get("wall_boards"))
-        .expect("the shipped board fence")
-        .clone();
     // The gravity preload's solve runs its parts on the compute pool.
     ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
-    let mut owner = Breakage::new(kind, 0);
-    let standing = standing(&mut owner);
-    let (structure, state) = (standing.structure, standing.state);
-    let count = structure.chunks.len();
-    let timber = |c: usize| matches!(structure.chunks[c].material.grain, Grain::Laid { .. });
-    let member = |c: usize| -> Vec<usize> {
-        (0..count)
-            .filter(|&d| structure.part_of[d] == structure.part_of[c])
-            .collect()
-    };
-    let sections: Vec<usize> = (0..structure.joints.len())
-        .filter(|&j| {
-            let joint = &structure.joints[j];
-            joint.seam().is_some()
-                && timber(joint.a)
-                && matches!(joint.b, Side::Chunk(b) if structure.part_of[joint.a] == structure.part_of[b])
-        })
+    for (bond, run) in [
+        (schema::Bond::Section, vec![1, 2]),
+        (schema::Bond::Seam, vec![2]),
+    ] {
+        let mut owner = Breakage::new(post(bond), 0);
+        let standing = standing(&mut owner);
+        assert!(
+            standing.structure.buried(0) && !standing.structure.buried(1),
+            "fixture: the post's foot alone is buried"
+        );
+        assert_eq!(standing.blocks(&[2]), [run], "the post bonded {bond:?}");
+    }
+    let corpus: Vec<_> = (crate::construction::tests::shipped_library().kinds.values())
+        .filter(|kind| (0..kind.structure.joints.len()).any(|j| kind.structure.section(j)))
+        .cloned()
         .collect();
     assert!(
-        sections.iter().all(|&j| structure.section(j))
-            && (0..count).all(|c| !(timber(c) && structure.buried(c))),
-        "fixture: the fence's members are cut only across their grain, and stand clear of the soil"
+        !corpus.is_empty(),
+        "premise: a shipped construction has a section"
     );
-    let dt = crate::sim_tick::SIM_STEP.dt_f64();
     let (scratch, mut walked) = (&mut Scratch::default(), 0);
-    for c in (0..count).filter(|&c| state.standing(c) && !structure.buried(c)) {
-        let block = if timber(c) { member(c) } else { vec![c] };
-        assert_eq!(
-            standing.blocks(&[c]),
-            std::slice::from_ref(&block),
-            "chunk {c}: a pressed length presses its member's run"
+    for kind in corpus {
+        let id = kind.asset.id.clone();
+        let mut owner = Breakage::new(kind, 0);
+        let standing = standing(&mut owner);
+        let (structure, state) = (standing.structure, standing.state);
+        let count = structure.chunks.len();
+        let member = |c: usize| -> Vec<usize> {
+            (0..count)
+                .filter(|&d| structure.part_of[d] == structure.part_of[c])
+                .collect()
+        };
+        let inside = |j: usize| {
+            let joint = &structure.joints[j];
+            matches!(joint.b, Side::Chunk(b) if structure.part_of[joint.a] == structure.part_of[b])
+        };
+        let sectioned = |c: usize| (state.incident(c).iter()).any(|&j| structure.section(j));
+        assert!(
+            (0..structure.joints.len())
+                .filter(|&j| inside(j) && sectioned(structure.joints[j].a))
+                .all(|j| structure.section(j))
+                && (0..count).all(|c| !(sectioned(c) && structure.buried(c))),
+            "fixture: {id}'s sectioned members are cut only across their grain and stand clear \
+             of the soil"
         );
-        let alongs = [DVec3::X, DVec3::Y, DVec3::Z]
-            .into_iter()
-            .flat_map(|a| [a, -a]);
-        for along in alongs {
-            // Fixture closings, m/s: a creep, a drive and a ram.
-            for closing in [0.1, 1.0, 10.0] {
-                let push = Push {
-                    along,
-                    closing,
-                    lean: 1.0,
-                };
-                let body = standing.give_along(&block, push, scratch);
-                let belt = standing.give_to_belt(&block, push, dt, scratch);
-                for given in body.into_iter().chain(belt.map(|belt| belt.given)) {
-                    let leaving = |d: usize| given.leaves.binary_search(&d).is_ok();
-                    walked += usize::from((given.leaves.iter()).any(|&d| {
-                        timber(d) && member(d).len() > 1 && block.binary_search(&d).is_err()
-                    }));
-                    for &l in &given.leaves {
-                        for &j in state.incident(l) {
-                            let across = structure.joints[j].across(l);
-                            let parted = across.is_some_and(|d| !leaving(d) && state.standing(d))
-                                && !state.separated[j]
-                                && !state.cracked[j]
-                                && sections.binary_search(&j).is_ok();
-                            assert!(
-                                !parted,
-                                "chunk {c} pressed along {along} at {closing} m/s leaves by {:?} \
-                                 through section {j}: {:?}",
-                                given.way, given.leaves
-                            );
+        let dt = crate::sim_tick::SIM_STEP.dt_f64();
+        for c in (0..count).filter(|&c| state.standing(c) && !structure.buried(c)) {
+            let block = if sectioned(c) { member(c) } else { vec![c] };
+            assert_eq!(
+                standing.blocks(&[c]),
+                std::slice::from_ref(&block),
+                "{id}: chunk {c}: a pressed length presses its member's run"
+            );
+            let alongs = [DVec3::X, DVec3::Y, DVec3::Z]
+                .into_iter()
+                .flat_map(|a| [a, -a]);
+            for along in alongs {
+                // Fixture closings, m/s: a creep, a drive and a ram.
+                for closing in [0.1, 1.0, 10.0] {
+                    let push = Push {
+                        along,
+                        closing,
+                        lean: 1.0,
+                    };
+                    let body = standing.give_along(&block, push, scratch);
+                    let belt = standing.give_to_belt(&block, push, dt, scratch);
+                    for given in body.into_iter().chain(belt.map(|belt| belt.given)) {
+                        let leaving = |d: usize| given.leaves.binary_search(&d).is_ok();
+                        walked += usize::from(
+                            (given.leaves.iter())
+                                .any(|&d| sectioned(d) && block.binary_search(&d).is_err()),
+                        );
+                        for &l in &given.leaves {
+                            for &j in state.incident(l) {
+                                let across = structure.joints[j].across(l);
+                                let parted = across.is_some_and(|d| {
+                                    !leaving(d) && state.standing(d) && !structure.buried(d)
+                                }) && !state.separated[j]
+                                    && !state.cracked[j]
+                                    && structure.section(j);
+                                assert!(
+                                    !parted,
+                                    "{id}: chunk {c} pressed along {along} at {closing} m/s \
+                                     leaves by {:?} through section {j}: {:?}",
+                                    given.way, given.leaves
+                                );
+                            }
                         }
                     }
                 }
@@ -1020,4 +1042,77 @@ fn the_block_law_parts_no_intact_section() {
         walked > 0,
         "fixture: a plug walks a cut member no press reached"
     );
+}
+
+/// Fixture: a post of three 1 m cubes of the shipped wood laid along its height, its foot from 1 m
+/// under grade and anchored mortared, its two joints bonded `bond`: on level ground its lowest
+/// length is buried and the two over it clear.
+fn post(bond: schema::Bond) -> Arc<ConstructionKind> {
+    let registry = crate::substances::SubstanceRegistry::shipped_static();
+    let density = (fracture::Material::of(registry, "Wood").unwrap())
+        .unwrap()
+        .density;
+    let hull = |lo: f32, hi: f32| -> Vec<[f32; 3]> {
+        [-0.5, 0.5]
+            .into_iter()
+            .flat_map(|x| {
+                [lo, hi]
+                    .into_iter()
+                    .flat_map(move |y| [-0.5, 0.5].map(|z| [x, y, z]))
+            })
+            .collect()
+    };
+    let asset = schema::ConstructionAsset {
+        id: "post_fixture".into(),
+        format: schema::Revision,
+        foundation_y_m: -1.0,
+        materials: vec!["Wood".into()],
+        attachments: vec!["mortared".into()],
+        components: vec!["post".into()],
+        elements: vec![schema::Element {
+            name: "post".into(),
+            part: "post".into(),
+            component: 0,
+            material: 0,
+            surface_frame: schema::SurfaceFrame::Grain([0.0, 1.0, 0.0]),
+            hull: hull(-1.0, 2.0),
+            run: [1.0, 0.0],
+            chunks: [0, 3],
+        }],
+        chunks: (0..3)
+            .map(|c| schema::Chunk {
+                element: 0,
+                material: 0,
+                hull: hull(c as f32 - 1.0, c as f32),
+                volume_m3: 1.0,
+                mass_kg: density,
+                centroid: [0.0, c as f32 - 0.5, 0.0],
+            })
+            .collect(),
+        joints: (0..2)
+            .map(|a| schema::Joint {
+                a,
+                b: a + 1,
+                area_m2: 1.0,
+                centroid: [0.0, a as f32, 0.0],
+                normal: [0.0, 1.0, 0.0],
+                bond,
+            })
+            .collect(),
+        anchors: vec![schema::Anchor {
+            chunk: 0,
+            attachment: 0,
+            area_m2: 1.0,
+            centroid: [0.0, -1.0, 0.0],
+        }],
+    };
+    Arc::new(
+        ConstructionKind::resolve(
+            &asset.id,
+            &ron::ser::to_string(&asset).unwrap(),
+            registry,
+            crate::construction::attachments::Attachments::shipped_static(),
+        )
+        .unwrap(),
+    )
 }

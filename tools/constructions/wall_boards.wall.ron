@@ -14,8 +14,7 @@
 // Every timber member is cut across its grain into lengths at the timber pitch
 // (`BuildingCut::Lengths`, `TIMBER_PITCH_M`, `tools/src/construction/spec.rs`): the sill and each
 // board into five, each post into two, 75 pieces 0.90 to 2.34 m long, the lightest 2.103 kg
-// (MEASURED, the bake). The fence is where the timber cut is judged first
-// (`.agents/scratch/timber-fracture-design-2026-12-11.md`, slice 1).
+// (MEASURED, the bake).
 Wall(
     id: "wall_boards",
     foundation_y_m: -0.45,

@@ -316,9 +316,9 @@ fn admitted_kinds() -> Vec<(String, Arc<ConstructionKind>)> {
 
 /// The game's environment destruction: on every admitted kind, each chunk bears by the grain its
 /// element declares, laid along that element's axis, and a chunk of an element that declares
-/// none bears alike every way. The joint law (`fracture::Material::young_toward`) and the block
-/// law's sections (`fracture::bound::Built::section`) read no other grain, so a layout that drops
-/// or crosses an element's frame fails here.
+/// none bears alike every way. The joint law (`fracture::Material::young_toward`) and the seams
+/// (`fracture::Material::seam_toward`) read no other grain, so a layout that drops or crosses an
+/// element's frame fails here.
 #[test]
 fn admitted_kinds_lay_each_chunks_grain_along_its_elements() {
     use crate::construction::fracture::Grain;
@@ -2013,6 +2013,28 @@ fn collider_valid_hulls_with_collapsed_law_boundaries_are_refused_at_load() {
             assert!(error.contains(required), "{error}");
         }
     }
+}
+
+/// A JOINT WHOSE CHUNKS LIE ON ONE SIDE OF ITS FACE IS REFUSED BEFORE PLAY (the game's
+/// environment destruction model): the joint law reads each side's lever toward its own chunk
+/// (`fracture::bondsolve::joint_edge`), which such a joint would turn negative in play. Fixture:
+/// the shipped house's first joint, its second chunk's centroid moved onto its first's. Mutant:
+/// a gate without the side check loads it.
+#[test]
+fn a_joint_whose_chunks_lie_on_one_side_of_it_is_refused_before_play() {
+    let kind = shipped_house();
+    let registry = crate::substances::SubstanceRegistry::shipped_static();
+    let masonry = (kind.asset.materials.iter())
+        .map(|name| Material::of(registry, name).unwrap())
+        .collect::<Vec<_>>();
+    let mut asset = kind.asset.clone();
+    let (a, b) = (asset.joints[0].a, asset.joints[0].b);
+    asset.chunks[b as usize].centroid = asset.chunks[a as usize].centroid;
+    let error = Layout::of(&asset, &masonry, Attachments::shipped_static()).unwrap_err();
+    assert!(
+        error.contains(&format!("chunks {a} and {b} lie on one side")),
+        "{error}"
+    );
 }
 
 /// A BURST WHOSE TIP TOUCHES A FACE CRUSHES IT FROM THE FILLER CENTRE (the game's environment
