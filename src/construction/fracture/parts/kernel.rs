@@ -16,7 +16,7 @@
 use bevy::math::{DMat3, DVec3};
 
 use super::super::bondsolve::{Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge};
-use super::super::{Cause, Failure, Side, State, Structure};
+use super::super::{Cause, ContactCause, Failure, Side, State, Structure};
 use super::stiffness::{Assembled, StiffnessCache};
 use super::{Factor, IDLE};
 
@@ -276,7 +276,7 @@ impl Kernel {
             failures: self
                 .loose
                 .iter()
-                .map(|&joint| Failure::contact(joint, Cause::Slide))
+                .map(|&joint| Failure::contact(joint, ContactCause::Slide))
                 .collect(),
             separated: self.loose.clone(),
             ..Hold::default()
@@ -286,31 +286,22 @@ impl Kernel {
             let carried = edge.resultant(&self.nodes, &field);
             hold.carried.push((j, carried));
             let pulled = carried.linear.dot(edge.normal);
-            // Per verdict: its cause, demand and capacity (Pa for a bond), and its crack's work.
-            let verdict = match joint.seam().filter(|_| edge.push.is_none()) {
-                None => (pulled > idle).then_some((Cause::LiftForce, 0.0, 0.0, 0.0)),
+            let failure = match joint.seam().filter(|_| edge.push.is_none()) {
+                None => (pulled > idle).then(|| Failure::contact(j, ContactCause::LiftForce)),
                 Some(_) => {
                     let readings = edge.readings(structure, joint, carried);
                     (readings.iter().map(Reading::over))
                         .collect::<Option<smallvec::SmallVec<[usize; 2]>>>()
                         .map(|modes| {
-                            let crack = Crack::of(readings.iter().zip(modes));
-                            (crack.cause, crack.demand, crack.capacity, crack.work)
+                            Failure::crack(j, Crack::of(readings.iter().zip(modes)), false)
                         })
                 }
             };
-            if let Some((cause, demand, capacity, work)) = verdict {
-                if cause == Cause::LiftForce || pulled > idle {
+            if let Some(failure) = failure {
+                if failure.cause == Cause::LiftForce || pulled > idle {
                     hold.separated.push(j);
                 }
-                hold.failures.push(Failure {
-                    joint: j,
-                    cause,
-                    demand: demand as f32,
-                    capacity: capacity as f32,
-                    work: work as f32,
-                    paid: false,
-                });
+                hold.failures.push(failure);
             }
         }
         hold

@@ -25,7 +25,7 @@ use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
 use std::collections::BTreeMap;
 
 use super::bondsolve::{Crack, Edge, Node, Readings, Wrench, accelerating_frame, joint_edge};
-use super::{Cause, ChunkGroup, Failure, Load, Side, State, Structure};
+use super::{ChunkGroup, ContactCause, Failure, Load, Side, State, Structure};
 
 mod kernel;
 pub(crate) use kernel::Kernel;
@@ -1306,7 +1306,7 @@ impl Assessment {
                         state.cracked[j] = true;
                         state.separated[j] = true;
                         self.slipping.remove(&j);
-                        lost.push(Failure::contact(j, Cause::Slide));
+                        lost.push(Failure::contact(j, ContactCause::Slide));
                     }
                     self.graph.refresh_contacts(state, &self.slipping);
                 }
@@ -1726,7 +1726,7 @@ impl Assessment {
                 separated.extend(all.iter().map(|&e| self.graph.joints[e]));
                 failures.extend(
                     (interface.push.iter())
-                        .map(|&e| Failure::contact(self.graph.joints[e], Cause::LiftForce)),
+                        .map(|&e| Failure::contact(self.graph.joints[e], ContactCause::LiftForce)),
                 );
             }
             failures.extend(cracks);
@@ -1811,14 +1811,7 @@ impl Assessment {
             .map(|r| {
                 let readings = if paid { &r.pulse } else { &r.sustained };
                 let crack = Crack::of(readings.iter().zip(modes(readings, mode)));
-                Failure {
-                    joint: r.joint,
-                    cause: crack.cause,
-                    demand: crack.demand as f32,
-                    capacity: crack.capacity as f32,
-                    work: crack.work as f32,
-                    paid,
-                }
+                Failure::crack(r.joint, crack, paid)
             })
             .collect();
         (cracks, if paid { total } else { steady })
@@ -1914,16 +1907,16 @@ impl Assessment {
         let (idle, idle_moment) = (IDLE * self.scale.0, IDLE * self.scale.1);
         let sign = |e: usize| if edges[e].a == interface.a { 1.0 } else { -1.0 };
         let (cause, offset) = if face.compression < -idle {
-            (Some(Cause::LiftForce), DVec3::ZERO)
+            (Some(ContactCause::LiftForce), DVec3::ZERO)
         } else if face.compression <= idle {
             // No compression holds it: a bending moment it carries tips it.
-            let cause = (face.bend.length() > idle_moment).then_some(Cause::Tip);
+            let cause = (face.bend.length() > idle_moment).then_some(ContactCause::Tip);
             (cause, DVec3::ZERO)
         } else {
             // DERIVED: a normal force N at offset r about the centre has the in-plane moment
             // r × (−N n), so r = (M⊥ × n) / N.
             let offset = face.bend.cross(face.normal) / face.compression;
-            let cause = (!inside(&face.corners, face.normal, offset)).then_some(Cause::Tip);
+            let cause = (!inside(&face.corners, face.normal, offset)).then_some(ContactCause::Tip);
             (cause, offset)
         };
         if let Some(cause) = cause {

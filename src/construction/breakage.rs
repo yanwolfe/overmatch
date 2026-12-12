@@ -477,7 +477,7 @@ impl Layout {
                     Some(bond) => bond,
                     // An intrinsic joint holds as a seam inside its chunks' material; between
                     // two substances bearing alike every way, as one inside a substance of their
-                    // shared seam, each mode its weaker side's (`shared_seam`).
+                    // shared seam (`shared_seam`).
                     None => {
                         let (on_a, on_b) = (materials[a], materials[b]);
                         let within = match (on_a.grain, on_b.grain) {

@@ -3,7 +3,7 @@
 //! which law term governs, never a shipped value. Each analytical expectation is DERIVED beside it.
 
 use super::*;
-use crate::construction::fracture::{Bond, Chunk, Joint, Material, Origin, Seam, bondsolve};
+use crate::construction::fracture::{Bond, Cause, Chunk, Joint, Material, Origin, Seam, bondsolve};
 use bevy::math::Vec3;
 
 /// A fixture physics step, s: the simulation owner's tick.

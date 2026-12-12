@@ -1952,6 +1952,25 @@ pub(crate) enum Cause {
     Slide,
 }
 
+/// A [`Cause`] a contact mechanism names: the free motion it lets a joint make
+/// ([`Failure::contact`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContactCause {
+    LiftForce,
+    Tip,
+    Slide,
+}
+
+impl From<ContactCause> for Cause {
+    fn from(cause: ContactCause) -> Self {
+        match cause {
+            ContactCause::LiftForce => Self::LiftForce,
+            ContactCause::Tip => Self::Tip,
+            ContactCause::Slide => Self::Slide,
+        }
+    }
+}
+
 /// A failed joint. Cohesive causes carry demand/capacity in Pa; contact mechanisms have no
 /// local scalar threshold and carry zero in those fields. Their cause names the free motion.
 #[derive(Clone, Debug, PartialEq)]
@@ -1970,14 +1989,26 @@ pub(crate) struct Failure {
 
 impl Failure {
     /// A contact mechanism's failure of `joint` by `cause`: no threshold and no work.
-    pub(crate) fn contact(joint: usize, cause: Cause) -> Self {
+    pub(crate) fn contact(joint: usize, cause: ContactCause) -> Self {
         Self {
             joint,
-            cause,
+            cause: cause.into(),
             demand: 0.0,
             capacity: 0.0,
             work: 0.0,
             paid: false,
+        }
+    }
+
+    /// `joint`'s crack ([`bondsolve::Crack`]), `paid` as [`Self::paid`] says.
+    pub(crate) fn crack(joint: usize, crack: bondsolve::Crack, paid: bool) -> Self {
+        Self {
+            joint,
+            cause: crack.cause,
+            demand: crack.demand as f32,
+            capacity: crack.capacity as f32,
+            work: crack.work as f32,
+            paid,
         }
     }
 }

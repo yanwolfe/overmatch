@@ -636,7 +636,7 @@ pub(crate) struct Reading {
 pub(crate) type Readings = smallvec::SmallVec<[Reading; 2]>;
 
 impl Reading {
-    /// What a crack in each mode is, in [`Self::modes`]' order: tension, then shear.
+    /// What a crack in each mode is, in [`Self::modes`]' order.
     const CAUSES: [Cause; 2] = [Cause::Tension, Cause::Shear];
 
     /// Whether its demand in `mode` is past its capacity.
