@@ -92,3 +92,13 @@ commits (the report's Fix round). No run had to wait.
 | fence south, fix 0 | rest | 0.779 | 0.888 | 2.71875 | 0.0 | 70 | 5 | 1.60 | 3220 | 5636 | 6251 | 0 | 24.9 | 27 |
 | fine wall ram, fix 0 | deadline | 2.658 | 1.480 | 3.40625 | 0.0 | 283 | 3 | 8.62 | 7304 | 21531 | 31212 | 0 | 859.4 | 293 |
 | fir creep, fix 0 | deadline | 0.516 | -0.035 | 3.90625 | 0.03125 | 37 | 7 | 1.47 | 2863 | 4084 | 5665 | 0 | 16.0 | 17 |
+
+## The law item, MEASURED at `9fca1b71c`
+
+The same recipes and harness, once each from the 0 start, on the lane with the grain seam law (the
+report's Fix round, the law item). No run had to wait.
+
+| run | end | impact m/s | least forward m/s | crossing s | stall s | displaced chunks | largest piece, chunks | opening m2 | tick mean us | p99 us | worst tick us | overruns | bound us a tick | peak awake |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fir creep, law 0 | rest | 0.516 | -0.401 | 3.84375 | 0.1875 | 37 | 11 | 1.47 | 2420 | 4358 | 6444 | 0 | 18.4 | 22 |
+| fence south, law 0 | rest | 0.779 | 0.888 | 2.71875 | 0.0 | 70 | 5 | 1.60 | 3048 | 5457 | 5958 | 0 | 24.6 | 27 |

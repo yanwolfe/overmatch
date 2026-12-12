@@ -249,6 +249,75 @@ The fmt check and CI clippy clean; the targeted modules, the wire pin among them
 `headless_test` 54; the server-only check; the tools' tests 55. No law moves: items 1 to 8 are
 refusals, tests, labels and docs, and the labels move no value.
 
+### The law item
+
+The planner's note, `.agents/scratch/grain-seam-law-2026-12-12.md`, decides D1 and D3, and
+`9fca1b71c` builds it. A grained seam (`fracture::Grained`) is read on two shadows: the section
+shadow, area `A|n·g|`, bearing the row's along values, and the grain shadow, area `A√(1−(n·g)²)`,
+bearing its across values. Each takes the seam's own wrench and is checked as a seam on its own
+plane is (EN 1995-1-1 eq. 6.17 and 6.13); the seam parts when both have failed, each paying its
+own work in the mode it failed by. `Joint::planes` is the one place every reader asks a seam's
+strengths: the kernel and the part law (`Edge::reading`, `bondsolve::Crack`), the block law (each
+plane priced as a face, with its share of the preload) and the push rule (the Lamé stress on each
+plane). `Material::seam_toward`, its doc and D3 go; the rejected forms stay as prose in
+`Grained`'s doc, naming the note. A seam square to the grain or along it keeps its own plane and
+reads its along or across value as before.
+
+The test, `a_grained_member_cut_by_one_seam_parts_where_both_its_shadows_have_failed`, cuts a
+0.1 m spruce member at 0°, 24°, 45°, 60° and 80°, pulls it along its grain and bends it about
+either axis: it holds at 0.99 and parts at 1.01 of the load where both shadows fail (DERIVED in
+the test). Its three mutants each fail it, run once (MEASURED). Hankinson's form at the seam's
+normal parts the 24° member pulled at 0.99 of 36 MPa, reading 29.7 MPa against 10.9, so at
+13.0 MPa. The grain shadow dropped parts the 80° member pulled at 0.99 of its 50.5 MPa, the
+section reading 50.0 against 36. The section shadow dropped parts the 24° member in shear,
+reading 80.0 MPa against 8.9, so at 4.0 MPa.
+
+### Decisions, the law item
+
+- **Shadows are read, not stored.** `Patch::shadow` projects the face's second moments onto a
+  shadow's plane when a law reads it (`P S P`, DERIVED in its doc), and the rim's own corners
+  serve the projection, so no joint or edge carries a second patch.
+- **The interface keeps its mode, a shadow its own.** The part law still cracks an interface's
+  bonded joints together by the interface's first mode; a grained seam's shadow cracks by the
+  first mode it is over in, and the pulse pays each mode's work over every plane cracking by it.
+  An interface of one-plane joints reads bit for bit.
+- **A failure carries its crack's work and whether the impulses pay it** (`Failure::work`,
+  `Failure::paid`). A two-plane crack's work rests on each plane's mode, which only the verdict
+  knows, so the crumble's `crack_work` goes and the debit reads `paid`.
+- **A seam joining a grained chunk to one laid otherwise is refused at load**, naming the joint
+  (`breakage::Layout::of`): the law reads one grain. No shipped bake has one (the note's census).
+- **A seam foot in grained matter is read on its shadows** (`Material::seam_bond`), as any seam
+  inside that matter. No shipped placement has one (P2-2).
+- **The note's bound is the pull's.** "Up to atan(along/shear)" holds pulled, to 76° on the spruce
+  row. Bent, the bound rests on the axis (DERIVED in the test): about the cut's tilt axis the grain
+  shadow opens at `σ/tan²θ` against the across bending, to 75.5°; about the other it takes a twist,
+  its corner shear `σ cos²θ/sinθ`, to 62°. The note's other derivations stand as the code reads
+  them.
+
+### What moved, MEASURED once each, the law item
+
+Each run from the 0 start against the fix round's (`rams.md`, the law item's table), the first
+difference found tick by tick, hull and blocks, bit for bit.
+
+- **The fence from the south is the tip's bit for bit**, all 417 ticks, hull and blocks: its
+  grained seams are its 57 sections, each square to its grain, so each keeps its own plane.
+- **The fir's hull is held 0.1875 s, past #438's 0.094: the absurd end, so the lane stops here.**
+  It rebounds at −0.401 m/s against −0.035, held 6 ticks against 1, is across at 3.84 s against
+  3.91 and ends at rest; all 37 chunks leave, and the largest piece holds 11 chunks against 7. Its
+  shedding blocks hold 5.2 to 16.0 MN over contact (6.9 to 12.7), and 15 cells leave in its first
+  second (16). The block law reads as the note expected: at spawn, on the same approach, the
+  shedding cell holds 1.12, 1.11 and 1.08 times the fix round's at ticks 7 to 9 (the note's 1.10,
+  DERIVED). But the hull parts from the fix round's at tick 129, with no block asked and no chunk
+  awake between tick 9 and contact, and meets the trunk at tick 151 against 158, at the same
+  0.516 m/s; so this one trajectory cannot say whether the law or the approach holds the hull
+  (round 1's fine wall parted alike, by the driver's packet timing). It goes to the owner, as the
+  note directs; nudged starts beside this one would separate the two.
+
+### Gates, the law item
+
+The fmt check and CI clippy clean; the targeted modules, the wire pin among them, 439 passed;
+`headless_test` 54; the server-only check; the tools' tests 55. No replicated type moved.
+
 ## Next
 
 Slice 2, the landing reads the member one crack at a time, waits. It edits `Assessment::landing`
