@@ -41,6 +41,396 @@ left. Counted beside them: piece-steps free under a footprint, the fast pieces t
 stop, plate or belly, and the pin's stages timed. Cost kill line (DESIGN section 8, proposed):
 the pin's mean past 1.6 ms a step for one tank on the house heap.
 
+## Owner go (2026-12-12): verdict
+
+The owner ruled that a law may stand aside where another answers the same contact, and approved
+`run-face-immovable-2026-12-11.md` (PLAN below). It is built as designed in `af52fd54c`, except
+where the build section says. Every number below is MEASURED unless labelled DERIVED or READ.
+
+- **What the design fixed:**
+  - **The stack parks on the stack.** Fix round 1's run face shoved the hull 0.64 m sideways off
+    it. Now all three pieces stay pinned from touch to the end, the hull moves 84 mm sideways
+    (PLAN's believable range: under 156 to 186 mm), and the stop props it on the board.
+  - **The chunk no longer alternates.**
+  - **The heap no longer launches the hull.** Its fastest is 5.09 m/s, reached as it clears the
+    heap, against 10.5 to 27.6 m/s in fix round 1.
+- **Kill lines fire in fixture 3, the heap:**
+  - **KL2:** with the tank at rest on the heap, verdicts flip 182 to 2,326 times a pivot run.
+  - **KL5:** at a flip, the flipping piece's own vertical impulse into the hull steps by up to
+    36,784 N·s, 95 times the 388 N·s line (DERIVED). The largest steps are the rigid rows a pin
+    gives the pinned side, the stop's where recorded. Most (1,170 of 1,616 past the line) are the
+    support's spring stepping in or out, up to 6,555 N·s.
+  - **KL1:** a pinned piece's touching point moves up to 30 mm in a step past a pinned support,
+    and 132 mm across a fixed one.
+  - **KL4**, by its letter, in four runs of six.
+- **KL1 also fires by its letter in fixtures 1 and 2:**
+  - at a piece's first pinned steps, by at most 0.08 mm and 0.30 mm past the push-out;
+  - as a creep of the long board and its half, 0.0027 and 0.0059 mm a step past the push-out,
+    which both show while free too.
+- **So building stopped** at the design. I decided to finish every reading, and to change no law
+  after the build. What the design would need has its own section below.
+- **The two reds are found, and both now pass:**
+  - **The roll test:** the stance counted the run's droop prism. It is fixed in the build.
+  - **The brake test:** a knife-edge first contact in its fixture. Its slab now lies on a layer
+    the support does not admit. The bound did not move.
+
+## Owner go: the build (`af52fd54c`)
+
+**The faces' assignment** (`run_face::assign`).
+- **What it does:** once Avian has prepared the step's contact constraints, it drops the rows of
+  the face that stands aside: a run's rows on a pinned piece or fixed matter, and a side slice's
+  rows on a free piece. The contact graph stays as the narrow phase made it.
+- **PLAN emptied the manifolds in the pin's commit instead.** Two facts made me move the change
+  (READ Avian's `solver/plugin.rs` and `islands/sleeping.rs`):
+  - Avian stores an emptied manifold into a sleeping island as it is. Contact waking applies after
+    the pin, so a pile woken by a contact would wake free with no run row to meet it.
+  - `datum` found its rows through `ConstraintGraph::contact_handles`, whose `local_index` counts
+    a color's manifold handles, not its prepared constraints. Any skipped manifold shifts the
+    constraints after it (READ `plugin.rs`, `prepare_contact_constraints`). `datum` now finds a
+    row by its pair and manifold.
+- **Timing and parallel work:** `assign` is timed as the pin's stage. It reads the faces' pairs,
+  then filters the colors' rows in parallel on the compute pool, as
+  `stop_contacts::prepare_belt_surfaces` walks them.
+
+**The rest of the build.**
+- **Layers:**
+  - Side slices meet `Debris`, and pieces meet `TrackSide` (`piece_layers`).
+  - `debris::freeze`'s refused-layer test now uses `Armor`, a layer that pieces still refuse.
+- **The stance** (`TrackColliders::stance_corners`) is now the stops and side plates: the shapes
+  that meet the ground. The run's prism hangs at the droop belt and meets loose pieces alone.
+  Counted, it deepened the stance by up to the droop travel (0.1726 m at the fixture's middle
+  station, MEASURED). That raised every spawn by as much (`terrain_grid::spawn_pos`, READ).
+- **Deleted:** `RunFace::stroke`, `datum`'s arm for immovable matter, and `bound`'s body and pin
+  checks.
+- **Wire:** no replicated type changed, so `PROTOCOL_REV` stays 110. The `net::protocol` tests
+  pass.
+- **Docs updated:**
+  - ADR-0041 (amended by the owner);
+  - the glossary's *Run face* and *Pinned piece*;
+  - `track-contact.md`'s channel row and boundary rule;
+  - DESIGN section 1's premise sentence;
+  - PLAN's note of where the build departs.
+- **Lens backlog:** the rows naming `debris/freeze.rs` (`destruction-36`, `-38`) stay open. Both
+  need a measurement on the hosted allocation, and the build touched only one of that file's
+  test fixtures.
+
+**Tests.**
+- **What ran:** the targeted run covered `track::`, `debris`, `avian_ext`, `tests::avian_`, the
+  tree guards, `construction::breakage`, `cost::`, `net::contact_census`, `net::server_stats`,
+  `tank::`, `net::protocol` and `headless_test`.
+- **Result:** 870 pass, 0 fail. CI clippy is clean, and the server checks without default
+  features.
+
+## Owner go: islands and sleep
+
+- **What the read shows** (READ `avian_ext::island_wake`, Avian's `islands`):
+  - `link_resting_contacts` links each contact that starts generating constraints between resting
+    sides into their island, without a wake.
+  - `assign` changes no pair, manifold or flag in the contact graph. So what the narrow phase
+    queues, and what the islands hold, are Avian's own.
+  - These pairs all stay island edges: a run's pair with a pinned piece, a side slice's pair with
+    a free piece, and the stop's pair with either.
+  - **So a pinned piece wakes and sleeps with what it rests on and with what rests on it, the tank
+    included.** A pair that slept wakes with the points it slept with. Those points go to the face
+    named by the waking step's verdict.
+- **Tests that pass on the build:**
+  - the four sleep tests: `a_parked_tank_rests_with_its_pile_whatever_carries_it`,
+    `a_tank_asleep_on_loose_pieces_wakes_on_drive_demand`,
+    `drive_demand_wakes_a_resting_tank_within_its_tick` and
+    `a_tank_on_loose_pieces_wakes_for_either_coasting_belt_without_a_command`;
+  - `tests::avian_island_sleep`;
+  - `net::contact_census`'s sleep tests;
+  - `debris`'s wake tests.
+- **On the heap:** in one pivot run of three (seed 2), the tank slept with 56 pieces asleep. In the
+  other two its verdicts kept flipping to the end (561 and 119 flips in the last 100 steps), and
+  it did not sleep within 15 s. In seed 0 the hull still moved at up to 0.39 m/s then.
+
+## Owner go: fixture 1, the parked piece
+
+Tables: `fixture-1-tables.md`. The three starts agree.
+
+**The single pieces** (the board, its half, quarter and eighth).
+- **Verdict:** each is pinned from touch to the end, 224 steps with no change.
+- **KL3:** the hull parks 0.621 to 0.623 mm over rest, as over the fixed board. Pitch is 0.3054°
+  against 0.3053°. Jitter is 0.0050 mm and 0.0046° (sd).
+- **KL2, KL4 and KL5 are clear:** no change once parked, no piece faster than 0.0004 m/s, and no
+  flip.
+
+**The stack** (the board on two bricks).
+- **Verdict:** all three pieces are pinned from touch (t65) to the end, 286 steps, with no change
+  and none freed.
+- **Where the hull parks:** 72.4 mm over rest, rolled 2.57°, 84 mm sideways (MEASURED at t350).
+  The stop carries 11.7 kN·s a step on the board's end.
+- **The run face:** its pairs with the three pieces touch, 192 to 354 mm deep, and carry nothing
+  (J 0). Their rows never reach the solver.
+- **KL4:** 0.0007 m/s after touch. Before touch it reads 1.255 m/s: the loose board settling onto
+  a brick and the ground.
+- **Against PLAN's prediction:**
+  - Parked on the stack, and 84 mm sideways, under the bricks' 156 to 186 mm reach: believable.
+  - No sideways row carries anything. Brick 2's run-face pair has a sideways normal
+    (0.999, 0.045, −0.003) and carries J 0.
+  - "That side" stands higher than the hull's centre (72.4 mm) by its lateral offset times
+    sin 2.57°. That passes 0.101 m for any offset over 0.64 m (DERIVED). The bricks lie 1.67 to
+    1.93 m out (MEASURED).
+- **The static stack does not have the loose stack's geometry:**
+  - Loose, the board rests on a brick and the ground, its centre 0.160 m up. Static, it floats
+    level on the bricks, its centre 0.276 m up (MEASURED at touch).
+  - Each parks the hull on its own board's end. The static one parks it 60.2 to 60.6 mm over
+    rest, rolled 2.23 to 2.25°, 52 mm sideways, the stop carrying 9.7 kN·s.
+  - So their difference is the geometry, not the pin.
+
+## Owner go: fixture 2, the chunk on end
+
+Table: `fixture-2-table.md`.
+
+- **The course, every start:**
+  1. Touched at t96, and toppled with no verdict.
+  2. Pinned at t140.
+  3. Held until the run leaves (t349 to t357).
+  4. No verdict after that, lying at rest with its centre 0.129 m up.
+- **No alternation:** two verdict changes, against four in fix round 1.
+- **KL4 fires by its letter, through gravity, as in fix round 1:**
+  - 1.950, 1.769 and 1.930 m/s in the free topple at t129 to t130, against lines of 1.846, 1.840
+    and 1.846 m/s.
+  - A free topple gives 1.88 m/s (DERIVED in fix round 1).
+- **KL5, read three ways:**
+
+  | reading | pin flip | the step after | release flip |
+  |---|---|---|---|
+  | the hull's kick, loose (N·s) | 292 to 296 (t140) | 369 to 449 (t141) | 2,174 to 2,702 |
+  | the static chunk's kick, same window, no flip (N·s) | 30 at most | 30 at most | 2,129 to 2,761, as the run leaves the same ledge |
+  | the chunk's own step (N·s) | 218 to 225 | – | 0 |
+
+  Settled (below), KL5 is clear. By its letter, the step after the pin passes in two starts.
+- **The pin is no hand-over at one value here** (+0.0 start).
+  - Free, the run's rows on the chunk carried 309 to 374 N·s a step, at 14 to 25 mm overlap.
+  - Pinned, the support's stations bore 0 N on it at t140, 20 N at t141, and 2,388 N by t150.
+  - The two depths differ: the run's clamp is the support law at the run's overlap with the
+    piece, and the support's spring acts at the station's compression (below, what the design
+    would need).
+- **The largest kick from touch** is 7.6 to 7.8 kN·s, loose and static alike (t509 to t526).
+  Fix round 1 read 15.3 to 17.9 kN·s.
+- **KL1:** the first 8 or 9 pinned steps (t140 to t148) pass the push-out, by at most 0.017,
+  0.120 and 0.301 mm, and by under 0.001 mm at the last. None after, of about 210 pinned steps.
+
+## Owner go: fixture 3, the house heap
+
+Tables: `fixture-3-table.md`. Each seed runs once straight through and once pivoting on the
+middle.
+
+| reading | seed 0 | seed 1 | seed 2 |
+|---|---|---|---|
+| hull's fastest (m/s): straight, pivot | 5.06, 4.05 | 4.95, 3.96 | 5.09, 4.08 |
+| highest rise (m): straight, pivot | 0.262, 0.256 | 0.257, 0.228 | 0.188, 0.198 |
+| fastest piece (m/s) | 5.05 | 3.12 | 3.70 straight, 7.07 pivot |
+| steps past hull + 1.25 m/s: straight, pivot | 2, 54 | 0, 3 | 0, 23 |
+| KL2, tank at rest (pivot): steps; flips; freed piece-steps | 414; 2,326; 634 | 527; 632; 659 | 162; 182; 182 |
+| KL5: flips past the line (straight, pivot) | 94, 769 | 79, 418 | 91, 165 |
+| KL1: steps over 1 mm; over 10 mm (pivot) | 506; 159 | 100; 10 | 101; 8 |
+| pin stage mean (µs, wall; straight, pivot) | 75, 143 | 76, 168 | 83, 209 |
+
+**No launch.**
+- The hull's fastest, 3.96 to 5.09 m/s, comes from its drive: on the approach (pivot), or as it
+  clears the heap's far edge (straight). PLAN's believable bound is the drive speed plus a fall
+  from the crest, 4.3 m/s.
+- No step changes the hull's speed by 3 m/s: there is no `HEAP-KICK` line.
+
+**The rise is under PLAN's believable band.**
+- It reads 0.188 to 0.262 m, against 0.34 to 0.58 m (DESIGN risk 1) and the fixed heap's 0.94 m.
+- PLAN's absurd ends bound the rise only from above, so this is not absurd. But it is not as
+  predicted: the tank sits lower in the heap than either bound.
+
+**KL4, by its letter.**
+- In the pivot runs: 54, 3 and 23 steps. In one straight run: 2.
+- Of pivot-0's 54 steps, 15 touch the run face at that step (3 of them the stop too), and 39 touch
+  no tank collider.
+
+**KL2 fires** in the pivot runs.
+- With the tank at rest (hull under 0.05 m/s), verdicts flip 182 to 2,326 times.
+- 182 to 659 piece-steps lie freed under a station.
+
+**KL5 fires.**
+- 1,616 flips change the flipping piece's own vertical impulse into the hull by more than
+  388 N·s. Of those, 794 are pinned to freed, 742 freed to pinned, 61 none to pinned, and 19
+  pinned to none. The median step is 675 to 1,092 N·s, by direction.
+- Each step splits into the support's part (its patches) and the solver's part (its rows):
+  - **1,170 lead with the support's spring**, stepping in at a pin or out at a release, up to
+    6,555 N·s. A free piece loads the hull through the run's rows instead, and those do not take
+    the load over at the same value.
+  - **250 lead with the solver's rows on the pinned side**, rows a pin makes rigid: 118 to
+    pinned, where the solver's part rises and the stop's row carries it (up to 36,784 N·s), and
+    132 to freed, where the solver's part falls (up to 28,087 N·s). The probe does not record the
+    pinned step's rows for those. With the run's rows set aside, they are the stop's, a side
+    plate's or the hull's.
+  - **116 lead with the run's rows**, set aside at a pin or taking over at a release at another
+    value than the support's.
+  - **80 start or end with no verdict.**
+- The largest, impulses as (support, solver) in N·s:
+  - **pivot-0, t209, freed to pinned:** (0, 463) → (1,611, 35,636). The stop's row carried
+    38,180 N·s, its deepest point 8 mm short of touching as the narrow phase read it.
+  - **seed 1, t113, pinned to freed:** (108, 28,217) → (0, 238).
+  - **seed 2, t130, pinned to freed:** (1,965, 17,465) → (0, 357).
+- **R1 (PLAN: a rigid face found inside a piece at a flip) is rare here.** The 254 stop rows at
+  flips to pinned have a median overlap of −0.3 mm, and 4 pass 20 mm.
+
+**KL1 fires.**
+- The worst step passes the push-out by 17.995 to 29.906 mm in five runs. In each:
+  - the support is a pinned piece;
+  - the piece moves 0.09 to 0.30 m/s;
+  - it touches the run face, whose rows stand aside.
+  In four of the five, the piece was pinned the step before; in pivot-1 it was freed.
+- In straight-1, a touching point of a pinned piece moved 132 mm across a fixed support in one
+  step. The piece ended the step at 0.10 m/s, and touched no tank collider.
+- Not separated: what moves a pinned piece past a pinned support. The pin fits a pinned piece's
+  velocity to its supports'. But the rows between two pinned pieces are equal-rank rows, so a
+  push-out between them moves both. The reader does not list a pinned neighbour above or beside
+  the piece as a support.
+- **What would separate it:** at the worst steps, every pair of the piece, with its overlap and
+  impulse.
+
+**The pin's cost.**
+- The pin's stage now covers the pin and `assign`. Its mean is 75 to 209 µs a step (wall; CPU
+  alike), with p99 at most 543 µs and max 937 µs.
+- Conditions: the `edit` profile, with three worlds stepping at once. Two runs of the same build
+  differ by up to 14 % (pivot-2: 184 and 209 µs).
+- **The 1.6 ms line is clear by 7.7 times** (DERIVED). Fix round 1's pin alone read 6 to 25 µs
+  over every step. `assign`'s share is not separated.
+
+**The sleep line still cannot be read.** All 63 pieces are awake at each run's first step, as in
+fix round 1. In the straight runs the tank sleeps beyond the heap with all 63 still awake, so the
+line cannot tell whether the tank kept them so.
+
+## Owner go: KL1, the pose reader
+
+**The reader** (`park_probe.rs`, `kl1_at`).
+- **What it reads:** per pinned piece and step, each point where the piece touches a support:
+  fixed matter, or a pinned body whose centre lies lower (the pin's chain). It leaves out the tank
+  and free neighbours.
+- **What it compares:** the point moved with the piece over the step, past the same point moved
+  with its support.
+- **Its allowance:** the push-out of the point's sink over the step, `1 − (1 − mass_scale·bias·h)^6`
+  of the sink. That is 0.356 across ranks or on fixed matter, and 0.196 between equal ranks
+  (DERIVED, READ `solver/contact/mod.rs`).
+- **A construction's piece holds its shapes as child colliders** (`construction::breakage`). The
+  reader walks the body's colliders.
+
+**Fixture 1** (+0.0 start; the other starts agree).
+- **At the first pinned steps,** every piece passes its allowance:
+
+  | piece | excess (mm) | step |
+  |---|---|---|
+  | board | 0.0135 | t71 |
+  | half | 0.016 | t70 |
+  | quarter | 0.043 | t70 |
+  | eighth | 0.055 | t70 |
+  | stack's board | 0.078 (0.329 mm along the normal, against 0.252) | t65 |
+  | stack's bricks | 0.028 and 0.040 | t65 |
+
+  Steps over, all from t65 to t76: the eighth 6, the quarter 7, and the stack 18 to 22 of 858
+  piece-steps.
+- **By its size, the cause is the cold restart** (not tested apart). A piece whose pairs start
+  cold sinks before its rows catch it. The stack's board sank 0.33 mm, near one substep's fall
+  from rest as the solver integrates it: `g·h²` = 0.27 mm (DERIVED, h = 5.21 ms).
+- **The long board and its half creep** at their worst point in every pinned step: the board
+  0.0027 mm a step across the normal (0.086 mm/s, DERIVED) against an allowance of 0.00001 mm,
+  the half 0.0059 mm past an allowance of 0.0013 mm.
+- **Both creep the same amount while free, before touch** (t10, t60, t68). The creep is their
+  resting contact with the ground, and the pin carries it unchanged.
+- **Once parked,** the quarter, the eighth and the stack show no excess.
+
+**Fixtures 2 and 3:** above.
+
+## Owner go: KL5, settled
+
+**The reading** is the flipping piece's own step: the change, at the flip, of the vertical impulse
+that piece handed the hull. It counts both the support's patches on the piece's colliders and the
+solver's rows with it (`into_hull`).
+
+**Why that reading:**
+- The hull's second difference mixes the flip with every other contact.
+- In fixture 2, the static chunk kicks the hull 2,129 to 2,761 N·s at the ledge, with no flip.
+  The loose chunk kicks it 2,174 to 2,702 N·s at its release flip, whose own step is 0.
+
+**By it:**
+- fixture 1: no flip after release;
+- fixture 2: 218 to 225 N·s at the pin and 0 at the release, so clear;
+- fixture 3: up to 36,784 N·s, so it fires.
+
+## Owner go: the two reds
+
+**`contact_law_roll_kick_decays`: the stance.**
+- The test parks a freshly spawned tank on the map's ground. With the run's droop prism in the
+  stance, the spawn stood up to 0.1726 m higher, and the third-second roll RMS read
+  0.00549 rad/s.
+- With the stance read from the stops and side plates, it reads 0.00274 rad/s, as on the parent
+  code. The bound is 0.003.
+
+**`a_holding_brake_holds_on_a_solver_slab`: a knife-edge first contact.**
+- The slab lay on `Debris`, which the sampled support admits since the pinning slice. In the
+  fixture's first steps, the support's grip field reads the slab: its digest differs at t0 to t2,
+  and the start pose moves 0.48 mm.
+- The hold then slips in about six bursts instead of one: 19 ticks of belt motion against 3.
+  It travels 40.4 mm against 8.9 mm.
+- **From starts nudged 0.5 mm either way,** the `Debris` slab and a slab the support never admits
+  give the same travel, bit for bit: 0.0005 to 11.6 mm over the four constructions.
+- **The fix:**
+  - The test's premise is that the belt face alone meets the slab. The slab now lies on `Default`
+    alone, which the support does not admit, so the premise holds by construction.
+  - The bound did not move.
+- **Fix round 1's claim** that the support reads no contact on the slab held after the first
+  steps only.
+- **Seen beside it:** across nudged starts, the held brake travels 0.0005 to 11.6 mm. The figure
+  is set by how many slip bursts the trajectory meets. The bound of 19.8 mm allows about two
+  (DERIVED: against the 8.9 mm of the one-burst hold).
+
+## Owner go: what the design would need
+
+The heap's KL2 and KL5 share one mechanism, read from the `HEAP-FLIP` lines (fixture 3 above).
+
+1. **Under a station, a verdict alternates while the tank rests:** 794 pinned-to-freed and 742
+   freed-to-pinned flips past the line.
+2. **Each flip swaps what carries the piece's load to the hull.**
+   - Pinned: the support's spring, at the station's compression, and the stop's row, rigid
+     because the piece ranks as fixed matter does.
+   - Freed: the run's rows, clamped at the station's law at the run's own overlap, and the stop's
+     row, soft at the piece's mass.
+   - Neither pair hands over at one value. The support's part leads 1,170 flips. The pinned side's
+     rigid rows lead 250, the largest among them.
+3. **So each flip moves the load that the next verdict judges.** That is PLAN's R3 (the stop's
+   press on a pinned piece is in neither the pin's wrench nor its deliveries), now measured.
+
+**What would remove them, in the design's own terms:**
+- **One stop law across the verdict.** This is the stop as the support law's last slope (PLAN
+  section 4): the stop's force on a piece follows its overlap, whichever face answers it.
+  - Its rate stays `Unknown` until sourced.
+  - The explicit step bounds it: under 233 MN/m for the whole hull (DERIVED in PLAN).
+- **The stop's press in the pin's wrench,** so a verdict judges the load that a pinned piece will
+  bear.
+- **A hand-over at one value wherever a piece lies.** The run's clamp is the support law at the
+  run's overlap with the piece. The support's spring acts at the station's compression (READ
+  `run_face`'s module doc). The two agree only where those depths do. Fixture 2 pinned its chunk
+  with the support bearing 0 N on it, where the run's rows had carried 9.9 to 12.0 kN (DERIVED:
+  309 to 374 N·s a step). The heap's 1,170 support-led flips step across the same two laws.
+- **A cold restart only for pairs whose ranks change relative to each other.** A piece's rows on
+  fixed matter, and between pieces pinned in the same step, keep their meaning across the rank,
+  so those rows could stay warm. That is what the first-step sink (KL1 in fixtures 1 and 2)
+  would need, if the cold restart is its cause.
+- **For the heap's KL1:** the pin's fit holds a piece to its chain, but the solver's rows inside
+  the chain are equal-rank rows. The design would need the chain's order in its rows, or a reading
+  that shows the motion is something else. This one is not separated.
+
+## Owner go: corrections to earlier sections
+
+- **The first round's brake lead** ("The slab is pinned now…") is wrong. A static slab is never
+  judged. The cause is above.
+- **Fix round 1's fixture 3 column "tank colliders touched"** read none, and with it the claim
+  that the pieces passing the speed line "touch no tank collider".
+  - Both used a reader that paired the piece's body. A construction's piece holds its shapes as
+    children, so that reader saw no pair.
+  - Its KL1 on the heap read nothing for the same reason.
+  - Every reader now walks the body's colliders.
+- **The tables in this folder are this round's.** Fix round 1's are at `cf66e1248`.
+
 ## Fix round 1: verdict
 
 - **Under a weight-bounded press, the stack fires no kill line, but the run face shoves the hull
@@ -441,15 +831,17 @@ confirmed.
 1. **Wire the probes.** From the bay, run
    `patch -p1 < .agents/scratch/pinning-slice-1-2026-12-11/wire-probes.patch`, then
    `cp .agents/scratch/pinning-slice-1-2026-12-11/park_probe.rs src/headless_test/track_scorecard/`.
-2. **Run one fixture.** Run
-   `OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_MUTE=1 scripts/serial-cargo test --lib --features dev_ui,bitprobe park_probe::<test> -- --ignored --nocapture > tmp/<out>.txt 2>&1`.
+2. **Run one fixture**, with no game running (`pgrep -x overmatch-server`, `pgrep -x overmatch`).
+   Run
+   `OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_MUTE=1 scripts/serial-cargo test --lib --features dev_ui,bitprobe -- --ignored --nocapture --exact headless_test::track_scorecard::park_probe::<test> > tmp/<out>.txt 2>&1`.
    `<test>` is one of:
    - `park_probe` for fixture 1;
    - `chunk_probe` for fixture 2;
-   - `heap_probe` for fixture 3.
+   - `heap_probe` for fixture 3, which also prints a `HEAP-FLIP` line at each step where a
+     flipping piece's own impulse into the hull changes by more than KL5's line.
 
-   Each takes 10 to 35 s after the build. Fixture 1 reruns give the same tables, bit for bit
-   (MEASURED: two runs of the final law).
+   Each takes 10 to 35 s after the build (MEASURED). Fixture 1 reruns gave the same tables, bit
+   for bit (MEASURED in the first round: two runs of its final law).
 3. **Make the tables.** Run `python3 .agents/scratch/pinning-slice-1-2026-12-11/<reader>.py tmp/<out>.txt`.
    `<reader>` is one of:
    - `park_table` for fixture 1;

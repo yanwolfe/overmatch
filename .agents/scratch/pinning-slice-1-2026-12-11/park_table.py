@@ -4,16 +4,19 @@ Reads the park probe's stdout (`PARK-SETUP`, `PARK` and `PARK-RELEASE` lines) an
 run, what each kill line reads. Usage: python3 park_table.py <probe output>
 
 - Parked: the last 2 s of the 4 s after the crane lets go.
-- KL1: per pinned piece-step, its fastest touching point's speed past its supports (fixed matter,
-  or a body whose centre lies lower: the pin's own chain; the tank left out) against the push-out
-  of its deepest sink (rate x sink); the worst excess is listed.
+- KL1: per pinned piece-step, each point it touches a support at (fixed matter, or a body whose
+  centre lies lower: the pin's own chain; the tank left out), moved over the step with the piece
+  past the same point moved with its support, against the push-out of the point's sink over the
+  step (the probe's `kl1`); the worst excess is listed, and the steps with any excess counted.
 - KL2: verdict changes in the parked window, and parked steps a station bears on a free piece.
 - KL3: the parked hull's mean height and pitch, with its jitter (sd, largest step).
 - KL4: the fastest piece after first touch, beside the belts' fastest speed; the fastest before
   touch is listed apart (gravity alone moves a piece then).
 - KL5: a kick is the change of the hull's vertical impulse from one step to the next (the second
   difference of its vertical momentum, gravity and a steady support cancelling), read at each step
-  a verdict changes after the crane lets go, beside its largest value at any parked step.
+  a verdict changes after the crane lets go, beside its largest value at any parked step. Settled
+  beside it: the change, at that step, of the vertical impulse the flipping piece itself handed
+  the hull (support patches plus solver rows on it), the flip's own share of the kick.
 """
 
 import json
@@ -76,13 +79,14 @@ def main(path):
         summary[case] = (rows, first, let_go, parked, flip_ticks)
 
     print()
-    print("| run | KL1: worst pinned speed past supports (m/s) | its allowance (m/s) |"
-          " worst excess (m/s) | KL4: fastest piece from touch (m/s) | belt (m/s) |"
-          " fastest before touch (m/s) |")
-    print("|---|---|---|---|---|---|---|")
+    print("| run | KL1: worst pinned point's travel past its support, along; across the normal"
+          " (mm, step) | its allowance (mm) | excess (mm) | pinned steps over |"
+          " KL4: fastest piece from touch (m/s) | belt (m/s) | fastest before touch (m/s) |")
+    print("|---|---|---|---|---|---|---|---|")
     for case in order:
         rows, first, let_go, parked, flip_ticks = summary[case]
-        worst = (float("-inf"), 0.0, 0.0, 0)
+        worst = (float("-inf"), 0.0, 0.0, 0.0, 0)
+        over, pinned_steps = 0, 0
         fastest, before, belt = 0.0, 0.0, 0.0
         for r in rows:
             belt = max(belt, r["belt"])
@@ -91,20 +95,22 @@ def main(path):
                     fastest = max(fastest, p["v"])
                 else:
                     before = max(before, p["v"])
-                if p["pin"]:
-                    allowance = p["rate"] * p["sink"]
-                    excess = p["past"] - allowance
+                if p["pin"] and p["kl1"] is not None:
+                    pinned_steps += 1
+                    along, across, allowance, excess, _ = p["kl1"]
+                    over += excess > 0.0
                     if excess > worst[0]:
-                        worst = (excess, p["past"], allowance, r["t"])
-        kl1 = ("never pinned | | " if worst[0] == float("-inf") else
-               f"{worst[1]:.5f} (t{worst[3]}) | {worst[2]:.5f} | {worst[0]:+.5f}")
+                        worst = (excess, along, across, allowance, r["t"])
+        kl1 = ("never pinned | | | " if worst[0] == float("-inf") else
+               f"{worst[1] * 1e3:.4f}; {worst[2] * 1e3:.4f} (t{worst[4]}) |"
+               f" {worst[3] * 1e3:.4f} | {worst[0] * 1e3:+.4f} | {over} of {pinned_steps}")
         print(f"| {case} | {kl1} | {fastest:.4f} | {belt:.4f} | {before:.4f} |")
 
     print()
     print("| run | parked height (mm over rest) | jitter (sd; largest step, mm) | parked pitch"
           " (deg) | sd (deg) | parked roll (deg) | KL5: kicks at changes after release (N s) |"
-          " largest parked kick (N s) |")
-    print("|---|---|---|---|---|---|---|---|")
+          " the flipping piece's own step there (N s) | largest parked kick (N s) |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for case in order:
         rows, first, let_go, parked, flip_ticks = summary[case]
         ys = [r["y"] * 1000.0 for r in parked]
@@ -118,14 +124,26 @@ def main(path):
                 return None
             return abs(by_t[t]["py"] - 2.0 * by_t[t - 1]["py"] + by_t[t - 2]["py"])
 
-        kicks = [kick(t) for t in sorted(flip_ticks) if t > let_go + 2]
-        kicks = [k for k in kicks if k is not None]
+        def own(t):
+            # The largest change, from the step before, of a flipping piece's impulse to the hull.
+            if t - 1 not in by_t:
+                return None
+            steps = []
+            for now, was in zip(by_t[t]["pieces"], by_t[t - 1]["pieces"]):
+                if state(now) != state(was):
+                    steps.append(abs(sum(now["j"]) - sum(was["j"])))
+            return max(steps) if steps else None
+
+        flips = [t for t in sorted(flip_ticks) if t > let_go + 2]
+        kicks = [(kick(t), own(t)) for t in flips]
+        kicks = [k for k in kicks if k[0] is not None]
         parked_kicks = [kick(r["t"]) for r in parked if kick(r["t"]) is not None]
-        kl5 = ", ".join(f"{k:.0f}" for k in kicks) if kicks else "no change"
+        kl5 = ", ".join(f"{k:.0f}" for k, _ in kicks) if kicks else "no change"
+        owns = ", ".join(f"{o:.0f}" for _, o in kicks if o is not None) if kicks else "-"
         print(f"| {case} | {statistics.mean(ys):.3f} | {statistics.pstdev(ys):.4f};"
               f" {max(steps):.4f} | {statistics.mean(pitches):.4f} |"
               f" {statistics.pstdev(pitches):.5f} | {statistics.mean(rolls):.4f} | {kl5} |"
-              f" {max(parked_kicks):.1f} |")
+              f" {owns} | {max(parked_kicks):.1f} |")
 
     print()
     print("| run | piece (m) | mass (kg) | top (m) | droop travel (m) |")
