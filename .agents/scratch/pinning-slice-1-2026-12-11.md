@@ -41,6 +41,150 @@ left. Counted beside them: piece-steps free under a footprint, the fast pieces t
 stop, plate or belly, and the pin's stages timed. Cost kill line (DESIGN section 8, proposed):
 the pin's mean past 1.6 ms a step for one tank on the house heap.
 
+## Arm A (2026-12-12)
+
+Subject: the game's track physics on loose building pieces, game state only. The direction note
+`pinning-direction-2026-12-12.md` (main, `6f1294306`) picks "held means held" and names arm A as
+the cheapest check that could refute it. Arm A ran on this lane's tip, `46ffa221e`: `pin::commit`
+also writes `LockedAxes`, all six axes locked for a piece pinned this step and none for one
+released, and every loose piece carries the component from spawn (`DebrisPiece` requires it).
+Nothing else in the law changed. It is kept with the gate print as `arm-a.patch` and lands
+nothing. "Before" is the same tip without the lock: the owner-go runs below. Every number is
+MEASURED unless labelled DERIVED or READ.
+
+**Refuted, by its first line, in one run of six.** With the hull still, verdicts still change in
+all three pivot runs, and in pivot-2 past the line. The other two lines hold: every pivot run
+sleeps, and pivot-1's clock is gone from its tail, though cycles of its kind remain. Fixtures 1
+and 2 read as predicted. In the heap, only the prediction of sleep holds.
+
+| line (READ, the note's section 4) | arm A | before |
+|---|---|---|
+| verdicts flip by the hundred in a run with the hull under 0.05 m/s | **met in pivot-2: 106**; pivot-0 25, pivot-1 40; straight 0, 0, 0 | 2,326, 632, 182; 0, 0, 0 |
+| pivot-1's six-step clock survives | not in pivot-1's tail: 3 changes between its stop and its sleep, 21 steps later. Cycles of its kind run elsewhere (below) | a held piece freed for one step in every six, t932 to t956 (READ, the note) |
+| a pivot seed awake at 15 s | none: asleep 2.81, 0.66 and 0.66 s after the stop begins | awake at 15.03 s, awake at 15.03 s, asleep at 3.41 s |
+| absurd: a released piece past 7.07 m/s | the fastest within three steps of its release, 3.43 m/s; of any verdict, 5.64 | 7.07, of any verdict |
+| absurd: a rise past 0.94 m | 0.233 m at most | 0.262 m |
+
+**Avian, read before any code** (READ, `vendor/avian3d-0.8.0-overmatch/src/dynamics/`).
+- **A lock change recomputes no mass or inertia.** `LockedAxes` is a plain component with no
+  hooks (`rigid_body/locked_axes.rs:28-32`), and nothing under `rigid_body/mass_properties/` reads
+  it: the computed mass, inertia and centre stay as they are. The lock acts where each step reads
+  it. Preparing the solver bodies (`solver/solver_body/plugin.rs:246-289`) zeroes the locked
+  axes' inverse mass and inertia in every row (`solver/solver_body/mod.rs:428`). The integrator
+  zeroes their velocity increments, gravity's included (`integrator/mod.rs:298-322`).
+- **A lock neither wakes nor sleeps a body.** `wake_on_changed` wakes on a changed position,
+  rotation, velocity, sleep timer, constant force or gravity scale, never on a lock
+  (`solver/islands/sleeping.rs:635-661`). A held piece moves at the velocity the pin writes, its
+  supports', so it reads at rest when they do. A locked body stays dynamic in its island
+  (`solver/islands/mod.rs:150` tests `is_static`).
+- **A row between two held pieces, or a held piece and fixed matter, carries nothing.** Both
+  inverse masses are zero, and the row's effective mass is `k.recip_or_zero()`
+  (`solver/contact/normal_part.rs:121`).
+
+**The gate print: no point drops out.** It is read from the six heap runs' `HEAP-GATE` and
+`HEAP-LEFT` lines.
+- **The gates.** The pin freed 6,085 piece-steps (DERIVED: the sum).
+  - At rest (hull under 0.05 m/s): 665. Of those, 615 fail `answer`, 50 fail `fit`, and in 41 a
+    freed support first took rests.
+  - Moving: 5,420. Of those, 4,892 fail `answer`, 528 fail `fit`, and in 805 a freed support first
+    took rests.
+- **A held piece freed:** 439 times.
+  - 250 (57 %, DERIVED) fail `answer` with every rest they held on the step before still there,
+    by count and kind (85 with more), and no support freed under them. All 10 at rest are of
+    these.
+  - 158 (36 %) after a support freed in the same pass took rests (2 of them at `fit`).
+  - 31 (7 %) with a rest gone and no support freed.
+- **So what changes at a free is the press, not the rests.**
+- **A chain leaves with its top.** 598 piece-steps held at one step were judged no more at the
+  next (DERIVED: the sum). At 368, a held piece was freed in the same step. At 219, none was, and
+  a piece a station had pressed the step before left with them. At 11, neither.
+
+**Three cycles remain with the hull still.**
+- **pivot-2, from its stop to its sleep:** 100 changes in its 20 steps under the line (t494 to
+  t513, hull 0.0008 to 0.031 m/s).
+  - A chain of 16 to 19 pieces hangs on one top piece, held on 10 rests on the pieces below it.
+  - A station presses that top at 0.161, 0.076 and 0.024 N in the step before each of the
+    chain's three drops, then not at all.
+  - The stop rests on two pieces of the chain. Re-held at t498, t504 and t512, its rows on them
+    carry 1,938 to 3,789 N·s a step (62 to 121 kN, DERIVED). Released at t492, none.
+  - When the station's press ends, the chain leaves. 2 to 4 steps later a station presses it again
+    and it is held again.
+  - The verdict does not read the stop's press. It judges a piece a station bears on, or one a
+    held piece above presses (READ `pin.rs`'s module doc).
+- **pivot-1, under its pivot:** 37 changes (t390 to t401, hull 0.005 to 0.045 m/s, steering
+  commanded).
+  - Every 5 or 6 steps a held piece under a 2.1 to 3.1 kN station press fails `answer` with every
+    rest it held on still there.
+  - The 6 or 7 pieces below it leave with it.
+  - It is held again two steps later.
+- **pivot-0, from its stop to its sleep:** 24 changes (t495 to t556; hull 0.014 m/s at the first,
+  under 0.0005 m/s from t497).
+  - A piece a station presses at under 33 N, on 3 to 7 rests on the pieces below it, fails
+    `answer` at almost every step.
+  - Six times in those 61 steps it is held for one step (once taking 6 pieces below with it).
+  - In each held step and the step after, its rests match in count and kind.
+  - Not traced: which part of the press moves between those two steps. The momentum part, which a
+    hold zeroes (READ `judge`), is not printed.
+- **Pieces also lie freed under a station at rest:** 338, 136 and 108 piece-steps in the pivot
+  runs (before: 634, 659, 182). One in pivot-0 fails `answer` on its 4 rests at all 91 steps from
+  its stop to its sleep, under a station press of 24.7 to 26.1 kN.
+
+**The note's predictions (READ, its section 4) against the runs.**
+
+| prediction | arm A | before |
+|---|---|---|
+| **Fixture 1, single pieces** (board, half, quarter, eighth; three starts each): held from touch to the end, 224 steps | yes, all 12, no change | yes |
+| the creep and the first-step sink read zero | no step past the push-out; the worst travel is 0.0000 mm along the normal and 0.0002 mm across, at touch | past it at 6 to 224 of 224 steps, by at most 0.055 mm |
+| parks 0.621 to 0.623 mm over rest, as over the fixed board (absurd: off it by more than 0.0050 mm) | 0.6208 to 0.6234 mm, within 0.0007 mm of the fixed board at each start | within 0.0007 mm |
+| **The stack** (three starts): all three held from touch, 286 steps | yes, no change | yes |
+| the board no longer sinks 0.33 mm, so the pose moves by tenths of a millimetre | its sink reads 0.0000 mm; the hull parks 0.29 to 0.30 mm lower, at 72.10 to 72.14 mm; roll 2.561°; 84.2 to 84.3 mm sideways | 72.39 to 72.44 mm; 2.571°; 83.6 to 83.7 mm |
+| absurd: the 0.64 m shove; a change once parked | neither | neither |
+| **Fixture 2, the chunk on end** (three starts): topples with no verdict, held from its first bearing until the run leaves, two changes | yes: held at t140, released at t349, t357 and t358; no step past the push-out | the same changes, released at t349 to t357; past it by up to 0.30 mm |
+| the kick the step after the pin, 369 to 449 N·s, stays | 369, 430 and 449 N·s at t141 | the same |
+| **Fixture 3, the heap** (six runs): no verdict change while the hull and held pieces are still | **no:** 25, 40 and 106 in the pivot runs | 2,326, 632, 182 |
+| all three pivot seeds sleep | yes | one of three |
+| the rise lands above today's 0.19 to 0.26 m and under 0.94 m | **under, not above:** 0.170 to 0.233 m, lower in four runs of six | 0.188 to 0.262 m |
+| KL5 still fires while driving, as a ledge does (2,129 to 2,761 N·s) | **larger:** a flipping piece's own step reaches 27,297 N·s, 9.9 times the ledge (DERIVED). 464 flips pass the line: 233 support-led (up to 4,988 N·s), 231 solver-led (up to 27,011) | 1,616 past the line; up to 36,784 N·s |
+| KL1 reads zero (the note's section 2) | **not in the heap:** past the push-out by over 1 mm at 9 steps in six runs, by 14.1 mm at most, each with the tank's rows on the piece | 853 steps; 132.2 mm at most |
+
+- **The largest KL5 step is the anvil** (the note's risk 3). In straight-0, driving at 4.4 m/s,
+  three pieces are held for one step (t152) and freed the next. Held, one hands the hull
+  27,012 N·s through the solver, from 11 the step before; freed, 1 N·s.
+- **KL1 in the heap:** a held piece moves only at the velocity the pin writes (READ, above), which
+  `carry` fits to its pressed supports' motion. A moving body is among them at those steps. This
+  is not separated further.
+- **KL4, not predicted, rose.**
+  - Steps with a piece past the hull's speed plus 1.25 m/s: 75, 14 and 84 in the pivot runs
+    (before: 54, 3, 23). Most are in the rest after the approach, and in pivot-2's pivot.
+  - At 6 of those 174 steps (DERIVED: the sum), a piece released within three steps is past the
+    line. At 162, the fast piece touches no tank collider.
+  - Not separated: what moves the rest.
+- **No release pops past Avian's push-out.** The fastest piece within three steps of its release
+  reads 2.57 to 3.43 m/s a run, under the 4 m/s bound (READ, the note's risk 2).
+
+**The pin's cost.**
+- **The stage.** Its mean is 77 to 172 µs a step (wall; p99 at most 400 µs, max 493 µs), against
+  75 to 209 µs before.
+- **Per piece.** Per piece-step it judged pinned or freed under a station, it is 8.8 to 11.0 µs,
+  against 10.1 to 12.9 µs (DERIVED: the stage's time over those piece-steps).
+- **A second run** read within 4 %. It had the print's last two fields added.
+- **The lock's own share** is two writes for each piece whose verdict changes. It does not show
+  apart from those numbers.
+- **Sleep is the larger saving.** The pivot runs end 0.66 to 2.81 s after the stop, at 509 to
+  576 steps. Before, two of three ran to the 15 s bound, at 957 and 1,002 steps.
+- **Conditions** are as before: the `edit` profile, with three worlds at once.
+
+**Guards.**
+- The four sleep tests and the pin's four unit tests pass with the lock.
+- The second heap run reproduced the first's every reading but the times, step for step, over
+  2,409 steps.
+
+**For the note's section 5.**
+- **Its fifth item is this case.** The gate print's finding for it: no point drops out; what moves
+  is the press. In pivot-2 it is a station's press that ends while the stop carries the hull,
+  which the verdict does not read. In pivot-0 and pivot-1, it is the press on unchanged rests.
+- **Its second item's condition holds:** arm A leaves pieces freed under a station at rest.
+
 ## Owner go (2026-12-12): verdict
 
 The owner ruled that a law may stand aside where another answers the same contact, and approved
@@ -829,8 +973,10 @@ confirmed.
 ## How to re-run the fixtures
 
 1. **Wire the probes.** From the bay, run
-   `patch -p1 < .agents/scratch/pinning-slice-1-2026-12-11/wire-probes.patch`, then
+   `git apply .agents/scratch/pinning-slice-1-2026-12-11/wire-probes.patch`, then
    `cp .agents/scratch/pinning-slice-1-2026-12-11/park_probe.rs src/headless_test/track_scorecard/`.
+   For arm A, then run `git apply .agents/scratch/pinning-slice-1-2026-12-11/arm-a.patch`: the
+   lock, and the gate print's `HEAP-GATE` and `HEAP-LEFT` lines, which the readers below skip.
 2. **Run one fixture**, with no game running (`pgrep -x overmatch-server`, `pgrep -x overmatch`).
    Run
    `OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_MUTE=1 scripts/serial-cargo test --lib --features dev_ui,bitprobe -- --ignored --nocapture --exact headless_test::track_scorecard::park_probe::<test> > tmp/<out>.txt 2>&1`.
@@ -850,4 +996,5 @@ confirmed.
 
    The tables of this round are `fixture-1-tables.md`, `fixture-2-table.md` and
    `fixture-3-table.md`.
-4. **Unwire before committing.** Undo the patch and remove the copied probe.
+4. **Unwire before committing.** Restore the patched sources (`git restore`) and remove the copied
+   probe.

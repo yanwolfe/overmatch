@@ -1,0 +1,372 @@
+--- a/src/track/contact/pin.rs
++++ b/src/track/contact/pin.rs
+@@ -38,8 +38,8 @@
+ use avian3d::collision::contact_types::ContactId;
+ use avian3d::prelude::{
+     AngularVelocity, ColliderOf, ComputedAngularInertia, ComputedCenterOfMass, ComputedMass,
+-    ContactGraph, Dominance, Gravity, LinearVelocity, Position, RigidBody, RigidBodyColliders,
+-    Rotation,
++    ContactGraph, Dominance, Gravity, LinearVelocity, LockedAxes, Position, RigidBody,
++    RigidBodyColliders, Rotation,
+ };
+ use bevy::ecs::entity::EntityHashMap;
+ use bevy::math::{DVec3, Mat3};
+@@ -73,8 +73,22 @@
+     pub(crate) freed: Vec<Entity>,
+     /// Probe: each piece a station bore on, and the stations' normal force on it (N).
+     pub(crate) loaded: Vec<(Entity, f32)>,
++    /// Probe (arm A's gate print): each piece judged this step.
++    pub(crate) judged: Vec<Judged>,
+ }
+ 
++/// Probe (arm A's gate print): one judged piece, the gate that freed it (`None` where it is
++/// held), the rests it was judged on by their support's kind (fixed, structure, body, piece), the
++/// rests its freed supports took from it and the reactions held pieces above passed it.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct Judged {
++    pub(crate) body: Entity,
++    pub(crate) gate: Option<&'static str>,
++    pub(crate) kinds: [usize; 4],
++    pub(crate) lost: usize,
++    pub(crate) passed: usize,
++}
++
+ /// One pinned piece's step.
+ #[derive(Clone, Debug)]
+ struct Pin {
+@@ -224,12 +238,13 @@
+     Without<Pass>,
+ >;
+ 
+-/// What the pin writes of a judged piece: its rank and velocity.
++/// What the pin writes of a judged piece: its rank, locked axes and velocity.
+ type Writes<'w, 's> = Query<
+     'w,
+     's,
+     (
+         &'static mut Dominance,
++        &'static mut LockedAxes,
+         &'static mut LinearVelocity,
+         &'static mut AngularVelocity,
+     ),
+@@ -310,6 +325,7 @@
+     pins.pushes.clear();
+     pins.freed.clear();
+     pins.loaded.clear();
++    pins.judged.clear();
+     let loads = station_loads(&tanks);
+     if loads.is_empty() && last.is_empty() {
+         return;
+@@ -331,7 +347,8 @@
+             .partial_cmp(&(pieces[a].height, pieces[a].body))
+             .expect("a gathered piece's height is finite")
+     });
+-    let held = verdicts(&pieces, &order, dt, gravity.0);
++    let (held, judged) = verdicts(&pieces, &order, dt, gravity.0);
++    pins.judged = judged;
+     pins.freed = (pieces.iter().zip(&held))
+         .filter(|(piece, held)| held.is_none() && !piece.loads.stations.is_empty())
+         .map(|(piece, _)| piece.body)
+@@ -508,12 +525,21 @@
+ }
+ 
+ /// Top-down in `order`: each piece judged on the rests of supports not yet freed, until no verdict
+-/// falls (module doc). Per piece, its answer where it is pinned.
+-fn verdicts(pieces: &[Piece], order: &[usize], dt: f32, gravity: Vec3) -> Vec<Option<Held>> {
++/// falls (module doc). Per piece, its answer where it is pinned; and the probe's record of each
++/// judged piece.
++fn verdicts(
++    pieces: &[Piece],
++    order: &[usize],
++    dt: f32,
++    gravity: Vec3,
++) -> (Vec<Option<Held>>, Vec<Judged>) {
+     let mut free = vec![false; pieces.len()];
++    // Probe: each freed piece's record, from the pass that freed it.
++    let mut gates: Vec<Option<Judged>> = vec![None; pieces.len()];
+     loop {
+         let mut passed: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); pieces.len()];
+         let mut held: Vec<Option<Held>> = (0..pieces.len()).map(|_| None).collect();
++        let mut judged = gates.clone();
+         let mut fell = false;
+         for &at in order {
+             let piece = &pieces[at];
+@@ -523,20 +549,41 @@
+             let rests: Vec<usize> = (0..piece.rests.len())
+                 .filter(|&k| !matches!(piece.rests[k].on, Support::Piece(j) if free[j]))
+                 .collect();
++            let mut kinds = [0; 4];
++            for &k in &rests {
++                kinds[match piece.rests[k].on {
++                    Support::Fixed(_) => 0,
++                    Support::Structure { .. } => 1,
++                    Support::Body { .. } => 2,
++                    Support::Piece(_) => 3,
++                }] += 1;
++            }
++            let pressed = passed[at].len();
++            let record = |gate| Judged {
++                body: piece.body,
++                gate,
++                kinds,
++                lost: piece.rests.len() - rests.len(),
++                passed: pressed,
++            };
+             match judge(piece, &rests, &passed[at], pieces, dt, gravity) {
+-                Some(answer) => {
++                Ok(answer) => {
+                     for (&k, &force) in answer.rests.iter().zip(&answer.forces) {
+                         if let Support::Piece(below) = piece.rests[k].on {
+                             passed[below].push((piece.rests[k].at, -force));
+                         }
+                     }
+                     held[at] = Some(answer);
++                    judged[at] = Some(record(None));
+                 }
+-                None => (free[at], fell) = (true, true),
++                Err(gate) => {
++                    (free[at], fell) = (true, true);
++                    gates[at] = Some(record(Some(gate)));
++                }
+             }
+         }
+         if !fell {
+-            return held;
++            return (held, judged.into_iter().flatten().collect());
+         }
+     }
+ }
+@@ -611,9 +658,9 @@
+     pinned
+ }
+ 
+-/// Commit, in entity order: each pinned piece's rank and velocity, its momentum to its chain's
+-/// dynamic ends and its verdict; rank 0 for each piece pinned last step or gathered that is not
+-/// pinned now. Returns the pieces whose rank changed.
++/// Commit, in entity order: each pinned piece's rank, all six axes locked and its velocity, its
++/// momentum to its chain's dynamic ends and its verdict; rank 0 and no axis locked for each piece
++/// pinned last step or gathered that is not pinned now. Returns the pieces whose rank changed.
+ fn commit(
+     pins: &mut Pins,
+     write: &mut Writes,
+@@ -628,11 +675,15 @@
+     writes.sort_unstable_by_key(|(piece, _)| piece.body);
+     let mut changed = Vec::new();
+     for (piece, pinned) in writes {
+-        let (mut rank, mut v, mut w) = write
++        let (mut rank, mut locks, mut v, mut w) = write
+             .get_mut(piece.body)
+-            .expect("a judged piece carries its rank and velocity");
++            .expect("a judged piece carries its rank, locked axes and velocity");
+         if rank.set_if_neq(PINNED) {
+             changed.push(piece.body);
++        }
++        // Held: it moves at the velocity written here alone.
++        if locks.to_bits() != LockedAxes::ALL_LOCKED.to_bits() {
++            *locks = LockedAxes::ALL_LOCKED;
+         }
+         (v.0, w.0) = pinned.motion;
+         let momentum = (piece.motion.linear - pinned.motion.0) * piece.mass / dt;
+@@ -672,10 +723,14 @@
+     {
+         // A piece pinned last step and despawned since has no rank to reset.
+         if !pins.pinned.contains_key(&body)
+-            && let Ok((mut rank, ..)) = write.get_mut(body)
+-            && rank.set_if_neq(FREE)
++            && let Ok((mut rank, mut locks, ..)) = write.get_mut(body)
+         {
+-            changed.push(body);
++            if locks.to_bits() != LockedAxes::new().to_bits() {
++                *locks = LockedAxes::new();
++            }
++            if rank.set_if_neq(FREE) {
++                changed.push(body);
++            }
+         }
+     }
+     changed
+@@ -683,8 +738,8 @@
+ 
+ /// Judge `piece` on its rests `rests` (places in its rests) under its stations' load, its weight,
+ /// its momentum against its supports and the `passed` reactions of pinned pieces above:
+-/// [`answer`]'s verdict, or `None` where the rests fix no rigid motion to take its momentum
+-/// against.
++/// [`answer`]'s verdict, or the gate that frees it: `"fit"` where the rests fix no rigid motion to
++/// take its momentum against, `"answer"` where they leave a motion unresisted.
+ fn judge(
+     piece: &Piece,
+     rests: &[usize],
+@@ -692,11 +747,11 @@
+     pieces: &[Piece],
+     dt: f32,
+     gravity: Vec3,
+-) -> Option<Held> {
++) -> Result<Held, &'static str> {
+     let carried = (rests.iter())
+         .map(|&k| &piece.rests[k])
+         .map(|rest| (rest.at, rest.carried(|below| pieces[below].motion)));
+-    let support = fit(piece.motion.centre, carried)?;
++    let support = fit(piece.motion.centre, carried).ok_or("fit")?;
+     let centre = piece.motion.centre;
+     let mut force = gravity * piece.mass + (piece.motion.linear - support.0) * piece.mass / dt;
+     let mut torque = piece.inertia * (piece.motion.angular - support.1) / dt;
+@@ -705,8 +760,8 @@
+         torque += (at - centre).cross(push);
+     }
+     let points: Vec<Rest> = rests.iter().map(|&k| piece.rests[k]).collect();
+-    let (forces, stick) = answer(centre, &points, (force, torque))?;
+-    Some(Held {
++    let (forces, stick) = answer(centre, &points, (force, torque)).ok_or("answer")?;
++    Ok(Held {
+         rests: rests.to_vec(),
+         forces,
+         stick,
+--- a/src/debris.rs
++++ b/src/debris.rs
+@@ -99,11 +99,11 @@
+     }
+ }
+ 
+-/// A piece body under the rule. A piece spawns dynamic with it, and with the solver rank the
+-/// belts' pin writes while a track holds it (`track::contact::pin`), so the pin changes a value
+-/// present from spawn (ADR-0014).
++/// A piece body under the rule. A piece spawns dynamic with it, and with the solver rank and the
++/// locked axes the belts' pin writes while a track holds it (`track::contact::pin`), so the pin
++/// changes values present from spawn (ADR-0014).
+ #[derive(Component, Clone, Copy, Debug)]
+-#[require(avian3d::prelude::Dominance)]
++#[require(avian3d::prelude::Dominance, avian3d::prelude::LockedAxes)]
+ pub(crate) struct DebrisPiece;
+ 
+ /// The sleeping bodies a support carries (module doc).
+--- a/src/headless_test/track_scorecard/park_probe.rs
++++ b/src/headless_test/track_scorecard/park_probe.rs
+@@ -370,6 +370,18 @@
+                     }
+                 });
+             (bed.role(collider), deepest, impulse, normal.to_array())
++        })
++        .collect()
++}
++
++/// Arm A's gate print: each piece the pin judged and freed this step, by the gate that freed it
++/// (`fit`, `answer`), the rests it was judged on by their support's kind (fixed, structure, body,
++/// piece) and those its freed supports took.
++fn gates(world: &World) -> Vec<Value> {
++    (world.resource::<Pins>().judged.iter())
++        .filter_map(|j| {
++            Some(json!({"piece": j.body.to_bits(), "gate": j.gate?, "kinds": j.kinds,
++                "lost": j.lost}))
+         })
+         .collect()
+ }
+@@ -517,7 +529,7 @@
+                 "case": label, "t": tick, "phase": phase, "touch": touch,
+                 "y": hull.position.y - rest.position.y, "hx": hull.position.x - rest.position.x, "hz": hull.position.z - rest.position.z, "w": hull.angular.to_array(), "vy": hull.velocity.y,
+                 "py": hull.velocity.y * mass_hull, "pitch": hull.pitch(), "roll": hull.roll(),
+-                "belt": belt, "crane": crane, "pieces": readings,
++                "belt": belt, "crane": crane, "pieces": readings, "gates": gates(world),
+             })
+         );
+         if touch && touched.is_none() {
+@@ -681,7 +693,7 @@
+                 "v": v.length(), "at": centre.to_array(),
+                 "tilt": (pose * Vec3::Y).dot(Vec3::Y).clamp(-1.0, 1.0).acos().to_degrees(),
+                 "kl1": kl1(world, chunk, tank, &before), "j": [j.0, j.1],
+-                "tank": tank_rows(&bed, chunk),
++                "tank": tank_rows(&bed, chunk), "gates": gates(world),
+             })
+         );
+     }
+@@ -737,7 +749,10 @@
+ /// support's force by what it reads, and the solver's eight largest points on the hull. A step
+ /// where a piece's verdict flips and its own vertical impulse into the hull changes by more than
+ /// KL5's 388 N s adds a `HEAP-FLIP` line: the piece, its verdicts, that impulse before and after
+-/// (support, solver) and the tank's rows on it.
++/// (support, solver) and the tank's rows on it. A step where the pin frees a piece adds a
++/// `HEAP-GATE` line: each freed piece's gate, rests and presses, beside its record at the step
++/// before. A step where a piece held at the step before is judged no more adds a `HEAP-LEFT` line
++/// with that record.
+ fn heap_run(pivot: bool, seed: u32) {
+     use super::rubble_climb::{APPROACH_M, Case as Climb, Heap, Mode, live_pieces, settle};
+     use crate::cost::stages::{Stage, Stages};
+@@ -760,6 +775,11 @@
+     // Each piece's verdict and vertical impulse into the hull at the last step (support, solver),
+     // for KL5.
+     let mut last: std::collections::HashMap<Entity, (char, (f32, f32))> = Default::default();
++    // Arm A's gate print: each piece judged at the last step, its gate (`held` where it held) and
++    // rests.
++    let mut was: std::collections::HashMap<Entity, Value> = Default::default();
++    // The last tick each piece was pinned.
++    let mut last_pinned: std::collections::HashMap<Entity, _> = Default::default();
+     let mass = bed.mass();
+     let mut step = |bed: &mut Bed, throttle: f32, steer: f32, phase: &str| {
+         let posed = poses(bed.app.world(), pieces.iter().copied());
+@@ -930,6 +950,58 @@
+             .map(|row| row.0)
+             .collect();
+         let hull = bed.hull();
++        // The stations' normal force on a piece this step (N).
++        let load = |p: Entity| {
++            (pins.loaded.iter())
++                .find(|&&(q, _)| q == p)
++                .map_or(0.0, |&(_, force)| force)
++        };
++        // Each piece freed this step, beside its record at the last step.
++        let freed: Vec<Value> = (pins.judged.iter())
++            .filter_map(|j| {
++                Some(json!({"piece": j.body.to_bits(), "gate": j.gate?, "kinds": j.kinds,
++                    "lost": j.lost, "passed": j.passed, "load": load(j.body),
++                    "was": was.get(&j.body)}))
++            })
++            .collect();
++        if !freed.is_empty() {
++            println!(
++                "HEAP-GATE {}",
++                json!({"case": label, "t": tick, "hull_v": hull.velocity.length(), "gates": freed})
++            );
++        }
++        // Each piece held at the last step and not judged in this one: nothing presses it now.
++        let left: Vec<Value> = (was.iter())
++            .filter(|(body, record)| {
++                record["gate"] == "held" && !pins.judged.iter().any(|j| j.body == **body)
++            })
++            .map(|(body, record)| json!({"piece": body.to_bits(), "was": record}))
++            .collect();
++        if !left.is_empty() {
++            println!(
++                "HEAP-LEFT {}",
++                json!({"case": label, "t": tick, "hull_v": hull.velocity.length(), "left": left})
++            );
++        }
++        was = (pins.judged.iter())
++            .map(|j| {
++                (j.body, json!({"gate": j.gate.unwrap_or("held"), "kinds": j.kinds,
++                    "lost": j.lost, "passed": j.passed, "load": load(j.body)}))
++            })
++            .collect();
++        // The fastest piece released in the last three steps: speed (m/s), steps since pinned.
++        let released = live()
++            .filter(|&&p| !pins.is_pinned(p))
++            .filter_map(|&p| last_pinned.get(&p).map(|&at| (p, tick - at)))
++            .filter(|&(_, since)| since <= 3)
++            .map(|(p, since)| {
++                let v = world.get::<LinearVelocity>(p).map_or(0.0, |v| v.0.length());
++                (v, since)
++            })
++            .max_by(|a, b| a.0.total_cmp(&b.0));
++        for &p in live().filter(|&&p| pins.is_pinned(p)) {
++            last_pinned.insert(p, tick);
++        }
+         println!(
+             "HEAP {}",
+             json!({
+@@ -940,7 +1012,7 @@
+                 "tank_asleep": world.get::<Sleeping>(bed.tank).is_some(),
+                 "pin_us": pin_us, "pin_cpu_us": pin_cpu_us,
+                 "py": hull.velocity.y * mass, "kl1": kl1_worst, "kl1_over": kl1_over, "kl1_who": kl1_who,
+-                "flips": flips, "flip_dj": flip_dj,
++                "flips": flips, "flip_dj": flip_dj, "released": released,
+             })
+         );
+         tick += 1;
