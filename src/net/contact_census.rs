@@ -1122,7 +1122,7 @@ mod tests {
             ChildOf(tank),
             Transform::from_xyz(3.0, 0.0, 0.0),
             Collider::cuboid(CUBE, CUBE, CUBE),
-            RunFace::fixture(),
+            RunFace,
         ));
         piece(&mut app, 30.0, 6.5);
         piece(&mut app, 33.0, 6.5);
@@ -1424,7 +1424,7 @@ mod tests {
                     ChildOf(tank),
                     Transform::from_xyz(x, 0.0, 0.0),
                     Collider::cuboid(CUBE, CUBE, CUBE),
-                    RunFace::fixture(),
+                    RunFace,
                 ))
                 .id();
             (run, piece(&mut app, x, -1.0))

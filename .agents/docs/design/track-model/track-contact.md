@@ -11,7 +11,7 @@ Numbers are MEASURED on 2026-11-08 unless labelled DERIVED or dated otherwise.
 |---|---|---|---|
 | ground, standing construction, map blocks, another hull | sampled support | no | `track::contact::forces` |
 | a wall or a step past the belt's travel | outer-face stop and side plates | yes, with finite-inertia surface coordinates | `track::contact::bump_stop`, `track::contact::stop_contacts` |
-| loose pieces | pinned: the sampled support, as ground; free: one run face per side on `Layer::TrackBelt` | free: yes, each station's rows clamped at its law | `track::contact::pin`, `track::contact::run_face` |
+| loose pieces | pinned or fixed: as standing construction, the sampled support, the stop and the side slices; free: one run face per side on `Layer::TrackBelt`, and the stop | the stop and slices on a pinned or fixed piece; the run on a free one, each station's rows clamped at its law | `track::contact::pin`, `track::contact::run_face` |
 
 **The pass.** The sampled support is read and its forces set inside each physics step, at three
 instants `track::contact` owns: Read, between the broad and narrow phases; Settle, in the solver
@@ -360,10 +360,11 @@ Known differences between the channels, none tuned:
 
 ## The boundary, one rule
 
-The channel is the layer a collider was built on. `Layer::Debris` (a construction's fallen pieces
-and debris stress fragments, at any mass) meets the soft run and the stop, and no side plate; the
-sampled support reads no collider a run meets (`rubble::RubbleQuery::near`), so the ground under a
-piece keeps its own support and the drivetrain reads the piece through the run's solver friction.
+Pinning replaced the layer rule on 2026-12-11, and the faces' assignment followed on 2026-12-12
+(ADR-0041's amendments): each step's pin decides a loose piece's channel. `Layer::Debris` (a
+construction's fallen pieces and debris stress fragments, at any mass) meets the run, the stop and
+the side slices. Pinned or fixed, it meets the sampled support, the stop and the slices, as
+standing construction does; free, the run and the stop (`run_face::assign`).
 Every other solid stays in the sampled support. The dynamic bodies left there are the hulls and a
 launched turret, which stays on `Layer::Vehicle`. The explicit spring is stable for a body while
 `dt² k / m + 2 dt c / m` stays under 4. DERIVED: about 0.2 for the shipped belt law on a 50 t body

@@ -408,8 +408,8 @@ impl TankTemplate {
 
     /// DERIVED: how the tank stands over the ground it spawns on, posed by `rotation`: the stance
     /// enclosing its collision construction, the declared proxies at their authored pose and the
-    /// prepared track shapes' bounds, the rest belt's ground face among them. Collision geometry
-    /// alone, as for [`Self::contact_radius`]: it is what meets the ground.
+    /// bounds of the track shapes it stands on, the rest belt's ground face among them
+    /// (`TrackColliders::stance_corners`). Collision geometry alone: it is what meets the ground.
     pub(crate) fn stance(&self, rotation: Quat) -> crate::terrain_grid::Stance {
         crate::terrain_grid::Stance::enclosing(self.collision_points(rotation))
     }
@@ -1118,7 +1118,7 @@ fn transformed_radius(radius: f32, transform: &Transform) -> f32 {
 }
 
 /// [`TankTemplate::stance_points`]: every declared proxy point at its authored root-local pose,
-/// then the track shapes' bound corners.
+/// then the corners of the track shapes the tank stands on.
 fn stance_points(geometry: &TankGeometry, track_colliders: &TrackColliders) -> Vec<Vec3> {
     geometry
         .collision_proxies
@@ -1132,7 +1132,7 @@ fn stance_points(geometry: &TankGeometry, track_colliders: &TrackColliders) -> V
                     node.root_position + node.root_rotation * (node.root_scale * Vec3::from(point))
                 })
         })
-        .chain(track_colliders.bound_corners())
+        .chain(track_colliders.stance_corners())
         .collect()
 }
 

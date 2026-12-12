@@ -21,9 +21,10 @@
 //!   pieces above, which are judged again. Verdicts only fall, so it ends.
 //! - **Pinned**: one solver rank above free bodies and tanks ([`PINNED`]), so their rows treat it
 //!   as fixed matter does, and its velocity is its supports' ([`fit`]), the test's result. The
-//!   stations' force on it goes to its
-//!   chain's ends ([`Pins::ends`]), its momentum too: nothing on fixed matter, an `Ask` on standing
-//!   construction (the force alone), a force on a dynamic body.
+//!   track meets it as standing construction, through the support, the stop and the side slices,
+//!   and the belt's face stands aside (`super::run_face::assign`). The stations' force on it goes
+//!   to its chain's ends ([`Pins::ends`]), its momentum too: nothing on fixed matter, an `Ask` on
+//!   standing construction (the force alone), a force on a dynamic body.
 //! - **Free**: rank 0, an ordinary Avian body the belt's face meets (`super::run_face`).
 //! - **A step that changes a piece's rank starts all its pairs cold.** What a pair stores is the
 //!   impulse its last step took under the other rank: a free piece's rests hold the face's press
@@ -125,6 +126,23 @@ impl Pins {
     /// The pinned pieces' momentum, as forces over the step on dynamic bodies.
     pub(crate) fn pushes(&self) -> &[Push] {
         &self.pushes
+    }
+}
+
+#[cfg(test)]
+impl Pins {
+    /// Fixture: `bodies` pinned on fixed matter, with no grip.
+    pub(crate) fn fixture(bodies: impl IntoIterator<Item = Entity>) -> Self {
+        let pin = Pin {
+            grip: 0.0,
+            ends: Vec::new(),
+        };
+        Self {
+            pinned: (bodies.into_iter())
+                .map(|body| (body, pin.clone()))
+                .collect(),
+            ..Self::default()
+        }
     }
 }
 

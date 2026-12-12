@@ -66,7 +66,9 @@ budget (READ ATTACK, the fork's ledger). A clamped row still answers. A station'
 sampled support's own spring and damper over that station's length (72 kN/m, READ LAND), at the
 row's overlap; a face point belongs to the station whose span holds it. One row gives a piece its
 overlap speed and no more, 7.26/s × overlap: 1.25 m/s over the 0.1726 m travel, at any mass
-(DERIVED). Against a pinned piece the row answers from the travel's end, as the stop answers ground.
+(DERIVED). A pinned piece or fixed matter meets no row of the run: the support's spring, the stop
+and the side slices meet it, as they meet standing construction (`run-face-immovable-2026-12-11.md`,
+approved by the owner 2026-12-12).
 
 ## 2. Audit B's attacks
 

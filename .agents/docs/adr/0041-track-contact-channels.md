@@ -21,6 +21,13 @@ This supersedes the 2026-11-14 amendment's last sentence (the run's datum), the 
 pieces take one soft run per side*, *The boundary is the layer a collider was built on*, the
 second sentence of *One support law*, and the consequence *pieces leave the spring channel*.
 
+Amended 2026-12-12 by the owner (#354; the design is
+`.agents/scratch/run-face-immovable-2026-12-11.md`): a pinned piece, or fixed matter on a loose
+piece's layer, meets the track as standing construction does, through the sampled support, the stop
+and the side slices, and the run's face stands aside from it; a side slice stands aside from a free
+piece, which the run's face meets. A face stands aside only where another answers the same contact.
+This supersedes the 2026-11-14 amendment's clause that no side plate meets loose pieces.
+
 ## Decision
 
 - **Ground and fixed structure take the sampled support**: spring, damper and per-element grip at

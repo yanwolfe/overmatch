@@ -158,9 +158,10 @@ pub struct TrackGripEffect {
     /// Contact capacity (N), before mobilization, for prospective stopping: this pass's sampled
     /// contacts' `mu × load`, plus the grip limit of the solver's belt-face contacts over the
     /// physics step that just ran (`HardReaction::grip`). The two are separate forces on the
-    /// hull, so the sum counts no load twice: a loose piece loads a belt through the solver alone
-    /// (`RubbleQuery::supports` refuses it), while terrain and standing cells may load both, the
-    /// sampled spring and a bump stop at full travel, each with its own normal force.
+    /// hull, so the sum counts no load twice: a free loose piece loads a belt through the solver
+    /// alone (the sampled support sets it aside, `contact::pin`), while terrain, standing cells
+    /// and pinned pieces may load both, the sampled spring and a bump stop at full travel, each
+    /// with its own normal force.
     pub traction_capacity_n: f32,
     /// Delivered world-space rolling force on the hull (N), for prospective stopping.
     pub rolling_force: Vec3,
@@ -1331,7 +1332,7 @@ mod tests {
     use super::super::contact::{self as pass, Ask, FixedMatter, Kept};
     use super::super::terrain::TrackField;
     use super::*;
-    use avian3d::prelude::{CollisionLayers, LayerMask, Position};
+    use avian3d::prelude::{CollisionLayers, Position};
 
     // The held-pose fixture has no contact loop; it advances the same mechanical law.
     fn advance_drivetrains(
@@ -1493,6 +1494,13 @@ mod tests {
     /// Fixture: how far above its stance a fixture tank settles, so every belt is clear of the
     /// field and of every other hull and the pass the settling updates run moves nothing (m).
     const CLEAR: f32 = 10.0;
+
+    /// Fixture: a slab's layers, met by the fixture hull's collider (`Layer::Default`) alone. The
+    /// belts' sampled support bears only on what a vehicle meets (`world_contact::solid`), so the
+    /// belts meet such a slab through their face in the solver alone.
+    fn solver_slab_layers() -> CollisionLayers {
+        CollisionLayers::new([crate::Layer::Default], [crate::Layer::Default])
+    }
 
     /// Stand `root` at `at`, its body and render poses agreeing.
     fn place(app: &mut App, root: Entity, at: Vec3) {
@@ -1811,9 +1819,7 @@ mod tests {
                 Position(Vec3::Y * (y - 0.74)),
                 Rotation::default(),
                 avian3d::prelude::Collider::cuboid(20.0, 1.0, 20.0),
-                // Fixture: loose-piece layers, so the belts meet the slab through their face in
-                // the solver alone (`RubbleQuery::supports`).
-                CollisionLayers::new([crate::Layer::Debris], LayerMask::ALL),
+                solver_slab_layers(),
             ));
             let dt = crate::sim_tick::SIM_STEP.timestep;
             app.world_mut()
@@ -1982,9 +1988,7 @@ mod tests {
                             Transform::from_translation(centre).with_rotation(rotation),
                             Collider::cuboid(size.x, size.y, size.z),
                             Friction::new(1.0),
-                            // Fixture: loose-piece layers, so the belts meet the slab through
-                            // their face in the solver alone (`RubbleQuery::supports`).
-                            CollisionLayers::new([crate::Layer::Debris], LayerMask::ALL),
+                            solver_slab_layers(),
                         ));
                         // Fixture: no cached friction can hold the hull before integration. Retain
                         // Avian's normal warm start so this witness isolates tangential constraint.

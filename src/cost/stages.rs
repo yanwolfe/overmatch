@@ -41,7 +41,8 @@ labelled!(Stage, NAMES, COUNT {
     BeltRead = "belt_read_us",
     BeltSettle = "belt_settle_us",
     BeltClose = "belt_close_us",
-    // The pin on loose pieces under the belts (`track::contact::pin`), before contact reduction.
+    // The pin on loose pieces under the belts (`track::contact::pin`), before contact reduction,
+    // and the faces' assignment of its verdicts once the rows are prepared (`run_face::assign`).
     Pin = "pin_us",
     // The game's damage model, per field throw: reading its reach, then walking its directions.
     FieldReach = "field_reach_us",

@@ -4,10 +4,13 @@ use avian3d::collision::collider::contact_query::intersection_test;
 use avian3d::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
+use super::super::pin::Pins;
+use super::super::run_face::RunFace;
 use super::*;
 use crate::contact_transfer::{ContactTransfers, StructureBody};
 
-/// FIXTURE: the game's fixed clock and its physics, shoe-face hook included, with no rendering or
+/// FIXTURE: the game's fixed clock and its physics, shoe-face hook and the faces' assignment
+/// included (no pin judges, so every piece is free unless a test pins it), with no rendering or
 /// window plugins.
 fn physics(gravity: Vec3) -> App {
     let mut app = App::new();
@@ -19,10 +22,12 @@ fn physics(gravity: Vec3) -> App {
         crate::contact_transfer::sim_plugin,
     ))
     .init_asset::<Mesh>()
+    .init_resource::<Pins>()
     .insert_resource(Gravity(gravity))
     .insert_resource(TimeUpdateStrategy::ManualDuration(
         crate::sim_tick::SIM_STEP.timestep,
     ));
+    super::super::run_face::mount_assign(&mut app);
     while app.plugins_state() == bevy::app::PluginsState::Adding {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -124,8 +129,8 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
     assert!(!layers.interacts_with(CollisionLayers::new([Layer::Terrain], LayerMask::ALL)));
     assert!(layers.interacts_with(crate::construction::element_layers()));
     assert!(
-        !layers.interacts_with(crate::construction::breakage::piece_layers()),
-        "loose pieces meet the run face and the stop, never a side plate"
+        layers.interacts_with(crate::construction::breakage::piece_layers()),
+        "a piece the track cannot move meets the side plates, as standing construction does"
     );
     assert!(layers.interacts_with(CollisionLayers::new([Layer::Vehicle], LayerMask::ALL)));
     assert!(layers.interacts_with(layers));
@@ -343,4 +348,106 @@ fn a_side_plate_presses_standing_construction_outward() {
         transferred > 0.0,
         "the plate must press the standing element outward"
     );
+}
+
+/// One face answers each pair of a track and a loose piece (`run_face::assign`): the run a free
+/// piece, the side plate a piece the pin holds or a fixed one, as it answers standing
+/// construction. The face that stands aside keeps the pair and its points, so the pair still
+/// touches and the tank and the piece stay one island, and its rows never reach the solver. Fails
+/// if a plate answers a free piece or a run a held one (two rigid rows on one contact), if a held
+/// piece loses its plate rows (it passes the shoe's edge), or if a pair stood aside loses its
+/// points (it stops touching, and a sleeping pair wakes with none). Fixture: a cube across the
+/// right outboard shoe edge by 5 mm, wholly below the stop.
+#[test]
+fn a_shoe_edge_answers_a_held_piece_and_the_run_a_free_one() {
+    let geom = crate::track::rig_geom::tiger_rig();
+    let params = crate::track::rig_geom::tiger_spec()
+        .track
+        .suspension
+        .params();
+    let shapes = TrackColliders::new(
+        &geom,
+        &params,
+        crate::track::rig_geom::tiger_spec().track.friction(),
+    );
+    let clearance = points(shapes.colliders.get(Side::Right))
+        .iter()
+        .map(|p| p.y + geom.hull_rest_y)
+        .fold(f32::INFINITY, f32::min);
+    let size = clearance * 0.5;
+    let edge = geom.grip_columns(Side::Right)[2].0;
+    let at = Vec3::new(
+        edge + Side::Right.sign() * (size / 2.0 - 0.005),
+        clearance * 0.1 + size / 2.0,
+        1.0,
+    );
+    for (case, kind, pinned, run_answers) in [
+        ("free", RigidBody::Dynamic, false, true),
+        ("pinned", RigidBody::Dynamic, true, false),
+        ("fixed", RigidBody::Static, false, false),
+    ] {
+        let mut app = physics(Vec3::ZERO);
+        body(&mut app, &geom, &shapes, RigidBody::Dynamic);
+        let piece = app
+            .world_mut()
+            .spawn((
+                crate::debris::DebrisPiece,
+                kind,
+                Transform::from_translation(at),
+                Collider::cuboid(size, size, size),
+                ColliderDensity(1800.0), // FIXTURE material density, kg/m^3.
+                crate::construction::breakage::piece_layers(),
+            ))
+            .id();
+        if pinned {
+            app.insert_resource(Pins::fixture([piece]));
+        }
+        // Per touching face pair: whether its face is the run, its points, and its rows the step
+        // prepared for the solver.
+        let faces = |world: &World| {
+            let constraints =
+                world.resource::<avian3d::dynamics::solver::constraint_graph::ConstraintGraph>();
+            (world.resource::<ContactGraph>().contact_pairs_with(piece))
+                .filter(|pair| pair.is_touching())
+                .filter_map(|pair| {
+                    let face = if pair.collider1 == piece {
+                        pair.collider2
+                    } else {
+                        pair.collider1
+                    };
+                    let run = world.get::<RunFace>(face).is_some();
+                    (run || world.get::<SidePlate>(face).is_some()).then(|| {
+                        let points = pair.manifolds.iter().map(|m| m.points.len()).sum::<usize>();
+                        let rows = (constraints.colors.iter())
+                            .flat_map(|color| &color.contact_constraints)
+                            .filter(|row| row.contact_id == pair.contact_id)
+                            .count();
+                        (run, points, rows)
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        // The first step whose narrow phase finds the piece against both faces.
+        let mut met = Vec::new();
+        for _ in 0..4 {
+            app.update();
+            met = faces(app.world());
+            if met.iter().any(|f| f.0) && met.iter().any(|f| !f.0) {
+                break;
+            }
+        }
+        assert!(
+            met.iter().any(|f| f.0) && met.iter().any(|f| !f.0),
+            "{case}: the piece touches the run and the plate: {met:?}"
+        );
+        for (run, points, rows) in met {
+            assert!(points > 0, "{case}: a pair keeps its points");
+            assert_eq!(
+                rows > 0,
+                run == run_answers,
+                "{case}: the {} answers it",
+                if run_answers { "run" } else { "plate" }
+            );
+        }
+    }
 }
