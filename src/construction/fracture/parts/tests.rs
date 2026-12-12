@@ -981,6 +981,101 @@ fn a_seam_opens_where_its_pull_and_bending_shares_sum_to_one() {
     }
 }
 
+/// A member of square section `side` along a grain `ŷ`, cut by one seam through the origin tilted
+/// `tilt` (rad) from square to the grain about `x̂`: chunk 1 above it and chunk 0, buried, below,
+/// both of `wood` laid along `ŷ`, the face a parallelogram of the member's section seen along the
+/// grain. Fixture geometry.
+fn member(wood: Material, side: f32, tilt: f32) -> Structure {
+    let normal = Vec3::new(0.0, tilt.cos(), tilt.sin());
+    let half = side / 2.0;
+    let face = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .map(|(x, z)| Vec3::new(x * half, -z * half * tilt.tan(), z * half));
+    let chunk = |y: f32| Chunk {
+        volume: side.powi(3),
+        centroid: Vec3::new(0.0, y, 0.0),
+        mass: wood.density * side.powi(3),
+        material: wood,
+    };
+    let seam = joint(
+        1,
+        Side::Chunk(0),
+        Vec3::ZERO,
+        normal,
+        side * side / tilt.cos(),
+        wood.seam_bond(false),
+    );
+    let patch = bondsolve::Patch::face(&seam, &face).expect("the member's face is its seam's");
+    let mut structure = structure(vec![chunk(-side), chunk(side)], vec![0, 0], vec![seam]);
+    structure.geometry = bondsolve::Geometry::Faces(std::iter::once(patch).collect());
+    structure.burying(&[true, false])
+}
+
+/// A GRAINED MEMBER CUT BY ONE SEAM PARTS WHERE BOTH ITS SHADOWS HAVE FAILED, so at its row's
+/// values along the grain until the seam's tilt lets its grain shadow outlast them: the grain seam
+/// law ([`super::super::Grained`]), on which a trunk's strength not resting on its cut's tilt
+/// relies. The kernel judges a [`member`] of side `a` cut at tilt θ about `x̂`, pulled along its
+/// grain and bent about `x̂` and about `ẑ`. DERIVED: the section shadow is the `a × a` section,
+/// which parts at the along pull `f_t a²` and bending `f_m a³ / 6`; the grain shadow, `a` by
+/// `a tanθ` of normal `ẑ`, fails pulled at `σ = τ tanθ` (its shear `σ / tanθ` against the row's
+/// `τ`), bent about `x̂` at `σ = f_⊥ tan²θ` (its bending `σ / tan²θ` against the across bending
+/// `f_⊥`), and bent about `ẑ`, a twist on it, at `σ = τ sinθ / cos²θ` (its corner shear,
+/// `σ cos²θ / sinθ`). So the along values hold to 76°, 75.5° and 62° on the shipped row. Mutants,
+/// each run once: Hankinson's form at the seam's normal parts the 24° member pulled at 13 of its
+/// 36 MPa; the grain shadow's check dropped parts the 80° member at the along values; the
+/// section shadow's dropped parts every tilted member at its grain shadow's strength. Fixture: the
+/// shipped spruce row and a 0.1 m member, its weight under 1e-4 of each parting load.
+#[test]
+fn a_grained_member_cut_by_one_seam_parts_where_both_its_shadows_have_failed() {
+    use crate::construction::schema::SurfaceFrame;
+    let wood = Material::shipped("GreenNorwaySpruce", SurfaceFrame::Grain([0.0, 1.0, 0.0]));
+    let grained = wood.grained().expect("the fixture row bears by a grain");
+    let [f_t, f_m, f_across, tau] = [
+        grained.along.tensile,
+        grained.along.bending,
+        grained.across.bending,
+        grained.across.shear.cohesion,
+    ]
+    .map(f64::from);
+    let a = 0.1_f32;
+    let side = f64::from(a);
+    for degrees in [0.0_f32, 24.0, 45.0, 60.0, 80.0] {
+        let structure = member(wood, a, degrees.to_radians());
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (sin, cos, tan) = (f64::from(sin), f64::from(cos), f64::from(sin / cos));
+        let state = State::new(&structure);
+        let kernel = Kernel::of(&structure, &state, &[1], &StiffnessCache::default()).0;
+        let pull = f_t.max(tau * tan) * side * side;
+        let bend = |grain_shadow: f64| f_m.max(grain_shadow) * side.powi(3) / 6.0;
+        for (what, linear, angular) in [
+            ("pulled", DVec3::Y * pull, DVec3::ZERO),
+            (
+                "bent about x",
+                DVec3::ZERO,
+                DVec3::X * bend(f_across * tan * tan),
+            ),
+            (
+                "bent about z",
+                DVec3::ZERO,
+                DVec3::Z * bend(tau * sin / (cos * cos)),
+            ),
+        ] {
+            for (factor, parts) in [(0.99, false), (1.01, true)] {
+                let load = Wrench {
+                    linear: linear * factor,
+                    angular: angular * factor,
+                };
+                let hold = kernel.hold(&structure, &[load]);
+                assert_eq!(
+                    hold.failures.iter().any(|f| f.joint == 0),
+                    parts,
+                    "{degrees}°, {what} at {factor} of its row's values: {:?}",
+                    hold.failures
+                );
+            }
+        }
+    }
+}
+
 /// A REST BEARS ON ITS OWN, WHATEVER BOND SHARES ITS FACE. A block rests on a buried pier and is
 /// fixed to it by a fixture fixing 1/500 as stiff as the rest, both centred under the block: the
 /// rest's two sides each bend as one block does alone, and the fixing is 1/1000 of that. An
@@ -1684,7 +1779,8 @@ fn every_member_holds_its_own_weight_at_chunk_scale() {
                 let pull = carried.linear.dot(normal) / area;
                 let shear = (carried.linear - normal * carried.linear.dot(normal)).length() / area;
                 let [_, holds] =
-                    bondsolve::JointStrength::of(structure, joint, true).limits((-pull).max(0.0));
+                    bondsolve::JointStrength::of(None, bondsolve::pair_friction(structure, joint))
+                        .limits((-pull).max(0.0));
                 frictional += usize::from(pull > 0.0 || shear > holds);
             }
             kernels += 1;

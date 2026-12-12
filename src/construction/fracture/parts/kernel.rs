@@ -15,7 +15,9 @@
 
 use bevy::math::{DMat3, DVec3};
 
-use super::super::bondsolve::{Edge, Node, Wrench, accelerating_frame, joint_edge};
+use super::super::bondsolve::{
+    Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge, pair_friction,
+};
 use super::super::{Cause, Failure, Side, State, Structure};
 use super::stiffness::{Assembled, StiffnessCache};
 use super::{Factor, IDLE};
@@ -235,9 +237,10 @@ impl Kernel {
     /// One event: the field of `loads` (per node, about its chunk's centroid: the forces of the
     /// joints to chunks outside the set, contacts and presses) with each chunk's weight added on
     /// anchored sets, and every joint's verdict on it. An unanchored set's rigid acceleration is
-    /// removed, so uniform gravity cancels from it. A bond cracks past its tensile strength, or
-    /// past its cohesion plus friction on its compression; a push-only joint the field pulls
-    /// apart separates.
+    /// removed, so uniform gravity cancels from it. A bond cracks once every plane its seam is
+    /// read on is past its tensile strength, or past its cohesion plus friction on its
+    /// compression, each plane by the first it is past ([`Crack`]); a push-only joint the field
+    /// pulls apart separates.
     pub(crate) fn hold(&self, structure: &Structure, loads: &[Wrench]) -> Hold {
         assert_eq!(loads.len(), self.nodes.len(), "one load per node");
         let mut loads = loads.to_vec();
@@ -281,6 +284,7 @@ impl Kernel {
                     demand: 0.0,
                     capacity: 0.0,
                     work: 0.0,
+                    paid: false,
                 })
                 .collect(),
             separated: self.loose.clone(),
@@ -291,24 +295,25 @@ impl Kernel {
             let carried = edge.resultant(&self.nodes, &field);
             hold.carried.push((j, carried));
             let pulled = carried.linear.dot(edge.normal);
-            // Per verdict: its cause, demand and capacity (Pa for a bond).
+            // Per verdict: its cause, demand and capacity (Pa for a bond), and its crack's work.
             let verdict = match joint.seam().filter(|_| edge.push.is_none()) {
-                None => (pulled > idle).then_some((Cause::LiftForce, 0.0, 0.0)),
-                Some(seam) => {
-                    let traction = edge.stress(carried, edge.normal);
-                    let (tension, shear) = (traction.tension(&seam), traction.shear);
-                    let compression = (-pulled / edge.area).max(0.0);
-                    let [tensile, holds] =
-                        super::super::bondsolve::JointStrength::of(structure, joint, false)
-                            .limits(compression);
-                    if tension > tensile {
-                        Some((Cause::Tension, tension, tensile))
-                    } else {
-                        (shear > holds).then_some((Cause::Shear, shear, holds))
-                    }
+                None => (pulled > idle).then_some((Cause::LiftForce, 0.0, 0.0, 0.0)),
+                Some(_) => {
+                    let friction = pair_friction(structure, joint);
+                    let readings: smallvec::SmallVec<[Reading; 2]> = (joint.planes(edge.normal))
+                        .iter()
+                        .map(|plane| edge.reading(plane, carried, friction))
+                        .collect();
+                    (readings.iter().map(Reading::over))
+                        .collect::<Option<smallvec::SmallVec<[usize; 2]>>>()
+                        .map(|modes| {
+                            let crack = Crack::of(readings.iter().zip(modes));
+                            let cause = [Cause::Tension, Cause::Shear][crack.mode];
+                            (cause, crack.demand, crack.capacity, crack.work)
+                        })
                 }
             };
-            if let Some((cause, demand, capacity)) = verdict {
+            if let Some((cause, demand, capacity, work)) = verdict {
                 if cause == Cause::LiftForce || pulled > idle {
                     hold.separated.push(j);
                 }
@@ -317,7 +322,8 @@ impl Kernel {
                     cause,
                     demand: demand as f32,
                     capacity: capacity as f32,
-                    work: 0.0,
+                    work: work as f32,
+                    paid: false,
                 });
             }
         }

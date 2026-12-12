@@ -12,8 +12,7 @@
 //! graph, a joint inside a part by that part's kernel. What opens at no fracture work parts, a
 //! bond past its strength cracks, and the field is solved again on what is left until it holds.
 //! Cracks therefore lie where the force runs. Energy conserves: the cracks absorb their fracture
-//! work, each bond's fracture energy in its failing mode over its area ([`crack_work`]), and all
-//! of them together never more than the group's compliance share, against whatever it meets, of
+//! work ([`Failure::work`]), and all of them together never more than the group's compliance share, against whatever it meets, of
 //! the kinetic energy the landing dissipated, `E = ½ Σ |J_i| v_i` over its blows and closing
 //! speeds (DERIVED, a plastic impact; [`touches`]). Past that, the most overloaded crack first, it
 //! stops at the first the energy left cannot pay. What stays connected over the joints that did
@@ -61,18 +60,6 @@ pub(crate) struct Crumble {
     pub(crate) work: u64,
     /// Field evaluations attempted by this landing, including its final holding pass.
     pub(crate) passes: usize,
-}
-
-/// The fracture work to fail joint `j` by `cause`, J: its seam's fracture energy in that mode
-/// (mode I for tension, mode II for shear, both data) over the joint's area. A joint that only
-/// parts holds by no cohesion and costs nothing.
-pub(crate) fn crack_work(structure: &Structure, j: usize, cause: Cause) -> f32 {
-    let joint = &structure.joints[j];
-    match (joint.seam(), cause) {
-        (Some(seam), Cause::Tension) => seam.fracture_energy * joint.area,
-        (Some(seam), Cause::Shear) => seam.shear.energy * joint.area,
-        _ => 0.0,
-    }
 }
 
 /// `touches` as the part solve's sources: each a force held on its chunk.
@@ -208,7 +195,7 @@ pub(crate) fn crumble(
                 .then(a.joint.cmp(&b.joint))
         });
         for failure in failures {
-            let cost = crack_work(structure, failure.joint, failure.cause);
+            let cost = failure.work;
             if spent + cost > energy {
                 break 'passes; // The energy is spent.
             }

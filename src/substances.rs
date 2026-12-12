@@ -576,10 +576,10 @@ impl BulkFile {
 
 impl AlongGrain {
     /// Row `name`'s grain `along` it, beside `blast`, which states the modulus across it, and its
-    /// seam's tension and opening work `across` it, Pa and J/m². A seam at an angle reads between
-    /// the two (`construction::fracture::Material::seam_toward`) and the joint law divides by both
-    /// moduli (`young_toward`); the grain is the strong, stiff way, so the values across are the
-    /// least the row bears ([`BulkFacts::tensile`]).
+    /// seam's tension and opening work `across` it, Pa and J/m². A seam at an angle reads each on
+    /// its own shadow (`construction::fracture::Grained`) and the joint law divides by both moduli
+    /// (`young_toward`); the grain is the strong, stiff way, so the values across are the least
+    /// the row bears ([`BulkFacts::tensile`]).
     fn of(
         name: &str,
         along: Self,
@@ -1501,8 +1501,8 @@ mod tests {
     }
 
     /// A GRAIN IS STATED WHOLE, POSITIVE, BESIDE A BLAST BLOCK AND A SEAM, AND STRONGER AND STIFFER
-    /// ALONG THAN ACROSS (the game's environment destruction model). A seam reads between its
-    /// values along and across the grain (`construction::fracture::Material::seam_toward`), the
+    /// ALONG THAN ACROSS (the game's environment destruction model). A seam reads its values
+    /// along and across the grain on its two shadows (`construction::fracture::Grained`), the
     /// joint law divides by both moduli, and the fractured-zone and scab laws read the values
     /// across as the least the row bears ([`BulkFacts::tensile`]); so a grain missing a fact, a
     /// zero, negative or non-finite one, one beside no blast block or no seam, or a value along at

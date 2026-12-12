@@ -337,7 +337,8 @@ fn footed(
 /// Chunk `c`'s seam foot over `cut`, its part's cut, `up` the ground's up, and its bond patch: a
 /// seam ([`fracture::Structure::joints`]) over the cut's outline seen from above, its normal the
 /// outline's own (exact where the cut is a plane), its area and centroid the outline's
-/// ([`fracture::bondsolve::polygon`]), its strength `material`'s across that normal. `None` when
+/// ([`fracture::bondsolve::polygon`]), holding as a seam inside `material` does
+/// ([`Material::seam_bond`]). `None` when
 /// the cut spans no seam foot: seen from above its outline spans no area, or its area moments are
 /// degenerate.
 fn seam_foot(
@@ -367,7 +368,7 @@ fn seam_foot(
         area: area as f32,
         centroid: centroid.as_vec3(),
         normal,
-        bond: Bond::Bonded(material.seam_toward(unit)),
+        bond: material.seam_bond(false),
     };
     Some((joint, patch))
 }
@@ -451,20 +452,31 @@ impl Layout {
             if let (Some(a), Some(b)) = (law_of[joint.a as usize], law_of[joint.b as usize]) {
                 let bond = match attached {
                     Some(bond) => bond,
-                    // An intrinsic joint takes its component material's seam across its face at
-                    // each side's grain: the weaker side's, which parts first.
+                    // An intrinsic joint holds as a seam inside its chunks' material; between
+                    // two substances bearing alike every way, the weaker's, which parts first.
+                    // The grain seam law reads one grain, so a seam joining a grained chunk to
+                    // one laid otherwise is refused.
                     None => {
-                        let normal = Vec3::from_array(joint.normal).as_dvec3();
-                        let [on_a, on_b] = [a, b].map(|c| materials[c].seam_toward(normal));
-                        let seam = if on_b.tensile < on_a.tensile {
-                            on_b
-                        } else {
-                            on_a
-                        };
-                        if joint.bond == schema::Bond::Section {
-                            Bond::Section(seam)
-                        } else {
-                            Bond::Bonded(seam)
+                        let (on_a, on_b) = (materials[a], materials[b]);
+                        match (on_a.grain, on_b.grain) {
+                            _ if on_a == on_b => {
+                                on_a.seam_bond(joint.bond == schema::Bond::Section)
+                            }
+                            (fracture::Grain::None, fracture::Grain::None) => {
+                                Bond::Bonded(if on_b.seam.tensile < on_a.seam.tensile {
+                                    on_b.seam
+                                } else {
+                                    on_a.seam
+                                })
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "joint ({}, {}) is a seam between a grained chunk and one \
+                                     laid otherwise: the grain seam law reads one grain; join \
+                                     their elements by an attachment, or lay them alike",
+                                    joint.a, joint.b
+                                ));
+                            }
                         }
                     }
                 };
@@ -2633,9 +2645,10 @@ pub(crate) fn run_laws(
     }
 }
 
-/// Partition source loads once by departing ownership. One failed joint's work is shared
-/// between its departing sides, or assigned whole to its only departing side. No source is
-/// copied onto unrelated groups, and no opening is charged twice.
+/// Partition source loads once by departing ownership. One failed joint's work, where this tick's
+/// impulses pay it ([`fracture::Failure::paid`]), is shared between its departing sides, or
+/// assigned whole to its only departing side. No source is copied onto unrelated groups, and no
+/// opening is charged twice.
 fn departure_loads(
     structure: &Structure,
     groups: Vec<ChunkGroup>,
@@ -2654,7 +2667,7 @@ fn departure_loads(
             sources[g].push(load);
         }
     }
-    for failure in failures {
+    for failure in failures.iter().filter(|failure| failure.paid) {
         let joint = &structure.joints[failure.joint];
         let a = owner.get(&joint.a).copied();
         let b = match joint.b {

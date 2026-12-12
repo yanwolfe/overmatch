@@ -375,11 +375,14 @@ fn a_footed_cell_gives_at_its_foot() {
     // joint slides at its cohesion and takes its shear energy.
     let hold = |built: &Built, face: &Face| {
         let bond = &built.bonds[face.joint];
-        let force = bond.strength[0].translation_resistance(bond.area, face.toward, THROUGH, 0.0);
-        (
-            force,
-            bond.area * bond.energy.expect("a seam takes work")[1],
-        )
+        let seam = built.joints[face.joint].seam().expect("a seam takes work");
+        let force = JointStrength::of(Some(&seam), bond.friction).translation_resistance(
+            bond.area,
+            face.toward,
+            THROUGH,
+            0.0,
+        );
+        (force, bond.area * f64::from(seam.shear.energy))
     };
     let bed = (clear.faces(c))
         .find(|(_, face)| face.across.is_some_and(|d| footed.buried(d)))

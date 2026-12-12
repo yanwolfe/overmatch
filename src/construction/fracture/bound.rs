@@ -31,15 +31,11 @@ struct Face {
     toward: DVec3,
 }
 
-/// What one joint holds by, whatever its state.
+/// One joint's area and its faces' pair friction, whatever its state.
 struct Bond {
     /// m².
     area: f64,
     friction: f64,
-    /// Its strength intact, then cracked.
-    strength: [JointStrength; 2],
-    /// A seam's fracture and shear energies, J/m²; none for a rest.
-    energy: Option<[f64; 2]>,
 }
 
 /// Joint `j` of `structure` as its side `c` meets it.
@@ -59,8 +55,6 @@ fn bond(structure: &Structure, j: usize) -> Bond {
     Bond {
         area: f64::from(joint.area),
         friction: pair_friction(structure, joint),
-        strength: [false, true].map(|cracked| JointStrength::of(structure, joint, cracked)),
-        energy: (joint.seam()).map(|seam| [seam.fracture_energy, seam.shear.energy].map(f64::from)),
     }
 }
 
@@ -119,6 +113,16 @@ impl Built {
             first,
             structure,
         }
+    }
+
+    /// The planes joint `j`, met at unit `toward` toward its cell, bears on in `state`: each its
+    /// seam is read on while intact ([`super::Joint::planes`]); none once cracked, or for a rest,
+    /// which bear on their own plane by friction alone.
+    fn planes(&self, j: usize, toward: DVec3, state: &State) -> super::Planes {
+        if state.cracked[j] {
+            return super::Planes::new();
+        }
+        self.structure.joints[j].planes(toward)
     }
 
     /// The faces of chunk `c`, each with its number.
@@ -499,11 +503,12 @@ impl Standing<'_> {
     }
 
     /// What `plug`'s cells (ordered, and marked in `inside`) hold against leaving along its slide,
-    /// N, summed over the joints on their boundary, whose faces it keeps in that order: each opens
-    /// at its tensile strength and slides at its cohesion plus the friction of its gravity preload
-    /// (`bondsolve::JointStrength`). With `push`, the cells leave sideways from it, and the joints
-    /// it closes rub under it at their area-weighted friction (the push bears on them evenly; the
-    /// StandIn below); `None` where they hold whatever it pushes with.
+    /// N, summed over the joints on their boundary, whose faces it keeps in that order: each plane
+    /// a joint bears on ([`Built::planes`]), its share of the joint's area and of its gravity
+    /// preload, opens at its tensile strength and slides at its cohesion plus the friction of
+    /// that preload (`bondsolve::JointStrength`). With `push`, the cells leave sideways from it,
+    /// and the joints it closes rub under it at their area-weighted friction (the push bears on
+    /// them evenly; the StandIn below); `None` where they hold whatever it pushes with.
     ///
     /// `None` too once the sum passes `bound`, the least of the ways met before, and exactly so:
     /// every term is non-negative (`JointStrength::translation_resistance` asserts it) and the
@@ -528,22 +533,28 @@ impl Standing<'_> {
                     continue;
                 }
                 let (j, normal) = (face.joint, face.toward);
-                let Bond {
-                    area,
-                    friction,
-                    ref strength,
-                    ..
-                } = self.structure.bonds[j];
+                let Bond { area, friction } = self.structure.bonds[j];
                 if push.is_some_and(|push| -normal.dot(push) > BEHIND) {
                     closed += area;
                     rough += area * friction;
                 }
-                force += strength[usize::from(self.state.cracked[j])].translation_resistance(
-                    area,
-                    normal,
-                    plug.slide,
-                    self.preload[j],
-                );
+                let planes = self.structure.planes(j, normal, self.state);
+                if planes.is_empty() {
+                    force += JointStrength::of(None, friction).translation_resistance(
+                        area,
+                        normal,
+                        plug.slide,
+                        self.preload[j],
+                    );
+                }
+                for plane in &planes {
+                    force += JointStrength::of(Some(&plane.seam), friction).translation_resistance(
+                        area * plane.share,
+                        plane.normal,
+                        plug.slide,
+                        self.preload[j] * plane.share,
+                    );
+                }
                 assert!(
                     force.is_finite(),
                     "a joint's bonds hold a finite force: joint {j} of cell {c} brings the \
@@ -582,7 +593,7 @@ impl Standing<'_> {
 
     /// The price of `plug`, which holds `force` ([`Self::holding`]): that force, and the work its
     /// bonds take before it leaves, J, summed over its boundary in the order its force was: each
-    /// joint spends its seam's fracture energy.
+    /// plane a joint bears on ([`Built::planes`]) spends its fracture energies over its area.
     fn price(&self, plug: &Plug, force: f64) -> Price {
         let slide = plug.slide;
         let reach =
@@ -596,17 +607,15 @@ impl Standing<'_> {
         for &f in &plug.faces {
             let face = &self.structure.faces[f];
             let (j, normal) = (face.joint, face.toward);
-            let Bond {
-                area,
-                friction,
-                energy,
-                ..
-            } = self.structure.bonds[j];
-            let opening = normal.dot(slide).max(0.0);
-            let sliding = normal.cross(slide).length();
-            if let Some([fracture, shear]) = energy.filter(|_| !self.state.cracked[j]) {
-                work += area * (fracture * opening + shear * sliding);
+            let Bond { area, friction } = self.structure.bonds[j];
+            for plane in self.structure.planes(j, normal, self.state) {
+                let opening = plane.normal.dot(slide).max(0.0);
+                let sliding = plane.normal.cross(slide).length();
+                let [fracture, shear] =
+                    [plane.seam.fracture_energy, plane.seam.shear.energy].map(f64::from);
+                work += area * plane.share * (fracture * opening + shear * sliding);
             }
+            let sliding = normal.cross(slide).length();
             // StandIn for the law of what a standing neighbour bears on a plug sliding past
             // it, which the solver does not carry (a static neighbour bears on nothing): the
             // preload's friction over the plug's depth along the slide. What replaces it:

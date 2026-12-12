@@ -317,7 +317,7 @@ fn admitted_kinds() -> Vec<(String, Arc<ConstructionKind>)> {
 /// The game's environment destruction: on every admitted kind, each chunk bears by the grain its
 /// element declares, laid along that element's axis, and a chunk of an element that declares
 /// none bears alike every way. The joint law (`fracture::Material::young_toward`) and the seams
-/// (`fracture::Material::seam_toward`) read no other grain, so a layout that drops or crosses an
+/// (`fracture::Grained`) read no other grain, so a layout that drops or crosses an
 /// element's frame fails here.
 #[test]
 fn admitted_kinds_lay_each_chunks_grain_along_its_elements() {
@@ -4347,6 +4347,7 @@ fn released_owners_share_one_openings_work_and_each_load_has_one_owner() {
         demand: material.seam.tensile,
         capacity: material.seam.tensile,
         work,
+        paid: true,
     }];
     let groups = departure_loads(
         &structure,

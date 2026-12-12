@@ -43,8 +43,8 @@ pub(crate) struct Material<G = Grain> {
     /// converts their crushing work into the volume their loads take from a pool
     /// ([`Load::crushed`]). A blast's pulse crushes by [`Self::compaction`] instead.
     pub crush: f32,
-    /// Its grain. The joint law reads the modulus along it ([`Material::young_toward`]) and the
-    /// seam ([`Material::seam_toward`]).
+    /// Its grain. The joint law reads the modulus along it ([`Material::young_toward`]), and a
+    /// seam inside it is read on its shadows ([`Grained`]).
     pub grain: G,
     /// How a blast's pulse crushes it (Law 1, [`Compaction`]).
     pub compaction: Compaction,
@@ -97,6 +97,91 @@ pub(crate) struct Shear {
     pub cohesion: f32,
     pub energy: f32,
 }
+
+/// A seam inside wood laid along a grain, as the game's environment destruction model reads it
+/// (game state only): the grain seam law, `.agents/scratch/grain-seam-law-2026-12-12.md`. Wood
+/// parts across its fibres or along them, and its row states its strengths on those two planes
+/// alone, so a seam of normal `n` at angle θ to the grain `g` (`c = |n·g|`, `s = √(1 − c²)`) is
+/// read on two shadows ([`Self::planes`]). The section shadow, the face projected along the grain
+/// onto the plane square to it, area `A c`, is the fibres the seam crosses and bears
+/// [`Self::along`]; the grain shadow, the face projected onto the plane of normal
+/// `(n − (n·g) g) / s`, area `A s`, runs between them and bears [`Self::across`]. Each takes the
+/// seam's own wrench (DERIVED, statics: the wedge between them balances when its third side
+/// bears nothing), each is checked as a seam on its own plane is, and the seam parts when both
+/// have failed, each paying its own fracture energy, in the mode it failed by, over its own area.
+/// Rejected, in prose only, by the note's table: Hankinson's form at the seam's normal, which
+/// reads the cut's tilt as the load's angle (a member pulled along its grain parts at 13 of its
+/// 36 MPa at 24°); a strength linear in cos²θ; Hankinson at the traction's direction; and Norris
+/// or Tsai–Hill on the seam's three tractions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Grained {
+    /// What a plane along the grain bears: its row's own seam, across the grain.
+    pub across: Seam,
+    /// What a section bears: the grain's pull, bending and opening work along it, and its row's
+    /// shear, since shear on a section is met by equal shear along the grain, where the wood
+    /// bears least.
+    pub along: Seam,
+    /// Unit, its element's grain in the construction frame.
+    pub axis: Vec3,
+}
+
+/// Resolution: a shadow under a millionth of its face (the seam within 0.00006° of square to the
+/// grain or of along it) bears no area. Its second moments are that share squared of the face's,
+/// near f64's rounding of them, so its tractions would be noise; a shadow of no area has failed.
+const EDGE_ON: f64 = 1e-6;
+
+impl Grained {
+    /// The planes it is read on toward unit `toward`, its normal as the reader orients it: its two
+    /// shadows, each normal on `toward`'s side; or the seam's own plane, bearing [`Self::along`]
+    /// square to the grain and [`Self::across`] along it, where the other shadow has no area
+    /// ([`EDGE_ON`]).
+    pub(crate) fn planes(&self, toward: DVec3) -> Planes {
+        let grain = self.axis.as_dvec3().normalize();
+        let cos = toward.dot(grain);
+        let (c, s) = (cos.abs(), (1.0 - cos * cos).max(0.0).sqrt());
+        match (c > EDGE_ON, s > EDGE_ON) {
+            (true, true) => smallvec::smallvec![
+                Plane {
+                    normal: grain * cos.signum(),
+                    share: c,
+                    seam: self.along,
+                },
+                Plane {
+                    normal: (toward - grain * cos) / s,
+                    share: s,
+                    seam: self.across,
+                },
+            ],
+            (true, false) => smallvec::smallvec![Plane::own(toward, self.along)],
+            (false, _) => smallvec::smallvec![Plane::own(toward, self.across)],
+        }
+    }
+}
+
+/// One plane a bonded seam is read on ([`Joint::planes`]): its own, or a grained seam's shadow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Plane {
+    /// Unit, on the side of the normal it was read toward.
+    pub normal: DVec3,
+    /// Its area over the seam's: 1 on the seam's own plane, below 1 on a shadow.
+    pub share: f64,
+    /// What it bears.
+    pub seam: Seam,
+}
+
+impl Plane {
+    /// The seam's own plane, of normal `toward`, bearing `seam`.
+    fn own(toward: DVec3, seam: Seam) -> Self {
+        Self {
+            normal: toward,
+            share: 1.0,
+            seam,
+        }
+    }
+}
+
+/// The planes a bonded seam is read on: one, or a grained seam's two shadows.
+pub(crate) type Planes = smallvec::SmallVec<[Plane; 2]>;
 
 /// How a material crushes under a blast's pulse, about the game's environment destruction (game
 /// state only): Law 1, a rigid–plastic–locking (snowplow) compaction front. A face patch taking
@@ -312,31 +397,37 @@ impl Material {
         }
     }
 
-    /// The seam whose normal is unit `direction` in the construction frame. At angle θ to a laid
-    /// grain its pull, bending and opening work each take Hankinson's form at n = 2, as
-    /// [`Self::young_toward`]'s modulus does: `1/f = cos²θ / f_along + sin²θ / f_across`, the
-    /// grain's value along it and [`Self::seam`]'s across it. n = 2 is the top of the range the
-    /// Wood Handbook gives tensile and bending strength and toughness, 1.5 to 2 (FPL-GTR-190,
-    /// 2010, p. 5-29, read in the Internet Archive's copy). Its shear is [`Self::seam`]'s at every
-    /// angle: shear on a section is met by equal shear along the grain, where the wood bears
-    /// least. Rejected: a strength linear in cos²θ
-    /// (`.agents/scratch/staged-breakdown-cutter-2026-11-18.md`), stronger on a plane the bake
-    /// fixes, which no source states.
-    pub(crate) fn seam_toward(&self, direction: DVec3) -> Seam {
+    /// What holds a seam inside it, between two of its chunks (`schema::Bond::Seam`), or a
+    /// section the bake cut square to its member's grain where `section`
+    /// (`schema::Bond::Section`): grained matter its grain's seams ([`Grained`]), other matter its
+    /// seam on the seam's own plane. A section lies only in an element laid along a grain (the
+    /// schema's load gate), whose substance bears by one ([`Unlaid::laid`]).
+    pub(crate) fn seam_bond(&self, section: bool) -> Bond {
+        match (self.grained(), section) {
+            (Some(grained), false) => Bond::Grained(grained),
+            (Some(grained), true) => Bond::Section(grained),
+            (None, false) => Bond::Bonded(self.seam),
+            (None, true) => panic!(
+                "a section lies in an element laid along a grain, whose substance bears by one: \
+                 the schema and `Unlaid::laid` refuse any other"
+            ),
+        }
+    }
+
+    /// Its seams across and along a laid grain; none where it bears alike every way.
+    pub(crate) fn grained(&self) -> Option<Grained> {
         match self.grain {
-            Grain::None => self.seam,
-            Grain::Laid { along, axis } => {
-                let cos2 = direction.dot(axis.as_dvec3()).powi(2);
-                let toward = |along: f64, across: f32| {
-                    (cos2 / along + (1.0 - cos2) / f64::from(across)).recip() as f32
-                };
-                Seam {
-                    tensile: toward(along.tensile_strength, self.seam.tensile),
-                    bending: toward(along.bending_strength, self.seam.bending),
-                    fracture_energy: toward(along.fracture_energy, self.seam.fracture_energy),
+            Grain::None => None,
+            Grain::Laid { along, axis } => Some(Grained {
+                across: self.seam,
+                along: Seam {
+                    tensile: along.tensile_strength as f32,
+                    bending: along.bending_strength as f32,
+                    fracture_energy: along.fracture_energy as f32,
                     ..self.seam
-                }
-            }
+                },
+                axis,
+            }),
         }
     }
 
@@ -386,12 +477,15 @@ pub(crate) enum Side {
 /// What holds a joint closed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Bond {
-    /// A seam: it opens under tension at its strength, and a push spends its fracture energy.
+    /// A seam on its own plane: it opens under tension at its strength, and a push spends its
+    /// fracture energy.
     Bonded(Seam),
-    /// A seam the bake cut square to its member's grain ([`super::schema::Bond::Section`]): it
-    /// holds as [`Self::Bonded`] does, and a block-law plug carries the member across it whole
-    /// (`bound::Standing::joins`).
-    Section(Seam),
+    /// A seam inside wood laid along a grain, read on its shadows ([`Grained`]).
+    Grained(Grained),
+    /// A grained seam the bake cut square to its member's grain
+    /// ([`super::schema::Bond::Section`]): it holds as [`Self::Grained`] does, and a block-law plug
+    /// carries the member across it whole (`bound::Standing::joins`).
+    Section(Grained),
     /// A uniform area share of one bonded footprint. StandIn: the footprint is an equivalent
     /// disk; each cell contributes its fraction of that disk's area and second moment, so cutting
     /// it more finely cannot change its hold. The seam is converted from the whole footprint.
@@ -431,11 +525,25 @@ impl Joint {
         }
     }
 
-    /// Its seam, `None` for a rest.
+    /// Its seam, `None` for a rest; a grained seam's is its row's, across the grain. A law reads
+    /// its strengths through [`Self::planes`].
     pub(crate) fn seam(&self) -> Option<Seam> {
         match self.bond {
-            Bond::Bonded(seam) | Bond::Section(seam) | Bond::AreaShare { seam, .. } => Some(seam),
+            Bond::Bonded(seam) | Bond::AreaShare { seam, .. } => Some(seam),
+            Bond::Grained(grained) | Bond::Section(grained) => Some(grained.across),
             Bond::Resting => None,
+        }
+    }
+
+    /// The planes its seam is read on toward unit `toward`, its normal as the reader orients it:
+    /// a grained seam's ([`Grained::planes`]), any other seam's own; none for a rest.
+    pub(crate) fn planes(&self, toward: DVec3) -> Planes {
+        match self.bond {
+            Bond::Grained(grained) | Bond::Section(grained) => grained.planes(toward),
+            Bond::Bonded(seam) | Bond::AreaShare { seam, .. } => {
+                smallvec::smallvec![Plane::own(toward, seam)]
+            }
+            Bond::Resting => Planes::new(),
         }
     }
 
@@ -616,8 +724,8 @@ pub(crate) struct Structure {
     /// Per chunk: its part, the element it was baked in ([`parts::Part`]).
     pub part_of: Arc<[usize]>,
     /// The kind's joints, then the site's seam feet in chunk order: one a footed chunk no baked
-    /// anchor holds, `Joint { a: chunk, b: Side::Ground, bond: Bond::Bonded(seam) }` over its
-    /// part's cut.
+    /// anchor holds, `Joint { a: chunk, b: Side::Ground, .. }` over its part's cut, held as a seam
+    /// inside the chunk's material ([`Material::seam_bond`]).
     pub joints: Rows<Joint>,
     pub geometry: bondsolve::Geometry,
 }
@@ -1492,11 +1600,10 @@ impl Load {
     }
 }
 
-/// Seven points of `joint`'s circular patch in its plane, with weights summing to 1: the centre at
-/// ¼ and six on the ring at `√(2/3)` of its radius at ⅛ each.
-fn disc(joint: &Joint) -> [(Vec3, f32); 7] {
-    let (u, v) = plane_axes(joint.normal);
-    let (centre, area) = joint.patch();
+/// Seven points of a circular patch of `area` about `centre` in the plane of unit `normal`, with
+/// weights summing to 1: the centre at ¼ and six on the ring at `√(2/3)` of its radius at ⅛ each.
+fn disc(centre: Vec3, normal: Vec3, area: f32) -> [(Vec3, f32); 7] {
+    let (u, v) = plane_axes(normal);
     let ring = (area / PI).sqrt() * (2.0_f32 / 3.0).sqrt();
     let mut points = [(centre, 0.25); 7];
     for (k, point) in points.iter_mut().skip(1).enumerate() {
@@ -1511,31 +1618,36 @@ fn crushed_radii(sources: &[Load], material: &Material) -> Vec<f32> {
     sources.iter().map(|s| s.crushed(material)).collect()
 }
 
-/// The stress the push rule puts on `joint` from the loads `sources` (Pa, the mean of the Lamé
-/// normal stress over the joint's disc), each clamped at its radius in `crushed` (its crushed
-/// radius in the joint's material, [`crushed_radii`]), and the threshold it is compared to:
-/// `seam`'s tensile strength.
-fn joint_load(joint: &Joint, seam: &Seam, sources: &[Load], crushed: &[f32]) -> (f32, f32) {
-    let load = disc(joint)
-        .iter()
-        .map(|(x, weight)| {
-            weight
-                * sources
-                    .iter()
-                    .zip(crushed)
-                    .map(|(s, &radius)| s.lame(*x, joint.normal, radius))
-                    .sum::<f32>()
-        })
-        .sum();
-    (load, seam.tensile)
+/// Whether the push rule cracks `joint`, a bond, under the loads `sources`: on every plane its
+/// seam is read on ([`Joint::planes`]), the Lamé normal stress on that plane (Pa, its mean over
+/// the plane's disc, the joint's patch at the plane's share of its area) reaches the plane's
+/// tensile strength, each source clamped at its radius in `crushed` (its crushed radius in the
+/// joint's material, [`crushed_radii`]).
+fn joint_load(joint: &Joint, sources: &[Load], crushed: &[f32]) -> bool {
+    let (centre, area) = joint.patch();
+    joint.planes(joint.normal.as_dvec3()).iter().all(|plane| {
+        let normal = plane.normal.as_vec3();
+        let load: f32 = disc(centre, normal, (f64::from(area) * plane.share) as f32)
+            .iter()
+            .map(|(x, weight)| {
+                weight
+                    * sources
+                        .iter()
+                        .zip(crushed)
+                        .map(|(s, &radius)| s.lame(*x, normal, radius))
+                        .sum::<f32>()
+            })
+            .sum();
+        load >= plane.seam.tensile
+    })
 }
 
-/// Crack every live, intact bonded joint whose stress from the energies of `loads` reaches its
-/// seam's threshold ([`joint_load`]); returns the joints cracked now, ascending. A load that spends
-/// no kinetic cavity energy sources no stress. A joint's material, whose crush energy clamps
-/// the loads, is its chunk `a`'s; a rest is never cracked here ([`Bond::Resting`]). The loads'
-/// crushed radii are taken once per crush energy the joints meet, keyed on its bits, not at each
-/// disc point of each joint: the same expression of the same values.
+/// Crack every live, intact bonded joint the energies of `loads` crack ([`joint_load`]); returns
+/// the joints cracked now, ascending. A load that spends no kinetic cavity energy sources no
+/// stress. A joint's material, whose crush energy clamps the loads, is its chunk `a`'s; a rest is
+/// never cracked here ([`Bond::Resting`]). The loads' crushed radii are taken once per crush
+/// energy the joints meet, keyed on its bits, not at each disc point of each joint: the same
+/// expression of the same values.
 pub(crate) fn crack(structure: &Structure, state: &mut State, loads: &[Load]) -> Vec<usize> {
     let sources: Vec<Load> = loads
         .iter()
@@ -1549,10 +1661,7 @@ pub(crate) fn crack(structure: &Structure, state: &mut State, loads: &[Load]) ->
     let mut cracked = Vec::new();
     for &index in &state.joints {
         let joint = &structure.joints[index];
-        let Some(seam) = joint.seam() else {
-            continue;
-        };
-        if state.cracked[index] || !state.live(joint) {
+        if joint.seam().is_none() || state.cracked[index] || !state.live(joint) {
             continue;
         }
         let material = structure.chunks[joint.a].material;
@@ -1564,8 +1673,7 @@ pub(crate) fn crack(structure: &Structure, state: &mut State, loads: &[Load]) ->
                 radii.len() - 1
             }
         };
-        let (stress, threshold) = joint_load(joint, &seam, &sources, &radii[at].1);
-        if stress >= threshold {
+        if joint_load(joint, &sources, &radii[at].1) {
             state.cracked[index] = true;
             cracked.push(index);
         }
@@ -1728,8 +1836,13 @@ fn continued<'a>(
             state.standing(n)
                 && !state.cracked[j]
                 && structure.chunks[n].material == material
-                && matches!(joint.bond, Bond::Bonded(seam) | Bond::Section(seam)
-                    if seam == material.seam_toward(joint.normal.as_dvec3()))
+                && match joint.bond {
+                    Bond::Bonded(seam) => seam == material.seam,
+                    Bond::Grained(grained) | Bond::Section(grained) => {
+                        material.grained() == Some(grained)
+                    }
+                    Bond::AreaShare { .. } | Bond::Resting => false,
+                }
         })
         .map(|&(n, _)| n)
 }
@@ -1846,8 +1959,12 @@ pub(crate) struct Failure {
     pub cause: Cause,
     pub demand: f32,
     pub capacity: f32,
-    /// Fracture work paid by this tick's impulses, J; a force-controlled driver pays its own.
+    /// The fracture work its crack takes, J: each plane its seam is read on, its fracture energy
+    /// in the mode it cracks by over its area ([`Joint::planes`]); none for a joint that only
+    /// parts.
     pub work: f32,
+    /// Whether this tick's impulses pay [`Self::work`]; a force-controlled driver pays its own.
+    pub paid: bool,
 }
 
 /// Deduct an owned share of fracture work from a departing group's field impulses. Sum their coherent force and moment first; splitting one load into points cannot
@@ -3321,10 +3438,10 @@ mod tests {
     /// THE PUSH RULE CLAMPS EACH SOURCE AT ITS CRUSHED RADIUS IN THE JOINT'S OWN MATERIAL: on a
     /// fixture wall whose right half is a fixture masonry of an eighth of brick's crush energy (its
     /// crushed radii twice brick's), two sources, one in each half, crack at every energy of a
-    /// sweep exactly the joints whose [`joint_load`] reaches its threshold, joint by joint. Some
-    /// energy of the sweep cracks other joints when every joint takes brick's radii, so a [`crack`]
-    /// that kept the radii of the first material it met fails here; a construction of more than one
-    /// substance relies on each seam reading its own.
+    /// sweep exactly the joints [`joint_load`] cracks, joint by joint. Some energy of the sweep
+    /// cracks other joints when every joint takes brick's radii, so a [`crack`] that kept the
+    /// radii of the first material it met fails here; a construction of more than one substance
+    /// relies on each seam reading its own.
     #[test]
     fn each_joint_clamps_the_sources_at_its_own_materials_radius() {
         let (w, h) = (6, 4);
@@ -3359,10 +3476,7 @@ mod tests {
                     .filter(|&j| {
                         let joint = &structure.joints[j];
                         let material = material_of(joint);
-                        let crushed = crushed_radii(&sources, &material);
-                        let (load, threshold) =
-                            joint_load(joint, &material.seam, &sources, &crushed);
-                        load >= threshold
+                        joint_load(joint, &sources, &crushed_radii(&sources, &material))
                     })
                     .collect()
             };

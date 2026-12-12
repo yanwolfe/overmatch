@@ -262,11 +262,10 @@ fn a_far_drop_cracks_only_where_the_force_runs() {
         .enumerate()
         .filter(|(j, joint)| {
             matches!(joint.b, Side::Chunk(b) if part.group.contains(&joint.a) && part.group.contains(&b))
-                && joint.seam().is_some()
                 && !result.cracked.contains(j)
-                && crack_work(&part.structure, *j, Cause::Shear)
-                    .max(crack_work(&part.structure, *j, Cause::Tension))
-                    <= left
+                && joint.seam().is_some_and(|seam| {
+                    joint.area * seam.fracture_energy.max(seam.shear.energy) <= left
+                })
         })
         .count();
     assert!(shut > 0, "bonds off the load path stay shut");
