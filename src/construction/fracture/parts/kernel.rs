@@ -15,9 +15,7 @@
 
 use bevy::math::{DMat3, DVec3};
 
-use super::super::bondsolve::{
-    Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge, pair_friction,
-};
+use super::super::bondsolve::{Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge};
 use super::super::{Cause, Failure, Side, State, Structure};
 use super::stiffness::{Assembled, StiffnessCache};
 use super::{Factor, IDLE};
@@ -278,14 +276,7 @@ impl Kernel {
             failures: self
                 .loose
                 .iter()
-                .map(|&joint| Failure {
-                    joint,
-                    cause: Cause::Slide,
-                    demand: 0.0,
-                    capacity: 0.0,
-                    work: 0.0,
-                    paid: false,
-                })
+                .map(|&joint| Failure::contact(joint, Cause::Slide))
                 .collect(),
             separated: self.loose.clone(),
             ..Hold::default()
@@ -299,17 +290,12 @@ impl Kernel {
             let verdict = match joint.seam().filter(|_| edge.push.is_none()) {
                 None => (pulled > idle).then_some((Cause::LiftForce, 0.0, 0.0, 0.0)),
                 Some(_) => {
-                    let friction = pair_friction(structure, joint);
-                    let readings: smallvec::SmallVec<[Reading; 2]> = (joint.planes(edge.normal))
-                        .iter()
-                        .map(|plane| edge.reading(plane, carried, friction))
-                        .collect();
+                    let readings = edge.readings(structure, joint, carried);
                     (readings.iter().map(Reading::over))
                         .collect::<Option<smallvec::SmallVec<[usize; 2]>>>()
                         .map(|modes| {
                             let crack = Crack::of(readings.iter().zip(modes));
-                            let cause = [Cause::Tension, Cause::Shear][crack.mode];
-                            (cause, crack.demand, crack.capacity, crack.work)
+                            (crack.cause, crack.demand, crack.capacity, crack.work)
                         })
                 }
             };

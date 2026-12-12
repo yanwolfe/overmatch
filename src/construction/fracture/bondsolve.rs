@@ -8,7 +8,7 @@
 
 use bevy::math::{DMat3, DVec3};
 
-use super::{Plane, Seam};
+use super::{Cause, Plane, Seam};
 
 /// A force and moment, or a translation and rotation. SI units, with the origin at a node centre.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -171,13 +171,14 @@ impl Patch {
         })
     }
 
-    /// This patch, over a face of unit `normal`, seen along unit `toward` onto the plane square to
-    /// it: a grained seam's shadow ([`super::Grained`]). Its centre and rim stay; its second
-    /// moments are projected (DERIVED: projecting along `t`, `toward`, maps `r` to `P r`,
+    /// The second moments, as [`Patch`] keeps them, of this patch's face, of unit `normal`, seen
+    /// along unit `toward` onto the plane square to it: a grained seam's shadow
+    /// ([`super::Grained`]). DERIVED: projecting along `t`, `toward`, maps `r` to `P r`,
     /// `P = I − t tᵀ`, and scales each area element alike, so the per-area tensor
-    /// `S = ∫ r rᵀ dA / A` becomes `P S P`). The rim's own corners serve [`Self::traction`] on the
-    /// shadow: a traction gradient and a twist's arm square to `t` read `P r` as they read `r`.
-    fn shadow(&self, normal: DVec3, toward: DVec3) -> Self {
+    /// `S = ∫ r rᵀ dA / A` becomes `P S P`. The shadow keeps the patch's centre and rim: a traction
+    /// gradient and a twist's arm square to `t` read the rim's own corners `r` as they read `P r`
+    /// ([`Self::traction`]).
+    fn shadow(&self, normal: DVec3, toward: DVec3) -> (DMat3, f64) {
         assert!(
             matches!(self.rim, Rim::Polygon(_)),
             "a grained seam's face is a polygon: a disk is an area share's footprint or a \
@@ -187,44 +188,45 @@ impl Patch {
         let project = DMat3::IDENTITY - outer(toward);
         let second = project * face * project;
         let polar = second.x_axis.x + second.y_axis.y + second.z_axis.z;
-        Self {
-            centre: self.centre,
-            bending: project * polar - second,
-            polar,
-            rim: self.rim.clone(),
-        }
+        (project * polar - second, polar)
     }
 
-    /// The affine spring field's tractions over this patch of `area` read toward unit `toward`,
-    /// Pa ([`Traction`]). A convex polygon's extrema lie at vertices. A declared circular
-    /// footprint has the analytical rim extrema.
-    fn traction(&self, area: f64, carried: Wrench, toward: DVec3) -> Traction {
+    /// The affine spring field's tractions, Pa ([`Traction`]), over a face of this patch's centre
+    /// and rim, of second moments `bending` and `polar` (the patch's own, or a shadow's,
+    /// [`Self::shadow`]) and of `area`, read toward unit `toward`. A convex polygon's extrema lie
+    /// at vertices. A declared circular footprint has the analytical rim extrema.
+    fn traction(
+        &self,
+        (bending, polar): (DMat3, f64),
+        area: f64,
+        carried: Wrench,
+        toward: DVec3,
+    ) -> Traction {
         let axial = carried.linear.dot(toward);
         let twist = carried.angular.dot(toward);
         let bend = carried.angular - toward * twist;
         let force = (carried.linear - toward * axial) / area;
-        let gradient = toward.cross((self.bending + outer(toward)).inverse() * bend) / area;
-        let (bending, shear) = match &self.rim {
+        let gradient = toward.cross((bending + outer(toward)).inverse() * bend) / area;
+        let (peak, shear) = match &self.rim {
             Rim::Circle(radius) => (
                 gradient.length() * radius,
-                force.length() + twist.abs() * radius / (area * self.polar),
+                force.length() + twist.abs() * radius / (area * polar),
             ),
             Rim::Polygon(corners) => {
                 corners
                     .iter()
-                    .fold((f64::NEG_INFINITY, 0.0_f64), |(bending, shear), &r| {
+                    .fold((f64::NEG_INFINITY, 0.0_f64), |(peak, shear), &r| {
                         (
-                            bending.max(gradient.dot(r)),
-                            shear.max(
-                                (force + toward.cross(r) * (twist / (area * self.polar))).length(),
-                            ),
+                            peak.max(gradient.dot(r)),
+                            shear
+                                .max((force + toward.cross(r) * (twist / (area * polar))).length()),
                         )
                     })
             }
         };
         Traction {
             pull: axial / area,
-            bending,
+            bending: peak,
             shear,
         }
     }
@@ -557,17 +559,43 @@ impl Edge {
 
     /// The affine spring field's tractions over its face, Pa ([`Patch::traction`]).
     pub(crate) fn stress(&self, carried: Wrench, toward_a: DVec3) -> Traction {
-        self.patch.traction(self.area, carried, toward_a)
+        (self.patch).traction(
+            (self.patch.bending, self.patch.polar),
+            self.area,
+            carried,
+            toward_a,
+        )
     }
 
-    /// The tractions `carried` puts on `plane`, one its seam is read on, Pa: on its face where the
-    /// plane is the seam's own, else on the face's shadow ([`Patch::shadow`]), of `plane.share`
-    /// its area.
+    /// The readings of `joint`, this edge's, under `carried` ([`Readings`]): one per plane its
+    /// seam is read on ([`super::Joint::planes`]), at the pair's friction ([`pair_friction`]).
+    pub(crate) fn readings(
+        &self,
+        structure: &super::Structure,
+        joint: &super::Joint,
+        carried: Wrench,
+    ) -> Readings {
+        let planes = joint.planes(self.normal);
+        assert!(
+            !planes.is_empty(),
+            "a bond's edge holds by a seam: the part law reads an interface's bonded edges \
+             (`Interface::bonded`), the kernel its intact seams"
+        );
+        let friction = pair_friction(structure, joint);
+        (planes.iter())
+            .map(|plane| self.reading(plane, carried, friction))
+            .collect()
+    }
+
+    /// The tractions `carried` puts on `plane`, one its seam is read on, Pa: over its face where
+    /// the plane is the seam's own, else over the face's shadow ([`Patch::shadow`]), of
+    /// `plane.share` its area.
     fn plane_stress(&self, plane: &Plane, carried: Wrench) -> Traction {
         if plane.share == 1.0 {
             return self.stress(carried, plane.normal);
         }
-        (self.patch.shadow(self.normal, plane.normal)).traction(
+        (self.patch).traction(
+            self.patch.shadow(self.normal, plane.normal),
             self.area * plane.share,
             carried,
             plane.normal,
@@ -577,7 +605,7 @@ impl Edge {
     /// `plane`'s reading under `carried` ([`Reading`]): its tension against its tensile strength
     /// ([`Traction::tension`]), its shear against its cohesion plus `friction` on its compression,
     /// and its fracture energies over its area.
-    pub(crate) fn reading(&self, plane: &Plane, carried: Wrench, friction: f64) -> Reading {
+    fn reading(&self, plane: &Plane, carried: Wrench, friction: f64) -> Reading {
         let traction = self.plane_stress(plane, carried);
         let area = self.area * plane.share;
         let compression = (-carried.linear.dot(plane.normal) / area).max(0.0);
@@ -595,27 +623,38 @@ impl Edge {
     }
 }
 
-/// One plane of a bonded seam read under a field ([`Edge::reading`]).
+/// One plane of a bonded seam read under a field ([`Edge::readings`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reading {
-    /// Per mode, tension then shear: its demand and its capacity, Pa.
+    /// Per mode ([`Self::CAUSES`]): its demand and its capacity, Pa.
     pub modes: [(f64, f64); 2],
     /// Per mode: the fracture work that cracks it so, J.
     pub work: [f64; 2],
 }
 
+/// One bonded seam's readings, one per plane it is read on ([`Edge::readings`]).
+pub(crate) type Readings = smallvec::SmallVec<[Reading; 2]>;
+
 impl Reading {
+    /// What a crack in each mode is, in [`Self::modes`]' order: tension, then shear.
+    const CAUSES: [Cause; 2] = [Cause::Tension, Cause::Shear];
+
+    /// Whether its demand in `mode` is past its capacity.
+    pub(crate) fn over_in(&self, mode: usize) -> bool {
+        self.modes[mode].0 > self.modes[mode].1
+    }
+
     /// The first mode it is over in, tension first.
     pub(crate) fn over(&self) -> Option<usize> {
-        (0..2).find(|&mode| self.modes[mode].0 > self.modes[mode].1)
+        (0..2).find(|&mode| self.over_in(mode))
     }
 }
 
-/// A seam's crack, from its planes' readings each with the mode it cracks by: the mode, demand
+/// A seam's crack, from its planes' readings each with the mode it cracks by: the cause, demand
 /// and capacity of the plane that held longest, the least overloaded in its own mode, and the
 /// crack's work, J, every plane's in its own mode.
 pub(crate) struct Crack {
-    pub mode: usize,
+    pub cause: Cause,
     pub demand: f64,
     pub capacity: f64,
     pub work: f64,
@@ -635,7 +674,7 @@ impl Crack {
         }
         let (mode, (demand, capacity)) = held.expect("a bonded seam is read on at least one plane");
         Self {
-            mode,
+            cause: Reading::CAUSES[mode],
             demand,
             capacity,
             work,

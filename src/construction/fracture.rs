@@ -1618,12 +1618,13 @@ fn crushed_radii(sources: &[Load], material: &Material) -> Vec<f32> {
     sources.iter().map(|s| s.crushed(material)).collect()
 }
 
-/// Whether the push rule cracks `joint`, a bond, under the loads `sources`: on every plane its
-/// seam is read on ([`Joint::planes`]), the Lamé normal stress on that plane (Pa, its mean over
-/// the plane's disc, the joint's patch at the plane's share of its area) reaches the plane's
-/// tensile strength, each source clamped at its radius in `crushed` (its crushed radius in the
-/// joint's material, [`crushed_radii`]).
-fn joint_load(joint: &Joint, sources: &[Load], crushed: &[f32]) -> bool {
+/// Whether the push rule cracks `joint` under the loads `sources`: on every plane its seam is
+/// read on ([`Joint::planes`]), the Lamé normal stress on that plane (Pa, its mean over the
+/// plane's disc, the joint's patch at the plane's share of its area) reaches the plane's tensile
+/// strength, each source clamped at its radius in `crushed` (its crushed radius in the joint's
+/// material, [`crushed_radii`]). `joint` is a bond: a rest is read on no plane, so it would crack
+/// vacuously, and the caller checks.
+fn push_cracks(joint: &Joint, sources: &[Load], crushed: &[f32]) -> bool {
     let (centre, area) = joint.patch();
     joint.planes(joint.normal.as_dvec3()).iter().all(|plane| {
         let normal = plane.normal.as_vec3();
@@ -1642,7 +1643,7 @@ fn joint_load(joint: &Joint, sources: &[Load], crushed: &[f32]) -> bool {
     })
 }
 
-/// Crack every live, intact bonded joint the energies of `loads` crack ([`joint_load`]); returns
+/// Crack every live, intact bonded joint the energies of `loads` crack ([`push_cracks`]); returns
 /// the joints cracked now, ascending. A load that spends no kinetic cavity energy sources no
 /// stress. A joint's material, whose crush energy clamps the loads, is its chunk `a`'s; a rest is
 /// never cracked here ([`Bond::Resting`]). The loads' crushed radii are taken once per crush
@@ -1673,7 +1674,7 @@ pub(crate) fn crack(structure: &Structure, state: &mut State, loads: &[Load]) ->
                 radii.len() - 1
             }
         };
-        if joint_load(joint, &sources, &radii[at].1) {
+        if push_cracks(joint, &sources, &radii[at].1) {
             state.cracked[index] = true;
             cracked.push(index);
         }
@@ -1965,6 +1966,20 @@ pub(crate) struct Failure {
     pub work: f32,
     /// Whether this tick's impulses pay [`Self::work`]; a force-controlled driver pays its own.
     pub paid: bool,
+}
+
+impl Failure {
+    /// A contact mechanism's failure of `joint` by `cause`: no threshold and no work.
+    pub(crate) fn contact(joint: usize, cause: Cause) -> Self {
+        Self {
+            joint,
+            cause,
+            demand: 0.0,
+            capacity: 0.0,
+            work: 0.0,
+            paid: false,
+        }
+    }
 }
 
 /// Deduct an owned share of fracture work from a departing group's field impulses. Sum their coherent force and moment first; splitting one load into points cannot
@@ -3438,7 +3453,7 @@ mod tests {
     /// THE PUSH RULE CLAMPS EACH SOURCE AT ITS CRUSHED RADIUS IN THE JOINT'S OWN MATERIAL: on a
     /// fixture wall whose right half is a fixture masonry of an eighth of brick's crush energy (its
     /// crushed radii twice brick's), two sources, one in each half, crack at every energy of a
-    /// sweep exactly the joints [`joint_load`] cracks, joint by joint. Some energy of the sweep
+    /// sweep exactly the joints [`push_cracks`] cracks, joint by joint. Some energy of the sweep
     /// cracks other joints when every joint takes brick's radii, so a [`crack`] that kept the
     /// radii of the first material it met fails here; a construction of more than one substance
     /// relies on each seam reading its own.
@@ -3476,7 +3491,7 @@ mod tests {
                     .filter(|&j| {
                         let joint = &structure.joints[j];
                         let material = material_of(joint);
-                        joint_load(joint, &sources, &crushed_radii(&sources, &material))
+                        push_cracks(joint, &sources, &crushed_radii(&sources, &material))
                     })
                     .collect()
             };

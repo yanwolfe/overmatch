@@ -24,7 +24,7 @@ use bevy::math::{DMat3, DVec3, Vec3};
 use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
 use std::collections::BTreeMap;
 
-use super::bondsolve::{Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge};
+use super::bondsolve::{Crack, Edge, Node, Readings, Wrench, accelerating_frame, joint_edge};
 use super::{Cause, ChunkGroup, Failure, Load, Side, State, Structure};
 
 mod kernel;
@@ -1306,14 +1306,7 @@ impl Assessment {
                         state.cracked[j] = true;
                         state.separated[j] = true;
                         self.slipping.remove(&j);
-                        lost.push(Failure {
-                            joint: j,
-                            cause: Cause::Slide,
-                            demand: 0.0,
-                            capacity: 0.0,
-                            work: 0.0,
-                            paid: false,
-                        });
+                        lost.push(Failure::contact(j, Cause::Slide));
                     }
                     self.graph.refresh_contacts(state, &self.slipping);
                 }
@@ -1731,14 +1724,10 @@ impl Assessment {
                 .collect();
             if self.face(interface, &all, field).compression < -IDLE * self.scale.0 {
                 separated.extend(all.iter().map(|&e| self.graph.joints[e]));
-                failures.extend(interface.push.iter().map(|&e| Failure {
-                    joint: self.graph.joints[e],
-                    cause: Cause::LiftForce,
-                    demand: 0.0,
-                    capacity: 0.0,
-                    work: 0.0,
-                    paid: false,
-                }));
+                failures.extend(
+                    (interface.push.iter())
+                        .map(|&e| Failure::contact(self.graph.joints[e], Cause::LiftForce)),
+                );
             }
             failures.extend(cracks);
         }
@@ -1760,7 +1749,6 @@ impl Assessment {
         steady: &'a [Wrench],
         total: &'a [Wrench],
     ) -> (Vec<Failure>, &'a [Wrench]) {
-        type Readings = smallvec::SmallVec<[Reading; 2]>;
         let nodes = &self.graph.nodes;
         struct Row {
             joint: usize,
@@ -1772,14 +1760,8 @@ impl Assessment {
         for &e in &interface.bonded {
             let edge = &self.graph.edges[e];
             let joint = &structure.joints[self.graph.joints[e]];
-            let planes = joint.planes(edge.normal);
-            let friction = super::bondsolve::pair_friction(structure, joint);
-            let read = |field: &[Wrench]| -> Readings {
-                let carried = edge.resultant(nodes, field);
-                (planes.iter())
-                    .map(|plane| edge.reading(plane, carried, friction))
-                    .collect()
-            };
+            let read =
+                |field: &[Wrench]| edge.readings(structure, joint, edge.resultant(nodes, field));
             let (opening, sliding) = edge.energy(nodes, total);
             let (held_opening, held_sliding) = edge.energy(nodes, steady);
             added[0] += opening - held_opening;
@@ -1792,8 +1774,7 @@ impl Assessment {
         }
         // A joint fails when every plane is over, and fails in each mode some plane is over in.
         let fails_in = |readings: &Readings, mode: usize| {
-            readings.iter().all(|r| r.over().is_some())
-                && readings.iter().any(|r| r.modes[mode].0 > r.modes[mode].1)
+            readings.iter().all(|r| r.over().is_some()) && readings.iter().any(|r| r.over_in(mode))
         };
         // Each plane's crack mode: the interface's `mode`, or a shadow's first that it is over in.
         let modes = |readings: &Readings, mode: usize| -> smallvec::SmallVec<[usize; 2]> {
@@ -1832,7 +1813,7 @@ impl Assessment {
                 let crack = Crack::of(readings.iter().zip(modes(readings, mode)));
                 Failure {
                     joint: r.joint,
-                    cause: [Cause::Tension, Cause::Shear][crack.mode],
+                    cause: crack.cause,
                     demand: crack.demand as f32,
                     capacity: crack.capacity as f32,
                     work: crack.work as f32,
@@ -1946,14 +1927,9 @@ impl Assessment {
             (cause, offset)
         };
         if let Some(cause) = cause {
-            contact.opened.extend(joints.iter().map(|&e| Failure {
-                joint: self.graph.joints[e],
-                cause,
-                demand: 0.0,
-                capacity: 0.0,
-                work: 0.0,
-                paid: false,
-            }));
+            contact
+                .opened
+                .extend((joints.iter()).map(|&e| Failure::contact(self.graph.joints[e], cause)));
             return;
         }
         let under_way = joints.iter().find_map(|&e| {

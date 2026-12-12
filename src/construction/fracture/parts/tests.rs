@@ -1019,14 +1019,18 @@ fn member(wood: Material, side: f32, tilt: f32) -> Structure {
 /// `a tanθ` of normal `ẑ`, fails pulled at `σ = τ tanθ` (its shear `σ / tanθ` against the row's
 /// `τ`), bent about `x̂` at `σ = f_⊥ tan²θ` (its bending `σ / tan²θ` against the across bending
 /// `f_⊥`), and bent about `ẑ`, a twist on it, at `σ = τ sinθ / cos²θ` (its corner shear,
-/// `σ cos²θ / sinθ`). So the along values hold to 76°, 75.5° and 62° on the shipped row. Mutants,
-/// each run once: Hankinson's form at the seam's normal parts the 24° member pulled at 13 of its
-/// 36 MPa; the grain shadow's check dropped parts the 80° member at the along values; the
-/// section shadow's dropped parts every tilted member at its grain shadow's strength. Fixture: the
-/// shipped spruce row and a 0.1 m member, its weight under 1e-4 of each parting load.
+/// `σ cos²θ / sinθ`). So on the shipped row the along values hold to 76°, 75.5° and 62° for this
+/// square section; the twist's bound rests on the section's aspect. The grain shadow governs every
+/// load at the steepest tilt, a premise asserted, so dropping its check moves a parting whatever
+/// row the test reads. Mutants, each run once: Hankinson's form at the seam's normal parts the 24°
+/// member pulled at 13 of its 36 MPa; the grain shadow's check dropped parts the 80° member at the
+/// along values; the section shadow's dropped parts every tilted member at its grain shadow's
+/// strength. Fixture: the shipped spruce row and a 0.1 m member, its weight under 1e-4 of each
+/// parting load.
 #[test]
 fn a_grained_member_cut_by_one_seam_parts_where_both_its_shadows_have_failed() {
     use crate::construction::schema::SurfaceFrame;
+    const STEEPEST: f32 = 80.0;
     let wood = Material::shipped("GreenNorwaySpruce", SurfaceFrame::Grain([0.0, 1.0, 0.0]));
     let grained = wood.grained().expect("the fixture row bears by a grain");
     let [f_t, f_m, f_across, tau] = [
@@ -1038,31 +1042,45 @@ fn a_grained_member_cut_by_one_seam_parts_where_both_its_shadows_have_failed() {
     .map(f64::from);
     let a = 0.1_f32;
     let side = f64::from(a);
-    for degrees in [0.0_f32, 24.0, 45.0, 60.0, 80.0] {
+    for degrees in [0.0_f32, 24.0, 45.0, 60.0, STEEPEST] {
         let structure = member(wood, a, degrees.to_radians());
         let (sin, cos) = degrees.to_radians().sin_cos();
         let (sin, cos, tan) = (f64::from(sin), f64::from(cos), f64::from(sin / cos));
         let state = State::new(&structure);
         let kernel = Kernel::of(&structure, &state, &[1], &StiffnessCache::default()).0;
-        let pull = f_t.max(tau * tan) * side * side;
-        let bend = |grain_shadow: f64| f_m.max(grain_shadow) * side.powi(3) / 6.0;
-        for (what, linear, angular) in [
-            ("pulled", DVec3::Y * pull, DVec3::ZERO),
+        // Per load: its direction, its section's value along the grain and its grain shadow's,
+        // Pa, and its section's modulus, m² pulled and m³ bent.
+        let bent = side.powi(3) / 6.0;
+        for (what, linear, angular, along, grain_shadow, modulus) in [
+            ("pulled", DVec3::Y, DVec3::ZERO, f_t, tau * tan, side * side),
             (
                 "bent about x",
                 DVec3::ZERO,
-                DVec3::X * bend(f_across * tan * tan),
+                DVec3::X,
+                f_m,
+                f_across * tan * tan,
+                bent,
             ),
             (
                 "bent about z",
                 DVec3::ZERO,
-                DVec3::Z * bend(tau * sin / (cos * cos)),
+                DVec3::Z,
+                f_m,
+                tau * sin / (cos * cos),
+                bent,
             ),
         ] {
+            if degrees == STEEPEST {
+                assert!(
+                    grain_shadow > along,
+                    "premise: the grain shadow governs the {STEEPEST}° member {what}"
+                );
+            }
+            let parting = along.max(grain_shadow) * modulus;
             for (factor, parts) in [(0.99, false), (1.01, true)] {
                 let load = Wrench {
-                    linear: linear * factor,
-                    angular: angular * factor,
+                    linear: linear * parting * factor,
+                    angular: angular * parting * factor,
                 };
                 let hold = kernel.hold(&structure, &[load]);
                 assert_eq!(

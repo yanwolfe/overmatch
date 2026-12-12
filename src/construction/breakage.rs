@@ -101,8 +101,8 @@ use serde::{Deserialize, Serialize};
 
 use super::attachments::Attachments;
 use super::fracture::{
-    self, Blast, Block, Bond, Chunk, ChunkGroup, Fate, Footing, Joint, Load, Material, Origin,
-    Side, State, Structure,
+    self, Blast, Block, Chunk, ChunkGroup, Fate, Footing, Joint, Load, Material, Origin, Side,
+    State, Structure,
 };
 use super::hulls::Hulls;
 use super::schema::{self, ConstructionAsset};
@@ -166,8 +166,7 @@ pub(crate) fn on_level(
     Ok(baked.sited(level))
 }
 
-/// Why a loaded kind foots on level ground: its load foots it there and refuses it otherwise
-/// (`ConstructionKind::law_state`).
+/// Why a loaded kind foots on level ground (`ConstructionKind::law_state`).
 #[cfg(test)]
 pub(crate) const LEVEL_FOOTS: &str =
     "a loaded kind foots on level ground: loading it refuses one that does not";
@@ -334,6 +333,30 @@ fn footed(
     Ok((part, foot, contact, occupied))
 }
 
+/// The seam between two substances bearing alike every way, `a` and `b` theirs, each mode read on
+/// the side weaker in it, where a crack in that mode runs (DERIVED): its pull, bending and opening
+/// work from the side weaker in both pull and bending, which eq. 6.17 reads together, and its
+/// shear from the side of lesser cohesion. `None` where one side is weaker in pull and the other
+/// in bending, so the side it opens on rests on the load. A substance's seam has no fixing
+/// (`fracture::Unlaid::of`), so neither side's is lost.
+fn shared_seam(a: fracture::Seam, b: fracture::Seam) -> Option<fracture::Seam> {
+    let below =
+        |s: &fracture::Seam, t: &fracture::Seam| s.tensile <= t.tensile && s.bending <= t.bending;
+    let tension = if below(&a, &b) {
+        a
+    } else if below(&b, &a) {
+        b
+    } else {
+        return None;
+    };
+    let shear = if b.shear.cohesion < a.shear.cohesion {
+        b.shear
+    } else {
+        a.shear
+    };
+    Some(fracture::Seam { shear, ..tension })
+}
+
 /// Chunk `c`'s seam foot over `cut`, its part's cut, `up` the ground's up, and its bond patch: a
 /// seam ([`fracture::Structure::joints`]) over the cut's outline seen from above, its normal the
 /// outline's own (exact where the cut is a plane), its area and centroid the outline's
@@ -453,22 +476,24 @@ impl Layout {
                 let bond = match attached {
                     Some(bond) => bond,
                     // An intrinsic joint holds as a seam inside its chunks' material; between
-                    // two substances bearing alike every way, the weaker's, which parts first.
-                    // The grain seam law reads one grain, so a seam joining a grained chunk to
-                    // one laid otherwise is refused.
+                    // two substances bearing alike every way, as one inside a substance of their
+                    // shared seam, each mode its weaker side's (`shared_seam`).
                     None => {
                         let (on_a, on_b) = (materials[a], materials[b]);
-                        match (on_a.grain, on_b.grain) {
-                            _ if on_a == on_b => {
-                                on_a.seam_bond(joint.bond == schema::Bond::Section)
-                            }
-                            (fracture::Grain::None, fracture::Grain::None) => {
-                                Bond::Bonded(if on_b.seam.tensile < on_a.seam.tensile {
-                                    on_b.seam
-                                } else {
-                                    on_a.seam
-                                })
-                            }
+                        let within = match (on_a.grain, on_b.grain) {
+                            _ if on_a == on_b => on_a,
+                            (fracture::Grain::None, fracture::Grain::None) => Material {
+                                seam: shared_seam(on_a.seam, on_b.seam).ok_or_else(|| {
+                                    format!(
+                                        "joint ({}, {}) is a seam between two substances, one \
+                                         weaker in pull and the other in bending, so the side it \
+                                         opens on rests on its load; join their elements by an \
+                                         attachment, or make them one substance",
+                                        joint.a, joint.b
+                                    )
+                                })?,
+                                ..on_a
+                            },
                             _ => {
                                 return Err(format!(
                                     "joint ({}, {}) is a seam between a grained chunk and one \
@@ -477,7 +502,8 @@ impl Layout {
                                     joint.a, joint.b
                                 ));
                             }
-                        }
+                        };
+                        within.seam_bond(joint.bond == schema::Bond::Section)
                     }
                 };
                 joints.push(Joint {

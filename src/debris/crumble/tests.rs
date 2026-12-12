@@ -255,6 +255,11 @@ fn a_far_drop_cracks_only_where_the_force_runs() {
     assert!(!first.is_empty(), "a far drop overloads bonds");
     assert!(first.iter().all(|j| result.cracked.contains(j)));
     let left = energy - result.spent;
+    assert!(
+        (part.group.iter()).all(|&c| part.structure.chunks[c].material.grained().is_none()),
+        "premise: the element bears alike every way, so each seam is read on its own plane and its \
+         crack takes its area times its energy in the mode it cracks by (`Failure::work`)"
+    );
     let shut = part
         .structure
         .joints
