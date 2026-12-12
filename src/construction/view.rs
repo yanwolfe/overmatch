@@ -73,7 +73,7 @@ use crate::scatter::MapInstance;
 use crate::track::oracle::HullField;
 
 mod relief;
-pub(crate) use relief::{break_params, refuse_folds};
+pub(crate) use relief::{Reliefs, break_params, refuse_folds};
 
 /// `<id>.dressing.ron` as authored or generated (module doc).
 #[derive(Debug, serde::Deserialize)]
@@ -106,16 +106,17 @@ pub(crate) struct Dressing {
     /// Per element: the planes of its hull that are original exterior of a skinned part.
     skin: Vec<Vec<(Vec3, f32)>>,
     cards: Vec<Card>,
-    /// Per law chunk, per face, the chunks across it ([`relief::across`]).
-    across: Vec<Vec<Option<Vec<u16>>>>,
+    /// Per law chunk, per face, its cut ([`relief::across`]).
+    across: Vec<Vec<Option<relief::Cut>>>,
 }
 
 /// Resolution: a card's corners lie within this distance (m) of their mean plane; the generator
 /// writes flat kites to `plan.CORNER_DECIMALS`.
 const CARD_PLANE_TOLERANCE_M: f32 = 1e-4;
-/// Resolution: least cosine between an element plane and a face or joint read as lying on it. A
-/// chunk's faces and joints are refit from f32 corners, so a small one tilts off its element plane
-/// by more than [`PLANE_TOLERANCE_M`]; corners within [`CRACK_FACE_TOLERANCE_M`] of the plane
+/// Resolution: least cosine between two directions read as one: an element plane and a face or
+/// joint read as lying on it, or a torn relief's grain and an edge it slides along ([`relief`]).
+/// A chunk's faces and joints are refit from f32 corners, so a small one tilts off its element
+/// plane by more than [`PLANE_TOLERANCE_M`]; corners within [`CRACK_FACE_TOLERANCE_M`] of the plane
 /// decide, and this only keeps a crossing face out (about 8 degrees).
 const ON_PLANE_MIN_COS: f32 = 0.99;
 
@@ -285,14 +286,15 @@ struct ElementLook {
     /// leaves are laid from.
     depth: (Vec3, f32),
     secondary: bool,
-    /// Its visual's break relief, `None` for a visual drawn as its bare hull.
-    relief: Option<&'static relief::Relief>,
+    /// How it draws a break ([`relief::Reliefs`]), `None` bare.
+    relief: Option<relief::Field>,
     /// Its substance's exposed linear colour: what a break face shows.
     core: [f32; 3],
 }
 
 impl ElementLook {
-    fn of(asset: &ConstructionAsset, e: usize) -> Self {
+    fn of(kind: &ConstructionKind, e: usize) -> Self {
+        let asset = &kind.asset;
         let element = &asset.elements[e];
         let material = &asset.materials[usize::from(element.material)];
         let registry = crate::substances::SubstanceRegistry::shipped_static();
@@ -311,12 +313,12 @@ impl ElementLook {
             depth: (depth, from),
             secondary: crate::construction_surface::lane_for_substance(material)
                 == crate::construction_surface::SurfaceLane::Secondary,
-            relief: relief_of(asset, e),
+            relief: kind.relief.of_element(e),
             core: feedback.exposed_linear(),
         }
     }
 
-    /// Element `e`'s breaks where the chunks `drawn` names are drawn together: none for a visual
+    /// Element `e`'s breaks where the chunks `drawn` names are drawn together: none for an element
     /// drawn bare.
     fn breaks(
         &self,
@@ -324,22 +326,11 @@ impl ElementLook {
         e: usize,
         drawn: &dyn Fn(usize) -> bool,
     ) -> relief::Breaks {
-        match self.relief {
-            Some(_) => relief::Breaks::of(kind, e, drawn),
+        match &self.relief {
+            Some(field) => relief::Breaks::of(kind, e, field, drawn),
             None => relief::Breaks::default(),
         }
     }
-}
-
-/// Element `e`'s visual's break relief, `None` for a visual drawn as its bare hull.
-fn relief_of(asset: &ConstructionAsset, e: usize) -> Option<&'static relief::Relief> {
-    let material = &asset.materials[usize::from(asset.elements[e].material)];
-    let registry = crate::substances::SubstanceRegistry::shipped_static();
-    relief::of(
-        registry
-            .visual(material)
-            .expect("an admitted construction's material names a visual"),
-    )
 }
 
 /// A mesh's faces as they are added, each framed in metres (module doc).
@@ -457,9 +448,11 @@ impl Faces {
         (offset, tag): (Vec3, f32),
         breaks: &relief::Breaks,
     ) {
-        match look.relief {
-            Some(relief) => relief.chunk(self, kind, c, look, (offset, tag), breaks),
-            None => self.hull(kind, c, look, (offset, tag)),
+        match &look.relief {
+            Some(field) if !breaks.is_empty() => {
+                field.chunk(self, kind, c, look, (offset, tag), breaks);
+            }
+            _ => self.hull(kind, c, look, (offset, tag)),
         }
         self.cards(kind, look, |owner| owner == c, offset);
     }
@@ -536,7 +529,7 @@ fn skin_tint(kind: &ConstructionKind, e: usize, n: Vec3, corners: &[Vec3]) -> [f
 pub(crate) fn mesh(kind: &ConstructionKind) -> Mesh {
     let mut faces = Faces::default();
     for e in 0..kind.layout.element_blocks.len() {
-        faces.element(kind, e, &ElementLook::of(&kind.asset, e));
+        faces.element(kind, e, &ElementLook::of(kind, e));
     }
     faces.mesh()
 }
@@ -560,7 +553,7 @@ pub(crate) fn broken_mesh(kind: &ConstructionKind, shape: &Shape, sections: &mut
     for (e, section) in sections.0.iter_mut().enumerate() {
         let drawn = shape.swapped[e].then(|| kind.layout.chunks_of(e).map(standing).collect());
         if section.as_ref().is_none_or(|(was, _)| *was != drawn) {
-            let look = ElementLook::of(&kind.asset, e);
+            let look = ElementLook::of(kind, e);
             let mut own = Faces::default();
             match &drawn {
                 None => own.element(kind, e, &look),
@@ -589,7 +582,7 @@ pub(crate) fn piece_mesh(kind: &ConstructionKind, chunks: &[u16], origin: Vec3) 
         let c = usize::from(c);
         let e = usize::from(kind.layout.element_of[c]);
         let (look, breaks) = elements.entry(e).or_insert_with(|| {
-            let look = ElementLook::of(&kind.asset, e);
+            let look = ElementLook::of(kind, e);
             let breaks = look.breaks(kind, e, &together);
             (look, breaks)
         });
@@ -708,11 +701,11 @@ pub(crate) fn crack_mesh(
                     continue;
                 }
                 let relieved = relieved.entry(e).or_insert_with(|| {
-                    relief_of(&kind.asset, e)
-                        .map(|relief| (relief, relief::Breaks::of(kind, e, &standing)))
+                    (kind.relief.of_element(e))
+                        .map(|field| (field, relief::Breaks::of(kind, e, &field, &standing)))
                 });
                 let line = match relieved {
-                    Some((relief, breaks)) => relief.line(kind, e, breaks, (p, q)),
+                    Some((field, breaks)) => field.line(kind, e, breaks, (p, q)),
                     None => vec![p, q],
                 };
                 for pair in line.windows(2) {
@@ -1487,7 +1480,7 @@ mod tests {
         kind.dressing = Dressing::bare(&layout).expect("the fixture's joints lie on cuts");
         (kind.asset, kind.layout) = (asset, layout);
         let mut faces = Faces::default();
-        faces.element(&kind, 0, &ElementLook::of(&kind.asset, 0));
+        faces.element(&kind, 0, &ElementLook::of(&kind, 0));
         let triangles = triangles(&faces.mesh());
         let area: f32 = triangles
             .iter()
@@ -1587,7 +1580,7 @@ mod tests {
     /// bricks across it.
     #[test]
     fn a_level_face_runs_along_its_element_s_baked_run() {
-        let mut asset = shipped_house().asset.clone();
+        let mut kind = (*shipped_house()).clone();
         for yaw in [0.0_f32, 0.7, 1.57, 2.5] {
             let heading = Quat::from_rotation_y(yaw);
             let along = heading * Vec3::X;
@@ -1599,11 +1592,11 @@ mod tests {
                     }
                 }
             }
-            let element = &mut asset.elements[0];
+            let element = &mut kind.asset.elements[0];
             element.surface_frame = SurfaceFrame::Upright;
             element.hull = corners;
             element.run = [along.x, along.z];
-            let look = ElementLook::of(&asset, 0);
+            let look = ElementLook::of(&kind, 0);
             for n in [Vec3::Y, Vec3::NEG_Y] {
                 let mut faces = Faces::default();
                 faces.face(
@@ -1823,7 +1816,7 @@ mod tests {
             ] {
                 kind.asset.elements[e].surface_frame = frame;
                 let mut faces = Faces::default();
-                faces.element(&kind, e, &ElementLook::of(&kind.asset, e));
+                faces.element(&kind, e, &ElementLook::of(&kind, e));
                 let mesh = faces.mesh();
                 assert_tagged_hulls(&mesh, &[(0.0, &kind.layout.element_blocks[e])], Vec3::ZERO);
                 let attribute = |id| match mesh.attribute(id) {
@@ -1904,14 +1897,15 @@ mod tests {
         packs.iter().map(|pack| pack[1]).collect()
     }
 
-    /// The shipped house with its brick, material 0, swapped for green spruce grown upright
-    /// (fixture data): a breakable substance the view draws bare, bearing by a grain its walls then
-    /// declare. Its chunked walls draw bare however its timber is cut.
+    /// The shipped house with its brick, material 0, swapped for green spruce grown level and
+    /// diagonal to every wall (fixture data): a breakable substance bearing by a grain its walls
+    /// then declare, whose relief tears only an end square to that grain, so no cut of a wall.
+    /// Its chunked walls draw bare however its timber is cut.
     fn bare_house() -> std::sync::Arc<ConstructionKind> {
         let spruce = |text: String| {
             material_renamed(&text, "Brick", "GreenNorwaySpruce").replace(
                 "material: 0, surface_frame: Upright",
-                "material: 0, surface_frame: Grain((0.0, 1.0, 0.0))",
+                "material: 0, surface_frame: Grain((0.70710677, 0.0, 0.70710677))",
             )
         };
         let kind = shipped_house_with(spruce).expect("a bare wall is admitted");
@@ -1922,14 +1916,16 @@ mod tests {
         std::sync::Arc::new(kind)
     }
 
-    /// The first element of `kind` its layout splits into two chunks or more and its visual draws
-    /// bare, so each drawn vertex lies on its chunk's hull ([`relief`] moves a break's), and its
-    /// chunks.
+    /// The first element of `kind` its layout splits into two chunks or more and whose relief
+    /// draws no break beside any of its chunks drawn alone, so each drawn vertex lies on its
+    /// chunk's hull ([`relief`] moves a break's), and its chunks.
     fn chunked_element(kind: &ConstructionKind) -> (usize, std::ops::Range<usize>) {
         (0..kind.layout.element_blocks.len())
             .map(|e| (e, kind.layout.chunks_of(e)))
             .find(|(e, chunks)| {
-                chunks.len() >= 2 && ElementLook::of(&kind.asset, *e).relief.is_none()
+                let look = ElementLook::of(kind, *e);
+                chunks.len() >= 2
+                    && (chunks.clone()).all(|c| look.breaks(kind, *e, &|o| o == c).is_empty())
             })
             .expect("the bare house has a chunked element drawn bare")
     }

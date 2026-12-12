@@ -648,11 +648,14 @@ fn resolve_case(case: &RangeWallCase, rounds: &[WallRound]) -> Case {
     }
 }
 
-/// The brick as the wall reads it: the shipped registry's `Brick` row ([`Material::of`]).
+/// The brick as the wall reads it: the shipped registry's `Brick` row ([`Material::of`]), laid
+/// upright as a construction's masonry is.
 fn brick() -> Material {
     Material::of(SubstanceRegistry::shipped_static(), SUBSTANCE)
         .expect("the shipped registry names Brick")
         .expect("the shipped Brick states its seam")
+        .laid(crate::construction::schema::SurfaceFrame::Upright)
+        .expect("the shipped Brick bears alike every way")
 }
 
 /// The front face's z and the back face's, world metres.

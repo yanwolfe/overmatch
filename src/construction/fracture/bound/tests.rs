@@ -19,7 +19,8 @@ struct Owner {
 
 impl Owner {
     fn wall(size: Vec3, cells: [usize; 3]) -> Self {
-        Self::of(wall_construction(size, cells, "Brick"))
+        let upright = crate::construction::schema::SurfaceFrame::Upright;
+        Self::of(wall_construction(size, cells, "Brick", upright))
     }
 
     fn of(kind: Arc<ConstructionKind>) -> Self {
@@ -330,7 +331,8 @@ fn a_footed_cell_gives_at_its_foot() {
     use crate::construction::fracture::Footing;
     let (kind, grid, pose) = crate::construction::tests::footed_wall();
     let site = Site::Terrain(&grid, pose);
-    let (ground, _) = footings(&kind.layout.blocks, &kind.structure, site);
+    let (ground, _) = footings(&kind.layout.blocks, &kind.structure, site)
+        .expect(crate::construction::breakage::FIXTURE_FOOTS);
     let (clear, footed) = (&*kind.structure, &kind.structure.sited(ground));
     let between_footed = |c: usize| {
         (footed.faces(c))
@@ -373,11 +375,14 @@ fn a_footed_cell_gives_at_its_foot() {
     // joint slides at its cohesion and takes its shear energy.
     let hold = |built: &Built, face: &Face| {
         let bond = &built.bonds[face.joint];
-        let force = bond.strength[0].translation_resistance(bond.area, face.toward, THROUGH, 0.0);
-        (
-            force,
-            bond.area * bond.energy.expect("a seam takes work")[1],
-        )
+        let seam = built.joints[face.joint].seam().expect("a seam takes work");
+        let force = JointStrength::of(Some(&seam), bond.friction).translation_resistance(
+            bond.area,
+            face.toward,
+            THROUGH,
+            0.0,
+        );
+        (force, bond.area * f64::from(seam.shear.energy))
     };
     let bed = (clear.faces(c))
         .find(|(_, face)| face.across.is_some_and(|d| footed.buried(d)))
@@ -653,7 +658,7 @@ fn presses(owner: &Owner, stream: &mut Xorshift, blocks: usize) -> Vec<(Vec<usiz
             }
         }
         cells.sort_unstable();
-        for block in standing.connected(&cells) {
+        for block in standing.blocks(&cells) {
             let random = loop {
                 let v = DVec3::new(stream.unit(), stream.unit(), stream.unit()) * 2.0 - 1.0;
                 if (0.01..=1.0).contains(&v.length_squared()) {

@@ -101,8 +101,8 @@ use serde::{Deserialize, Serialize};
 
 use super::attachments::Attachments;
 use super::fracture::{
-    self, Blast, Block, Bond, Chunk, ChunkGroup, Fate, Footing, Joint, Load, Material, Origin,
-    Seam, Side, State, Structure,
+    self, Blast, Block, Chunk, ChunkGroup, Fate, Footing, Joint, Load, Material, Origin, Side,
+    State, Structure,
 };
 use super::hulls::Hulls;
 use super::schema::{self, ConstructionAsset};
@@ -156,10 +156,47 @@ impl Site<'_> {
 }
 
 /// `baked`, a kind's structure as baked, `blocks` its whole shapes, on level ground: the structure
-/// the kind shares with every site on the same ground ([`Live::sited`]).
-pub(crate) fn on_level(blocks: &[Block], baked: &fracture::bound::Built) -> fracture::bound::Built {
-    let (level, _) = footings(blocks, baked, Site::Level);
-    baked.sited(level)
+/// the kind shares with every site on the same ground ([`Live::sited`]). Refuses what [`footings`]
+/// refuses.
+pub(crate) fn on_level(
+    blocks: &[Block],
+    baked: &fracture::bound::Built,
+) -> Result<fracture::bound::Built, Unfaced> {
+    let (level, _) = footings(blocks, baked, Site::Level)?;
+    Ok(baked.sited(level))
+}
+
+/// Why a loaded kind foots on level ground (`ConstructionKind::law_state`).
+#[cfg(test)]
+pub(crate) const LEVEL_FOOTS: &str =
+    "a loaded kind foots on level ground: loading it refuses one that does not";
+
+/// Why a test's ground foots its fixture kind ([`footings`]).
+#[cfg(test)]
+pub(crate) const FIXTURE_FOOTS: &str =
+    "the fixture's ground leaves every footed part a face for each joint of its chunk";
+
+/// A footed part with no face for a joint of its chunk ([`footed`]): joint `joint` lies on a face of
+/// chunk `chunk` that reaches over the ground line, and the collision library's hull of the part
+/// over the ground has no face it lies on, so freed, the part would meet that neighbour with no
+/// contact gap. A bake's crease meets it on level ground, and so does a long, thin member's part
+/// on sloped ground, whose hull the library can build without one of its faces (MEASURED on
+/// random slopes under the shipped buildings).
+#[derive(Debug)]
+pub(crate) struct Unfaced {
+    chunk: usize,
+    joint: usize,
+}
+
+impl std::fmt::Display for Unfaced {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(
+            f,
+            "joints[{}] lies on a face of chunk {} that reaches over the ground, and the \
+             collision library's hull of the chunk's part over the ground has no face it lies on",
+            self.joint, self.chunk
+        )
+    }
 }
 
 /// What `site`'s ground makes of the chunks of `structure`, a kind's, `blocks` their whole shapes
@@ -167,12 +204,13 @@ pub(crate) fn on_level(blocks: &[Block], baked: &fracture::bound::Built) -> frac
 /// narrow phase's touching distance ([`crate::avian_ext::narrow_phase::touching_distance`]).
 /// Resolution: over the ground, a body within it of the ground already touches it; under, the
 /// solver answers any overlap, and a body born that deep rises out at about 0.3 m/s, 4 mm (DERIVED
-/// on an assumed bias form, unconfirmed in the fork), under what a player sees.
+/// on an assumed bias form, unconfirmed in the fork), under what a player sees. Refuses the first
+/// footed part that lacks a face for a joint of its chunk ([`Unfaced`]).
 pub(crate) fn footings(
     blocks: &[Block],
     structure: &Structure,
     site: Site,
-) -> (fracture::Ground, Hulls) {
+) -> Result<(fracture::Ground, Hulls), Unfaced> {
     let line = crate::avian_ext::narrow_phase::touching_distance();
     let incident = fracture::incident(blocks.len(), structure.joints.baked().iter());
     let (mut ground, mut hulls) = (fracture::Ground::default(), Hulls::default());
@@ -199,27 +237,35 @@ pub(crate) fn footings(
                     hulls.push(contact, occupied);
                     Footing::Footed(slot)
                 }
-                Err(Whole::NoPart | Whole::NoFoot) => Footing::Buried,
+                Err(Unfooted::NoPart | Unfooted::NoFoot) => Footing::Buried,
+                Err(Unfooted::Unfaced(k)) => {
+                    return Err(Unfaced {
+                        chunk: c,
+                        joint: incident[c][k],
+                    });
+                }
             }
         };
         ground.footing.push(footing);
     }
-    (ground, hulls)
+    Ok((ground, hulls))
 }
 
-/// Why the soil holds whole a chunk with corners under the ground and over it ([`footed`]).
-enum Whole {
+/// Why a chunk with corners under the ground and over it has no footed part ([`footed`]).
+enum Unfooted {
     /// No solid part stands over the ground: the part bounds no solid, or leaves none once its
-    /// joint faces and its cut stand back [`LOOSE_GAP_M`].
+    /// joint faces and its cut stand back [`LOOSE_GAP_M`]. The soil holds the chunk whole.
     NoPart,
-    /// Its cut spans no seam foot ([`seam_foot`]).
+    /// Its cut spans no seam foot ([`seam_foot`]). The soil holds the chunk whole.
     NoFoot,
+    /// Its part has no face for its joint `joints[k]` ([`Unfaced`]).
+    Unfaced(usize),
 }
 
 /// Chunk `c`'s part over the ground ([`Block::above`]), `block` its whole shape, `depths` its
 /// corners' depths under the ground ([`Site::depth`]), some under the ground `line` and some over
 /// it, `up` the ground's up and `joints` its baked joints: the part, its seam foot unless baked
-/// anchors hold it, and the part's contact and occupied hulls; or why the soil holds it whole.
+/// anchors hold it, and the part's contact and occupied hulls; or why it has none.
 fn footed(
     c: usize,
     block: &Block,
@@ -238,43 +284,40 @@ fn footed(
             avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::MassProperties3d,
         ),
     ),
-    Whole,
+    Unfooted,
 > {
-    let above = block.above(depths, line).ok_or(Whole::NoPart)?;
+    let above = block.above(depths, line).ok_or(Unfooted::NoPart)?;
     let (volume, centroid) = above.part.moments();
     let mut faces = above.on_cut;
-    for joint in joints {
+    for (k, joint) in joints.iter().enumerate() {
         let Some(f) = fracture::joint_face(&above.part, joint) else {
-            // A face of the block with a corner over the ground line is a face of its part
-            // (`Block::above`), so a joint on none lies covered: an anchor's, which holds as baked;
-            // one to buried matter, born parted under the cut and still touching
+            // A joint on no face of its part lies covered when its face of the whole block reaches
+            // no corner over the ground line: an anchor's, which holds as baked; one to buried
+            // matter, born parted under the cut and still touching
             // (`fracture::Structure::under_cut`); or one to another neighbour, which bears whole
             // as baked (design residual 5). One on no face of the whole block is an anchor bearing
-            // on the chunk's side: loading the kind refuses one between chunks (`joint_faces`).
+            // on the chunk's side, or a joint between chunks that `joint_faces` refuses at load.
             let over = fracture::joint_face(block, joint).is_some_and(|f| {
                 let (normal, offset) = block.planes[f];
                 (block.points.iter().zip(depths)).any(|(&p, &depth)| {
                     depth < -line && (normal.dot(p) - offset).abs() <= fracture::ON_PLANE
                 })
             });
-            assert!(
-                !over,
-                "chunk {c}'s joint at {} has a face corner over the ground line and no face on \
-                 its part",
-                joint.centroid
-            );
+            if over {
+                return Err(Unfooted::Unfaced(k));
+            }
             continue;
         };
         faces[f] = true;
     }
-    let contact = contact_collider(&above.part, &faces, centroid).ok_or(Whole::NoPart)?;
+    let contact = contact_collider(&above.part, &faces, centroid).ok_or(Unfooted::NoPart)?;
     // Baked anchors hold as baked, seated on the foundation plane: a stand-in for a seat at the
     // cut. The seat under the cut lengthens the lever, so the part gives earlier in overturning
     // (design residual 6).
     let foot = if joints.iter().any(|joint| joint.b == Side::Ground) {
         None
     } else {
-        Some(seam_foot(c, &above.cut, up, material.seam).ok_or(Whole::NoFoot)?)
+        Some(seam_foot(c, &above.cut, up, &material).ok_or(Unfooted::NoFoot)?)
     };
     let occupied = super::hulls::occupied(&above.part, centroid, material.density);
     let part = fracture::FootedPart {
@@ -290,16 +333,42 @@ fn footed(
     Ok((part, foot, contact, occupied))
 }
 
+/// The seam between two substances bearing alike every way, `a` and `b` theirs, each mode read on
+/// the side weaker in it, where a crack in that mode runs (DERIVED): its pull, bending and opening
+/// work from the side weaker in both pull and bending, which eq. 6.17 reads together, and its
+/// shear from the side of lesser cohesion. `None` where one side is weaker in pull and the other
+/// in bending, so the side it opens on rests on the load. A substance's seam has no fixing
+/// (`fracture::Unlaid::of`), so neither side's is lost.
+fn shared_seam(a: fracture::Seam, b: fracture::Seam) -> Option<fracture::Seam> {
+    let below =
+        |s: &fracture::Seam, t: &fracture::Seam| s.tensile <= t.tensile && s.bending <= t.bending;
+    let tension = if below(&a, &b) {
+        a
+    } else if below(&b, &a) {
+        b
+    } else {
+        return None;
+    };
+    let shear = if b.shear.cohesion < a.shear.cohesion {
+        b.shear
+    } else {
+        a.shear
+    };
+    Some(fracture::Seam { shear, ..tension })
+}
+
 /// Chunk `c`'s seam foot over `cut`, its part's cut, `up` the ground's up, and its bond patch: a
 /// seam ([`fracture::Structure::joints`]) over the cut's outline seen from above, its normal the
 /// outline's own (exact where the cut is a plane), its area and centroid the outline's
-/// ([`fracture::bondsolve::polygon`]). `None` when the cut spans no seam foot: seen from above its
-/// outline spans no area, or its area moments are degenerate.
+/// ([`fracture::bondsolve::polygon`]), holding as a seam inside `material` does
+/// ([`Material::seam_bond`]). `None` when
+/// the cut spans no seam foot: seen from above its outline spans no area, or its area moments are
+/// degenerate.
 fn seam_foot(
     c: usize,
     cut: &[Vec3],
     up: Vec3,
-    seam: Seam,
+    material: &Material,
 ) -> Option<(Joint, fracture::bondsolve::Patch)> {
     let (u, v) = fracture::plane_axes(up);
     let outline = fracture::convex_hull(&mut cut.to_vec(), |p| (p.dot(u), p.dot(v)));
@@ -322,7 +391,7 @@ fn seam_foot(
         area: area as f32,
         centroid: centroid.as_vec3(),
         normal,
-        bond: Bond::Bonded(seam),
+        bond: material.seam_bond(false),
     };
     Some((joint, patch))
 }
@@ -359,7 +428,7 @@ impl Layout {
     /// the wire's 16-bit numbers.
     pub(crate) fn of(
         asset: &ConstructionAsset,
-        law_materials: &[Option<Material>],
+        law_materials: &[Option<fracture::Unlaid>],
         attachments: &Attachments,
     ) -> Result<Self, String> {
         for (k, kind) in asset.attachments.iter().enumerate() {
@@ -396,7 +465,7 @@ impl Layout {
         let mut joints = Vec::new();
         for joint in &asset.joints {
             let attached = match joint.bond {
-                schema::Bond::Seam => None,
+                schema::Bond::Seam | schema::Bond::Section => None,
                 schema::Bond::Attached(k) => Some(
                     attachments
                         .bond(&asset.attachments[usize::from(k)])
@@ -406,8 +475,36 @@ impl Layout {
             if let (Some(a), Some(b)) = (law_of[joint.a as usize], law_of[joint.b as usize]) {
                 let bond = match attached {
                     Some(bond) => bond,
-                    // An intrinsic joint takes its component material's seam.
-                    None => Bond::Bonded(materials[a].seam),
+                    // An intrinsic joint holds as a seam inside its chunks' material; between
+                    // two substances bearing alike every way, as one inside a substance of their
+                    // shared seam (`shared_seam`).
+                    None => {
+                        let (on_a, on_b) = (materials[a], materials[b]);
+                        let within = match (on_a.grain, on_b.grain) {
+                            _ if on_a == on_b => on_a,
+                            (fracture::Grain::None, fracture::Grain::None) => Material {
+                                seam: shared_seam(on_a.seam, on_b.seam).ok_or_else(|| {
+                                    format!(
+                                        "joint ({}, {}) is a seam between two substances, one \
+                                         weaker in pull and the other in bending, so the side it \
+                                         opens on rests on its load; join their elements by an \
+                                         attachment, or make them one substance",
+                                        joint.a, joint.b
+                                    )
+                                })?,
+                                ..on_a
+                            },
+                            _ => {
+                                return Err(format!(
+                                    "joint ({}, {}) is a seam between a grained chunk and one \
+                                     laid otherwise: the grain seam law reads one grain; join \
+                                     their elements by an attachment, or lay them alike",
+                                    joint.a, joint.b
+                                ));
+                            }
+                        };
+                        within.seam_bond(joint.bond == schema::Bond::Section)
+                    }
                 };
                 joints.push(Joint {
                     a,
@@ -463,11 +560,26 @@ impl Layout {
             .map(|(j, joint)| {
                 let a = blocks[joint.a].face_on(joint.centroid, joint.normal);
                 let face = match joint.b {
-                    Side::Chunk(b) => fracture::clip_polygon(
-                        &a,
-                        &blocks[b].face_on(joint.centroid, joint.normal),
-                        joint.normal,
-                    ),
+                    Side::Chunk(b) => {
+                        // The joint law reads each side's lever toward its own chunk
+                        // (`fracture::bondsolve::joint_edge`).
+                        let side = |c: usize| {
+                            let centroid = asset.chunks[chunks[c] as usize].centroid;
+                            (Vec3::from_array(centroid) - joint.centroid).dot(joint.normal)
+                        };
+                        if side(joint.a) * side(b) >= 0.0 {
+                            return Err(format!(
+                                "joints[{j}]: chunks {} and {} lie on one side of their shared \
+                                 face; a joint parts two chunks that tile their element",
+                                chunks[joint.a], chunks[b]
+                            ));
+                        }
+                        fracture::clip_polygon(
+                            &a,
+                            &blocks[b].face_on(joint.centroid, joint.normal),
+                            joint.normal,
+                        )
+                    }
                     Side::Ground => a,
                 };
                 fracture::bondsolve::Patch::face(joint, &face)
@@ -832,7 +944,7 @@ impl Live {
     /// `kind` on level ground at its frame's grade.
     #[cfg(test)]
     fn new(kind: &ConstructionKind) -> Self {
-        Self::sited(kind, Site::Level)
+        Self::sited(kind, Site::Level).expect(LEVEL_FOOTS)
     }
 
     /// A fixture's way from standing matter to a group's state ([`Self::group`]): `group` freed as
@@ -855,21 +967,22 @@ impl Live {
 
     /// `kind` standing on `site` ([`footings`]). A site on the ground the kind's structure stands
     /// on shares that structure and its equilibrium; any other shares its rows and holds its own
-    /// ground and equilibrium. Every site holds its own parts' hulls.
-    fn sited(kind: &ConstructionKind, site: Site) -> Self {
-        let (ground, parts) = footings(&kind.layout.blocks, &kind.structure, site);
+    /// ground and equilibrium. Every site holds its own parts' hulls. Refuses what [`footings`]
+    /// refuses.
+    fn sited(kind: &ConstructionKind, site: Site) -> Result<Self, Unfaced> {
+        let (ground, parts) = footings(&kind.layout.blocks, &kind.structure, site)?;
         let structure = kind.structure.sited(ground);
         let (parts, elements) = (Arc::new(parts), kind.layout.elements.len());
         if structure.same_ground(&kind.structure) {
             let mut live = Self::from_shared(kind.structure.clone(), parts, elements);
             live.assessment = Assessed::new(kind.equilibrium.clone());
-            return live;
+            return Ok(live);
         }
         let structure = Arc::new(structure);
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
         let mut live = Self::from_shared(structure, parts, elements);
         live.assessment = Assessed::new(equilibrium);
-        live
+        Ok(live)
     }
 
     /// Complete live state built synchronously from a structure with no footed chunk and its
@@ -1089,17 +1202,22 @@ impl Breakage {
     /// On level ground at the frame's grade.
     #[cfg(test)]
     pub(crate) fn new(kind: Arc<ConstructionKind>, construction: u16) -> Self {
-        Self::sited(kind, construction, Site::Level)
+        Self::sited(kind, construction, Site::Level).expect(LEVEL_FOOTS)
     }
 
-    pub(crate) fn sited(kind: Arc<ConstructionKind>, construction: u16, site: Site) -> Self {
-        let live = Live::sited(&kind, site);
-        Self {
+    /// Refuses what [`footings`] refuses.
+    pub(crate) fn sited(
+        kind: Arc<ConstructionKind>,
+        construction: u16,
+        site: Site,
+    ) -> Result<Self, Unfaced> {
+        let live = Live::sited(&kind, site)?;
+        Ok(Self {
             kind,
             construction,
             live,
             origin: Vec3::ZERO,
-        }
+        })
     }
 
     /// The construction frame's world pose, from the body's pose and its data-space origin.
@@ -2553,9 +2671,10 @@ pub(crate) fn run_laws(
     }
 }
 
-/// Partition source loads once by departing ownership. One failed joint's work is shared
-/// between its departing sides, or assigned whole to its only departing side. No source is
-/// copied onto unrelated groups, and no opening is charged twice.
+/// Partition source loads once by departing ownership. One failed joint's work, where this tick's
+/// impulses pay it ([`fracture::Failure::paid`]), is shared between its departing sides, or
+/// assigned whole to its only departing side. No source is copied onto unrelated groups, and no
+/// opening is charged twice.
 fn departure_loads(
     structure: &Structure,
     groups: Vec<ChunkGroup>,
@@ -2574,7 +2693,7 @@ fn departure_loads(
             sources[g].push(load);
         }
     }
-    for failure in failures {
+    for failure in failures.iter().filter(|failure| failure.paid) {
         let joint = &structure.joints[failure.joint];
         let a = owner.get(&joint.a).copied();
         let b = match joint.b {

@@ -20,11 +20,11 @@
 //!   each element names its own ([`Element::component`]).
 //! - A [`Joint`] is a contact face between two chunks: its area, centroid and the normal from the
 //!   first chunk into the second (NVIDIA Blast's bond), and what holds it ([`Bond`]): inside one
-//!   component its own seam; between two, the attachment kind the construction's construction names
-//!   for that pair (mortared, nailed, resting), from the shared list
-//!   ([`super::attachments`]), which holds every joint strength. An [`Anchor`] is a chunk face on
-//!   the foundation plane (Blast's world bond), held by the attachment it names. Its component
-//!   owns one anchored footprint.
+//!   component its own seam, a section where it cuts a member across its grain; between two, the
+//!   attachment kind the construction names for that pair (mortared, nailed, resting), from the
+//!   shared list ([`super::attachments`]), which holds every joint strength. An [`Anchor`] is a
+//!   chunk face on the foundation plane (Blast's world bond), held by the attachment it names. Its
+//!   component owns one anchored footprint.
 //!
 //! The simulation reads chunks and joints only; it never reads how the bake chose the cuts.
 //!
@@ -39,7 +39,7 @@ use bevy::math::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// The format revision this build reads and writes ([`Revision`]).
-pub const FORMAT: u32 = 9;
+pub const FORMAT: u32 = 10;
 
 /// How far a vertex, a centroid or a plane may sit from where the contract places it, metres:
 /// the f32 rounding of a construction-sized coordinate, many times over, and far below any modelled
@@ -206,6 +206,9 @@ pub struct Joint {
 pub enum Bond {
     /// Inside one component: the component's own seam, its chunks' material's.
     Seam,
+    /// Inside one element laid along a grain, a cut square to it: a section of the member, its
+    /// seam as [`Self::Seam`]'s. The bake writes one where it cuts a member into lengths.
+    Section,
     /// Between two components, held as the attachment kind [`ConstructionAsset::attachments`]`[_]`
     /// holds (a wall's corner mortared, a roof plane nailed to its plate, a roof plane resting on
     /// a gable's rake).
@@ -359,9 +362,20 @@ impl ConstructionAsset {
                 self.elements[usize::from(element)].component
             };
             let inside = component(joint.a) == component(joint.b);
+            let element = |c: u32| self.chunks[c as usize].element;
             match joint.bond {
                 Bond::Seam if !inside => {
                     return Err(format!("joint {pair:?} is a seam between two components"));
+                }
+                Bond::Section
+                    if element(joint.a) != element(joint.b)
+                        || self.elements[usize::from(element(joint.a))].surface_frame
+                            == SurfaceFrame::Upright =>
+                {
+                    return Err(format!(
+                        "joint {pair:?} is a section, and its chunks lie in no one element laid \
+                         along a grain"
+                    ));
                 }
                 Bond::Attached(_) if inside => {
                     return Err(format!("joint {pair:?} is a bond inside one component"));

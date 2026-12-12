@@ -24,8 +24,8 @@ use bevy::math::{DMat3, DVec3, Vec3};
 use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
 use std::collections::BTreeMap;
 
-use super::bondsolve::{Edge, Node, Wrench, accelerating_frame, joint_edge};
-use super::{Cause, ChunkGroup, Failure, Load, Side, State, Structure};
+use super::bondsolve::{Crack, Edge, Node, Readings, Wrench, accelerating_frame, joint_edge};
+use super::{ChunkGroup, ContactCause, Failure, Load, Side, State, Structure};
 
 mod kernel;
 pub(crate) use kernel::Kernel;
@@ -1306,13 +1306,7 @@ impl Assessment {
                         state.cracked[j] = true;
                         state.separated[j] = true;
                         self.slipping.remove(&j);
-                        lost.push(Failure {
-                            joint: j,
-                            cause: Cause::Slide,
-                            demand: 0.0,
-                            capacity: 0.0,
-                            work: 0.0,
-                        });
+                        lost.push(Failure::contact(j, ContactCause::Slide));
                     }
                     self.graph.refresh_contacts(state, &self.slipping);
                 }
@@ -1730,23 +1724,24 @@ impl Assessment {
                 .collect();
             if self.face(interface, &all, field).compression < -IDLE * self.scale.0 {
                 separated.extend(all.iter().map(|&e| self.graph.joints[e]));
-                failures.extend(interface.push.iter().map(|&e| Failure {
-                    joint: self.graph.joints[e],
-                    cause: Cause::LiftForce,
-                    demand: 0.0,
-                    capacity: 0.0,
-                    work: 0.0,
-                }));
+                failures.extend(
+                    (interface.push.iter())
+                        .map(|&e| Failure::contact(self.graph.joints[e], ContactCause::LiftForce)),
+                );
             }
             failures.extend(cracks);
         }
         (failures, separated)
     }
-    /// The interface's bonded joints crack together once one reaches its strength: a sustained
-    /// field (gravity and presses) over its tensile strength or its cohesion plus friction on its
-    /// compression; or the total field over either strength while the pulse adds at least the
-    /// whole interface's opening or sliding work, `Σ G A`. A force-controlled driver pays its own
-    /// separation work. Returns the cracks and the field that decided them.
+    /// The interface's bonded joints crack together once one fails, every plane its seam is read
+    /// on ([`super::Joint::planes`]) over its strength: in a sustained field (gravity and presses),
+    /// over its tensile strength or its cohesion plus friction on its compression; or in the total
+    /// field, while the pulse adds in each mode at least the work of every plane cracking by it,
+    /// `Σ G A`. A plane cracks by the interface's mode, the first a failed joint's planes are over
+    /// in (ASSUMED: the interface opens or slides as one), save a grained seam's shadow, which
+    /// cracks by the first mode its own traction is over in ([`super::Grained`]). A
+    /// force-controlled driver pays its own separation work. Returns the cracks and the field that
+    /// decided them.
     fn bonded_verdict<'a>(
         &self,
         structure: &Structure,
@@ -1757,50 +1752,55 @@ impl Assessment {
         let nodes = &self.graph.nodes;
         struct Row {
             joint: usize,
-            sustained: [(f64, f64); 2],
-            pulse: [(f64, f64); 2],
-            work: [f64; 2],
+            sustained: Readings,
+            pulse: Readings,
         }
         let mut rows = Vec::new();
-        let (mut added, mut cost) = ([0.0; 2], [0.0; 2]);
+        let mut added = [0.0; 2];
         for &e in &interface.bonded {
             let edge = &self.graph.edges[e];
             let joint = &structure.joints[self.graph.joints[e]];
-            let seam = joint.seam().expect("a bonded edge holds by a seam");
-            let strength = super::bondsolve::JointStrength::of(structure, joint, false);
-            let read = |field: &[Wrench]| {
-                let carried = edge.resultant(nodes, field);
-                let (tension, shear) = edge.stress(carried, edge.normal);
-                let compression = (-carried.linear.dot(edge.normal) / edge.area).max(0.0);
-                let [tensile, sliding] = strength.limits(compression);
-                [(tension, tensile), (shear, sliding)]
-            };
+            let read =
+                |field: &[Wrench]| edge.readings(structure, joint, edge.resultant(nodes, field));
             let (opening, sliding) = edge.energy(nodes, total);
             let (held_opening, held_sliding) = edge.energy(nodes, steady);
             added[0] += opening - held_opening;
             added[1] += sliding - held_sliding;
-            let work = [
-                edge.area * f64::from(seam.fracture_energy),
-                edge.area * f64::from(seam.shear.energy),
-            ];
-            cost[0] += work[0];
-            cost[1] += work[1];
             rows.push(Row {
                 joint: self.graph.joints[e],
                 sustained: read(steady),
                 pulse: read(total),
-                work,
             });
         }
-        let over = |reading: &[(f64, f64); 2], mode: usize| reading[mode].0 > reading[mode].1;
+        // A joint fails when every plane is over, and fails in each mode some plane is over in.
+        let fails_in = |readings: &Readings, mode: usize| {
+            readings.iter().all(|r| r.over().is_some()) && readings.iter().any(|r| r.over_in(mode))
+        };
+        // Each plane's crack mode: the interface's `mode`, or a shadow's first that it is over in.
+        let modes = |readings: &Readings, mode: usize| -> smallvec::SmallVec<[usize; 2]> {
+            (readings.iter())
+                .map(|r| match readings.len() {
+                    1 => mode,
+                    _ => r.over().unwrap_or(mode),
+                })
+                .collect()
+        };
+        let paid_for = |mode: usize| {
+            let (mut cracked, mut cost) = ([false; 2], [0.0; 2]);
+            for r in &rows {
+                for (reading, m) in r.pulse.iter().zip(modes(&r.pulse, mode)) {
+                    cracked[m] = true;
+                    cost[m] += reading.work[m];
+                }
+            }
+            (0..2).all(|m| !cracked[m] || added[m] >= cost[m])
+        };
         let verdict = (0..2)
-            .find(|&mode| rows.iter().any(|r| over(&r.sustained, mode)))
+            .find(|&mode| rows.iter().any(|r| fails_in(&r.sustained, mode)))
             .map(|mode| (mode, false))
             .or_else(|| {
                 (0..2)
-                    .find(|&mode| {
-                        rows.iter().any(|r| over(&r.pulse, mode)) && added[mode] >= cost[mode]
-                    })
+                    .find(|&mode| rows.iter().any(|r| fails_in(&r.pulse, mode)) && paid_for(mode))
                     .map(|mode| (mode, true))
             });
         let Some((mode, paid)) = verdict else {
@@ -1809,14 +1809,9 @@ impl Assessment {
         let cracks = rows
             .iter()
             .map(|r| {
-                let reading = if paid { r.pulse } else { r.sustained };
-                Failure {
-                    joint: r.joint,
-                    cause: [Cause::Tension, Cause::Shear][mode],
-                    demand: reading[mode].0 as f32,
-                    capacity: reading[mode].1 as f32,
-                    work: if paid { r.work[mode] as f32 } else { 0.0 },
-                }
+                let readings = if paid { &r.pulse } else { &r.sustained };
+                let crack = Crack::of(readings.iter().zip(modes(readings, mode)));
+                Failure::crack(r.joint, crack, paid)
             })
             .collect();
         (cracks, if paid { total } else { steady })
@@ -1912,26 +1907,22 @@ impl Assessment {
         let (idle, idle_moment) = (IDLE * self.scale.0, IDLE * self.scale.1);
         let sign = |e: usize| if edges[e].a == interface.a { 1.0 } else { -1.0 };
         let (cause, offset) = if face.compression < -idle {
-            (Some(Cause::LiftForce), DVec3::ZERO)
+            (Some(ContactCause::LiftForce), DVec3::ZERO)
         } else if face.compression <= idle {
             // No compression holds it: a bending moment it carries tips it.
-            let cause = (face.bend.length() > idle_moment).then_some(Cause::Tip);
+            let cause = (face.bend.length() > idle_moment).then_some(ContactCause::Tip);
             (cause, DVec3::ZERO)
         } else {
             // DERIVED: a normal force N at offset r about the centre has the in-plane moment
             // r × (−N n), so r = (M⊥ × n) / N.
             let offset = face.bend.cross(face.normal) / face.compression;
-            let cause = (!inside(&face.corners, face.normal, offset)).then_some(Cause::Tip);
+            let cause = (!inside(&face.corners, face.normal, offset)).then_some(ContactCause::Tip);
             (cause, offset)
         };
         if let Some(cause) = cause {
-            contact.opened.extend(joints.iter().map(|&e| Failure {
-                joint: self.graph.joints[e],
-                cause,
-                demand: 0.0,
-                capacity: 0.0,
-                work: 0.0,
-            }));
+            contact
+                .opened
+                .extend((joints.iter()).map(|&e| Failure::contact(self.graph.joints[e], cause)));
             return;
         }
         let under_way = joints.iter().find_map(|&e| {
