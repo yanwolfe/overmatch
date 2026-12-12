@@ -19,7 +19,8 @@ struct Owner {
 
 impl Owner {
     fn wall(size: Vec3, cells: [usize; 3]) -> Self {
-        Self::of(wall_construction(size, cells, "Brick"))
+        let upright = crate::construction::schema::SurfaceFrame::Upright;
+        Self::of(wall_construction(size, cells, "Brick", upright))
     }
 
     fn of(kind: Arc<ConstructionKind>) -> Self {
@@ -330,7 +331,8 @@ fn a_footed_cell_gives_at_its_foot() {
     use crate::construction::fracture::Footing;
     let (kind, grid, pose) = crate::construction::tests::footed_wall();
     let site = Site::Terrain(&grid, pose);
-    let (ground, _) = footings(&kind.layout.blocks, &kind.structure, site);
+    let (ground, _) = footings(&kind.layout.blocks, &kind.structure, site)
+        .expect(crate::construction::breakage::FIXTURE_FOOTS);
     let (clear, footed) = (&*kind.structure, &kind.structure.sited(ground));
     let between_footed = |c: usize| {
         (footed.faces(c))

@@ -14,14 +14,7 @@ fn g() -> f64 {
 }
 
 fn brick() -> Material {
-    Material::of(
-        crate::substances::SubstanceRegistry::shipped_static(),
-        "Brick",
-    )
-    .expect("the shipped registry holds Brick")
-    .expect("Brick states a seam strength")
-    .laid(crate::construction::schema::SurfaceFrame::Upright)
-    .expect("Brick bears alike every way")
+    Material::shipped("Brick", crate::construction::schema::SurfaceFrame::Upright)
 }
 
 /// Fixture seam: tensile strength `tensile` Pa, pulled and bent alike, cohesion `cohesion` Pa,
@@ -274,14 +267,7 @@ fn a_chain_of_chunks_bends_as_its_member() {
     use crate::construction::schema::SurfaceFrame;
     // Fixture member: five 0.8 m lengths of a 0.005 m² section.
     let (n, s, area, tip) = (5_usize, 0.8_f32, 0.005_f32, 1000.0_f64);
-    let wood = Material::of(
-        crate::substances::SubstanceRegistry::shipped_static(),
-        "Wood",
-    )
-    .expect("the shipped registry holds Wood")
-    .expect("Wood states a seam")
-    .laid(SurfaceFrame::Grain([1.0, 0.0, 0.0]))
-    .expect("Wood bears by its grain");
+    let wood = Material::shipped("Wood", SurfaceFrame::Grain([1.0, 0.0, 0.0]));
     let Grain::Laid { along, .. } = wood.grain else {
         panic!("a laid grained material holds its grain");
     };
@@ -894,7 +880,8 @@ fn friction_in_the_system_settles_where_a_fixed_point_cycles() {
     let failures = tick(&structure, &mut state, &mut assessment, &[]);
     assert!(failures.is_empty(), "{failures:?}");
     assert!(assessment.slipping.contains_key(&0), "the rest slips");
-    let (pressing, _) = oblique_slipped(fixing, 0.5);
+    let mu = bondsolve::pair_friction(&structure, &structure.joints[0]);
+    let (pressing, _) = oblique_slipped(fixing, mu);
     let graph = &assessment.graph;
     let n = graph.parts.len();
     let e = graph
@@ -907,7 +894,7 @@ fn friction_in_the_system_settles_where_a_fixed_point_cycles() {
     close(-rest.linear.dot(normal) / weight, pressing, "N / W");
     close(
         (rest.linear - normal * rest.linear.dot(normal)).length() / weight,
-        0.5 * pressing,
+        mu * pressing,
         "μN / W",
     );
     let (failures, solves) =
@@ -923,23 +910,28 @@ fn friction_in_the_system_settles_where_a_fixed_point_cycles() {
 
 /// STRENGTH IS JUDGED ON THE SETTLED CONTACT FIELD ONLY. The reviewer's fixture with fixing
 /// stiffness k [[1, 2], [2, 5]]: DERIVED, the settled fixing carries a shear of ≈ 0.101 W / A
-/// (from [`oblique_slipped`]), while a first slipped iterate of a fixed point reads ≈ 0.146 W / A.
-/// A cohesion above the settled demand, that shear less the pair's friction on the settled
-/// compression ([`bondsolve::pair_friction`]), holds; one below it cracks.
+/// (from [`oblique_slipped`] at the rest's friction), while a first slipped iterate of a fixed
+/// point reads ≈ 0.146 W / A. A cohesion above the settled demand, that shear less the pair's
+/// friction on the settled compression ([`bondsolve::pair_friction`]), holds; one below it cracks.
 #[test]
 fn a_fixing_cracks_only_past_its_settled_demand() {
     let fixing = [[1.0, 2.0], [2.0, 5.0]];
-    let (_, force) = oblique_slipped(fixing, 0.5);
     let (probe, area) = oblique(fixing, |_, _| 1e12);
+    let rest = bondsolve::pair_friction(&probe, &probe.joints[0]);
+    let (_, force) = oblique_slipped(fixing, rest);
     let normal = probe.joints[1].normal.as_dvec3();
     let shear = (force - normal * force.dot(normal)).length();
     assert!(
         (shear - 0.101).abs() < 1e-3,
         "DERIVED settled shear {shear} W / A"
     );
-    // The fixing's normal faces the block, so a force along it presses the block off the post.
-    let friction = bondsolve::pair_friction(&probe, &probe.joints[1]);
-    let demand = shear - friction * force.dot(normal).max(0.0);
+    // The carried force pulls the fixing open along its normal and presses it shut against it.
+    let compression = (-force.dot(normal)).max(0.0);
+    let demand = shear - bondsolve::pair_friction(&probe, &probe.joints[1]) * compression;
+    assert!(
+        demand > 0.0,
+        "premise: the settled shear outruns the fixing's friction ({demand} W / A)"
+    );
     for (factor, cracks) in [(1.15, false), (0.9, true)] {
         let (structure, _) = oblique(fixing, |weight, area| {
             (factor * demand * weight / f64::from(area)) as f32
@@ -953,6 +945,38 @@ fn a_fixing_cracks_only_past_its_settled_demand() {
                 .any(|f| f.joint == 1 && f.cause == Cause::Shear),
             cracks,
             "cohesion {factor} × the settled demand ({area} m²): {failures:?}"
+        );
+    }
+}
+
+/// A SEAM OPENS WHERE ITS PULL'S SHARE OF ITS PULL STRENGTH AND ITS BENDING'S SHARE OF ITS BENDING
+/// STRENGTH SUM TO ONE (EN 1995-1-1 eq. 6.17), a compression closing the rim fibre's bending
+/// tension: anywhere on that line [`bondsolve::Traction::tension`] reads the pull strength. The
+/// part verdict and the kernel read every seam's opening by it. Mutant: the bending share dropped,
+/// so a seam bent to its bending strength reads a pull of that strength. Fixture strengths, the
+/// bending strength twice the pull's.
+#[test]
+fn a_seam_opens_where_its_pull_and_bending_shares_sum_to_one() {
+    let seam = Seam {
+        bending: 2.0e6,
+        ..seam(1.0e6, 0.0)
+    };
+    let (f_t, f_m) = (f64::from(seam.tensile), f64::from(seam.bending));
+    for (pull, bending) in [
+        (f_t, 0.0),
+        (0.0, f_m),
+        (0.25 * f_t, 0.75 * f_m),
+        (-0.5 * f_m, 1.5 * f_m),
+    ] {
+        let tension = bondsolve::Traction {
+            pull,
+            bending,
+            shear: 0.0,
+        }
+        .tension(&seam);
+        assert!(
+            (tension / f_t - 1.0).abs() < 1e-12,
+            "pull {pull} Pa, bending {bending} Pa: {tension} Pa"
         );
     }
 }

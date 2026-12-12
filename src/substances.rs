@@ -190,8 +190,7 @@ pub struct BulkFacts {
 }
 
 /// A grain's facts along it, stated whole (checked at parse): each finite and positive, beside a
-/// blast block and a seam that state the values across it, each above its value across. A seam at
-/// an angle to the grain reads between the two (`construction::fracture::Material::seam_toward`).
+/// blast block and a seam that state the values across it, each above its value across.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AlongGrain {
     /// Young's modulus along its grain, Pa: what a joint whose normal runs along the grain reads

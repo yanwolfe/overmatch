@@ -40,7 +40,6 @@ struct Bond {
     strength: [JointStrength; 2],
     /// A seam's fracture and shear energies, J/m²; none for a rest.
     energy: Option<[f64; 2]>,
-    section: bool,
 }
 
 /// Joint `j` of `structure` as its side `c` meets it.
@@ -62,16 +61,7 @@ fn bond(structure: &Structure, j: usize) -> Bond {
         friction: pair_friction(structure, joint),
         strength: [false, true].map(|cracked| JointStrength::of(structure, joint, cracked)),
         energy: (joint.seam()).map(|seam| [seam.fracture_energy, seam.shear.energy].map(f64::from)),
-        section: section(structure, j),
     }
-}
-
-/// Whether joint `j` of `structure` is a section, as the bake records one
-/// ([`super::Bond::Section`]). Bending parts a section long before a plug could slide off it, so
-/// the block law moves a member's run whole ([`Standing::joins`]), and the kernel, which bends it
-/// (`parts::Kernel::hold`), is a section's only asker.
-fn section(structure: &Structure, j: usize) -> bool {
-    matches!(structure.joints[j].bond, super::Bond::Section(_))
 }
 
 /// A structure with its joints' facts, which only [`Built::new`] and [`Built::sited`] derive: the
@@ -141,9 +131,12 @@ impl Built {
         (self.first[c]..).zip(baked).chain(foot)
     }
 
-    /// Whether joint `j` is a section ([`section`]).
+    /// Whether joint `j` is a section, as the bake records one ([`super::Bond::Section`]). Bending
+    /// parts a section long before a plug could slide off it, so the block law moves a member's
+    /// run whole ([`Standing::joins`]), and the kernel, which bends it (`parts::Kernel::hold`), is
+    /// a section's only asker.
     pub(crate) fn section(&self, j: usize) -> bool {
-        self.bonds[j].section
+        matches!(self.structure.joints[j].bond, super::Bond::Section(_))
     }
 
     /// The number the record gives law joint `j` (`breakage::RecordJoint`).

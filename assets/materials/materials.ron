@@ -464,7 +464,8 @@
                     specimen-size effect. Grain-resolved timber remains collision lane 8"))),
                 along_grain_youngs_modulus: Some((11.2e9, Measured("graded timber along the grain:
                     mean modulus of elasticity in edgewise bending of the same Norway spruce
-                    population as this row's tensile, 11,200 MPa (CoV 0.21, n 2,776), the local
+                    population as this row's along_grain_bending_strength, 11,200 MPa (CoV 0.21, n
+                    2,776), the local
                     modulus where only it was measured, else 1.3 x the global less 2,690, tested to
                     EN 408 and adjusted to EN 384's 12 % moisture; Ranta-Maunus, Denzler and
                     Stapel, VTT Working Papers 179 (2011), Table 5, row 'All above',
@@ -606,10 +607,11 @@
             friction: Some((0.5, Unknown("ASSUMED, no source read: the Wood row's one-side value"))),
             facts: None,
             bulk: Some((
-                density: (900.0, Measured("ASSUMED species transfer of the MEASURED
-                transcription in the fgr species parameters, row BI (birch, not specifically Betula
-                pendula), stem_density 900 kg/m3, green wood density (same source as norway_spruce
-                above; the same table states BI mor 6.3e7 Pa)")),
+                density: (900.0, Unknown("ASSUMED species transfer, no silver birch value read:
+                the MEASURED transcription in the fgr species parameters, row BI (birch, not
+                specifically Betula pendula), stem_density 900 kg/m3, green wood density (same
+                source as norway_spruce above; the same table states BI mor 6.3e7 Pa). Settled by a
+                green silver birch measurement of this quantity")),
                 tensile: Some((2.4e6, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce tension perpendicular to grain at 12 % moisture, 2,400 kPa, Wood Handbook FPL-GTR-282 Table 5-3a). Settled by a green silver birch measurement of this quantity"))),
                 fracture_energy: Some((327.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (red spruce's across-grain opening work, K_IC² / E_T, Wood Handbook FPL-GTR-282 Tables 5-10 and 5-1). Settled by a green silver birch measurement of this quantity"))),
                 blast: Some((
@@ -624,11 +626,11 @@
                 shear_fracture_energy: Some((740.0, Unknown("ASSUMED dry-spruce analogue: the Wood row's value and source carried, no green-wood value read (clear Norway spruce RL mode II, Fruehmann et al. ICF10 2001). Settled by a green silver birch measurement of this quantity"))),
                 along_grain_youngs_modulus: Some((8.91e9, Unknown("ASSUMED related-species value: paper birch's (Betula papyrifera) green modulus of elasticity, 8,100 MPa in centre-loaded static bending, raised 10 % for its shear deflection as the table's note c directs: 8,910 MPa (DERIVED) (USDA FPL Wood Handbook FPL-GTR-190, 2010, Chapter 5 Table 5-3a, read in the Internet Archive's copy); no silver birch value read. Settled by a green silver birch measurement of this quantity"))),
                 along_grain_tensile_strength: Some((63.0e6, Unknown("ASSUMED: no green pull along the grain read; this row's modulus of rupture carried, so a trunk's section bears pull and bending at one strength. Settled by a green silver birch measurement of tension parallel to grain"))),
-                along_grain_bending_strength: Some((63.0e6, Measured("ASSUMED species transfer of the MEASURED
-                transcription in Merlin et al. (2025), Table 2: default birch MOR 63 MPa, the
-                green-wood ForestGALES parameter. Table says birch, not specifically Betula pendula;
-                treating it as silver birch is an analogue. Same source and MOR unit correction as
-                norway_spruce above."))),
+                along_grain_bending_strength: Some((63.0e6, Unknown("ASSUMED species transfer, no
+                silver birch value read: the MEASURED transcription in Merlin et al. (2025), Table
+                2, default birch MOR 63 MPa, the green-wood ForestGALES parameter, for birch and not
+                specifically Betula pendula. Same source and MOR unit correction as norway_spruce
+                above. Settled by a green silver birch measurement of its modulus of rupture"))),
                 along_grain_fracture_energy: Some((22340.0, Unknown("ASSUMED saturated clear-softwood
                 analogue for hardwood, not measured silver birch: Murray, FHWA-HRT-04-097 (2007),
                 section 1.7.3, Table 10, saturated parallel mode I 2.234 MPa cm = 22340 J/m2

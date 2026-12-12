@@ -1140,8 +1140,9 @@ fn anchors_name_the_authored_foundation_attachment() {
     assert!(house.check().unwrap_err().contains("foundation_attachment"));
 }
 
-/// Every joint holds by the construction's declared join between components, or by its own seam
-/// inside one component: a section where it lies inside one element square to its grain, to the
+/// Every joint holds by the bake's rule: a section between two lengths of one piece cut in lengths
+/// ([`Pattern::Lengths`]), a seam between any other two chunks of one component, and the
+/// construction's declared join between components. Each section lies square to its grain, to the
 /// writer's millionth. The runtime's fracture law relies on this distinction.
 fn assert_bond_kinds(construction: &Construction, asset: &ConstructionAsset) {
     use overmatch::construction::schema::SurfaceFrame;
@@ -1150,13 +1151,18 @@ fn assert_bond_kinds(construction: &Construction, asset: &ConstructionAsset) {
     for joint in &asset.joints {
         let (ea, eb) = (element(joint.a), element(joint.b));
         let (a, b) = (&asset.elements[ea], &asset.elements[eb]);
-        let normal = DVec3::from(joint.normal.map(f64::from));
-        let section = ea == eb
-            && matches!(a.surface_frame, SurfaceFrame::Grain(axis)
-                if normal.dot(DVec3::from(axis.map(f64::from))).abs() > 1.0 - 1e-6);
-        if a.component == b.component {
-            let own = if section { Bond::Section } else { Bond::Seam };
-            assert_eq!(joint.bond, own, "{id}: {joint:?}");
+        if ea == eb && matches!(construction.pieces[ea].pattern, Pattern::Lengths(_)) {
+            assert_eq!(joint.bond, Bond::Section, "{id}: {joint:?}");
+            let SurfaceFrame::Grain(axis) = a.surface_frame else {
+                panic!("{id}: {joint:?} lies in a piece cut in lengths that has no grain")
+            };
+            let [normal, axis] = [joint.normal, axis].map(|v| DVec3::from(v.map(f64::from)));
+            assert!(
+                normal.dot(axis.normalize()).abs() > 1.0 - 1e-6,
+                "{id}: section {joint:?} lies oblique to its grain"
+            );
+        } else if a.component == b.component {
+            assert_eq!(joint.bond, Bond::Seam, "{id}: {joint:?}");
         } else {
             let declared = construction
                 .joins

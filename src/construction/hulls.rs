@@ -123,14 +123,8 @@ mod tests {
     /// Fixture: a row of unit-section brick slabs along x, `widths` m thick, each joined to the
     /// next on their shared face; `off_face` moves the joint after slab `a` to `at`.
     fn slab_row(widths: &[f32], off_face: Option<(usize, Vec3)>) -> (Vec<Block>, Structure) {
-        let material = Material::of(
-            crate::substances::SubstanceRegistry::shipped_static(),
-            "Brick",
-        )
-        .unwrap()
-        .unwrap()
-        .laid(crate::construction::schema::SurfaceFrame::Upright)
-        .unwrap();
+        let material =
+            Material::shipped("Brick", crate::construction::schema::SurfaceFrame::Upright);
         let (mut blocks, mut chunks, mut joints, mut x) = (Vec::new(), Vec::new(), Vec::new(), 0.0);
         for (c, &width) in widths.iter().enumerate() {
             let points = [x, x + width]

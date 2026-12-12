@@ -178,7 +178,7 @@ impl ConstructionKind {
 
     /// The law state of `layout`, `asset`'s: its structure as baked, the structure every level
     /// site shares ([`breakage::on_level`]) and the equilibrium its weight finds there. Refuses a
-    /// chunk no ground joint holds through its joints.
+    /// chunk no ground joint holds through its joints, and what level ground's footing refuses.
     pub(crate) fn law_state(
         layout: &breakage::Layout,
         asset: &ConstructionAsset,
@@ -199,7 +199,10 @@ impl ConstructionKind {
                 group[0]
             ));
         }
-        let structure = Arc::new(breakage::on_level(&layout.blocks, &baked));
+        let level = breakage::on_level(&layout.blocks, &baked).map_err(|unfaced| {
+            format!("on level ground, {unfaced}: cut the chunk so its part there keeps that face")
+        })?;
+        let structure = Arc::new(level);
         let equilibrium = Arc::new(fracture::parts::Assessment::at_rest(&structure));
         Ok((baked, structure, equilibrium))
     }
@@ -332,8 +335,10 @@ fn element_bundle(kind: &ConstructionKind, k: usize) -> impl Bundle {
 
 /// Spawn one construction of `kind` at `pose`, the ground pose: the authored XZ, the grid's Y, the
 /// authored yaw, on `site`, the ground under that pose, which foots each chunk by its corners
-/// ([`breakage::footings`]). A tilted instance is refused (ADR-0011):
-/// a construction stands on its foundation plane. Returns the root; the body is whole without a view.
+/// ([`breakage::footings`]). Refused (ADR-0011): a tilted instance, since a construction stands on
+/// its foundation plane, and one whose ground leaves a footed part no face for a joint of its
+/// chunk ([`breakage::Unfaced`]), which the map must place on other ground. Returns the root; the
+/// body is whole without a view.
 /// The root carries `Visibility` because a view, where one draws, is its child and inherits
 /// visibility through it.
 pub(crate) fn spawn(
@@ -349,7 +354,14 @@ pub(crate) fn spawn(
         identity.id,
         pose.rotation,
     );
-    let breakage = breakage::Breakage::sited(kind.clone(), identity.ordinal, site);
+    let breakage =
+        breakage::Breakage::sited(kind.clone(), identity.ordinal, site).unwrap_or_else(|unfaced| {
+            panic!(
+                "construction: instance {} of {} cannot stand on its ground: {unfaced}; place it \
+                 on other ground",
+                identity.id, kind.asset.id
+            )
+        });
     let root = commands
         .spawn((
             Name::new(format!("construction {}", identity.id)),
@@ -389,20 +401,19 @@ pub(crate) mod tests {
         column_construction_from(0.0)
     }
 
-    /// Fixture: one upright wall of `material`, `size` m (length along X, height, thickness along
-    /// Z) about the origin on grade, cut into `cells` equal cuboid cells per axis, every shared
-    /// face a seam and the bottom course anchored. Cells count along X, then up, then through
-    /// the thickness: cell `(i, j, k)` is `i + cells[0] * (j + cells[1] * k)`.
+    /// Fixture: one wall of `material` laid `frame`, `size` m (length along X, height, thickness
+    /// along Z) about the origin on grade, cut into `cells` equal cuboid cells per axis, every
+    /// shared face a seam and the bottom course anchored; laid along an axis of its cells, each
+    /// line of cells along it is a member cut into lengths, whose joints are sections. Cells count
+    /// along X, then up, then through the thickness: cell `(i, j, k)` is
+    /// `i + cells[0] * (j + cells[1] * k)`.
     pub(crate) fn wall_construction(
         size: Vec3,
         cells: [usize; 3],
         material: &str,
+        frame: schema::SurfaceFrame,
     ) -> Arc<ConstructionKind> {
-        let registry = crate::substances::SubstanceRegistry::shipped_static();
-        let density = fracture::Material::of(registry, material)
-            .unwrap()
-            .unwrap()
-            .density;
+        let density = fracture::Material::shipped(material, frame).density;
         let [nx, ny, nz] = cells;
         let step = size / Vec3::new(nx as f32, ny as f32, nz as f32);
         let low = Vec3::new(-size.x / 2.0, 0.0, -size.z / 2.0);
@@ -440,13 +451,18 @@ pub(crate) mod tests {
                     ];
                     for (inside, [bi, bj, bk], normal, area) in faces {
                         if inside {
+                            let lengths = frame == schema::SurfaceFrame::Grain(normal.to_array());
                             joints.push(schema::Joint {
                                 a: index(i, j, k),
                                 b: index(bi, bj, bk),
                                 area_m2: area,
                                 centroid: (centre + normal * step / 2.0).to_array(),
                                 normal: normal.to_array(),
-                                bond: schema::Bond::Seam,
+                                bond: if lengths {
+                                    schema::Bond::Section
+                                } else {
+                                    schema::Bond::Seam
+                                },
                             });
                         }
                     }
@@ -474,7 +490,7 @@ pub(crate) mod tests {
                 part: "pier".into(),
                 component: 0,
                 material: 0,
-                surface_frame: schema::SurfaceFrame::Upright,
+                surface_frame: frame,
                 hull: hull(low, low + size),
                 run: [1.0, 0.0],
                 chunks: [0, (nx * ny * nz) as u32],
@@ -487,7 +503,7 @@ pub(crate) mod tests {
             ConstructionKind::resolve(
                 &asset.id,
                 &ron::ser::to_string(&asset).unwrap(),
-                registry,
+                crate::substances::SubstanceRegistry::shipped_static(),
                 Attachments::shipped_static(),
             )
             .unwrap(),
@@ -497,7 +513,8 @@ pub(crate) mod tests {
     /// Fixture: a wall 1 m long and one 0.25 m cell thick, two courses of 0.2 m high cells, four a
     /// course, the bottom course anchored ([`wall_construction`]).
     pub(crate) fn two_course_wall() -> Arc<ConstructionKind> {
-        wall_construction(Vec3::new(1.0, 0.4, 0.25), [4, 2, 1], "Brick")
+        let upright = schema::SurfaceFrame::Upright;
+        wall_construction(Vec3::new(1.0, 0.4, 0.25), [4, 2, 1], "Brick", upright)
     }
 
     /// Fixture: ground rising `rise` m a metre along world x through the origin, 80 m square on a
@@ -528,22 +545,27 @@ pub(crate) mod tests {
 
     /// [`column_construction`] with its base at height `base` in its frame, m.
     pub(crate) fn column_construction_from(base: f32) -> Arc<ConstructionKind> {
-        column_of(base, "mortared")
+        let upright = schema::SurfaceFrame::Upright;
+        column_of(base, "mortared", "Brick", upright, schema::Bond::Seam)
     }
 
     /// Fixture: [`column_construction`] anchored by a root plate, which holds its base by an area
     /// share of its footprint ([`fracture::Bond::AreaShare`]).
     pub(crate) fn rooted_column() -> Arc<ConstructionKind> {
-        column_of(0.0, "norway_spruce_root_plate")
+        let (root_plate, upright) = ("norway_spruce_root_plate", schema::SurfaceFrame::Upright);
+        column_of(0.0, root_plate, "Brick", upright, schema::Bond::Seam)
     }
 
-    /// [`column_construction`] with its base at height `base`, anchored by `attachment`.
-    fn column_of(base: f32, attachment: &str) -> Arc<ConstructionKind> {
-        let registry = crate::substances::SubstanceRegistry::shipped_static();
-        let density = fracture::Material::of(registry, "Brick")
-            .unwrap()
-            .unwrap()
-            .density;
+    /// Fixture: a column of three 1 m cubes of the shipped `substance` laid `frame`, its base at
+    /// height `base` in its frame (m) and anchored by `attachment`, its two joints bonded `bond`.
+    pub(crate) fn column_of(
+        base: f32,
+        attachment: &str,
+        substance: &str,
+        frame: schema::SurfaceFrame,
+        bond: schema::Bond,
+    ) -> Arc<ConstructionKind> {
+        let density = fracture::Material::shipped(substance, frame).density;
         let hull = |lo: f32, hi: f32| {
             [-0.5, 0.5]
                 .into_iter()
@@ -558,7 +580,7 @@ pub(crate) mod tests {
             id: "column_fixture".into(),
             format: schema::Revision,
             foundation_y_m: base,
-            materials: vec!["Brick".into()],
+            materials: vec![substance.into()],
             attachments: vec![attachment.into()],
             components: vec!["column".into()],
             elements: vec![schema::Element {
@@ -566,7 +588,7 @@ pub(crate) mod tests {
                 part: "pier".into(),
                 component: 0,
                 material: 0,
-                surface_frame: schema::SurfaceFrame::Upright,
+                surface_frame: frame,
                 hull: hull(base, base + 3.0),
                 run: [1.0, 0.0],
                 chunks: [0, 3],
@@ -588,7 +610,7 @@ pub(crate) mod tests {
                     area_m2: 1.0,
                     centroid: [0.0, base + a as f32 + 1.0, 0.0],
                     normal: [0.0, 1.0, 0.0],
-                    bond: schema::Bond::Seam,
+                    bond,
                 })
                 .collect(),
             anchors: vec![schema::Anchor {
@@ -602,7 +624,7 @@ pub(crate) mod tests {
             ConstructionKind::resolve(
                 &asset.id,
                 &ron::ser::to_string(&asset).unwrap(),
-                registry,
+                crate::substances::SubstanceRegistry::shipped_static(),
                 Attachments::shipped_static(),
             )
             .unwrap(),
@@ -963,6 +985,17 @@ pub(crate) mod tests {
         );
         let asset = ConstructionAsset::from_ron(&text).unwrap();
         let attached = |bond: schema::Bond| matches!(bond, schema::Bond::Attached(_));
+        let seam = (asset.joints.iter())
+            .find(|joint| !attached(joint.bond))
+            .expect("the shipped house holds seams");
+        let element = |c: u32| asset.chunks[c as usize].element;
+        assert!(
+            element(seam.a) == element(seam.b)
+                && asset.elements[usize::from(element(seam.a))].surface_frame
+                    == schema::SurfaceFrame::Upright,
+            "premise: the house's first seam lies inside one upright element, so a section there \
+             is refused for the frame alone"
+        );
         for (from, to, refusal) in [
             (true, schema::Bond::Seam, "seam between"),
             (false, schema::Bond::Attached(0), "inside one"),
@@ -1037,8 +1070,9 @@ pub(crate) mod tests {
 
     /// A CHUNK NO JOINT PATH HOLDS TO THE GROUND DOES NOT LOAD: a site buries only what its ground
     /// covers (`breakage::Site`), so a chunk held by burial alone would hang loose wherever a
-    /// slope bares it. `Breakage::sited` relies on it and checks no site. Fixture: the shipped
-    /// house without its anchors. Mutant: the refusal removed (the house loads).
+    /// slope bares it. `Breakage::sited` relies on it and checks no site for loose chunks.
+    /// Fixture: the shipped house without its anchors. Mutant: the refusal removed (the house
+    /// loads).
     #[test]
     fn a_chunk_no_joints_hold_to_the_ground_is_refused_before_play() {
         let mut asset = ConstructionAsset::from_ron(&shipped_house_text()).unwrap();

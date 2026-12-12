@@ -650,11 +650,8 @@ mod tests {
         let Kind::RootPlate(plate) = list.kind("fixture").unwrap() else {
             panic!("fixture declares a plate")
         };
-        let material = Material::of(registry(), "Brick")
-            .unwrap()
-            .unwrap()
-            .laid(crate::construction::schema::SurfaceFrame::Upright)
-            .unwrap();
+        let material =
+            Material::shipped("Brick", crate::construction::schema::SurfaceFrame::Upright);
         for cuts in [
             &[0.0, 2.0][..],
             &[0.0, 1.0, 2.0],

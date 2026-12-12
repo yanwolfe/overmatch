@@ -339,6 +339,16 @@ impl Material {
             }
         }
     }
+
+    /// Shipped substance `name` laid `frame`: a fixture's material as the laws read it.
+    #[cfg(test)]
+    pub(crate) fn shipped(name: &str, frame: SurfaceFrame) -> Self {
+        Unlaid::of(SubstanceRegistry::shipped_static(), name)
+            .expect("the shipped registry holds the fixture's substance")
+            .expect("the fixture's substance states bulk facts")
+            .laid(frame)
+            .expect("the fixture's frame lays its substance")
+    }
 }
 
 /// One chunk of the table.
@@ -2748,8 +2758,9 @@ mod tests {
         )
     }
 
-    /// ASSUMED characterization: a three-chunk slab with one weaker opening seam. These
-    /// values discriminate contact response; they are not a material calibration or asset gate.
+    /// ASSUMED characterization: a three-chunk slab with one weaker opening seam, each seam pulled
+    /// and bent alike. These values discriminate contact response; they are not a material
+    /// calibration or asset gate.
     fn unsupported_slab(n: usize) -> Structure {
         let mut slab = row(n);
         slab.joints = (slab.joints.iter())
@@ -2759,6 +2770,7 @@ mod tests {
         for (j, joint) in slab.joints_mut().iter_mut().enumerate() {
             let mut seam = joint.seam().expect("the fixture row has bonded seams");
             seam.tensile = if j == 0 { 1.0e5 } else { 1.0e9 };
+            seam.bending = seam.tensile;
             seam.fracture_energy = if j == 0 { 1.0 } else { 1.0e6 };
             joint.bond = Bond::Bonded(seam);
         }
@@ -2883,8 +2895,9 @@ mod tests {
     /// Uniform free fall has no relative gravitational demand (DERIVED): in a group's frame its
     /// weight is cancelled by the frame's acceleration, so a seam its own weight would open were
     /// it held at one end stays shut while it falls under a negligible contact. A frame that
-    /// kept gravity (no cancel) opens it. ASSUMED fixture: the slab, its weak seam at 1e4 Pa,
-    /// which a standing cantilever's weight overloads (DERIVED, about 53 kPa at the seam).
+    /// kept gravity (no cancel) opens it. ASSUMED fixture: the slab, its weak seam at 1e4 Pa pulled
+    /// and bent, which a standing cantilever's weight overloads (DERIVED, about 53 kPa at the
+    /// seam).
     #[test]
     fn a_free_falling_group_splits_nothing() {
         let mut slab = unsupported_slab(3);
@@ -2892,6 +2905,7 @@ mod tests {
             .seam()
             .expect("the fixture row has bonded seams");
         seam.tensile = 1.0e4;
+        seam.bending = seam.tensile;
         slab.joints_mut()[0].bond = Bond::Bonded(seam);
         let mut touch = slab_contact(&slab, 1.0e-6);
         touch.press = Vec3::Y * 1.0e-6;
@@ -3185,11 +3199,7 @@ mod tests {
     }
 
     fn brick() -> Material {
-        Material::of(SubstanceRegistry::shipped_static(), "Brick")
-            .expect("the shipped registry holds Brick")
-            .expect("Brick states a seam strength")
-            .laid(SurfaceFrame::Upright)
-            .expect("Brick bears alike every way")
+        Material::shipped("Brick", SurfaceFrame::Upright)
     }
 
     /// The game's environment destruction reads material facts from each admitted registry row.
@@ -4111,13 +4121,14 @@ mod tests {
     /// removes the cells whose equal-volume spheres come within `r_f = (3 k V_c / 2π)^⅓` of its
     /// point and touches no other, though the plate holds less inside than `k V_c`; and a column
     /// of another material, of fixed seams or of cracked seams beside the point bounds it, the
-    /// cells past the column untouched ([`fractured`]), while a grained plate's own seams carry it
-    /// along and across the grain alike. A crushed cell past the radius gives its own crushed
-    /// volume alone, and where the volume binds the nearest cells give it. A breach no wider than
-    /// its burst's reach in a thin wall, and one that stops at a timber frame, rest on it: a zone
-    /// spending its volume with no radius, emptying a far crushed cell, taking cells in any order
-    /// but nearest first, flooding past another material, a fixing or a crack, or stopping at a
-    /// seam of its own grained solid, fails here. Fixture geometry and crushed volumes.
+    /// cells past the column untouched ([`fractured`]), while a grained plate's own seams and
+    /// sections, as the loader bonds them, carry it along and across the grain alike. A crushed
+    /// cell past the radius gives its own crushed volume alone, and where the volume binds the
+    /// nearest cells give it. A breach no wider than its burst's reach in a thin wall, and one that
+    /// stops at a timber frame, rest on it: a zone spending its volume with no radius, emptying a
+    /// far crushed cell, taking cells in any order but nearest first, flooding past another
+    /// material, a fixing or a crack, or stopping at a seam or a section of its own grained solid,
+    /// fails here. Fixture geometry and crushed volumes.
     #[test]
     fn a_zone_stops_at_its_radius_and_where_its_solid_ends() {
         let (w, cell) = (13_usize, 0.25_f32);
@@ -4242,26 +4253,32 @@ mod tests {
             assert_eq!(taken(structure, &mut state), near, "{name}");
         }
 
-        // The plate all wood laid along x, each joint bonded as the layout bonds an intrinsic one,
-        // and crushed to the same radius at wood's zone.
-        let wood = wood();
-        let mut grained = plate.clone();
-        for chunk in grained.chunks_mut() {
-            (chunk.material, chunk.mass) = (wood, wood.density * chunk.volume);
-        }
-        for joint in grained.joints_mut() {
-            joint.bond = Bond::Bonded(wood.seam_toward(joint.normal.as_dvec3()));
-        }
+        // The plate all wood laid along x through the loader, each row a member cut into lengths:
+        // sections along each row and seams between rows, bonded as the layout bonds them, and
+        // crushed to the same radius at wood's zone.
+        let grain = SurfaceFrame::Grain([1.0, 0.0, 0.0]);
+        let size = Vec3::new(w as f32 * cell, w as f32 * cell, cell);
+        let grained = crate::construction::tests::wall_construction(size, [w, w, 1], "Wood", grain);
+        let grained = &grained.structure;
+        let shift = grained.chunks[0].centroid - plate.chunks[0].centroid;
+        assert!(
+            (grained.chunks.iter().zip(plate.chunks.iter())).all(|(a, b)| {
+                a.volume == b.volume && (a.centroid - b.centroid - shift).length() < 1e-5
+            }),
+            "fixture: the loader keeps the plate's cells, in its order"
+        );
+        let wood = grained.chunks[struck].material;
         let pulse = Load {
+            at: grained.chunks[struck].centroid,
             crushed: 2.0 * PI * radius.powi(3) / (3.0 * wood.compaction.zone),
             ..pulse
         };
-        let mut state = State::new(&grained);
-        strike(&grained, &mut state, &[pulse]);
+        let mut state = State::new(grained);
+        strike(grained, &mut state, &[pulse]);
         let reached: Vec<usize> = (0..w * w)
             .filter(|&c| state.pool[c] < full_pool(&grained.chunks[c]))
             .collect();
-        assert_eq!(reached, inside, "a grained solid's own seams");
+        assert_eq!(reached, inside, "a grained solid's own seams and sections");
     }
 
     /// A BLAST RAY'S PEAK FORCE IS ITS PEAK PRESSURE OVER THE PATCH ITS PUSH LOADS: square on, at
@@ -4412,11 +4429,7 @@ mod tests {
 
     /// The shipped wood, as the laws read it, laid along x (fixture grain).
     fn wood() -> Material {
-        Material::of(SubstanceRegistry::shipped_static(), "Wood")
-            .expect("the shipped registry holds Wood")
-            .expect("Wood states bulk facts")
-            .laid(SurfaceFrame::Grain([1.0, 0.0, 0.0]))
-            .expect("Wood bears by its grain")
+        Material::shipped("Wood", SurfaceFrame::Grain([1.0, 0.0, 0.0]))
     }
 
     /// The game's environment scab reads the least tension the material load gate validated

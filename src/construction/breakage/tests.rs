@@ -2383,6 +2383,7 @@ fn landing_slab() -> (Arc<ConstructionKind>, ChunkGroup) {
             // ASSUMED fixture characterization, fixed before either drop: enough strength for
             // gentle support, lower work and strength on one seam than on its neighbour.
             seam.tensile = if internal == 0 { 1e5 } else { 1e9 };
+            seam.bending = seam.tensile;
             seam.fracture_energy = if internal == 0 { 1.0 } else { 1e6 };
             joint.bond = Bond::Bonded(seam);
             internal += 1;
@@ -3515,7 +3516,9 @@ fn contact_hulls_set_back_only_joint_faces_by_the_contact_gap() {
         }
     }
     let (kind, grid, pose) = crate::construction::tests::footed_wall();
-    let live = Breakage::sited(kind.clone(), 0, Site::Terrain(&grid, pose)).live;
+    let live = Breakage::sited(kind.clone(), 0, Site::Terrain(&grid, pose))
+        .expect(FIXTURE_FOOTS)
+        .live;
     let structure = &live.structure;
     let mut parts = 0;
     for c in 0..structure.chunks.len() {
@@ -4297,14 +4300,7 @@ fn reconciliation_prepares_the_same_ordered_geometry_across_workers() {
 /// onto each side, or adding source-point energies instead of coherent impulses, fails this gate.
 #[test]
 fn released_owners_share_one_openings_work_and_each_load_has_one_owner() {
-    let material = Material::of(
-        crate::substances::SubstanceRegistry::shipped_static(),
-        "Brick",
-    )
-    .unwrap()
-    .unwrap()
-    .laid(crate::construction::schema::SurfaceFrame::Upright)
-    .unwrap();
+    let material = Material::shipped("Brick", crate::construction::schema::SurfaceFrame::Upright);
     // Fixture: two unit-volume nodes, a unit-area seam and a central impulse on each side.
     let area = 1.0;
     let mass = material.density;
@@ -5070,7 +5066,7 @@ fn the_soil_holds_only_what_is_in_it() {
         .min_by(|a, b| a.abs().total_cmp(&b.abs()))
         .expect("the house has chunks");
     let pose = lifted(lift);
-    let sited = Breakage::sited(kind.clone(), 0, Site::Terrain(&grid, pose));
+    let sited = Breakage::sited(kind.clone(), 0, Site::Terrain(&grid, pose)).expect(FIXTURE_FOOTS);
     let (structure, state) = (&sited.live.structure, &sited.live.state);
     let (mut covered, mut shallow) = (0, 0);
     for (c, block) in kind.layout.blocks.iter().enumerate() {
@@ -5159,7 +5155,8 @@ fn the_soil_holds_only_what_is_in_it() {
         column.clone(),
         0,
         Site::Terrain(&grid, Isometry3d::IDENTITY),
-    );
+    )
+    .expect(FIXTURE_FOOTS);
     let structure = &rooted.live.structure;
     assert!(
         (structure.joints.iter()).any(|joint| matches!(joint.bond, Bond::AreaShare { .. })),
@@ -5382,7 +5379,7 @@ fn a_replica_derives_a_footed_departure() {
     let site = Site::Terrain(&grid, pose);
     let (mut app, root) = composed_at(true, &kind, pose, site);
     let construction = app.world().get::<Breakage>(root).unwrap().construction;
-    let mut authority = Breakage::sited(kind.clone(), construction, site);
+    let mut authority = Breakage::sited(kind.clone(), construction, site).expect(FIXTURE_FOOTS);
     let structure = authority.live.structure.clone();
     let mut footed = structure.seam_footed();
     let (c, foot) = footed

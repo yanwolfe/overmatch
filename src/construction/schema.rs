@@ -21,11 +21,10 @@
 //! - A [`Joint`] is a contact face between two chunks: its area, centroid and the normal from the
 //!   first chunk into the second (NVIDIA Blast's bond), and what holds it ([`Bond`]): inside one
 //!   component its own seam, a section where it cuts a member across its grain; between two, the
-//!   attachment kind the construction's construction names
-//!   for that pair (mortared, nailed, resting), from the shared list
-//!   ([`super::attachments`]), which holds every joint strength. An [`Anchor`] is a chunk face on
-//!   the foundation plane (Blast's world bond), held by the attachment it names. Its component
-//!   owns one anchored footprint.
+//!   attachment kind the construction names for that pair (mortared, nailed, resting), from the
+//!   shared list ([`super::attachments`]), which holds every joint strength. An [`Anchor`] is a
+//!   chunk face on the foundation plane (Blast's world bond), held by the attachment it names. Its
+//!   component owns one anchored footprint.
 //!
 //! The simulation reads chunks and joints only; it never reads how the bake chose the cuts.
 //!

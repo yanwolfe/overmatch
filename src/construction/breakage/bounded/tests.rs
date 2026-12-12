@@ -39,7 +39,7 @@ const START: Vec3 = Vec3::new(0.0, 1.0, -1.3);
 
 /// The fixture wall with a box of `mass` kg at `at`, moving at `speed` m/s along +z.
 fn wall_and_box(mass: f32, at: Vec3, speed: f32) -> (App, Entity, Entity) {
-    let kind = wall_construction(WALL, [6, 4, 1], "Brick");
+    let kind = wall_construction(WALL, [6, 4, 1], "Brick", schema::SurfaceFrame::Upright);
     let (mut app, root) = composed_kind(false, &kind);
     for _ in 0..3 {
         app.update();
@@ -529,7 +529,7 @@ type Parting = (Price, Vec<usize>);
 /// leaf, with the cells that leave: through its far face, and shed sideways. Returns the app, a
 /// force of nothing on the cell for the caller to size, the two ways and the step.
 fn wall_and_belt(mass: f32) -> (App, Pressing, [Parting; 2], f64) {
-    let kind = wall_construction(WALL, [6, 4, 1], "Brick");
+    let kind = wall_construction(WALL, [6, 4, 1], "Brick", schema::SurfaceFrame::Upright);
     let (mut app, root) = composed_kind(false, &kind);
     crate::track::contact::configure_instants(&mut app);
     app.insert_resource(Asking(None)).add_systems(
@@ -703,7 +703,7 @@ fn claimed_units_come_back_in_their_order_on_any_pool() {
 /// second wall's top corner, 46 mm clear of it, whose bounds meet the wall's. Returns the app
 /// after four ticks and the two owners.
 fn pressed_walls() -> (App, [Entity; 2]) {
-    let kind = wall_construction(WALL, [6, 4, 1], "Brick");
+    let kind = wall_construction(WALL, [6, 4, 1], "Brick", schema::SurfaceFrame::Upright);
     let (mut app, first) = composed_kind(false, &kind);
     let second = {
         let world = app.world_mut();
@@ -1048,71 +1048,6 @@ fn the_block_law_parts_no_intact_section() {
 /// under grade and anchored mortared, its two joints bonded `bond`: on level ground its lowest
 /// length is buried and the two over it clear.
 fn post(bond: schema::Bond) -> Arc<ConstructionKind> {
-    let registry = crate::substances::SubstanceRegistry::shipped_static();
-    let density = (fracture::Material::of(registry, "Wood").unwrap())
-        .unwrap()
-        .density;
-    let hull = |lo: f32, hi: f32| -> Vec<[f32; 3]> {
-        [-0.5, 0.5]
-            .into_iter()
-            .flat_map(|x| {
-                [lo, hi]
-                    .into_iter()
-                    .flat_map(move |y| [-0.5, 0.5].map(|z| [x, y, z]))
-            })
-            .collect()
-    };
-    let asset = schema::ConstructionAsset {
-        id: "post_fixture".into(),
-        format: schema::Revision,
-        foundation_y_m: -1.0,
-        materials: vec!["Wood".into()],
-        attachments: vec!["mortared".into()],
-        components: vec!["post".into()],
-        elements: vec![schema::Element {
-            name: "post".into(),
-            part: "post".into(),
-            component: 0,
-            material: 0,
-            surface_frame: schema::SurfaceFrame::Grain([0.0, 1.0, 0.0]),
-            hull: hull(-1.0, 2.0),
-            run: [1.0, 0.0],
-            chunks: [0, 3],
-        }],
-        chunks: (0..3)
-            .map(|c| schema::Chunk {
-                element: 0,
-                material: 0,
-                hull: hull(c as f32 - 1.0, c as f32),
-                volume_m3: 1.0,
-                mass_kg: density,
-                centroid: [0.0, c as f32 - 0.5, 0.0],
-            })
-            .collect(),
-        joints: (0..2)
-            .map(|a| schema::Joint {
-                a,
-                b: a + 1,
-                area_m2: 1.0,
-                centroid: [0.0, a as f32, 0.0],
-                normal: [0.0, 1.0, 0.0],
-                bond,
-            })
-            .collect(),
-        anchors: vec![schema::Anchor {
-            chunk: 0,
-            attachment: 0,
-            area_m2: 1.0,
-            centroid: [0.0, -1.0, 0.0],
-        }],
-    };
-    Arc::new(
-        ConstructionKind::resolve(
-            &asset.id,
-            &ron::ser::to_string(&asset).unwrap(),
-            registry,
-            crate::construction::attachments::Attachments::shipped_static(),
-        )
-        .unwrap(),
-    )
+    let along = schema::SurfaceFrame::Grain([0.0, 1.0, 0.0]);
+    crate::construction::tests::column_of(-1.0, "mortared", "Wood", along, bond)
 }
