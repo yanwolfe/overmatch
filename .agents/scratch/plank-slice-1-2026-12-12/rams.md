@@ -1,7 +1,7 @@
 # Plank slice 1: the runs (#436), game state only
 
 MEASURED: local rehearsals on this lane's Mac (Apple M4, 10 cores), `scripts/perf/collapse.sh
---target local --rehearsal`, today's track contact, at `726e1dd01` (slice 1 and the broken ends,
+--target local --rehearsal`, today's track contact, at `6acdd4db3` (slice 1 and the broken ends,
 which are view only). 0, +, -: the recipe's approach, then moved 0.5 mm to either side (the
 recipes R1 and R2 ran). Creeps are `--contact rest`, rams `--contact 10kmh`. Every run waited
 until no other game or server ran; none had to.
@@ -63,3 +63,20 @@ part's plug F1 deletes. Same machine and recipes.
 | wall_brick ram, cut - | deadline | 2.655 | 1.143 | 3.59375 | 0.0 | 31 | 1 | 21.60 | 2472 | 4050 | 4444 | 0 | 11.3 | 31 |
 | fir creep, base 0 | deadline | 0.516 | -0.187 | 5.0625 | 0.09375 | 37 | 17 | 1.47 | 2671 | 4224 | 6105 | 0 | 28.8 | 5 |
 | fir creep, cut 0 | deadline | 0.516 | 0.588 | 2.78125 | 0.0 | 37 | 17 | 1.47 | 2682 | 4348 | 5812 | 0 | 10.6 | 3 |
+
+## Main today, MEASURED at `d0da0963d`
+
+The same recipes and harness, on this bay switched to main. Main's code is R1's base's: between
+`ed457c645` and `d0da0963d` only `.agents/` moved. "0 again" is the 0 start run a second time.
+Two worst ticks are the machine's: fine wall main 0 again (85.1 ms wall against 16.4 ms of process
+CPU, 129 ticks after contact) and wall_brick main 0 (36.0 ms against 2.2 ms).
+
+| run | end | impact m/s | least forward m/s | crossing s | stall s | displaced chunks | largest piece, chunks | opening m2 | tick mean us | p99 us | worst tick us | overruns | bound us a tick | peak awake |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fine wall ram, main 0 | deadline | 2.656 | 1.560 | 3.40625 | 0.0 | 291 | 2 | 8.82 | 7120 | 21265 | 28646 | 0 | 922.1 | 296 |
+| fine wall ram, main 0 again | deadline | 2.658 | 1.517 | 3.46875 | 0.0 | 286 | 2 | 8.65 | 8902 | 32694 | 85085 | 5 | 963.3 | 303 |
+| fine wall ram, main + | deadline | 2.658 | 1.567 | 3.40625 | 0.0 | 295 | 5 | 8.84 | 7142 | 22133 | 29603 | 0 | 915.5 | 298 |
+| fine wall ram, main - | deadline | 2.656 | 1.584 | 3.40625 | 0.0 | 294 | 2 | 8.85 | 10164 | 31060 | 46954 | 3 | 1051.2 | 294 |
+| wall_brick ram, main 0 | deadline | 2.654 | 0.006 | 4.53125 | 0.0 | 21 | 1 | 15.46 | 2891 | 12675 | 35985 | 1 | 37.6 | 23 |
+| wall_brick ram, main + | deadline | 2.653 | -0.125 | 4.1875 | 0.15625 | 22 | 2 | 16.06 | 2535 | 6540 | 8970 | 0 | 34.2 | 25 |
+| wall_brick ram, main - | deadline | 2.656 | 0.575 | 3.625 | 0.0 | 21 | 1 | 15.64 | 2470 | 4091 | 4824 | 0 | 28.1 | 24 |
