@@ -132,7 +132,8 @@ destruction-26 stays open, parked by the owner on 2026-11-28.
 | P3-18 | The block-law test names the buried exception, takes its corpus by class (every shipped kind with a section), and a fixture post tests a run, its buried foot and an unrecorded seam. Four mutants fail it, each run once: the gather open and a run joined into buried matter at the post's section arm, a seam read as a section by its angle at its seam arm, and the walk open at wall_boards' plinth, pressed up at 0.1 m/s, through the sill's section 30. |
 | P3-19 | The uplift test's fixing is stated as what it is, 1/500 of its two-sided rest. |
 | P3-21 | `Prefix::run` states its walk's bound. |
-| Reports 22 and 23 | Below. |
+| Report 22 | The blast by a trunk, below. |
+| Report 23 | This section; what the law changes moved has its own, below. |
 
 ### Decisions
 
@@ -155,7 +156,7 @@ destruction-26 stays open, parked by the owner on 2026-11-28.
 - **The sides are a load-gate check** (P3-12): a bake whose joint has both chunks on one side is
   refused before play, naming the joint and its chunks.
 
-### What moved, MEASURED once each
+### What moved, MEASURED once each (Report 23)
 
 Each fix-round run from the 0 start against the slice's (`rams.md`, the fix round's table), the
 first difference found tick by tick, hull and blocks, bit for bit.
@@ -195,8 +196,9 @@ tests' 1.47 MJ burst 1 m up, from +x. This lane reproduces it to the digit, 0.01
 removed at 0.05 and 0.25 m with 3 chunks worn and none at 0.5 and 1 m, and measured the other three
 sides: 0.0072 to 0.0097 m³ at 0.05 m, 0.0008 to 0.0037 at 0.25 m, at most 0.0056 at 0.5 m and none
 at 1 m, 1 to 3 chunks worn (MEASURED, a test build not kept). No chunk falls and no joint cracks
-from any side. The trunk's scab reads 2.4 MPa, its row's across value, where it read 36 MPa; the
-pine and birch rows (46 and 63 MPa) have no shipped tree. R1's run stands.
+from any side. The trunk's scab reads 2.4 MPa, its row's across value, as it did before this lane
+(`Spall::of` read the row's `tensile` on main); what moved off 36 MPa is its oblique seams (item
+2, the fir above). The pine and birch rows (46 and 63 MPa) have no shipped tree. R1's run stands.
 
 ### Gates
 
@@ -205,6 +207,47 @@ At each commit: the fmt check and CI clippy clean; the targeted modules, the wir
 at the second); `headless_test` 54; the server-only check; the tools' tests, the bake's included,
 54 then 55. FORMAT 10 is the construction file's; no replicated type moved, so there is no
 `PROTOCOL_REV` bump.
+
+### Second round
+
+The six re-checks of `1f7633ea8..74d306ee2` found parallel-work clean. Every other finding is
+fixed on top, in `84be130ce`, but two held for a planner: base-truths' D1, the form of
+`Material::seam_toward`, and D3, its exponent's label, which
+`.agents/scratch/grain-seam-law-2026-12-12.md` decides. `seam_toward`'s form and its doc are as
+they were, and the test that pins the form waits for that item.
+
+| item | disposition |
+|---|---|
+| 1 | The footing step returns the case its assert caught: `footed` gives `Unfooted::Unfaced`, and `footings` refuses with `breakage::Unfaced`, naming the chunk and `joints[j]`. Loading refuses it on level ground (`law_state`, the loader naming the file); `Breakage::sited` returns it, and `construction::spawn` refuses the instance as it refuses a tilted one, naming the instance, its construction, the chunk and the joint, so the map must place it on other ground. A sloped site reaches it, so it is P2 (MEASURED, a probe not kept): planar grounds through each shipped kind's origin, tilted up to 20°, lose 18 faces of the 279,824 joints over the ground line at 64,408 chunk sites, all on one hall_1 member at one 18.4° ground; grounds through random points of each chunk, tilted up to 34°, lose 166 of 2,113,351, all on hall_1. The hull merge is not the only cause: on hall_1's chunk 453, 16.6 m long and 0.05 by 0.4 m across, at a 25° ground, the library's hull of the part keeps 5 points and drops two corners over the ground, so the face its joint lies on tilts 7°. No shipped placement meets it: the assert it replaces stands on main, which sites every kalinovo placement at startup, and the first round's grain probe sited all 717. |
+| 2 | `assert_bond_kinds` states the bake's rule: a section between two lengths of one piece cut in lengths (`Pattern::Lengths`), a seam between any other two chunks of one component. The angle stays only as a one-way check that each section lies square to its grain. |
+| 3 | The settled demand reads compression as the law does, `(-force·n).max(0)`, and the rest's friction from `pair_friction` on the rest, here and in the friction test beside it, which hardcoded it too. The test asserts as a premise that the demand is positive: the settled fixing is pressed shut, 0.68 against the shear's 0.101 (the test's W/A, DERIVED), and the post's frictionless face gives the pair no friction under the geometric mean, so the demand is the shear; a mean rule would read the pair at 0.25 and the premise would fail. The comment's sign is fixed. |
+| 4 | The zone test's grained plate goes through `ConstructionKind::resolve`: `wall_construction` takes the frame, and in a wall laid along an axis of its cells each line of cells along it is a member cut into lengths. The plate meets the loader's bonds, sections along each row and seams between rows. Its mutant, `continued`'s `Bond::Section` arm deleted, fails it, run once: the zone keeps to the struck cell's column, 9 cells, where it takes 69 (MEASURED). |
+| 5 | `a_seam_opens_where_its_pull_and_bending_shares_sum_to_one` pins `Traction::tension` on eq. 6.17's line: a pull at the pull strength, a bending at the bending strength, a mix and a compressed rim each read the pull strength, for a fixture seam whose bending strength is twice its pull's. Its mutant, the bending share dropped, fails it, run once: pure bending reads 2 MPa against 1. The contract test asserts its upright arm's premise: the house's first seam lies inside one upright element, so a section there is refused for the frame alone. |
+| 6 | The three fixtures set `bending` beside `tensile`. The free-fall test's mutant, gravity kept on a free group, fails it, run once: the weak seam cracks. |
+| 7 | GreenSilverBirch's `along_grain_bending_strength` is `Unknown`, settled by a green silver birch modulus of rupture. Its `density`, the same transfer of a value the source gives for birch, not Betula pendula, is relabelled alike. |
+| 8a | `construction::tests::column_of` takes the substance, frame and bond and is `pub(crate)`; `post(bond)` calls it. |
+| 8b | `Built::section` reads the joint's bond and carries the reason; `fn section`, the cached field and its initialiser are gone. Nothing measured asks for the cache. |
+| 8c | `fracture::Material::shipped(name, frame)`, test-only, lays a shipped substance; the seven sites call it, and `wall_construction` and `column_of` read their density from it. |
+| 8d–g | As named. |
+| 8h | Report 23 names its section, and the scab line says what moved. |
+
+### Decisions, second round
+
+- **Refused, not repaired.** The case is the collision library losing a face of a long, thin
+  part, so the error names it where it is met. A part built from the block's planes and the cut,
+  rather than hulled from its points, would make it unrepresentable; that is a change to
+  `Block::above` and every footed part, not this round's.
+- **No fixture for the sloped refusal.** Only the library's numerics reach it on a slope, and a
+  test that reproduced them would pin a library bug. On level ground the crease test's mutant
+  reaches it through the load gate, as it reached the assert.
+- **The spawn refusal panics**, as the tilt refusal beside it does: a map placement is shipped
+  data, and the startup that spawns it stops before play, naming the instance.
+
+### Gates, second round
+
+The fmt check and CI clippy clean; the targeted modules, the wire pin among them, 438 passed;
+`headless_test` 54; the server-only check; the tools' tests 55. No law moves: items 1 to 8 are
+refusals, tests, labels and docs, and the labels move no value.
 
 ## Next
 
