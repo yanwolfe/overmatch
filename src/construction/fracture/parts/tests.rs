@@ -517,16 +517,10 @@ fn a_part_resting_on_two_others_bears_and_slips_at_friction() {
     assert_eq!(assessment.support, vec![vec![2]]);
 }
 
-/// A REST THAT SLIPS CARRIES COULOMB FRICTION AND HANDS THE EXCESS TO ITS PART'S OTHER
-/// INTERFACE. A block rests on a slope of angle θ and is fixed to a buried post uphill by a soft
-/// fixture fixing (1/1000 of the bulk slope), so the rest carries nearly all of the shear while it
-/// sticks.
-/// DERIVED: below θ = atan μ the rest sticks; above it the rest slips, carries no tangential
-/// stiffness and μN against the slip, and the fixing carries the rest of the downhill weight,
-/// W sin θ − μN, by the block's equilibrium. It keeps bearing, nothing separates, and once
-/// friction settles the block costs nothing.
-#[test]
-fn a_slipping_rest_carries_friction_and_hands_the_excess_to_its_fixing() {
+/// Fixture: a 0.4 m block resting on a slope of angle `theta` by a 0.16 m² ground rest, fixed to a
+/// buried post uphill by a soft fixing of 0.01 m² (1/1000 of the bulk slope), so the rest carries
+/// nearly all of the shear while it sticks.
+fn sloped_block(theta: f64) -> Structure {
     let (side, rest_area, fixing_area) = (0.4_f32, 0.16_f32, 0.01_f32);
     let soft = Bond::Bonded(Seam {
         fixing: Some(super::super::Fixing {
@@ -535,28 +529,35 @@ fn a_slipping_rest_carries_friction_and_hands_the_excess_to_its_fixing() {
         }),
         ..seam(1e9, 1e9)
     });
-    let slope = |theta: f64| {
-        let n = Vec3::new(-theta.sin() as f32, theta.cos() as f32, 0.0);
-        let u = Vec3::new(theta.cos() as f32, theta.sin() as f32, 0.0);
-        let centre = n * side / 2.0;
-        structure(
-            vec![cube(centre, side), cube(centre + u * side, side)],
-            vec![0, 1],
-            vec![
-                joint(0, Side::Ground, Vec3::ZERO, n, rest_area, Bond::Resting),
-                joint(
-                    0,
-                    Side::Chunk(1),
-                    centre + u * side / 2.0,
-                    u,
-                    fixing_area,
-                    soft,
-                ),
-            ],
-        )
-        .burying(&[false, true])
-    };
-    let probe = slope(0.0);
+    let n = Vec3::new(-theta.sin() as f32, theta.cos() as f32, 0.0);
+    let u = Vec3::new(theta.cos() as f32, theta.sin() as f32, 0.0);
+    let centre = n * side / 2.0;
+    structure(
+        vec![cube(centre, side), cube(centre + u * side, side)],
+        vec![0, 1],
+        vec![
+            joint(0, Side::Ground, Vec3::ZERO, n, rest_area, Bond::Resting),
+            joint(
+                0,
+                Side::Chunk(1),
+                centre + u * side / 2.0,
+                u,
+                fixing_area,
+                soft,
+            ),
+        ],
+    )
+    .burying(&[false, true])
+}
+
+/// A REST THAT SLIPS CARRIES COULOMB FRICTION AND HANDS THE EXCESS TO ITS PART'S OTHER
+/// INTERFACE, on the [`sloped_block`]. DERIVED: below θ = atan μ the rest sticks; above it the
+/// rest slips, carries no tangential stiffness and μN against the slip, and the fixing carries the
+/// rest of the downhill weight, W sin θ − μN, by the block's equilibrium. It keeps bearing,
+/// nothing separates, and once friction settles the block costs nothing.
+#[test]
+fn a_slipping_rest_carries_friction_and_hands_the_excess_to_its_fixing() {
+    let probe = sloped_block(0.0);
     let mu = bondsolve::pair_friction(&probe, &probe.joints[0]);
     let weight = f64::from(probe.chunks[0].mass) * g();
     let carried = |assessment: &Assessment, joint: usize| {
@@ -574,7 +575,7 @@ fn a_slipping_rest_carries_friction_and_hands_the_excess_to_its_fixing() {
         )
     };
 
-    let stick = slope(0.8 * mu.atan());
+    let stick = sloped_block(0.8 * mu.atan());
     let mut state = State::new(&stick);
     let mut assessment = Assessment::default();
     assert!(tick(&stick, &mut state, &mut assessment, &[]).is_empty());
@@ -584,7 +585,7 @@ fn a_slipping_rest_carries_friction_and_hands_the_excess_to_its_fixing() {
     );
 
     let theta = 1.2 * mu.atan();
-    let slip = slope(theta);
+    let slip = sloped_block(theta);
     let mut state = State::new(&slip);
     let mut assessment = Assessment::default();
     let failures = tick(&slip, &mut state, &mut assessment, &[]);
@@ -2356,8 +2357,8 @@ fn free_pair() -> Structure {
 }
 
 /// A CRACK KEEPS ITS SET, A PARTING SPLITS IT ([`Kernel::sets`]). A cracked seam stays a push-only
-/// edge that sticks, so the kernel judges what a crack leaves across it; only a separated seam
-/// divides a set. Relied on by every asker of the kernel and by the design reuse, whose sets are
+/// edge of its set, a contact ([`Contacts`]), so the kernel judges what a crack leaves across it;
+/// only a separated seam divides a set. Relied on by every asker of the kernel and by the design reuse, whose sets are
 /// these. Mutants: sets joined by intact bonds alone; a parting that keeps the set.
 #[test]
 fn a_crack_keeps_its_set_and_a_parting_splits_it() {
@@ -2375,6 +2376,124 @@ fn a_crack_keeps_its_set_and_a_parting_splits_it() {
         [vec![0], vec![1]],
         "a parting splits it"
     );
+}
+
+/// A CRACKED SEAM IN A SET IS A CONTACT, judged by the part law's contact law ([`Contacts`]): it
+/// carries a press's shear up to Coulomb friction on its compression, and its moment while the
+/// pressure centre stays on its face. A block on a cracked bed joint over the soil slides past
+/// `μ W` on a full face, and tips past `W r / h` on a disk of radius `r` too small for it, the
+/// press `h` above the joint (DERIVED); hung on a vertical cracked seam, nothing presses it, so
+/// its own weight opens it. Relied on by every asker of the kernel: a cracked seam holds no more
+/// at chunk scale than the part law lets the same face hold. Mutants: a pressed cracked seam that
+/// sticks; a tip never read.
+#[test]
+fn a_cracked_seam_in_a_set_holds_to_its_friction_and_its_face() {
+    let side = 0.4_f32;
+    let block = cube(Vec3::Y * side / 2.0, side);
+    // The block on a cracked seam to a soil cube: its set is the block alone.
+    let kernel_on = |soil: Chunk, at: Vec3, normal: Vec3, area: f32| {
+        let cracked = joint(
+            1,
+            Side::Chunk(0),
+            at,
+            normal,
+            area,
+            Bond::Bonded(brick().seam),
+        );
+        let structure =
+            structure(vec![soil, block], vec![0, 0], vec![cracked]).burying(&[true, false]);
+        let mut state = State::new(&structure);
+        state.cracked[0] = true;
+        let kernel = Kernel::of(&structure, &state, &[1], &StiffnessCache::default()).0;
+        (structure, kernel)
+    };
+    let below = cube(Vec3::NEG_Y * side / 2.0, side);
+    let weight = f64::from(block.mass) * g();
+    let lever = f64::from(side) / 2.0;
+    for (area, cause) in [(side * side, Cause::Slide), (0.0016, Cause::Tip)] {
+        let (structure, kernel) = kernel_on(below, Vec3::ZERO, Vec3::Y, area);
+        let mu = bondsolve::pair_friction(&structure, &structure.joints[0]);
+        // The circular fixture face has a corner on the press's line at its radius.
+        let radius = (f64::from(area) / std::f64::consts::PI).sqrt();
+        let (slides, tips) = (mu * weight, weight * radius / lever);
+        assert_eq!(
+            slides < tips,
+            cause == Cause::Slide,
+            "premise: a {area} m² face {cause:?}s first"
+        );
+        for (factor, fails) in [(0.98, false), (1.02, true)] {
+            let press = Wrench {
+                linear: DVec3::X * (slides.min(tips) * factor),
+                angular: DVec3::ZERO,
+            };
+            let hold = kernel.hold(&structure, &[press]);
+            let failed: Vec<_> = hold.failures.iter().map(|f| (f.joint, f.cause)).collect();
+            let expected = if fails { vec![(0, cause)] } else { Vec::new() };
+            assert_eq!(
+                failed, expected,
+                "a {area} m² face at {factor} of its limit"
+            );
+            assert_eq!(hold.separated == [0], fails, "a {area} m² face at {factor}");
+        }
+    }
+    let beside = cube(Vec3::new(-side, side / 2.0, 0.0), side);
+    let (structure, kernel) = kernel_on(
+        beside,
+        Vec3::new(-side / 2.0, side / 2.0, 0.0),
+        Vec3::X,
+        side * side,
+    );
+    let hold = kernel.hold(&structure, &[Wrench::default()]);
+    let failed: Vec<_> = hold.failures.iter().map(|f| (f.joint, f.cause)).collect();
+    assert_eq!(failed, [(0, Cause::Tip)], "a block hung on a cracked seam");
+}
+
+/// A REST THAT SLIPS IN A SET CARRIES ITS FRICTION AND HANDS THE EXCESS ON, as at part scale
+/// ([`a_slipping_rest_carries_friction_and_hands_the_excess_to_its_fixing`]): the kernel of the
+/// [`sloped_block`] holds below `atan μ`, its rest's shear under `μ N`; above it the rest slips,
+/// keeps bearing and carries exactly `μ N`, and the fixing carries `W sin θ − μ N` (DERIVED, the
+/// block's equilibrium), so nothing parts. Relied on by every asker of the kernel: a slip moves
+/// load, and parts only what nothing else holds. Mutants: a slip that parts its joint; a slipping
+/// rest that keeps its shear stiffness.
+#[test]
+fn a_slipping_rest_in_a_set_carries_its_friction_and_hands_the_excess_on() {
+    let probe = sloped_block(0.0);
+    let mu = bondsolve::pair_friction(&probe, &probe.joints[0]);
+    let weight = f64::from(probe.chunks[0].mass) * g();
+    for (theta, slips) in [(0.8 * mu.atan(), false), (1.2 * mu.atan(), true)] {
+        let structure = sloped_block(theta);
+        let state = State::new(&structure);
+        let kernel = Kernel::of(&structure, &state, &[0], &StiffnessCache::default()).0;
+        let hold = kernel.hold(&structure, &[Wrench::default()]);
+        assert!(hold.failures.is_empty(), "θ = {theta}: {:?}", hold.failures);
+        let carried = |joint: usize| {
+            (hold.carried.iter())
+                .find(|&&(j, _)| j == joint)
+                .expect("each joint keeps bearing")
+                .1
+        };
+        let normal = bondsolve::joint_normal(&structure, &structure.joints[0]);
+        let rest = carried(0);
+        let pressing = -rest.linear.dot(normal);
+        let friction = (rest.linear + normal * pressing).length();
+        assert!(pressing > 0.0, "θ = {theta}: the rest bears");
+        if !slips {
+            assert!(friction < mu * pressing, "below atan μ the rest sticks");
+            continue;
+        }
+        assert!(
+            (friction - mu * pressing).abs() <= 1e-9 * weight,
+            "a slipping rest carries exactly μN: {friction} N against {} N",
+            mu * pressing
+        );
+        let uphill = DVec3::new(theta.cos(), theta.sin(), 0.0);
+        let excess = weight * theta.sin() - friction;
+        assert!(
+            (-carried(1).linear.dot(uphill) - excess).abs() <= 1e-6 * weight,
+            "the fixing carries the excess: {} N against {excess} N",
+            -carried(1).linear.dot(uphill)
+        );
+    }
 }
 
 /// The game's scenery recorder counts kernel input chunks once, while retries count as fresh

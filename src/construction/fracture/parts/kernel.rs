@@ -7,13 +7,17 @@
 //! its stiffness leaving some chunks' motion free within the factor's resolution: the joints that
 //! motion moves part (`Slide`), and the rest is factored again.
 
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+
 use bevy::math::{DMat3, DVec3};
 use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
 
 use super::super::bondsolve::{Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge};
-use super::super::{Cause, ContactCause, Failure, Side, State, Structure};
+use super::super::{ContactCause, Failure, Side, State, Structure};
+use super::contact::{self, Contacts};
 use super::stiffness::{Assembled, StiffnessCache};
-use super::{Factor, IDLE, find};
+use super::{Factor, IDLE, Interface, find};
 
 /// One set's chunk graph and its factor.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,9 +27,13 @@ pub(crate) struct Kernel {
     nodes: Vec<Node>,
     masses: Vec<f64>,
     inertia: Vec<DMat3>,
+    /// Its set's weight and moment scales ([`contact::scale`]).
+    scale: (f64, f64),
     edges: Vec<Edge>,
     /// Per edge: its joint.
     joints: Vec<usize>,
+    /// Its edges grouped by the chunks they join ([`Interface::group`]).
+    interfaces: Vec<Interface>,
     /// Unanchored node sets, each gauged at its first node.
     free: Vec<Vec<usize>>,
     /// The joints a mechanism's free motion moved, ascending: they part, the rest is factored
@@ -39,15 +47,15 @@ pub(crate) struct Kernel {
 /// One event's verdict at chunk scale.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Hold {
-    /// Bonds past their strength crack (`Tension`, `Shear`); push-only joints the field pulls
-    /// apart separate (`LiftForce`), and so does a bond that cracks while pulled; a loose chunk's
-    /// joints separate (`Slide`).
+    /// Bonds past their strength crack (`Tension`, `Shear`), and one that cracks while pulled
+    /// separates; push-only faces that lift or tip open (`LiftForce`, `Tip`); the joints a
+    /// mechanism's free motion moves, a loose chunk's or a slip's, part (`Slide`).
     pub failures: Vec<Failure>,
     /// The joints that separate.
     pub separated: Vec<usize>,
     /// Per edge joint: the wrench it carries from its chunk `a`'s side, about its centre.
     pub carried: Vec<(usize, Wrench)>,
-    /// Scalar operations of its solve, a DERIVED count.
+    /// Scalar operations of its solves and of the factors its faces settle on, a DERIVED count.
     pub work: u64,
 }
 
@@ -153,7 +161,7 @@ impl Kernel {
         );
         let node: std::collections::HashMap<_, _> =
             chunks.iter().enumerate().map(|(i, &c)| (c, i)).collect();
-        let mut nodes: Vec<Node> = chunks
+        let nodes: Vec<Node> = chunks
             .iter()
             .map(|&c| Node {
                 centre: structure.chunks[c].centroid.as_dvec3(),
@@ -208,12 +216,39 @@ impl Kernel {
                 }
             }
         }
-        let mut loose = Vec::new();
+        let masses: Vec<f64> = (chunks.iter())
+            .map(|&c| f64::from(structure.chunks[c].mass))
+            .collect();
+        let inertia: Vec<DMat3> = (chunks.iter())
+            .map(|&c| DMat3::from_diagonal(DVec3::splat(structure.chunks[c].intrinsic_inertia())))
+            .collect();
+        let scale =
+            contact::scale((0..chunks.len()).map(|n| (masses[n], nodes[n].centre, inertia[n])));
+        let mut kernel = Self {
+            chunks: chunks.to_vec(),
+            nodes,
+            masses,
+            inertia,
+            scale,
+            edges,
+            joints,
+            #[cfg(test)]
+            joint_visits,
+            ..Self::default()
+        };
         let mut assembled = Assembled::default();
-        let (factor, free) = loop {
-            let mut anchored = vec![false; nodes.len()];
-            let mut neighbours = vec![Vec::new(); nodes.len()];
-            for e in &edges {
+        kernel.factorize(cache, &mut assembled);
+        (kernel, assembled)
+    }
+
+    /// Factors its edges, each unanchored node set gauged at its first node. Where a
+    /// factorization finds mechanisms, the joints their free motion moves part ([`Self::loose`])
+    /// and the rest is factored again; each pass parts at least one joint, so it ends.
+    fn factorize(&mut self, cache: &StiffnessCache, assembled: &mut Assembled) {
+        self.factor = loop {
+            let mut anchored = vec![false; self.nodes.len()];
+            let mut neighbours = vec![Vec::new(); self.nodes.len()];
+            for e in &self.edges {
                 match e.b {
                     Some(b) => {
                         neighbours[e.a].push(b);
@@ -222,12 +257,12 @@ impl Kernel {
                     None => anchored[e.a] = true,
                 }
             }
-            for node in &mut nodes {
+            for node in &mut self.nodes {
                 node.fixed = false; // A pass gauges its own free sets.
             }
             let mut free = Vec::new();
-            let mut seen = vec![false; nodes.len()];
-            for start in 0..nodes.len() {
+            let mut seen = vec![false; self.nodes.len()];
+            for start in 0..self.nodes.len() {
                 if seen[start] {
                     continue; // Already in a set.
                 }
@@ -245,52 +280,32 @@ impl Kernel {
                 }
                 if !held {
                     group.sort_unstable();
-                    nodes[group[0]].fixed = true;
+                    self.nodes[group[0]].fixed = true;
                     free.push(group);
                 }
             }
-            match Factor::new(&nodes, &edges, &joints, cache, &mut assembled) {
-                Ok(factor) => break (factor, free),
+            match Factor::new(&self.nodes, &self.edges, &self.joints, cache, assembled) {
+                Ok(factor) => {
+                    self.free = free;
+                    break factor;
+                }
                 Err(failed) => {
                     let (failed, mechanisms) = *failed;
-                    // Loose chunks: the joints their free motion moves part, and the rest is
-                    // factored again. Each pass parts at least one joint, so it ends.
                     let mut carriers: Vec<usize> = mechanisms
                         .iter()
-                        .flat_map(|m| m.carriers(&failed, &nodes, &edges))
+                        .flat_map(|m| m.carriers(&failed, &self.nodes, &self.edges))
                         .collect();
                     carriers.sort_unstable();
                     carriers.dedup();
                     for e in carriers.into_iter().rev() {
-                        edges.remove(e);
-                        loose.push(joints.remove(e));
+                        self.edges.remove(e);
+                        self.loose.push(self.joints.remove(e));
                     }
                 }
             }
         };
-        loose.sort_unstable();
-        let kernel = Self {
-            masses: chunks
-                .iter()
-                .map(|&c| f64::from(structure.chunks[c].mass))
-                .collect(),
-            inertia: chunks
-                .iter()
-                .map(|&c| {
-                    DMat3::from_diagonal(DVec3::splat(structure.chunks[c].intrinsic_inertia()))
-                })
-                .collect(),
-            chunks: chunks.to_vec(),
-            nodes,
-            edges,
-            joints,
-            free,
-            loose,
-            factor,
-            #[cfg(test)]
-            joint_visits,
-        };
-        (kernel, assembled)
+        self.loose.sort_unstable();
+        self.interfaces = Interface::group(&self.edges);
     }
 
     /// Whether this kernel still states `chunks`' stiffness under `state`: the same chunks, every
@@ -313,14 +328,86 @@ impl Kernel {
     }
 
     /// One event: the field of `loads` (per node, about its chunk's centroid: the forces of the
-    /// joints to chunks outside the set, contacts and presses) with each chunk's weight added on
-    /// anchored sets, and every joint's verdict on it. An unanchored set's rigid acceleration is
-    /// removed, so uniform gravity cancels from it. A bond cracks once every plane its seam is
-    /// read on is past its tensile strength, or past its cohesion plus friction on its
-    /// compression, each plane by the first it is past ([`Crack`]); a push-only joint the field
-    /// pulls apart separates.
+    /// joints to chunks outside the set, contacts and presses), and every joint's verdict on it.
+    /// Its push-only faces settle first, by the part law's contact law ([`Contacts`]): a face that
+    /// lifts or tips opens, one past its Coulomb friction slips, and each pass of changes is
+    /// factored and solved again; a joint only advances from stick through slip to open, so it
+    /// ends, and a slip that leaves chunks free is a mechanism whose joints part. Then a bond
+    /// cracks once every plane its seam is read on is past its tensile strength, or past its
+    /// cohesion plus friction on its compression, each plane by the first it is past ([`Crack`]).
+    /// The slips are this event's: a kernel keeps none.
     pub(crate) fn hold(&self, structure: &Structure, loads: &[Wrench]) -> Hold {
         assert_eq!(loads.len(), self.nodes.len(), "one load per node");
+        let mut hold = Hold::default();
+        let mut kernel = Cow::Borrowed(self);
+        let mut slipping = BTreeMap::new();
+        let field = loop {
+            let field = kernel.field(loads);
+            hold.work += kernel.factor.solve_ops();
+            let contact = Contacts {
+                nodes: &kernel.nodes,
+                edges: &kernel.edges,
+                joints: &kernel.joints,
+                interfaces: &kernel.interfaces,
+                slipping: &slipping,
+                scale: kernel.scale,
+            }
+            .verdict(&field);
+            if contact.opened.is_empty() && contact.slips.is_empty() {
+                break field;
+            }
+            let settling = kernel.to_mut();
+            let opened: BTreeSet<usize> = contact.opened.iter().map(|f| f.joint).collect();
+            let mut joints = settling.joints.iter();
+            settling
+                .edges
+                .retain(|_| !opened.contains(joints.next().expect("each edge names its joint")));
+            settling.joints.retain(|j| !opened.contains(j));
+            hold.separated.extend(&opened);
+            hold.failures.extend(contact.opened);
+            for (joint, slip) in contact.slips {
+                let e = (settling.joints.iter())
+                    .position(|&j| j == joint)
+                    .expect("a slip is a bearing edge's");
+                slip.slide(&mut settling.edges[e]);
+                slipping.insert(joint, slip);
+            }
+            settling.factorize(&StiffnessCache::default(), &mut Assembled::default());
+            hold.work += settling.factor.ops;
+        };
+        // A mechanism parts, as a part nothing holds does in the part law.
+        hold.failures.extend(
+            (kernel.loose.iter()).map(|&joint| Failure::contact(joint, ContactCause::Slide)),
+        );
+        hold.separated.extend(&kernel.loose);
+        let idle = IDLE * kernel.scale.0;
+        for (edge, &j) in kernel.edges.iter().zip(&kernel.joints) {
+            let carried = edge.resultant(&kernel.nodes, &field);
+            hold.carried.push((j, carried));
+            if edge.push.is_some() {
+                continue; // Its face settled above.
+            }
+            let joint = &structure.joints[j];
+            let readings = edge.readings(structure, joint, carried);
+            if let Some(modes) = (readings.iter().map(Reading::over))
+                .collect::<Option<smallvec::SmallVec<[usize; 2]>>>()
+            {
+                if carried.linear.dot(edge.normal) > idle {
+                    hold.separated.push(j); // It cracks pulled apart.
+                }
+                hold.failures.push(Failure::crack(
+                    j,
+                    Crack::of(readings.iter().zip(modes)),
+                    false,
+                ));
+            }
+        }
+        hold
+    }
+
+    /// The field of `loads` (per node), with each chunk's weight added on anchored node sets. An
+    /// unanchored set's rigid acceleration is removed, so uniform gravity cancels from it.
+    fn field(&self, loads: &[Wrench]) -> Vec<Wrench> {
         let mut loads = loads.to_vec();
         let g = f64::from(crate::physical_laws::gravity_mps2());
         let mut free = vec![false; self.nodes.len()];
@@ -340,50 +427,10 @@ impl Kernel {
                 load.linear -= DVec3::Y * (g * mass);
             } // Uniform gravity cancels from an unanchored set's internal demand.
         }
-        let field = if self.factor.unknowns() == 0 {
+        if self.factor.unknowns() == 0 {
             vec![Wrench::default(); self.nodes.len()]
         } else {
             self.factor.solve(&loads)
-        };
-        let idle = IDLE * g * self.masses.iter().sum::<f64>();
-        let mut hold = Hold {
-            work: if self.factor.unknowns() == 0 {
-                0
-            } else {
-                self.factor.solve_ops()
-            },
-            // A loose chunk is a mechanism, as a part nothing holds is in the part law: it parts.
-            failures: self
-                .loose
-                .iter()
-                .map(|&joint| Failure::contact(joint, ContactCause::Slide))
-                .collect(),
-            separated: self.loose.clone(),
-            ..Hold::default()
-        };
-        for (edge, &j) in self.edges.iter().zip(&self.joints) {
-            let joint = &structure.joints[j];
-            let carried = edge.resultant(&self.nodes, &field);
-            hold.carried.push((j, carried));
-            let pulled = carried.linear.dot(edge.normal);
-            let failure = match joint.seam().filter(|_| edge.push.is_none()) {
-                None => (pulled > idle).then(|| Failure::contact(j, ContactCause::LiftForce)),
-                Some(_) => {
-                    let readings = edge.readings(structure, joint, carried);
-                    (readings.iter().map(Reading::over))
-                        .collect::<Option<smallvec::SmallVec<[usize; 2]>>>()
-                        .map(|modes| {
-                            Failure::crack(j, Crack::of(readings.iter().zip(modes)), false)
-                        })
-                }
-            };
-            if let Some(failure) = failure {
-                if failure.cause == Cause::LiftForce || pulled > idle {
-                    hold.separated.push(j);
-                }
-                hold.failures.push(failure);
-            }
         }
-        hold
     }
 }
