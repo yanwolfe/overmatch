@@ -19,17 +19,24 @@
 //!   load: the shear is capped instead ([`Pins::grip`]).
 //! - **The chain**, top-down from the stations: a support judged free takes its points from the
 //!   pieces above, which are judged again. Verdicts only fall, so it ends.
-//! - **Pinned**: one solver rank above free bodies and tanks ([`PINNED`]), so their rows treat it
-//!   as fixed matter does, and its velocity is its supports' ([`fit`]), the test's result. The
-//!   track meets it as standing construction, through the support, the stop and the side slices,
-//!   and the belt's face stands aside (`super::run_face::assign`). The stations' force on it goes
-//!   to its chain's ends ([`Pins::ends`]), its momentum too: nothing on fixed matter, an `Ask` on
-//!   standing construction (the force alone), a force on a dynamic body.
-//! - **Free**: rank 0, an ordinary Avian body the belt's face meets (`super::run_face`).
+//! - **Pinned**: still for the step. Every axis is locked (`LockedAxes`), so no row moves it and it
+//!   moves at the velocity written alone, its supports' ([`fit`]), the test's result: its rows on
+//!   fixed matter and on other pinned pieces carry nothing, both sides' inverse mass being zero
+//!   (avian3d 0.8 `solver/contact/normal_part.rs:121`). It stands one solver rank above free
+//!   bodies and tanks ([`PINNED`]), so their rows on it take the softness of rows on ground
+//!   (`solver/contact/mod.rs:182`). The track meets it as standing construction, through the
+//!   support, the stop and the side slices, and the belt's face stands aside
+//!   (`super::run_face::assign`). The stations' force on it goes to its chain's ends
+//!   ([`Pins::ends`]), its momentum too: nothing on fixed matter, an `Ask` on standing
+//!   construction (the force alone), a force on a dynamic body.
+//! - **Free**: rank 0, no axis locked, an ordinary Avian body the belt's face meets
+//!   (`super::run_face`).
 //! - **A step that changes a piece's rank starts all its pairs cold.** What a pair stores is the
-//!   impulse its last step took under the other rank: a free piece's rests hold the face's press
-//!   that a pinned piece no longer takes, and a pinned piece's rows with the hull hold the hull's
-//!   weight, which a freed piece would take whole.
+//!   impulse its last step took under the other rank. A row that carries nothing keeps it, changed
+//!   only by its softness's decay (`ContactNormalPart::solve_impulse` at zero effective mass), and
+//!   each substep reports it as moved (`crate::contact_transfer`): a pinned piece's rests would
+//!   keep the face's press it took free. A freed piece would take whole the hull's weight its rows
+//!   with the hull hold.
 //!
 //! Instant: `NarrowPhaseSystems::Last`, before `reduce_contacts`, the rank's other reader, and so
 //! before `SolverSystems::PrepareSolverBodies` reads rank and velocity. [`Pins`] holds the step's
@@ -38,8 +45,8 @@
 use avian3d::collision::contact_types::ContactId;
 use avian3d::prelude::{
     AngularVelocity, ColliderOf, ComputedAngularInertia, ComputedCenterOfMass, ComputedMass,
-    ContactGraph, Dominance, Gravity, LinearVelocity, Position, RigidBody, RigidBodyColliders,
-    Rotation,
+    ContactGraph, Dominance, Gravity, LinearVelocity, LockedAxes, Position, RigidBody,
+    RigidBodyColliders, Rotation,
 };
 use bevy::ecs::entity::EntityHashMap;
 use bevy::math::{DVec3, Mat3};
@@ -220,12 +227,13 @@ type Bodies<'w, 's> = Query<
     Without<Pass>,
 >;
 
-/// What the pin writes of a judged piece: its rank and velocity.
+/// What the pin writes of a judged piece: its rank, locked axes and velocity.
 type Writes<'w, 's> = Query<
     'w,
     's,
     (
         &'static mut Dominance,
+        &'static mut LockedAxes,
         &'static mut LinearVelocity,
         &'static mut AngularVelocity,
     ),
@@ -592,9 +600,10 @@ fn carry(pieces: &[Piece], order: &[usize], mut held: Vec<Option<Held>>) -> Vec<
     pinned
 }
 
-/// Commit, in entity order: each pinned piece's rank and velocity, its momentum to its chain's
-/// dynamic ends and its verdict; rank 0 for each piece pinned last step or gathered that is not
-/// pinned now. Returns the pieces whose rank changed.
+/// Commit, in entity order: each pinned piece's rank, locked axes and velocity, its momentum to
+/// its chain's dynamic ends and its verdict; rank 0 and no axis locked for each piece pinned last
+/// step or gathered that is not pinned now. The rank and the locks change together. Returns the
+/// pieces whose rank changed.
 fn commit(
     pins: &mut Pins,
     write: &mut Writes,
@@ -609,10 +618,11 @@ fn commit(
     writes.sort_unstable_by_key(|(piece, _)| piece.body);
     let mut changed = Vec::new();
     for (piece, pinned) in writes {
-        let (mut rank, mut v, mut w) = write
+        let (mut rank, mut locks, mut v, mut w) = write
             .get_mut(piece.body)
-            .expect("a judged piece carries its rank and velocity");
+            .expect("a judged piece carries its rank, locked axes and velocity");
         if rank.set_if_neq(PINNED) {
+            *locks = LockedAxes::ALL_LOCKED;
             changed.push(piece.body);
         }
         (v.0, w.0) = pinned.motion;
@@ -653,9 +663,10 @@ fn commit(
     {
         // A piece pinned last step and despawned since has no rank to reset.
         if !pins.pinned.contains_key(&body)
-            && let Ok((mut rank, ..)) = write.get_mut(body)
+            && let Ok((mut rank, mut locks, ..)) = write.get_mut(body)
             && rank.set_if_neq(FREE)
         {
+            *locks = LockedAxes::new();
             changed.push(body);
         }
     }

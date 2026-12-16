@@ -38,9 +38,11 @@ stays. That is a stated difference (*carried*, section 7), chosen because the al
 flat piece that cannot leave under the run's force for as long as the run stands on it.
 
 **What a pinned piece is.** A dynamic body the pin holds on its supports:
-- *The solver cannot move it.* It carries Avian's `Dominance` one rank above free bodies and tanks,
-  so their rows treat it as fixed matter does (READ `contact/mod.rs:158`). Ground outranks it (READ
-  `solver_body/mod.rs:324`) and pinned pieces are equals, so its own rests answer its weight.
+- *The solver cannot move it.* Every axis is locked (Avian's `LockedAxes`), so its rows on fixed
+  matter and on other pinned pieces carry nothing and it moves at the velocity the pin writes (READ
+  `solver/contact/normal_part.rs:121`, `integrator/mod.rs:298-322`). It carries Avian's
+  `Dominance` one rank above free bodies and tanks, so their rows on it take the softness of rows on
+  ground (READ `contact/mod.rs:158, 182`).
 - *It passes the load on.* The sampled support reads its top as any solid's. The hull takes the
   station's force; the chain end its opposite: nothing on terrain, `Ask` on standing construction,
   `Push` on a hull.
@@ -48,11 +50,13 @@ flat piece that cannot leave under the run's force for as long as the run stands
   its momentum, so the pin writes `v_s`. A piece whose momentum the rests cannot return in the step
   is free and keeps moving: 827 kg at 1 m/s holds 827 N·s where a full station and its weight
   return 365 (DERIVED, ATTACK).
-- *On the step it becomes pinned, its rows with its supports start cold.* Rows with free
-  neighbours keep what they store: those neighbours' weight.
+- *On any step its rank changes, either way, every pair of the piece starts cold:* what a pair
+  stores, it took under the other rank. A pinned piece's rests carry nothing but keep and report
+  what they stored (READ `normal_part.rs` `solve_impulse`, `contact_transfer.rs`); a freed
+  piece's rows with the hull hold the hull's weight.
 
-**ADR-0014.** Every loose piece spawns with `Dominance(0)`, required by its kind (unwritten in
-`src/` today, READ ATTACK). The pin changes values present from spawn; the verdict is a per-step
+**ADR-0014.** Every loose piece spawns with `Dominance(0)` and no axis locked, required by its kind
+(`debris::DebrisPiece`). The pin changes values present from spawn; the verdict is a per-step
 result in a resource cleared each step.
 
 **Instant.** In `NarrowPhaseSystems::Last`, before `reduce_contacts`, the rank's other reader (READ

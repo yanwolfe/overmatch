@@ -202,29 +202,18 @@ fn poses(world: &World, bodies: impl IntoIterator<Item = Entity>) -> Poses {
 /// KL1's pose reader, per piece after a step: each point it touches a support at (fixed matter, or
 /// a pinned body whose centre lies lower: the pin's own chain; the tank and free neighbours left
 /// out, since the pin holds a piece to its chain alone), moved with the piece over the step, past
-/// the same point moved with the support. Its allowance is the push-out of the point's sink
-/// over the step: a soft row closes `1 − (1 − mass_scale·bias·h)^substeps` of an overlap a step
-/// (DERIVED from Avian's soft step, READ `solver/contact/normal_part.rs`, at the pair's own
-/// coefficients: `non_dynamic` across ranks or on fixed matter, `dynamic` between equal ranks, READ
-/// `solver/contact/mod.rs`). Returns the point of largest excess, the displacement's length past the
-/// allowance: the displacement along the pair's normal and across it, the allowance, the excess and
-/// the sink (m), with the support's body (`None`: a collider with no body); `None` where no
-/// support is touched.
+/// the same point moved with the support. A pinned piece's axes are locked, so no row pushes it
+/// out of an overlap: no travel is allowed. Returns the point of largest travel: the displacement
+/// along the pair's normal and across it, its length, and the sink (m), with the support's body
+/// (`None`: a collider with no body); `None` where no support is touched.
 fn kl1_at(
     world: &World,
     piece: Entity,
     tank: Entity,
     before: &Poses,
-) -> Option<([f32; 5], Option<Entity>)> {
-    use avian3d::dynamics::solver::ContactSoftnessCoefficients;
+) -> Option<([f32; 4], Option<Entity>)> {
     let graph = world.resource::<ContactGraph>();
     let pins = world.resource::<Pins>();
-    let softness = world.resource::<ContactSoftnessCoefficients>();
-    let h = world.resource::<Time<Substeps>>().delta_secs();
-    let substeps = world.resource::<SubstepCount>().0 as i32;
-    let closes = |c: avian3d::dynamics::solver::softness_parameters::SoftnessCoefficients| {
-        1.0 - (1.0 - c.mass_scale * c.bias * h).powi(substeps)
-    };
     // Where `body`'s material point at `p` (world, before the step) stands after it.
     let moved = |body: Option<Entity>, p: Vec3| -> Vec3 {
         let listed = body.and_then(|b| before.iter().find(|(e, ..)| *e == b));
@@ -234,16 +223,6 @@ fn kl1_at(
         let x1 = world.get::<Position>(body).expect("a listed body's pose").0;
         let q1 = world.get::<Rotation>(body).expect("a listed body's pose").0;
         x1 + q1 * (q0.inverse() * (p - x0))
-    };
-    let rank = |body: Option<Entity>| {
-        body.map_or(i16::from(i8::MAX) + 1, |body| {
-            match world.get::<RigidBody>(body) {
-                Some(kind) if kind.is_dynamic() => {
-                    i16::from(world.get::<Dominance>(body).map_or(0, |d| d.0))
-                }
-                _ => i16::from(i8::MAX) + 1,
-            }
-        })
     };
     let height = |body: Entity| {
         let (p, q, c) = (
@@ -255,7 +234,7 @@ fn kl1_at(
         );
         (p + q * c).y
     };
-    let mut worst: Option<([f32; 5], Option<Entity>)> = None;
+    let mut worst: Option<([f32; 4], Option<Entity>)> = None;
     let own = colliders_of(world, piece);
     for pair in own.iter().flat_map(|&collider| graph.contact_pairs_with(collider)) {
         if pair.body1 == Some(tank) || pair.body2 == Some(tank) || !pair.is_touching() {
@@ -271,24 +250,15 @@ fn kl1_at(
         if dynamic && other.is_some_and(|o| height(o) >= height(piece) || !pins.is_pinned(o)) {
             continue; // Above or beside it, a load; or free, outside the chain.
         }
-        let closing = closes(if rank(other) != rank(Some(piece)) {
-            softness.non_dynamic
-        } else {
-            softness.dynamic
-        });
         // A point past the speculative margin's zero: what the piece rests on, not what nears it.
         for manifold in &pair.manifolds {
             for point in manifold.points.iter().filter(|p| p.penetration >= 0.0) {
                 let past = moved(Some(piece), point.point) - moved(other, point.point);
                 let along = past.dot(manifold.normal);
                 let across = (past - manifold.normal * along).length();
-                let allowance = closing * point.penetration;
-                let excess = past.length() - allowance;
-                if worst.is_none_or(|(w, _)| excess > w[3]) {
-                    worst = Some((
-                        [along.abs(), across, allowance, excess, point.penetration],
-                        other,
-                    ));
+                let travel = past.length();
+                if worst.is_none_or(|(w, _)| travel > w[2]) {
+                    worst = Some(([along.abs(), across, travel, point.penetration], other));
                 }
             }
         }
@@ -297,7 +267,7 @@ fn kl1_at(
 }
 
 /// [`kl1_at`]'s reading alone.
-fn kl1(world: &World, piece: Entity, tank: Entity, before: &Poses) -> Option<[f32; 5]> {
+fn kl1(world: &World, piece: Entity, tank: Entity, before: &Poses) -> Option<[f32; 4]> {
     kl1_at(world, piece, tank, before).map(|(reading, _)| reading)
 }
 
@@ -767,7 +737,7 @@ fn heap_run(pivot: bool, seed: u32) {
         let into = into_hull(bed);
         // KL1 over the pinned pieces; KL5 at each piece whose verdict changed: pinned (P), freed
         // under a station (F), or neither (-).
-        let (mut kl1_worst, mut kl1_over, mut flips, mut flip_dj) = (None::<[f32; 5]>, 0, 0, 0.0_f32);
+        let (mut kl1_worst, mut kl1_over, mut flips, mut flip_dj) = (None::<[f32; 4]>, 0, 0, 0.0_f32);
         // The worst KL1 reading's piece: its support (`"fixed"` or that body's verdict), whether
         // it was pinned the step before, and its speed and the tank's rows on it.
         let mut kl1_who = Value::Null;
@@ -778,8 +748,8 @@ fn heap_run(pivot: bool, seed: u32) {
             for &p in pieces.iter().filter(|&&p| world.get::<Position>(p).is_some()) {
                 let pinned = pins.is_pinned(p);
                 if pinned && let Some((reading, support)) = kl1_at(world, p, bed.tank, &posed) {
-                    kl1_over += usize::from(reading[3] > 0.0);
-                    if kl1_worst.is_none_or(|w| reading[3] > w[3]) {
+                    kl1_over += usize::from(reading[2] > 0.0);
+                    if kl1_worst.is_none_or(|w| reading[2] > w[2]) {
                         kl1_worst = Some(reading);
                         let moving = support.is_some_and(|s| {
                             world.get::<RigidBody>(s).is_some_and(|k| k.is_dynamic())

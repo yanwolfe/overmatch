@@ -99,11 +99,11 @@ impl PresentationClock {
     }
 }
 
-/// A piece body under the rule. A piece spawns dynamic with it, and with the solver rank the
-/// belts' pin writes while a track holds it (`track::contact::pin`), so the pin changes a value
-/// present from spawn (ADR-0014).
+/// A piece body under the rule. A piece spawns dynamic with it, and with the solver rank and
+/// locked axes the belts' pin writes while a track holds it (`track::contact::pin`), so the pin
+/// changes values present from spawn (ADR-0014).
 #[derive(Component, Clone, Copy, Debug)]
-#[require(avian3d::prelude::Dominance)]
+#[require(avian3d::prelude::Dominance, avian3d::prelude::LockedAxes)]
 pub(crate) struct DebrisPiece;
 
 /// The sleeping bodies a support carries (module doc).

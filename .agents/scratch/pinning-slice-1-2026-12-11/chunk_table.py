@@ -7,7 +7,7 @@ chunk's verdict steps (pinned, freed under a station, neither) and changes from 
 listed with the chunk's tilt, the hull's kick there (KL5) and the change of the chunk's own
 vertical impulse on the hull at that step (support patches plus solver rows, the flip's share of
 the kick); KL1 over its pinned steps (the probe's `kl1`: a touching point's travel past its
-support over the step, along and across the pair's normal, against the push-out of its sink); its
+support over the step, along and across the pair's normal, no travel allowed); its
 fastest speed beside the belts' fastest at that step and the line (belt + 1.25 m/s); the hull's
 largest kick from touch; and its end: verdict, tilt, height.
 """
@@ -38,7 +38,7 @@ def kick(rows, i, mass):
 
 print("| run | first touch (tick) | verdict steps from touch (pinned/freed/neither) | changes: tick,"
       " from-to, tilt (deg), KL5 kick (N s), the chunk's own step (N s) | KL1: worst pinned"
-      " point along; across (mm), allowance (mm), excess (mm), steps over | fastest (m/s) at tick,"
+      " point along; across (mm), travel (mm), steps over | fastest (m/s) at tick,"
       " belt then | largest hull kick from touch (N s, tick) | end: verdict, tilt (deg), centre"
       " height (m) |")
 print("|---|---|---|---|---|---|---|---|")
@@ -64,11 +64,11 @@ for case in sorted(runs):
     ]
     pinned = [r for r in after if r["pin"] and r["kl1"] is not None]
     if pinned:
-        w = max(pinned, key=lambda r: r["kl1"][3])
-        along, across, allowance, excess, _ = w["kl1"]
-        over = sum(r["kl1"][3] > 0.0 for r in pinned)
-        kl1 = (f"{along * 1e3:.4f}; {across * 1e3:.4f} (t{w['t']}), {allowance * 1e3:.4f},"
-               f" {excess * 1e3:+.4f}, {over} of {len(pinned)}")
+        w = max(pinned, key=lambda r: r["kl1"][2])
+        along, across, travel, _ = w["kl1"]
+        over = sum(r["kl1"][2] > 0.0 for r in pinned)
+        kl1 = (f"{along * 1e3:.4f}; {across * 1e3:.4f} (t{w['t']}), {travel * 1e3:.4f},"
+               f" {over} of {len(pinned)}")
     else:
         kl1 = "never pinned on a support"
     hardest = max(range(touch, len(rows)), key=lambda i: kick(rows, i, mass))

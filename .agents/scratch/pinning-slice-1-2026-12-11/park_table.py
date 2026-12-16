@@ -6,8 +6,8 @@ run, what each kill line reads. Usage: python3 park_table.py <probe output>
 - Parked: the last 2 s of the 4 s after the crane lets go.
 - KL1: per pinned piece-step, each point it touches a support at (fixed matter, or a body whose
   centre lies lower: the pin's own chain; the tank left out), moved over the step with the piece
-  past the same point moved with its support, against the push-out of the point's sink over the
-  step (the probe's `kl1`); the worst excess is listed, and the steps with any excess counted.
+  past the same point moved with its support, no travel allowed (the probe's `kl1`); the worst
+  travel is listed, and the steps with any travel counted.
 - KL2: verdict changes in the parked window, and parked steps a station bears on a free piece.
 - KL3: the parked hull's mean height and pitch, with its jitter (sd, largest step).
 - KL4: the fastest piece after first touch, beside the belts' fastest speed; the fastest before
@@ -80,12 +80,12 @@ def main(path):
 
     print()
     print("| run | KL1: worst pinned point's travel past its support, along; across the normal"
-          " (mm, step) | its allowance (mm) | excess (mm) | pinned steps over |"
+          " (mm, step) | travel (mm) | pinned steps over |"
           " KL4: fastest piece from touch (m/s) | belt (m/s) | fastest before touch (m/s) |")
-    print("|---|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|")
     for case in order:
         rows, first, let_go, parked, flip_ticks = summary[case]
-        worst = (float("-inf"), 0.0, 0.0, 0.0, 0)
+        worst = (float("-inf"), 0.0, 0.0, 0)
         over, pinned_steps = 0, 0
         fastest, before, belt = 0.0, 0.0, 0.0
         for r in rows:
@@ -97,13 +97,13 @@ def main(path):
                     before = max(before, p["v"])
                 if p["pin"] and p["kl1"] is not None:
                     pinned_steps += 1
-                    along, across, allowance, excess, _ = p["kl1"]
-                    over += excess > 0.0
-                    if excess > worst[0]:
-                        worst = (excess, along, across, allowance, r["t"])
-        kl1 = ("never pinned | | | " if worst[0] == float("-inf") else
-               f"{worst[1] * 1e3:.4f}; {worst[2] * 1e3:.4f} (t{worst[4]}) |"
-               f" {worst[3] * 1e3:.4f} | {worst[0] * 1e3:+.4f} | {over} of {pinned_steps}")
+                    along, across, travel, _ = p["kl1"]
+                    over += travel > 0.0
+                    if travel > worst[0]:
+                        worst = (travel, along, across, r["t"])
+        kl1 = ("never pinned | | " if worst[0] == float("-inf") else
+               f"{worst[1] * 1e3:.4f}; {worst[2] * 1e3:.4f} (t{worst[3]}) |"
+               f" {worst[0] * 1e3:.4f} | {over} of {pinned_steps}")
         print(f"| {case} | {kl1} | {fastest:.4f} | {belt:.4f} | {before:.4f} |")
 
     print()

@@ -9,13 +9,13 @@ piece-steps freed under a footprint; awake pieces and the tank's sleep at the en
 stage time per step, wall and CPU (mean, 99th percentile, max; µs).
 
 Second table, the kill lines read per step: KL1 over every pinned piece (the probe's `kl1`: a
-touching point's travel past its support over the step, along and across the pair's normal,
-against the push-out of its sink), its worst reading and the piece-steps over; KL5 at the steps a
+touching point's travel past its support over the step, along and across the pair's normal, no
+travel allowed), its worst reading and the piece-steps over; KL5 at the steps a
 verdict changed: the hull's kick (the second difference of its vertical momentum), the largest,
 beside the largest change of a flipping piece's own vertical impulse on the hull (support patches
 plus solver rows), and the largest kick at any step to compare.
 
-Third table, who the kill lines read: KL1's steps by their worst excess, and the worst step's
+Third table, who the kill lines read: KL1's steps by their worst travel, and the worst step's
 piece (its support, its verdict the step before, its speed, the tank colliders on it); KL2 with
 the hull at rest (under 0.05 m/s): verdict flips and piece-steps freed; KL5's flips past the line
 (`HEAP-FLIP` lines) by direction (P pinned, F freed under a station, - neither), and the largest
@@ -81,10 +81,10 @@ for case in sorted(runs):
     )
 
 print()
-print("| run | KL1: worst pinned point along; across (mm, tick) | allowance (mm) | excess (mm) |"
+print("| run | KL1: worst pinned point along; across (mm, tick) | travel (mm) |"
       " piece-steps over | KL5: steps with a change | largest kick there (N s, tick) | largest"
       " flipping piece's own step (N s) | largest kick at any step (N s, tick) |")
-print("|---|---|---|---|---|---|---|---|---|")
+print("|---|---|---|---|---|---|---|---|")
 for case in sorted(runs):
     rows = sorted(runs[case], key=lambda r: r["t"])
     by_t = {r["t"]: r for r in rows}
@@ -96,12 +96,12 @@ for case in sorted(runs):
 
     read = [r for r in rows if r["kl1"] is not None]
     if read:
-        w = max(read, key=lambda r: r["kl1"][3])
-        along, across, allowance, excess, _ = w["kl1"]
-        kl1 = (f"{along * 1e3:.4f}; {across * 1e3:.4f} (t{w['t']}) | {allowance * 1e3:.4f} |"
-               f" {excess * 1e3:+.4f} | {sum(r['kl1_over'] for r in rows)}")
+        w = max(read, key=lambda r: r["kl1"][2])
+        along, across, travel, _ = w["kl1"]
+        kl1 = (f"{along * 1e3:.4f}; {across * 1e3:.4f} (t{w['t']}) |"
+               f" {travel * 1e3:.4f} | {sum(r['kl1_over'] for r in rows)}")
     else:
-        kl1 = "never pinned on a support | | | 0"
+        kl1 = "never pinned on a support | | 0"
     flips = [r for r in rows if r["flips"] > 0]
     kicks = [(kick(r["t"]), r["t"]) for r in flips if kick(r["t"]) is not None]
     worst = max(kicks, default=(0.0, None))
@@ -113,7 +113,7 @@ for case in sorted(runs):
 print()
 print(f"KL5 line: {STATION_LAW_NS} N s.")
 print()
-print("| run | KL1 steps by worst excess: over 1 mm; over 10 mm | worst step's piece: support,"
+print("| run | KL1 steps by worst travel: over 1 mm; over 10 mm | worst step's piece: support,"
       " verdict before, speed (m/s), tank colliders on it | KL2 at rest: steps; flips; freed |"
       " KL5 flips past the line, by direction | largest: tick, direction, before -> after"
       " (support, solver), tank rows (collider, overlap mm, N s) |")
@@ -121,11 +121,11 @@ print("|---|---|---|---|---|---|")
 for case in sorted(runs):
     rows = sorted(runs[case], key=lambda r: r["t"])
     read = [r for r in rows if r["kl1"] is not None]
-    over1 = sum(1 for r in read if r["kl1"][3] > 1e-3)
-    over10 = sum(1 for r in read if r["kl1"][3] > 1e-2)
+    over1 = sum(1 for r in read if r["kl1"][2] > 1e-3)
+    over10 = sum(1 for r in read if r["kl1"][2] > 1e-2)
     who = "-"
     if read:
-        w = max(read, key=lambda r: r["kl1"][3])["kl1_who"]
+        w = max(read, key=lambda r: r["kl1"][2])["kl1_who"]
         tank = ", ".join(row[0] for row in w["rows"]) or "none"
         who = f"{w['support']}, {w['was']}, {w['v']:.2f}, {tank}"
     rest = [r for r in rows if r["hull_v"] < AT_REST]
