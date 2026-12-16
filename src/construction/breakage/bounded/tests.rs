@@ -7,6 +7,7 @@ use super::super::tests::composed_kind;
 use super::*;
 use crate::construction::fracture::bound::Price;
 use crate::construction::tests::wall_construction;
+use crate::track::contact::Back;
 
 /// Invariant: each owner's result comes back in the owners' order, whichever worker took it and
 /// however many there are. [`bound_contacts`], [`BeltYield`] and [`release`] hand bounds,
@@ -513,7 +514,7 @@ fn press(
             panic!("standing matter answers every ask once")
         };
         forces.apply_force_at_point(-ask.force, ask.point);
-        ask.give_back(kept, &mut forces);
+        Back::of(&ask).give_back(kept, &mut forces);
     }
 }
 

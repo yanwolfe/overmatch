@@ -980,8 +980,8 @@ impl FixedMatter for BeltYield<'_, '_> {
             assert!(
                 self.owners.contains(ask.structure),
                 "an ask names standing construction, which carries its Breakage from spawn: the \
-                 belts bear on no piece, frozen or loose (`RubbleQuery::supports` refuses the soft \
-                 run's layers, which a piece's colliders meet and freezing keeps)"
+                 belts and the pin ask only a structure that is no piece \
+                 (`track::contact::StandingConstruction`), a frozen one being fixed matter"
             );
             asked.entry(ask.structure).or_default().push(index);
         }

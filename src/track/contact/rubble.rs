@@ -6,15 +6,16 @@
 //! over every link's footprint ([`RubbleBodies::in_slabs`]) at the ground's own per-metre spring.
 //!
 //! **Who takes the reaction.**
-//! - **A loose piece** (a body carrying `Dominance`, which a loose piece's kind requires): the pin
-//!   judges it each step (`super::pin`). Pinned, the support reads it as ground and its chain's
-//!   end takes the reaction; free, the support sets it aside and the belt's face meets it.
-//! - **Any other dynamic body** (another tank's hull): the whole opposite reaction as a force over
-//!   the step ([`reactions`]). The explicit spring is stable for a body while
-//!   `dt² k / m + 2 dt c / m` stays under 4 (the shipped margin:
+//! - **A loose body** (dynamic, `super::pin::Loose`): the pin judges it each step. Pinned, the
+//!   support reads it as ground and its chain's ends take what its rests return; free, the support
+//!   sets it aside and the belt's face meets it.
+//! - **Any other dynamic body** (another tank's hull, a launched turret): the whole opposite
+//!   reaction as a force over the step ([`reactions`]). The explicit spring is stable for a body
+//!   while `dt² k / m + 2 dt c / m` stays under 4 (the shipped margin:
 //!   `.agents/docs/design/track-model/track-contact.md`, "The boundary, one rule").
-//! - **Fixed matter**: standing construction is asked what it returns ([`RubbleBodies::asks`],
-//!   [`super::FixedMatter`]); a fixed body's structure check reads no contact.
+//! - **Fixed matter**: standing construction ([`super::StandingConstruction`]) is asked what it
+//!   returns ([`RubbleBodies::asks`], [`super::FixedMatter`]); any other static body, a frozen
+//!   piece among them, returns what presses it, and its structure check reads no contact.
 //!
 //! - **What the belt bears on** ([`RubbleQuery::supports`]): solid, layer-compatible colliders,
 //!   except [`crate::track::terrain::FieldSurface`] geometry already represented by the field.
@@ -47,7 +48,7 @@ use std::{borrow::Cow, sync::OnceLock};
 
 use avian3d::prelude::{
     Collider, ColliderAabb, ColliderOf, CollisionLayers, ComputedAngularInertia,
-    ComputedCenterOfMass, ComputedMass, DefaultFriction, Dominance, Forces, Friction, Position,
+    ComputedCenterOfMass, ComputedMass, DefaultFriction, Forces, Friction, Position,
     ReadRigidBodyForces, RigidBody, RigidBodyDisabled, Rotation, Sensor, SpatialQuery,
 };
 use bevy::ecs::query::{QueryData, QueryFilter};
@@ -56,25 +57,25 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
 
-use crate::contact_transfer::StructureBody;
 use crate::cost::stages::{Stages, Work};
 use crate::track::terrain::FieldSurface;
 
 use super::forces::BeltContact;
-use super::{Ask, HullMotion};
+use super::pin::Loose;
+use super::{Ask, HullMotion, StandingConstruction};
 
 /// The spatial query, what makes a collider a surface the belt bears on, its shape and friction.
 #[derive(SystemParam)]
 pub(crate) struct RubbleQuery<'w, 's> {
     spatial: SpatialQuery<'w, 's>,
     field_surfaces: Query<'w, 's, (), With<FieldSurface>>,
-    structures: Query<'w, 's, (), With<StructureBody>>,
+    standing: Query<'w, 's, (), StandingConstruction>,
     collider_of: Query<'w, 's, &'static ColliderOf>,
     sensors: Query<'w, 's, (), With<Sensor>>,
     disabled: Query<'w, 's, (), With<RigidBodyDisabled>>,
     layers: Query<'w, 's, &'static CollisionLayers>,
     rigid_bodies: Query<'w, 's, &'static RigidBody>,
-    ranked: Query<'w, 's, (), With<Dominance>>,
+    loose: Query<'w, 's, (), With<Loose>>,
     shapes: Query<
         'w,
         's,
@@ -366,9 +367,9 @@ impl RubbleBodies<'_> {
                             aabb: *aabb,
                             triangles: OnceLock::new(),
                             dynamic: kind.is_dynamic(),
-                            loose: kind.is_dynamic() && rubble.ranked.contains(body),
+                            loose: kind.is_dynamic() && rubble.loose.contains(body),
                             friction: rubble.friction(collider),
-                            structure: rubble.structures.contains(body).then_some(body),
+                            structure: rubble.standing.contains(body).then_some(body),
                             motion,
                         }
                 })
@@ -443,7 +444,7 @@ impl RubbleBodies<'_> {
         surface.dynamic.then_some(surface.owner)
     }
 
-    /// The body `collider` belongs to, if it is a loose piece the pin judges (module doc). Only a
+    /// The body `collider` belongs to, if it is a loose body the pin judges (module doc). Only a
     /// collider from this snapshot may be read.
     pub(crate) fn loose_body(&self, collider: Entity) -> Option<Entity> {
         let surface = self.surface(collider);
@@ -679,6 +680,7 @@ mod tests {
     use super::*;
     use crate::Layer;
     use crate::construction::breakage::ChunkCollider;
+    use crate::contact_transfer::StructureBody;
     use crate::substances::contact_friction;
     use crate::track::contact::forces::{
         ForceParams, GripElements, GripParams, SideInput, SideReport, SideState, TravelField, read,
@@ -953,12 +955,13 @@ mod tests {
     }
 
     /// THE PIN, NOT THE LAYER OR THE MASS, DECIDES WHO TAKES THE REACTION (module doc). The
-    /// sampled support reads a loose piece at 16 kg as at 2.9 t; a loose piece takes no push here,
-    /// its chain's end does (`super::super::pin`); a dynamic body the pin does not judge takes the
-    /// whole opposite of the belt's force, grip and rolling included. A mutant that hides a
-    /// debris-layer body from [`RubbleQuery::near`], gates on mass, pushes a loose piece, or clamps
-    /// or drops a part of the hull's reaction fails here. FIXTURE DATA: boxes at brick density, a
-    /// contact on each pressing 100 N with 8 N grip and 6 N rolling.
+    /// sampled support reads a loose piece at 16 kg as at 2.9 t, and its reaction pushes neither
+    /// ([`reactions`]): what a pinned piece's rests return reaches its chain's ends through the
+    /// pin (`super::super::pin`), which this test does not mount. A dynamic body the pin does not
+    /// judge takes the whole opposite of the belt's force, grip and rolling included. A mutant
+    /// that hides a debris-layer body from [`RubbleQuery::near`], gates on mass, pushes a loose
+    /// piece, or clamps or drops a part of the hull's reaction fails here. FIXTURE DATA: boxes at
+    /// brick density, a contact on each pressing 100 N with 8 N grip and 6 N rolling.
     #[test]
     fn the_pin_decides_who_takes_the_reaction_and_a_hull_takes_all_of_it() {
         let mut app = physics();

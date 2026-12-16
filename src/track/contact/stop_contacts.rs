@@ -624,6 +624,7 @@ mod tests {
         let link = |face: [Vec2; 2], rise: [f32; 2]| LinkRise {
             face,
             rise,
+            sprung: true,
             lift: 0.0,
         };
         let (bottom, top) = (
@@ -736,6 +737,7 @@ mod tests {
             links.0[side.index()] = vec![LinkRise {
                 face: [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0)],
                 rise,
+                sprung: true,
                 lift: 0.0,
             }];
             links

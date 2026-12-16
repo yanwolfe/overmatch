@@ -629,7 +629,6 @@ fn init_track_gear(blueprint: Res<TankBlueprint>, mut commands: Commands) {
         &sus,
     );
     let gear = TrackGear::from_construction(&blueprint, &geom, &sus, trans, inertia);
-    commands.insert_resource(gear.params.support_law());
     commands.insert_resource(gear);
     // Keep the marker-derived running gear alive as the game's single geometry source: the track
     // VIEW (`track::view`) reads its rest circles / pitch / plate / plane directly, and the bit
@@ -1495,11 +1494,16 @@ mod tests {
     /// field and of every other hull and the pass the settling updates run moves nothing (m).
     const CLEAR: f32 = 10.0;
 
-    /// Fixture: a slab's layers, met by the fixture hull's collider (`Layer::Default`) alone. The
-    /// belts' sampled support bears only on what a vehicle meets (`world_contact::solid`), so the
-    /// belts meet such a slab through their face in the solver alone.
+    /// Fixture: a slab's layers, met by the fixture hull's collider (`Layer::Default`) alone, so
+    /// the belts meet such a slab through their face in the solver alone: the sampled support
+    /// bears on none of it, as its owner's admission says.
     fn solver_slab_layers() -> CollisionLayers {
-        CollisionLayers::new([crate::Layer::Default], [crate::Layer::Default])
+        let layers = CollisionLayers::new([crate::Layer::Default], [crate::Layer::Default]);
+        assert!(
+            !super::super::contact::world_contact::solid(&layers, false),
+            "the sampled support admits no solver slab"
+        );
+        layers
     }
 
     /// Stand `root` at `at`, its body and render poses agreeing.
@@ -1899,12 +1903,13 @@ mod tests {
     /// A holding brake constrains the hull through rigid solver contacts. With cached friction,
     /// as in play, a brake below its static rating never slides, and over the hold the hull moves
     /// less than one step's free slide down the slab (DERIVED, `g sin θ dt² / 2`). With the
-    /// friction cleared each substep, a contact fresh in every substep, the hull moves less than
-    /// it would sliding free from rest through each substep of the hold (DERIVED,
-    /// `g sin θ h² / 2` a substep `h`). That bound holds at the apex's contact, where the face's
-    /// friction, solved before positions integrate, stops what each substep's weight starts; it is
-    /// no general law: a box on four points travels up to 52 mm
-    /// (`.agents/docs/design/track-model/track-contact.md`). Twice the brakes' rating moves the
+    /// friction cleared each substep, a contact fresh in every substep, the brake slips in bursts,
+    /// and the hull moves less than it would sliding free from rest through each substep of the
+    /// hold (DERIVED, `g sin θ h² / 2` a substep `h`). At 15° that bound allows about two bursts,
+    /// against the 8.9 mm one moves, and starts nudged 0.5 mm either way travel 0.0005 to 11.6 mm
+    /// by the bursts their trajectories meet (MEASURED, `.agents/scratch/pinning-slice-1-2026-12-11.md`).
+    /// It holds at the apex's contact and is no general law: a box on four points travels up to
+    /// 52 mm (`.agents/docs/design/track-model/track-contact.md`). Twice the brakes' rating moves the
     /// hull further than a link pitch (`RigGeom::pitch`), either way. The hull meets the slab at
     /// its apex, its rotation locked, which isolates translation; the slab meets its belt face in
     /// the solver alone. Masses derive from each construction's brake rating. Mutant: the face's

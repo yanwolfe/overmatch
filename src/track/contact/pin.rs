@@ -1,67 +1,89 @@
-//! The pin, in the game's tank driving physics on loose pieces (game state only): a piece a track
-//! station bears on is part of the ground in a step when one test finds its rests return the
-//! load. The narrative, its risks and its alternatives are the design's
+//! The pin, in the game's tank driving physics on loose pieces (game state only): a [`Loose`] body
+//! a track station bears on is part of the ground in a step when one test finds its rests return
+//! its load. The narrative, its risks and its alternatives are the design's
 //! (`.agents/scratch/pinning-design-2026-12-11.md`).
 //!
-//! - **Who is judged.** Each loose piece (a dynamic body carrying `Dominance`, which a loose
-//!   piece's kind requires: `crate::debris::DebrisPiece`) a station of a tank read this step bears
-//!   on, and each loose piece a pinned piece above it presses. A tank is never judged: its own
-//!   suspension carries it. A tank read late (Settle) has its patches on loose pieces set aside
-//!   for the step: no verdict covers them.
-//! - **The test** ([`answer`]). One equal spring at each rest point the narrow phase reports,
-//!   before reduction, on the piece's pairs with its supports: fixed matter, standing
-//!   construction, a dynamic body the pin does not judge, and a loose piece lower than it (by its
-//!   centre of mass, against gravity), which is the chain. The load is one wrench over the step:
-//!   the stations' normal forces (the support law, evaluated here), the piece's weight, its
-//!   momentum against its supports (`m(v − v_s)/Δt` and its angular twin) and the reactions the
-//!   pinned pieces above it pass down. A point goes stick, slip, open; the piece is pinned when the
-//!   last solve is regular, free when it is singular along some motion. The belt's shear is no
-//!   load: the shear is capped instead ([`Pins::grip`]).
+//! - **Who is judged.** Each loose body a station of a tank read this step bears on, and each loose
+//!   body below a pinned one. A tank is never judged: its own suspension carries it.
+//! - **The test** ([`answer`]). Its rests are the points the narrow phase reports, before
+//!   reduction, on the body's pairs with its supports: fixed matter (a frozen piece among it),
+//!   standing construction ([`super::StandingConstruction`]), a dynamic body that is not loose, and
+//!   a loose body below it, which is the chain. Of two touching loose bodies, the lower is the one
+//!   whose contact pushes the other against gravity. The load is one wrench over the step: the
+//!   stations' normal forces (the support law, evaluated here), the body's weight, its momentum
+//!   against its supports (`m(v − v_s)/Δt` and its angular twin) and the reactions the pinned
+//!   bodies above it pass down. A point goes stick, slip, open; the body is pinned when the last
+//!   solve is regular, free when it is singular along some motion.
 //! - **The chain**, top-down from the stations: a support judged free takes its points from the
-//!   pieces above, which are judged again. Verdicts only fall, so it ends.
+//!   bodies above, which are judged again. Verdicts only fall, so it ends. The bodies one chain
+//!   links are a group, judged apart from the others and in parallel with them.
 //! - **Pinned**: still for the step. Every axis is locked (`LockedAxes`), so no row moves it and it
-//!   moves at the velocity written alone, its supports' ([`fit`]), the test's result: its rows on
-//!   fixed matter and on other pinned pieces carry nothing, both sides' inverse mass being zero
-//!   (avian3d 0.8 `solver/contact/normal_part.rs:121`). It stands one solver rank above free
-//!   bodies and tanks ([`PINNED`]), so their rows on it take the softness of rows on ground
-//!   (`solver/contact/mod.rs:182`). The track meets it as standing construction, through the
-//!   support, the stop and the side slices, and the belt's face stands aside
-//!   (`super::run_face::assign`). The stations' force on it goes to its chain's ends
-//!   ([`Pins::ends`]), its momentum too: nothing on fixed matter, an `Ask` on standing
-//!   construction (the force alone), a force on a dynamic body.
-//! - **Free**: rank 0, no axis locked, an ordinary Avian body the belt's face meets
-//!   (`super::run_face`).
-//! - **A step that changes a piece's rank starts all its pairs cold.** What a pair stores is the
+//!   moves at the velocity written alone, its supports' ([`fit`]): its rows on fixed matter and on
+//!   other pinned bodies carry nothing, both sides' inverse mass being zero (avian3d 0.8
+//!   `solver/contact/normal_part.rs:121`). It stands one solver rank above free bodies and tanks
+//!   ([`PINNED`]), so their rows on it take the softness of rows on ground
+//!   (`solver/contact/mod.rs:182`). The sampled support, the stop and the side slices meet it; the
+//!   belt's face stands aside (`super::run_face`). What its rests return goes to its chain's ends:
+//!   nothing to fixed matter, an `Ask` to standing construction ([`Pins::asks`]), a force to a
+//!   dynamic body ([`Pins::pushes`]).
+//! - **Free**: rank 0, no axis locked, an ordinary Avian body the belt's face meets.
+//! - **A step that changes a body's rank starts all its pairs cold.** What a pair stores is the
 //!   impulse its last step took under the other rank. A row that carries nothing keeps it, changed
 //!   only by its softness's decay (`ContactNormalPart::solve_impulse` at zero effective mass), and
-//!   each substep reports it as moved (`crate::contact_transfer`): a pinned piece's rests would
-//!   keep the face's press it took free. A freed piece would take whole the hull's weight its rows
-//!   with the hull hold.
+//!   each substep reports it as moved (`crate::contact_transfer`): a pinned body's rests would keep
+//!   the face's press it took free. A freed body would take whole the hull's weight its rows with
+//!   the hull hold.
+//!
+//! **StandIns** (the test's), each for a law the game does not have:
+//! - one equal spring at each reported point: the rests' own stiffness, from their area and their
+//!   material, is unknown;
+//! - one monotone pass a point, stick then slip then open: a point never sticks or closes again in
+//!   one test, so a load the rests could return only by re-closing a point frees the body;
+//! - height breaks a cycle of loose bodies each pushed against gravity by the next, which has no top;
+//! - the belt's shear is no load: it is capped instead ([`Pin::grip`]), where the law would load
+//!   the rests with the shear and its moment, and the trapped body's own rests would answer it;
+//! - the load is the stations', the weight, the momentum and the passed reactions alone. It leaves
+//!   out the stop's press, the side slices' push, the hull proxies' presses, the presses and strikes
+//!   of free bodies and other tanks, and the stations of a tank read late (Settle), whose patches on
+//!   loose bodies are set aside for that step (`super::settle`).
 //!
 //! Instant: `NarrowPhaseSystems::Last`, before `reduce_contacts`, the rank's other reader, and so
 //! before `SolverSystems::PrepareSolverBodies` reads rank and velocity. [`Pins`] holds the step's
 //! verdicts until the next.
 
+use std::collections::BTreeMap;
+
 use avian3d::collision::contact_types::ContactId;
 use avian3d::prelude::{
-    AngularVelocity, ColliderOf, ComputedAngularInertia, ComputedCenterOfMass, ComputedMass,
-    ContactGraph, Dominance, Gravity, LinearVelocity, LockedAxes, Position, RigidBody,
-    RigidBodyColliders, Rotation,
+    AngularVelocity, ColliderOf, ComputedAngularInertia, ComputedMass, ContactGraph, Dominance,
+    Gravity, LinearVelocity, LockedAxes, RigidBody, RigidBodyColliders,
 };
 use bevy::ecs::entity::EntityHashMap;
 use bevy::math::{DVec3, Mat3};
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
+use bevy::utils::Parallel;
 
 use super::rubble::Push;
-use super::{HullMotion, Pass, Phase};
-use crate::contact_transfer::StructureBody;
+use super::{Ask, Back, HullMotion, MotionData, Pass, Phase, StandingConstruction};
 use crate::cost::stages::{Stage, Stages};
+use crate::track::side::Side;
 
-/// The rank of a pinned piece: one above free bodies and tanks, under fixed matter's. An order,
+/// A body the pin judges where a station bears on it: dynamic, carried by no suspension of its
+/// own, and on the run's layer (`super::run_face::run_layers`), so both the sampled support and
+/// the belt's face can carry it. A kind that is one requires it, and with it the rank and locked
+/// axes the pin writes, present from spawn (ADR-0014): `crate::debris::DebrisPiece`. A launched
+/// turret is none: its colliders stay on `Layer::Vehicle`, which the run never meets, so the
+/// sampled support carries it as any other dynamic body (`super::rubble`).
+#[derive(Component, Clone, Copy, Debug, Default)]
+#[require(Dominance, LockedAxes)]
+pub(crate) struct Loose;
+
+/// The rank of a pinned body: one above free bodies and tanks, under fixed matter's. An order,
 /// not a magnitude.
 pub(crate) const PINNED: Dominance = Dominance(1);
 
-/// The rank of a free piece, Avian's default.
+/// The rank of a free body, Avian's default.
 const FREE: Dominance = Dominance(0);
 
 /// Resolution: a pivot of the rests' stiffness, scaled to their spread, under this share of its
@@ -74,80 +96,92 @@ const SINGULAR: f64 = 1e-9;
 #[derive(Resource, Default)]
 pub(crate) struct Pins {
     pinned: EntityHashMap<Pin>,
-    /// Each pinned piece's momentum, as forces on the dynamic bodies at its chain's ends.
     pushes: Vec<Push>,
+    asks: Vec<(Ask, Vec<Back>)>,
+    free: EntityHashMap<[Vec<f32>; 2]>,
 }
 
-/// One pinned piece's step.
+/// One pinned body's step.
 #[derive(Clone, Debug)]
-struct Pin {
-    /// The most shear its rests' cones take on top of the load, per newton of the stations'
-    /// normal force on it.
-    grip: f32,
-    ends: Vec<End>,
-}
-
-/// A share of a pinned piece's load that a chain's end takes, at the end's rest point (world).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct End {
-    pub(crate) at: Vec3,
-    pub(crate) share: f32,
-    pub(crate) taker: Taker,
-}
-
-/// What takes a share at a chain's end. Fixed matter takes nothing and is not listed.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Taker {
-    /// Standing construction, asked what it returns.
-    Structure { structure: Entity, collider: Entity },
-    /// A dynamic body the pin does not judge.
-    Body(Entity),
+pub(crate) struct Pin {
+    motion: HullMotion,
+    /// The tanks whose stations load it, and its grip ([`Pin::grip`]); `None` where only pinned
+    /// bodies above load it, or its stations press with no load.
+    loaded: Option<(Vec<Entity>, f32)>,
+    rests: bool,
 }
 
 impl Pins {
-    /// The most shear per newton of a station's load that pinned `body` returns, `None` where it
-    /// is not pinned this step: the belt's face meets it.
-    pub(crate) fn grip(&self, body: Entity) -> Option<f32> {
-        self.pinned.get(&body).map(|pin| pin.grip)
+    /// `body`'s step, `None` where it is not pinned: the belt's face meets it.
+    pub(crate) fn get(&self, body: Entity) -> Option<&Pin> {
+        self.pinned.get(&body)
     }
 
-    pub(crate) fn is_pinned(&self, body: Entity) -> bool {
-        self.pinned.contains_key(&body)
-    }
-
-    /// Whether pinned `body` is a resting reference as fixed matter is: its chain ends at fixed
-    /// matter or standing construction alone, never on a hull that moves.
-    pub(crate) fn rests(&self, body: Entity) -> bool {
-        (self.pinned.get(&body)).is_some_and(|pin| {
-            (pin.ends.iter()).all(|end| matches!(end.taker, Taker::Structure { .. }))
-        })
-    }
-
-    /// Where the stations' force on pinned `body` goes.
-    pub(crate) fn ends(&self, body: Entity) -> &[End] {
-        &(self.pinned.get(&body))
-            .expect("a pinned piece's ends are read only while it is pinned")
-            .ends
-    }
-
-    /// The pinned pieces' momentum, as forces over the step on dynamic bodies.
+    /// What the pinned bodies' rests return to dynamic bodies at their chains' ends, as forces over
+    /// the step.
     pub(crate) fn pushes(&self) -> &[Push] {
         &self.pushes
+    }
+
+    /// What they ask of standing construction at their chains' ends, each ask with the stations
+    /// whose load it carries a share of, which take back what the matter does not return.
+    pub(crate) fn asks(&self) -> &[(Ask, Vec<Back>)] {
+        &self.asks
+    }
+
+    /// The support's load (N) on the loose bodies left free under each link of `tank`'s `side`,
+    /// by link; `None` for a tank not read at Read this step.
+    pub(crate) fn free(&self, tank: Entity, side: Side) -> Option<&[f32]> {
+        (self.free.get(&tank)).map(|sides| sides[side.index()].as_slice())
+    }
+}
+
+impl Pin {
+    /// The most shear per newton of `tank`'s stations' load that its sticking rests return on top
+    /// of the test's load (StandIn, module doc); `None` where the test did not read `tank`'s load.
+    pub(crate) fn grip(&self, tank: Entity) -> Option<f32> {
+        let (tanks, grip) = self.loaded.as_ref()?;
+        tanks.contains(&tank).then_some(*grip)
+    }
+
+    /// The rigid motion its supports carry it at ([`fit`]).
+    pub(crate) fn motion(&self) -> HullMotion {
+        self.motion
+    }
+
+    /// Whether its chain ends at fixed matter or standing construction alone, never on a body that
+    /// moves: a resting reference as fixed matter is.
+    pub(crate) fn rests(&self) -> bool {
+        self.rests
     }
 }
 
 #[cfg(test)]
 impl Pins {
-    /// Fixture: `bodies` pinned on fixed matter, with no grip.
+    /// Fixture: `bodies` pinned still on fixed matter, no station's load read.
     pub(crate) fn fixture(bodies: impl IntoIterator<Item = Entity>) -> Self {
         let pin = Pin {
-            grip: 0.0,
-            ends: Vec::new(),
+            motion: HullMotion {
+                centre: Vec3::ZERO,
+                linear: Vec3::ZERO,
+                angular: Vec3::ZERO,
+            },
+            loaded: None,
+            rests: true,
         };
         Self {
             pinned: (bodies.into_iter())
                 .map(|body| (body, pin.clone()))
                 .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Fixture: `tank` read at Read, with the support's load (N) on the free bodies under each
+    /// link of each side, by side; nothing pinned.
+    pub(crate) fn read_fixture(tank: Entity, loads: [Vec<f32>; 2]) -> Self {
+        Self {
+            free: [(tank, loads)].into_iter().collect(),
             ..Self::default()
         }
     }
@@ -167,11 +201,11 @@ enum Support {
         body: Entity,
         motion: HullMotion,
     },
-    /// A loose piece lower in the chain, by its place in the step's pieces.
+    /// A loose body lower in the chain, by its place in the step's bodies.
     Piece(usize),
 }
 
-/// One point a support holds the piece at: world point, the unit normal its force on the piece
+/// One point a support holds the body at: world point, the unit normal its force on the body
 /// takes, and the pair's friction.
 #[derive(Clone, Copy, Debug)]
 struct Rest {
@@ -182,7 +216,7 @@ struct Rest {
 }
 
 impl Rest {
-    /// Its support's velocity at it, a lower piece moving as `below` gives its motion.
+    /// Its support's velocity at it, a lower body moving as `below` gives its motion.
     fn carried(&self, below: impl Fn(usize) -> HullMotion) -> Vec3 {
         match self.on {
             Support::Fixed(motion) => motion.map_or(Vec3::ZERO, |m| m.velocity_at(self.at)),
@@ -193,41 +227,25 @@ impl Rest {
     }
 }
 
-/// Each tank's pass, pose and motion.
-type Tanks<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        &'static Pass,
-        &'static Position,
-        &'static Rotation,
-        &'static ComputedCenterOfMass,
-        &'static LinearVelocity,
-        &'static AngularVelocity,
-    ),
->;
+/// Each tank's pass and motion.
+type Tanks<'w, 's> = Query<'w, 's, (Entity, &'static Pass, MotionData)>;
 
-/// Every other body's kind, pose, motion, mass, rank and colliders.
+/// Every other body's kind, motion, mass, admission and colliders.
 type Bodies<'w, 's> = Query<
     'w,
     's,
     (
         &'static RigidBody,
-        &'static Position,
-        &'static Rotation,
-        &'static ComputedCenterOfMass,
-        &'static LinearVelocity,
-        &'static AngularVelocity,
+        MotionData,
         &'static ComputedMass,
         &'static ComputedAngularInertia,
-        Option<&'static Dominance>,
+        Has<Loose>,
         Option<&'static RigidBodyColliders>,
     ),
     Without<Pass>,
 >;
 
-/// What the pin writes of a judged piece: its rank, locked axes and velocity.
+/// What the pin writes of a judged body: its rank, locked axes and velocity.
 type Writes<'w, 's> = Query<
     'w,
     's,
@@ -237,45 +255,42 @@ type Writes<'w, 's> = Query<
         &'static mut LinearVelocity,
         &'static mut AngularVelocity,
     ),
-    Without<Pass>,
+    (With<Loose>, Without<Pass>),
 >;
 
-fn motion(
-    position: &Position,
-    rotation: &Rotation,
-    com: &ComputedCenterOfMass,
-    linear: &LinearVelocity,
-    angular: &AngularVelocity,
-) -> HullMotion {
-    HullMotion {
-        centre: position.0 + rotation.0 * com.0,
-        linear: linear.0,
-        angular: angular.0,
-    }
+/// A station's patch on a loose body, as Read found it: its tank, side and link, its point and the
+/// support's force on the body (N, world; `forces::SideReading::loads`).
+#[derive(Clone, Copy, Debug)]
+struct Station {
+    tank: Entity,
+    side: usize,
+    link: usize,
+    point: Vec3,
+    force: Vec3,
 }
 
-/// The stations bearing on one loose piece: each one's point and force on it (N, world), and the
-/// tanks they belong to, which hold it from above and support nothing.
-#[derive(Clone, Default)]
-struct Loads {
-    stations: Vec<(Vec3, Vec3)>,
-    loaders: Vec<Entity>,
-}
-
-/// A gathered piece.
+/// A gathered loose body.
 struct Piece {
     body: Entity,
     motion: HullMotion,
-    /// Its centre's height against gravity (m), which orders the chain.
+    /// Its centre's height against gravity (m), which breaks a support cycle.
     height: f32,
     mass: f32,
     /// World inertia tensor (kg·m²).
     inertia: Mat3,
-    loads: Loads,
+    stations: Vec<Station>,
     rests: Vec<Rest>,
 }
 
-/// A pinned piece's answer: each rest's force on it (N, world, open rests zero) and whether it
+/// Two gathered loose bodies that touch, by place, and their points from the first's side: each
+/// point (world), the unit normal of the second's force on the first, and the pair's friction.
+struct Touch {
+    first: usize,
+    second: usize,
+    points: Vec<(Vec3, Vec3, f32)>,
+}
+
+/// A pinned body's answer: each rest's force on it (N, world, open rests zero) and whether it
 /// sticks, for the rests it was judged on.
 struct Held {
     rests: Vec<usize>,
@@ -283,19 +298,28 @@ struct Held {
     stick: Vec<bool>,
 }
 
-/// A pinned piece's step: its answer, the rigid motion its supports carry it at (linear at its
-/// centre, angular) and its chain's ends.
+impl Held {
+    /// Each rest that presses, by its place in the body's rests, and its force on the body.
+    fn pressed(&self) -> impl Iterator<Item = (usize, Vec3)> + '_ {
+        (self.rests.iter().copied().zip(self.forces.iter().copied()))
+            .filter(|(_, force)| *force != Vec3::ZERO)
+    }
+}
+
+/// A pinned body's step, by its place in the step's bodies, and what its rests return to its
+/// chain's ends.
 struct Pinned {
-    held: Held,
-    motion: (Vec3, Vec3),
-    ends: Vec<End>,
+    place: usize,
+    pin: Pin,
+    pushes: Vec<Push>,
+    asks: Vec<(Ask, Vec<Back>)>,
 }
 
 /// The pin (module doc).
 #[expect(
     clippy::too_many_arguments,
-    reason = "the step's clock and gravity, the contact graph, the read tanks, the colliders' \
-              bodies and kinds, and the bodies read then written"
+    reason = "a system's parameters are its world access, and a bundle of them with this one \
+              user would hide nothing"
 )]
 pub(crate) fn pin(
     mut pins: ResMut<Pins>,
@@ -305,42 +329,50 @@ pub(crate) fn pin(
     mut graph: ResMut<ContactGraph>,
     tanks: Tanks,
     collider_of: Query<&ColliderOf>,
-    structures: Query<(), With<StructureBody>>,
+    standing: Query<(), StandingConstruction>,
     mut bodies: ParamSet<(Bodies, Writes)>,
 ) {
     let _stage = Stages::start(stages.as_deref(), Stage::Pin);
     let last: Vec<Entity> = pins.pinned.keys().copied().collect();
-    pins.pinned.clear();
-    pins.pushes.clear();
-    let loads = station_loads(&tanks);
-    if loads.is_empty() && last.is_empty() {
-        return;
+    *pins = Pins::default();
+    let mut loads: EntityHashMap<Vec<Station>> = EntityHashMap::default();
+    for (tank, links, stations) in read_stations(&tanks) {
+        pins.free.insert(tank, links.map(|links| vec![0.0; links]));
+        for (body, station) in stations {
+            loads.entry(body).or_default().push(station);
+        }
     }
-    let dt = time.delta_secs();
-    let up = -gravity.0.normalize_or_zero();
-    let pieces = gather(
-        &loads,
+    if loads.is_empty() && last.is_empty() {
+        return; // Nothing is loaded, and nothing was pinned.
+    }
+    let up = Dir3::new(-gravity.0)
+        .expect("the pin orders a chain against gravity, under which every loaded body is judged");
+    let (mut pieces, touches) = gather(
+        loads,
         up,
         &graph,
         &tanks,
         &collider_of,
-        &structures,
+        &standing,
         &bodies.p0(),
     );
-    let mut order: Vec<usize> = (0..pieces.len()).collect();
-    order.sort_unstable_by(|&a, &b| {
-        (pieces[b].height, pieces[b].body)
-            .partial_cmp(&(pieces[a].height, pieces[a].body))
-            .expect("a gathered piece's height is finite")
-    });
-    let held = verdicts(&pieces, &order, dt, gravity.0);
-    let pinned = carry(&pieces, &order, held);
-    let changed = commit(&mut pins, &mut bodies.p1(), &pieces, pinned, last, dt);
+    let order = order(&mut pieces, touches, up);
+    let (groups, slot) = groups(&pieces, &order);
+    let dt = time.delta_secs();
+    let pinned: Vec<Pinned> = (groups.par_splat_map(ComputeTaskPool::get(), None, |_, groups| {
+        (groups.iter())
+            .flat_map(|group| chain(&pieces, group, &slot, dt, gravity.0))
+            .collect::<Vec<_>>()
+    }))
+    .into_iter()
+    .flatten()
+    .collect();
+    let changed = commit(&mut pins, &mut bodies.p1(), &pieces, pinned, last);
     let read = bodies.p0();
     let mut cold: Vec<ContactId> = Vec::new();
     for body in changed {
-        let colliders = (read.get(body).expect("a ranked piece is a body").9)
-            .expect("a piece whose rank changed has the colliders it was judged by");
+        let colliders = (read.get(body).expect("a ranked body is a body").5)
+            .expect("a body whose rank changed has the colliders it was judged by");
         for collider in colliders.iter() {
             cold.extend(
                 graph
@@ -362,74 +394,95 @@ pub(crate) fn pin(
     }
 }
 
-/// The stations' loads, by loose piece, from every tank read this step.
-fn station_loads(tanks: &Tanks) -> EntityHashMap<Loads> {
-    let mut loads: EntityHashMap<Loads> = EntityHashMap::default();
-    for (tank, pass, position, rotation, com, linear, angular) in tanks {
+/// Every tank read at Read this step, in entity order, each tank read on its own on the compute
+/// pool: its links on each side, and each of its stations' patches on a loose body, with the body,
+/// in side and patch order.
+fn read_stations(tanks: &Tanks) -> Vec<(Entity, [usize; 2], Vec<(Entity, Station)>)> {
+    let mut read: Parallel<Vec<(Entity, [usize; 2], Vec<(Entity, Station)>)>> = Parallel::default();
+    tanks.par_iter().for_each(|(tank, pass, motion)| {
         let Phase::Read { sides, solids, .. } = &pass.0 else {
-            continue; // Asleep, read late at Settle, or a replica.
+            return; // Asleep, read late at Settle, or a replica.
         };
-        let hull = motion(position, rotation, com, linear, angular);
-        for side in sides.iter() {
-            for (collider, point, force) in side.loads(|p| hull.velocity_at(p)) {
-                if let Some(body) = solids.loose_body(collider) {
-                    let piece = loads.entry(body).or_default();
-                    piece.stations.push((point, force));
-                    if !piece.loaders.contains(&tank) {
-                        piece.loaders.push(tank);
-                    }
-                }
-            }
+        let hull = HullMotion::read(motion);
+        let mut stations = Vec::new();
+        for (side, reading) in sides.iter().enumerate() {
+            stations.extend(
+                reading
+                    .loads(
+                        |collider| solids.loose_body(collider),
+                        |p| hull.velocity_at(p),
+                    )
+                    .map(|(body, link, point, force)| {
+                        let station = Station {
+                            tank,
+                            side,
+                            link,
+                            point,
+                            force,
+                        };
+                        (body, station)
+                    }),
+            );
         }
-    }
-    loads
+        let links = sides.each_ref().map(|reading| reading.rise().len());
+        read.scope(|all| all.push((tank, links, stations)));
+    });
+    let mut all = Vec::new();
+    read.drain_into(&mut all);
+    all.sort_unstable_by_key(|(tank, ..)| *tank);
+    all
 }
 
-/// Each loose piece a station bears on, then each loose piece below one, with its rests: its
-/// touching pairs' points but those of the tanks loading it and of the pieces above it.
+/// Each loose body a station bears on, then each loose body below one, with its rests on supports
+/// that are not loose (its touching pairs' points but those of the tanks loading it), and every
+/// touch between two gathered loose bodies.
 fn gather(
-    loads: &EntityHashMap<Loads>,
-    up: Vec3,
+    loads: EntityHashMap<Vec<Station>>,
+    up: Dir3,
     graph: &ContactGraph,
     tanks: &Tanks,
     collider_of: &Query<&ColliderOf>,
-    structures: &Query<(), With<StructureBody>>,
+    standing: &Query<(), StandingConstruction>,
     read: &Bodies,
-) -> Vec<Piece> {
+) -> (Vec<Piece>, Vec<Touch>) {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut index: EntityHashMap<usize> = EntityHashMap::default();
-    let mut add = |body: Entity, pieces: &mut Vec<Piece>| {
+    let mut add = |body: Entity, stations: Vec<Station>, pieces: &mut Vec<Piece>| {
         if let Some(&at) = index.get(&body) {
             return at;
         }
-        let (kind, position, rotation, com, linear, angular, mass, inertia, ..) = read
+        let (kind, motion, mass, inertia, loose, _) = read
             .get(body)
-            .expect("a loose piece carries Avian's body state");
-        assert!(kind.is_dynamic(), "a judged loose piece is dynamic");
-        let motion = motion(position, rotation, com, linear, angular);
+            .expect("a loose body carries Avian's body state");
+        assert!(
+            kind.is_dynamic() && loose,
+            "a judged body is dynamic and loose"
+        );
+        let rotation = motion.1.0;
+        let motion = HullMotion::read(motion);
         pieces.push(Piece {
             body,
             motion,
-            height: motion.centre.dot(up),
+            height: motion.centre.dot(*up),
             mass: mass.value(),
-            inertia: inertia.rotated(rotation.0).tensor().to_mat3(),
-            // A piece found below the stations bears none of them.
-            loads: loads.get(&body).cloned().unwrap_or_default(),
+            inertia: inertia.rotated(rotation).tensor().to_mat3(),
+            stations,
             rests: Vec::new(),
         });
         index.insert(body, pieces.len() - 1);
         pieces.len() - 1
     };
-    let mut loaded: Vec<Entity> = loads.keys().copied().collect();
-    loaded.sort_unstable();
-    for body in loaded {
-        add(body, &mut pieces);
+    let mut loaded: Vec<(Entity, Vec<Station>)> = loads.into_iter().collect();
+    loaded.sort_unstable_by_key(|(body, _)| *body);
+    for (body, stations) in loaded {
+        add(body, stations, &mut pieces);
     }
+    let mut touched: Vec<(usize, Entity, Vec<(Vec3, Vec3, f32)>)> = Vec::new();
     let mut next = 0;
     while next < pieces.len() {
         let (body, height) = (pieces[next].body, pieces[next].height);
-        let colliders: Vec<Entity> = (read.get(body).expect("a gathered piece is a body").9)
-            .expect("a gathered piece has the collider it was found by")
+        let colliders: Vec<Entity> = (read.get(body).expect("a gathered body is a body").5)
+            .expect("a gathered body has the collider it was found by")
             .iter()
             .collect();
         let mut rests = Vec::new();
@@ -444,19 +497,24 @@ fn gather(
                     (pair.collider1, 1.0)
                 };
                 let other_body = collider_of.get(other).map_or(other, |of| of.body);
-                let on = if let Ok((tank, _, position, rotation, com, linear, angular)) =
-                    tanks.get(other_body)
-                {
-                    if pieces[next].loads.loaders.contains(&tank) {
+                let points = || {
+                    (pair.manifolds.iter()).flat_map(move |manifold| {
+                        (manifold.points.iter()).map(move |point| {
+                            (point.point, manifold.normal * sign, manifold.friction)
+                        })
+                    })
+                };
+                let on = if let Ok((tank, _, motion)) = tanks.get(other_body) {
+                    if (pieces[next].stations.iter()).any(|station| station.tank == tank) {
                         continue; // The tank pressing it holds it from above.
                     }
-                    let motion = motion(position, rotation, com, linear, angular);
-                    Support::Body { body: tank, motion }
-                } else if let Ok((kind, position, rotation, com, linear, angular, .., rank, _)) =
-                    read.get(other_body)
-                {
-                    let motion = motion(position, rotation, com, linear, angular);
-                    if kind.is_static() && structures.contains(other_body) {
+                    Support::Body {
+                        body: tank,
+                        motion: HullMotion::read(motion),
+                    }
+                } else if let Ok((kind, motion, .., loose, _)) = read.get(other_body) {
+                    let motion = HullMotion::read(motion);
+                    if kind.is_static() && standing.contains(other_body) {
                         Support::Structure {
                             structure: other_body,
                             collider: other,
@@ -465,58 +523,365 @@ fn gather(
                         Support::Fixed(None)
                     } else if kind.is_kinematic() {
                         Support::Fixed(Some(motion))
-                    } else if rank.is_none() {
+                    } else if !loose {
                         Support::Body {
                             body: other_body,
                             motion,
                         }
-                    } else if (motion.centre.dot(up), other_body) < (height, body) {
-                        Support::Piece(add(other_body, &mut pieces))
                     } else {
-                        continue; // Above it: a load, passed down if it is pinned.
+                        // Another loose body: gathered where it lies below ([`order`]'s test).
+                        let points: Vec<_> = points().collect();
+                        let lean: f32 = points.iter().map(|&(_, normal, _)| normal.dot(*up)).sum();
+                        let lower = (motion.centre.dot(*up), other_body) < (height, body);
+                        if lean > 0.0 || (lean == 0.0 && lower) {
+                            add(other_body, Vec::new(), &mut pieces);
+                        }
+                        touched.push((next, other_body, points));
+                        continue;
                     }
                 } else {
                     Support::Fixed(None) // A collider with no body is fixed to the solver.
                 };
-                for manifold in &pair.manifolds {
-                    for point in &manifold.points {
-                        rests.push(Rest {
-                            at: point.point,
-                            normal: manifold.normal * sign,
-                            mu: manifold.friction,
-                            on,
-                        });
-                    }
-                }
+                rests.extend(points().map(|(at, normal, mu)| Rest { at, normal, mu, on }));
             }
         }
         pieces[next].rests = rests;
         next += 1;
     }
-    pieces
+    // Both bodies of a gathered pair record it; the first by place keeps it.
+    let touches = (touched.into_iter())
+        .filter_map(|(first, other, points)| {
+            let second = *index.get(&other)?;
+            (first < second).then_some(Touch {
+                first,
+                second,
+                points,
+            })
+        })
+        .collect();
+    (pieces, touches)
 }
 
-/// Top-down in `order`: each piece judged on the rests of supports not yet freed, until no verdict
-/// falls (module doc). Per piece, its answer where it is pinned.
-fn verdicts(pieces: &[Piece], order: &[usize], dt: f32, gravity: Vec3) -> Vec<Option<Held>> {
-    let mut free = vec![false; pieces.len()];
+/// The gathered bodies in top-down order, each touch's lower body a support of its upper: the one
+/// whose contact pushes the other against gravity, height breaking a tie and a cycle (StandIn,
+/// module doc). Writes each upper body's rests on its lower.
+fn order(pieces: &mut [Piece], touches: Vec<Touch>, up: Dir3) -> Vec<usize> {
+    let count = pieces.len();
+    let rank = |at: usize| (pieces[at].height, pieces[at].body);
+    // Per body: the bodies under it, and how many lie over it and are not yet ordered.
+    let mut under: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut over = vec![0_usize; count];
+    for touch in &touches {
+        let lean: f32 = (touch.points.iter())
+            .map(|&(_, normal, _)| normal.dot(*up))
+            .sum();
+        let (upper, lower) =
+            if lean > 0.0 || (lean == 0.0 && rank(touch.second) < rank(touch.first)) {
+                (touch.first, touch.second)
+            } else {
+                (touch.second, touch.first)
+            };
+        under[upper].push(lower);
+        over[lower] += 1;
+    }
+    let highest = |candidates: &mut dyn Iterator<Item = usize>| {
+        candidates.max_by(|&a, &b| {
+            (rank(a).partial_cmp(&rank(b))).expect("a gathered body's height is finite")
+        })
+    };
+    let mut done = vec![false; count];
+    let mut order = Vec::with_capacity(count);
+    while order.len() < count {
+        let top = match highest(&mut (0..count).filter(|&at| !done[at] && over[at] == 0)) {
+            Some(top) => top,
+            None => {
+                // A cycle: its highest body goes first, and each body over it goes under it.
+                let top = highest(&mut (0..count).filter(|&at| !done[at]))
+                    .expect("a body is left to order");
+                for upper in (0..count).filter(|&at| !done[at]) {
+                    if let Some(at) = under[upper].iter().position(|&lower| lower == top) {
+                        under[upper].swap_remove(at);
+                        under[top].push(upper);
+                        over[top] -= 1;
+                        over[upper] += 1;
+                    }
+                }
+                top
+            }
+        };
+        done[top] = true;
+        order.push(top);
+        for &lower in &under[top] {
+            over[lower] -= 1;
+        }
+    }
+    for Touch {
+        first,
+        second,
+        points,
+    } in touches
+    {
+        let (upper, lower, sign) = if under[first].contains(&second) {
+            (first, second, 1.0)
+        } else {
+            (second, first, -1.0)
+        };
+        pieces[upper]
+            .rests
+            .extend(points.into_iter().map(|(at, normal, mu)| Rest {
+                at,
+                normal: normal * sign,
+                mu,
+                on: Support::Piece(lower),
+            }));
+    }
+    order
+}
+
+/// The groups the chain links, each its bodies' places in `order`, and each place's slot in its
+/// group.
+fn groups(pieces: &[Piece], order: &[usize]) -> (Vec<Vec<usize>>, Vec<usize>) {
+    let mut root: Vec<usize> = (0..pieces.len()).collect();
+    fn find(root: &mut [usize], mut at: usize) -> usize {
+        while root[at] != at {
+            root[at] = root[root[at]];
+            at = root[at];
+        }
+        at
+    }
+    for (upper, piece) in pieces.iter().enumerate() {
+        for rest in &piece.rests {
+            if let Support::Piece(lower) = rest.on {
+                let (a, b) = (find(&mut root, upper), find(&mut root, lower));
+                root[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let mut group_of: EntityHashMap<usize> = EntityHashMap::default();
+    let (mut groups, mut slot): (Vec<Vec<usize>>, Vec<usize>) = (Vec::new(), vec![0; pieces.len()]);
+    for &at in order {
+        let first = pieces[find(&mut root, at)].body;
+        let group = *group_of.entry(first).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        slot[at] = groups[group].len();
+        groups[group].push(at);
+    }
+    (groups, slot)
+}
+
+/// One group's step: its verdicts top-down ([`verdicts`]), its pinned bodies' motion bottom-up,
+/// then what each one's rests return to its chain's ends, top-down, with the stations whose load
+/// reaches each end in shares of the pressed rests' normal forces.
+fn chain(pieces: &[Piece], group: &[usize], slot: &[usize], dt: f32, gravity: Vec3) -> Vec<Pinned> {
+    let held = verdicts(pieces, group, slot, dt, gravity);
+    let mut carried: Vec<Option<(HullMotion, bool)>> = vec![None; group.len()];
+    for (at, &place) in group.iter().enumerate().rev() {
+        let Some(answer) = &held[at] else {
+            continue;
+        };
+        let piece = &pieces[place];
+        let lower = |below: usize| {
+            carried[slot[below]]
+                .expect("a pinned body's supports below are pinned and carried first")
+        };
+        let pressed = || answer.pressed().map(|(k, _)| &piece.rests[k]);
+        let (linear, angular) = fit(
+            piece.motion.centre,
+            pressed().map(|rest| (rest.at, rest.carried(|below| lower(below).0))),
+        )
+        .expect("the rests that hold a body fix one rigid motion (module doc)");
+        let rests = pressed().all(|rest| match rest.on {
+            Support::Fixed(_) | Support::Structure { .. } => true,
+            Support::Body { .. } => false,
+            Support::Piece(below) => lower(below).1,
+        });
+        let motion = HullMotion {
+            centre: piece.motion.centre,
+            linear,
+            angular,
+        };
+        carried[at] = Some((motion, rests));
+    }
+    // Per body: each station above it, by its body's place and its own, and the share of that
+    // station's load its rests carry.
+    let mut reaching: Vec<BTreeMap<(usize, usize), f32>> = vec![BTreeMap::new(); group.len()];
+    let mut pinned = Vec::new();
+    for (at, &place) in group.iter().enumerate() {
+        let (Some(answer), Some((motion, rests))) = (&held[at], carried[at]) else {
+            continue;
+        };
+        let piece = &pieces[place];
+        let mut backs = std::mem::take(&mut reaching[at]);
+        for station in 0..piece.stations.len() {
+            *backs.entry((place, station)).or_default() += 1.0;
+        }
+        let total: f32 = (answer.pressed())
+            .map(|(k, force)| force.dot(piece.rests[k].normal))
+            .sum();
+        let (mut pushes, mut asks) = (Vec::new(), Vec::new());
+        for (k, force) in answer.pressed() {
+            let rest = &piece.rests[k];
+            let share = force.dot(rest.normal) / total;
+            match rest.on {
+                Support::Fixed(_) => {}
+                Support::Body { body, .. } => pushes.push(Push {
+                    body,
+                    force: -force,
+                    point: rest.at,
+                }),
+                Support::Structure {
+                    structure,
+                    collider,
+                } => {
+                    let ask = Ask {
+                        structure,
+                        collider,
+                        body: piece.body,
+                        motion,
+                        point: rest.at,
+                        force: -force,
+                    };
+                    let back = (backs.iter()).map(|(&(holder, station), &carried)| {
+                        let station = pieces[holder].stations[station];
+                        Back {
+                            tank: station.tank,
+                            point: station.point,
+                            force: station.force * (carried * share),
+                        }
+                    });
+                    asks.push((ask, back.collect()));
+                }
+                Support::Piece(below) => {
+                    let lower = &mut reaching[slot[below]];
+                    for (&station, &carried) in &backs {
+                        *lower.entry(station).or_default() += carried * share;
+                    }
+                }
+            }
+        }
+        // StandIn (module doc): the shear the sticking rests take on top of the load, per newton
+        // of the stations' normal load.
+        let room: f32 = (answer.rests.iter().zip(&answer.forces).zip(&answer.stick))
+            .filter(|(_, stick)| **stick)
+            .map(|((&k, &force), _)| {
+                let rest = &piece.rests[k];
+                let along = force.dot(rest.normal);
+                rest.mu * along - (force - rest.normal * along).length()
+            })
+            .sum();
+        let normal: f32 = (piece.stations.iter())
+            .map(|station| station.force.length())
+            .sum();
+        let loaded = (normal > 0.0).then(|| {
+            let mut tanks: Vec<Entity> =
+                piece.stations.iter().map(|station| station.tank).collect();
+            tanks.sort_unstable();
+            tanks.dedup();
+            (tanks, room / normal)
+        });
+        pinned.push(Pinned {
+            place,
+            pin: Pin {
+                motion,
+                loaded,
+                rests,
+            },
+            pushes,
+            asks,
+        });
+    }
+    pinned
+}
+
+/// Commit, in entity order: each pinned body's rank, locked axes and velocity, its verdict and
+/// what reaches its chain's ends; the support's load on each body left free, by its stations'
+/// links; rank 0 and no axis locked for each body pinned last step or gathered that is not pinned
+/// now. The rank and the locks change together. Returns the bodies whose rank changed.
+fn commit(
+    pins: &mut Pins,
+    write: &mut Writes,
+    pieces: &[Piece],
+    mut pinned: Vec<Pinned>,
+    last: Vec<Entity>,
+) -> Vec<Entity> {
+    pinned.sort_unstable_by_key(|pinned| pieces[pinned.place].body);
+    let mut changed = Vec::new();
+    let mut held = vec![false; pieces.len()];
+    for Pinned {
+        place,
+        pin,
+        pushes,
+        asks,
+    } in pinned
+    {
+        let body = pieces[place].body;
+        let (mut rank, mut locks, mut v, mut w) = write
+            .get_mut(body)
+            .expect("a judged body carries its rank, locked axes and velocity (`Loose`)");
+        if rank.set_if_neq(PINNED) {
+            *locks = LockedAxes::ALL_LOCKED;
+            changed.push(body);
+        }
+        (v.0, w.0) = (pin.motion.linear, pin.motion.angular);
+        pins.pushes.extend(pushes);
+        pins.asks.extend(asks);
+        pins.pinned.insert(body, pin);
+        held[place] = true;
+    }
+    for (piece, _) in pieces.iter().zip(held).filter(|(_, held)| !held) {
+        for station in &piece.stations {
+            let links = pins
+                .free
+                .get_mut(&station.tank)
+                .expect("a station's tank was read");
+            links[station.side][station.link] += station.force.length();
+        }
+    }
+    for body in last
+        .into_iter()
+        .chain(pieces.iter().map(|piece| piece.body))
+    {
+        // A body pinned last step and despawned since has no rank to reset.
+        if !pins.pinned.contains_key(&body)
+            && let Ok((mut rank, mut locks, ..)) = write.get_mut(body)
+            && rank.set_if_neq(FREE)
+        {
+            *locks = LockedAxes::new();
+            changed.push(body);
+        }
+    }
+    changed
+}
+
+/// Top-down in `group`: each body judged on the rests of supports not yet freed, until no verdict
+/// falls (module doc). Per slot, its answer where it is pinned.
+fn verdicts(
+    pieces: &[Piece],
+    group: &[usize],
+    slot: &[usize],
+    dt: f32,
+    gravity: Vec3,
+) -> Vec<Option<Held>> {
+    let mut free = vec![false; group.len()];
     loop {
-        let mut passed: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); pieces.len()];
-        let mut held: Vec<Option<Held>> = (0..pieces.len()).map(|_| None).collect();
+        let mut passed: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); group.len()];
+        let mut held: Vec<Option<Held>> = (0..group.len()).map(|_| None).collect();
         let mut fell = false;
-        for &at in order {
-            let piece = &pieces[at];
-            if free[at] || (piece.loads.stations.is_empty() && passed[at].is_empty()) {
+        for (at, &place) in group.iter().enumerate() {
+            let piece = &pieces[place];
+            if free[at] || (piece.stations.is_empty() && passed[at].is_empty()) {
                 continue; // Freed, or nothing above bears on it.
             }
             let rests: Vec<usize> = (0..piece.rests.len())
-                .filter(|&k| !matches!(piece.rests[k].on, Support::Piece(j) if free[j]))
+                .filter(|&k| !matches!(piece.rests[k].on, Support::Piece(j) if free[slot[j]]))
                 .collect();
             match judge(piece, &rests, &passed[at], pieces, dt, gravity) {
                 Some(answer) => {
-                    for (&k, &force) in answer.rests.iter().zip(&answer.forces) {
+                    for (k, force) in answer.pressed() {
                         if let Support::Piece(below) = piece.rests[k].on {
-                            passed[below].push((piece.rests[k].at, -force));
+                            passed[slot[below]].push((piece.rests[k].at, -force));
                         }
                     }
                     held[at] = Some(answer);
@@ -530,151 +895,8 @@ fn verdicts(pieces: &[Piece], order: &[usize], dt: f32, gravity: Vec3) -> Vec<Op
     }
 }
 
-/// Bottom-up in `order`: each pinned piece moves with its pressed supports, and its load's
-/// shares reach its chain's ends.
-fn carry(pieces: &[Piece], order: &[usize], mut held: Vec<Option<Held>>) -> Vec<Option<Pinned>> {
-    let mut pinned: Vec<Option<Pinned>> = (0..pieces.len()).map(|_| None).collect();
-    for &at in order.iter().rev() {
-        let Some(answer) = held[at].take() else {
-            continue;
-        };
-        let piece = &pieces[at];
-        let pressed: Vec<(usize, Vec3)> = (answer.rests.iter().zip(&answer.forces))
-            .filter(|(_, force)| **force != Vec3::ZERO)
-            .map(|(&k, &force)| (k, force))
-            .collect();
-        let lower = |below: usize| {
-            pinned[below]
-                .as_ref()
-                .expect("a pinned piece's supports below are pinned and carried first")
-        };
-        let below = |below: usize| {
-            let (linear, angular) = lower(below).motion;
-            HullMotion {
-                centre: pieces[below].motion.centre,
-                linear,
-                angular,
-            }
-        };
-        let carried =
-            (pressed.iter()).map(|&(k, _)| (piece.rests[k].at, piece.rests[k].carried(below)));
-        let motion = fit(piece.motion.centre, carried)
-            .expect("the rests that hold a piece fix one rigid motion (module doc)");
-        let total: f32 = (pressed.iter())
-            .map(|&(k, force)| force.dot(piece.rests[k].normal))
-            .sum();
-        let mut ends = Vec::new();
-        for &(k, force) in &pressed {
-            let rest = &piece.rests[k];
-            let share = force.dot(rest.normal) / total;
-            let taker = match rest.on {
-                Support::Fixed(_) => continue,
-                Support::Structure {
-                    structure,
-                    collider,
-                } => Taker::Structure {
-                    structure,
-                    collider,
-                },
-                Support::Body { body, .. } => Taker::Body(body),
-                Support::Piece(below) => {
-                    ends.extend(lower(below).ends.iter().map(|end| End {
-                        share: end.share * share,
-                        ..*end
-                    }));
-                    continue;
-                }
-            };
-            ends.push(End {
-                at: rest.at,
-                share,
-                taker,
-            });
-        }
-        pinned[at] = Some(Pinned {
-            held: answer,
-            motion,
-            ends,
-        });
-    }
-    pinned
-}
-
-/// Commit, in entity order: each pinned piece's rank, locked axes and velocity, its momentum to
-/// its chain's dynamic ends and its verdict; rank 0 and no axis locked for each piece pinned last
-/// step or gathered that is not pinned now. The rank and the locks change together. Returns the
-/// pieces whose rank changed.
-fn commit(
-    pins: &mut Pins,
-    write: &mut Writes,
-    pieces: &[Piece],
-    pinned: Vec<Option<Pinned>>,
-    last: Vec<Entity>,
-    dt: f32,
-) -> Vec<Entity> {
-    let mut writes: Vec<(&Piece, Pinned)> = (pieces.iter().zip(pinned))
-        .filter_map(|(piece, pinned)| Some((piece, pinned?)))
-        .collect();
-    writes.sort_unstable_by_key(|(piece, _)| piece.body);
-    let mut changed = Vec::new();
-    for (piece, pinned) in writes {
-        let (mut rank, mut locks, mut v, mut w) = write
-            .get_mut(piece.body)
-            .expect("a judged piece carries its rank, locked axes and velocity");
-        if rank.set_if_neq(PINNED) {
-            *locks = LockedAxes::ALL_LOCKED;
-            changed.push(piece.body);
-        }
-        (v.0, w.0) = pinned.motion;
-        let momentum = (piece.motion.linear - pinned.motion.0) * piece.mass / dt;
-        for end in &pinned.ends {
-            if let Taker::Body(body) = end.taker {
-                pins.pushes.push(Push {
-                    body,
-                    force: momentum * end.share,
-                    point: end.at,
-                });
-            }
-        }
-        let held = &pinned.held;
-        let room: f32 = (held.rests.iter().zip(&held.forces).zip(&held.stick))
-            .filter(|(_, stick)| **stick)
-            .map(|((&k, &force), _)| {
-                let n = piece.rests[k].normal;
-                let along = force.dot(n);
-                piece.rests[k].mu * along - (force - n * along).length()
-            })
-            .sum();
-        let normal: f32 = (piece.loads.stations.iter())
-            .map(|(_, force)| force.length())
-            .sum();
-        pins.pinned.insert(
-            piece.body,
-            Pin {
-                // A piece no station bears on reads no patch, so its grip is never read.
-                grip: if normal > 0.0 { room / normal } else { 0.0 },
-                ends: pinned.ends,
-            },
-        );
-    }
-    for body in last
-        .into_iter()
-        .chain(pieces.iter().map(|piece| piece.body))
-    {
-        // A piece pinned last step and despawned since has no rank to reset.
-        if !pins.pinned.contains_key(&body)
-            && let Ok((mut rank, mut locks, ..)) = write.get_mut(body)
-            && rank.set_if_neq(FREE)
-        {
-            *locks = LockedAxes::new();
-            changed.push(body);
-        }
-    }
-    changed
-}
-
 /// Judge `piece` on its rests `rests` (places in its rests) under its stations' load, its weight,
-/// its momentum against its supports and the `passed` reactions of pinned pieces above:
+/// its momentum against its supports and the `passed` reactions of pinned bodies above:
 /// [`answer`]'s verdict, or `None` where the rests fix no rigid motion to take its momentum
 /// against.
 fn judge(
@@ -692,7 +914,8 @@ fn judge(
     let centre = piece.motion.centre;
     let mut force = gravity * piece.mass + (piece.motion.linear - support.0) * piece.mass / dt;
     let mut torque = piece.inertia * (piece.motion.angular - support.1) / dt;
-    for &(at, push) in piece.loads.stations.iter().chain(passed) {
+    let stations = (piece.stations.iter()).map(|station| (station.point, station.force));
+    for (at, push) in stations.chain(passed.iter().copied()) {
         force += push;
         torque += (at - centre).cross(push);
     }
@@ -714,47 +937,24 @@ enum Point {
 }
 
 /// The rests' answer to `load`, a force and a torque about `centre` (N, N·m) the rests must
-/// return: one equal spring at each rest (module doc), each rest's force on the piece (N; zero
-/// where it opened) and whether it sticks, or `None` where the rests leave a motion unresisted.
-/// The springs' stiffness cancels.
+/// return: one equal spring at each rest (StandIn, module doc), each rest's force on the body (N;
+/// zero where it opened) and whether it sticks, or `None` where the rests leave a motion
+/// unresisted. The springs' stiffness cancels.
 fn answer(centre: Vec3, rests: &[Rest], load: (Vec3, Vec3)) -> Option<(Vec<Vec3>, Vec<bool>)> {
-    let arms: Vec<DVec3> = rests
-        .iter()
+    let arms: Vec<DVec3> = (rests.iter())
         .map(|rest| (rest.at - centre).as_dvec3())
         .collect();
-    let spread =
-        (arms.iter().map(|r| r.length_squared()).sum::<f64>() / arms.len().max(1) as f64).sqrt();
+    let spread = spread(&arms);
     if spread == 0.0 {
         return None; // No rest, or every rest at the centre: no turn is resisted.
     }
-    // Rotations scaled by the spread, so every entry of the system is a force per metre.
     let arms: Vec<DVec3> = arms.iter().map(|r| *r / spread).collect();
     let normals: Vec<DVec3> = rests.iter().map(|rest| rest.normal.as_dvec3()).collect();
-    let load = [load.0.as_dvec3(), load.1.as_dvec3() / spread];
+    let (force, torque) = (load.0.as_dvec3(), load.1.as_dvec3() / spread);
+    let rhs = [force.x, force.y, force.z, torque.x, torque.y, torque.z];
     let mut points = vec![Point::Stick; rests.len()];
-    // Each point changes state at most twice (stick, slip, open), so this bounds the passes.
     for _ in 0..=2 * rests.len() {
-        let mut stiffness = [[0.0; 6]; 6];
-        for column in 0..6 {
-            let mut unit = [DVec3::ZERO; 2];
-            unit[column / 3][column % 3] = 1.0;
-            for (k, arm) in arms.iter().enumerate() {
-                let y = respond(
-                    points[k],
-                    normals[k],
-                    rests[k].mu,
-                    unit[0] + unit[1].cross(*arm),
-                );
-                let (f, m) = (y, arm.cross(y));
-                for row in 0..3 {
-                    stiffness[row][column] += f[row];
-                    stiffness[row + 3][column] += m[row];
-                }
-            }
-        }
-        let rhs = [
-            load[0].x, load[0].y, load[0].z, load[1].x, load[1].y, load[1].z,
-        ];
+        let stiffness = assemble(&arms, |k, u| respond(points[k], normals[k], rests[k].mu, u));
         let x = solve6(stiffness, rhs)?;
         let (t, turn) = (DVec3::new(x[0], x[1], x[2]), DVec3::new(x[3], x[4], x[5]));
         // The states this solve used: its forces return the load exactly.
@@ -788,11 +988,13 @@ fn answer(centre: Vec3, rests: &[Rest], load: (Vec3, Vec3)) -> Option<(Vec<Vec3>
             return Some((forces, stick));
         }
     }
-    unreachable!("a rest changes state at most twice, so the passes end")
+    unreachable!(
+        "a point changes state at most twice (stick, slip, open), and the passes allow two a point"
+    )
 }
 
 /// The negated force a rest in state `point`, of unit normal `n` and friction `mu`, puts on the
-/// piece when the piece moves `u` there: its spring of unit stiffness, the shear of a slip held at
+/// body when the body moves `u` there: its spring of unit stiffness, the shear of a slip held at
 /// its cone against the slide.
 fn respond(point: Point, n: DVec3, mu: f32, u: DVec3) -> DVec3 {
     match point {
@@ -802,44 +1004,58 @@ fn respond(point: Point, n: DVec3, mu: f32, u: DVec3) -> DVec3 {
     }
 }
 
+/// The root mean square length of `arms` (m), the scale that makes a turn about the centre a
+/// length, so every entry of [`assemble`]'s system is a force per metre; zero for no arm.
+fn spread(arms: &[DVec3]) -> f64 {
+    (arms.iter().map(|r| r.length_squared()).sum::<f64>() / arms.len().max(1) as f64).sqrt()
+}
+
+/// The 6×6 system of a rigid motion's response over `arms` (scaled by [`spread`]): column `c`
+/// holds the summed force and moment about the centre that `respond` gives each arm, by its
+/// place, under the unit motion `c`, a translation for the first three and a scaled turn for the
+/// last three.
+fn assemble(arms: &[DVec3], respond: impl Fn(usize, DVec3) -> DVec3) -> [[f64; 6]; 6] {
+    let mut system = [[0.0; 6]; 6];
+    for column in 0..6 {
+        let mut unit = [DVec3::ZERO; 2];
+        unit[column / 3][column % 3] = 1.0;
+        for (k, arm) in arms.iter().enumerate() {
+            let y = respond(k, unit[0] + unit[1].cross(*arm));
+            let m = arm.cross(y);
+            for row in 0..3 {
+                system[row][column] += y[row];
+                system[row + 3][column] += m[row];
+            }
+        }
+    }
+    system
+}
+
 /// The rigid motion, linear at `centre` and angular, that carries each `(point, velocity)` at its
 /// velocity in least squares, or `None` where the points fix none.
 fn fit(centre: Vec3, carried: impl Iterator<Item = (Vec3, Vec3)>) -> Option<(Vec3, Vec3)> {
-    let carried: Vec<(DVec3, DVec3)> = carried
+    let (arms, velocities): (Vec<DVec3>, Vec<DVec3>) = carried
         .map(|(at, velocity)| ((at - centre).as_dvec3(), velocity.as_dvec3()))
-        .collect();
-    let first = carried.first()?.1;
-    if carried.iter().all(|(_, velocity)| *velocity == first) {
+        .unzip();
+    let first = *velocities.first()?;
+    if velocities.iter().all(|velocity| *velocity == first) {
         // One velocity everywhere, as on fixed matter: that translation, whatever the layout.
         return Some((first.as_vec3(), Vec3::ZERO));
     }
-    let spread = (carried.iter().map(|(r, _)| r.length_squared()).sum::<f64>()
-        / carried.len().max(1) as f64)
-        .sqrt();
+    let spread = spread(&arms);
     if spread == 0.0 {
         return None;
     }
-    let mut normal = [[0.0; 6]; 6];
+    let arms: Vec<DVec3> = arms.iter().map(|r| *r / spread).collect();
     let mut rhs = [0.0; 6];
-    for (arm, velocity) in &carried {
-        let arm = *arm / spread;
-        for column in 0..6 {
-            let mut unit = [DVec3::ZERO; 2];
-            unit[column / 3][column % 3] = 1.0;
-            let y = unit[0] + unit[1].cross(arm);
-            let m = arm.cross(y);
-            for row in 0..3 {
-                normal[row][column] += y[row];
-                normal[row + 3][column] += m[row];
-            }
-        }
+    for (arm, velocity) in arms.iter().zip(&velocities) {
         let m = arm.cross(*velocity);
         for row in 0..3 {
             rhs[row] += velocity[row];
             rhs[row + 3] += m[row];
         }
     }
-    let x = solve6(normal, rhs)?;
+    let x = solve6(assemble(&arms, |_, u| u), rhs)?;
     Some((
         DVec3::new(x[0], x[1], x[2]).as_vec3(),
         (DVec3::new(x[3], x[4], x[5]) / spread).as_vec3(),

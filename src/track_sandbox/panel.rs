@@ -36,7 +36,7 @@ use super::{
 };
 use crate::bake::TankBlueprint;
 use crate::track::side::Side;
-use crate::track::sim::{TrackContacts, TrackDrive};
+use crate::track::sim::{TrackContacts, TrackDrive, TrackGear};
 
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(EguiPlugin::default())
@@ -61,7 +61,7 @@ struct Write<'w> {
 #[derive(SystemParam)]
 struct Read<'w> {
     geom: Option<Res<'w, RigGeom>>,
-    law: Option<Res<'w, crate::track::contact::forces::SupportLaw>>,
+    gear: Option<Res<'w, TrackGear>>,
     rig: Option<Res<'w, RigSpec>>,
     blueprint: Option<Res<'w, TankBlueprint>>,
     view_perf: Res<'w, ViewPerf>,
@@ -249,15 +249,15 @@ fn tune_section(
         "static defl  {:>5.0} mm",
         derive::static_deflection(knobs.ride_frequency) * 1e3
     ));
-    match r.law.as_deref() {
+    match r.gear.as_deref().map(TrackGear::params) {
         Some(law) => {
             ui.monospace(format!(
                 "stiffness    {:>5.0} kN/m per m",
-                law.stiffness_per_m / 1e3
+                law.support_stiffness_per_m / 1e3
             ));
             ui.monospace(format!(
                 "damping      {:>5.2} kN.s/m per m",
-                law.damping_per_m / 1e3
+                law.support_damping_per_m / 1e3
             ));
         }
         None => {

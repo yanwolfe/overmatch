@@ -3242,17 +3242,81 @@ fn a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band() {
     assert!(woke, "the arriving body left the tank asleep");
 }
 
-/// One broad heavy slab under the whole tank, the tank settled a second on it. Fixture.
-fn slab_bed() -> Bed {
+/// The belts account for the hull's momentum on a piece the pin holds: over a one-second pull on a
+/// broad slab, the hull's momentum along its heading changes by what the sampled support set on
+/// it (load, traction and rolling, `TrackContacts`), plus what the solver's rows moved through the
+/// faces (the shipped face binding's friction readout) and pushed through every normal, which
+/// stand aside from a pinned piece (`track::contact::run_face`), each exchange read once, with its
+/// sign. Fails if a step's delivery that exceeds half its grip is dropped, doubled or negated.
+/// The Driver's reading of a delivered exchange is `track::sim`'s
+/// (`solver_contact_history_does_not_charge_a_belt_again`). Fixture: the slab, its drop and the
+/// pull.
+#[test]
+fn the_belts_account_for_hull_momentum_on_a_pinned_slab() {
     let mut bed = Bed::on_ground(Some(base_ground()), flat());
     let level = 0.4 + 0.002;
-    bed.spawn_piece(Vec3::Y * (level / 2.0), Vec3::new(8.0, 0.4, 16.0));
+    let slab = bed.spawn_piece(Vec3::Y * (level / 2.0), Vec3::new(8.0, 0.4, 16.0));
     bed.place(Vec3::new(0.0, level, 0.0), Quat::IDENTITY);
     bed.start();
     for _ in 0..TICKS {
         bed.tick(0.0, 0.0);
     }
-    bed
+    let start = bed.hull();
+    let forward = (start.forward() * Vec3::new(1.0, 0.0, 1.0)).normalize();
+    let (mut delivered, mut magnitude, mut pushed) = (0.0, 0.0, 0.0);
+    let mut least_grip = f32::INFINITY;
+    let pull = TICKS;
+    for tick in 0..pull {
+        bed.tick(1.0, 0.0);
+        let springs = bed.spring_forces();
+        assert!(
+            springs.iter().any(|spring| spring.body == Some(slab)),
+            "the sampled support bore on the slab the pin holds at tick {tick}"
+        );
+        pushed += bed
+            .tank_solver_forces()
+            .iter()
+            .map(|(force, normal)| force.force.dot(*normal) * normal.dot(forward) * DT)
+            .sum::<f32>();
+        least_grip = least_grip.min(
+            bed.app
+                .world()
+                .get::<crate::track::sim::TrackGripEffect>(bed.tank)
+                .expect("a tank reports its drive")
+                .traction_capacity_n,
+        );
+        let solver = (bed.hard_reactions().iter().flatten())
+            .map(|side| side.friction.dot(forward))
+            .sum::<f32>();
+        let sampled = springs
+            .iter()
+            .map(|spring| spring.force.dot(forward))
+            .sum::<f32>();
+        delivered += (solver + sampled) * DT;
+        magnitude += (solver.abs() + sampled.abs()) * DT;
+    }
+    let momentum = bed.mass() * (bed.hull().velocity - start.velocity).dot(forward) - pushed;
+    // DERIVED: half the least step's grip impulse detects a lost or doubled step
+    // whenever that step delivers more than half its grip.
+    let allowance = 0.5 * least_grip * DT;
+    // DERIVED: each f32 addition errs by at most epsilon of a partial sum, below `magnitude`.
+    let rounding = f32::EPSILON * pull as f32 * magnitude;
+    println!(
+        "MEASURED delivered {delivered} N s, hull momentum less normals {momentum} N s, normal \
+         push {pushed} N s, allowance {allowance} N s"
+    );
+    assert!(
+        rounding < allowance,
+        "f32 cannot resolve the balance: rounding {rounding} N s, allowance {allowance} N s"
+    );
+    assert!(
+        momentum.abs() > allowance,
+        "the pull must exceed the allowance to detect a lost or negated reading"
+    );
+    assert!(
+        (delivered - momentum).abs() < allowance,
+        "delivered {delivered} N s against hull {momentum} N s, allowance {allowance} N s"
+    );
 }
 
 #[test]
@@ -3294,79 +3358,6 @@ fn track_scorecard() {
         .map(|line| line.id)
         .collect();
     assert!(failed.is_empty(), "law checks failed: {failed:?}");
-}
-
-/// Awake parked-slab observation with the shipped suspension and body, including its settling.
-/// Fixture: 15 and 30 degree rigid slabs, eight seconds.
-#[test]
-#[ignore = "parked-slab creep observation; run on demand"]
-fn parked_solver_slab_creep() {
-    for degrees in [15.0_f32, 30.0] {
-        let mut bed = Bed::on_ground(Some(base_ground()), flat());
-        let rotation = Quat::from_rotation_x(degrees.to_radians());
-        let downhill = rotation * Vec3::Z;
-        let top = Vec3::Y * 10.0;
-        let slab = bed.spawn_body(
-            top - rotation * Vec3::Y * 0.2,
-            Vec3::new(30.0, 0.4, 30.0),
-            crate::construction::breakage::piece_layers(),
-        );
-        bed.app.world_mut().entity_mut(slab).insert((
-            RigidBody::Static,
-            Rotation(rotation),
-            Transform::from_translation(top - rotation * Vec3::Y * 0.2).with_rotation(rotation),
-        ));
-        bed.place(top + rotation * Vec3::Y * 0.002, rotation);
-        bed.app
-            .world_mut()
-            .entity_mut(bed.tank)
-            .insert(SleepingDisabled);
-        bed.start();
-        let mut frames = Vec::new();
-        for _ in 0..8 * TICKS {
-            bed.tick(0.0, 0.0);
-            assert!(
-                bed.spring_forces().is_empty(),
-                "slab witness requires solver-only support"
-            );
-            let probe = bed
-                .app
-                .world()
-                .get::<crate::track::sim::TrackGripEffect>(bed.tank)
-                .unwrap()
-                .transmission_probe;
-            frames.push((
-                bed.hull(),
-                bed.center_of_mass(),
-                probe.next_speeds,
-                probe.brakes_slide,
-            ));
-        }
-        for (begin, end) in [(TICKS, 4 * TICKS), (5 * TICKS, 8 * TICKS)] {
-            let window = &frames[begin..end];
-            let first = window.first().unwrap();
-            let last = window.last().unwrap();
-            let speed = window
-                .iter()
-                .map(|f| f.0.velocity.dot(downhill))
-                .sum::<f32>()
-                / window.len() as f32;
-            let travel = (last.0.position - first.0.position).dot(downhill);
-            let com_travel = (last.1 - first.1).dot(downhill);
-            let belt_peak = window
-                .iter()
-                .flat_map(|f| f.2)
-                .map(f32::abs)
-                .fold(0.0, f32::max);
-            let sliding = window.iter().filter(|f| f.3).count();
-            println!(
-                "MEASURED solver-slab {degrees} deg, window {}..{} s: mean speed {speed} m/s, origin travel {travel} m, COM travel {com_travel} m, end angular {:?} rad/s, belt peak {belt_peak} m/s, brake sliding ticks {sliding}",
-                (begin + 1) as f32 * DT,
-                end as f32 * DT,
-                last.0.angular
-            );
-        }
-    }
 }
 
 /// Fixture: independent shipped tanks on broad slabs or separated loose pieces. Two compute

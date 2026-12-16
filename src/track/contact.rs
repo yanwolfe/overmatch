@@ -11,22 +11,22 @@
 //!   and the solids near it ([`forces::read`]), and writes the rise the faces' hook reads in the
 //!   same step ([`TrackRise`]). A sleeping dynamic body a station bears on is woken, so it is in
 //!   this step's solver when its force is set.
-//! - **Pin** (`pin`), at the narrow phase's end: each loose piece a station bears on is judged
+//! - **Pin** (`pin`), at the narrow phase's end: each loose body a station bears on is judged
 //!   pinned, part of the ground, or free.
 //! - **Settle** ([`BeltStep`]), in the solver after the joints are prepared and before the contact
 //!   constraints: a tank in the solver that Read did not read (one the narrow phase woke, or one
-//!   Read woke as a support) is read here, late. Each reading sets aside its patches on free pieces
-//!   ([`forces::SideReading::judge`]), is loaded against the hull's motion
+//!   Read woke as a support) is read here, late. Each reading keeps its patches on what holds this
+//!   step ([`forces::SideReading::judge`]), is loaded against the hull's motion
 //!   ([`forces::SideReading::settle`]) and every force is set: the hull's, what standing matter
-//!   cannot return ([`FixedMatter`]), and the opposite on a dynamic support or, through a pinned
-//!   piece, on its chain's end. [`Traction`] holds the step's load for the drivetrain, which opens
+//!   cannot return ([`FixedMatter`]), the opposite on a dynamic support, and what a pinned chain's
+//!   rests return on its ends. [`Traction`] holds the step's load for the drivetrain, which opens
 //!   after this set.
 //! - **Close** ([`BeltClose`]), after the solver and before Avian's sleep pass: the pass's rest
 //!   verdict and the drivetrain's ([`BeltHold`]) restart the sleep timer of a tank not at rest.
 //!   Avian's rest test reads motion alone; the pass finds a tank at rest only with no sliding
-//!   grip, only fixed supports (a moving one supplies no resting reference; a pinned piece whose
-//!   chain ends at fixed matter or standing construction is one, `pin::Pins::rests`), and
-//!   standing matter that returned all it was asked (matter that gives holds nothing at rest).
+//!   grip, only resting supports (fixed matter, or a pinned piece where `pin::Pin::rests` says so;
+//!   a moving one supplies no resting reference), and standing matter that returned all it was
+//!   asked (matter that gives holds nothing at rest).
 //!
 //! Both readings are of one world: nothing integrates between Read and Settle, and the commands
 //! applied between them are wakes (Read's and the faces' hook's), so every collider read is still
@@ -52,10 +52,10 @@ use std::sync::OnceLock;
 
 use avian3d::dynamics::solver::solver_body::SolverBodyIndex;
 use avian3d::prelude::{
-    ColliderOf, ColliderTreeOptimization, ComputedAngularInertia, ComputedCenterOfMass,
-    ComputedMass, Forces, Gravity, NarrowPhaseSystems, PhysicsSchedule, PhysicsStepSystems,
-    Position, ReadRigidBodyForces, RigidBody, Rotation, SleepTimer, Sleeping, SolverSystems,
-    WriteRigidBodyForces,
+    AngularVelocity, ColliderOf, ColliderTreeOptimization, ComputedAngularInertia,
+    ComputedCenterOfMass, ComputedMass, Forces, Gravity, LinearVelocity, NarrowPhaseSystems,
+    PhysicsSchedule, PhysicsStepSystems, Position, ReadRigidBodyForces, RigidBody, Rotation,
+    SleepTimer, Sleeping, SolverSystems, WriteRigidBodyForces,
 };
 use bevy::ecs::query::QueryData;
 use bevy::ecs::system::{StaticSystemParam, SystemParam, SystemParamItem};
@@ -75,8 +75,8 @@ use crate::track::sim::{
 };
 use crate::track::terrain::TrackField;
 
-use forces::{ForceApp, SideReading, SideReport, SideState};
-use pin::{Pins, Taker};
+use forces::{Footing, ForceApp, SideReading, SideReport, SideState};
+use pin::{Pin, Pins};
 use rubble::{PieceData, PieceReadData, Push, RubbleBodies, RubbleQuery};
 use stop_contacts::{BeltFace, HardReaction};
 
@@ -125,6 +125,15 @@ pub(crate) struct HullMotion {
     pub(crate) angular: Vec3,
 }
 
+/// A body's pose and motion as a query reads them ([`HullMotion::read`]).
+pub(crate) type MotionData = (
+    &'static Position,
+    &'static Rotation,
+    &'static ComputedCenterOfMass,
+    &'static LinearVelocity,
+    &'static AngularVelocity,
+);
+
 impl HullMotion {
     /// The motion of the body `forces` reads, its centre of mass at `local_centre` in its frame.
     pub(crate) fn of(forces: &impl ReadRigidBodyForces, local_centre: Vec3) -> Self {
@@ -135,15 +144,40 @@ impl HullMotion {
         }
     }
 
+    /// The motion of a body as [`MotionData`] reads it.
+    pub(crate) fn read(
+        (position, rotation, centre, linear, angular): (
+            &Position,
+            &Rotation,
+            &ComputedCenterOfMass,
+            &LinearVelocity,
+            &AngularVelocity,
+        ),
+    ) -> Self {
+        Self {
+            centre: position.0 + rotation.0 * centre.0,
+            linear: linear.0,
+            angular: angular.0,
+        }
+    }
+
     /// The body's velocity at world `point` (m/s).
     pub(crate) fn velocity_at(&self, point: Vec3) -> Vec3 {
         self.linear + self.angular.cross(point - self.centre)
     }
 }
 
-/// A force a belt presses standing matter with ([`FixedMatter`]): the structure and its collider,
-/// the belt's body and its motion, where (world) and the force on the matter (N), its support
-/// and both tangent terms.
+/// Standing construction to the belts and the pin: a structure that is no loose group of chunks.
+/// A frozen piece (`crate::debris::freeze`) is a static body Avian holds fixed until it thaws, with
+/// no bounded rows to give through, so it is fixed matter.
+pub(crate) type StandingConstruction = (
+    With<crate::contact_transfer::StructureBody>,
+    Without<crate::construction::breakage::Piece>,
+);
+
+/// A force pressing standing matter ([`FixedMatter`]): the structure and its collider, the body
+/// that presses (a belt's hull, or a pinned piece at its chain's end, `pin::Pins::asks`) and its
+/// motion, where (world) and the force on the matter (N).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Ask {
     pub(crate) structure: Entity,
@@ -154,9 +188,27 @@ pub(crate) struct Ask {
     pub(crate) force: Vec3,
 }
 
-impl Ask {
-    /// Hand the belt's body back the share of this ask the matter does not return: the body took
-    /// the whole reaction at Settle and keeps `kept` of it.
+/// A station whose load an [`Ask`] carries: its tank, its point (world) and its share of the ask's
+/// force on the matter (N).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Back {
+    pub(crate) tank: Entity,
+    pub(crate) point: Vec3,
+    pub(crate) force: Vec3,
+}
+
+impl Back {
+    /// The station of a belt's own ask: all of its force.
+    pub(crate) fn of(ask: &Ask) -> Self {
+        Self {
+            tank: ask.body,
+            point: ask.point,
+            force: ask.force,
+        }
+    }
+
+    /// Hand the station's tank back the share of its force the matter does not return: the tank
+    /// took the whole reaction at Settle and keeps `kept` of it.
     pub(crate) fn give_back(&self, kept: Kept, forces: &mut impl WriteRigidBodyForces) {
         forces.apply_force_at_point(self.force * (1.0 - kept.share()), self.point);
     }
@@ -358,15 +410,22 @@ impl Pass {
             matches!(self.0, Phase::Idle),
             "Close ends every pass in the step it was read in"
         );
-        for (links, reading) in rise.0.iter_mut().zip(&sides) {
-            links.clear();
-            links.extend_from_slice(reading.rise());
-        }
+        rise.write(&sides);
         self.0 = Phase::Read {
             step,
             sides: Box::new(sides),
             solids: solids.clone(),
         };
+    }
+}
+
+impl TrackRise {
+    /// Each side's links as `sides` hold them, for the faces' hook.
+    fn write(&mut self, sides: &[SideReading; 2]) {
+        for (links, reading) in self.0.iter_mut().zip(sides) {
+            links.clear();
+            links.extend_from_slice(reading.rise());
+        }
     }
 }
 
@@ -696,8 +755,8 @@ struct Shared<'a, 'w, 's> {
 /// hull's forces, then [`commit`].
 #[expect(
     clippy::too_many_arguments,
-    reason = "the step's clock, the world read late, the solver's readings and the faces they \
-              name, every body's forces, standing matter and the support index"
+    reason = "a system's parameters are its world access, and a bundle of them with this one \
+              user would hide nothing"
 )]
 pub(crate) fn settle<M: SystemParam + 'static>(
     step: Res<Step>,
@@ -830,18 +889,26 @@ fn settle_tank(
         inverse_inertia: tank.inertia.rotated(rotation).inverse().to_mat3(),
         gravity: shared.gravity,
     };
-    let [mut left, mut right] = sides;
-    // A pinned piece is ground with the shear its rests take; a free one meets the belt's face.
+    let mut sides = sides;
+    let entity = tank.entity;
+    // A loose body is ground where the pin holds it and read this tank's load; its patch is set
+    // aside otherwise: the belt's face meets a free body, and no verdict covers a load the test did
+    // not read (a tank read late).
     let held = |collider| match solids.loose_body(collider) {
-        None => Some(f32::INFINITY),
-        Some(body) => shared.pins.grip(body),
+        None => Some(Footing::AS_READ),
+        Some(body) => {
+            let pin = shared.pins.get(body)?;
+            Some(Footing {
+                most: pin.grip(entity)?,
+                motion: Some(pin.motion()),
+            })
+        }
     };
-    left.judge(held);
-    right.judge(held);
-    for (links, reading) in tank.rise.0.iter_mut().zip([&left, &right]) {
-        links.clear();
-        links.extend_from_slice(reading.rise());
+    for side in &mut sides {
+        side.judge(held);
     }
+    tank.rise.write(&sides);
+    let [left, right] = sides;
     let elements = &mut tank.elements.sides;
     #[cfg_attr(
         not(feature = "bitprobe"),
@@ -892,47 +959,19 @@ fn settle_tank(
         && contacts().all(|contact| {
             contact.collider.is_none_or(|c| {
                 solids.fixed(c)
-                    || solids
-                        .loose_body(c)
-                        .is_some_and(|body| shared.pins.rests(body))
+                    || (solids.loose_body(c))
+                        .is_some_and(|body| shared.pins.get(body).is_some_and(Pin::rests))
             })
         });
     tank.pass.0 = Phase::Settled { step, rest };
     let mut colliders: Vec<Entity> = contacts().filter_map(|contact| contact.collider).collect();
     colliders.sort_unstable();
     colliders.dedup();
-    let mut outcome = Settled {
+    let outcome = Settled {
         asks: solids.asks(tank.entity, hull.motion, contacts()),
         pushes: rubble::reactions(solids, contacts()),
         colliders,
     };
-    for contact in contacts() {
-        let Some(piece) = contact.collider.and_then(|c| solids.loose_body(c)) else {
-            continue;
-        };
-        let force = -rubble::source_force(contact);
-        for end in shared.pins.ends(piece) {
-            let force = force * end.share;
-            match end.taker {
-                Taker::Body(body) => outcome.pushes.push(Push {
-                    body,
-                    force,
-                    point: end.at,
-                }),
-                Taker::Structure {
-                    structure,
-                    collider,
-                } => outcome.asks.push(Ask {
-                    structure,
-                    collider,
-                    body: tank.entity,
-                    motion: hull.motion,
-                    point: end.at,
-                    force,
-                }),
-            }
-        }
-    }
     let mut effect = TrackGripEffect {
         traction_capacity_n: hard.iter().flatten().map(|hard| hard.grip).sum(),
         ..default()
@@ -963,10 +1002,10 @@ fn settle_tank(
     outcome
 }
 
-/// The shared commit, in ascending tank order: standing matter is asked once, each tank keeps
-/// what it returns and is not at rest where it returned less, each dynamic support takes the
-/// opposite force, the pinned pieces' momentum reaches its chains' ends, and the support index is
-/// written.
+/// The shared commit, in ascending tank order: standing matter is asked once, the belts' asks then
+/// the pin's; each station keeps what its matter returns, and a tank whose matter returned less is
+/// not at rest; each dynamic support takes the opposite force, and each dynamic body at a pinned
+/// chain's end what the chain's rests return; the support index is written.
 fn commit<M: SystemParam + 'static>(
     settled: &[(Entity, Settled)],
     pins: &Pins,
@@ -978,6 +1017,7 @@ fn commit<M: SystemParam + 'static>(
 {
     let asks: Vec<Ask> = (settled.iter())
         .flat_map(|(_, outcome)| outcome.asks.iter().copied())
+        .chain(pins.asks().iter().map(|(ask, _)| *ask))
         .collect();
     let kept = matter.yield_to(&asks);
     assert_eq!(
@@ -986,13 +1026,22 @@ fn commit<M: SystemParam + 'static>(
         "standing matter answers every ask once"
     );
     let mut tanks = bodies.p1();
-    for (ask, kept) in asks.iter().zip(kept) {
+    let mut give = |back: &Back, kept: Kept| {
+        let mut tank = tanks
+            .get_mut(back.tank)
+            .expect("a station whose load is asked of matter is a settled tank's");
+        tank.pass.gave_way();
+        back.give_back(kept, &mut tank.forces.non_waking());
+    };
+    let (belts, chains) = kept.split_at(asks.len() - pins.asks().len());
+    for (ask, &kept) in asks.iter().zip(belts) {
         if kept.share() < 1.0 {
-            let mut tank = tanks
-                .get_mut(ask.body)
-                .expect("an ask's body is a settled tank");
-            tank.pass.gave_way();
-            ask.give_back(kept, &mut tank.forces.non_waking());
+            give(&Back::of(ask), kept);
+        }
+    }
+    for ((_, backs), &kept) in pins.asks().iter().zip(chains) {
+        if kept.share() < 1.0 {
+            backs.iter().for_each(|back| give(back, kept));
         }
     }
     let mut pieces = bodies.p0();
@@ -1011,7 +1060,7 @@ fn commit<M: SystemParam + 'static>(
     for push in pins.pushes() {
         let (mut forces, ..) = pieces
             .get_mut(push.body)
-            .expect("a pinned piece's chain ends on bodies that stand this step");
+            .expect("a pinned chain ends on bodies that stand this step");
         forces.apply_force_at_point(push.force, push.point);
     }
 }

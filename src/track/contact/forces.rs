@@ -22,6 +22,7 @@ use bevy::ecs::entity::Entity;
 use bevy::math::{Affine3A, Mat3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+use super::HullMotion;
 use super::rubble::{RubbleBodies, Slab};
 #[cfg(test)]
 use super::world_contact::surface_under;
@@ -340,26 +341,6 @@ pub struct ForceParams {
     pub grip: Option<GripParams>,
 }
 
-/// The support law per metre of belt, at which the belt's face clamps its rows against a free piece
-/// (`super::run_face`): the sampled support's own, published from the [`ForceParams`] of whichever
-/// driver calibrated it, the game's `TrackGear` or the sandbox's rig.
-#[derive(bevy::prelude::Resource, Clone, Copy, Debug)]
-pub(crate) struct SupportLaw {
-    /// N/m per metre of belt.
-    pub(crate) stiffness_per_m: f32,
-    /// N·s/m per metre of belt.
-    pub(crate) damping_per_m: f32,
-}
-
-impl ForceParams {
-    pub(crate) fn support_law(&self) -> SupportLaw {
-        SupportLaw {
-            stiffness_per_m: self.support_stiffness_per_m,
-            damping_per_m: self.support_damping_per_m,
-        }
-    }
-}
-
 /// Recoverable shear state, one WORLD-space vector (m) per advected force station × lateral column
 /// (flat index `station * lateral_points + column`). Force reads this vector divided by the
 /// element's shear length, capped at that contact's capacity. Sliding returns the state within
@@ -579,17 +560,31 @@ impl ReactionSlope {
 /// shoe's displacement. An edge's matter is its column's: the field at its edge probes and the
 /// solids over its strip, deepest along the link, which is rigid.
 ///
-/// `lift` is how far the belt there stands inside its droop face (m): the deepest patch the link
-/// bears on, read from the droop envelope as the support law is, so the spring's compression. A
-/// judged reading ([`SideReading::judge`]) keeps only the patches it still bears on.
+/// `sprung`: the link has a spring band, where the support law carries it; a hull-fixed face has
+/// none. `lift` is how far the belt there stands inside its droop face (m), which
+/// [`SideReading::judge`] sets: the deepest patch the link keeps, read from the droop envelope as
+/// the support law is, so the spring's compression; zero until judged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LinkRise {
     pub(crate) face: [Vec2; 2],
     pub(crate) rise: [f32; 2],
+    pub(crate) sprung: bool,
     pub(crate) lift: f32,
 }
 
 impl LinkRise {
+    /// The outward unit normal, in the side plane `(z, y)`, of a link running along unit `along`.
+    pub(crate) fn outward(along: Vec2) -> Vec2 {
+        Vec2::new(along.y, -along.x)
+    }
+
+    /// The link's outward unit normal, hull-local.
+    pub(crate) fn out(&self) -> Vec3 {
+        let [a, b] = self.face;
+        let out = Self::outward((b - a).normalize());
+        Vec3::new(0.0, out.y, out.x)
+    }
+
     /// The place in `links` of the link whose rest face is nearest hull-frame side-plane point
     /// `p`, `None` for no links: the station a point on the run belongs to.
     pub(crate) fn nearest(links: &[Self], p: Vec2) -> Option<usize> {
@@ -758,6 +753,38 @@ struct Bearing {
     probe_index: usize,
 }
 
+impl Bearing {
+    /// Its support load (N) against the hull's velocity `hull` at its point (m/s, world).
+    fn load(&self, params: &ForceParams, hull: Vec3) -> f32 {
+        let closing = -self.normal.dot(hull - self.surface_velocity);
+        support_load(
+            params,
+            (self.weight, self.engage),
+            (self.area, self.length),
+            closing,
+        )
+    }
+}
+
+/// What a kept patch's body is to the belt in a step ([`SideReading::judge`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Footing {
+    /// The most shear per newton of the patch's load the body returns (StandIn where the pin sets
+    /// it, `super::pin`).
+    pub(crate) most: f32,
+    /// The motion the pin holds the body at, `None` where the patch keeps the motion it was read
+    /// with. A held body is ground for the step: it does not yield.
+    pub(crate) motion: Option<HullMotion>,
+}
+
+impl Footing {
+    /// Matter as read: its own friction and motion.
+    pub(crate) const AS_READ: Self = Self {
+        most: f32::INFINITY,
+        motion: None,
+    };
+}
+
 impl SideReading {
     /// Each link's rise as read ([`LinkRise`]).
     pub(crate) fn rise(&self) -> &[LinkRise] {
@@ -769,37 +796,34 @@ impl SideReading {
         self.bearings.iter().filter_map(|bearing| bearing.collider)
     }
 
-    /// Each patch on a collider, its point and the support force it presses the collider with
-    /// against the hull's velocity field `vel_at` (N, world): the normal part of the law
-    /// [`Self::settle`] loads, the shear left out.
-    pub(crate) fn loads(&self, vel_at: impl Fn(Vec3) -> Vec3) -> Vec<(Entity, Vec3, Vec3)> {
-        (self.bearings.iter())
-            .filter_map(|b| {
-                let closing = -b.normal.dot(vel_at(b.point) - b.surface_velocity);
-                let load = support_load(
-                    &self.params,
-                    (b.weight, b.engage),
-                    (b.area, b.length),
-                    closing,
-                );
-                Some((b.collider?, b.point, -b.normal * load))
-            })
-            .collect()
+    /// Each patch on a collider `on` names a body for, with that body, its link, its point and the
+    /// support force it presses the collider with against the hull's velocity field `vel_at` (N,
+    /// world): the normal part of the law [`Self::settle`] loads, the shear left out.
+    pub(crate) fn loads<'a, T>(
+        &'a self,
+        on: impl Fn(Entity) -> Option<T> + 'a,
+        vel_at: impl Fn(Vec3) -> Vec3 + 'a,
+    ) -> impl Iterator<Item = (T, usize, Vec3, Vec3)> + 'a {
+        (self.bearings.iter()).filter_map(move |b| {
+            let body = on(b.collider?)?;
+            let load = b.load(&self.params, vel_at(b.point));
+            Some((body, b.link, b.point, -b.normal * load))
+        })
     }
 
-    /// Keep the patches whose collider `held` answers, each with its friction capped at the answer:
-    /// the most shear per newton of load its body returns. `None` sets the patch aside: the belt's
-    /// face meets that body instead (`super::pin`). Each link's lift is the deepest patch it keeps.
-    pub(crate) fn judge(&mut self, held: impl Fn(Entity) -> Option<f32>) {
-        for link in &mut self.rise {
-            link.lift = 0.0;
-        }
+    /// Keep the patches whose collider `held` answers, each as the [`Footing`] it names; `None` sets the
+    /// patch aside (`super::pin`). Each link's lift is the deepest patch it keeps.
+    pub(crate) fn judge(&mut self, held: impl Fn(Entity) -> Option<Footing>) {
         let rise = &mut self.rise;
         self.bearings.retain_mut(|bearing| {
-            let Some(most) = bearing.collider.map_or(Some(f32::INFINITY), &held) else {
+            let Some(footing) = bearing.collider.map_or(Some(Footing::AS_READ), &held) else {
                 return false;
             };
-            bearing.mu = bearing.mu.min(most);
+            bearing.mu = bearing.mu.min(footing.most);
+            if let Some(motion) = footing.motion {
+                bearing.surface_velocity = motion.velocity_at(bearing.point);
+                bearing.mobility = 0.0;
+            }
             rise[bearing.link].lift = rise[bearing.link].lift.max(bearing.depth);
             true
         });
@@ -1061,11 +1085,12 @@ fn collect_bearings<O: TerrainOracle>(
             continue;
         }
         let tan2 = seg / len;
-        let out2 = Vec2::new(tan2.y, -tan2.x);
+        let out2 = LinkRise::outward(tan2);
         let link = reading.rise.len();
         reading.rise.push(LinkRise {
             face: [a, b].map(|pin| pin + out2 * params.face_offset),
             rise: [0.0; 2],
+            sprung: false,
             lift: 0.0,
         });
 
@@ -1088,6 +1113,7 @@ fn collect_bearings<O: TerrainOracle>(
             // Hull-fixed faces have no spring band; their outer-face collider carries contact.
             continue;
         }
+        reading.rise[link].sprung = true;
         let slab = Slab {
             origin: wa,
             axis,
@@ -1208,13 +1234,12 @@ fn collect_bearings<O: TerrainOracle>(
                 }
 
                 let Some((area, contact_len, x_c)) = patch.resultant() else {
-                    continue;
+                    continue; // A depth so small its profile's area underflows to zero.
                 };
                 let Some(surface) = sample(&patch, axis, out, x_c, params, oracle, pieces) else {
                     // The loaded profile bridges a gap or a buried probe; neither is a surface.
                     continue;
                 };
-                reading.rise[link].lift = reading.rise[link].lift.max(pen_max);
                 reading.bearings.push(Bearing {
                     link,
                     depth: pen_max,
@@ -1261,9 +1286,8 @@ fn load_bearings<'a>(
         let (p, normal) = (b.point, b.normal);
         let hull_vel = vel_at(p);
         let vel = hull_vel - b.surface_velocity;
-        let closing = -normal.dot(vel);
         let load_elastic = b.weight * params.support_stiffness_per_m * b.area * b.engage;
-        let load = support_load(params, (b.weight, b.engage), (b.area, b.length), closing);
+        let load = b.load(params, hull_vel);
         #[cfg(feature = "bitprobe")]
         probe_patch(
             &mut report.bitprobe_elements[b.probe_index],
