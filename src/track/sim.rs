@@ -158,9 +158,10 @@ pub struct TrackGripEffect {
     /// Contact capacity (N), before mobilization, for prospective stopping: this pass's sampled
     /// contacts' `mu × load`, plus the grip limit of the solver's belt-face contacts over the
     /// physics step that just ran (`HardReaction::grip`). The two are separate forces on the
-    /// hull, so the sum counts no load twice: a loose piece loads a belt through the solver alone
-    /// (`RubbleQuery::supports` refuses it), while terrain and standing cells may load both, the
-    /// sampled spring and a bump stop at full travel, each with its own normal force.
+    /// hull, so the sum counts no load twice: a free loose piece loads a belt through the solver
+    /// alone (the sampled support sets it aside, `contact::pin`), while terrain, standing cells
+    /// and pinned pieces may load both, the sampled spring and a bump stop at full travel, each
+    /// with its own normal force.
     pub traction_capacity_n: f32,
     /// Delivered world-space rolling force on the hull (N), for prospective stopping.
     pub rolling_force: Vec3,
@@ -628,7 +629,6 @@ fn init_track_gear(blueprint: Res<TankBlueprint>, mut commands: Commands) {
         &sus,
     );
     let gear = TrackGear::from_construction(&blueprint, &geom, &sus, trans, inertia);
-    commands.insert_resource(gear.params.support_law());
     commands.insert_resource(gear);
     // Keep the marker-derived running gear alive as the game's single geometry source: the track
     // VIEW (`track::view`) reads its rest circles / pitch / plate / plane directly, and the bit
@@ -1331,7 +1331,7 @@ mod tests {
     use super::super::contact::{self as pass, Ask, FixedMatter, Kept};
     use super::super::terrain::TrackField;
     use super::*;
-    use avian3d::prelude::{CollisionLayers, LayerMask, Position};
+    use avian3d::prelude::{CollisionLayers, Position};
 
     // The held-pose fixture has no contact loop; it advances the same mechanical law.
     fn advance_drivetrains(
@@ -1493,6 +1493,18 @@ mod tests {
     /// Fixture: how far above its stance a fixture tank settles, so every belt is clear of the
     /// field and of every other hull and the pass the settling updates run moves nothing (m).
     const CLEAR: f32 = 10.0;
+
+    /// Fixture: a slab's layers, met by the fixture hull's collider (`Layer::Default`) alone, so
+    /// the belts meet such a slab through their face in the solver alone: the sampled support
+    /// bears on none of it, as its owner's admission says.
+    fn solver_slab_layers() -> CollisionLayers {
+        let layers = CollisionLayers::new([crate::Layer::Default], [crate::Layer::Default]);
+        assert!(
+            !super::super::contact::world_contact::solid(&layers, false),
+            "the sampled support admits no solver slab"
+        );
+        layers
+    }
 
     /// Stand `root` at `at`, its body and render poses agreeing.
     fn place(app: &mut App, root: Entity, at: Vec3) {
@@ -1811,9 +1823,7 @@ mod tests {
                 Position(Vec3::Y * (y - 0.74)),
                 Rotation::default(),
                 avian3d::prelude::Collider::cuboid(20.0, 1.0, 20.0),
-                // Fixture: loose-piece layers, so the belts meet the slab through their face in
-                // the solver alone (`RubbleQuery::supports`).
-                CollisionLayers::new([crate::Layer::Debris], LayerMask::ALL),
+                solver_slab_layers(),
             ));
             let dt = crate::sim_tick::SIM_STEP.timestep;
             app.world_mut()
@@ -1893,12 +1903,13 @@ mod tests {
     /// A holding brake constrains the hull through rigid solver contacts. With cached friction,
     /// as in play, a brake below its static rating never slides, and over the hold the hull moves
     /// less than one step's free slide down the slab (DERIVED, `g sin θ dt² / 2`). With the
-    /// friction cleared each substep, a contact fresh in every substep, the hull moves less than
-    /// it would sliding free from rest through each substep of the hold (DERIVED,
-    /// `g sin θ h² / 2` a substep `h`). That bound holds at the apex's contact, where the face's
-    /// friction, solved before positions integrate, stops what each substep's weight starts; it is
-    /// no general law: a box on four points travels up to 52 mm
-    /// (`.agents/docs/design/track-model/track-contact.md`). Twice the brakes' rating moves the
+    /// friction cleared each substep, a contact fresh in every substep, the brake slips in bursts,
+    /// and the hull moves less than it would sliding free from rest through each substep of the
+    /// hold (DERIVED, `g sin θ h² / 2` a substep `h`). At 15° that bound allows about two bursts,
+    /// against the 8.9 mm one moves, and starts nudged 0.5 mm either way travel 0.0005 to 11.6 mm
+    /// by the bursts their trajectories meet (MEASURED, `.agents/scratch/pinning-slice-1-2026-12-11.md`).
+    /// It holds at the apex's contact and is no general law: a box on four points travels up to
+    /// 52 mm (`.agents/docs/design/track-model/track-contact.md`). Twice the brakes' rating moves the
     /// hull further than a link pitch (`RigGeom::pitch`), either way. The hull meets the slab at
     /// its apex, its rotation locked, which isolates translation; the slab meets its belt face in
     /// the solver alone. Masses derive from each construction's brake rating. Mutant: the face's
@@ -1982,9 +1993,7 @@ mod tests {
                             Transform::from_translation(centre).with_rotation(rotation),
                             Collider::cuboid(size.x, size.y, size.z),
                             Friction::new(1.0),
-                            // Fixture: loose-piece layers, so the belts meet the slab through
-                            // their face in the solver alone (`RubbleQuery::supports`).
-                            CollisionLayers::new([crate::Layer::Debris], LayerMask::ALL),
+                            solver_slab_layers(),
                         ));
                         // Fixture: no cached friction can hold the hull before integration. Retain
                         // Avian's normal warm start so this witness isolates tangential constraint.
@@ -2335,16 +2344,17 @@ mod tests {
             loaded, free,
             "a delivered impulse cannot be integrated into a belt again"
         );
-        // The ledger reads the same transfer as history: its traction over the step.
+        // The ledger reads the same transfer as history: its traction over the step, forward on
+        // the hull (the face's reference side takes `-moved`).
         let traction = impulse / step;
         assert_eq!(push[1], 0.0);
         assert!(
-            (push[0].abs() - traction).abs() <= traction * 1e-6,
+            (push[0] - traction).abs() <= traction * 1e-6,
             "the Driver reads the delivered traction, {push:?}"
         );
     }
 
-    /// A hull whose weight rests wholly on solver belt-face rows (a soft run or a bump stop on
+    /// A hull whose weight rests wholly on solver belt-face rows (a run face or a bump stop on
     /// loose pieces) reports the sum of both sides' grip limits as its capacity. A stopping
     /// forecast relies on it (`TrackGear::braking_deceleration`): a sum over sampled contacts
     /// alone reads zero here and plans a stop with no grip; one side alone, or the greater side,
@@ -4199,6 +4209,15 @@ mod tests {
         (app, slab, roots)
     }
 
+    /// The force (N, world) applied to `body` since its increment was zeroed: `Forces::apply_force`
+    /// adds force over mass to the linear increment.
+    fn applied_force(world: &World, body: Entity) -> Vec3 {
+        let increment = (world.get::<avian3d::dynamics::integrator::VelocityIntegrationData>(body))
+            .unwrap()
+            .linear_increment;
+        increment * (world.get::<avian3d::prelude::ComputedMass>(body).unwrap()).value()
+    }
+
     /// Standing matter is asked once a step, after every tank has settled, in source, side and
     /// contact order: `construction::breakage::bounded` prices each structure's cells from the
     /// asks in that order. An append in worker-completion order, or an ask per tank, breaks this.
@@ -4261,19 +4280,11 @@ mod tests {
                     .all(|contact| contact.collider == Some(slab)),
                 "the hull bears on the slab alone"
             );
-            let increment = world
-                .get::<avian3d::dynamics::integrator::VelocityIntegrationData>(roots[0])
-                .unwrap()
-                .linear_increment;
-            let mass = (world
-                .get::<avian3d::prelude::ComputedMass>(roots[0])
-                .unwrap())
-            .value();
             let asked: Vec3 = (world.resource::<Matter>().asked.iter())
                 .map(|ask| ask.force)
                 .sum();
             let timer = world.get::<SleepTimer>(roots[0]).unwrap().0;
-            (increment * mass, asked, timer)
+            (applied_force(world, roots[0]), asked, timer)
         };
         let (whole, asked, whole_timer) = run(1.0);
         let (quarter, _, quarter_timer) = run(0.25);
@@ -4293,6 +4304,85 @@ mod tests {
         assert!(
             (given - expected).length() <= 1e-4 * expected.length(),
             "{given} N given back against {expected} N"
+        );
+    }
+
+    /// A PINNED CHAIN'S ENDS TAKE WHAT ITS RESTS RETURN, AT SETTLE: standing matter is asked the
+    /// chain's asks after the belts' own; each ask's stations take back the share the matter does
+    /// not return (`Back`), as a belt's own do; each push is set on its dynamic body. The pin only
+    /// names them (`pin::Pins`), so a piece it holds on matter that gives, or on a body, is held on
+    /// nothing without this. Mutants: the pin's asks left out of the matter's; their stations not
+    /// given back; the pushes not set. Fixture: the sensor hull held on the fixed structural slab
+    /// under matter that returns a quarter of each ask, with and without one chain ending in an ask
+    /// of the slab, whose one station is the hull's, and in a push on a free 100 kg body.
+    #[test]
+    fn a_pinned_chains_ends_take_what_its_rests_return() {
+        use avian3d::dynamics::integrator::VelocityIntegrationData;
+        use avian3d::prelude::*;
+        let station = (Vec3::new(1.0, 0.0, 2.0), Vec3::NEG_Y * 1.0e4); // Fixture: point, N.
+        let shove = Vec3::new(500.0, -2.0e3, 0.0); // Fixture: the push, N.
+        let run = |chain: bool| {
+            let (mut app, slab, roots) = matter_fixture(0.25, &[0.0]);
+            let (hull, piece) = (roots[0], app.world_mut().spawn_empty().id());
+            let body = (app.world_mut())
+                .spawn((
+                    RigidBody::Dynamic,
+                    Position(Vec3::new(30.0, 5.0, 0.0)),
+                    Rotation::default(),
+                    Mass(100.0),
+                    AngularInertia::new(Vec3::splat(10.0)),
+                    CenterOfMass(Vec3::ZERO),
+                    NoAutoMass,
+                    NoAutoAngularInertia,
+                    NoAutoCenterOfMass,
+                    VelocityIntegrationData::default(),
+                ))
+                .id();
+            let ask = Ask {
+                structure: slab,
+                collider: slab,
+                body: piece,
+                motion: pass::HullMotion::still(Vec3::ZERO),
+                point: station.0,
+                force: station.1,
+            };
+            let back = pass::Back {
+                tank: hull,
+                point: station.0,
+                force: station.1,
+            };
+            let push = pass::rubble::Push {
+                body,
+                force: shove,
+                point: Vec3::new(30.0, 5.0, 0.0),
+            };
+            if chain {
+                app.insert_resource(pass::pin::Pins::ends_fixture(
+                    vec![(ask, vec![back])],
+                    vec![push],
+                ));
+            }
+            run_adapter(&mut app, &[(hull, Vec3::ZERO)]);
+            let world = app.world();
+            let last = world.resource::<Matter>().asked.last().copied();
+            let pushed = applied_force(world, body);
+            (applied_force(world, hull), pushed, last == Some(ask))
+        };
+        let (alone, unpushed, _) = run(false);
+        let (held, pushed, asked) = run(true);
+        assert!(asked, "the chain's ask follows the belts' own");
+        // The station keeps a quarter of its force on the matter and takes the rest back.
+        let (given, expected) = (held - alone, station.1 * 0.75);
+        // Resolution: each increment is an f32 sum over every contact's forces.
+        assert!(
+            (given - expected).length() <= 1e-4 * expected.length(),
+            "{given} N given back against {expected} N"
+        );
+        assert_eq!(unpushed, Vec3::ZERO, "no chain, no push");
+        // Resolution: one force over the body's mass and back.
+        assert!(
+            (pushed - shove).length() <= 1e-4 * shove.length(),
+            "{pushed} N pushed against {shove} N"
         );
     }
 

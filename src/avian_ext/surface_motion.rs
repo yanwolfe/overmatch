@@ -460,8 +460,6 @@ mod tests {
                     total_impulse: 0.0,
                     effective_mass: mass,
                     softness,
-                    compliant: false,
-                    spring: softness,
                     max_impulse: f32::INFINITY,
                     limit: u32::MAX,
                     limit_state: [0.0; 2],

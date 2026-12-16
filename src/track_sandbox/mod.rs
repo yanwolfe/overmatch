@@ -432,9 +432,8 @@ fn track_gear(
     )
 }
 
-/// Rebuild [`TrackGear`] and its [`SupportLaw`](crate::track::contact::forces::SupportLaw)
-/// whenever their inputs move: a rig rebuild (`;`/`'`, `n`/`m`) or a suspension knob (the panel's
-/// Tune section). Change-detection driven: the calibration runs one contact pass per side, far too
+/// Rebuild [`TrackGear`] whenever its inputs move: a rig rebuild (`;`/`'`, `n`/`m`) or a suspension
+/// knob (the panel's Tune section). Change-detection driven: the calibration runs one contact pass per side, far too
 /// heavy for every tick and trivial on a knob turn.
 fn refresh_gear(
     blueprint: Res<TankBlueprint>,
@@ -443,7 +442,6 @@ fn refresh_gear(
     transmission: Res<RigTransmission>,
     rig: Res<RigSpec>,
     mut gear: ResMut<TrackGear>,
-    mut support: ResMut<crate::track::contact::forces::SupportLaw>,
 ) {
     if !(geom.is_changed()
         || suspension.is_changed()
@@ -453,7 +451,6 @@ fn refresh_gear(
         return;
     }
     *gear = track_gear(&blueprint, &geom, &suspension, &transmission, &rig);
-    *support = gear.params().support_law();
 }
 
 /// Whether the sim is frozen (`Esc`). The belt model gates on this so it doesn't accumulate force
@@ -960,7 +957,6 @@ fn build_rig(
     // but does not represent the pin polygon.
     let transmission = RigTransmission(admitted_transmission);
     let gear = track_gear(&blueprint, &geom, &suspension, &transmission, &rig);
-    commands.insert_resource(gear.params().support_law());
     commands.insert_resource(gear);
     commands.insert_resource(rig);
     commands.insert_resource(TransState::fresh(&transmission.0));
@@ -1571,7 +1567,7 @@ fn draw_contacts(
     pose: Res<PassPose>,
     viz: Res<VizLayers>,
     geom: Res<RigGeom>,
-    law: Res<crate::track::contact::forces::SupportLaw>,
+    gear: Res<TrackGear>,
 ) {
     if !(viz.dots || viz.normals || viz.forces) {
         return;
@@ -1580,7 +1576,7 @@ fn draw_contacts(
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     // Per-station stiffness (N/m), from the per-metre-of-belt law.
-    let k = law.stiffness_per_m * geom.pitch;
+    let k = gear.params().support_stiffness_per_m * geom.pitch;
     for c in all_contacts(contacts) {
         let p = hull.transform_point(pose.local(c.point));
         // elastic load / k ≈ the station's penetration (m) — a stable size cue (the damped

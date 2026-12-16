@@ -63,7 +63,6 @@ This file only shrinks, and a closed row is deleted, never struck through.
 | id | P | file::symbol | lens: class | finding, one line with the concrete case | fix, one line | owner |
 |---|---|---|---|---|---|---|
 | driving-18 | P3 | `src/track/block.rs::solve_limited` | error-handling: Late check | The search's `expect` needs the optimal face's pivots to clear the rank threshold in the loaded metric, but admission (`check_row_conditioning`) certifies only the unloaded one and no authored bound caps reaction slopes; no reaching input is known. | Bound reaction slopes in data and certify the loaded metric at admission, or prove the optimal face always resolves. | ratchet |
-| driving-22 | P3 | the hull's collision proxies on a heap of loose pieces; `src/track/contact/soft_run.rs` | base-truths: unclassified, no missing law found | One of two hall junction passes at 20 km/h ends with the hull high-centred on loose pieces: its underside carries most of its weight, the belts slide at their Coulomb limit on the little they carry, and the underside's friction holds it (MEASURED, `.agents/scratch/rubble-explore/cutter/track-grip-measurement.md`). Every force is one a law states. | Judge by eye whether a hull should high-centre on a heap this size; if not, the reading to take is the heap's (how fast pieces leave from under a slipping belt, the soft run's overlap against the hull's ground clearance), not the belt's. | lane |
 
 ## simulation-step follow-up
 

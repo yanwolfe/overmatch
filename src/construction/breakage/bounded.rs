@@ -980,8 +980,8 @@ impl FixedMatter for BeltYield<'_, '_> {
             assert!(
                 self.owners.contains(ask.structure),
                 "an ask names standing construction, which carries its Breakage from spawn: the \
-                 belts bear on no piece, frozen or loose (`RubbleQuery::supports` refuses the soft \
-                 run's layers, which a piece's colliders meet and freezing keeps)"
+                 belts and the pin ask only a structure that is no piece \
+                 (`track::contact::StandingConstruction`), a frozen one being fixed matter"
             );
             asked.entry(ask.structure).or_default().push(index);
         }
@@ -1069,11 +1069,13 @@ pub(super) fn plugin(app: &mut App) {
             PhysicsSchedule,
             // After the belts' Settle: their presses come first in each owner's `Press`, and
             // `pressing` reads the belts' forces on a body from its `VelocityIntegrationData` and
-            // `AccumulatedLocalAcceleration`.
+            // `AccumulatedLocalAcceleration`. After the run faces' clamps, so a step names its
+            // groups in one order.
             bound_contacts
                 .in_set(PhysicsStepSystems::Solver)
                 .after(SolverSystems::PrepareSolverBodies)
                 .after(crate::track::contact::BeltStep)
+                .after(crate::track::contact::run_face::bound)
                 .before(SolverSystems::PrepareContactConstraints)
                 .run_if(not(resource_exists::<ClientReplica>)),
         );

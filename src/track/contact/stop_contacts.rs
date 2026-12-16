@@ -93,16 +93,7 @@ impl BeltFace {
         // The outboard face looks away from the hull's centre, along its side's sign.
         let edge = usize::from(sign * self.side.sign() > 0.0);
         let p = Vec2::new(point.z, point.y);
-        let nearest = links.iter().min_by(|a, b| {
-            let distance = |link: &LinkRise| {
-                let [a, b] = link.face;
-                let run = b - a;
-                (a + run * ((p - a).dot(run) / run.length_squared()).clamp(0.0, 1.0))
-                    .distance_squared(p)
-            };
-            distance(a).total_cmp(&distance(b))
-        });
-        let Some(link) = nearest else {
+        let Some(link) = LinkRise::nearest(links, p).map(|at| &links[at]) else {
             return true; // No pass has read matter under this belt: none has risen.
         };
         let rise = link.rise[edge];
@@ -630,7 +621,12 @@ mod tests {
     fn a_side_slice_bears_nothing_in_the_band_its_belt_has_vacated() {
         // Fixture: the square's rest outer face along its bottom and its top, both runs travelling
         // as the outline does; only the bottom ever rises.
-        let link = |face: [Vec2; 2], rise: [f32; 2]| LinkRise { face, rise };
+        let link = |face: [Vec2; 2], rise: [f32; 2]| LinkRise {
+            face,
+            rise,
+            sprung: true,
+            lift: 0.0,
+        };
         let (bottom, top) = (
             [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0)],
             [Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0)],
@@ -741,6 +737,8 @@ mod tests {
             links.0[side.index()] = vec![LinkRise {
                 face: [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0)],
                 rise,
+                sprung: true,
+                lift: 0.0,
             }];
             links
         };

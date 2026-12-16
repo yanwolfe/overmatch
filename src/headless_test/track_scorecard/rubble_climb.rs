@@ -29,6 +29,7 @@
 //! Fixture: every placement, duration, threshold and bin below is fixture data.
 
 use super::*;
+use crate::track::contact::StandingConstruction;
 use crate::track::oracle::DepthOracle;
 
 /// Fixture: the longest wait for the heap to sleep before the drive (s).
@@ -110,19 +111,22 @@ struct Tick {
     spring_n: [usize; 2],
     spring_saturated: usize,
     spring_up: f32,
-    /// The part of `spring_up` from solids (standing construction), not the terrain field.
-    spring_solid_up: f32,
-    /// The part of `solver_up` from bodies that are no loose piece (standing construction).
+    /// The parts of `spring_up` from solids, not the terrain field ([`Solid`]): standing
+    /// construction, pieces the support holds as ground (pinned, or frozen), and any other solid.
+    spring_structure_up: f32,
+    spring_piece_up: f32,
+    spring_other_up: f32,
+    /// The part of `solver_up` from standing construction.
     structure_up: [f32; 4],
     /// Solver contacts with another body, by the tank collider's role: upward force (N) and
-    /// points, as [soft run, bump stop, side plate, hull proxy].
+    /// points, as [run face, bump stop, side plate, hull proxy].
     solver_up: [f32; 4],
     solver_points: [usize; 4],
     /// The hull proxies' summed normal force (N) and the distinct pieces they touch.
     hull_normal: f32,
     hull_pieces: usize,
     /// Upward force near each road-wheel station (N), left side then right, front to rear:
-    /// sampled support, soft runs and bump stops.
+    /// sampled support, run faces and bump stops.
     stations: Vec<f32>,
     /// The terrain field's clearance under each road-wheel station's rest contact point (m),
     /// the only ground the drawn wheels and belt read (`track::view::drive_track_views`).
@@ -135,7 +139,35 @@ struct Tick {
     sensed: Option<crate::track::driver::Sensed>,
 }
 
-const ROLES: [&str; 4] = ["soft run", "bump stop", "side plate", "hull proxy"];
+const ROLES: [&str; 4] = ["run face", "bump stop", "side plate", "hull proxy"];
+
+/// What a solid body the tank meets is.
+#[derive(Clone, Copy, PartialEq)]
+enum Solid {
+    /// Standing construction ([`StandingConstruction`]).
+    Standing,
+    /// A loose piece, a construction's loose group among them, or a frozen one.
+    Piece,
+    /// Anything else: a ground slab, another hull, a turret.
+    Other,
+}
+
+impl Solid {
+    /// `body`'s kind in `world`, `standing` the belts' own filter.
+    fn of(
+        world: &World,
+        standing: &mut QueryState<(), StandingConstruction>,
+        body: Entity,
+    ) -> Self {
+        if world.get::<crate::debris::DebrisPiece>(body).is_some() {
+            Self::Piece
+        } else if standing.get(world, body).is_ok() {
+            Self::Standing
+        } else {
+            Self::Other
+        }
+    }
+}
 
 fn read(
     bed: &Bed,
@@ -145,6 +177,8 @@ fn read(
 ) -> Tick {
     let hull = bed.hull();
     let world = bed.app.world();
+    let mut standing = (world.try_query_filtered::<(), StandingConstruction>())
+        .expect("the pin's own query registers the standing filter's components");
     let geom = bed.geom();
     let inverse = hull.rotation.inverse();
     let wheels: Vec<Vec3> = Side::ALL
@@ -169,14 +203,21 @@ fn read(
         .expect("a driving tank reports its belt contacts")
         .0;
     let (mut spring_n, mut spring_saturated, mut spring_up) = ([0; 2], 0, 0.0);
-    let mut spring_solid_up = 0.0;
+    let (mut spring_structure_up, mut spring_piece_up, mut spring_other_up) = (0.0, 0.0, 0.0);
     for (si, side) in contacts.iter().enumerate() {
         for c in side {
             spring_n[si] += 1;
             let up = (c.normal * c.load).y;
             spring_up += up;
-            if c.collider.is_some() {
-                spring_solid_up += up;
+            if let Some(collider) = c.collider {
+                let body = world
+                    .get::<avian3d::prelude::ColliderOf>(collider)
+                    .map_or(collider, |of| of.body);
+                *match Solid::of(world, &mut standing, body) {
+                    Solid::Standing => &mut spring_structure_up,
+                    Solid::Piece => &mut spring_piece_up,
+                    Solid::Other => &mut spring_other_up,
+                } += up;
             }
             stations[station(c.point)] += up;
             if c.load > 0.0 && c.traction.length() >= 0.95 * c.mu * c.load {
@@ -203,13 +244,13 @@ fn read(
         };
         solver_up[ri] += force.y;
         solver_points[ri] += 1;
-        let loose = world.get::<crate::debris::DebrisPiece>(piece).is_some();
-        if !loose {
+        let solid = Solid::of(world, &mut standing, piece);
+        if solid == Solid::Standing {
             structure_up[ri] += force.y;
         }
         if ri == 3 {
             hull_normal += force.dot(point.normal).abs();
-            if loose {
+            if solid == Solid::Piece {
                 hull_pieces.push(piece);
             }
         } else if ri < 2 {
@@ -273,7 +314,9 @@ fn read(
         spring_n,
         spring_saturated,
         spring_up,
-        spring_solid_up,
+        spring_structure_up,
+        spring_piece_up,
+        spring_other_up,
         structure_up,
         solver_up,
         solver_points,
@@ -346,16 +389,18 @@ fn carried(ticks: &[&Tick], weight: f32, wheels_per_side: usize) -> Value {
     json!({
         "ticks": ticks.len(),
         "share_sampled_support": share(&|t| t.spring_up),
-        "share_sampled_on_solids": share(&|t| t.spring_solid_up),
+        "share_sampled_on_structure": share(&|t| t.spring_structure_up),
+        "share_sampled_on_pieces": share(&|t| t.spring_piece_up),
+        "share_sampled_on_other": share(&|t| t.spring_other_up),
         "share_on_structure_by_role": (0..4).map(|ri| share(&|t| t.structure_up[ri])).collect::<Vec<_>>(),
-        "share_soft_runs": share(&|t| t.solver_up[0]),
+        "share_run_faces": share(&|t| t.solver_up[0]),
         "share_bump_stops": share(&|t| t.solver_up[1]),
         "share_side_plates": share(&|t| t.solver_up[2]),
         "share_hull_proxies": share(&|t| t.solver_up[3]),
         "hull_proxy_normal_share": share(&|t| t.hull_normal),
         "hull_proxy_points": mean(ticks, |t| t.solver_points[3] as f32),
         "hull_proxy_pieces": mean(ticks, |t| t.hull_pieces as f32),
-        "soft_run_points": mean(ticks, |t| t.solver_points[0] as f32),
+        "run_face_points": mean(ticks, |t| t.solver_points[0] as f32),
         "bump_stop_points": mean(ticks, |t| t.solver_points[1] as f32),
         "station_share_left": stations[..wheels_per_side],
         "station_share_right": stations[wheels_per_side..],
@@ -1339,8 +1384,8 @@ fn park_case(heap: Option<(Heap, f32)>, label: &str) {
 
 /// Each piece in the tank's island still failing the rest test this tick (awake, its rest timer
 /// under `TimeToSleep`), with its motion and every touching manifold in the hull's frame: the other
-/// collider's role, the normal into the piece, the deepest overlap, the compliant law and the solver's mean force on the piece over the step. The force
-/// is the collider pair's, repeated on each of its manifolds.
+/// collider's role, the normal into the piece, the deepest overlap and the solver's mean force on
+/// the piece over the step. The force is the collider pair's, repeated on each of its manifolds.
 fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
     use avian3d::dynamics::solver::islands::BodyIslandNode;
     bed.pieces = live_pieces(bed);
@@ -1395,9 +1440,7 @@ fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
                     })
                     .sum::<Vec3>()
                     / transfers.dt();
-                for (manifold_index, manifold) in pair.manifolds.iter().enumerate() {
-                    let laws = world.resource::<crate::avian_ext::compliance::Laws>();
-                    let law = laws.get(pair.contact_id, manifold_index);
+                for manifold in &pair.manifolds {
                     let into = if first {
                         -manifold.normal
                     } else {
@@ -1413,8 +1456,6 @@ fn wedge_read(bed: &mut Bed, tick: usize) -> Vec<Value> {
                         "n": local(into),
                         "pen": pen,
                         "points": manifold.points.len(),
-                        "k": law.as_ref().map(|c| c.stiffness),
-                        "c": law.as_ref().map(|c| c.damping),
                         "force": local(force),
                     }));
                 }

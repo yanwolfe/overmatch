@@ -99,8 +99,10 @@ impl PresentationClock {
     }
 }
 
-/// A piece body under the rule. A piece spawns dynamic with it.
+/// A piece body under the rule. A piece spawns dynamic with it, and loose for the belts' pin
+/// (`track::contact::pin::Loose`).
 #[derive(Component, Clone, Copy, Debug)]
+#[require(crate::track::contact::pin::Loose)]
 pub(crate) struct DebrisPiece;
 
 /// The sleeping bodies a support carries (module doc).

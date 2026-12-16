@@ -1917,10 +1917,7 @@ fn contact_law_forward_step_trace() {
             .into_iter()
             .map(|side| gear.station_pitch(side))
             .fold(0.0, f32::max);
-        let law = app
-            .world()
-            .resource::<crate::track::contact::forces::SupportLaw>();
-        law.damping_per_m * share * pitch
+        gear.params().support_damping_per_m * share * pitch
     };
     let mut max_damping_excess = 0.0_f32;
     let mut last_bin = i32::MIN;
@@ -2140,16 +2137,17 @@ fn a_tank_too_soft_for_its_springs_rests_on_its_bump_stops() {
     );
 }
 
-/// Belt support lifts a driving hull onto loose pieces and carries it after stopping, through
-/// the soft runs' solver contacts, and the spring channel never supports it on a piece. The
-/// pieces lie between the rigid side slices, so neither the slices nor the compression stops may
-/// supply their lift. FIXTURE DATA: two long pieces, height 0.1 m, each one eighth of the hull's
-/// mass; dimensions and positions otherwise come from its running gear. The lift magnitude remains
-/// an observation.
+/// Belt support lifts a driving hull onto loose pieces and carries it after stopping: a piece flat
+/// on the ground under its stations is pinned (`track::contact::pin`), and the sampled support
+/// bears on it as on ground, and on no piece the pin left free in that step: the belt's face meets
+/// a free one, and the support with it would carry the piece's share twice. Fails if a step's
+/// support bears on a free piece, or never on a piece. The pieces lie between the rigid side
+/// slices, so neither the slices nor the compression stops may supply their lift. FIXTURE DATA:
+/// two long pieces, height 0.1 m, each one eighth of the hull's mass; dimensions and positions
+/// otherwise come from its running gear. The lift magnitude remains an observation.
 #[test]
 fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
-    use crate::contact_transfer::ContactTransfers;
-    use crate::track::contact::soft_run::SoftRun;
+    use crate::track::contact::pin::Pins;
     use crate::track::side::Side;
     use crate::track::sim::TrackContacts;
     use avian3d::prelude::{
@@ -2210,47 +2208,26 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
             ))
             .id()
     });
-    // The runs' upward support on the hull from the pieces over the last physics step (N).
-    let run_support = |app: &App| -> f32 {
+    // The last step's support on the pieces: whether it bore on one, after asserting it bore on
+    // none the pin left free in that step.
+    let carried_on_pieces = |app: &App| {
         let world = app.world();
-        let transfers = world.resource::<ContactTransfers>();
-        transfers
-            .solver_groups()
-            .flatten()
-            .filter_map(|point| {
-                let other = point.other_collider;
-                let sign = if pieces.contains(&other) {
-                    world.get::<SoftRun>(point.reference_collider)?;
-                    1.0 // The run is the reference: the piece took `impulse`.
-                } else if pieces.contains(&point.reference_collider) {
-                    world.get::<SoftRun>(other)?;
-                    -1.0
-                } else {
-                    return None;
-                };
-                Some(-sign * point.impulse.y / transfers.dt())
-            })
-            .sum()
-    };
-    let spring_on_pieces = |app: &App| {
-        app.world()
-            .get::<TrackContacts>(tank)
-            .unwrap()
-            .0
-            .iter()
-            .flatten()
-            .any(|c| c.collider.is_some_and(|e| pieces.contains(&e)))
+        let pins = world.resource::<Pins>();
+        let on: Vec<Entity> = (world.get::<TrackContacts>(tank).unwrap().0.iter().flatten())
+            .filter_map(|c| c.collider.filter(|e| pieces.contains(e)))
+            .collect();
+        assert!(
+            on.iter().all(|&piece| pins.get(piece).is_some()),
+            "the support carried the tank on a piece the pin left free in that step"
+        );
+        !on.is_empty()
     };
     let mut carried = false;
     let mut arrived = false;
     for _ in 0..(20 * FIXED_TICKS_PER_SECOND) {
         // Full requested power gives this support fixture its declared launch capability.
         drive_tick(&mut app, tank, 1.0, 0.0);
-        carried |= run_support(&app) > 0.0;
-        assert!(
-            !spring_on_pieces(&app),
-            "the spring channel must not support the tank on a loose piece"
-        );
+        carried |= carried_on_pieces(&app);
         let world = app.world();
         if world.get::<Position>(tank).unwrap().0.z > front + span {
             arrived = true;
@@ -2264,6 +2241,7 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
         let moving_forward = app.world().get::<LinearVelocity>(tank).unwrap().0.z
             > crate::track::transmission::park_engage_speed();
         drive_tick(&mut app, tank, if moving_forward { -1.0 } else { 0.0 }, 0.0);
+        carried_on_pieces(&app);
     }
     let settled = app.world().get::<Position>(tank).unwrap().0;
     assert!(
@@ -2273,10 +2251,7 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
     );
     let rise = settled.y - at.y;
     println!("MEASURED driven hull rise {rise:.6} m over {height} m pieces");
-    assert!(
-        carried,
-        "the soft runs never carried the tank on a loose piece"
-    );
+    assert!(carried, "the support never carried the tank on a piece");
     // Resolution: 0.1% of the raised surface's height excludes position roundoff.
     // A settled hull with no demand sleeps with the pieces and transfers nothing, so the rise is
     // the witness that the pieces still carry it.
@@ -3774,7 +3749,7 @@ fn every_collider_carries_its_materials_friction_under_the_one_rule() {
                 .get::<crate::track::contact::bump_stop::SidePlate>(collider)
                 .is_some()
             || world
-                .get::<crate::track::contact::soft_run::SoftRun>(collider)
+                .get::<crate::track::contact::run_face::RunFace>(collider)
                 .is_some()
         {
             registry.contact_friction(&spec.track.substance).unwrap()

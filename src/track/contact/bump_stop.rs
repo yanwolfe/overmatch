@@ -5,16 +5,15 @@
 //! a full-width compression stop per side on [`Layer::Vehicle`], and thin slices at the true shoe
 //! faces on [`Layer::TrackSide`]. The slices extend the stop to the rest belt's outer surface;
 //! their thickness lies entirely inside the shoe width. Only their lateral planes meet bodies;
-//! the contact hook removes their radial contacts. Each side also hangs its soft run (`soft_run`)
-//! on [`Layer::TrackBelt`]: loose pieces meet it and the stop, never a side plate. Every face
-//! carries the belt's surface speed, and the solver's friction impulses return to the transmission
-//! through `stop_contacts`. Replicas use [`spawn_replica_track_colliders`], retaining the queried
-//! stops and side plates.
+//! the contact hook removes their radial contacts. Each side also hangs its run face
+//! (`run_face`). Every face carries the belt's surface speed, and the solver's friction impulses
+//! return to the transmission through `stop_contacts`. Replicas use
+//! [`spawn_replica_track_colliders`], retaining the queried stops and side plates.
 
 use avian3d::prelude::{Collider, CollisionLayers, Friction, LayerMask, SimpleCollider};
 use bevy::prelude::*;
 
-use super::soft_run::RunShape;
+use super::run_face::RunShape;
 use super::stop_contacts::{Bearing, BeltFace};
 use crate::Layer;
 use crate::track::derive::SuspensionParams;
@@ -30,7 +29,7 @@ pub(crate) struct BumpStop;
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct SidePlate;
 
-/// One tank kind's body-local stops, side plates and soft runs, with the friction of the track's
+/// One tank kind's body-local stops, side plates and run faces, with the friction of the track's
 /// substance ([`crate::spec::TrackSpec::friction`]).
 #[derive(Clone)]
 pub(crate) struct TrackColliders {
@@ -44,7 +43,7 @@ pub(crate) struct TrackColliders {
 }
 
 impl TrackColliders {
-    /// Cut the compression prisms, shoe-edge slices and soft runs from `geom`, carrying `friction`,
+    /// Cut the compression prisms, shoe-edge slices and run faces from `geom`, carrying `friction`,
     /// the track's own ([`crate::spec::TrackSpec::friction`]).
     pub(crate) fn new(geom: &RigGeom, params: &SuspensionParams, friction: Friction) -> Self {
         let colliders = PerSide(
@@ -79,33 +78,30 @@ impl TrackColliders {
             side_plates,
             friction,
             faces,
-            runs: PerSide(Side::ALL.map(|side| RunShape::build(geom, side))),
+            runs: PerSide(Side::ALL.map(|side| RunShape::build(geom, side, params))),
         }
     }
 
     /// DERIVED root-centred sphere enclosing every prepared running-gear shape, in metres.
     /// A sphere also bounds horizontal occupancy at any body orientation.
     pub(crate) fn contact_radius(&self) -> f32 {
-        self.bound_corners().map(Vec3::length).fold(0.0, f32::max)
+        corners(
+            self.stands_on()
+                .chain(self.runs.values().map(RunShape::collider)),
+        )
+        .map(Vec3::length)
+        .fold(0.0, f32::max)
     }
 
-    /// The body-local corners of every prepared shape's bounds: their hull encloses the stops, the
-    /// side plates (which reach the rest belt's ground face) and the soft runs, at any pose.
-    pub(crate) fn bound_corners(&self) -> impl Iterator<Item = Vec3> + '_ {
-        self.colliders
-            .values()
-            .chain(self.side_plates.values().flat_map(|pair| pair.iter()))
-            .chain(self.runs.values().map(RunShape::collider))
-            .flat_map(|collider| {
-                let bounds = collider.aabb(Vec3::ZERO, Quat::IDENTITY, 0.0);
-                (0..8).map(move |k| {
-                    Vec3::select(
-                        BVec3::new(k & 1 != 0, k & 2 != 0, k & 4 != 0),
-                        bounds.max,
-                        bounds.min,
-                    )
-                })
-            })
+    /// The body-local corners of the shapes the tank stands on: the stops and the side plates,
+    /// which reach the rest belt's ground face. A run face hangs at the droop belt and meets loose
+    /// pieces alone, never the ground, so how the tank stands leaves it out.
+    pub(crate) fn stance_corners(&self) -> impl Iterator<Item = Vec3> + '_ {
+        corners(self.stands_on())
+    }
+
+    fn stands_on(&self) -> impl Iterator<Item = &Collider> {
+        (self.colliders.values()).chain(self.side_plates.values().flat_map(|pair| pair.iter()))
     }
 
     /// A tank kind's shapes at its authored travel, prepared during startup extraction of the sim
@@ -127,8 +123,24 @@ impl TrackColliders {
     }
 }
 
+/// The body-local corners of each of `colliders`' bounds.
+fn corners<'a>(
+    colliders: impl Iterator<Item = &'a Collider> + 'a,
+) -> impl Iterator<Item = Vec3> + 'a {
+    colliders.flat_map(|collider| {
+        let bounds = collider.aabb(Vec3::ZERO, Quat::IDENTITY, 0.0);
+        (0..8).map(move |k| {
+            Vec3::select(
+                BVec3::new(k & 1 != 0, k & 2 != 0, k & 4 != 0),
+                bounds.max,
+                bounds.min,
+            )
+        })
+    })
+}
+
 /// Side-plane `profile` extruded across `side`'s shoe between its true lateral faces, as one convex
-/// collider in body coordinates: the stop's compression wrap, or a soft run's outline.
+/// collider in body coordinates: the stop's compression wrap, or a run face's outline.
 pub(super) fn across_shoe(geom: &RigGeom, side: Side, profile: &[Vec2]) -> Collider {
     let cols = geom.grip_columns(side);
     hull(extrude(profile, cols[0].0, cols[2].0), side)
@@ -183,6 +195,7 @@ fn side_plate_layers() -> CollisionLayers {
             // Standing structures also belong to Armor; tank armour volumes are no colliders.
             Layer::Armor,
             Layer::TrackSide,
+            Layer::Debris,
         ],
     )
 }
@@ -205,7 +218,7 @@ pub(crate) fn spawn_track_colliders(
     }
 }
 
-/// Replica queries read the rigid surfaces; the soft runs serve only the authority's solver.
+/// Replica queries read the rigid surfaces; the run faces serve only the authority's solver.
 pub(crate) fn spawn_replica_track_colliders(
     commands: &mut Commands,
     body: Entity,

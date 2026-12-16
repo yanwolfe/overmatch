@@ -214,12 +214,13 @@ _Avoid_: roadwheel contact, contact patch
 A solver collider per side (code: `BumpStop`) on the belt's outer face past the wheels' travel, its surface moving at belt speed, so a wall meets it and friction reaches the transmission.
 _Avoid_: bump stop as a suspension spring; it is the hard limit past the travel
 
-**Soft run**:
-A solver collider per side (code: `SoftRun`) of the rest belt's outer face, that meets only loose pieces (`Layer::Debris`). It is read as links of the belt's pitch, each carrying the belt's per-metre support law times its length as a compliant contact, shared among the pieces on it.
-_Avoid_: belt segment, conveyor, track collider
+**Run face**:
+A solver collider per side (code: `RunFace`) of the droop belt's outer face, the belt's channel for a free loose piece (`track::contact::run_face`).
+_Avoid_: soft run, belt segment, conveyor, track collider
 
-**Compliant contact**:
-A solver contact holding an absolute stiffness and damping per point, so a body rests on it at a load-proportional deflection (`ContactManifold::compliance`, a local patch to the vendored Avian).
+**Pinned piece**:
+A loose piece a station bears on whose rests return its load in a step, by one statics test: ground to the belt for that step (`track::contact::pin`). Any other loose piece is free.
+_Avoid_: carried, stuck, frozen
 
 **Belt element**:
 A material track-link identity crossed with one lateral collocation column. Elements advect with belt phase, so grip state follows the piece of track carrying it instead of whichever geometric station happens to occupy that place.

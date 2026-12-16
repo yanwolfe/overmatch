@@ -75,6 +75,11 @@ in `bound` and `datum`; the module doc's second bullet; DESIGN section 1's premi
   with a body that is not free keeps no points, and a side slice's with a free piece keeps none.
   Avian prepares no constraint for an empty manifold (READ AVIAN `plugin.rs:749`): no fork line. The
   pairs stay touching, so tank and pile stay one island; LANE's four sleep tests are the guard.
+  *As built (2026-12-12):* the rows are dropped once Avian has prepared them (`run_face::assign`),
+  and the contact graph keeps every point. An emptied manifold is stored so into a sleeping island,
+  and a tank a contact wakes is read after the pin, so its pile would wake free with no run row to
+  meet it; and `datum` found rows by a handle that counts manifolds, not prepared rows (slice-1
+  report, owner-go section).
 - `side_plate_layers` gains `Layer::Debris`; `piece_layers` gains `Layer::TrackSide`. The slice's
   rule is unchanged: a piece under the edge strip raises that edge's `rise`, and the slice bears
   nothing at or under it (READ `forces.rs:1181-1188`, `stop_contacts.rs:99-103`). So a slice bears

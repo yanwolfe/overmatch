@@ -11,6 +11,17 @@ with its report, AVIAN the fork's `src/dynamics`. LOG is LANE's fixture 3 run, b
 KL2: a verdict changes with the tank at rest. KL5: a flip steps the hull by more than one station's
 law, 388 N·s (READ LANE).
 
+**Outcome (the owner's go, 2026-12-16; the readings are LANE's report).**
+- **(a) lands alone.** Its named gap is the stop's press, which the verdict does not read.
+- **(b), as built, is refuted and reverted.** It read a press of unknown size by its direction, so
+  the press had to be returned at every size, and a piece's weight never counted. The stop then
+  freed the pieces it slants on and, through its share passed down, those below. With the hull
+  still, verdicts changed 219, 162 and 126 times, and pivot-1 was awake at 15 s (MEASURED).
+- **The anvil** stays a known gap for the drive-through.
+- **ADR-0041's amendment stays with (c),** which goes to the owner first.
+- **How to read the stop's real press** is being designed on paper, for the owner, apart from this
+  note.
+
 ## 1. Verdict: the chain stacks
 
 - **Three builds, three new failures (READ LANE).** Slice 1 stopped on the stack. Fix round 1

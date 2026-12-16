@@ -375,10 +375,10 @@ mod proxy_tests {
         );
     }
 
-    /// Replica tanks retain every queried collider layer while only authority bodies receive soft
-    /// runs. Clients render the server stream and solve no contact with a loose piece.
+    /// Replica tanks retain every queried collider layer while only authority bodies receive run
+    /// faces. Clients render the server stream and solve no contact with a loose piece.
     #[test]
-    fn replica_tanks_keep_queried_surfaces_without_soft_runs() {
+    fn replica_tanks_keep_queried_surfaces_without_run_faces() {
         // Fixture: the selected tank supplies construction data, not a collider-count oracle.
         let mut world = World::new();
         let (authority, replica) = authority_and_replica(&mut world);
@@ -407,7 +407,7 @@ mod proxy_tests {
         assert!(authority_counts[2] > 0);
         assert_eq!(
             replica_counts[2], 0,
-            "replicas have no consumer for a soft run"
+            "replicas have no consumer for a run face"
         );
         assert_eq!(replica_counts[..2], authority_counts[..2]);
     }

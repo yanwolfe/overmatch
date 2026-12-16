@@ -14,7 +14,6 @@ mod avian_bounds_at_pose;
 mod avian_broad_phase_layers;
 mod avian_child_pose_churn;
 mod avian_collider_of_removal;
-mod avian_compliant_contact;
 mod avian_contact_pruning;
 mod avian_contact_reduction;
 mod avian_island_sleep;

@@ -4,11 +4,16 @@ use avian3d::collision::collider::contact_query::intersection_test;
 use avian3d::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
+use super::super::FreeLoads;
+use super::super::forces::LinkRise;
+use super::super::pin::Pins;
+use super::super::run_face::RunFace;
 use super::*;
 use crate::contact_transfer::{ContactTransfers, StructureBody};
 
-/// FIXTURE: the game's fixed clock and its physics, shoe-face hook included, with no rendering or
-/// window plugins.
+/// FIXTURE: the game's fixed clock and its physics, shoe-face hook and the faces' systems
+/// included (no pin judges, so every piece is free unless a test pins it, and no station clamps
+/// unless a test settles one), with no rendering or window plugins.
 fn physics(gravity: Vec3) -> App {
     let mut app = App::new();
     app.add_plugins((
@@ -17,13 +22,15 @@ fn physics(gravity: Vec3) -> App {
         AssetPlugin::default(),
         crate::offline_physics(),
         crate::contact_transfer::sim_plugin,
-        super::super::soft_run::plugin,
     ))
     .init_asset::<Mesh>()
+    .init_resource::<Pins>()
+    .init_resource::<FreeLoads>()
     .insert_resource(Gravity(gravity))
     .insert_resource(TimeUpdateStrategy::ManualDuration(
         crate::sim_tick::SIM_STEP.timestep,
     ));
+    super::super::run_face::plugin(&mut app);
     while app.plugins_state() == bevy::app::PluginsState::Adding {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -41,6 +48,23 @@ fn points(collider: &Collider) -> &[Vec3] {
         .as_convex_polyhedron()
         .expect("track shapes are convex prisms")
         .points()
+}
+
+/// FIXTURE: the shipped rig, its track shapes, and the height (m) of the stops' lowest point over
+/// the ground its rest belt kisses: a body wholly below it meets only the runs and the plates.
+fn rig() -> (RigGeom, TrackColliders, f32) {
+    let geom = crate::track::rig_geom::tiger_rig();
+    let spec = crate::track::rig_geom::tiger_spec();
+    let shapes = TrackColliders::new(
+        &geom,
+        &spec.track.suspension.params(),
+        spec.track.friction(),
+    );
+    let clearance = points(shapes.colliders.get(Side::Right))
+        .iter()
+        .map(|p| p.y + geom.hull_rest_y)
+        .fold(f32::INFINITY, f32::min);
+    (geom, shapes, clearance)
 }
 
 /// The same constructor game tanks use, with prescribed pivot motion or a free dynamic body.
@@ -125,47 +149,25 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
     assert!(!layers.interacts_with(CollisionLayers::new([Layer::Terrain], LayerMask::ALL)));
     assert!(layers.interacts_with(crate::construction::element_layers()));
     assert!(
-        !layers.interacts_with(crate::construction::breakage::piece_layers()),
-        "loose pieces meet the soft run and the stop, never a side plate"
+        layers.interacts_with(crate::construction::breakage::piece_layers()),
+        "the side plates meet a piece the pin holds"
     );
     assert!(layers.interacts_with(CollisionLayers::new([Layer::Vehicle], LayerMask::ALL)));
     assert!(layers.interacts_with(layers));
     assert!(!layers.interacts_with(CollisionLayers::new([Layer::Armor], LayerMask::NONE)));
 }
 
-/// The running gear's calibrated support law, as the shipped tank's construction publishes it.
-fn shipped_law() -> super::super::forces::SupportLaw {
-    let mut app = App::new();
-    app.add_plugins((crate::bake::plugin, crate::track::sim::sim_plugin));
-    app.world_mut().run_schedule(Startup);
-    app.world_mut().run_schedule(PreUpdate);
-    *app.world().resource::<super::super::forces::SupportLaw>()
-}
-
 /// A piece beside any shoe face starts OUTSIDE every collider it meets and entirely below the
-/// stop. A pivot must shove it sideways through the run's soft contact, carrying the shipped law,
-/// within the run's maximum surface speed plus 0.1 m/s (Resolution: the discrete contact's
-/// allowance, well below the solver's 4 m/s default overlap separation speed), by more than its
-/// width. Driving relies on this to push pieces aside rather than throw them at first contact.
-/// Terrain deliberately intersects the run geometrically, but must never form a contact pair with
-/// it.
+/// stop. A pivot must shove it sideways through the run's own contact, within the run's maximum
+/// surface speed plus 0.1 m/s (Resolution: the discrete contact's allowance, well below the
+/// solver's 4 m/s default overlap separation speed), by more than its width. Driving relies on
+/// this to push pieces aside rather than throw them at first contact. The run's rows across a
+/// link are rigid in the shipped pass too, outside every station's clamp (`run_face::bound`), so
+/// the fixture mounts no pass. Terrain deliberately intersects the run geometrically, but must
+/// never form a contact pair with it.
 #[test]
 fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
-    let law = shipped_law();
-    let geom = crate::track::rig_geom::tiger_rig();
-    let params = crate::track::rig_geom::tiger_spec()
-        .track
-        .suspension
-        .params();
-    let shapes = TrackColliders::new(
-        &geom,
-        &params,
-        crate::track::rig_geom::tiger_spec().track.friction(),
-    );
-    let clearance = points(shapes.colliders.get(Side::Right))
-        .iter()
-        .map(|p| p.y + geom.hull_rest_y)
-        .fold(f32::INFINITY, f32::min);
+    let (geom, shapes, clearance) = rig();
     // DERIVED fixture dimensions: the piece fits wholly in the band below the rigid stop.
     let size = clearance * 0.5;
     let top = clearance * 0.1;
@@ -178,7 +180,6 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
         let run = shapes.runs.get(side).collider();
         for edge_index in 0..2 {
             let mut app = physics(Vec3::NEG_Y * crate::track::derive::G);
-            app.insert_resource(law);
             let tank = body(&mut app, &geom, &shapes, RigidBody::Kinematic);
             let out = if edge_index == 0 {
                 -side.sign()
@@ -192,7 +193,7 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
                 shapes
                     .runs
                     .values()
-                    .map(super::super::soft_run::RunShape::collider),
+                    .map(super::super::run_face::RunShape::collider),
             ) {
                 assert!(
                     !intersection_test(
@@ -263,7 +264,7 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
                     "{side:?} edge {edge_index}: piece {speed} m/s, run {surface_speed} m/s"
                 );
                 for pair in world.resource::<ContactGraph>().iter_active_touching() {
-                    let is_run = |e| world.get::<super::super::soft_run::SoftRun>(e).is_some();
+                    let is_run = |e| world.get::<super::super::run_face::RunFace>(e).is_some();
                     assert!(
                         !((is_run(pair.collider1) && pair.collider2 == terrain)
                             || (is_run(pair.collider2) && pair.collider1 == terrain)),
@@ -293,22 +294,9 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
 /// layer that misses standing structures or a plate bearing through its inner face fails.
 #[test]
 fn a_side_plate_presses_standing_construction_outward() {
-    let geom = crate::track::rig_geom::tiger_rig();
-    let params = crate::track::rig_geom::tiger_spec()
-        .track
-        .suspension
-        .params();
-    let shapes = TrackColliders::new(
-        &geom,
-        &params,
-        crate::track::rig_geom::tiger_spec().track.friction(),
-    );
+    let (geom, shapes, clearance) = rig();
     let mut app = physics(Vec3::ZERO);
     let tank = body(&mut app, &geom, &shapes, RigidBody::Dynamic);
-    let clearance = points(shapes.colliders.get(Side::Right))
-        .iter()
-        .map(|p| p.y + geom.hull_rest_y)
-        .fold(f32::INFINITY, f32::min);
     let size = clearance * 0.5;
     let edge = geom.grip_columns(Side::Right)[2].0;
     // FIXTURE contact on the front half, wholly below the bump stop, initially separated.
@@ -354,4 +342,206 @@ fn a_side_plate_presses_standing_construction_outward() {
         transferred > 0.0,
         "the plate must press the standing element outward"
     );
+}
+
+/// One face answers each pair of a track and a loose piece (`run_face::assign`): the run a free
+/// piece, the side plate a piece the pin holds or a fixed one, as it answers standing
+/// construction. The face that stands aside keeps the pair and its points, so the pair still
+/// touches and the tank and the piece stay one island, and its rows never reach the solver. Fails
+/// if a plate answers a free piece or a run a held one (two rigid rows on one contact), if a held
+/// piece loses its plate rows (it passes the shoe's edge), or if a pair stood aside loses its
+/// points (it stops touching, and a sleeping pair wakes with none). Fixture: a cube across the
+/// right outboard shoe edge by 5 mm, wholly below the stop.
+#[test]
+fn a_shoe_edge_answers_a_held_piece_and_the_run_a_free_one() {
+    let (geom, shapes, clearance) = rig();
+    let size = clearance * 0.5;
+    let edge = geom.grip_columns(Side::Right)[2].0;
+    let at = Vec3::new(
+        edge + Side::Right.sign() * (size / 2.0 - 0.005),
+        clearance * 0.1 + size / 2.0,
+        1.0,
+    );
+    for (case, kind, pinned, run_answers) in [
+        ("free", RigidBody::Dynamic, false, true),
+        ("pinned", RigidBody::Dynamic, true, false),
+        ("fixed", RigidBody::Static, false, false),
+    ] {
+        let mut app = physics(Vec3::ZERO);
+        body(&mut app, &geom, &shapes, RigidBody::Dynamic);
+        let piece = app
+            .world_mut()
+            .spawn((
+                crate::debris::DebrisPiece,
+                kind,
+                Transform::from_translation(at),
+                Collider::cuboid(size, size, size),
+                ColliderDensity(1800.0), // FIXTURE material density, kg/m^3.
+                crate::construction::breakage::piece_layers(),
+            ))
+            .id();
+        if pinned {
+            app.insert_resource(Pins::fixture([piece]));
+        }
+        // Per touching face pair: whether its face is the run, its points, and its rows the step
+        // prepared for the solver.
+        let faces = |world: &World| {
+            let constraints =
+                world.resource::<avian3d::dynamics::solver::constraint_graph::ConstraintGraph>();
+            (world.resource::<ContactGraph>().contact_pairs_with(piece))
+                .filter(|pair| pair.is_touching())
+                .filter_map(|pair| {
+                    let face = if pair.collider1 == piece {
+                        pair.collider2
+                    } else {
+                        pair.collider1
+                    };
+                    let run = world.get::<RunFace>(face).is_some();
+                    (run || world.get::<SidePlate>(face).is_some()).then(|| {
+                        let points = pair.manifolds.iter().map(|m| m.points.len()).sum::<usize>();
+                        let rows = (constraints.colors.iter())
+                            .flat_map(|color| &color.contact_constraints)
+                            .filter(|row| row.contact_id == pair.contact_id)
+                            .count();
+                        (run, points, rows)
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        // The first step whose narrow phase finds the piece against both faces.
+        let mut met = Vec::new();
+        for _ in 0..4 {
+            app.update();
+            met = faces(app.world());
+            if met.iter().any(|f| f.0) && met.iter().any(|f| !f.0) {
+                break;
+            }
+        }
+        assert!(
+            met.iter().any(|f| f.0) && met.iter().any(|f| !f.0),
+            "{case}: the piece touches the run and the plate: {met:?}"
+        );
+        for (run, points, rows) in met {
+            assert!(points > 0, "{case}: a pair keeps its points");
+            assert_eq!(
+                rows > 0,
+                run == run_answers,
+                "{case}: the {} answers it",
+                if run_answers { "run" } else { "plate" }
+            );
+        }
+    }
+}
+
+/// One clamp answers a station, whatever bodies lie under it (`run_face::bound`): free pieces
+/// driven up into the right run under one sprung link take back between them, over a step, the
+/// support's load on them there and no more, as one piece or as the same piece cut in two across
+/// the shoe; a piece driven against the shoe's edge meets the edge's rigid row, outside the
+/// clamp. Fails if each body or manifold takes a clamp of its own (the halves take back twice
+/// it), if the run's rows go unclamped, or if a row across the link joins the clamp. Fixture: one
+/// link along the run's bottom, a load a quarter of what stops a whole piece in a step, the
+/// pieces, their gap and their speed.
+#[test]
+fn free_pieces_under_one_station_meet_one_clamp() {
+    let (geom, shapes, clearance) = rig();
+    let side = Side::Right;
+    let dt = crate::sim_tick::SIM_STEP.dt();
+    let [(inner, _), (centre, _), (outer, _)] = geom.grip_columns(side);
+    let (size, speed, gap) = (
+        Vec3::new((outer - inner).abs() / 2.0, clearance / 4.0, 0.4),
+        1.0,
+        1e-3,
+    );
+    let density = 1800.0; // FIXTURE material density, kg/m^3.
+    let clamp = density * size.x * size.y * size.z * speed / 4.0;
+    let low = (points(shapes.runs.get(side).collider()).iter())
+        .map(|p| p.y)
+        .fold(f32::INFINITY, f32::min);
+    let mut rise = crate::track::sim::TrackRise::default();
+    rise.0[side.index()] = vec![LinkRise {
+        face: [Vec2::new(-10.0, low), Vec2::new(10.0, low)],
+        rise: [0.0; 2],
+        sprung: true,
+        lift: 0.0,
+    }];
+    let half = Vec3::new(size.x / 2.0 - gap, size.y, size.z);
+    let bottom = geom.hull_rest_y + low;
+    let under = |x: f32, size: Vec3| {
+        let at = Vec3::new(x, bottom - size.y / 2.0 - gap, 0.0);
+        (at, size, Vec3::Y * speed)
+    };
+    let beside = Vec3::new(
+        outer + side.sign() * (size.x / 2.0 + gap),
+        clearance / 2.0,
+        0.0,
+    );
+    for (layout, pieces, clamped) in [
+        ("whole", vec![under(centre, size)], true),
+        (
+            "cut across the shoe",
+            vec![
+                under(centre - size.x / 4.0, half),
+                under(centre + size.x / 4.0, half),
+            ],
+            true,
+        ),
+        (
+            "against the edge",
+            vec![(beside, size, Vec3::X * -side.sign() * speed)],
+            false,
+        ),
+    ] {
+        let mut app = physics(Vec3::ZERO);
+        let tank = body(&mut app, &geom, &shapes, RigidBody::Kinematic);
+        app.world_mut().entity_mut(tank).insert(rise.clone());
+        let loads = Side::ALL.map(|of| vec![clamp / dt; usize::from(of == side)]);
+        app.insert_resource(FreeLoads::fixture(tank, loads));
+        let pieces: Vec<Entity> = (pieces.into_iter())
+            .map(|(at, size, velocity)| {
+                (app.world_mut().spawn((
+                    crate::debris::DebrisPiece,
+                    RigidBody::Dynamic,
+                    Transform::from_translation(at),
+                    Collider::cuboid(size.x, size.y, size.z),
+                    ColliderDensity(density),
+                    crate::construction::breakage::piece_layers(),
+                    LinearVelocity(velocity),
+                )))
+                .id()
+            })
+            .collect();
+        // The most the run takes back from the pieces between them in one step, N·s.
+        let mut most = 0.0_f32;
+        for _ in 0..4 {
+            app.update();
+            let world = app.world();
+            let returned: f32 = (world
+                .resource::<ContactTransfers>()
+                .solver_groups()
+                .flatten())
+            .filter(|point| {
+                let run = |collider| world.get::<RunFace>(collider).is_some();
+                (run(point.reference_collider) && pieces.contains(&point.other))
+                    || (run(point.other_collider) && pieces.contains(&point.reference))
+            })
+            .map(|point| point.impulse.dot(point.normal).abs())
+            .sum();
+            most = most.max(returned);
+        }
+        println!("MEASURED {layout}: the run takes back {most} N s in a step, clamp {clamp} N s");
+        if clamped {
+            // Resolution: the clamp is dealt among the rows each substep and summed back here in
+            // f32, a rounding far under 1e-3 of it; each failure misses by a clamp or more (a
+            // clamp a body takes back twice it, an unclamped run the piece's momentum, four).
+            assert!(
+                (most - clamp).abs() <= 1e-3 * clamp,
+                "{layout}: the run takes back {most} N s in a step against one clamp of {clamp}"
+            );
+        } else {
+            assert!(
+                most > 2.0 * clamp,
+                "{layout}: the edge's row takes back {most} N s, clamped at {clamp}"
+            );
+        }
+    }
 }

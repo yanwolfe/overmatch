@@ -710,16 +710,16 @@ impl Bed {
             })
     }
 
-    /// The role of one of the tank's colliders, from what spawned it: a soft run, stop or side
+    /// The role of one of the tank's colliders, from what spawned it: a run face, stop or side
     /// plate by its marker; a remaining collider on the vehicle layer is a hull proxy, spawned
     /// from the tank's authored proxy node, which names it.
     fn role(&self, collider: Entity) -> String {
         let world = self.app.world();
         if world
-            .get::<crate::track::contact::soft_run::SoftRun>(collider)
+            .get::<crate::track::contact::run_face::RunFace>(collider)
             .is_some()
         {
-            return "soft run".to_owned();
+            return "run face".to_owned();
         }
         if world.get::<BumpStop>(collider).is_some() {
             return "bump stop".to_owned();
@@ -2797,160 +2797,6 @@ fn a_creeping_tank_on_loose_pieces_never_sleeps_under_its_command() {
     println!("MEASURED slowest hull speed {slowest} m/s");
 }
 
-/// The running gear's law, per stretch of belt: a run's contacts with loose pieces together carry
-/// `k'` per metre of belt they overlap, whatever pieces they touch. A tank set `d` into one slab,
-/// and into the same slab cut in two across the belly (pieces end to end along each belt) or cut
-/// in three under each shoe's middle (pieces side by side across each shoe), meets one spring:
-/// the solver's spring force at the first step's overlap, each bearing point's
-/// `k·(overlap + rest)` summed over each run's contacts, is the same for every cut to 1e-3 of it
-/// (f32 round-off over identical links), and on the whole slab lies between `k'·d` over the run's
-/// flat belly and over all of the run below the slab's top and the link past each end (each
-/// contact's depth is at most `d`, and a link loads whole), read from the tank's own law and
-/// links. Rolled about the belt, its `-x` side lower, so each shoe's overlap varies across its
-/// width, the slab cut a quarter into each shoe carries what it carries whole. Fails if a
-/// contact's points carry its law without its common rest (DERIVED: the rolled cut's contacts
-/// then part from the whole by about the overlap's spread across a shoe over twice the overlap).
-/// Fixture: the slab, `d`, the cuts and the roll.
-#[test]
-fn every_stretch_of_a_run_on_loose_pieces_carries_the_running_gears_law_once() {
-    use crate::track::contact::forces::SupportLaw;
-    use crate::track::contact::soft_run::SoftRun;
-    let (top, d) = (0.4, 0.05);
-    let roll = Quat::from_rotation_z(1.0_f32.to_radians());
-    // Pieces by their `(x0, x1, z0, z1)` bounds (m), and the hull's rotation; per run, as
-    // `Side::ALL`: the run, the spring force (N) and the contacts that bear.
-    let springs = |cuts: &[(f32, f32, f32, f32)], rotation: Quat| {
-        let mut bed = Bed::on_ground(Some(base_ground()), flat());
-        for &(x0, x1, z0, z1) in cuts {
-            let centre = Vec3::new((x0 + x1) / 2.0, top / 2.0, (z0 + z1) / 2.0);
-            bed.spawn_piece(centre, Vec3::new(x1 - x0, top, z1 - z0));
-        }
-        bed.place(Vec3::new(0.0, top - d, 0.0), rotation);
-        bed.start();
-        bed.tick(0.0, 0.0);
-        let world = bed.app.world_mut();
-        let runs: Vec<(Side, Entity, SoftRun)> = world
-            .query::<(
-                Entity,
-                &crate::track::contact::stop_contacts::BeltFace,
-                &SoftRun,
-            )>()
-            .iter(world)
-            .map(|(run, face, soft)| (face.side, run, soft.clone()))
-            .collect();
-        let graph = world.resource::<ContactGraph>();
-        let laws = world.resource::<crate::avian_ext::compliance::Laws>();
-        let carried = Side::ALL.map(|side| {
-            let (_, run, soft) = runs
-                .iter()
-                .find(|(of, ..)| *of == side)
-                .expect("a driving tank hangs a run on each side");
-            let (spring, contacts) = graph
-                .contact_pairs_with(*run)
-                .flat_map(|pair| {
-                    pair.manifolds
-                        .iter()
-                        .enumerate()
-                        .map(move |(index, manifold)| (pair.contact_id, index, manifold))
-                })
-                .map(|(contact, index, manifold)| {
-                    let law = laws
-                        .get(contact, index)
-                        .expect("every contact of a run takes the running gear's law");
-                    let force: f32 = (manifold.points.iter())
-                        .map(|p| law.stiffness * (p.penetration + law.rest).max(0.0))
-                        .sum();
-                    (force, usize::from(force > 0.0))
-                })
-                .fold((0.0, 0), |(f, n), (df, dn)| (f + df, n + dn));
-            (soft.clone(), spring, contacts)
-        });
-        (bed, carried)
-    };
-    let slab = (-4.0, 4.0, -8.0, 8.0);
-    let (bed, whole) = springs(&[slab], Quat::IDENTITY);
-    let [left, right] = Side::ALL.map(|side| bed.geom().side_plane_x(side));
-    let quarters = Side::ALL.map(|side| {
-        let [(a, _), _, (b, _)] = bed.geom().grip_columns(side);
-        a.min(b) + (a - b).abs() / 4.0
-    });
-    let (inner, outer) = (quarters[0].min(quarters[1]), quarters[0].max(quarters[1]));
-    let law = *bed.app.world().resource::<SupportLaw>();
-    // One booted app at a time: the next bed's boot waits on this one's lease.
-    drop(bed);
-    for (side, (run, spring, _)) in Side::ALL.iter().zip(&whole) {
-        let (outline, spring) = (run.outline(), *spring);
-        let low = outline.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
-        let (mut flat, mut wet) = (0.0, 0.0);
-        for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
-            if (a.y - low).abs() < 1e-4 && (b.y - low).abs() < 1e-4 {
-                flat += a.distance(*b);
-            }
-            let under = |p: &Vec2| (low + d - p.y).max(0.0);
-            let (ua, ub) = (under(a), under(b));
-            if ua > 0.0 || ub > 0.0 {
-                let wetted = if ua > 0.0 && ub > 0.0 {
-                    1.0
-                } else {
-                    ua.max(ub) / (a.y - b.y).abs()
-                };
-                wet += a.distance(*b) * wetted;
-            }
-        }
-        // A link is rigid along its length: the end links of the wetted stretch load whole.
-        let (least, most) = (
-            law.stiffness_per_m * d * flat,
-            law.stiffness_per_m * d * (wet + 2.0 * run.link()),
-        );
-        println!("MEASURED {side:?} run: {spring} N on the whole slab, bounds {least}..{most} N");
-        assert!(
-            spring > least * (1.0 - 1e-3) && spring < most * (1.0 + 1e-3),
-            "the {side:?} run carries {spring} N on the whole slab, outside {least}..{most} N"
-        );
-    }
-    let (_, rolled) = springs(&[slab], roll);
-    for (cut, cuts, rotation, whole) in [
-        (
-            "across the belly",
-            vec![(-4.0, 4.0, -8.0, 0.0), (-4.0, 4.0, 0.0, 8.0)],
-            Quat::IDENTITY,
-            &whole,
-        ),
-        (
-            "under each shoe",
-            vec![
-                (-4.0, left, -8.0, 8.0),
-                (left, right, -8.0, 8.0),
-                (right, 4.0, -8.0, 8.0),
-            ],
-            Quat::IDENTITY,
-            &whole,
-        ),
-        (
-            "a quarter into each shoe, rolled",
-            vec![
-                (-4.0, inner, -8.0, 8.0),
-                (inner, outer, -8.0, 8.0),
-                (outer, 4.0, -8.0, 8.0),
-            ],
-            roll,
-            &rolled,
-        ),
-    ] {
-        let (_, pieces) = springs(&cuts, rotation);
-        for ((side, &(_, spring, contacts)), &(_, one, _)) in
-            Side::ALL.iter().zip(&pieces).zip(whole)
-        {
-            println!("MEASURED cut {cut}: {side:?} run {spring} N over {contacts} contacts");
-            assert!(contacts > 1, "cut {cut}: the {side:?} run met one piece");
-            assert!(
-                (spring - one).abs() < one * 1e-3,
-                "cut {cut}: the {side:?} run carries {spring} N against {one} N on one slab"
-            );
-        }
-    }
-}
-
 /// The left shoe's side slices, inboard then outboard, each with its span along `u`, which runs
 /// outward from the hull along the left side: the inboard slice's exposed face is its least `u`,
 /// the outboard's its greatest. Read from their colliders.
@@ -3396,77 +3242,58 @@ fn a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band() {
     assert!(woke, "the arriving body left the tank asleep");
 }
 
-/// One broad heavy slab under the whole tank, the tank settled a second on it. Fixture.
-fn slab_bed() -> Bed {
+/// The belts account for the hull's momentum on a piece the pin holds: over a one-second pull on a
+/// broad slab, the hull's momentum along its heading changes by what the sampled support set on
+/// it (load, traction and rolling, `TrackContacts`), plus what the solver's rows moved through the
+/// faces (the shipped face binding's friction readout) and pushed through every normal, which
+/// stand aside from a pinned piece (`track::contact::run_face`), each exchange read once, with its
+/// sign. Fails if a step's delivery that exceeds half its grip is dropped, doubled or negated.
+/// The Driver's reading of a delivered exchange is `track::sim`'s
+/// (`solver_contact_history_does_not_charge_a_belt_again`). Fixture: the slab, its drop and the
+/// pull.
+#[test]
+fn the_belts_account_for_hull_momentum_on_a_pinned_slab() {
     let mut bed = Bed::on_ground(Some(base_ground()), flat());
     let level = 0.4 + 0.002;
-    bed.spawn_piece(Vec3::Y * (level / 2.0), Vec3::new(8.0, 0.4, 16.0));
+    let slab = bed.spawn_piece(Vec3::Y * (level / 2.0), Vec3::new(8.0, 0.4, 16.0));
     bed.place(Vec3::new(0.0, level, 0.0), Quat::IDENTITY);
     bed.start();
     for _ in 0..TICKS {
         bed.tick(0.0, 0.0);
     }
-    bed
-}
-
-/// The shipped face binding and transfer reader report friction matching hull momentum minus
-/// the normals' push. Each delivered exchange is read once, with its sign, while
-/// solver-only support keeps sampled traction absent. Fixture: a one-second pull on a broad slab.
-#[test]
-fn solver_friction_readout_matches_hull_momentum_on_loose_pieces() {
-    let mut bed = slab_bed();
     let start = bed.hull();
     let forward = (start.forward() * Vec3::new(1.0, 0.0, 1.0)).normalize();
-    let (mut impulse, mut magnitude, mut pushed) = (0.0, 0.0, 0.0);
+    let (mut delivered, mut magnitude, mut pushed) = (0.0, 0.0, 0.0);
     let mut least_grip = f32::INFINITY;
     let pull = TICKS;
-    let mut opened = None;
     for tick in 0..pull {
-        let previous_hard = bed.hard_reactions();
-        // The drivetrain opens this tick's ledger sample along the hull's heading at the step's
-        // start (`track::sim::open_drivetrains`).
-        let heading =
-            bevy::math::Affine3A::from_quat(bed.hull().rotation).transform_vector3(Vec3::NEG_Z);
         bed.tick(1.0, 0.0);
-        if let Some(heading) = opened.replace(heading) {
-            let closed = bed
-                .app
-                .world()
-                .get::<crate::track::driver::DriverSense>(bed.tank)
-                .unwrap()
-                .closed_push()
-                .expect("the preceding driven interval closes a ledger sample");
-            for (actual, hard) in closed.into_iter().zip(previous_hard) {
-                let expected = hard.map_or(0.0, |h| h.friction.dot(heading));
-                // DERIVED: solver-only support adds one f32 dot product to the closed sample.
-                let rounding = 8.0 * f32::EPSILON * (1.0 + expected.abs());
-                assert!(
-                    (actual - expected).abs() <= rounding,
-                    "Driver hard-contact ledger {actual} != solver readout {expected}"
-                );
-            }
-        }
+        let springs = bed.spring_forces();
         assert!(
-            bed.spring_forces().is_empty(),
-            "the sampled support carried the hull at tick {tick}"
+            springs.iter().any(|spring| spring.body == Some(slab)),
+            "the sampled support bore on the slab the pin holds at tick {tick}"
         );
         pushed += bed
             .tank_solver_forces()
             .iter()
             .map(|(force, normal)| force.force.dot(*normal) * normal.dot(forward) * DT)
             .sum::<f32>();
-        let sides = bed.hard_reactions();
-        if sides.iter().any(Option::is_some) {
-            least_grip = least_grip.min(sides.iter().flatten().map(|side| side.grip).sum());
-        } // A step without contact transfers no friction.
-        let step = sides
-            .iter()
-            .flatten()
+        least_grip = least_grip.min(
+            bed.app
+                .world()
+                .get::<crate::track::sim::TrackGripEffect>(bed.tank)
+                .expect("a tank reports its drive")
+                .traction_capacity_n,
+        );
+        let solver = (bed.hard_reactions().iter().flatten())
             .map(|side| side.friction.dot(forward))
-            .sum::<f32>()
-            * DT;
-        impulse += step;
-        magnitude += step.abs();
+            .sum::<f32>();
+        let sampled = springs
+            .iter()
+            .map(|spring| spring.force.dot(forward))
+            .sum::<f32>();
+        delivered += (solver + sampled) * DT;
+        magnitude += (solver.abs() + sampled.abs()) * DT;
     }
     let momentum = bed.mass() * (bed.hull().velocity - start.velocity).dot(forward) - pushed;
     // DERIVED: half the least step's grip impulse detects a lost or doubled step
@@ -3475,8 +3302,8 @@ fn solver_friction_readout_matches_hull_momentum_on_loose_pieces() {
     // DERIVED: each f32 addition errs by at most epsilon of a partial sum, below `magnitude`.
     let rounding = f32::EPSILON * pull as f32 * magnitude;
     println!(
-        "MEASURED contact friction {impulse} N s, hull momentum less normals {momentum} N s, \
-         normal push {pushed} N s, allowance {allowance} N s"
+        "MEASURED delivered {delivered} N s, hull momentum less normals {momentum} N s, normal \
+         push {pushed} N s, allowance {allowance} N s"
     );
     assert!(
         rounding < allowance,
@@ -3487,8 +3314,8 @@ fn solver_friction_readout_matches_hull_momentum_on_loose_pieces() {
         "the pull must exceed the allowance to detect a lost or negated reading"
     );
     assert!(
-        (impulse - momentum).abs() < allowance,
-        "friction {impulse} N s against hull {momentum} N s, allowance {allowance} N s"
+        (delivered - momentum).abs() < allowance,
+        "delivered {delivered} N s against hull {momentum} N s, allowance {allowance} N s"
     );
 }
 
@@ -3531,79 +3358,6 @@ fn track_scorecard() {
         .map(|line| line.id)
         .collect();
     assert!(failed.is_empty(), "law checks failed: {failed:?}");
-}
-
-/// Awake parked-slab observation with the shipped suspension and body, including its settling.
-/// Fixture: 15 and 30 degree rigid slabs, eight seconds.
-#[test]
-#[ignore = "parked-slab creep observation; run on demand"]
-fn parked_solver_slab_creep() {
-    for degrees in [15.0_f32, 30.0] {
-        let mut bed = Bed::on_ground(Some(base_ground()), flat());
-        let rotation = Quat::from_rotation_x(degrees.to_radians());
-        let downhill = rotation * Vec3::Z;
-        let top = Vec3::Y * 10.0;
-        let slab = bed.spawn_body(
-            top - rotation * Vec3::Y * 0.2,
-            Vec3::new(30.0, 0.4, 30.0),
-            crate::construction::breakage::piece_layers(),
-        );
-        bed.app.world_mut().entity_mut(slab).insert((
-            RigidBody::Static,
-            Rotation(rotation),
-            Transform::from_translation(top - rotation * Vec3::Y * 0.2).with_rotation(rotation),
-        ));
-        bed.place(top + rotation * Vec3::Y * 0.002, rotation);
-        bed.app
-            .world_mut()
-            .entity_mut(bed.tank)
-            .insert(SleepingDisabled);
-        bed.start();
-        let mut frames = Vec::new();
-        for _ in 0..8 * TICKS {
-            bed.tick(0.0, 0.0);
-            assert!(
-                bed.spring_forces().is_empty(),
-                "slab witness requires solver-only support"
-            );
-            let probe = bed
-                .app
-                .world()
-                .get::<crate::track::sim::TrackGripEffect>(bed.tank)
-                .unwrap()
-                .transmission_probe;
-            frames.push((
-                bed.hull(),
-                bed.center_of_mass(),
-                probe.next_speeds,
-                probe.brakes_slide,
-            ));
-        }
-        for (begin, end) in [(TICKS, 4 * TICKS), (5 * TICKS, 8 * TICKS)] {
-            let window = &frames[begin..end];
-            let first = window.first().unwrap();
-            let last = window.last().unwrap();
-            let speed = window
-                .iter()
-                .map(|f| f.0.velocity.dot(downhill))
-                .sum::<f32>()
-                / window.len() as f32;
-            let travel = (last.0.position - first.0.position).dot(downhill);
-            let com_travel = (last.1 - first.1).dot(downhill);
-            let belt_peak = window
-                .iter()
-                .flat_map(|f| f.2)
-                .map(f32::abs)
-                .fold(0.0, f32::max);
-            let sliding = window.iter().filter(|f| f.3).count();
-            println!(
-                "MEASURED solver-slab {degrees} deg, window {}..{} s: mean speed {speed} m/s, origin travel {travel} m, COM travel {com_travel} m, end angular {:?} rad/s, belt peak {belt_peak} m/s, brake sliding ticks {sliding}",
-                (begin + 1) as f32 * DT,
-                end as f32 * DT,
-                last.0.angular
-            );
-        }
-    }
 }
 
 /// Fixture: independent shipped tanks on broad slabs or separated loose pieces. Two compute

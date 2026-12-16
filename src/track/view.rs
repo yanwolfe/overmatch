@@ -157,8 +157,8 @@ impl<F: Fn(Vec2) -> f32> DepthOracle for Sunk<'_, F> {
 }
 
 /// The ground the drawn belt fits with the drawn loose pieces on it: each probe reads the
-/// deeper surface. The sim carries a piece on the soft run (`super::contact::soft_run`), its overlap the
-/// run's spring travel, so a wheel drawn lifted by that overlap draws the belt on the piece.
+/// deeper surface. The sim's belt bears on a pinned piece as on ground and meets a free one with its
+/// face (`super::contact::pin`), so a wheel drawn lifted by the overlap draws the belt on the piece.
 struct OnPieces<'a, O> {
     ground: &'a O,
     pieces: &'a HullField,
@@ -1969,8 +1969,8 @@ mod tests {
     }
 
     /// A drawn loose piece carries the belt as a solid of its shape would, at its presented pose:
-    /// the probes read the deeper of the ground and the drawn pieces, so rubble the sim carries on
-    /// the soft run never draws sunk into the belt. The reference is the box's own slab test in its
+    /// the probes read the deeper of the ground and the drawn pieces, so rubble the sim's belt
+    /// bears on never draws sunk into the belt. The reference is the box's own slab test in its
     /// frame (terrain blocks round their edges, so they are no reference). Mutants: the pieces
     /// dropped, a plane carried without the pose's turn or without the drawn origin. Fixture: one
     /// box piece, turned and moved, drawn about a point off its centre, gathered as the view

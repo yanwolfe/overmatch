@@ -7,7 +7,6 @@
 
 pub mod attachment;
 pub mod child_poses;
-pub mod compliance;
 pub mod contact_match;
 pub mod contact_reduction;
 pub mod island_wake;
@@ -39,7 +38,6 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(child_poses::PhysicsPlacementPlugin);
     contact_reduction::plugin(app);
     island_wake::plugin(app);
-    compliance::plugin(app);
     reaction_bound::plugin(app);
     solver_cost::plugin(app);
     surface_motion::register();

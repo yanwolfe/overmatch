@@ -1178,7 +1178,7 @@ mod tests {
             ),
             (
                 "target refuses source",
-                CollisionLayers::new([Layer::TrackSide], LayerMask::ALL),
+                CollisionLayers::new([Layer::Armor], LayerMask::ALL),
             ),
         ] {
             // The cases rest on the shipped piece layers: the near collider is refused, and the
