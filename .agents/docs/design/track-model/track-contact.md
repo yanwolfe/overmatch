@@ -184,10 +184,10 @@ them; a contact on a lateral cap carries one link's law along its normal, outsid
 (the cap law, below). Each contact is compliant: Avian's stock contact solves its relaxing pass
 rigidly along the normal, so a body cannot rest on it at a load-proportional deflection (DERIVED
 from `ContactNormalPart::solve_impulse`). The vendored patch adds an absolute per-point law
-(`upstream/avian-compliant-contact.md`), with a signed rest length, under which a point whose spring
-is free at the narrow phase bears nothing all step, and `soft_run` is its one writer: it keeps every
-point, so a contact's law is a function of the contact as the narrow phase left it. Nothing freezes
-a loaded piece.
+(its draft, `upstream/avian-compliant-contact.md`, went with it: git holds it), with a signed
+rest length, under which a point whose spring is free at the narrow phase bears nothing all step,
+and `soft_run` is its one writer: it keeps every point, so a contact's law is a function of the
+contact as the narrow phase left it. Nothing freezes a loaded piece.
 
 **Rest.** A tank at rest sleeps with its pile through Avian's island sleep, whatever carries it.
 The sampled support goes through the non-waking force call, so no force resets the rest timer,

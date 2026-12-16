@@ -344,6 +344,19 @@ fn tank_rows(bed: &Bed, piece: Entity) -> Vec<(String, f32, f32, [f32; 3])> {
         .collect()
 }
 
+/// The gate print: each piece the pin judged this step, by the gate that freed it (`fit`, `load`,
+/// `stop`, `passed`; `held` where it held), the rests it was judged on by their support's kind
+/// (fixed, structure, body, piece), those its freed supports took, its stop points and passed
+/// presses, and its splits the cones' search found.
+fn gates(world: &World) -> Vec<Value> {
+    (world.resource::<Pins>().judged.iter())
+        .map(|j| {
+            json!({"piece": j.body.to_bits(), "gate": j.gate.unwrap_or("held"), "kinds": j.kinds,
+                "lost": j.lost, "stops": j.stops, "presses": j.presses, "cones": j.cones})
+        })
+        .collect()
+}
+
 /// A collider of the tank overlaps `piece`: a point past the speculative margin's zero.
 fn overlapping(world: &World, piece: Entity, tank: Entity) -> bool {
     let graph = world.resource::<ContactGraph>();
@@ -487,7 +500,7 @@ fn run(case: Case, nudge_mm: f32) {
                 "case": label, "t": tick, "phase": phase, "touch": touch,
                 "y": hull.position.y - rest.position.y, "hx": hull.position.x - rest.position.x, "hz": hull.position.z - rest.position.z, "w": hull.angular.to_array(), "vy": hull.velocity.y,
                 "py": hull.velocity.y * mass_hull, "pitch": hull.pitch(), "roll": hull.roll(),
-                "belt": belt, "crane": crane, "pieces": readings,
+                "belt": belt, "crane": crane, "pieces": readings, "gates": gates(world),
             })
         );
         if touch && touched.is_none() {
@@ -651,7 +664,7 @@ fn chunk_run(nudge_mm: f32, fixed: bool) {
                 "v": v.length(), "at": centre.to_array(),
                 "tilt": (pose * Vec3::Y).dot(Vec3::Y).clamp(-1.0, 1.0).acos().to_degrees(),
                 "kl1": kl1(world, chunk, tank, &before), "j": [j.0, j.1],
-                "tank": tank_rows(&bed, chunk),
+                "tank": tank_rows(&bed, chunk), "gates": gates(world),
             })
         );
     }
@@ -707,7 +720,10 @@ fn parked(bed: &Bed) -> bool {
 /// support's force by what it reads, and the solver's eight largest points on the hull. A step
 /// where a piece's verdict flips and its own vertical impulse into the hull changes by more than
 /// KL5's 388 N s adds a `HEAP-FLIP` line: the piece, its verdicts, that impulse before and after
-/// (support, solver) and the tank's rows on it.
+/// (support, solver) and the tank's rows on it. A step where the pin frees a piece adds a
+/// `HEAP-GATE` line: each freed piece's gate, rests and presses, beside its record at the step
+/// before. A step where a piece held at the step before is judged no more adds a `HEAP-LEFT` line
+/// with that record.
 fn heap_run(pivot: bool, seed: u32) {
     use super::rubble_climb::{APPROACH_M, Case as Climb, Heap, Mode, live_pieces, settle};
     use crate::cost::stages::{Stage, Stages};
@@ -730,6 +746,11 @@ fn heap_run(pivot: bool, seed: u32) {
     // Each piece's verdict and vertical impulse into the hull at the last step (support, solver),
     // for KL5.
     let mut last: std::collections::HashMap<Entity, (char, (f32, f32))> = Default::default();
+    // Arm A's gate print: each piece judged at the last step, its gate (`held` where it held) and
+    // rests.
+    let mut was: std::collections::HashMap<Entity, Value> = Default::default();
+    // The last tick each piece was pinned.
+    let mut last_pinned: std::collections::HashMap<Entity, _> = Default::default();
     let mass = bed.mass();
     let mut step = |bed: &mut Bed, throttle: f32, steer: f32, phase: &str| {
         let posed = poses(bed.app.world(), pieces.iter().copied());
@@ -900,6 +921,59 @@ fn heap_run(pivot: bool, seed: u32) {
             .map(|row| row.0)
             .collect();
         let hull = bed.hull();
+        // The stations' normal force on a piece this step (N).
+        let load = |p: Entity| {
+            (pins.loaded.iter())
+                .find(|&&(q, _)| q == p)
+                .map_or(0.0, |&(_, force)| force)
+        };
+        // Each piece freed this step, beside its record at the last step.
+        let freed: Vec<Value> = (pins.judged.iter())
+            .filter_map(|j| {
+                Some(json!({"piece": j.body.to_bits(), "gate": j.gate?, "kinds": j.kinds,
+                    "lost": j.lost, "passed": j.passed, "load": load(j.body), "stops": j.stops,
+                    "presses": j.presses, "was": was.get(&j.body)}))
+            })
+            .collect();
+        if !freed.is_empty() {
+            println!(
+                "HEAP-GATE {}",
+                json!({"case": label, "t": tick, "hull_v": hull.velocity.length(), "gates": freed})
+            );
+        }
+        // Each piece held at the last step and not judged in this one: nothing presses it now.
+        let left: Vec<Value> = (was.iter())
+            .filter(|(body, record)| {
+                record["gate"] == "held" && !pins.judged.iter().any(|j| j.body == **body)
+            })
+            .map(|(body, record)| json!({"piece": body.to_bits(), "was": record}))
+            .collect();
+        if !left.is_empty() {
+            println!(
+                "HEAP-LEFT {}",
+                json!({"case": label, "t": tick, "hull_v": hull.velocity.length(), "left": left})
+            );
+        }
+        was = (pins.judged.iter())
+            .map(|j| {
+                (j.body, json!({"gate": j.gate.unwrap_or("held"), "kinds": j.kinds,
+                    "lost": j.lost, "passed": j.passed, "load": load(j.body), "stops": j.stops,
+                    "presses": j.presses, "cones": j.cones}))
+            })
+            .collect();
+        // The fastest piece released in the last three steps: speed (m/s), steps since pinned.
+        let released = live()
+            .filter(|&&p| !pins.is_pinned(p))
+            .filter_map(|&p| last_pinned.get(&p).map(|&at| (p, tick - at)))
+            .filter(|&(_, since)| since <= 3)
+            .map(|(p, since)| {
+                let v = world.get::<LinearVelocity>(p).map_or(0.0, |v| v.0.length());
+                (v, since)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        for &p in live().filter(|&&p| pins.is_pinned(p)) {
+            last_pinned.insert(p, tick);
+        }
         println!(
             "HEAP {}",
             json!({
@@ -910,7 +984,11 @@ fn heap_run(pivot: bool, seed: u32) {
                 "tank_asleep": world.get::<Sleeping>(bed.tank).is_some(),
                 "pin_us": pin_us, "pin_cpu_us": pin_cpu_us,
                 "py": hull.velocity.y * mass, "kl1": kl1_worst, "kl1_over": kl1_over, "kl1_who": kl1_who,
-                "flips": flips, "flip_dj": flip_dj,
+                "flips": flips, "flip_dj": flip_dj, "released": released,
+                "judged": pins.judged.len(),
+                "cones": pins.judged.iter().filter(|j| j.gate.is_none() && j.cones > 0).count(),
+                "stop_judged": pins.judged.iter().filter(|j| j.stops > 0).count(),
+                "stop_freed": pins.judged.iter().filter(|j| j.gate == Some("stop")).count(),
             })
         );
         tick += 1;
