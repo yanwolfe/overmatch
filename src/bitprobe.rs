@@ -466,6 +466,8 @@ fn build_app() -> App {
     // does in the deployed composition.
     app.add_plugins(physics_plugins())
         .add_plugins(SimPlugin)
+        // Lightyear's timeline is absent, so the authority's shot clock is single-player's.
+        .add_plugins(crate::damage_cam::delivery::offline_clock)
         // The probe's scripted scenario (settle/ramp/climb/cruise phases) is fixtured on the
         // authored course + flat slab; keep the heightmap world out of the instrument.
         .insert_resource(crate::terrain_grid::ForceFlatWorld)

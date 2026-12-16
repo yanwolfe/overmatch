@@ -238,6 +238,13 @@ impl ConstructionAsset {
         Ok(asset)
     }
 
+    /// Per element: its component's index ([`Element::component`]).
+    pub fn component_of(&self) -> Vec<usize> {
+        (self.elements.iter())
+            .map(|element| usize::from(element.component))
+            .collect()
+    }
+
     /// The format's contract (module doc). Names the first violation.
     pub fn check(&self) -> Result<(), String> {
         if !self.foundation_y_m.is_finite() {

@@ -9,15 +9,15 @@
 //! from the solver's step; it and each point's press are forces on the chunk they touch
 //! ([`touches`]). The standing law's two levels ([`Assessment::landing`]) balance those forces by
 //! the group's rigid acceleration and judge every joint: an interface between parts by the part
-//! graph, a joint inside a part by that part's kernel. What opens at no fracture work parts, a
-//! bond past its strength cracks, and the field is solved again on what is left until it holds.
-//! Cracks therefore lie where the force runs. Energy conserves: the cracks absorb their fracture
-//! work ([`Failure::work`]), and all of them together never more than the group's compliance share, against whatever it meets, of
-//! the kinetic energy the landing dissipated, `E = ½ Σ |J_i| v_i` over its blows and closing
-//! speeds (DERIVED, a plastic impact; [`touches`]). Past that, the most overloaded crack first, it
-//! stops at the first the energy left cannot pay. What stays connected over the joints that did
-//! not part is a fragment, and every fragment stays a server body
-//! ([`crate::construction::breakage::PendingSplit`]).
+//! graph, a seam by its component's kernel, across element lines. What opens at no fracture work
+//! parts, a bond past its strength cracks, and the field is solved again on what is left until it
+//! holds. Cracks therefore lie where the force runs. Energy conserves: the cracks absorb their
+//! fracture work ([`Failure::work`]), and all of them together never more than the group's
+//! compliance share, against whatever it meets, of the kinetic energy the landing dissipated,
+//! `E = ½ Σ |J_i| v_i` over its blows and closing speeds (DERIVED, a plastic impact; [`touches`]).
+//! Past that, the most overloaded crack first, it stops at the first the energy left cannot pay.
+//! What stays connected over the joints that did not part is a fragment, and every fragment stays
+//! a server body ([`crate::construction::breakage::PendingSplit`]).
 
 use std::collections::BTreeMap;
 
@@ -26,7 +26,7 @@ use bevy::prelude::*;
 
 use crate::construction::Element;
 use crate::construction::breakage::{Breakage, ChunkCollider, PendingSplit, Piece};
-use crate::construction::fracture::parts::{Assessment, Kernel};
+use crate::construction::fracture::parts::{Assessment, Designs};
 use crate::construction::fracture::{
     Cause, ChunkGroup, Failure, Load, Origin, Side, State, Structure,
 };
@@ -139,14 +139,14 @@ pub(crate) fn fragments(
 }
 
 /// The landing `touches` on `group` (owned by `state`), with `energy` J to spend
-/// ([`touches`]), on its design's `kernels`: the field is solved again after each pass's failures,
+/// ([`touches`]), on its kind's `designs`: the field is solved again after each pass's failures,
 /// the cracked bonds bearing only push, until it holds, the energy is spent or [`PASSES`] end.
 /// Once a joint parts, a touched fragment takes only its share `m_f / M` of the landing's force:
 /// the momentum a plastic stop of that fragment alone needs (DERIVED).
 pub(crate) fn crumble(
     structure: &Structure,
     state: &State,
-    kernels: &[Kernel],
+    designs: &Designs,
     group: &ChunkGroup,
     touches: &[Touch],
     energy: f32,
@@ -182,7 +182,7 @@ pub(crate) fn crumble(
                 ..*touch
             })
             .collect();
-        let pass = Assessment::landing(kernels, structure, &mut after, &loads(&shared));
+        let pass = Assessment::landing(designs, structure, &mut after, &loads(&shared));
         work += pass.work;
         separated.extend(&pass.parted);
         let mut failures = pass.failures;
@@ -459,7 +459,7 @@ fn meets(
 fn crumble_landings(
     mut contacts: Contacts,
     mut groups: Query<Moving>,
-    clock: Option<Res<ShotClock>>,
+    clock: Res<ShotClock>,
     stages: Option<Res<Stages>>,
     mut commands: Commands,
 ) {
@@ -478,8 +478,7 @@ fn crumble_landings(
                 * contacts.length_unit.0
         })
     });
-    // An authority without a shot clock (a test fixture's bare sim) is at tick zero.
-    let tick = clock.as_deref().map_or(0, |clock| clock.0.raw());
+    let tick = clock.0.raw();
     let landings: std::collections::BTreeMap<_, _> = landings
         .into_iter()
         .map(|(entity, landing)| {
@@ -521,7 +520,7 @@ fn crumble_landings(
             let (energy, touches) = &landings[&entity];
             // A piece's law chunks are its group's, ascending.
             let owned = ChunkGroup::new(piece.chunks.iter().map(|&c| usize::from(c)).collect());
-            let kernels = breakage.kind.equilibrium.kernels.clone();
+            let designs = breakage.kind.equilibrium.designs.clone();
             let live = &mut breakage.live;
             let solve_bracket = Stages::detail(stages.as_deref(), Detail::CrumbleSolve);
             let result =
@@ -529,7 +528,7 @@ fn crumble_landings(
                     crumble(
                         &live.structure,
                         &live.state,
-                        &kernels,
+                        &designs,
                         &owned,
                         touches,
                         *energy,

@@ -41,6 +41,7 @@ fn environment(app: &mut App) {
         crate::construction::breakage::sim_plugin,
         crate::debris::sim_plugin,
     ))
+    .init_resource::<crate::ShotClock>()
     .add_systems(Startup, build_scene);
 }
 

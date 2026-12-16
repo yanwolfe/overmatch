@@ -660,6 +660,7 @@ impl Layout {
         Ok(Structure::new(
             chunks,
             self.element_of.iter().map(|&e| usize::from(e)).collect(),
+            asset.component_of(),
             self.joints.clone(),
             fracture::bondsolve::Geometry::Faces(self.patches.clone().into()),
         ))
@@ -1662,7 +1663,7 @@ struct DepositParam<'w, 's> {
             Option<(Forces, &'static RigidBody)>,
         ),
     >,
-    clock: Option<Res<'w, ShotClock>>,
+    clock: Res<'w, ShotClock>,
     fixed: Res<'w, Time<Fixed>>,
     record: ResMut<'w, Record>,
     commands: Commands<'w, 's>,
@@ -2078,7 +2079,7 @@ fn apply_deposits(mut p: DepositParam) {
     if p.queue.0.is_empty() && taken.is_empty() {
         return;
     } // No changed load, topology, unfinished solve or moving-frame acceleration.
-    let tick = p.clock.as_deref().map_or(0, |clock| clock.0.raw());
+    let tick = p.clock.0.raw();
     let step = p.fixed.timestep().as_secs_f32();
     for deposit in std::mem::take(&mut p.queue.0) {
         let mut intake = Stages::start(p.stages.as_deref(), Stage::Intake);

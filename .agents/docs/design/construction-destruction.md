@@ -715,42 +715,60 @@ as one physics body (ADR-0014: new entities, constructed from data). Every relea
 whether it left a placed construction or split from a moving one, is built by
 `breakage::prepare_group`, the hand-off to the layer that makes released parts crumble.
 
-**Inside a standing part** (`fracture::parts::Kernel`, the one chunk-scale kernel). The kernel
-is the bonded-factor experiment's solve at element size: a part's chunks are nodes, its intact
-bonds edges at their seam stiffness, its cracked seams and rests push-only edges at bulk stiffness
-that stick (ASSUMED: once cracks split the part, the part law judges the pieces' sliding with
-Coulomb friction), and its joints to the ground or to buried chunks anchors. A chunk set nothing
-anchors is balanced by its rigid acceleration and gauged at its first chunk. Joints to chunks
-outside the set are no edge: their force is the caller's load. A heavily cracked set can be a
-mechanism: the joints its free motion moves part (`Slide`, as at part scale), every event on it
-reports them, and the rest is factored again. It is factored once per element
-design at load (`Assessment::kernels`) and again only for a part that no longer matches its design
-(`Kernel::current`: other chunks, or a joint cracked or parted), and it runs
-only on events through one entry, `Kernel::hold(structure, loads)`: per chunk, the loads beside
-gravity (the forces its other interfaces hand it, contacts, presses), returning each joint's
-carried wrench, the bonds that crack (tension past `f_t`, or shear past cohesion plus friction on
-compression) and the push-only joints the field pulls apart. A landing reaches the same entry
-through the same two levels (**Crumble on landing**).
+**Inside a standing component** (`fracture::parts::Kernel`, the one chunk-scale kernel). The kernel
+is the bonded-factor experiment's solve at component size. Its set (`Kernel::sets`) is the standing,
+unburied chunks of one component that its seams join, bonded or cracked, never separated: a wall
+leaf is one set across its piers, sills, lintels and gable. Elements stay the part law's rigid
+parts, but no element line divides a set: a line is where the generator cut its convex blocks and
+states nothing the joint laws read. A set ends at its component's attachments, by the load gate (a
+seam joins only inside one component, an attachment only between two): a `Resolution` chosen for
+cost (**Crumble on landing**). It states nothing of the fixing (**Limits**). Solved element by
+element, the kernel took the forces across those lines from the rigid part field, which puts a
+pier's support of the shipped hall's gable 1.47 m beyond the gable's load (DERIVED) and cracks the
+gable at rest (MEASURED; `.agents/scratch/hall-gable-at-rest-2026-12-12.md`; the paper design,
+`.agents/scratch/part-kernel-loads-2026-12-12.md`). The set's chunks are nodes, its intact bonds
+edges at their seam stiffness, its cracked seams and rests push-only edges at bulk stiffness, and
+its joints to the ground or to buried chunks anchors. A push-only face is a contact, judged by the
+part law's own contact law (`parts::contact`, one owner; **Verdicts**): an event's field settles the
+set's faces before any bond is judged, each pass opening the faces that lift or tip and sliding
+those past their Coulomb friction, then factoring and solving again. A kernel keeps no slip past its
+event. A chunk set nothing anchors is balanced by its rigid acceleration and gauged at its first
+chunk. Its attachments are no edge: their force in the rigid part field is the caller's load. A
+heavily cracked set can be a mechanism: the joints its free motion moves part (`Slide`, as at part
+scale), every event on it reports them, and the rest is factored again. Each set as built is
+factored once at load (`Assessment::designs`, one kernel a set), shared by the instances on the
+ground it was built on; an instance sited on uneven ground factors its own at every spawn, Battle
+boundaries included (#433 holds the structural fix). A set is factored again only when it no longer
+matches its design (`Kernel::current`: other chunks, or a joint cracked or parted), and it runs only
+on events through one entry, `Kernel::hold(structure, loads)`: per chunk, the loads beside gravity
+(the forces its attachments hand it, contacts, presses), returning each joint's carried wrench, the
+push-only faces that open (lift, tip) or part as a mechanism (`Slide`), and the bonds that crack
+(tension past `f_t`, or shear past cohesion plus friction on compression). A seam between two
+elements has two askers: the part law judges it whole with its interface on every solve, the kernel
+joint by joint on events. An anchor has one chunk, so by the load gate each joint is one set's and
+the sets solve apart. A landing reaches the same entry through the same two levels (**Crumble on
+landing**).
 
-**Holes.** When chunks are removed, each part beside them is solved at chunk scale for gravity,
-the presses on its chunks and the sustained forces its other interfaces hand it, friction included
-(`Assessment::holes`). A joint that cannot
-hold, mortar tension included, cracks, a pulled one separates, and the part is solved again on
-what is left until it holds. The cracks then split the part, and the part law judges the pieces:
-a chunk or cluster whose faces lift, tip or slip as a mechanism separates and connectivity
-releases it. Arching is not authored: compression runs across whatever overlaps the cut leaves,
-a running bond's bed joints in the fixture wall below, slanted cell faces in the shipped house.
-No masonry flag or per-material rule exists.
+**Holes.** When chunks are removed, each set beside them is solved at chunk scale for gravity, the
+presses on its chunks and the sustained forces its attachments hand it, friction included
+(`Assessment::holes`). A bond that cannot hold, mortar tension included, cracks, a pulled one
+separates, and the set is solved again on what is left, its cracked seams now faces that lift, tip
+or slide, until it holds. The cracks then split the part law's parts, and that law judges the
+pieces: a chunk or cluster whose faces lift, tip or slip as a mechanism separates and connectivity
+releases it. Arching is not authored: compression runs across whatever overlaps the cut leaves, a
+running bond's bed joints in the fixture wall below, slanted cell faces in the shipped house. No
+masonry flag or per-material rule exists.
 
-MEASURED (`parts::tests`, a fixture 12-course running-bond wall, observations): a hole of 11
-bricks, three courses high and four bricks wide at the base, drops nothing with the shipped brick
-seam; the event costs 3,701,506 scalar operations (the part refactor, and the kernel factor and
-solves over the wall's 139 remaining chunks). With a no-tension, no-cohesion fixture seam, 43
-bricks drop and the wall rests 7 ticks after the event: all 11 of the 45° triangle over the opening, which NCMA TEK 17-01D
-CLAIMS arching leaves to a lintel, and 32 above it in a chimney three to seven bricks wide to the
-wall's free top. A brick left on half its overlap has its centre of mass over the edge of its
-rest (DERIVED), so corbelling is marginal, and a free top gives the arch no abutment load; the chimney is
-the model's answer, not a pinned one.
+MEASURED (`parts::tests`, a fixture 12-course running-bond wall, observations): a hole of 11 bricks,
+three courses high and four bricks wide at the base, drops nothing with the shipped brick seam; the
+event costs 3,701,572 scalar operations (the part refactor, and the kernel factor and solves over
+the wall's 139 remaining chunks). With a no-tension, no-cohesion fixture seam, 41 bricks drop, all
+in the event, and the wall rests 1 tick after it: all 11 of the 45° triangle over the opening, which
+NCMA TEK 17-01D CLAIMS arching leaves to a lintel, in a column two to four bricks wide up to course
+8, and seven to nine bricks of each of the top three courses, among them bricks whose rest below
+stands. The event costs 19,796,722 operations. A brick left on half its overlap has its centre of
+mass over the edge of its rest (DERIVED), so a corbel stands only while the course above pins its
+tail. The top three courses are the settle's known limit (**Limits**), not the wall's answer.
 
 **Hand-checkable gates** (`parts::tests`, fixture geometry): a lintel's two pier shares
 `P/2 ± P a s / (2 s² + r²/2)`; a cantilever's interface carrying `W + P` and `W d + P L` and
@@ -778,23 +796,30 @@ friction 0.57 (DERIVED from the slope normal and the shipped wood): every rest s
 bearing, and hands the excess to the boards' nails. The house stands: no joint fails, nothing is
 released, and its compiled field is already at rest: its first tick solves nothing and does zero
 work, as does every tick after. In the settled sustained field the most loaded bonded joint uses
-0.199 of its tensile strength and the most loaded in shear 0.245 of its cohesion plus friction
-(margins 5.0× and 4.1×). Its 55 element kernels cost 92,746 scalar operations to factor at load;
-the largest has 8 chunks, 48 unknowns and 600 entries, factors in 16,408 operations and solves
-one column in 2,256. A fixture 1 MN press on a wall part's top fails parts in tension, shear,
-lift, tip and slip (as mechanisms) and comes to rest 4 ticks after, every value
-finite (an observation: every house part is held by several interfaces, so no part capacity has
-a closed form to bracket).
+0.208 of its tensile strength and the most loaded in shear 0.270 of its cohesion plus friction
+(margins 4.8× and 3.7×). Its 32 sets' kernels cost 285,283 scalar operations to factor at load; the
+north wall's, of 20 chunks, 120 unknowns and 2,472 entries, factors in 108,088 operations and solves
+one column in 9,528. A fixture 1 MN press on a wall part's top fails parts in tension, shear, lift,
+tip and slip (as mechanisms) and comes to rest 3 ticks after, every value finite (an observation:
+every house part is held by several interfaces, so no part capacity has a closed form to bracket).
 
-**Limits.** Contacts settle within a tick; a bond's crack redistributes from the next tick.
-Friction keeps its first direction and a slip never re-sticks, so a demand that turns or eases
-within a slip is not followed; a rest that joins a slipping face takes the direction and reach of
-the rest it joined. Inside a part the kernel's
-cracked joints stick, and its event loads come from the rigid part field. A pulse is a tick-duration quasi-static load, not a transient
-elastic wave; changing the tick can change a blow's verdict, while sustained limits are
-independent of it. The pulse work criterion is recoverable elastic work, not a measured dynamic
-fracture law. Pulse fracture work follows the cracked joints into the common launch debit
-(`fracture::debit_work`), split once between departing owners.
+**Limits.** Contacts settle within a tick; a bond's crack redistributes from the next tick. Friction
+keeps its first direction and a slip never re-sticks, so a demand that turns or eases within a slip
+is not followed; a rest that joins a slipping face takes the direction and reach of the rest it
+joined. A kernel's slips last one event, so each event starts its set's cracked seams stuck. A
+settling pass judges every face on one field, in which the faces it opens still hold, and an open
+face never closes. So a face that only a neighbouring seam pulls opens with that seam: in a
+no-tension fixture wall, the bricks still hanging from a hole's cracked seams open the faces of the
+column above them up to the free top, among them bricks whose rest below stands (MEASURED,
+`parts::tests`). Closing a face that the next field presses, or opening one face a pass, would
+answer it at both levels (#445). A set's attachments hand it the rigid part field's forces, so a
+mortared corner or a bedded plate hands over the rigid plane: the walls hold it at rest (MEASURED,
+`.agents/scratch/gable-fix-2026-12-16.md`), and how far it misplaces a ram's forces is unmeasured. A
+pulse is a tick-duration quasi-static load, not a transient elastic wave; changing the tick can
+change a blow's verdict, while sustained limits are independent of it. The pulse work criterion is
+recoverable elastic work, not a measured dynamic fracture law. Pulse fracture work follows the
+cracked joints into the common launch debit (`fracture::debit_work`), split once between departing
+owners.
 
 ## Energy and momentum budget
 
@@ -970,20 +995,21 @@ contact's stiffness sets how hard it stops. The patch's peak, and each point's p
 the chunk it touches. A standing building's two levels judge those forces, one pass at a time
 (`Assessment::landing`). A part is what it is there: the chunks of one element joined by intact
 bonds, and since a falling group's bonds change as it cracks, the part graph is rebuilt each pass.
-The graph is balanced by the group's rigid acceleration, so uniform gravity cancels and the
-internal forces are the inertial relief. Its contacts settle by the standing law's active set: a
-rest that lifts or tips opens, and one past its friction slips for that pass. The part law judges
-each interface, which cracks whole. Each part's kernel (**Inside a standing part**, `Kernel::hold`)
-then judges the joints inside it, under the presses on its chunks and the forces its interfaces
-hand them: a bond past its tensile strength, or past its cohesion plus friction, cracks and bears
-only push; a joint the field pulls apart parts. A part still as designed reuses its load-time
-factor; one that is not, always the case for an element released from its anchors, is factored for
-the pass. The field is solved again on what is left until it holds (at most 16 passes,
-`Resolution`); once a joint parts, a touched fragment takes only its share `m_f / M` of the
+The graph is balanced by the group's rigid acceleration, so uniform gravity cancels and the internal
+forces are the inertial relief. Its contacts settle by the standing law's active set: a rest that
+lifts or tips opens, and one past its friction slips for that pass. The part law judges each
+interface, which cracks whole. Each set's kernel (**Inside a standing component**, `Kernel::hold`)
+then judges its seams, element lines included, under the presses on its chunks and the forces its
+attachments hand them: a bond past its tensile strength, or past its cohesion plus friction, cracks
+and bears only push; a push-only face parts when it lifts or tips, or when its slip leaves chunks
+free. A seam both levels break breaks once, by the part law's verdict. A set still as designed
+reuses its load-time factor; one that is not, always the case for a group released from its anchors,
+is factored for the pass. The field is solved again on what is left until it holds (at most 16
+passes, `Resolution`); once a joint parts, a touched fragment takes only its share `m_f / M` of the
 landing's force, the momentum a plastic stop of that fragment alone needs (DERIVED). Cracks lie
 where the force runs, and a short drop cracks nothing. The law runs on the authority alone
-(ADR-0037): players receive the record and the pieces. Everything it builds lives
-for the pass, so no sim state is added (ADR-0014).
+(ADR-0037): players receive the record and the pieces. Everything it builds lives for the pass, so
+no sim state is added (ADR-0014).
 
 Energy is conserved, not capped. A crack absorbs its fracture work `G × A`: its seam's fracture
 energy in the failing mode (`fracture_energy`, mode I, for tension; `shear.energy`, mode II, for

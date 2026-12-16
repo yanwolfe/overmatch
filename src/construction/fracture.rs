@@ -723,6 +723,10 @@ pub(crate) struct Structure {
     pub chunks: Chunks,
     /// Per chunk: its part, the element it was baked in ([`parts::Part`]).
     pub part_of: Arc<[usize]>,
+    /// Per element: its component, the whole the generator builds as one (a wall leaf, a plate):
+    /// seams join only inside one, attachments only between two
+    /// ([`super::schema::Element::component`]).
+    pub component_of: Arc<[usize]>,
     /// The kind's joints, then the site's seam feet in chunk order: one a footed chunk no baked
     /// anchor holds, `Joint { a: chunk, b: Side::Ground, .. }` over its part's cut, held as a seam
     /// inside the chunk's material ([`Material::seam_bond`]).
@@ -735,9 +739,14 @@ impl Structure {
     pub(crate) fn new(
         chunks: Vec<Chunk>,
         part_of: Vec<usize>,
+        component_of: Vec<usize>,
         joints: Vec<Joint>,
         geometry: bondsolve::Geometry,
     ) -> Self {
+        assert!(
+            part_of.iter().all(|&e| e < component_of.len()),
+            "each element of a structure's chunks names its component"
+        );
         Self {
             chunks: Chunks {
                 footing: vec![Footing::Clear; chunks.len()],
@@ -745,6 +754,7 @@ impl Structure {
                 parts: Vec::new(),
             },
             part_of: part_of.into(),
+            component_of: component_of.into(),
             joints: joints.into(),
             geometry,
         }
@@ -765,6 +775,7 @@ impl Structure {
                 parts: ground.parts,
             },
             part_of: self.part_of.clone(),
+            component_of: self.component_of.clone(),
             joints: self.joints.with_own(feet),
             geometry: self.geometry.sited(patches),
         }
@@ -777,6 +788,10 @@ impl Structure {
             && self.chunks.parts == other.chunks.parts
             && self.joints.own == other.joints.own
             && self.geometry.feet() == other.geometry.feet()
+    }
+
+    pub(crate) fn component(&self, c: usize) -> usize {
+        self.component_of[self.part_of[c]]
     }
 
     /// How the ground holds chunk `c`.
@@ -830,6 +845,19 @@ impl Structure {
     /// Per joint, whether its site is born with it parted ([`Self::under_cut`]).
     pub(crate) fn born_parted(&self) -> Vec<bool> {
         (0..self.joints.len()).map(|j| self.under_cut(j)).collect()
+    }
+
+    /// Fixture rows: each chunk its own element and component, on the circular fixture geometry.
+    #[cfg(test)]
+    pub(crate) fn fixture(chunks: Vec<Chunk>, joints: Vec<Joint>) -> Self {
+        let own: Vec<usize> = (0..chunks.len()).collect();
+        Self::new(
+            chunks,
+            own.clone(),
+            own,
+            joints,
+            bondsolve::Geometry::CircularFixture,
+        )
     }
 
     /// The same rows where the soil holds whole the chunks `buried` marks ([`Ground::burying`]).
@@ -2911,14 +2939,7 @@ mod tests {
             normal: Vec3::Y,
             bond: Bond::Bonded(material.seam),
         });
-        // Each fixture chunk is its own part.
-        let part_of = (0..chunks.len()).collect();
-        Structure::new(
-            chunks,
-            part_of,
-            joints,
-            bondsolve::Geometry::CircularFixture,
-        )
+        Structure::fixture(chunks, joints)
     }
 
     /// ASSUMED characterization: a three-chunk slab with one weaker opening seam, each seam pulled
@@ -3351,14 +3372,7 @@ mod tests {
                 }
             }
         }
-        // Each fixture chunk is its own part.
-        let part_of = (0..chunks.len()).collect();
-        Structure::new(
-            chunks,
-            part_of,
-            joints,
-            bondsolve::Geometry::CircularFixture,
-        )
+        Structure::fixture(chunks, joints)
     }
 
     fn brick() -> Material {
@@ -4208,9 +4222,12 @@ mod tests {
                     }
                 })
                 .collect();
+            // Fixture: the slab is one component, seams joining its elements.
+            let elements = part_of.iter().max().map_or(0, |&e| e + 1);
             let structure = Structure::new(
                 chunks,
                 part_of,
+                vec![0; elements],
                 joints.to_vec(),
                 bondsolve::Geometry::CircularFixture,
             );
