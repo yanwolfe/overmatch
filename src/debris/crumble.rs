@@ -459,7 +459,7 @@ fn meets(
 fn crumble_landings(
     mut contacts: Contacts,
     mut groups: Query<Moving>,
-    clock: Option<Res<ShotClock>>,
+    clock: Res<ShotClock>,
     stages: Option<Res<Stages>>,
     mut commands: Commands,
 ) {
@@ -478,8 +478,7 @@ fn crumble_landings(
                 * contacts.length_unit.0
         })
     });
-    // An authority without a shot clock (a test fixture's bare sim) is at tick zero.
-    let tick = clock.as_deref().map_or(0, |clock| clock.0.raw());
+    let tick = clock.0.raw();
     let landings: std::collections::BTreeMap<_, _> = landings
         .into_iter()
         .map(|(entity, landing)| {

@@ -47,6 +47,7 @@ fn composed_at(
         crate::ballistics::mount_march_probe,
     ))
     .init_asset::<Mesh>()
+    .init_resource::<crate::ShotClock>()
     .insert_resource(Gravity::ZERO)
     .insert_resource(TimeUpdateStrategy::ManualDuration(
         crate::sim_tick::SIM_STEP.timestep,

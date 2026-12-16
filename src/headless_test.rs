@@ -134,14 +134,15 @@ fn headless_app_on(world: Option<crate::terrain_grid::HeightGrid>) -> App {
             app.insert_resource(crate::terrain_grid::ForceFlatWorld);
         }
     }
-    // Physics + the SP spawn scenario are composition-root choices (see lib.rs SimPlugin note);
-    // this exercises the single-player-shaped boot, headless. Without render easing: the scenario's
-    // tanks still carry their easing components, which no system reads here, so every reader sees
-    // the fixed-step pose the gates are stated in.
+    // Physics, the SP spawn scenario and the SP shot clock are composition-root choices (see
+    // lib.rs SimPlugin note); this exercises the single-player-shaped boot, headless. Without
+    // render easing: the scenario's tanks still carry their easing components, which no system
+    // reads here, so every reader sees the fixed-step pose the gates are stated in.
     app.add_plugins((
         crate::offline_physics().disable::<avian3d::prelude::PhysicsInterpolationPlugin>(),
         SimPlugin,
         crate::tank::sp_spawn_plugin,
+        crate::damage_cam::delivery::offline_clock,
     ))
     .add_observer(assert_tank_state_at_add)
     .add_observer(assert_range_table_at_add);

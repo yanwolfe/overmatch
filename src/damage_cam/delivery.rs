@@ -336,23 +336,22 @@ pub(crate) fn expire_explanations(time: Res<Time<Virtual>>, mut store: ResMut<Sh
     store.expire(time.elapsed_secs_f64());
 }
 
-/// Single-player: the shot clock, and every record explained to the player, without a network hop.
-///
-/// The clock copies [`WeaponClock`]'s [`crate::sim_tick::SimTick`] before gameplay, as network
-/// compositions publish theirs, so every round the player's tank and its opponents fire carries a [`ShotId`].
-/// Each tank the scenario spawns carries its combatant identity from spawn.
+/// Single-player: the shot clock ([`offline_clock`]), and every record explained to the player,
+/// without a network hop. Each tank the scenario spawns carries its combatant identity from spawn.
 pub(crate) fn offline_plugin(app: &mut App) {
-    app.init_resource::<ShotClock>()
-        .init_resource::<ShotExplanations>()
+    offline_clock(app);
+    app.init_resource::<ShotExplanations>()
         .add_message::<RecordedShot>()
-        .add_systems(
-            FixedUpdate,
-            (
-                publish_offline_shot_clock.before(GameplaySet),
-                deliver_offline.after(GameplaySet),
-            ),
-        )
+        .add_systems(FixedUpdate, deliver_offline.after(GameplaySet))
         .add_systems(Update, expire_explanations);
+}
+
+/// The shot clock of a composition with no network timeline: [`WeaponClock`]'s
+/// [`crate::sim_tick::SimTick`], copied before gameplay as network compositions publish theirs, so
+/// every round fired carries a [`ShotId`].
+pub(crate) fn offline_clock(app: &mut App) {
+    app.init_resource::<ShotClock>()
+        .add_systems(FixedUpdate, publish_offline_shot_clock.before(GameplaySet));
 }
 
 fn publish_offline_shot_clock(weapon: Res<WeaponClock>, mut shot: ResMut<ShotClock>) {
