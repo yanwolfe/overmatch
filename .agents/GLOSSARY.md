@@ -215,11 +215,11 @@ A solver collider per side (code: `BumpStop`) on the belt's outer face past the 
 _Avoid_: bump stop as a suspension spring; it is the hard limit past the travel
 
 **Run face**:
-A solver collider per side (code: `RunFace`) of the droop belt's outer face, that meets only loose pieces (`Layer::Debris`), as Avian's own contact. A free piece meets rows that start from the link's lift, each station's rows sharing one impulse clamp, the station's law. A pinned piece or fixed matter meets none: the sampled support, the outer-face stop and the side slices meet it, as they meet standing construction.
+A solver collider per side (code: `RunFace`) of the droop belt's outer face, the belt's channel for a free loose piece (`track::contact::run_face`).
 _Avoid_: soft run, belt segment, conveyor, track collider
 
 **Pinned piece**:
-A loose piece a station bears on whose rests return the load, by one statics test each step (equal springs at the points the narrow phase reports on its pairs with its supports, its momentum counted as a load). It is still for the step, every axis locked (`LockedAxes`), moving at its supports' velocity: ground to the sampled support and standing matter to the stop and the side slices, one solver rank (`Dominance`) above free bodies, its load delivered to the dynamic bodies at its chain's end (`track::contact::pin`). Any other piece is free.
+A loose piece a station bears on whose rests return its load in a step, by one statics test: ground to the belt for that step (`track::contact::pin`). Any other loose piece is free.
 _Avoid_: carried, stuck, frozen
 
 **Belt element**:

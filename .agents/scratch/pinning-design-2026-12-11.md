@@ -46,8 +46,11 @@ flat piece that cannot leave under the run's force for as long as the run stands
   `Dominance` one rank above free bodies and tanks, so their rows on it take the softness of rows on
   ground (READ `contact/mod.rs:158, 182`).
 - *It passes the load on.* The sampled support reads its top as any solid's. The hull takes the
-  station's force; the chain end its opposite: nothing on terrain, `Ask` on standing construction,
-  `Push` on a hull.
+  station's force. Each chain end takes what the rests on it returned, which carries the whole
+  load (the stations', the weight, the momentum and the reactions passed down): nothing on
+  terrain, a `Push` on a hull, an `Ask` on standing construction, made by the piece at its rest
+  with the motion the pin holds it at. What standing matter does not return goes back along the
+  chain to the stations whose load reached it, in shares of the pressed rests' normal forces.
 - *Its velocity is its supports'.* That is the test's result, not a rule: the reactions returned
   its momentum, so the pin writes `v_s`. A piece whose momentum the rests cannot return in the step
   is free and keeps moving: 827 kg at 1 m/s holds 827 N·s where a full station and its weight
@@ -66,15 +69,17 @@ result in a resource cleared each step.
 `solver_body/plugin.rs:130`). The support law for stations over pieces is evaluated there.
 
 **The run's face.** One collider per side, cut at the droop outline, Avian's own contact. Against
-a free piece its row starts from the belt's face under its station, and its impulse is clamped at
-that station's law: `reaction_bound`'s impulse clamp, one `Bounds::group` a station, no work
-budget (READ ATTACK, the fork's ledger). A clamped row still answers. A station's law is the
-sampled support's own spring and damper over that station's length (72 kN/m, READ LAND), at the
-row's overlap; a face point belongs to the station whose span holds it. One row gives a piece its
-overlap speed and no more, 7.26/s × overlap: 1.25 m/s over the 0.1726 m travel, at any mass
-(DERIVED). A pinned piece or fixed matter meets no row of the run: the support's spring, the stop
-and the side slices meet it, as they meet standing construction (`run-face-immovable-2026-12-11.md`,
-approved by the owner 2026-12-12).
+a free piece its row starts from the belt's face under its station, and the rows pressing along a
+sprung station share one impulse clamp: `reaction_bound`'s, one `Bounds::group` a station, no
+work budget (READ ATTACK, the fork's ledger). The clamp is the support law's load on the free
+pieces' patches under that station, read once at the pin, so one law answers a station whether
+the piece under it is pinned or free. A row counts by its normal's share along the station's
+outward normal; a row across the link and a row at a hull-fixed face are the shoe's rigid steel.
+A clamped row still answers. A face point belongs to the station whose span holds it. One row
+gives a piece its overlap speed and no more, 7.26/s × overlap: 1.25 m/s over the 0.1726 m travel,
+at any mass (DERIVED). A pinned piece or fixed matter meets no row of the run: the support's
+spring, the stop and the side slices meet it (`run-face-immovable-2026-12-11.md`, approved by the
+owner 2026-12-12).
 
 ## 2. Audit B's attacks
 
@@ -122,7 +127,8 @@ approved by the owner 2026-12-12).
 ## 4. The standing ban, item by item
 
 - *No contact stops answering.* Every pair is generated and solved. A pinned piece answers tanks
-  and free pieces as ground does; its rests answer its weight; a clamped face row still answers.
+  and free pieces as ground does; its rests return its load, its weight and momentum among it, to
+  its chain's ends; a clamped face row still answers.
   The role follows the test, each step. The cost is the anvil.
 - *No phasing.* A pinned piece is solid to everything; a free one meets the face.
 - *No tuned number, size or count limit; no admission by type or mass.* Ranks 0 and 1 are an
@@ -236,17 +242,18 @@ struck board. *Absurd:* a tank held by a plank; the board sliding out from under
 - **Thaw.** EXP's peak, 1,498 to 1,553 candidates, is the step a frozen heap turns dynamic and 112
   to 137 proxies move (MEASURED). Pinning changes a rank, not a body's kind or tree: releasing any
   number of pieces moves no proxy, so the spike does not recur. The freeze's own thaw stays.
-- **Ownership.** Each tank's verdicts compute from its stations and the step's immutable poses and
-  points. Tanks sharing a chain piece form one group: its wrench sums their loads. Ranks,
-  velocities, clamps and deliveries commit at the boundary in entity order.
+- **Ownership.** Each tank's stations are read on its own, and each group of pieces one chain
+  links is judged on its own, from the step's immutable poses and points, in parallel. Tanks
+  sharing a chain piece meet in its group: its wrench sums their loads. Ranks, velocities, clamps
+  and deliveries commit at the boundary in entity order.
 
 ## Decision
 
 Pin by one test and hold by rank. A piece under a station is pinned when equal springs at its
 reported rest points return its stations' load, its weight and its momentum inside their cones.
-Pinned, it is a dynamic body one `Dominance` rank up, read by the sampled support as ground, its
-load delivered to the chain end. Build slice 1 whole, pieces on pieces included, and try to break
-it in order: the parked piece, the chunk on end, the heap probe.
+Pinned, it is a dynamic body one `Dominance` rank up, read by the sampled support as ground, what
+its rests return delivered to its chain's ends. Build slice 1 whole, pieces on pieces included, and
+try to break it in order: the parked piece, the chunk on end, the heap probe.
 
 ## Changes from the attack
 

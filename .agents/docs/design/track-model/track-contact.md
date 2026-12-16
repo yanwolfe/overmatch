@@ -11,7 +11,7 @@ Numbers are MEASURED on 2026-11-08 unless labelled DERIVED or dated otherwise.
 |---|---|---|---|
 | ground, standing construction, map blocks, another hull | sampled support | no | `track::contact::forces` |
 | a wall or a step past the belt's travel | outer-face stop and side plates | yes, with finite-inertia surface coordinates | `track::contact::bump_stop`, `track::contact::stop_contacts` |
-| loose pieces | pinned or fixed: as standing construction, the sampled support, the stop and the side slices; free: one run face per side on `Layer::TrackBelt`, and the stop | the stop and slices on a pinned or fixed piece; the run on a free one, each station's rows clamped at its law | `track::contact::pin`, `track::contact::run_face` |
+| loose pieces | pinned or fixed: the sampled support, the stop and the side slices; free: one run face per side on `Layer::TrackBelt`, and the stop | the stop and slices on a pinned or fixed piece; the run on a free one, each station's rows clamped at the support's load on the free pieces there | `track::contact::pin`, `track::contact::run_face` |
 
 **The pass.** The sampled support is read and its forces set inside each physics step, at three
 instants `track::contact` owns: Read, between the broad and narrow phases; Settle, in the solver
@@ -63,13 +63,13 @@ below. With cached friction cleared each substep its brake slid in three of eigh
 on the apex's two manifold points, the fixture's box, four points, travelled up to 52 mm, and a
 sphere, one point, held (MEASURED 2026-12-05).
 
-**Parked-slab observation (MEASURED 2026-11-20).** Run the ignored
-`headless_test::track_scorecard::parked_solver_slab_creep` test with `--ignored --nocapture`.
-The shipped tank stands awake on a static
-`Debris` slab, with no sampled support, at 64 Hz. These are observations of the suspension and
-contact composition, not regression targets. Mean speed is along the slope; travel is the hull
-origin's displacement over 191 tick intervals (2.984375 s), sampled from 1.015625 to 4 s.
-The baseline is `1c9ca756`; the finite constrained response includes friction before integration.
+**Parked-slab observation (MEASURED 2026-11-20).** The shipped tank stood awake on a static
+`Debris` slab, carried by the soft run alone (below, "What was rejected"), at 64 Hz. Its scorecard
+test went with the soft run: such a slab is now fixed matter, which the sampled support carries.
+These were observations of the suspension and contact composition, not regression targets. Mean
+speed is along the slope; travel is the hull origin's displacement over 191 tick intervals
+(2.984375 s), sampled from 1.015625 to 4 s. The baseline is `1c9ca756`; the finite constrained
+response includes friction before integration.
 
 | substeps | slope | before round 1 mean m/s / origin mm | round 1 mean m/s / origin mm | capped row mean m/s / origin mm |
 |---|---|---|---|---|
@@ -168,27 +168,6 @@ this row (edit): the stated acceleration lower bound is -0.58139 m/s², observed
 and window travel are zero, and the assertion additionally requires positive travel.
 The other scorecard law lines pass. The existing slope expectation is unchanged.
 
-Pinning superseded the soft run on 2026-12-11 (ADR-0041's amendment; the design is
-`.agents/scratch/pinning-design-2026-12-11.md`): the compliant contact below is deleted, and what
-follows records the law it replaced and its measurements.
-
-**The soft run.** Per side, one convex collider: the rest belt's outer outline across the shoe's
-measured faces, on `Layer::TrackBelt`, which meets only `Layer::Debris`. It is read as links of the
-belt's pitch, each carrying `k' × link` and `c' × link` at the deepest overlap any contact gives it,
-shared among the contacts on it by depth. A contact's shares are its stiffness and damping; its
-deepest points that bear split them evenly, and a rest length places its force at the step's start
-(`ContactCompliance::rest`), so force, stiffness and damping each add up to the links' own however a
-piece splits. A piece's contact is read on the one face of the run its normal picks. On a rim face
-its points are projected onto the face's outline edge, and its overlap runs along it, linear between
-them; a contact on a lateral cap carries one link's law along its normal, outside the links' budget
-(the cap law, below). Each contact is compliant: Avian's stock contact solves its relaxing pass
-rigidly along the normal, so a body cannot rest on it at a load-proportional deflection (DERIVED
-from `ContactNormalPart::solve_impulse`). The vendored patch adds an absolute per-point law
-(its draft, `upstream/avian-compliant-contact.md`, went with it: git holds it), with a signed
-rest length, under which a point whose spring is free at the narrow phase bears nothing all step,
-and `soft_run` is its one writer: it keeps every point, so a contact's law is a function of the
-contact as the narrow phase left it. Nothing freezes a loaded piece.
-
 **Rest.** A tank at rest sleeps with its pile through Avian's island sleep, whatever carries it.
 The sampled support goes through the non-waking force call, so no force resets the rest timer,
 and Read skips a sleeping tank: its contacts keep the last pass's points. Construction under it
@@ -198,9 +177,10 @@ acceleration below `SleepThreshold`'s 0.15 m/s over `TimeToSleep`'s 0.5 s, 0.3 m
 would sleep before reaching the threshold. Each pass judges at Settle what motion cannot show,
 the drivetrain adds its own verdict (`track::contact::BeltHold`), and Close zeroes the timer of a
 tank either finds not at rest (`track::contact`): drive demand, a belt its brake does not hold, a
-brake meeting a stop beyond its capacity, every gripping patch at or past its budget, or a
-sampled support whose body is not static, or standing matter that returned less than it was
-asked, since matter that gives holds nothing at rest. A tank creeping past its grip limit keeps
+brake meeting a stop beyond its capacity, every gripping patch at or past its budget, a sampled
+support that can move (a body not static, save a pinned piece whose chain ends on fixed matter or
+standing construction alone, `pin::Pin::rests`), or standing matter that returned less than it
+was asked, since matter that gives holds nothing at rest. A tank creeping past its grip limit keeps
 creeping:
 `contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistance` judges the
 slope limits under production rest, mud at 17.0° against its 15.5° limit among them. A tank
@@ -215,8 +195,10 @@ brake is staged and commits once after the physics substeps, even after a late i
 (`track::sim::commit_drivetrains`), so a repaired engine spools up under the resting hull; any
 other step is discarded and wakes the tank, whose pass runs that step from the same state. A tank
 whose island another body's wake reaches inside a step is read late, at Settle, and has its pass
-in that step too: a drivetrain runs one substep sequence per tick. Drive demand (a pedal, a steer, or a belt
-still coasting) wakes the tank before any trial: under a pedal the lever holds a belt only against
+in that step too: a drivetrain runs one substep sequence per tick. Its stations' load on a loose
+piece is none the pin read, so its patches there are set aside for that step
+(`track::contact::pin`). Drive demand (a pedal, a steer, or a belt still coasting) wakes the tank
+before any trial: under a pedal the lever holds a belt only against
 rollback, a sign test on contact jitter that frozen loads cannot answer, and an awake twin's belts
 crept from the first tick of full throttle (MEASURED once), so its full pass moves it within its
 tick. An emptied engine may wake the tank: its clutch springs in and the crank can slide the
@@ -226,77 +208,15 @@ support that goes, is disabled, turns sensor or changes wakes it as it wakes a s
 (`track::contact::Rest::support_changed`). A round's impulse and the tank's own shot wake it through the
 waking impulse; a moving body or a falling piece wakes it through the island wake.
 
-**One law.** `k'` and `c'` per metre of belt are the spring channel's calibration
-(`forces::SupportLaw`, from `ForceParams`). A shoe is a rigid plate: a piece under part of its
-width still loads the running gear through the whole link, so a link takes `k' × link` whatever
-its coverage. Coverage moves where the force acts, so the roll moment follows the contact's
-position.
+**One law.** The sampled support's law answers a station whether the loose piece under it is
+pinned or free: pinned, the support bears on it as on ground; free, the run's rows pressing along
+that station share one clamp, the support's load on the free pieces' patches there, read once at
+the pin (`run_face::bound`). Coverage enters both through the support's column quadrature.
 
 Known differences between the channels, none tuned:
 
-- **The datum**, a limit (#354). The sampled support reads no collider a run meets
-  (`rubble::RubbleQuery::supports`), so the ground under a loose piece keeps its support at the
-  sampled datum, the droop envelope, where the tank's weight holds it at its rest pose. The run's
-  datum is the rest outer face, so a piece's force adds to the ground's under the same belt, both
-  springs acting: a hull on a broad loose slab `h` high rises about `h/2` where the same slab fixed
-  lifts it `h`, at twice the link's stiffness, and a tank carried on pieces alone rides one free
-  travel lower against them than on ground (DERIVED: the same `k'` from a datum one free travel
-  higher). The law that removes it derives both channels from one suspension displacement and one
-  load budget per link; the collision margin below is one build of it. The drawn belt follows the
-  drawn pieces (`track::view`). The datum at the droop envelope, past the ground's own intrusion at
-  each link, measured worse (MEASURED 2026-11-14): the stop's lift share fell to 0.21–0.25, but the
-  straight drive's heave peak rose from 14.9 to 24.1 m/s², the hull's rise from 0.15–0.18 to
-  0.26–0.39 m, creep crossings fell from 5/12 to 2/12, and a tank asleep on pieces no longer woke on
-  drive demand. Its rise is about one free travel (0.173 m), the datum working; its law, a secant
-  stiffness, explains at most 8 % less damping (DERIVED, below); its heave and creep changes were
-  never isolated from the moved geometry and the higher ride; and the lost wake was a rest
-  judgement, the tank sleeping while its pitch settled. The collision margin: the run kept at the
-  rest face with a margin of the travel's reach, each link's rest length a dead band of the ground's
-  own intrusion there, so a piece carries only its excess past the ground (the whole link where no
-  ground reaches) and the hull rises `h` on the loose slab as on the fixed one. It moves the ride
-  height on heaps, so it goes to the owner as a proposal first; it would round the reach beside the
-  shoe's edge, where the margin is a sphere's.
-- **Partial coverage.** Over ground the sampled support is a column quadrature, so a curb under one
-  edge takes that column's share. A loose piece under part of the width carries the rigid plate
-  whole: its link takes its whole law. Width enters only the sampled channel's ground.
-- **No engagement ramp** in the compliant contact; the spring channel ramps over
-  `suspension.engage`.
-- **Friction on pieces** is Avian's Coulomb at the pair's μ, not a belt element's strain, and no
-  rolling resistance acts on a piece.
-- **One face per piece.** A convex pair gets one contact with one normal (DERIVED from parry 0.31.1:
-  `contact_manifold_pfm_pfm` clips the faces `ConvexPolyhedron::local_support_feature` picks, the
-  ones whose normals best match the contact's, then adds its GJK witness point). Avian exposes each
-  point midway between the two shapes' witnesses (`contact_manifolds`, avian 0.8.0), so an exposed
-  point need not lie on the run's face: a run witness at (z, y) = (3, 3), outward normal (0.6, 0.8)
-  and 0.1 m of overlap expose (2.97, 2.96), inside the outline. The reader selects one face from the
-  normal and projects every exposed point onto it, so a piece bearing across a corner of the outline
-  loads that face alone; the belt past the corner takes nothing from it that step. An exact tie
-  between two edges goes by the outline's shape, never its numbering (`SoftRun::facing`). Parry may
-  take the other edge; each point's foot on the reader's then lies within half the point's overlap
-  of the corner the two share, where that corner turns at most a right angle (DERIVED: the point
-  sits half its overlap inside the run, along a normal bisecting the two edges').
-- **The cap law** is a `StandIn`, and a limit (#354). A contact on a lateral cap carries one link's
-  `k'` and `c'` along its normal, split over its points in overlap however many parry gives it,
-  outside the links' budget, so a piece against the shoe's side takes no support from the rim's
-  links. Across a flip, where parry's two depths are equal, it continues the rim's law only for a
-  piece alone on its links: one bearing at one point within one link carries the same force on
-  either face, and one reaching `n` links at a common depth carries `1/n` of its rim force on the
-  cap (DERIVED). A piece sharing a link jumps: two pieces `d` deep, each at one point on one link,
-  carry `K·d/2` each on the rim; move one to the cap and it carries `K·d` outside the budget while
-  the other takes the link's whole `K·d` (DERIVED, `K = k' × link`). It is compensation: radial
-  suspension stiffness stands in for lateral compliance, and a slab against the cap split into
-  coplanar pieces brings one link-sized spring per piece (DERIVED). The law that removes it takes
-  lateral contact from the shoe's material and deflected boundary and radial support from the
-  suspension's compression alone, with no cap spring. The truth beside a shoe is steel, and the stop
-  gives it above the compression wrap, sharing the run's lateral faces and meeting every layer
-  (`bump_stop`): the stop is the lateral limit. Two cases meet a cap: a pivot sweeping the shoe's
-  side into pieces, and a piece under the shoe's edge whose least overlap is sideways, an artefact
-  of one normal per convex pair whose truth is the radial law, which no cap law gives. A rigid cap
-  would eject by their lateral overlap the pieces the soft run leaves inside the solid; the nearest
-  measurement is the belt segments' side plates below, the pivot's reversals in their table
-  (related, not the same, since a piece there sat in two colliders at once). An inert cap would hand those pieces to the rigid
-  stop. A cap's face, an N-gon, is clipped whole
-  (`vendor/parry3d-0.31.1-overmatch/OVERMATCH_PATCH.md`); a cap's contact is not measured.
+- **Friction on a free piece** is Avian's Coulomb at the pair's μ, not a belt element's strain,
+  and no rolling resistance acts on it.
 - **The stop's side slices against standing matter**, a limit with two owners. A slice is a rigid
   collider one shoe thickness wide that reaches down to the rest belt's outer face. It bears only a
   contact leaving through its exposed face (`stop_contacts::Bearing`): its inner face is inside the
@@ -342,31 +262,14 @@ Known differences between the channels, none tuned:
     and a solid's face wholly past it drops out of the clipped envelope
     (`world_contact::convex::clip_faces`) rather than saturate: a slice bears that matter at any
     depth, and other matter deeper in the belt than the reach.
-- **The law within a step.** A contact's shares and the points that bear are read once, at the
-  narrow phase, so its stiffness is exact for a common compression of its links, not for one piece
-  retreating alone. The points split the force by `overlap + rest`, so the centre of pressure and
-  the rotational stiffness are those of the at most four points Avian keeps per manifold, and its
-  midpoint point sits
-  half the overlap inside the run, so a foot near a corner can land one link over.
-- **The secant it replaced** was a damping error, not a feel defect: within a step a secant `k_sec`
-  in place of the tangent `K` acts as a damper of `(k_sec − K)·dt/2`, about `0.084·(k_sec/K − 1)` of
-  the link's damping for the shipped law (DERIVED: `c'/k' = 2ζ/ω = 0.093 s` unless the travel is
-  chain-clamped, at 64 Hz), +4 % for a piece `d` and `3d` deep across one link. On the house
-  heap (a pull and a pivot from rest on it, a crossing at full pedal and one at 0.3), 48 starts per
-  case, a start's force-weighted `k_sec/K` read 1.04 to 1.12 at the cases' medians and 1.01 to 1.32
-  over all starts: +0.3 to +1.0 % damping at the medians (MEASURED 2026-11-15).
-- **Restitution** above zero would take a rigid impulse on a compliant point
-  (`ContactConstraint::apply_restitution`); pieces and runs set none, and Avian's default is zero.
 
 ## The boundary, one rule
 
-Pinning replaced the layer rule on 2026-12-11, and the faces' assignment followed on 2026-12-12
-(ADR-0041's amendments): each step's pin decides a loose piece's channel. `Layer::Debris` (a
-construction's fallen pieces and debris stress fragments, at any mass) meets the run, the stop and
-the side slices. Pinned or fixed, it meets the sampled support, the stop and the slices, as
-standing construction does; free, the run and the stop (`run_face::assign`).
-Every other solid stays in the sampled support. The dynamic bodies left there are the hulls and a
-launched turret, which stays on `Layer::Vehicle`. The explicit spring is stable for a body while
+Each step's pin gives a loose piece its channel, as the table above says (ADR-0041's
+amendments): a dynamic body on `Layer::Debris` that no suspension carries (`pin::Loose`; a
+construction's fallen pieces and debris stress fragments, at any mass). Every other solid stays
+in the sampled support. The dynamic bodies left there are the hulls and a launched turret, which
+stays on `Layer::Vehicle`. The explicit spring is stable for a body while
 `dt² k / m + 2 dt c / m` stays under 4. DERIVED: about 0.2 for the shipped belt law on a 50 t body
 at 64 Hz, so the bound holds down to about 2.5 t.
 
@@ -395,6 +298,18 @@ lateral pressure through a cubic profile.
   loose heap it moved 39 / 49 pieces against the belt segments' 17 / 18. Local ram, first 4 s after
   impact: belt stage 2.8 to 4.4 ms against 1.1, and up to 64 ticks more than two late against
   none. It was also the larger code: its removal is −1548 +184 lines.
+- **The soft run** (2026-11-14 to 2026-12-11, superseded by pinning). One convex collider per
+  side of the rest belt's outer face, read as links of the belt's pitch, each carrying `k' × link`
+  and `c' × link` as a compliant contact (a patch to the vendored Avian), shared among the pieces
+  on it by depth. Its datum was the rest outer face, so a piece's force added to the ground's
+  under the same belt: a hull on a broad loose slab `h` high rose about `h/2` where the same slab
+  fixed lifted it `h` (DERIVED). A piece under part of a shoe loaded the whole link, the contact
+  had no engagement ramp, a contact on a lateral cap carried one link's law outside the links'
+  budget (a `StandIn`), and a contact's law was read once at the narrow phase. Moving its datum to
+  the droop envelope measured worse: the straight drive's heave peak rose from 14.9 to 24.1 m/s²
+  and the hull's rise from 0.15–0.18 to 0.26–0.39 m (MEASURED 2026-11-14). Pinning removes each
+  difference: a pinned piece is the sampled support's, and a free one meets rows from the belt's
+  face at its station, clamped at the support's own load on it.
 - **Belt segments, with side plates meeting pieces.** 0.3 m sprung slabs over the wheels' travel,
   their outer faces on the droop envelope, the sampled support shadowing the ground beside a piece
   across the whole shoe. On the house heap they shook pieces back and forth under the belt and

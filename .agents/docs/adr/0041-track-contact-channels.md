@@ -13,19 +13,27 @@ run's datum is the rest outer face, so a tank carried on pieces alone rides lowe
 
 Amended 2026-12-11 for pinning (#354; the design is `.agents/scratch/pinning-design-2026-12-11.md`,
 its first build and measurements `.agents/scratch/pinning-slice-1-2026-12-11.md`). A loose piece a
-station bears on is judged each step by one statics test: pinned where its rests return the load,
-it is ground to the sampled support, one solver rank above free bodies, its load delivered to the
-dynamic bodies at its chain's end; free, it is an ordinary body the run's face meets, each
-station's rows sharing one impulse clamp. The compliant contact and its fork patch are deleted.
-This supersedes the 2026-11-14 amendment's last sentence (the run's datum), the bullet *Loose
-pieces take one soft run per side*, *The boundary is the layer a collider was built on*, the
-second sentence of *One support law*, and the consequence *pieces leave the spring channel*.
+station bears on is judged each step by one statics test: pinned where its rests return its load,
+it is ground to the sampled support, one solver rank above free bodies, and what its rests return
+goes to its chain's ends, a force on a dynamic body and an ask of standing construction; free, it
+is an ordinary body the run's face meets, each station's rows sharing one impulse clamp, the
+support law's load on the free pieces there. The compliant contact and its fork patch are
+deleted. This supersedes the 2026-11-14 amendment's last sentence (the run's datum), the bullet
+*Loose pieces take one soft run per side*, *The boundary is the layer a collider was built on*,
+the second sentence of *One support law*, the consequence *pieces leave the spring channel* and
+the consequence on the partial-coverage and datum differences, which went with the soft run: a
+pinned piece is the sampled support's, and a free one meets rows from the belt's face, clamped at
+the support's own load on it. It also supersedes the rejection, in *Why*, of a custom piece
+reaction law. The pin is one, but not the clamped explicit impulse measured there, which returned
+0.012 to 0.58 of a loaded piece's reaction and moved the pieces it held. A piece is pinned only
+where its rests return its whole load, and it is then still for the step, locked at its supports'
+velocity; a free piece keeps the solver's own reaction.
 
 Amended 2026-12-12 by the owner (#354; the design is
 `.agents/scratch/run-face-immovable-2026-12-11.md`): a pinned piece, or fixed matter on a loose
-piece's layer, meets the track as standing construction does, through the sampled support, the stop
-and the side slices, and the run's face stands aside from it; a side slice stands aside from a free
-piece, which the run's face meets. A face stands aside only where another answers the same contact.
+piece's layer, meets the track through the sampled support, the stop and the side slices, and the
+run's face stands aside from it; a side slice stands aside from a free piece, which the run's face
+meets. A face stands aside only where another answers the same contact.
 This supersedes the 2026-11-14 amendment's clause that no side plate meets loose pieces.
 
 ## Decision
