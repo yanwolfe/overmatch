@@ -110,8 +110,11 @@ struct Tick {
     spring_n: [usize; 2],
     spring_saturated: usize,
     spring_up: f32,
-    /// The part of `spring_up` from solids (standing construction), not the terrain field.
-    spring_solid_up: f32,
+    /// The parts of `spring_up` from solids, not the terrain field: from solids that are no
+    /// piece (standing construction), and from pieces the support holds as ground (pinned, or
+    /// frozen).
+    spring_structure_up: f32,
+    spring_piece_up: f32,
     /// The part of `solver_up` from bodies that are no loose piece (standing construction).
     structure_up: [f32; 4],
     /// Solver contacts with another body, by the tank collider's role: upward force (N) and
@@ -169,14 +172,21 @@ fn read(
         .expect("a driving tank reports its belt contacts")
         .0;
     let (mut spring_n, mut spring_saturated, mut spring_up) = ([0; 2], 0, 0.0);
-    let mut spring_solid_up = 0.0;
+    let (mut spring_structure_up, mut spring_piece_up) = (0.0, 0.0);
     for (si, side) in contacts.iter().enumerate() {
         for c in side {
             spring_n[si] += 1;
             let up = (c.normal * c.load).y;
             spring_up += up;
-            if c.collider.is_some() {
-                spring_solid_up += up;
+            if let Some(collider) = c.collider {
+                let body = world
+                    .get::<avian3d::prelude::ColliderOf>(collider)
+                    .map_or(collider, |of| of.body);
+                if world.get::<crate::debris::DebrisPiece>(body).is_some() {
+                    spring_piece_up += up;
+                } else {
+                    spring_structure_up += up;
+                }
             }
             stations[station(c.point)] += up;
             if c.load > 0.0 && c.traction.length() >= 0.95 * c.mu * c.load {
@@ -273,7 +283,8 @@ fn read(
         spring_n,
         spring_saturated,
         spring_up,
-        spring_solid_up,
+        spring_structure_up,
+        spring_piece_up,
         structure_up,
         solver_up,
         solver_points,
@@ -346,7 +357,8 @@ fn carried(ticks: &[&Tick], weight: f32, wheels_per_side: usize) -> Value {
     json!({
         "ticks": ticks.len(),
         "share_sampled_support": share(&|t| t.spring_up),
-        "share_sampled_on_solids": share(&|t| t.spring_solid_up),
+        "share_sampled_on_structure": share(&|t| t.spring_structure_up),
+        "share_sampled_on_pieces": share(&|t| t.spring_piece_up),
         "share_on_structure_by_role": (0..4).map(|ri| share(&|t| t.structure_up[ri])).collect::<Vec<_>>(),
         "share_run_faces": share(&|t| t.solver_up[0]),
         "share_bump_stops": share(&|t| t.solver_up[1]),

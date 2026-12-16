@@ -623,14 +623,11 @@ pub(crate) enum Layer {
     Armor,
     /// Server-simulated pieces (`crate::debris`): a construction's fallen chunks and the debris
     /// stress lever's fragments. They collide with `Terrain`, `Vehicle`, each other and the belts'
-    /// run faces (`TrackBelt`) and side faces (`TrackSide`); the belts' support keeps them only
-    /// where the pin holds them (`track::contact::pin`), and a run face or a side face answers
-    /// each as the pin found it (`track::contact::run_face::assign`). A construction piece's
-    /// separate occupied-hull sensors carry `Armor` and ballistic volumes, so the game's
-    /// damage-model walk meets its substance.
+    /// faces (`TrackBelt`, `TrackSide`), which answer each as `track::contact::run_face` says. A
+    /// construction piece's separate occupied-hull sensors carry `Armor` and ballistic volumes, so
+    /// the game's damage-model walk meets its substance.
     Debris,
-    /// Track side faces: physical contacts with bodies, structures and loose pieces, never
-    /// terrain; a loose piece the track can move is the run's (`track::contact::run_face::assign`).
+    /// Track side faces: physical contacts with bodies, structures and loose pieces, never terrain.
     TrackSide,
     /// The belts' run faces (`track::contact::run_face`), meeting only loose pieces (`Debris`).
     TrackBelt,

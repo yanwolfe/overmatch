@@ -76,7 +76,6 @@ OWNERS = [(name, re.compile(pattern)) for name, pattern in [
     ("seam: fracture bound, outside breakage bounded", r" @src/construction/fracture/bound"),
     ("contact reduction (src/avian_ext/contact_reduction.rs)", r" @src/avian_ext/contact_reduction"),
     ("contact match (src/avian_ext/contact_match.rs)", r" @src/avian_ext/contact_match"),
-    ("compliance (src/avian_ext/compliance.rs)", r" @src/avian_ext/compliance"),
     ("surface motion (src/avian_ext/surface_motion.rs)", r" @src/avian_ext/surface_motion"),
     ("avian_ext, other", r" @src/avian_ext/"),
     ("belts: contact transfer and track", r" @src/contact_transfer| @src/track/"),

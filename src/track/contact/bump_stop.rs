@@ -5,12 +5,10 @@
 //! a full-width compression stop per side on [`Layer::Vehicle`], and thin slices at the true shoe
 //! faces on [`Layer::TrackSide`]. The slices extend the stop to the rest belt's outer surface;
 //! their thickness lies entirely inside the shoe width. Only their lateral planes meet bodies;
-//! the contact hook removes their radial contacts. Each side also hangs its run face (`run_face`)
-//! on [`Layer::TrackBelt`]. Loose pieces meet it, the stop and the side plates, and the step's pin
-//! gives a pair to the run or the plate (`run_face::assign`). Every face
-//! carries the belt's surface speed, and the solver's friction impulses return to the transmission
-//! through `stop_contacts`. Replicas use [`spawn_replica_track_colliders`], retaining the queried
-//! stops and side plates.
+//! the contact hook removes their radial contacts. Each side also hangs its run face
+//! (`run_face`). Every face carries the belt's surface speed, and the solver's friction impulses
+//! return to the transmission through `stop_contacts`. Replicas use
+//! [`spawn_replica_track_colliders`], retaining the queried stops and side plates.
 
 use avian3d::prelude::{Collider, CollisionLayers, Friction, LayerMask, SimpleCollider};
 use bevy::prelude::*;
