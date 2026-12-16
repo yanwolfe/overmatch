@@ -17,7 +17,8 @@
 //! cracks whole and bears on as push-only. Connectivity ([`super::loose_groups`]) releases what
 //! lost its support, and the physics engine owns contact between separate bodies. Unchanged loads
 //! within [`LOAD_TOLERANCE`] on unchanged topology cost nothing. [`Kernel`] is the chunk-scale
-//! bonded solve inside one part. The construction design's "Parts decide what stands" owns the
+//! bonded solve across one component's seams, element lines included, under the loads the part
+//! field's attachments hand it. The construction design's "Parts decide what stands" owns the
 //! model.
 
 use bevy::math::{DMat3, DVec3, Vec3};
@@ -56,8 +57,6 @@ const MECHANISM: f64 = 1e-9;
 /// One rigid part of an owner.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Part {
-    /// Its element: the structure's `part_of` for each of its chunks.
-    pub element: usize,
     pub chunks: Vec<usize>,
     /// Centred at its centre of mass; fixed when it holds buried matter.
     pub node: Node,
@@ -153,7 +152,6 @@ impl Graph {
             let r = find(&mut root, c);
             let p = *slot[r].get_or_insert_with(|| {
                 parts.push(Part {
-                    element: structure.part_of[c],
                     chunks: Vec::new(),
                     node: Node {
                         centre: DVec3::ZERO,
@@ -305,9 +303,10 @@ impl Graph {
         self.nodes = nodes;
     }
 
-    /// Per structure chunk: the forces its part's interfaces to other unburied parts hand it in
-    /// `field`, about its centroid. Ground and buried ends are kernel anchors, not loads. `visit`
-    /// sees every edge's joint and carried wrench.
+    /// Per structure chunk: the forces its attachments to other components' unburied chunks hand
+    /// it in `field`, about its centroid. Ground and buried ends are kernel anchors, and a seam is
+    /// an edge of its set's kernel ([`Kernel::sets`]): neither is a load. `visit` sees every
+    /// edge's joint and carried wrench.
     fn interface_loads(
         &self,
         structure: &Structure,
@@ -328,6 +327,9 @@ impl Graph {
             let Side::Chunk(far) = joint.b else {
                 panic!("a part interface has two chunk endpoints");
             };
+            if structure.component(joint.a) == structure.component(far) {
+                continue; // A seam: its set's kernel carries it.
+            }
             for (chunk, sign) in [(joint.a, -1.0), (far, 1.0)] {
                 let force = carried.linear * sign;
                 loads[chunk].add(
@@ -1001,13 +1003,14 @@ impl Signature {
 
 /// The game's environment destruction: gravity-only joint preloads, in N (positive tension), from
 /// the owner's one equilibrium: the gravity column [`Assessment`] solves on its own factor and
-/// contact active set, so a press is never counted again as the preload its own cut reads. That
-/// field is the structure law's last, and the state can run one stage ahead of it (the law commits
-/// one stage per tick): a joint that cracked or opened since reads the field at its current
-/// strength, and matter that left since carries no load inside its part but still loads the
-/// interfaces below it. Until an instance's first law stage commits its design's at-rest verdict,
-/// the field is that verdict's, a stage ahead of the state. Cached until the field or the state's
-/// topology changes.
+/// contact active set, so a press is never counted again as the preload its own cut reads. Its
+/// attachments and anchors read the part field, and each set's seams that set's kernel under them
+/// ([`Kernel::sets`]). That field is the structure law's last, and the state can run one stage
+/// ahead of it (the law commits one stage per tick): a joint that cracked or opened since reads
+/// the field at its current strength, and matter that left since carries no load inside its set
+/// but still loads the attachments below it. Until an instance's first law stage commits its
+/// design's at-rest verdict, the field is that verdict's, a stage ahead of the state. Cached until
+/// the field or the state's topology changes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Gravity {
     cached: Option<((u64, Signature), Vec<f64>)>,
@@ -1027,9 +1030,9 @@ struct PreloadWork {
     reused: usize,
 }
 
-/// One part's gravity preloads on its internal joints, N, solved apart from the others.
+/// One set's gravity preloads on its seams, N, solved apart from the others.
 #[derive(Default)]
-struct PartPreload {
+struct SetPreload {
     normal: Vec<(usize, f64)>,
     /// Its kernel's edge stiffnesses, when it built one.
     assembled: Assembled,
@@ -1062,33 +1065,23 @@ impl Gravity {
                 }
                 normal[j] = carried.linear.dot(edge.normal);
             });
-            // A part's kernel reads its own joints and writes only its internal ones: the parts
-            // solve in parallel, reading the stiffness cache, and their preloads and computed
-            // stiffnesses commit in part order. A part's fallen chunks left with their joints, so
-            // its kernel holds only what stands.
-            let free: Vec<(usize, Vec<usize>)> = (0..graph.parts.len())
-                .filter(|&p| !graph.parts[p].node.fixed)
-                .map(|p| {
-                    let chunks = graph.parts[p].chunks.iter().copied();
-                    (p, chunks.filter(|&c| state.standing(c)).collect::<Vec<_>>())
-                })
-                .filter(|(_, chunks)| !chunks.is_empty())
-                .collect();
-            // Worker-sized batches bound dispatch for tiny parts; results retain part order.
+            // A set's kernel reads its own joints and writes only its seams: the sets solve in
+            // parallel, reading the stiffness cache, and their preloads and computed stiffnesses
+            // commit in set order.
+            let sets = Kernel::sets(structure, state);
+            // Worker-sized batches bound dispatch for tiny sets; results retain set order.
             let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
             let cache = &self.stiffness;
-            let solved = free.par_splat_map(ComputeTaskPool::get(), None, |_, parts| {
-                parts
-                    .iter()
-                    .map(|(p, chunks)| {
-                        let p = *p;
-                        let part = &graph.parts[p];
-                        let mut solved = PartPreload::default();
+            let solved = sets.par_splat_map(ComputeTaskPool::get(), None, |_, sets| {
+                sets.iter()
+                    .map(|chunks| {
+                        let mut solved = SetPreload::default();
                         let loads: Vec<_> = chunks.iter().map(|&c| boundary[c]).collect();
-                        let design = equilibrium.kernels.get(part.element).expect(
-                            "a placed owner's assessment carries its design's kernels: pieces, \
-                             whose assessments start empty, read no preload",
-                        );
+                        let design = (equilibrium.kernels.get(structure.component(chunks[0])))
+                            .expect(
+                                "a placed owner's assessment carries its design's kernels: \
+                                 pieces, whose assessments start empty, read no preload",
+                            );
                         let intact = design.current(structure, state, chunks).then_some(design);
                         #[cfg(test)]
                         {
@@ -1113,9 +1106,10 @@ impl Gravity {
                         let hold = kernel.hold(structure, &loads);
                         for (j, carried) in hold.carried {
                             let joint = &structure.joints[j];
-                            // Interfaces belong to the part field; only internal edges use the kernel.
+                            // An anchor is the part field's; a seam inside the set is the kernel's.
                             if let Side::Chunk(b) = joint.b
-                                && graph.part[joint.a] == graph.part[b]
+                                && !structure.buried(joint.a)
+                                && !structure.buried(b)
                             {
                                 solved.normal.push((
                                     j,
@@ -1130,20 +1124,20 @@ impl Gravity {
                     .collect::<Vec<_>>()
             });
             let mut assembled = Vec::new();
-            for part in solved.into_iter().flatten() {
+            for set in solved.into_iter().flatten() {
                 #[cfg(test)]
                 {
-                    self.work.kernel_visits += part.visits;
-                    if part.built {
+                    self.work.kernel_visits += set.visits;
+                    if set.built {
                         self.work.builds += 1;
                     } else {
                         self.work.reused += 1;
                     }
                 }
-                for (j, preload) in part.normal {
+                for (j, preload) in set.normal {
                     normal[j] = preload;
                 }
-                assembled.push(part.assembled);
+                assembled.push(set.assembled);
             }
             self.stiffness.keep(assembled, structure, state);
             assert!(
@@ -1187,8 +1181,9 @@ pub(crate) struct Assessment {
     /// Every push-only joint sliding at Coulomb friction. It slips until its face lifts or tips,
     /// or its part is released.
     pub(crate) slipping: BTreeMap<usize, Slip>,
-    /// Per element: the chunk-scale kernel of its unburied chunks, factored once per design at
-    /// load and shared by its instances; the event entry for an intact element.
+    /// Per component: the chunk-scale kernel of its unburied chunks, factored once per design at
+    /// load and shared by its instances; the event entry for an intact component. A piece's
+    /// assessment starts with none.
     pub(crate) kernels: std::sync::Arc<Vec<Kernel>>,
     /// Chunks removed since the last hole solve: their neighbours' parts await it.
     removed: Vec<usize>,
@@ -1237,16 +1232,17 @@ impl Assessment {
         assessment.initial_verdict = verdict;
         // A design assessment keeps no cache: every owner's first factorization is cold.
         assessment.stiffness = StiffnessCache::default();
-        let mut elements = vec![Vec::new(); structure.part_of.iter().max().map_or(0, |&e| e + 1)];
+        let count = structure.component_of.iter().max().map_or(0, |&k| k + 1);
+        let mut components = vec![Vec::new(); count];
         for c in 0..structure.chunks.len() {
             if !structure.buried(c) {
-                elements[structure.part_of[c]].push(c);
+                components[structure.component(c)].push(c);
             } // Buried chunks are the soil's: a kernel's anchors.
         }
         // Each design kernel is built once: no cache outlives it.
         let cold = StiffnessCache::default();
         assessment.kernels = std::sync::Arc::new(
-            elements
+            components
                 .iter()
                 .map(|chunks| Kernel::of(structure, &pristine, chunks, &cold).0)
                 .collect(),
@@ -1544,10 +1540,11 @@ impl Assessment {
 
     /// One pass of a landing on `state`'s moving group, under the forces `sources` press into it
     /// (no blow, no spin: a landing's patch is already a force). The standing law's two levels:
-    /// the part graph settles its contacts and judges its interfaces, and each part's own
-    /// [`Kernel`], the design's while the part is intact, judges the joints inside it under what
-    /// its interfaces hand it. Partings cost no fracture work, so what opens at either contact
-    /// stage is committed to `state`; what cracks is returned for the landing's energy to pay.
+    /// the part graph settles its contacts and judges its interfaces, and each set's
+    /// [`Kernel`] ([`Kernel::sets`]), the design's while its component is intact, judges its seams
+    /// under what its attachments hand it. Partings cost no fracture work, so what opens at either
+    /// contact stage is committed to `state`; what cracks is returned for the landing's energy to
+    /// pay.
     pub(crate) fn landing(
         design: &[Kernel],
         structure: &Structure,
@@ -1571,58 +1568,59 @@ impl Assessment {
         let steady = &part_law.answer[..part_law.graph.parts.len()];
         let loads = part_law.chunk_loads(structure, steady, sources);
         let field: &State = state;
-        let parts: Vec<&Part> = part_law
-            .graph
-            .parts
-            .iter()
-            .filter(|part| part.chunks.len() > 1)
+        let sets: Vec<Vec<usize>> = (Kernel::sets(structure, field).into_iter())
+            .filter(|set| set.len() > 1)
             .collect();
-        // A part's kernel reads only its own chunks: the parts solve apart, in worker-sized
-        // batches, and their verdicts commit in part order. A pass builds each part's kernel
+        // A set's kernel reads only its own chunks: the sets solve apart, in worker-sized
+        // batches, and their verdicts commit in set order. A pass builds each set's kernel
         // once: no stiffness cache outlives it.
         let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
         let cold = StiffnessCache::default();
-        let holds = parts.par_splat_map(
+        let holds = sets.par_splat_map(
             ComputeTaskPool::get_or_init(TaskPool::default),
             None,
-            |_, parts| {
-                parts
-                    .iter()
-                    .map(|part| {
+            |_, sets| {
+                sets.iter()
+                    .map(|chunks| {
                         let design = design
-                            .get(part.element)
-                            .expect("a moving group's elements are its design's");
+                            .get(structure.component(chunks[0]))
+                            .expect("a moving group's components are its design's");
                         let changed;
-                        let (kernel, factored) = if design.current(structure, field, &part.chunks) {
+                        let (kernel, factored) = if design.current(structure, field, chunks) {
                             (design, 0)
                         } else {
                             changed = record_factors(recorder.as_ref(), || {
-                                Kernel::of(structure, field, &part.chunks, &cold).0
+                                Kernel::of(structure, field, chunks, &cold).0
                             });
                             (&changed, changed.factor.ops)
                         };
-                        let on_part: Vec<_> = part.chunks.iter().map(|&c| loads[c]).collect();
-                        (factored, kernel.hold(structure, &on_part))
+                        let on_set: Vec<_> = chunks.iter().map(|&c| loads[c]).collect();
+                        (factored, kernel.hold(structure, &on_set))
                     })
                     .collect::<Vec<_>>()
             },
         );
         pass.work = part_law.work;
+        // A seam between two elements is a part interface too: where both levels break it, it
+        // breaks once, by the part law's verdict.
+        let judged: std::collections::BTreeSet<usize> = failures.iter().map(|f| f.joint).collect();
+        let unjudged = |j: &usize| !judged.contains(j);
         for (factored, hold) in holds.into_iter().flatten() {
             pass.work += factored + hold.work;
-            failures.extend(hold.failures);
-            pass.separated.extend(hold.separated);
+            failures.extend(hold.failures.into_iter().filter(|f| unjudged(&f.joint)));
+            pass.separated
+                .extend(hold.separated.into_iter().filter(unjudged));
         }
         pass.failures = failures;
         pass
     }
 
-    /// Holes: each unburied part beside a chunk in `removed` is solved at chunk scale ([`Kernel`],
-    /// factored again for its remaining chunks) for gravity, the presses of `sources` on its
-    /// chunks and the sustained forces its other interfaces hand it, friction included. Its joints
-    /// that cannot hold crack or separate, and it is solved again on what is left until it holds;
-    /// each pass changes a joint for good, so it ends. The part law judges the pieces from the
-    /// next tick.
+    /// Holes: each set beside a chunk in `removed` ([`Kernel::sets`]) is solved at chunk scale
+    /// (its design's [`Kernel`] while its component is intact, else factored for what remains)
+    /// for gravity, the presses of `sources` on its chunks and the sustained forces its
+    /// attachments hand it, friction included. Its joints that cannot hold crack or separate, and
+    /// it is solved again on what is left until it holds; each pass changes a joint for good, so
+    /// it ends. The part law judges the pieces from the next tick.
     fn holes(
         &mut self,
         structure: &Structure,
@@ -1630,45 +1628,63 @@ impl Assessment {
         removed: &[usize],
         sources: &[Load],
     ) -> Vec<Failure> {
+        let sets = Kernel::sets(structure, state);
+        let mut set_of = vec![None; structure.chunks.len()];
+        for (s, set) in sets.iter().enumerate() {
+            for &c in set {
+                set_of[c] = Some(s);
+            }
+        }
         let mut beside = std::collections::BTreeSet::new();
         for &r in removed {
             beside.extend(
                 state.topology.neighbours[r]
                     .iter()
-                    .filter_map(|&(b, _)| self.graph.part[b]),
-            ); // A neighbour outside this owner or fallen has no part.
+                    .filter_map(|&(b, _)| set_of[b]),
+            ); // A neighbour outside this owner, fallen or buried is in no set.
         }
-        // A part holds no buried chunk, so each joint is an edge of one part's kernel at most: the
-        // parts are solved apart, in parallel, reading the owner's chunk-scale stiffness cache,
-        // and their verdicts and computed stiffnesses commit in part order.
+        // Each joint is one set's edge or anchor at most: the sets are solved apart, in parallel,
+        // reading the owner's chunk-scale stiffness cache, and their verdicts and computed
+        // stiffnesses commit in set order.
         let steady = &self.answer[..self.graph.parts.len()];
         let chunk_loads = self.chunk_loads(structure, steady, sources);
-        let parts: Vec<(Vec<usize>, Vec<Wrench>)> = beside
+        let asked: Vec<(&[usize], Vec<Wrench>)> = beside
             .into_iter()
-            .filter(|&p| !self.graph.parts[p].node.fixed) // The soil holds buried matter.
-            .map(|p| {
-                let chunks = self.graph.parts[p].chunks.clone();
-                let loads = chunks.iter().map(|&c| chunk_loads[c]).collect();
-                (chunks, loads)
+            .map(|s| {
+                let chunks = &sets[s][..];
+                (chunks, chunks.iter().map(|&c| chunk_loads[c]).collect())
             })
             .collect();
         let pool = ComputeTaskPool::get_or_init(TaskPool::default);
-        let mut failures = vec![Vec::new(); parts.len()];
-        let mut open: Vec<usize> = (0..parts.len()).collect();
+        let mut failures = vec![Vec::new(); asked.len()];
+        let mut open: Vec<usize> = (0..asked.len()).collect();
         let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
         while !open.is_empty() {
             let (field, cache): (&State, _) = (state, &self.hole_stiffness);
-            let holds = open.par_chunk_map(pool, 1, |_, part| {
-                let (chunks, loads) = &parts[part[0]];
-                let (kernel, assembled) = record_factors(recorder.as_ref(), || {
-                    Kernel::of(structure, field, chunks, cache)
-                });
-                let hold = kernel.hold(structure, loads);
-                (kernel.factor.ops, hold, assembled)
+            let design = &self.kernels;
+            let holds = open.par_chunk_map(pool, 1, |_, set| {
+                let (chunks, loads) = &asked[set[0]];
+                // A piece's assessment holds no design: its sets factor.
+                let intact = (design.get(structure.component(chunks[0])))
+                    .filter(|design| design.current(structure, field, chunks));
+                let (built, assembled);
+                let (kernel, ops) = match intact {
+                    Some(design) => {
+                        assembled = Assembled::default();
+                        (design, 0)
+                    }
+                    None => {
+                        (built, assembled) = record_factors(recorder.as_ref(), || {
+                            Kernel::of(structure, field, chunks, cache)
+                        });
+                        (&built, built.factor.ops)
+                    }
+                };
+                (ops, kernel.hold(structure, loads), assembled)
             });
             let mut still = Vec::new();
             let mut assembled = Vec::new();
-            for (&part, (ops, hold, kernel)) in open.iter().zip(holds) {
+            for (&set, (ops, hold, kernel)) in open.iter().zip(holds) {
                 assembled.push(kernel);
                 self.work += ops + hold.work;
                 if hold.failures.is_empty() {
@@ -1680,8 +1696,8 @@ impl Assessment {
                 for &j in &hold.separated {
                     state.separated[j] = true;
                 }
-                failures[part].extend(hold.failures);
-                still.push(part);
+                failures[set].extend(hold.failures);
+                still.push(set);
             }
             self.hole_stiffness.keep(assembled, structure, state);
             open = still;
@@ -1689,8 +1705,8 @@ impl Assessment {
         failures.concat()
     }
 
-    /// Per structure chunk: the presses of `sources` on it, and the forces its part's interfaces
-    /// hand it in `field` ([`Graph::interface_loads`]), about its centroid.
+    /// Per structure chunk: the presses of `sources` on it, and the forces its attachments hand
+    /// it in `field` ([`Graph::interface_loads`]), about its centroid.
     fn chunk_loads(
         &self,
         structure: &Structure,

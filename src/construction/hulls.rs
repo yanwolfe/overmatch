@@ -158,9 +158,12 @@ mod tests {
                 });
             }
         }
-        let part_of = (0..widths.len()).collect();
+        let own: Vec<usize> = (0..widths.len()).collect();
         let geometry = crate::construction::fracture::bondsolve::Geometry::CircularFixture;
-        (blocks, Structure::new(chunks, part_of, joints, geometry))
+        (
+            blocks,
+            Structure::new(chunks, own.clone(), own, joints, geometry),
+        )
     }
 
     /// The game's environment destruction: the load gate refuses a joint between chunks that lies

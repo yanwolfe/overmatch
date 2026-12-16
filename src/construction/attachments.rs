@@ -687,6 +687,7 @@ mod tests {
                 let structure = Structure::new(
                     vec![chunk],
                     vec![0],
+                    vec![0],
                     joints,
                     crate::construction::fracture::bondsolve::Geometry::CircularFixture,
                 );

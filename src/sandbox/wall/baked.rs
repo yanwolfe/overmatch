@@ -194,7 +194,15 @@ pub(crate) fn wall_cut(
         .collect();
     Ok(Cut {
         // The range's wall stands on its foundation's bottom: nothing lies below grade.
-        structure: Structure::new(chunks, part_of, joints, Geometry::Faces(patches.into())),
+        structure: Structure::new(
+            chunks,
+            part_of,
+            (asset.elements.iter())
+                .map(|element| usize::from(element.component))
+                .collect(),
+            joints,
+            Geometry::Faces(patches.into()),
+        ),
         blocks,
         faces,
         element_of: chunks_of.iter().map(|&c| asset.chunks[c].element).collect(),

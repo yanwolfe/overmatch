@@ -9,15 +9,15 @@
 //! from the solver's step; it and each point's press are forces on the chunk they touch
 //! ([`touches`]). The standing law's two levels ([`Assessment::landing`]) balance those forces by
 //! the group's rigid acceleration and judge every joint: an interface between parts by the part
-//! graph, a joint inside a part by that part's kernel. What opens at no fracture work parts, a
-//! bond past its strength cracks, and the field is solved again on what is left until it holds.
-//! Cracks therefore lie where the force runs. Energy conserves: the cracks absorb their fracture
-//! work ([`Failure::work`]), and all of them together never more than the group's compliance share, against whatever it meets, of
-//! the kinetic energy the landing dissipated, `E = ½ Σ |J_i| v_i` over its blows and closing
-//! speeds (DERIVED, a plastic impact; [`touches`]). Past that, the most overloaded crack first, it
-//! stops at the first the energy left cannot pay. What stays connected over the joints that did
-//! not part is a fragment, and every fragment stays a server body
-//! ([`crate::construction::breakage::PendingSplit`]).
+//! graph, a seam by its component's kernel, across element lines. What opens at no fracture work
+//! parts, a bond past its strength cracks, and the field is solved again on what is left until it
+//! holds. Cracks therefore lie where the force runs. Energy conserves: the cracks absorb their
+//! fracture work ([`Failure::work`]), and all of them together never more than the group's
+//! compliance share, against whatever it meets, of the kinetic energy the landing dissipated,
+//! `E = ½ Σ |J_i| v_i` over its blows and closing speeds (DERIVED, a plastic impact; [`touches`]).
+//! Past that, the most overloaded crack first, it stops at the first the energy left cannot pay.
+//! What stays connected over the joints that did not part is a fragment, and every fragment stays
+//! a server body ([`crate::construction::breakage::PendingSplit`]).
 
 use std::collections::BTreeMap;
 

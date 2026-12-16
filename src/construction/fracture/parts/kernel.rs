@@ -1,26 +1,27 @@
-//! The chunk-scale bonded solve inside one part, in the game's environment destruction model
-//! (game state only).
+//! The chunk-scale bonded solve across one component's seams, in the game's environment
+//! destruction model (game state only).
 //!
-//! [`Kernel`] takes a part's standing chunks as nodes. Its intact bonds are edges at their seam
-//! stiffness; its cracked seams and rests are push-only edges at bulk stiffness that stick
-//! (ASSUMED: once cracks split the part, the part law judges the pieces' sliding with Coulomb
+//! [`Kernel`] takes a set's chunks as nodes: the standing, unburied chunks of one component that
+//! its seams join, element lines included ([`Kernel::sets`]). Its intact bonds are edges at their
+//! seam stiffness; its cracked seams and rests are push-only edges at bulk stiffness that stick
+//! (ASSUMED: cracks split the part law's parts, and that law judges their sliding with Coulomb
 //! friction). Joints to the ground or to buried chunks are its anchors. Joints to chunks outside
 //! its set are no edge: their force is the caller's load. A node set nothing anchors is balanced
 //! by its rigid acceleration and gauged at its first node. A heavily cracked set can be a
 //! mechanism, its stiffness leaving some chunks' motion free within the factor's resolution: the
-//! joints that motion moves part (`Slide`), and the rest is factored again. It is factored once per element
-//! design at load ([`super::Assessment::kernels`]) and again only for a part whose chunks or bonds
-//! changed; [`Kernel::hold`] is its one event entry. The construction design's "Inside a standing
-//! part" owns the model.
+//! joints that motion moves part (`Slide`), and the rest is factored again. It is factored once
+//! per component design at load ([`super::Assessment::kernels`]) and again only for a set whose
+//! chunks or bonds changed; [`Kernel::hold`] is its one event entry. The construction design's
+//! "Inside a standing component" owns the model.
 
 use bevy::math::{DMat3, DVec3};
 
 use super::super::bondsolve::{Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge};
 use super::super::{Cause, ContactCause, Failure, Side, State, Structure};
 use super::stiffness::{Assembled, StiffnessCache};
-use super::{Factor, IDLE};
+use super::{Factor, IDLE, find};
 
-/// One part's chunk graph and its factor.
+/// One set's chunk graph and its factor.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Kernel {
     /// Per node: its chunk.
@@ -57,6 +58,40 @@ pub(crate) struct Hold {
 }
 
 impl Kernel {
+    /// The sets under `state`, each ascending, ordered by its first chunk: the standing, unburied
+    /// chunks of one component that its seams join, bonded or cracked, never separated. A seam
+    /// lies in one component and an anchor has one chunk, so each joint is one set's edge or
+    /// anchor at most, and the sets solve apart.
+    pub(crate) fn sets(structure: &Structure, state: &State) -> Vec<Vec<usize>> {
+        let count = structure.chunks.len();
+        let unburied = |c: usize| !structure.buried(c);
+        let mut root: Vec<usize> = (0..count).collect();
+        for &j in &state.joints {
+            let joint = &structure.joints[j];
+            if let Side::Chunk(b) = joint.b
+                && !state.separated[j]
+                && state.live(joint)
+                && unburied(joint.a)
+                && unburied(b)
+                && structure.component(joint.a) == structure.component(b)
+            {
+                let (x, y) = (find(&mut root, joint.a), find(&mut root, b));
+                root[x.max(y)] = x.min(y);
+            }
+        }
+        let mut slot = vec![None; count];
+        let mut sets: Vec<Vec<usize>> = Vec::new();
+        for &c in (state.members.iter()).filter(|&&c| state.standing(c) && unburied(c)) {
+            let r = find(&mut root, c);
+            let s = *slot[r].get_or_insert_with(|| {
+                sets.push(Vec::new());
+                sets.len() - 1
+            });
+            sets[s].push(c);
+        }
+        sets
+    }
+
     /// The chunk graph of `chunks`, standing chunks of one owner, under `state`, with the edge
     /// stiffnesses its factorizations took from `cache` or computed, for the cache's owner to keep.
     pub(crate) fn of(

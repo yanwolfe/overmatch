@@ -225,6 +225,7 @@ fn the_shared_blast_path_reports_pressure_work_and_rear_scabs() {
         let structure = Structure::new(
             vec![chunk],
             vec![0],
+            vec![0],
             Vec::new(),
             crate::construction::fracture::bondsolve::Geometry::CircularFixture,
         )
@@ -400,6 +401,7 @@ fn inspector_app(held: bool) -> (bevy::prelude::App, crate::ballistics::Delivere
     let chunk = cut.structure.chunks[c];
     let structure = Structure::new(
         vec![chunk],
+        vec![0],
         vec![0],
         Vec::new(),
         crate::construction::fracture::bondsolve::Geometry::CircularFixture,

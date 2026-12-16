@@ -50,11 +50,14 @@ fn joint(a: usize, b: Side, centroid: Vec3, normal: Vec3, area: f32, bond: Bond)
     }
 }
 
-/// The fixture's rows with nothing buried; a fixture the soil holds sites it ([`Structure::sited`]).
+/// The fixture's rows with nothing buried, each element its own component; a fixture the soil
+/// holds sites it ([`Structure::sited`]).
 fn structure(chunks: Vec<Chunk>, part_of: Vec<usize>, joints: Vec<Joint>) -> Structure {
+    let elements = part_of.iter().max().map_or(0, |&e| e + 1);
     Structure::new(
         chunks,
         part_of,
+        (0..elements).collect(),
         joints,
         bondsolve::Geometry::CircularFixture,
     )
@@ -1711,7 +1714,7 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
     let largest = kernels
         .iter()
         .max_by_key(|k| k.factor.unknowns())
-        .expect("the house has elements");
+        .expect("the house has components");
     println!(
         "HOUSE MARGINS slipping_joints={} worst_tension_utilisation={tension:?} worst_shear_utilisation={shear:?} kernels={} kernel_factor_ops_total={} largest_kernel chunks={} unknowns={} entries={} factor_ops={} solve_ops={}",
         assessment.slipping.len(),
@@ -1742,47 +1745,41 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
     }
 }
 
-/// EVERY MEMBER HOLDS ITS OWN WEIGHT AT CHUNK SCALE. At rest each part of a member, an element
-/// laid along a grain, is judged by its kernel ([`Kernel::hold`]) under its weight and what its
-/// interfaces hand it in the settled field, and none of its bonds passes its strength: the part
-/// scale already stands (`construction::tests`). Relied on by every event that asks a kernel (a
-/// hole, a landing, a pinned piece): a bond over its limit as built cracks at the first, whatever
-/// asked. A member's lengths are its own wood, so its sections hold what it held whole. Masonry is
-/// outside it until #437's law lands, and then every element is in: the kernel's loads come from
-/// the rigid part field, which puts a support of the shipped hall's gable 1.47 m beyond its load
-/// (DERIVED), and the gable cracks at rest though solved with its wall it holds (MEASURED; both
-/// `.agents/scratch/hall-gable-at-rest-2026-12-12.md`).
-/// Mutant: a member's bond holding by friction alone, as cracked. Fixture: the shipped members, one
-/// of whose bonds bears at rest a pull, or a shear over its friction, that such a bond would not
-/// hold.
+/// EVERY COMPONENT HOLDS ITS OWN WEIGHT AT CHUNK SCALE. At rest each set of every shipped
+/// construction ([`Kernel::sets`]: a component's standing, unburied chunks, across its element
+/// lines) is judged by its kernel as a hole asks it, under its weight and what its attachments
+/// hand it in the settled field, and none of its bonds passes its strength: the part scale already
+/// stands (`construction::tests`). Relied on by every event that asks a kernel (a hole, a landing,
+/// the preload): a bond over its limit as built cracks at the first, whatever asked.
+/// Mutants: a seam between two elements handed over as a load of the rigid part field, which
+/// puts a support of the shipped hall's gable 1.47 m beyond its load (DERIVED) and cracks the
+/// gable at rest (MEASURED; both `.agents/scratch/hall-gable-at-rest-2026-12-12.md`); a bond
+/// holding by friction alone, as cracked. Fixture: the shipped constructions, one of whose bonds
+/// bears at rest a pull, or a shear over its friction, that such a bond would not hold.
 #[test]
-fn every_member_holds_its_own_weight_at_chunk_scale() {
-    let (mut kernels, mut frictional) = (0, 0);
+fn every_component_holds_its_own_weight_at_chunk_scale() {
+    let (mut sets, mut frictional) = (0, 0);
     for (id, kind) in &crate::construction::tests::shipped_library().kinds {
         let (structure, rest) = (&kind.structure, &kind.equilibrium);
         assert!(rest.initial_verdict.is_empty(), "{id}: its parts stand");
         let state = State::new(structure);
         let loads = rest.chunk_loads(structure, &rest.answer[..rest.graph.parts.len()], &[]);
-        let members = (rest.graph.parts.iter()).filter(|part| {
-            let grain = structure.chunks[part.chunks[0]].material.grain;
-            part.chunks.len() > 1
-                && matches!(grain, crate::construction::fracture::Grain::Laid { .. })
-        });
-        for part in members {
-            let design = &rest.kernels[part.element];
+        for set in Kernel::sets(structure, &state) {
+            let component = structure.component(set[0]);
+            let design = &rest.kernels[component];
             let built;
-            let kernel = if design.current(structure, &state, &part.chunks) {
+            let kernel = if design.current(structure, &state, &set) {
                 design
             } else {
-                built = Kernel::of(structure, &state, &part.chunks, &StiffnessCache::default()).0;
+                built = Kernel::of(structure, &state, &set, &StiffnessCache::default()).0;
                 &built
             };
-            let on_part: Vec<_> = part.chunks.iter().map(|&c| loads[c]).collect();
-            let hold = kernel.hold(structure, &on_part);
+            let on_set: Vec<_> = set.iter().map(|&c| loads[c]).collect();
+            let hold = kernel.hold(structure, &on_set);
             assert!(
                 hold.failures.is_empty(),
-                "{id}, element {}: {:?}",
-                part.element,
+                "{id}, {}: {:?}",
+                kind.asset.components[component],
                 hold.failures
             );
             for &(j, carried) in &hold.carried {
@@ -1801,12 +1798,12 @@ fn every_member_holds_its_own_weight_at_chunk_scale() {
                         .limits((-pull).max(0.0));
                 frictional += usize::from(pull > 0.0 || shear > holds);
             }
-            kernels += 1;
+            sets += 1;
         }
     }
     assert!(
-        kernels > 0 && frictional > 0,
-        "fixture: {kernels} members of several chunks, {frictional} bonds a cracked one would not hold"
+        sets > 0 && frictional > 0,
+        "fixture: {sets} sets, {frictional} bonds a cracked one would not hold"
     );
 }
 
@@ -1894,14 +1891,15 @@ fn the_shipped_map_census_at_spawn() {
     println!("CENSUS placements={placed:?} joint_failures_at_spawn={failing}");
 }
 
-/// The game's environment destruction: cut preloads include internal bonded joints and loads
-/// handed in from another part, read from the owner's own gravity column. Each re-solve the
+/// The game's environment destruction: cut preloads include seams and the loads an attachment
+/// hands in from another component, read from the owner's own gravity column. Each re-solve the
 /// structure law makes after removal, a crack or a separation refreshes the owner's cache; a read
 /// before it lags one stage, as [`Gravity`] declares.
 #[test]
 fn gravity_preloads_cover_internal_joints_and_refresh_after_structure_changes() {
     bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
-    // Fixture: three unit-mass cubes, the bottom two one bonded part, the top another.
+    // Fixture: three unit-mass cubes, the bottom two one bonded element, the top another, each its
+    // own component.
     let mut chunks: Vec<_> = (0..3).map(|y| cube(Vec3::Y * y as f32, 1.0)).collect();
     for chunk in &mut chunks {
         chunk.mass = 1.0;
@@ -1931,8 +1929,8 @@ fn gravity_preloads_cover_internal_joints_and_refresh_after_structure_changes() 
     check(&mut state, true, [2.0, 1.0, 3.0]);
     check(&mut state, true, [2.0, 1.0, 3.0]);
     state.fate[2] = super::super::Fate::Dust;
-    // The interface and the ground read the last solved field, where chunk 2 still stands; the
-    // internal joint carries its part's standing chunk and that interface's load.
+    // The attachment and the ground read the last solved field, where chunk 2 still stands; the
+    // seam carries its set's standing chunk and that attachment's load.
     check(&mut state, false, [2.0, 1.0, 3.0]);
     check(&mut state, true, [1.0, 0.0, 2.0]);
     state.cracked[0] = true;
@@ -2116,9 +2114,9 @@ fn a_new_interface_invalidates_the_factor_pattern() {
     );
 }
 
-/// Four fixture cubes on the x axis, 1 m apart, in two elements of two: the outer joints lie
-/// inside an element, `inner` holding chunk 3 to chunk 2, and the one across x = 1.5 between
-/// elements is unbreakable. Equal cube masses. Returns the structure and the joints' area.
+/// Four fixture cubes on the x axis, 1 m apart, in two elements of two, each its own component:
+/// the outer joints are seams, `inner` holding chunk 3 to chunk 2, and the attachment across
+/// x = 1.5 is unbreakable. Equal cube masses. Returns the structure and the joints' area.
 fn free_chain(inner: Bond) -> (Structure, f32) {
     let (side, area) = (0.4_f32, 0.04_f32);
     let strong = Bond::Bonded(seam(1e12, 1e12));
@@ -2132,11 +2130,11 @@ fn free_chain(inner: Bond) -> (Structure, f32) {
     (structure(chunks, vec![0, 0, 1, 1], joints), area)
 }
 
-/// A LANDING'S INTERFACES HAND THEIR FORCE ON TO THE NEXT PART'S KERNEL. A free chain pulled at
-/// one end accelerates as one body, so the joint before its last chunk carries that chunk's share
-/// F/4 (DERIVED, equal masses), though no contact touches that part: without the interface's
-/// force on it, its kernel would judge an unloaded part. The law's cracks rely on this to lie
-/// where the force runs.
+/// A LANDING'S ATTACHMENTS HAND THEIR FORCE ON TO THE NEXT COMPONENT'S KERNEL. A free chain
+/// pulled at one end accelerates as one body, so the joint before its last chunk carries that
+/// chunk's share F/4 (DERIVED, equal masses), though no contact touches that component: without
+/// the attachment's force on it, its kernel would judge an unloaded set. The law's cracks rely on
+/// this to lie where the force runs.
 #[test]
 fn a_landing_force_reaches_the_part_it_does_not_touch() {
     let pull = 4e6_f32;
