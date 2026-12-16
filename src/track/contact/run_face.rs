@@ -204,89 +204,92 @@ fn rows<'a>(
         })
 }
 
+/// The runs whose tank was settled in this step (module doc), as [`bound`] and [`datum`] read them.
+#[derive(SystemParam)]
+pub(crate) struct Faces<'w, 's> {
+    graph: Res<'w, ContactGraph>,
+    faces: Query<'w, 's, (Entity, &'static BeltFace, &'static ColliderOf), With<RunFace>>,
+    tanks: Query<'w, 's, (&'static Position, &'static Rotation, &'static TrackRise)>,
+    answer: Answer<'w, 's>,
+    loads: Res<'w, FreeLoads>,
+}
+
+impl Faces<'_, '_> {
+    /// `each` of every face in entity order, read on its own on the compute pool, given the
+    /// support's load on the free bodies under each of its side's links, the links, and its rows.
+    fn each<T: Send + 'static>(
+        &self,
+        each: impl Fn(&[f32], &[LinkRise], Vec<Row>) -> Vec<T> + Sync,
+    ) -> Vec<T> {
+        let mut faces: Vec<_> = self.faces.iter().collect();
+        faces.sort_unstable_by_key(|(face, ..)| *face);
+        let read = faces.par_splat_map(ComputeTaskPool::get(), None, |_, faces| {
+            (faces.iter())
+                .flat_map(|&(face, belt, of)| {
+                    let Some(free) = self.loads.get(of.body, belt.side) else {
+                        return Vec::new(); // Not settled in this step: asleep, or a replica.
+                    };
+                    let (position, rotation, rise) = self
+                        .tanks
+                        .get(of.body)
+                        .expect("a run hangs on a tank's hull");
+                    let links = &rise.0[belt.side.index()];
+                    assert_eq!(
+                        free.len(),
+                        links.len(),
+                        "Settle reads a side's links as it writes them"
+                    );
+                    let pose = (position.0, rotation.0);
+                    each(
+                        free,
+                        links,
+                        rows(&self.graph, face, pose, links, &self.answer).collect(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        read.into_iter().flatten().collect()
+    }
+}
+
 /// Name each sprung station's impulse clamp on the rows of the faces whose tank was settled in
 /// this step (module doc), once the pin has judged the bodies and Settle has read the support's
-/// load on the free ones. Each face is read on its own on the compute pool; the groups are named
-/// in face order.
-pub(crate) fn bound(
-    graph: Res<ContactGraph>,
-    time: Res<Time>,
-    faces: Query<(Entity, &BeltFace, &ColliderOf), With<RunFace>>,
-    tanks: Query<(&Position, &Rotation, &TrackRise)>,
-    answer: Answer,
-    loads: Res<FreeLoads>,
-    mut bounds: ResMut<Bounds>,
-) {
+/// load on the free ones; the groups are named in face order.
+pub(crate) fn bound(faces: Faces, time: Res<Time>, mut bounds: ResMut<Bounds>) {
     let dt = time.delta_secs();
-    let mut faces: Vec<_> = faces.iter().collect();
-    faces.sort_unstable_by_key(|(face, ..)| *face);
-    let groups = faces.par_splat_map(ComputeTaskPool::get(), None, |_, faces| {
-        (faces.iter())
-            .flat_map(|&(face, belt, of)| {
-                let Some(free) = loads.get(of.body, belt.side) else {
-                    return Vec::new(); // Not settled in this step: asleep, or a replica.
+    let groups = faces.each(|free, links, rows| {
+        let mut stations: BTreeMap<usize, Vec<Member>> = BTreeMap::new();
+        for row in rows {
+            if links[row.station].sprung && row.lean > 0.0 {
+                let member = Member {
+                    at: row.at,
+                    lean: row.lean,
                 };
-                let (position, rotation, rise) =
-                    tanks.get(of.body).expect("a run hangs on a tank's hull");
-                let links = &rise.0[belt.side.index()];
-                assert_eq!(
-                    free.len(),
-                    links.len(),
-                    "Settle reads a side's links as it writes them"
-                );
-                let mut stations: BTreeMap<usize, Vec<Member>> = BTreeMap::new();
-                for row in rows(&graph, face, (position.0, rotation.0), links, &answer) {
-                    if links[row.station].sprung && row.lean > 0.0 {
-                        let member = Member {
-                            at: row.at,
-                            lean: row.lean,
-                        };
-                        stations.entry(row.station).or_default().push(member);
-                    }
-                }
-                (stations.into_iter())
-                    .map(|(station, members)| (members, free[station] * dt))
-                    .collect()
-            })
-            .collect::<Vec<_>>()
+                stations.entry(row.station).or_default().push(member);
+            }
+        }
+        (stations.into_iter())
+            .map(|(station, members)| (members, free[station] * dt))
+            .collect()
     });
-    for (members, most) in groups.into_iter().flatten() {
+    for (members, most) in groups {
         bounds.group(members, most);
     }
 }
 
 /// Move each face row's start to the belt (module doc), once the faces' rows are given
-/// ([`assign`]) and before the bounds find theirs. Each face is read on its own on the compute
-/// pool; no two faces share a pair, so their shifts merge in any order. A constraint is found by
-/// its pair and manifold: a color's constraints are the manifolds Avian prepared, so a skipped
-/// manifold moves the places of those after it. Colors hold disjoint constraints and are shifted in
-/// parallel.
-fn datum(
-    graph: Res<ContactGraph>,
-    faces: Query<(Entity, &BeltFace, &ColliderOf), With<RunFace>>,
-    tanks: Query<(&Position, &Rotation, &TrackRise)>,
-    answer: Answer,
-    loads: Res<FreeLoads>,
-    mut constraints: ResMut<ConstraintGraph>,
-) {
-    let faces: Vec<_> = faces.iter().collect();
-    let rows = faces.par_splat_map(ComputeTaskPool::get(), None, |_, faces| {
-        (faces.iter())
-            .flat_map(|&(face, belt, of)| {
-                if loads.get(of.body, belt.side).is_none() {
-                    return Vec::new(); // Not settled in this step: asleep, or a replica.
-                }
-                let (position, rotation, rise) =
-                    tanks.get(of.body).expect("a run hangs on a tank's hull");
-                let links = &rise.0[belt.side.index()];
-                (rows(&graph, face, (position.0, rotation.0), links, &answer))
-                    .map(|row| (row.at, links[row.station].lift * row.lean.max(0.0)))
-                    .collect()
-            })
-            .collect::<Vec<_>>()
+/// ([`assign`]) and before the bounds find theirs. No two faces share a pair, so their shifts
+/// merge in any order. A constraint is found by its pair and manifold: a color's constraints are
+/// the manifolds Avian prepared, so a skipped manifold moves the places of those after it. Colors
+/// hold disjoint constraints and are shifted in parallel.
+fn datum(faces: Faces, mut constraints: ResMut<ConstraintGraph>) {
+    let rows = faces.each(|_, links, rows| {
+        (rows.into_iter())
+            .map(|row| (row.at, links[row.station].lift * row.lean.max(0.0)))
+            .collect()
     });
     let mut shifts: HashMap<(u32, usize), Vec<f32>> = HashMap::default();
-    for (at, shift) in rows.into_iter().flatten() {
+    for (at, shift) in rows {
         let points = shifts.entry((at.contact.0, at.manifold)).or_default();
         if points.len() <= at.point {
             points.resize(at.point + 1, 0.0);

@@ -65,7 +65,7 @@ use avian3d::prelude::{
 use bevy::ecs::entity::EntityHashMap;
 use bevy::math::{DVec3, Mat3};
 use bevy::prelude::*;
-use bevy::tasks::{ComputeTaskPool, ParallelSlice};
+use bevy::tasks::{ComputeTaskPool, ParallelSlice, ParallelSliceMut};
 use bevy::utils::Parallel;
 
 use super::rubble::Push;
@@ -157,11 +157,7 @@ impl Pins {
     /// Fixture: `bodies` pinned still on fixed matter, no station's load read.
     pub(crate) fn fixture(bodies: impl IntoIterator<Item = Entity>) -> Self {
         let pin = Pin {
-            motion: HullMotion {
-                centre: Vec3::ZERO,
-                linear: Vec3::ZERO,
-                angular: Vec3::ZERO,
-            },
+            motion: HullMotion::still(Vec3::ZERO),
             loaded: None,
             rests: true,
         };
@@ -169,6 +165,16 @@ impl Pins {
             pinned: (bodies.into_iter())
                 .map(|body| (body, pin.clone()))
                 .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Fixture: chains whose rests return `asks` to standing construction, each with the stations
+    /// whose load it carries, and `pushes` to dynamic bodies; nothing pinned.
+    pub(crate) fn ends_fixture(asks: Vec<(Ask, Vec<Back>)>, pushes: Vec<Push>) -> Self {
+        Self {
+            pushes,
+            asks,
             ..Self::default()
         }
     }
@@ -333,7 +339,7 @@ pub(crate) fn pin(
     }
     let up = Dir3::new(-gravity.0)
         .expect("the pin orders a chain against gravity, under which every loaded body is judged");
-    let (mut pieces, touches) = gather(
+    let (pieces, touches) = gather(
         loads,
         up,
         &graph,
@@ -342,18 +348,8 @@ pub(crate) fn pin(
         &standing,
         &bodies.p0(),
     );
-    let order = order(&mut pieces, touches);
-    let (groups, slot) = groups(&pieces, &order);
-    let dt = time.delta_secs();
-    let pinned: Vec<Pinned> = (groups.par_splat_map(ComputeTaskPool::get(), None, |_, groups| {
-        (groups.iter())
-            .flat_map(|group| chain(&pieces, group, &slot, dt, gravity.0))
-            .collect::<Vec<_>>()
-    }))
-    .into_iter()
-    .flatten()
-    .collect();
-    let changed = commit(&mut pins, &mut bodies.p1(), &pieces, pinned, last);
+    let step = (time.delta_secs(), gravity.0);
+    let changed = judge_piles(&mut pins, &mut bodies.p1(), pieces, touches, step, last);
     let read = bodies.p0();
     let mut cold: Vec<ContactId> = Vec::new();
     for body in changed {
@@ -575,18 +571,98 @@ fn touches(
         .collect()
 }
 
-/// The gathered bodies in top-down order, each touch's lower body under its upper, height breaking
-/// a cycle (StandIn, module doc). Writes each upper body's rests on its lower.
-fn order(pieces: &mut [Piece], touches: Vec<Touch>) -> Vec<usize> {
-    let count = pieces.len();
-    let rank = |at: usize| (pieces[at].height, pieces[at].body);
+/// The pin's steps after its gather, for a step of `dt` s under `gravity`: each pile the touches
+/// link ordered top-down ([`order`]) and judged ([`chain`]) on its own on the compute pool, then
+/// the verdicts committed ([`commit`]). Returns the bodies whose rank changed.
+fn judge_piles(
+    pins: &mut Pins,
+    write: &mut Writes,
+    mut pieces: Vec<Piece>,
+    touches: Vec<Touch>,
+    (dt, gravity): (f32, Vec3),
+    last: Vec<Entity>,
+) -> Vec<Entity> {
+    let pool = ComputeTaskPool::get();
+    let mut piles = piles(pieces.len(), touches);
+    let ordered = piles.par_splat_map_mut(pool, None, |_, piles| {
+        (piles.iter_mut())
+            .map(|(pile, touches)| order(&pieces, pile, std::mem::take(touches)))
+            .collect::<Vec<_>>()
+    });
+    // `chain` reads every pile's rests on its lower bodies from `pieces`, so they are written here,
+    // between the two passes, in pile order.
+    let (mut groups, mut slot) = (Vec::with_capacity(piles.len()), vec![0; pieces.len()]);
+    for (group, rests) in ordered.into_iter().flatten() {
+        for (at, &place) in group.iter().enumerate() {
+            slot[place] = at;
+        }
+        for (upper, rest) in rests {
+            pieces[upper].rests.push(rest);
+        }
+        groups.push(group);
+    }
+    let pinned = (groups.par_splat_map(pool, None, |_, groups| {
+        (groups.iter())
+            .flat_map(|group| chain(&pieces, group, &slot, dt, gravity))
+            .collect::<Vec<_>>()
+    }))
+    .into_iter()
+    .flatten()
+    .collect();
+    commit(pins, write, &pieces, pinned, last)
+}
+
+/// The piles the touches link: each its bodies' places, ascending, and its touches, in order.
+fn piles(count: usize, touches: Vec<Touch>) -> Vec<(Vec<usize>, Vec<Touch>)> {
+    fn find(root: &mut [usize], mut at: usize) -> usize {
+        while root[at] != at {
+            root[at] = root[root[at]];
+            at = root[at];
+        }
+        at
+    }
+    let mut root: Vec<usize> = (0..count).collect();
+    for touch in &touches {
+        let (a, b) = (find(&mut root, touch.upper), find(&mut root, touch.lower));
+        root[a.max(b)] = a.min(b);
+    }
+    let mut pile_of: Vec<Option<usize>> = vec![None; count];
+    let mut piles: Vec<(Vec<usize>, Vec<Touch>)> = Vec::new();
+    for at in 0..count {
+        let first = find(&mut root, at);
+        let pile = *pile_of[first].get_or_insert_with(|| {
+            piles.push((Vec::new(), Vec::new()));
+            piles.len() - 1
+        });
+        piles[pile].0.push(at);
+    }
+    for touch in touches {
+        let pile = pile_of[find(&mut root, touch.upper)].expect("each body's pile was named");
+        piles[pile].1.push(touch);
+    }
+    piles
+}
+
+/// One pile's bodies in top-down order, by place, each touch's lower body under its upper, height
+/// breaking a cycle (StandIn, module doc); and each upper body's rests on its lower, in touch
+/// order. Each pick scans the pile, so the cost grows with the square of one pile's count.
+fn order(
+    pieces: &[Piece],
+    pile: &[usize],
+    touches: Vec<Touch>,
+) -> (Vec<usize>, Vec<(usize, Rest)>) {
+    let count = pile.len();
+    let local = |place: usize| {
+        (pile.binary_search(&place)).expect("a pile's touch links two of its bodies")
+    };
+    let rank = |at: usize| (pieces[pile[at]].height, pieces[pile[at]].body);
     // Per body: the bodies under it, and how many lie over it and are not yet ordered. One touch
     // per pair of bodies, so one edge.
     let mut under: Vec<Vec<usize>> = vec![Vec::new(); count];
     let mut over = vec![0_usize; count];
     for touch in &touches {
-        under[touch.upper].push(touch.lower);
-        over[touch.lower] += 1;
+        under[local(touch.upper)].push(local(touch.lower));
+        over[local(touch.lower)] += 1;
     }
     let highest = |candidates: &mut dyn Iterator<Item = usize>| {
         candidates.max_by(|&a, &b| {
@@ -614,11 +690,12 @@ fn order(pieces: &mut [Piece], touches: Vec<Touch>) -> Vec<usize> {
             }
         };
         done[top] = true;
-        order.push(top);
+        order.push(pile[top]);
         for &lower in &under[top] {
             over[lower] -= 1;
         }
     }
+    let mut rests = Vec::new();
     for Touch {
         upper,
         lower,
@@ -626,54 +703,18 @@ fn order(pieces: &mut [Piece], touches: Vec<Touch>) -> Vec<usize> {
     } in touches
     {
         // A cycle's break turned it over.
-        let (upper, lower, sign) = if under[upper].contains(&lower) {
+        let (upper, lower, sign) = if under[local(upper)].contains(&local(lower)) {
             (upper, lower, 1.0)
         } else {
             (lower, upper, -1.0)
         };
-        pieces[upper]
-            .rests
-            .extend(points.into_iter().map(|(at, normal, mu)| Rest {
-                at,
-                normal: normal * sign,
-                mu,
-                on: Support::Piece(lower),
-            }));
+        rests.extend(points.into_iter().map(|(at, normal, mu)| {
+            let on = Support::Piece(lower);
+            let normal = normal * sign;
+            (upper, Rest { at, normal, mu, on })
+        }));
     }
-    order
-}
-
-/// The groups the chain links, each its bodies' places in `order`, and each place's slot in its
-/// group.
-fn groups(pieces: &[Piece], order: &[usize]) -> (Vec<Vec<usize>>, Vec<usize>) {
-    let mut root: Vec<usize> = (0..pieces.len()).collect();
-    fn find(root: &mut [usize], mut at: usize) -> usize {
-        while root[at] != at {
-            root[at] = root[root[at]];
-            at = root[at];
-        }
-        at
-    }
-    for (upper, piece) in pieces.iter().enumerate() {
-        for rest in &piece.rests {
-            if let Support::Piece(lower) = rest.on {
-                let (a, b) = (find(&mut root, upper), find(&mut root, lower));
-                root[a.max(b)] = a.min(b);
-            }
-        }
-    }
-    let mut group_of: EntityHashMap<usize> = EntityHashMap::default();
-    let (mut groups, mut slot): (Vec<Vec<usize>>, Vec<usize>) = (Vec::new(), vec![0; pieces.len()]);
-    for &at in order {
-        let first = pieces[find(&mut root, at)].body;
-        let group = *group_of.entry(first).or_insert_with(|| {
-            groups.push(Vec::new());
-            groups.len() - 1
-        });
-        slot[at] = groups[group].len();
-        groups[group].push(at);
-    }
-    (groups, slot)
+    (order, rests)
 }
 
 /// One group's step: its verdicts top-down ([`verdicts`]), its pinned bodies' motion bottom-up,
@@ -1130,7 +1171,10 @@ mod tests {
     /// The rests' forces return the load: they sum to its opposite, about the centre too, each
     /// pushing and inside its cone.
     fn returns(centre: Vec3, rests: &[Rest], forces: &[Vec3], (force, torque): (Vec3, Vec3)) {
-        let tolerance = 1e-3 * force.length().max(1.0);
+        // Resolution: the forces come from an f64 solve rounded to f32, near a millionth of the
+        // load; a rest that pulls or leaves its cone misses by a share of it. The fixtures' arms
+        // are under a metre, so the bound serves the moment in N·m too.
+        let tolerance = 1e-3 * force.length();
         let sum: Vec3 = forces.iter().sum();
         let moment: Vec3 = (rests.iter().zip(forces))
             .map(|(rest, f)| (rest.at - centre).cross(*f))
@@ -1242,11 +1286,7 @@ mod tests {
     ) -> Piece {
         Piece {
             body,
-            motion: HullMotion {
-                centre,
-                linear: Vec3::ZERO,
-                angular: Vec3::ZERO,
-            },
+            motion: HullMotion::still(centre),
             height: centre.y,
             mass,
             inertia: Mat3::from_diagonal(Vec3::splat(10.0)),
@@ -1260,28 +1300,32 @@ mod tests {
         (world.spawn((Loose, LinearVelocity::ZERO, AngularVelocity::ZERO))).id()
     }
 
-    /// The pin's steps after its gather, on `pieces` and the pairs they `touched` (each as a body
-    /// recorded it, by its place, from its side), committed on `world`'s bodies.
+    /// The pin's steps after its gather ([`judge_piles`]), on `pieces` and the pairs they
+    /// `touched` (each as a body recorded it, by its place, from its side), committed on `world`'s
+    /// bodies.
     fn pin_gathered(
         world: &mut World,
-        mut pieces: Vec<Piece>,
+        pieces: Vec<Piece>,
         touched: Vec<(usize, Entity, Points)>,
     ) -> Pins {
+        ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         let index = (pieces.iter().enumerate())
             .map(|(at, piece)| (piece.body, at))
             .collect();
         let touches = touches(touched, &pieces, &index, Dir3::Y);
-        let order = order(&mut pieces, touches);
-        let (groups, slot) = groups(&pieces, &order);
-        let pinned = (groups.iter())
-            .flat_map(|group| chain(&pieces, group, &slot, DT, GRAVITY))
-            .collect();
         let mut pins = Pins::default();
         let mut write = SystemState::<Writes>::new(world);
         let mut write = write
             .get_mut(world)
             .expect("the fixture's bodies are loose");
-        commit(&mut pins, &mut write, &pieces, pinned, Vec::new());
+        judge_piles(
+            &mut pins,
+            &mut write,
+            pieces,
+            touches,
+            (DT, GRAVITY),
+            Vec::new(),
+        );
         pins
     }
 
@@ -1355,17 +1399,12 @@ mod tests {
             point: Vec3::new(0.0, 1.1, 0.0),
             force: Vec3::NEG_Y * 2.0e3,
         };
-        let still = HullMotion {
-            centre: Vec3::ZERO,
-            linear: Vec3::ZERO,
-            angular: Vec3::ZERO,
-        };
         let ends = [
             (
                 -0.4,
                 Support::Body {
                     body,
-                    motion: still,
+                    motion: HullMotion::still(Vec3::ZERO),
                 },
             ),
             (
@@ -1404,6 +1443,8 @@ mod tests {
         let load = press.force + GRAVITY * 50.0;
         let pushed: Vec3 = pins.pushes().iter().map(|push| push.force).sum();
         let asked: Vec3 = pins.asks().iter().map(|(ask, _)| ask.force).sum();
+        // Resolution: the chain's f64 solves rounded to f32 and summed over eight rests, near a
+        // millionth of the load; an end dropped misses by its share, about half of it here.
         let tolerance = 1e-3 * load.length();
         assert!(pushed.y < 0.0 && asked.y < 0.0, "both ends carry a share");
         assert!(

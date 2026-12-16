@@ -4306,6 +4306,90 @@ mod tests {
         );
     }
 
+    /// A PINNED CHAIN'S ENDS TAKE WHAT ITS RESTS RETURN, AT SETTLE: standing matter is asked the
+    /// chain's asks after the belts' own; each ask's stations take back the share the matter does
+    /// not return (`Back`), as a belt's own do; each push is set on its dynamic body. The pin only
+    /// names them (`pin::Pins`), so a piece it holds on matter that gives, or on a body, is held on
+    /// nothing without this. Mutants: the pin's asks left out of the matter's; their stations not
+    /// given back; the pushes not set. Fixture: the sensor hull held on the fixed structural slab
+    /// under matter that returns a quarter of each ask, with and without one chain ending in an ask
+    /// of the slab, whose one station is the hull's, and in a push on a free 100 kg body.
+    #[test]
+    fn a_pinned_chains_ends_take_what_its_rests_return() {
+        use avian3d::dynamics::integrator::VelocityIntegrationData;
+        use avian3d::prelude::*;
+        let station = (Vec3::new(1.0, 0.0, 2.0), Vec3::NEG_Y * 1.0e4); // Fixture: point, N.
+        let shove = Vec3::new(500.0, -2.0e3, 0.0); // Fixture: the push, N.
+        let run = |chain: bool| {
+            let (mut app, slab, roots) = matter_fixture(0.25, &[0.0]);
+            let (hull, piece) = (roots[0], app.world_mut().spawn_empty().id());
+            let body = (app.world_mut())
+                .spawn((
+                    RigidBody::Dynamic,
+                    Position(Vec3::new(30.0, 5.0, 0.0)),
+                    Rotation::default(),
+                    Mass(100.0),
+                    AngularInertia::new(Vec3::splat(10.0)),
+                    CenterOfMass(Vec3::ZERO),
+                    NoAutoMass,
+                    NoAutoAngularInertia,
+                    NoAutoCenterOfMass,
+                    VelocityIntegrationData::default(),
+                ))
+                .id();
+            let ask = Ask {
+                structure: slab,
+                collider: slab,
+                body: piece,
+                motion: pass::HullMotion::still(Vec3::ZERO),
+                point: station.0,
+                force: station.1,
+            };
+            let back = pass::Back {
+                tank: hull,
+                point: station.0,
+                force: station.1,
+            };
+            let push = pass::rubble::Push {
+                body,
+                force: shove,
+                point: Vec3::new(30.0, 5.0, 0.0),
+            };
+            if chain {
+                app.insert_resource(pass::pin::Pins::ends_fixture(
+                    vec![(ask, vec![back])],
+                    vec![push],
+                ));
+            }
+            run_adapter(&mut app, &[(hull, Vec3::ZERO)]);
+            let world = app.world();
+            let force = |entity: Entity| {
+                let increment = (world.get::<VelocityIntegrationData>(entity))
+                    .unwrap()
+                    .linear_increment;
+                increment * world.get::<ComputedMass>(entity).unwrap().value()
+            };
+            let last = world.resource::<Matter>().asked.last().copied();
+            (force(hull), force(body), last == Some(ask))
+        };
+        let (alone, unpushed, _) = run(false);
+        let (held, pushed, asked) = run(true);
+        assert!(asked, "the chain's ask follows the belts' own");
+        // The station keeps a quarter of its force on the matter and takes the rest back.
+        let (given, expected) = (held - alone, station.1 * 0.75);
+        // Resolution: each increment is an f32 sum over every contact's forces.
+        assert!(
+            (given - expected).length() <= 1e-4 * expected.length(),
+            "{given} N given back against {expected} N"
+        );
+        assert_eq!(unpushed, Vec3::ZERO, "no chain, no push");
+        // Resolution: one force over the body's mass and back.
+        assert!(
+            (pushed - shove).length() <= 1e-4 * shove.length(),
+            "{pushed} N pushed against {shove} N"
+        );
+    }
+
     /// A tank woken inside a physics step is in that step's solver, so its pass is read there,
     /// late, and settled and closed in that step; its drivetrain opens on that step's load
     /// (`Traction::of` panics otherwise). Fixture: a stacked pair clear of the field, the lower at

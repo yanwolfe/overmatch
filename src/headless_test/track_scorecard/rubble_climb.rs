@@ -29,6 +29,7 @@
 //! Fixture: every placement, duration, threshold and bin below is fixture data.
 
 use super::*;
+use crate::track::contact::StandingConstruction;
 use crate::track::oracle::DepthOracle;
 
 /// Fixture: the longest wait for the heap to sleep before the drive (s).
@@ -143,7 +144,7 @@ const ROLES: [&str; 4] = ["run face", "bump stop", "side plate", "hull proxy"];
 /// What a solid body the tank meets is.
 #[derive(Clone, Copy, PartialEq)]
 enum Solid {
-    /// Standing construction (`track::contact::StandingConstruction`).
+    /// Standing construction ([`StandingConstruction`]).
     Standing,
     /// A loose piece, a construction's loose group among them, or a frozen one.
     Piece,
@@ -152,16 +153,15 @@ enum Solid {
 }
 
 impl Solid {
-    fn of(world: &World, body: Entity) -> Self {
+    /// `body`'s kind in `world`, `standing` the belts' own filter.
+    fn of(
+        world: &World,
+        standing: &mut QueryState<(), StandingConstruction>,
+        body: Entity,
+    ) -> Self {
         if world.get::<crate::debris::DebrisPiece>(body).is_some() {
             Self::Piece
-        } else if world
-            .get::<crate::contact_transfer::StructureBody>(body)
-            .is_some()
-            && world
-                .get::<crate::construction::breakage::Piece>(body)
-                .is_none()
-        {
+        } else if standing.get(world, body).is_ok() {
             Self::Standing
         } else {
             Self::Other
@@ -177,6 +177,8 @@ fn read(
 ) -> Tick {
     let hull = bed.hull();
     let world = bed.app.world();
+    let mut standing = (world.try_query_filtered::<(), StandingConstruction>())
+        .expect("the pin's own query registers the standing filter's components");
     let geom = bed.geom();
     let inverse = hull.rotation.inverse();
     let wheels: Vec<Vec3> = Side::ALL
@@ -211,7 +213,7 @@ fn read(
                 let body = world
                     .get::<avian3d::prelude::ColliderOf>(collider)
                     .map_or(collider, |of| of.body);
-                *match Solid::of(world, body) {
+                *match Solid::of(world, &mut standing, body) {
                     Solid::Standing => &mut spring_structure_up,
                     Solid::Piece => &mut spring_piece_up,
                     Solid::Other => &mut spring_other_up,
@@ -242,7 +244,7 @@ fn read(
         };
         solver_up[ri] += force.y;
         solver_points[ri] += 1;
-        let solid = Solid::of(world, piece);
+        let solid = Solid::of(world, &mut standing, piece);
         if solid == Solid::Standing {
             structure_up[ri] += force.y;
         }

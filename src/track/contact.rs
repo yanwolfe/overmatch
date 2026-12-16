@@ -166,6 +166,16 @@ impl HullMotion {
     pub(crate) fn velocity_at(&self, point: Vec3) -> Vec3 {
         self.linear + self.angular.cross(point - self.centre)
     }
+
+    /// Fixture: a body at rest, its centre of mass at `centre`.
+    #[cfg(test)]
+    pub(crate) fn still(centre: Vec3) -> Self {
+        Self {
+            centre,
+            linear: Vec3::ZERO,
+            angular: Vec3::ZERO,
+        }
+    }
 }
 
 /// Standing construction to the belts and the pin: a structure that is no loose group of chunks.
