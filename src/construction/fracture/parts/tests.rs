@@ -1710,7 +1710,7 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
         }
     }
     println!("HOUSE RESTS by_lean(count, slipping)={lean:?}");
-    let kernels = &kind.equilibrium.kernels;
+    let kernels = kind.equilibrium.designs.kernels();
     let largest = kernels
         .iter()
         .max_by_key(|k| k.factor.unknowns())
@@ -1745,41 +1745,28 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
     }
 }
 
-/// EVERY COMPONENT HOLDS ITS OWN WEIGHT AT CHUNK SCALE. At rest each set of every shipped
-/// construction ([`Kernel::sets`]: a component's standing, unburied chunks, across its element
-/// lines) is judged by its kernel as a hole asks it, under its weight and what its attachments
-/// hand it in the settled field, and none of its bonds passes its strength: the part scale already
-/// stands (`construction::tests`). Relied on by every event that asks a kernel (a hole, a landing,
-/// the preload): a bond over its limit as built cracks at the first, whatever asked.
-/// Mutants: a seam between two elements handed over as a load of the rigid part field, which
-/// puts a support of the shipped hall's gable 1.47 m beyond its load (DERIVED) and cracks the
-/// gable at rest (MEASURED; both `.agents/scratch/hall-gable-at-rest-2026-12-12.md`); a bond
-/// holding by friction alone, as cracked. Fixture: the shipped constructions, one of whose bonds
-/// bears at rest a pull, or a shear over its friction, that such a bond would not hold.
+/// EVERY COMPONENT HOLDS ITS OWN WEIGHT AT CHUNK SCALE: at rest no bond of a shipped
+/// construction's sets ([`Kernel::sets`]) passes its strength under its weight and what its
+/// attachments hand it, judged on its design as a hole asks it; every event that asks a kernel
+/// relies on it. MEASURED mutant: seams between elements handed over as loads of the rigid part
+/// field crack the shipped hall's gable at rest (`.agents/scratch/hall-gable-at-rest-2026-12-12.md`).
 #[test]
 fn every_component_holds_its_own_weight_at_chunk_scale() {
-    let (mut sets, mut frictional) = (0, 0);
+    let (mut sets, mut spanning, mut frictional) = (0, 0, 0);
     for (id, kind) in &crate::construction::tests::shipped_library().kinds {
         let (structure, rest) = (&kind.structure, &kind.equilibrium);
         assert!(rest.initial_verdict.is_empty(), "{id}: its parts stand");
         let state = State::new(structure);
         let loads = rest.chunk_loads(structure, &rest.answer[..rest.graph.parts.len()], &[]);
         for set in Kernel::sets(structure, &state) {
-            let component = structure.component(set[0]);
-            let design = &rest.kernels[component];
-            let built;
-            let kernel = if design.current(structure, &state, &set) {
-                design
-            } else {
-                built = Kernel::of(structure, &state, &set, &StiffnessCache::default()).0;
-                &built
-            };
+            let component = &kind.asset.components[structure.component(set[0])];
+            let design = (rest.designs.current(structure, &state, &set))
+                .unwrap_or_else(|| panic!("{id}, {component}: a set as built has its design"));
             let on_set: Vec<_> = set.iter().map(|&c| loads[c]).collect();
-            let hold = kernel.hold(structure, &on_set);
+            let hold = design.hold(structure, &on_set);
             assert!(
                 hold.failures.is_empty(),
-                "{id}, {}: {:?}",
-                kind.asset.components[component],
+                "{id}, {component}: {:?}",
                 hold.failures
             );
             for &(j, carried) in &hold.carried {
@@ -1799,21 +1786,28 @@ fn every_component_holds_its_own_weight_at_chunk_scale() {
                 frictional += usize::from(pull > 0.0 || shear > holds);
             }
             sets += 1;
+            spanning += usize::from(
+                set.iter()
+                    .any(|&c| structure.part_of[c] != structure.part_of[set[0]]),
+            );
         }
     }
     assert!(
-        sets > 0 && frictional > 0,
-        "fixture: {sets} sets, {frictional} bonds a cracked one would not hold"
+        sets > 0 && spanning > 0 && frictional > 0,
+        "fixture: {sets} sets, {spanning} across an element line, {frictional} bonds a cracked \
+         one would not hold"
     );
 }
 
 /// AN ELEMENT LINE CHANGES NO KERNEL VERDICT. A fixture wall baked as one element, and as two
 /// elements of one component parted along its bond, is one set either way, with the same
 /// chunks, seams and anchors: every seam's preload is the same, bit for bit, and so is the hole
-/// a brick beside the line leaves. The part law alone, element-scale by design, reads the line.
-/// Relied on by every asker of the kernel (holes, landing, the preload): a crack is judged across
-/// a component's joints, with no generator line in the way. Mutants: a set split at an element
-/// line; a seam between elements handed over as a load of the part field.
+/// a brick beside the line leaves. The part law alone, element-scale by design, reads the line,
+/// so a landing that breaks a line joint at both levels breaks it once, by the part law's
+/// verdict, and judges every other joint as on the whole wall. Relied on by every asker of the
+/// kernel (holes, landing, the preload): a crack is judged across a component's joints, with no
+/// generator line in the way. Mutants: a set split at an element line; a seam between elements
+/// handed over as a load of the part field; a line joint judged twice, or by the kernel.
 #[test]
 fn an_element_line_changes_no_kernel_verdict() {
     bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
@@ -1828,13 +1822,11 @@ fn an_element_line_changes_no_kernel_verdict() {
         .collect();
     split.component_of = vec![0, 0].into();
     let verdict = |structure: &Structure| {
-        let rest = Assessment::at_rest(structure);
-        let preload = Gravity::default()
-            .get(structure, &State::new(structure), &rest)
-            .to_vec();
+        let mut rest = Assessment::at_rest(structure);
         let mut state = State::new(structure);
+        let preload = Gravity::default().get(structure, &state, &rest).to_vec();
         state.fate[hole] = super::super::Fate::Dust;
-        let failures = rest.clone().holes(structure, &mut state, &[hole], &[]);
+        let failures = rest.holes(structure, &mut state, &[hole], &[]);
         (rest.graph.parts.len(), preload, failures)
     };
     let (one, two) = (verdict(&whole), verdict(&split));
@@ -1850,6 +1842,47 @@ fn an_element_line_changes_no_kernel_verdict() {
         }
     }
     assert_eq!(one.2, two.2, "the hole's verdict");
+    // The wall released, its ground joints parted, and pulled at one end; a third wall, two
+    // components parted at the line, leaves the line to the part law alone.
+    let mut apart = split.clone();
+    apart.component_of = vec![0, 1].into();
+    let landed = |structure: &Structure| {
+        let mut state = State::new(structure);
+        for (j, joint) in structure.joints.iter().enumerate() {
+            if joint.b == Side::Ground {
+                state.cracked[j] = true;
+                state.separated[j] = true;
+            }
+        }
+        // Fixture pull, N: any force cracks a zero-strength seam it loads.
+        let pull = press(0, structure.chunks[0].centroid, Vec3::NEG_X * 1e4);
+        Assessment::landing(&Designs::default(), structure, &mut state, &[pull]).failures
+    };
+    let on_line = |j: usize| match split.joints[j].b {
+        Side::Chunk(b) => split.part_of[split.joints[j].a] != split.part_of[b],
+        Side::Ground => false,
+    };
+    let of = |failures: &[Failure], line: bool| -> Vec<Failure> {
+        (failures.iter())
+            .filter(|failure| on_line(failure.joint) == line)
+            .cloned()
+            .collect()
+    };
+    let (kernel, part_law, both) = (landed(&whole), landed(&apart), landed(&split));
+    assert!(
+        (of(&kernel, true).iter()).any(|k| of(&part_law, true).iter().any(|p| p.joint == k.joint)),
+        "fixture: a line joint breaks at both levels"
+    );
+    let mut joints: Vec<_> = both.iter().map(|failure| failure.joint).collect();
+    joints.sort_unstable();
+    joints.dedup();
+    assert_eq!(joints.len(), both.len(), "each joint breaks once");
+    assert_eq!(
+        of(&both, true),
+        of(&part_law, true),
+        "the part law's verdict on the line"
+    );
+    assert_eq!(of(&both, false), of(&kernel, false), "the kernel's off it");
 }
 
 /// A FIXTURE PRESS ON THE UNIT HOUSE ENDS ITS CASCADE WITH A FINITE FIELD. A 1 MN press pushes
@@ -2023,7 +2056,7 @@ fn grounded_singletons_prepare_preload_with_linear_joint_visits() {
     let state = State::new(&structure);
     bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let design = Assessment::at_rest(&structure);
-    assert_eq!(design.kernels.len(), count);
+    assert_eq!(design.designs.kernels().len(), count);
     let mut gravity = Gravity::default();
     let field = gravity.get(&structure, &state, &design);
     for c in 0..count {
@@ -2187,7 +2220,7 @@ fn a_landing_force_reaches_the_part_it_does_not_touch() {
         let area = free_chain(Bond::Resting).1;
         let strength = pull / 4.0 / area * margin;
         let (structure, _) = free_chain(Bond::Bonded(seam(strength, 1e12)));
-        let design = Assessment::at_rest(&structure).kernels;
+        let design = Assessment::at_rest(&structure).designs;
         let mut state = State::new(&structure);
         let load = press(0, Vec3::ZERO, Vec3::NEG_X * pull);
         Assessment::landing(&design, &structure, &mut state, &[load])
@@ -2215,7 +2248,7 @@ fn a_landing_with_no_energy_parts_a_rest_and_cracks_no_bond() {
             joint(2, Side::Chunk(1), at(1.5), Vec3::X, area, bond),
         ],
     );
-    let design = Assessment::at_rest(&structure).kernels;
+    let design = Assessment::at_rest(&structure).designs;
     let touch = |chunk: usize, force: Vec3| crate::debris::crumble::Touch {
         chunk,
         at: structure.chunks[chunk].centroid,
@@ -2235,7 +2268,7 @@ fn a_landing_with_no_energy_parts_a_rest_and_cracks_no_bond() {
     assert_eq!(landed.fragments, vec![vec![0], vec![1, 2]]);
 }
 
-/// A DESIGN KERNEL ANSWERS ONLY FOR THE PART IT WAS FACTORED ON. Its stiffness holds every joint
+/// A DESIGN KERNEL ANSWERS ONLY FOR THE SET IT WAS FACTORED ON. Its stiffness holds every joint
 /// as designed, so a landing reusing it past a crack, a parting or another chunk set would judge
 /// a joint on stiffness that joint no longer has.
 #[test]
@@ -2306,14 +2339,11 @@ fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     );
 }
 
-/// The game's scenery recorder counts kernel input chunks once, while retries count as fresh
-/// factors. The input count is independent of the factor's coordinate count.
-#[test]
-fn kernel_counts_name_the_input_population_once() {
-    use crate::cost::stages::Stages;
-    let structure = structure(
+/// Fixture: two unit cubes of one element, one bonded seam between them, nothing anchoring them.
+fn free_pair() -> Structure {
+    structure(
         vec![cube(Vec3::ZERO, 1.0), cube(Vec3::X, 1.0)],
-        vec![0, 1],
+        vec![0, 0],
         vec![joint(
             0,
             Side::Chunk(1),
@@ -2323,7 +2353,37 @@ fn kernel_counts_name_the_input_population_once() {
             Bond::Bonded(seam(1e9, 1e9)),
         )],
     )
-    .burying(&[true, false]);
+}
+
+/// A CRACK KEEPS ITS SET, A PARTING SPLITS IT ([`Kernel::sets`]). A cracked seam stays a push-only
+/// edge that sticks, so the kernel judges what a crack leaves across it; only a separated seam
+/// divides a set. Relied on by every asker of the kernel and by the design reuse, whose sets are
+/// these. Mutants: sets joined by intact bonds alone; a parting that keeps the set.
+#[test]
+fn a_crack_keeps_its_set_and_a_parting_splits_it() {
+    let structure = free_pair();
+    let mut state = State::new(&structure);
+    state.cracked[0] = true;
+    assert_eq!(
+        Kernel::sets(&structure, &state),
+        [vec![0, 1]],
+        "a crack keeps one set"
+    );
+    state.separated[0] = true;
+    assert_eq!(
+        Kernel::sets(&structure, &state),
+        [vec![0], vec![1]],
+        "a parting splits it"
+    );
+}
+
+/// The game's scenery recorder counts kernel input chunks once, while retries count as fresh
+/// factors. The input count is independent of the factor's coordinate count: the free pair's
+/// first chunk is its gauge.
+#[test]
+fn kernel_counts_name_the_input_population_once() {
+    use crate::cost::stages::Stages;
+    let structure = free_pair();
     let stages = Stages::default();
     record_factors(Some(&stages), || {
         Kernel::of(

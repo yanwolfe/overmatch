@@ -3,7 +3,7 @@
 //! fixtures state their geometry and material inputs.
 
 use super::*;
-use crate::construction::fracture::parts::Kernel;
+use crate::construction::fracture::parts::Designs;
 use crate::construction::tests::shipped_house;
 use crate::contact_transfer::ContactTransfer;
 
@@ -28,7 +28,7 @@ struct Part {
     state: State,
     group: ChunkGroup,
     low: Vec<f32>,
-    kernels: std::sync::Arc<Vec<Kernel>>,
+    designs: Designs,
 }
 
 fn released_part() -> Part {
@@ -68,7 +68,7 @@ fn released_part() -> Part {
         state,
         group,
         low,
-        kernels: breakage.kind.equilibrium.kernels.clone(),
+        designs: breakage.kind.equilibrium.designs.clone(),
     }
 }
 
@@ -154,7 +154,7 @@ impl Part {
         crumble(
             &self.structure,
             &self.state,
-            &self.kernels,
+            &self.designs,
             &self.group,
             touches,
             energy,
@@ -164,7 +164,7 @@ impl Part {
     /// The failures of the landing's first field under `touches`, before any energy is judged.
     fn failures(&self, touches: &[Touch]) -> Vec<Failure> {
         Assessment::landing(
-            &self.kernels,
+            &self.designs,
             &self.structure,
             &mut self.state.clone(),
             &loads(touches),

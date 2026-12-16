@@ -1,20 +1,14 @@
-//! The chunk-scale bonded solve across one component's seams, in the game's environment
-//! destruction model (game state only).
+//! The chunk-scale bonded solve across one set's seams, in the game's environment destruction
+//! model (game state only). The construction design's "Inside a standing component" owns the
+//! model.
 //!
-//! [`Kernel`] takes a set's chunks as nodes: the standing, unburied chunks of one component that
-//! its seams join, element lines included ([`Kernel::sets`]). Its intact bonds are edges at their
-//! seam stiffness; its cracked seams and rests are push-only edges at bulk stiffness that stick
-//! (ASSUMED: cracks split the part law's parts, and that law judges their sliding with Coulomb
-//! friction). Joints to the ground or to buried chunks are its anchors. Joints to chunks outside
-//! its set are no edge: their force is the caller's load. A node set nothing anchors is balanced
-//! by its rigid acceleration and gauged at its first node. A heavily cracked set can be a
-//! mechanism, its stiffness leaving some chunks' motion free within the factor's resolution: the
-//! joints that motion moves part (`Slide`), and the rest is factored again. It is factored once
-//! per component design at load ([`super::Assessment::kernels`]) and again only for a set whose
-//! chunks or bonds changed; [`Kernel::hold`] is its one event entry. The construction design's
-//! "Inside a standing component" owns the model.
+//! [`Kernel::sets`] names the sets, [`Kernel::of`] factors one, [`Designs`] holds a design's as
+//! built, and [`Kernel::hold`] is the one event entry. A heavily cracked set can be a mechanism,
+//! its stiffness leaving some chunks' motion free within the factor's resolution: the joints that
+//! motion moves part (`Slide`), and the rest is factored again.
 
 use bevy::math::{DMat3, DVec3};
+use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
 
 use super::super::bondsolve::{Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge};
 use super::super::{Cause, ContactCause, Failure, Side, State, Structure};
@@ -57,11 +51,59 @@ pub(crate) struct Hold {
     pub work: u64,
 }
 
+/// The kernels of a structure's sets as built ([`Kernel::sets`] of its pristine state), one a
+/// set, ordered by first chunk: factored at load and shared by every instance that shares the
+/// equilibrium ([`super::Assessment::designs`]). Empty on an owner no load assessed, a piece or a
+/// fixture.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Designs(std::sync::Arc<Vec<Kernel>>);
+
+impl Designs {
+    /// Each of `structure`'s sets under `pristine`, factored apart in worker-sized batches and
+    /// collected in set order. No stiffness cache outlives them.
+    pub(super) fn of(structure: &Structure, pristine: &State) -> Self {
+        let cold = StiffnessCache::default();
+        let batches = Kernel::sets(structure, pristine).par_splat_map(
+            ComputeTaskPool::get_or_init(TaskPool::default),
+            None,
+            |_, sets| {
+                (sets.iter())
+                    .map(|chunks| Kernel::of(structure, pristine, chunks, &cold).0)
+                    .collect::<Vec<_>>()
+            },
+        );
+        Self(std::sync::Arc::new(batches.into_iter().flatten().collect()))
+    }
+
+    /// The design of the set `chunks` while it still states that set under `state`
+    /// ([`Kernel::current`]). A set none states, changed since load or on an owner with no
+    /// design, is the caller's to factor.
+    pub(super) fn current(
+        &self,
+        structure: &Structure,
+        state: &State,
+        chunks: &[usize],
+    ) -> Option<&Kernel> {
+        let at = (self.0)
+            .binary_search_by_key(&chunks[0], |design| design.chunks[0])
+            .ok()?;
+        Some(&self.0[at]).filter(|design| design.current(structure, state, chunks))
+    }
+
+    #[cfg(test)]
+    pub(super) fn kernels(&self) -> &[Kernel] {
+        &self.0
+    }
+}
+
 impl Kernel {
     /// The sets under `state`, each ascending, ordered by its first chunk: the standing, unburied
     /// chunks of one component that its seams join, bonded or cracked, never separated. A seam
     /// lies in one component and an anchor has one chunk, so each joint is one set's edge or
-    /// anchor at most, and the sets solve apart.
+    /// anchor at most, and the sets solve apart. A set ends at its component's attachments, whose
+    /// forces the rigid part field hands it: a `Resolution` for cost, one solve of each group's
+    /// whole chunk graph costing 25–35 M operations on a collapse's impact ticks (DERIVED, the
+    /// design's "Crumble on landing").
     pub(crate) fn sets(structure: &Structure, state: &State) -> Vec<Vec<usize>> {
         let count = structure.chunks.len();
         let unburied = |c: usize| !structure.buried(c);
@@ -92,7 +134,7 @@ impl Kernel {
         sets
     }
 
-    /// The chunk graph of `chunks`, standing chunks of one owner, under `state`, with the edge
+    /// The chunk graph of `chunks`, one set ([`Self::sets`]), under `state`, with the edge
     /// stiffnesses its factorizations took from `cache` or computed, for the cache's owner to keep.
     pub(crate) fn of(
         structure: &Structure,
@@ -100,6 +142,10 @@ impl Kernel {
         chunks: &[usize],
         cache: &StiffnessCache,
     ) -> (Self, Assembled) {
+        assert!(
+            chunks.iter().all(|&c| !structure.buried(c)),
+            "a set holds no buried chunk: the soil is its anchor"
+        );
         super::count_factor(crate::cost::stages::Work::KernelOfCalls, 1);
         super::count_factor(
             crate::cost::stages::Work::KernelOfChunks,
@@ -111,7 +157,7 @@ impl Kernel {
             .iter()
             .map(|&c| Node {
                 centre: structure.chunks[c].centroid.as_dvec3(),
-                fixed: structure.buried(c),
+                fixed: false,
             })
             .collect();
         let soil = |c: usize| structure.buried(c);
@@ -162,11 +208,10 @@ impl Kernel {
                 }
             }
         }
-        let buried: Vec<bool> = nodes.iter().map(|n| n.fixed).collect();
         let mut loose = Vec::new();
         let mut assembled = Assembled::default();
         let (factor, free) = loop {
-            let mut anchored = buried.clone();
+            let mut anchored = vec![false; nodes.len()];
             let mut neighbours = vec![Vec::new(); nodes.len()];
             for e in &edges {
                 match e.b {
@@ -177,8 +222,8 @@ impl Kernel {
                     None => anchored[e.a] = true,
                 }
             }
-            for (node, &fixed) in nodes.iter_mut().zip(&buried) {
-                node.fixed = fixed;
+            for node in &mut nodes {
+                node.fixed = false; // A pass gauges its own free sets.
             }
             let mut free = Vec::new();
             let mut seen = vec![false; nodes.len()];

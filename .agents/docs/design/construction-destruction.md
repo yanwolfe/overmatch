@@ -720,11 +720,15 @@ is the bonded-factor experiment's solve at component size. Its set (`Kernel::set
 unburied chunks of one component that its seams join, bonded or cracked, never separated: a wall
 leaf is one set across its piers, sills, lintels and gable. Elements stay the part law's rigid
 parts, but no element line divides a set: a line is where the generator cut its convex blocks and
-states nothing a law reads, while a component is authored, with a gate (a seam joins only inside
-one, an attachment only between two) and its fixings' data. Solved element by element, the kernel
-took the forces across those lines from the rigid part field, which puts a pier's support of the
-shipped hall's gable 1.47 m beyond the gable's load (DERIVED) and cracks the gable at rest
-(MEASURED; `.agents/scratch/hall-gable-at-rest-2026-12-12.md`; the paper design,
+states nothing the joint laws read. A set ends at its component's attachments, by the load gate (a
+seam joins only inside one component, an attachment only between two): a `Resolution` chosen for
+cost, since one solve of each group's whole chunk graph costs 25–35 M operations on the one-house
+collapse's impact ticks (DERIVED, **Crumble on landing**). It states nothing of the fixing: a
+mortared brick corner between two components hands its sets the rigid part field's forces as a
+nailed one does (**Limits**). Solved element by element, the kernel took the forces across those
+lines from the rigid part field, which puts a pier's support of the shipped hall's gable 1.47 m
+beyond the gable's load (DERIVED) and cracks the gable at rest (MEASURED;
+`.agents/scratch/hall-gable-at-rest-2026-12-12.md`; the paper design,
 `.agents/scratch/part-kernel-loads-2026-12-12.md`). The set's chunks are nodes, its intact bonds
 edges at their seam stiffness, its cracked seams and rests push-only edges at bulk stiffness that
 stick (ASSUMED: cracks split the part law's parts, and that law judges their sliding with Coulomb
@@ -732,26 +736,27 @@ friction), and its joints to the ground or to buried chunks anchors. A chunk set
 balanced by its rigid acceleration and gauged at its first chunk. Its attachments are no edge: their
 force in the rigid part field is the caller's load. A heavily cracked set can be a mechanism: the
 joints its free motion moves part (`Slide`, as at part scale), every event on it reports them, and
-the rest is factored again. It is factored once per component design at load (`Assessment::kernels`)
-and again only for a set that no longer matches its design (`Kernel::current`: other chunks, or a
-joint cracked or parted), and it runs only on events through one entry,
-`Kernel::hold(structure, loads)`: per chunk, the loads beside gravity (the forces its attachments
-hand it, contacts, presses), returning each joint's carried wrench, the bonds that crack (tension
-past `f_t`, or shear past cohesion plus friction on compression) and the push-only joints the field
-pulls apart. A seam between two elements has two askers: the part law judges it whole with its
-interface on every solve, the kernel joint by joint on events. A seam lies in one component and an
-anchor has one chunk, so each joint is one set's and the sets solve apart. A landing reaches the
-same entry through the same two levels (**Crumble on landing**).
+the rest is factored again. Each set as built is factored once at load (`Assessment::designs`, one
+kernel a set), shared by the instances on the ground it was built on; an instance sited on uneven
+ground factors its own at every spawn, Battle boundaries included (#433 holds the structural fix). A
+set is factored again only when it no longer matches its design (`Kernel::current`: other chunks, or
+a joint cracked or parted), and it runs only on events through one entry, `Kernel::hold(structure,
+loads)`: per chunk, the loads beside gravity (the forces its attachments hand it, contacts,
+presses), returning each joint's carried wrench, the bonds that crack (tension past `f_t`, or shear
+past cohesion plus friction on compression) and the push-only joints the field pulls apart. A seam
+between two elements has two askers: the part law judges it whole with its interface on every solve,
+the kernel joint by joint on events. An anchor has one chunk, so by the load gate each joint is one
+set's and the sets solve apart. A landing reaches the same entry through the same two levels
+(**Crumble on landing**).
 
 **Holes.** When chunks are removed, each set beside them is solved at chunk scale for gravity, the
 presses on its chunks and the sustained forces its attachments hand it, friction included
-(`Assessment::holes`); a set whose chunks and seams are as designed answers on its design's factor.
-A joint that cannot hold, mortar tension included, cracks, a pulled one separates, and the set is
-solved again on what is left until it holds. The cracks then split the part law's parts, and that
-law judges the pieces: a chunk or cluster whose faces lift, tip or slip as a mechanism separates and
-connectivity releases it. Arching is not authored: compression runs across whatever overlaps the cut
-leaves, a running bond's bed joints in the fixture wall below, slanted cell faces in the shipped
-house. No masonry flag or per-material rule exists.
+(`Assessment::holes`). A joint that cannot hold, mortar tension included, cracks, a pulled one
+separates, and the set is solved again on what is left until it holds. The cracks then split the
+part law's parts, and that law judges the pieces: a chunk or cluster whose faces lift, tip or slip
+as a mechanism separates and connectivity releases it. Arching is not authored: compression runs
+across whatever overlaps the cut leaves, a running bond's bed joints in the fixture wall below,
+slanted cell faces in the shipped house. No masonry flag or per-material rule exists.
 
 MEASURED (`parts::tests`, a fixture 12-course running-bond wall, observations): a hole of 11
 bricks, three courses high and four bricks wide at the base, drops nothing with the shipped brick
@@ -800,15 +805,18 @@ a closed form to bracket).
 **Limits.** Contacts settle within a tick; a bond's crack redistributes from the next tick. Friction
 keeps its first direction and a slip never re-sticks, so a demand that turns or eases within a slip
 is not followed; a rest that joins a slipping face takes the direction and reach of the rest it
-joined. Inside a set a cracked seam sticks, where the part law, whose parts it splits, may have it
-slipping: the kernel then carries more shear across it than friction allows. A set's attachments
-hand it the rigid part field's forces, so a mortared corner or a bedded plate hands over the rigid
-plane: the walls hold it at rest (MEASURED, `.agents/scratch/gable-fix-2026-12-16.md`), and how far
-it misplaces a ram's forces is unmeasured. A pulse is a tick-duration quasi-static load, not a
-transient elastic wave; changing the tick can change a blow's verdict, while sustained limits are
-independent of it. The pulse work criterion is recoverable elastic work, not a measured dynamic
-fracture law. Pulse fracture work follows the cracked joints into the common launch debit
-(`fracture::debit_work`), split once between departing owners.
+joined. Inside a set a cracked seam is a push-only edge that sticks: it carries shear and moment
+with neither the part law's Coulomb slip nor its tip, so where that law, whose parts the crack
+splits, has the face slipping or tipping, the kernel carries more shear across it than friction
+allows, or more moment than a face in compression bears. That slip and that tip at chunk scale are
+the open law. A set's attachments hand it the rigid part field's forces, so a mortared corner or a
+bedded plate hands over the rigid plane: the walls hold it at rest (MEASURED,
+`.agents/scratch/gable-fix-2026-12-16.md`), and how far it misplaces a ram's forces is unmeasured. A
+pulse is a tick-duration quasi-static load, not a transient elastic wave; changing the tick can
+change a blow's verdict, while sustained limits are independent of it. The pulse work criterion is
+recoverable elastic work, not a measured dynamic fracture law. Pulse fracture work follows the
+cracked joints into the common launch debit (`fracture::debit_work`), split once between departing
+owners.
 
 ## Energy and momentum budget
 

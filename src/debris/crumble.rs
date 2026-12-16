@@ -26,7 +26,7 @@ use bevy::prelude::*;
 
 use crate::construction::Element;
 use crate::construction::breakage::{Breakage, ChunkCollider, PendingSplit, Piece};
-use crate::construction::fracture::parts::{Assessment, Kernel};
+use crate::construction::fracture::parts::{Assessment, Designs};
 use crate::construction::fracture::{
     Cause, ChunkGroup, Failure, Load, Origin, Side, State, Structure,
 };
@@ -139,14 +139,14 @@ pub(crate) fn fragments(
 }
 
 /// The landing `touches` on `group` (owned by `state`), with `energy` J to spend
-/// ([`touches`]), on its design's `kernels`: the field is solved again after each pass's failures,
+/// ([`touches`]), on its kind's `designs`: the field is solved again after each pass's failures,
 /// the cracked bonds bearing only push, until it holds, the energy is spent or [`PASSES`] end.
 /// Once a joint parts, a touched fragment takes only its share `m_f / M` of the landing's force:
 /// the momentum a plastic stop of that fragment alone needs (DERIVED).
 pub(crate) fn crumble(
     structure: &Structure,
     state: &State,
-    kernels: &[Kernel],
+    designs: &Designs,
     group: &ChunkGroup,
     touches: &[Touch],
     energy: f32,
@@ -182,7 +182,7 @@ pub(crate) fn crumble(
                 ..*touch
             })
             .collect();
-        let pass = Assessment::landing(kernels, structure, &mut after, &loads(&shared));
+        let pass = Assessment::landing(designs, structure, &mut after, &loads(&shared));
         work += pass.work;
         separated.extend(&pass.parted);
         let mut failures = pass.failures;
@@ -521,7 +521,7 @@ fn crumble_landings(
             let (energy, touches) = &landings[&entity];
             // A piece's law chunks are its group's, ascending.
             let owned = ChunkGroup::new(piece.chunks.iter().map(|&c| usize::from(c)).collect());
-            let kernels = breakage.kind.equilibrium.kernels.clone();
+            let designs = breakage.kind.equilibrium.designs.clone();
             let live = &mut breakage.live;
             let solve_bracket = Stages::detail(stages.as_deref(), Detail::CrumbleSolve);
             let result =
@@ -529,7 +529,7 @@ fn crumble_landings(
                     crumble(
                         &live.structure,
                         &live.state,
-                        &kernels,
+                        &designs,
                         &owned,
                         touches,
                         *energy,
