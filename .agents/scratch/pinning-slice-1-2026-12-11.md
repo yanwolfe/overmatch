@@ -41,6 +41,92 @@ left. Counted beside them: piece-steps free under a footprint, the fast pieces t
 stop, plate or belly, and the pin's stages timed. Cost kill line (DESIGN section 8, proposed):
 the pin's mean past 1.6 ms a step for one tank on the house heap.
 
+## After the lens round (2026-12-16)
+
+Subject: the game's track physics on loose building pieces, game state only. The fixes of the six
+lens reviews (`a3c35e03e`, `db8be4f1c`, `55e1c09ec`, `39f189415`) and the pin's routing
+(`001d2d8c3`), read through `wire-probes.patch` under the `edit` profile, as (a)'s were. The tables
+are in `pinning-slice-1-2026-12-11/lens-round-tables.md`. Every number below is MEASURED unless
+labelled DERIVED.
+
+**What moved.** Fixture 2's kicks at the pin fall about sixteen-fold. The stack parks 2.3 mm lower.
+In the heap's pivot the hull turns in place on held pieces, and the probe reads the turn as rest.
+KL1 grows. The pin costs 1.8 times (a)'s.
+
+| reading | (a), merged tree | after the lens round | moved by |
+|---|---|---|---|
+| verdict changes at rest (pivot-0, 1, 2; straight) | 25, 40, 106; 0, 0, 0 | 298, 39, 66; 0, 0, 0 | the turn read as rest |
+| of them, in the pivot; at the rest before it and the stop after | 1, 37, 6; 24, 3, 100 | 277, 34, 29; 21, 5, 37 | |
+| the hull's median speed in the pivot | 0.143, 0.115, 0.167 m/s | 0.039, 0.001, 0.052 | the held motion |
+| pieces held a pivot step | 18.7, 20.2, 20.3 | 26.4, 33.3, 33.0 | the held motion |
+| asleep after the stop begins (pivot-0, 1, 2) | 2.81, 0.66, 0.66 s | 3.78, 0.66, 1.84 s | no one term |
+| fastest piece released within three steps, by run | 2.57 to 3.43 m/s | 1.89 to 2.39 | no one term |
+| highest rise | 0.170 to 0.233 m | 0.237 to 0.310 | the held motion, in part |
+| freed under a station at rest | 338, 136, 108 piece-steps | 991, 300, 399 | the turn read as rest |
+| the gate print | 6,085 frees, 665 at rest (615 at `answer`, 50 at `fit`); a held piece freed 439 times | 9,070 frees, 3,762 at rest (3,666, 96); 679 | the turn read as rest |
+| KL5: a flipping piece's own step | up to 27,297 N·s | up to 17,688 | |
+| KL4: steps with a piece past the hull's speed plus 1.25 m/s (pivot) | 75, 14, 84 | 37, 0, 0 | no one term |
+| fixture 1, single pieces | held 224 of 224, no change; 0.621 to 0.623 mm over rest | the same | |
+| the stack | held 286 of 286, no change; 72.10 to 72.14 mm, 2.561° | the board freed for one step at t178 or t179, at 0.27 m/s, while the hull is lowered; parked, no change; 69.82 to 69.85 mm, 2.550° | the held motion; the free step, either of two terms |
+| fixture 2, the chunk | held at t140, released at t349, t357, t358; kicks at the pin 292, 296, 292 N·s, the step after 369, 430, 449 | held at t140, released at t356, t355, t357; 18 N·s each, then 22, 23, 22 | the one station law |
+| KL1, with no allowance | past 1 mm at 30 steps in six runs, 16.4 mm at most | 62 steps, 46.5 mm at most | a missing law (below) |
+| the pin's stage, mean | 163 to 170 µs a step in the pivot runs, 76 to 84 straight; p99 at most 397 µs, max 488 µs | 281 to 326; 107 to 115; p99 at most 613, max 712 | more held pieces, each dearer |
+| the hull proxies' share of the tank's weight | not read | at most 1.251 for one step (straight-2) and 0.605 (straight-0); over each run's last second, 0.012 at most | |
+
+**Each term restored alone.** Four probe builds, never landed, each restore one term of (a): the
+old clamp, every row of a station on its spring and damper at its deepest row; the piece's own
+reading at Settle, without the held motion; (a)'s push into a dynamic body, the held piece's
+momentum change alone; the order by height alone. Three seeds an arm, so chaos is not excluded.
+- **Fixture 2: the one station law.** With the old clamp alone, the chunk's kicks are (a)'s to the
+  newton-second: 292, 296, 292 at the pin and 369, 430, 449 the step after. A sprung station's rows
+  press a free piece only with the support's load on it there; the chunk bears none before the
+  support reads it, and is held from then on.
+- **The stack: the held motion.** With the piece's own reading alone, the stack parks at 72.38 to
+  72.42 mm and 2.571°, with no change: (a)'s pose within 0.3 mm. Settle now meets a held board as
+  fixed matter, at its held motion with no give to its shear; (a) gave the belt's shear the
+  29.6 kg board's give. The board's one free step goes with either the old clamp or the piece's own
+  reading restored: a margin. It falls before the hull parks, so KL2 stays clear.
+- **The heap's pivot: the held motion.** The belts grip held pieces as they grip ground, so the
+  hull turns in place: its centre's median speed in the pivot is 0.001 to 0.052 m/s, against (a)'s
+  0.115 to 0.167, over 26 to 33 held pieces a step against 19 to 20. With the piece's own reading
+  alone, the pivot drifts at 0.125 to 0.132 m/s over 17 to 21: (a)'s. It also takes back part of
+  the rise, to 0.197 to 0.274 m.
+- **So the turn is read as rest.** The probe's rest is the hull's speed under 0.05 m/s. Now 112 to
+  243 of the pivot's 256 steps pass it, against (a)'s 11 to 23, and the belts' scrub under a turning
+  hull counts as rest: 277 of pivot-0's 298 changes, and most of the frees. At the rest before the
+  pivot and the stop after, verdicts change 21, 5 and 37 times, against (a)'s 24, 3 and 100. By the
+  probe's reading the refuting line (100 changes at rest in a run) fires in pivot-0, on the turn;
+  (a) fired it in pivot-2, on the stop's press.
+- **No one term moves the released speeds, KL4 or the sleep.** With any one term restored, the
+  fastest released piece reaches 3.37 to 4.44 m/s in some run, and some pivot sleeps later or stays
+  awake at 15 s: two stay awake with the old clamp and two with the piece's own reading; with (a)'s
+  push one stays awake and one sleeps at 11.19 s; with the order by height they sleep at 5.47, 5.06
+  and 0.97 s. These are observations, not obligations.
+- **KL1: a held piece carried by the passing hull.** Of its 49 steps past 1 mm, the pivot and
+  straight runs' shared approach counted once, 33 are a held piece with a dynamic body among its
+  rests, and 15 of the 16 past 10 mm are: 2 to 8 rests where the tank's run face, side plates, bump
+  stops or hull proxy touch it, the hull passing at 4.1 to 4.5 m/s. The motion fit carries the piece
+  at up to 1.5 m/s, between the hull and its still supports, and it slides up to 46.5 mm across the
+  held piece under it in one step. A piece between a passing hull and a still support cannot move
+  as all its supports do: the rest on the hull slips. The verdict and the fit treat every rest as
+  one that can stick, so a law is missing: the slip of a rest on a body that moves against the
+  piece's other supports. (a)'s worst KL1, 16.4 mm, was a held piece at 0.48 m/s under the run face
+  and a bump stop; its probe did not read the rests' kinds. With any one term restored, KL1 still
+  reaches 44.4 to 57.7 mm. Not fixed here: a law term is the owner's call.
+- **The pin's cost.** 281 to 326 µs a step in the pivot runs, against 163 to 170: 22.6 to 26.3
+  pieces held a step against 15.3 to 16.5, each held or freed piece 10.5 to 14.5 µs against 8.6 to
+  10.8 (DERIVED: the stage's mean over the pieces). The lens round's stage first read 456 to 529 µs;
+  routing the stations' shares only along chains that end in an ask (`001d2d8c3`) took 33 to 43 %
+  off, with every reading the same, step for step. Before the routing, one job at a time with the
+  chains in series read 0 to 8 % above three jobs on the compute pool, so the pool does not inflate
+  the stage.
+- **`driving-22`'s closing holds on these runs.** No run ends high-centred: over each run's last
+  second the hull proxies carry at most 1.2 % of the tank's weight. Driving through, they pass half
+  of it for one step in two runs, 0.605 in straight-0 and 1.251 in straight-2.
+- **The panic check.** The yield's assert was reachable: the support read a frozen piece (static,
+  still `Piece`) as standing construction, and its ask reached the yield, whose owners carry no
+  `Piece`. Fixed from the truth: a frozen piece is fixed matter (`a3c35e03e`).
+
 ## (a) on the merged tree (2026-12-16)
 
 Subject: the game's track physics on loose building pieces, game state only. The owner's go
@@ -1314,10 +1400,11 @@ confirmed.
 1. **Wire the probes.** From the bay, run
    `git apply .agents/scratch/pinning-slice-1-2026-12-11/wire-probes.patch`, then
    `cp .agents/scratch/pinning-slice-1-2026-12-11/park_probe.rs src/headless_test/track_scorecard/`.
-   The patch fits (a)'s tree, this lane's tip, and wires the gate print: the `HEAP-GATE` and
-   `HEAP-LEFT` lines. The probe also prints what the contact reading reports through rows of zero
-   effective mass (`weightless`). (b)'s patch and probe are at `440ffe293`; `arm-a.patch` is arm
-   A's, on `46ffa221e`.
+   The patch fits this lane's tip after the lens round (`001d2d8c3`), and wires the gate print:
+   the `HEAP-GATE` and `HEAP-LEFT` lines. The probe also prints what the contact reading reports
+   through rows of zero effective mass (`weightless`), the hull proxies' share of the tank's weight
+   (`belly`), and the rests by kind of KL1's worst piece (`kl1_who`). (a)'s patch and probe are at
+   `bdcab4022`, (b)'s at `440ffe293`; `arm-a.patch` is arm A's, on `46ffa221e`.
 2. **Run one fixture**, with no game running (`pgrep -x overmatch-server`, `pgrep -x overmatch`).
    Run
    `OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_MUTE=1 scripts/serial-cargo test --lib --features dev_ui,bitprobe -- --ignored --nocapture --exact headless_test::track_scorecard::park_probe::<test> > tmp/<out>.txt 2>&1`.
@@ -1333,11 +1420,11 @@ confirmed.
    `<reader>` is one of:
    - `park_table` for fixture 1;
    - `chunk_table` for fixture 2;
-   - `heap_table` for fixture 3; `held_table` reads (b)'s gate print, from (b)'s probe at
-     `440ffe293`.
+   - `heap_table` for fixture 3, with the hull proxies' share of the weight; `held_table` reads
+     (b)'s gate print, from (b)'s probe at `440ffe293`.
 
    The tables of this round are `fixture-1-tables.md`, `fixture-2-table.md` and
-   `fixture-3-table.md`; (b)'s are `held-tables.md`, and (a)'s on the merged tree
-   `a-merged-tables.md`.
+   `fixture-3-table.md`; (b)'s are `held-tables.md`, (a)'s on the merged tree
+   `a-merged-tables.md`, and the lens round's `lens-round-tables.md`.
 4. **Unwire before committing.** Restore the patched sources (`git restore`) and remove the copied
    probe.

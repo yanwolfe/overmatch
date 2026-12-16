@@ -374,6 +374,31 @@ fn weightless(world: &World) -> [f32; 3] {
     reading
 }
 
+/// The hull's weight over the step carried through its own collision proxies, as a share: the
+/// upward impulse into the hull at solver points on a tank collider that is no belt face (the
+/// belly, armour and wheels' proxies), over the hull's weight × the step. Backlog row
+/// `driving-22`'s question: whether the hull high-centres on loose pieces.
+fn belly(bed: &Bed) -> f32 {
+    use crate::track::contact::stop_contacts::BeltFace;
+    let world = bed.app.world();
+    let transfers = world.resource::<crate::contact_transfer::ContactTransfers>();
+    let mut up = 0.0;
+    for point in transfers.solver_groups().flatten() {
+        // A transfer moves `impulse` into `other` and its opposite into `reference`.
+        let (collider, impulse) = if point.other == bed.tank {
+            (point.other_collider, point.impulse)
+        } else if point.reference == bed.tank {
+            (point.reference_collider, -point.impulse)
+        } else {
+            continue;
+        };
+        if world.get::<BeltFace>(collider).is_none() {
+            up += impulse.y;
+        }
+    }
+    up / (bed.mass() * world.resource::<Gravity>().0.length() * DT)
+}
+
 /// Arm A's gate print: each piece the pin judged and freed this step, by the gate that freed it
 /// (`fit`, `answer`), the rests it was judged on by their support's kind (fixed, structure, body,
 /// piece) and those its freed supports took.
@@ -814,6 +839,7 @@ fn heap_run(pivot: bool, seed: u32) {
                             "support": if moving { "pinned" } else { "fixed" },
                             "was": last.get(&p).map(|&(was, _)| was.to_string()),
                             "v": world.get::<LinearVelocity>(p).map_or(0.0, |v| v.0.length()),
+                            "kinds": pins.judged.iter().find(|j| j.body == p).map(|j| j.kinds),
                             "rows": tank_rows(bed, p)});
                     }
                 }
@@ -1027,7 +1053,7 @@ fn heap_run(pivot: bool, seed: u32) {
                 "pin_us": pin_us, "pin_cpu_us": pin_cpu_us,
                 "py": hull.velocity.y * mass, "kl1": kl1_worst, "kl1_over": kl1_over, "kl1_who": kl1_who,
                 "flips": flips, "flip_dj": flip_dj, "released": released,
-                "weightless": weightless(world), "live": live().count(),
+                "weightless": weightless(world), "live": live().count(), "belly": belly(bed),
             })
         );
         tick += 1;

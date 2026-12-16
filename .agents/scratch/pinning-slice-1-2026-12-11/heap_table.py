@@ -20,6 +20,11 @@ piece (its support, its verdict the step before, its speed, the tank colliders o
 the hull at rest (under 0.05 m/s): verdict flips and piece-steps freed; KL5's flips past the line
 (`HEAP-FLIP` lines) by direction (P pinned, F freed under a station, - neither), and the largest
 with its impulse into the hull before and after (support, solver; N s) and the tank's rows on it.
+
+Fourth table, where the probe prints it (`belly`): the hull's weight carried through its own
+collision proxies, the share of its weight × the step at solver points on a tank collider that is
+no belt face; backlog row `driving-22`'s question, whether the hull high-centres on the heap. Per
+run: the largest share and its tick, the steps past a half, and the mean over the last second.
 """
 
 import json
@@ -143,3 +148,16 @@ for case in sorted(runs):
     else:
         largest = "-"
     print(f"| {case} | {over1}; {over10} | {who} | {kl2} | {fmt(by_dir)} | {largest} |")
+
+if any("belly" in r for rows in runs.values() for r in rows):
+    print()
+    print("| run | hull proxies' share of the weight: largest (tick, phase) | steps past half |"
+          " mean over the last 32 steps |")
+    print("|---|---|---|---|")
+    for case in sorted(runs):
+        rows = sorted(runs[case], key=lambda r: r["t"])
+        top = max(rows, key=lambda r: r["belly"])
+        half = sum(1 for r in rows if r["belly"] > 0.5)
+        tail = rows[-32:]
+        print(f"| {case} | {top['belly']:.3f} (t{top['t']}, {top['phase']}) | {half} |"
+              f" {sum(r['belly'] for r in tail) / len(tail):.3f} |")
