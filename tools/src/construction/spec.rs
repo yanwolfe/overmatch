@@ -18,7 +18,7 @@ use overmatch::construction::attachments::Attachments;
 use overmatch::construction::schema::{self, SurfaceFrame};
 use serde::Deserialize;
 
-use super::fracture::{Pattern, Planar, PlanarRule};
+use super::fracture::{Lengths, Pattern, Planar, PlanarRule};
 use super::geom::Polyhedron;
 
 /// A cut parameter and its job, authored `(value, Taste("…"))` or `(value, Resolution("…"))`: how
@@ -405,7 +405,22 @@ const _: () = assert!(
     "BUILDING_PITCH_M: a planar cut needs a finite pitch above zero"
 );
 
-/// A building part's cut: its masonry's look at the buildings' pitch, or a member whole.
+/// Resolution: the length, m, a building's timber is cut at ([`BuildingCut::Lengths`]): a member
+/// snaps only at a cut, and the server pays per piece. At half this pitch the shipped buildings
+/// would hold 933 more chunks, 11 to 21 ms a tick at the measured 12 to 22 µs a chunk, past the
+/// tick's mean bar on their own (DERIVED, `.agents/scratch/timber-fracture-design-2026-12-11.md`,
+/// section 1). Its error is the loose length, a piece with no bond in it that never snaps again
+/// (that design, section 3), whose look in play playtest fork F24 settles. A collider for each
+/// intact run, which lets a member snap anywhere, deletes it
+/// (`.agents/scratch/plank-fracture-premise-2026-12-12.md`, section 4).
+pub const TIMBER_PITCH_M: f64 = 1.6;
+const _: () = assert!(
+    TIMBER_PITCH_M.is_finite() && TIMBER_PITCH_M > 0.0,
+    "TIMBER_PITCH_M: a length cut needs a finite pitch above zero"
+);
+
+/// A building part's cut: its masonry's look at the buildings' pitch, its timber's lengths, or a
+/// member whole.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum BuildingCut {
@@ -422,6 +437,9 @@ pub enum BuildingCut {
     /// Cells through the element's depth at [`BUILDING_PITCH_M`], `keep_share` of their sites
     /// kept.
     Planar { keep_share: Choice<f64> },
+    /// Lengths across the element's grain at [`TIMBER_PITCH_M`], each site drawn over the
+    /// `wander` share of its length's `n`-th ([`Lengths`]).
+    Lengths { wander: Choice<f64> },
 }
 
 /// A wall part's cut: the buildings', so a pass through the wall reads against a pass through a
@@ -438,6 +456,7 @@ pub enum PartCut {
     Whole,
     /// Cells through the element's depth, the wall's thickness.
     Planar(PlanarRule),
+    Lengths(Lengths),
 }
 
 impl From<&BuildingCut> for PartCut {
@@ -450,6 +469,13 @@ impl From<&BuildingCut> for PartCut {
                     Job::Resolution("the buildings' pitch".to_owned()),
                 ),
                 keep_share: keep_share.clone(),
+            }),
+            BuildingCut::Lengths { wander } => Self::Lengths(Lengths {
+                pitch_m: Choice(
+                    TIMBER_PITCH_M,
+                    Job::Resolution("the timber pitch".to_owned()),
+                ),
+                wander: wander.clone(),
             }),
         }
     }
@@ -469,6 +495,7 @@ impl PartCut {
         match self {
             Self::Whole => Ok(()),
             Self::Planar(rule) => rule.check(),
+            Self::Lengths(lengths) => lengths.check(),
         }
     }
 
@@ -477,6 +504,7 @@ impl PartCut {
         match self {
             Self::Whole => Pattern::Whole,
             Self::Planar(rule) => Pattern::Planar(Planar { depth, rule }),
+            Self::Lengths(lengths) => Pattern::Lengths(lengths),
         }
     }
 }

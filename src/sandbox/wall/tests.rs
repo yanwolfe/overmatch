@@ -37,6 +37,7 @@ fn a_separation_of_an_earlier_crack_counts_no_local_crack() {
         demand: 2.0,
         capacity: 1.0,
         work: 0.0,
+        paid: false,
     };
     let wire = |j| RecordJoint(structure.wire(j));
     let separated = [failure(3, Cause::LiftForce)];

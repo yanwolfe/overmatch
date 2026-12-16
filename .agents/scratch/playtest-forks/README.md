@@ -862,3 +862,68 @@ bump. Every reader derives from the owner; fixtures read it.
 **Lives in.** `src/sim_tick.rs` (`SIM_STEP`), `src/construction/breakage/bounded.rs` (the
 `Resolution` paragraph), `.agents/scratch/strength-limited-contact-design-2026-11-21.md` ("What
 the tick decides"), `.agents/scratch/wall-yield-round2-design-2026-12-01.md`.
+
+## F23 — Village timber's grade: a section at 40.2 MPa
+
+**Status:** open · default set 2026-12-11 by the timber design (#436), an anchor the owner may move
+
+Subject: the game's building destruction model, game state only.
+
+**Default — graded sawn timber, the population mean.** The dry `"Wood"` row's
+`along_grain_bending_strength`, the strength of a member's section bent, is 40.2 MPa: the mean
+bending strength of ungraded Norway spruce sawn timber from seven countries (MEASURED, VTT W179
+Table 5, n 2,776, CoV 0.32). A section pulled straight reads the same population's 27.5 MPa beside
+it (`along_grain_tensile_strength`, W179 Table 7). Every expectation in the design is a formula in
+the bending strength: a load `P` at the middle of a gap `S` snaps a section of modulus `W` at
+`P* = 4 f W / S` (DERIVED, design section 3).
+
+**Alternatives kept alive.**
+- *The 5th percentile*, 22.9 MPa (DERIVED, lognormal from W179's mean and CoV): the weak board a
+  village holds, every snap at 57 % of the default's load.
+- *Clear wood*, 74.0 MPa (red spruce, WH Table 5-3a): every snap at 1.84 times the default's load.
+
+**Why it's a playtest call.** The grade decides how much it takes to snap a board, a rafter or a
+post, and village timber is no single grade. Watch a tank drive onto boards across rubble (slices
+4 and 5): one that bridges a gap should part under the track; one flat on the ground should not. A
+board that survives a track across a wide gap reads too strong; one that parts under its own weight
+or a light touch reads too weak.
+
+**Revert cost.** Two numbers in `assets/materials/materials.ron`, one grade's bending and pull,
+with their labels; no code. Nothing derives from them but the laws that read the row.
+
+**Lives in.** `assets/materials/materials.ron` (`"Wood"`, `along_grain_bending_strength` and
+`along_grain_tensile_strength`),
+`.agents/scratch/timber-fracture-design-2026-12-11.md` (sections 2 and 3),
+`.agents/scratch/timber-slice-1-2026-12-11.md`.
+
+## F24 — The timber pitch: a member cut in lengths of about 1.6 m
+
+**Status:** open · default set 2026-12-11 by the timber design (#436); slice 1 cuts only the
+proving fence, wall_boards
+
+Subject: the game's building destruction model, game state only.
+
+**Default — 1.6 m** (`TIMBER_PITCH_M`, a `Resolution`). A member `L` long is cut square to its
+grain into `round(L / 1.6)` lengths, one site drawn anywhere in each `n`-th (`wander` 1.0, a
+`Taste`), so pieces run 0.6 to 3.0 m and a member under 2.4 m stays whole (DERIVED, design
+section 1). A member snaps only at a cut, and the server pays per piece.
+
+**Alternatives kept alive.**
+- *0.8 m*: 933 more chunks in the shipped buildings, 11 to 21 ms a tick by the measured 12 to
+  22 µs a chunk (DERIVED, design section 1), and the hall's 0.40 m courses parting into slabs one to
+  three widths long.
+- *Coarser, or members whole* (the shipped houses until slice 5): fewer bodies, and a longer
+  length that never snaps again.
+
+**Why it's a playtest call.** A length is one chunk: it never snaps again, so a length across a gap
+holds whatever crosses it, the pitch's named error (design section 3, "the loose length"). Watch
+boards come off a rammed house as chains: a board that bridges a gap under a track and stays whole
+because no cut lies near the track reads as the pitch too coarse; a heap of short stubs reads as
+too fine, and the server's tick says what finer costs.
+
+**Revert cost.** One constant and a rebake (`tools/src/construction/spec.rs`, then
+`bake-constructions`); the map digest moves with the baked files.
+
+**Lives in.** `tools/src/construction/spec.rs` (`TIMBER_PITCH_M`, `BuildingCut::Lengths`),
+`tools/src/construction/fracture.rs` (`Pattern::Lengths`), `tools/constructions/wall_boards.wall.ron`,
+`.agents/scratch/timber-fracture-design-2026-12-11.md` (sections 1, 3 and 5).

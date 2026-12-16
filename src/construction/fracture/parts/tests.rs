@@ -3,7 +3,7 @@
 //! which law term governs, never a shipped value. Each analytical expectation is DERIVED beside it.
 
 use super::*;
-use crate::construction::fracture::{Bond, Chunk, Joint, Material, Origin, Seam, bondsolve};
+use crate::construction::fracture::{Bond, Cause, Chunk, Joint, Material, Origin, Seam, bondsolve};
 use bevy::math::Vec3;
 
 /// A fixture physics step, s: the simulation owner's tick.
@@ -14,18 +14,15 @@ fn g() -> f64 {
 }
 
 fn brick() -> Material {
-    Material::of(
-        crate::substances::SubstanceRegistry::shipped_static(),
-        "Brick",
-    )
-    .expect("the shipped registry holds Brick")
-    .expect("Brick states a seam strength")
+    Material::shipped("Brick", crate::construction::schema::SurfaceFrame::Upright)
 }
 
-/// Fixture seam: tensile strength `tensile` Pa, cohesion `cohesion` Pa, the brick's works.
+/// Fixture seam: tensile strength `tensile` Pa, pulled and bent alike, cohesion `cohesion` Pa,
+/// the brick's works.
 fn seam(tensile: f32, cohesion: f32) -> Seam {
     let mut seam = brick().seam;
     seam.tensile = tensile;
+    seam.bending = tensile;
     seam.shear.cohesion = cohesion;
     seam
 }
@@ -251,6 +248,72 @@ fn a_cantilever_carries_its_load_and_falls_past_its_navier_limit() {
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].cause, Cause::Tip);
     assert_eq!(assessment.support, vec![vec![1]]);
+}
+
+/// A CHAIN OF CHUNKS BENDS AS ITS MEMBER DOES. Shipped wood laid along a cantilever of `n` equal
+/// lengths `s`, joined end to end by disk joints of area `A` and held at a ground joint, takes a
+/// load `P` across its tip. Each joint's lever is its two centroids' distance to its plane, `s/2`
+/// a side, so a hinge's stiffness is `E I / s` (`2 E I / s` at the ground, one side) with `I =
+/// A²/4π` and `E` the grain's modulus along the member, and a joint's slip stiffness `A G / s`.
+/// DERIVED tip deflection, the hinges' rotations times their arms plus the slips:
+/// `P s³/(E I) (n³/3 + n/6) + P s (n − ½)/(A G)`, whose bending is Euler–Bernoulli's
+/// `P L³/3EI` times `1 + 1/2n²`. Every kernel's reader relies on it: a hole, a landing and the
+/// gravity preload ([`Kernel::hold`]).
+/// Mutants: a lever of the equal-volume cube's half side stiffens a slender length's hinges
+/// several times; a joint reading the modulus across the grain softens them a hundredfold.
+#[test]
+fn a_chain_of_chunks_bends_as_its_member() {
+    use crate::construction::fracture::Grain;
+    use crate::construction::schema::SurfaceFrame;
+    // Fixture member: five 0.8 m lengths of a 0.005 m² section.
+    let (n, s, area, tip) = (5_usize, 0.8_f32, 0.005_f32, 1000.0_f64);
+    let wood = Material::shipped("Wood", SurfaceFrame::Grain([1.0, 0.0, 0.0]));
+    let Grain::Laid { along, .. } = wood.grain else {
+        panic!("a laid grained material holds its grain");
+    };
+    let chunks = (0..n)
+        .map(|i| Chunk {
+            volume: s * area,
+            centroid: Vec3::X * (i as f32 + 0.5) * s,
+            mass: wood.density * s * area,
+            material: wood,
+        })
+        .collect();
+    let bond = Bond::Bonded(wood.seam);
+    let joints = (0..n)
+        .map(|i| {
+            let side = if i == 0 {
+                Side::Ground
+            } else {
+                Side::Chunk(i - 1)
+            };
+            joint(i, side, Vec3::X * i as f32 * s, Vec3::X, area, bond)
+        })
+        .collect();
+    let structure = structure(chunks, vec![0; n], joints);
+    let state = State::new(&structure);
+    let kernel = Kernel::of(
+        &structure,
+        &state,
+        &(0..n).collect::<Vec<_>>(),
+        &StiffnessCache::default(),
+    )
+    .0;
+    let arm = DVec3::X * f64::from(s) / 2.0;
+    let mut loads = vec![Wrench::default(); n];
+    loads[n - 1] = Wrench::at(DVec3::NEG_Y * tip, arm);
+    let field = kernel.factor.solve(&loads);
+    let deflection = -(field[n - 1].linear + field[n - 1].angular.cross(arm)).y;
+    let (s, area) = (f64::from(s), f64::from(area));
+    let inertia = area * area / (4.0 * std::f64::consts::PI);
+    let n = n as f64;
+    let bending = tip * s.powi(3) / (along.youngs_modulus * inertia) * (n.powi(3) / 3.0 + n / 6.0);
+    let slip = tip * s * (n - 0.5) / (area * wood.shear_modulus);
+    assert!(
+        (deflection - (bending + slip)).abs() <= 1e-6 * (bending + slip),
+        "tip deflection {deflection} m against the chain's {} m",
+        bending + slip
+    );
 }
 
 /// DAMAGE INSIDE A PART LOWERS ITS INTERFACE'S CAPACITY ONLY THROUGH THE JOINT AREA LEFT. The
@@ -719,8 +782,8 @@ fn a_hole_in_a_wall_drops_what_its_joints_cannot_hold_and_the_rest_arches() {
     }
 }
 
-/// The rest normal stiffness of a fixture block's ground rest of `area`, N/m: the unit the
-/// reviewer's normalized fixtures state stiffness in.
+/// The rest normal stiffness of a fixture cube's ground rest of `area` under its bottom face, N/m:
+/// the unit the reviewer's normalized fixtures state stiffness in.
 fn rest_stiffness(block: &Chunk, area: f32) -> f64 {
     let probe = structure(
         vec![*block],
@@ -728,7 +791,7 @@ fn rest_stiffness(block: &Chunk, area: f32) -> f64 {
         vec![joint(
             0,
             Side::Ground,
-            block.centroid,
+            block.centroid - Vec3::Y * block.volume.cbrt() / 2.0,
             Vec3::Y,
             area,
             Bond::Resting,
@@ -737,15 +800,15 @@ fn rest_stiffness(block: &Chunk, area: f32) -> f64 {
     bondsolve::joint_edge(&probe, 0, 0, None, true).normal_stiffness
 }
 
-/// A fixture block of the game's environment destruction model at the origin, friction ½, on a
-/// ground rest and fixed to a buried post by a fixing whose translational stiffness in the x–y
-/// plane is `fixing` (in units of the rest's normal stiffness, both patches at the block's centre
-/// so translation and rotation decouple). Its fixing normal points away from the block, so the
-/// block's weight pulls the fixing and its shear capacity is its cohesion alone. Returns the
+/// A fixture block of the game's environment destruction model standing on the origin, friction
+/// ½, on a ground rest and fixed to a buried post by a fixing whose translational stiffness in the
+/// x–y plane is `fixing` (in units of the rest's normal stiffness). Both patches lie at the centre
+/// of its bottom face, under its centroid, so its weight and every patch force meet on one
+/// vertical and translation and rotation decouple. The post's surface has no friction. Returns the
 /// structure and its fixing's area.
 fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Structure, f32) {
     let (side, rest_area, fixing_area) = (0.4_f32, 0.04_f32, 0.01_f32);
-    let mut block = cube(Vec3::ZERO, side);
+    let mut block = cube(Vec3::Y * side / 2.0, side);
     block.material.friction = 0.5;
     let k = rest_stiffness(&block, rest_area);
     let weight = f64::from(block.mass) * g();
@@ -762,8 +825,11 @@ fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Struct
         }),
         ..seam(1e12, cohesion(weight, fixing_area))
     };
+    // The post lies beyond the fixing's plane, which the fixing's normal faces the block across.
+    let mut post = cube(-normal.as_vec3() * side / 2.0, side);
+    post.material.friction = 0.0;
     let structure = structure(
-        vec![block, cube(Vec3::new(1.0, 0.0, 0.0), side)],
+        vec![block, post],
         vec![0, 1],
         vec![
             joint(
@@ -778,7 +844,7 @@ fn oblique(fixing: [[f64; 2]; 2], cohesion: impl Fn(f64, f32) -> f32) -> (Struct
                 0,
                 Side::Chunk(1),
                 Vec3::ZERO,
-                -normal.as_vec3(),
+                normal.as_vec3(),
                 fixing_area,
                 Bond::Bonded(seam),
             ),
@@ -814,7 +880,8 @@ fn friction_in_the_system_settles_where_a_fixed_point_cycles() {
     let failures = tick(&structure, &mut state, &mut assessment, &[]);
     assert!(failures.is_empty(), "{failures:?}");
     assert!(assessment.slipping.contains_key(&0), "the rest slips");
-    let (pressing, _) = oblique_slipped(fixing, 0.5);
+    let mu = bondsolve::pair_friction(&structure, &structure.joints[0]);
+    let (pressing, _) = oblique_slipped(fixing, mu);
     let graph = &assessment.graph;
     let n = graph.parts.len();
     let e = graph
@@ -827,7 +894,7 @@ fn friction_in_the_system_settles_where_a_fixed_point_cycles() {
     close(-rest.linear.dot(normal) / weight, pressing, "N / W");
     close(
         (rest.linear - normal * rest.linear.dot(normal)).length() / weight,
-        0.5 * pressing,
+        mu * pressing,
         "μN / W",
     );
     let (failures, solves) =
@@ -843,22 +910,31 @@ fn friction_in_the_system_settles_where_a_fixed_point_cycles() {
 
 /// STRENGTH IS JUDGED ON THE SETTLED CONTACT FIELD ONLY. The reviewer's fixture with fixing
 /// stiffness k [[1, 2], [2, 5]]: DERIVED, the settled fixing carries a shear of ≈ 0.101 W / A
-/// (from [`oblique_slipped`]), while a first slipped iterate of a fixed point reads ≈ 0.146 W / A.
-/// A cohesion above the settled demand holds; one below it cracks.
+/// (from [`oblique_slipped`] at the rest's friction), while a first slipped iterate of a fixed
+/// point reads ≈ 0.146 W / A. A cohesion above the settled demand, that shear less the pair's
+/// friction on the settled compression ([`bondsolve::pair_friction`]), holds; one below it cracks.
 #[test]
 fn a_fixing_cracks_only_past_its_settled_demand() {
     let fixing = [[1.0, 2.0], [2.0, 5.0]];
-    let (_, force) = oblique_slipped(fixing, 0.5);
     let (probe, area) = oblique(fixing, |_, _| 1e12);
+    let rest = bondsolve::pair_friction(&probe, &probe.joints[0]);
+    let (_, force) = oblique_slipped(fixing, rest);
     let normal = probe.joints[1].normal.as_dvec3();
     let shear = (force - normal * force.dot(normal)).length();
     assert!(
         (shear - 0.101).abs() < 1e-3,
         "DERIVED settled shear {shear} W / A"
     );
+    // The carried force pulls the fixing open along its normal and presses it shut against it.
+    let compression = (-force.dot(normal)).max(0.0);
+    let demand = shear - bondsolve::pair_friction(&probe, &probe.joints[1]) * compression;
+    assert!(
+        demand > 0.0,
+        "premise: the settled shear outruns the fixing's friction ({demand} W / A)"
+    );
     for (factor, cracks) in [(1.15, false), (0.9, true)] {
         let (structure, _) = oblique(fixing, |weight, area| {
-            (factor * shear * weight / f64::from(area)) as f32
+            (factor * demand * weight / f64::from(area)) as f32
         });
         let mut state = State::new(&structure);
         let mut assessment = Assessment::default();
@@ -873,10 +949,156 @@ fn a_fixing_cracks_only_past_its_settled_demand() {
     }
 }
 
+/// A SEAM OPENS WHERE ITS PULL'S SHARE OF ITS PULL STRENGTH AND ITS BENDING'S SHARE OF ITS BENDING
+/// STRENGTH SUM TO ONE (EN 1995-1-1 eq. 6.17), a compression closing the rim fibre's bending
+/// tension: anywhere on that line [`bondsolve::Traction::tension`] reads the pull strength. The
+/// part verdict and the kernel read every seam's opening by it. Mutant: the bending share dropped,
+/// so a seam bent to its bending strength reads a pull of that strength. Fixture strengths, the
+/// bending strength twice the pull's.
+#[test]
+fn a_seam_opens_where_its_pull_and_bending_shares_sum_to_one() {
+    let seam = Seam {
+        bending: 2.0e6,
+        ..seam(1.0e6, 0.0)
+    };
+    let (f_t, f_m) = (f64::from(seam.tensile), f64::from(seam.bending));
+    for (pull, bending) in [
+        (f_t, 0.0),
+        (0.0, f_m),
+        (0.25 * f_t, 0.75 * f_m),
+        (-0.5 * f_m, 1.5 * f_m),
+    ] {
+        let tension = bondsolve::Traction {
+            pull,
+            bending,
+            shear: 0.0,
+        }
+        .tension(&seam);
+        assert!(
+            (tension / f_t - 1.0).abs() < 1e-12,
+            "pull {pull} Pa, bending {bending} Pa: {tension} Pa"
+        );
+    }
+}
+
+/// A member of square section `side` along a grain `ŷ`, cut by one seam through the origin tilted
+/// `tilt` (rad) from square to the grain about `x̂`: chunk 1 above it and chunk 0, buried, below,
+/// both of `wood` laid along `ŷ`, the face a parallelogram of the member's section seen along the
+/// grain. Fixture geometry.
+fn member(wood: Material, side: f32, tilt: f32) -> Structure {
+    let normal = Vec3::new(0.0, tilt.cos(), tilt.sin());
+    let half = side / 2.0;
+    let face = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .map(|(x, z)| Vec3::new(x * half, -z * half * tilt.tan(), z * half));
+    let chunk = |y: f32| Chunk {
+        volume: side.powi(3),
+        centroid: Vec3::new(0.0, y, 0.0),
+        mass: wood.density * side.powi(3),
+        material: wood,
+    };
+    let seam = joint(
+        1,
+        Side::Chunk(0),
+        Vec3::ZERO,
+        normal,
+        side * side / tilt.cos(),
+        wood.seam_bond(false),
+    );
+    let patch = bondsolve::Patch::face(&seam, &face).expect("the member's face is its seam's");
+    let mut structure = structure(vec![chunk(-side), chunk(side)], vec![0, 0], vec![seam]);
+    structure.geometry = bondsolve::Geometry::Faces(std::iter::once(patch).collect());
+    structure.burying(&[true, false])
+}
+
+/// A GRAINED MEMBER CUT BY ONE SEAM PARTS WHERE BOTH ITS SHADOWS HAVE FAILED, so at its row's
+/// values along the grain until the seam's tilt lets its grain shadow outlast them: the grain seam
+/// law ([`super::super::Grained`]), on which a trunk's strength not resting on its cut's tilt
+/// relies. The kernel judges a [`member`] of side `a` cut at tilt θ about `x̂`, pulled along its
+/// grain and bent about `x̂` and about `ẑ`. DERIVED: the section shadow is the `a × a` section,
+/// which parts at the along pull `f_t a²` and bending `f_m a³ / 6`; the grain shadow, `a` by
+/// `a tanθ` of normal `ẑ`, fails pulled at `σ = τ tanθ` (its shear `σ / tanθ` against the row's
+/// `τ`), bent about `x̂` at `σ = f_⊥ tan²θ` (its bending `σ / tan²θ` against the across bending
+/// `f_⊥`), and bent about `ẑ`, a twist on it, at `σ = τ sinθ / cos²θ` (its corner shear,
+/// `σ cos²θ / sinθ`). So on the shipped row the along values hold to 76°, 75.5° and 62° for this
+/// square section; the twist's bound rests on the section's aspect. The grain shadow governs every
+/// load at the steepest tilt, a premise asserted, so dropping its check moves a parting whatever
+/// row the test reads. Mutants, each run once: Hankinson's form at the seam's normal parts the 24°
+/// member pulled at 13 of its 36 MPa; the grain shadow's check dropped parts the 80° member at the
+/// along values; the section shadow's dropped parts every tilted member at its grain shadow's
+/// strength. Fixture: the shipped spruce row and a 0.1 m member, its weight under 1e-4 of each
+/// parting load.
+#[test]
+fn a_grained_member_cut_by_one_seam_parts_where_both_its_shadows_have_failed() {
+    use crate::construction::schema::SurfaceFrame;
+    const STEEPEST: f32 = 80.0;
+    let wood = Material::shipped("GreenNorwaySpruce", SurfaceFrame::Grain([0.0, 1.0, 0.0]));
+    let grained = wood.grained().expect("the fixture row bears by a grain");
+    let [f_t, f_m, f_across, tau] = [
+        grained.along.tensile,
+        grained.along.bending,
+        grained.across.bending,
+        grained.across.shear.cohesion,
+    ]
+    .map(f64::from);
+    let a = 0.1_f32;
+    let side = f64::from(a);
+    for degrees in [0.0_f32, 24.0, 45.0, 60.0, STEEPEST] {
+        let structure = member(wood, a, degrees.to_radians());
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (sin, cos, tan) = (f64::from(sin), f64::from(cos), f64::from(sin / cos));
+        let state = State::new(&structure);
+        let kernel = Kernel::of(&structure, &state, &[1], &StiffnessCache::default()).0;
+        // Per load: its direction, its section's value along the grain and its grain shadow's,
+        // Pa, and its section's modulus, m² pulled and m³ bent.
+        let bent = side.powi(3) / 6.0;
+        for (what, linear, angular, along, grain_shadow, modulus) in [
+            ("pulled", DVec3::Y, DVec3::ZERO, f_t, tau * tan, side * side),
+            (
+                "bent about x",
+                DVec3::ZERO,
+                DVec3::X,
+                f_m,
+                f_across * tan * tan,
+                bent,
+            ),
+            (
+                "bent about z",
+                DVec3::ZERO,
+                DVec3::Z,
+                f_m,
+                tau * sin / (cos * cos),
+                bent,
+            ),
+        ] {
+            if degrees == STEEPEST {
+                assert!(
+                    grain_shadow > along,
+                    "premise: the grain shadow governs the {STEEPEST}° member {what}"
+                );
+            }
+            let parting = along.max(grain_shadow) * modulus;
+            for (factor, parts) in [(0.99, false), (1.01, true)] {
+                let load = Wrench {
+                    linear: linear * parting * factor,
+                    angular: angular * parting * factor,
+                };
+                let hold = kernel.hold(&structure, &[load]);
+                assert_eq!(
+                    hold.failures.iter().any(|f| f.joint == 0),
+                    parts,
+                    "{degrees}°, {what} at {factor} of its row's values: {:?}",
+                    hold.failures
+                );
+            }
+        }
+    }
+}
+
 /// A REST BEARS ON ITS OWN, WHATEVER BOND SHARES ITS FACE. A block rests on a buried pier and is
-/// fixed to it by a fixture fixing 1/1000 as stiff as the rest, both centred under the block.
-/// An uplift P past its weight W lifts the rest, so the fixing carries all of P − W (DERIVED); at
-/// P − W = 1.5 f_t A it cracks in tension. A bilateral rest would shield it to (P − W) / 1001.
+/// fixed to it by a fixture fixing 1/500 as stiff as the rest, both centred under the block: the
+/// rest's two sides each bend as one block does alone, and the fixing is 1/1000 of that. An
+/// uplift P past its weight W lifts the rest, so the fixing carries all of P − W (DERIVED); at
+/// P − W = 1.5 f_t A it cracks in tension. A bilateral rest would shield it to (P − W) / 501.
 #[test]
 fn an_uplift_opens_the_rest_and_the_fixing_carries_it_all() {
     let (side, rest_area, fixing_area, tensile) = (0.4_f32, 0.04_f32, 0.01_f32, 1.0e5_f32);
@@ -1452,7 +1674,8 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
             let joint = &kind.structure.joints[graph.joints[e]];
             let seam = joint.seam().expect("a bonded edge holds by a seam");
             let carried = edge.resultant(&graph.nodes, &assessment.answer[..n]);
-            let (t, s) = edge.stress(carried, edge.normal);
+            let traction = edge.stress(carried, edge.normal);
+            let (t, s) = (traction.tension(&seam), traction.shear);
             let compression = (-carried.linear.dot(edge.normal) / edge.area).max(0.0);
             let holds = f64::from(seam.shear.cohesion)
                 + bondsolve::pair_friction(&kind.structure, joint) * compression;
@@ -1517,6 +1740,74 @@ fn the_unit_house_settles_under_gravity_and_rests_at_zero_work() {
         );
         assert!(!live.assessment.needs_tick());
     }
+}
+
+/// EVERY MEMBER HOLDS ITS OWN WEIGHT AT CHUNK SCALE. At rest each part of a member, an element
+/// laid along a grain, is judged by its kernel ([`Kernel::hold`]) under its weight and what its
+/// interfaces hand it in the settled field, and none of its bonds passes its strength: the part
+/// scale already stands (`construction::tests`). Relied on by every event that asks a kernel (a
+/// hole, a landing, a pinned piece): a bond over its limit as built cracks at the first, whatever
+/// asked. A member's lengths are its own wood, so its sections hold what it held whole. Masonry is
+/// outside it until #437's law lands, and then every element is in: the kernel's loads come from
+/// the rigid part field, which puts a support of the shipped hall's gable 1.47 m beyond its load
+/// (DERIVED), and the gable cracks at rest though solved with its wall it holds (MEASURED; both
+/// `.agents/scratch/hall-gable-at-rest-2026-12-12.md`).
+/// Mutant: a member's bond holding by friction alone, as cracked. Fixture: the shipped members, one
+/// of whose bonds bears at rest a pull, or a shear over its friction, that such a bond would not
+/// hold.
+#[test]
+fn every_member_holds_its_own_weight_at_chunk_scale() {
+    let (mut kernels, mut frictional) = (0, 0);
+    for (id, kind) in &crate::construction::tests::shipped_library().kinds {
+        let (structure, rest) = (&kind.structure, &kind.equilibrium);
+        assert!(rest.initial_verdict.is_empty(), "{id}: its parts stand");
+        let state = State::new(structure);
+        let loads = rest.chunk_loads(structure, &rest.answer[..rest.graph.parts.len()], &[]);
+        let members = (rest.graph.parts.iter()).filter(|part| {
+            let grain = structure.chunks[part.chunks[0]].material.grain;
+            part.chunks.len() > 1
+                && matches!(grain, crate::construction::fracture::Grain::Laid { .. })
+        });
+        for part in members {
+            let design = &rest.kernels[part.element];
+            let built;
+            let kernel = if design.current(structure, &state, &part.chunks) {
+                design
+            } else {
+                built = Kernel::of(structure, &state, &part.chunks, &StiffnessCache::default()).0;
+                &built
+            };
+            let on_part: Vec<_> = part.chunks.iter().map(|&c| loads[c]).collect();
+            let hold = kernel.hold(structure, &on_part);
+            assert!(
+                hold.failures.is_empty(),
+                "{id}, element {}: {:?}",
+                part.element,
+                hold.failures
+            );
+            for &(j, carried) in &hold.carried {
+                let joint = &structure.joints[j];
+                if joint.seam().is_none() {
+                    continue; // A rest holds by friction already.
+                }
+                let (normal, area) = (
+                    bondsolve::joint_normal(structure, joint),
+                    f64::from(joint.area),
+                );
+                let pull = carried.linear.dot(normal) / area;
+                let shear = (carried.linear - normal * carried.linear.dot(normal)).length() / area;
+                let [_, holds] =
+                    bondsolve::JointStrength::of(None, bondsolve::pair_friction(structure, joint))
+                        .limits((-pull).max(0.0));
+                frictional += usize::from(pull > 0.0 || shear > holds);
+            }
+            kernels += 1;
+        }
+    }
+    assert!(
+        kernels > 0 && frictional > 0,
+        "fixture: {kernels} members of several chunks, {frictional} bonds a cracked one would not hold"
+    );
 }
 
 /// A FIXTURE PRESS ON THE UNIT HOUSE ENDS ITS CASCADE WITH A FINITE FIELD. A 1 MN press pushes
@@ -1925,14 +2216,15 @@ fn a_design_kernel_is_current_only_on_its_own_intact_chunks() {
 #[test]
 fn factor_counts_include_failure_and_distinguish_reused_ordering() {
     use crate::cost::stages::Stages;
-    // Fixture: one grounded cube, then stiffness only along X, so the Y pivot is a mechanism.
+    // Fixture: one cube grounded at a face, then stiffness only along X, so the Y pivot is a
+    // mechanism.
     let structure = structure(
         vec![cube(Vec3::ZERO, 1.0)],
         vec![0],
         vec![joint(
             0,
             Side::Ground,
-            Vec3::ZERO,
+            Vec3::NEG_X * 0.5,
             Vec3::X,
             1.0,
             Bond::Bonded(seam(1e9, 1e9)),

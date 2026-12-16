@@ -2,7 +2,7 @@
 // Do not edit: change the spec or the bake and bake again.
 ConstructionAsset(
     id: "wall_brick_corner",
-    format: 9,
+    format: 10,
     foundation_y_m: -0.45,
     materials: [
         "Brick",

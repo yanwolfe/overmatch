@@ -1,8 +1,9 @@
 // View only, keyed by material visual (`src/construction/view/relief.rs`): how a break in a
-// construction of that visual is drawn. Neither the collider nor the wire reads this file. Lengths
-// in metres, colours linear.
+// construction of that visual is drawn, rough (displaced every way) or torn (a grained member's end
+// moved along its grain). Neither the collider nor the wire reads this file. Lengths in metres,
+// colours linear.
 {
-    "brick": (
+    "brick": Rough(
         amplitude_m: (0.016, Taste("fresh masonry silhouette: centimetre-scale chips off a break edge; also the largest gap between drawn matter and its collider")),
         wavelength_m: (0.09, Taste("fresh masonry silhouette: relief varies within a third of a brick's length")),
         edge_pitch_m: (0.04, Resolution("an edge a break reaches is cut every 4 cm: two samples per half wavelength resolve its relief at a few vertices per brick")),
@@ -15,5 +16,8 @@
             leaf_m: (0.13, Unknown("one leaf of a wall's depth, the photograph showing none: ASSUMED a 120 mm brick (the GOST 250 × 120 × 65 mm brick the fixture house states) and a 10 mm joint. Settled by a section of a wall laid in this brick")),
             stagger: (0.5, Derived("a running bond's half unit: brick_wall_006's consecutive courses' 21-cycle head phases differ by 0.40 of a head on average, folded into [0, 0.5], which a half-head shift with scatter gives, folding pulling the scatter below one half")),
         )),
+    ),
+    "dark_planks": Torn(
+        tear: (4.0, Taste("broken timber look: a snapped end tears along its grain up to this many of its member's thicknesses either way")),
     ),
 }

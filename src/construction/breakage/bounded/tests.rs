@@ -39,7 +39,7 @@ const START: Vec3 = Vec3::new(0.0, 1.0, -1.3);
 
 /// The fixture wall with a box of `mass` kg at `at`, moving at `speed` m/s along +z.
 fn wall_and_box(mass: f32, at: Vec3, speed: f32) -> (App, Entity, Entity) {
-    let kind = wall_construction(WALL, [6, 4, 1], "Brick");
+    let kind = wall_construction(WALL, [6, 4, 1], "Brick", schema::SurfaceFrame::Upright);
     let (mut app, root) = composed_kind(false, &kind);
     for _ in 0..3 {
         app.update();
@@ -529,7 +529,7 @@ type Parting = (Price, Vec<usize>);
 /// leaf, with the cells that leave: through its far face, and shed sideways. Returns the app, a
 /// force of nothing on the cell for the caller to size, the two ways and the step.
 fn wall_and_belt(mass: f32) -> (App, Pressing, [Parting; 2], f64) {
-    let kind = wall_construction(WALL, [6, 4, 1], "Brick");
+    let kind = wall_construction(WALL, [6, 4, 1], "Brick", schema::SurfaceFrame::Upright);
     let (mut app, root) = composed_kind(false, &kind);
     crate::track::contact::configure_instants(&mut app);
     app.insert_resource(Asking(None)).add_systems(
@@ -703,7 +703,7 @@ fn claimed_units_come_back_in_their_order_on_any_pool() {
 /// second wall's top corner, 46 mm clear of it, whose bounds meet the wall's. Returns the app
 /// after four ticks and the two owners.
 fn pressed_walls() -> (App, [Entity; 2]) {
-    let kind = wall_construction(WALL, [6, 4, 1], "Brick");
+    let kind = wall_construction(WALL, [6, 4, 1], "Brick", schema::SurfaceFrame::Upright);
     let (mut app, first) = composed_kind(false, &kind);
     let second = {
         let world = app.world_mut();
@@ -924,4 +924,130 @@ fn each_written_block_holds_the_gives_of_its_own_cells() {
         misplaced.is_empty(),
         "gives written on blocks whose cells give otherwise: {misplaced:?}"
     );
+}
+
+/// Invariant: the block law parts no intact section but one to buried matter, which stays a face
+/// ([`Standing::joins`]). A body that presses a standing length of a member presses the member's
+/// run as one block ([`Standing::blocks`]), and every way that block gives along any axis, a
+/// body's ([`Standing::give_along`]) and a belt's at a creep, a drive and a ram
+/// ([`Standing::give_to_belt`]), leaves with cells that hold every intact section they meet to
+/// standing matter that is no ground. A seam the bake did not record as a section is a face,
+/// however it lies to the grain. The release separates a leaving plug's faces ([`cut`]) and
+/// charges a block with its cells' work ([`settle`]); the kernel relies on being a section's only
+/// asker (`fracture::parts::Kernel::hold`). Mutants: the nearest length pressed alone, a gather
+/// not closed over sections; a walk that takes a length behind the pressed cells without its run,
+/// under which the fence's plinth pressed up parts its sill and boards at their sections; a run
+/// joined into buried matter; a seam read as a section by its angle. Corpus, chosen by class:
+/// every shipped construction with a section, its sectioned members cut only across their grain
+/// and clear of the soil (asserted), some plug walking a cut member no press reached; and a
+/// fixture post ([`post`]).
+#[test]
+fn the_block_law_parts_no_intact_section() {
+    // The gravity preload's solve runs its parts on the compute pool.
+    ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    for (bond, run) in [
+        (schema::Bond::Section, vec![1, 2]),
+        (schema::Bond::Seam, vec![2]),
+    ] {
+        let mut owner = Breakage::new(post(bond), 0);
+        let standing = standing(&mut owner);
+        assert!(
+            standing.structure.buried(0) && !standing.structure.buried(1),
+            "fixture: the post's foot alone is buried"
+        );
+        assert_eq!(standing.blocks(&[2]), [run], "the post bonded {bond:?}");
+    }
+    let corpus: Vec<_> = (crate::construction::tests::shipped_library().kinds.values())
+        .filter(|kind| (0..kind.structure.joints.len()).any(|j| kind.structure.section(j)))
+        .cloned()
+        .collect();
+    assert!(
+        !corpus.is_empty(),
+        "premise: a shipped construction has a section"
+    );
+    let (scratch, mut walked) = (&mut Scratch::default(), 0);
+    for kind in corpus {
+        let id = kind.asset.id.clone();
+        let mut owner = Breakage::new(kind, 0);
+        let standing = standing(&mut owner);
+        let (structure, state) = (standing.structure, standing.state);
+        let count = structure.chunks.len();
+        let member = |c: usize| -> Vec<usize> {
+            (0..count)
+                .filter(|&d| structure.part_of[d] == structure.part_of[c])
+                .collect()
+        };
+        let inside = |j: usize| {
+            let joint = &structure.joints[j];
+            matches!(joint.b, Side::Chunk(b) if structure.part_of[joint.a] == structure.part_of[b])
+        };
+        let sectioned = |c: usize| (state.incident(c).iter()).any(|&j| structure.section(j));
+        assert!(
+            (0..structure.joints.len())
+                .filter(|&j| inside(j) && sectioned(structure.joints[j].a))
+                .all(|j| structure.section(j))
+                && (0..count).all(|c| !(sectioned(c) && structure.buried(c))),
+            "fixture: {id}'s sectioned members are cut only across their grain and stand clear \
+             of the soil"
+        );
+        let dt = crate::sim_tick::SIM_STEP.dt_f64();
+        for c in (0..count).filter(|&c| state.standing(c) && !structure.buried(c)) {
+            let block = if sectioned(c) { member(c) } else { vec![c] };
+            assert_eq!(
+                standing.blocks(&[c]),
+                std::slice::from_ref(&block),
+                "{id}: chunk {c}: a pressed length presses its member's run"
+            );
+            let alongs = [DVec3::X, DVec3::Y, DVec3::Z]
+                .into_iter()
+                .flat_map(|a| [a, -a]);
+            for along in alongs {
+                // Fixture closings, m/s: a creep, a drive and a ram.
+                for closing in [0.1, 1.0, 10.0] {
+                    let push = Push {
+                        along,
+                        closing,
+                        lean: 1.0,
+                    };
+                    let body = standing.give_along(&block, push, scratch);
+                    let belt = standing.give_to_belt(&block, push, dt, scratch);
+                    for given in body.into_iter().chain(belt.map(|belt| belt.given)) {
+                        let leaving = |d: usize| given.leaves.binary_search(&d).is_ok();
+                        walked += usize::from(
+                            (given.leaves.iter())
+                                .any(|&d| sectioned(d) && block.binary_search(&d).is_err()),
+                        );
+                        for &l in &given.leaves {
+                            for &j in state.incident(l) {
+                                let across = structure.joints[j].across(l);
+                                let parted = across.is_some_and(|d| {
+                                    !leaving(d) && state.standing(d) && !structure.buried(d)
+                                }) && !state.separated[j]
+                                    && !state.cracked[j]
+                                    && structure.section(j);
+                                assert!(
+                                    !parted,
+                                    "{id}: chunk {c} pressed along {along} at {closing} m/s \
+                                     leaves by {:?} through section {j}: {:?}",
+                                    given.way, given.leaves
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        walked > 0,
+        "fixture: a plug walks a cut member no press reached"
+    );
+}
+
+/// Fixture: a post of three 1 m cubes of the shipped wood laid along its height, its foot from 1 m
+/// under grade and anchored mortared, its two joints bonded `bond`: on level ground its lowest
+/// length is buried and the two over it clear.
+fn post(bond: schema::Bond) -> Arc<ConstructionKind> {
+    let along = schema::SurfaceFrame::Grain([0.0, 1.0, 0.0]);
+    crate::construction::tests::column_of(-1.0, "mortared", "Wood", along, bond)
 }

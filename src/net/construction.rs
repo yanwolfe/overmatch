@@ -463,7 +463,8 @@ mod tests {
     #[test]
     fn a_peer_entry_the_map_cannot_hold_is_refused_at_receipt() {
         let (kind, grid, pose) = crate::construction::tests::footed_wall();
-        let footed = Breakage::sited(kind, 1, Site::Terrain(&grid, pose));
+        let footed = Breakage::sited(kind, 1, Site::Terrain(&grid, pose))
+            .expect(crate::construction::breakage::FIXTURE_FOOTS);
         let (_, foot) = (footed.live.structure.seam_footed().next())
             .expect("the slope foots the upper course on seam feet");
         let built = entry(

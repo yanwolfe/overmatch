@@ -2,8 +2,8 @@
 //! presses it. Bonds hold up to a force and let go after a work, so a cell answers with at most
 //! `F` ([`Price::force`]) until the bodies pressing it have done `W` on it ([`Standing::work`]);
 //! its bonds are then spent and it is loose rubble. Nothing here predicts a path: the cells are the
-//! ones the narrow phase found pressed. The design narrative is
-//! `.agents/scratch/strength-limited-contact-design-2026-11-21.md`, "As built".
+//! ones the narrow phase found pressed, with their members' runs ([`Standing::blocks`]). The design
+//! narrative is `.agents/scratch/strength-limited-contact-design-2026-11-21.md`, "As built".
 //!
 //! Pure functions of one structure's state ([`Standing`]); `breakage::bounded` hands the
 //! result to the solver's contacts and frees what gave.
@@ -31,15 +31,11 @@ struct Face {
     toward: DVec3,
 }
 
-/// What one joint holds by, whatever its state.
+/// One joint's area and its faces' pair friction, whatever its state.
 struct Bond {
     /// m².
     area: f64,
     friction: f64,
-    /// Its strength intact, then cracked.
-    strength: [JointStrength; 2],
-    /// A seam's fracture and shear energies, J/m²; none for a rest.
-    energy: Option<[f64; 2]>,
 }
 
 /// Joint `j` of `structure` as its side `c` meets it.
@@ -59,8 +55,6 @@ fn bond(structure: &Structure, j: usize) -> Bond {
     Bond {
         area: f64::from(joint.area),
         friction: pair_friction(structure, joint),
-        strength: [false, true].map(|cracked| JointStrength::of(structure, joint, cracked)),
-        energy: (joint.seam()).map(|seam| [seam.fracture_energy, seam.shear.energy].map(f64::from)),
     }
 }
 
@@ -121,6 +115,16 @@ impl Built {
         }
     }
 
+    /// The planes joint `j`, met at unit `toward` toward its cell, bears on in `state`: each its
+    /// seam is read on while intact ([`super::Joint::planes`]); none once cracked, or for a rest,
+    /// which bear on their own plane by friction alone.
+    fn planes(&self, j: usize, toward: DVec3, state: &State) -> super::Planes {
+        if state.cracked[j] {
+            return super::Planes::new();
+        }
+        self.structure.joints[j].planes(toward)
+    }
+
     /// The faces of chunk `c`, each with its number.
     fn faces(&self, c: usize) -> impl Iterator<Item = (usize, &Face)> {
         let baked = &self.faces.baked()[self.first[c]..self.first[c + 1]];
@@ -129,6 +133,14 @@ impl Built {
             (f, &self.faces[f])
         });
         (self.first[c]..).zip(baked).chain(foot)
+    }
+
+    /// Whether joint `j` is a section, as the bake records one ([`super::Bond::Section`]). Bending
+    /// parts a section long before a plug could slide off it, so the block law moves a member's
+    /// run whole ([`Standing::joins`]), and the kernel, which bends it (`parts::Kernel::hold`), is
+    /// a section's only asker.
+    pub(crate) fn section(&self, j: usize) -> bool {
+        matches!(self.structure.joints[j].bond, super::Bond::Section(_))
     }
 
     /// The number the record gives law joint `j` (`breakage::RecordJoint`).
@@ -209,7 +221,7 @@ impl Scratch {
         };
         assert!(
             !leaves.is_empty(),
-            "a priced way's plug holds its pressed cells, and connected yields no empty block"
+            "a priced way's plug holds its pressed cells, and `blocks` yields no empty block"
         );
         leaves
     }
@@ -360,15 +372,43 @@ impl Standing<'_> {
         !self.state.separated[face.joint] && face.across.is_none_or(|d| self.state.standing(d))
     }
 
-    /// `cells`, standing, split into the ordered sets the joints still pressing them together
-    /// connect: each is pressed as one block.
-    pub(crate) fn connected(&self, cells: &[usize]) -> Vec<Vec<usize>> {
+    /// Whether `face`, a face of a standing chunk that still presses ([`Self::pressing`]), joins
+    /// that chunk's run: an uncracked section ([`Built::section`]) to matter that is no ground. A
+    /// section to buried matter stays a face.
+    ///
+    /// Taking a run whole is statics only where a member's fixings give before its sections bend
+    /// through: a fence board's five nailed faces hold 324 N and its section 1.67 kN over its 2 m
+    /// span (DERIVED, `.agents/scratch/plank-fracture-premise-2026-12-12.md`, section 1). A member
+    /// fixed harder than its sections bend would part at one in place, which no law here asks.
+    fn joins(&self, face: &Face) -> bool {
+        self.structure.section(face.joint)
+            && !self.state.cracked[face.joint]
+            && face.across.is_some_and(|d| !self.structure.buried(d))
+    }
+
+    /// The blocks a body pressing `cells` presses: `cells`, standing, with every chunk their runs
+    /// join ([`Self::joins`]), split into the ordered sets the joints still pressing them together
+    /// connect; `breakage::bounded::settle` charges a run's block with the work all its lengths
+    /// have taken ([`taken`]).
+    pub(crate) fn blocks(&self, cells: &[usize]) -> Vec<Vec<usize>> {
         assert!(
             (cells.iter()).all(|&c| self.state.standing(c) && !self.structure.buried(c)),
             "a body presses only standing matter that is no ground: `bounded::cell` takes no \
              buried chunk"
         );
         let mut left: std::collections::BTreeSet<usize> = cells.iter().copied().collect();
+        let mut open = cells.to_vec();
+        while let Some(c) = open.pop() {
+            for (_, face) in self.structure.faces(c) {
+                if let Some(d) = face.across
+                    && self.pressing(face)
+                    && self.joins(face)
+                    && left.insert(d)
+                {
+                    open.push(d);
+                }
+            }
+        }
         let mut blocks = Vec::new();
         while let Some(first) = left.pop_first() {
             let mut block = vec![first];
@@ -392,8 +432,9 @@ impl Standing<'_> {
 
     /// Walks the matter a push `along` on `pressed` moves into `scratch.walked`, unordered, and
     /// marks it in `scratch.inside`: joints between cells pressed together carry nothing, so the
-    /// cells behind go with them, up to a free face. False when the push runs into the ground or
-    /// buried matter, where the walk ends: nothing leaves that way.
+    /// cells behind go with them, up to a free face, each with its run ([`Self::joins`]), so no
+    /// plug parts a section. False when the push runs into the ground or buried matter, where the
+    /// walk ends: nothing leaves that way.
     fn walk(&self, pressed: &[usize], along: DVec3, scratch: &mut Scratch) -> bool {
         let Scratch {
             inside,
@@ -417,7 +458,8 @@ impl Standing<'_> {
         }
         while let Some(c) = open.pop() {
             for (_, face) in self.structure.faces(c) {
-                if !self.pressing(face) || -face.toward.dot(along) <= BEHIND {
+                let behind = -face.toward.dot(along) > BEHIND;
+                if !self.pressing(face) || !(behind || self.joins(face)) {
                     continue;
                 }
                 match face.across {
@@ -461,11 +503,12 @@ impl Standing<'_> {
     }
 
     /// What `plug`'s cells (ordered, and marked in `inside`) hold against leaving along its slide,
-    /// N, summed over the joints on their boundary, whose faces it keeps in that order: each opens
-    /// at its tensile strength and slides at its cohesion plus the friction of its gravity preload
-    /// (`bondsolve::JointStrength`). With `push`, the cells leave sideways from it, and the joints
-    /// it closes rub under it at their area-weighted friction (the push bears on them evenly; the
-    /// StandIn below); `None` where they hold whatever it pushes with.
+    /// N, summed over the joints on their boundary, whose faces it keeps in that order: each plane
+    /// a joint bears on ([`Built::planes`]), its share of the joint's area and of its gravity
+    /// preload, opens at its tensile strength and slides at its cohesion plus the friction of
+    /// that preload (`bondsolve::JointStrength`). With `push`, the cells leave sideways from it,
+    /// and the joints it closes rub under it at their area-weighted friction (the push bears on
+    /// them evenly; the StandIn below); `None` where they hold whatever it pushes with.
     ///
     /// `None` too once the sum passes `bound`, the least of the ways met before, and exactly so:
     /// every term is non-negative (`JointStrength::translation_resistance` asserts it) and the
@@ -490,22 +533,28 @@ impl Standing<'_> {
                     continue;
                 }
                 let (j, normal) = (face.joint, face.toward);
-                let Bond {
-                    area,
-                    friction,
-                    ref strength,
-                    ..
-                } = self.structure.bonds[j];
+                let Bond { area, friction } = self.structure.bonds[j];
                 if push.is_some_and(|push| -normal.dot(push) > BEHIND) {
                     closed += area;
                     rough += area * friction;
                 }
-                force += strength[usize::from(self.state.cracked[j])].translation_resistance(
-                    area,
-                    normal,
-                    plug.slide,
-                    self.preload[j],
-                );
+                let planes = self.structure.planes(j, normal, self.state);
+                if planes.is_empty() {
+                    force += JointStrength::of(None, friction).translation_resistance(
+                        area,
+                        normal,
+                        plug.slide,
+                        self.preload[j],
+                    );
+                }
+                for plane in &planes {
+                    force += JointStrength::of(Some(&plane.seam), friction).translation_resistance(
+                        area * plane.share,
+                        plane.normal,
+                        plug.slide,
+                        self.preload[j] * plane.share,
+                    );
+                }
                 assert!(
                     force.is_finite(),
                     "a joint's bonds hold a finite force: joint {j} of cell {c} brings the \
@@ -544,7 +593,7 @@ impl Standing<'_> {
 
     /// The price of `plug`, which holds `force` ([`Self::holding`]): that force, and the work its
     /// bonds take before it leaves, J, summed over its boundary in the order its force was: each
-    /// joint spends its seam's fracture energy.
+    /// plane a joint bears on ([`Built::planes`]) spends its fracture energies over its area.
     fn price(&self, plug: &Plug, force: f64) -> Price {
         let slide = plug.slide;
         let reach =
@@ -558,17 +607,15 @@ impl Standing<'_> {
         for &f in &plug.faces {
             let face = &self.structure.faces[f];
             let (j, normal) = (face.joint, face.toward);
-            let Bond {
-                area,
-                friction,
-                energy,
-                ..
-            } = self.structure.bonds[j];
-            let opening = normal.dot(slide).max(0.0);
-            let sliding = normal.cross(slide).length();
-            if let Some([fracture, shear]) = energy.filter(|_| !self.state.cracked[j]) {
-                work += area * (fracture * opening + shear * sliding);
+            let Bond { area, friction } = self.structure.bonds[j];
+            for plane in self.structure.planes(j, normal, self.state) {
+                let opening = plane.normal.dot(slide).max(0.0);
+                let sliding = plane.normal.cross(slide).length();
+                let [fracture, shear] =
+                    [plane.seam.fracture_energy, plane.seam.shear.energy].map(f64::from);
+                work += area * plane.share * (fracture * opening + shear * sliding);
             }
+            let sliding = normal.cross(slide).length();
             // StandIn for the law of what a standing neighbour bears on a plug sliding past
             // it, which the solver does not carry (a static neighbour bears on nothing): the
             // preload's friction over the plug's depth along the slide. What replaces it:

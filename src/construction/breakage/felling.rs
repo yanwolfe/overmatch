@@ -129,7 +129,8 @@ mod tests {
     fn a_seam_footed_chunk_supports_while_its_foot_holds() {
         use crate::construction::breakage::Site;
         let (kind, grid, pose) = crate::construction::tests::footed_wall();
-        let mut body = Breakage::sited(kind, 0, Site::Terrain(&grid, pose));
+        let mut body = Breakage::sited(kind, 0, Site::Terrain(&grid, pose))
+            .expect(crate::construction::breakage::FIXTURE_FOOTS);
         let (c, foot) = (body.live.structure.seam_footed().next())
             .expect("the slope foots the upper course on seam feet");
         assert!(supports(&body).contains(&c), "its foot holds chunk {c}");

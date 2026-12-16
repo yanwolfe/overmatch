@@ -9,7 +9,7 @@ use bevy::time::TimeUpdateStrategy;
 
 use super::*;
 use crate::ballistics::MarchProbe;
-use crate::construction::fracture::FIT_ONLY_PRODUCTS;
+use crate::construction::fracture::{Bond, FIT_ONLY_PRODUCTS};
 use crate::construction::tests::{column_construction, shipped_house};
 use crate::contact_transfer::ContactTransfers;
 use crate::scatter::MapInstance;
@@ -316,8 +316,9 @@ fn admitted_kinds() -> Vec<(String, Arc<ConstructionKind>)> {
 
 /// The game's environment destruction: on every admitted kind, each chunk bears by the grain its
 /// element declares, laid along that element's axis, and a chunk of an element that declares
-/// none bears alike every way. The bearing law (`fracture::Material::bearing`) reads no other
-/// grain, so a layout that drops or crosses an element's frame fails here.
+/// none bears alike every way. The joint law (`fracture::Material::young_toward`) and the seams
+/// (`fracture::Grained`) read no other grain, so a layout that drops or crosses an
+/// element's frame fails here.
 #[test]
 fn admitted_kinds_lay_each_chunks_grain_along_its_elements() {
     use crate::construction::fracture::Grain;
@@ -1223,6 +1224,7 @@ fn past_the_cap_a_chunk_stands_until_its_pool_is_spent() {
             *seam = fracture::Seam {
                 fixing: seam.fixing,
                 tensile: 1e12,
+                bending: 1e12,
                 fracture_energy: 1e12,
                 shear: fracture::Shear {
                     cohesion: 1e12,
@@ -1930,7 +1932,7 @@ fn a_march_without_its_shell_is_a_bug() {
 #[test]
 fn degenerate_chunk_hulls_are_refused_before_play() {
     let kind = shipped_house();
-    let masonry: Vec<Option<Material>> = kind
+    let masonry: Vec<Option<fracture::Unlaid>> = kind
         .asset
         .materials
         .iter()
@@ -2011,6 +2013,28 @@ fn collider_valid_hulls_with_collapsed_law_boundaries_are_refused_at_load() {
             assert!(error.contains(required), "{error}");
         }
     }
+}
+
+/// A JOINT WHOSE CHUNKS LIE ON ONE SIDE OF ITS FACE IS REFUSED BEFORE PLAY (the game's
+/// environment destruction model): the joint law reads each side's lever toward its own chunk
+/// (`fracture::bondsolve::joint_edge`), which such a joint would turn negative in play. Fixture:
+/// the shipped house's first joint, its second chunk's centroid moved onto its first's. Mutant:
+/// a gate without the side check loads it.
+#[test]
+fn a_joint_whose_chunks_lie_on_one_side_of_it_is_refused_before_play() {
+    let kind = shipped_house();
+    let registry = crate::substances::SubstanceRegistry::shipped_static();
+    let masonry = (kind.asset.materials.iter())
+        .map(|name| Material::of(registry, name).unwrap())
+        .collect::<Vec<_>>();
+    let mut asset = kind.asset.clone();
+    let (a, b) = (asset.joints[0].a, asset.joints[0].b);
+    asset.chunks[b as usize].centroid = asset.chunks[a as usize].centroid;
+    let error = Layout::of(&asset, &masonry, Attachments::shipped_static()).unwrap_err();
+    assert!(
+        error.contains(&format!("chunks {a} and {b} lie on one side")),
+        "{error}"
+    );
 }
 
 /// A BURST WHOSE TIP TOUCHES A FACE CRUSHES IT FROM THE FILLER CENTRE (the game's environment
@@ -2359,6 +2383,7 @@ fn landing_slab() -> (Arc<ConstructionKind>, ChunkGroup) {
             // ASSUMED fixture characterization, fixed before either drop: enough strength for
             // gentle support, lower work and strength on one seam than on its neighbour.
             seam.tensile = if internal == 0 { 1e5 } else { 1e9 };
+            seam.bending = seam.tensile;
             seam.fracture_energy = if internal == 0 { 1.0 } else { 1e6 };
             joint.bond = Bond::Bonded(seam);
             internal += 1;
@@ -3302,6 +3327,7 @@ fn geometry_fixture(kind: &Arc<ConstructionKind>) -> Arc<ConstructionKind> {
     let seam = fracture::Seam {
         fixing: None,
         tensile: 1e12,
+        bending: 1e12,
         fracture_energy: 1e12,
         shear: fracture::Shear {
             cohesion: 1e12,
@@ -3490,7 +3516,9 @@ fn contact_hulls_set_back_only_joint_faces_by_the_contact_gap() {
         }
     }
     let (kind, grid, pose) = crate::construction::tests::footed_wall();
-    let live = Breakage::sited(kind.clone(), 0, Site::Terrain(&grid, pose)).live;
+    let live = Breakage::sited(kind.clone(), 0, Site::Terrain(&grid, pose))
+        .expect(FIXTURE_FOOTS)
+        .live;
     let structure = &live.structure;
     let mut parts = 0;
     for c in 0..structure.chunks.len() {
@@ -4272,12 +4300,7 @@ fn reconciliation_prepares_the_same_ordered_geometry_across_workers() {
 /// onto each side, or adding source-point energies instead of coherent impulses, fails this gate.
 #[test]
 fn released_owners_share_one_openings_work_and_each_load_has_one_owner() {
-    let material = Material::of(
-        crate::substances::SubstanceRegistry::shipped_static(),
-        "Brick",
-    )
-    .unwrap()
-    .unwrap();
+    let material = Material::shipped("Brick", crate::construction::schema::SurfaceFrame::Upright);
     // Fixture: two unit-volume nodes, a unit-area seam and a central impulse on each side.
     let area = 1.0;
     let mass = material.density;
@@ -4324,6 +4347,7 @@ fn released_owners_share_one_openings_work_and_each_load_has_one_owner() {
         demand: material.seam.tensile,
         capacity: material.seam.tensile,
         work,
+        paid: true,
     }];
     let groups = departure_loads(
         &structure,
@@ -5043,7 +5067,7 @@ fn the_soil_holds_only_what_is_in_it() {
         .min_by(|a, b| a.abs().total_cmp(&b.abs()))
         .expect("the house has chunks");
     let pose = lifted(lift);
-    let sited = Breakage::sited(kind.clone(), 0, Site::Terrain(&grid, pose));
+    let sited = Breakage::sited(kind.clone(), 0, Site::Terrain(&grid, pose)).expect(FIXTURE_FOOTS);
     let (structure, state) = (&sited.live.structure, &sited.live.state);
     let (mut covered, mut shallow) = (0, 0);
     for (c, block) in kind.layout.blocks.iter().enumerate() {
@@ -5132,7 +5156,8 @@ fn the_soil_holds_only_what_is_in_it() {
         column.clone(),
         0,
         Site::Terrain(&grid, Isometry3d::IDENTITY),
-    );
+    )
+    .expect(FIXTURE_FOOTS);
     let structure = &rooted.live.structure;
     assert!(
         (structure.joints.iter()).any(|joint| matches!(joint.bond, Bond::AreaShare { .. })),
@@ -5355,7 +5380,7 @@ fn a_replica_derives_a_footed_departure() {
     let site = Site::Terrain(&grid, pose);
     let (mut app, root) = composed_at(true, &kind, pose, site);
     let construction = app.world().get::<Breakage>(root).unwrap().construction;
-    let mut authority = Breakage::sited(kind.clone(), construction, site);
+    let mut authority = Breakage::sited(kind.clone(), construction, site).expect(FIXTURE_FOOTS);
     let structure = authority.live.structure.clone();
     let mut footed = structure.seam_footed();
     let (c, foot) = footed
