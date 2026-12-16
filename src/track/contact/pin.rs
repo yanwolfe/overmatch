@@ -673,10 +673,12 @@ fn groups(pieces: &[Piece], order: &[usize]) -> (Vec<Vec<usize>>, Vec<usize>) {
 
 /// One group's step: its verdicts top-down ([`verdicts`]), its pinned bodies' motion bottom-up,
 /// then what each one's rests return to its chain's ends, top-down, with the stations whose load
-/// reaches each end in shares of the pressed rests' normal forces.
+/// reaches each ask in shares of the pressed rests' normal forces.
 fn chain(pieces: &[Piece], group: &[usize], slot: &[usize], dt: f32, gravity: Vec3) -> Vec<Pinned> {
     let held = verdicts(pieces, group, slot, dt, gravity);
     let mut carried: Vec<Option<(HullMotion, bool)>> = vec![None; group.len()];
+    // Per body: whether its chain ends on standing construction, the only end that gives back.
+    let mut asking = vec![false; group.len()];
     for (at, &place) in group.iter().enumerate().rev() {
         let Some(answer) = &held[at] else {
             continue;
@@ -697,6 +699,11 @@ fn chain(pieces: &[Piece], group: &[usize], slot: &[usize], dt: f32, gravity: Ve
             Support::Body { .. } => false,
             Support::Piece(below) => lower(below).1,
         });
+        asking[at] = pressed().any(|rest| match rest.on {
+            Support::Structure { .. } => true,
+            Support::Piece(below) => asking[slot[below]],
+            Support::Fixed(_) | Support::Body { .. } => false,
+        });
         let motion = HullMotion {
             centre: piece.motion.centre,
             linear,
@@ -704,8 +711,8 @@ fn chain(pieces: &[Piece], group: &[usize], slot: &[usize], dt: f32, gravity: Ve
         };
         carried[at] = Some((motion, rests));
     }
-    // Per body: each station above it, by its body's place and its own, and the share of that
-    // station's load its rests carry.
+    // Per asking body: each station above it, by its body's place and its own, and the share of
+    // that station's load its rests carry.
     let mut reaching: Vec<BTreeMap<(usize, usize), f32>> = vec![BTreeMap::new(); group.len()];
     let mut pinned = Vec::new();
     for (at, &place) in group.iter().enumerate() {
@@ -714,8 +721,10 @@ fn chain(pieces: &[Piece], group: &[usize], slot: &[usize], dt: f32, gravity: Ve
         };
         let piece = &pieces[place];
         let mut backs = std::mem::take(&mut reaching[at]);
-        for station in 0..piece.stations.len() {
-            *backs.entry((place, station)).or_default() += 1.0;
+        if asking[at] {
+            for station in 0..piece.stations.len() {
+                *backs.entry((place, station)).or_default() += 1.0;
+            }
         }
         let total: f32 = (answer.pressed())
             .map(|(k, force)| force.dot(piece.rests[k].normal))
@@ -753,12 +762,13 @@ fn chain(pieces: &[Piece], group: &[usize], slot: &[usize], dt: f32, gravity: Ve
                     });
                     asks.push((ask, back.collect()));
                 }
-                Support::Piece(below) => {
+                Support::Piece(below) if asking[slot[below]] => {
                     let lower = &mut reaching[slot[below]];
                     for (&station, &carried) in &backs {
                         *lower.entry(station).or_default() += carried * share;
                     }
                 }
+                Support::Piece(_) => {} // Its chain ends in no ask, which alone gives back.
             }
         }
         // StandIn (module doc): the shear the sticking rests take on top of the load, per newton
