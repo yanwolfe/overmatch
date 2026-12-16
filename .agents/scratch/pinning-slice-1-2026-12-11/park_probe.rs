@@ -29,6 +29,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
+use crate::track::contact::FreeLoads;
 use crate::track::contact::pin::Pins;
 use crate::track::sim::TrackDrive;
 
@@ -780,11 +781,21 @@ fn parked(bed: &Bed) -> bool {
 /// `HEAP-GATE` line: each freed piece's gate, rests and presses, beside its record at the step
 /// before. A step where a piece held at the step before is judged no more adds a `HEAP-LEFT` line
 /// with that record.
-fn heap_run(pivot: bool, seed: u32) {
+///
+/// `wake` (fixture 4, the wake): once the tank sleeps, a second asleep, then a 20 kg box let go
+/// 2 cm over the tank's top wakes it by contact. One `WAKE {json}` line per tick from the box's
+/// release: whether the tank sleeps and whether Read read it, its vertical speed and height over
+/// the release, the box's height, and the upward force on the hull by channel (the sampled
+/// support; the solver, by the tank collider's role; N).
+fn heap_run(pivot: bool, seed: u32, wake: bool) {
     use super::rubble_climb::{APPROACH_M, Case as Climb, Heap, Mode, live_pieces, settle};
     use crate::cost::stages::{Stage, Stages};
     let shift = heap_nudge(seed);
-    let label = format!("{}-{seed}", if pivot { "pivot" } else { "straight" });
+    let label = format!(
+        "{}{}-{seed}",
+        if wake { "wake-" } else { "" },
+        if pivot { "pivot" } else { "straight" }
+    );
     let (mut bed, site) = settle(&Climb {
         label: label.clone(),
         heap: Heap::House,
@@ -1106,6 +1117,87 @@ fn heap_run(pivot: bool, seed: u32) {
             break;
         }
     }
+    let asleep = |bed: &Bed| bed.app.world().get::<Sleeping>(bed.tank).is_some();
+    if !wake {
+        return;
+    }
+    if !asleep(&bed) {
+        println!("WAKE-SKIP {}", json!({"case": label}));
+        return;
+    }
+    for _ in 0..TICKS {
+        step(&mut bed, 0.0, 0.0, "asleep");
+    }
+    let top = {
+        let world = bed.app.world();
+        (colliders_of(world, bed.tank).into_iter())
+            .filter_map(|collider| world.get::<ColliderAabb>(collider))
+            .map(|aabb| aabb.max.y)
+            .fold(f32::NEG_INFINITY, f32::max)
+    };
+    let (size, mass) = (Vec3::splat(0.3), 20.0); // FIXTURE: the box (m, kg).
+    let hull = bed.hull();
+    let at = Vec3::new(hull.position.x, top + 0.02 + size.y / 2.0, hull.position.z);
+    let dropped = spawn(
+        &mut bed,
+        at,
+        size,
+        (mass, Friction::new(0.6)),
+        RigidBody::Dynamic,
+    );
+    let y0 = hull.position.y;
+    for k in 0..2 * TICKS {
+        step(&mut bed, 0.0, 0.0, "wake");
+        let world = bed.app.world();
+        let hull = bed.hull();
+        let mut solver: std::collections::BTreeMap<String, f32> = Default::default();
+        for (point, force) in bed.solver_points() {
+            let (collider, force) = if point.other == bed.tank {
+                (point.other_collider, force)
+            } else if point.reference == bed.tank {
+                (point.reference_collider, -force)
+            } else {
+                continue;
+            };
+            let role = bed.role(collider);
+            let role = if role.starts_with("hull proxy") {
+                "hull proxy".to_owned()
+            } else {
+                role
+            };
+            *solver.entry(role).or_default() += force.y;
+        }
+        let support: f32 = (world
+            .get::<TrackContacts>(bed.tank)
+            .expect("a driving tank")
+            .0
+            .iter())
+        .flatten()
+        .map(|c| (c.normal * c.load).y)
+        .sum();
+        println!(
+            "WAKE {}",
+            json!({"case": label, "k": k, "asleep": asleep(&bed),
+                "free_n": Side::ALL.into_iter()
+                    .map(|side| world.resource::<FreeLoads>().get(bed.tank, side).map(|links| links.iter().sum::<f32>()))
+                    .sum::<Option<f32>>(),
+                "vy": hull.velocity.y, "dy": hull.position.y - y0,
+                "box_y": world.get::<Position>(dropped).map(|p| p.0.y),
+                "weight": mass * 9.81, "hull_weight": bed.mass() * 9.81,
+                "support_y": support, "solver_y": solver})
+        );
+    }
+}
+
+/// Fixture 4: the wake on the heap (`heap_run`'s `wake`), after each pivot run of fixture 3.
+#[test]
+#[ignore = "fixture 4 of pinning slice 1, run once on demand"]
+fn wake_probe() {
+    std::thread::scope(|scope| {
+        for seed in 0..3_u32 {
+            scope.spawn(move || heap_run(true, seed, true));
+        }
+    });
 }
 
 #[test]
@@ -1119,7 +1211,7 @@ fn heap_probe() {
         for _ in 0..3 {
             scope.spawn(|| {
                 while let Some(&(pivot, seed)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    heap_run(pivot, seed);
+                    heap_run(pivot, seed, false);
                 }
             });
         }

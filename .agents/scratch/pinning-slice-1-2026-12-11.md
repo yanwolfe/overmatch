@@ -41,6 +41,61 @@ left. Counted beside them: piece-steps free under a footprint, the fast pieces t
 stop, plate or belly, and the pin's stages timed. Cost kill line (DESIGN section 8, proposed):
 the pin's mean past 1.6 ms a step for one tank on the house heap.
 
+## Fix round 2 (2026-12-16)
+
+Subject: the game's track physics on loose building pieces, game state only. The second lens
+round's fixes (`08c576dbd`), read through `wire-probes.patch` under the `edit` profile. The tables
+are in `pinning-slice-1-2026-12-11/fix-round-2-tables.md`. Every number below is MEASURED unless
+labelled DERIVED.
+
+**The wake (fixture 4, new).** After each pivot run of fixture 3 the tank parks and sleeps; a
+20 kg box dropped 2 cm over it wakes it through the island wake, so its pass is read late, at
+Settle. The pin freed its pieces while it slept (a sleeping tank is not read), so its patches on
+them are set aside that step. Before the fix its run faces met those pieces unclamped: the clamp
+came from the pin, which reads only tanks read at Read. Settle now reads the support's load on the
+free pieces for every tank it settles (`FreeLoads`), and the faces' clamps follow Settle:
+
+| run | before: the wake step's hull speed up; run face | then: sink, largest bump stop | after: the wake step's hull speed up; run face (clamp) | then: sink, largest bump stop |
+|---|---|---|---|---|
+| pivot-0 | +0.048 m/s; 644 kN | 8.8 cm, 680 kN | -0.167; 248 (411) | 1.5, 335 |
+| pivot-1 | +0.201; 925 | 6.1, 541 | -0.124; 338 (593) | 2.4, 0 |
+| pivot-2 | +0.114; 761 | 8.2, 819 | -0.204; 185 (320) | 2.5, 602 |
+
+The hull weighs 559 kN. Before, the faces pushed past it, the pieces under the hull were kicked
+away, and the hull sank onto its bump stops. Now the hull does not rise. What remains is the
+wake step's own: its pieces are free that step, because the pin runs before the wake. The support
+sets them aside, and the clamped face meets pieces that give. So the hull settles 1.5 to 2.5 cm
+until the next steps' pin holds 22 to 36 of them. The fastest piece after the wake reaches 0.52
+to 1.51 m/s, against 0.85 to 1.36 before. Judging the woken tank's pieces in the wake step would
+need the pin between the wake and the solver's read of rank and velocity
+(`SolverSystems::PrepareSolverBodies`): not built.
+
+**The heap (fixture 3).** The order fix first moves the runs at t106 in seed 1, which holds 11
+pieces that step where it held 21: the merged touches turn a verdict. Seeds 0 and 2 first move at
+t106 and t117, by about a millionth of a speed. The wake fix moves every run first at t77 to t80,
+where pieces are first freed under a station, by about a millionth of a speed. The likely
+cause is the same loads summed patch by patch at Settle, where the pin summed them piece by piece
+(DERIVED: the law and its inputs are unchanged; Avian's force query reads the position, rotation
+and velocity the pin read). Past those steps, these are other trajectories:
+
+| reading | after the lens round | after the order fix | after the wake fix |
+|---|---|---|---|
+| fastest piece, pivot; straight (m/s) | 6.93, 3.65, 2.64; 2.68, 3.65, 2.64 | 2.72, 3.65, 2.64; 2.72, 3.65, 2.91 | 2.33, 3.00, 3.18; 2.60, 3.00, 2.89 |
+| KL4: steps past the hull's speed plus 1.25 m/s, pivot | 37, 0, 0 | 0, 0, 0 | 8, 0, 11; one step touched by the tank |
+| KL1, worst across, six runs | 46.5 mm | 65.0 | 55.7 |
+| KL5, largest kick at any step | 18,882 to 23,684 N·s | 18,473 to 31,079 | 13,984 to 28,095 |
+| highest rise | 0.237 to 0.310 m | 0.228 to 0.321 | 0.215 to 0.287 |
+| the hull proxies' largest share of the weight; over each run's last second | 1.251; 0.012 | 0.399; 0.008 | 1.038; 0.000 |
+| the pin's stage, mean, pivot; straight | 281 to 326 µs; 107 to 115 | 314 to 349; 129 to 144 | 297 to 353; 94 to 154 |
+
+**The order's test.** With the touches ordered per collider pair (a mutant, never landed), the
+lid-and-pillars test panics in `chain` ("a pinned body's supports below are pinned and carried
+first"), and the pin's other five tests pass.
+
+**The clamp's tolerance.** `free_pieces_under_one_station_meet_one_clamp` reads the run taking
+back 2.5969496 N·s, the clamp exactly, for the whole piece; 2.5969498 for the piece cut in two;
+10.508 N·s, 4.05 clamps, at the edge's rigid row.
+
 ## After the lens round (2026-12-16)
 
 Subject: the game's track physics on loose building pieces, game state only. The fixes of the six
@@ -1400,11 +1455,12 @@ confirmed.
 1. **Wire the probes.** From the bay, run
    `git apply .agents/scratch/pinning-slice-1-2026-12-11/wire-probes.patch`, then
    `cp .agents/scratch/pinning-slice-1-2026-12-11/park_probe.rs src/headless_test/track_scorecard/`.
-   The patch fits this lane's tip after the lens round (`001d2d8c3`), and wires the gate print:
+   The patch fits this lane's tip after fix round 2 (`08c576dbd`), and wires the gate print:
    the `HEAP-GATE` and `HEAP-LEFT` lines. The probe also prints what the contact reading reports
    through rows of zero effective mass (`weightless`), the hull proxies' share of the tank's weight
    (`belly`), and the rests by kind of KL1's worst piece (`kl1_who`). (a)'s patch and probe are at
-   `bdcab4022`, (b)'s at `440ffe293`; `arm-a.patch` is arm A's, on `46ffa221e`.
+   `bdcab4022`, (b)'s at `440ffe293`, the lens round's at `60704b5db`; `arm-a.patch` is arm A's,
+   on `46ffa221e`.
 2. **Run one fixture**, with no game running (`pgrep -x overmatch-server`, `pgrep -x overmatch`).
    Run
    `OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_MUTE=1 scripts/serial-cargo test --lib --features dev_ui,bitprobe -- --ignored --nocapture --exact headless_test::track_scorecard::park_probe::<test> > tmp/<out>.txt 2>&1`.
@@ -1412,7 +1468,8 @@ confirmed.
    - `park_probe` for fixture 1;
    - `chunk_probe` for fixture 2;
    - `heap_probe` for fixture 3, which also prints a `HEAP-FLIP` line at each step where a
-     flipping piece's own impulse into the hull changes by more than KL5's line.
+     flipping piece's own impulse into the hull changes by more than KL5's line;
+   - `wake_probe` for fixture 4, the wake on the heap after each pivot run.
 
    Each takes 10 to 35 s after the build (MEASURED). Fixture 1 reruns gave the same tables, bit
    for bit (MEASURED in the first round: two runs of its final law).
@@ -1421,10 +1478,12 @@ confirmed.
    - `park_table` for fixture 1;
    - `chunk_table` for fixture 2;
    - `heap_table` for fixture 3, with the hull proxies' share of the weight; `held_table` reads
-     (b)'s gate print, from (b)'s probe at `440ffe293`.
+     (b)'s gate print, from (b)'s probe at `440ffe293`;
+   - `wake_table` for fixture 4.
 
    The tables of this round are `fixture-1-tables.md`, `fixture-2-table.md` and
    `fixture-3-table.md`; (b)'s are `held-tables.md`, (a)'s on the merged tree
-   `a-merged-tables.md`, and the lens round's `lens-round-tables.md`.
+   `a-merged-tables.md`, the lens round's `lens-round-tables.md`, and fix round 2's
+   `fix-round-2-tables.md`.
 4. **Unwire before committing.** Restore the patched sources (`git restore`) and remove the copied
    probe.
