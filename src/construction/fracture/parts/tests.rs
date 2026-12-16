@@ -1807,6 +1807,51 @@ fn every_component_holds_its_own_weight_at_chunk_scale() {
     );
 }
 
+/// AN ELEMENT LINE CHANGES NO KERNEL VERDICT. A fixture wall baked as one element, and as two
+/// elements of one component parted along its bond, is one set either way, with the same
+/// chunks, seams and anchors: every seam's preload is the same, bit for bit, and so is the hole
+/// a brick beside the line leaves. The part law alone, element-scale by design, reads the line.
+/// Relied on by every asker of the kernel (holes, landing, the preload): a crack is judged across
+/// a component's joints, with no generator line in the way. Mutants: a set split at an element
+/// line; a seam between elements handed over as a load of the part field.
+#[test]
+fn an_element_line_changes_no_kernel_verdict() {
+    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    // Fixture: a no-tension running-bond wall, parted where its lowest course's third brick ends;
+    // the hole is that brick.
+    let (whole, layout) = wall(6, 6, seam(0.0, 0.0));
+    let hole = 2;
+    let line = layout[hole].2;
+    let mut split = whole.clone();
+    split.part_of = (layout.iter())
+        .map(|&(_, x0, x1)| usize::from((x0 + x1) / 2.0 > line))
+        .collect();
+    split.component_of = vec![0, 0].into();
+    let verdict = |structure: &Structure| {
+        let rest = Assessment::at_rest(structure);
+        let preload = Gravity::default()
+            .get(structure, &State::new(structure), &rest)
+            .to_vec();
+        let mut state = State::new(structure);
+        state.fate[hole] = super::super::Fate::Dust;
+        let failures = rest.clone().holes(structure, &mut state, &[hole], &[]);
+        (rest.graph.parts.len(), preload, failures)
+    };
+    let (one, two) = (verdict(&whole), verdict(&split));
+    assert_eq!(
+        (one.0, two.0),
+        (1, 2),
+        "fixture: the part law reads the line"
+    );
+    assert!(!one.2.is_empty(), "fixture: the hole cracks a seam");
+    for (j, joint) in whole.joints.iter().enumerate() {
+        if matches!(joint.b, Side::Chunk(_)) {
+            assert_eq!(one.1[j], two.1[j], "seam {j}'s preload");
+        }
+    }
+    assert_eq!(one.2, two.2, "the hole's verdict");
+}
+
 /// A FIXTURE PRESS ON THE UNIT HOUSE ENDS ITS CASCADE WITH A FINITE FIELD. A 1 MN press pushes
 /// the highest chunk of the first part standing on the ground horizontally, through the game's own
 /// law pass (`run_laws`), which releases each unsupported group; [`settle`] asserts that it comes
