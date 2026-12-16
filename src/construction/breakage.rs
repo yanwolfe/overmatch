@@ -660,9 +660,7 @@ impl Layout {
         Ok(Structure::new(
             chunks,
             self.element_of.iter().map(|&e| usize::from(e)).collect(),
-            (asset.elements.iter())
-                .map(|element| usize::from(element.component))
-                .collect(),
+            asset.component_of(),
             self.joints.clone(),
             fracture::bondsolve::Geometry::Faces(self.patches.clone().into()),
         ))

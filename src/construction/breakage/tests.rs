@@ -4320,13 +4320,7 @@ fn released_owners_share_one_openings_work_and_each_load_has_one_owner() {
         normal: Vec3::X,
         bond: Bond::Bonded(material.seam),
     };
-    let structure = Structure::new(
-        chunks.to_vec(),
-        vec![0, 1],
-        vec![0, 1],
-        vec![joint],
-        crate::construction::fracture::bondsolve::Geometry::CircularFixture,
-    );
+    let structure = Structure::fixture(chunks.to_vec(), vec![joint]);
     let loads: Vec<_> = structure
         .chunks
         .iter()

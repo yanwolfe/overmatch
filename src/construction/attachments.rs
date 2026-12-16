@@ -684,13 +684,7 @@ mod tests {
                         },
                     })
                     .collect();
-                let structure = Structure::new(
-                    vec![chunk],
-                    vec![0],
-                    vec![0],
-                    joints,
-                    crate::construction::fracture::bondsolve::Geometry::CircularFixture,
-                );
+                let structure = Structure::fixture(vec![chunk], joints);
                 for across in [Vec3::X, Vec3::Z] {
                     for ratio in [0.99, 1.01] {
                         let moment = ratio * plate.overturning_nm_per_kg * mass;

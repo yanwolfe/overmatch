@@ -847,6 +847,19 @@ impl Structure {
         (0..self.joints.len()).map(|j| self.under_cut(j)).collect()
     }
 
+    /// Fixture rows: each chunk its own element and component, on the circular fixture geometry.
+    #[cfg(test)]
+    pub(crate) fn fixture(chunks: Vec<Chunk>, joints: Vec<Joint>) -> Self {
+        let own: Vec<usize> = (0..chunks.len()).collect();
+        Self::new(
+            chunks,
+            own.clone(),
+            own,
+            joints,
+            bondsolve::Geometry::CircularFixture,
+        )
+    }
+
     /// The same rows where the soil holds whole the chunks `buried` marks ([`Ground::burying`]).
     #[cfg(test)]
     pub(crate) fn burying(&self, buried: &[bool]) -> Self {
@@ -2926,15 +2939,7 @@ mod tests {
             normal: Vec3::Y,
             bond: Bond::Bonded(material.seam),
         });
-        // Each fixture chunk is its own element and component.
-        let own: Vec<usize> = (0..chunks.len()).collect();
-        Structure::new(
-            chunks,
-            own.clone(),
-            own,
-            joints,
-            bondsolve::Geometry::CircularFixture,
-        )
+        Structure::fixture(chunks, joints)
     }
 
     /// ASSUMED characterization: a three-chunk slab with one weaker opening seam, each seam pulled
@@ -3367,15 +3372,7 @@ mod tests {
                 }
             }
         }
-        // Each fixture chunk is its own element and component.
-        let own: Vec<usize> = (0..chunks.len()).collect();
-        Structure::new(
-            chunks,
-            own.clone(),
-            own,
-            joints,
-            bondsolve::Geometry::CircularFixture,
-        )
+        Structure::fixture(chunks, joints)
     }
 
     fn brick() -> Material {

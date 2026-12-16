@@ -197,9 +197,7 @@ pub(crate) fn wall_cut(
         structure: Structure::new(
             chunks,
             part_of,
-            (asset.elements.iter())
-                .map(|element| usize::from(element.component))
-                .collect(),
+            asset.component_of(),
             joints,
             Geometry::Faces(patches.into()),
         ),
