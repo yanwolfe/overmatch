@@ -4209,6 +4209,15 @@ mod tests {
         (app, slab, roots)
     }
 
+    /// The force (N, world) applied to `body` since its increment was zeroed: `Forces::apply_force`
+    /// adds force over mass to the linear increment.
+    fn applied_force(world: &World, body: Entity) -> Vec3 {
+        let increment = (world.get::<avian3d::dynamics::integrator::VelocityIntegrationData>(body))
+            .unwrap()
+            .linear_increment;
+        increment * (world.get::<avian3d::prelude::ComputedMass>(body).unwrap()).value()
+    }
+
     /// Standing matter is asked once a step, after every tank has settled, in source, side and
     /// contact order: `construction::breakage::bounded` prices each structure's cells from the
     /// asks in that order. An append in worker-completion order, or an ask per tank, breaks this.
@@ -4271,19 +4280,11 @@ mod tests {
                     .all(|contact| contact.collider == Some(slab)),
                 "the hull bears on the slab alone"
             );
-            let increment = world
-                .get::<avian3d::dynamics::integrator::VelocityIntegrationData>(roots[0])
-                .unwrap()
-                .linear_increment;
-            let mass = (world
-                .get::<avian3d::prelude::ComputedMass>(roots[0])
-                .unwrap())
-            .value();
             let asked: Vec3 = (world.resource::<Matter>().asked.iter())
                 .map(|ask| ask.force)
                 .sum();
             let timer = world.get::<SleepTimer>(roots[0]).unwrap().0;
-            (increment * mass, asked, timer)
+            (applied_force(world, roots[0]), asked, timer)
         };
         let (whole, asked, whole_timer) = run(1.0);
         let (quarter, _, quarter_timer) = run(0.25);
@@ -4363,14 +4364,9 @@ mod tests {
             }
             run_adapter(&mut app, &[(hull, Vec3::ZERO)]);
             let world = app.world();
-            let force = |entity: Entity| {
-                let increment = (world.get::<VelocityIntegrationData>(entity))
-                    .unwrap()
-                    .linear_increment;
-                increment * world.get::<ComputedMass>(entity).unwrap().value()
-            };
             let last = world.resource::<Matter>().asked.last().copied();
-            (force(hull), force(body), last == Some(ask))
+            let pushed = applied_force(world, body);
+            (applied_force(world, hull), pushed, last == Some(ask))
         };
         let (alone, unpushed, _) = run(false);
         let (held, pushed, asked) = run(true);
