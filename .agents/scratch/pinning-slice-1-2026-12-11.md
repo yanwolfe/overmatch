@@ -41,6 +41,36 @@ left. Counted beside them: piece-steps free under a footprint, the fast pieces t
 stop, plate or belly, and the pin's stages timed. Cost kill line (DESIGN section 8, proposed):
 the pin's mean past 1.6 ms a step for one tank on the house heap.
 
+## (a) on the merged tree (2026-12-16)
+
+Subject: the game's track physics on loose building pieces, game state only. The owner's go
+(2026-12-16) reverts (b) and keeps (a). (a) runs here on the merged tree (main merged at
+`442de684d`, main's plank slice 1 `1e1c7822d` included), as arm A ran: heap_probe's six runs and
+fixtures 1 to 3, with the gate print, the pin timed. MEASURED: a run here. DERIVED: arithmetic here.
+READ: a cited file.
+
+**Lines, written before any run.** They are arm A's, from the direction note's §4.
+- **Refuted if,** with the hull under 0.05 m/s, verdicts change by the hundred (100 or more) in a
+  run, pivot-1's six-step clock survives, or a pivot seed is awake at 15 s.
+- **Absurd:** a piece released within three steps past 7.07 m/s; a rise past 0.94 m.
+- **Against arm A:** arm A's second run read the same as its first, step for step, except the times
+  (within 4 %, MEASURED). So a departure past that is the merge's, read against what main's plank
+  slice 1 changed.
+
+**The cold restart, written before its runs.** A row between a pinned piece and fixed matter or
+another pinned piece has zero effective mass (READ `normal_part.rs:121`). Two runs of the same
+fixtures settle whether the restart stays.
+- **A1:** (a) as committed, with the restart at both changes of rank.
+- **A2:** the restart deleted whole. The note deletes it toward fixed matter and held pieces; here
+  the restart toward the hull goes too, so one rule is tested.
+- **The probe** also sums what the contact reading (`crate::contact_transfer`) reports through
+  rows of zero effective mass each step.
+- **A weightless contact keeps what it stored** if A2's sum passes 0.01 N·s in any step. A1's sum
+  is the control.
+- **Its deletion fails** if A2 reads worse than A1 in every seed on a line the owner feels: changes
+  at rest, the fastest released piece, KL5's largest kick at a change, sleep, or the parked pose.
+- **Otherwise the restart goes,** as the note says.
+
 ## Held means held (2026-12-16)
 
 Subject: the game's track physics on loose building pieces, game state only. The owner's go
