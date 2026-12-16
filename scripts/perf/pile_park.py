@@ -38,10 +38,8 @@ Gates per run (a failed one marks it INVALID in summary.json and leaves the pool
 server listened, the client was released and both were alive at the window's close; the window holds
 at least 95 % of its ticks, each with one tank; at the settle span's last tick a pile run's tank is
 held up by pieces and a flat or rubble run's is not (the contact census's
-`contacts.piece_lift.tanks`: upward momentum from pieces over the tank's latest awake step, through
-both of the belt's channels on them, the sampled support's load on a piece it holds as ground and
-the run faces' transfers from a free one; kept while it sleeps, so a tank that rolled off its pile
-or only presses a piece sideways fails).
+`contacts.piece_lift.tanks`, `PieceLift` in src/net/contact_census.rs, so a tank that rolled off
+its pile or only presses a piece sideways fails).
 The gate certifies the settle span's end only: support lost after it, inside the window, passes
 unseen.
 Evidence is refused, never patched, naming the file and line: a stats record that does not parse

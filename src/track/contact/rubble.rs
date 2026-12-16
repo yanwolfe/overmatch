@@ -990,7 +990,7 @@ mod tests {
                 let contact = |at: Vec3, body| BeltContact {
                     traction: Vec3::X * 8.0,
                     rolling_force: Vec3::Z * 6.0,
-                    ..press(at, body, 100.0)
+                    ..BeltContact::pressing(at, Vec3::Y, Some(body), 100.0)
                 };
                 let contacts = [
                     contact(Vec3::new(0.0, 0.2, 0.0), light),
@@ -1383,25 +1383,6 @@ mod tests {
                 );
             })
             .unwrap();
-    }
-
-    /// A contact pressing `load` (N) along +Y on `collider` at `point`, belt at rest, no traction.
-    fn press(point: Vec3, collider: Entity, load: f32) -> BeltContact {
-        BeltContact {
-            point,
-            load,
-            load_elastic: load,
-            slip: 0.0,
-            slip_lat: 0.0,
-            f_long: 0.0,
-            f_lat: 0.0,
-            normal: Vec3::Y,
-            traction: Vec3::ZERO,
-            rolling_force: Vec3::ZERO,
-            belt_velocity: Vec3::ZERO,
-            collider: Some(collider),
-            mu: 0.9,
-        }
     }
 
     /// The saturated grip coefficient of every contact in `report` (`|f_lat| / load_elastic`, the

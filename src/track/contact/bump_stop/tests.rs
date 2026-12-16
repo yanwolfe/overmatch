@@ -4,6 +4,7 @@ use avian3d::collision::collider::contact_query::intersection_test;
 use avian3d::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
+use super::super::FreeLoads;
 use super::super::forces::LinkRise;
 use super::super::pin::Pins;
 use super::super::run_face::RunFace;
@@ -12,7 +13,7 @@ use crate::contact_transfer::{ContactTransfers, StructureBody};
 
 /// FIXTURE: the game's fixed clock and its physics, shoe-face hook and the faces' systems
 /// included (no pin judges, so every piece is free unless a test pins it, and no station clamps
-/// unless a test reads one), with no rendering or window plugins.
+/// unless a test settles one), with no rendering or window plugins.
 fn physics(gravity: Vec3) -> App {
     let mut app = App::new();
     app.add_plugins((
@@ -24,6 +25,7 @@ fn physics(gravity: Vec3) -> App {
     ))
     .init_asset::<Mesh>()
     .init_resource::<Pins>()
+    .init_resource::<FreeLoads>()
     .insert_resource(Gravity(gravity))
     .insert_resource(TimeUpdateStrategy::ManualDuration(
         crate::sim_tick::SIM_STEP.timestep,
@@ -493,7 +495,7 @@ fn free_pieces_under_one_station_meet_one_clamp() {
         let tank = body(&mut app, &geom, &shapes, RigidBody::Kinematic);
         app.world_mut().entity_mut(tank).insert(rise.clone());
         let loads = Side::ALL.map(|of| vec![clamp / dt; usize::from(of == side)]);
-        app.insert_resource(Pins::read_fixture(tank, loads));
+        app.insert_resource(FreeLoads::fixture(tank, loads));
         let pieces: Vec<Entity> = (pieces.into_iter())
             .map(|(at, size, velocity)| {
                 (app.world_mut().spawn((
@@ -528,6 +530,9 @@ fn free_pieces_under_one_station_meet_one_clamp() {
         }
         println!("MEASURED {layout}: the run takes back {most} N s in a step, clamp {clamp} N s");
         if clamped {
+            // Resolution: the clamp is dealt among the rows each substep and summed back here in
+            // f32, a rounding far under 1e-3 of it; each failure misses by a clamp or more (a
+            // clamp a body takes back twice it, an unclamped run the piece's momentum, four).
             assert!(
                 (most - clamp).abs() <= 1e-3 * clamp,
                 "{layout}: the run takes back {most} N s in a step against one clamp of {clamp}"

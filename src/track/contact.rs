@@ -19,8 +19,9 @@
 //!   step ([`forces::SideReading::judge`]), is loaded against the hull's motion
 //!   ([`forces::SideReading::settle`]) and every force is set: the hull's, what standing matter
 //!   cannot return ([`FixedMatter`]), the opposite on a dynamic support, and what a pinned chain's
-//!   rests return on its ends. [`Traction`] holds the step's load for the drivetrain, which opens
-//!   after this set.
+//!   rests return on its ends. Its load on the loose bodies the pin left free is the belt's face's
+//!   clamp on them ([`FreeLoads`]). [`Traction`] holds the step's load for the drivetrain, which
+//!   opens after this set.
 //! - **Close** ([`BeltClose`]), after the solver and before Avian's sleep pass: the pass's rest
 //!   verdict and the drivetrain's ([`BeltHold`]) restart the sleep timer of a tank not at rest.
 //!   Avian's rest test reads motion alone; the pass finds a tank at rest only with no sliding
@@ -479,6 +480,27 @@ impl Supports {
     }
 }
 
+/// The support's load (N) on the loose bodies the pin left free under each link, by side and link,
+/// of each tank settled in this step, read at Read or late: the belt's face meets those bodies,
+/// one clamp a station (`run_face`). Written at Settle; a tank with no entry was not settled in
+/// this step.
+#[derive(Resource, Default)]
+pub(crate) struct FreeLoads(bevy::ecs::entity::EntityHashMap<[Vec<f32>; 2]>);
+
+impl FreeLoads {
+    /// `tank`'s loads on `side`, by link; `None` for a tank not settled in this step.
+    pub(crate) fn get(&self, tank: Entity, side: Side) -> Option<&[f32]> {
+        (self.0.get(&tank)).map(|sides| sides[side.index()].as_slice())
+    }
+
+    /// Fixture: `tank` settled, with the support's load (N) on the free bodies under each link of
+    /// each side, by side.
+    #[cfg(test)]
+    pub(crate) fn fixture(tank: Entity, loads: [Vec<f32>; 2]) -> Self {
+        Self([(tank, loads)].into_iter().collect())
+    }
+}
+
 fn forget_supports(gone: On<Remove<TrackContacts>>, mut index: ResMut<Supports>) {
     index.forget(gone.entity);
 }
@@ -729,12 +751,13 @@ pub(crate) struct Belted {
     in_solver: bevy::ecs::query::Has<SolverBodyIndex>,
 }
 
-/// What one tank's settle leaves for the shared commit.
+/// What one tank's settle leaves for the shared commit and the faces ([`FreeLoads`]).
 #[derive(Default)]
 struct Settled {
     asks: Vec<Ask>,
     pushes: Vec<Push>,
     colliders: Vec<Entity>,
+    free: [Vec<f32>; 2],
 }
 
 /// The inputs every tank's settle shares.
@@ -769,6 +792,7 @@ pub(crate) fn settle<M: SystemParam + 'static>(
     mut bodies: ParamSet<(Query<PieceData>, Query<Belted>)>,
     mut matter: StaticSystemParam<M>,
     mut supports: ResMut<Supports>,
+    mut free: ResMut<FreeLoads>,
     #[cfg(feature = "bitprobe")] mut capture: Option<ResMut<BitprobeCapture>>,
 ) where
     for<'w, 's> SystemParamItem<'w, 's, M>: FixedMatter,
@@ -820,6 +844,9 @@ pub(crate) fn settle<M: SystemParam + 'static>(
     let mut all = Vec::new();
     settled.drain_into(&mut all);
     all.sort_unstable_by_key(|(tank, _)| *tank);
+    free.0.clear();
+    (free.0)
+        .extend((all.iter_mut()).map(|(tank, outcome)| (*tank, std::mem::take(&mut outcome.free))));
     commit(&all, &pins, &mut matter, &mut bodies, &mut supports);
     #[cfg(feature = "bitprobe")]
     if let Some(capture) = capture.as_deref_mut()
@@ -904,6 +931,16 @@ fn settle_tank(
             })
         }
     };
+    // The load on each free body's patches, by link: the face's clamp on that body ([`FreeLoads`]).
+    let unpinned =
+        |collider| (solids.loose_body(collider)).filter(|&b| shared.pins.get(b).is_none());
+    let free = sides.each_ref().map(|side| {
+        let mut links = vec![0.0; side.rise().len()];
+        for (_, link, _, force) in side.loads(unpinned, |p| hull.motion.velocity_at(p)) {
+            links[link] += force.length();
+        }
+        links
+    });
     for side in &mut sides {
         side.judge(held);
     }
@@ -971,6 +1008,7 @@ fn settle_tank(
         asks: solids.asks(tank.entity, hull.motion, contacts()),
         pushes: rubble::reactions(solids, contacts()),
         colliders,
+        free,
     };
     let mut effect = TrackGripEffect {
         traction_capacity_n: hard.iter().flatten().map(|hard| hard.grip).sum(),
@@ -1133,6 +1171,7 @@ where
     app.add_plugins((world_contact::plugin, run_face::plugin))
         .init_resource::<Step>()
         .init_resource::<Pins>()
+        .init_resource::<FreeLoads>()
         .add_systems(Startup, refuse_in_place_tree)
         .add_systems(
             PhysicsSchedule,

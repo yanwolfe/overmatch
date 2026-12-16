@@ -21,13 +21,12 @@ support law's load on the free pieces there. The compliant contact and its fork 
 deleted. This supersedes the 2026-11-14 amendment's last sentence (the run's datum), the bullet
 *Loose pieces take one soft run per side*, *The boundary is the layer a collider was built on*,
 the second sentence of *One support law*, the consequence *pieces leave the spring channel* and
-the consequence on the partial-coverage and datum differences, which went with the soft run: a
-pinned piece is the sampled support's, and a free one meets rows from the belt's face, clamped at
-the support's own load on it. It also supersedes the rejection, in *Why*, of a custom piece
-reaction law. The pin is one, but not the clamped explicit impulse measured there, which returned
-0.012 to 0.58 of a loaded piece's reaction and moved the pieces it held. A piece is pinned only
-where its rests return its whole load, and it is then still for the step, locked at its supports'
-velocity; a free piece keeps the solver's own reaction.
+the consequence on the partial-coverage and datum differences, which went with the soft run. It
+also supersedes the rejection, in *Why*, of a custom piece reaction law. The pin is one, but not
+the clamped explicit impulse measured there, which returned 0.012 to 0.58 of a loaded piece's
+reaction and moved the pieces it held. A piece is pinned only where its rests return its whole
+load, and it is then still for the step, locked at its supports' velocity; a free piece keeps the
+solver's own reaction.
 
 Amended 2026-12-12 by the owner (#354; the design is
 `.agents/scratch/run-face-immovable-2026-12-11.md`): a pinned piece, or fixed matter on a loose

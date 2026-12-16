@@ -1522,33 +1522,20 @@ mod tests {
     }
 
     /// The gate counts the sampled support's channel too: its load on a piece it holds as ground
-    /// lifts the tank by the load's upward part over the step, and its load on other matter, or
-    /// sideways, lifts nothing. Counting the run faces alone, or every contact of the support,
-    /// breaks this.
+    /// lifts the tank by the load's upward part over the step, and its load on terrain or a solid
+    /// that is no piece, or sideways, lifts nothing. Counting the run faces alone, every contact of
+    /// the support, or every solid it bears on breaks this.
     #[test]
     fn the_support_lifts_a_tank_through_its_load_on_pieces() {
         let (mut app, tank, runs) = lift_fixture();
         // Fixture: a load lifting the tank by twice the gate's momentum over one step.
         let load = 2.0 * SEAM_IMPULSE_NS / DT;
-        let contact = |collider, normal| BeltContact {
-            point: Vec3::ZERO,
-            load,
-            load_elastic: load,
-            slip: 0.0,
-            slip_lat: 0.0,
-            f_long: 0.0,
-            f_lat: 0.0,
-            normal,
-            traction: Vec3::ZERO,
-            rolling_force: Vec3::ZERO,
-            belt_velocity: Vec3::ZERO,
-            collider,
-            mu: 0.0,
-        };
-        let piece = runs[0].1;
+        let contact = |collider, normal| BeltContact::pressing(Vec3::ZERO, normal, collider, load);
+        let (piece, solid) = (runs[0].1, ground(&mut app));
         for (contact, lifted) in [
             (contact(Some(piece), Vec3::Y), 1),
             (contact(None, Vec3::Y), 0),
+            (contact(Some(solid), Vec3::Y), 0),
             (contact(Some(piece), Vec3::X), 0),
         ] {
             app.world_mut().get_mut::<TrackContacts>(tank).unwrap().0 = [vec![contact], Vec::new()];

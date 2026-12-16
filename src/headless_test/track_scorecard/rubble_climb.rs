@@ -110,12 +110,12 @@ struct Tick {
     spring_n: [usize; 2],
     spring_saturated: usize,
     spring_up: f32,
-    /// The parts of `spring_up` from solids, not the terrain field: from solids that are no
-    /// piece (standing construction), and from pieces the support holds as ground (pinned, or
-    /// frozen).
+    /// The parts of `spring_up` from solids, not the terrain field ([`Solid`]): standing
+    /// construction, pieces the support holds as ground (pinned, or frozen), and any other solid.
     spring_structure_up: f32,
     spring_piece_up: f32,
-    /// The part of `solver_up` from bodies that are no loose piece (standing construction).
+    spring_other_up: f32,
+    /// The part of `solver_up` from standing construction.
     structure_up: [f32; 4],
     /// Solver contacts with another body, by the tank collider's role: upward force (N) and
     /// points, as [run face, bump stop, side plate, hull proxy].
@@ -139,6 +139,35 @@ struct Tick {
 }
 
 const ROLES: [&str; 4] = ["run face", "bump stop", "side plate", "hull proxy"];
+
+/// What a solid body the tank meets is.
+#[derive(Clone, Copy, PartialEq)]
+enum Solid {
+    /// Standing construction (`track::contact::StandingConstruction`).
+    Standing,
+    /// A loose piece, a construction's loose group among them, or a frozen one.
+    Piece,
+    /// Anything else: a ground slab, another hull, a turret.
+    Other,
+}
+
+impl Solid {
+    fn of(world: &World, body: Entity) -> Self {
+        if world.get::<crate::debris::DebrisPiece>(body).is_some() {
+            Self::Piece
+        } else if world
+            .get::<crate::contact_transfer::StructureBody>(body)
+            .is_some()
+            && world
+                .get::<crate::construction::breakage::Piece>(body)
+                .is_none()
+        {
+            Self::Standing
+        } else {
+            Self::Other
+        }
+    }
+}
 
 fn read(
     bed: &Bed,
@@ -172,7 +201,7 @@ fn read(
         .expect("a driving tank reports its belt contacts")
         .0;
     let (mut spring_n, mut spring_saturated, mut spring_up) = ([0; 2], 0, 0.0);
-    let (mut spring_structure_up, mut spring_piece_up) = (0.0, 0.0);
+    let (mut spring_structure_up, mut spring_piece_up, mut spring_other_up) = (0.0, 0.0, 0.0);
     for (si, side) in contacts.iter().enumerate() {
         for c in side {
             spring_n[si] += 1;
@@ -182,11 +211,11 @@ fn read(
                 let body = world
                     .get::<avian3d::prelude::ColliderOf>(collider)
                     .map_or(collider, |of| of.body);
-                if world.get::<crate::debris::DebrisPiece>(body).is_some() {
-                    spring_piece_up += up;
-                } else {
-                    spring_structure_up += up;
-                }
+                *match Solid::of(world, body) {
+                    Solid::Standing => &mut spring_structure_up,
+                    Solid::Piece => &mut spring_piece_up,
+                    Solid::Other => &mut spring_other_up,
+                } += up;
             }
             stations[station(c.point)] += up;
             if c.load > 0.0 && c.traction.length() >= 0.95 * c.mu * c.load {
@@ -213,13 +242,13 @@ fn read(
         };
         solver_up[ri] += force.y;
         solver_points[ri] += 1;
-        let loose = world.get::<crate::debris::DebrisPiece>(piece).is_some();
-        if !loose {
+        let solid = Solid::of(world, piece);
+        if solid == Solid::Standing {
             structure_up[ri] += force.y;
         }
         if ri == 3 {
             hull_normal += force.dot(point.normal).abs();
-            if loose {
+            if solid == Solid::Piece {
                 hull_pieces.push(piece);
             }
         } else if ri < 2 {
@@ -285,6 +314,7 @@ fn read(
         spring_up,
         spring_structure_up,
         spring_piece_up,
+        spring_other_up,
         structure_up,
         solver_up,
         solver_points,
@@ -359,6 +389,7 @@ fn carried(ticks: &[&Tick], weight: f32, wheels_per_side: usize) -> Value {
         "share_sampled_support": share(&|t| t.spring_up),
         "share_sampled_on_structure": share(&|t| t.spring_structure_up),
         "share_sampled_on_pieces": share(&|t| t.spring_piece_up),
+        "share_sampled_on_other": share(&|t| t.spring_other_up),
         "share_on_structure_by_role": (0..4).map(|ri| share(&|t| t.structure_up[ri])).collect::<Vec<_>>(),
         "share_run_faces": share(&|t| t.solver_up[0]),
         "share_bump_stops": share(&|t| t.solver_up[1]),

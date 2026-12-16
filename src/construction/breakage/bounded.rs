@@ -1069,11 +1069,13 @@ pub(super) fn plugin(app: &mut App) {
             PhysicsSchedule,
             // After the belts' Settle: their presses come first in each owner's `Press`, and
             // `pressing` reads the belts' forces on a body from its `VelocityIntegrationData` and
-            // `AccumulatedLocalAcceleration`.
+            // `AccumulatedLocalAcceleration`. After the run faces' clamps, so a step names its
+            // groups in one order.
             bound_contacts
                 .in_set(PhysicsStepSystems::Solver)
                 .after(SolverSystems::PrepareSolverBodies)
                 .after(crate::track::contact::BeltStep)
+                .after(crate::track::contact::run_face::bound)
                 .before(SolverSystems::PrepareContactConstraints)
                 .run_if(not(resource_exists::<ClientReplica>)),
         );

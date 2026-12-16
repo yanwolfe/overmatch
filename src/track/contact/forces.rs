@@ -531,6 +531,27 @@ impl BeltContact {
     pub fn tangential_force(&self) -> Vec3 {
         self.traction + self.rolling_force
     }
+
+    /// Fixture: a contact pressing `load` (N) along `normal` at `point` on `collider` (`None` for
+    /// the terrain field), the belt at rest, with no traction and no grip.
+    #[cfg(test)]
+    pub(crate) fn pressing(point: Vec3, normal: Vec3, collider: Option<Entity>, load: f32) -> Self {
+        Self {
+            point,
+            load,
+            load_elastic: load,
+            slip: 0.0,
+            slip_lat: 0.0,
+            f_long: 0.0,
+            f_lat: 0.0,
+            normal,
+            traction: Vec3::ZERO,
+            rolling_force: Vec3::ZERO,
+            belt_velocity: Vec3::ZERO,
+            collider,
+            mu: 0.0,
+        }
+    }
 }
 
 /// One side's belt reaction, linearized over the tick (the game's driving model): it rises

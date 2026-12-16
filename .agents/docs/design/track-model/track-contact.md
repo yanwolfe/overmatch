@@ -197,21 +197,22 @@ other step is discarded and wakes the tank, whose pass runs that step from the s
 whose island another body's wake reaches inside a step is read late, at Settle, and has its pass
 in that step too: a drivetrain runs one substep sequence per tick. Its stations' load on a loose
 piece is none the pin read, so its patches there are set aside for that step
-(`track::contact::pin`). Drive demand (a pedal, a steer, or a belt still coasting) wakes the tank
-before any trial: under a pedal the lever holds a belt only against
-rollback, a sign test on contact jitter that frozen loads cannot answer, and an awake twin's belts
-crept from the first tick of full throttle (MEASURED once), so its full pass moves it within its
-tick. An emptied engine may wake the tank: its clutch springs in and the crank can slide the
-parked brakes (MEASURED on the repair fixture: the clutch went in and both belts slid). A
-support that goes, is disabled, turns sensor or changes wakes it as it wakes a sleeping piece
-(`debris`), through the colliders its last pass bore on
-(`track::contact::Rest::support_changed`). A round's impulse and the tank's own shot wake it through the
-waking impulse; a moving body or a falling piece wakes it through the island wake.
+(`track::contact::pin`), and the run meets the free pieces under the clamp that late reading sets.
+Drive demand (a pedal, a steer, or a belt still coasting) wakes the tank before any trial: under a
+pedal the lever holds a belt only against rollback, a sign test on contact jitter that frozen loads
+cannot answer, and an awake twin's belts crept from the first tick of full throttle (MEASURED
+once), so its full pass moves it within its tick. An emptied engine may wake the tank: its clutch
+springs in and the crank can slide the parked brakes (MEASURED on the repair fixture: the clutch
+went in and both belts slid). A support that goes, is disabled, turns sensor or changes wakes it as
+it wakes a sleeping piece (`debris`), through the colliders its last pass bore on
+(`track::contact::Rest::support_changed`). A round's impulse and the tank's own shot wake it
+through the waking impulse; a moving body or a falling piece wakes it through the island wake.
 
 **One law.** The sampled support's law answers a station whether the loose piece under it is
 pinned or free: pinned, the support bears on it as on ground; free, the run's rows pressing along
 that station share one clamp, the support's load on the free pieces' patches there, read once at
-the pin (`run_face::bound`). Coverage enters both through the support's column quadrature.
+Settle (`track::contact::FreeLoads`, `run_face::bound`). Coverage enters both through the
+support's column quadrature.
 
 Known differences between the channels, none tuned:
 
@@ -313,7 +314,7 @@ lateral pressure through a cubic profile.
 - **Belt segments, with side plates meeting pieces.** 0.3 m sprung slabs over the wheels' travel,
   their outer faces on the droop envelope, the sampled support shadowing the ground beside a piece
   across the whole shoe. On the house heap they shook pieces back and forth under the belt and
-  carried the hull higher and rougher than the soft run does. MEASURED 2026-11-15, 48 starts per
+  carried the hull higher and rougher than the soft run did. MEASURED 2026-11-15, 48 starts per
   case, each start paired with the soft run's (median [quartiles]; the difference is the paired
   median with its bootstrap 95 % interval; a reversal is a touched piece's velocity along the
   hull changing sign above its rest speed):

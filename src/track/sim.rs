@@ -2344,11 +2344,12 @@ mod tests {
             loaded, free,
             "a delivered impulse cannot be integrated into a belt again"
         );
-        // The ledger reads the same transfer as history: its traction over the step.
+        // The ledger reads the same transfer as history: its traction over the step, forward on
+        // the hull (the face's reference side takes `-moved`).
         let traction = impulse / step;
         assert_eq!(push[1], 0.0);
         assert!(
-            (push[0].abs() - traction).abs() <= traction * 1e-6,
+            (push[0] - traction).abs() <= traction * 1e-6,
             "the Driver reads the delivered traction, {push:?}"
         );
     }
