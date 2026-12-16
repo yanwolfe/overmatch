@@ -71,6 +71,71 @@ fixtures settle whether the restart stays.
   at rest, the fastest released piece, KL5's largest kick at a change, sleep, or the parked pose.
 - **Otherwise the restart goes,** as the note says.
 
+**The runs.** They read the lane's tip after the revert (`5dfcb9ba6`) through `wire-probes.patch`,
+under the `edit` profile as arm A's did. The tables are in
+`pinning-slice-1-2026-12-11/a-merged-tables.md`. Every number below is MEASURED unless labelled
+DERIVED or READ.
+
+**(a) reads as arm A, step for step, except the times.** So the line arm A fired fires again:
+pivot-2 changes 106 times at rest, in arm A's cycle under the stop's press, (a)'s named gap. No other
+line fires. The merge's changes, main's plank slice 1 included, touch nothing these fixtures read:
+every reading but KL1 and the times is arm A's to the step. KL1 moved only because (a) deleted the
+probe's push-out allowance.
+
+| reading | (a), merged tree | arm A |
+|---|---|---|
+| verdict changes at rest (pivot-0, 1, 2; straight) | 25, 40, 106; 0, 0, 0 | the same |
+| pivot-1's six-step clock | not in its tail: 3 changes in the 21 steps from its stop to its sleep | the same |
+| asleep after the stop begins (pivot-0, 1, 2) | 2.81, 0.66, 0.66 s | the same |
+| fastest piece released within three steps, by run | 2.57 to 3.43 m/s | the same |
+| highest rise | 0.170 to 0.233 m | the same |
+| freed under a station at rest | 338, 136, 108 piece-steps | the same |
+| the gate print | 6,085 frees, 665 at rest (615 at `answer`, 50 at `fit`); a held piece freed 439 times | the same |
+| KL5: a flipping piece's own step | up to 27,297 N·s | the same |
+| KL4: steps with a piece past the hull's speed plus 1.25 m/s | 75, 14, 84 | the same |
+| fixture 1, single pieces | held 224 of 224, no change; 0.621 to 0.623 mm over rest | the same |
+| the stack | held 286 of 286, no change; 72.10 to 72.14 mm, 2.561° | the same |
+| fixture 2, the chunk | held at t140, released at t349, t357, t358; the kick after the pin 369, 430, 449 N·s | the same |
+| KL1, with no allowance | past 1 mm at 30 steps in six runs, 16.4 mm at most | 9 steps past the sink's push-out, 14.1 mm at most |
+| the pin's stage, mean | 163 to 170 µs a step in the pivot runs, 76 to 84 straight; p99 at most 397 µs, max 488 µs | 165 to 172; 77 to 86; p99 at most 400, max 493 |
+
+- **The times** read within 3 % of arm A's (DERIVED), inside arm A's own second run's 4 %.
+- **Every pivot heap sleeps,** so the cost of a heap at rest ends within 2.81 s of the stop.
+
+**The cold restart stays, whole.** A weightless contact keeps what it stored, and both deletions
+fire both of (a)'s refuting lines, where the restart fires only arm A's one, in pivot-2. A3 was added after A2's runs, to test the
+note's deletion alone; no line was written for it but (a)'s.
+
+| | A1: the restart at both changes of rank (kept) | A2: deleted whole | A3: deleted toward fixed matter, held and free pieces (the note's deletion) |
+|---|---|---|---|
+| reported through rows of zero effective mass | 0 at every step of every fixture | in 2,188 of 2,859 heap steps, up to 15,626 N·s in one; in fixtures 1 and 2 too | in 2,115 heap steps, up to 20,822 N·s in one |
+| fastest piece released within three steps, by run | 2.57 to 3.43 m/s | 3.39 to 8.50: faster in all six runs, and past the absurd 7.07 in seed 0 | 1.52 to 5.03 |
+| verdict changes at rest (pivot-0, 1, 2) | 25, 40, 106 | **144**, 1, 27 | 21, **745**, 16 |
+| asleep after the stop begins (pivot-0, 1, 2) | 2.81, 0.66, 0.66 s | **awake at 15 s**, 0.66, 1.75 | **awake at 15 s**, 0.69, 1.12 |
+| fixtures 1 and 2 | as arm A | as A1 | as A1 |
+
+- **A weightless contact keeps what it stored** (MEASURED: A2 and A3). A row between a pinned piece
+  and fixed matter or another pinned piece has zero effective mass (READ `normal_part.rs:121`).
+  Without the restart, it keeps the impulse it took before the piece was pinned, and the contact
+  reading reports it as moved, step after step.
+- **Who reads it:** crumble takes every point of a moving group's contacts as a press on the chunk,
+  `−impulse / Δt` (READ `debris/crumble.rs`, `landings`). Every loose piece is such a group: it
+  carries `Piece`, `Breakage` and `DebrisPiece` (READ `construction/breakage.rs`). So a held
+  piece's joints would be judged under presses no body exerts.
+- **What the deletion breaks:**
+  - By the line written before the runs, A2's deletion fails: its fastest released piece is faster
+    in every seed.
+  - Both deletions fire (a)'s refuting lines in at least one seed: pivot-0 stays awake to 15 s, and
+    verdicts change 144 (A2) or 745 (A3) times at rest.
+  - These are three seeds an arm, so chaos is not excluded. But the restart fires one line in one
+    seed, as arm A did, and each deletion fires both refuting lines; A2 an absurd end too.
+- **Not traced: how a stored impulse reaches the motion.** A warm start applies a row's stored
+  impulse at the first substep (READ `contact_transfer.rs`'s module doc), so at a release what a
+  row stored acts on the freed piece.
+- **So:** no code changes. The rule stays one rule: a step that changes a piece's rank starts all
+  its pairs cold. `pin.rs`'s module doc already gives both reasons, the rests that keep a free
+  press and the hull's rows on a freed piece.
+
 ## Held means held (2026-12-16)
 
 Subject: the game's track physics on loose building pieces, game state only. The owner's go
@@ -187,8 +252,7 @@ number below is MEASURED unless labelled DERIVED or READ. (a) alone was not run 
 arm A, its law on the tip before the merge, is its nearest reading.
 
 **Refuted, by both refuting lines, and (b) missed its purpose by its own line.** I stopped there
-and patched nothing. (b) stays committed as built; whether it is reverted is the coordinator's and
-the owner's call.
+and patched nothing. On the owner's go, (b) was reverted (`68445d378`).
 
 | line (written before the runs) | (b) | arm A |
 |---|---|---|
@@ -312,10 +376,9 @@ its share passed down frees the pieces below.**
 - Driving over a heap, kicks past KL5's line come twice as often as under arm A (963 against 464).
   The largest is smaller: 10.5 against 27.3 kN·s.
 
-**Left for the owner.** If (b) lands, ADR-0041's 2026-12-11 amendment no longer states the test.
-It reads "a loose piece a station bears on is judged each step by one statics test: pinned where
-its rests return the load" (lines 15 and 16), and (b) also judges a piece a stop bears on, by
-every press. ADRs are the owner's, so it is not edited.
+**ADR-0041.** Its 2026-12-11 amendment still states (a)'s test: "a loose piece a station bears on
+is judged each step by one statics test: pinned where its rests return the load" (lines 15 and
+16). With (b) reverted it stays as it is, until (c).
 
 ## Arm A (2026-12-12)
 
@@ -1251,8 +1314,10 @@ confirmed.
 1. **Wire the probes.** From the bay, run
    `git apply .agents/scratch/pinning-slice-1-2026-12-11/wire-probes.patch`, then
    `cp .agents/scratch/pinning-slice-1-2026-12-11/park_probe.rs src/headless_test/track_scorecard/`.
-   The patch fits the tree of (b) (`643cbab73`) and wires the gate print: the `HEAP-GATE` and
-   `HEAP-LEFT` lines and each judged piece's record. `arm-a.patch` is arm A's, on `46ffa221e`.
+   The patch fits (a)'s tree, this lane's tip, and wires the gate print: the `HEAP-GATE` and
+   `HEAP-LEFT` lines. The probe also prints what the contact reading reports through rows of zero
+   effective mass (`weightless`). (b)'s patch and probe are at `440ffe293`; `arm-a.patch` is arm
+   A's, on `46ffa221e`.
 2. **Run one fixture**, with no game running (`pgrep -x overmatch-server`, `pgrep -x overmatch`).
    Run
    `OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_MUTE=1 scripts/serial-cargo test --lib --features dev_ui,bitprobe -- --ignored --nocapture --exact headless_test::track_scorecard::park_probe::<test> > tmp/<out>.txt 2>&1`.
@@ -1268,9 +1333,11 @@ confirmed.
    `<reader>` is one of:
    - `park_table` for fixture 1;
    - `chunk_table` for fixture 2;
-   - `heap_table` for fixture 3, and `held_table` for its gate print.
+   - `heap_table` for fixture 3; `held_table` reads (b)'s gate print, from (b)'s probe at
+     `440ffe293`.
 
    The tables of this round are `fixture-1-tables.md`, `fixture-2-table.md` and
-   `fixture-3-table.md`.
+   `fixture-3-table.md`; (b)'s are `held-tables.md`, and (a)'s on the merged tree
+   `a-merged-tables.md`.
 4. **Unwire before committing.** Restore the patched sources (`git restore`) and remove the copied
    probe.

@@ -236,7 +236,10 @@ fn kl1_at(
     };
     let mut worst: Option<([f32; 4], Option<Entity>)> = None;
     let own = colliders_of(world, piece);
-    for pair in own.iter().flat_map(|&collider| graph.contact_pairs_with(collider)) {
+    for pair in own
+        .iter()
+        .flat_map(|&collider| graph.contact_pairs_with(collider))
+    {
         if pair.body1 == Some(tank) || pair.body2 == Some(tank) || !pair.is_touching() {
             continue;
         }
@@ -276,12 +279,19 @@ fn kl1(world: &World, piece: Entity, tank: Entity, before: &Poses) -> Option<[f3
 fn into_hull(bed: &Bed) -> std::collections::HashMap<Entity, (f32, f32)> {
     let world = bed.app.world();
     let mut by_body: std::collections::HashMap<Entity, (f32, f32)> = Default::default();
-    for contact in (world.get::<TrackContacts>(bed.tank).expect("a driving tank").0.iter()).flatten()
+    for contact in (world
+        .get::<TrackContacts>(bed.tank)
+        .expect("a driving tank")
+        .0
+        .iter())
+    .flatten()
     {
         let Some(collider) = contact.collider else {
             continue; // Terrain: no body.
         };
-        let body = world.get::<ColliderOf>(collider).map_or(collider, |of| of.body);
+        let body = world
+            .get::<ColliderOf>(collider)
+            .map_or(collider, |of| of.body);
         by_body.entry(body).or_default().0 +=
             crate::track::contact::rubble::source_force(contact).y * DT;
     }
@@ -344,15 +354,36 @@ fn tank_rows(bed: &Bed, piece: Entity) -> Vec<(String, f32, f32, [f32; 3])> {
         .collect()
 }
 
-/// The gate print: each piece the pin judged this step, by the gate that freed it (`fit`, `load`,
-/// `stop`, `passed`; `held` where it held), the rests it was judged on by their support's kind
-/// (fixed, structure, body, piece), those its freed supports took, its stop points and passed
-/// presses, and its splits the cones' search found.
+/// What the contact reading reports through weightless rows over the step: the points whose solver
+/// effective mass is zero (a pinned piece on fixed matter or on another pinned piece, every axis
+/// locked), their count, summed |impulse| and largest |impulse| (N s). Nothing moves through such
+/// a row, so anything reported there is what it stored.
+fn weightless(world: &World) -> [f32; 3] {
+    let transfers = world.resource::<crate::contact_transfer::ContactTransfers>();
+    let mut reading = [0.0_f32; 3];
+    for point in transfers.solver_groups().flatten() {
+        if point.effective_mass == 0.0 {
+            let impulse = point.impulse.length();
+            reading = [
+                reading[0] + 1.0,
+                reading[1] + impulse,
+                reading[2].max(impulse),
+            ];
+        }
+    }
+    reading
+}
+
+/// Arm A's gate print: each piece the pin judged and freed this step, by the gate that freed it
+/// (`fit`, `answer`), the rests it was judged on by their support's kind (fixed, structure, body,
+/// piece) and those its freed supports took.
 fn gates(world: &World) -> Vec<Value> {
     (world.resource::<Pins>().judged.iter())
-        .map(|j| {
-            json!({"piece": j.body.to_bits(), "gate": j.gate.unwrap_or("held"), "kinds": j.kinds,
-                "lost": j.lost, "stops": j.stops, "presses": j.presses, "cones": j.cones})
+        .filter_map(|j| {
+            Some(
+                json!({"piece": j.body.to_bits(), "gate": j.gate?, "kinds": j.kinds,
+                "lost": j.lost}),
+            )
         })
         .collect()
 }
@@ -482,7 +513,7 @@ fn run(case: Case, nudge_mm: f32) {
                     "n": name, "pin": pins.is_pinned(p), "freed": pins.freed.contains(&p),
                     "load": load(p), "at": at.to_array(), "v": v.length(),
                     "kl1": kl1(world, p, tank, &before), "j": [j.0, j.1],
-                    "tank": tank_rows(&bed, p),
+                    "tank": tank_rows(&bed, p), "weightless": weightless(world),
                 })
             })
             .collect();
@@ -664,7 +695,7 @@ fn chunk_run(nudge_mm: f32, fixed: bool) {
                 "v": v.length(), "at": centre.to_array(),
                 "tilt": (pose * Vec3::Y).dot(Vec3::Y).clamp(-1.0, 1.0).acos().to_degrees(),
                 "kl1": kl1(world, chunk, tank, &before), "j": [j.0, j.1],
-                "tank": tank_rows(&bed, chunk), "gates": gates(world),
+                "tank": tank_rows(&bed, chunk), "gates": gates(world), "weightless": weightless(world),
             })
         );
     }
@@ -758,7 +789,8 @@ fn heap_run(pivot: bool, seed: u32) {
         let into = into_hull(bed);
         // KL1 over the pinned pieces; KL5 at each piece whose verdict changed: pinned (P), freed
         // under a station (F), or neither (-).
-        let (mut kl1_worst, mut kl1_over, mut flips, mut flip_dj) = (None::<[f32; 4]>, 0, 0, 0.0_f32);
+        let (mut kl1_worst, mut kl1_over, mut flips, mut flip_dj) =
+            (None::<[f32; 4]>, 0, 0, 0.0_f32);
         // The worst KL1 reading's piece: its support (`"fixed"` or that body's verdict), whether
         // it was pinned the step before, and its speed and the tank's rows on it.
         let mut kl1_who = Value::Null;
@@ -766,7 +798,10 @@ fn heap_run(pivot: bool, seed: u32) {
         {
             let world = bed.app.world();
             let pins = world.resource::<Pins>();
-            for &p in pieces.iter().filter(|&&p| world.get::<Position>(p).is_some()) {
+            for &p in pieces
+                .iter()
+                .filter(|&&p| world.get::<Position>(p).is_some())
+            {
                 let pinned = pins.is_pinned(p);
                 if pinned && let Some((reading, support)) = kl1_at(world, p, bed.tank, &posed) {
                     kl1_over += usize::from(reading[2] > 0.0);
@@ -807,7 +842,10 @@ fn heap_run(pivot: bool, seed: u32) {
             }
         }
         if !kicks.is_empty() {
-            println!("HEAP-FLIP {}", json!({"case": label, "t": tick, "flips": kicks}));
+            println!(
+                "HEAP-FLIP {}",
+                json!({"case": label, "t": tick, "flips": kicks})
+            );
         }
         // A step whose hull speed changes by more than 3 m/s lists every piece row of the tank.
         let now = bed.hull().velocity;
@@ -930,9 +968,11 @@ fn heap_run(pivot: bool, seed: u32) {
         // Each piece freed this step, beside its record at the last step.
         let freed: Vec<Value> = (pins.judged.iter())
             .filter_map(|j| {
-                Some(json!({"piece": j.body.to_bits(), "gate": j.gate?, "kinds": j.kinds,
-                    "lost": j.lost, "passed": j.passed, "load": load(j.body), "stops": j.stops,
-                    "presses": j.presses, "was": was.get(&j.body)}))
+                Some(
+                    json!({"piece": j.body.to_bits(), "gate": j.gate?, "kinds": j.kinds,
+                    "lost": j.lost, "passed": j.passed, "load": load(j.body),
+                    "was": was.get(&j.body)}),
+                )
             })
             .collect();
         if !freed.is_empty() {
@@ -956,9 +996,11 @@ fn heap_run(pivot: bool, seed: u32) {
         }
         was = (pins.judged.iter())
             .map(|j| {
-                (j.body, json!({"gate": j.gate.unwrap_or("held"), "kinds": j.kinds,
-                    "lost": j.lost, "passed": j.passed, "load": load(j.body), "stops": j.stops,
-                    "presses": j.presses, "cones": j.cones}))
+                (
+                    j.body,
+                    json!({"gate": j.gate.unwrap_or("held"), "kinds": j.kinds,
+                    "lost": j.lost, "passed": j.passed, "load": load(j.body)}),
+                )
             })
             .collect();
         // The fastest piece released in the last three steps: speed (m/s), steps since pinned.
@@ -985,10 +1027,7 @@ fn heap_run(pivot: bool, seed: u32) {
                 "pin_us": pin_us, "pin_cpu_us": pin_cpu_us,
                 "py": hull.velocity.y * mass, "kl1": kl1_worst, "kl1_over": kl1_over, "kl1_who": kl1_who,
                 "flips": flips, "flip_dj": flip_dj, "released": released,
-                "judged": pins.judged.len(),
-                "cones": pins.judged.iter().filter(|j| j.gate.is_none() && j.cones > 0).count(),
-                "stop_judged": pins.judged.iter().filter(|j| j.stops > 0).count(),
-                "stop_freed": pins.judged.iter().filter(|j| j.gate == Some("stop")).count(),
+                "weightless": weightless(world), "live": live().count(),
             })
         );
         tick += 1;

@@ -12,10 +12,10 @@ index ae6e20759..77a839dd2 100644
  use super::*;
  use avian3d::prelude::*;
 diff --git a/src/track/contact/pin.rs b/src/track/contact/pin.rs
-index 512e3cfe4..254126587 100644
+index 6b5657bd3..3b3684354 100644
 --- a/src/track/contact/pin.rs
 +++ b/src/track/contact/pin.rs
-@@ -104,6 +104,28 @@ pub(crate) struct Pins {
+@@ -76,6 +76,24 @@ pub(crate) struct Pins {
      pinned: EntityHashMap<Pin>,
      /// Each pinned piece's momentum, as forces on the dynamic bodies at its chain's ends.
      pushes: Vec<Push>,
@@ -27,10 +27,9 @@ index 512e3cfe4..254126587 100644
 +    pub(crate) judged: Vec<Judged>,
 +}
 +
-+/// Probe (the gate print): one judged piece, the gate that freed it (`None` where it is held;
-+/// `fit`, `load`, `stop`, `passed`), the rests it was judged on by their support's kind (fixed,
-+/// structure, body, piece), the rests its freed supports took, the reactions held pieces above
-+/// passed it, its stop points and passed presses, and its splits the cones' search found.
++/// Probe (the gate print): one judged piece, the gate that freed it (`None` where it is held), the
++/// rests it was judged on by their support's kind (fixed, structure, body, piece), the rests its
++/// freed supports took from it and the reactions held pieces above passed it.
 +#[derive(Clone, Copy, Debug)]
 +pub(crate) struct Judged {
 +    pub(crate) body: Entity,
@@ -38,23 +37,20 @@ index 512e3cfe4..254126587 100644
 +    pub(crate) kinds: [usize; 4],
 +    pub(crate) lost: usize,
 +    pub(crate) passed: usize,
-+    pub(crate) stops: usize,
-+    pub(crate) presses: usize,
-+    pub(crate) cones: usize,
  }
  
  /// One pinned piece's step.
-@@ -347,6 +369,9 @@ pub(crate) fn pin(
+@@ -312,6 +330,9 @@ pub(crate) fn pin(
      let last: Vec<Entity> = pins.pinned.keys().copied().collect();
      pins.pinned.clear();
      pins.pushes.clear();
 +    pins.freed.clear();
 +    pins.loaded.clear();
 +    pins.judged.clear();
-     let loads = loads(&tanks, &stops, &graph, &collider_of, &bodies.p0());
+     let loads = station_loads(&tanks);
      if loads.is_empty() && last.is_empty() {
          return;
-@@ -368,7 +393,19 @@ pub(crate) fn pin(
+@@ -333,7 +354,21 @@ pub(crate) fn pin(
              .partial_cmp(&(pieces[a].height, pieces[a].body))
              .expect("a gathered piece's height is finite")
      });
@@ -68,17 +64,19 @@ index 512e3cfe4..254126587 100644
 +    pins.loaded = (pieces.iter())
 +        .filter(|piece| !piece.loads.stations.is_empty())
 +        .map(|piece| {
-+            let force = piece.loads.stations.iter().map(|(_, f)| f.length()).sum();
-+            (piece.body, force)
++            (
++                piece.body,
++                piece.loads.stations.iter().map(|(_, f)| f.length()).sum(),
++            )
 +        })
 +        .collect();
      let pinned = carry(&pieces, &order, held);
      let changed = commit(&mut pins, &mut bodies.p1(), &pieces, pinned, last, dt);
      let read = bodies.p0();
-@@ -575,12 +612,20 @@ fn gather(
+@@ -498,11 +533,19 @@ fn gather(
  
  /// Top-down in `order`: each piece judged on the rests of supports not yet freed, until no verdict
- /// falls (module doc). Per piece, its splits where it is pinned.
+ /// falls (module doc). Per piece, its answer where it is pinned.
 -fn verdicts(pieces: &[Piece], order: &[usize], dt: f32, gravity: Vec3) -> Vec<Option<Held>> {
 +fn verdicts(
 +    pieces: &[Piece],
@@ -91,15 +89,14 @@ index 512e3cfe4..254126587 100644
 +    let mut gates: Vec<Option<Judged>> = vec![None; pieces.len()];
      loop {
          let mut passed: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); pieces.len()];
-         let mut presses: Vec<Vec<Press>> = vec![Vec::new(); pieces.len()];
          let mut held: Vec<Option<Held>> = (0..pieces.len()).map(|_| None).collect();
 +        let mut judged = gates.clone();
          let mut fell = false;
          for &at in order {
              let piece = &pieces[at];
-@@ -598,8 +643,33 @@ fn verdicts(pieces: &[Piece], order: &[usize], dt: f32, gravity: Vec3) -> Vec<Op
-                 .map(|&point| vec![point])
-                 .chain(presses[at].drain(..))
+@@ -512,20 +555,41 @@ fn verdicts(pieces: &[Piece], order: &[usize], dt: f32, gravity: Vec3) -> Vec<Op
+             let rests: Vec<usize> = (0..piece.rests.len())
+                 .filter(|&k| !matches!(piece.rests[k].on, Support::Piece(j) if free[j]))
                  .collect();
 +            let mut kinds = [0; 4];
 +            for &k in &rests {
@@ -110,37 +107,28 @@ index 512e3cfe4..254126587 100644
 +                    Support::Piece(_) => 3,
 +                }] += 1;
 +            }
-+            let (lost, pressed, stops) = (
-+                piece.rests.len() - rests.len(),
-+                passed[at].len(),
-+                piece.loads.stops.len(),
-+            );
-+            let more = unknown.len() - stops;
-+            let record = move |gate, cones| Judged {
++            let pressed = passed[at].len();
++            let record = |gate| Judged {
 +                body: piece.body,
 +                gate,
 +                kinds,
-+                lost,
++                lost: piece.rests.len() - rests.len(),
 +                passed: pressed,
-+                stops,
-+                presses: more,
-+                cones,
 +            };
-             match judge(piece, &rests, &passed[at], &unknown, pieces, dt, gravity) {
+             match judge(piece, &rests, &passed[at], pieces, dt, gravity) {
 -                Some(answer) => {
-+                Ok((answer, cones)) => {
++                Ok(answer) => {
                      for (&k, &force) in answer.rests.iter().zip(&answer.forces) {
                          if let Support::Piece(below) = piece.rests[k].on {
                              passed[below].push((piece.rests[k].at, -force));
-@@ -622,12 +692,16 @@ fn verdicts(pieces: &[Piece], order: &[usize], dt: f32, gravity: Vec3) -> Vec<Op
                          }
                      }
                      held[at] = Some(answer);
-+                    judged[at] = Some(record(None, cones));
++                    judged[at] = Some(record(None));
 +                }
 +                Err(gate) => {
 +                    (free[at], fell) = (true, true);
-+                    gates[at] = Some(record(Some(gate), 0));
++                    gates[at] = Some(record(Some(gate)));
                  }
 -                None => (free[at], fell) = (true, true),
              }
@@ -151,76 +139,28 @@ index 512e3cfe4..254126587 100644
          }
      }
  }
-@@ -789,11 +863,11 @@ fn judge(
+@@ -684,11 +748,11 @@ fn judge(
      pieces: &[Piece],
      dt: f32,
      gravity: Vec3,
 -) -> Option<Held> {
-+) -> Result<(Held, usize), &'static str> {
++) -> Result<Held, &'static str> {
      let carried = (rests.iter())
          .map(|&k| &piece.rests[k])
          .map(|rest| (rest.at, rest.carried(|below| pieces[below].motion)));
 -    let support = fit(piece.motion.centre, carried)?;
 +    let support = fit(piece.motion.centre, carried).ok_or("fit")?;
      let centre = piece.motion.centre;
-     let (force, torque) = wrench(centre, piece.loads.stations.iter().chain(passed));
-     let load = (
-@@ -801,15 +875,31 @@ fn judge(
-         torque + piece.inertia * (piece.motion.angular - support.1) / dt,
-     );
+     let mut force = gravity * piece.mass + (piece.motion.linear - support.0) * piece.mass / dt;
+     let mut torque = piece.inertia * (piece.motion.angular - support.1) / dt;
+@@ -697,8 +761,8 @@ fn judge(
+         torque += (at - centre).cross(push);
+     }
      let points: Vec<Rest> = rests.iter().map(|&k| piece.rests[k]).collect();
--    let forces = split(centre, &points, load).filter(|forces| fixes(centre, &points, forces))?;
--    let presses = (unknown.iter())
--        .map(|press| split(centre, &points, wrench(centre, press)))
--        .collect::<Option<_>>()?;
+-    let (forces, stick) = answer(centre, &points, (force, torque))?;
 -    Some(Held {
--        rests: rests.to_vec(),
--        forces,
--        presses,
--    })
-+    let (forces, cone) = (split_from(centre, &points, load))
-+        .filter(|(forces, _)| fixes(centre, &points, forces))
-+        .ok_or("load")?;
-+    let mut cones = usize::from(cone);
-+    let mut presses = Vec::new();
-+    for (i, press) in unknown.iter().enumerate() {
-+        let gate = if i < piece.loads.stops.len() { "stop" } else { "passed" };
-+        let (split, cone) = split_from(centre, &points, wrench(centre, press)).ok_or(gate)?;
-+        cones += usize::from(cone);
-+        presses.push(split);
-+    }
-+    Ok((
-+        Held {
-+            rests: rests.to_vec(),
-+            forces,
-+            presses,
-+        },
-+        cones,
-+    ))
-+}
-+
-+/// Probe: [`split`], and whether the cones' search found it.
-+fn split_from(centre: Vec3, rests: &[Rest], load: (Vec3, Vec3)) -> Option<(Vec<Vec3>, bool)> {
-+    (answer(centre, rests, load).map(|forces| (forces, false)))
-+        .or_else(|| exists(centre, rests, load).map(|forces| (forces, true)))
- }
- 
- /// The force and the torque about `centre` (N, N·m) of forces at points (N, world).
-@@ -1313,7 +1403,7 @@ mod tests {
-         ] {
-             let stop = (Vec3::new(at, 0.5, 0.0), along);
-             let pieces = [piece(centre, base(0.6), vec![stop])];
--            let verdict = verdicts(&pieces, &[0], dt, gravity);
-+            let verdict = verdicts(&pieces, &[0], dt, gravity).0;
-             assert_eq!(
-                 verdict[0].is_some(),
-                 held,
-@@ -1356,7 +1446,7 @@ mod tests {
-                     Vec::new(),
-                 ),
-             ];
--            let verdict = verdicts(&pieces, &[0, 1], dt, gravity);
-+            let verdict = verdicts(&pieces, &[0, 1], dt, gravity).0;
-             let both = [verdict[0].is_some(), verdict[1].is_some()];
-             assert_eq!(both, [held, held], "a foot {foot} m half wide");
-         }
++    let (forces, stick) = answer(centre, &points, (force, torque)).ok_or("answer")?;
++    Ok(Held {
+         rests: rests.to_vec(),
+         forces,
+         stick,
