@@ -219,7 +219,7 @@ A solver collider per side (code: `RunFace`) of the droop belt's outer face, tha
 _Avoid_: soft run, belt segment, conveyor, track collider
 
 **Pinned piece**:
-A loose piece under the track whose rests can return every press on it, judged each step: the stations', its weight, its momentum against its supports, what pinned pieces above pass down, and a stop's press by its direction, at any size (reactions inside friction cones at the points the narrow phase reports on its pairs with its supports). It is still for the step, every axis locked (`LockedAxes`), moving at its supports' velocity: ground to the sampled support and standing matter to the stop and the side slices, one solver rank (`Dominance`) above free bodies, its load delivered to the dynamic bodies at its chain's end (`track::contact::pin`). Any other piece is free.
+A loose piece a station bears on whose rests return the load, by one statics test each step (equal springs at the points the narrow phase reports on its pairs with its supports, its momentum counted as a load). It is still for the step, every axis locked (`LockedAxes`), moving at its supports' velocity: ground to the sampled support and standing matter to the stop and the side slices, one solver rank (`Dominance`) above free bodies, its load delivered to the dynamic bodies at its chain's end (`track::contact::pin`). Any other piece is free.
 _Avoid_: carried, stuck, frozen
 
 **Belt element**:
