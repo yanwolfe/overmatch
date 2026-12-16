@@ -1,0 +1,17 @@
+scale	layout	surface	h	factor_ops	solve_ops	C_first_read_ops	C_first_passes	C_worst_tick_ops	C_ticks
+element, 49 chunks	corner	ground	1	431772	30096	91621	1	1.3558e+06	2
+element, 49 chunks	corner	ground	3	431772	30096	91187	1	9.7594e+05	1
+element, 49 chunks	corner	brick	1	431772	30096	90629	1	5.6123e+05	2
+element, 49 chunks	corner	brick	3	431772	30096	90567	1	6.9641e+05	1
+element, 49 chunks	edge	ground	1	431772	30096	4.2987e+05	6	1.2231e+06	2
+element, 49 chunks	edge	ground	3	431772	30096	3.1164e+05	5	8.0967e+05	1
+element, 49 chunks	edge	brick	1	431772	30096	2.418e+05	5	4.5093e+05	2
+element, 49 chunks	edge	brick	3	431772	30096	2.5068e+05	7	5.528e+05	1
+wall, 67 chunks	corner	ground	1	744954	45540	1.3767e+05	1	1.4503e+06	2
+wall, 67 chunks	corner	ground	3	744954	45540	1.3736e+05	1	1.4587e+06	1
+wall, 67 chunks	corner	brick	1	744954	45540	1.3696e+05	1	1.8245e+06	2
+wall, 67 chunks	corner	brick	3	744954	45540	1.3693e+05	1	1.1536e+06	1
+wall, 67 chunks	edge	ground	1	744954	45540	4.6351e+05	5	1.989e+06	2
+wall, 67 chunks	edge	ground	3	744954	45540	4.7513e+05	5	1.1561e+06	1
+wall, 67 chunks	edge	brick	1	744954	45540	3.4038e+05	5	1.0048e+06	2
+wall, 67 chunks	edge	brick	3	744954	45540	3.5832e+05	9	1.0756e+06	1

@@ -1,0 +1,289 @@
+kind	rule	load	first_over	budget_cracks	truth	c4	all	d_c4	d_all	passes_c4	passes_all
+oop	main	corner	6	5	1	1	1	0	0	1	1
+oop	main	corner	6	10	3	3	3	0	0	1	1
+oop	main	corner	6	20	6	6	6	0	0	1	1
+oop	main	corner	6	inf	6	6	6	0	0	1	1
+oop	main	corner	12	5	1	1	1	0	0	1	1
+oop	main	corner	12	10	3	3	3	0	0	1	1
+oop	main	corner	12	20	7	7	7	0	0	1	1
+oop	main	corner	12	inf	12	12	12	0	0	1	1
+oop	main	corner	24	5	1	1	1	0	0	1	1
+oop	main	corner	24	10	3	3	3	0	0	1	1
+oop	main	corner	24	20	7	7	7	0	0	1	1
+oop	main	corner	24	inf	24	24	24	0	0	1	1
+oop	main	edge	6	5	1	1	1	0	0	1	1
+oop	main	edge	6	10	3	3	3	0	0	1	1
+oop	main	edge	6	20	6	6	6	0	0	1	1
+oop	main	edge	6	inf	6	6	6	0	0	1	1
+oop	main	edge	12	5	3	3	3	0	0	1	1
+oop	main	edge	12	10	4	4	4	0	0	1	1
+oop	main	edge	12	20	8	8	8	0	0	1	1
+oop	main	edge	12	inf	12	12	12	0	0	1	1
+oop	main	edge	24	5	3	3	3	0	0	1	1
+oop	main	edge	24	10	4	4	4	0	0	1	1
+oop	main	edge	24	20	8	8	8	0	0	1	1
+oop	main	edge	24	inf	24	24	24	0	0	1	1
+oop	main	centre	6	5	1	1	1	0	0	1	1
+oop	main	centre	6	10	3	3	3	0	0	1	1
+oop	main	centre	6	20	6	6	6	0	0	1	1
+oop	main	centre	6	inf	6	6	6	0	0	1	1
+oop	main	centre	12	5	4	4	4	0	0	1	1
+oop	main	centre	12	10	6	6	6	0	0	1	1
+oop	main	centre	12	20	9	9	9	0	0	1	1
+oop	main	centre	12	inf	12	12	12	0	0	1	1
+oop	main	centre	24	5	5	5	5	0	0	1	1
+oop	main	centre	24	10	8	8	8	0	0	1	1
+oop	main	centre	24	20	14	14	14	0	0	1	1
+oop	main	centre	24	inf	24	24	24	0	0	1	1
+oop	main	two corners	6	5	1	1	1	0	0	1	1
+oop	main	two corners	6	10	3	3	3	0	0	1	1
+oop	main	two corners	6	20	4	4	4	0	0	1	1
+oop	main	two corners	6	inf	4	4	4	0	0	1	1
+oop	main	two corners	12	5	1	1	1	0	0	1	1
+oop	main	two corners	12	10	3	3	3	0	0	1	1
+oop	main	two corners	12	20	7	7	7	0	0	1	1
+oop	main	two corners	12	inf	12	12	12	0	0	1	1
+oop	main	two corners	24	5	1	1	1	0	0	1	1
+oop	main	two corners	24	10	3	3	3	0	0	1	1
+oop	main	two corners	24	20	7	7	7	0	0	1	1
+oop	main	two corners	24	inf	24	24	24	0	0	1	1
+oop	main	an edge's line	6	5	5	5	5	0	0	1	1
+oop	main	an edge's line	6	10	6	6	6	0	0	1	1
+oop	main	an edge's line	6	20	6	6	6	0	0	1	1
+oop	main	an edge's line	6	inf	6	6	6	0	0	1	1
+oop	main	an edge's line	12	5	5	5	5	0	0	1	1
+oop	main	an edge's line	12	10	10	10	10	2	2	1	1
+oop	main	an edge's line	12	20	12	12	12	0	0	1	1
+oop	main	an edge's line	12	inf	12	12	12	0	0	1	1
+oop	main	an edge's line	24	5	5	5	5	0	0	1	1
+oop	main	an edge's line	24	10	10	10	10	0	0	1	1
+oop	main	an edge's line	24	20	14	14	14	0	0	1	1
+oop	main	an edge's line	24	inf	24	24	24	0	0	1	1
+oop	open	corner	6	5	1	1	1	0	0	1	1
+oop	open	corner	6	10	3	2	3	3	4	1	1
+oop	open	corner	6	20	6	2	6	6	8	1	1
+oop	open	corner	6	inf	6	2	6	6	8	1	1
+oop	open	corner	12	5	1	1	1	0	0	1	1
+oop	open	corner	12	10	3	2	3	3	4	1	1
+oop	open	corner	12	20	7	2	7	7	8	1	1
+oop	open	corner	12	inf	7	2	12	7	13	1	1
+oop	open	corner	24	5	1	1	1	0	0	1	1
+oop	open	corner	24	10	3	2	3	3	4	1	1
+oop	open	corner	24	20	7	2	7	7	8	1	1
+oop	open	corner	24	inf	7	2	24	7	23	1	1
+oop	open	edge	6	5	1	1	1	0	0	1	1
+oop	open	edge	6	10	4	3	3	5	5	1	1
+oop	open	edge	6	20	5	4	6	3	5	1	1
+oop	open	edge	6	inf	5	4	6	3	5	1	1
+oop	open	edge	12	5	4	3	3	5	5	1	1
+oop	open	edge	12	10	5	4	4	3	3	1	1
+oop	open	edge	12	20	5	4	8	3	7	1	1
+oop	open	edge	12	inf	5	4	12	3	11	1	1
+oop	open	edge	24	5	4	3	3	5	5	1	1
+oop	open	edge	24	10	5	4	4	3	3	1	1
+oop	open	edge	24	20	5	4	8	3	7	1	1
+oop	open	edge	24	inf	5	4	24	3	21	1	1
+oop	open	centre	6	5	2	1	1	1	1	1	1
+oop	open	centre	6	10	4	3	3	3	3	1	1
+oop	open	centre	6	20	10	4	6	6	6	1	1
+oop	open	centre	6	inf	10	4	6	6	6	1	1
+oop	open	centre	12	5	3	4	4	1	1	1	1
+oop	open	centre	12	10	6	4	6	4	4	1	1
+oop	open	centre	12	20	10	4	9	6	9	1	1
+oop	open	centre	12	inf	10	4	12	6	12	1	1
+oop	open	centre	24	5	3	4	5	1	2	1	1
+oop	open	centre	24	10	6	4	8	4	6	1	1
+oop	open	centre	24	20	10	4	14	6	12	1	1
+oop	open	centre	24	inf	10	4	24	6	22	1	1
+oop	open	two corners	6	5	1	1	1	0	0	1	1
+oop	open	two corners	6	10	3	3	3	4	4	2	1
+oop	open	two corners	6	20	6	4	4	8	8	2	1
+oop	open	two corners	6	inf	6	4	4	8	8	2	1
+oop	open	two corners	12	5	1	1	1	0	0	1	1
+oop	open	two corners	12	10	3	2	3	3	4	1	1
+oop	open	two corners	12	20	6	2	7	6	11	1	1
+oop	open	two corners	12	inf	6	2	12	6	16	1	1
+oop	open	two corners	24	5	1	1	1	0	0	1	1
+oop	open	two corners	24	10	3	3	3	4	4	2	1
+oop	open	two corners	24	20	7	5	7	8	10	2	1
+oop	open	two corners	24	inf	11	5	24	10	27	2	1
+oop	open	an edge's line	6	5	3	5	5	4	4	1	1
+oop	open	an edge's line	6	10	4	6	6	6	6	1	1
+oop	open	an edge's line	6	20	8	6	6	10	10	1	1
+oop	open	an edge's line	6	inf	24	6	6	18	18	1	1
+oop	open	an edge's line	12	5	3	5	5	4	4	1	1
+oop	open	an edge's line	12	10	4	6	10	6	10	1	1
+oop	open	an edge's line	12	20	8	6	12	10	16	1	1
+oop	open	an edge's line	12	inf	28	6	12	22	28	1	1
+oop	open	an edge's line	24	5	3	5	5	4	4	1	1
+oop	open	an edge's line	24	10	4	6	10	6	10	1	1
+oop	open	an edge's line	24	20	9	6	14	9	17	1	1
+oop	open	an edge's line	24	inf	28	6	24	22	40	1	1
+ip	main	corner	6	5	3	3	3	2	2	1	1
+ip	main	corner	6	10	6	4	4	4	4	1	1
+ip	main	corner	6	20	7	8	8	5	5	1	1
+ip	main	corner	6	inf	7	21	21	16	16	1	1
+ip	main	corner	12	5	3	3	3	2	2	1	1
+ip	main	corner	12	10	7	5	5	6	6	1	1
+ip	main	corner	12	20	7	8	8	5	5	1	1
+ip	main	corner	12	inf	7	28	54	21	47	4	2
+ip	main	corner	24	5	5	3	3	6	6	1	1
+ip	main	corner	24	10	7	5	5	6	6	1	1
+ip	main	corner	24	20	7	9	9	6	6	1	1
+ip	main	corner	24	inf	7	18	52	11	45	4	2
+ip	main	bottom middle	6	5	1	1	1	0	0	1	1
+ip	main	bottom middle	6	10	3	3	3	2	2	1	1
+ip	main	bottom middle	6	20	8	7	7	7	7	1	1
+ip	main	bottom middle	6	inf	20	10	37	16	27	1	4
+ip	main	bottom middle	12	5	1	1	1	0	0	1	1
+ip	main	bottom middle	12	10	4	3	3	5	5	1	1
+ip	main	bottom middle	12	20	9	7	7	8	8	1	1
+ip	main	bottom middle	12	inf	21	16	45	19	26	1	3
+ip	main	bottom middle	24	5	5	3	3	6	6	1	1
+ip	main	bottom middle	24	10	10	5	5	11	11	1	1
+ip	main	bottom middle	24	20	14	9	9	11	11	1	1
+ip	main	bottom middle	24	inf	16	40	45	28	29	2	2
+ip	main	two corners	6	5	5	3	3	4	4	1	1
+ip	main	two corners	6	10	10	6	6	12	12	1	1
+ip	main	two corners	6	20	18	10	10	20	20	1	1
+ip	main	two corners	6	inf	23	20	44	23	27	1	3
+ip	main	two corners	12	5	5	5	5	8	8	1	1
+ip	main	two corners	12	10	10	6	6	10	10	1	1
+ip	main	two corners	12	20	20	12	12	20	20	1	1
+ip	main	two corners	12	inf	24	30	52	14	32	4	3
+ip	main	two corners	24	5	5	5	5	8	8	1	1
+ip	main	two corners	24	10	10	10	10	14	16	2	1
+ip	main	two corners	24	20	20	20	19	24	35	4	1
+ip	main	two corners	24	inf	23	44	50	23	29	7	2
+ip	main	the bottom row	6	5	5	5	5	4	4	1	1
+ip	main	the bottom row	6	10	8	6	8	8	8	1	2
+ip	main	the bottom row	6	20	14	6	15	12	13	1	2
+ip	main	the bottom row	6	inf	25	6	28	19	3	1	7
+ip	main	the bottom row	12	5	3	3	3	0	0	1	1
+ip	main	the bottom row	12	10	6	4	4	2	2	1	1
+ip	main	the bottom row	12	20	16	6	12	12	8	1	2
+ip	main	the bottom row	12	inf	24	6	28	20	4	1	5
+ip	main	the bottom row	24	5	5	3	3	6	6	1	1
+ip	main	the bottom row	24	10	10	6	6	12	12	1	1
+ip	main	the bottom row	24	20	20	13	13	15	15	1	1
+ip	main	the bottom row	24	inf	30	22	30	8	0	1	4
+ip	open	corner	6	5	3	3	3	2	2	1	1
+ip	open	corner	6	10	6	4	4	4	4	1	1
+ip	open	corner	6	20	6	8	8	4	4	1	1
+ip	open	corner	6	inf	6	19	21	13	15	2	1
+ip	open	corner	12	5	3	3	3	2	2	1	1
+ip	open	corner	12	10	6	5	5	5	5	1	1
+ip	open	corner	12	20	6	8	8	4	4	1	1
+ip	open	corner	12	inf	6	17	29	11	23	1	1
+ip	open	corner	24	5	5	3	3	6	6	1	1
+ip	open	corner	24	10	6	5	5	5	5	1	1
+ip	open	corner	24	20	6	9	9	5	5	1	1
+ip	open	corner	24	inf	6	11	45	5	39	1	1
+ip	open	bottom middle	6	5	1	1	1	0	0	1	1
+ip	open	bottom middle	6	10	3	3	3	2	2	1	1
+ip	open	bottom middle	6	20	8	7	7	5	5	1	1
+ip	open	bottom middle	6	inf	12	10	32	12	20	1	3
+ip	open	bottom middle	12	5	1	1	1	0	0	1	1
+ip	open	bottom middle	12	10	4	3	3	5	5	1	1
+ip	open	bottom middle	12	20	9	7	7	6	6	1	1
+ip	open	bottom middle	12	inf	12	16	39	14	27	1	3
+ip	open	bottom middle	24	5	5	3	3	6	6	1	1
+ip	open	bottom middle	24	10	8	5	5	7	7	1	1
+ip	open	bottom middle	24	20	12	9	9	13	13	1	1
+ip	open	bottom middle	24	inf	12	30	46	20	34	5	2
+ip	open	two corners	6	5	5	3	3	4	4	1	1
+ip	open	two corners	6	10	7	6	6	7	7	1	1
+ip	open	two corners	6	20	10	10	10	8	8	1	1
+ip	open	two corners	6	inf	12	21	41	9	29	3	2
+ip	open	two corners	12	5	5	5	5	8	8	1	1
+ip	open	two corners	12	10	8	6	6	8	8	1	1
+ip	open	two corners	12	20	12	12	12	12	12	1	1
+ip	open	two corners	12	inf	12	26	49	18	37	5	2
+ip	open	two corners	24	5	5	5	5	8	8	1	1
+ip	open	two corners	24	10	10	10	10	12	16	2	1
+ip	open	two corners	24	20	12	20	19	16	27	4	1
+ip	open	two corners	24	inf	12	25	41	15	29	6	1
+ip	open	the bottom row	6	5	4	5	5	5	5	1	1
+ip	open	the bottom row	6	10	8	6	8	8	8	1	2
+ip	open	the bottom row	6	20	16	6	15	16	13	1	2
+ip	open	the bottom row	6	inf	27	6	27	21	2	1	4
+ip	open	the bottom row	12	5	3	3	3	2	2	1	1
+ip	open	the bottom row	12	10	8	4	4	8	8	1	1
+ip	open	the bottom row	12	20	16	6	13	16	15	1	2
+ip	open	the bottom row	12	inf	26	6	28	22	4	1	4
+ip	open	the bottom row	24	5	5	3	3	6	6	1	1
+ip	open	the bottom row	24	10	10	6	6	10	10	1	1
+ip	open	the bottom row	24	20	20	13	13	15	15	1	1
+ip	open	the bottom row	24	inf	28	22	28	6	0	1	2
+chain	main	middle	1	5	1	1	1	0	0	1	1
+chain	main	middle	1	10	1	1	1	0	0	1	1
+chain	main	middle	1	20	1	1	1	0	0	1	1
+chain	main	middle	1	inf	1	1	1	0	0	1	1
+chain	main	middle	2	5	2	2	2	0	0	1	1
+chain	main	middle	2	10	2	2	2	0	0	1	1
+chain	main	middle	2	20	2	2	2	0	0	1	1
+chain	main	middle	2	inf	2	2	2	0	0	1	1
+chain	main	middle	3	5	3	3	3	0	0	1	1
+chain	main	middle	3	10	3	3	3	0	0	1	1
+chain	main	middle	3	20	3	3	3	0	0	1	1
+chain	main	middle	3	inf	3	3	3	0	0	1	1
+chain	main	two ends	1	5	1	1	1	0	0	1	1
+chain	main	two ends	1	10	1	1	1	0	0	1	1
+chain	main	two ends	1	20	1	1	1	0	0	1	1
+chain	main	two ends	1	inf	1	1	1	0	0	1	1
+chain	main	two ends	2	5	2	2	2	0	0	1	1
+chain	main	two ends	2	10	2	2	2	0	0	1	1
+chain	main	two ends	2	20	2	2	2	0	0	1	1
+chain	main	two ends	2	inf	2	2	2	0	0	1	1
+chain	main	two ends	3	5	3	3	3	0	0	1	1
+chain	main	two ends	3	10	3	3	3	0	0	1	1
+chain	main	two ends	3	20	3	3	3	0	0	1	1
+chain	main	two ends	3	inf	3	3	3	0	0	1	1
+chain	main	an end	1	5	1	1	1	0	0	1	1
+chain	main	an end	1	10	1	1	1	0	0	1	1
+chain	main	an end	1	20	1	1	1	0	0	1	1
+chain	main	an end	1	inf	1	1	1	0	0	1	1
+chain	main	an end	2	5	2	2	2	0	0	1	1
+chain	main	an end	2	10	2	2	2	0	0	1	1
+chain	main	an end	2	20	2	2	2	0	0	1	1
+chain	main	an end	2	inf	2	2	2	0	0	1	1
+chain	main	an end	3	5	3	3	3	0	0	1	1
+chain	main	an end	3	10	3	3	3	0	0	1	1
+chain	main	an end	3	20	3	3	3	0	0	1	1
+chain	main	an end	3	inf	3	3	3	0	0	1	1
+chain	open	middle	1	5	1	1	1	0	0	1	1
+chain	open	middle	1	10	1	1	1	0	0	1	1
+chain	open	middle	1	20	1	1	1	0	0	1	1
+chain	open	middle	1	inf	1	1	1	0	0	1	1
+chain	open	middle	2	5	1	1	2	0	1	1	1
+chain	open	middle	2	10	1	1	2	0	1	1	1
+chain	open	middle	2	20	1	1	2	0	1	1	1
+chain	open	middle	2	inf	1	1	2	0	1	1	1
+chain	open	middle	3	5	1	1	3	0	2	1	1
+chain	open	middle	3	10	1	1	3	0	2	1	1
+chain	open	middle	3	20	1	1	3	0	2	1	1
+chain	open	middle	3	inf	1	1	3	0	2	1	1
+chain	open	two ends	1	5	1	1	1	0	0	1	1
+chain	open	two ends	1	10	1	1	1	0	0	1	1
+chain	open	two ends	1	20	1	1	1	0	0	1	1
+chain	open	two ends	1	inf	1	1	1	0	0	1	1
+chain	open	two ends	2	5	1	1	2	0	1	1	1
+chain	open	two ends	2	10	1	1	2	0	1	1	1
+chain	open	two ends	2	20	1	1	2	0	1	1	1
+chain	open	two ends	2	inf	1	1	2	0	1	1	1
+chain	open	two ends	3	5	1	1	3	0	2	1	1
+chain	open	two ends	3	10	1	1	3	0	2	1	1
+chain	open	two ends	3	20	1	1	3	0	2	1	1
+chain	open	two ends	3	inf	1	1	3	0	2	1	1
+chain	open	an end	1	5	1	1	1	0	0	1	1
+chain	open	an end	1	10	1	1	1	0	0	1	1
+chain	open	an end	1	20	1	1	1	0	0	1	1
+chain	open	an end	1	inf	1	1	1	0	0	1	1
+chain	open	an end	2	5	1	1	2	0	1	1	1
+chain	open	an end	2	10	1	1	2	0	1	1	1
+chain	open	an end	2	20	1	1	2	0	1	1	1
+chain	open	an end	2	inf	1	1	2	0	1	1	1
+chain	open	an end	3	5	1	1	3	0	2	1	1
+chain	open	an end	3	10	1	1	3	0	2	1	1
+chain	open	an end	3	20	1	1	3	0	2	1	1
+chain	open	an end	3	inf	1	1	3	0	2	1	1

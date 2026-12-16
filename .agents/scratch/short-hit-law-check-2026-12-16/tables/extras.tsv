@@ -1,0 +1,22 @@
+check	case	h	joints	B cracked/pieces/share3	Bw (or C)	C tick (or C2)
+first contacts alone	6x6 oop corner	1	60	2/2/0.97		
+first contacts alone	6x6 oop corner	3	60	2/2/0.97		
+first contacts alone	6x6 oop edge	1	60	18/4/1.00		
+first contacts alone	6x6 oop edge	3	60	12/3/1.00		
+first contacts alone	12x12 oop corner	1	264	2/2/0.99		
+first contacts alone	12x12 oop corner	3	264	2/2/0.99		
+first contacts alone	12x12 oop edge	1	264	24/3/1.00		
+first contacts alone	12x12 oop edge	3	264	24/3/1.00		
+tilt 3 deg	9x9 oop corner	1	144	134/71/0.00	104/44/0.48	12/2/1.00
+tilt 10 deg	9x9 oop corner	1	144	144/81/0.00	128/66/0.05	24/4/0.99
+tilt 20 deg	9x9 oop corner	1	144	144/81/0.00	138/75/0.00	15/3/0.98
+tilt 30 deg	9x9 oop corner	1	144	144/81/0.00	136/73/0.00	16/3/0.98
+low drop, field 13.6	9x9 oop corner	0.1	144	110/49/0.14	36/10/0.91	4/2/0.99
+low drop, field 1.8	9x9 ip corner	0.1	144	45/10/0.95	0/1/1.00	3/1/1.00
+low drop, field 25.4	9x9 oop corner	0.25	144	132/69/0.00	62/21/0.81	7/3/0.99
+low drop, field 2.5	9x9 ip corner	0.25	144	88/28/0.72	26/7/0.96	10/2/1.00
+low drop, field 37.9	9x9 oop corner	0.5	144	138/75/0.00	108/50/0.27	18/3/0.99
+low drop, field 3.1	9x9 ip corner	0.5	144	89/28/0.77	42/13/0.93	22/3/1.00
+impulse N s, m v 69	board on a board	3		B 53 (60 ms)	C 132	C2 131
+impulse N s, m v 132	board on a free slab	3		B 102 (60 ms)	C 253	C2 253
+impulse N s, m v 137	board on a standing wall	3		B 104 (60 ms)	C 256	C2 258

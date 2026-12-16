@@ -1,0 +1,56 @@
+case	term	ops	how
+fine leaf, whole (820 chunks, 2343 joints)	factor	56442771	counted
+fine leaf, whole	solve column	1248678	counted
+fine leaf, whole	B a step	208759	derived
+leaf 46x18 corner 2 m	C first read: passes	1	run
+leaf 46x18 corner 2 m	C first read: stepping	341	derived
+leaf 46x18 corner 2 m	C first read: solves	3.746e+06	derived
+leaf 46x18 corner 2 m	C first read: fragments' factors in the tick	0	derived
+leaf 46x18 corner 2 m	C tick by tick: tick 1	1.3795e+08	derived
+leaf 46x18 corner 2 m	C tick by tick: tick 2	6.87e+07	derived
+leaf 46x18 corner 2 m	C tick by tick: tick 3	2.374e+08	derived
+leaf 46x18 corner 2 m	C tick by tick: tick 4	1.1283e+08	derived
+leaf 46x18 corner 2 m	C tick by tick: tick 5	3.9616e+08	derived
+leaf 46x18 corner 2 m	C tick by tick: tick 6	8.7229e+07	derived
+leaf 46x18 corner 2 m	C tick by tick: tick 7	4.3052e+05	derived
+leaf 46x18 corner 2 m	B: first contact to rest	7782744279	derived
+leaf 46x18 corner 2 m	B: the whole landing	27777890058	derived
+leaf 29x29 corner 2 m	C first read: passes	1	run
+leaf 29x29 corner 2 m	C first read: stepping	310	derived
+leaf 29x29 corner 2 m	C first read: solves	3.746e+06	derived
+leaf 29x29 corner 2 m	C first read: fragments' factors in the tick	0	derived
+leaf 29x29 corner 2 m	C tick by tick: tick 1	5.7177e+07	derived
+leaf 29x29 corner 2 m	C tick by tick: tick 2	5.4132e+07	derived
+leaf 29x29 corner 2 m	C tick by tick: tick 3	5.1023e+07	derived
+leaf 29x29 corner 2 m	C tick by tick: tick 4	1.4311e+08	derived
+leaf 29x29 corner 2 m	C tick by tick: tick 5	98331	derived
+leaf 29x29 corner 2 m	B: first contact to rest	6372368475	derived
+leaf 29x29 corner 2 m	B: the whole landing	14317736015	derived
+leaf 46x18 edge 2 m	C first read: passes	8	run
+leaf 46x18 edge 2 m	C first read: stepping	40102	derived
+leaf 46x18 edge 2 m	C first read: solves	7.4921e+06	derived
+leaf 46x18 edge 2 m	C first read: fragments' factors in the tick	1.1678e+07	derived
+leaf 46x18 edge 2 m	C tick by tick: tick 1	9.2223e+06	derived
+leaf 46x18 edge 2 m	C tick by tick: tick 2	4.2433e+07	derived
+leaf 46x18 edge 2 m	B: first contact to rest	3169170379	derived
+leaf 46x18 edge 2 m	B: the whole landing	9995798438	derived
+hall_1 element west/pier_1 (49 chunks)	factor	431772	counted
+hall_1 element west/pier_1	solve column	30096	counted
+hall_1 wall west (67 chunks)	factor	550554	counted
+hall_1 wall west	solve column	38628	counted
+hall_1 wall south (67 chunks)	factor	744954	counted
+hall_1 wall south	solve column	45540	counted
+hall_1 wall north (66 chunks)	factor	558349	counted
+hall_1 wall north	solve column	39282	counted
+hall_1 wall east (64 chunks)	factor	528183	counted
+hall_1 wall east	solve column	37278	counted
+hall_1 wall inner_south (64 chunks)	factor	638775	counted
+hall_1 wall inner_south	solve column	40734	counted
+hall_1 wall inner_north (59 chunks)	factor	448682	counted
+hall_1 wall inner_north	solve column	33204	counted
+a free 8-length board	factor	6527	counted
+a free 8-length board	solve column	1326	counted
+a free 8-length board	B a step	662	derived
+a free 10-length board	factor	8649	counted
+a free 10-length board	solve column	1746	counted
+a free 10-length board	B a step	838	derived
