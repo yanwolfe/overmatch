@@ -1,0 +1,2456 @@
+diff --git a/src/headless_test/track_scorecard.rs b/src/headless_test/track_scorecard.rs
+index 5108699f1..a55c8c9ae 100644
+--- a/src/headless_test/track_scorecard.rs
++++ b/src/headless_test/track_scorecard.rs
+@@ -30,6 +30,8 @@ mod heap;
+ mod rubble_climb;
+ mod swept_ccd_probe;
+ mod turn_probe;
++// Pinning slice 1's probes and the stop-press shadow (`.agents/scratch/`), never landed.
++mod park_probe;
+ 
+ use super::*;
+ use avian3d::prelude::*;
+diff --git a/src/headless_test/track_scorecard/park_probe.rs b/src/headless_test/track_scorecard/park_probe.rs
+new file mode 100644
+index 000000000..927d27e44
+--- /dev/null
++++ b/src/headless_test/track_scorecard/park_probe.rs
+@@ -0,0 +1,1360 @@
++//! Pinning slice 1's fixtures (the game's track physics on loose building pieces, game state
++//! only), kept out of the tree: fixture 1 here, fixtures 2 and 3 at [`chunk_probe`] and
++//! [`heap_probe`]. Fixture 1, the parked piece: the tank rests on the flat card; its right
++//! run's middle station marks where the piece goes; the hull is raised clear and the pieces are
++//! laid. A crane holds the hull up by a force at its centre of mass alone, never more than its
++//! weight and never down: a damped spring to a target height that holds while the scene settles,
++//! then sinks at a creep. Once the supports take the hull, the target sinks away from it and the
++//! crane's share of the weight falls to nothing, so the hull's own weight and suspension set every
++//! press. When its spring alone would hold nothing (the target a weight's stretch below the hull,
++//! so the supports carry the weight at rest), it lets go, and the tank parks for four seconds, kept awake
++//! throughout so loose and fixed read alike. Cases, three nudged placements each (0, +0.5 and
++//! -0.5 mm along world x and z):
++//! (a) house_1's lightest timber, the board, laid across the run and held by one end, as the carry
++//! probe lays it; (b) its half, quarter and eighth (same section and material, that share of its
++//! length and mass); (c) the board on two of house_1's lightest brick chunks; (d) the board of (a)
++//! as a static body on the same layers, for the lift; (e) (c) all static, the stack's control.
++//!
++//! Wire it as the report's "How to re-run" says, then:
++//!
++//! `scripts/serial-cargo test --lib --features dev_ui,bitprobe park_probe -- --ignored --nocapture`
++//!
++//! One `PARK {json}` line per tick: the phase, the hull's height, vertical speed and momentum,
++//! pitch and roll, the belts' fastest speed, first touch (a station bears on a piece or a tank
++//! collider overlaps one), and per piece its verdict (pinned, or freed under a station), the
++//! stations' normal force on it, its centre, its speed, KL1's pose reading ([`kl1`]), the
++//! vertical impulse it handed the hull through the support and the solver ([`into_hull`]), and
++//! the tank's rows on it.
++
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++use super::*;
++use crate::track::contact::FreeLoads;
++use crate::track::contact::pin::Pins;
++use crate::track::sim::TrackDrive;
++
++const THREADS: usize = 4;
++const NUDGES_MM: [f32; 3] = [0.0, 0.5, -0.5];
++/// FIXTURE: how far the hull is raised above its rest, past the tallest piece's top (m): clear of
++/// every piece by more than the run's droop travel (printed).
++const CLEAR_M: f32 = 0.30;
++/// FIXTURE: the crane target's sinking speed (m/s).
++const LOWER: f32 = 0.1;
++/// FIXTURE: the crane spring's frequency against the hull's mass (Hz), critically damped.
++const CRANE_HZ: f32 = 2.0;
++/// FIXTURE: ticks the held scene settles before the hull is lowered.
++const SETTLE_TICKS: usize = TICKS;
++/// FIXTURE: ticks parked after the crane lets go, 4 s.
++const PARK_TICKS: usize = 4 * TICKS;
++
++#[derive(Clone, Copy, Debug)]
++enum Case {
++    /// (a), (b): a length of the board keeping this share of its length and mass, held by one end.
++    Length(&'static str, f32),
++    /// (c): the board on two bricks.
++    OnBricks,
++    /// (d): the board of (a), static.
++    Fixed,
++    /// (e): (c) all static, the stack's control.
++    StackFixed,
++}
++
++impl Case {
++    fn name(self) -> &'static str {
++        match self {
++            Self::Length(name, _) => name,
++            Self::OnBricks => "on bricks",
++            Self::Fixed => "fixed",
++            Self::StackFixed => "bricks fixed",
++        }
++    }
++}
++
++/// A chunk of a construction as the carry guard lays it: a box of the chunk's mass, volume and
++/// friction, its thinnest and longest spans kept, lying on its largest face.
++struct Laid {
++    material: String,
++    /// kg.
++    mass: f32,
++    friction: Friction,
++    /// Full size (m): up, then its shorter and its longer side along the ground.
++    height: f32,
++    short: f32,
++    long: f32,
++}
++
++impl Laid {
++    /// The lightest chunk of each material `kind` bakes. A chunk's spans are read across its
++    /// hull's faces (`fracture::Block`), exact for a box, a timber member's shape.
++    fn lightest(kind: &crate::construction::ConstructionKind) -> Vec<Self> {
++        use crate::construction::fracture::Block;
++        let mut lightest = std::collections::BTreeMap::new();
++        for chunk in &kind.asset.chunks {
++            let kept = lightest.entry(chunk.material).or_insert(chunk);
++            if chunk.mass_kg < kept.mass_kg {
++                *kept = chunk;
++            }
++        }
++        (lightest.into_values())
++            .map(|chunk| {
++                let block = Block::hull(chunk.hull.iter().map(|p| Vec3::from_array(*p)).collect())
++                    .expect("a baked chunk bounds a solid");
++                let spans = (block.planes.iter()).map(|&(n, _)| {
++                    let along = || block.points.iter().map(move |p| p.dot(n));
++                    along().fold(f32::NEG_INFINITY, f32::max)
++                        - along().fold(f32::INFINITY, f32::min)
++                });
++                let thin = spans.clone().fold(f32::INFINITY, f32::min);
++                let long = spans.fold(0.0, f32::max);
++                let wide = chunk.volume_m3 / (thin * long);
++                Self {
++                    material: kind.asset.materials[usize::from(chunk.material)].clone(),
++                    mass: chunk.mass_kg,
++                    friction: kind.element_friction(usize::from(chunk.element)),
++                    height: thin.min(wide),
++                    short: thin.max(wide),
++                    long,
++                }
++            })
++            .collect()
++    }
++}
++
++/// The ground-run station of `side` nearest the hull's middle at the resting tank's phase: the
++/// point on the flat card under its centre, midway between the side's grip columns.
++fn middle_station(bed: &Bed, side: Side) -> Vec3 {
++    use crate::track::contact::forces::LinkRise;
++    use crate::track::sim::TrackRise;
++    let hull = bed.hull();
++    let links = &(bed.app.world().get::<TrackRise>(bed.tank))
++        .expect("a driving tank")
++        .0[side.index()];
++    let low = (links.iter().flat_map(|link| link.face))
++        .map(|p| p.y)
++        .fold(f32::INFINITY, f32::min);
++    let middle = |link: &&LinkRise| ((link.face[0].x + link.face[1].x) / 2.0).abs();
++    // Resolution: a ground-run face lies level to f32 round-off.
++    let link = (links.iter())
++        .filter(|link| link.face.iter().all(|p| (p.y - low).abs() < 1e-4))
++        .min_by(|a, b| middle(a).total_cmp(&middle(b)))
++        .expect("a resting side reads its ground run");
++    let columns = bed.geom().grip_columns(side);
++    let x = (columns[0].0 + columns[2].0) / 2.0;
++    let z = (link.face[0].x + link.face[1].x) / 2.0;
++    let under = hull.position + hull.rotation * Vec3::new(x, 0.0, z);
++    Vec3::new(under.x, 0.0, under.z)
++}
++
++/// A box of `mass` (kg) and `friction` on the loose piece's layers, centre and full size (m): a
++/// loose piece if `body` is dynamic, else that piece fixed.
++fn spawn(
++    bed: &mut Bed,
++    center: Vec3,
++    size: Vec3,
++    (mass, friction): (f32, Friction),
++    body: RigidBody,
++) -> Entity {
++    let shape = Cuboid::new(size.x, size.y, size.z);
++    let mut piece = bed.app.world_mut().spawn((
++        Transform::from_translation(center),
++        Position(center),
++        Rotation::default(),
++        body,
++        Collider::cuboid(size.x, size.y, size.z),
++        Mass(mass),
++        NoAutoMass,
++        AngularInertia::from_shape(&shape, mass),
++        NoAutoAngularInertia,
++        CenterOfMass(Vec3::ZERO),
++        NoAutoCenterOfMass,
++        friction,
++        crate::construction::breakage::piece_layers(),
++    ));
++    if body.is_dynamic() {
++        piece.insert(crate::debris::DebrisPiece);
++    }
++    piece.id()
++}
++
++/// The colliders of `body`: its own, and those it holds as children, as a construction's piece
++/// holds its shapes (`construction::breakage`). The contact graph pairs colliders, not bodies.
++fn colliders_of(world: &World, body: Entity) -> Vec<Entity> {
++    let mut colliders: Vec<Entity> = world
++        .get::<RigidBodyColliders>(body)
++        .map_or_else(Vec::new, |held| held.into_iter().collect());
++    if world.get::<Collider>(body).is_some() && !colliders.contains(&body) {
++        colliders.push(body);
++    }
++    colliders
++}
++
++/// Every listed body's pose before a step, the pose the step's narrow phase read its points at.
++type Poses = Vec<(Entity, Vec3, Quat)>;
++
++fn poses(world: &World, bodies: impl IntoIterator<Item = Entity>) -> Poses {
++    (bodies.into_iter())
++        .filter_map(|body| {
++            let at = world.get::<Position>(body)?.0;
++            Some((body, at, world.get::<Rotation>(body)?.0))
++        })
++        .collect()
++}
++
++/// KL1's pose reader, per piece after a step: each point it touches a support at (fixed matter, or
++/// a pinned body whose centre lies lower: the pin's own chain; the tank and free neighbours left
++/// out, since the pin holds a piece to its chain alone), moved with the piece over the step, past
++/// the same point moved with the support. A pinned piece's axes are locked, so no row pushes it
++/// out of an overlap: no travel is allowed. Returns the point of largest travel: the displacement
++/// along the pair's normal and across it, its length, and the sink (m), with the support's body
++/// (`None`: a collider with no body); `None` where no support is touched.
++fn kl1_at(
++    world: &World,
++    piece: Entity,
++    tank: Entity,
++    before: &Poses,
++) -> Option<([f32; 4], Option<Entity>)> {
++    let graph = world.resource::<ContactGraph>();
++    let pins = world.resource::<Pins>();
++    // Where `body`'s material point at `p` (world, before the step) stands after it.
++    let moved = |body: Option<Entity>, p: Vec3| -> Vec3 {
++        let listed = body.and_then(|b| before.iter().find(|(e, ..)| *e == b));
++        let Some(&(body, x0, q0)) = listed else {
++            return p; // Fixed matter, or a body never listed: it does not move.
++        };
++        let x1 = world.get::<Position>(body).expect("a listed body's pose").0;
++        let q1 = world.get::<Rotation>(body).expect("a listed body's pose").0;
++        x1 + q1 * (q0.inverse() * (p - x0))
++    };
++    let height = |body: Entity| {
++        let (p, q, c) = (
++            world.get::<Position>(body).expect("a body's pose").0,
++            world.get::<Rotation>(body).expect("a body's pose").0,
++            world
++                .get::<ComputedCenterOfMass>(body)
++                .map_or(Vec3::ZERO, |c| c.0),
++        );
++        (p + q * c).y
++    };
++    let mut worst: Option<([f32; 4], Option<Entity>)> = None;
++    let own = colliders_of(world, piece);
++    for pair in own
++        .iter()
++        .flat_map(|&collider| graph.contact_pairs_with(collider))
++    {
++        if pair.body1 == Some(tank) || pair.body2 == Some(tank) || !pair.is_touching() {
++            continue;
++        }
++        let other = if pair.body1 == Some(piece) {
++            pair.body2
++        } else {
++            pair.body1
++        };
++        let dynamic =
++            other.is_some_and(|o| world.get::<RigidBody>(o).is_some_and(|k| k.is_dynamic()));
++        if dynamic && other.is_some_and(|o| height(o) >= height(piece) || !pins.is_pinned(o)) {
++            continue; // Above or beside it, a load; or free, outside the chain.
++        }
++        // A point past the speculative margin's zero: what the piece rests on, not what nears it.
++        for manifold in &pair.manifolds {
++            for point in manifold.points.iter().filter(|p| p.penetration >= 0.0) {
++                let past = moved(Some(piece), point.point) - moved(other, point.point);
++                let along = past.dot(manifold.normal);
++                let across = (past - manifold.normal * along).length();
++                let travel = past.length();
++                if worst.is_none_or(|(w, _)| travel > w[2]) {
++                    worst = Some(([along.abs(), across, travel, point.penetration], other));
++                }
++            }
++        }
++    }
++    worst
++}
++
++/// [`kl1_at`]'s reading alone.
++fn kl1(world: &World, piece: Entity, tank: Entity, before: &Poses) -> Option<[f32; 4]> {
++    kl1_at(world, piece, tank, before).map(|(reading, _)| reading)
++}
++
++/// KL5's channel reader: the vertical impulse (N s) each body handed the hull over the step,
++/// through the sampled support's patches on its colliders and through the solver's rows with it.
++fn into_hull(bed: &Bed) -> std::collections::HashMap<Entity, (f32, f32)> {
++    let world = bed.app.world();
++    let mut by_body: std::collections::HashMap<Entity, (f32, f32)> = Default::default();
++    for contact in (world
++        .get::<TrackContacts>(bed.tank)
++        .expect("a driving tank")
++        .0
++        .iter())
++    .flatten()
++    {
++        let Some(collider) = contact.collider else {
++            continue; // Terrain: no body.
++        };
++        let body = world
++            .get::<ColliderOf>(collider)
++            .map_or(collider, |of| of.body);
++        by_body.entry(body).or_default().0 +=
++            crate::track::contact::rubble::source_force(contact).y * DT;
++    }
++    let transfers = world.resource::<crate::contact_transfer::ContactTransfers>();
++    for point in transfers.solver_groups().flatten() {
++        // A transfer moves `impulse` into `other` and its opposite into `reference`.
++        let (body, impulse) = if point.other == bed.tank {
++            (point.reference, point.impulse)
++        } else if point.reference == bed.tank {
++            (point.other, -point.impulse)
++        } else {
++            continue;
++        };
++        by_body.entry(body).or_default().1 += impulse.y;
++    }
++    by_body
++}
++
++/// Each of the tank's pairs with `piece` that touches: the tank collider's role, its deepest
++/// point's overlap (m) and the normal impulse its points applied over the step (N s).
++fn tank_rows(bed: &Bed, piece: Entity) -> Vec<(String, f32, f32, [f32; 3])> {
++    let world = bed.app.world();
++    let graph = world.resource::<ContactGraph>();
++    (colliders_of(world, piece).into_iter())
++        .flat_map(|own| graph.contact_pairs_with(own).map(move |pair| (own, pair)))
++        .filter(|(_, pair)| {
++            (pair.body1 == Some(bed.tank) || pair.body2 == Some(bed.tank)) && pair.is_touching()
++        })
++        .map(|(own, pair)| {
++            let collider = if pair.collider1 == own {
++                pair.collider2
++            } else {
++                pair.collider1
++            };
++            let points = || pair.manifolds.iter().flat_map(|m| &m.points);
++            let deepest = points()
++                .map(|p| p.penetration)
++                .fold(f32::NEG_INFINITY, f32::max);
++            let impulse = points().map(|p| p.normal_impulse).sum();
++            // The deepest manifold's normal, from the tank into the piece.
++            let normal = (pair.manifolds.iter())
++                .max_by(|a, b| {
++                    let depth = |m: &ContactManifold| {
++                        m.points
++                            .iter()
++                            .map(|p| p.penetration)
++                            .fold(f32::NEG_INFINITY, f32::max)
++                    };
++                    depth(a).total_cmp(&depth(b))
++                })
++                .map_or(Vec3::ZERO, |m| {
++                    if pair.collider1 == own {
++                        -m.normal
++                    } else {
++                        m.normal
++                    }
++                });
++            (bed.role(collider), deepest, impulse, normal.to_array())
++        })
++        .collect()
++}
++
++/// What the contact reading reports through weightless rows over the step: the points whose solver
++/// effective mass is zero (a pinned piece on fixed matter or on another pinned piece, every axis
++/// locked), their count, summed |impulse| and largest |impulse| (N s). Nothing moves through such
++/// a row, so anything reported there is what it stored.
++fn weightless(world: &World) -> [f32; 3] {
++    let transfers = world.resource::<crate::contact_transfer::ContactTransfers>();
++    let mut reading = [0.0_f32; 3];
++    for point in transfers.solver_groups().flatten() {
++        if point.effective_mass == 0.0 {
++            let impulse = point.impulse.length();
++            reading = [
++                reading[0] + 1.0,
++                reading[1] + impulse,
++                reading[2].max(impulse),
++            ];
++        }
++    }
++    reading
++}
++
++/// The hull's weight over the step carried through its own collision proxies, as a share: the
++/// upward impulse into the hull at solver points on a tank collider that is no belt face (the
++/// belly, armour and wheels' proxies), over the hull's weight × the step. Backlog row
++/// `driving-22`'s question: whether the hull high-centres on loose pieces.
++fn belly(bed: &Bed) -> f32 {
++    use crate::track::contact::stop_contacts::BeltFace;
++    let world = bed.app.world();
++    let transfers = world.resource::<crate::contact_transfer::ContactTransfers>();
++    let mut up = 0.0;
++    for point in transfers.solver_groups().flatten() {
++        // A transfer moves `impulse` into `other` and its opposite into `reference`.
++        let (collider, impulse) = if point.other == bed.tank {
++            (point.other_collider, point.impulse)
++        } else if point.reference == bed.tank {
++            (point.reference_collider, -point.impulse)
++        } else {
++            continue;
++        };
++        if world.get::<BeltFace>(collider).is_none() {
++            up += impulse.y;
++        }
++    }
++    up / (bed.mass() * world.resource::<Gravity>().0.length() * DT)
++}
++
++/// Arm A's gate print: each piece the pin judged and freed this step, by the gate that freed it
++/// (`fit`, `answer`), the rests it was judged on by their support's kind (fixed, structure, body,
++/// piece) and those its freed supports took.
++fn gates(world: &World) -> Vec<Value> {
++    (world.resource::<Pins>().judged.iter())
++        .filter_map(|j| {
++            Some(
++                json!({"piece": j.body.to_bits(), "gate": j.gate?, "kinds": j.kinds,
++                "lost": j.lost}),
++            )
++        })
++        .collect()
++}
++
++/// The stop-press shadow's reader (`.agents/scratch/pinning-stop-press-2026-12-16.md` §4), after
++/// each step: one `SHADOW {json}` line, and one `SHADOW-FREE {json}` line for each piece held at
++/// the step before that (a) frees now or judges no more, with the wrench's parts at both steps.
++#[derive(Default)]
++struct Shadow {
++    /// Each piece (a) judged at the last step, its record.
++    was: std::collections::HashMap<Entity, crate::track::contact::pin::Judged>,
++    /// Each piece (a) held at the last step, its verdict under the pick (i).
++    pick: std::collections::HashMap<Entity, bool>,
++    /// The hull's reach from its centre of mass across the ground (m): its fastest point moves at
++    /// most `|v| + |ω| × reach`.
++    reach: Option<f32>,
++}
++
++impl Shadow {
++    fn step(&mut self, bed: &Bed, label: &str, tick: usize, phase: &str) {
++        use crate::track::contact::pin::PieceShadow;
++        let world = bed.app.world();
++        let hull = bed.hull();
++        let centre = hull.position
++            + hull.rotation
++                * world
++                    .get::<ComputedCenterOfMass>(bed.tank)
++                    .expect("a body's centre")
++                    .0;
++        let reach = *self.reach.get_or_insert_with(|| {
++            (colliders_of(world, bed.tank).into_iter())
++                .filter_map(|collider| world.get::<ColliderAabb>(collider))
++                .flat_map(|aabb| {
++                    [aabb.min.x, aabb.max.x]
++                        .into_iter()
++                        .flat_map(move |x| [aabb.min.z, aabb.max.z].map(|z| Vec2::new(x, z)))
++                })
++                .map(|corner| corner.distance(Vec2::new(centre.x, centre.z)))
++                .fold(0.0, f32::max)
++        });
++        let pins = world.resource::<Pins>();
++        let transfers = world.resource::<crate::contact_transfer::ContactTransfers>();
++        let v = hull.velocity.length();
++        let tip = v + hull.angular.length() * reach;
++        let Some(report) = pins.shadow(transfers) else {
++            println!(
++                "SHADOW {}",
++                json!({"case": label, "t": tick, "phase": phase, "v": v, "tip": tip, "none": true})
++            );
++            return;
++        };
++        let held_under = |p: &PieceShadow, i: usize| p.verdicts[i] == Some(Ok(()));
++        let verdict = |v: Option<Result<(), &'static str>>| match v {
++            None => "-",
++            Some(Ok(())) => "H",
++            Some(Err(gate)) => gate,
++        };
++        // Hull-local (x across, z along, y up) place of a piece's centre (m).
++        let local = |body: Entity| {
++            world
++                .get::<Position>(body)
++                .map(|p| (hull.rotation.inverse() * (p.0 - centre)).to_array())
++        };
++        let pieces: Vec<Value> = (report.pieces.iter())
++            .filter(|p| {
++                p.held
++                    || p.press.iter().any(|&press| press > 0.0)
++                    || (0..6).any(|i| held_under(p, i))
++            })
++            .map(|p| {
++                json!([
++                    p.body.to_bits(),
++                    p.held,
++                    p.verdicts.map(verdict),
++                    p.press,
++                    p.roles,
++                    p.pressed,
++                    local(p.body)
++                ])
++            })
++            .collect();
++        // The pick's changes from the last step, over pieces (a) holds at both.
++        let mut changes = 0;
++        let mut pick = std::collections::HashMap::new();
++        for p in report.pieces.iter().filter(|p| p.held) {
++            let now = held_under(p, 1);
++            if self.pick.get(&p.body).is_some_and(|&was| was != now) {
++                changes += 1;
++            }
++            pick.insert(p.body, now);
++        }
++        self.pick = pick;
++        let tanks: Vec<Value> = (report.tanks.iter())
++            .map(|t| {
++                json!({"balance": t.balance, "solver": t.solver,
++                    "balance_vec": t.balance_vec.map(|f| f.to_array()),
++                    "solver_vec": t.solver_vec.map(|f| f.to_array()), "steps": t.steps,
++                    "unmatched": t.unmatched, "support": t.support.to_array(), "points": t.points,
++                    "free_pressed": t.free_pressed, "run_face": t.run_face,
++                    "balance_own": t.balance_own, "support_free": t.support_free.to_array(),
++                    "predicted": t.predicted.map(|v| v.to_array())})
++            })
++            .collect();
++        let slips: Vec<Value> = (pins.slips.iter())
++            .map(|s| json!([s.body.to_bits(), s.ask, s.mu_n, s.slide, s.on_body]))
++            .collect();
++        // The sampled support's whole force on the hull this step, normal load and traction (N).
++        let grip: Vec3 = (world
++            .get::<TrackContacts>(bed.tank)
++            .expect("a driving tank")
++            .0
++            .iter())
++        .flatten()
++        .map(|c| c.normal * c.load + c.tangential_force())
++        .sum();
++        println!(
++            "SHADOW {}",
++            json!({"case": label, "t": tick, "phase": phase, "v": v, "tip": tip,
++                "grip": grip.to_array(), "w": hull.angular.length(),
++                "after": [hull.velocity.to_array(), hull.angular.to_array()], "held": pins.judged.iter().filter(|j| j.gate.is_none()).count(),
++                "tanks": tanks, "pieces": pieces, "changes": changes, "passes": report.passes,
++                "unsettled": report.unsettled, "slips": slips})
++        );
++        // (a)'s frees of a piece held at the last step: the wrench's parts at both steps.
++        let parts = |j: &crate::track::contact::pin::Judged| {
++            j.parts.map(|parts| parts.map(|part| part.to_array()))
++        };
++        for (body, was) in self.was.iter().filter(|(_, was)| was.gate.is_none()) {
++            let now = pins.judged.iter().find(|j| j.body == *body);
++            if now.is_some_and(|j| j.gate.is_none()) {
++                continue; // Held at both steps.
++            }
++            println!(
++                "SHADOW-FREE {}",
++                json!({"case": label, "t": tick, "phase": phase, "v": v, "tip": tip,
++                    "piece": body.to_bits(), "gate": now.map(|j| j.gate),
++                    "kinds": [was.kinds, now.map_or([0; 4], |j| j.kinds)],
++                    "lost": now.map(|j| j.lost), "passed": [was.passed, now.map_or(0, |j| j.passed)],
++                    "was": parts(was), "now": now.and_then(parts)})
++            );
++        }
++        self.was = (pins.judged.iter()).map(|j| (j.body, *j)).collect();
++    }
++}
++
++/// A collider of the tank overlaps `piece`: a point past the speculative margin's zero.
++fn overlapping(world: &World, piece: Entity, tank: Entity) -> bool {
++    let graph = world.resource::<ContactGraph>();
++    (colliders_of(world, piece).into_iter())
++        .flat_map(|own| graph.contact_pairs_with(own))
++        .filter(|pair| pair.body1 == Some(tank) || pair.body2 == Some(tank))
++        .flat_map(|pair| pair.manifolds.iter().flat_map(|m| &m.points))
++        .any(|point| point.penetration > 0.0)
++}
++
++fn run(case: Case, nudge_mm: f32) {
++    let house = crate::construction::tests::shipped_library()
++        .get("house_1")
++        .expect("a shipped construction")
++        .clone();
++    let lightest = Laid::lightest(&house);
++    let board = (lightest.iter())
++        .find(|l| l.material == "Wood")
++        .expect("house_1 bakes timber");
++    let side = Side::Right;
++    let mut bed = resting_on_flat();
++    let rest = bed.hull();
++    let under = middle_station(&bed, side) + Vec3::new(nudge_mm, 0.0, nudge_mm) * 1e-3;
++    let outboard = side.sign() * Vec3::X;
++    let share = match case {
++        Case::Length(_, share) => share,
++        Case::OnBricks | Case::Fixed | Case::StackFixed => 1.0,
++    };
++    let (long, mass) = (board.long * share, board.mass * share);
++    let size = Vec3::new(long, board.height, board.short);
++    let mut pieces: Vec<(&'static str, Entity)> = Vec::new();
++    let mut lift = 0.0;
++    let kind = match case {
++        Case::Fixed | Case::StackFixed => RigidBody::Static,
++        _ => RigidBody::Dynamic,
++    };
++    if let Case::OnBricks | Case::StackFixed = case {
++        let masonry = (lightest.iter())
++            .find(|l| l.material == "Brick")
++            .expect("house_1 bakes brick");
++        let block = Vec3::new(masonry.short, masonry.height, masonry.long);
++        for (name, k) in [("brick 1", 0.5), ("brick 2", 1.5)] {
++            let at = under + outboard * masonry.short * k + Vec3::Y * masonry.height / 2.0;
++            let brick = spawn(&mut bed, at, block, (masonry.mass, masonry.friction), kind);
++            pieces.push((name, brick));
++        }
++        lift = masonry.height + 0.001;
++    }
++    let centre = under + outboard * long / 2.0 + Vec3::Y * (lift + board.height / 2.0);
++    let piece = spawn(&mut bed, centre, size, (mass, board.friction), kind);
++    pieces.insert(0, ("board", piece));
++    let top = lift + board.height;
++    // Raised clear, its pose otherwise kept, held by the crane until it lets go.
++    let ground = rest.position - rest.rotation * Vec3::Y * bed.rest_y;
++    bed.place(ground + Vec3::Y * (top + CLEAR_M), rest.rotation);
++    let tank = bed.tank;
++    (bed.app.world_mut().entity_mut(tank)).insert((SleepingDisabled, ConstantForce::default()));
++    let gravity = bed.app.world().resource::<Gravity>().0.y;
++    let droop = {
++        let geom = bed.geom();
++        let params = shipped_spec().track.suspension.params();
++        geom.side_droop_travel(side, &params).effective
++    };
++    let mass_hull = bed.mass();
++    let weight = -gravity * mass_hull;
++    let omega = std::f32::consts::TAU * CRANE_HZ;
++    let raised = bed.hull().position.y;
++    let label = format!("{} {:+.1}", case.name(), nudge_mm);
++    println!(
++        "PARK-SETUP {}",
++        json!({
++            "case": label, "board": [long, board.height, board.short], "mass": mass,
++            "top": top, "clear": CLEAR_M, "droop": droop, "rest_y": rest.position.y,
++            "hull_mass": mass_hull,
++            "ids": pieces.iter().map(|&(name, p)| (name, p.to_bits())).collect::<Vec<_>>(),
++        })
++    );
++    let mut touched: Option<usize> = None;
++    let mut released: Option<usize> = None;
++    let mut tick = 0;
++    let mut shadow = Shadow::default();
++    while released.is_none_or(|at| tick <= at + PARK_TICKS) {
++        let phase = match released {
++            Some(_) => "parked",
++            None if tick < SETTLE_TICKS => "settle",
++            None => "lower",
++        };
++        let (mut crane, mut slack) = (0.0, false);
++        if released.is_none() {
++            // The weight, plus the spring and damper toward the target, within [0, weight]: the
++            // crane only ever holds back part of the weight.
++            let sunk = LOWER * DT * tick.saturating_sub(SETTLE_TICKS) as f32;
++            let sinking = if phase == "settle" { 0.0 } else { -LOWER };
++            let hull = bed.hull();
++            let spring = omega * omega * (raised - sunk - hull.position.y);
++            let damper = 2.0 * omega * (sinking - hull.velocity.y);
++            crane = (weight + mass_hull * (spring + damper)).clamp(0.0, weight);
++            // The damper alone can zero the force for a step when a stop kicks the hull up.
++            slack = weight + mass_hull * spring <= 0.0;
++            let mut hull = bed.app.world_mut().entity_mut(tank);
++            hull.get_mut::<ConstantForce>().expect("the crane").0 = Vec3::Y * crane;
++        }
++        let before = poses(bed.app.world(), pieces.iter().map(|&(_, p)| p));
++        bed.tick(0.0, 0.0);
++        shadow.step(&bed, &label, tick, phase);
++        let into = into_hull(&bed);
++        let world = bed.app.world();
++        let pins = world.resource::<Pins>();
++        let load = |p: Entity| {
++            (pins.loaded.iter())
++                .find(|(body, _)| *body == p)
++                .map_or(0.0, |(_, force)| *force)
++        };
++        let touch = (pieces.iter())
++            .any(|&(_, p)| overlapping(world, p, tank) || load(p) > 0.0 || pins.is_pinned(p));
++        assert!(
++            !(touch && phase == "settle"),
++            "the scene starts clear: nothing touches the held hull"
++        );
++        let readings: Vec<Value> = (pieces.iter())
++            .map(|&(name, p)| {
++                let v = world.get::<LinearVelocity>(p).map_or(Vec3::ZERO, |v| v.0);
++                let at = world.get::<Position>(p).expect("a piece's pose").0;
++                let j = into.get(&p).copied().unwrap_or_default();
++                json!({
++                    "n": name, "pin": pins.is_pinned(p), "freed": pins.freed.contains(&p),
++                    "load": load(p), "at": at.to_array(), "v": v.length(),
++                    "kl1": kl1(world, p, tank, &before), "j": [j.0, j.1],
++                    "tank": tank_rows(&bed, p), "weightless": weightless(world),
++                })
++            })
++            .collect();
++        let hull = bed.hull();
++        let belt = (world
++            .get::<TrackDrive>(tank)
++            .expect("a driving tank")
++            .sides
++            .iter())
++        .map(|s| s.speed.abs())
++        .fold(0.0_f32, f32::max);
++        println!(
++            "PARK {}",
++            json!({
++                "case": label, "t": tick, "phase": phase, "touch": touch,
++                "y": hull.position.y - rest.position.y, "hx": hull.position.x - rest.position.x, "hz": hull.position.z - rest.position.z, "w": hull.angular.to_array(), "vy": hull.velocity.y,
++                "py": hull.velocity.y * mass_hull, "pitch": hull.pitch(), "roll": hull.roll(),
++                "belt": belt, "crane": crane, "pieces": readings, "gates": gates(world),
++            })
++        );
++        if touch && touched.is_none() {
++            touched = Some(tick);
++        }
++        // The crane lets go once its spring holds nothing: the supports carry the weight.
++        if phase == "lower" && slack {
++            released = Some(tick);
++            bed.app
++                .world_mut()
++                .entity_mut(tank)
++                .remove::<ConstantForce>();
++            println!(
++                "PARK-RELEASE {}",
++                json!({"case": label, "t": tick, "touch": touched})
++            );
++        }
++        tick += 1;
++        assert!(
++            tick < SETTLE_TICKS + 20 * TICKS + PARK_TICKS,
++            "the crane lets go within 20 s"
++        );
++    }
++}
++
++#[test]
++#[ignore = "fixture 1 of pinning slice 1, run once on demand"]
++fn park_probe() {
++    // The stop-press shadow reads the stack, loose and fixed.
++    let cases = [Case::OnBricks, Case::StackFixed];
++    let jobs: Vec<(Case, f32)> = (cases.iter())
++        .flat_map(|&case| NUDGES_MM.map(|nudge| (case, nudge)))
++        .collect();
++    let next = AtomicUsize::new(0);
++    let failed = AtomicUsize::new(0);
++    std::thread::scope(|scope| {
++        for _ in 0..THREADS {
++            scope.spawn(|| {
++                while let Some(&(case, nudge)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
++                    if std::panic::catch_unwind(|| run(case, nudge)).is_err() {
++                        failed.fetch_add(1, Ordering::Relaxed);
++                        println!("PARK-FAILED {} {nudge}", case.name());
++                    }
++                }
++            });
++        }
++    });
++    assert_eq!(failed.into_inner(), 0, "a run panicked: see PARK-FAILED");
++}
++
++/// FIXTURE: where the +0.0 run's chunk came to rest, lying (MEASURED, its step 133), for the
++/// control that lays it there static.
++const LANDED: Vec3 = Vec3::new(1.547, 0.1295, -3.964);
++/// FIXTURE: BUILD-B's creep (READ `soft_run_probe.rs` at `1a072368d`, `CREEP_THROTTLE`).
++const CREEP_THROTTLE: f32 = 0.3;
++/// FIXTURE: the gap between the belt loop's front-most face and the standing chunk (m).
++const AHEAD_M: f32 = 0.3;
++/// FIXTURE: ticks driven at the creep, 12 s, then parked for `PARK_TICKS`.
++const DRIVE_TICKS: usize = 12 * TICKS;
++
++/// Fixture 2, the chunk on end: house_1's lightest masonry chunk stood on its smallest face ahead
++/// of the right run, the tank driven onto it at the creep from rest on flat ground, then parked.
++/// One `CHUNK {json}` line per tick.
++fn chunk_run(nudge_mm: f32, fixed: bool) {
++    use crate::track::sim::TrackRise;
++    let house = crate::construction::tests::shipped_library()
++        .get("house_1")
++        .expect("a shipped construction")
++        .clone();
++    let lightest = Laid::lightest(&house);
++    let masonry = (lightest.iter())
++        .find(|l| l.material == "Brick")
++        .expect("house_1 bakes brick");
++    let side = Side::Right;
++    let mut bed = resting_on_flat();
++    let hull = bed.hull();
++    let links = &(bed.app.world().get::<TrackRise>(bed.tank))
++        .expect("a driving tank")
++        .0[side.index()];
++    // The loop's front-most face, body-local z (forward is body -z): the chunk stands clear of
++    // every station round the belt.
++    let front = (links.iter().flat_map(|link| link.face))
++        .map(|p| p.x)
++        .fold(f32::INFINITY, f32::min);
++    let mut spans = [masonry.height, masonry.short, masonry.long];
++    spans.sort_by(f32::total_cmp);
++    let [across, along, up] = spans;
++    let columns = bed.geom().grip_columns(side);
++    let x = (columns[0].0 + columns[2].0) / 2.0;
++    let at = hull.position + hull.rotation * Vec3::new(x, 0.0, front - AHEAD_M - along / 2.0);
++    let nudge = Vec3::new(nudge_mm, 0.0, nudge_mm) * 1e-3;
++    let chunk = if fixed {
++        // Lying as the loose chunk landed: its long side along the travel.
++        let size = Vec3::new(across, along, up);
++        let landed = LANDED + nudge;
++        spawn(
++            &mut bed,
++            landed,
++            size,
++            (masonry.mass, masonry.friction),
++            RigidBody::Static,
++        )
++    } else {
++        let centre = Vec3::new(at.x, up / 2.0, at.z) + nudge;
++        let size = Vec3::new(across, up, along);
++        spawn(
++            &mut bed,
++            centre,
++            size,
++            (masonry.mass, masonry.friction),
++            RigidBody::Dynamic,
++        )
++    };
++    let tank = bed.tank;
++    let label = format!("chunk{} {nudge_mm:+.1}", if fixed { " fixed" } else { "" });
++    println!(
++        "CHUNK-SETUP {}",
++        json!({"case": label, "size": [across, up, along], "mass": masonry.mass, "hull_mass": bed.mass(), "id": chunk.to_bits()})
++    );
++    let mut shadow = Shadow::default();
++    for tick in 0..SETTLE_TICKS + DRIVE_TICKS + PARK_TICKS {
++        let (phase, throttle) = match tick {
++            t if t < SETTLE_TICKS => ("settle", 0.0),
++            t if t < SETTLE_TICKS + DRIVE_TICKS => ("drive", CREEP_THROTTLE),
++            _ => ("parked", 0.0),
++        };
++        let before = poses(bed.app.world(), [chunk]);
++        bed.tick(throttle, 0.0);
++        shadow.step(&bed, &label, tick, phase);
++        let j = into_hull(&bed).get(&chunk).copied().unwrap_or_default();
++        let world = bed.app.world();
++        let pins = world.resource::<Pins>();
++        let load = (pins.loaded.iter())
++            .find(|(body, _)| *body == chunk)
++            .map_or(0.0, |(_, force)| *force);
++        let v = world
++            .get::<LinearVelocity>(chunk)
++            .map_or(Vec3::ZERO, |v| v.0);
++        let pose = world.get::<Rotation>(chunk).expect("a piece's pose").0;
++        let centre = world.get::<Position>(chunk).expect("a piece's pose").0;
++        let belt = (world
++            .get::<TrackDrive>(tank)
++            .expect("a driving tank")
++            .sides
++            .iter())
++        .map(|s| s.speed.abs())
++        .fold(0.0_f32, f32::max);
++        let hull = bed.hull();
++        println!(
++            "CHUNK {}",
++            json!({
++                "case": label, "t": tick, "phase": phase, "belt": belt, "hull_v": hull.speed(),
++                "hv": hull.velocity.to_array(), "py": hull.velocity.y * bed.mass(),
++                "y": hull.position.y, "pitch": hull.pitch(), "roll": hull.roll(),
++                "pin": pins.is_pinned(chunk), "freed": pins.freed.contains(&chunk), "load": load,
++                "v": v.length(), "at": centre.to_array(),
++                "tilt": (pose * Vec3::Y).dot(Vec3::Y).clamp(-1.0, 1.0).acos().to_degrees(),
++                "kl1": kl1(world, chunk, tank, &before), "j": [j.0, j.1],
++                "tank": tank_rows(&bed, chunk), "gates": gates(world), "weightless": weightless(world),
++            })
++        );
++    }
++}
++
++#[test]
++#[ignore = "fixture 2 of pinning slice 1, run once on demand"]
++fn chunk_probe() {
++    std::thread::scope(|scope| {
++        for nudge in NUDGES_MM {
++            for fixed in [false, true] {
++                scope.spawn(move || chunk_run(nudge, fixed));
++            }
++        }
++    });
++}
++
++/// FIXTURE: BUILD-B's heap probe's bounds (READ `soft_run_probe.rs` at `1a072368d`): the straight
++/// drive's and the pivot's (s), the approach's and the rest's (s), the rest speed (m/s), and how long
++/// a stopped tank may take to sleep (s).
++const STRAIGHT_S: usize = 25;
++const PIVOT_S: usize = 8;
++const APPROACH_S: usize = 10;
++const REST_S: usize = 15;
++const REST_M_S: f32 = 0.05;
++const SLEEP_BOUND_S: usize = 15;
++
++/// BUILD-B's nudge of seed `seed`: none for seed 0, else sideways and along each within half a
++/// millimetre, spread by the golden-ratio sequences (READ `soft_run_probe.rs`, `nudge`).
++fn heap_nudge(seed: u32) -> Vec3 {
++    let spread = |step: f64| ((f64::from(seed) * step).fract() - 0.5) as f32 * 1e-3;
++    match seed {
++        0 => Vec3::ZERO,
++        _ => Vec3::new(spread(0.618_034), 0.0, spread(0.754_878)),
++    }
++}
++
++fn parked(bed: &Bed) -> bool {
++    (bed.app
++        .world()
++        .get::<crate::track::sim::TankTransmission>(bed.tank))
++    .expect("a tank carries its transmission")
++    .0
++    .park
++}
++
++/// Fixture 3, BUILD-B's heap probe on the pinning tree: house_1 felled to its heap, the tank
++/// driven through it (`straight`) or onto its middle, parked, rested and pivoted (`pivot`), then
++/// braked to park and left until it sleeps. One `HEAP {json}` line per tick: the hull's speed and
++/// rise over its start, the fastest piece (speed, verdict, the tank colliders it touches), the
++/// verdict census, awake pieces, and the pin's stage time, wall and CPU (µs). A step whose hull
++/// speed changes by more than 3 m/s adds a `HEAP-KICK` line: the tank's piece rows, the sampled
++/// support's force by what it reads, and the solver's eight largest points on the hull. A step
++/// where a piece's verdict flips and its own vertical impulse into the hull changes by more than
++/// KL5's 388 N s adds a `HEAP-FLIP` line: the piece, its verdicts, that impulse before and after
++/// (support, solver) and the tank's rows on it. A step where the pin frees a piece adds a
++/// `HEAP-GATE` line: each freed piece's gate, rests and presses, beside its record at the step
++/// before. A step where a piece held at the step before is judged no more adds a `HEAP-LEFT` line
++/// with that record.
++///
++/// `wake` (fixture 4, the wake): once the tank sleeps, a second asleep, then a 20 kg box let go
++/// 2 cm over the tank's top wakes it by contact. One `WAKE {json}` line per tick from the box's
++/// release: whether the tank sleeps and whether Read read it, its vertical speed and height over
++/// the release, the box's height, and the upward force on the hull by channel (the sampled
++/// support; the solver, by the tank collider's role; N).
++fn heap_run(pivot: bool, seed: u32, wake: bool) {
++    use super::rubble_climb::{APPROACH_M, Case as Climb, Heap, Mode, live_pieces, settle};
++    use crate::cost::stages::{Stage, Stages};
++    let shift = heap_nudge(seed);
++    let label = format!(
++        "{}{}-{seed}",
++        if wake { "wake-" } else { "" },
++        if pivot { "pivot" } else { "straight" }
++    );
++    let (mut bed, site) = settle(&Climb {
++        label: label.clone(),
++        heap: Heap::House,
++        throttle: 1.0,
++        offset: shift.x,
++        approach_m: APPROACH_M + shift.z,
++        mode: Mode::Through,
++    });
++    let stages = Stages::default();
++    bed.app.insert_resource(stages.clone());
++    let pieces = live_pieces(&mut bed);
++    let start_y = bed.hull().position.y;
++    let mut tick = 0;
++    let mut before = bed.hull().velocity;
++    // Each piece's verdict and vertical impulse into the hull at the last step (support, solver),
++    // for KL5.
++    let mut last: std::collections::HashMap<Entity, (char, (f32, f32))> = Default::default();
++    // Arm A's gate print: each piece judged at the last step, its gate (`held` where it held) and
++    // rests.
++    let mut was: std::collections::HashMap<Entity, Value> = Default::default();
++    // The last tick each piece was pinned.
++    let mut last_pinned: std::collections::HashMap<Entity, _> = Default::default();
++    let mass = bed.mass();
++    let mut shadow = Shadow::default();
++    let mut step = |bed: &mut Bed, throttle: f32, steer: f32, phase: &str| {
++        let posed = poses(bed.app.world(), pieces.iter().copied());
++        bed.tick(throttle, steer);
++        shadow.step(bed, &label, tick, phase);
++        let into = into_hull(bed);
++        // KL1 over the pinned pieces; KL5 at each piece whose verdict changed: pinned (P), freed
++        // under a station (F), or neither (-).
++        let (mut kl1_worst, mut kl1_over, mut flips, mut flip_dj) =
++            (None::<[f32; 4]>, 0, 0, 0.0_f32);
++        // The worst KL1 reading's piece: its support (`"fixed"` or that body's verdict), whether
++        // it was pinned the step before, and its speed and the tank's rows on it.
++        let mut kl1_who = Value::Null;
++        let mut kicks: Vec<Value> = Vec::new();
++        {
++            let world = bed.app.world();
++            let pins = world.resource::<Pins>();
++            for &p in pieces
++                .iter()
++                .filter(|&&p| world.get::<Position>(p).is_some())
++            {
++                let pinned = pins.is_pinned(p);
++                if pinned && let Some((reading, support)) = kl1_at(world, p, bed.tank, &posed) {
++                    kl1_over += usize::from(reading[2] > 0.0);
++                    if kl1_worst.is_none_or(|w| reading[2] > w[2]) {
++                        kl1_worst = Some(reading);
++                        let moving = support.is_some_and(|s| {
++                            world.get::<RigidBody>(s).is_some_and(|k| k.is_dynamic())
++                        });
++                        kl1_who = json!({"piece": p.to_bits(),
++                            "support": if moving { "pinned" } else { "fixed" },
++                            "was": last.get(&p).map(|&(was, _)| was.to_string()),
++                            "v": world.get::<LinearVelocity>(p).map_or(0.0, |v| v.0.length()),
++                            "kinds": pins.judged.iter().find(|j| j.body == p).map(|j| j.kinds),
++                            "rows": tank_rows(bed, p)});
++                    }
++                }
++                let verdict = if pinned {
++                    'P'
++                } else if pins.freed.contains(&p) {
++                    'F'
++                } else {
++                    '-'
++                };
++                let j = into.get(&p).copied().unwrap_or_default();
++                if let Some(&(was, j_was)) = last.get(&p)
++                    && (was == 'P') != pinned
++                {
++                    flips += 1;
++                    let dj = (j.0 + j.1) - (j_was.0 + j_was.1);
++                    flip_dj = flip_dj.max(dj.abs());
++                    // A flip whose own step passes the line: its channels and the tank's rows.
++                    if dj.abs() > 388.0 {
++                        kicks.push(json!({"piece": p.to_bits(), "from": was.to_string(),
++                            "to": verdict.to_string(), "was": [j_was.0, j_was.1], "now": [j.0, j.1],
++                            "rows": tank_rows(bed, p)}));
++                    }
++                }
++                last.insert(p, (verdict, j));
++            }
++        }
++        if !kicks.is_empty() {
++            println!(
++                "HEAP-FLIP {}",
++                json!({"case": label, "t": tick, "flips": kicks})
++            );
++        }
++        // A step whose hull speed changes by more than 3 m/s lists every piece row of the tank.
++        let now = bed.hull().velocity;
++        if (now - before).length() > 3.0 {
++            let world = bed.app.world();
++            let pins = world.resource::<Pins>();
++            let rows: Vec<Value> = (pieces.iter())
++                .filter(|&&p| world.get::<Position>(p).is_some())
++                .filter_map(|&p| {
++                    let rows = tank_rows(bed, p);
++                    (!rows.is_empty()).then(|| {
++                        json!({"piece": p.to_bits(), "pin": pins.is_pinned(p),
++                            "freed": pins.freed.contains(&p), "rows": rows})
++                    })
++                })
++                .collect();
++            // The sampled support's force on the hull (normal load plus traction), by what it
++            // reads: terrain, fixed matter, a pinned piece, anything else; and its largest load.
++            let mut support = [Vec3::ZERO; 4];
++            let mut largest: f32 = 0.0;
++            for c in (world
++                .get::<TrackContacts>(bed.tank)
++                .expect("a driving tank")
++                .0
++                .iter())
++            .flatten()
++            {
++                let kind = match c.collider {
++                    None => 0,
++                    Some(collider) => {
++                        let body = world
++                            .get::<ColliderOf>(collider)
++                            .map_or(collider, |of| of.body);
++                        if pins.is_pinned(body) {
++                            2
++                        } else if world.get::<RigidBody>(body).is_some_and(|b| b.is_static()) {
++                            1
++                        } else {
++                            3
++                        }
++                    }
++                };
++                support[kind] += c.normal * c.load + c.traction;
++                largest = largest.max(c.load);
++            }
++            // The solver's force on the hull, by the tank collider's role.
++            let mut solver: std::collections::BTreeMap<String, Vec3> = Default::default();
++            for (point, force) in bed.solver_points() {
++                let (collider, force) = if point.other == bed.tank {
++                    (point.other_collider, force)
++                } else if point.reference == bed.tank {
++                    (point.reference_collider, -force)
++                } else {
++                    continue;
++                };
++                *solver.entry(bed.role(collider)).or_default() += force;
++            }
++            let solver: std::collections::BTreeMap<String, [f32; 3]> =
++                solver.into_iter().map(|(k, v)| (k, v.to_array())).collect();
++            // The eight largest solver points on the hull: role, the other body (pinned or not),
++            // normal into the hull, force (N).
++            let mut points: Vec<(f32, Value)> = (bed.solver_points().into_iter())
++                .filter_map(|(point, force)| {
++                    let (collider, other, normal, force) = if point.other == bed.tank {
++                        (point.other_collider, point.reference, point.normal, force)
++                    } else if point.reference == bed.tank {
++                        (point.reference_collider, point.other, -point.normal, -force)
++                    } else {
++                        return None;
++                    };
++                    let line = json!([
++                        bed.role(collider),
++                        other.to_bits(),
++                        pins.is_pinned(other),
++                        normal.to_array(),
++                        force.to_array(),
++                        point.closing_speed
++                    ]);
++                    Some((force.length(), line))
++                })
++                .collect();
++            points.sort_by(|a, b| b.0.total_cmp(&a.0));
++            let points: Vec<Value> = points.into_iter().take(8).map(|(_, line)| line).collect();
++            println!(
++                "HEAP-KICK {}",
++                json!({"case": label, "t": tick, "dv": (now - before).to_array(), "rows": rows,
++                    "support": support.map(|f| f.to_array()), "largest": largest, "solver": solver,
++                    "points": points})
++            );
++        }
++        before = now;
++        let pin_us = stages.take_us()[Stage::Pin as usize];
++        let pin_cpu_us = stages.take_cpu_us().values[Stage::Pin as usize];
++        let world = bed.app.world();
++        let pins = world.resource::<Pins>();
++        let live = || (pieces.iter()).filter(|&&p| world.get::<Position>(p).is_some());
++        let (fastest, fast) = live()
++            .map(|&p| {
++                (
++                    p,
++                    world.get::<LinearVelocity>(p).map_or(0.0, |v| v.0.length()),
++                )
++            })
++            .max_by(|a, b| a.1.total_cmp(&b.1))
++            .expect("the heap keeps pieces");
++        let awake = live()
++            .filter(|&&p| world.get::<Sleeping>(p).is_none())
++            .count();
++        let roles: Vec<String> = (tank_rows(bed, fastest).into_iter())
++            .filter(|row| row.1 > 0.0)
++            .map(|row| row.0)
++            .collect();
++        let hull = bed.hull();
++        // The stations' normal force on a piece this step (N).
++        let load = |p: Entity| {
++            (pins.loaded.iter())
++                .find(|&&(q, _)| q == p)
++                .map_or(0.0, |&(_, force)| force)
++        };
++        // Each piece freed this step, beside its record at the last step.
++        let freed: Vec<Value> = (pins.judged.iter())
++            .filter_map(|j| {
++                Some(
++                    json!({"piece": j.body.to_bits(), "gate": j.gate?, "kinds": j.kinds,
++                    "lost": j.lost, "passed": j.passed, "load": load(j.body),
++                    "was": was.get(&j.body)}),
++                )
++            })
++            .collect();
++        if !freed.is_empty() {
++            println!(
++                "HEAP-GATE {}",
++                json!({"case": label, "t": tick, "hull_v": hull.velocity.length(), "gates": freed})
++            );
++        }
++        // Each piece held at the last step and not judged in this one: nothing presses it now.
++        let left: Vec<Value> = (was.iter())
++            .filter(|(body, record)| {
++                record["gate"] == "held" && !pins.judged.iter().any(|j| j.body == **body)
++            })
++            .map(|(body, record)| json!({"piece": body.to_bits(), "was": record}))
++            .collect();
++        if !left.is_empty() {
++            println!(
++                "HEAP-LEFT {}",
++                json!({"case": label, "t": tick, "hull_v": hull.velocity.length(), "left": left})
++            );
++        }
++        was = (pins.judged.iter())
++            .map(|j| {
++                (
++                    j.body,
++                    json!({"gate": j.gate.unwrap_or("held"), "kinds": j.kinds,
++                    "lost": j.lost, "passed": j.passed, "load": load(j.body)}),
++                )
++            })
++            .collect();
++        // The fastest piece released in the last three steps: speed (m/s), steps since pinned.
++        let released = live()
++            .filter(|&&p| !pins.is_pinned(p))
++            .filter_map(|&p| last_pinned.get(&p).map(|&at| (p, tick - at)))
++            .filter(|&(_, since)| since <= 3)
++            .map(|(p, since)| {
++                let v = world.get::<LinearVelocity>(p).map_or(0.0, |v| v.0.length());
++                (v, since)
++            })
++            .max_by(|a, b| a.0.total_cmp(&b.0));
++        for &p in live().filter(|&&p| pins.is_pinned(p)) {
++            last_pinned.insert(p, tick);
++        }
++        println!(
++            "HEAP {}",
++            json!({
++                "case": label, "t": tick, "phase": phase, "hull_v": hull.velocity.length(),
++                "rise": hull.position.y - start_y, "fast": fast, "fast_pin": pins.is_pinned(fastest),
++                "fast_freed": pins.freed.contains(&fastest), "fast_tank": roles,
++                "pinned": live().filter(|&&p| pins.is_pinned(p)).count(), "freed": pins.freed.len(), "awake": awake,
++                "tank_asleep": world.get::<Sleeping>(bed.tank).is_some(),
++                "pin_us": pin_us, "pin_cpu_us": pin_cpu_us,
++                "py": hull.velocity.y * mass, "kl1": kl1_worst, "kl1_over": kl1_over, "kl1_who": kl1_who,
++                "flips": flips, "flip_dj": flip_dj, "released": released,
++                "weightless": weightless(world), "live": live().count(), "belly": belly(bed),
++            })
++        );
++        tick += 1;
++    };
++    if pivot {
++        let middle = (site.near + site.far) / 2.0;
++        let mut k = 0;
++        while bed.hull().position.z > middle && k < APPROACH_S * TICKS {
++            step(&mut bed, 1.0, 0.0, "approach");
++            k += 1;
++        }
++        k = 0;
++        while !parked(&bed) && k < APPROACH_S * TICKS {
++            step(&mut bed, -1.0, 0.0, "approach");
++            k += 1;
++        }
++        let (mut rested, mut k) = (0, 0);
++        while rested < TICKS && k < REST_S * TICKS {
++            step(&mut bed, 0.0, 0.0, "rest");
++            rested = if bed.hull().speed().abs() < REST_M_S {
++                rested + 1
++            } else {
++                0
++            };
++            k += 1;
++        }
++        for _ in 0..PIVOT_S * TICKS {
++            step(&mut bed, 0.0, 1.0, "drive");
++        }
++    } else {
++        // The belts' rear point, behind the hull origin along +z.
++        let rear = (Side::ALL.iter())
++            .flat_map(|&side| bed.geom().rest.get(side).iter())
++            .map(|&(c, r)| c.x + r)
++            .fold(f32::NEG_INFINITY, f32::max);
++        let mut k = 0;
++        while bed.hull().position.z + rear > site.far && k < STRAIGHT_S * TICKS {
++            step(&mut bed, 1.0, 0.0, "drive");
++            k += 1;
++        }
++    }
++    let mut k = 0;
++    while !parked(&bed) && k < APPROACH_S * TICKS {
++        step(&mut bed, -1.0, 0.0, "stop");
++        k += 1;
++    }
++    for _ in 0..SLEEP_BOUND_S * TICKS {
++        step(&mut bed, 0.0, 0.0, "stop");
++        if bed.app.world().get::<Sleeping>(bed.tank).is_some() {
++            break;
++        }
++    }
++    let asleep = |bed: &Bed| bed.app.world().get::<Sleeping>(bed.tank).is_some();
++    if !wake {
++        return;
++    }
++    if !asleep(&bed) {
++        println!("WAKE-SKIP {}", json!({"case": label}));
++        return;
++    }
++    for _ in 0..TICKS {
++        step(&mut bed, 0.0, 0.0, "asleep");
++    }
++    let top = {
++        let world = bed.app.world();
++        (colliders_of(world, bed.tank).into_iter())
++            .filter_map(|collider| world.get::<ColliderAabb>(collider))
++            .map(|aabb| aabb.max.y)
++            .fold(f32::NEG_INFINITY, f32::max)
++    };
++    let (size, mass) = (Vec3::splat(0.3), 20.0); // FIXTURE: the box (m, kg).
++    let hull = bed.hull();
++    let at = Vec3::new(hull.position.x, top + 0.02 + size.y / 2.0, hull.position.z);
++    let dropped = spawn(
++        &mut bed,
++        at,
++        size,
++        (mass, Friction::new(0.6)),
++        RigidBody::Dynamic,
++    );
++    let y0 = hull.position.y;
++    for k in 0..2 * TICKS {
++        step(&mut bed, 0.0, 0.0, "wake");
++        let world = bed.app.world();
++        let hull = bed.hull();
++        let mut solver: std::collections::BTreeMap<String, f32> = Default::default();
++        for (point, force) in bed.solver_points() {
++            let (collider, force) = if point.other == bed.tank {
++                (point.other_collider, force)
++            } else if point.reference == bed.tank {
++                (point.reference_collider, -force)
++            } else {
++                continue;
++            };
++            let role = bed.role(collider);
++            let role = if role.starts_with("hull proxy") {
++                "hull proxy".to_owned()
++            } else {
++                role
++            };
++            *solver.entry(role).or_default() += force.y;
++        }
++        let support: f32 = (world
++            .get::<TrackContacts>(bed.tank)
++            .expect("a driving tank")
++            .0
++            .iter())
++        .flatten()
++        .map(|c| (c.normal * c.load).y)
++        .sum();
++        println!(
++            "WAKE {}",
++            json!({"case": label, "k": k, "asleep": asleep(&bed),
++                "free_n": Side::ALL.into_iter()
++                    .map(|side| world.resource::<FreeLoads>().get(bed.tank, side).map(|links| links.iter().sum::<f32>()))
++                    .sum::<Option<f32>>(),
++                "vy": hull.velocity.y, "dy": hull.position.y - y0,
++                "box_y": world.get::<Position>(dropped).map(|p| p.0.y),
++                "weight": mass * 9.81, "hull_weight": bed.mass() * 9.81,
++                "support_y": support, "solver_y": solver})
++        );
++    }
++}
++
++/// Fixture 4: the wake on the heap (`heap_run`'s `wake`), after each pivot run of fixture 3.
++#[test]
++#[ignore = "fixture 4 of pinning slice 1, run once on demand"]
++fn wake_probe() {
++    std::thread::scope(|scope| {
++        for seed in 0..3_u32 {
++            scope.spawn(move || heap_run(true, seed, true));
++        }
++    });
++}
++
++#[test]
++#[ignore = "fixture 3 of pinning slice 1, run once on demand"]
++fn heap_probe() {
++    let jobs: Vec<(bool, u32)> = (0..3_u32)
++        .flat_map(|seed| [false, true].map(|pivot| (pivot, seed)))
++        .collect();
++    let next = AtomicUsize::new(0);
++    std::thread::scope(|scope| {
++        for _ in 0..3 {
++            scope.spawn(|| {
++                while let Some(&(pivot, seed)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
++                    heap_run(pivot, seed, false);
++                }
++            });
++        }
++    });
++}
+diff --git a/src/track/contact/forces.rs b/src/track/contact/forces.rs
+index 3afd2b806..60744761b 100644
+--- a/src/track/contact/forces.rs
++++ b/src/track/contact/forces.rs
+@@ -832,6 +832,22 @@ impl SideReading {
+         })
+     }
+ 
++    /// Probe (the stop-press shadow): each patch's point and its support force on the hull (N,
++    /// world), the terrain field's patches included: the normal part of the law, as
++    /// [`Self::loads`] evaluates it against `vel_at`.
++    pub(crate) fn support_on_hull<'a>(
++        &'a self,
++        vel_at: impl Fn(Vec3) -> Vec3 + 'a,
++    ) -> impl Iterator<Item = (Vec3, Vec3, Option<Entity>)> + 'a {
++        (self.bearings.iter()).map(move |b| {
++            (
++                b.point,
++                b.normal * b.load(&self.params, vel_at(b.point)),
++                b.collider,
++            )
++        })
++    }
++
+     /// Keep the patches whose collider `held` answers, each as the [`Footing`] it names; `None` sets the
+     /// patch aside (`super::pin`). Each link's lift is the deepest patch it keeps.
+     pub(crate) fn judge(&mut self, held: impl Fn(Entity) -> Option<Footing>) {
+diff --git a/src/track/contact/pin.rs b/src/track/contact/pin.rs
+index 54dae0511..99f3c4af7 100644
+--- a/src/track/contact/pin.rs
++++ b/src/track/contact/pin.rs
+@@ -70,6 +70,7 @@ use bevy::utils::Parallel;
+ 
+ use super::rubble::Push;
+ use super::{Ask, Back, HullMotion, MotionData, Pass, Phase, StandingConstruction};
++use crate::contact_transfer::ContactTransfers;
+ use crate::cost::stages::{Stage, Stages};
+ 
+ /// A body the pin judges where a station bears on it: dynamic, carried by no suspension of its
+@@ -101,6 +102,159 @@ pub(crate) struct Pins {
+     pinned: EntityHashMap<Pin>,
+     pushes: Vec<Push>,
+     asks: Vec<(Ask, Vec<Back>)>,
++    /// Probe: the pieces a station bore on that the test freed.
++    pub(crate) freed: Vec<Entity>,
++    /// Probe: each piece a station bore on, and the stations' normal force on it (N).
++    pub(crate) loaded: Vec<(Entity, f32)>,
++    /// Probe (the gate print): each piece judged this step.
++    pub(crate) judged: Vec<Judged>,
++    /// Probe (#446): each pinned piece's worst pressed rest on a support that moves.
++    pub(crate) slips: Vec<Slip>,
++    /// Probe (the stop-press shadow): what the pin read this step, for [`Pins::shadow`].
++    shadow: Option<Box<ShadowInput>>,
++}
++
++/// Probe (the gate print): one judged piece, the gate that freed it (`None` where it is held), the
++/// rests it was judged on by their support's kind (fixed, structure, body, piece), the rests its
++/// freed supports took from it, the reactions held pieces above passed it, and its wrench's parts
++/// ([`parts`]).
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct Judged {
++    pub(crate) body: Entity,
++    pub(crate) gate: Option<&'static str>,
++    pub(crate) kinds: [usize; 4],
++    pub(crate) lost: usize,
++    pub(crate) passed: usize,
++    pub(crate) parts: Option<[Vec3; 7]>,
++}
++
++/// Probe (#446): a pinned piece's pressed rest on a support that moves (a body, a kinematic body,
++/// or a pinned piece below carried at a motion), where the committed motion slides past it: the
++/// tangential force that would stop that slide over the step at the piece's effective mass there
++/// (N), the rest's `μN` (N), the slide (m/s), and whether the support is a body the pin does not
++/// judge (the hull among them).
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct Slip {
++    pub(crate) body: Entity,
++    pub(crate) ask: f32,
++    pub(crate) mu_n: f32,
++    pub(crate) slide: f32,
++    pub(crate) on_body: bool,
++}
++
++/// Probe: what a tank collider meets, as the shadow's balance classes it.
++#[derive(Clone, Copy, Debug)]
++enum Matter {
++    /// Static, kinematic (with its motion), or a collider with no body.
++    Fixed(Option<HullMotion>),
++    /// A loose body.
++    Loose(Entity),
++    /// A dynamic body that is not loose (another tank).
++    Body,
++}
++
++/// Probe: one point where a tank's rigid collider touches matter, at the pin's instant: the
++/// point, the unit normal of the matter's push on the hull, the gap (m, zero where they overlap),
++/// what it touches and the collider's role (0 stop, 1 side plate, 2 hull proxy).
++#[derive(Clone, Copy, Debug)]
++struct RigidPoint {
++    at: Vec3,
++    normal: Vec3,
++    gap: f32,
++    matter: Matter,
++    role: u8,
++}
++
++/// Probe: one tank's balance over the step (`.agents/scratch/pinning-stop-press-2026-12-16.md`
++/// §3), its inputs read at the pin's instant: the hull's motion, mass and world inverse inertia,
++/// the support law's normal force and its moment about the centre over every patch (N, N·m), the
++/// rigid points, and each rigid collider pair, `(tank collider, other collider, matter, role)`.
++struct TankBalance {
++    tank: Entity,
++    hull: HullMotion,
++    mass: f32,
++    inverse_inertia: Mat3,
++    support: (Vec3, Vec3),
++    /// The support law's patches on loose dynamic pieces: body, force, torque about the centre.
++    loose_support: Vec<(Entity, Vec3, Vec3)>,
++    /// The tank's run faces.
++    faces: Vec<Entity>,
++    points: Vec<RigidPoint>,
++    pairs: Vec<(Entity, Entity, Matter, u8)>,
++}
++
++/// Probe: the pin's step, kept for the shadow: the gathered bodies with their rests, every pile
++/// in its order (concatenated) and each body's slot in it, the step, (a)'s verdict per place, and
++/// each tank read this step.
++struct ShadowInput {
++    pieces: Vec<Piece>,
++    order: Vec<usize>,
++    slot: Vec<usize>,
++    index: EntityHashMap<usize>,
++    dt: f32,
++    gravity: Vec3,
++    tanks: Vec<TankBalance>,
++}
++
++/// Probe: one tank's balance and the solver's press, beside each other. Indices `[fixed, held]`
++/// read fixed matter and the pieces (a) holds; `solver` adds `[free loose, other bodies]`.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct TankShadow {
++    pub(crate) tank: Entity,
++    /// The first solve's summed normal press (N), and its summed force on the matter (N).
++    pub(crate) balance: [f32; 2],
++    pub(crate) balance_vec: [Vec3; 2],
++    /// The same under (i'), the support on ground only (N).
++    pub(crate) balance_own: [f32; 2],
++    /// The support law's force on the hull through loose pieces (a) leaves free (N).
++    pub(crate) support_free: Vec3,
++    /// The solver's summed normal press from the tank's rigid colliders (N), and its whole press
++    /// summed (N).
++    pub(crate) solver: [f32; 4],
++    pub(crate) solver_vec: [Vec3; 2],
++    /// Newton steps of the first solve, `None` where it did not settle.
++    pub(crate) steps: Option<usize>,
++    /// Solver points on a rigid collider whose pair the pin's instant did not see.
++    pub(crate) unmatched: usize,
++    /// The support law's normal force on the hull, every patch (N).
++    pub(crate) support: Vec3,
++    /// The rigid points the balance read: on fixed matter, on held pieces, on free loose pieces.
++    pub(crate) points: [usize; 3],
++    /// The free loose pieces the solver's rigid rows press (that (a) leaves free).
++    pub(crate) free_pressed: usize,
++    /// The solver's summed normal press through the run faces (N).
++    pub(crate) run_face: f32,
++    /// The first solve's hull velocity after the step, linear (m/s) and angular (rad/s).
++    pub(crate) predicted: [Vec3; 2],
++}
++
++/// Probe: one gathered piece's shadow verdicts. `verdicts` are (i-first) the balance's first
++/// solve, (i) the pick (its loop), (ii) the solver's normal press, (iii) its whole press, (o)
++/// no press with the tanks no rest, and (i') the pick with the support on ground only: `None`
++/// where the shadow does not judge it, else held (`Ok`) or the gate that freed it. `press` is the
++/// normal press on it under (i-first), (i), (ii), (iii), (i') (N; a loop's at its last pass).
++/// `roles` marks the tank colliders that press it: bits 0 to 2 in the first solve (stop, side
++/// plate, hull proxy), bits 4 to 6 in the solver. `pressed` is whether (i), (i') pressed it in any
++/// pass.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct PieceShadow {
++    pub(crate) body: Entity,
++    pub(crate) held: bool,
++    pub(crate) verdicts: [Option<Result<(), &'static str>>; 6],
++    pub(crate) press: [f32; 5],
++    pub(crate) roles: u8,
++    pub(crate) pressed: [bool; 2],
++}
++
++/// Probe: the step's shadow ([`Pins::shadow`]).
++#[derive(Debug, Default)]
++pub(crate) struct ShadowReport {
++    pub(crate) tanks: Vec<TankShadow>,
++    pub(crate) pieces: Vec<PieceShadow>,
++    /// Passes of the pick's loop.
++    pub(crate) passes: usize,
++    /// Balance solves of the pick's loop that did not settle.
++    pub(crate) unsettled: usize,
+ }
+ 
+ /// One pinned body's step.
+@@ -114,6 +268,11 @@ pub(crate) struct Pin {
+ }
+ 
+ impl Pins {
++    /// Probe: whether `body` is pinned this step.
++    pub(crate) fn is_pinned(&self, body: Entity) -> bool {
++        self.pinned.contains_key(&body)
++    }
++
+     /// `body`'s step, `None` where it is not pinned: the belt's face meets it.
+     pub(crate) fn get(&self, body: Entity) -> Option<&Pin> {
+         self.pinned.get(&body)
+@@ -326,15 +485,31 @@ pub(crate) fn pin(
+     collider_of: Query<&ColliderOf>,
+     standing: Query<(), StandingConstruction>,
+     mut bodies: ParamSet<(Bodies, Writes)>,
++    hulls: Query<(&ComputedMass, &ComputedAngularInertia, &RigidBodyColliders), With<Pass>>,
++    roles: Query<(
++        Has<super::run_face::RunFace>,
++        Has<super::bump_stop::BumpStop>,
++        Has<super::bump_stop::SidePlate>,
++    )>,
+ ) {
+     let _stage = Stages::start(stages.as_deref(), Stage::Pin);
+     let last: Vec<Entity> = pins.pinned.keys().copied().collect();
+     *pins = Pins::default();
++    let balances = balances(&tanks, &hulls, &roles, &graph, &collider_of, &bodies.p0());
+     let mut loads: EntityHashMap<Vec<Station>> = EntityHashMap::default();
+     for (body, station) in read_stations(&tanks) {
+         loads.entry(body).or_default().push(station);
+     }
+     if loads.is_empty() && last.is_empty() {
++        pins.shadow = Some(Box::new(ShadowInput {
++            pieces: Vec::new(),
++            order: Vec::new(),
++            slot: Vec::new(),
++            index: EntityHashMap::default(),
++            dt: time.delta_secs(),
++            gravity: gravity.0,
++            tanks: balances,
++        }));
+         return; // Nothing is loaded, and nothing was pinned.
+     }
+     let up = Dir3::new(-gravity.0)
+@@ -349,7 +524,45 @@ pub(crate) fn pin(
+         &bodies.p0(),
+     );
+     let step = (time.delta_secs(), gravity.0);
+-    let changed = judge_piles(&mut pins, &mut bodies.p1(), pieces, touches, step, last);
++    let (changed, piled) = judge_piles(&mut pins, &mut bodies.p1(), pieces, touches, step, last);
++    let Piled {
++        pieces,
++        groups,
++        judged,
++        slips,
++    } = piled;
++    pins.judged = judged;
++    pins.slips = slips;
++    pins.freed = (pieces.iter())
++        .filter(|piece| !pins.pinned.contains_key(&piece.body) && !piece.stations.is_empty())
++        .map(|piece| piece.body)
++        .collect();
++    pins.loaded = (pieces.iter())
++        .filter(|piece| !piece.stations.is_empty())
++        .map(|piece| {
++            (
++                piece.body,
++                piece.stations.iter().map(|st| st.force.length()).sum(),
++            )
++        })
++        .collect();
++    let order: Vec<usize> = groups.concat();
++    let mut slot = vec![0; pieces.len()];
++    for (at, &place) in order.iter().enumerate() {
++        slot[place] = at;
++    }
++    let index = (pieces.iter().enumerate())
++        .map(|(place, piece)| (piece.body, place))
++        .collect();
++    pins.shadow = Some(Box::new(ShadowInput {
++        pieces,
++        order,
++        slot,
++        index,
++        dt: step.0,
++        gravity: step.1,
++        tanks: balances,
++    }));
+     let read = bodies.p0();
+     let mut cold: Vec<ContactId> = Vec::new();
+     for body in changed {
+@@ -581,7 +794,7 @@ fn judge_piles(
+     touches: Vec<Touch>,
+     (dt, gravity): (f32, Vec3),
+     last: Vec<Entity>,
+-) -> Vec<Entity> {
++) -> (Vec<Entity>, Piled) {
+     let pool = ComputeTaskPool::get();
+     let mut piles = piles(pieces.len(), touches);
+     let ordered = piles.par_splat_map_mut(pool, None, |_, piles| {
+@@ -601,15 +814,40 @@ fn judge_piles(
+         }
+         groups.push(group);
+     }
+-    let pinned = (groups.par_splat_map(pool, None, |_, groups| {
+-        (groups.iter())
+-            .flat_map(|group| chain(&pieces, group, &slot, dt, gravity))
+-            .collect::<Vec<_>>()
+-    }))
+-    .into_iter()
+-    .flatten()
+-    .collect();
+-    commit(pins, write, &pieces, pinned, last)
++    let chained: Vec<(Vec<Pinned>, Vec<Judged>, Vec<Slip>)> =
++        (groups.par_splat_map(pool, None, |_, groups| {
++            (groups.iter())
++                .map(|group| chain(&pieces, group, &slot, dt, gravity))
++                .collect::<Vec<_>>()
++        }))
++        .into_iter()
++        .flatten()
++        .collect();
++    let (mut pinned, mut judged, mut slips) = (Vec::new(), Vec::new(), Vec::new());
++    for (p, j, s) in chained {
++        pinned.extend(p);
++        judged.extend(j);
++        slips.extend(s);
++    }
++    let changed = commit(pins, write, &pieces, pinned, last);
++    (
++        changed,
++        Piled {
++            pieces,
++            groups,
++            judged,
++            slips,
++        },
++    )
++}
++
++/// Probe: what the pin's steps leave for the probe: the gathered bodies with their rests, the
++/// piles in order, each judged body's record and the #446 slips.
++struct Piled {
++    pieces: Vec<Piece>,
++    groups: Vec<Vec<usize>>,
++    judged: Vec<Judged>,
++    slips: Vec<Slip>,
+ }
+ 
+ /// The piles the touches link: each its bodies' places, ascending, and its touches, in order.
+@@ -720,8 +958,15 @@ fn order(
+ /// One group's step: its verdicts top-down ([`verdicts`]), its pinned bodies' motion bottom-up,
+ /// then what each one's rests return to its chain's ends, top-down, with the stations whose load
+ /// reaches each ask in shares of the pressed rests' normal forces.
+-fn chain(pieces: &[Piece], group: &[usize], slot: &[usize], dt: f32, gravity: Vec3) -> Vec<Pinned> {
+-    let held = verdicts(pieces, group, slot, dt, gravity);
++fn chain(
++    pieces: &[Piece],
++    group: &[usize],
++    slot: &[usize],
++    dt: f32,
++    gravity: Vec3,
++) -> (Vec<Pinned>, Vec<Judged>, Vec<Slip>) {
++    let (held, judged) = verdicts(pieces, group, slot, dt, gravity);
++    let mut slips: Vec<Slip> = Vec::new();
+     let mut carried: Vec<Option<(HullMotion, bool)>> = vec![None; group.len()];
+     // Per body: whether its chain ends on standing construction, the only end that gives back.
+     let mut asking = vec![false; group.len()];
+@@ -755,6 +1000,38 @@ fn chain(pieces: &[Piece], group: &[usize], slot: &[usize], dt: f32, gravity: Ve
+             linear,
+             angular,
+         };
++        // Probe (#446): each pressed rest on a support that moves, where the committed motion
++        // slides past it; the worst by its ask over its μN.
++        let inverse = piece.inertia.inverse();
++        let mut worst: Option<Slip> = None;
++        for (k, force) in answer.pressed() {
++            let rest = &piece.rests[k];
++            let under = rest.carried(|below| lower(below).0);
++            let moving = match rest.on {
++                Support::Fixed(None) | Support::Structure { .. } => false,
++                Support::Fixed(Some(_)) | Support::Piece(_) => under.length() > 1e-3,
++                Support::Body { .. } => true,
++            };
++            let relative = motion.velocity_at(rest.at) - under;
++            let slide = relative - rest.normal * rest.normal.dot(relative);
++            let speed = slide.length();
++            if !moving || speed == 0.0 {
++                continue;
++            }
++            let arm = (rest.at - piece.motion.centre).cross(slide / speed);
++            let ask = speed / (1.0 / piece.mass + arm.dot(inverse * arm)) / dt;
++            let slip = Slip {
++                body: piece.body,
++                ask,
++                mu_n: rest.mu * force.dot(rest.normal),
++                slide: speed,
++                on_body: matches!(rest.on, Support::Body { .. }),
++            };
++            if worst.is_none_or(|w| slip.ask / slip.mu_n > w.ask / w.mu_n) {
++                worst = Some(slip);
++            }
++        }
++        slips.extend(worst);
+         carried[at] = Some((motion, rests));
+     }
+     // Per asking body: each station above it, by its body's place and its own, and the share of
+@@ -848,7 +1125,7 @@ fn chain(pieces: &[Piece], group: &[usize], slot: &[usize], dt: f32, gravity: Ve
+             asks,
+         });
+     }
+-    pinned
++    (pinned, judged, slips)
+ }
+ 
+ /// Commit, in entity order: each pinned body's rank, locked axes and velocity, its verdict and
+@@ -908,11 +1185,13 @@ fn verdicts(
+     slot: &[usize],
+     dt: f32,
+     gravity: Vec3,
+-) -> Vec<Option<Held>> {
++) -> (Vec<Option<Held>>, Vec<Judged>) {
+     let mut free = vec![false; group.len()];
++    let mut gates: Vec<Option<Judged>> = vec![None; group.len()];
+     loop {
+         let mut passed: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); group.len()];
+         let mut held: Vec<Option<Held>> = (0..group.len()).map(|_| None).collect();
++        let mut judged = gates.clone();
+         let mut fell = false;
+         for (at, &place) in group.iter().enumerate() {
+             let piece = &pieces[place];
+@@ -922,8 +1201,26 @@ fn verdicts(
+             let rests: Vec<usize> = (0..piece.rests.len())
+                 .filter(|&k| !matches!(piece.rests[k].on, Support::Piece(j) if free[slot[j]]))
+                 .collect();
++            let mut kinds = [0; 4];
++            for &k in &rests {
++                kinds[match piece.rests[k].on {
++                    Support::Fixed(_) => 0,
++                    Support::Structure { .. } => 1,
++                    Support::Body { .. } => 2,
++                    Support::Piece(_) => 3,
++                }] += 1;
++            }
++            let record = |gate| Judged {
++                body: piece.body,
++                gate,
++                kinds,
++                lost: piece.rests.len() - rests.len(),
++                passed: passed[at].len(),
++                parts: parts(piece, &rests, &passed[at], pieces, dt, gravity),
++            };
+             match judge(piece, &rests, &passed[at], pieces, dt, gravity) {
+-                Some(answer) => {
++                Ok(answer) => {
++                    judged[at] = Some(record(None));
+                     for (k, force) in answer.pressed() {
+                         if let Support::Piece(below) = piece.rests[k].on {
+                             passed[slot[below]].push((piece.rests[k].at, -force));
+@@ -931,15 +1228,52 @@ fn verdicts(
+                     }
+                     held[at] = Some(answer);
+                 }
+-                None => (free[at], fell) = (true, true),
++                Err(gate) => {
++                    gates[at] = Some(record(Some(gate)));
++                    (free[at], fell) = (true, true);
++                }
+             }
+         }
+         if !fell {
+-            return held;
++            return (held, judged.into_iter().flatten().collect());
+         }
+     }
+ }
+ 
++/// Probe: the parts of `piece`'s wrench on `rests` as [`judge`] sums them (N, and N·m about its
++/// centre): the stations' force and moment, its weight, its momentum against its supports (force,
++/// moment) and the passed reactions (force, moment); `None` where the rests fix no motion.
++fn parts(
++    piece: &Piece,
++    rests: &[usize],
++    passed: &[(Vec3, Vec3)],
++    pieces: &[Piece],
++    dt: f32,
++    gravity: Vec3,
++) -> Option<[Vec3; 7]> {
++    let carried = (rests.iter())
++        .map(|&k| &piece.rests[k])
++        .map(|rest| (rest.at, rest.carried(|below| pieces[below].motion)));
++    let support = fit(piece.motion.centre, carried)?;
++    let centre = piece.motion.centre;
++    let sum = |pushes: &mut dyn Iterator<Item = (Vec3, Vec3)>| {
++        pushes.fold((Vec3::ZERO, Vec3::ZERO), |(f, t), (at, push)| {
++            (f + push, t + (at - centre).cross(push))
++        })
++    };
++    let stations = sum(&mut (piece.stations.iter()).map(|s| (s.point, s.force)));
++    let above = sum(&mut passed.iter().copied());
++    Some([
++        stations.0,
++        stations.1,
++        gravity * piece.mass,
++        (piece.motion.linear - support.0) * piece.mass / dt,
++        piece.inertia * (piece.motion.angular - support.1) / dt,
++        above.0,
++        above.1,
++    ])
++}
++
+ /// Judge `piece` on its rests `rests` (places in its rests) under its stations' load, its weight,
+ /// its momentum against its supports and the `passed` reactions of pinned bodies above:
+ /// [`answer`]'s verdict, or `None` where the rests fix no rigid motion to take its momentum
+@@ -951,11 +1285,11 @@ fn judge(
+     pieces: &[Piece],
+     dt: f32,
+     gravity: Vec3,
+-) -> Option<Held> {
++) -> Result<Held, &'static str> {
+     let carried = (rests.iter())
+         .map(|&k| &piece.rests[k])
+         .map(|rest| (rest.at, rest.carried(|below| pieces[below].motion)));
+-    let support = fit(piece.motion.centre, carried)?;
++    let support = fit(piece.motion.centre, carried).ok_or("fit")?;
+     let centre = piece.motion.centre;
+     let mut force = gravity * piece.mass + (piece.motion.linear - support.0) * piece.mass / dt;
+     let mut torque = piece.inertia * (piece.motion.angular - support.1) / dt;
+@@ -965,8 +1299,8 @@ fn judge(
+         torque += (at - centre).cross(push);
+     }
+     let points: Vec<Rest> = rests.iter().map(|&k| piece.rests[k]).collect();
+-    let (forces, stick) = answer(centre, &points, (force, torque))?;
+-    Some(Held {
++    let (forces, stick) = answer(centre, &points, (force, torque)).ok_or("answer")?;
++    Ok(Held {
+         rests: rests.to_vec(),
+         forces,
+         stick,
+@@ -1140,6 +1474,538 @@ fn solve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
+     Some(x)
+ }
+ 
++/// Probe: how near the rigid limit the balance's equal springs stand. Resolution: an active point
++/// closes by this share of the speed its impulse gives the whole hull, so a stop's press of
++/// 10 kN·s on 57 t leaves under a micrometre of closing a step (DERIVED).
++const BALANCE_EPS: f64 = 1e-4;
++
++/// Probe: each tank read this step, with its balance's inputs at the pin's instant.
++fn balances(
++    tanks: &Tanks,
++    hulls: &Query<(&ComputedMass, &ComputedAngularInertia, &RigidBodyColliders), With<Pass>>,
++    roles: &Query<(
++        Has<super::run_face::RunFace>,
++        Has<super::bump_stop::BumpStop>,
++        Has<super::bump_stop::SidePlate>,
++    )>,
++    graph: &ContactGraph,
++    collider_of: &Query<&ColliderOf>,
++    read: &Bodies,
++) -> Vec<TankBalance> {
++    let mut all = Vec::new();
++    for (tank, pass, motion) in tanks.iter() {
++        let Phase::Read { sides, .. } = &pass.0 else {
++            continue;
++        };
++        let hull = HullMotion::read(motion);
++        let rotation = motion.1.0;
++        let (mass, inertia, colliders) = hulls.get(tank).expect("a read tank is a body");
++        let mut support = (Vec3::ZERO, Vec3::ZERO);
++        let mut loose_support = Vec::new();
++        for reading in sides.iter() {
++            for (at, force, on) in reading.support_on_hull(|p| hull.velocity_at(p)) {
++                let torque = (at - hull.centre).cross(force);
++                support.0 += force;
++                support.1 += torque;
++                let Some(on) = on else { continue };
++                let body = collider_of.get(on).map_or(on, |of| of.body);
++                if let Ok((kind, .., loose, _)) = read.get(body)
++                    && kind.is_dynamic()
++                    && loose
++                {
++                    loose_support.push((body, force, torque));
++                }
++            }
++        }
++        let (mut points, mut pairs, mut faces) = (Vec::new(), Vec::new(), Vec::new());
++        for collider in colliders.iter() {
++            let (face, stop, plate) = roles.get(collider).expect("a query of markers matches all");
++            if face {
++                faces.push(collider);
++                continue; // The run face: not a rigid collider (the note's §3).
++            }
++            let role = if stop {
++                0
++            } else if plate {
++                1
++            } else {
++                2
++            };
++            for pair in graph.contact_pairs_with(collider) {
++                if !(pair.is_touching() && pair.generates_constraints()) {
++                    continue;
++                }
++                let (other, sign) = if pair.collider1 == collider {
++                    (pair.collider2, -1.0)
++                } else {
++                    (pair.collider1, 1.0)
++                };
++                let other_body = collider_of.get(other).map_or(other, |of| of.body);
++                let matter = if tanks.contains(other_body) {
++                    Matter::Body
++                } else if let Ok((kind, motion, .., loose, _)) = read.get(other_body) {
++                    if kind.is_static() {
++                        Matter::Fixed(None)
++                    } else if kind.is_kinematic() {
++                        Matter::Fixed(Some(HullMotion::read(motion)))
++                    } else if loose {
++                        Matter::Loose(other_body)
++                    } else {
++                        Matter::Body
++                    }
++                } else {
++                    Matter::Fixed(None)
++                };
++                pairs.push((collider, other, matter, role));
++                for manifold in &pair.manifolds {
++                    for point in &manifold.points {
++                        points.push(RigidPoint {
++                            at: point.point,
++                            normal: manifold.normal * sign,
++                            gap: (-point.penetration).max(0.0),
++                            matter,
++                            role,
++                        });
++                    }
++                }
++            }
++        }
++        all.push(TankBalance {
++            tank,
++            hull,
++            mass: mass.value(),
++            inverse_inertia: inertia.rotated(rotation).inverse().to_mat3(),
++            support,
++            loose_support,
++            faces,
++            points,
++            pairs,
++        });
++    }
++    all.sort_unstable_by_key(|balance| balance.tank);
++    all
++}
++
++impl TankBalance {
++    /// Probe: the hull balanced over the step as one rigid body (the note's §3): its weight, its
++    /// momentum and its support law against an impulse along each point's normal on the matter
++    /// `ground` gives a motion for, none pulling, sized to stop the closing there past the gap,
++    /// split by one equal spring a point at [`BALANCE_EPS`] of the rigid limit. The springs'
++    /// penalty and the hull's kinetic metric make one strictly convex cost, minimised by Newton
++    /// steps on its active points with a backtracking line search. Returns each point's impulse on
++    /// the hull (N·s; zero off ground) and the steps taken, `None` where 50 did not settle.
++    fn solve(
++        &self,
++        dt: f32,
++        gravity: Vec3,
++        own: bool,
++        ground: impl Fn(&Matter) -> Option<HullMotion>,
++    ) -> (Vec<f32>, Option<usize>, [Vec3; 2]) {
++        let mut support = self.support;
++        if own {
++            for &(body, force, torque) in &self.loose_support {
++                if ground(&Matter::Loose(body)).is_none() {
++                    support.0 -= force;
++                    support.1 -= torque;
++                }
++            }
++        }
++        let mass = f64::from(self.mass);
++        let inverse = self.inverse_inertia.as_dmat3();
++        let inertia = inverse.inverse();
++        // The hull's radius of gyration (m): a turn scaled by it is a speed.
++        let len = ((inertia.x_axis.x + inertia.y_axis.y + inertia.z_axis.z) / (3.0 * mass)).sqrt();
++        let step = f64::from(dt);
++        let centre = self.hull.centre;
++        let v =
++            self.hull.linear.as_dvec3() + (gravity.as_dvec3() + support.0.as_dvec3() / mass) * step;
++        let w = self.hull.angular.as_dvec3() + inverse * support.1.as_dvec3() * step;
++        let free = [v.x, v.y, v.z, len * w.x, len * w.y, len * w.z];
++        let turn = inertia / (mass * len * len);
++        let rows: Vec<(usize, [f64; 6], f64)> = (self.points.iter().enumerate())
++            .filter_map(|(k, point)| {
++                let matter = ground(&point.matter)?;
++                let n = point.normal.as_dvec3();
++                let lever = (point.at - centre).as_dvec3().cross(n) / len;
++                let c =
++                    f64::from(point.gap) / step - n.dot(matter.velocity_at(point.at).as_dvec3());
++                Some((k, [n.x, n.y, n.z, lever.x, lever.y, lever.z], c))
++            })
++            .collect();
++        let dot = |a: &[f64; 6], b: &[f64; 6]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
++        let metric = |d: &[f64; 6]| -> [f64; 6] {
++            let r = turn * DVec3::new(d[3], d[4], d[5]);
++            [d[0], d[1], d[2], r.x, r.y, r.z]
++        };
++        let cost = |x: &[f64; 6]| {
++            let d: [f64; 6] = std::array::from_fn(|i| x[i] - free[i]);
++            let gap: f64 = (rows.iter())
++                .map(|(_, j, c)| (dot(j, x) + c).min(0.0).powi(2))
++                .sum();
++            0.5 * dot(&d, &metric(&d)) + 0.5 / BALANCE_EPS * gap
++        };
++        let gradient = |x: &[f64; 6]| -> [f64; 6] {
++            let d: [f64; 6] = std::array::from_fn(|i| x[i] - free[i]);
++            let mut g = metric(&d);
++            for (_, j, c) in &rows {
++                let w = (dot(j, x) + c).min(0.0);
++                for i in 0..6 {
++                    g[i] += j[i] * w / BALANCE_EPS;
++                }
++            }
++            g
++        };
++        let active = |x: &[f64; 6]| -> Vec<bool> {
++            (rows.iter()).map(|(_, j, c)| dot(j, x) + c < 0.0).collect()
++        };
++        let mut x = free;
++        let mut settled = None;
++        for steps in 1..=50 {
++            let set = active(&x);
++            let mut h = [[0.0; 6]; 6];
++            for i in 0..3 {
++                h[i][i] = 1.0;
++                for k in 0..3 {
++                    h[3 + i][3 + k] = turn.col(k)[i];
++                }
++            }
++            let mut b = metric(&free);
++            for ((_, j, c), &on) in rows.iter().zip(&set) {
++                if on {
++                    for i in 0..6 {
++                        for k in 0..6 {
++                            h[i][k] += j[i] * j[k] / BALANCE_EPS;
++                        }
++                        b[i] -= j[i] * c / BALANCE_EPS;
++                    }
++                }
++            }
++            let next = solve6(h, b).expect("the balance's system holds the hull's mass: regular");
++            if active(&next) == set {
++                x = next;
++                settled = Some(steps);
++                break;
++            }
++            let d: [f64; 6] = std::array::from_fn(|i| next[i] - x[i]);
++            let (f0, slope) = (cost(&x), dot(&gradient(&x), &d));
++            let mut t = 1.0;
++            while t > 1e-9
++                && cost(&std::array::from_fn(|i| x[i] + t * d[i])) > f0 + 1e-4 * t * slope
++            {
++                t *= 0.5;
++            }
++            x = std::array::from_fn(|i| x[i] + t * d[i]);
++        }
++        let mut impulses = vec![0.0; self.points.len()];
++        for (k, j, c) in &rows {
++            impulses[*k] = (mass / BALANCE_EPS * (-(dot(j, &x) + c)).max(0.0)) as f32;
++        }
++        let after = [
++            DVec3::new(x[0], x[1], x[2]).as_vec3(),
++            (DVec3::new(x[3], x[4], x[5]) / len).as_vec3(),
++        ];
++        (impulses, settled, after)
++    }
++}
++
++/// Probe: the matter's motion where the shadow's balance takes it as ground: fixed matter, and a
++/// piece (a) holds that the shadow has not freed (`free`, by slot), at its held motion.
++fn ground_of(
++    pins: &Pins,
++    input: &ShadowInput,
++    free: &[bool],
++    matter: &Matter,
++) -> Option<HullMotion> {
++    match *matter {
++        Matter::Fixed(motion) => Some(motion.unwrap_or(HullMotion {
++            centre: Vec3::ZERO,
++            linear: Vec3::ZERO,
++            angular: Vec3::ZERO,
++        })),
++        Matter::Loose(body) => {
++            let pin = pins.pinned.get(&body)?;
++            let at = input.slot[*input.index.get(&body)?];
++            (!free[at]).then_some(pin.motion)
++        }
++        Matter::Body => None,
++    }
++}
++
++/// Probe: every pile's verdicts, top-down, each tank read this step never a rest and `presses`
++/// (per slot, given the pass's frees) entering `passed` at the head of each pass (the note's §3):
++/// per slot, `None` where it is not judged, else held or the gate that freed it; and the passes.
++fn shadow_verdicts(
++    input: &ShadowInput,
++    mut presses: impl FnMut(&[bool]) -> Vec<Vec<(Vec3, Vec3)>>,
++) -> (Vec<Option<Result<(), &'static str>>>, usize) {
++    let (pieces, order, slot) = (&input.pieces, &input.order, &input.slot);
++    let tanks: Vec<Entity> = input.tanks.iter().map(|tank| tank.tank).collect();
++    let mut free = vec![false; order.len()];
++    let mut gates: Vec<Option<&'static str>> = vec![None; order.len()];
++    let mut passes = 0;
++    loop {
++        passes += 1;
++        let mut passed = presses(&free);
++        let mut held = vec![false; order.len()];
++        let mut fell = false;
++        for (at, &place) in order.iter().enumerate() {
++            let piece = &pieces[place];
++            if free[at] || (piece.stations.is_empty() && passed[at].is_empty()) {
++                continue;
++            }
++            let rests: Vec<usize> = (0..piece.rests.len())
++                .filter(|&k| match piece.rests[k].on {
++                    Support::Piece(j) => !free[slot[j]],
++                    Support::Body { body, .. } => !tanks.contains(&body),
++                    Support::Fixed(_) | Support::Structure { .. } => true,
++                })
++                .collect();
++            match judge(piece, &rests, &passed[at], pieces, input.dt, input.gravity) {
++                Ok(answer) => {
++                    for (k, force) in answer.pressed() {
++                        if let Support::Piece(below) = piece.rests[k].on {
++                            passed[slot[below]].push((piece.rests[k].at, -force));
++                        }
++                    }
++                    held[at] = true;
++                }
++                Err(gate) => {
++                    (free[at], fell) = (true, true);
++                    gates[at] = Some(gate);
++                }
++            }
++        }
++        if !fell {
++            let verdicts = (0..order.len())
++                .map(|at| match (held[at], gates[at]) {
++                    (true, _) => Some(Ok(())),
++                    (false, Some(gate)) => Some(Err(gate)),
++                    (false, None) => None,
++                })
++                .collect();
++            return (verdicts, passes);
++        }
++    }
++}
++
++impl Pins {
++    /// Probe: the stop-press shadow over the step this pin read (the note's §4), after the solve:
++    /// the balance with (a)'s held pieces and fixed matter as ground, beside the solver's press on
++    /// the same matter from `transfers`, and every pile judged again under (i-first) the balance's
++    /// first solve, (i) the pick (a piece it frees leaves the balance, which is solved again),
++    /// (ii) the solver's normal press and (iii) its whole press. `None` before any pin.
++    pub(crate) fn shadow(&self, transfers: &ContactTransfers) -> Option<ShadowReport> {
++        let input = self.shadow.as_deref()?;
++        let count = input.order.len();
++        let (dt, gravity) = (input.dt, input.gravity);
++        // A loose body's slot, where (a) holds it.
++        let held_slot = |body: Entity| -> Option<usize> {
++            self.pinned.get(&body)?;
++            Some(input.slot[*input.index.get(&body)?])
++        };
++        let solve_all = |free: &[bool], own: bool| -> Vec<(Vec<f32>, Option<usize>, [Vec3; 2])> {
++            (input.tanks.iter())
++                .map(|tank| tank.solve(dt, gravity, own, |m| ground_of(self, input, free, m)))
++                .collect()
++        };
++        let presses_of =
++            |solves: &[(Vec<f32>, Option<usize>, [Vec3; 2])]| -> Vec<Vec<(Vec3, Vec3)>> {
++                let mut passed = vec![Vec::new(); count];
++                for (tank, (impulses, ..)) in input.tanks.iter().zip(solves) {
++                    for (point, &impulse) in tank.points.iter().zip(impulses) {
++                        if impulse > 0.0
++                            && let Matter::Loose(body) = point.matter
++                            && let Some(at) = held_slot(body)
++                        {
++                            passed[at].push((point.at, -point.normal * impulse / dt));
++                        }
++                    }
++                }
++                passed
++            };
++        let first = solve_all(&vec![false; count], false);
++        let first_own = solve_all(&vec![false; count], true);
++        let first_press = presses_of(&first);
++        let (v_first, _) = shadow_verdicts(input, |_| first_press.clone());
++        let mut pressed = [vec![false; count], vec![false; count]];
++        let mut unsettled = 0;
++        let mut last_press: [Vec<Vec<(Vec3, Vec3)>>; 2] =
++            [vec![Vec::new(); count], vec![Vec::new(); count]];
++        let mut loop_of = |own: bool| {
++            let k = usize::from(own);
++            shadow_verdicts(input, |free| {
++                let solves = solve_all(free, own);
++                unsettled += solves.iter().filter(|solve| solve.1.is_none()).count();
++                let press = presses_of(&solves);
++                for (at, on) in press.iter().enumerate() {
++                    pressed[k][at] |= !on.is_empty();
++                }
++                last_press[k] = press.clone();
++                press
++            })
++        };
++        let (v_pick, passes) = loop_of(false);
++        let (v_own, _) = loop_of(true);
++        let mut roles = vec![0_u8; count];
++        let mut tanks = Vec::new();
++        let (mut normal_press, mut whole_press) =
++            (vec![Vec::new(); count], vec![Vec::new(); count]);
++        let (v_none, _) = shadow_verdicts(input, |_| vec![Vec::new(); count]);
++        for ((tank, (impulses, steps, after)), (own_impulses, ..)) in
++            input.tanks.iter().zip(&first).zip(&first_own)
++        {
++            let mut reading = TankShadow {
++                tank: tank.tank,
++                balance_own: [0.0; 2],
++                support_free: (tank.loose_support.iter())
++                    .filter(|entry| held_slot(entry.0).is_none())
++                    .map(|entry| entry.1)
++                    .sum(),
++                balance: [0.0; 2],
++                balance_vec: [Vec3::ZERO; 2],
++                solver: [0.0; 4],
++                solver_vec: [Vec3::ZERO; 2],
++                steps: *steps,
++                unmatched: 0,
++                support: tank.support.0,
++                points: [0; 3],
++                free_pressed: 0,
++                run_face: 0.0,
++                predicted: *after,
++            };
++            let mut free_pressed: Vec<Entity> = Vec::new();
++            for (point, &impulse) in tank.points.iter().zip(impulses) {
++                let class = match point.matter {
++                    Matter::Fixed(_) => 0,
++                    Matter::Loose(body) => match held_slot(body) {
++                        Some(at) => {
++                            if impulse > 0.0 {
++                                roles[at] |= 1 << point.role;
++                            }
++                            1
++                        }
++                        None => 2,
++                    },
++                    Matter::Body => continue,
++                };
++                reading.points[class] += 1;
++                if class < 2 {
++                    reading.balance[class] += impulse / dt;
++                    reading.balance_vec[class] -= point.normal * impulse / dt;
++                }
++            }
++            for (point, &impulse) in tank.points.iter().zip(own_impulses) {
++                match point.matter {
++                    Matter::Fixed(_) => reading.balance_own[0] += impulse / dt,
++                    Matter::Loose(body) if held_slot(body).is_some() => {
++                        reading.balance_own[1] += impulse / dt;
++                    }
++                    _ => {}
++                }
++            }
++            for point in transfers.solver_groups().flatten() {
++                // `into`: the impulse into the matter; `normal`: from the tank into the matter.
++                let (mine, theirs, into, normal) = if point.reference == tank.tank {
++                    (
++                        point.reference_collider,
++                        point.other_collider,
++                        point.impulse,
++                        point.normal,
++                    )
++                } else if point.other == tank.tank {
++                    (
++                        point.other_collider,
++                        point.reference_collider,
++                        -point.impulse,
++                        -point.normal,
++                    )
++                } else {
++                    continue;
++                };
++                let Some(&(.., matter, role)) =
++                    (tank.pairs.iter()).find(|pair| pair.0 == mine && pair.1 == theirs)
++                else {
++                    // A run face's row, or a rigid pair the pin's instant did not see.
++                    if tank.faces.contains(&mine) {
++                        reading.run_face += into.dot(normal) / dt;
++                    } else {
++                        reading.unmatched += 1;
++                    }
++                    continue;
++                };
++                let along = into.dot(normal) / dt;
++                match matter {
++                    Matter::Fixed(_) => {
++                        reading.solver[0] += along;
++                        reading.solver_vec[0] += into / dt;
++                    }
++                    Matter::Loose(body) => match held_slot(body) {
++                        Some(at) => {
++                            reading.solver[1] += along;
++                            reading.solver_vec[1] += into / dt;
++                            normal_press[at].push((point.point, normal * along));
++                            whole_press[at].push((point.point, into / dt));
++                            if along > 0.0 {
++                                roles[at] |= 1 << (4 + role);
++                            }
++                        }
++                        None => {
++                            reading.solver[2] += along;
++                            if along > 0.0 {
++                                free_pressed.push(body);
++                            }
++                        }
++                    },
++                    Matter::Body => reading.solver[3] += along,
++                }
++            }
++            free_pressed.sort_unstable();
++            free_pressed.dedup();
++            reading.free_pressed = free_pressed.len();
++            tanks.push(reading);
++        }
++        let (v_normal, _) = shadow_verdicts(input, |_| normal_press.clone());
++        let (v_whole, _) = shadow_verdicts(input, |_| whole_press.clone());
++        let size = |on: &[(Vec3, Vec3)]| on.iter().map(|(_, force)| force.length()).sum::<f32>();
++        let pieces = (input.pieces.iter().enumerate())
++            .map(|(place, piece)| {
++                let at = input.slot[place];
++                PieceShadow {
++                    body: piece.body,
++                    held: self.pinned.contains_key(&piece.body),
++                    verdicts: [
++                        v_first[at],
++                        v_pick[at],
++                        v_normal[at],
++                        v_whole[at],
++                        v_none[at],
++                        v_own[at],
++                    ],
++                    press: [
++                        size(&first_press[at]),
++                        size(&last_press[0][at]),
++                        size(&normal_press[at]),
++                        (whole_press[at]
++                            .iter()
++                            .map(|(_, force)| *force)
++                            .sum::<Vec3>())
++                        .length(),
++                        size(&last_press[1][at]),
++                    ],
++                    roles: roles[at],
++                    pressed: [pressed[0][at], pressed[1][at]],
++                }
++            })
++            .collect();
++        Some(ShadowReport {
++            tanks,
++            pieces,
++            passes,
++            unsettled,
++        })
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use bevy::ecs::system::SystemState;
