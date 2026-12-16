@@ -770,7 +770,9 @@ mod tests {
 
     /// The game's destruction instrument must wait for population and combat, then feed the
     /// production deposit/law/launch path. Two independently placed columns lose support in one
-    /// authority tick; removing the installed producer or its observer must break this witness.
+    /// authority tick, on a clock that advances a tick each fixed step as the server's does.
+    /// Mutants: removing the installed producer or its observer; a producer that leaves an event's
+    /// later breaks to a later tick.
     #[test]
     fn admitted_simultaneous_breaks_reach_the_production_ledger() {
         use avian3d::prelude::Gravity;
@@ -789,6 +791,11 @@ mod tests {
         ))
         .init_asset::<Mesh>()
         .init_resource::<crate::ShotClock>()
+        // Fixture: the server's clock, a tick each fixed step: lightyear's timeline advances in
+        // `FixedFirst`, and `net::protocol::publish_shot_clock` publishes it before gameplay.
+        .add_systems(FixedFirst, |mut clock: ResMut<crate::ShotClock>| {
+            clock.0 = clock.0.after(crate::sim_tick::TickSpan::ONE);
+        })
         .insert_resource(Gravity::ZERO)
         .insert_resource(TimeUpdateStrategy::ManualDuration(
             crate::sim_tick::SIM_STEP.timestep,
@@ -845,6 +852,8 @@ mod tests {
             app.world().resource::<Loadtest>().state,
             RunState::Running { next: 1, .. }
         ));
+        // A tick more, so a break left to a later tick reaches the ledger.
+        app.update();
         let mut constructions = app
             .world_mut()
             .query_filtered::<(&MapInstance, &Breakage), With<Body>>();

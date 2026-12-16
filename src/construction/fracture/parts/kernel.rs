@@ -3,9 +3,7 @@
 //! model.
 //!
 //! [`Kernel::sets`] names the sets, [`Kernel::of`] factors one, [`Designs`] holds a design's as
-//! built, and [`Kernel::hold`] is the one event entry. A heavily cracked set can be a mechanism,
-//! its stiffness leaving some chunks' motion free within the factor's resolution: the joints that
-//! motion moves part (`Slide`), and the rest is factored again.
+//! built, and [`Kernel::hold`] is the one event entry.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,8 +34,7 @@ pub(crate) struct Kernel {
     interfaces: Vec<Interface>,
     /// Unanchored node sets, each gauged at its first node.
     free: Vec<Vec<usize>>,
-    /// The joints a mechanism's free motion moved, ascending: they part, the rest is factored
-    /// without them, and every event reports them parted ([`Self::hold`]).
+    /// The joints [`Self::factorize`] parted, ascending; every event reports them.
     loose: Vec<usize>,
     pub(crate) factor: Factor,
     #[cfg(test)]
@@ -109,9 +106,8 @@ impl Kernel {
     /// chunks of one component that its seams join, bonded or cracked, never separated. A seam
     /// lies in one component and an anchor has one chunk, so each joint is one set's edge or
     /// anchor at most, and the sets solve apart. A set ends at its component's attachments, whose
-    /// forces the rigid part field hands it: a `Resolution` for cost, one solve of each group's
-    /// whole chunk graph costing 25–35 M operations on a collapse's impact ticks (DERIVED, the
-    /// design's "Crumble on landing").
+    /// forces the rigid part field hands it: a `Resolution` for cost (the design's "Crumble on
+    /// landing").
     pub(crate) fn sets(structure: &Structure, state: &State) -> Vec<Vec<usize>> {
         let count = structure.chunks.len();
         let unburied = |c: usize| !structure.buried(c);
@@ -241,9 +237,10 @@ impl Kernel {
         (kernel, assembled)
     }
 
-    /// Factors its edges, each unanchored node set gauged at its first node. Where a
-    /// factorization finds mechanisms, the joints their free motion moves part ([`Self::loose`])
-    /// and the rest is factored again; each pass parts at least one joint, so it ends.
+    /// Factors its edges, each unanchored node set gauged at its first node. A heavily cracked set
+    /// can be a mechanism, its stiffness leaving some chunks' motion free within the factor's
+    /// resolution: the joints that motion moves part (`Slide`, [`Self::loose`]) and the rest is
+    /// factored again; each pass parts at least one joint, so it ends.
     fn factorize(&mut self, cache: &StiffnessCache, assembled: &mut Assembled) {
         self.factor = loop {
             let mut anchored = vec![false; self.nodes.len()];
@@ -329,13 +326,11 @@ impl Kernel {
 
     /// One event: the field of `loads` (per node, about its chunk's centroid: the forces of the
     /// joints to chunks outside the set, contacts and presses), and every joint's verdict on it.
-    /// Its push-only faces settle first, by the part law's contact law ([`Contacts`]): a face that
-    /// lifts or tips opens, one past its Coulomb friction slips, and each pass of changes is
-    /// factored and solved again; a joint only advances from stick through slip to open, so it
-    /// ends, and a slip that leaves chunks free is a mechanism whose joints part. Then a bond
-    /// cracks once every plane its seam is read on is past its tensile strength, or past its
-    /// cohesion plus friction on its compression, each plane by the first it is past ([`Crack`]).
-    /// The slips are this event's: a kernel keeps none.
+    /// Its push-only faces settle first by the contact law ([`Contacts`]), each pass of changes
+    /// factored ([`Self::factorize`]) and solved again; a joint only advances from stick through
+    /// slip to open, so it ends. Then a bond cracks once every plane its seam is read on is past
+    /// its tensile strength, or past its cohesion plus friction on its compression, each plane by
+    /// the first it is past ([`Crack`]). The slips are this event's: a kernel keeps none.
     pub(crate) fn hold(&self, structure: &Structure, loads: &[Wrench]) -> Hold {
         assert_eq!(loads.len(), self.nodes.len(), "one load per node");
         let mut hold = Hold::default();
@@ -425,7 +420,7 @@ impl Kernel {
         for ((load, &mass), free) in loads.iter_mut().zip(&self.masses).zip(free) {
             if !free {
                 load.linear -= DVec3::Y * (g * mass);
-            } // Uniform gravity cancels from an unanchored set's internal demand.
+            }
         }
         if self.factor.unknowns() == 0 {
             vec![Wrench::default(); self.nodes.len()]

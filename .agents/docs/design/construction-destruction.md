@@ -722,13 +722,10 @@ leaf is one set across its piers, sills, lintels and gable. Elements stay the pa
 parts, but no element line divides a set: a line is where the generator cut its convex blocks and
 states nothing the joint laws read. A set ends at its component's attachments, by the load gate (a
 seam joins only inside one component, an attachment only between two): a `Resolution` chosen for
-cost, since one solve of each group's whole chunk graph costs 25–35 M operations on the one-house
-collapse's impact ticks (DERIVED, **Crumble on landing**). It states nothing of the fixing: a
-mortared brick corner between two components hands its sets the rigid part field's forces as a
-nailed one does (**Limits**). Solved element by element, the kernel took the forces across those
-lines from the rigid part field, which puts a pier's support of the shipped hall's gable 1.47 m
-beyond the gable's load (DERIVED) and cracks the gable at rest (MEASURED;
-`.agents/scratch/hall-gable-at-rest-2026-12-12.md`; the paper design,
+cost (**Crumble on landing**). It states nothing of the fixing (**Limits**). Solved element by
+element, the kernel took the forces across those lines from the rigid part field, which puts a
+pier's support of the shipped hall's gable 1.47 m beyond the gable's load (DERIVED) and cracks the
+gable at rest (MEASURED; `.agents/scratch/hall-gable-at-rest-2026-12-12.md`; the paper design,
 `.agents/scratch/part-kernel-loads-2026-12-12.md`). The set's chunks are nodes, its intact bonds
 edges at their seam stiffness, its cracked seams and rests push-only edges at bulk stiffness, and
 its joints to the ground or to buried chunks anchors. A push-only face is a contact, judged by the
@@ -815,8 +812,8 @@ face never closes. So a face that only a neighbouring seam pulls opens with that
 no-tension fixture wall, the bricks still hanging from a hole's cracked seams open the faces of the
 column above them up to the free top, among them bricks whose rest below stands (MEASURED,
 `parts::tests`). Closing a face that the next field presses, or opening one face a pass, would
-answer it at both levels. A set's attachments hand it the rigid part field's forces, so a mortared
-corner or a bedded plate hands over the rigid plane: the walls hold it at rest (MEASURED,
+answer it at both levels (#445). A set's attachments hand it the rigid part field's forces, so a
+mortared corner or a bedded plate hands over the rigid plane: the walls hold it at rest (MEASURED,
 `.agents/scratch/gable-fix-2026-12-16.md`), and how far it misplaces a ram's forces is unmeasured. A
 pulse is a tick-duration quasi-static load, not a transient elastic wave; changing the tick can
 change a blow's verdict, while sustained limits are independent of it. The pulse work criterion is

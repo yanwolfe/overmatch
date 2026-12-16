@@ -1094,23 +1094,28 @@ impl Gravity {
                                 &built
                             }
                         };
-                        // Only the carried loads are read: the kernel's failures are the law's
-                        // to commit at its next stage.
+                        // Only the settled field is read: the kernel's failures are the law's to
+                        // commit at its next stage.
                         let hold =
                             record_factors(recorder.as_ref(), || kernel.hold(structure, &loads));
-                        for (j, carried) in hold.carried {
+                        // An anchor is the part field's; a seam inside the set is the kernel's.
+                        let seam = |j: usize| {
                             let joint = &structure.joints[j];
-                            // An anchor is the part field's; a seam inside the set is the kernel's.
-                            if let Side::Chunk(b) = joint.b
-                                && !structure.buried(joint.a)
-                                && !structure.buried(b)
-                            {
-                                solved.normal.push((
-                                    j,
-                                    carried
-                                        .linear
-                                        .dot(super::bondsolve::joint_normal(structure, joint)),
-                                ));
+                            matches!(joint.b, Side::Chunk(b)
+                                if !structure.buried(joint.a) && !structure.buried(b))
+                        };
+                        // A joint the settle parted (a face that opened, a mechanism's) carries
+                        // none; a bond that cracks pulled still bears, its share written after.
+                        solved.normal.extend(
+                            (hold.separated.iter())
+                                .filter(|&&j| seam(j))
+                                .map(|&j| (j, 0.0)),
+                        );
+                        for (j, carried) in hold.carried {
+                            if seam(j) {
+                                let normal =
+                                    super::bondsolve::joint_normal(structure, &structure.joints[j]);
+                                solved.normal.push((j, carried.linear.dot(normal)));
                             }
                         }
                         solved
@@ -1165,7 +1170,7 @@ pub(crate) struct Assessment {
     gravity: Vec<Wrench>,
     /// Counts the factors `gravity` was solved on: a changed count is a changed field.
     revision: u64,
-    /// The owner's weight, N, and that weight times its radius of gyration, N·m.
+    /// Its [`contact::scale`].
     scale: (f64, f64),
     topology_changed: bool,
     initialized: bool,
@@ -1175,9 +1180,8 @@ pub(crate) struct Assessment {
     /// Every push-only joint sliding at Coulomb friction. It slips until its face lifts or tips,
     /// or its part is released.
     pub(crate) slipping: BTreeMap<usize, Slip>,
-    /// Its sets' kernels as built, factored at load and shared by the instances on the ground they
-    /// were built on; an instance sited on uneven ground factors its own at every spawn, Battle
-    /// boundaries included. A piece's assessment starts with none.
+    /// An instance sited on uneven ground factors its own at every spawn, Battle boundaries
+    /// included.
     pub(crate) designs: Designs,
     /// Chunks removed since the last hole solve: their neighbours' sets await it.
     removed: Vec<usize>,

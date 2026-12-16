@@ -58,9 +58,7 @@ pub(super) fn scale(bodies: impl Iterator<Item = (f64, DVec3, DMat3)> + Clone) -
     (weight, weight * gyration.sqrt())
 }
 
-/// A graph's push-only faces as the contact law reads them: its nodes, its edges and their
-/// joints, the interfaces grouping those edges ([`Interface::group`]), the slips under way, and
-/// its owner's [`scale`].
+/// A graph's push-only faces as the contact law reads them.
 pub(super) struct Contacts<'a> {
     pub(super) nodes: &'a [Node],
     pub(super) edges: &'a [Edge],
@@ -68,6 +66,7 @@ pub(super) struct Contacts<'a> {
     pub(super) joints: &'a [usize],
     pub(super) interfaces: &'a [Interface],
     pub(super) slipping: &'a BTreeMap<usize, Slip>,
+    /// Its owner's [`scale`].
     pub(super) scale: (f64, f64),
 }
 
