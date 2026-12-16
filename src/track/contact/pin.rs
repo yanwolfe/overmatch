@@ -1,24 +1,30 @@
-//! The pin, in the game's tank driving physics on loose pieces (game state only): a piece a track
-//! station bears on is part of the ground in a step when one test finds its rests return the
-//! load. The narrative, its risks and its alternatives are the design's
+//! The pin, in the game's tank driving physics on loose pieces (game state only): a piece under the
+//! track is part of the ground in a step exactly when reactions at its rests can return every
+//! press on it. The narrative, its risks and its alternatives are the design's
 //! (`.agents/scratch/pinning-design-2026-12-11.md`).
 //!
 //! - **Who is judged.** Each loose piece (a dynamic body carrying `Dominance`, which a loose
-//!   piece's kind requires: `crate::debris::DebrisPiece`) a station of a tank read this step bears
-//!   on, and each loose piece a pinned piece above it presses. A tank is never judged: its own
-//!   suspension carries it. A tank read late (Settle) has its patches on loose pieces set aside
-//!   for the step: no verdict covers them.
-//! - **The test** ([`answer`]). One equal spring at each rest point the narrow phase reports,
-//!   before reduction, on the piece's pairs with its supports: fixed matter, standing
-//!   construction, a dynamic body the pin does not judge, and a loose piece lower than it (by its
-//!   centre of mass, against gravity), which is the chain. The load is one wrench over the step:
-//!   the stations' normal forces (the support law, evaluated here), the piece's weight, its
-//!   momentum against its supports (`m(v − v_s)/Δt` and its angular twin) and the reactions the
-//!   pinned pieces above it pass down. A point goes stick, slip, open; the piece is pinned when the
-//!   last solve is regular, free when it is singular along some motion. The belt's shear is no
-//!   load: the shear is capped instead ([`Pins::grip`]).
-//! - **The chain**, top-down from the stations: a support judged free takes its points from the
-//!   pieces above, which are judged again. Verdicts only fall, so it ends.
+//!   piece's kind requires: `crate::debris::DebrisPiece`) a station or a stop of a tank read this
+//!   step bears on, and each loose piece a pinned piece above it presses. A tank is never judged:
+//!   its own suspension carries it. A tank read late (Settle) has its patches on loose pieces set
+//!   aside for the step: no verdict covers them.
+//! - **Its rests**: each point the narrow phase reports, before reduction, on its pairs with its
+//!   supports: fixed matter, standing construction, a dynamic body the pin does not judge, and a
+//!   loose piece lower than it (by its centre of mass, against gravity), which is the chain.
+//! - **Its presses.** One wrench over the step: the stations' normal forces (the support law,
+//!   evaluated here), its weight, its momentum against its supports (`m(v − v_s)/Δt` and its
+//!   angular twin) and the reactions the pinned pieces above it pass down. Beside it, each press of
+//!   unknown size by its direction ([`Press`]): a stop's along its normal at each point it touches
+//!   the piece, and a pinned piece's share of such a press, passed down. The belt's shear is no
+//!   press: the shear is capped instead ([`Pins::grip`]).
+//! - **The test** ([`judge`]): reactions without tension inside the rests' friction cones return
+//!   the wrench, and each press of unknown size at a unit of it, a press's line read to within
+//!   [`MARGIN`]. Such reactions form a convex cone, so a press returned at one size is returned at
+//!   any, with the wrench. One equal spring at each rest splits a press ([`answer`]); where that
+//!   cascade finds no split, the cones' own search does ([`exists`]), which admits a squeeze no
+//!   press drives: a piece between upright walls holds.
+//! - **The chain**, top-down: a support judged free takes its points from the pieces above, which
+//!   are judged again. Verdicts only fall, so it ends.
 //! - **Pinned**: still for the step. Every axis is locked (`LockedAxes`), so no row moves it and it
 //!   moves at the velocity written alone, its supports' ([`fit`]), the test's result: its rows on
 //!   fixed matter and on other pinned pieces carry nothing, both sides' inverse mass being zero
@@ -42,16 +48,19 @@
 //! before `SolverSystems::PrepareSolverBodies` reads rank and velocity. [`Pins`] holds the step's
 //! verdicts until the next.
 
+use std::collections::BTreeMap;
+
 use avian3d::collision::contact_types::ContactId;
 use avian3d::prelude::{
     AngularVelocity, ColliderOf, ComputedAngularInertia, ComputedCenterOfMass, ComputedMass,
     ContactGraph, Dominance, Gravity, LinearVelocity, LockedAxes, Position, RigidBody,
     RigidBodyColliders, Rotation,
 };
-use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::math::{DVec3, Mat3};
 use bevy::prelude::*;
 
+use super::bump_stop::BumpStop;
 use super::rubble::Push;
 use super::{HullMotion, Pass, Phase};
 use crate::contact_transfer::StructureBody;
@@ -69,6 +78,25 @@ const FREE: Dominance = Dominance(0);
 /// keep a lever about it near 1e-7 of their spread, a stiffness near 1e-14; a base a millimetre
 /// wide over a metre keeps 1e-6 (DERIVED). The cut lies between, nearer neither.
 const SINGULAR: f64 = 1e-9;
+
+/// Resolution: the edges of the pyramid [`exists`] reads a rest's friction cone as, inscribed in
+/// it. Between two edges it under-reads the friction by at most `1 − cos(π/8)`, 7.6 % (DERIVED).
+const EDGES: usize = 8;
+
+/// Resolution: in [`exists`], a share of the press under this is rounding, read as returned. Its
+/// sums run over a press of unit size and edges of unit normal part, in f64.
+const ROUNDING: f64 = 1e-9;
+
+/// Resolution: [`exists`]'s search ends by Bland's rule; one past this many pivots is a bug.
+const PIVOTS: usize = 1024;
+
+/// Resolution: how far (m) a press's line may pass from where the rests return it and still be
+/// returned, read in [`exists`] as a moment of this times its force. The narrow phase's points
+/// are f32 world points a few ulps off the surfaces they join (MEASURED: a stop's point on a
+/// piece's top edge read 8 µm outside its base, 9 m from the origin), and at a 1.5 km map's edge
+/// an ulp is 61 µm (DERIVED). A press on a base's edge is on it: a stop pressing a piece's top
+/// face meets its edges.
+const MARGIN: f32 = 1e-3;
 
 /// The step's verdicts, written by [`pin`] and read until the next step's.
 #[derive(Resource, Default)]
@@ -254,11 +282,17 @@ fn motion(
     }
 }
 
-/// The stations bearing on one loose piece: each one's point and force on it (N, world), and the
-/// tanks they belong to, which hold it from above and support nothing.
+/// A press of unknown size on a piece, by its direction: forces at points (N per unit of the
+/// press, world).
+type Press = Vec<(Vec3, Vec3)>;
+
+/// What a read tank bears on one loose piece with: each station's point and force on it (N,
+/// world), each point a stop touches it at with the unit direction the stop would press it along,
+/// and the tanks these belong to, which hold it from above and support nothing.
 #[derive(Clone, Default)]
 struct Loads {
     stations: Vec<(Vec3, Vec3)>,
+    stops: Vec<(Vec3, Vec3)>,
     loaders: Vec<Entity>,
 }
 
@@ -275,15 +309,15 @@ struct Piece {
     rests: Vec<Rest>,
 }
 
-/// A pinned piece's answer: each rest's force on it (N, world, open rests zero) and whether it
-/// sticks, for the rests it was judged on.
+/// A pinned piece's splits, for the rests it was judged on: of its wrench, each rest's force on it
+/// (N, world; zero where it opened), and of each press of unknown size, the same per unit of it.
 struct Held {
     rests: Vec<usize>,
     forces: Vec<Vec3>,
-    stick: Vec<bool>,
+    presses: Vec<Vec<Vec3>>,
 }
 
-/// A pinned piece's step: its answer, the rigid motion its supports carry it at (linear at its
+/// A pinned piece's step: its splits, the rigid motion its supports carry it at (linear at its
 /// centre, angular) and its chain's ends.
 struct Pinned {
     held: Held,
@@ -294,8 +328,8 @@ struct Pinned {
 /// The pin (module doc).
 #[expect(
     clippy::too_many_arguments,
-    reason = "the step's clock and gravity, the contact graph, the read tanks, the colliders' \
-              bodies and kinds, and the bodies read then written"
+    reason = "the step's clock and gravity, the contact graph, the read tanks and their stops, \
+              the colliders' bodies and kinds, and the bodies read then written"
 )]
 pub(crate) fn pin(
     mut pins: ResMut<Pins>,
@@ -304,6 +338,7 @@ pub(crate) fn pin(
     stages: Option<Res<Stages>>,
     mut graph: ResMut<ContactGraph>,
     tanks: Tanks,
+    stops: Query<(Entity, &ColliderOf), With<BumpStop>>,
     collider_of: Query<&ColliderOf>,
     structures: Query<(), With<StructureBody>>,
     mut bodies: ParamSet<(Bodies, Writes)>,
@@ -312,7 +347,7 @@ pub(crate) fn pin(
     let last: Vec<Entity> = pins.pinned.keys().copied().collect();
     pins.pinned.clear();
     pins.pushes.clear();
-    let loads = station_loads(&tanks);
+    let loads = loads(&tanks, &stops, &graph, &collider_of, &bodies.p0());
     if loads.is_empty() && last.is_empty() {
         return;
     }
@@ -362,21 +397,63 @@ pub(crate) fn pin(
     }
 }
 
-/// The stations' loads, by loose piece, from every tank read this step.
-fn station_loads(tanks: &Tanks) -> EntityHashMap<Loads> {
+/// What every tank read this step bears on each loose piece with: its stations' loads, and its
+/// stops' points on the piece from their touching pairs.
+fn loads(
+    tanks: &Tanks,
+    stops: &Query<(Entity, &ColliderOf), With<BumpStop>>,
+    graph: &ContactGraph,
+    collider_of: &Query<&ColliderOf>,
+    read: &Bodies,
+) -> EntityHashMap<Loads> {
+    fn bearing(loads: &mut EntityHashMap<Loads>, body: Entity, tank: Entity) -> &mut Loads {
+        let piece = loads.entry(body).or_default();
+        if !piece.loaders.contains(&tank) {
+            piece.loaders.push(tank);
+        }
+        piece
+    }
     let mut loads: EntityHashMap<Loads> = EntityHashMap::default();
+    let mut reading = EntityHashSet::default();
     for (tank, pass, position, rotation, com, linear, angular) in tanks {
         let Phase::Read { sides, solids, .. } = &pass.0 else {
             continue; // Asleep, read late at Settle, or a replica.
         };
+        reading.insert(tank);
         let hull = motion(position, rotation, com, linear, angular);
         for side in sides.iter() {
             for (collider, point, force) in side.loads(|p| hull.velocity_at(p)) {
                 if let Some(body) = solids.loose_body(collider) {
-                    let piece = loads.entry(body).or_default();
-                    piece.stations.push((point, force));
-                    if !piece.loaders.contains(&tank) {
-                        piece.loaders.push(tank);
+                    bearing(&mut loads, body, tank)
+                        .stations
+                        .push((point, force));
+                }
+            }
+        }
+    }
+    for (stop, of) in stops {
+        if !reading.contains(&of.body) {
+            continue; // Its tank was not read: as its stations, it bears on nothing judged.
+        }
+        for pair in graph.contact_pairs_with(stop) {
+            if !(pair.is_touching() && pair.generates_constraints()) {
+                continue;
+            }
+            // The stop presses the other collider along the normal from it.
+            let (other, sign) = if pair.collider1 == stop {
+                (pair.collider2, 1.0)
+            } else {
+                (pair.collider1, -1.0)
+            };
+            let body = collider_of.get(other).map_or(other, |of| of.body);
+            let loose = read
+                .get(body)
+                .is_ok_and(|(kind, .., rank, _)| kind.is_dynamic() && rank.is_some());
+            if loose {
+                let piece = bearing(&mut loads, body, of.body);
+                for manifold in &pair.manifolds {
+                    for point in &manifold.points {
+                        piece.stops.push((point.point, manifold.normal * sign));
                     }
                 }
             }
@@ -385,8 +462,8 @@ fn station_loads(tanks: &Tanks) -> EntityHashMap<Loads> {
     loads
 }
 
-/// Each loose piece a station bears on, then each loose piece below one, with its rests: its
-/// touching pairs' points but those of the tanks loading it and of the pieces above it.
+/// Each loose piece a station or a stop bears on, then each loose piece below one, with its rests:
+/// its touching pairs' points but those of the tanks loading it and of the pieces above it.
 fn gather(
     loads: &EntityHashMap<Loads>,
     up: Vec3,
@@ -497,26 +574,51 @@ fn gather(
 }
 
 /// Top-down in `order`: each piece judged on the rests of supports not yet freed, until no verdict
-/// falls (module doc). Per piece, its answer where it is pinned.
+/// falls (module doc). Per piece, its splits where it is pinned.
 fn verdicts(pieces: &[Piece], order: &[usize], dt: f32, gravity: Vec3) -> Vec<Option<Held>> {
     let mut free = vec![false; pieces.len()];
     loop {
         let mut passed: Vec<Vec<(Vec3, Vec3)>> = vec![Vec::new(); pieces.len()];
+        let mut presses: Vec<Vec<Press>> = vec![Vec::new(); pieces.len()];
         let mut held: Vec<Option<Held>> = (0..pieces.len()).map(|_| None).collect();
         let mut fell = false;
         for &at in order {
             let piece = &pieces[at];
-            if free[at] || (piece.loads.stations.is_empty() && passed[at].is_empty()) {
+            let pressed = !(piece.loads.stations.is_empty()
+                && piece.loads.stops.is_empty()
+                && passed[at].is_empty()
+                && presses[at].is_empty());
+            if free[at] || !pressed {
                 continue; // Freed, or nothing above bears on it.
             }
             let rests: Vec<usize> = (0..piece.rests.len())
                 .filter(|&k| !matches!(piece.rests[k].on, Support::Piece(j) if free[j]))
                 .collect();
-            match judge(piece, &rests, &passed[at], pieces, dt, gravity) {
+            let unknown: Vec<Press> = (piece.loads.stops.iter())
+                .map(|&point| vec![point])
+                .chain(presses[at].drain(..))
+                .collect();
+            match judge(piece, &rests, &passed[at], &unknown, pieces, dt, gravity) {
                 Some(answer) => {
                     for (&k, &force) in answer.rests.iter().zip(&answer.forces) {
                         if let Support::Piece(below) = piece.rests[k].on {
                             passed[below].push((piece.rests[k].at, -force));
+                        }
+                    }
+                    for split in &answer.presses {
+                        let mut shares: BTreeMap<usize, Press> = BTreeMap::new();
+                        for (&k, &force) in answer.rests.iter().zip(split) {
+                            if let Support::Piece(below) = piece.rests[k].on
+                                && force != Vec3::ZERO
+                            {
+                                shares
+                                    .entry(below)
+                                    .or_default()
+                                    .push((piece.rests[k].at, -force));
+                            }
+                        }
+                        for (below, share) in shares {
+                            presses[below].push(share);
                         }
                     }
                     held[at] = Some(answer);
@@ -559,7 +661,7 @@ fn carry(pieces: &[Piece], order: &[usize], mut held: Vec<Option<Held>>) -> Vec<
         let carried =
             (pressed.iter()).map(|&(k, _)| (piece.rests[k].at, piece.rests[k].carried(below)));
         let motion = fit(piece.motion.centre, carried)
-            .expect("the rests that hold a piece fix one rigid motion (module doc)");
+            .expect("the rests a wrench's split presses fix one rigid motion ([`judge`])");
         let total: f32 = (pressed.iter())
             .map(|&(k, force)| force.dot(piece.rests[k].normal))
             .sum();
@@ -637,12 +739,12 @@ fn commit(
             }
         }
         let held = &pinned.held;
-        let room: f32 = (held.rests.iter().zip(&held.forces).zip(&held.stick))
-            .filter(|(_, stick)| **stick)
-            .map(|((&k, &force), _)| {
+        // A slipping or open rest has none left: its shear stands at its cone, or it bears nothing.
+        let room: f32 = (held.rests.iter().zip(&held.forces))
+            .map(|(&k, &force)| {
                 let n = piece.rests[k].normal;
                 let along = force.dot(n);
-                piece.rests[k].mu * along - (force - n * along).length()
+                (piece.rests[k].mu * along - (force - n * along).length()).max(0.0)
             })
             .sum();
         let normal: f32 = (piece.loads.stations.iter())
@@ -673,14 +775,17 @@ fn commit(
     changed
 }
 
-/// Judge `piece` on its rests `rests` (places in its rests) under its stations' load, its weight,
-/// its momentum against its supports and the `passed` reactions of pinned pieces above:
-/// [`answer`]'s verdict, or `None` where the rests fix no rigid motion to take its momentum
-/// against.
+/// Judge `piece` on its rests `rests` (places in its rests) under its wrench (its stations' load,
+/// its weight, its momentum against its supports and the `passed` reactions of pinned pieces
+/// above) and each press of unknown size in `unknown`: its splits, or `None` where the rests fix
+/// no rigid motion to take its momentum against, or do not return one of them ([`split`]). The
+/// wrench's split moves the piece ([`carry`]), so the rests it presses must fix one motion; a
+/// press of unknown size adds to it and needs none.
 fn judge(
     piece: &Piece,
     rests: &[usize],
     passed: &[(Vec3, Vec3)],
+    unknown: &[Press],
     pieces: &[Piece],
     dt: f32,
     gravity: Vec3,
@@ -690,23 +795,40 @@ fn judge(
         .map(|rest| (rest.at, rest.carried(|below| pieces[below].motion)));
     let support = fit(piece.motion.centre, carried)?;
     let centre = piece.motion.centre;
-    let mut force = gravity * piece.mass + (piece.motion.linear - support.0) * piece.mass / dt;
-    let mut torque = piece.inertia * (piece.motion.angular - support.1) / dt;
-    for &(at, push) in piece.loads.stations.iter().chain(passed) {
-        force += push;
-        torque += (at - centre).cross(push);
-    }
+    let (force, torque) = wrench(centre, piece.loads.stations.iter().chain(passed));
+    let load = (
+        force + gravity * piece.mass + (piece.motion.linear - support.0) * piece.mass / dt,
+        torque + piece.inertia * (piece.motion.angular - support.1) / dt,
+    );
     let points: Vec<Rest> = rests.iter().map(|&k| piece.rests[k]).collect();
-    let (forces, stick) = answer(centre, &points, (force, torque))?;
+    let forces = split(centre, &points, load).filter(|forces| fixes(centre, &points, forces))?;
+    let presses = (unknown.iter())
+        .map(|press| split(centre, &points, wrench(centre, press)))
+        .collect::<Option<_>>()?;
     Some(Held {
         rests: rests.to_vec(),
         forces,
-        stick,
+        presses,
     })
 }
 
+/// The force and the torque about `centre` (N, N·m) of forces at points (N, world).
+fn wrench<'a>(centre: Vec3, pushes: impl IntoIterator<Item = &'a (Vec3, Vec3)>) -> (Vec3, Vec3) {
+    (pushes.into_iter()).fold((Vec3::ZERO, Vec3::ZERO), |(force, torque), &(at, push)| {
+        (force + push, torque + (at - centre).cross(push))
+    })
+}
+
+/// The rests' forces on the piece (N, world) that return `load`, a force and a torque about
+/// `centre` (N, N·m), or `None` where no reactions inside their cones do (module doc): one equal
+/// spring at each rest ([`answer`]), or where that cascade finds no split, the cones' own
+/// ([`exists`]).
+fn split(centre: Vec3, rests: &[Rest], load: (Vec3, Vec3)) -> Option<Vec<Vec3>> {
+    answer(centre, rests, load).or_else(|| exists(centre, rests, load))
+}
+
 /// A rest's state in [`answer`]: sticking, slipping along a unit slide, or open.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 enum Point {
     Stick,
     Slip(DVec3),
@@ -714,16 +836,15 @@ enum Point {
 }
 
 /// The rests' answer to `load`, a force and a torque about `centre` (N, N·m) the rests must
-/// return: one equal spring at each rest (module doc), each rest's force on the piece (N; zero
-/// where it opened) and whether it sticks, or `None` where the rests leave a motion unresisted.
-/// The springs' stiffness cancels.
-fn answer(centre: Vec3, rests: &[Rest], load: (Vec3, Vec3)) -> Option<(Vec<Vec3>, Vec<bool>)> {
+/// return: one equal spring at each rest, which goes stick, slip, open, each rest's force on the
+/// piece (N; zero where it opened), or `None` where the last solve leaves a motion unresisted. The
+/// springs' stiffness cancels. A rest bears only what the load presses into it: no squeeze.
+fn answer(centre: Vec3, rests: &[Rest], load: (Vec3, Vec3)) -> Option<Vec<Vec3>> {
     let arms: Vec<DVec3> = rests
         .iter()
         .map(|rest| (rest.at - centre).as_dvec3())
         .collect();
-    let spread =
-        (arms.iter().map(|r| r.length_squared()).sum::<f64>() / arms.len().max(1) as f64).sqrt();
+    let spread = spread(arms.iter());
     if spread == 0.0 {
         return None; // No rest, or every rest at the centre: no turn is resisted.
     }
@@ -779,13 +900,14 @@ fn answer(centre: Vec3, rests: &[Rest], load: (Vec3, Vec3)) -> Option<(Vec<Vec3>
             changed |= std::mem::discriminant(&points[k]) != std::mem::discriminant(&state);
         }
         if !changed {
-            let forces = (arms.iter().enumerate())
-                .map(|(k, arm)| {
-                    (-respond(solved[k], normals[k], rests[k].mu, t + turn.cross(*arm))).as_vec3()
-                })
-                .collect();
-            let stick = solved.iter().map(|point| *point == Point::Stick).collect();
-            return Some((forces, stick));
+            return Some(
+                (arms.iter().enumerate())
+                    .map(|(k, arm)| {
+                        let u = t + turn.cross(*arm);
+                        (-respond(solved[k], normals[k], rests[k].mu, u)).as_vec3()
+                    })
+                    .collect(),
+            );
         }
     }
     unreachable!("a rest changes state at most twice, so the passes end")
@@ -802,6 +924,123 @@ fn respond(point: Point, n: DVec3, mu: f32, u: DVec3) -> DVec3 {
     }
 }
 
+/// Reactions inside the rests' cones that return `load`, a force and a torque about `centre` (N,
+/// N·m), up to a moment of [`MARGIN`] times its force, as each rest's force on the piece (N,
+/// world), or `None` where none do. Each cone is read as its inscribed pyramid ([`EDGES`]); the
+/// search is the simplex method's first phase under Bland's rule, the press scaled to unit size. A
+/// zero load needs no reaction.
+fn exists(centre: Vec3, rests: &[Rest], load: (Vec3, Vec3)) -> Option<Vec<Vec3>> {
+    let arms: Vec<DVec3> = rests
+        .iter()
+        .map(|rest| (rest.at - centre).as_dvec3())
+        .collect();
+    let spread = spread(arms.iter());
+    if spread == 0.0 {
+        return None; // No rest, or every rest at the centre: no turn is resisted.
+    }
+    let (force, torque) = (-load.0.as_dvec3(), -load.1.as_dvec3() / spread);
+    // Six rows return the press, rotations scaled by the spread as in `answer`; a seventh bounds
+    // the moment left unreturned, in the same scale.
+    let margin = f64::from(MARGIN) * force.length() / spread;
+    let target = [
+        force.x, force.y, force.z, torque.x, torque.y, torque.z, margin,
+    ];
+    let size = target[..6].iter().map(|t| t.abs()).sum::<f64>();
+    if size == 0.0 {
+        return Some(vec![Vec3::ZERO; rests.len()]);
+    }
+    // Each edge: its rest, and the force along it per unit.
+    let edges: Vec<(usize, DVec3)> = (rests.iter().enumerate())
+        .flat_map(|(k, rest)| {
+            let n = rest.normal.as_dvec3().normalize();
+            let (a, b) = n.any_orthonormal_pair();
+            let mu = f64::from(rest.mu);
+            (0..EDGES).map(move |j| {
+                let (sin, cos) = (std::f64::consts::TAU * j as f64 / EDGES as f64).sin_cos();
+                (k, n + (a * cos + b * sin) * mu)
+            })
+        })
+        .collect();
+    // Columns: the edges; the moment left, either way about each axis; the margin's unused part;
+    // one artificial a row; the right side. Each row is signed so its right side is not
+    // negative. `cost` holds each column's reduced cost in the artificials' sum, which the first
+    // phase drives to zero, and that sum's negative last.
+    const ROWS: usize = 7;
+    let (left, unused) = (edges.len(), edges.len() + 6);
+    let (columns, width) = (unused + 1, unused + 1 + ROWS + 1);
+    let mut rows: Vec<Vec<f64>> = (0..ROWS)
+        .map(|i| {
+            let sign = if target[i] < 0.0 { -1.0 } else { 1.0 };
+            let mut row = vec![0.0; width];
+            if i < 6 {
+                for (entry, &(k, e)) in row.iter_mut().zip(&edges) {
+                    let m = (arms[k] / spread).cross(e);
+                    *entry = sign * [e.x, e.y, e.z, m.x, m.y, m.z][i];
+                }
+            }
+            match i {
+                3..6 => (row[left + 2 * (i - 3)], row[left + 2 * (i - 3) + 1]) = (sign, -sign),
+                6 => row[left..=unused].fill(1.0),
+                _ => {}
+            }
+            row[columns + i] = 1.0;
+            row[width - 1] = sign * target[i] / size;
+            row
+        })
+        .collect();
+    let mut cost: Vec<f64> = (0..width)
+        .map(|j| match j {
+            _ if j < columns || j == width - 1 => -rows.iter().map(|row| row[j]).sum::<f64>(),
+            _ => 0.0,
+        })
+        .collect();
+    let mut basis: [usize; ROWS] = std::array::from_fn(|i| columns + i);
+    let mut pivots = 0;
+    // Bland's rule: the first column that lowers the sum enters, an artificial that left never
+    // returning; of the rows its ratio ties, the one whose basic column comes first leaves.
+    while let Some(enter) = (0..columns).find(|&j| cost[j] < -ROUNDING) {
+        pivots += 1;
+        assert!(pivots <= PIVOTS, "Bland's rule ends the first phase");
+        // Its reduced cost is minus the sum of its entries in the rows an artificial still
+        // holds, so one of those passes a seventh of ROUNDING.
+        let leave = (0..ROWS)
+            .filter(|&i| rows[i][enter] > ROUNDING / ROWS as f64)
+            .min_by(|&a, &b| {
+                let ratio = |i: usize| rows[i][width - 1] / rows[i][enter];
+                ratio(a).total_cmp(&ratio(b)).then(basis[a].cmp(&basis[b]))
+            })
+            .expect("a column that lowers the artificials' sum has a positive entry in their rows");
+        let pivot = rows[leave][enter];
+        rows[leave].iter_mut().for_each(|entry| *entry /= pivot);
+        let unit = rows[leave].clone();
+        for (i, row) in rows.iter_mut().enumerate() {
+            let factor = row[enter];
+            if i != leave && factor != 0.0 {
+                row.iter_mut()
+                    .zip(&unit)
+                    .for_each(|(entry, u)| *entry -= factor * u);
+                // A feasible basis's right side is not negative: below zero is rounding.
+                row[width - 1] = row[width - 1].max(0.0);
+            }
+        }
+        let factor = cost[enter];
+        cost.iter_mut()
+            .zip(&unit)
+            .for_each(|(c, u)| *c -= factor * u);
+        basis[leave] = enter;
+    }
+    if -cost[width - 1] > ROUNDING {
+        return None; // Some share of the press no edge returns.
+    }
+    let mut forces = vec![DVec3::ZERO; rests.len()];
+    for (row, &j) in rows.iter().zip(&basis) {
+        if j < left {
+            forces[edges[j].0] += edges[j].1 * row[width - 1] * size;
+        }
+    }
+    Some(forces.iter().map(|f| f.as_vec3()).collect())
+}
+
 /// The rigid motion, linear at `centre` and angular, that carries each `(point, velocity)` at its
 /// velocity in least squares, or `None` where the points fix none.
 fn fit(centre: Vec3, carried: impl Iterator<Item = (Vec3, Vec3)>) -> Option<(Vec3, Vec3)> {
@@ -813,9 +1052,7 @@ fn fit(centre: Vec3, carried: impl Iterator<Item = (Vec3, Vec3)>) -> Option<(Vec
         // One velocity everywhere, as on fixed matter: that translation, whatever the layout.
         return Some((first.as_vec3(), Vec3::ZERO));
     }
-    let spread = (carried.iter().map(|(r, _)| r.length_squared()).sum::<f64>()
-        / carried.len().max(1) as f64)
-        .sqrt();
+    let spread = spread(carried.iter().map(|(r, _)| r));
     if spread == 0.0 {
         return None;
     }
@@ -823,16 +1060,7 @@ fn fit(centre: Vec3, carried: impl Iterator<Item = (Vec3, Vec3)>) -> Option<(Vec
     let mut rhs = [0.0; 6];
     for (arm, velocity) in &carried {
         let arm = *arm / spread;
-        for column in 0..6 {
-            let mut unit = [DVec3::ZERO; 2];
-            unit[column / 3][column % 3] = 1.0;
-            let y = unit[0] + unit[1].cross(arm);
-            let m = arm.cross(y);
-            for row in 0..3 {
-                normal[row][column] += y[row];
-                normal[row + 3][column] += m[row];
-            }
-        }
+        carry_point(&mut normal, arm);
         let m = arm.cross(*velocity);
         for row in 0..3 {
             rhs[row] += velocity[row];
@@ -844,6 +1072,47 @@ fn fit(centre: Vec3, carried: impl Iterator<Item = (Vec3, Vec3)>) -> Option<(Vec
         DVec3::new(x[0], x[1], x[2]).as_vec3(),
         (DVec3::new(x[3], x[4], x[5]) / spread).as_vec3(),
     ))
+}
+
+/// Whether the rests a split presses, as the pin's reader sees them in f32 ([`carry`]), fix one
+/// rigid motion: they do not lie on one line.
+fn fixes(centre: Vec3, rests: &[Rest], forces: &[Vec3]) -> bool {
+    let arms: Vec<DVec3> = (rests.iter().zip(forces))
+        .filter(|(_, force)| **force != Vec3::ZERO)
+        .map(|(rest, _)| (rest.at - centre).as_dvec3())
+        .collect();
+    let spread = spread(arms.iter());
+    if spread == 0.0 {
+        return false; // No rest pressed, or every one at the centre.
+    }
+    let mut normal = [[0.0; 6]; 6];
+    for arm in &arms {
+        carry_point(&mut normal, *arm / spread);
+    }
+    solve6(normal, [0.0; 6]).is_some()
+}
+
+/// The root mean square of `arms` (m), zero for none: the length [`answer`], [`exists`] and
+/// [`fit`] scale rotations by, so every entry of their systems is per metre.
+fn spread<'a>(arms: impl Iterator<Item = &'a DVec3>) -> f64 {
+    let (count, sum) = arms.fold((0, 0.0), |(n, sum), r| (n + 1, sum + r.length_squared()));
+    (sum / f64::from(count.max(1))).sqrt()
+}
+
+/// Add to `normal` a point's share of the least-squares system of a rigid motion (linear, and
+/// angular scaled by the spread) that carries it, its arm `arm` scaled by the spread: `Jᵀ J`, for
+/// `J ξ = v + ω × arm`. The sum is singular exactly where the points lie on one line.
+fn carry_point(normal: &mut [[f64; 6]; 6], arm: DVec3) {
+    for column in 0..6 {
+        let mut unit = [DVec3::ZERO; 2];
+        unit[column / 3][column % 3] = 1.0;
+        let y = unit[0] + unit[1].cross(arm);
+        let m = arm.cross(y);
+        for row in 0..3 {
+            normal[row][column] += y[row];
+            normal[row + 3][column] += m[row];
+        }
+    }
 }
 
 /// Solve `a x = b` for six unknowns by elimination with partial pivoting, or `None` where `a` is
@@ -926,6 +1195,30 @@ mod tests {
         }
     }
 
+    /// Fixture: a piece of 10 kg, at rest, centred at `centre`, on `rests`, which a stop touches
+    /// at each `(point, direction)` of `stops`.
+    fn piece(centre: Vec3, rests: Vec<Rest>, stops: Vec<(Vec3, Vec3)>) -> Piece {
+        Piece {
+            body: Entity::PLACEHOLDER,
+            motion: HullMotion {
+                centre,
+                linear: Vec3::ZERO,
+                angular: Vec3::ZERO,
+            },
+            height: centre.y,
+            mass: 10.0,
+            inertia: Mat3::IDENTITY,
+            loads: Loads {
+                stops,
+                ..Loads::default()
+            },
+            rests,
+        }
+    }
+
+    /// Fixture: the step and gravity the verdicts run at.
+    const STEP: (f32, Vec3) = (1.0 / 32.0, Vec3::new(0.0, -9.81, 0.0));
+
     /// A PIECE IS HELD WHILE ITS LOAD STANDS INSIDE ITS BASE, AND TIPS PAST IT: the support polygon
     /// the verdict is (module doc). Held, the rests return the whole wrench, pushing only, inside
     /// their cones. Fails if a rest may pull (no open state), or if the verdict reads the load's
@@ -939,22 +1232,24 @@ mod tests {
             let at = Vec3::new(off, 0.5, 0.0);
             let press = Vec3::NEG_Y * 1.0e4;
             let load = (press + Vec3::NEG_Y * 100.0, (at - centre).cross(press));
-            let answer = answer(centre, &rests, load);
-            assert_eq!(answer.is_some(), held, "a press {off} m off centre");
-            if let Some((forces, _)) = answer {
+            let split = split(centre, &rests, load);
+            assert_eq!(split.is_some(), held, "a press {off} m off centre");
+            if let Some(forces) = split {
                 returns(centre, &rests, &forces, load);
             }
         }
     }
 
-    /// TWO OPPOSED RESTS RETURN NOTHING THE LOAD DOES NOT PRESS INTO THEM: no self-stress. A piece
-    /// loose between two upright walls has nothing under it and slides; between walls leaning in
-    /// under it, their normals inside the friction cone about the load, it holds. Fails if a rest
-    /// answers before the load presses it (a pre-stress), which pins any piece in a notch.
+    /// THE SPRING SPLIT PRESSES ONLY WHAT THE LOAD PRESSES, AND THE VERDICT HOLDS WHAT THE CONES
+    /// CAN: between upright walls nothing is under the piece, so the cascade finds no split, while
+    /// a squeeze inside the cones returns its weight and the verdict holds it; between walls
+    /// leaning in under it, the cascade's split does. The chain's ends take their shares from the
+    /// cascade's split wherever it has one ([`carry`]). Fails if a rest answers before the load
+    /// presses it (a pre-stress in the cascade), or if the verdict reads the cascade alone.
     /// Fixture: rests 0.5 m either side of the centre, upright or with normals 26.6° off the
     /// vertical (under friction 0.6's 31°), 100 N of weight.
     #[test]
-    fn opposed_rests_return_nothing_the_load_does_not_press_into_them() {
+    fn the_spring_split_presses_only_what_the_load_does_and_the_cones_hold_a_squeeze() {
         let weight = (Vec3::NEG_Y * 100.0, Vec3::ZERO);
         let walls = |lean: f32| -> Vec<Rest> {
             [-1.0_f32, 1.0]
@@ -970,9 +1265,12 @@ mod tests {
                 })
                 .collect()
         };
-        assert!(answer(Vec3::ZERO, &walls(0.0), weight).is_none());
+        let upright = walls(0.0);
+        assert!(answer(Vec3::ZERO, &upright, weight).is_none());
+        let forces = split(Vec3::ZERO, &upright, weight).expect("a squeeze holds the piece");
+        returns(Vec3::ZERO, &upright, &forces, weight);
         let wedge = walls(2.0);
-        let (forces, _) = answer(Vec3::ZERO, &wedge, weight).expect("a wedged piece holds");
+        let forces = answer(Vec3::ZERO, &wedge, weight).expect("a wedged piece holds");
         returns(Vec3::ZERO, &wedge, &forces, weight);
     }
 
@@ -986,8 +1284,81 @@ mod tests {
         let rests = base(0.5);
         for (side, held) in [(400.0, true), (600.0, false)] {
             let force = Vec3::new(side, -1000.0, 0.0);
-            let answer = answer(centre, &rests, (force, Vec3::ZERO));
-            assert_eq!(answer.is_some(), held, "{side} N sideways");
+            let split = split(centre, &rests, (force, Vec3::ZERO));
+            assert_eq!(split.is_some(), held, "{side} N sideways");
+        }
+    }
+
+    /// A STOP'S PRESS IS RETURNED AT EVERY SIZE, OR THE PIECE IS FREE: a stop pressing down inside
+    /// the cones, its line through the base, pins the piece to its rests; the same press further
+    /// out, its line ending past the base, or a level one, tips or slides it at some size, whatever
+    /// the piece's weight. A press on the base's edge, where a stop on the piece's top face meets
+    /// it, is on it, though the narrow phase's f32 points may put it micrometres out. The stop
+    /// rides a pinned piece as ground (module doc), so a piece its press would move must be free,
+    /// and one whose top it presses must not be. Fails if the verdict ignores a stop, reads its
+    /// press at one size beside the weight, or reads an edge press as past the edge. Fixture: the
+    /// base at friction 0.6, a 10 kg piece centred 0.25 m up, a stop on its top 0.5 m up pressing
+    /// 16.7° off the vertical at 0.2 m and 0.45 m off centre, level, or down on its edge 8 µm out
+    /// and 0.0009° outward (MEASURED: a stop's point on a piece's edge in the ride test).
+    #[test]
+    fn a_stop_press_is_returned_at_every_size_or_the_piece_is_free() {
+        let (dt, gravity) = STEP;
+        let centre = Vec3::new(0.0, 0.25, 0.0);
+        let down = Vec3::new(0.3, -1.0, 0.0).normalize();
+        for (at, along, held) in [
+            (0.2, down, true),
+            (0.45, down, false),
+            (0.0, Vec3::X, false),
+            (0.500008, Vec3::new(1.6e-5, -1.0, 0.0).normalize(), true),
+        ] {
+            let stop = (Vec3::new(at, 0.5, 0.0), along);
+            let pieces = [piece(centre, base(0.6), vec![stop])];
+            let verdict = verdicts(&pieces, &[0], dt, gravity);
+            assert_eq!(
+                verdict[0].is_some(),
+                held,
+                "a stop {at} m off along {along}"
+            );
+        }
+    }
+
+    /// A STOP'S PRESS ON A PIECE GOES DOWN ITS CHAIN: a piece held on a lower one passes its share
+    /// of the press, which the lower piece returns at every size or is free, and the upper with it.
+    /// Fails if the press stops at the piece it touches (a stack stands under a press that tips
+    /// its foot). Fixture: a stop pressing 16.7° off the vertical on an upper piece's top 1 m up,
+    /// 0.2 m off centre; the upper rests 0.5 m up on a lower piece's top 1 m wide, whose base is
+    /// 0.2 m wide (its line ends 0.5 m off centre, past it) or 1.2 m wide (inside).
+    #[test]
+    fn a_stop_press_goes_down_the_chain() {
+        let (dt, gravity) = STEP;
+        let corners = |half: f32, y: f32, on: Support| -> Vec<Rest> {
+            [(-half, -half), (half, -half), (half, half), (-half, half)]
+                .map(|(x, z)| Rest {
+                    on,
+                    ..rest(Vec3::new(x, y, z), Vec3::Y, 0.6)
+                })
+                .to_vec()
+        };
+        let stop = (
+            Vec3::new(0.2, 1.0, 0.0),
+            Vec3::new(0.3, -1.0, 0.0).normalize(),
+        );
+        for (foot, held) in [(0.1, false), (0.6, true)] {
+            let pieces = [
+                piece(
+                    Vec3::new(0.0, 0.75, 0.0),
+                    corners(0.5, 0.5, Support::Piece(1)),
+                    vec![stop],
+                ),
+                piece(
+                    Vec3::new(0.0, 0.25, 0.0),
+                    corners(foot, 0.0, Support::Fixed(None)),
+                    Vec::new(),
+                ),
+            ];
+            let verdict = verdicts(&pieces, &[0, 1], dt, gravity);
+            let both = [verdict[0].is_some(), verdict[1].is_some()];
+            assert_eq!(both, [held, held], "a foot {foot} m half wide");
         }
     }
 

@@ -8,9 +8,9 @@ ATTACK is `pinning-attack-2026-12-11.md`, EXP `track-contact-experiments-2026-12
 
 ## 1. The state
 
-**Free, pinned, released.** A piece is *pinned* in a step when a station's footprint bears on it
-and the test below finds its rests return its loads. Otherwise it is *free*, an ordinary Avian
-body. *Released* is the step a pinned piece is judged free. The verdict is taken anew each step.
+**Free, pinned, released.** A piece is *pinned* in a step when a station's footprint or a stop
+bears on it and the test below finds its rests can return every press on it ("held means held",
+`pinning-direction-2026-12-12.md` §2). Otherwise it is *free*, an ordinary Avian body. *Released* is the step a pinned piece is judged free. The verdict is taken anew each step.
 
 **The test, for one piece.**
 - *Rest points:* every point the narrow phase reports, before reduction, on the piece's pairs with
@@ -19,17 +19,31 @@ body. *Released* is the step a pinned piece is judged free. The verdict is taken
 - *Loads, one wrench over the step:* each bearing station's normal force (the support law,
   evaluated here); the piece's weight; its momentum against its supports, `m(v − v_s)/Δt` and its
   angular twin; the reactions pinned pieces above pass down.
-- *Solve* for the piece's small rigid displacement ξ, six unknowns, against one equal spring at
+- *Presses of unknown size, by their direction:* each point a stop touches the piece at, along the
+  stop's normal; a pinned piece's share of such a press, passed down. The stop has no law (risk
+  3), so only its direction is read.
+- *The split:* the piece's small rigid displacement ξ, six unknowns, against one equal spring at
   each rest point: normal force `k·max(0, press)`, shear `k·slide`. A point whose shear passes
   `μ·normal` slips: its shear is held at `μ·normal` against its slide, and the solve repeats.
   Points only go stick, slip, open. `k` cancels: a `StandIn` (READ BUILD-B).
-- *Pinned* when the solve ends with the wrench returned. *Free* when the points left cannot return
-  it: the system is singular along some motion, or every point resisting that motion slips.
-- *No self-stress:* a reaction exists only where ξ presses a point, so two opposed rests return
-  nothing the load does not press into them. A piece loose in a notch slides; a wedged one holds.
-- *One candidate, not existence.* A piece only another split would hold is judged free (risk 2).
-- *The chain:* top-down from the stations. A support judged free takes its points from the pieces
-  above, which are solved again. Verdicts only fall, so it ends. No mass, size or type is read.
+- *Pinned* when reactions without tension inside the rests' cones return the wrench and each press
+  at a unit of it. Such reactions form a convex cone, so a press returned at one size is returned
+  at any, with the wrench (the direction note's §3, formulation 5). The split finds them where its
+  solve ends regular; where it does not, the cones' own search decides: each cone read as its
+  inscribed pyramid of 8 edges (friction under-read by up to 7.6 %, DERIVED), the simplex method's
+  first phase, a press's line read to within 1 mm (`Resolution`: the narrow phase's f32 points;
+  a stop on a piece's top face meets its edges). The piece moves with the wrench's reactions, so
+  those that press only rests on a line are refused: they fix no motion. *Free* otherwise.
+- *The split presses only what the load presses; the verdict does not.* The split returns nothing
+  the load does not press into a rest, and the chain's ends take their shares from it wherever it
+  has one. The cones' search admits a squeeze no press drives: a piece between upright walls
+  holds, where Coulomb friction may let a wedge slide (the direction note's §3, attack 6).
+- *Passed down, one candidate.* What a pinned piece passes down, of its wrench and of each press,
+  is the reactions its test found, not every set: a support others would hold may be freed (risk
+  2).
+- *The chain:* top-down from the stations and stops. A support judged free takes its points from
+  the pieces above, which are solved again. Verdicts only fall, so it ends. No mass, size or type
+  is read.
 
 **The grip's shear is not a load.** After the verdict the station's shear on a pinned piece is
 capped at what each rest's cone has left, and the hull gets that. So belt shear never frees a
@@ -87,9 +101,10 @@ approved by the owner 2026-12-12).
 1. **A heap of pinned chunks rides like fixed rubble.** It gives where the test fails: a chunk on
    edge, a rest past its cone, a stack whose base slips. Crushing is not modelled. Bounds: the 16
    times heap rose 0.339 to 0.582 m, the fixed heap 0.94 m (MEASURED). The owner's eye decides.
-2. **A trapped piece judged free.** The test is one split. A piece it frees that cannot leave
-   stays under the clamped face: the force is bounded, the time is not. On a 48 Hz rest ρ is 1.1
-   for fir_1's 9.4 kg (READ ATTACK, from the landing plan), and timber cut again raises it.
+2. **A trapped piece judged free.** A piece's own test reads every set of reactions, but what a
+   pinned piece passes down is one. A piece it frees that cannot leave stays under the clamped
+   face: the force is bounded, the time is not. On a 48 Hz rest ρ is 1.1 for fir_1's 9.4 kg (READ
+   ATTACK, from the landing plan), and timber cut again raises it.
 3. **The wedge.** The stop, side plates and belly are rigid rows with no law, and a pinned piece
    under a free one no longer gives way. That is BUILD-B's reading of its own throw: 50.8 and
    59.1 m/s against 8.9 and 7.3 (MEASURED). Not excluded. The remedy, if the heap probe shows it:

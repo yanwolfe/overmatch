@@ -41,6 +41,116 @@ left. Counted beside them: piece-steps free under a footprint, the fast pieces t
 stop, plate or belly, and the pin's stages timed. Cost kill line (DESIGN section 8, proposed):
 the pin's mean past 1.6 ms a step for one tank on the house heap.
 
+## Held means held (2026-12-16)
+
+Subject: the game's track physics on loose building pieces, game state only. The owner's go
+(2026-12-16) builds parts (a) and (b) of `pinning-direction-2026-12-12.md` (its §2 and §4), led by
+arm A, on this lane: main merged first (`442de684d`, main's plank slice 1 `1e1c7822d` included),
+then (a) (`9f660e080`), then (b). Part (c), one press by the support's law, is not built: it lands
+with DESIGN's slice 2 and takes a sentence out of ADR-0041, which goes to the owner first. MEASURED:
+a run here. DERIVED: arithmetic here. READ: a cited file.
+
+**Accepted by the owner, stated before the runs.**
+- Heaps ride stiffer, closer to the fixed heap, so beaching may come more often. The owner judges
+  the ride by driving.
+- The anvil: a held piece does not answer a second tank's strike until every press covers
+  strikers. It is a known gap for the drive-through.
+
+**(a) Still** (`9f660e080`).
+- `pin::commit` writes `LockedAxes` with the rank: all six axes for a piece pinned this step, none
+  for one released. Every loose piece carries the component from spawn (`DebrisPiece` requires
+  it; ADR-0014).
+- **Gone with the lock:** the pinned piece as a solver body. Its rows on fixed matter and on other
+  pinned pieces carry nothing (READ `normal_part.rs:121`), so the equal-rank push-out has no code
+  left to delete. The probe's push-out allowances are deleted: KL1 reads a held piece's travel
+  past its supports with no allowance. DESIGN §1's "pinned pieces are equals" sentence is gone.
+- **Kept, against the brief: the cold restart, at both changes of rank.** A row that carries
+  nothing keeps what it stored, changed only by its softness's decay (READ
+  `ContactNormalPart::solve_impulse` at zero effective mass), and `contact_transfer` reports it as
+  moved at each substep (READ). Without the restart, a pinned piece's rests would keep and report
+  the face's press they took while free.
+- **Not done: `run_face::bound` taking `SideReading::loads`.** `bound` evaluates a station's law on
+  the link at the pair's overlap, and `loads` evaluates it over the patch's area and length (READ
+  `forces.rs`, `support_load`). Taking `loads` makes a free piece's press the support's own. That
+  is (c), and the sentence it takes out of ADR-0041 is "a link takes `k' × link` whatever the width
+  a piece covers". It waits for the owner, with (c).
+- `pin::answer`'s cascade stays the split, not the verdict: see (b).
+
+**(b) Every press.**
+- **Who is judged:** a piece a station or a stop of a read tank bears on, or one a held piece above
+  passes a press.
+- **Its presses:** one wrench (the stations, its weight, its momentum against its supports, and
+  what held pieces above pass down), and each press of unknown size by its direction. Those are
+  the stop's normal at each point the stop touches the piece, and a held piece's share of such a
+  press, passed down.
+- **Held exactly when** reactions without tension, inside its rests' friction cones, return the
+  wrench and each direction at a unit of it. Such reactions form a convex cone (the note's §3,
+  formulation 5).
+- **An existence test.** The spring cascade (`answer`) splits a press where it can. Where it
+  finds no split, the cones' own search (`exists`) decides: each cone is an inscribed pyramid of 8
+  edges, searched by the simplex method's first phase. A press's line is read to within 1 mm
+  (`MARGIN`, a `Resolution`). The piece moves with the wrench's reactions (`carry`), so those that
+  press only rests on a line are refused.
+- **Found by the gates, before any run.** The ride test
+  (`a_driving_tank_rides_onto_loose_pieces_through_its_belt_support`) went red at first.
+  - Braking, the stop met both slabs' top faces. Its points on their edges read 8 µm outside their
+    bases, at 9 m from the origin (MEASURED). Each such point is a press of unknown size, and an
+    exact test let it tip the slab.
+  - So both slabs were freed, and the hull dropped 0.11 m onto its stops (MEASURED).
+  - The test was exact and the f32 points are not. (b) now reads a press's line to within 1 mm: at
+    a 1.5 km map's edge an f32 ulp is 61 µm (DERIVED). Only the wrench's reactions must fix a
+    motion; a press's may lie on the edge. The ride test passes: the hull rises 0.045 m
+    (MEASURED).
+- **The chain's ends** take their shares from the split.
+- **Gaps, stated:**
+  1. The anvil (above).
+  2. Only the stop's press is read: not the side slices', nor the hull's other colliders'.
+  3. The stop's press reaches no chain end: no `Ask` or `Push` comes of it.
+  4. The wedge. The cones' search admits a squeeze no press drives, so a piece between upright
+     walls holds where Coulomb friction might let it slide (the note's §3, the attack on
+     formulation 6).
+  5. What a held piece passes down is one set of reactions, not every set (DESIGN risk 2).
+  6. Of the stop, only its normal is read, not its friction.
+
+**Lines, written before any run.** Fixture 3 is `heap_probe`'s six runs; fixtures 1 and 2 run
+from three nudged starts each. Each is read against the note's §4 lines and arm A's table.
+- **Refuted if** verdicts flip by the hundred (100 or more) in a run with the hull under 0.05 m/s,
+  or a pivot seed is awake at 15 s. If either line fires, I stop and report what the gate print
+  shows. I do not patch.
+- **Absurd:** a piece released within three steps moving past 7.07 m/s; a rise past 0.94 m.
+- **(b)'s own line.** (b) missed its purpose if any pivot run still frees half or more of arm A's
+  piece-steps under a station with the hull under 0.05 m/s: 169, 68 and 54 (DERIVED: half of 338,
+  136 and 108).
+  - *Reason:* 615 of arm A's 665 frees at rest failed `answer`. That is the one candidate (b)
+    replaces with existence, which holds every load the cascade holds. If (b) cannot halve the
+    frees, most were not the cascade's misses, and its premise is wrong.
+  - The stop's press, read now, can free a piece the cascade held. The frees are counted by gate
+    (`fit`, the wrench, a stop's press, a passed press), and the line reads their total.
+- **Predicted for (a)** (the note's §4), with arm A's reading in brackets:
+  - *Fixture 1, single pieces:* held from touch to the end, 224 steps; the creep and the
+    first-step sink read zero; parks 0.621 to 0.623 mm over rest (arm A: all three yes).
+  - *The stack:* all three held from touch, 286 steps; the pose moves by tenths of a millimetre
+    (arm A: yes, 0.29 to 0.30 mm lower).
+  - *Fixture 2, the chunk on end:* topples with no verdict and is held from its first bearing
+    until the run leaves, two changes; the kick the step after the pin, 369 to 449 N·s, stays
+    (arm A: yes).
+  - *Fixture 3, the heap:* no verdict change while the hull and held pieces are still; all three
+    pivot seeds sleep; the rise above 0.19 to 0.26 m and under 0.94 m; KL5 fires while driving as
+    a ledge does, 2,129 to 2,761 N·s; KL1 reads zero (arm A: 25 to 106 changes at rest; all
+    sleep; 0.170 to 0.233 m; up to 27,297 N·s; 9 steps over 1 mm).
+- **Predicted for (b):**
+  - *Pivot-2's cycle goes.* There, a station's press ended while the stop carried the hull, and
+    the chain hanging on that piece left. The stop's press is now read, so a piece the stop rests
+    on is judged by it.
+  - *The stack may change.* The stop carries the hull on the board's end (11.7 kN·s a step,
+    MEASURED, owner go). If the stop's line of press passes outside the board's rests (a brick and
+    the ground), a press of any size tips the board, and (b) frees it at the stop's gate.
+  - *Fixture 1's single pieces and fixture 2 do not change:* their verdicts were the cascade's,
+    and no stop is known to touch them.
+- **Cost** (the note's §4, DERIVED there): (b) under 47 µs a step; every press, at most one more
+  solve a judged piece, 1.0 ms at worst; the larger item is sleep. I time the pin's stage per run
+  and per judged piece-step, and read whether every heap sleeps.
+
 ## Arm A (2026-12-12)
 
 Subject: the game's track physics on loose building pieces, game state only. The direction note
