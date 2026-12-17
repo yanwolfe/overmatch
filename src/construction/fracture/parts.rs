@@ -1071,7 +1071,8 @@ impl Gravity {
                 recorder.as_ref(),
                 crate::cost::stages::Detail::Preload,
             );
-            let solved = sets.par_splat_map(ComputeTaskPool::get(), None, |_, sets| {
+            // The hosted pricing's arm `a`: one task per set.
+            let solved = sets.par_chunk_map(ComputeTaskPool::get(), 1, |_, sets| {
                 sets.iter()
                     .map(|chunks| {
                         let mut solved = SetPreload::default();
@@ -1555,9 +1556,10 @@ impl Assessment {
             recorder.as_ref(),
             crate::cost::stages::Detail::Landing,
         );
-        let holds = sets.par_splat_map(
+        // The hosted pricing's arm `a`: one task per set.
+        let holds = sets.par_chunk_map(
             ComputeTaskPool::get_or_init(TaskPool::default),
-            None,
+            1,
             |_, sets| {
                 sets.iter()
                     .map(|chunks| {
@@ -1645,28 +1647,34 @@ impl Assessment {
                 recorder.as_ref(),
                 crate::cost::stages::Detail::Holes,
             );
-            let holds = open.par_chunk_map(pool, 1, |_, set| {
-                let (chunks, loads) = &asked[set[0]];
-                let (built, assembled);
-                let (kernel, ops) = match designs.current(structure, field, chunks) {
-                    Some(design) => {
-                        assembled = Assembled::default();
-                        (design, 0)
-                    }
-                    None => {
-                        (built, assembled) = record_factors(recorder.as_ref(), || {
-                            Kernel::of(structure, field, chunks, cache)
-                        });
-                        (&built, built.factor.ops)
-                    }
-                };
-                let hold = record_factors(recorder.as_ref(), || kernel.hold(structure, loads));
-                (ops, hold, assembled)
+            // The hosted pricing's arm `a`: one batch per worker.
+            let holds = open.par_splat_map(pool, None, |_, sets| {
+                (sets.iter())
+                    .map(|&set| {
+                        let (chunks, loads) = &asked[set];
+                        let (built, assembled);
+                        let (kernel, ops) = match designs.current(structure, field, chunks) {
+                            Some(design) => {
+                                assembled = Assembled::default();
+                                (design, 0)
+                            }
+                            None => {
+                                (built, assembled) = record_factors(recorder.as_ref(), || {
+                                    Kernel::of(structure, field, chunks, cache)
+                                });
+                                (&built, built.factor.ops)
+                            }
+                        };
+                        let hold =
+                            record_factors(recorder.as_ref(), || kernel.hold(structure, loads));
+                        (ops, hold, assembled)
+                    })
+                    .collect::<Vec<_>>()
             });
             drop(holes_bracket);
             let mut still = Vec::new();
             let mut assembled = Vec::new();
-            for (&set, (ops, hold, kernel)) in open.iter().zip(holds) {
+            for (&set, (ops, hold, kernel)) in open.iter().zip(holds.into_iter().flatten()) {
                 assembled.push(kernel);
                 self.work += ops + hold.work;
                 if hold.failures.is_empty() {

@@ -71,9 +71,10 @@ impl Designs {
         // The hosted pricing instrument: one line per design, its sets and wall time.
         let started = std::time::Instant::now();
         let sets = Kernel::sets(structure, pristine);
-        let batches = sets.par_splat_map(
+        // The hosted pricing's arm `a`: one task per set.
+        let batches = sets.par_chunk_map(
             ComputeTaskPool::get_or_init(TaskPool::default),
-            None,
+            1,
             |_, sets| {
                 (sets.iter())
                     .map(|chunks| Kernel::of(structure, pristine, chunks, &cold).0)

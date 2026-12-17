@@ -446,38 +446,24 @@ impl Reach<'_, '_> {
         union(swept)
     }
 
-    /// `test` for each of `bodies` with a contactable collider, on the compute pool, given its
-    /// swept boxes and their union: it adds what they reach to its worker's set and says whether
-    /// they reached anything. Each worker keeps its own set and box buffer; the union of the sets
-    /// and the summed tally are the same for any split.
+    /// `test` for each of `bodies` with a contactable collider, serially (the hosted pricing's
+    /// arm `a`), given its swept boxes and their union: it adds what they reach to the set and says
+    /// whether they reached anything.
     fn each<T: Ord + Send + 'static>(
         &self,
         bodies: &[Entity],
         test: impl Fn(&[Solid], ColliderAabb, &mut BTreeSet<T>, &mut Tally) -> bool + Sync,
     ) -> (BTreeSet<T>, Tally) {
-        use bevy::tasks::{ComputeTaskPool, ParallelSlice};
-        let mut out = (BTreeSet::new(), Tally::default());
-        if bodies.is_empty() {
-            return out;
-        }
-        let parts = bodies.par_splat_map(ComputeTaskPool::get(), None, |_, chunk| {
-            let (mut reached, mut tally, mut swept) =
-                (BTreeSet::new(), Tally::default(), Vec::new());
-            for &body in chunk {
-                tally.movers += 1;
-                if let Some(union) = self.swept(body, &mut swept)
-                    && test(&swept, union, &mut reached, &mut tally)
-                {
-                    tally.finds += 1;
-                }
+        let (mut reached, mut tally, mut swept) = (BTreeSet::new(), Tally::default(), Vec::new());
+        for &body in bodies {
+            tally.movers += 1;
+            if let Some(union) = self.swept(body, &mut swept)
+                && test(&swept, union, &mut reached, &mut tally)
+            {
+                tally.finds += 1;
             }
-            (reached, tally)
-        });
-        for (mut reached, tally) in parts {
-            out.0.append(&mut reached);
-            out.1.absorb(tally);
         }
-        out
+        (reached, tally)
     }
 
     /// The frozen pieces passing `keep` with a solid collider that a solid collider of one of
@@ -671,10 +657,12 @@ fn freeze(p: Freeze, mut commands: Commands) {
             .expect("a sleeping body's island exists");
         !woken.contains(&id) && island.body_count() as usize == asleep.len()
     });
-    let support = |island: &mut Gathered| {
+    // The hosted pricing's arm `a`: reach before support. Each candidate's solid bounds are
+    // gathered first, in their own dispatch; support is evaluated only for the islands the reach
+    // leaves.
+    let bounds = |island: &mut Gathered| {
         let pieces = &mut island.pieces;
         pieces.sort_unstable();
-        let (mut own, mut touched) = (Vec::new(), Vec::new());
         for &piece in pieces.iter() {
             let (_, _, colliders, ..) = sleeping.get(piece).expect("a sleeping island's piece");
             let (_, body_margin) = links.get(piece).expect("a sleeping island's piece");
@@ -698,6 +686,15 @@ fn freeze(p: Freeze, mut commands: Commands) {
                 if let Some(solid) = reach.solid(collider) {
                     island.solids.push(solid);
                 }
+            }
+        }
+    };
+    let support = |island: &Gathered| {
+        let pieces = &island.pieces;
+        let (mut own, mut touched) = (Vec::new(), Vec::new());
+        for &piece in pieces.iter() {
+            let (_, _, colliders, ..) = sleeping.get(piece).expect("a sleeping island's piece");
+            for collider in colliders.iter() {
                 own.push(collider);
                 for pair in graph.contact_pairs_with(collider) {
                     if !pair.is_touching() || !pair.generates_constraints() {
@@ -734,17 +731,12 @@ fn freeze(p: Freeze, mut commands: Commands) {
             )
         })
         .collect();
-    let supports = if candidates.is_empty() {
-        Vec::new()
-    } else {
-        use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
+    use bevy::tasks::{ComputeTaskPool, ParallelSlice, ParallelSliceMut};
+    if !candidates.is_empty() {
         candidates.par_splat_map_mut(ComputeTaskPool::get(), None, |_, chunk| {
-            chunk
-                .iter_mut()
-                .map(|(_, island)| support(island))
-                .collect::<Vec<_>>()
-        })
-    };
+            chunk.iter_mut().for_each(|(_, island)| bounds(island));
+        });
+    }
     // An island with no solid collider is in no mover's reach.
     let reachable: Vec<_> = candidates
         .iter()
@@ -761,12 +753,21 @@ fn freeze(p: Freeze, mut commands: Commands) {
         let _reach = Stages::detail(stages.as_deref(), Detail::FreezeReach);
         reach.islands(&movers, reachable)
     };
+    // A reached island would thaw at the next step.
+    candidates.retain(|(id, _)| !reached.contains(id));
+    let supports = if candidates.is_empty() {
+        Vec::new()
+    } else {
+        candidates.par_splat_map(ComputeTaskPool::get(), None, |_, chunk| {
+            chunk
+                .iter()
+                .map(|(_, island)| support(island))
+                .collect::<Vec<_>>()
+        })
+    };
     let mut froze = 0;
     let mut switches = Vec::new();
-    for ((id, island), support) in candidates.into_iter().zip(supports.into_iter().flatten()) {
-        if reached.contains(&id) {
-            continue; // A reached island would thaw at the next step.
-        }
+    for ((_, island), support) in candidates.into_iter().zip(supports.into_iter().flatten()) {
         let pieces = island.pieces;
         if froze > 0 && froze + pieces.len() > FREEZE_PIECE_BUDGET {
             break;
