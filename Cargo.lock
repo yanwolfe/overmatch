@@ -6557,6 +6557,7 @@ dependencies = [
 name = "overmatch-tools"
 version = "0.1.0"
 dependencies = [
+ "bevy_tasks",
  "glam",
  "overmatch",
  "ron",

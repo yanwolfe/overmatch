@@ -487,8 +487,10 @@ impl TryFrom<AimInput> for Aim {
 }
 
 impl Wall {
-    fn validate_targets(&self) -> Result<(), String> {
-        let map = std::cell::LazyCell::new(|| crate::map::load(&crate::assets::asset_root()));
+    /// Each aimed instance names exactly one construction placed by `map` or the preview. The wall
+    /// cue checks it at boot ([`super::wall`]) against its app's map, never while the plan parses:
+    /// a root reads its plan before its plugins build the compute pool the map's load gate needs.
+    pub(super) fn validate_targets(&self, map: &crate::map::MapManifest) -> Result<(), String> {
         for name in self
             .shots
             .iter()
@@ -806,7 +808,6 @@ impl CapturePlan {
             }
         }
         if let Some(wall) = &self.wall {
-            wall.validate_targets()?;
             if wall.shots.is_empty() {
                 return Err("wall.shots: no shot".into());
             }
@@ -909,11 +910,14 @@ mod tests {
     fn wall_aim_targets_are_admitted_before_cues_run() {
         let registry = crate::guns::GunRegistry::shipped();
         let (_, key, _) = registry.fired_rounds().next().unwrap();
-        // Fixture: a target absent from both the selected map and the preview.
+        // Fixture: a target absent from both the fixture map and the preview.
         let text = format!(
             r#"(wall: (shots: [Round(round: {key:?}, at: 0.0, aim: (instance: "missing capture construction", at: (0.0, 0.0, 0.0), toward: (1.0, 0.0, 0.0)))]))"#
         );
-        let error = CapturePlan::parse(&text).unwrap_err().to_string();
+        let wall = CapturePlan::parse(&text).unwrap().wall.unwrap();
+        let error = wall
+            .validate_targets(&crate::map::tests::construction_fixture_manifest())
+            .unwrap_err();
         for required in [
             "wall.shots.aim.instance",
             "missing capture construction",
@@ -1425,15 +1429,18 @@ mod tests {
         assert!(plan.frames.is_some() && plan.wall.is_some());
     }
 
-    /// The wood preview the owner judges is an admitted plan: every shot aimed by data, every
-    /// preview asset a shipped construction the map's load gate admits, and a camera of two
-    /// distinct points. An aim reverted to the wall's own choice, or a stray asset, fails here.
+    /// The wood preview the owner judges is an admitted plan: every shot aimed by data at one
+    /// construction the shipped map or the preview places, every preview asset a shipped
+    /// construction the map's load gate admits, and a camera of two distinct points. An aim
+    /// reverted to the wall's own choice, or a stray asset, fails here.
     #[test]
     fn the_wood_preview_plan_aims_every_shot_at_admitted_constructions() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/capture/wood-preview.ron");
         let plan = CapturePlan::load(&path).unwrap_or_else(|error| panic!("{error}"));
         let wall = plan.wall.expect("the preview is a wall cue");
         assert!(wall.shots.iter().all(|shot| shot.aim.is_some()));
+        wall.validate_targets(&crate::map::tests::shipped_manifest())
+            .unwrap_or_else(|error| panic!("{error}"));
         let preview = wall.preview.expect("the preview places constructions");
         let assets: Vec<&str> = preview.place.iter().map(|p| p.asset.as_str()).collect();
         let library = crate::construction::ConstructionLibrary::load(

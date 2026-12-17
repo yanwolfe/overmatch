@@ -1550,13 +1550,8 @@ fn shielding_cube() -> Arc<ConstructionKind> {
         }],
     };
     Arc::new(
-        ConstructionKind::resolve(
-            &asset.id,
-            &ron::ser::to_string(&asset).unwrap(),
-            registry,
-            Attachments::shipped_static(),
-        )
-        .unwrap(),
+        crate::construction::tests::resolved(&asset.id, &ron::ser::to_string(&asset).unwrap())
+            .unwrap(),
     )
 }
 

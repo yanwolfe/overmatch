@@ -300,10 +300,12 @@ fn the_house<'a>(constructions: &'a Houses) -> Option<(&'a Transform, &'a Breaka
 }
 
 /// The wall, resolved at boot: the map's constructions spawn at `Startup`, from data, so a plan whose
-/// `wall` cue finds no breakable house with a pier fails the run before any frame.
+/// `wall` cue finds no breakable house with a pier, or aims at no one construction, fails the run
+/// before any frame.
 fn check_wall_target(
     constructions: Houses,
     targets: Query<(Entity, &MapInstance), With<Breakage>>,
+    map: Res<crate::map::MapManifest>,
     mut cue: ResMut<Cue>,
 ) {
     assert!(
@@ -314,6 +316,8 @@ fn check_wall_target(
     let wall = super::plan()
         .and_then(|plan| plan.wall.as_ref())
         .expect("the wall plugin requires a wall plan");
+    wall.validate_targets(&map)
+        .unwrap_or_else(|error| super::plan::refuse(PlanError::Field(error)));
     cue.shots = wall.shots.iter().map(|shot| {
         let aim = shot.aim.as_ref().map(|aim| {
             let target = aim.instance.as_ref().map(|name| {

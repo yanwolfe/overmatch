@@ -1594,6 +1594,7 @@ fn one_factorization_parts_every_independent_mechanism() {
 }
 
 fn shipped(id: &str) -> crate::construction::ConstructionLibrary {
+    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     crate::construction::ConstructionLibrary::load(&root, [id])
 }
@@ -1939,8 +1940,7 @@ fn a_fixture_press_on_the_house_comes_to_rest_with_a_finite_field() {
 /// Invariant: each design's parts partition its chunks, and each free part carries six unknowns.
 #[test]
 fn the_shipped_map_census_at_spawn() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let manifest = crate::map::load(&root);
+    let manifest = crate::map::tests::shipped_manifest();
     let mut placed = BTreeMap::<&str, usize>::new();
     for instance in &manifest.instances {
         if let crate::map::Prototype::Construction { asset } =
@@ -2228,6 +2228,7 @@ fn free_chain(inner: Bond) -> (Structure, f32) {
 /// this to lie where the force runs.
 #[test]
 fn a_landing_force_reaches_the_part_it_does_not_touch() {
+    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let pull = 4e6_f32;
     let breaks = |margin: f32| {
         let area = free_chain(Bond::Resting).1;
@@ -2250,6 +2251,7 @@ fn a_landing_force_reaches_the_part_it_does_not_touch() {
 /// however overloaded. The energy conservation of the crumble law relies on the split.
 #[test]
 fn a_landing_with_no_energy_parts_a_rest_and_cracks_no_bond() {
+    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let (side, area) = (0.4_f32, 0.04_f32);
     let at = |x: f32| Vec3::new(x, 0.0, 0.0);
     let bond = Bond::Bonded(seam(1.0, 1e12));

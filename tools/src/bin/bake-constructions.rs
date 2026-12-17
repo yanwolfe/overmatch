@@ -7,6 +7,8 @@
 use overmatch_tools::construction;
 
 fn main() -> std::process::ExitCode {
+    // The load gate solves each construction's sets on the compute pool.
+    bevy_tasks::ComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

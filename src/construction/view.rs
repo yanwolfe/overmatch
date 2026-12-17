@@ -1766,13 +1766,9 @@ mod tests {
                 bond: schema::Bond::Seam,
             });
         }
-        let kind = crate::construction::ConstructionKind::resolve(
-            &asset.id,
-            &ron::ser::to_string(&asset).unwrap(),
-            crate::substances::SubstanceRegistry::shipped_static(),
-            crate::construction::attachments::Attachments::shipped_static(),
-        )
-        .unwrap();
+        let kind =
+            crate::construction::tests::resolved(&asset.id, &ron::ser::to_string(&asset).unwrap())
+                .unwrap();
         let triangles = triangles(&mesh(&kind));
         let centre = (opening_low + opening_high) / 2.0;
         let across = |x, y| {
@@ -2844,6 +2840,7 @@ mod tests {
     /// view that skins every face draws bark on a cut; one that skins none loses the bark.
     #[test]
     fn bark_is_the_original_exterior_and_every_cut_is_wood() {
+        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         let library = crate::construction::ConstructionLibrary::load(
             &crate::map::tests::shipped_assets(),
             ["fir_1"],

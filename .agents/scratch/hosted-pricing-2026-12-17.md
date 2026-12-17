@@ -169,7 +169,9 @@ The sets those runs solved began as the shipped constructions' sets at rest (DER
 `Kernel::sets` of each pristine state): the hall's 458 chunks in 77 sets, 71 lone chunks and six of
 57 to 67; the house's 100 in 32, 28 lone and four of 13 to 20.
 
-**Decisions** (the rule above, unchanged):
+**Decisions**, by the rule above with one departure: the landing and `Designs::of` tied, which
+the rule leaves on their shipped worker-sized split, and moved to one task a set after review, so
+every per-set solve takes one dispatch form.
 
 - **destruction-38:** reach before support wins on all three trajectories, by 25 to 59 µs a tick
   against a spread of at most 8.5. It stays as the one order; the row is deleted.
@@ -177,11 +179,12 @@ The sets those runs solved began as the shipped constructions' sets at rest (DER
   `Resolution`: serial wins to 64, ties to 128) and splits over the compute pool above, where the
   split wins. The index build stays: 0.06 % of the tick at most. The row is deleted.
 - **#444:** the preload goes to one task a set (wins on all three). The landing, the holes and
-  `Designs::of` tied, so every per-set solve takes that one form, its price stated once on
-  `Kernel::sets`. The settle on the largest shipped set: the 742-chunk set's design factors in 18.3
-  to 19.0 ms on the host over the nine loads (`Designs::of`'s one-set call, one task on one core),
-  against 20.7 ms on the development machine; it sits at the 18.75 ms mean-tick bar. No kernel path
-  in play took longer than 2.9 ms in one tick (the preload's largest; holes 2.1 ms).
+  `Designs::of` tied; the holes shipped as one task a set already, and the landing and
+  `Designs::of` take it by the departure above. Its price is stated once, on `Kernel::sets`. The
+  settle on the largest shipped set: the 742-chunk set's design factors in 18.3 to 19.0 ms on the
+  host over the nine loads (`Designs::of`'s one-set call, one task on one core), against 20.7 ms
+  on the development machine; it sits at the 18.75 ms mean-tick bar. No kernel path in play took
+  longer than 2.9 ms in one tick (the preload's largest; holes 2.1 ms).
 - **The pin (#354):** 0.20 to 0.60 ms a tick with two tanks working rubble, 2.35 to 4.09 % of the
   mean tick; p99 0.49 to 1.84 ms, max 0.83 to 3.41 ms. Per tank it is 0.10 to 0.30 ms a tick
   (DERIVED: two tanks). The heaviest trajectory (t2, 14.7 ms mean tick) carries the largest share.

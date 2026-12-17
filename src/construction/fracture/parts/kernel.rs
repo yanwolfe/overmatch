@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::math::{DMat3, DVec3};
-use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
 use super::super::bondsolve::{Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge};
 use super::super::{ContactCause, Failure, Side, State, Structure};
@@ -68,11 +68,10 @@ impl Designs {
     /// ([`Kernel::sets`]), and collected in set order. No stiffness cache outlives them.
     pub(super) fn of(structure: &Structure, pristine: &State) -> Self {
         let cold = StiffnessCache::default();
-        // The bake's load gate (`construction::admit`) reaches this with no app, so no pool yet.
-        let pool = ComputeTaskPool::get_or_init(TaskPool::default);
-        let designs = Kernel::sets(structure, pristine).par_chunk_map(pool, 1, |_, set| {
-            Kernel::of(structure, pristine, &set[0], &cold).0
-        });
+        let designs =
+            Kernel::sets(structure, pristine).par_chunk_map(ComputeTaskPool::get(), 1, |_, set| {
+                Kernel::of(structure, pristine, &set[0], &cold).0
+            });
         Self(std::sync::Arc::new(designs))
     }
 
@@ -106,11 +105,13 @@ impl Kernel {
     /// landing").
     ///
     /// Every per-set solve (the preload, the landing, the holes, the designs) dispatches one task
-    /// a set. Over the shipped hall (77 sets at rest: 71 lone chunks and six of 57 to 67) and house
-    /// (32: 28 lone and four of 13 to 20), DERIVED locally from the shipped constructions,
-    /// worker-sized batches made the preload 88 to 149 µs a run (14 to 26 %) slower on the hosted
-    /// two-core server, DERIVED from MEASURED per-tick brackets, and tied at the landing, the
-    /// holes and the designs, MEASURED (`.agents/scratch/hosted-pricing-2026-12-17.md`).
+    /// a set. On the hosted two-core server (`.agents/scratch/hosted-pricing-2026-12-17.md`),
+    /// worker-sized batches took the preload 88 to 149 µs a run longer, 17 to 34 % over one task a
+    /// set (DERIVED from MEASURED per-tick brackets), on sets that began as the shipped hall's and
+    /// house's at rest (DERIVED locally: the hall's 77, 71 lone chunks and six of 57 to 67; the
+    /// house's 32, 28 lone and four of 13 to 20). The landing and the holes tied, MEASURED, and so
+    /// did the designs at every load: 264 calls a drive, the costliest one set of 741 or 742
+    /// chunks, in neither building.
     pub(crate) fn sets(structure: &Structure, state: &State) -> Vec<Vec<usize>> {
         let count = structure.chunks.len();
         let unburied = |c: usize| !structure.buried(c);

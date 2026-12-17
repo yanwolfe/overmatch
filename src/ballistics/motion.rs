@@ -1049,7 +1049,7 @@ mod tests {
         use crate::state::SimPhase;
         use bevy::ecs::schedule::{NodeId, SystemSet};
         let mut app = App::new();
-        app.add_plugins(super::super::sim_plugin);
+        app.add_plugins((TaskPoolPlugin::default(), super::super::sim_plugin));
         let schedules = app.world().resource::<Schedules>();
         let graph = schedules.get(FixedPostUpdate).unwrap().graph();
         let sets = [
