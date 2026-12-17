@@ -99,3 +99,89 @@ Every command under `env -u CLOUDFLARE_GLOBAL_KEY -u CLOUDFLARE_API_KEY -u CLOUD
 profile `overmatch`, one harness command at a time inside the five vCPUs, output masked by sed
 before reading. Teardown after the last run and after any failure. Harness output goes to the bay's
 `tmp/`.
+
+## Results (2026-12-17, game state only)
+
+**Runs.** Builds: `m` (e42b56aed) on c7i.xlarge after two c7a.xlarge attempts found no capacity,
+`a` (6b3386f99) on c7a.xlarge. One session of nine drives on a c7a.large server and a c7a.large
+client machine (AMD EPYC 9R14, two CPUs each): **all nine VALID**, and the three arms of each
+trajectory stepped the same world on every one of their 19 200 common ticks. The commands are in
+`hosted-pricing-2026-12-17/run.sh`, the reader's whole output in `readings.txt`.
+
+Two departures from the plan, both outside what a drive measures. c7a.large had no capacity in the
+harness's zone (the first that offers the types) nor the second, so the session ran in the third
+through `harness_zone.py`, which moves the zone and nothing else. This machine's egress address
+changed several times; one attempt lost an upload to it, so the wrapper retries a failed copy or
+SSH connect and copies `m`'s archive to `m2` on the machines instead of uploading it twice, and
+`ipwatch.py` reopened SSH to the new address. Both are harness gaps (`scripts/aws/harness.py` takes
+no zone, and one changed operator address ends a session), not fixed here.
+
+Every attempt, failed or not, ended in the harness's teardown with the region-wide proof
+`instances 0, volumes 0, network interfaces 0, security groups 0, key pairs 0, live instances, any
+tag 0, volumes, any tag 0`, and the closing `harness.py teardown` proved the same.
+
+**Per drive, MEASURED** (tick in ms; the pin in µs a tick and its share of the mean tick):
+
+| trajectory | arm | tick mean | p99 | max | over 31.25 ms | pin mean | share | pin p99 | pin max |
+|---|---|---|---|---|---|---|---|---|---|
+| t0 | m | 8.67 | 14.39 | 37.71 | 1 | 209 | 2.41 % | 513 | 1549 |
+| t0 | a | 8.67 | 14.51 | 38.59 | 1 | 207 | 2.39 % | 511 | 1433 |
+| t0 | m2 | 8.61 | 14.34 | 37.98 | 1 | 202 | 2.35 % | 493 | 827 |
+| t1 | m | 10.52 | 16.48 | 19.66 | 0 | 270 | 2.57 % | 593 | 1128 |
+| t1 | a | 10.37 | 16.21 | 20.41 | 0 | 263 | 2.54 % | 577 | 900 |
+| t1 | m2 | 10.38 | 16.25 | 18.63 | 0 | 262 | 2.53 % | 575 | 1085 |
+| t2 | m | 14.65 | 20.74 | 25.49 | 0 | 589 | 4.02 % | 1822 | 2714 |
+| t2 | a | 14.61 | 20.54 | 26.14 | 0 | 591 | 4.05 % | 1814 | 3413 |
+| t2 | m2 | 14.70 | 20.85 | 26.33 | 0 | 601 | 4.09 % | 1839 | 2775 |
+
+No tick in the nine drives ran longer than two ticks (62.5 ms; the longest was 38.6 ms), and none
+fell more than two ticks behind its schedule (largest lag 0.0 s).
+
+**Effects, MEASURED**, `a − (m + m2) / 2` per trajectory t0 / t1 / t2 against the spread
+`|m − m2|`, µs a tick unless named:
+
+| metric | effect | spread | verdict |
+|---|---|---|---|
+| freeze less its reach (the order) | −25.4 / −59.1 / −40.5 | 5.0 / 8.5 / 1.2 | reach first wins |
+| freeze, whole | −18.0 / −46.5 / −20.2 | 5.4 / 8.9 / 1.6 | a wins |
+| freeze's reach less the index (serial) | +7.3 / +12.7 / +20.7 | 0.1 / 0.3 / 0.2 | serial loses overall |
+| thaw's reach (serial) | +3.5 / +4.0 / +10.9 | 1.9 / 3.9 / 2.3 | tie |
+| index build | +0.1 / −0.2 / −0.4 | 0.3 / 0.1 / 0.2 | tie (same work) |
+| preload (one task a set) | −0.90 / −0.66 / −1.46 | 0.10 / 0.02 / 0.07 | one task a set wins |
+| landing (one task a set) | +0.01 / −0.02 / −0.06 | 0.01 / 0.03 / 0.02 | tie |
+| holes (worker batches) | +0.03 / +0.02 / −0.01 | 0.02 / 0.02 / 0.04 | tie |
+| `Designs::of` (one task a set), ms a load | −6.6 / −5.8 / −1.8 | 7.8 / 1.1 / 1.2 | tie |
+| tick | +27 / −79 / −60 | 64 / 142 / 41 | tie |
+
+The reach by input size (bodies of one call; serial against the split, µs a call): serial faster
+by 1.1 to 5.0 in every bin up to 64 bodies on every trajectory with ticks there; a tie from 65 to
+128 (the freeze's sign favours the split on all three, by 0.35 to 4.8, the least under the largest
+spread, 0.4); the
+split faster above 128, by 12 to 26 for the freeze and 2 to 14 for the thaw (its 257 to 512 bin
+ties on t0). E3's calls are mostly above 128 bodies (a mean of 130 to 284 movers a freeze call),
+which is why a serial reach loses overall. The index build costs 0.28 to 0.33 µs a leaf, 4.8 to
+8.2 µs a tick over 15 to 28 candidate islands.
+
+Per kernel run (DERIVED from the same rows over the ticks each path ran): the preload's
+127 to 189 runs a drive took 529 to 773 µs a run split worker-sized and 400 to 620 µs one task a
+set, 88 to 149 µs (14 to 26 %) less; the holes' 110 to 171 runs, 172 to 198 µs a run either way.
+
+**Decisions** (the rule above, unchanged):
+
+- **destruction-38:** reach before support wins on all three trajectories, by 25 to 59 µs a tick
+  against a spread of at most 8.5. It stays as the one order; the row is deleted.
+- **destruction-36:** the reach stays serial up to 128 bodies (`REACH_SERIAL_BODIES`, a
+  `Resolution`: serial wins to 64, ties to 128) and splits over the compute pool above, where the
+  split wins. The index build stays: 0.06 % of the tick at most. The row is deleted.
+- **#444:** the preload goes to one task a set (wins on all three). The landing and
+  `Designs::of` keep worker-sized batches, the holes one task a set: each tied, and its citation
+  says so. The settle on the largest shipped set: the 742-chunk set's design factors in 18.3 to
+  19.0 ms on the host over the nine loads (`Designs::of`'s one-set call, one task on one core),
+  against 20.7 ms on the development machine; it sits at the 18.75 ms mean-tick bar. No kernel path
+  in play took longer than 2.9 ms in one tick (the preload's largest; holes 2.1 ms).
+- **The pin (#354):** 0.20 to 0.60 ms a tick with two tanks working rubble, 2.35 to 4.09 % of the
+  mean tick; p99 0.49 to 1.84 ms, max 0.83 to 3.41 ms. Per tank it is 0.10 to 0.30 ms a tick
+  (DERIVED: two tanks). The heaviest trajectory (t2, 14.7 ms mean tick) carries the largest share.
+
+The kept code was not run as one arm: its order and its reach split were priced apart, by the
+freeze less its reach and by input size. Limits stated in advance stand: one host pair, two tanks.

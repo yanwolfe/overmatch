@@ -107,6 +107,7 @@ def main(session: Path) -> None:
     trajectories = sorted(p for p in session.iterdir() if p.is_dir())
     per: dict[str, dict[str, dict]] = {}
     bins36: dict[str, dict[str, dict]] = {}
+    load: dict[str, dict[str, list[dict]]] = {}
     for t in trajectories:
         drives = {arm: rows_of(t / f"{arm}-1") for arm in ARMS}
         n = min(len(rows) for _, rows in drives.values())
@@ -117,6 +118,7 @@ def main(session: Path) -> None:
               + "; valid " + ", ".join(f"{arm} {drives[arm][0]['valid']}" for arm in ARMS))
         per[t.name] = {}
         bins36[t.name] = {}
+        load[t.name] = {}
         for arm in ARMS:
             rows = cut[arm]
             ms = [metrics(r) for r in rows]
@@ -152,8 +154,11 @@ def main(session: Path) -> None:
             }
             found = designs(t / f"{arm}-1")
             if found:
-                print(f"     Designs::of: " + "; ".join(f"{d['sets']} sets / {d['chunks']} chunks (largest "
-                                                       f"{d['largest']}) {d['us'] / 1e3:.2f} ms" for d in found))
+                load[t.name][arm] = found
+                big = max(found, key=lambda d: d["us"])
+                print(f"     Designs::of at load: {len(found)} calls, {sum(d['us'] for d in found) / 1e3:.1f} ms in all; "
+                      f"the costliest {big['us'] / 1e3:.2f} ms ({big['sets']} sets, {big['chunks']} chunks, "
+                      f"largest {big['largest']})")
     print("\n== effects, a - (m + m2) / 2 per trajectory, against the spread |m - m2|; WINS = the alternative")
     names = list(next(iter(per.values()))["m"].keys())
     for k in names:
@@ -165,6 +170,14 @@ def main(session: Path) -> None:
         print(f"  {k:20} {verdict(effects, spreads):5} effect " + " / ".join(f"{e:+9.2f}" for e in effects)
               + "  spread " + " / ".join(f"{s:8.2f}" for s in spreads)
               + "  base " + " / ".join(f"{b:9.2f}" for b in base) + " us")
+    if all(len(load[t]) == len(ARMS) for t in load):
+        totals = {t: {arm: sum(d["us"] for d in load[t][arm]) for arm in ARMS} for t in load}
+        effects = [totals[t]["a"] - (totals[t]["m"] + totals[t]["m2"]) / 2 for t in totals]
+        spreads = [abs(totals[t]["m"] - totals[t]["m2"]) for t in totals]
+        print(f"  {'designs_at_load_us':20} {verdict(effects, spreads):5} effect "
+              + " / ".join(f"{e:+9.0f}" for e in effects) + "  spread " + " / ".join(f"{s:8.0f}" for s in spreads)
+              + "  base " + " / ".join(f"{(totals[t]['m'] + totals[t]['m2']) / 2:9.0f}" for t in totals)
+              + " us, summed over each load's designs")
     print("\n== destruction-36: reach dispatch by bodies (bin upper edge): ticks, m / m2 / a us per tick")
     for which in ("freeze", "thaw1"):
         print(f"  {which}:")
