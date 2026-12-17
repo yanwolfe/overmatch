@@ -22,7 +22,7 @@
 //! ([`Contacts`]). The construction design's "Parts decide what stands" owns the model.
 
 use bevy::math::{DMat3, DVec3, Vec3};
-use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use std::collections::BTreeMap;
 
 use super::bondsolve::{Crack, Edge, Node, Readings, Wrench, accelerating_frame, joint_edge};
@@ -1062,10 +1062,8 @@ impl Gravity {
                 normal[j] = carried.linear.dot(edge.normal);
             });
             // A set's kernel reads its own joints and writes only its seams: the sets solve in
-            // parallel, one task a set, reading the stiffness cache, and their preloads and
-            // computed stiffnesses commit in set order. One task a set beat worker-sized batches
-            // on the hosted two-core server by 88 to 149 µs a run, 14 to 26 % (MEASURED,
-            // `.agents/scratch/hosted-pricing-2026-12-17.md`).
+            // parallel, one task a set ([`Kernel::sets`]), reading the stiffness cache, and their
+            // preloads and computed stiffnesses commit in set order.
             let sets = Kernel::sets(structure, state);
             let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
             let cache = &self.stiffness;
@@ -1538,42 +1536,33 @@ impl Assessment {
         let sets: Vec<Vec<usize>> = (Kernel::sets(structure, field).into_iter())
             .filter(|set| set.len() > 1)
             .collect();
-        // A set's kernel reads only its own chunks: the sets solve apart, in worker-sized
-        // batches (one task a set tied them on the hosted two-core server, MEASURED in
-        // `.agents/scratch/hosted-pricing-2026-12-17.md`), and their verdicts commit in set
-        // order. A pass builds each set's kernel once: no stiffness cache outlives it.
+        // A set's kernel reads only its own chunks: the sets solve apart, one task a set
+        // ([`Kernel::sets`]), and their verdicts commit in set order. A pass builds each set's
+        // kernel once: no stiffness cache outlives it.
         let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
         let cold = StiffnessCache::default();
-        let holds = sets.par_splat_map(
-            ComputeTaskPool::get_or_init(TaskPool::default),
-            None,
-            |_, sets| {
-                sets.iter()
-                    .map(|chunks| {
-                        let built;
-                        let (kernel, factored) = match designs.current(structure, field, chunks) {
-                            Some(design) => (design, 0),
-                            None => {
-                                built = record_factors(recorder.as_ref(), || {
-                                    Kernel::of(structure, field, chunks, &cold).0
-                                });
-                                (&built, built.factor.ops)
-                            }
-                        };
-                        let on_set: Vec<_> = chunks.iter().map(|&c| loads[c]).collect();
-                        let hold =
-                            record_factors(recorder.as_ref(), || kernel.hold(structure, &on_set));
-                        (factored, hold)
-                    })
-                    .collect::<Vec<_>>()
-            },
-        );
+        let holds = sets.par_chunk_map(ComputeTaskPool::get(), 1, |_, set| {
+            let chunks = &set[0];
+            let built;
+            let (kernel, factored) = match designs.current(structure, field, chunks) {
+                Some(design) => (design, 0),
+                None => {
+                    built = record_factors(recorder.as_ref(), || {
+                        Kernel::of(structure, field, chunks, &cold).0
+                    });
+                    (&built, built.factor.ops)
+                }
+            };
+            let on_set: Vec<_> = chunks.iter().map(|&c| loads[c]).collect();
+            let hold = record_factors(recorder.as_ref(), || kernel.hold(structure, &on_set));
+            (factored, hold)
+        });
         pass.work = part_law.work;
         // A seam between two elements is a part interface too: where both levels break it, it
         // breaks once, by the part law's verdict.
         let judged: std::collections::BTreeSet<usize> = failures.iter().map(|f| f.joint).collect();
         let unjudged = |j: &usize| !judged.contains(j);
-        for (factored, hold) in holds.into_iter().flatten() {
+        for (factored, hold) in holds {
             pass.work += factored + hold.work;
             failures.extend(hold.failures.into_iter().filter(|f| unjudged(&f.joint)));
             pass.separated
@@ -1611,10 +1600,9 @@ impl Assessment {
                     .filter_map(|&(b, _)| set_of[b]),
             ); // A neighbour outside this owner, fallen or buried is in no set.
         }
-        // The sets solve apart ([`Kernel::sets`]), in parallel, one task a set (worker-sized
-        // batches tied it on the hosted two-core server, MEASURED in
-        // `.agents/scratch/hosted-pricing-2026-12-17.md`), reading the owner's chunk-scale
-        // stiffness cache, and their verdicts and computed stiffnesses commit in set order.
+        // The sets solve apart, in parallel, one task a set ([`Kernel::sets`]), reading the
+        // owner's chunk-scale stiffness cache, and their verdicts and computed stiffnesses commit
+        // in set order.
         let steady = &self.answer[..self.graph.parts.len()];
         let chunk_loads = self.chunk_loads(structure, steady, sources);
         let asked: Vec<(&[usize], Vec<Wrench>)> = beside
@@ -1624,7 +1612,7 @@ impl Assessment {
                 (chunks, chunks.iter().map(|&c| chunk_loads[c]).collect())
             })
             .collect();
-        let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+        let pool = ComputeTaskPool::get();
         let mut failures = vec![Vec::new(); asked.len()];
         let mut open: Vec<usize> = (0..asked.len()).collect();
         let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());

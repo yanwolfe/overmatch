@@ -105,16 +105,16 @@ before reading. Teardown after the last run and after any failure. Harness outpu
 **Runs.** Builds: `m` (e42b56aed) on c7i.xlarge after two c7a.xlarge attempts found no capacity,
 `a` (6b3386f99) on c7a.xlarge. One session of nine drives on a c7a.large server and a c7a.large
 client machine (AMD EPYC 9R14, two CPUs each): **all nine VALID**, and the three arms of each
-trajectory stepped the same world on every one of their 19 200 common ticks. The commands are in
-`hosted-pricing-2026-12-17/run.sh`, the reader's whole output in `readings.txt`.
+trajectory stepped the same world on every one of their 19 200 common ticks. The reader's whole
+output is `hosted-pricing-2026-12-17/readings.txt`.
 
 Two departures from the plan, both outside what a drive measures. c7a.large had no capacity in the
-harness's zone (the first that offers the types) nor the second, so the session ran in the third
-through `harness_zone.py`, which moves the zone and nothing else. This machine's egress address
-changed several times; one attempt lost an upload to it, so the wrapper retries a failed copy or
-SSH connect and copies `m`'s archive to `m2` on the machines instead of uploading it twice, and
-`ipwatch.py` reopened SSH to the new address. Both are harness gaps (`scripts/aws/harness.py` takes
-no zone, and one changed operator address ends a session), not fixed here.
+harness's zone (the first that offers the types) nor the second, so the session ran in the third,
+through an operator-side wrapper of the harness that moved the zone and nothing else. This
+machine's egress address changed several times and one attempt lost an upload to it, so the
+wrapper also retried a failed copy or SSH connect and copied `m`'s archive to `m2` on the machines
+instead of uploading it twice, while a watch reopened SSH to each new address. Neither was kept:
+both are harness gaps, #448.
 
 Every attempt, failed or not, ended in the harness's teardown with the region-wide proof
 `instances 0, volumes 0, network interfaces 0, security groups 0, key pairs 0, live instances, any
@@ -153,18 +153,21 @@ fell more than two ticks behind its schedule (largest lag 0.0 s).
 | `Designs::of` (one task a set), ms a load | −6.6 / −5.8 / −1.8 | 7.8 / 1.1 / 1.2 | tie |
 | tick | +27 / −79 / −60 | 64 / 142 / 41 | tie |
 
-The reach by input size (bodies of one call; serial against the split, µs a call): serial faster
-by 1.1 to 5.0 in every bin up to 64 bodies on every trajectory with ticks there; a tie from 65 to
-128 (the freeze's sign favours the split on all three, by 0.35 to 4.8, the least under the largest
-spread, 0.4); the
-split faster above 128, by 12 to 26 for the freeze and 2 to 14 for the thaw (its 257 to 512 bin
-ties on t0). E3's calls are mostly above 128 bodies (a mean of 130 to 284 movers a freeze call),
-which is why a serial reach loses overall. The index build costs 0.28 to 0.33 µs a leaf, 4.8 to
-8.2 µs a tick over 15 to 28 candidate islands.
+The reach by input size (bodies of one call; serial against the split, µs a call): serial faster by
+1.1 to 5.0 in every bin up to 64 bodies on every trajectory with ticks there; a tie from 65 to 128
+(the freeze's sign favours the split on all three, by 0.35 to 4.8, the least under the largest
+spread, 0.4); the split faster above 128, by 12 to 26 for the freeze and, up to 256 bodies, 5.5 to
+9.5 for the thaw; the thaw's 257 to 512 bin tied (t0's effect under the spread). E3's calls are
+mostly above 128 bodies (a mean of 130 to 284 movers a freeze call), which is why a serial reach
+loses overall. The index build costs 0.28 to 0.33 µs a leaf, 4.8 to 8.2 µs a tick over 15 to 28
+candidate islands.
 
 Per kernel run (DERIVED from the same rows over the ticks each path ran): the preload's
 127 to 189 runs a drive took 529 to 773 µs a run split worker-sized and 400 to 620 µs one task a
 set, 88 to 149 µs (14 to 26 %) less; the holes' 110 to 171 runs, 172 to 198 µs a run either way.
+The sets those runs solved began as the shipped constructions' sets at rest (DERIVED locally,
+`Kernel::sets` of each pristine state): the hall's 458 chunks in 77 sets, 71 lone chunks and six of
+57 to 67; the house's 100 in 32, 28 lone and four of 13 to 20.
 
 **Decisions** (the rule above, unchanged):
 
@@ -173,10 +176,10 @@ set, 88 to 149 µs (14 to 26 %) less; the holes' 110 to 171 runs, 172 to 198 µs
 - **destruction-36:** the reach stays serial up to 128 bodies (`REACH_SERIAL_BODIES`, a
   `Resolution`: serial wins to 64, ties to 128) and splits over the compute pool above, where the
   split wins. The index build stays: 0.06 % of the tick at most. The row is deleted.
-- **#444:** the preload goes to one task a set (wins on all three). The landing and
-  `Designs::of` keep worker-sized batches, the holes one task a set: each tied, and its citation
-  says so. The settle on the largest shipped set: the 742-chunk set's design factors in 18.3 to
-  19.0 ms on the host over the nine loads (`Designs::of`'s one-set call, one task on one core),
+- **#444:** the preload goes to one task a set (wins on all three). The landing, the holes and
+  `Designs::of` tied, so every per-set solve takes that one form, its price stated once on
+  `Kernel::sets`. The settle on the largest shipped set: the 742-chunk set's design factors in 18.3
+  to 19.0 ms on the host over the nine loads (`Designs::of`'s one-set call, one task on one core),
   against 20.7 ms on the development machine; it sits at the 18.75 ms mean-tick bar. No kernel path
   in play took longer than 2.9 ms in one tick (the preload's largest; holes 2.1 ms).
 - **The pin (#354):** 0.20 to 0.60 ms a tick with two tanks working rubble, 2.35 to 4.09 % of the

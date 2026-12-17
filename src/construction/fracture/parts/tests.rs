@@ -715,6 +715,7 @@ fn wall(courses: usize, bricks: usize, seam: Seam) -> (Structure, Vec<(usize, f3
 /// top beside the triangle, the settle's known limit (the construction design's **Limits**; #445).
 #[test]
 fn a_hole_in_a_wall_settles_with_a_finite_field_and_its_piers_standing() {
+    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let (courses, bricks) = (12, 12);
     let (l, h) = (0.24_f32, 0.08_f32);
     for (label, mortar) in [
@@ -1375,6 +1376,7 @@ fn open_hole(structure: &Structure, loads: &[Load]) -> (Vec<Failure>, State, Ass
 /// its cracked face and releases it.
 #[test]
 fn a_hole_leaves_a_ligament_its_own_weight_cracks() {
+    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let probe = ligament(1e12);
     let weight = f64::from(probe.chunks[1].mass) * g();
     let needed = navier(weight * 0.2);
@@ -1399,6 +1401,7 @@ fn a_hole_leaves_a_ligament_its_own_weight_cracks() {
 /// holding its weight cracks once P > P* = (f_t r A / 4 − W d) / L.
 #[test]
 fn a_press_beside_a_hole_loads_the_ligament_next_to_it() {
+    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let probe = ligament(1e12);
     let weight = f64::from(probe.chunks[1].mass) * g();
     let tensile = 2.0 * navier(weight * 0.2);

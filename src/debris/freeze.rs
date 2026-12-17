@@ -74,18 +74,19 @@
 //! that follows the run's island history, not entity or hash order.
 //!
 //! COST, MEASURED on the hosted two-core server over E3's three trajectories, two tanks working
-//! the hall and the house (`.agents/scratch/hosted-pricing-2026-12-17.md`): the freeze 0.07 to
-//! 0.12 ms a tick in this order with its reach serial, the thaw 0.08 to 0.12 ms, of an 8.6 to
-//! 14.7 ms mean tick. By the code (DERIVED): the thaw evaluates each awake body that is not static
-//! and each piece it frees, one static-tree query per body with a contactable collider
-//! ([`Reach::frozen`]); the freeze indexes candidate islands' merged bounds within the tick, then
-//! tests swept boxes against colliders only in leaves a mover's union meets ([`Reach::islands`]).
-//! The candidates are every whole-piece sleeping island nothing has woken, which
-//! [`FREEZE_PIECE_BUDGET`] does not bound (it bounds the switches); the freeze gathers sleeping
-//! membership, then bounds for unwoken, piece-only islands, and support only for those the reach
-//! leaves. Neither reach runs when nothing is frozen or no island is a candidate. The
-//! `Changed<…>` filter of `super::wake_on_static_moved` walks every attached collider each step
-//! and stays unindexed.
+//! the hall and the house (`.agents/scratch/hosted-pricing-2026-12-17.md`), of an 8.6 to 14.7 ms
+//! mean tick: the freeze took at most 0.12 ms a tick in arm `a` (this order, its reach serial at
+//! every size) and the thaw at most 0.12 ms in arm `m` (its reach split at every size). Both bound
+//! this code, whose reach takes the faster form at each size ([`REACH_SERIAL_BODIES`]). By the
+//! code (DERIVED): the thaw evaluates each awake body that is not static and each piece it frees,
+//! one static-tree query per body with a contactable collider ([`Reach::frozen`]); the freeze
+//! indexes candidate islands' merged bounds within the tick, then tests swept boxes against
+//! colliders only in leaves a mover's union meets ([`Reach::islands`]). The candidates are every
+//! whole-piece sleeping island nothing has woken, which [`FREEZE_PIECE_BUDGET`] does not bound (it
+//! bounds the switches); the freeze gathers sleeping membership, then bounds for unwoken,
+//! piece-only islands, and support only for those the reach leaves. Neither reach runs when
+//! nothing is frozen or no island is a candidate. The `Changed<…>` filter of
+//! `super::wake_on_static_moved` walks every attached collider each step and stays unindexed.
 //!
 //! ADR-0014 EXCEPTION: settled rubble may rejoin the fixed structure where that is faster and
 //! simpler, so a piece's body type and [`Frozen`] change after spawn. Both are server state alone:
@@ -113,9 +114,11 @@ use crate::cost::stages::{Stages, Work};
 const FREEZE_PIECE_BUDGET: usize = 8;
 
 /// Resolution: the most bodies a reach tests serially; more split over the compute pool. On the
-/// hosted two-core server the serial pass was faster by 1 to 5 µs a call up to 64 bodies, the two
-/// tied from 65 to 128, and the split was faster by 2 to 26 µs a call above (MEASURED over E3's
-/// three trajectories, `.agents/scratch/hosted-pricing-2026-12-17.md`).
+/// hosted two-core server (MEASURED over E3's three trajectories,
+/// `.agents/scratch/hosted-pricing-2026-12-17.md`) the serial pass was faster by 1 to 5 µs a call
+/// up to 64 bodies and the two tied from 65 to 128. Above, the split was faster by 12 to 26 µs a
+/// freeze call and, up to 256 bodies, by 5 to 10 µs a thaw call; the thaw's calls of 257 to 512
+/// tied.
 const REACH_SERIAL_BODIES: usize = 128;
 
 /// The stats line's `live` count (`net::debris_stress`): awake dynamic loose pieces.
@@ -499,7 +502,7 @@ impl Reach<'_, '_> {
     /// body, and Avian keeps every enabled collider of a static body in its static tree, moving it
     /// there as the body's type switches (`collider_tree/update.rs`, the `Insert<RigidBody>`
     /// observer). Every piece collider is the piece itself or has `ChildOf`, asserted where
-    /// [`freeze`]'s `support` closure indexes its own colliders. A body type switch re-attaches
+    /// [`freeze`]'s `bounds` closure walks each piece's colliders. A body type switch re-attaches
     /// it and [`collider_left`] notes it: its island thaws by support before the reach, and what
     /// the reach finds of it decides nothing. That rests on every frozen piece having a collider
     /// indexed: an island is linked by its pieces' contacts, one that touches nothing never
@@ -554,9 +557,10 @@ impl Reach<'_, '_> {
             // Skip the index build; `each` owns the empty result.
             return (BTreeSet::new(), Tally::default());
         }
-        // The index's branch topology depends on all candidates; only construction is serial.
-        // DERIVED: O(n log n) in candidate islands, not capped by FREEZE_PIECE_BUDGET. MEASURED
-        // on the hosted two-core server: 0.28 to 0.33 µs a leaf, 5 to 8 µs a tick over E3.
+        // The index's branch topology depends on all candidates, so it is built serially; the
+        // queries split as [`Reach::each`] does. DERIVED: O(n log n) in candidate islands, not
+        // capped by FREEZE_PIECE_BUDGET. MEASURED on the hosted two-core server: 0.28 to 0.33 µs
+        // a leaf, 5 to 8 µs a tick over E3.
         let index = Bvh::from_iter(
             default(),
             candidates
@@ -605,10 +609,20 @@ struct Freeze<'w, 's> {
 }
 
 /// One candidate island's pieces and solid colliders.
-#[derive(Default)]
 struct Gathered {
+    /// Ascending, by [`Gathered::of`], its one constructor: `support` binary-searches them.
     pieces: Vec<Entity>,
     solids: Vec<Solid>,
+}
+
+impl Gathered {
+    fn of(mut pieces: Vec<Entity>) -> Self {
+        pieces.sort_unstable();
+        Self {
+            pieces,
+            solids: Vec::new(),
+        }
+    }
 }
 
 /// What [`freeze`] found holding one candidate island.
@@ -674,15 +688,11 @@ fn freeze(p: Freeze, mut commands: Commands) {
             .expect("a sleeping body's island exists");
         !woken.contains(&id) && island.body_count() as usize == asleep.len()
     });
-    // Reach before support: the candidates' solid bounds are gathered in their own dispatch, and
-    // support is evaluated only for the islands the reach leaves. Support first, one pass for
-    // both, cost the freeze 25 to 59 µs a tick more besides its reach on the hosted two-core
-    // server (MEASURED over E3's three trajectories,
+    // Support first, in one pass with the bounds, cost the freeze 25 to 59 µs a tick more besides
+    // its reach on the hosted two-core server (MEASURED over E3's three trajectories,
     // `.agents/scratch/hosted-pricing-2026-12-17.md`).
     let bounds = |island: &mut Gathered| {
-        let pieces = &mut island.pieces;
-        pieces.sort_unstable();
-        for &piece in pieces.iter() {
+        for &piece in &island.pieces {
             let (_, _, colliders, ..) = sleeping.get(piece).expect("a sleeping island's piece");
             let (_, body_margin) = links.get(piece).expect("a sleeping island's piece");
             for collider in colliders.iter() {
@@ -740,15 +750,7 @@ fn freeze(p: Freeze, mut commands: Commands) {
     };
     let mut candidates: Vec<_> = members
         .into_iter()
-        .map(|(id, pieces)| {
-            (
-                id,
-                Gathered {
-                    pieces,
-                    ..default()
-                },
-            )
-        })
+        .map(|(id, pieces)| (id, Gathered::of(pieces)))
         .collect();
     use bevy::tasks::{ComputeTaskPool, ParallelSlice, ParallelSliceMut};
     if !candidates.is_empty() {

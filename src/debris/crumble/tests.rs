@@ -32,6 +32,7 @@ struct Part {
 }
 
 fn released_part() -> Part {
+    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     let breakage = Breakage::new(shipped_house(), 1);
     let structure = Structure::clone(&breakage.live.structure);
     let layout = &breakage.kind.layout;

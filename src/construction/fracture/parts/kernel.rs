@@ -64,21 +64,16 @@ pub(crate) struct Hold {
 pub(crate) struct Designs(std::sync::Arc<Vec<Kernel>>);
 
 impl Designs {
-    /// Each of `structure`'s sets under `pristine`, factored apart in worker-sized batches and
-    /// collected in set order (one task a set tied them on the hosted two-core server, MEASURED
-    /// in `.agents/scratch/hosted-pricing-2026-12-17.md`). No stiffness cache outlives them.
+    /// Each of `structure`'s sets under `pristine`, factored apart, one task a set
+    /// ([`Kernel::sets`]), and collected in set order. No stiffness cache outlives them.
     pub(super) fn of(structure: &Structure, pristine: &State) -> Self {
         let cold = StiffnessCache::default();
-        let batches = Kernel::sets(structure, pristine).par_splat_map(
-            ComputeTaskPool::get_or_init(TaskPool::default),
-            None,
-            |_, sets| {
-                (sets.iter())
-                    .map(|chunks| Kernel::of(structure, pristine, chunks, &cold).0)
-                    .collect::<Vec<_>>()
-            },
-        );
-        Self(std::sync::Arc::new(batches.into_iter().flatten().collect()))
+        // The bake's load gate (`construction::admit`) reaches this with no app, so no pool yet.
+        let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+        let designs = Kernel::sets(structure, pristine).par_chunk_map(pool, 1, |_, set| {
+            Kernel::of(structure, pristine, &set[0], &cold).0
+        });
+        Self(std::sync::Arc::new(designs))
     }
 
     /// The design of the set `chunks` while it still states that set under `state`
@@ -109,6 +104,13 @@ impl Kernel {
     /// anchor at most, and the sets solve apart. A set ends at its component's attachments, whose
     /// forces the rigid part field hands it: a `Resolution` for cost (the design's "Crumble on
     /// landing").
+    ///
+    /// Every per-set solve (the preload, the landing, the holes, the designs) dispatches one task
+    /// a set. Over the shipped hall (77 sets at rest: 71 lone chunks and six of 57 to 67) and house
+    /// (32: 28 lone and four of 13 to 20), DERIVED locally from the shipped constructions,
+    /// worker-sized batches made the preload 88 to 149 µs a run (14 to 26 %) slower on the hosted
+    /// two-core server, DERIVED from MEASURED per-tick brackets, and tied at the landing, the
+    /// holes and the designs, MEASURED (`.agents/scratch/hosted-pricing-2026-12-17.md`).
     pub(crate) fn sets(structure: &Structure, state: &State) -> Vec<Vec<usize>> {
         let count = structure.chunks.len();
         let unburied = |c: usize| !structure.buried(c);
