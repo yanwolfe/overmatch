@@ -70,17 +70,6 @@ labelled!(Detail, DETAIL_NAMES, DETAIL_COUNT {
     CrumbleSolve = "solve_us",
     CrumbleSplit = "split_us",
     BeltPartition = "belt_partition_us",
-    // The hosted pricing instrument (`.agents/scratch/hosted-pricing-2026-12-17.md`): the freeze
-    // and the thaw whole, their reach calls, the freeze's candidate index, and each kernel path's
-    // dispatch.
-    Freeze = "freeze_us",
-    FreezeReach = "freeze_reach_us",
-    ReachIndex = "reach_index_us",
-    Thaw = "thaw_us",
-    ThawReach = "thaw_reach_us",
-    Preload = "preload_us",
-    Landing = "landing_us",
-    Holes = "holes_us",
 });
 
 labelled!(
@@ -174,11 +163,6 @@ labelled!(
         ReachMovers = "reach_movers",
         ReachQueries = "reach_queries",
         ReachFinds = "reach_finds",
-        // The hosted pricing instrument's sizes: the bodies of the freeze's one reach call, the
-        // thaw's reach calls with a body, and the leaves of the freeze's candidate index.
-        FreezeReachBodies = "freeze_reach_bodies",
-        ThawReachCalls = "thaw_reach_calls",
-        ReachIndexLeaves = "reach_index_leaves",
         // The building model's seam pricing (`construction::breakage::bounded`): its (block,
         // push) units.
         SeamUnits = "seam_units",

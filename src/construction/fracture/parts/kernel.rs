@@ -65,28 +65,18 @@ pub(crate) struct Designs(std::sync::Arc<Vec<Kernel>>);
 
 impl Designs {
     /// Each of `structure`'s sets under `pristine`, factored apart in worker-sized batches and
-    /// collected in set order. No stiffness cache outlives them.
+    /// collected in set order (one task a set tied them on the hosted two-core server, MEASURED
+    /// in `.agents/scratch/hosted-pricing-2026-12-17.md`). No stiffness cache outlives them.
     pub(super) fn of(structure: &Structure, pristine: &State) -> Self {
         let cold = StiffnessCache::default();
-        // The hosted pricing instrument: one line per design, its sets and wall time.
-        let started = std::time::Instant::now();
-        let sets = Kernel::sets(structure, pristine);
-        // The hosted pricing's arm `a`: one task per set.
-        let batches = sets.par_chunk_map(
+        let batches = Kernel::sets(structure, pristine).par_splat_map(
             ComputeTaskPool::get_or_init(TaskPool::default),
-            1,
+            None,
             |_, sets| {
                 (sets.iter())
                     .map(|chunks| Kernel::of(structure, pristine, chunks, &cold).0)
                     .collect::<Vec<_>>()
             },
-        );
-        bevy::log::info!(
-            "kernel_designs {{\"sets\":{},\"chunks\":{},\"largest\":{},\"us\":{:.1}}}",
-            sets.len(),
-            sets.iter().map(Vec::len).sum::<usize>(),
-            sets.iter().map(Vec::len).max().unwrap_or(0),
-            started.elapsed().as_secs_f64() * 1e6
         );
         Self(std::sync::Arc::new(batches.into_iter().flatten().collect()))
     }
