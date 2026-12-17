@@ -103,7 +103,7 @@ use bevy::utils::Parallel;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::DebrisPiece;
-use crate::cost::stages::{Stages, Work};
+use crate::cost::stages::{Detail, Stages, Work};
 
 /// Resolution: switch at most eight pieces per tick to bound body-type rebuild work. An island
 /// passes alone regardless of size so its own size cannot starve it.
@@ -359,6 +359,7 @@ struct Reach<'w, 's> {
     trees: Res<'w, ColliderTrees>,
     /// The coming step's: Avian's own clock in its step, the fixed clock after it.
     time: Res<'w, Time>,
+    stages: Option<Res<'w, Stages>>,
 }
 
 /// Bounds and the layers of the collider they bound: a mover's swept box, or a kept collider's
@@ -545,13 +546,20 @@ impl Reach<'_, '_> {
         // The index's branch topology depends on all candidates; only construction is serial.
         // DERIVED: O(n log n) in candidate islands, not capped by FREEZE_PIECE_BUDGET;
         // its cost is open under destruction-36.
-        let index = Bvh::from_iter(
-            default(),
-            candidates
-                .iter()
-                .enumerate()
-                .map(|(i, (_, bounds, _))| (i, Aabb::new(bounds.min, bounds.max))),
-        );
+        let index = {
+            let stages = self.stages.as_deref();
+            let _index = Stages::detail(stages, Detail::ReachIndex);
+            if let Some(stages) = stages {
+                stages.add(Work::ReachIndexLeaves, candidates.len() as u64);
+            }
+            Bvh::from_iter(
+                default(),
+                candidates
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_, bounds, _))| (i, Aabb::new(bounds.min, bounds.max))),
+            )
+        };
         self.each(bodies, |swept, union, reached, _| {
             let mut found = false;
             for leaf in index.intersect_aabb(&Aabb::new(union.min, union.max)) {
@@ -627,6 +635,7 @@ fn freeze(p: Freeze, mut commands: Commands) {
         stages,
         mut gathered,
     } = p;
+    let _freeze = Stages::detail(stages.as_deref(), Detail::Freeze);
     let since_step = |at: Tick| at.is_newer_than(last_step.0, tick.this_run());
     let parts = &*gathered;
     sleeping
@@ -746,6 +755,10 @@ fn freeze(p: Freeze, mut commands: Commands) {
     } else {
         let movers = reach.movers();
         visits += movers.len() as u64;
+        if let Some(stages) = stages.as_deref() {
+            stages.add(Work::FreezeReachBodies, movers.len() as u64);
+        }
+        let _reach = Stages::detail(stages.as_deref(), Detail::FreezeReach);
         reach.islands(&movers, reachable)
     };
     let mut froze = 0;
@@ -828,6 +841,17 @@ fn thaw(p: Thaw, mut commands: Commands) {
         reach,
         stages,
     } = p;
+    let _thaw = Stages::detail(stages.as_deref(), Detail::Thaw);
+    // The hosted pricing instrument: every reach call of the thaw, its bodies and its calls.
+    let reach_frozen = |bodies: &[Entity], keep: &(dyn Fn(Entity) -> bool + Sync)| {
+        if let Some(stages) = stages.as_deref()
+            && !bodies.is_empty()
+        {
+            stages.add(Work::ThawReachCalls, 1);
+        }
+        let _reach = Stages::detail(stages.as_deref(), Detail::ThawReach);
+        reach.frozen(bodies, keep)
+    };
     let changed = std::mem::take(&mut islands.changed);
     let loaded = std::mem::take(&mut islands.loaded);
     if islands.islands.is_empty() {
@@ -867,7 +891,7 @@ fn thaw(p: Thaw, mut commands: Commands) {
     let island_of = |piece: Entity| frozen.get(piece).expect("a reached frozen piece").0.island;
     let movers = reach.movers();
     visits += movers.len() as u64;
-    let (reached, work) = reach.frozen(&movers, |body| frozen.contains(body));
+    let (reached, work) = reach_frozen(&movers, &|body| frozen.contains(body));
     tally.absorb(work);
     let mut by_reach = 0;
     for piece in reached {
@@ -906,7 +930,7 @@ fn thaw(p: Thaw, mut commands: Commands) {
             );
         }
         visits += freed.len() as u64;
-        let (further, work) = reach.frozen(&freed, |body| {
+        let (further, work) = reach_frozen(&freed, &|body| {
             frozen
                 .get(body)
                 .is_ok_and(|(other, ..)| !thawing.contains(&other.island))

@@ -537,9 +537,11 @@ impl Prefix<'_> {
     /// cell, and none past the cell in an ungrained element, where a unit walks a plug; whether
     /// the prefix of an owner holding most of a tick's units needs splitting is not measured
     /// (#416).
-    fn run(&mut self, movers: &Movers, gravity: Vec3) {
+    fn run(&mut self, movers: &Movers, gravity: Vec3, stages: Option<&Stages>) {
         let (owner, to_owner, bodies) = self.pressed.take().expect("an owner's prefix runs once");
-        let standing = standing(owner);
+        // The hosted pricing instrument: the preload's kernel dispatch reads the recorder.
+        let standing =
+            crate::construction::fracture::parts::record_factors(stages, move || standing(owner));
         let bodies = (bodies.iter())
             .map(|(body, touches)| pressing(standing, to_owner, movers, gravity, *body, touches))
             .collect();
@@ -584,7 +586,10 @@ fn bound(p: &mut BoundContacts, pool: &TaskPool) {
         })
         .collect();
     let (movers, gravity) = (&p.movers, p.gravity.0);
-    per_owner(pool, &mut prefixes, |prefix| prefix.run(movers, gravity));
+    let stages = p.stages.as_deref();
+    per_owner(pool, &mut prefixes, |prefix| {
+        prefix.run(movers, gravity, stages)
+    });
     let ready: Vec<(Entity, Standing, Vec<Pressing>)> = (prefixes.into_iter())
         .map(|prefix| {
             let (standing, bodies) = prefix.ready.expect("`per_owner` ran every owner's prefix");
@@ -995,7 +1000,7 @@ impl FixedMatter for BeltYield<'_, '_> {
                 (root, pose, owner, indices)
             })
             .collect();
-        let (scratch, owned) = (&*self.scratch, &self.owned);
+        let (scratch, owned, stages) = (&*self.scratch, &self.owned, self.stages.as_deref());
         let borne = per_owner(
             ComputeTaskPool::get(),
             &mut pressed,
@@ -1016,7 +1021,11 @@ impl FixedMatter for BeltYield<'_, '_> {
                     .forces
                     .push((index, cell, ask.point, ask.force));
                 }
-                let (standing, to_owner) = (standing(owner), pose.rotation.inverse());
+                let standing =
+                    crate::construction::fracture::parts::record_factors(stages, move || {
+                        standing(owner)
+                    });
+                let to_owner = pose.rotation.inverse();
                 let borne: Vec<Borne> = scratch.scope(|scratch| {
                     (belts.values())
                         .flat_map(|belt| borne(standing, to_owner, belt, dt, scratch))

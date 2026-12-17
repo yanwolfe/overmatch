@@ -1067,6 +1067,10 @@ impl Gravity {
             let sets = Kernel::sets(structure, state);
             let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
             let cache = &self.stiffness;
+            let preload_bracket = crate::cost::stages::Stages::detail(
+                recorder.as_ref(),
+                crate::cost::stages::Detail::Preload,
+            );
             let solved = sets.par_splat_map(ComputeTaskPool::get(), None, |_, sets| {
                 sets.iter()
                     .map(|chunks| {
@@ -1122,6 +1126,7 @@ impl Gravity {
                     })
                     .collect::<Vec<_>>()
             });
+            drop(preload_bracket);
             let mut assembled = Vec::new();
             for set in solved.into_iter().flatten() {
                 #[cfg(test)]
@@ -1546,6 +1551,10 @@ impl Assessment {
         // once: no stiffness cache outlives it.
         let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
         let cold = StiffnessCache::default();
+        let landing_bracket = crate::cost::stages::Stages::detail(
+            recorder.as_ref(),
+            crate::cost::stages::Detail::Landing,
+        );
         let holds = sets.par_splat_map(
             ComputeTaskPool::get_or_init(TaskPool::default),
             None,
@@ -1570,6 +1579,7 @@ impl Assessment {
                     .collect::<Vec<_>>()
             },
         );
+        drop(landing_bracket);
         pass.work = part_law.work;
         // A seam between two elements is a part interface too: where both levels break it, it
         // breaks once, by the part law's verdict.
@@ -1631,6 +1641,10 @@ impl Assessment {
         while !open.is_empty() {
             let (field, cache): (&State, _) = (state, &self.hole_stiffness);
             let designs = &self.designs;
+            let holes_bracket = crate::cost::stages::Stages::detail(
+                recorder.as_ref(),
+                crate::cost::stages::Detail::Holes,
+            );
             let holds = open.par_chunk_map(pool, 1, |_, set| {
                 let (chunks, loads) = &asked[set[0]];
                 let (built, assembled);
@@ -1649,6 +1663,7 @@ impl Assessment {
                 let hold = record_factors(recorder.as_ref(), || kernel.hold(structure, loads));
                 (ops, hold, assembled)
             });
+            drop(holes_bracket);
             let mut still = Vec::new();
             let mut assembled = Vec::new();
             for (&set, (ops, hold, kernel)) in open.iter().zip(holds) {

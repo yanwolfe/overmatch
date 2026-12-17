@@ -68,7 +68,10 @@ impl Designs {
     /// collected in set order. No stiffness cache outlives them.
     pub(super) fn of(structure: &Structure, pristine: &State) -> Self {
         let cold = StiffnessCache::default();
-        let batches = Kernel::sets(structure, pristine).par_splat_map(
+        // The hosted pricing instrument: one line per design, its sets and wall time.
+        let started = std::time::Instant::now();
+        let sets = Kernel::sets(structure, pristine);
+        let batches = sets.par_splat_map(
             ComputeTaskPool::get_or_init(TaskPool::default),
             None,
             |_, sets| {
@@ -76,6 +79,13 @@ impl Designs {
                     .map(|chunks| Kernel::of(structure, pristine, chunks, &cold).0)
                     .collect::<Vec<_>>()
             },
+        );
+        bevy::log::info!(
+            "kernel_designs {{\"sets\":{},\"chunks\":{},\"largest\":{},\"us\":{:.1}}}",
+            sets.len(),
+            sets.iter().map(Vec::len).sum::<usize>(),
+            sets.iter().map(Vec::len).max().unwrap_or(0),
+            started.elapsed().as_secs_f64() * 1e6
         );
         Self(std::sync::Arc::new(batches.into_iter().flatten().collect()))
     }
