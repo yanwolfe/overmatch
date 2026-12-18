@@ -395,10 +395,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::map::tests::shipped_assets;
 
-    /// Makes the compute pool every per-set solve of a construction runs on (`Kernel::sets`), the
-    /// load gate's designs first, as a game root's `TaskPoolPlugin` makes it. Every test path that
-    /// reaches the gate (a construction, map or rubble load, `Assessment::at_rest`) with no app of
-    /// that plugin built calls this first, itself or in its fixture.
+    /// Makes the default-sized global compute pool every per-set solve of a construction runs on
+    /// (`Kernel::sets`), the load gate's designs first. Every test path that reaches the gate (a
+    /// construction, map or rubble load, `Assessment::at_rest`) with no app whose `TaskPoolPlugin`
+    /// built the pool calls this first, itself or in its fixture.
     pub(crate) fn compute_pool() {
         bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     }

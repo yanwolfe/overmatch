@@ -280,9 +280,9 @@ pub fn write(asset: &ConstructionAsset, spec: &str) -> String {
     )
 }
 
-/// Makes the compute pool the game's load gate solves each construction's sets on ([`admitted`]),
-/// as a game root's `TaskPoolPlugin` makes it. The bake has no app: `bake-constructions` calls this
-/// where it starts, and each test that reaches the gate calls it first.
+/// Makes the default-sized global compute pool the game's load gate solves each construction's sets
+/// on ([`admitted`]). The bake has no app: `bake-constructions` calls this where it starts, and each
+/// test that reaches the gate calls it first.
 pub fn compute_pool() {
     bevy_tasks::ComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
 }

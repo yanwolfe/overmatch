@@ -14,7 +14,7 @@ overmatch = { path = ".." }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 glam = { version = "0.33.12", features = ["serde", "scalar-math"] }
-# Already in the tree through the game: the bake makes its own compute pool, having no app.
+# The bake makes its own compute pool (construction::compute_pool).
 bevy_tasks = { version = "0.20.1", default-features = false }
 
 [lints]
