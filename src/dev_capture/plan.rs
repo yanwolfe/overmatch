@@ -905,9 +905,11 @@ mod tests {
         assert!(error.contains(field) && error.contains(fix), "{error}");
     }
 
-    /// The game's damage-model capture cues cannot defer unknown targets until their firing time.
+    /// The game's damage-model capture: the wall cue's target check refuses an aim that names no
+    /// construction the map or the preview places, naming the field, the name and the repair. That
+    /// it runs before any cue fires is the boot system's (`check_wall_target`).
     #[test]
-    fn wall_aim_targets_are_admitted_before_cues_run() {
+    fn an_aim_at_no_placed_construction_is_refused_naming_its_field() {
         let registry = crate::guns::GunRegistry::shipped();
         let (_, key, _) = registry.fired_rounds().next().unwrap();
         // Fixture: a target absent from both the fixture map and the preview.
@@ -1429,9 +1431,10 @@ mod tests {
         assert!(plan.frames.is_some() && plan.wall.is_some());
     }
 
-    /// The wood preview the owner judges is an admitted plan: every shot aimed by data at one
-    /// construction the shipped map or the preview places, every preview asset a shipped
-    /// construction the map's load gate admits, and a camera of two distinct points. An aim
+    /// The wood preview the owner judges is an admitted plan: every shot aimed by data; each aim
+    /// that names an instance names one placed construction, and one of the preview's, since the
+    /// trunks the preview judges stand there alone, never in the shipped map; every preview asset a
+    /// shipped construction the map's load gate admits; and a camera of two distinct points. An aim
     /// reverted to the wall's own choice, or a stray asset, fails here.
     #[test]
     fn the_wood_preview_plan_aims_every_shot_at_admitted_constructions() {

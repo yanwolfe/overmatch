@@ -77,18 +77,16 @@
 //! hall and the house (`.agents/scratch/hosted-pricing-2026-12-17.md`), of an 8.6 to 14.7 ms mean
 //! tick: the freeze took at most 0.12 ms a tick in this order with its reach serial at every size,
 //! and the thaw at most 0.12 ms with its reach split at every size. Both bound this code within the
-//! measured spread (DERIVED): its reach is serial up to [`REACH_SERIAL_BODIES`] bodies, where that
-//! form was faster to 64 and tied from 65 (the freeze's slower in sign), and split above, where the
-//! split was faster or tied. By the code (DERIVED): the thaw evaluates each awake body that is not
-//! static and each piece it frees, one static-tree query per body with a contactable collider
-//! ([`Reach::frozen`]); the freeze indexes candidate islands' merged bounds within the tick, then
-//! tests swept boxes against colliders only in leaves a mover's union meets ([`Reach::islands`]).
-//! The candidates are every whole-piece sleeping island nothing has woken, which
-//! [`FREEZE_PIECE_BUDGET`] does not bound (it bounds the switches); the freeze gathers sleeping
-//! membership, then bounds for unwoken, piece-only islands, and support only for those the reach
-//! leaves. Neither reach runs when nothing is frozen or no island is a candidate. The `Changed<…>`
-//! filter of `super::wake_on_static_moved` walks every attached collider each step and stays
-//! unindexed.
+//! measured spread (DERIVED from the per-size results on [`REACH_SERIAL_BODIES`]). By the code
+//! (DERIVED): the thaw evaluates each awake body that is not static and each piece it frees, one
+//! static-tree query per body with a contactable collider ([`Reach::frozen`]); the freeze indexes
+//! candidate islands' merged bounds within the tick, then tests swept boxes against colliders only
+//! in leaves a mover's union meets ([`Reach::islands`]). The candidates are every whole-piece
+//! sleeping island nothing has woken, which [`FREEZE_PIECE_BUDGET`] does not bound (it bounds the
+//! switches); the freeze gathers sleeping membership, then bounds for unwoken, piece-only islands,
+//! and support only for those the reach leaves. Neither reach runs when nothing is frozen or no
+//! island is a candidate. The `Changed<…>` filter of `super::wake_on_static_moved` walks every
+//! attached collider each step and stays unindexed.
 //!
 //! ADR-0014 EXCEPTION: settled rubble may rejoin the fixed structure where that is faster and
 //! simpler, so a piece's body type and [`Frozen`] change after spawn. Both are server state alone:
@@ -118,9 +116,9 @@ const FREEZE_PIECE_BUDGET: usize = 8;
 /// Resolution: the most bodies a reach tests serially; more split over the compute pool. On the
 /// hosted two-core server (MEASURED over E3's three trajectories,
 /// `.agents/scratch/hosted-pricing-2026-12-17.md`) the serial pass was faster by 1 to 5 µs a call
-/// up to 64 bodies and the two tied from 65 to 128. Above, the split was faster by 12 to 26 µs a
-/// freeze call and, up to 256 bodies, by 5 to 10 µs a thaw call; the thaw's calls of 257 to 512
-/// tied.
+/// up to 64 bodies, and the two tied from 65 to 128, the freeze's serial pass slower in sign on all
+/// three. Above, the split was faster by 12 to 26 µs a freeze call and, up to 256 bodies, by 5 to
+/// 10 µs a thaw call; the thaw's calls of 257 to 512 tied.
 const REACH_SERIAL_BODIES: usize = 128;
 
 /// The stats line's `live` count (`net::debris_stress`): awake dynamic loose pieces.

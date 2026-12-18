@@ -558,6 +558,7 @@ pub(super) fn settle(case: &Case) -> (Bed, Site) {
     use crate::track_sandbox::rubble;
     let mut bed = match case.heap {
         Heap::Yard => {
+            crate::construction::tests::compute_pool();
             let kind = rubble::yard_source();
             let centre = Vec3::NEG_Z * rubble::spot_ahead_m();
             let mut bed = Bed::on_ground(Some(base_ground()), flat());

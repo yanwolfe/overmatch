@@ -1592,6 +1592,7 @@ mod tests {
     }
 
     fn client(port: u16, client_id: u64, key: [u8; 32]) -> App {
+        crate::construction::tests::compute_pool();
         client_stating(port, client_id, key, Compatibility::local().clone())
     }
 

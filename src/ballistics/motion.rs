@@ -1048,8 +1048,9 @@ mod tests {
     fn the_walk_and_all_consumers_have_one_post_physics_order() {
         use crate::state::SimPhase;
         use bevy::ecs::schedule::{NodeId, SystemSet};
+        crate::construction::tests::compute_pool();
         let mut app = App::new();
-        app.add_plugins((TaskPoolPlugin::default(), super::super::sim_plugin));
+        app.add_plugins(super::super::sim_plugin);
         let schedules = app.world().resource::<Schedules>();
         let graph = schedules.get(FixedPostUpdate).unwrap().graph();
         let sets = [

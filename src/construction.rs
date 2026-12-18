@@ -394,12 +394,19 @@ pub(crate) fn footprint(kind: &ConstructionKind, pose: Isometry3d) -> Transform 
 pub(crate) mod tests {
     use super::*;
     use crate::map::tests::shipped_assets;
-    use bevy::tasks::{ComputeTaskPool, TaskPool};
 
-    /// `text` as construction `id`, through the loader against the shipped tables, on the compute
-    /// pool its load gate solves on.
+    /// Makes the compute pool every per-set solve of a construction runs on (`Kernel::sets`), the
+    /// load gate's designs first, as a game root's `TaskPoolPlugin` makes it. Every test path that
+    /// reaches the gate (a construction, map or rubble load, `Assessment::at_rest`) with no app of
+    /// that plugin built calls this first, itself or in its fixture.
+    pub(crate) fn compute_pool() {
+        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    }
+
+    /// `text` as construction `id`, through the loader against the shipped tables
+    /// ([`compute_pool`]).
     pub(crate) fn resolved(id: &str, text: &str) -> Result<ConstructionKind, String> {
-        ComputeTaskPool::get_or_init(TaskPool::default);
+        compute_pool();
         ConstructionKind::resolve(
             id,
             text,
@@ -672,7 +679,7 @@ pub(crate) mod tests {
         static HOUSE: std::sync::OnceLock<Arc<ConstructionKind>> = std::sync::OnceLock::new();
         HOUSE
             .get_or_init(|| {
-                ComputeTaskPool::get_or_init(TaskPool::default);
+                compute_pool();
                 ConstructionLibrary::load(&shipped_assets(), [HOUSE_ID])
                     .get(HOUSE_ID)
                     .expect("the shipped house")
@@ -692,7 +699,7 @@ pub(crate) mod tests {
     pub(crate) fn shipped_library() -> &'static ConstructionLibrary {
         static LIBRARY: std::sync::OnceLock<ConstructionLibrary> = std::sync::OnceLock::new();
         LIBRARY.get_or_init(|| {
-            ComputeTaskPool::get_or_init(TaskPool::default);
+            compute_pool();
             let assets = shipped_assets();
             let ids: Vec<String> = std::fs::read_dir(assets.join(CONSTRUCTIONS_DIR))
                 .expect("the shipped constructions folder")
@@ -1065,13 +1072,7 @@ pub(crate) mod tests {
     fn a_chunk_no_joints_hold_to_the_ground_is_refused_before_play() {
         let mut asset = ConstructionAsset::from_ron(&shipped_house_text()).unwrap();
         asset.anchors.clear();
-        let err = ConstructionKind::resolve(
-            HOUSE_ID,
-            &ron::ser::to_string(&asset).unwrap(),
-            SubstanceRegistry::shipped_static(),
-            Attachments::shipped_static(),
-        )
-        .unwrap_err();
+        let err = resolved(HOUSE_ID, &ron::ser::to_string(&asset).unwrap()).unwrap_err();
         assert!(err.contains("reaches no ground joint"), "{err}");
     }
 
@@ -1120,14 +1121,7 @@ pub(crate) mod tests {
         for corner in &mut asset.elements[0].hull {
             corner[1] = height;
         }
-        let text = ron::ser::to_string(&asset).unwrap();
-        let err = ConstructionKind::resolve(
-            HOUSE_ID,
-            &text,
-            SubstanceRegistry::shipped_static(),
-            Attachments::shipped_static(),
-        )
-        .unwrap_err();
+        let err = resolved(HOUSE_ID, &ron::ser::to_string(&asset).unwrap()).unwrap_err();
         assert!(err.contains("elements[0].hull"), "{err}");
     }
 }

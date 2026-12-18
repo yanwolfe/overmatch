@@ -2840,7 +2840,7 @@ mod tests {
     /// view that skins every face draws bark on a cut; one that skins none loses the bark.
     #[test]
     fn bark_is_the_original_exterior_and_every_cut_is_wood() {
-        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        crate::construction::tests::compute_pool();
         let library = crate::construction::ConstructionLibrary::load(
             &crate::map::tests::shipped_assets(),
             ["fir_1"],

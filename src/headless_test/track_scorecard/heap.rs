@@ -77,6 +77,7 @@ fn heap_strip(bed: &Bed, half_gauge: f32) -> Option<(f32, f32, f32)> {
 /// Line 8c (module doc).
 pub(super) fn line(card: &mut Card) {
     use crate::track_sandbox::rubble;
+    crate::construction::tests::compute_pool();
     let kind = rubble::yard_source();
     // The tank's hull origin stands where the sandbox's `R` tour parks it: facing −z at the pile.
     let centre = Vec3::NEG_Z * rubble::spot_ahead_m();

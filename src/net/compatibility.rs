@@ -422,7 +422,7 @@ mod tests {
     /// client's token user data, the client reads the server's denial text.
     #[test]
     fn this_build_reads_back_through_both_carriers() {
-        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        crate::construction::tests::compute_pool();
         let local = Compatibility::local();
         assert_eq!(
             Compatibility::from_user_data(&local.user_data()).as_ref(),
@@ -495,7 +495,7 @@ mod tests {
     /// differ only there connect. Each field and an added content key move the tag.
     #[test]
     fn every_stated_field_reaches_the_tag() {
-        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        crate::construction::tests::compute_pool();
         assert_eq!(
             super::super::protocol::protocol_id(),
             Compatibility::local().tag()
@@ -525,7 +525,7 @@ mod tests {
     /// mutant that drops a term or hashes another file connects peers that disagree there.
     #[test]
     fn this_build_states_each_content_source() {
-        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        crate::construction::tests::compute_pool();
         let root = crate::assets::asset_root();
         let ground = std::fs::read(crate::ground_types::GroundTypes::shipped_path())
             .expect("the shipped ground-type table");

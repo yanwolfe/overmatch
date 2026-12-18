@@ -68,10 +68,13 @@ impl Designs {
     /// ([`Kernel::sets`]), and collected in set order. No stiffness cache outlives them.
     pub(super) fn of(structure: &Structure, pristine: &State) -> Self {
         let cold = StiffnessCache::default();
-        let designs =
-            Kernel::sets(structure, pristine).par_chunk_map(ComputeTaskPool::get(), 1, |_, set| {
-                Kernel::of(structure, pristine, &set[0], &cold).0
-            });
+        let pool = ComputeTaskPool::try_get().expect(
+            "the compute pool exists before any construction loads: a game root's TaskPoolPlugin \
+             builds it, the bake tool where it starts, a test through `compute_pool`",
+        );
+        let designs = Kernel::sets(structure, pristine).par_chunk_map(pool, 1, |_, set| {
+            Kernel::of(structure, pristine, &set[0], &cold).0
+        });
         Self(std::sync::Arc::new(designs))
     }
 
