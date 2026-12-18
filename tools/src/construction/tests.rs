@@ -686,6 +686,7 @@ fn a_planar_cut_runs_through_the_depth_and_leaves_no_sliver() {
 /// draws, cut a crease.
 #[test]
 fn a_planar_cut_leaves_no_crease_the_collision_library_flattens() {
+    compute_pool();
     let hall = (specs(&crate::repo_root()).expect("the shipped specs parse"))
         .into_iter()
         .find(|spec| spec.construction.id == "hall_1")
@@ -1320,6 +1321,7 @@ fn the_bake_entry_refuses_before_creating_output() {
 /// the output and preserve it. Mutant: treating every read error as changed overwrites invalid UTF-8.
 #[test]
 fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
+    compute_pool();
     let cube = box_piece(
         "cube",
         "fixture",

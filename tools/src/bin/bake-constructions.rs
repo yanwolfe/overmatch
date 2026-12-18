@@ -7,6 +7,7 @@
 use overmatch_tools::construction;
 
 fn main() -> std::process::ExitCode {
+    construction::compute_pool();
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

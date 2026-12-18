@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::construction::fracture::{Bond, Cause, Chunk, Joint, Material, Origin, Seam, bondsolve};
+use crate::construction::tests::compute_pool;
 use bevy::math::Vec3;
 
 /// A fixture physics step, s: the simulation owner's tick.
@@ -715,6 +716,7 @@ fn wall(courses: usize, bricks: usize, seam: Seam) -> (Structure, Vec<(usize, f3
 /// top beside the triangle, the settle's known limit (the construction design's **Limits**; #445).
 #[test]
 fn a_hole_in_a_wall_settles_with_a_finite_field_and_its_piers_standing() {
+    compute_pool();
     let (courses, bricks) = (12, 12);
     let (l, h) = (0.24_f32, 0.08_f32);
     for (label, mortar) in [
@@ -1375,6 +1377,7 @@ fn open_hole(structure: &Structure, loads: &[Load]) -> (Vec<Failure>, State, Ass
 /// its cracked face and releases it.
 #[test]
 fn a_hole_leaves_a_ligament_its_own_weight_cracks() {
+    compute_pool();
     let probe = ligament(1e12);
     let weight = f64::from(probe.chunks[1].mass) * g();
     let needed = navier(weight * 0.2);
@@ -1399,6 +1402,7 @@ fn a_hole_leaves_a_ligament_its_own_weight_cracks() {
 /// holding its weight cracks once P > P* = (f_t r A / 4 − W d) / L.
 #[test]
 fn a_press_beside_a_hole_loads_the_ligament_next_to_it() {
+    compute_pool();
     let probe = ligament(1e12);
     let weight = f64::from(probe.chunks[1].mass) * g();
     let tensile = 2.0 * navier(weight * 0.2);
@@ -1591,8 +1595,8 @@ fn one_factorization_parts_every_independent_mechanism() {
 }
 
 fn shipped(id: &str) -> crate::construction::ConstructionLibrary {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    crate::construction::ConstructionLibrary::load(&root, [id])
+    compute_pool();
+    crate::construction::ConstructionLibrary::load(&crate::map::tests::shipped_assets(), [id])
 }
 
 /// Run the game's law pass on `live` with `loads` each tick until it rests: a tick with no
@@ -1821,7 +1825,7 @@ fn every_component_holds_its_own_weight_at_chunk_scale() {
 /// handed over as a load of the part field; a line joint judged twice, or by the kernel.
 #[test]
 fn an_element_line_changes_no_kernel_verdict() {
-    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    compute_pool();
     // Fixture: a no-tension running-bond wall, parted where its lowest course's third brick ends;
     // the hole is that brick.
     let (whole, layout) = wall(6, 6, seam(0.0, 0.0));
@@ -1936,8 +1940,7 @@ fn a_fixture_press_on_the_house_comes_to_rest_with_a_finite_field() {
 /// Invariant: each design's parts partition its chunks, and each free part carries six unknowns.
 #[test]
 fn the_shipped_map_census_at_spawn() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let manifest = crate::map::load(&root);
+    let manifest = crate::map::tests::shipped_manifest();
     let mut placed = BTreeMap::<&str, usize>::new();
     for instance in &manifest.instances {
         if let crate::map::Prototype::Construction { asset } =
@@ -1985,7 +1988,7 @@ fn the_shipped_map_census_at_spawn() {
 /// before it lags one stage, as [`Gravity`] declares.
 #[test]
 fn gravity_preloads_cover_internal_joints_and_refresh_after_structure_changes() {
-    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    compute_pool();
     // Fixture: three unit-mass cubes, the bottom two one bonded element, the top another, each its
     // own component.
     let mut chunks: Vec<_> = (0..3).map(|y| cube(Vec3::Y * y as f32, 1.0)).collect();
@@ -2064,7 +2067,7 @@ fn grounded_singletons_prepare_preload_with_linear_joint_visits() {
     }
     let structure = structure(chunks, (0..count).collect(), joints);
     let state = State::new(&structure);
-    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    compute_pool();
     let design = Assessment::at_rest(&structure);
     assert_eq!(design.designs.kernels().len(), count);
     let mut gravity = Gravity::default();
@@ -2225,6 +2228,7 @@ fn free_chain(inner: Bond) -> (Structure, f32) {
 /// this to lie where the force runs.
 #[test]
 fn a_landing_force_reaches_the_part_it_does_not_touch() {
+    compute_pool();
     let pull = 4e6_f32;
     let breaks = |margin: f32| {
         let area = free_chain(Bond::Resting).1;
@@ -2247,6 +2251,7 @@ fn a_landing_force_reaches_the_part_it_does_not_touch() {
 /// however overloaded. The energy conservation of the crumble law relies on the split.
 #[test]
 fn a_landing_with_no_energy_parts_a_rest_and_cracks_no_bond() {
+    compute_pool();
     let (side, area) = (0.4_f32, 0.04_f32);
     let at = |x: f32| Vec3::new(x, 0.0, 0.0);
     let bond = Bond::Bonded(seam(1.0, 1e12));
@@ -2488,7 +2493,7 @@ fn a_slipping_rest_in_a_set_carries_its_friction_and_hands_the_excess_on() {
 /// part field's preload.
 #[test]
 fn a_face_the_preload_opens_carries_no_preload() {
-    bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    compute_pool();
     let side = 0.4_f32;
     let bond = Bond::Bonded(brick().seam);
     // Fixture: a base cube bonded to the ground, and a block on it by a 0.0016 m² patch 0.15 m off

@@ -395,6 +395,26 @@ pub(crate) mod tests {
     use super::*;
     use crate::map::tests::shipped_assets;
 
+    /// Makes the default-sized global compute pool every per-set solve of a construction runs on
+    /// (`Kernel::sets`), the load gate's designs first. Every test path that reaches the gate (a
+    /// construction, map or rubble load, `Assessment::at_rest`) with no app whose `TaskPoolPlugin`
+    /// built the pool calls this first, itself or in its fixture.
+    pub(crate) fn compute_pool() {
+        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+    }
+
+    /// `text` as construction `id`, through the loader against the shipped tables
+    /// ([`compute_pool`]).
+    pub(crate) fn resolved(id: &str, text: &str) -> Result<ConstructionKind, String> {
+        compute_pool();
+        ConstructionKind::resolve(
+            id,
+            text,
+            SubstanceRegistry::shipped_static(),
+            Attachments::shipped_static(),
+        )
+    }
+
     /// Fixture: a column of three unit cubes, joined over their full faces, anchored at its base.
     /// It has no house topology or view asset; all masses derive from the registry's material density.
     pub(crate) fn column_construction() -> Arc<ConstructionKind> {
@@ -499,15 +519,7 @@ pub(crate) mod tests {
             joints,
             anchors,
         };
-        Arc::new(
-            ConstructionKind::resolve(
-                &asset.id,
-                &ron::ser::to_string(&asset).unwrap(),
-                crate::substances::SubstanceRegistry::shipped_static(),
-                Attachments::shipped_static(),
-            )
-            .unwrap(),
-        )
+        Arc::new(resolved(&asset.id, &ron::ser::to_string(&asset).unwrap()).unwrap())
     }
 
     /// Fixture: a wall 1 m long and one 0.25 m cell thick, two courses of 0.2 m high cells, four a
@@ -620,15 +632,7 @@ pub(crate) mod tests {
                 centroid: [0.0, base, 0.0],
             }],
         };
-        Arc::new(
-            ConstructionKind::resolve(
-                &asset.id,
-                &ron::ser::to_string(&asset).unwrap(),
-                crate::substances::SubstanceRegistry::shipped_static(),
-                Attachments::shipped_static(),
-            )
-            .unwrap(),
-        )
+        Arc::new(resolved(&asset.id, &ron::ser::to_string(&asset).unwrap()).unwrap())
     }
 
     /// Fixture: `asset` scaled uniformly by `scale`, its geometry, masses and areas kept
@@ -660,11 +664,9 @@ pub(crate) mod tests {
             point(&mut anchor.centroid);
             anchor.area_m2 *= scale.powi(2);
         }
-        ConstructionKind::resolve(
+        resolved(
             &asset.id,
             &ron::ser::to_string(&asset).expect("a construction asset serializes"),
-            crate::substances::SubstanceRegistry::shipped_static(),
-            Attachments::shipped_static(),
         )
     }
 
@@ -677,6 +679,7 @@ pub(crate) mod tests {
         static HOUSE: std::sync::OnceLock<Arc<ConstructionKind>> = std::sync::OnceLock::new();
         HOUSE
             .get_or_init(|| {
+                compute_pool();
                 ConstructionLibrary::load(&shipped_assets(), [HOUSE_ID])
                     .get(HOUSE_ID)
                     .expect("the shipped house")
@@ -696,6 +699,7 @@ pub(crate) mod tests {
     pub(crate) fn shipped_library() -> &'static ConstructionLibrary {
         static LIBRARY: std::sync::OnceLock<ConstructionLibrary> = std::sync::OnceLock::new();
         LIBRARY.get_or_init(|| {
+            compute_pool();
             let assets = shipped_assets();
             let ids: Vec<String> = std::fs::read_dir(assets.join(CONSTRUCTIONS_DIR))
                 .expect("the shipped constructions folder")
@@ -728,12 +732,7 @@ pub(crate) mod tests {
     pub(crate) fn shipped_house_with(
         edit: impl FnOnce(String) -> String,
     ) -> Result<ConstructionKind, String> {
-        ConstructionKind::resolve(
-            HOUSE_ID,
-            &edit(shipped_house_text()),
-            SubstanceRegistry::shipped_static(),
-            Attachments::shipped_static(),
-        )
+        resolved(HOUSE_ID, &edit(shipped_house_text()))
     }
 
     /// A construction file's `text` with its material table's `from` entry named `to`.
@@ -955,12 +954,8 @@ pub(crate) mod tests {
     #[test]
     fn a_construction_file_that_breaks_the_contract_is_refused() {
         let text = shipped_house_text();
-        let registry = SubstanceRegistry::shipped_static();
-        let attachments = Attachments::shipped_static();
-        let resolve =
-            |id: &str, text: &str| ConstructionKind::resolve(id, text, registry, attachments);
-        resolve(HOUSE_ID, &text).expect("the shipped house holds");
-        assert!(resolve("house_2", &text).is_err());
+        resolved(HOUSE_ID, &text).expect("the shipped house holds");
+        assert!(resolved("house_2", &text).is_err());
         let mut asset = ConstructionAsset::from_ron(&text).unwrap();
         asset.elements[0].part = " ".into();
         assert!(asset.check().unwrap_err().contains(".part is blank"));
@@ -1024,12 +1019,12 @@ pub(crate) mod tests {
         assert!(wrong.check().unwrap_err().contains("named twice"));
         let glued = text.replacen("\"nailed\"", "\"glued\"", 1);
         assert_ne!(glued, text, "the shipped house names a nailed joint");
-        let err = resolve(HOUSE_ID, &glued).unwrap_err();
+        let err = resolved(HOUSE_ID, &glued).unwrap_err();
         for part in ["attachments[", "\"glued\"", attachments::ATTACHMENTS_PATH] {
             assert!(err.contains(part), "{part}: {err}");
         }
         let unknown = text.replacen("\"Brick\"", "\"Adobe\"", 1);
-        let err = resolve(HOUSE_ID, &unknown).unwrap_err();
+        let err = resolved(HOUSE_ID, &unknown).unwrap_err();
         assert!(err.contains("Adobe"), "{err}");
     }
 
@@ -1077,13 +1072,7 @@ pub(crate) mod tests {
     fn a_chunk_no_joints_hold_to_the_ground_is_refused_before_play() {
         let mut asset = ConstructionAsset::from_ron(&shipped_house_text()).unwrap();
         asset.anchors.clear();
-        let err = ConstructionKind::resolve(
-            HOUSE_ID,
-            &ron::ser::to_string(&asset).unwrap(),
-            SubstanceRegistry::shipped_static(),
-            Attachments::shipped_static(),
-        )
-        .unwrap_err();
+        let err = resolved(HOUSE_ID, &ron::ser::to_string(&asset).unwrap()).unwrap_err();
         assert!(err.contains("reaches no ground joint"), "{err}");
     }
 
@@ -1132,14 +1121,7 @@ pub(crate) mod tests {
         for corner in &mut asset.elements[0].hull {
             corner[1] = height;
         }
-        let text = ron::ser::to_string(&asset).unwrap();
-        let err = ConstructionKind::resolve(
-            HOUSE_ID,
-            &text,
-            SubstanceRegistry::shipped_static(),
-            Attachments::shipped_static(),
-        )
-        .unwrap_err();
+        let err = resolved(HOUSE_ID, &ron::ser::to_string(&asset).unwrap()).unwrap_err();
         assert!(err.contains("elements[0].hull"), "{err}");
     }
 }

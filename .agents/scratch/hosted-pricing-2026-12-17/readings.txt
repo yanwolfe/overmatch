@@ -1,0 +1,88 @@
+== e3-junction-shuttle: 19200 common ticks; worlds differ on 0 ticks; valid m True, a True, m2 True
+  m  tick mean 8.67 ms, p99 14.39, max 37.71; over budget 0.0 %; over two budgets 0; lag > two budgets 0 ticks (0 %), max 0.0 s, end 0.0 s
+     pin mean 208.7 us (2.41 % of the tick), over awake ticks 211.4, p99 513.4, max 1548.8; ticks with a pin 19200
+     work per tick: reach_movers 261.0, freeze_reach_bodies 129.8, thaw_reach_calls 1.1, reach_index_leaves 15.0; ticks with a kernel path: preload_us 127, landing_us 11725, holes_us 110
+     index build 331 ns a leaf
+     Designs::of at load: 264 calls, 150.9 ms in all; the costliest 18.38 ms (1 sets, 742 chunks, largest 742)
+  a  tick mean 8.67 ms, p99 14.51, max 38.59; over budget 0.0 %; over two budgets 0; lag > two budgets 0 ticks (0 %), max 0.0 s, end 0.0 s
+     pin mean 207.3 us (2.39 % of the tick), over awake ticks 210.1, p99 511.3, max 1432.6; ticks with a pin 19200
+     work per tick: reach_movers 261.0, freeze_reach_bodies 129.8, thaw_reach_calls 1.1, reach_index_leaves 15.0; ticks with a kernel path: preload_us 127, landing_us 11725, holes_us 110
+     index build 330 ns a leaf
+     Designs::of at load: 264 calls, 148.2 ms in all; the costliest 18.55 ms (1 sets, 741 chunks, largest 741)
+  m2 tick mean 8.61 ms, p99 14.34, max 37.98; over budget 0.0 %; over two budgets 0; lag > two budgets 0 ticks (0 %), max 0.0 s, end 0.0 s
+     pin mean 202.1 us (2.35 % of the tick), over awake ticks 204.8, p99 493.0, max 826.6; ticks with a pin 19200
+     work per tick: reach_movers 261.0, freeze_reach_bodies 129.8, thaw_reach_calls 1.1, reach_index_leaves 15.0; ticks with a kernel path: preload_us 127, landing_us 11725, holes_us 110
+     index build 314 ns a leaf
+     Designs::of at load: 264 calls, 158.7 ms in all; the costliest 18.33 ms (1 sets, 742 chunks, largest 742)
+== e3-junction-shuttle-t1: 19200 common ticks; worlds differ on 0 ticks; valid m True, a True, m2 True
+  m  tick mean 10.52 ms, p99 16.48, max 19.66; over budget 0.0 %; over two budgets 0; lag > two budgets 0 ticks (0 %), max 0.0 s, end 0.0 s
+     pin mean 270.3 us (2.57 % of the tick), over awake ticks 273.9, p99 592.6, max 1128.4; ticks with a pin 19200
+     work per tick: reach_movers 335.9, freeze_reach_bodies 167.7, thaw_reach_calls 1.0, reach_index_leaves 18.4; ticks with a kernel path: preload_us 144, landing_us 12798, holes_us 125
+     index build 320 ns a leaf
+     Designs::of at load: 264 calls, 153.5 ms in all; the costliest 19.03 ms (1 sets, 742 chunks, largest 742)
+  a  tick mean 10.37 ms, p99 16.21, max 20.41; over budget 0.0 %; over two budgets 0; lag > two budgets 0 ticks (0 %), max 0.0 s, end 0.0 s
+     pin mean 263.3 us (2.54 % of the tick), over awake ticks 266.7, p99 576.5, max 900.1; ticks with a pin 19200
+     work per tick: reach_movers 335.9, freeze_reach_bodies 167.7, thaw_reach_calls 1.0, reach_index_leaves 18.4; ticks with a kernel path: preload_us 144, landing_us 12798, holes_us 125
+     index build 308 ns a leaf
+     Designs::of at load: 264 calls, 147.1 ms in all; the costliest 18.70 ms (1 sets, 742 chunks, largest 742)
+  m2 tick mean 10.38 ms, p99 16.25, max 18.63; over budget 0.0 %; over two budgets 0; lag > two budgets 0 ticks (0 %), max 0.0 s, end 0.0 s
+     pin mean 262.2 us (2.53 % of the tick), over awake ticks 265.6, p99 575.3, max 1085.4; ticks with a pin 19200
+     work per tick: reach_movers 335.9, freeze_reach_bodies 167.7, thaw_reach_calls 1.0, reach_index_leaves 18.4; ticks with a kernel path: preload_us 144, landing_us 12798, holes_us 125
+     index build 312 ns a leaf
+     Designs::of at load: 264 calls, 152.4 ms in all; the costliest 18.69 ms (1 sets, 742 chunks, largest 742)
+== e3-junction-shuttle-t2: 19200 common ticks; worlds differ on 0 ticks; valid m True, a True, m2 True
+  m  tick mean 14.65 ms, p99 20.74, max 25.49; over budget 0.0 %; over two budgets 0; lag > two budgets 0 ticks (0 %), max 0.0 s, end 0.0 s
+     pin mean 589.1 us (4.02 % of the tick), over awake ticks 597.1, p99 1822.4, max 2714.1; ticks with a pin 19200
+     work per tick: reach_movers 567.7, freeze_reach_bodies 283.8, thaw_reach_calls 1.0, reach_index_leaves 27.5; ticks with a kernel path: preload_us 186, landing_us 14836, holes_us 168
+     index build 293 ns a leaf
+     Designs::of at load: 264 calls, 151.5 ms in all; the costliest 18.57 ms (1 sets, 742 chunks, largest 742)
+  a  tick mean 14.61 ms, p99 20.54, max 26.14; over budget 0.0 %; over two budgets 0; lag > two budgets 0 ticks (0 %), max 0.0 s, end 0.0 s
+     pin mean 591.2 us (4.05 % of the tick), over awake ticks 599.2, p99 1813.7, max 3413.4; ticks with a pin 19200
+     work per tick: reach_movers 567.7, freeze_reach_bodies 283.8, thaw_reach_calls 1.0, reach_index_leaves 27.5; ticks with a kernel path: preload_us 186, landing_us 14836, holes_us 168
+     index build 284 ns a leaf
+     Designs::of at load: 264 calls, 150.3 ms in all; the costliest 18.46 ms (1 sets, 742 chunks, largest 742)
+  m2 tick mean 14.70 ms, p99 20.85, max 26.33; over budget 0.0 %; over two budgets 0; lag > two budgets 0 ticks (0 %), max 0.0 s, end 0.0 s
+     pin mean 601.3 us (4.09 % of the tick), over awake ticks 609.4, p99 1839.2, max 2774.8; ticks with a pin 19200
+     work per tick: reach_movers 567.7, freeze_reach_bodies 283.8, thaw_reach_calls 1.0, reach_index_leaves 27.5; ticks with a kernel path: preload_us 186, landing_us 14836, holes_us 168
+     index build 302 ns a leaf
+     Designs::of at load: 264 calls, 152.7 ms in all; the costliest 18.60 ms (1 sets, 742 chunks, largest 742)
+
+== effects, a - (m + m2) / 2 per trajectory, against the spread |m - m2|; WINS = the alternative
+  freeze_us            WINS  effect    -17.95 /    -46.49 /    -20.19  spread     5.37 /     8.86 /     1.60  base     88.44 /    142.00 /    137.52 us
+  freeze_reach_us      LOSES effect     +7.41 /    +12.60 /    +20.29  spread     0.37 /     0.41 /     0.43  base     35.32 /     47.91 /     64.44 us
+  reach_index_us       TIE   effect     +0.11 /     -0.15 /     -0.37  spread     0.25 /     0.14 /     0.23  base      4.83 /      5.81 /      8.17 us
+  thaw_us              TIE   effect     +3.75 /     +4.43 /    +11.13  spread     2.05 /     4.02 /     2.33  base     80.35 /     88.70 /    117.80 us
+  thaw_reach_us        TIE   effect     +3.49 /     +4.02 /    +10.91  spread     1.86 /     3.86 /     2.28  base     78.37 /     86.72 /    115.67 us
+  preload_us           WINS  effect     -0.90 /     -0.66 /     -1.46  spread     0.10 /     0.02 /     0.07  base      3.55 /      4.59 /      7.51 us
+  landing_us           TIE   effect     +0.01 /     -0.02 /     -0.06  spread     0.01 /     0.03 /     0.02  base      0.89 /      0.97 /      1.88 us
+  holes_us             TIE   effect     +0.03 /     +0.02 /     -0.01  spread     0.02 /     0.02 /     0.04  base      1.00 /      1.27 /      1.69 us
+  freeze_order_us      WINS  effect    -25.35 /    -59.09 /    -40.48  spread     5.00 /     8.45 /     1.17  base     53.12 /     94.09 /     73.08 us
+  freeze_dispatch_us   LOSES effect     +7.29 /    +12.74 /    +20.66  spread     0.12 /     0.27 /     0.20  base     30.48 /     42.10 /     56.27 us
+  reach_us             LOSES effect    +10.79 /    +16.76 /    +31.56  spread     1.99 /     4.13 /     2.48  base    108.85 /    128.82 /    171.94 us
+  kernels_us           WINS  effect     -0.86 /     -0.66 /     -1.53  spread     0.11 /     0.03 /     0.01  base      5.43 /      6.83 /     11.09 us
+  tick_us              TIE   effect    +26.55 /    -78.67 /    -60.19  spread    63.54 /   141.97 /    40.63  base   8641.70 /  10449.25 /  14675.12 us
+  pin_us               TIE   effect     +1.93 /     -2.95 /     -3.99  spread     6.56 /     8.13 /    12.19  base    205.41 /    266.23 /    595.23 us
+  bound_us             TIE   effect     -0.91 /     -4.98 /     +0.25  spread     3.58 /     6.55 /     1.51  base    474.14 /    311.45 /    288.62 us
+  crumble_us           TIE   effect     +0.51 /     -0.45 /     -1.88  spread     2.68 /     4.04 /     3.33  base    139.91 /    183.62 /    309.61 us
+  structure_us         TIE   effect     +3.37 /     -2.53 /     -5.84  spread     5.29 /     6.13 /    13.83  base    120.27 /    159.44 /    272.68 us
+  publication_ecs_us   WINS  effect    -18.03 /    -46.72 /    -21.59  spread     7.63 /    10.25 /     3.89  base    144.39 /    197.65 /    198.85 us
+  physics_step_us      TIE   effect    +29.00 /     +3.50 /     +4.00  spread    26.14 /    58.66 /    24.06  base   5162.73 /   6591.23 /   9862.13 us
+  designs_at_load_us   TIE   effect     -6606 /     -5804 /     -1825  spread     7807 /     1054 /     1150  base    154840 /    152929 /    152124 us, summed over each load's designs
+
+== destruction-36: reach dispatch by bodies (bin upper edge): ticks, m / m2 / a us per tick
+  freeze:
+    <=          8 n/a   |   451     12.9     12.9      8.9 | - |    28     19.7     19.9     15.5
+    <=         16 WINS  |  1114     15.0     14.8     11.5 |    24     15.4     14.8     11.6 |   111     18.0     18.1     14.1
+    <=         32 WINS  |  2093     17.6     17.6     15.3 |   472     17.1     16.9     14.0 |  1271     22.8     22.6     19.8
+    <=         64 WINS  |  2664     20.0     19.8     18.6 |   642     21.1     20.8     19.8 |   566     25.0     24.8     22.9
+    <=        128 TIE   |  1099     24.5     24.1     25.9 |  4513     30.4     30.2     35.1 |   362     24.2     24.3     24.6
+    <=        256 LOSES | 11343     39.2     39.1     52.5 | 11573     48.5     48.2     64.8 |  2303     40.9     40.8     52.9
+    <=        512 LOSES |    59     41.0     42.6     56.8 |  1670     54.1     53.9     75.0 | 14265     65.2     65.5     91.6
+  thaw1:
+    <=          8 n/a   |   439     17.4     16.5     12.0 | - |    28     18.0     18.5     13.3
+    <=         16 WINS  |  1093     21.2     19.8     16.4 |    24     24.7     25.2     23.2 |   109     20.7     20.6     16.9
+    <=         32 WINS  |  2043     26.5     25.0     22.4 |   458     24.8     25.1     21.2 |  1235     27.3     26.8     23.5
+    <=         64 WINS  |  2507     32.0     29.8     28.6 |   624     35.3     35.1     32.2 |   532     33.5     33.3     30.2
+    <=        128 TIE   |  1019     55.7     54.3     58.7 |  4372     58.6     55.0     58.0 |   308     54.6     59.5     54.0
+    <=        256 LOSES | 10866    110.0    107.8    116.4 | 11153    100.6     96.6    104.1 |  2205    111.6    113.0    121.8
+    <=        512 TIE   |    54    133.1    134.4    136.1 |  1573    131.5    125.0    135.8 | 13775    129.9    132.6    145.1

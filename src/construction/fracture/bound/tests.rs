@@ -24,8 +24,6 @@ impl Owner {
     }
 
     fn of(kind: Arc<ConstructionKind>) -> Self {
-        // The gravity solve runs its parts on the compute pool.
-        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         let state = State::new(&kind.structure);
         let preload = Gravity::default()
             .get(&kind.structure, &state, &kind.equilibrium)

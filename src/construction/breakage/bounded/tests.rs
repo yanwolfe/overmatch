@@ -944,8 +944,6 @@ fn each_written_block_holds_the_gives_of_its_own_cells() {
 /// fixture post ([`post`]).
 #[test]
 fn the_block_law_parts_no_intact_section() {
-    // The gravity preload's solve runs its parts on the compute pool.
-    ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
     for (bond, run) in [
         (schema::Bond::Section, vec![1, 2]),
         (schema::Bond::Seam, vec![2]),

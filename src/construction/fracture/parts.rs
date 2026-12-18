@@ -22,7 +22,7 @@
 //! ([`Contacts`]). The construction design's "Parts decide what stands" owns the model.
 
 use bevy::math::{DMat3, DVec3, Vec3};
-use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use std::collections::BTreeMap;
 
 use super::bondsolve::{Crack, Edge, Node, Readings, Wrench, accelerating_frame, joint_edge};
@@ -1062,68 +1062,63 @@ impl Gravity {
                 normal[j] = carried.linear.dot(edge.normal);
             });
             // A set's kernel reads its own joints and writes only its seams: the sets solve in
-            // parallel, in worker-sized batches that bound dispatch for tiny sets, reading the
-            // stiffness cache, and their preloads and computed stiffnesses commit in set order.
+            // parallel, one task a set ([`Kernel::sets`]), reading the stiffness cache, and their
+            // preloads and computed stiffnesses commit in set order.
             let sets = Kernel::sets(structure, state);
             let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
             let cache = &self.stiffness;
-            let solved = sets.par_splat_map(ComputeTaskPool::get(), None, |_, sets| {
-                sets.iter()
-                    .map(|chunks| {
-                        let mut solved = SetPreload::default();
-                        let loads: Vec<_> = chunks.iter().map(|&c| boundary[c]).collect();
-                        let built;
-                        let kernel = match equilibrium.designs.current(structure, state, chunks) {
-                            Some(design) => {
-                                #[cfg(test)]
-                                {
-                                    solved.visits += design.edge_count();
-                                }
-                                design
-                            }
-                            None => {
-                                (built, solved.assembled) =
-                                    record_factors(recorder.as_ref(), || {
-                                        Kernel::of(structure, state, chunks, cache)
-                                    });
-                                #[cfg(test)]
-                                {
-                                    solved.built = true;
-                                    solved.visits += built.joint_visits;
-                                }
-                                &built
-                            }
-                        };
-                        // Only the settled field is read: the kernel's failures are the law's to
-                        // commit at its next stage.
-                        let hold =
-                            record_factors(recorder.as_ref(), || kernel.hold(structure, &loads));
-                        // An anchor is the part field's; a seam inside the set is the kernel's.
-                        let seam = |j: usize| {
-                            let joint = &structure.joints[j];
-                            matches!(joint.b, Side::Chunk(b)
-                                if !structure.buried(joint.a) && !structure.buried(b))
-                        };
-                        // A joint the settle parted (a face that opened, a mechanism's) carries
-                        // none; a bond that cracks pulled still bears, its share written after.
-                        solved.normal.extend(
-                            (hold.separated.iter())
-                                .filter(|&&j| seam(j))
-                                .map(|&j| (j, 0.0)),
-                        );
-                        for (j, carried) in hold.carried {
-                            if seam(j) {
-                                let normal =
-                                    super::bondsolve::joint_normal(structure, &structure.joints[j]);
-                                solved.normal.push((j, carried.linear.dot(normal)));
-                            }
+            let solved = sets.par_chunk_map(ComputeTaskPool::get(), 1, |_, set| {
+                let chunks = &set[0];
+                let mut solved = SetPreload::default();
+                let loads: Vec<_> = chunks.iter().map(|&c| boundary[c]).collect();
+                let built;
+                let kernel = match equilibrium.designs.current(structure, state, chunks) {
+                    Some(design) => {
+                        #[cfg(test)]
+                        {
+                            solved.visits += design.edge_count();
                         }
-                        solved
-                    })
-                    .collect::<Vec<_>>()
+                        design
+                    }
+                    None => {
+                        (built, solved.assembled) = record_factors(recorder.as_ref(), || {
+                            Kernel::of(structure, state, chunks, cache)
+                        });
+                        #[cfg(test)]
+                        {
+                            solved.built = true;
+                            solved.visits += built.joint_visits;
+                        }
+                        &built
+                    }
+                };
+                // Only the settled field is read: the kernel's failures are the law's to
+                // commit at its next stage.
+                let hold = record_factors(recorder.as_ref(), || kernel.hold(structure, &loads));
+                // An anchor is the part field's; a seam inside the set is the kernel's.
+                let seam = |j: usize| {
+                    let joint = &structure.joints[j];
+                    matches!(joint.b, Side::Chunk(b)
+                        if !structure.buried(joint.a) && !structure.buried(b))
+                };
+                // A joint the settle parted (a face that opened, a mechanism's) carries
+                // none; a bond that cracks pulled still bears, its share written after.
+                solved.normal.extend(
+                    (hold.separated.iter())
+                        .filter(|&&j| seam(j))
+                        .map(|&j| (j, 0.0)),
+                );
+                for (j, carried) in hold.carried {
+                    if seam(j) {
+                        let normal =
+                            super::bondsolve::joint_normal(structure, &structure.joints[j]);
+                        solved.normal.push((j, carried.linear.dot(normal)));
+                    }
+                }
+                solved
             });
             let mut assembled = Vec::new();
-            for set in solved.into_iter().flatten() {
+            for set in solved {
                 #[cfg(test)]
                 {
                     self.work.kernel_visits += set.visits;
@@ -1541,41 +1536,33 @@ impl Assessment {
         let sets: Vec<Vec<usize>> = (Kernel::sets(structure, field).into_iter())
             .filter(|set| set.len() > 1)
             .collect();
-        // A set's kernel reads only its own chunks: the sets solve apart, in worker-sized
-        // batches, and their verdicts commit in set order. A pass builds each set's kernel
-        // once: no stiffness cache outlives it.
+        // A set's kernel reads only its own chunks: the sets solve apart, one task a set
+        // ([`Kernel::sets`]), and their verdicts commit in set order. A pass builds each set's
+        // kernel once: no stiffness cache outlives it.
         let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
         let cold = StiffnessCache::default();
-        let holds = sets.par_splat_map(
-            ComputeTaskPool::get_or_init(TaskPool::default),
-            None,
-            |_, sets| {
-                sets.iter()
-                    .map(|chunks| {
-                        let built;
-                        let (kernel, factored) = match designs.current(structure, field, chunks) {
-                            Some(design) => (design, 0),
-                            None => {
-                                built = record_factors(recorder.as_ref(), || {
-                                    Kernel::of(structure, field, chunks, &cold).0
-                                });
-                                (&built, built.factor.ops)
-                            }
-                        };
-                        let on_set: Vec<_> = chunks.iter().map(|&c| loads[c]).collect();
-                        let hold =
-                            record_factors(recorder.as_ref(), || kernel.hold(structure, &on_set));
-                        (factored, hold)
-                    })
-                    .collect::<Vec<_>>()
-            },
-        );
+        let holds = sets.par_chunk_map(ComputeTaskPool::get(), 1, |_, set| {
+            let chunks = &set[0];
+            let built;
+            let (kernel, factored) = match designs.current(structure, field, chunks) {
+                Some(design) => (design, 0),
+                None => {
+                    built = record_factors(recorder.as_ref(), || {
+                        Kernel::of(structure, field, chunks, &cold).0
+                    });
+                    (&built, built.factor.ops)
+                }
+            };
+            let on_set: Vec<_> = chunks.iter().map(|&c| loads[c]).collect();
+            let hold = record_factors(recorder.as_ref(), || kernel.hold(structure, &on_set));
+            (factored, hold)
+        });
         pass.work = part_law.work;
         // A seam between two elements is a part interface too: where both levels break it, it
         // breaks once, by the part law's verdict.
         let judged: std::collections::BTreeSet<usize> = failures.iter().map(|f| f.joint).collect();
         let unjudged = |j: &usize| !judged.contains(j);
-        for (factored, hold) in holds.into_iter().flatten() {
+        for (factored, hold) in holds {
             pass.work += factored + hold.work;
             failures.extend(hold.failures.into_iter().filter(|f| unjudged(&f.joint)));
             pass.separated
@@ -1613,8 +1600,9 @@ impl Assessment {
                     .filter_map(|&(b, _)| set_of[b]),
             ); // A neighbour outside this owner, fallen or buried is in no set.
         }
-        // The sets solve apart ([`Kernel::sets`]), in parallel, reading the owner's chunk-scale
-        // stiffness cache, and their verdicts and computed stiffnesses commit in set order.
+        // The sets solve apart, in parallel, one task a set ([`Kernel::sets`]), reading the
+        // owner's chunk-scale stiffness cache, and their verdicts and computed stiffnesses commit
+        // in set order.
         let steady = &self.answer[..self.graph.parts.len()];
         let chunk_loads = self.chunk_loads(structure, steady, sources);
         let asked: Vec<(&[usize], Vec<Wrench>)> = beside
@@ -1624,7 +1612,7 @@ impl Assessment {
                 (chunks, chunks.iter().map(|&c| chunk_loads[c]).collect())
             })
             .collect();
-        let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+        let pool = ComputeTaskPool::get();
         let mut failures = vec![Vec::new(); asked.len()];
         let mut open: Vec<usize> = (0..asked.len()).collect();
         let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());

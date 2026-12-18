@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::math::{DMat3, DVec3};
-use bevy::tasks::{ComputeTaskPool, ParallelSlice, TaskPool};
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
 use super::super::bondsolve::{Crack, Edge, Node, Reading, Wrench, accelerating_frame, joint_edge};
 use super::super::{ContactCause, Failure, Side, State, Structure};
@@ -64,20 +64,18 @@ pub(crate) struct Hold {
 pub(crate) struct Designs(std::sync::Arc<Vec<Kernel>>);
 
 impl Designs {
-    /// Each of `structure`'s sets under `pristine`, factored apart in worker-sized batches and
-    /// collected in set order. No stiffness cache outlives them.
+    /// Each of `structure`'s sets under `pristine`, factored apart, one task a set
+    /// ([`Kernel::sets`]), and collected in set order. No stiffness cache outlives them.
     pub(super) fn of(structure: &Structure, pristine: &State) -> Self {
         let cold = StiffnessCache::default();
-        let batches = Kernel::sets(structure, pristine).par_splat_map(
-            ComputeTaskPool::get_or_init(TaskPool::default),
-            None,
-            |_, sets| {
-                (sets.iter())
-                    .map(|chunks| Kernel::of(structure, pristine, chunks, &cold).0)
-                    .collect::<Vec<_>>()
-            },
+        let pool = ComputeTaskPool::try_get().expect(
+            "the compute pool exists before any construction loads: a game root's TaskPoolPlugin \
+             builds it, the bake tool where it starts, a test through `compute_pool`",
         );
-        Self(std::sync::Arc::new(batches.into_iter().flatten().collect()))
+        let designs = Kernel::sets(structure, pristine).par_chunk_map(pool, 1, |_, set| {
+            Kernel::of(structure, pristine, &set[0], &cold).0
+        });
+        Self(std::sync::Arc::new(designs))
     }
 
     /// The design of the set `chunks` while it still states that set under `state`
@@ -108,6 +106,15 @@ impl Kernel {
     /// anchor at most, and the sets solve apart. A set ends at its component's attachments, whose
     /// forces the rigid part field hands it: a `Resolution` for cost (the design's "Crumble on
     /// landing").
+    ///
+    /// Every per-set solve (the preload, the landing, the holes, the designs) dispatches one task
+    /// a set. On the hosted two-core server (`.agents/scratch/hosted-pricing-2026-12-17.md`),
+    /// worker-sized batches took the preload 88 to 149 µs a run longer, 17 to 34 % over one task a
+    /// set (DERIVED from MEASURED per-tick brackets), on sets that began as the shipped hall's and
+    /// house's at rest (DERIVED locally: the hall's 77, 71 lone chunks and six of 57 to 67; the
+    /// house's 32, 28 lone and four of 13 to 20). The landing and the holes tied, MEASURED, and so
+    /// did the designs at every load: 264 calls a drive, the costliest one set of 741 or 742
+    /// chunks, in neither building.
     pub(crate) fn sets(structure: &Structure, state: &State) -> Vec<Vec<usize>> {
         let count = structure.chunks.len();
         let unburied = |c: usize| !structure.buried(c);

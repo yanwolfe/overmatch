@@ -857,6 +857,7 @@ pub(crate) mod tests {
 
     /// The shipped map's manifest, parsed and checked through the real path.
     pub(crate) fn shipped_manifest() -> MapManifest {
+        crate::construction::tests::compute_pool();
         load(&shipped_assets())
     }
 
@@ -936,6 +937,7 @@ pub(crate) mod tests {
             &format!(r#""instances":[{INSTANCES}]"#),
         );
         let mut manifest = parse(&text, LIBRARY, Path::new("fixture/level.json"));
+        crate::construction::tests::compute_pool();
         manifest.constructions =
             ConstructionLibrary::load(&shipped_assets(), construction_assets(&manifest.prototypes));
         manifest
@@ -1255,7 +1257,7 @@ pub(crate) mod tests {
         let path = level_path(&root);
         let text = read_manifest(&path);
         let library = read_prototypes(&root);
-        let manifest = load(&root);
+        let manifest = shipped_manifest();
         let heightmap = std::fs::read(manifest.heightmap_path()).unwrap();
         let boundary = std::fs::read(path.with_file_name(BOUNDARY_FILE)).unwrap();
         let masks = std::fs::read(manifest.dir.join(&manifest.masks)).unwrap();
@@ -1489,6 +1491,7 @@ pub(crate) mod tests {
     /// everything scatter can spawn. The fixture takes its size from the construction owner.
     #[test]
     fn construction_footprint_crossing_names_the_instance_and_repair() {
+        crate::construction::tests::compute_pool();
         let fixture = MapFixture::new();
         // Fixture: one shipped construction supplies real admitted bounds, with an arbitrary id.
         let asset = "fir_1";
