@@ -395,8 +395,8 @@ build_in "$pw"
 says "the next call warms the bay and builds" yes $?
 is "from main's target/ alone" "warm no 1" \
   "$(cat "$pw/target/debug/deps/libdep.rlib" 2>/dev/null) $(exists "$pw/target/debug/half") $(calls)"
-[[ "$pw/src/lib.rs" -nt "$REPO/target/debug/deps/libdep.rlib" ]]
-says "a source file edited before main's last build is newer than it" yes $?
+is "a source file edited before main's last build is newer than it" "$pw/src/lib.rs" \
+  "$(find "$pw/src" -name lib.rs -newer "$REPO/target/debug/deps/libdep.rlib")"
 release_all
 
 # Forced release must preserve both versions of a partially staged file for the orchestrator.
