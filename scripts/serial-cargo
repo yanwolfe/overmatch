@@ -15,13 +15,18 @@
 # In a linked worktree with no target/, the first caller warms it from the main checkout
 # (`scripts/disk/warm-target.sh`) inside the lock, so the clone never copies a build in flight.
 #
+# While cargo runs, scripts/build_guard.py watches the memory of its process tree and over the limit
+# ends it, exit 69 (EX_UNAVAILABLE). Before the queue it refuses a build under a profile that runs
+# whole-program LTO, exit 78 (EX_CONFIG): one such link step exhausted this machine's swap (READ
+# 2026-12-22, the system log). It owns the limit, OVERMATCH_BUILD_MEMORY_MB.
+#
 # `test` builds under the `edit` profile (Cargo.toml) unless the caller names a profile, so every
 # edit loop shares one build of the crate. scripts/build-lock owns the lock and its wait timeout.
 #
 # Each run appends one line to ~/.cache/overmatch/cargo-queue.tsv: queued, started and finished
 # epoch seconds, exit status, worktree, cargo arguments, memory pressure level read on arrival in the
-# lock, before any wait for it (`read_pressure`). Started minus queued is the queue wait, a critical
-# hold included.
+# lock, before any wait for it (`read_pressure`), and the build's peak memory in MB. Started minus
+# queued is the queue wait, a critical hold included.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -50,18 +55,25 @@ if [[ "${1:-}" == "--holding-lock" ]]; then
   arrival_level=$level
   [[ $level != 4 ]] || echo "serial-cargo: memory pressure is critical; cargo starts when it falls" >&2
   while [[ $level == 4 ]]; do sleep "$poll_s"; read_pressure; done
-  if [[ "${1:-}" == "test" ]] && ! printf '%s\n' "$@" | grep -qE '^(--profile|--release|-r)(=|$)'; then
-    set -- test --profile edit "${@:2}"
-  fi
   started=$(date +%s)
   status=0
-  cargo "$@" || status=$?
+  # The guard writes the peak to fd 3; cargo keeps this script's stdout.
+  exec 4>&1
+  peak_mb=$("$here/build_guard.py" watch "$@" 3>&1 >&4 4>&-) || status=$?
+  exec 4>&-
   { mkdir -p "$HOME/.cache/overmatch" &&
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$OVERMATCH_CARGO_QUEUED_AT" "$started" "$(date +%s)" "$status" \
-      "$(basename "$top")" "$*" "$arrival_level" >>"$HOME/.cache/overmatch/cargo-queue.tsv"; } 2>/dev/null ||
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$OVERMATCH_CARGO_QUEUED_AT" "$started" "$(date +%s)" "$status" \
+      "$(basename "$top")" "$*" "$arrival_level" "$peak_mb" >>"$HOME/.cache/overmatch/cargo-queue.tsv"; } 2>/dev/null ||
     echo "serial-cargo: could not append to ~/.cache/overmatch/cargo-queue.tsv; the build's status stands" >&2
   exit "$status"
 fi
+
+if [[ "${1:-}" == "test" ]] && ! printf '%s\n' "$@" | grep -qE '^(--profile|--release|-r)(=|$)'; then
+  set -- test --profile edit "${@:2}"
+fi
+status=0
+"$here/build_guard.py" profile "$@" || status=$?
+((status == 0)) || exit "$status"
 
 OVERMATCH_CARGO_QUEUED_AT=$(date +%s)
 export OVERMATCH_CARGO_QUEUED_AT
