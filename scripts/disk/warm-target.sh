@@ -19,7 +19,8 @@
 # is correct for SOURCE's target. Files that differ are stamped now, so they rebuild even where an
 # earlier warm-up that did not finish had mirrored them.
 #
-# The crate's own `src/` is never mirrored, so overmatch itself rebuilds here on the first build.
+# The crate's own `src/` is never mirrored but stamped now, newer than SOURCE's last build whenever
+# it was checked out or edited, so overmatch itself rebuilds here on the first build.
 # Its binaries bake the checkout's path in through `env!("CARGO_MANIFEST_DIR")`: one borrowed
 # from SOURCE reads SOURCE's assets and sources, so an edit to a RON file or an asset here would
 # go untested. And rustc discards a borrowed incremental cache (its working directory is a
@@ -68,7 +69,7 @@ fi
 mirrored=0
 differ=0
 while IFS= read -r -d '' f; do
-  [[ "$f" == src/* ]] && continue
+  [[ "$f" == src/* ]] && { [[ ! -f "$dest/$f" ]] || touch "$dest/$f"; continue; }
   [[ -f "$dest/$f" && ! -L "$dest/$f" && -f "$src/$f" && ! -L "$src/$f" ]] || continue
   if cmp -s "$src/$f" "$dest/$f"; then
     touch -r "$src/$f" "$dest/$f"
@@ -80,4 +81,4 @@ while IFS= read -r -d '' f; do
 done < <(git -C "$dest" ls-files -z)
 
 mv "$clone" "$dest/target"
-echo "warm-target: cloned $src/target; mirrored $mirrored mtimes, $differ files differ; src/ left to rebuild"
+echo "warm-target: cloned $src/target; mirrored $mirrored mtimes, $differ files differ; src/ stamped to rebuild"

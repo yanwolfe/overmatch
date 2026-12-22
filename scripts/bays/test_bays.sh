@@ -53,6 +53,8 @@
 #  10. serial-cargo warms a bay with no target/ from main's, and a warm-up that fails leaves none, so
 #      cargo does not start and the next call warms it again.
 #      Mutants: the clone made at target/ itself, or renamed to it before the LFS check.
+#      A source file older than main's last build is newer than it after the warm-up, or cargo would
+#      take main's build of the crate for this lane's. Mutant: src/ skipped without a stamp.
 
 set -u
 
@@ -370,6 +372,7 @@ calls() { wc -l <"$WORK/cargo-calls" | tr -d ' '; }
 build_in() { (cd "$1" && scripts/serial-cargo build) >"$WORK/build.out" 2>"$ERR"; }
 mkdir -p "$REPO/target/debug/deps"
 echo warm >"$REPO/target/debug/deps/libdep.rlib"
+touch -t 202602010000 "$REPO/target/debug/deps/libdep.rlib"
 pw=$(lease warm)
 rm -rf "${pw:?}/target"
 # An LFS asset whose object no store holds, which the warm-up refuses after it has cloned.
@@ -381,7 +384,10 @@ says "a warm-up that cannot resolve an asset fails the call" no $?
 is "it leaves no target/ and no clone, and cargo did not start" "no no 0" \
   "$(exists "$pw/target") $(exists "$pw/tmp/warming-target") $(calls)"
 git -C "$pw" rm -q asset.bin
-commit_in "$pw" "without it"
+mkdir "$pw/src"
+echo '// the lane' >"$pw/src/lib.rs"
+commit_in "$pw" "without it, and with a source file"
+touch -t 202601010000 "$pw/src/lib.rs"
 # What a warm-up ended by SIGKILL leaves.
 mkdir -p "$pw/tmp/warming-target/debug"
 echo half >"$pw/tmp/warming-target/debug/half"
@@ -389,6 +395,8 @@ build_in "$pw"
 says "the next call warms the bay and builds" yes $?
 is "from main's target/ alone" "warm no 1" \
   "$(cat "$pw/target/debug/deps/libdep.rlib" 2>/dev/null) $(exists "$pw/target/debug/half") $(calls)"
+[[ "$pw/src/lib.rs" -nt "$REPO/target/debug/deps/libdep.rlib" ]]
+says "a source file edited before main's last build is newer than it" yes $?
 release_all
 
 # Forced release must preserve both versions of a partially staged file for the orchestrator.
