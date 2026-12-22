@@ -10,6 +10,6 @@
 //     OVERMATCH_XRAY=8-20 OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \
 //     OVERMATCH_CAPTURE=scripts/capture/pen-cam-xray.ron target/debug/overmatch --offline
 //
-// writes target/capture/pen-cam-xray.png. Pose, x-ray window, time, size and step are capture
+// writes tmp/capture/pen-cam-xray.png. Pose, x-ray window, time, size and step are capture
 // configuration (ASSUMED), not game data.
-(frames: (out: "target/capture/pen-cam-xray.png", at: [12.0], size: (1280, 720), scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.015625, camera: Follow(offset: (6.0, 2.5, -6.0))))
+(frames: (out: "tmp/capture/pen-cam-xray.png", at: [12.0], size: (1280, 720), scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.015625, camera: Follow(offset: (6.0, 2.5, -6.0))))

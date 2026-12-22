@@ -91,8 +91,9 @@ PIPELINE_SOURCES = SEARCH_SOURCES + (
 #: here because this half never imports that one (it holds `bpy`).
 RECORD = "chain.json"
 
-#: Where a cut chain is kept between builds. Under `target/`, which is not tracked.
-CACHE_RELPATH = os.path.join("target", "tank-build")
+#: Where a cut chain is kept between builds: the machine's cache, which every checkout shares, since
+#: an entry is keyed by what made it and lands whole (`harvest`). Never under a checkout's
+#: `target/`, which holds only cargo's output (scripts/bays/lib.sh, invariant 5).
 CACHE_ENV = "OVERMATCH_TANK_BUILD_CACHE"
 
 #: How many chains are cut at once by default. MEASURED (ADR 0035's YAGNI condition, satisfied by
@@ -199,8 +200,9 @@ def search_digest() -> str:
     ).hexdigest()
 
 
-def cache_root(root: str) -> str:
-    return os.environ.get(CACHE_ENV) or os.path.join(root, CACHE_RELPATH)
+def cache_root() -> str:
+    machine = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.environ.get(CACHE_ENV) or os.path.join(machine, "overmatch", "tank-build")
 
 
 # ── the stages, timed ────────────────────────────────────────────────────────────────────────────
@@ -330,8 +332,8 @@ def cut_chains(root: str, blender: str, candidate: str, digests: List[str],
     of its COMPLETE chains is harvested as it exits, whether it exited clean or not — a chain that
     finished is a chain that never has to be cut again, and one that did not leaves nothing behind.
 
-    A CORRUPT ENTRY IS A MISS, NEVER A REFUSAL. The cache is scratch under `target/`, and something
-    that restores it — CI's — can hand one back with its record gone or unreadable. Every candidate
+    A CORRUPT ENTRY IS A MISS, NEVER A REFUSAL. The cache is scratch, and something that restores
+    it or deletes it half-way can leave an entry with its record gone or unreadable. Every candidate
     is read here, before anything is cut; one that does not read has its whole entry deleted and its
     digest cut again, because a refusal over restored scratch is one every rerun restores.
     """
@@ -486,7 +488,7 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
                                     sum(sizes.values())), flush=True)
 
     with timeline.stage("chains (directed search)"):
-        cache = os.path.join(cache_root(root), search_digest()[:16])
+        cache = os.path.join(cache_root(), search_digest()[:16])
         records = cut_chains(root, blender, candidate, sorted(groups), sizes, cache, jobs)
 
     with timeline.stage("assemble"):

@@ -1036,9 +1036,9 @@ for index, argument in enumerate(argv):
 
 
 class CacheSelfHeal(unittest.TestCase):
-    """THE CI LIVELOCK, driven end to end: `rust-cache` restores `target/tank-build/` with a
-    digest directory whose record is unreadable or gone, and the build refused over its own
-    scratch — identically on every rerun, because the rerun restored the same scratch.
+    """A RESTORED CACHE NEVER LIVELOCKS THE BUILD, driven end to end: a digest directory whose
+    record is unreadable or gone is cut again, because a refusal over restored scratch repeats
+    identically on every rerun that restores the same scratch.
 
     The cut is driven with a stand-in for Blender, so what runs here is the whole loop the defect
     lived in: the miss predicate, the harvest, and the read that assembles. The fresh record is

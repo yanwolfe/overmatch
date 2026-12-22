@@ -204,7 +204,7 @@ unused, uncached dev-dependencies.
 ```sh
 scripts/serial-cargo check --offline --lib --manifest-path \
   /tmp/swept-ccd-drafts/sensors/check-harness/Cargo.toml \
-  --target-dir target/draft-check-ccd --features dev_ui,bitprobe
+  --target-dir tmp/draft-check-ccd --features dev_ui,bitprobe
 ```
 
 Archive SHA-256: `ca7479ccec5f1440675946bada8c805f2b6d514af78e1d2b0937ca53b1e2c543`.

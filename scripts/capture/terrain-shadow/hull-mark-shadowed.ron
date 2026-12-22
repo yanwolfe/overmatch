@@ -7,7 +7,7 @@
 // hull-mark-lit.ron, the same scene in sun.
 (
     frames: (
-        out: "target/capture/terrain-shadow/hull-mark-shadowed.png",
+        out: "tmp/capture/terrain-shadow/hull-mark-shadowed.png",
         at: [18.0, 21.0, 24.0],
         size: (1280, 720), scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.015625,
     ),

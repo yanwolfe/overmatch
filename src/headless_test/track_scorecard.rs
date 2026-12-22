@@ -2,7 +2,7 @@
 //! belt, suspension and their contact with the world; game state only).
 //!
 //! Run: `scripts/track-scorecard`, the tracked command and this card's user. It writes
-//! `target/track-scorecard.json` and `target/track-scorecard.md` under the crate root, then fails
+//! `tmp/track-scorecard.json` and `tmp/track-scorecard.md` under the crate root, then fails
 //! if a law check failed.
 //!
 //! Every scenario boots the shipped plugin on a fresh app and drives the shipped tank only
@@ -97,8 +97,8 @@ impl Card {
 
     /// Writes the card so far, so a later line's failure keeps the lines already run.
     fn write(&self) {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
-        std::fs::create_dir_all(&dir).expect("the target directory exists or can be made");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tmp");
+        std::fs::create_dir_all(&dir).expect("the scratch directory exists or can be made");
         let json = serde_json::to_string_pretty(&self.json()).expect("the card serializes");
         std::fs::write(dir.join("track-scorecard.json"), json).expect("the card's JSON writes");
         std::fs::write(dir.join("track-scorecard.md"), self.markdown())

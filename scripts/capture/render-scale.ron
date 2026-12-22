@@ -10,6 +10,6 @@
 //     OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden OVERMATCH_CONFIG_DIR="$cfg" \
 //     OVERMATCH_CAPTURE=scripts/capture/render-scale.ron target/debug/overmatch --offline
 //
-// writes target/capture/render-scale.png and logs "render scale: 3D main pass 640x360 inside a
+// writes tmp/capture/render-scale.png and logs "render scale: 3D main pass 640x360 inside a
 // 1280x720 target". Pose, time, size and step are capture configuration (ASSUMED), not game data.
-(frames: (out: "target/capture/render-scale.png", at: [12.0], size: (1280, 720), scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.015625, camera: Follow(offset: (6.0, 2.5, -6.0))))
+(frames: (out: "tmp/capture/render-scale.png", at: [12.0], size: (1280, 720), scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.015625, camera: Follow(offset: (6.0, 2.5, -6.0))))
