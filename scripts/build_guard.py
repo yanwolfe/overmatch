@@ -6,13 +6,17 @@
 
 `watch` sums the physical footprint of cargo and all its descendants every POLL_S. The footprint
 counts compressed and swapped-out pages, which resident size leaves out, and which are where a
-runaway rustc's memory goes once RAM is full. Over the limit it ends that tree, and nothing else. It writes the
-peak in MB (10**6 bytes) to file descriptor 3, for the queue log. macOS only, like serial-cargo.
+runaway rustc's memory goes once RAM is full. To that it adds the machine's swap in use, since the
+same build that fits on a fresh machine exhausts one already deep in swap. A build's own swapped pages
+count twice, which errs toward ending it. Over the limit it ends that tree, and nothing else. To file
+descriptor 3, for the queue log, it writes the peaks of the tree and of the sum, tab-separated, in MB
+(10**6 bytes). macOS only, like serial-cargo.
 """
 
 import ctypes
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -20,13 +24,18 @@ import time
 import tomllib
 
 EX_USAGE = 64
+EX_OSERR = 71  # the machine's swap could not be read
 EX_UNAVAILABLE = 69  # the build went over the memory limit
 EX_CONFIG = 78  # its profile runs whole-program LTO
 
-# Operator choice, on a 16 GB machine: under the 7.1 GB at which one release rustc, with about 10 GB of
-# swap already in use, exhausted swap and forced a restart (READ 2026-12-22, the system log).
+# Operator choice, for the build's footprint and the machine's swap in use together, on 16 GB of RAM: 3 GB
+# under the 17 GB (DERIVED: one rustc's 7.1 GB and about 10 GB of swap, READ 2026-12-22, the system log)
+# at which this machine exhausted its swap and had to be restarted.
+# Peaks, build alone and with swap (MEASURED 2026-12-22, one build at a time): cold CI clippy 5.2 GB alone;
+# `edit` lib tests with an incremental session 6.1 and 8.9; dev binaries without one 9.2 and 12.2. The
+# `edit` lib tests without one do not fit: ended at 10.8 with 3.2 of swap.
 # OVERMATCH_BUILD_MEMORY_MB sets another; test_build_lock.py uses it.
-LIMIT_MB = 6000
+LIMIT_MB = 14000
 # Resolution: the time a build can grow unseen. That rustc reached 7.1 GB in 106 s, 0.03 GB a poll
 # on average (DERIVED); a poll costs about 9 us a process (MEASURED 2026-12-22).
 POLL_S = 0.5
@@ -60,6 +69,14 @@ def footprint(pid: int) -> int:
     """`ri_phys_footprint` of <sys/resource.h>'s rusage_info_v0, in bytes; 0 for a process that ended."""
     info = (ctypes.c_uint64 * 12)()
     return info[9] if libproc.proc_pid_rusage(pid, 0, info) == 0 else 0
+
+
+def swap_in_use() -> int:
+    read = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True)
+    used = re.search(r"used = ([0-9.]+)M", read.stdout)
+    if used is None:
+        raise OSError(f"`sysctl -n vm.swapusage` exited {read.returncode} and printed {read.stdout!r}")
+    return int(float(used[1]) * 2**20)
 
 
 def signal_all(pids, number: int) -> None:
@@ -96,21 +113,28 @@ def watch(args: list[str]) -> int:
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(number) != signal.SIG_IGN:
             signal.signal(number, interrupted)
-    peak = 0
+    try:
+        swap_in_use()
+    except OSError as error:
+        print(f"serial-cargo: {error}; cargo did not start", file=sys.stderr)
+        return EX_OSERR
+    peak = peak_sum = 0
     cargo = subprocess.Popen(["cargo", *args])
     try:
         while cargo.poll() is None:
             sizes = {pid: footprint(pid) for pid in tree(cargo.pid)}
-            total = sum(sizes.values())
-            peak = max(peak, total)
-            if total > limit:
+            held, swap = sum(sizes.values()), swap_in_use()
+            peak, peak_sum = max(peak, held), max(peak_sum, held + swap)
+            if held + swap > limit:
                 largest = max(sizes, key=sizes.get)
                 name = subprocess.run(["ps", "-o", "comm=", "-p", str(largest)], capture_output=True, text=True)
                 end(cargo)
-                print(f"serial-cargo: ended this build: its {len(sizes)} processes held {total / 1e9:.1f} GB, "
-                      f"compressed memory included, over the {limit / 1e9:g} GB limit; the largest, "
-                      f"{Path(name.stdout.strip()).name or largest}, held {sizes[largest] / 1e9:.1f} GB. "
-                      "Build less at once (fewer targets, or `-j 2`), or on a hosted runner.", file=sys.stderr)
+                print(f"serial-cargo: ended this build before the machine ran out of memory: its {len(sizes)} "
+                      f"processes held {held / 1e9:.1f} GB, compressed memory included, with {swap / 1e9:.1f} GB of "
+                      f"swap in use, together over the {limit / 1e9:g} GB limit; the largest, "
+                      f"{Path(name.stdout.strip()).name or largest}, held {sizes[largest] / 1e9:.1f} GB. If swap is "
+                      "the larger part, quit other programs or restart the Mac; else build fewer targets at once.",
+                      file=sys.stderr)
                 return EX_UNAVAILABLE
             try:
                 cargo.wait(POLL_S)
@@ -119,7 +143,7 @@ def watch(args: list[str]) -> int:
     finally:
         if cargo.returncode is None:
             end(cargo)
-        os.write(3, str(peak // 10**6).encode())
+        os.write(3, f"{peak // 10**6}\t{peak_sum // 10**6}".encode())
     return cargo.returncode if cargo.returncode >= 0 else 128 - cargo.returncode
 
 

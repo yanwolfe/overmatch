@@ -119,9 +119,7 @@ class SerialCargoFixture(unittest.TestCase):
         self.log = self.root / ".cache/overmatch/cargo-queue.tsv"
         self.set_cargo(f'touch "{self.marker}"')
         self.stand_in("pgrep", "exit 1")
-        # Answers only the kernel's pressure query, so a read of any other key fails the build.
-        self.stand_in("sysctl", f'[ "$*" = "-n kern.memorystatus_vm_pressure_level" ] || exit 2\n'
-                                f'level=$(cat "{self.level}")\necho >>"{self.reads}"\necho "$level"')
+        self.set_sysctl(swap_mb=0)
         self.env = {**os.environ, "HOME": str(self.root), "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
         for name in [n for n in self.env if n.startswith(("OVERMATCH_", "CARGO_PROFILE_"))]:
             del self.env[name]
@@ -133,6 +131,14 @@ class SerialCargoFixture(unittest.TestCase):
         path = self.bin / name
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(0o755)
+
+    def set_sysctl(self, swap_mb):
+        """Answers only the kernel's pressure and swap queries, so a read of any other key fails the build."""
+        self.stand_in("sysctl", f'''[ "$*" = "-n vm.swapusage" ] && {{ echo "total = 9.00M  used = {swap_mb}.00M  free = 1.00M"; exit; }}
+[ "$*" = "-n kern.memorystatus_vm_pressure_level" ] || exit 2
+level=$(cat "{self.level}")
+echo >>"{self.reads}"
+echo "$level"''')
 
     def set_cargo(self, body):
         """A stand-in that names the fixture's manifest when asked for it, and otherwise runs `body`."""
@@ -281,6 +287,24 @@ class SerialCargoMemoryTests(SerialCargoFixture):
                                    stderr=subprocess.PIPE, text=True, timeout=30)
         self.assertEqual((build.returncode, out.read_text()), (101, "built\n"), build.stderr)
         self.assertGreaterEqual(int(self.log.read_text().split("\t")[7]), 2 * self.HELD_MB)
+
+    def test_swap_in_use_counts_toward_the_limit_and_an_unread_swap_starts_no_cargo(self):
+        # Invariant: a build that fits alone is ended on a machine already deep in swap, the state that
+        # forced the restart. Mutants killed: swap left out of the sum; a failed read taken as none.
+        self.set_cargo(self.hold())
+        self.set_sysctl(swap_mb=10 * self.HELD_MB)
+        build = self.start(OVERMATCH_BUILD_MEMORY_MB=str(5 * self.HELD_MB))
+        _, stderr = build.communicate(timeout=30)
+        self.assertEqual(build.returncode, 69, stderr)
+        self.assertIn("0.6 GB of swap in use", stderr)
+        self.log.unlink()
+        self.set_cargo(f'touch "{self.marker}"')
+        self.stand_in("sysctl", '[ "$2" = vm.swapusage ] && exit 1; echo 1')
+        build = self.start()
+        _, stderr = build.communicate(timeout=10)
+        self.assertEqual(build.returncode, 71, stderr)
+        self.assertIn("vm.swapusage", stderr)
+        self.assertFalse(self.marker.exists())
 
     def test_a_stopped_watcher_takes_its_build_with_it(self):
         # Invariant: no build runs on unwatched. Mutant killed: the watcher's signal handling removed.

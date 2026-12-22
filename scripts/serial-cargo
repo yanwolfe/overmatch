@@ -15,8 +15,8 @@
 # In a linked worktree with no target/, the first caller warms it from the main checkout
 # (`scripts/disk/warm-target.sh`) inside the lock, so the clone never copies a build in flight.
 #
-# While cargo runs, scripts/build_guard.py watches the memory of its process tree and over the limit
-# ends it, exit 69 (EX_UNAVAILABLE). Before the queue it refuses a build under a profile that runs
+# While cargo runs, scripts/build_guard.py watches its memory and the machine's swap and over the
+# limit ends it, exit 69 (EX_UNAVAILABLE). Before the queue it refuses a build under a profile that runs
 # whole-program LTO, exit 78 (EX_CONFIG): one such link step exhausted this machine's swap (READ
 # 2026-12-22, the system log). It owns the limit, OVERMATCH_BUILD_MEMORY_MB.
 #
@@ -25,8 +25,9 @@
 #
 # Each run appends one line to ~/.cache/overmatch/cargo-queue.tsv: queued, started and finished
 # epoch seconds, exit status, worktree, cargo arguments, memory pressure level read on arrival in the
-# lock, before any wait for it (`read_pressure`), and the build's peak memory in MB. Started minus
-# queued is the queue wait, a critical hold included.
+# lock, before any wait for it (`read_pressure`), the build's peak memory in MB, and the peak
+# of that and the machine's swap in use together. Started minus queued is the queue wait, a critical
+# hold included.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
