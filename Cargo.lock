@@ -6519,7 +6519,7 @@ dependencies = [
 
 [[package]]
 name = "overmatch"
-version = "0.7.0-alpha.22"
+version = "0.7.0-alpha.24"
 dependencies = [
  "avian3d",
  "bevy",
