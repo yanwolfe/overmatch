@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn foundations_keep_their_declared_attachment() {
         let attachments = Attachments::shipped_static();
-        for name in ["mortared", "nailed", "norway_spruce_root_plate"] {
+        for name in ["mortared", "post_foot_nailed", "norway_spruce_root_plate"] {
             let asset = foundation_fixture(name);
             let expected = attachments.anchors(&asset).unwrap();
             let cut = cut(&asset).unwrap();

@@ -361,9 +361,11 @@ that stood here until 2026-11-22 among them) and what is known and accepted are 
 its run, the lengths its intact sections join, and a plug that takes a length behind the pressed
 cells takes its run (`fracture::bound::Standing::blocks`, `Standing::walk`). So the block law,
 which translates matter, never parts a section: bending parts one first, and the kernel is its one
-asker. Only a member cut in lengths has a section (MEASURED: wall_boards' 57; no other shipped
-kind has one). The pick and its named errors are F1 of
-`.agents/scratch/plank-fracture-premise-2026-12-12.md`; the walk's closure is the slice's,
+asker. Only a member cut in lengths has a section: the shipped fence's and houses' timber. The pick
+and its named errors are F1 of `.agents/scratch/plank-fracture-premise-2026-12-12.md`, except that
+the shipped fence boards and rafters are now fixed harder than their sections, so a pressed one
+leaves whole where it should snap (#453); the walk's
+closure is the slice's,
 since the gather's alone left the posts behind a pressed board and the sill above a pressed plinth
 to part at their sections (`.agents/scratch/plank-slice-1-2026-12-12.md`).
 
@@ -419,12 +421,14 @@ thickness at an angle owing nothing to courses or head joints: a StandIn for the
 masonry fracture law (an impulsive load cracks through units, not only along joints), which the
 game does not have. The pitch is `Resolution`: the cell a breach is drawn in and the count the
 laws and the view pay for, one for every building (`BUILDING_PITCH_M`,
-`tools/src/construction/spec.rs`, which states the reasons). A building's timber member is baked
-whole, for the solver's carry law (`BuildingCut::Whole`, there). The cut that followed bed and
-head joints is gone. The village house (`house_1`) bakes 100 chunks of 15.71 m³,
-245 joints, 84 KB at 0.8 m (MEASURED; at the 0.21 m it was first cut at, 1,077 chunks, 3,240
-joints, 920 KB; the running-bond bake: 1,122 chunks, 3,177 joints, 763 KB). In the experiment that
-chose the cells, a rammed wall gave way sooner than the bond had: an observation, not a target.
+`tools/src/construction/spec.rs`, which states the reason). A building's timber member is cut
+square to its grain into lengths (`BuildingCut::Lengths`, `TIMBER_PITCH_M`, there), so it is a
+chain of pieces and snaps only at a cut. The cut that followed bed and head joints is gone. The
+village house (`house_1`) bakes 184 chunks of 15.71 m³, 112 of them timber, 521 joints, 149 KB
+(MEASURED; at the 0.21 m its masonry was first cut at, its timber whole,
+1,077 chunks, 3,240 joints, 920 KB; the running-bond bake: 1,122 chunks, 3,177 joints,
+763 KB). In the experiment that chose the cells, a rammed wall gave way sooner than the bond had: an
+observation, not a target.
 
 **A break is drawn broken; its collider stays the cell** (view only, `construction::view::relief`,
 `assets/materials/fracture.ron`). A face a departed neighbour opened, and the matter near its
@@ -436,7 +440,8 @@ A visual's row picks the field's form. *Rough* (masonry) moves matter every way 
 `.agents/scratch/timber-fracture-design-2026-12-11.md`) opens a break only at an end, a cut square
 to the grain, and moves matter along the grain alone, by up to `tear` (one `Taste`, 4) times the
 member's thickness, its hull's least width across the grain; across the grain the tear varies on a
-lattice one thickness wide, and along it the tear fades and varies over eight amplitudes
+lattice one thickness wide, and along it the tear varies, and fades away from the break and toward
+any end its grain crosses, square or oblique (a rafter's plumb cut), over eight amplitudes
 (`Resolution`), which keeps any length along the grain over half itself (DERIVED). A lengthwise
 split, such as a trunk's shards, draws bare. The load gate (`view::refuse_folds`) proves every face
 of a relieved chunk, hull or cut, unfolded at every reach the breaks its form can draw could give
@@ -477,7 +482,8 @@ single chunks at once.
 
 The torn form is held to 1.0 ms for a snapped board's frame, its section's cached rebuild and its
 piece: an eighth of a 120 fps frame, beside the brick's fresh section at 1.09 ms. MEASURED, `edit`
-profile, best of five, the wall_boards fence's board_6 with its middle chunk gone:
+profile, best of five, the wall_boards fence's board_6 with its middle chunk gone, the sweep of
+house_1 and hall_1 while their timber was one chunk a member:
 
 | | square ends | torn ends |
 |---|---|---|
@@ -790,8 +796,8 @@ different pair frictions past `μ₁N₁ + μ₂N₂`, not the mean `μ` times `
 ligament cracks it past `f_t = 4 W d/(r A)`, and a press beside the hole loads it:
 `P* = (f_t r A/4 − W d)/L`; only the chunk-scale solve sees either.
 
-**The unit house under gravity** (MEASURED, `parts::tests`, observations). Its 48 roof-board rests
-lie on the gables' 36.87° slopes, where a board needs friction `tan 36.87° = 0.75` against the pair
+**The unit house under gravity** (MEASURED while its timber was one chunk a member, `parts::tests`,
+observations). Its 48 roof-board rests lie on the gables' 36.87° slopes, where a board needs friction `tan 36.87° = 0.75` against the pair
 friction 0.57 (DERIVED from the slope normal and the shipped wood): every rest slips at load, keeps
 bearing, and hands the excess to the boards' nails. The house stands: no joint fails, nothing is
 released, and its compiled field is already at rest: its first tick solves nothing and does zero

@@ -577,62 +577,111 @@ pub(crate) mod tests {
         frame: schema::SurfaceFrame,
         bond: schema::Bond,
     ) -> Arc<ConstructionKind> {
-        let density = fracture::Material::shipped(substance, frame).density;
-        let hull = |lo: f32, hi: f32| {
-            [-0.5, 0.5]
-                .into_iter()
-                .flat_map(|x| {
-                    [lo, hi]
-                        .into_iter()
-                        .flat_map(move |y| [-0.5, 0.5].map(|z| [x, y, z]))
-                })
-                .collect()
-        };
-        let asset = ConstructionAsset {
-            id: "column_fixture".into(),
-            format: schema::Revision,
-            foundation_y_m: base,
-            materials: vec![substance.into()],
-            attachments: vec![attachment.into()],
-            components: vec!["column".into()],
-            elements: vec![schema::Element {
-                name: "column".into(),
-                part: "pier".into(),
-                component: 0,
-                material: 0,
-                surface_frame: frame,
-                hull: hull(base, base + 3.0),
-                run: [1.0, 0.0],
-                chunks: [0, 3],
-            }],
-            chunks: (0..3)
-                .map(|c| schema::Chunk {
+        Column {
+            base,
+            attachment,
+            substance,
+            frame,
+            bond,
+            width: 1.0,
+            length: 1.0,
+            taper: 0.0,
+        }
+        .kind()
+    }
+
+    /// Fixture: a column as [`column_of`]'s, of three lengths `length` m tall, `width` m square at
+    /// its base, its +X face leaning in by `taper` m a metre of height.
+    pub(crate) struct Column<'a> {
+        pub(crate) base: f32,
+        pub(crate) attachment: &'a str,
+        pub(crate) substance: &'a str,
+        pub(crate) frame: schema::SurfaceFrame,
+        pub(crate) bond: schema::Bond,
+        pub(crate) width: f32,
+        pub(crate) length: f32,
+        pub(crate) taper: f32,
+    }
+
+    impl Column<'_> {
+        pub(crate) fn kind(self) -> Arc<ConstructionKind> {
+            let Self {
+                base,
+                width,
+                length,
+                ..
+            } = self;
+            let density = fracture::Material::shipped(self.substance, self.frame).density;
+            let half = 0.5 * width;
+            // Its height and its width along X at the foot of length `c`.
+            let height = |c: usize| base + c as f32 * length;
+            let across = |c: usize| width - self.taper * (c as f32 * length);
+            let hull = |lo: usize, hi: usize| {
+                let mut corners = Vec::with_capacity(8);
+                for right in [false, true] {
+                    for c in [lo, hi] {
+                        let x = if right { across(c) - half } else { -half };
+                        corners.extend([-half, half].map(|z| [x, height(c), z]));
+                    }
+                }
+                corners
+            };
+            let chunk = |c: usize| {
+                // A right trapezoid's area and centroid, times its thickness.
+                let (foot, head) = (across(c), across(c + 1));
+                let sum = foot + head;
+                let volume = 0.5 * sum * length * width;
+                schema::Chunk {
                     element: 0,
                     material: 0,
-                    hull: hull(base + c as f32, base + c as f32 + 1.0),
-                    volume_m3: 1.0,
-                    mass_kg: density,
-                    centroid: [0.0, base + c as f32 + 0.5, 0.0],
-                })
-                .collect(),
-            joints: (0..2)
-                .map(|a| schema::Joint {
-                    a,
-                    b: a + 1,
-                    area_m2: 1.0,
-                    centroid: [0.0, base + a as f32 + 1.0, 0.0],
-                    normal: [0.0, 1.0, 0.0],
-                    bond,
-                })
-                .collect(),
-            anchors: vec![schema::Anchor {
-                chunk: 0,
-                attachment: 0,
-                area_m2: 1.0,
-                centroid: [0.0, base, 0.0],
-            }],
-        };
-        Arc::new(resolved(&asset.id, &ron::ser::to_string(&asset).unwrap()).unwrap())
+                    hull: hull(c, c + 1),
+                    volume_m3: volume,
+                    mass_kg: density * volume,
+                    centroid: [
+                        (foot * foot + foot * head + head * head) / (3.0 * sum) - half,
+                        height(c) + length * (foot + 2.0 * head) / (3.0 * sum),
+                        0.0,
+                    ],
+                }
+            };
+            let face = |c: usize| [0.5 * across(c) - half, height(c), 0.0];
+            let asset = ConstructionAsset {
+                id: "column_fixture".into(),
+                format: schema::Revision,
+                foundation_y_m: base,
+                materials: vec![self.substance.into()],
+                attachments: vec![self.attachment.into()],
+                components: vec!["column".into()],
+                elements: vec![schema::Element {
+                    name: "column".into(),
+                    part: "pier".into(),
+                    component: 0,
+                    material: 0,
+                    surface_frame: self.frame,
+                    hull: hull(0, 3),
+                    run: [1.0, 0.0],
+                    chunks: [0, 3],
+                }],
+                chunks: (0..3).map(chunk).collect(),
+                joints: (0..2)
+                    .map(|a| schema::Joint {
+                        a: a as u32,
+                        b: a as u32 + 1,
+                        area_m2: width * across(a + 1),
+                        centroid: face(a + 1),
+                        normal: [0.0, 1.0, 0.0],
+                        bond: self.bond,
+                    })
+                    .collect(),
+                anchors: vec![schema::Anchor {
+                    chunk: 0,
+                    attachment: 0,
+                    area_m2: width * across(0),
+                    centroid: face(0),
+                }],
+            };
+            Arc::new(resolved(&asset.id, &ron::ser::to_string(&asset).unwrap()).unwrap())
+        }
     }
 
     /// Fixture: `asset` scaled uniformly by `scale`, its geometry, masses and areas kept
@@ -1022,7 +1071,7 @@ pub(crate) mod tests {
         let mut wrong = asset;
         wrong.attachments.push(wrong.attachments[0].clone());
         assert!(wrong.check().unwrap_err().contains("named twice"));
-        let glued = text.replacen("\"nailed\"", "\"glued\"", 1);
+        let glued = text.replacen("\"plank_edge_nailed\"", "\"glued\"", 1);
         assert_ne!(glued, text, "the shipped house names a nailed joint");
         let err = resolved(HOUSE_ID, &glued).unwrap_err();
         for part in ["attachments[", "\"glued\"", attachments::ATTACHMENTS_PATH] {

@@ -898,8 +898,8 @@ with their labels; no code. Nothing derives from them but the laws that read the
 
 ## F24 — The timber pitch: a member cut in lengths of about 1.6 m
 
-**Status:** open · default set 2026-12-11 by the timber design (#436); slice 1 cuts only the
-proving fence, wall_boards
+**Status:** open · default set 2026-12-11 by the timber design (#436); cuts the proving
+fence (wall_boards) and the shipped houses (house_1, hall_1)
 
 Subject: the game's building destruction model, game state only.
 
@@ -909,11 +909,14 @@ grain into `round(L / 1.6)` lengths, one site drawn anywhere in each `n`-th (`wa
 section 1). A member snaps only at a cut, and the server pays per piece.
 
 **Alternatives kept alive.**
-- *0.8 m*: 933 more chunks in the shipped buildings, 11 to 21 ms a tick by the measured 12 to
-  22 µs a chunk (DERIVED, design section 1), and the hall's 0.40 m courses parting into slabs one to
-  three widths long.
-- *Coarser, or members whole* (the shipped houses until slice 5): fewer bodies, and a longer
-  length that never snaps again.
+- *0.8 m*: 630 more chunks in house_1 and hall_1 (DERIVED from their members' lengths),
+  about 26 ms a tick with all of them awake on the hosted server, at its 42 µs an awake piece
+  (DERIVED; MEASURED, `.agents/scratch/hosted-e3-repaired-2026-12-05.md`). A shared four-core
+  runner paid 102 to 134 µs for each awake piece the cut added to a felled hall (MEASURED, hall-wall
+  rams at 20 km/h on hosted runners, 2026-12-23, three starts an arm, tick means over the 10 s from
+  contact): 65 to 84 ms. And the hall's 0.40 m courses
+  parting into slabs one to three widths long.
+- *Coarser*: fewer bodies, and a longer length that never snaps again.
 
 **Why it's a playtest call.** A length is one chunk: it never snaps again, so a length across a gap
 holds whatever crosses it, the pitch's named error (design section 3, "the loose length"). Watch
@@ -925,5 +928,6 @@ too fine, and the server's tick says what finer costs.
 `bake-constructions`); the map digest moves with the baked files.
 
 **Lives in.** `tools/src/construction/spec.rs` (`TIMBER_PITCH_M`, `BuildingCut::Lengths`),
-`tools/src/construction/fracture.rs` (`Pattern::Lengths`), `tools/constructions/wall_boards.wall.ron`,
+`tools/src/construction/fracture.rs` (`Pattern::Lengths`), `tools/constructions/`
+(`wall_boards.wall.ron`, `house_1.house.ron`, `hall_1.house.ron`),
 `.agents/scratch/timber-fracture-design-2026-12-11.md` (sections 1, 3 and 5).

@@ -200,8 +200,9 @@ pub(crate) fn crumble(
     let mut passes = 0;
     'passes: for _ in 0..PASSES {
         passes += 1;
-        // The cracks are paid from the contact's part of the energy, which may be more than the
-        // strain. Nothing is then left to store.
+        // A crack opens by releasing stored strain. How much is a solve this law does not make, so
+        // it is taken as the crack's fracture work, an approximation, though the contact's part of
+        // the energy pays that work. The work may pass the strain: nothing is then left to store.
         let left = (blow.strain - f64::from(spent)).max(0.0);
         let mut shares = BTreeMap::new();
         let pieces: Vec<(ChunkGroup, f64)> = fragments(structure, &after, group)

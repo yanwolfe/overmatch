@@ -37,8 +37,9 @@ House(
     // plates and the roof boards. The intrinsic seams' sourced c (Pa) and G_II (J/m²) live in
     // the materials' bulk rows; the registry refuses either missing on a breakable material, and
     // the separate attachment kinds below do not inherit a timber's intrinsic seam. A cut states
-    // its look alone, never a strength: masonry is cut at every building's pitch, and a member is
-    // whole (`BUILDING_PITCH_M` and `BuildingCut`, `tools/src/construction/spec.rs`).
+    // its look alone, never a strength: masonry is cut at every building's pitch, and a timber member
+    // across its grain into lengths at every building's timber pitch (`BUILDING_PITCH_M` and
+    // `TIMBER_PITCH_M`, `tools/src/construction/spec.rs`).
     parts: (
         walls: (
             material: "Brick",
@@ -54,7 +55,7 @@ House(
             material: "Wood",
             // ASSUMED authoring choice: plates run along the authored Z ridge.
             surface_frame: Grain((0.0, 0.0, 1.0)),
-            cut: Whole,
+            cut: Lengths(wander: (1.0, Taste("timber break look: a cut wanders over its length's whole share, so neighbouring members never part on one line"))),
         ),
         roof: (
             material: "Wood",
@@ -62,7 +63,7 @@ House(
             surface_frame: Grain((0.0, 0.0, 1.0)),
             // Each board is its own piece and component; the joins below hold it to the boards
             // beside it, the plates and the gables.
-            cut: Whole,
+            cut: Lengths(wander: (1.0, Taste("timber break look, the plates'"))),
         ),
     ),
     // Openings per wall, `u` along the wall in its own frame (east and west: `u` = −z and +z; north
@@ -97,11 +98,8 @@ House(
         (parts: ("gable", "wall_plate"), by: "mortared"),
         // Each board nailed to the plates it lies on and to the boards beside it, the two top
         // boards to each other at the ridge.
-        // The nailed kind has no sourced c or lateral separation work G_II for this fixing.
-        // Its seams answer by the opening law alone, and no punch ring forms across them; see
-        // .agents/scratch/collision-c6-shear-sources.md. Never substitute solid wood's values.
-        (parts: ("wall_plate", "roof"), by: "nailed"),
-        (parts: ("roof", "roof"), by: "nailed"),
+        (parts: ("wall_plate", "roof"), by: "plank_nailed_along"),
+        (parts: ("roof", "roof"), by: "plank_edge_nailed"),
         // The roof laid on the gables' rakes, nothing fixing it there.
         (parts: ("gable", "roof"), by: "resting"),
     ],

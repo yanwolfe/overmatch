@@ -65,11 +65,9 @@ Wall(
     joins: [
         // The sill bedded on the plinth as a wall plate on its wall (the mortared kind's own case).
         (parts: ("plinth", "sill"), by: "mortared"),
-        // Each post nailed to the sill and each board to every post. The nailed kind spreads one
-        // nailing density over a joint's area, so it under-counts these small bearings (stated on
-        // the kind).
-        (parts: ("post", "sill"), by: "nailed"),
-        (parts: ("board", "post"), by: "nailed"),
+        // Each post nailed to the sill and each board to every post.
+        (parts: ("post", "sill"), by: "post_foot_nailed"),
+        (parts: ("board", "post"), by: "board_nailed"),
         // Boards butt edge to edge and the lowest stands on the sill, nothing fixing them there.
         (parts: ("board", "board"), by: "resting"),
         (parts: ("board", "sill"), by: "resting"),

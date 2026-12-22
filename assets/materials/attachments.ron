@@ -38,32 +38,140 @@
     // Brick is the one masonry a construction is of.
     // Its c and G_II are also Brick's bulk values, sourced there once.
     "mortared": Seam("Brick"),
-    // Timber nailed to timber or to a wall plate, as rafters to their plate and to each other at a
-    // ridge: the nails per square metre of contact times one nail's withdrawal capacity, and its
-    // withdrawal work. One nailing density stands for every nailed joint: a joint that plays as
-    // nailed far more densely (a ridge's two nails per 0.6 m over its 0.0625 m mitred face, 53.3 per
-    // m², DERIVED) is a kind of its own once play shows it needs one.
-    // Shear cohesion c and mode-II separation work G_II are unsourced for this reference
-    // nailing. The material source audit is recorded in
-    // .agents/scratch/collision-c6-shear-sources.md. Explicit Unknown analogues below keep
-    // these missing facts visible until matched lateral tests replace them.
-    "nailed": Stated(
-        normal_stiffness_n_per_m3: (8335158.158958417, Unknown("StandIn axial withdrawal slope: lateral slip-modulus analogue from shear_stiffness_n_per_m3. EN 1995-1-1 section 7.1 supplies lateral slip, not withdrawal stiffness. Settled by an axial force-displacement test for this fixing and penetration")),
-        shear_stiffness_n_per_m3: (8335158.158958417, Derived("EN 1995-1-1 section 7.1, non-predrilled nail K_ser = rho_m^1.5 d^0.8 / 30 N/mm per shear plane per fastener. Read in Swedish Wood, Design of Timber Structures volume 1 (2022), section 4.16 equation 4.35, https://www.swedishwood.com/siteassets/5-publikationer/pdfer/sw-design-of-timber-structures-vol1-2022.pdf . Reference mean density 448 kg/m3 (Wood row), diameter 3.1 mm, same assumed fastening as tensile_pa. Convert N/mm to N/m and multiply by 2 / 0.6 / 0.3125 nails/m2. Service elastic slip slope, never a strength or an axial withdrawal measurement")),
-        tensile_pa: (3240.0, Derived("one nail's withdrawal capacity × 10.7 nails per m² of
-            contact. One nail: CLAIMED, not read (EN 1995-1-1:2004 §8.3.2, eqs. 8.24 and 8.25,
-            recalled): a smooth nail's characteristic withdrawal strength f_ax = 20e-6 ρ_k² N/mm²,
-            ρ_k 350 kg/m³ for C24 spruce (EN 338, recalled), 2.45 N/mm², times its diameter and its
-            point's penetration; ASSUMED a 3.1 × 75 mm wire nail 40 mm into the timber it holds,
-            so 304 N. The density: ASSUMED two nails per 0.6 m of joint (rafters at 600 mm
-            centres, each skew-nailed to its plate with two) over a 0.3125 m contact strip (a
-            0.25 m wall top under a 3 : 4 slope, over its cosine 0.8): 10.7 per m², 3.24 kPa")),
-        fracture_energy_j_per_m2: (65.0, Derived("one nail's withdrawal work × 10.7 nails per m²
-            of contact (the density `tensile_pa` states): ASSUMED, its withdrawal force falls
-            linearly from its 304 N peak to nothing over its 40 mm penetration, so 6.1 J a nail,
-            and 65 J/m²")),
-        shear_cohesion_pa: (3240.0, Unknown("StandIn withdrawal-strength analogue for unresolved lateral fastener resistance per contact area; no matched lateral test read. Settled by measured joint shear capacity and nailing density")),
-        shear_fracture_energy_j_per_m2: (65.0, Unknown("StandIn opening-work analogue for unresolved lateral fastener separation work; settled by a lateral force-displacement test of this fixing")),
+    // THE NAILED KINDS. Each crossing's strength is its nails per m² of contact times one nail's, and
+    // one density serves every joint of its kind, so a joint of another size holds in proportion to
+    // its area. A kind states the member sizes its density is taken over.
+    //
+    // Nails a crossing: IRC Table R602.3(1), read as a residential nailing-schedule handout of it
+    // (https://bayarearetrofit.com/wp-content/uploads/Nailing-Schedule.pdf), cited by its item, and
+    // AWC WCD 2, Tongue and Groove Roof Decking, "Nailing Schedules", read primary. A code's least
+    // nailing for a new building, ASSUMED for an old one.
+    //
+    // One nail: USDA FPL Wood Handbook, FPL-GTR-190 (2010), Chapter 8, read in a third-party copy
+    // (https://www.cedengineering.com/userfiles/S03-019%20-%20Wood%20as%20An%20Engineering%20Material%20-%20Fastenings%20-%20US.pdf),
+    // at the Wood row's specific gravity G 0.40; sizes from Tables 8-1 and 8-2 (16d common 88.9 x
+    // 4.11 mm, 8d common 63.5 x 3.33 mm, 16d box 88.9 x 3.43 mm):
+    // - Pull: eq. 8-1a, mean maximum p = 54.12 G^2.5 D L (N, mm), L its length in the holding member.
+    //   For nails pulled soon after driving: moisture cycles leave as little as 25 % of it.
+    // - Pull work: p L / 2, ASSUMED its pull falls linearly to nothing as it draws out.
+    // - Side load: eq. 8-2 and Table 8-4, K D^1.5 with K 50.04, times the 3.5 a softwood joint's
+    //   ultimate "may approach"; ASSUMED in proportion to its penetration below the 14 D that asks.
+    // - Side work: 0.69 of that load over 7.6 mm: the slip at maximum is "more than 20 times
+    //   0.38 mm", and Figure 8-4's curve encloses 0.69 of its bounding box (MEASURED off the plot).
+    //   A low bound: nothing read gives the work past the maximum.
+    // - Toe-nailed: 0.67 of the pull and 0.83 of the side load (ANSI/AWC NDS-2015 12.5.4),
+    //   driven a third of its length from the end at 30 degrees (its 12.1.6.4): 54.7 mm of shank in
+    //   the holding member, 47.4 mm across it.
+    // - Into end grain: 0.625 of the pull (the middle of the chapter's 50 to 75 %) and two thirds of
+    //   the side load, through a 38 mm side member (ASSUMED: a nominal 2-inch rafter).
+    // - Pull stiffness: the maximum over 0.7 mm, where Figure 8-2's typical curve peaks.
+    // - Side stiffness: EN 1995-1-1 section 7.1, K_ser = rho^1.5 d^0.8 / 30 N/mm a nail, read in
+    //   Swedish Wood, Design of Timber Structures volume 1 (2022), section 4.16 equation 4.35,
+    //   https://www.swedishwood.com/siteassets/5-publikationer/pdfer/sw-design-of-timber-structures-vol1-2022.pdf ,
+    //   at the Wood row's 448 kg/m³. A service slope, never a strength.
+    //
+    //                                     pull    pull work  side load  side work  side stiffness
+    // 16d common through a 50 mm plank   876 N   17.0 J     987 N      5.17 J     979 N/mm
+    // 8d common through a 25 mm board    702 N   13.5 J     879 N      4.61 J     827 N/mm
+    // 16d box, toe-nailed                688 N   18.8 J     911 N      4.78 J     847 N/mm
+    // 16d box into end grain             596 N   15.1 J     742 N      3.89 J     847 N/mm
+    // A 50 mm plank across a bearing timber: two nails at each bearing (IRC item 25, "2-inch planks",
+    // 2-16d common face-nailed; WCD 2 gives two-inch decking the same two). 100 per m²: ASSUMED the
+    // row's plank is 0.2 m wide on a 0.1 m bearing, and a wider plank holds in proportion,
+    // the hall's 0.40 m course standing for two or three narrower boards.
+    "plank_nailed": Stated(
+        normal_stiffness_n_per_m3: (1.25e8, Derived("876 N a nail over 0.7 mm x 100 nails per m²")),
+        shear_stiffness_n_per_m3: (9.79e7, Derived("979 N/mm a nail x 100 nails per m²")),
+        tensile_pa: (87600.0, Derived("876 N a nail x 100 nails per m²")),
+        fracture_energy_j_per_m2: (1700.0, Derived("17.0 J a nail x 100 nails per m²")),
+        shear_cohesion_pa: (98700.0, Derived("987 N a nail x 100 nails per m²")),
+        shear_fracture_energy_j_per_m2: (517.0, Unknown("5.17 J a nail x 100 nails per m², a low bound: no work past the maximum read. Settled by a lateral load-slip test run to separation")),
+    ),
+    // A 50 mm plank lying along a timber it bears on: item 14's 16d common at 16 in (406 mm), a bottom
+    // plate along its joist, ASSUMED for a plank along a wall plate, one row to 0.2 m of width: 12.3
+    // per m².
+    "plank_nailed_along": Stated(
+        normal_stiffness_n_per_m3: (1.54e7, Derived("876 N a nail over 0.7 mm x 12.3 nails per m²")),
+        shear_stiffness_n_per_m3: (1.20e7, Derived("979 N/mm a nail x 12.3 nails per m²")),
+        tensile_pa: (10800.0, Derived("876 N a nail x 12.3 nails per m²")),
+        fracture_energy_j_per_m2: (210.0, Derived("17.0 J a nail x 12.3 nails per m²")),
+        shear_cohesion_pa: (12100.0, Derived("987 N a nail x 12.3 nails per m²")),
+        shear_fracture_energy_j_per_m2: (63.7, Unknown("5.17 J a nail x 12.3 nails per m², a low bound: no work past the maximum read. Settled by a lateral load-slip test run to separation")),
+    ),
+    // A 50 mm plank to the one beside it, edge to edge: item 10, a built-up header of two 2-inch
+    // members, 16d box face-nailed at 12 in (305 mm) in a row at each edge. ASSUMED for planks, no row
+    // read nailing them to each other between bearings: one such row over the 50 mm edge, 65.6 per m²,
+    // each nail driven as a toe nail.
+    "plank_edge_nailed": Stated(
+        normal_stiffness_n_per_m3: (6.45e7, Derived("688 N a nail over 0.7 mm x 65.6 nails per m²")),
+        shear_stiffness_n_per_m3: (5.56e7, Derived("847 N/mm a nail x 65.6 nails per m²")),
+        tensile_pa: (45200.0, Derived("688 N a nail x 65.6 nails per m²")),
+        fracture_energy_j_per_m2: (1230.0, Derived("18.8 J a nail x 65.6 nails per m²")),
+        shear_cohesion_pa: (59800.0, Derived("911 N a nail x 65.6 nails per m²")),
+        shear_fracture_energy_j_per_m2: (313.0, Unknown("4.78 J a nail x 65.6 nails per m², a low bound: no work past the maximum read. Settled by a lateral load-slip test run to separation")),
+    ),
+    // A 25 mm board across a bearing timber: three nails at each bearing (item 20, sheathing
+    // of nominal 1 x 8, 3-8d common), on the 0.2 m by 0.1 m crossing of `plank_nailed`: 150 per m².
+    "board_nailed": Stated(
+        normal_stiffness_n_per_m3: (1.50e8, Derived("702 N a nail over 0.7 mm x 150 nails per m²")),
+        shear_stiffness_n_per_m3: (1.24e8, Derived("827 N/mm a nail x 150 nails per m²")),
+        tensile_pa: (105000.0, Derived("702 N a nail x 150 nails per m²")),
+        fracture_energy_j_per_m2: (2030.0, Derived("13.5 J a nail x 150 nails per m²")),
+        shear_cohesion_pa: (132000.0, Derived("879 N a nail x 150 nails per m²")),
+        shear_fracture_energy_j_per_m2: (691.0, Unknown("4.61 J a nail x 150 nails per m², a low bound: no work past the maximum read. Settled by a lateral load-slip test run to separation")),
+    ),
+    // A rafter's foot on its wall plate: three nails, two from one side and one from the other (item
+    // 6, 3-16d box), over a 0.1 m rafter across a 0.25 m wall top at a 1 : 4 pitch, 0.0258 m²: 116
+    // per m².
+    "rafter_foot_nailed": Stated(
+        normal_stiffness_n_per_m3: (1.14e8, Derived("688 N a nail over 0.7 mm x 116 nails per m²")),
+        shear_stiffness_n_per_m3: (9.86e7, Derived("847 N/mm a nail x 116 nails per m²")),
+        tensile_pa: (80100.0, Derived("688 N a nail x 116 nails per m²")),
+        fracture_energy_j_per_m2: (2190.0, Derived("18.8 J a nail x 116 nails per m²")),
+        shear_cohesion_pa: (106000.0, Derived("911 N a nail x 116 nails per m²")),
+        shear_fracture_energy_j_per_m2: (556.0, Unknown("4.78 J a nail x 116 nails per m², a low bound: no work past the maximum read. Settled by a lateral load-slip test run to separation")),
+    ),
+    // A rafter's head on its ridge beam: four nails (item 7, 4-16d box toe-nailed), over a 0.1 m
+    // rafter on half a 0.15 m beam at a 1 : 4 pitch, 0.00773 m²: 517 per m².
+    "rafter_head_nailed": Stated(
+        normal_stiffness_n_per_m3: (5.09e8, Derived("688 N a nail over 0.7 mm x 517 nails per m²")),
+        shear_stiffness_n_per_m3: (4.38e8, Derived("847 N/mm a nail x 517 nails per m²")),
+        tensile_pa: (356000.0, Derived("688 N a nail x 517 nails per m²")),
+        fracture_energy_j_per_m2: (9740.0, Derived("18.8 J a nail x 517 nails per m²")),
+        shear_cohesion_pa: (471000.0, Derived("911 N a nail x 517 nails per m²")),
+        shear_fracture_energy_j_per_m2: (2470.0, Unknown("4.78 J a nail x 517 nails per m², a low bound: no work past the maximum read. Settled by a lateral load-slip test run to separation")),
+    ),
+    // Two rafters' heads to each other: three nails (item 7's 3-16d box end nails, ASSUMED for a
+    // pair that meets over a ridge beam), over the mitre of a 0.1 x 0.2 m rafter at a 1 : 4 pitch,
+    // 0.0206 m²: 146 per m².
+    "rafter_pair_nailed": Stated(
+        normal_stiffness_n_per_m3: (1.24e8, Derived("596 N a nail over 0.7 mm x 146 nails per m²")),
+        shear_stiffness_n_per_m3: (1.23e8, Derived("847 N/mm a nail x 146 nails per m²")),
+        tensile_pa: (86800.0, Derived("596 N a nail x 146 nails per m²")),
+        fracture_energy_j_per_m2: (2200.0, Derived("15.1 J a nail x 146 nails per m²")),
+        shear_cohesion_pa: (108000.0, Derived("742 N a nail x 146 nails per m²")),
+        shear_fracture_energy_j_per_m2: (566.0, Unknown("3.89 J a nail x 146 nails per m², a low bound: no work past the maximum read. Settled by a lateral load-slip test run to separation")),
+    ),
+    // Two beams' ends butted over a wall: three nails (item 27 gives a built-up beam's splice 3-10d
+    // box or 2-20d common, ASSUMED three toe nails for a solid beam), over a 0.15 x 0.25 m end: 80
+    // per m².
+    "beam_end_nailed": Stated(
+        normal_stiffness_n_per_m3: (7.87e7, Derived("688 N a nail over 0.7 mm x 80 nails per m²")),
+        shear_stiffness_n_per_m3: (6.78e7, Derived("847 N/mm a nail x 80 nails per m²")),
+        tensile_pa: (55100.0, Derived("688 N a nail x 80 nails per m²")),
+        fracture_energy_j_per_m2: (1510.0, Derived("18.8 J a nail x 80 nails per m²")),
+        shear_cohesion_pa: (72900.0, Derived("911 N a nail x 80 nails per m²")),
+        shear_fracture_energy_j_per_m2: (382.0, Unknown("4.78 J a nail x 80 nails per m², a low bound: no work past the maximum read. Settled by a lateral load-slip test run to separation")),
+    ),
+    // A post's foot on its sill: three nails (item 16, plate to stud, 3-16d box toe-nailed), over a
+    // 0.1 x 0.1 m foot: 300 per m².
+    "post_foot_nailed": Stated(
+        normal_stiffness_n_per_m3: (2.95e8, Derived("688 N a nail over 0.7 mm x 300 nails per m²")),
+        shear_stiffness_n_per_m3: (2.54e8, Derived("847 N/mm a nail x 300 nails per m²")),
+        tensile_pa: (206000.0, Derived("688 N a nail x 300 nails per m²")),
+        fracture_energy_j_per_m2: (5640.0, Derived("18.8 J a nail x 300 nails per m²")),
+        shear_cohesion_pa: (273000.0, Derived("911 N a nail x 300 nails per m²")),
+        shear_fracture_energy_j_per_m2: (1430.0, Unknown("4.78 J a nail x 300 nails per m², a low bound: no work past the maximum read. Settled by a lateral load-slip test run to separation")),
     ),
     // Laid on the other part, nothing fixing it: a roof plane on a gable's rake.
     "resting": Resting,

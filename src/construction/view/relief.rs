@@ -16,11 +16,12 @@
 //!   nearest break over the field's reach, at least zero: a function of its asset-frame position,
 //!   its element's hull and the mesh's breaks alone, so faces sharing an edge draw one curve and a
 //!   piece's open face, all of whose points lie on breaks, fits the hole it left. Within the reach
-//!   of a hull plane the field fades its component along that plane's normal, so a point on the
-//!   hull stays on it and the element's silhouette never moves. No point moves farther than the
-//!   amplitude. An edge a break reaches is cut every pitch from its lexically first end, so each
-//!   face drawing it draws the same points; one along a torn relief's grain, whose points the tear
-//!   slides along it, draws its ends alone.
+//!   of a hull plane a rough field fades its component along that plane's normal, and a torn one
+//!   whole, over the run along its grain to a plane that grain crosses, square or not, so a point
+//!   on the hull stays on it, the element's silhouette never moves, and so a member tapered on every
+//!   side draws its cut clean. No point moves farther than the amplitude. An edge a break reaches is
+//!   cut every pitch from its lexically first end, so each face drawing it draws the same points;
+//!   one along a torn relief's grain, whose points the tear slides along it, draws its ends alone.
 //! - **Triangles.** A face with a moved point ear-clips its drawn outline seen along its normal,
 //!   which the load gate proves no break folds ([`refuse_folds`]). An open face takes the
 //!   field's normals ([`Field::normal`]); another keeps its plane's.
@@ -487,7 +488,16 @@ impl Field {
                     v.dot(p) / self.wavelength_m,
                     grain.dot(p) / self.reach_m,
                 );
-                grain * ((noise(at, 0) * 2.0 - 1.0) * self.amplitude_m)
+                // The run along the grain to the nearest hull plane it crosses, over the reach. The
+                // tear's component along an oblique end's normal, taken out alone, would leave the
+                // rest sliding down that end, off the grain. A plane the whole tear leaves by no more
+                // than the hull's own tolerance leans by rounding alone, and fades nothing.
+                let fade = (hull.iter())
+                    .map(|&(n, offset)| (n.dot(grain).abs(), (n.dot(p) - offset).abs()))
+                    .filter(|(lean, _)| lean * self.amplitude_m > PLANE_TOLERANCE_M)
+                    .map(|(lean, depth)| depth / lean / self.reach_m)
+                    .fold(1.0, f32::min);
+                return grain * ((noise(at, 0) * 2.0 - 1.0) * self.amplitude_m * fade);
             }
         };
         let mut near: Vec<(Vec3, f32)> = hull
@@ -1598,17 +1608,38 @@ mod tests {
             .fold(f32::INFINITY, f32::min)
     }
 
+    /// Fixture: a wooden post 6 m tall and 0.1 m square at its foot, one face leaning in 5 mm a
+    /// metre, cut into three lengths.
+    fn tapered() -> Arc<ConstructionKind> {
+        crate::construction::tests::Column {
+            base: 0.0,
+            attachment: "mortared",
+            substance: "Wood",
+            frame: SurfaceFrame::Grain([0.0, 1.0, 0.0]),
+            bond: crate::construction::schema::Bond::Section,
+            width: 0.1,
+            length: 2.0,
+            taper: 0.005,
+        }
+        .kind()
+    }
+
     /// A TORN END MOVES ALONG ITS GRAIN, BY ITS MEMBER'S SIZE. Each chunk of each shipped
-    /// construction that tears ([`torn`]) in turn is gone: every point the rest of its element
-    /// draws moves along the element's grain alone, no farther than its row's `tear` times its
-    /// member's thickness, measured here as its hull's least width across the grain; some point
-    /// moves. The construction at half size (fixture) draws every one of those points at half. The
-    /// VFX doctrine relies on it (a tear's size follows its member, one taste scaling it), and so
-    /// does the collider keeping the square end: a tear never leaves the member's section. A tear
-    /// read in fixed metres, or one moving matter across the grain, fails it.
+    /// construction that tears ([`torn`]), and of a [`tapered`] post, in turn is gone: every point
+    /// the rest of its element draws moves along the element's grain alone, no farther than its
+    /// row's `tear` times its member's thickness, measured here as its hull's least width across the
+    /// grain; some point moves. A point on a hull plane the grain crosses, an end or a tapered face,
+    /// stays put, and one off it fades by its run along the grain to that plane: the post's far side
+    /// tears past what its distance square to the tapered face would leave it. The construction at
+    /// half size (fixture) draws every one of those points at half. The VFX doctrine relies on it (a
+    /// tear's size follows its member, one taste scaling it), and so does the collider keeping the
+    /// square end: a tear never leaves the member's section. A tear read in fixed metres, one moving
+    /// matter across the grain, one sliding a point down an end oblique to the grain (a rafter's
+    /// plumb cut), one drawing an intact end torn, or one fading square to a plane fails it.
     #[test]
     fn a_torn_end_moves_along_its_grain_by_its_member_s_size() {
-        for kind in torn() {
+        let mut past = 0;
+        for kind in torn().into_iter().chain([tapered()]) {
             let half = crate::construction::tests::scaled(kind.asset.clone(), 0.5)
                 .expect("the construction at half size is admitted");
             let mut moved = 0;
@@ -1625,6 +1656,10 @@ mod tests {
                 };
                 let e = usize::from(kind.layout.element_of[gone]);
                 let bound = tear.0 * least_width(&kind.layout.element_blocks[e].points, grain);
+                let crossed: Vec<(Vec3, f32)> = (kind.layout.element_blocks[e].planes.iter())
+                    .filter(|(n, _)| n.dot(grain).abs() * bound > PLANE_TOLERANCE_M)
+                    .copied()
+                    .collect();
                 let rim = |o: usize| o != gone;
                 let breaks = Breaks::of(&kind, e, &field, &rim);
                 let half_breaks = Breaks::of(&half, e, &halved, &rim);
@@ -1643,6 +1678,19 @@ mod tests {
                                     && step.length() <= bound * (1.0 + 1e-5),
                                 "chunk {c} beside {gone}: {p} drawn at {at}"
                             );
+                            let depth = (crossed.iter())
+                                .map(|(n, offset)| (n.dot(p) - offset).abs())
+                                .fold(f32::INFINITY, f32::min);
+                            // Resolution: a corner sits off its hull plane by the baked file's
+                            // micrometre and f32's rounding, many times over.
+                            assert!(
+                                depth > 1e-5 || step.length() < 1e-5,
+                                "chunk {c} beside {gone}: {p}, on the hull, drawn at {at}"
+                            );
+                            // Twice: an end near square to the grain never doubles it.
+                            past += usize::from(
+                                step.length() > 2.0 * bound * depth / field.reach_m + 1e-5,
+                            );
                             assert!(
                                 (*at * 0.5).distance(*half) <= 1e-6,
                                 "chunk {c} beside {gone}: {at} at half size drawn at {half}"
@@ -1654,6 +1702,7 @@ mod tests {
             }
             assert!(moved > 0, "{}: a torn end moves", kind.asset.id);
         }
+        assert!(past > 0, "the tapered post tears as if sawn clean");
     }
 
     /// A TORN RELIEF DRAWS NO CUT BUT AN END. Each chunk of every shipped construction its relief

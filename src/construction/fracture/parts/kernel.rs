@@ -116,11 +116,11 @@ impl Kernel {
     /// Every per-set solve (the preload, the landing, the holes, the designs) dispatches one task
     /// a set. On the hosted two-core server (`.agents/scratch/hosted-pricing-2026-12-17.md`),
     /// worker-sized batches took the preload 88 to 149 µs a run longer, 17 to 34 % over one task a
-    /// set (DERIVED from MEASURED per-tick brackets), on sets that began as the shipped hall's and
-    /// house's at rest (DERIVED locally: the hall's 77, 71 lone chunks and six of 57 to 67; the
-    /// house's 32, 28 lone and four of 13 to 20). The landing and the holes tied, MEASURED, and so
-    /// did the designs at every load: 264 calls a drive, the costliest one set of 741 or 742
-    /// chunks, in neither building.
+    /// set (DERIVED from MEASURED per-tick brackets), on sets that began as the hall's and
+    /// house's at rest, each timber member then one chunk (DERIVED locally: the hall's 77, 71 lone
+    /// chunks and six of 57 to 67; the house's 32, 28 lone and four of 13 to 20). The landing and
+    /// the holes tied, MEASURED, and so did the designs at every load: 264 calls a drive, the
+    /// costliest one set of 741 or 742 chunks, in neither building.
     pub(crate) fn sets(structure: &Structure, state: &State) -> Vec<Vec<usize>> {
         let count = structure.chunks.len();
         let unburied = |c: usize| !structure.buried(c);

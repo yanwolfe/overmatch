@@ -288,7 +288,7 @@ fn each_roof_board_is_its_own_piece_and_component() {
 }
 
 /// FIXTURE DATA: a constructed house with solid walls and a pitched board roof, its masonry cut at
-/// the buildings' pitch with a fixture's kept share and its timber whole. No shipped house is
+/// the buildings' pitch with a fixture's kept share and its timber in lengths. No shipped house is
 /// required to keep its openings, joins or attachment choices for mutation tests.
 const FIXTURE_HOUSE: &str = r#"House(
     id: "fixture", width_m: 4.0, length_m: 6.0, wall_thickness_m: 0.25,
@@ -299,8 +299,8 @@ const FIXTURE_HOUSE: &str = r#"House(
         walls: (material: "Brick", surface_frame: Upright, cut: Planar(
             keep_share: (0.8, Fixture("fixture")),
         )),
-        plates: (material: "Wood", surface_frame: Grain((0.0, 0.0, 1.0)), cut: Whole),
-        roof: (material: "Wood", surface_frame: Grain((0.0, 0.0, 1.0)), cut: Whole),
+        plates: (material: "Wood", surface_frame: Grain((0.0, 0.0, 1.0)), cut: Lengths(wander: (1.0, Fixture("fixture")))),
+        roof: (material: "Wood", surface_frame: Grain((0.0, 0.0, 1.0)), cut: Lengths(wander: (1.0, Fixture("fixture")))),
     ),
     walls: (east: [], west: [], north: [], south: []),
     cross_walls: [],
@@ -309,8 +309,8 @@ const FIXTURE_HOUSE: &str = r#"House(
         (parts: ("pier", "pier"), by: "mortared"),
         (parts: ("pier", "wall_plate"), by: "mortared"),
         (parts: ("gable", "wall_plate"), by: "mortared"),
-        (parts: ("wall_plate", "roof"), by: "nailed"),
-        (parts: ("roof", "roof"), by: "nailed"),
+        (parts: ("wall_plate", "roof"), by: "plank_nailed_along"),
+        (parts: ("roof", "roof"), by: "plank_edge_nailed"),
         (parts: ("gable", "roof"), by: "resting"),
     ],
 )"#;
@@ -329,17 +329,18 @@ fn framed_fixture_house() -> House {
         )
         .replace(
             "roof_frame: None",
-            r#"roof_frame: Some((material: "Wood", cut: Whole, rafter_width_m: 0.1,
+            r#"roof_frame: Some((material: "Wood",
+                cut: Lengths(wander: (1.0, Fixture("fixture"))), rafter_width_m: 0.1,
                 rafter_depth_m: 0.2, rafter_spacing_m: 1.0, eaves_overhang_m: 0.1,
                 ridge_width_m: 0.15, ridge_depth_m: 0.25))"#,
         )
         .replace(
-            r#"(parts: ("wall_plate", "roof"), by: "nailed"),"#,
-            r#"(parts: ("rafter", "wall_plate"), by: "nailed"),
-            (parts: ("rafter", "ridge"), by: "nailed"),
-            (parts: ("rafter", "rafter"), by: "nailed"),
-            (parts: ("ridge", "ridge"), by: "nailed"),
-            (parts: ("roof", "rafter"), by: "nailed"),
+            r#"(parts: ("wall_plate", "roof"), by: "plank_nailed_along"),"#,
+            r#"(parts: ("rafter", "wall_plate"), by: "rafter_foot_nailed"),
+            (parts: ("rafter", "ridge"), by: "rafter_head_nailed"),
+            (parts: ("rafter", "rafter"), by: "rafter_pair_nailed"),
+            (parts: ("ridge", "ridge"), by: "beam_end_nailed"),
+            (parts: ("roof", "rafter"), by: "plank_nailed"),
             (parts: ("gable", "ridge"), by: "mortared"),"#,
         )
         .replace(r#"("gable", "roof")"#, r#"("gable", "rafter")"#);
@@ -366,6 +367,11 @@ fn planar(depth: DVec3, pitch_m: f64) -> String {
          keep_share: (1.0, Fixture(\"fixture\")))))",
         depth.x, depth.y, depth.z
     )
+}
+
+/// FIXTURE DATA: a cut whose pitch is far past any fixture piece, so the piece is its one chunk.
+fn uncut() -> String {
+    planar(DVec3::Z, 1.0e3)
 }
 
 /// FIXTURE DATA: a stretched-cell cut, `size_m` across the grain.
@@ -449,7 +455,7 @@ fn with_clinker(name: &str) -> Result<f64, String> {
 /// a hard-coded material, or picks a piece's pattern from its material fails.
 #[test]
 fn an_additional_material_bakes_from_data_alone() {
-    let planar = planar(DVec3::Z, 0.3);
+    let planar = planar(DVec3::Z, 0.15);
     let grain = "Grain((1.0, 0.0, 0.0))";
     let text = |block: &str, beam: &str| {
         construction(
@@ -473,7 +479,7 @@ fn an_additional_material_bakes_from_data_alone() {
                     beam,
                 ),
             ],
-            "(parts: (\"block_part\", \"beam_part\"), by: \"nailed\")",
+            "(parts: (\"block_part\", \"beam_part\"), by: \"post_foot_nailed\")",
         )
     };
     let counts = |block: &str, beam: &str| {
@@ -496,19 +502,18 @@ fn an_additional_material_bakes_from_data_alone() {
             .map(|element| element.chunks[1] - element.chunks[0])
             .collect::<Vec<_>>()
     };
-    let striped = cells(0.1, 3.0);
-    let [block, beam] = counts(&planar, "Whole")[..] else {
+    let [block, beam] = counts(&planar, &uncut())[..] else {
         unreachable!("two pieces")
     };
     assert!(block > 1, "the planar cut cuts the block");
-    assert_eq!(beam, 1, "the beam is whole");
-    let [block, beam] = counts("Whole", &striped)[..] else {
+    assert_eq!(beam, 1, "the beam is one chunk");
+    let [block, beam] = counts(&uncut(), &planar)[..] else {
         unreachable!("two pieces")
     };
-    assert_eq!(block, 1, "the block is whole");
-    assert!(beam > 1, "the cells cut the beam");
+    assert_eq!(block, 1, "the block is one chunk");
+    assert!(beam > 1, "the planar cut cuts the beam");
     let err = bake(
-        &ConstructionSpec::from_ron(&text(&planar, "Whole")).unwrap(),
+        &ConstructionSpec::from_ron(&text(&planar, &uncut())).unwrap(),
         schema::substance_density,
     )
     .map(|_| ())
@@ -635,7 +640,7 @@ fn a_planar_cut_runs_through_the_depth_and_leaves_no_sliver() {
     };
     piece.solid = slab(0.5 * fracture::SLIVER_M);
     let err = fracture::chunks(&piece, "fixture").unwrap_err();
-    assert!(err.contains("slab") && err.contains("Whole"), "{err}");
+    assert!(err.contains("slab") && err.contains("widen"), "{err}");
     piece.solid = slab(0.25);
     let slab = &piece.solid;
     let Pattern::Planar(planar) = &piece.pattern else {
@@ -853,6 +858,61 @@ fn a_member_is_cut_square_to_its_grain_into_a_chain_of_lengths() {
     }
 }
 
+/// A RAKED END COSTS A MEMBER NO LENGTH: a member whose ends are cut oblique to its grain, as a
+/// rafter's are cut plumb, parts into as many lengths as its centroid line's run takes, each 0.5 to
+/// 1.5 of an `n`-th of that run. A length never snaps again, so play relies on none being longer
+/// than the pitch promises. Mutant: sites drawn over the member's whole extent, the one that falls
+/// outside its raked end dropped, leaves three lengths here.
+#[test]
+fn a_raked_end_costs_a_member_no_length() {
+    // FIXTURE DATA: 0.2 m deep, its grain along X, both ends raked at 45 degrees, so its centroid
+    // line runs from 0.1 m to 5.9 m of its 6 m extent; a name whose first draw is low.
+    let (name, depth, run) = ("rafter_3", 0.2, 5.8);
+    let mut piece = lone(box_piece(
+        name,
+        "Rafter",
+        "Wood",
+        "Grain((1.0, 0.0, 0.0))",
+        DVec3::ZERO,
+        DVec3::ONE,
+        &lengths(1.6, 1.0),
+    ));
+    piece.solid = geom::Prism {
+        frame: geom::Frame {
+            origin: DVec3::ZERO,
+            u: DVec3::X,
+            v: DVec3::Y,
+        },
+        profile: [(0.0, 0.0), (run, 0.0), (run + depth, depth), (depth, depth)]
+            .map(|(x, y)| glam::DVec2::new(x, y))
+            .to_vec(),
+        near: 0.0,
+        far: 0.1,
+    }
+    .solid();
+    let first = fracture::Stream::new(&["fixture", name, "lengths", "0"]).unit();
+    assert!(
+        first * (run + depth) / 4.0 < 0.5 * depth,
+        "premise: drawn over the whole extent, the first site falls in the rake"
+    );
+    let cut = fracture::chunks(&piece, "fixture").unwrap();
+    assert_eq!(cut.len(), 4, "round(5.8 / 1.6) lengths");
+    let mut ends: Vec<f64> = cut.iter().map(|chunk| chunk.extent(DVec3::X).1).collect();
+    ends.sort_by(f64::total_cmp);
+    // The last length ends at the rake, met on the centroid line.
+    let last = ends.last_mut().expect("four lengths");
+    *last = 0.5 * depth + run;
+    let mut from = 0.5 * depth;
+    for (k, end) in ends.into_iter().enumerate() {
+        let share = (end - from) / (run / 4.0);
+        assert!(
+            0.5 < share && share < 1.5,
+            "length {k} runs {share} of a fourth of the member"
+        );
+        from = end;
+    }
+}
+
 /// A WALL RUN IS THE BOX ITS NUMBERS STATE, CUT THROUGH ITS THICKNESS WHEREVER IT POINTS: its
 /// length along the plan line, its thickness across it, and every chunk reaching both faces. The
 /// laws read a wall's cells as through-thickness (a breach opens the whole leaf), and a spec's
@@ -940,26 +1000,32 @@ fn the_grain_axis_is_the_surface_frames() {
     );
 }
 
-/// FASTENING FOLLOWS THE JOINS, NEVER THE PATTERN: whether the walls are cut or whole, every joint
-/// between components is held by the kind its join names, each join makes an attachment of that
-/// kind, and inside a component the seam holds, inside one element only where its cut made one.
+/// FASTENING FOLLOWS THE JOINS, NEVER THE PATTERN: whether a wall's elements are cut or one chunk
+/// each, every joint between components is held by the kind its join names, each join makes an
+/// attachment of that kind, and inside a component the seam holds, inside a wall's element only
+/// where its cut made one.
 /// The fixture's joins name kinds a pattern would not suggest (a nailed wall, a mortared roof).
-/// Mutant: a bake that reads mortar from a planar cut or nails from a whole member fails.
+/// Mutant: a bake that reads mortar from a planar cut or nails from a member cut in lengths fails.
 #[test]
 fn fastening_follows_the_joins_never_the_pattern() {
-    use super::spec::BuildingCut;
+    use overmatch::construction::schema::SurfaceFrame;
     let base = fixture_house();
     let rotate = |by: &str| match by {
-        "mortared" => "nailed",
-        "nailed" => "resting",
-        _ => "mortared",
+        "mortared" => "plank_nailed",
+        "resting" => "mortared",
+        _ => "resting",
     };
+    // Laid upright in lengths, every wall element is under a length and a half of the timber pitch
+    // tall, so it is one chunk.
+    let mut standing = base.parts.walls.clone();
+    standing.surface_frame = SurfaceFrame::Grain([0.0, 1.0, 0.0]);
+    standing.cut = base.parts.roof.cut.clone();
     for (arm, walls, cut) in [
-        ("planar walls", base.parts.walls.cut.clone(), true),
-        ("whole walls", BuildingCut::Whole, false),
+        ("planar walls", base.parts.walls.clone(), true),
+        ("walls of one length", standing, false),
     ] {
         let mut house = base.clone();
-        house.parts.walls.cut = walls;
+        house.parts.walls = walls;
         for join in &mut house.joins {
             join.by = rotate(&join.by).to_owned();
         }
@@ -967,8 +1033,21 @@ fn fastening_follows_the_joins_never_the_pattern() {
         let asset = bake(&built, schema::substance_density).unwrap();
         assert_bond_kinds(&built, &asset);
         let element = |c: u32| usize::from(asset.chunks[c as usize].element);
-        let seams = (asset.joints.iter()).filter(|joint| element(joint.a) == element(joint.b));
-        assert_eq!(seams.count() > 0, cut, "{arm}: seams inside an element");
+        let matter = &house.parts.walls.material;
+        assert!(
+            house.parts.plates.material != *matter && house.parts.roof.material != *matter,
+            "{arm}: premise, the walls' matter is theirs alone"
+        );
+        let walls: Vec<u32> = (asset.elements.iter())
+            .filter(|e| asset.materials[usize::from(e.material)] == *matter)
+            .map(|e| e.chunks[1] - e.chunks[0])
+            .collect();
+        assert!(!walls.is_empty(), "{arm}: premise, the bake holds walls");
+        assert_eq!(
+            walls.iter().any(|&chunks| chunks > 1),
+            cut,
+            "{arm}: the wall elements hold {walls:?} chunks"
+        );
         let part = |c: u32| asset.elements[element(c)].part.as_str();
         for join in &house.joins {
             let made = asset.joints.iter().any(|joint| {
@@ -1055,7 +1134,7 @@ fn an_authored_piece_the_bake_cannot_read_is_refused() {
         "Upright",
         DVec3::ZERO,
         DVec3::ONE,
-        "Whole",
+        &uncut(),
     );
     ConstructionSpec::from_ron(&construction(std::slice::from_ref(&good), ""))
         .expect("a cube resolves");
@@ -1064,7 +1143,7 @@ fn an_authored_piece_the_bake_cannot_read_is_refused() {
     let skew = good.replacen("run: (1.0, 0.0)", "run: (1.0, 1.0)", 1);
     assert_ne!(inward, good, "the fixture's far cap is [4, 5, 6, 7]");
     assert_ne!(skew, good, "the fixture runs along X");
-    let cut = |pattern: &str| good.replacen("pattern: Whole", &format!("pattern: {pattern}"), 1);
+    let cut = |pattern: &str| good.replacen(&uncut(), pattern, 1);
     // FIXTURE DATA.
     let endless = cut(&cells(f64::INFINITY, 3.0));
     let pitchless = cut(&planar(DVec3::Z, 0.0));
@@ -1263,7 +1342,7 @@ fn a_hull_that_collapses_in_f32_is_refused_before_it_is_written() {
         "Upright",
         far,
         far + DVec3::ONE,
-        "Whole",
+        &uncut(),
     );
     let built = ConstructionSpec::from_ron(&construction(&[cube], ""))
         .expect("the far cube is a closed convex solid");
@@ -1288,7 +1367,7 @@ fn the_bake_entry_refuses_before_creating_output() {
         "Upright",
         far,
         far + DVec3::ONE,
-        "Whole",
+        &uncut(),
     );
     let spec = Spec {
         path: "tools/constructions/fixture.pieces.ron".into(),
@@ -1329,7 +1408,7 @@ fn the_bake_entry_distinguishes_absent_unchanged_and_unreadable_output() {
         "Upright",
         DVec3::ZERO,
         DVec3::ONE,
-        "Whole",
+        &uncut(),
     );
     let spec = Spec {
         path: "tools/constructions/fixture.pieces.ron".into(),
@@ -1516,7 +1595,7 @@ fn authored_pieces_share_boundaries_but_never_matter() {
         "Upright",
         DVec3::ZERO,
         DVec3::ONE,
-        "Whole",
+        &uncut(),
     );
     for (lo, hi, overlaps) in [
         (DVec3::ZERO, DVec3::ONE, true),
@@ -1527,7 +1606,7 @@ fn authored_pieces_share_boundaries_but_never_matter() {
         (DVec3::ONE, DVec3::splat(2.0), false),
         (DVec3::splat(2.0), DVec3::splat(3.0), false),
     ] {
-        let second = box_piece("second", "Pier", "Wood", "Upright", lo, hi, "Whole");
+        let second = box_piece("second", "Pier", "Wood", "Upright", lo, hi, &uncut());
         let result = ConstructionSpec::from_ron(&construction(&[first.clone(), second], ""));
         if overlaps {
             let err = result.unwrap_err();
@@ -1560,7 +1639,7 @@ fn overlapping_bounds_do_not_imply_overlapping_matter() {
                 "Upright",
                 DVec3::ZERO,
                 DVec3::ONE,
-                "Whole",
+                &uncut(),
             )
         })
         .into();
