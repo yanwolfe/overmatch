@@ -276,43 +276,52 @@ fn a_short_drop_lands_whole() {
     assert!(!part.crumble(&part.landing(1.1 * speed)).cracked.is_empty());
 }
 
-/// A FAR DROP CRACKS WHERE THE FORCE RUNS: the landing's first field cracks every bond it
-/// overloads, and bonds no field reaches stay shut although the energy left would pay for each.
-/// A mutant cracking by cost alone opens every seam; one ignoring the field cracks nothing.
+/// A FAR DROP CRACKS WHERE THE FORCE RUNS: the landing's first cracks are the bonds its first
+/// field overloads, every one and no other, although the energy would pay for the rest. What they
+/// leave is solved again, and may crack whole. A mutant cracking by cost alone starts elsewhere;
+/// one ignoring the field cracks nothing.
 #[test]
 fn a_far_drop_cracks_only_where_the_force_runs() {
     let part = released_part();
     let blow = part.landing(4.0 * part.threshold(Contactor::ground()));
     let energy = blow.energy;
     let result = part.crumble(&blow);
-    let first: Vec<usize> = part
+    let mut first: Vec<usize> = part
         .failures(&blow)
         .iter()
         .filter(|failure| matches!(failure.cause, Cause::Tension | Cause::Shear))
         .map(|failure| failure.joint)
         .collect();
     assert!(!first.is_empty(), "a far drop overloads bonds");
-    assert!(first.iter().all(|j| result.cracked.contains(j)));
-    let left = energy - result.spent;
+    first.sort_unstable();
+    let mut opened: Vec<usize> = result.cracked.iter().copied().take(first.len()).collect();
+    opened.sort_unstable();
+    assert_eq!(opened, first, "the first cracks are the first field's");
     assert!(
         (part.group.iter()).all(|&c| part.structure.chunks[c].material.grained().is_none()),
         "premise: the element bears alike every way, so each seam is read on its own plane and its \
          crack takes its area times its energy in the mode it cracks by (`Failure::work`)"
     );
-    let shut = part
+    // Per bond its field leaves shut: what the crack would cost, J.
+    let shut: Vec<f32> = part
         .structure
         .joints
         .iter()
         .enumerate()
         .filter(|(j, joint)| {
             matches!(joint.b, Side::Chunk(b) if part.group.contains(&joint.a) && part.group.contains(&b))
-                && !result.cracked.contains(j)
-                && joint.seam().is_some_and(|seam| {
-                    joint.area * seam.fracture_energy.max(seam.shear.energy) <= left
-                })
+                && !first.contains(j)
         })
-        .count();
-    assert!(shut > 0, "bonds off the load path stay shut");
+        .filter_map(|(_, joint)| {
+            let seam = joint.seam()?;
+            Some(joint.area * seam.fracture_energy.max(seam.shear.energy))
+        })
+        .collect();
+    assert!(!shut.is_empty(), "the first field leaves bonds shut");
+    assert!(
+        result.spent + shut.iter().sum::<f32>() <= energy,
+        "energy is no reason they stay shut"
+    );
     println!(
         "MEASURED far drop: {} cracks, {} partings, {} fragments, {:.1} J of {energy:.0} J, work {}",
         result.cracked.len(),
@@ -576,12 +585,17 @@ fn a_resting_ends_reaction_is_no_press() {
             })
             .collect::<Vec<_>>(),
     );
-    // DERIVED: about the middle, `J_a + J_b = M v / 2` and `(J_b − J_a) r = I v / 2 r`.
+    // DERIVED: it turns about the resting end at `v / (a + b)`, `a` and `b` the ends' levers about
+    // its centre of mass, so `J_a + J_b = M v a / (a + b)` and `J_b b − J_a a = I v / (a + b)`.
+    // The lengths differ, so that centre is off the ends' middle.
     let span = (centre(breakage, ends[1]) - centre(breakage, ends[0])).as_dvec3();
-    let (r, about) = (span.length() / 2.0, span.cross(DVec3::Y).normalize());
-    let turn = about.dot(whole.tensor * about) * f64::from(speed) / (2.0 * r * r);
-    let slow = whole.kg * f64::from(speed) / 2.0;
-    let stops = [(slow - turn) / 2.0, (slow + turn) / 2.0];
+    let (long, along) = (span.length(), span.normalize());
+    let about = along.cross(DVec3::Y).normalize();
+    let a = (whole.centre - centre(breakage, ends[0]).as_dvec3()).dot(along);
+    let turning = f64::from(speed) / long;
+    let slow = whole.kg * turning * a;
+    let turn = about.dot(whole.tensor * about) * turning;
+    let stops = [(slow * (long - a) - turn) / long, (slow * a + turn) / long];
     let weight = whole.kg * f64::from(crate::physical_laws::gravity_mps2());
     let points = [0, 1].map(|k| {
         let moved = stops[k] + weight * f64::from(DT) / 2.0;

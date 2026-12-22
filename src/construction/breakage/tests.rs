@@ -2416,7 +2416,8 @@ fn drop_slab() -> (ChunkGroup, Vec<Piece>, Record) {
 /// point `drop` m over the tallest of what lies under it, 30 m from the `placed` construction it
 /// left, and run 3 s on the shipped sim with the crumble mounted and its landings logged: the app.
 /// Under it lie flat ground and `blocks`, static boxes on that ground, each its middle (m, across
-/// the ground from the group's own) and its size (m).
+/// the ground from the group's own) and its size (m), met as rigid
+/// ([`crate::contact_law::Contactor::RIGID`]).
 fn dropped(
     placed: &Arc<ConstructionKind>,
     (kind, live, group): (Arc<ConstructionKind>, Live, &ChunkGroup),
@@ -2452,14 +2453,14 @@ fn dropped(
     let launch = launch(&kind, &live, group, &[]);
     {
         let world = app.world_mut();
-        let ground = (Vec2::ZERO, Vec3::new(40.0, 1.0, 40.0), -0.5);
-        let blocks = blocks.iter().map(|&(at, size)| (at, size, size.y / 2.0));
-        for (at, size, height) in std::iter::once(ground).chain(blocks) {
+        let ground = (Vec2::ZERO, Vec3::new(40.0, 1.0, 40.0), -0.5, Layer::Terrain);
+        let blocks = (blocks.iter()).map(|&(at, size)| (at, size, size.y / 2.0, Layer::Vehicle));
+        for (at, size, height, layer) in std::iter::once(ground).chain(blocks) {
             world.spawn((
                 RigidBody::Static,
                 Position(Vec3::new(30.0 + at.x, height, at.y)),
                 Collider::cuboid(size.x, size.y, size.z),
-                CollisionLayers::new([Layer::Terrain], LayerMask::ALL),
+                CollisionLayers::new([layer], LayerMask::ALL),
             ));
         }
         let mut queue = bevy::ecs::world::CommandQueue::default();
@@ -2494,17 +2495,26 @@ fn dropped(
 /// drop (DERIVED, `v / 2 g Δt`), and one that hands the joints the whole blow cracks the flat
 /// landing.
 ///
-/// Fixture: the board wall's own boards, the asset that holds members cut in lengths; the blocks
-/// under it are a brick's size, met as the ground is (the bound leaves a knock's own stiffness
-/// out). What each landing brought is printed.
+/// Fixture: the board wall's first board, its thinnest member cut in lengths; the blocks under it
+/// are a brick's size and rigid, so the crack is paid from the whole landing: ground would take
+/// four fifths of it (DERIVED, the two compliances) and leave less than one crack costs.
+/// What each landing brought is printed.
 #[test]
 fn a_member_cracks_where_its_landing_bends_it() {
     let kind = crate::construction::tests::shipped_library()
         .get("wall_boards")
         .expect("the shipped board wall");
     let (chunks, blocks) = (&kind.structure.chunks, &kind.layout.blocks);
+    let extent = |e: usize| {
+        let (low, high) = (kind.layout.chunks_of(e))
+            .flat_map(|c| blocks[c].points.iter())
+            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| {
+                (low.min(*p), high.max(*p))
+            });
+        high - low
+    };
     let e = (0..kind.layout.elements.len())
-        .find(|&e| {
+        .filter(|&e| {
             let mut lengths = kind.layout.chunks_of(e);
             let level = chunks[lengths.start].centroid.y;
             lengths.len() == 5
@@ -2514,14 +2524,10 @@ fn a_member_cracks_where_its_landing_bends_it() {
                         && (chunks[c].centroid.y - level).abs() < 1e-3
                 })
         })
+        .min_by(|&a, &b| extent(a).min_element().total_cmp(&extent(b).min_element()))
         .expect("the board wall holds a level member in five lengths");
     let group = ChunkGroup::new(kind.layout.chunks_of(e).collect());
-    let (low, high) = (group.iter())
-        .flat_map(|&c| blocks[c].points.iter())
-        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| {
-            (low.min(*p), high.max(*p))
-        });
-    let size = high - low;
+    let size = extent(e);
     // Its row along x, its thinnest side up.
     let row = chunks[group[4]].centroid - chunks[group[0]].centroid;
     let thin = Vec3::AXES[size.min_position()];
@@ -2558,7 +2564,7 @@ fn a_member_cracks_where_its_landing_bends_it() {
             let blow = &landed.blow;
             println!(
                 "{name}, tick {}: struck {:.3} of {:.3} N s moved, press {:.3} weights, E_b {:.4} J, \
-                 {:?}, {} cracked",
+                 {:?}, {} cracked for {:.1} of {:.1} J",
                 landed.tick,
                 blow.struck,
                 blow.moved,
@@ -2566,6 +2572,8 @@ fn a_member_cracks_where_its_landing_bends_it() {
                 blow.strain,
                 landed.crumble.held,
                 landed.crumble.cracked.len(),
+                landed.crumble.spent,
+                blow.energy,
             );
         }
         (landings, pieces.len())

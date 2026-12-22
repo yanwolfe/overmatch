@@ -1049,7 +1049,9 @@ share is its chunk's compliance share against whatever it meets, `c_self / (c_se
 `c = (1 − ν²)/E`: under one force each side's approach, and so the work done on it, is in
 proportion to its compliance (DERIVED from Hertz). The other side's compliance is the one its
 force law reads (above), whatever the side is: the ground's data takes most of a brick chunk's
-blow, a rigid hull (StandIn) none, and two moving groups reading one collision, each with its one
+blow (and four fifths of a timber's, so an 8 m board falling level across a hump of ground stays
+whole below 3.3 m for want of energy, `h = G / (share ρ L g)`, DERIVED; across a rigid block its
+field alone decides), a rigid hull (StandIn) none, and two moving groups reading one collision, each with its one
 effective mass and closing speed, spend its energy once between them. Past that the cracks are
 taken most overloaded first, and the landing stops at the first crack the energy left cannot pay;
 what it does not spend stays in the solver's contact dissipation. What
