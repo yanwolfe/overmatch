@@ -1,12 +1,15 @@
-//! The plastic stop of a landing's patches all at once, in the game's environment destruction
-//! model (game state only): how much each patch gives for every closing speed to end.
+//! The plastic stop of a landing's contact points all at once, in the game's environment destruction
+//! model (game state only): how much each gives for every closing speed to end.
 //!
 //! The impulses `J ≥ 0` (N·s) are those that take the most energy, `E = v·J − ½ J·W J`, `W` what
-//! the bodies yield at the patches together: at that most each patch either stops (`W J = v`) or
+//! the bodies yield at the points together: at that most each point either stops (`W J = v`) or
 //! gives nothing and parts (DERIVED, a frictionless rigid stop of a body its contacts only push).
+
+use std::collections::BTreeMap;
 
 use bevy::math::{DMat3, DVec3};
 
+use super::root;
 use crate::construction::fracture::bondsolve::Wrench;
 
 /// What a body yields to an impulse, about its centre of mass; zero for one no contact moves.
@@ -18,7 +21,7 @@ pub(super) struct Mobility {
     pub(super) angular: DMat3,
 }
 
-/// One patch: per side, its body's index and the wrench a unit impulse puts on it about that
+/// One point: per side, its body's index and the wrench a unit impulse puts on it about that
 /// body's centre; and the speed (m/s) the two sides close at.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Row {
@@ -26,32 +29,32 @@ pub(super) struct Row {
     pub(super) closing: f64,
 }
 
-/// Per patch its impulse, N·s, and the energy they take, J.
+/// Per row its impulse, N·s, and the energy they take, J.
 #[derive(Clone, Debug)]
 pub(super) struct Stop {
     pub(super) impulses: Vec<f64>,
     pub(super) energy: f64,
 }
 
-/// Resolution: a patch closing at less than this share of its own speed has stopped. The speeds
+/// Resolution: a point closing at less than this share of its own speed has stopped. The speeds
 /// are the solver's `f32`s, about 1e-6 m/s at a landing's few m/s, against a rest speed near
 /// 0.1 m/s: ten times that noise.
 const STOPPED: f64 = 1e-4;
 
-/// Resolution: a direction yielding less than this share of the freest patch is one no body yields
+/// Resolution: a direction yielding less than this share of the freest point is one no body yields
 /// in (two immovable bodies closing on one another). Between `f64`'s rounding, 1e-16, and the
-/// slightest real one, two patches 1 cm apart on a 16 m piece, 4e-7 (DERIVED, `d² / L²`).
+/// slightest real one, two points 1 cm apart on a 16 m piece, 4e-7 (DERIVED, `d² / L²`).
 const YIELDS: f64 = 1e-9;
 
-/// Resolution: rounds of parting and returning, per patch, after which the stop keeps the best it
-/// has (each round takes more energy than the last): a stop needs about one a patch that parts.
+/// Resolution: rounds of parting and returning, per point, after which the stop keeps the best it
+/// has (each round takes more energy than the last): a stop needs about one a point that parts.
 const ROUNDS: usize = 3;
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-/// `W J` per row: how much slower each patch closes for `impulses`.
+/// `W J` per row: how much slower each point closes for `impulses`.
 fn slowed(bodies: &[Mobility], rows: &[Row], impulses: &[f64]) -> Vec<f64> {
     let mut moved = vec![Wrench::default(); bodies.len()];
     for (row, &impulse) in rows.iter().zip(impulses) {
@@ -75,8 +78,8 @@ fn slowed(bodies: &[Mobility], rows: &[Row], impulses: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-/// The impulses nearest `from` that stop every `pressing` patch, whatever their sign: conjugate
-/// gradients, which never leave `from` along a direction `W` does not read, so patches that share
+/// The impulses nearest `from` that stop every `pressing` row, whatever their sign: conjugate
+/// gradients, which never leave `from` along a direction `W` does not read, so points that share
 /// one stop in many ways keep the sharing they came with.
 fn balance(bodies: &[Mobility], rows: &[Row], pressing: &[bool], from: &[f64]) -> Vec<f64> {
     let held = |mut x: Vec<f64>| {
@@ -123,17 +126,70 @@ fn balance(bodies: &[Mobility], rows: &[Row], pressing: &[bool], from: &[f64]) -
 }
 
 /// The stop of `rows` between `bodies`, sharing the blow as nearly as it can to `from`, impulses
-/// that press (`≥ 0`): each round goes toward the balance of the patches still pressing
-/// ([`balance`]) until one would pull, which parts; once they balance, the parted patch closing
-/// fastest for its speed presses again (Lawson and Hanson's active set, *Solving Least Squares
-/// Problems*, 1974, ch. 23). No round takes less energy than `from` does, even where immovable
-/// bodies closing on one another leave no stop.
+/// that press (`≥ 0`). Rows no moving body joins stop apart ([`joined`]): what an immovable body
+/// takes from one reaches no other. No stop takes less energy than `from` does, even where
+/// immovable bodies closing on one another leave none.
 pub(super) fn stop(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
+    let mut whole = Stop {
+        impulses: vec![0.0; rows.len()],
+        energy: 0.0,
+    };
+    for part in joined(bodies, rows) {
+        let mut met: Vec<usize> = (part.iter())
+            .flat_map(|&r| rows[r].sides.map(|(body, _)| body))
+            .collect();
+        met.sort_unstable();
+        met.dedup();
+        let own: Vec<Mobility> = met.iter().map(|&body| bodies[body]).collect();
+        let own_rows: Vec<Row> = (part.iter())
+            .map(|&r| Row {
+                sides: rows[r].sides.map(|(body, wrench)| {
+                    let at = met.binary_search(&body).expect("its rows' bodies were met");
+                    (at, wrench)
+                }),
+                ..rows[r]
+            })
+            .collect();
+        let own_from: Vec<f64> = part.iter().map(|&r| from[r]).collect();
+        let stop = settle(&own, &own_rows, &own_from);
+        for (&r, impulse) in part.iter().zip(stop.impulses) {
+            whole.impulses[r] = impulse;
+        }
+        whole.energy += stop.energy;
+    }
+    whole
+}
+
+/// `rows` by index, in parts that share no body able to move.
+fn joined(bodies: &[Mobility], rows: &[Row]) -> Vec<Vec<usize>> {
+    let moves = |b: usize| bodies[b].linear != DVec3::ZERO || bodies[b].angular != DMat3::ZERO;
+    let mut parent: Vec<usize> = (0..bodies.len()).collect();
+    for row in rows {
+        let [(a, _), (b, _)] = row.sides;
+        if moves(a) && moves(b) {
+            let (a, b) = (root(&mut parent, a), root(&mut parent, b));
+            parent[a.max(b)] = a.min(b);
+        }
+    }
+    let mut parts: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (r, row) in rows.iter().enumerate() {
+        let [(a, _), (b, _)] = row.sides;
+        let mover = if moves(a) { a } else { b };
+        parts.entry(root(&mut parent, mover)).or_default().push(r);
+    }
+    parts.into_values().collect()
+}
+
+/// [`stop`] of rows moving bodies join: each round goes toward the balance of the rows still
+/// pressing ([`balance`]) until one would pull, which parts; once they balance, the parted row
+/// closing fastest for its speed presses again (Lawson and Hanson's active set, *Solving Least
+/// Squares Problems*, 1974, ch. 23). Each round takes at least the energy the last did.
+fn settle(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
     let mut impulses = from.to_vec();
     let mut pressing = vec![true; rows.len()];
     for _ in 0..ROUNDS * rows.len() {
         let balanced = balance(bodies, rows, &pressing, &impulses);
-        // Per pulling patch: how far along the way it gives nothing.
+        // Per pulling row: how far along the way it gives nothing.
         let ends: Vec<f64> = (impulses.iter().zip(&balanced))
             .map(|(&now, &then)| {
                 if then < 0.0 {
@@ -153,7 +209,7 @@ pub(super) fn stop(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
             }
         }
         if reach < 1.0 {
-            continue; // A patch parted: the rest balance without it.
+            continue; // A row parted: the rest balance without it.
         }
         let slowed = slowed(bodies, rows, &impulses);
         let closing = |i: &usize| (rows[*i].closing - slowed[*i]) / rows[*i].closing;
@@ -161,7 +217,7 @@ pub(super) fn stop(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
             .filter(|i| !pressing[*i] && closing(i) > STOPPED)
             .max_by(|a, b| closing(a).total_cmp(&closing(b)))
         else {
-            break; // Every patch has stopped or parts.
+            break; // Every row has stopped or parts.
         };
         pressing[back] = true;
     }
@@ -221,16 +277,16 @@ mod tests {
     /// middle pivots on the inner one, and the outer gives nothing: the inner's own stop,
     /// `J = v / (1/M + x²/I)` (DERIVED). A mutant that stops both exactly has the outer pull.
     #[test]
-    fn a_patch_that_would_pull_parts() {
+    fn a_point_that_would_pull_parts() {
         let (mass, length, speed) = (12.0, 4.0, 3.0);
         let (bodies, rows) = rod(mass, length, &[0.5, 1.5], &[speed; 2]);
         let stop = stop(&bodies, &rows, &[10.0, 10.0]);
         let alone = speed / (1.0 / mass + 0.25 / (mass * length * length / 12.0));
-        assert_eq!(stop.impulses[1], 0.0, "the outer patch parts");
+        assert_eq!(stop.impulses[1], 0.0, "the outer point parts");
         assert!((stop.impulses[0] - alone).abs() <= 1e-3 * alone);
     }
 
-    /// PATCHES THAT CAN SHARE A STOP IN MANY WAYS KEEP THE SOLVER'S SHARING: three points under a
+    /// POINTS THAT CAN SHARE A STOP IN MANY WAYS KEEP THE SOLVER'S SHARING: three points under a
     /// level rod, handed the momentum unevenly but in balance, give back what they were handed.
     /// The knocks' places rely on it: a mutant that starts from nothing shares evenly.
     #[test]
@@ -242,6 +298,33 @@ mod tests {
         for (impulse, handed) in stop.impulses.iter().zip(handed) {
             assert!((impulse - handed).abs() <= 1e-3 * handed);
         }
+    }
+
+    /// WHAT AN IMMOVABLE BODY JOINS STOPS APART, WHAT A MOVING ONE JOINS STOPS TOGETHER. Two rods on
+    /// one still body each stop whole. On one body lighter than either they share its one momentum:
+    /// together they take under `½ m v²` of it, where a mutant that stops them apart takes near twice
+    /// that.
+    #[test]
+    fn rods_on_a_moving_body_share_its_stop() {
+        let (mass, light, speed) = (12.0, 0.12, 3.0);
+        let ([one, still], row) = rod(mass, 4.0, &[0.0], &[speed]);
+        let under = Mobility {
+            linear: DVec3::splat(1.0 / light),
+            angular: DMat3::ZERO,
+        };
+        let sides = |rod: usize| Row {
+            sides: [
+                (rod, row[0].sides[0].1),
+                (2, Wrench::at(DVec3::NEG_Y, DVec3::ZERO)),
+            ],
+            ..row[0]
+        };
+        let rows = [sides(0), sides(1)];
+        let kinetic = |mass: f64| 0.5 * mass * speed * speed;
+        let apart = stop(&[one, one, still], &rows, &[1.0, 1.0]);
+        assert!((apart.energy - 2.0 * kinetic(mass)).abs() <= 1e-3 * kinetic(mass));
+        let together = stop(&[one, one, under], &rows, &[0.1, 0.1]);
+        assert!(together.energy > 0.9 * kinetic(light) && together.energy < kinetic(light));
     }
 
     /// TWO IMMOVABLE BODIES CLOSING ON ONE PIECE HAVE NO STOP: the solve keeps the finite impulses

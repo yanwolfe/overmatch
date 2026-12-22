@@ -985,9 +985,12 @@ patch's blow peaks as two elastic bodies stopping each other do (Hertz impact; K
 Johnson, *Contact Mechanics*, 1985, §11.4): `1/E* = Σ (1 − ν²)/E`, `1/R = Σ 1/R`, approach
 `δ = (15 m v² / (16 E* √R))^(2/5)`, peak `P = (4/3) E* √R δ^(3/2)`, with `m = |J| / v` the mass a
 plastic stop of the patch moved (DERIVED). `J` is the patch's share of the stop of the whole group
-at all its patches together (`src/debris/crumble/stop.rs`): the impulses that take the most energy
-while no patch pulls, shared as the solver shared them, and never more than the solver moved. A stop
-of each point alone counts a landing on two ends at half its momentum. What else the solver moved is
+at all its contact points together (`src/debris/crumble/stop.rs`): the impulses that take the most
+energy while no point pulls, and never more than the solver moved. A stop of each point alone counts
+a landing on two ends at half its momentum; a stop of each patch at one centre has a flat chunk
+turn about it, since the solver shares a face's push among its corners by the order it reads them. A
+corner it never pushed, due on the same body no later than one it did, closed too and is in the
+stop. What else the solver moved is
 a press, the group's weight through the step. Friction splits as the push it rode on does: the
 blow's part rides the knock. The landing chunk's side is its material (`ν` from its
 two moduli) curved as the sphere of its volume (StandIn for the patch's own curvature); the other

@@ -79,6 +79,8 @@ pub(crate) struct ContactTransfer {
     /// How fast the other closed on the reference along the normal before the solve (m/s);
     /// negative when the two were parting.
     pub(crate) closing_speed: f32,
+    /// The gap between the two there before the solve (m), negative where they overlapped.
+    pub(crate) gap: f32,
     /// The solver's dynamic friction coefficient here, combined from both colliders: the most
     /// tangential impulse it moves per unit of normal impulse. An implicit belt contact has no
     /// solver row, so none; its grip is the belt contact law's, which the patches report.
@@ -376,6 +378,7 @@ fn prepare_constraint(
             #[cfg(test)]
             effective_mass: point.normal_part.effective_mass,
             closing_speed: -point.normal_speed,
+            gap: point.initial_separation,
             friction: constraint.friction,
         });
         last.push((point.normal_part.impulse, friction(point)));
@@ -922,6 +925,7 @@ mod tests {
                             assert_eq!(point.normal, constraint.normal);
                             assert_eq!(point.effective_mass, solver.normal_part.effective_mass);
                             assert_eq!(point.closing_speed, -solver.normal_speed);
+                            assert_eq!(point.gap, solver.initial_separation);
                         }
                         orders.insert(body1 == fixed);
                         observed = true;

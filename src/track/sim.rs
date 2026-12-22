@@ -1558,6 +1558,7 @@ mod tests {
                     normal: Vec3::NEG_Y,
                     impulse,
                     effective_mass: 1.0,
+                    gap: 0.0,
                     closing_speed: 0.0,
                     friction,
                 }]

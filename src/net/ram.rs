@@ -1213,6 +1213,7 @@ mod tests {
             normal: Vec3::Z,
             impulse: Vec3::Z * impulse,
             effective_mass: 1.0,
+            gap: 0.0,
             closing_speed: closing,
             friction: 0.0,
         }
