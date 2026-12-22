@@ -14,11 +14,11 @@
 //     OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \
 //     OVERMATCH_CAPTURE=scripts/capture/pen-cam-killcam.ron target/debug/overmatch --offline
 //
-// writes target/capture/pen-cam-killcam-<second>.png at each frame second, then exits. Times and
+// writes tmp/capture/pen-cam-killcam-<second>.png at each frame second, then exits. Times and
 // size are capture configuration (ASSUMED), not game data.
 (
     frames: (
-        out: "target/capture/pen-cam-killcam.png",
+        out: "tmp/capture/pen-cam-killcam.png",
         at: [26.5, 28.0, 29.5],
         size: (1280, 720),
         scale_factor: 1.0,

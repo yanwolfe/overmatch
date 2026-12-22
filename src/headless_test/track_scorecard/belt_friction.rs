@@ -4,7 +4,7 @@
 //!
 //! `scripts/serial-cargo test --lib --features dev_ui,bitprobe belt_friction_probe -- --ignored --nocapture`
 //!
-//! Each case's per-tick series is written to `target/belt-friction/<label>.csv`.
+//! Each case's per-tick series is written to `tmp/belt-friction/<label>.csv`.
 //!
 //! Each case prints one `BELTFRICTION {json}` line. Per clutch regime, each taken within runs of
 //! consecutive ticks: the tick-to-tick alternation of the friction the solver delivered to each
@@ -352,8 +352,8 @@ fn regime(ticks: &[Reading], pieces: &BTreeMap<Entity, PieceTrack>, clutch: Clut
 }
 
 fn write_series(label: &str, ticks: &[Reading]) {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/belt-friction");
-    std::fs::create_dir_all(&dir).expect("the target directory exists or can be made");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tmp/belt-friction");
+    std::fs::create_dir_all(&dir).expect("the scratch directory exists or can be made");
     let mut csv = String::from(
         "tick,clutch,gear,shift,hull,yaw,belt_l,belt_r,deliv_l,deliv_r,charged_l,charged_r,\
          grip_l,grip_r,sprocket_l,sprocket_r,clutch_n,tie_n,tie_l,react_in_l,\

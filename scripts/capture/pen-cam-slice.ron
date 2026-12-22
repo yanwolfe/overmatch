@@ -12,7 +12,7 @@
 (
     corner: (report: "assets/dev/pen_cam/s8b_mg_stopped.ron", at: 10.0),
     frames: (
-        out: "target/capture/pen-cam-slice.png",
+        out: "tmp/capture/pen-cam-slice.png",
         at: [12.0],
         size: (1280, 720),
         scale_factor: 1.0,

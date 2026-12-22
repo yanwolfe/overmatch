@@ -167,8 +167,8 @@ bounded tick cost. Preserve parallel owner evaluation and the ordered effect com
 Before editing the server path, run twice:
 
 ```sh
-scripts/perf/collapse.sh --target local --ram scripts/perf/ram.json --out target/carrier-before-a
-scripts/perf/collapse.sh --target local --ram scripts/perf/ram.json --out target/carrier-before-b
+scripts/perf/collapse.sh --target local --ram scripts/perf/ram.json --out tmp/carrier-before-a
+scripts/perf/collapse.sh --target local --ram scripts/perf/ram.json --out tmp/carrier-before-b
 ```
 
 After its gates, repeat with `carrier-after-a` and `carrier-after-b` output folders. Compare raw

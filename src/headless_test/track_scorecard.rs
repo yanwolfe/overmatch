@@ -2,7 +2,7 @@
 //! belt, suspension and their contact with the world; game state only).
 //!
 //! Run: `scripts/track-scorecard`, the tracked command and this card's user. It writes
-//! `target/track-scorecard.json` and `target/track-scorecard.md` under the crate root, then fails
+//! `tmp/track-scorecard.json` and `tmp/track-scorecard.md` under the crate root, then fails
 //! if a law check failed.
 //!
 //! Every scenario boots the shipped plugin on a fresh app and drives the shipped tank only
@@ -97,8 +97,8 @@ impl Card {
 
     /// Writes the card so far, so a later line's failure keeps the lines already run.
     fn write(&self) {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
-        std::fs::create_dir_all(&dir).expect("the target directory exists or can be made");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tmp");
+        std::fs::create_dir_all(&dir).expect("the scratch directory exists or can be made");
         let json = serde_json::to_string_pretty(&self.json()).expect("the card serializes");
         std::fs::write(dir.join("track-scorecard.json"), json).expect("the card's JSON writes");
         std::fs::write(dir.join("track-scorecard.md"), self.markdown())
@@ -3361,7 +3361,7 @@ fn track_scorecard() {
 }
 
 /// Fixture: independent shipped tanks on broad slabs or separated loose pieces. Two compute
-/// workers expose population dispatch; the release probe prices the whole contact passes.
+/// workers expose population dispatch; the cost probe prices the whole contact passes.
 fn belt_cost_bed(population: usize, debris: bool) -> Bed {
     let mut bed = Bed::on_ground(Some(base_ground()), flat());
     let level = 0.402; // Fixture support top plus initial contact allowance, m.
@@ -3432,10 +3432,11 @@ fn count_belt_cost_points(
     }
 }
 
-/// Whole contact passes, including normal rows, normalized by belt-face visits. Run alone in
-/// release so the global compute pool has two workers; tick time includes the whole app update.
+/// Whole contact passes, including normal rows, normalized by belt-face visits. Run alone, so the
+/// global compute pool has two workers; tick time includes the whole app update. Its timings compare
+/// only with other `perf` timings.
 #[test]
-#[ignore = "release population cost; run alone with --release --ignored --nocapture --test-threads=1"]
+#[ignore = "population cost; run alone with --profile perf, then --ignored --nocapture --test-threads=1"]
 fn constrained_belt_relax_cost_with_two_workers() {
     use bevy::tasks::{ComputeTaskPool, TaskPoolBuilder};
     let pool = ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(2).build());

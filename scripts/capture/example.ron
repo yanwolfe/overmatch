@@ -4,11 +4,11 @@
 //
 //   OVERMATCH_CAPTURE=scripts/capture/example.ron target/debug/overmatch --offline
 //
-// writes target/capture/example-00009.0000s.png and target/capture/example-00012.0000s.png, then
+// writes tmp/capture/example-00009.0000s.png and tmp/capture/example-00012.0000s.png, then
 // exits. Times and size are capture configuration (ASSUMED), not game data.
 (
     frames: (
-        out: "target/capture/example.png",
+        out: "tmp/capture/example.png",
         at: [9.0, 12.0],
         size: (1280, 720),
         ui: false,

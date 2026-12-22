@@ -3,8 +3,8 @@
 #
 #     source scripts/default-api.sh
 #
-# THE ONE SOURCE of the production Worker URL: release.yml and every local distribution script
-# (`build-linux.sh`, `package-macos.sh`) source this file. A value already in the environment wins,
+# THE ONE SOURCE of the production Worker URL: release.yml and `package-macos.sh`
+# source this file. A value already in the environment wins,
 # so a build can point at another Worker; an empty one takes the default. A client built without
 # it falls back to `127.0.0.1:5888` and finds nobody, so a blank result is refused. Not a secret:
 # the Worker's public hostname.

@@ -39,6 +39,8 @@ Exit is non-zero exactly when a stage refused.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -90,10 +92,6 @@ PIPELINE_SOURCES = SEARCH_SOURCES + (
 #: What a cut chain's record is called inside its own cache directory — `chains.RECORD`, restated
 #: here because this half never imports that one (it holds `bpy`).
 RECORD = "chain.json"
-
-#: Where a cut chain is kept between builds. Under `target/`, which is not tracked.
-CACHE_RELPATH = os.path.join("target", "tank-build")
-CACHE_ENV = "OVERMATCH_TANK_BUILD_CACHE"
 
 #: How many chains are cut at once by default. MEASURED (ADR 0035's YAGNI condition, satisfied by
 #: measurement): the serial cold tiger is over an hour, one primitive of it — the 13 171-triangle,
@@ -199,8 +197,25 @@ def search_digest() -> str:
     ).hexdigest()
 
 
-def cache_root(root: str) -> str:
-    return os.environ.get(CACHE_ENV) or os.path.join(root, CACHE_RELPATH)
+def cache_root() -> str:
+    """Where cut chains are kept between builds: the machine's cache, which every checkout shares,
+    since an entry is keyed by what made it. `cache_locked` guards every change to it."""
+    machine = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(machine, "overmatch", "tank-build")
+
+
+@contextlib.contextmanager
+def cache_locked(cache: str):
+    """The one lock over a cache's entries, a `flock` on its directory, for another checkout's build
+    may heal or land the same digest. Held for one entry's probe and move and never during a cut,
+    which takes minutes; an entry is judged only under it. A readable entry is never replaced or
+    deleted, so reading one takes no lock."""
+    handle = os.open(cache, os.O_RDONLY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)
 
 
 # ── the stages, timed ────────────────────────────────────────────────────────────────────────────
@@ -265,12 +280,11 @@ def harvest(out: str, cache: str) -> None:
     that rename is within one filesystem — across two it is a copy, and a copy can be observed
     half-done.
 
-    A destination holding a RECORD is another build that won the race with an identical chain; the
-    loser drops its copy rather than replacing bytes someone may be reading. Record-present is the
-    whole winner test: a chain crosses in complete, so nothing that landed is ever recordless, and
-    no two workers of one build share a digest — the buckets partition them. So a recordless
-    destination is debris (a restored cache, an interrupted delete) and the fresh cut takes its
-    place, because a chain nobody can read is one nobody can be reading.
+    A destination whose record reads is another build that won the race with an identical chain; the
+    loser drops its copy rather than replacing bytes someone may be reading. A readable record is
+    the whole winner test: a chain crosses in complete, so nothing that landed is ever unreadable.
+    Any other destination is debris (a restored cache, an interrupted delete) and the fresh cut
+    takes its place, because a chain nobody can read is one nobody can be reading.
     """
     if not os.path.isdir(out):
         return
@@ -279,11 +293,13 @@ def harvest(out: str, cache: str) -> None:
         if not os.path.isdir(source) or not os.path.isfile(os.path.join(source, RECORD)):
             continue
         destination = os.path.join(cache, name)
-        if os.path.isfile(os.path.join(destination, RECORD)):
+        with cache_locked(cache):
+            landed, _why = read_record(os.path.join(destination, RECORD))
+            if landed is None:
+                shutil.rmtree(destination, ignore_errors=True)
+                os.replace(source, destination)
+        if landed is not None:
             shutil.rmtree(source, ignore_errors=True)
-            continue
-        shutil.rmtree(destination, ignore_errors=True)
-        os.replace(source, destination)
 
 
 def read_record(path: str):
@@ -330,8 +346,8 @@ def cut_chains(root: str, blender: str, candidate: str, digests: List[str],
     of its COMPLETE chains is harvested as it exits, whether it exited clean or not — a chain that
     finished is a chain that never has to be cut again, and one that did not leaves nothing behind.
 
-    A CORRUPT ENTRY IS A MISS, NEVER A REFUSAL. The cache is scratch under `target/`, and something
-    that restores it — CI's — can hand one back with its record gone or unreadable. Every candidate
+    A CORRUPT ENTRY IS A MISS, NEVER A REFUSAL. The cache is scratch, and something that restores
+    it or deletes it half-way can leave an entry with its record gone or unreadable. Every candidate
     is read here, before anything is cut; one that does not read has its whole entry deleted and its
     digest cut again, because a refusal over restored scratch is one every rerun restores.
     """
@@ -339,11 +355,14 @@ def cut_chains(root: str, blender: str, candidate: str, digests: List[str],
     missing = []
     for digest in digests:
         entry = os.path.join(cache, digest)
-        record, why = read_record(os.path.join(entry, RECORD))
-        if record is not None:
-            continue
-        if os.path.exists(entry):
-            shutil.rmtree(entry, ignore_errors=True)
+        with cache_locked(cache):
+            record, why = read_record(os.path.join(entry, RECORD))
+            if record is not None:
+                continue
+            healed = os.path.exists(entry)
+            if healed:
+                shutil.rmtree(entry, ignore_errors=True)
+        if healed:
             print("build ▸ chains: healed {} — {}".format(entry, why), flush=True)
         missing.append(digest)
     print("build ▸ chains: {} unique source geometries, {} cached, {} to cut".format(
@@ -486,7 +505,7 @@ def build(blend: str, spec: str, glb: str, root: str, work: str, blender: str,
                                     sum(sizes.values())), flush=True)
 
     with timeline.stage("chains (directed search)"):
-        cache = os.path.join(cache_root(root), search_digest()[:16])
+        cache = os.path.join(cache_root(), search_digest()[:16])
         records = cut_chains(root, blender, candidate, sorted(groups), sizes, cache, jobs)
 
     with timeline.stage("assemble"):

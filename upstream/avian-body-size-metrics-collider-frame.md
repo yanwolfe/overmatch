@@ -50,7 +50,7 @@ check passed through `scripts/serial-cargo`:
 ```sh
 scripts/serial-cargo check --offline --lib --manifest-path \
   /tmp/swept-ccd-drafts/radius/check-harness/Cargo.toml \
-  --target-dir target/draft-check-ccd --features dev_ui,bitprobe
+  --target-dir tmp/draft-check-ccd --features dev_ui,bitprobe
 ```
 
 The commands and red/green witness are recorded in

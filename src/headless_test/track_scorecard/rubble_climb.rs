@@ -4,7 +4,7 @@
 //!
 //! `scripts/serial-cargo test --lib --features dev_ui,bitprobe rubble_climb_probe -- --ignored --nocapture`
 //!
-//! Each case writes its per-tick series to `target/rubble-climb/<label>.csv`.
+//! Each case writes its per-tick series to `tmp/rubble-climb/<label>.csv`.
 //!
 //! Two heaps: `yard` is line 8c's, the track sandbox's rubble yard pile; `house` is the
 //! construction fixture map's brick house, dropped by breaking its ground supports and every
@@ -731,8 +731,8 @@ fn drive(
 }
 
 fn write_series(label: &str, ticks: &[Tick], weight: f32) {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/rubble-climb");
-    std::fs::create_dir_all(&dir).expect("the target directory exists or can be made");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tmp/rubble-climb");
+    std::fs::create_dir_all(&dir).expect("the scratch directory exists or can be made");
     let mut csv = String::from(
         "tick,throttle,z,rise,speed,pitch_deg,belt_l,belt_r,gear,reverse,park,shift,clutch,rpm,\
          spring_l,spring_r,spring_sat,spring_share,run_share,stop_share,plate_share,hull_share,\

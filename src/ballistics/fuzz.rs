@@ -1605,7 +1605,7 @@ pub fn run_ballistic_fuzzer() -> Result<(), Box<dyn std::error::Error>> {
         rays: 200_000,
         ..default()
     };
-    let mut out = std::path::PathBuf::from("target/ballistic-fuzzer-report.md");
+    let mut out = std::path::PathBuf::from("tmp/ballistic-fuzzer-report.md");
     let mut replay: Vec<u64> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # build-lock — serialize compilation and cache pruning on this machine.
 # Usage: scripts/build-lock <command> [arguments...]
-# Operator timeout: OVERMATCH_CARGO_LOCK_WAIT_S (default 3600 s); lockf exits 75 on expiry.
+# Operator timeout: OVERMATCH_CARGO_LOCK_WAIT_S (default 3600 s); exit 75 (EX_TEMPFAIL) on expiry.
+#
+# The lock belongs to a descriptor the command inherits, so it lasts until the command and every
+# descendant that kept the descriptor are gone: ending the top process frees nothing while its build
+# runs on. scripts/build_guard.py keeps it for cargo's lifetime and does not pass it to cargo.
 set -euo pipefail
 
 wait_s=${OVERMATCH_CARGO_LOCK_WAIT_S-3600}
@@ -10,4 +14,10 @@ if [[ ! $wait_s =~ ^[0-9]+$ ]]; then
   exit 64
 fi
 
-exec /usr/bin/lockf -k -t "$wait_s" /tmp/overmatch-cargo.lock "$@"
+exec 9<>/tmp/overmatch-cargo.lock
+/usr/bin/lockf -s -t "$wait_s" 9 || {
+  status=$?
+  echo "build-lock: no lock on /tmp/overmatch-cargo.lock within $wait_s s (lockf exit $status); the command did not run" >&2
+  exit "$status"
+}
+exec "$@"

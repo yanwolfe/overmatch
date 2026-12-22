@@ -609,7 +609,7 @@ mod tests {
     #[test]
     fn sky_file_failures_name_the_file_field_and_fix() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("target/sky-file-admission-{}", std::process::id()));
+            .join(format!("tmp/sky-file-admission-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sky.ron");
         for (text, field, fix) in [

@@ -4,8 +4,9 @@
 # Usage, from the worktree root:  scripts/disk/warm-target.sh [SOURCE_CHECKOUT]
 # SOURCE_CHECKOUT defaults to the main worktree (first entry of `git worktree list`).
 #
-# Two steps:
-#   1. `cp -c -R SOURCE/target ./target` — an APFS clone: seconds, no disk cost (macOS only).
+# Two steps, and the clone takes the name target/ after both, so a warm-up that failed or was ended
+# never looks finished: the next one starts over.
+#   1. `cp -c -R SOURCE/target` into tmp/ — an APFS clone: seconds, no disk cost (macOS only).
 #   2. Every tracked file whose content is byte-identical to SOURCE's copy takes SOURCE's
 #      mtime. Cargo judges a path package (our crate and the `vendor/` [patch] crates) fresh
 #      by comparing its source mtimes against the dep-info in target/; a checkout stamps every
@@ -15,9 +16,11 @@
 #
 # Why step 2 is sound: for each mirrored file, cargo in this worktree sees exactly the
 # (content, mtime) pair cargo in SOURCE sees, so it reaches SOURCE's freshness verdict, which
-# is correct for SOURCE's target. Files that differ keep their checkout mtime and rebuild.
+# is correct for SOURCE's target. Files that differ are stamped now, so they rebuild even where an
+# earlier warm-up that did not finish had mirrored them.
 #
-# The crate's own `src/` is never mirrored, so overmatch itself rebuilds here on the first build.
+# The crate's own `src/` is never mirrored but stamped now, newer than SOURCE's last build whenever
+# it was checked out or edited, so overmatch itself rebuilds here on the first build.
 # Its binaries bake the checkout's path in through `env!("CARGO_MANIFEST_DIR")`: one borrowed
 # from SOURCE reads SOURCE's assets and sources, so an edit to a RON file or an asset here would
 # go untested. And rustc discards a borrowed incremental cache (its working directory is a
@@ -45,7 +48,12 @@ if [[ -e "$dest/target" ]]; then
   exit 1
 fi
 
-cp -c -R "$src/target" "$dest/target"
+# In the ignored tmp/: on target/'s volume, so the last step is a rename, and never work to git.
+clone=$dest/tmp/warming-target
+rm -rf "${clone:?}"
+trap 'rm -rf "${clone:?}"' EXIT
+mkdir -p "$dest/tmp"
+cp -c -R "$src/target" "$clone"
 
 # A worktree is checked out without the LFS smudge, so every LFS asset is a pointer file until
 # the content is written from the shared object store (offline; `git lfs pull` only if an object
@@ -61,14 +69,16 @@ fi
 mirrored=0
 differ=0
 while IFS= read -r -d '' f; do
-  [[ "$f" == src/* ]] && continue
+  [[ "$f" == src/* ]] && { [[ ! -f "$dest/$f" ]] || touch "$dest/$f"; continue; }
   [[ -f "$dest/$f" && ! -L "$dest/$f" && -f "$src/$f" && ! -L "$src/$f" ]] || continue
   if cmp -s "$src/$f" "$dest/$f"; then
     touch -r "$src/$f" "$dest/$f"
     mirrored=$((mirrored + 1))
   else
+    touch "$dest/$f"
     differ=$((differ + 1))
   fi
 done < <(git -C "$dest" ls-files -z)
 
-echo "warm-target: cloned $src/target; mirrored $mirrored mtimes, $differ files differ; src/ left to rebuild"
+mv "$clone" "$dest/target"
+echo "warm-target: cloned $src/target; mirrored $mirrored mtimes, $differ files differ; src/ stamped to rebuild"

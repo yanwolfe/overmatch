@@ -8,13 +8,15 @@
 #
 # HERMETIC. Every run builds its own git repository under `mktemp -d`, with the global and system
 # git config shut out, and deletes it. It copies the REAL lease, release, status, lib.sh,
-# cap_target.py and .gitignore, and the two hooks in .claude/hooks/ (bay-lease.sh,
-# bay-release.sh), into that repository and runs the copies (with the machine build-lock path
-# redirected to a fixture lock, and `pgrep` replaced by a fixture that reports a compile outside the
-# queue while FAKE_COMPILING is set): they find their pool from their own location, so the copies
-# drive the scratch pool with exactly the code that ships. Nothing else in this work tree is read,
-# and nothing in it is written. Its fixture targets hold no dependency artifacts, so `cargo sweep`
-# never runs here; test_cap_target.py covers it.
+# cap_target.py, serial-cargo, build_guard.py, disk/warm-target.sh and .gitignore, and the two hooks in
+# .claude/hooks/ (bay-lease.sh, bay-release.sh), into that repository and runs the copies (with the
+# machine build-lock path redirected to a fixture lock; `pgrep` replaced by a fixture that reports a
+# compile outside the queue while FAKE_COMPILING is set; `cargo` by one that records its arguments,
+# `sysctl` by one that reports normal memory pressure; and HOME, where serial-cargo logs, in
+# scratch): they find their pool from their own location, so the copies drive the scratch pool with
+# exactly the code that ships. Nothing else in this work tree is read, and nothing in it is
+# written. Its fixture targets hold no dependency artifacts, so `cargo sweep` never runs here;
+# test_cap_target.py covers it.
 #
 # Each case names the mutant that breaks it:
 #   1. A fourth lease fails, names the three holders and creates nothing past bay-3.
@@ -29,8 +31,9 @@
 #      Mutants: the switch targets the bay's old HEAD instead of main; the ahead check dropped.
 #   4. Concurrent leases never share a bay.
 #      Mutant: `bays_locked` removed, so two leases both find one bay free before either records it.
-#   5. A lease deletes a bay's target/ exactly when main's Cargo.lock differs from the bay's.
-#      Mutants: the comparison dropped (a stale target is kept) or inverted (a warm one is lost).
+#   5. A lease keeps a bay's target/, whether or not main's Cargo.lock moved: a lane's first build
+#      relies on it, since a cold build of the crate may not fit in this machine's memory.
+#      Mutants: target/ deleted when Cargo.lock moved, or cleaned with the rest at the recycle.
 #   6. The hooks keep Claude Code's contract (hooks.md): WorktreeCreate's stdout is the bay's path
 #      alone and its exit is nonzero with no bay free; WorktreeRemove frees a clean bay in place
 #      and exits nonzero, keeping the bay, when it holds work or is not a bay.
@@ -47,6 +50,11 @@
 #      a bay at once, and a free bay leased meanwhile is not released.
 #      Mutants: the caps under the pool lock (the lease times out); the holder not checked again
 #      under the pool lock (the new lane's bay is released from under it).
+#  10. serial-cargo warms a bay with no target/ from main's, and a warm-up that fails leaves none, so
+#      cargo does not start and the next call warms it again.
+#      Mutants: the clone made at target/ itself, or renamed to it before the LFS check.
+#      A source file older than main's last build is newer than it after the warm-up, or cargo would
+#      take main's build of the crate for this lane's. Mutant: src/ skipped without a stamp.
 
 set -u
 
@@ -87,14 +95,25 @@ WORK=$(cd "$WORK" && pwd -P)
 trap 'rm -rf "$WORK"' EXIT INT TERM
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset BAYS_LOCK_HELD
-mkdir "$WORK/fakes"
+mkdir "$WORK/fakes" "$WORK/home"
 cat >"$WORK/fakes/pgrep" <<'PGREP'
 #!/bin/sh
 [ -n "$FAKE_COMPILING" ]
 PGREP
-chmod +x "$WORK/fakes/pgrep"
-export PATH="$WORK/fakes:$PATH"
+cat >"$WORK/fakes/cargo" <<CARGO
+#!/bin/sh
+[ "\$1" = locate-project ] && { echo "\$PWD/Cargo.toml"; exit; }
+printf '%s\n' "\$*" >>"$WORK/cargo-calls"
+CARGO
+cat >"$WORK/fakes/sysctl" <<'SYSCTL'
+#!/bin/sh
+echo 1
+SYSCTL
+chmod +x "$WORK/fakes/pgrep" "$WORK/fakes/cargo" "$WORK/fakes/sysctl"
+export PATH="$WORK/fakes:$PATH" HOME="$WORK/home"
 unset FAKE_COMPILING
+# Past any swap this machine may hold, which the build guard reads for itself.
+export OVERMATCH_BUILD_MEMORY_MB=1000000
 
 REPO=$WORK/repo
 POOL=$REPO/.claude/worktrees
@@ -106,9 +125,11 @@ git -C "$REPO" config user.email bays-test@example.invalid
 cp "$HERE/../../.gitignore" "$REPO/.gitignore"
 echo base >"$REPO/README"
 echo lock-v1 >"$REPO/Cargo.lock"
-mkdir -p "$REPO/scripts/bays" "$REPO/.claude/hooks"
+printf '[package]\nname = "fixture"\n\n[profile.edit]\ninherits = "dev"\n' >"$REPO/Cargo.toml"
+mkdir -p "$REPO/scripts/bays" "$REPO/scripts/disk" "$REPO/.claude/hooks"
 cp "$HERE/lib.sh" "$HERE/lease" "$HERE/release" "$HERE/status" "$HERE/cap_target.py" "$REPO/scripts/bays/"
-cp "$HERE/../build-lock" "$REPO/scripts/"
+cp "$HERE/../build-lock" "$HERE/../serial-cargo" "$HERE/../build_guard.py" "$REPO/scripts/"
+cp "$HERE/../disk/warm-target.sh" "$REPO/scripts/disk/"
 # Keep the production locking call while isolating the OS resource from live builds.
 sed "s|/tmp/overmatch-cargo.lock|$WORK/build.lock|g" "$HERE/../build-lock" >"$REPO/scripts/build-lock"
 cp "$HOOKS/bay-lease.sh" "$HOOKS/bay-release.sh" "$REPO/.claude/hooks/"
@@ -217,18 +238,19 @@ is "four racing leases: exactly three win" 3 "$wins"
 is "and the winners hold distinct bays" 3 "$(cat "$WORK"/out.[1-4] | sort -u | grep -c .)"
 release_all
 
-# ── 5. Cargo.lock decides whether a bay's target/ survives ───────────────────────────────────────
+# ── 5. A bay's target/ survives a lease ──────────────────────────────────────────────────────────
 
-group "5. Cargo.lock decides whether a bay's target/ survives"
-mkdir -p "$POOL/bay-1/target"
-echo warm >"$POOL/bay-1/target/marker"
+group "5. a bay's target/ survives a lease"
+mkdir -p "$POOL/bay-1/target/debug"
+echo warm >"$POOL/bay-1/target/debug/marker"
 pk=$(lease k)
-is "same Cargo.lock: the target survives the recycle" warm "$(cat "$pk/target/marker" 2>/dev/null)"
+is "same Cargo.lock: the target survives the recycle" warm "$(cat "$pk/target/debug/marker" 2>/dev/null)"
 release bay-1
 echo lock-v2 >"$REPO/Cargo.lock"
 commit_in "$REPO" "dependency bump"
 pl=$(lease l)
-is "main's Cargo.lock moved: the target is deleted" no "$(exists "$pl/target")"
+is "main's Cargo.lock moved: the target survives, at the new lock" "warm lock-v2" \
+  "$(cat "$pl/target/debug/marker" 2>/dev/null) $(cat "$pl/Cargo.lock")"
 release_all
 
 # ── 7. release retains reusable incremental state and keeps every other build ───────────────────
@@ -281,15 +303,15 @@ group "8. a lane's scratch goes at release, and release caps the main checkout's
 pt=$(lease scratch)
 is "a lease gives its lane an empty tmp/" "yes 0" \
   "$(exists "$pt/tmp") $(find "$pt/tmp" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')"
-mkdir -p "$pt/tmp/run" "$pt/target"
+mkdir -p "$pt/tmp/run" "$pt/target/debug"
 echo lane-scratch >"$pt/tmp/run/log"
-echo warm >"$pt/target/marker"
+echo warm >"$pt/target/debug/marker"
 leftover=$REPO/target/edit/deps/game-1.a.rcgu.o
 mkdir -p "${leftover%/*}"
 touch -t 200001010000 "$leftover"
 FAKE_COMPILING=1 "$REPO/scripts/bays/release" bay-1 2>"$ERR"
 says "a bay with files only in tmp/ is released" yes $?
-is "release deleted tmp/ and kept target/" "no warm" "$(exists "$pt/tmp") $(cat "$pt/target/marker" 2>/dev/null)"
+is "release deleted tmp/ and kept target/" "no warm" "$(exists "$pt/tmp") $(cat "$pt/target/debug/marker" 2>/dev/null)"
 is "a compile outside the queue leaves main's target/ as it was" yes "$(exists "$leftover")"
 grep -q "left for the next release" "$ERR"
 says "and release says so" yes $?
@@ -340,6 +362,41 @@ says "a free bay leased while its release waited is not released" no $?
 grep -q "changed hands (free, then late)" "$WORK/release.err"
 says "and the release says so" yes $?
 is "the bay stays with its new lane" late "$(leased_to bay-1)"
+release_all
+
+# ── 10. a warm-up that fails never looks finished ────────────────────────────────────────────────
+
+group "10. a warm-up that fails never looks finished"
+: >"$WORK/cargo-calls"
+calls() { wc -l <"$WORK/cargo-calls" | tr -d ' '; }
+build_in() { (cd "$1" && scripts/serial-cargo build) >"$WORK/build.out" 2>"$ERR"; }
+mkdir -p "$REPO/target/debug/deps"
+echo warm >"$REPO/target/debug/deps/libdep.rlib"
+touch -t 202602010000 "$REPO/target/debug/deps/libdep.rlib"
+pw=$(lease warm)
+rm -rf "${pw:?}/target"
+# An LFS asset whose object no store holds, which the warm-up refuses after it has cloned.
+echo '*.bin filter=lfs' >"$pw/.gitattributes"
+printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%064d\nsize 7\n' 1 >"$pw/asset.bin"
+commit_in "$pw" "an asset with no object"
+build_in "$pw"
+says "a warm-up that cannot resolve an asset fails the call" no $?
+is "it leaves no target/ and no clone, and cargo did not start" "no no 0" \
+  "$(exists "$pw/target") $(exists "$pw/tmp/warming-target") $(calls)"
+git -C "$pw" rm -q asset.bin
+mkdir "$pw/src"
+echo '// the lane' >"$pw/src/lib.rs"
+commit_in "$pw" "without it, and with a source file"
+touch -t 202601010000 "$pw/src/lib.rs"
+# What a warm-up ended by SIGKILL leaves.
+mkdir -p "$pw/tmp/warming-target/debug"
+echo half >"$pw/tmp/warming-target/debug/half"
+build_in "$pw"
+says "the next call warms the bay and builds" yes $?
+is "from main's target/ alone" "warm no 1" \
+  "$(cat "$pw/target/debug/deps/libdep.rlib" 2>/dev/null) $(exists "$pw/target/debug/half") $(calls)"
+is "a source file edited before main's last build is newer than it" "$pw/src/lib.rs" \
+  "$(find "$pw/src" -name lib.rs -newer "$REPO/target/debug/deps/libdep.rlib")"
 release_all
 
 # Forced release must preserve both versions of a partially staged file for the orchestrator.
@@ -424,12 +481,12 @@ remove_hook "$POOL/bay-2"
 says "WorktreeRemove fails for a bay holding work" no $?
 is "and that bay stays leased" hk2 "$(leased_to bay-2)"
 is "with its tmp/" yes "$(exists "$POOL/bay-2/tmp")"
-mkdir -p "$POOL/bay-1/target"
-echo warm >"$POOL/bay-1/target/marker"
+mkdir -p "$POOL/bay-1/target/debug"
+echo warm >"$POOL/bay-1/target/debug/marker"
 remove_hook "$POOL/bay-1"
 says "WorktreeRemove releases a clean bay" yes $?
 is "and leaves it in place, free, with its target/" "free warm" \
-  "$(leased_to bay-1 || echo free) $(cat "$POOL/bay-1/target/marker" 2>/dev/null)"
+  "$(leased_to bay-1 || echo free) $(cat "$POOL/bay-1/target/debug/marker" 2>/dev/null)"
 remove_hook "$WORK"
 says "WorktreeRemove refuses a path that is not a bay" no $?
 
