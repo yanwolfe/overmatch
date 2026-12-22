@@ -22,7 +22,8 @@ pub(super) struct Mobility {
 }
 
 /// One point: per side, its body's index and the wrench a unit impulse puts on it about that
-/// body's centre; and the speed (m/s) the two sides close at.
+/// body's centre; and the speed (m/s) the two sides close at, zero or less for one at rest or
+/// parting.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Row {
     pub(super) sides: [(usize, Wrench); 2],
@@ -36,9 +37,9 @@ pub(super) struct Stop {
     pub(super) energy: f64,
 }
 
-/// Resolution: a point closing at less than this share of its own speed has stopped. The speeds
-/// are the solver's `f32`s, about 1e-6 m/s at a landing's few m/s, against a rest speed near
-/// 0.1 m/s: ten times that noise.
+/// Resolution: a point closing at less than this share of the landing's fastest has stopped. The
+/// speeds are the solver's `f32`s, about 1e-6 m/s at a landing's few m/s, against a fastest of at
+/// least a rest speed near 0.1 m/s: ten times that noise.
 const STOPPED: f64 = 1e-4;
 
 /// Resolution: a direction yielding less than this share of the freest point is one no body yields
@@ -80,8 +81,14 @@ fn slowed(bodies: &[Mobility], rows: &[Row], impulses: &[f64]) -> Vec<f64> {
 
 /// The impulses nearest `from` that stop every `pressing` row, whatever their sign: conjugate
 /// gradients, which never leave `from` along a direction `W` does not read, so points that share
-/// one stop in many ways keep the sharing they came with.
-fn balance(bodies: &[Mobility], rows: &[Row], pressing: &[bool], from: &[f64]) -> Vec<f64> {
+/// one stop in many ways keep the sharing they came with. `stopped` is the speed that counts as
+/// none, m/s.
+fn balance(
+    (bodies, rows): (&[Mobility], &[Row]),
+    pressing: &[bool],
+    from: &[f64],
+    stopped: f64,
+) -> Vec<f64> {
     let held = |mut x: Vec<f64>| {
         for (x, &pressing) in x.iter_mut().zip(pressing) {
             if !pressing {
@@ -103,7 +110,7 @@ fn balance(bodies: &[Mobility], rows: &[Row], pressing: &[bool], from: &[f64]) -
     let mut size = dot(&left, &left);
     // In exact arithmetic one step a freedom ends it; as many again take up the rounding.
     for _ in 0..2 * rows.len().min(6 * bodies.len()) {
-        if (left.iter().zip(rows)).all(|(left, row)| left.abs() <= STOPPED * row.closing) {
+        if left.iter().all(|left| left.abs() <= stopped) {
             break;
         }
         let slowed = held(slowed(bodies, rows, &along));
@@ -134,6 +141,7 @@ pub(super) fn stop(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
         impulses: vec![0.0; rows.len()],
         energy: 0.0,
     };
+    let stopped = STOPPED * rows.iter().map(|row| row.closing).fold(0.0, f64::max);
     for part in joined(bodies, rows) {
         let mut met: Vec<usize> = (part.iter())
             .flat_map(|&r| rows[r].sides.map(|(body, _)| body))
@@ -151,7 +159,7 @@ pub(super) fn stop(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
             })
             .collect();
         let own_from: Vec<f64> = part.iter().map(|&r| from[r]).collect();
-        let stop = settle(&own, &own_rows, &own_from);
+        let stop = settle(&own, &own_rows, &own_from, stopped);
         for (&r, impulse) in part.iter().zip(stop.impulses) {
             whole.impulses[r] = impulse;
         }
@@ -182,13 +190,13 @@ fn joined(bodies: &[Mobility], rows: &[Row]) -> Vec<Vec<usize>> {
 
 /// [`stop`] of rows moving bodies join: each round goes toward the balance of the rows still
 /// pressing ([`balance`]) until one would pull, which parts; once they balance, the parted row
-/// closing fastest for its speed presses again (Lawson and Hanson's active set, *Solving Least
+/// closing fastest presses again (Lawson and Hanson's active set, *Solving Least
 /// Squares Problems*, 1974, ch. 23). Each round takes at least the energy the last did.
-fn settle(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
+fn settle(bodies: &[Mobility], rows: &[Row], from: &[f64], stopped: f64) -> Stop {
     let mut impulses = from.to_vec();
     let mut pressing = vec![true; rows.len()];
     for _ in 0..ROUNDS * rows.len() {
-        let balanced = balance(bodies, rows, &pressing, &impulses);
+        let balanced = balance((bodies, rows), &pressing, &impulses, stopped);
         // Per pulling row: how far along the way it gives nothing.
         let ends: Vec<f64> = (impulses.iter().zip(&balanced))
             .map(|(&now, &then)| {
@@ -212,9 +220,9 @@ fn settle(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
             continue; // A row parted: the rest balance without it.
         }
         let slowed = slowed(bodies, rows, &impulses);
-        let closing = |i: &usize| (rows[*i].closing - slowed[*i]) / rows[*i].closing;
+        let closing = |i: &usize| rows[*i].closing - slowed[*i];
         let Some(back) = (0..rows.len())
-            .filter(|i| !pressing[*i] && closing(i) > STOPPED)
+            .filter(|i| !pressing[*i] && closing(i) > stopped)
             .max_by(|a, b| closing(a).total_cmp(&closing(b)))
         else {
             break; // Every row has stopped or parts.
@@ -271,6 +279,21 @@ mod tests {
         }
         let whole = 0.5 * mass * speed * speed;
         assert!((stop.energy - whole).abs() <= 1e-3 * whole);
+    }
+
+    /// A RESTING END ANSWERS THE END THAT FALLS: a level rod turning about one end that rests, the
+    /// other landing at `v`, stops whole, the falling end giving `M v / 3` and the resting one
+    /// `M v / 6` (DERIVED, both ends still after). A mutant that leaves the resting end out has the
+    /// falling one give `M v / 4`, and the press takes the rest.
+    #[test]
+    fn a_resting_end_answers_the_blow() {
+        let (mass, speed) = (12.0, 3.0);
+        let (bodies, rows) = rod(mass, 4.0, &[-2.0, 2.0], &[0.0, speed]);
+        let momentum = mass * speed;
+        let stop = stop(&bodies, &rows, &[0.0, momentum / 4.0]);
+        for (impulse, part) in stop.impulses.iter().zip([1.0 / 6.0, 1.0 / 3.0]) {
+            assert!((impulse - part * momentum).abs() <= 1e-3 * momentum);
+        }
     }
 
     /// A CONTACT PUSHES AND NEVER PULLS: a level rod caught at two points on one side of its

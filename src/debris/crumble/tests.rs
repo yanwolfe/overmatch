@@ -555,6 +555,55 @@ fn a_flat_landing_strains_no_joint() {
     assert!((one_ground - alone).abs() <= 1e-9 * alone);
 }
 
+/// WHAT A RESTING END ANSWERS RIDES THE KNOCK: a member whose one end rests as the other lands at
+/// `v` presses with its weight alone, and its resting end pushes in proportion to its part of the
+/// stop. A mutant that leaves the resting point out of the stop presses there with its reaction
+/// over the step, some `M v / 6 Δt`, which no energy bounds; one that gives it no peak drops it.
+/// Fixture: the member's end lengths, struck at their centres, level at 3 m/s, the solver having
+/// moved the stop and half the weight at each.
+#[test]
+fn a_resting_ends_reaction_is_no_press() {
+    let member = member();
+    let (breakage, chunks) = &member;
+    let speed = 3.0;
+    let ends = [chunks[0], chunks[chunks.len() - 1]];
+    let whole = Mass::joined(
+        &(chunks.iter())
+            .map(|&c| {
+                let centroid = breakage.live.structure.chunks[c].centroid;
+                let matter = breakage.occupied_mass(c);
+                Mass::of(matter, centroid, Vec3::ZERO, Quat::IDENTITY)
+            })
+            .collect::<Vec<_>>(),
+    );
+    // DERIVED: about the middle, `J_a + J_b = M v / 2` and `(J_b − J_a) r = I v / 2 r`.
+    let span = (centre(breakage, ends[1]) - centre(breakage, ends[0])).as_dvec3();
+    let (r, about) = (span.length() / 2.0, span.cross(DVec3::Y).normalize());
+    let turn = about.dot(whole.tensor * about) * f64::from(speed) / (2.0 * r * r);
+    let slow = whole.kg * f64::from(speed) / 2.0;
+    let stops = [(slow - turn) / 2.0, (slow + turn) / 2.0];
+    let weight = whole.kg * f64::from(crate::physical_laws::gravity_mps2());
+    let points = [0, 1].map(|k| {
+        let moved = stops[k] + weight * f64::from(DT) / 2.0;
+        let closing = [0.0, speed][k];
+        under(ends[k], centre(breakage, ends[k]), closing, moved as f32)
+    });
+    let blow = strike(&member, &points, STILL);
+    let pressed: f64 = (blow.presses.iter())
+        .map(|touch| f64::from(touch.force.length()))
+        .sum();
+    assert!(
+        (pressed / weight - 1.0).abs() <= 0.02,
+        "it presses with {pressed} N, and weighs {weight} N"
+    );
+    let [resting, falling] = [0, 1].map(|k| f64::from(blow.knocks[k].force.length()));
+    let part = stops[0] / stops[1];
+    assert!(
+        (resting / falling / part - 1.0).abs() <= 0.02,
+        "the resting end takes {resting} N of the falling one's {falling} N, not {part} of it"
+    );
+}
+
 /// LENGTHS THAT STRIKE ONE LIGHT BODY SHARE ITS ONE STOP: a member falling across a body far
 /// lighter than a length hands its joints no less than nothing. A mutant that stops each struck
 /// length against that body alone counts its one momentum once a length, and takes more than the

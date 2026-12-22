@@ -2488,8 +2488,9 @@ fn dropped(
 /// WHAT A FALLING MEMBER'S JOINTS TAKE IS WHAT ITS LANDING HANDS THEM, through the real solver and
 /// the shipped landing: one member in five lengths, face down. Flat from 3 m each length stops
 /// itself, so nothing reaches the joints and none cracks. On its two ends from half a metre none
-/// cracks, and it presses with no more than its weight explains. Across its middle from 3 m it
-/// cracks. A mutant that leaves half a blow in the press leaves ten weights there at the lowest
+/// cracks, and it presses with no more than its weight explains. Tilted from 1 m, one end rests as
+/// the other slaps down, and what the resting end answers is no press. Across its middle from 3 m
+/// it cracks. A mutant that leaves half a blow in the press leaves ten weights there at the lowest
 /// drop (DERIVED, `v / 2 g Δt`), and one that hands the joints the whole blow cracks the flat
 /// landing.
 ///
@@ -2533,12 +2534,12 @@ fn a_member_cracks_where_its_landing_bends_it() {
     let brick = Vec3::new(0.12, 0.07, 0.25);
     let end = Vec2::X * (length - brick.x) / 2.0;
     // Its landings, and how many bodies it ends in.
-    let land = |name: &str, drop: f32, blocks: &[(Vec2, Vec3)]| {
+    let land = |name: &str, tilt: f32, drop: f32, blocks: &[(Vec2, Vec3)]| {
         let live = Live::new(kind).freed(&group);
         let mut app = dropped(
             kind,
             (kind.clone(), live, &group),
-            (face_down, drop),
+            (Quat::from_rotation_z(tilt) * face_down, drop),
             blocks,
         );
         let world = app.world_mut();
@@ -2575,7 +2576,7 @@ fn a_member_cracks_where_its_landing_bends_it() {
             .all(|landed| landed.crumble.cracked.is_empty())
     };
 
-    let (flat, pieces) = land("flat from 3 m", 3.0, &[]);
+    let (flat, pieces) = land("flat from 3 m", 0.0, 3.0, &[]);
     let fallen = f64::from(weight) * 3.0;
     let strain: f64 = flat.iter().map(|landed| landed.blow.strain).sum();
     assert!(
@@ -2585,7 +2586,7 @@ fn a_member_cracks_where_its_landing_bends_it() {
     assert!(whole(&flat) && pieces == 1, "a flat landing cracks nothing");
 
     let ends = [(end, brick), (-end, brick)];
-    let (ends, pieces) = land("two ends from 0.5 m", 0.5, &ends);
+    let (ends, pieces) = land("two ends from 0.5 m", 0.0, 0.5, &ends);
     for landed in &ends {
         // Its weight, and as much again for a step that ends inside the stop.
         let press = pressed(&landed.blow);
@@ -2597,7 +2598,21 @@ fn a_member_cracks_where_its_landing_bends_it() {
     }
     assert!(whole(&ends) && pieces == 1, "a low drop cracks nothing");
 
-    let (middle, pieces) = land("middle from 3 m", 3.0, &[(Vec2::ZERO, brick)]);
+    let (tilted, _) = land("tilted from 1 m", 0.1, 1.0, &[]);
+    // DERIVED: a slap at `v` leaves `M v / 4` in the press where the resting end is no part of the
+    // stop, some seven weights at the speed 1 m of fall gives; half of that is no load it holds.
+    let leak = (2.0 * crate::physical_laws::gravity_mps2()).sqrt()
+        / (4.0 * crate::physical_laws::gravity_mps2() * STEP);
+    for landed in &tilted {
+        let press = pressed(&landed.blow) / weight;
+        assert!(
+            press <= leak / 2.0,
+            "tick {}: it presses with {press} weights",
+            landed.tick
+        );
+    }
+
+    let (middle, pieces) = land("middle from 3 m", 0.0, 3.0, &[(Vec2::ZERO, brick)]);
     assert!(!whole(&middle) && pieces > 1, "it cracks across the brick");
 }
 

@@ -990,9 +990,14 @@ energy while no point pulls, and never more than the solver moved. A stop of eac
 a landing on two ends at half its momentum; a stop of each patch at one centre has a flat chunk
 turn about it, since the solver shares a face's push among its corners by the order it reads them. A
 corner it never pushed, due on the same body no later than one it did, closed too and is in the
-stop. What else the solver moved is
-a press, the group's weight through the step. Friction splits as the push it rode on does: the
-blow's part rides the knock. The landing chunk's side is its material (`ν` from its
+stop. Points at rest are in the stop too, with their own closing speed: a piece that slaps down pushes on its
+resting end as hard as the stop asks, and that reaction rides the knock, peaking as long as the
+strike it answers. What else the solver moved is a press, the group's weight and the load it holds
+through the step. Friction splits as the push it rode on does: the blow's part rides the knock. What
+friction bends the struck chunks by is not in `E_b` below: its own term alone,
+`½ J_t·(W_own − W_group)·J_t`, strains a cube sliding flat by up to `3 μ² / 2` of its energy
+(DERIVED), where the push shifting across its face lets it strain nothing; the whole law needs
+friction inside the stop. The landing chunk's side is its material (`ν` from its
 two moduli) curved as the sphere of its volume (StandIn for the patch's own curvature); the other
 side is the chunk it meets by that one's material, a whole element flat by its substance's
 stiffness (a breakable one's moduli, or the material facts of one that never breaks; a substance

@@ -4,8 +4,8 @@
 //! THE LAW ([`crumble`]). A landing is a physics step in which a moving chunk group took a blow
 //! past its rest speed (Avian's `SleepThreshold`, [`landings`]). The blows one chunk took from one
 //! other collider are one patch, summed before any force law reads them, so the narrow phase's
-//! sampling changes nothing. The blow is what stops all the patches at once ([`stop`]), and what
-//! else the solver moved is a press, held through the step ([`Landing::blow`]). Each patch's blow
+//! sampling changes nothing. The blow is what stops the group at all its points at once, those at
+//! rest included ([`stop`]), and what else the solver moved is a press, held through the step ([`Landing::blow`]). Each patch's blow
 //! peaks as two elastic bodies stopping each other do ([`peak_force`], [`crate::contact_law`]),
 //! from the two sides' stiffness and curvature, never from the solver's step: a knock on the
 //! chunk it touches. A group's joints hold no more strain energy than its blow delivered to them,
@@ -295,25 +295,20 @@ fn moved(point: &ContactTransfer) -> f32 {
     point.impulse.dot(point.normal).max(0.0)
 }
 
-impl Patch {
-    /// `value` over its points, weighted by the momentum each moved along its normal; for a patch
-    /// that moved some.
-    fn mean(&self, value: impl Fn(&ContactTransfer) -> DVec3) -> DVec3 {
-        let sum: DVec3 = (self.points.iter())
-            .map(|point| value(point) * f64::from(moved(point)))
-            .sum();
-        sum / self.moved()
-    }
-
-    /// The momentum it moved along its normals, N·s.
-    fn moved(&self) -> f64 {
-        self.points.iter().map(|p| f64::from(moved(p))).sum()
-    }
-
-    /// The speed it closes at, m/s.
-    fn closing(&self) -> f64 {
-        self.mean(|p| DVec3::splat(f64::from(p.closing_speed))).x
-    }
+/// A patch's part of a blow.
+struct Knock {
+    collider: Entity,
+    at: DVec3,
+    /// The momentum the group's blow moved through it, N·s, friction with it.
+    impulse: DVec3,
+    /// The work it did against the closing speeds, J, zero for a patch at rest.
+    work: f64,
+    /// How much of a strike it is ([`Landing::haste`]).
+    haste: f64,
+    /// Its own peak per unit of impulse, 1/s ([`peak_force`]); zero at rest.
+    rate: f64,
+    /// Its chunk's share of the work ([`Blow::energy`]).
+    compliance: f64,
 }
 
 /// One physics step's landing on a moving group.
@@ -322,8 +317,6 @@ struct Landing {
     /// The group's own body first, then each it struck, as the step found them.
     bodies: Vec<(Entity, BodyAtStep)>,
     patches: Vec<Patch>,
-    /// The points that did not strike.
-    resting: Vec<ContactTransfer>,
 }
 
 /// Resolution: points due on one body within this share of a step land together. A flat face's
@@ -339,8 +332,9 @@ fn due(point: &ContactTransfer) -> Option<f32> {
 
 /// Each moving group's landing this physics step; a group whose contacts brought no blow only
 /// rests or slides, and lands nowhere. A point closing past the group's rest speed (Avian's
-/// `SleepThreshold`) and pushed on strikes. A point the solver never pushed lands too when it was
-/// due on its body no later than one that struck it: the solver stops a face by whichever of its
+/// `SleepThreshold`) and pushed on strikes, and the step is then a landing on every point that
+/// pushed, resting ones too: what they hold up, they stop. A point the solver never pushed lands
+/// too when it was due on its body no later than one that struck it: the solver stops a face by whichever of its
 /// points it reads first, and the rest closed with them. One due later, or on a body nothing
 /// struck, stayed clear. `rest_speed` is a moving group's rest speed (m/s), `None` for a body that
 /// is not one free to crumble this step.
@@ -378,10 +372,8 @@ fn landings(
         let mut landing = Landing::default();
         for points in met {
             for point in points {
-                if strikes(&point) || closed(&point) {
+                if moved(&point) > 0.0 || closed(&point) {
                     landing.meet(&points, point);
-                } else {
-                    landing.resting.push(point);
                 }
             }
         }
@@ -451,7 +443,7 @@ impl Landing {
         }
         let sides = points
             .bodies()
-            .expect("a constraint with a closing point keeps its two bodies");
+            .expect("a structural constraint keeps its two bodies");
         let [_, body] =
             [(point.reference, sides[0]), (point.other, sides[1])].map(|(entity, side)| match self
                 .bodies
@@ -476,6 +468,13 @@ impl Landing {
     fn points(&self) -> impl Iterator<Item = (usize, &ContactTransfer)> {
         (self.patches.iter().enumerate())
             .flat_map(|(p, patch)| patch.points.iter().map(move |point| (p, point)))
+    }
+
+    /// How much of a strike each of its points is ([`Self::points`]): its closing speed as a share of
+    /// the fastest, zero for one at rest or parting.
+    fn haste(&self) -> impl Fn(&ContactTransfer) -> f64 + use<> {
+        let fastest = (self.points()).fold(0.0_f32, |fastest, (_, p)| fastest.max(p.closing_speed));
+        move |point| f64::from(point.closing_speed.max(0.0) / fastest)
     }
 
     /// The group's own body.
@@ -521,12 +520,16 @@ impl Landing {
     /// Joints only constrain, so a group yields nowhere more than its chunks apart do, and its
     /// stop takes at least the energy theirs does (DERIVED, Rayleigh's principle on [`stop`]'s
     /// maximum): the difference is never negative. The group's stop starts from the solver's
-    /// sharing; where that ends below the chunks' stop (a squeeze between immovable bodies, which
-    /// has no stop) it starts from theirs, which it can only better.
+    /// sharing of the strikes; where that ends below the chunks' stop (a squeeze between immovable
+    /// bodies, which has no stop) it starts from theirs, which it can only better.
     fn delivered(&self, chunks: &[Mass], struck: &[usize]) -> (Stop, f64) {
         let whole = Mass::joined(chunks);
         let (bodies, rows) = self.rows(&[&whole], |_| 0);
-        let from: Vec<f64> = self.points().map(|(_, p)| f64::from(moved(p))).collect();
+        let haste = self.haste();
+        // What a still point carried is load, no part of a blow's sharing.
+        let from: Vec<f64> = (self.points())
+            .map(|(_, p)| f64::from(moved(p)) * haste(p))
+            .collect();
         let mut group = stop(&bodies, &rows, &from);
         let mut apart: Vec<usize> = struck.to_vec();
         apart.sort_unstable();
@@ -561,11 +564,20 @@ impl Landing {
     /// speeds, never more than the whole. `matter` is a chunk's occupied mass, `chunk` a collider's
     /// chunk and `other` what each patch meets ([`Contacts::other`]).
     ///
-    /// Which of a face's points took the stop is the solver's order, so the solver's sharing stands:
-    /// the blow is one share of all its points moved, along the normal and across it:
-    /// friction grips in proportion to the push it rides on (Coulomb), so what the blow pushed
-    /// brought its friction, and that rides the knock's peak; the rest of both is the press. What
-    /// friction takes is heat at the faces, so it joins no energy here.
+    /// Each point's impulse splits by one ratio into blow and press, along the normal and across it:
+    /// friction grips in proportion to the push it rides on (Coulomb). Where a point strikes, the
+    /// solver's order chose which of a face's points took the stop, so every strike gives the blow
+    /// the same share of what it moved; where it rests, the blow is its reaction in the stop, the
+    /// rest load. Between the two the ratio goes by [`Self::haste`], so no speed parts them.
+    ///
+    /// A strike's knock peaks by its own contact ([`peak_force`]). A resting patch has no peak of its
+    /// own: its reaction lasts as long as the blow it answers, so it peaks as the landing's strikes
+    /// do, by the work each did.
+    ///
+    /// Friction bends the struck chunks too, and the strain leaves that out: added alone,
+    /// `½ J_t·(W_own − W_group)·J_t` strains a cube that slides flat by up to `3 μ² / 2` of its energy
+    /// (DERIVED, half of it at μ = 0.6), though the push shifting across its face lets it strain
+    /// nothing.
     fn blow<'a>(
         &self,
         structure: &Structure,
@@ -597,7 +609,7 @@ impl Landing {
         let (stop, delivered) = self.delivered(&chunks, &struck);
         let work = |impulse: &mut dyn FnMut(usize, &ContactTransfer) -> f64| -> f64 {
             (self.points().enumerate())
-                .map(|(i, (_, p))| impulse(i, p) * f64::from(p.closing_speed))
+                .map(|(i, (_, p))| impulse(i, p) * f64::from(p.closing_speed.max(0.0)))
                 .sum()
         };
         let solved = work(&mut |_, p| f64::from(moved(p)));
@@ -609,43 +621,84 @@ impl Landing {
         let taken = done * (2.0 - done);
 
         let mut blow = Blow {
-            presses: (self.resting.iter())
-                .map(|p| touch(p.reference_collider, p.point, -p.impulse / dt))
-                .collect(),
             strain: delivered * taken,
             ..Blow::default()
         };
-        let held = (1.0 - share) as f32 / dt;
+        let mut knocks = Vec::new();
+        let mut stops = stop.impulses.iter();
+        let haste_of = self.haste();
         for patch in &self.patches {
-            let moved = patch.moved();
-            if moved <= 0.0 {
-                continue; // The points beside it took its stop.
+            // The normal push of its blow, and that push's normal, place, speed and haste.
+            let (mut push, mut impulse, mut normal, mut at) =
+                (0.0, DVec3::ZERO, DVec3::ZERO, DVec3::ZERO);
+            let (mut speed, mut haste) = (0.0, 0.0);
+            for (p, &stop) in patch.points.iter().zip(&mut stops) {
+                let moved = f64::from(moved(p));
+                if moved <= 0.0 {
+                    continue; // The points beside it took its stop.
+                }
+                let struck = haste_of(p);
+                let reaction = (done * stop / moved).min(1.0);
+                let ratio = struck * share + (1.0 - struck) * reaction;
+                let held = p.impulse.as_dvec3() * ((1.0 - ratio) / f64::from(dt));
+                (blow.presses).push(touch(patch.collider, p.point, -held.as_vec3()));
+                let part = ratio * moved;
+                push += part;
+                impulse += p.impulse.as_dvec3() * ratio;
+                normal += p.normal.as_dvec3() * part;
+                at += p.point.as_dvec3() * part;
+                speed += f64::from(p.closing_speed.max(0.0)) * part;
+                haste += struck * part;
+                #[cfg(test)]
+                {
+                    blow.moved += moved;
+                    blow.struck += part;
+                }
             }
-            let (c, closing) = (chunk(patch.collider), patch.closing());
-            (blow.presses).extend(
-                (patch.points.iter()).map(|p| touch(patch.collider, p.point, -p.impulse * held)),
+            if push <= 0.0 {
+                continue; // It holds load alone, or gave nothing.
+            }
+            let (work, speed) = (speed, speed / push);
+            let (own, against) = (
+                Contactor::chunk(structure, chunk(patch.collider)),
+                other(patch.other),
             );
-            #[cfg(test)]
-            {
-                blow.moved += moved;
-                blow.struck += share * moved;
-            }
-            let (own, against) = (Contactor::chunk(structure, c), other(patch.other));
-            let compliance = own.compliance / (own.compliance + against.compliance);
-            // The stop's energy `E`, by the work each patch did against its closing.
-            blow.energy += (stop.energy * taken * compliance * moved * closing / solved) as f32;
-            // Per unit of push: its normal's length is under one where its points' normals differ.
-            let normal = patch.mean(|p| p.normal.as_dvec3()).length();
-            let impulse: DVec3 = patch.points.iter().map(|p| p.impulse.as_dvec3()).sum();
-            // DERIVED: the mass a plastic stop of the patch moved, `m = |J| / v`.
-            let mass = share * moved * normal / closing;
-            let peak = peak_force(mass, closing, own, against);
-            blow.knocks.push(touch(
-                patch.collider,
-                patch.mean(|p| p.point.as_dvec3()).as_vec3(),
-                (impulse * (-peak / (moved * normal))).as_vec3(),
-            ));
+            // Under `push` where its points' normals differ.
+            let along = normal.length();
+            let rate = if speed > 0.0 {
+                // DERIVED: the mass a plastic stop of the patch moved, `m = |J| / v`.
+                peak_force(along / speed, speed, own, against) / along
+            } else {
+                0.0
+            };
+            knocks.push(Knock {
+                collider: patch.collider,
+                at: at / push,
+                impulse,
+                work,
+                haste: haste / push,
+                rate,
+                compliance: own.compliance / (own.compliance + against.compliance),
+            });
         }
+        let whole: f64 = knocks.iter().map(|knock| knock.work).sum();
+        let mean = |value: fn(&Knock) -> f64| -> f64 {
+            (knocks.iter())
+                .map(|knock| value(knock) * knock.work / whole)
+                .sum()
+        };
+        blow.energy = (stop.energy * taken * mean(|knock| knock.compliance)) as f32;
+        let answered = mean(|knock| knock.rate);
+        blow.knocks = (knocks.iter())
+            .map(|knock| {
+                let rate = knock.rate + (1.0 - knock.haste) * (answered - knock.rate).max(0.0);
+                touch(
+                    knock.collider,
+                    knock.at.as_vec3(),
+                    (knock.impulse * -rate).as_vec3(),
+                )
+            })
+            .collect();
         blow
     }
 }

@@ -96,7 +96,7 @@ pub(crate) struct ContactGroup<'a> {
 }
 
 impl ContactGroup<'_> {
-    /// The reference body and the other as the step found them; none where no point closed.
+    /// The reference body and the other as the step found them; none only in a fixture without them.
     pub(crate) fn bodies(&self) -> Option<[BodyAtStep; 2]> {
         self.bodies
             .map(|&[a, b]| if self.reversed { [b, a] } else { [a, b] })
@@ -158,7 +158,7 @@ pub(crate) struct BodyAtStep {
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ContactTransfers {
     points: Vec<ContactTransfer>,
-    /// Per structural constraint with a closing point: its two bodies ([`Kept::bodies`]).
+    /// Per structural constraint: its two bodies ([`Kept::bodies`]).
     bodies: Vec<[BodyAtStep; 2]>,
     /// The last step's length, s.
     dt: f32,
@@ -210,7 +210,7 @@ impl ContactTransfers {
         )
     }
 
-    /// [`Self::fixture`] with each constraint's reference and other body, where a point closed.
+    /// [`Self::fixture`] with each constraint's reference and other body.
     #[cfg(test)]
     pub(crate) fn struck(
         groups: Vec<(Vec<ContactTransfer>, Option<[BodyAtStep; 2]>)>,
@@ -324,9 +324,8 @@ fn prepare_constraint(
         "a contact constraint holds its manifold's points one for one"
     );
     let structures = [body1, body2].map(|body| structures.contains(body));
-    // Only a landing reads the bodies, and only a closing point lands.
-    let closing = constraint.points.iter().any(|p| p.normal_speed < 0.0);
-    let bodies = (closing && structures.contains(&true)).then(|| {
+    // Only a landing reads the bodies: every contact of its group, a resting one's reaction included.
+    let bodies = structures.contains(&true).then(|| {
         // The dominant side of a pair takes no part of its impulse (`ContactConstraint::generate`).
         let sides: [(Entity, SolverBodyIndex, bool); 2] = [
             (
@@ -682,17 +681,11 @@ mod tests {
         );
         let mut transfer = Vec3::ZERO;
         for points in app.world().resource::<ContactTransfers>().groups() {
-            let bodies = points.bodies();
-            assert!(
-                bodies.is_some() || points.iter().all(|point| point.closing_speed <= 0.0),
-                "a closing point's constraint keeps its bodies"
-            );
+            let [fixed, moving] =
+                (points.bodies()).expect("a structural constraint keeps its bodies");
             for point in points.filter(|point| point.other == body) {
                 assert_eq!(point.reference, structure, "the point names its structure");
                 transfer += point.impulse;
-                let Some([fixed, moving]) = bodies else {
-                    continue; // No point closed: no landing reads the bodies.
-                };
                 assert_eq!(
                     (fixed.inverse_mass, fixed.inverse_inertia),
                     (Vec3::ZERO, Mat3::ZERO),
