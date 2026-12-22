@@ -1196,7 +1196,7 @@ pub(crate) struct Breakage {
     /// pointer; the price is a larger row, moved with every archetype change.
     pub(crate) live: Live,
     /// The body's origin in the construction frame; zero for a placed construction.
-    origin: Vec3,
+    pub(crate) origin: Vec3,
 }
 
 impl Breakage {
@@ -1230,6 +1230,15 @@ impl Breakage {
     /// Laws use the solver pose, never the eased display transform of a moving body.
     pub(crate) fn physics_frame(&self, (position, rotation): (&Position, &Rotation)) -> Transform {
         self.frame(&Transform::from_translation(position.0).with_rotation(rotation.0))
+    }
+
+    /// Chunk `c`'s occupied mass about its centroid: what its body's mass sums ([`launch`]).
+    pub(crate) fn occupied_mass(
+        &self,
+        c: usize,
+    ) -> &avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::MassProperties3d {
+        let (hulls, at) = self.live.hulls(&self.kind, c);
+        &hulls.occupied(at).1
     }
 
     pub(crate) fn shape(&self) -> Shape {

@@ -867,6 +867,7 @@ mod tests {
                 normal: -Vec3::Y,
                 impulse: Vec3::new(0.0, -10.0, 3.0), // Fixture N s into the other body.
                 effective_mass: 1.0,
+                gap: 0.0,
                 closing_speed: 0.0,
                 friction: 0.5, // Fixture solver coefficient.
             };

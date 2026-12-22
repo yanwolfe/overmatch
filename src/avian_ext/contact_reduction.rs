@@ -203,7 +203,7 @@ pub fn reduce_body_pair<T: BorrowMut<PairManifolds>>(
         rest_speed.is_finite(),
         "a rest speed is a body's finite sleep threshold: {rest_speed} m/s"
     );
-    // The game's crumble law reads every press of a landing, so a landing group keeps them all.
+    // The game's crumble law stops a landing at every point, so a landing group keeps them all.
     if manifolds
         .flat_map(|manifold| &manifold.points)
         .any(|point| {

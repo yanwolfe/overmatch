@@ -1417,6 +1417,7 @@ mod tests {
                     normal: Vec3::Y,
                     impulse: Vec3::Y * impulse,
                     effective_mass: 1.0,
+                    gap: 0.0,
                     closing_speed: 0.0,
                     friction: 0.0,
                 }]],
@@ -1483,6 +1484,7 @@ mod tests {
             normal: impulse.normalize(),
             impulse,
             effective_mass: 1.0,
+            gap: 0.0,
             closing_speed: 0.0,
             friction: 0.0,
         }
@@ -1656,6 +1658,7 @@ mod tests {
                     normal: Vec3::Y,
                     impulse: Vec3::Y,
                     effective_mass: 1.0,
+                    gap: 0.0,
                     closing_speed: rest * factor,
                     friction: 0.0,
                 }]],
