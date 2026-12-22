@@ -70,6 +70,11 @@ def new_id(prefix):
 def tags_for(kind):
     return next((s["Tags"] for s in json.loads(opt("--tag-specifications") or "[]") if s["ResourceType"] == kind), [])
 
+# FAILS=<operation>:<n>: the n-th call of that operation fails.
+failing, _, nth = os.environ.get("FAILS", "").partition(":")
+if op == failing and sum(json.loads(line)["argv"][7] == op for line in open(os.environ["CALLS"])) == int(nth):
+    fail(f"An error occurred (InternalError) when calling the {op} operation: internal error")
+
 LISTS = {"describe-volumes": ("volumes", "Volumes"), "describe-network-interfaces": ("interfaces", "NetworkInterfaces"),
          "describe-key-pairs": ("key_pairs", "KeyPairs"), "describe-security-groups": ("groups", "SecurityGroups")}
 QUOTA_VCPUS = 5
@@ -106,7 +111,7 @@ elif op == "describe-subnets":
     out = {"Subnets": [{"SubnetId": subnet, "AvailabilityZone": zone} for subnet, zone in ZONES.items()]}
 elif op == "describe-instance-type-offerings":
     out = {"InstanceTypeOfferings": [{"InstanceType": t, "Location": z} for t in filters()["instance-type"]
-                                     for z in ("ap-southeast-1a", "ap-southeast-1b")]}
+                                     for z in ZONES.values()]}
 elif op in LISTS:
     out = {LISTS[op][1]: [r for r in state[LISTS[op][0]] if matches(r, filters())]}
 elif op == "create-security-group":
@@ -120,11 +125,6 @@ elif op == "authorize-security-group-ingress":
         fail("An error occurred (InvalidPermission.Duplicate) when calling the AuthorizeSecurityGroupIngress operation: exists")
     held.append(rule)
 elif op == "revoke-security-group-ingress":
-    # REVOKE_FAILS=<n>: the n-th revocation fails.
-    state["revoked"] = state.get("revoked", 0) + 1
-    if str(state["revoked"]) == os.environ.get("REVOKE_FAILS"):
-        path.write_text(json.dumps(state))
-        fail("Could not connect to the endpoint URL", 255)
     held = next(g for g in state["groups"] if g["GroupId"] == opt("--group-id"))["IpPermissions"]
     rule, = json.loads(opt("--ip-permissions"))
     if rule in held:
@@ -134,7 +134,8 @@ elif op == "run-instances":
     zone = ZONES[json.loads(opt("--network-interfaces"))[0]["SubnetId"]]
     live = [i for i in state["instances"] if i["State"]["Name"] != "terminated"]
     if sum(VCPUS[i["InstanceType"]] for i in live) + VCPUS[kind] > QUOTA_VCPUS:
-        fail("An error occurred (VcpuLimitExceeded) when calling the RunInstances operation: over the vCPU limit")
+        fail("An error occurred (VcpuLimitExceeded) when calling the RunInstances operation: over the vCPU limit"
+             "\n\nAdditional error details:\nLimit: vCPUs")
     # ROOM: {zone: how many machines it can hold}; a zone it does not name is never full.
     if sum(i.get("Zone") == zone for i in live) >= json.loads(os.environ.get("ROOM", "{}")).get(zone, 99):
         fail("An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation (reached max "
@@ -146,10 +147,10 @@ elif op == "run-instances":
                                "Zone": zone, "Tags": tags_for("instance"), "PublicIpAddress": f"192.0.2.{n}",
                                "PrivateIpAddress": f"10.0.0.{n}", "CpuOptions": {"CoreCount": VCPUS[kind], "ThreadsPerCore": 1},
                                "Groups": json.loads(opt("--network-interfaces"))[0]["Groups"]})
-    # ENDS_IN=<zone>: that zone accepts a machine, then ends it for want of capacity.
-    if os.environ.get("ENDS_IN") == zone:
-        state["instances"][-1] |= {"State": {"Name": "terminated"}, "StateReason": {
-            "Code": "Server.InsufficientInstanceCapacity", "Message": "Server.InsufficientInstanceCapacity: no capacity"}}
+    # ENDS: {zone: code}: that zone accepts a machine, then ends it for that reason.
+    if code := json.loads(os.environ.get("ENDS", "{}")).get(zone):
+        state["instances"][-1] |= {"State": {"Name": "terminated"},
+                                   "StateReason": {"Code": code, "Message": f"{code}: fixture reason"}}
     else:
         state["volumes"].append({"VolumeId": new_id("vol"), "Instance": iid, "Tags": tags_for("volume")})
         state["interfaces"].append({"NetworkInterfaceId": new_id("eni"), "Instance": iid, "Tags": tags_for("network-interface")})
@@ -159,11 +160,9 @@ elif op == "reboot-instances":
         if i["InstanceId"] in opts("--instance-ids"):
             i["Reboots"] = i.get("Reboots", 0) + 1
 elif op == "terminate-instances":
-    # TERMINATE_FAILS: the first termination fails.
-    if os.environ.get("TERMINATE_FAILS") and not state.get("termination_failed"):
-        path.write_text(json.dumps(state | {"termination_failed": True}))
-        fail("An error occurred (InternalError) when calling the TerminateInstances operation: internal error")
     ids = opts("--instance-ids")
+    if not ids:
+        fail("argument --instance-ids: expected at least one argument", 252)
     for i in state["instances"]:
         if i["InstanceId"] in ids and i["State"]["Name"] != "terminated":
             i["State"] = {"Name": "shutting-down"}
@@ -174,7 +173,12 @@ elif op == "delete-security-group":
     held = any(gid in i.get("Groups", []) and i["State"]["Name"] != "terminated"
                for i in state["instances"])
     named = any(pair["GroupId"] == gid for g in state["groups"] for p in g["IpPermissions"] for pair in p.get("UserIdGroupPairs", []))
-    if held or named:
+    # A machine's interface holds its groups past its end, here for one deletion each.
+    lingers = gid not in state.setdefault("let_go", []) and any(gid in i.get("Groups", []) for i in state["instances"])
+    if lingers and not held:
+        state["let_go"].append(gid)
+        path.write_text(json.dumps(state))
+    if held or named or lingers:
         fail(f"An error occurred (DependencyViolation) when calling the DeleteSecurityGroup operation: resource {gid} has a dependent object")
     state["groups"] = [g for g in state["groups"] if g["GroupId"] != gid]
 else:
@@ -258,15 +262,19 @@ elif cmd == "journal":
               + json.dumps(rows["jitter"]))
 '''
 
-# A copy that ends as the next line of SCP_ENDS says, `<status> <stderr>`, and whole once none is
-# left; the operator's address changes during each that fails.
-FAKE_SCP = r'''#!/usr/bin/env python3
+# A transfer (scp, or an ssh that sends a file) that ends as the next line of ENDINGS says, `<status>
+# <stderr>`, and whole once none is left. SENT, where there is one, is what it sends, cut short when
+# it fails. The operator's address changes during each that fails.
+FAKE_TRANSFER = r'''#!/usr/bin/env python3
 import os, sys
 from pathlib import Path
-ends, address = Path(os.environ["SCP_ENDS"]), Path(os.environ["ADDRESS"])
-with open(os.environ["SCP_CALLS"], "a") as log:
+ends, address, sent = Path(os.environ["ENDINGS"]), Path(os.environ["ADDRESS"]), Path(os.environ["SENT"])
+with open(os.environ["TRANSFERS"], "a") as log:
     log.write(address.read_text() + "\n")
 lines = ends.read_text().splitlines()
+if sent.exists():
+    whole = sent.read_bytes()
+    sys.stdout.buffer.write(whole[:len(whole) // 2] if lines else whole)
 if lines:
     ends.write_text("\n".join(lines[1:]))
     address.write_text(f"198.51.100.{len(lines)}")
@@ -474,7 +482,7 @@ class Fixture:
         self.out = self.root / "out"
         binary = self.root / "bin"
         binary.mkdir()
-        for name, text in {"aws": FAKE_AWS, "ssh": FAKE_SSH, "scp": FAKE_SCP, "ssh-keygen": FAKE_KEYGEN, "curl": FAKE_CURL}.items():
+        for name, text in {"aws": FAKE_AWS, "ssh": FAKE_SSH, "scp": FAKE_TRANSFER, "ssh-keygen": FAKE_KEYGEN, "curl": FAKE_CURL}.items():
             (binary / name).write_text(text)
             (binary / name).chmod(0o755)
         self.ec2 = self.root / "ec2.json"
@@ -485,9 +493,9 @@ class Fixture:
         rows.write_text(json.dumps({"server": server or stats_row(clients, window_s), "jitter": client}))
         (self.root / "tmp").mkdir()
         (self.root / "address").write_text("192.0.2.99")
-        (self.root / "scp-ends").write_text("")
-        self.env = {"ADDRESS": str(self.root / "address"), "SCP_ENDS": str(self.root / "scp-ends"),
-                    "SCP_CALLS": str(self.root / "scp.txt"),
+        (self.root / "endings").write_text("")
+        self.env = {"ADDRESS": str(self.root / "address"), "ENDINGS": str(self.root / "endings"),
+                    "TRANSFERS": str(self.root / "transfers.txt"), "SENT": str(self.root / "sent"),
                     "PATH": f"{binary}:{os.environ['PATH']}", "FAKE_EC2": str(self.ec2), "TMPDIR": str(self.root / "tmp"),
                     "CALLS": str(self.root / "calls.jsonl"), "SSH_CALLS": str(self.root / "ssh.jsonl"),
                     "ROWS": str(rows), "NET_TIMING": str(OWNER), "BATTLE_MODE": str(MODE),
@@ -1133,11 +1141,11 @@ class Capacity(unittest.TestCase):
         self.assertIsNone(LEAKS.search(fixture.stdout + fixture.stderr))
 
     def test_both_machines_run_in_the_first_zone_with_room_for_both(self):
-        # The link between the machines is part of the recipe, so they share a zone; and what a zone
-        # took before it refused is gone before the next is asked, or the quota refuses the second set.
+        # The link between the machines is part of the recipe, so they share a zone.
         for name, env, refused in (("no room", {"ROOM": json.dumps({self.FIRST: 0})}, []),
                                    ("room for the server alone", {"ROOM": json.dumps({self.FIRST: 1})}, ["server"]),
-                                   ("accepted, then ended", {"ENDS_IN": self.FIRST}, ["server", "client"])):
+                                   ("accepted, then ended", {"ENDS": json.dumps(
+                                       {self.FIRST: "Server.InsufficientInstanceCapacity"})}, ["server", "client"])):
             with self.subTest(name):
                 fixture = Fixture(self.addCleanup, **env)
                 self.assertEqual(fixture.run(*SETTINGS), 0, fixture.stderr)
@@ -1158,7 +1166,7 @@ class Capacity(unittest.TestCase):
     def test_teardown_ends_a_partial_start_the_fallback_could_not(self):
         # The machine the refusing zone did start is in no reading and on no later path; only
         # teardown by tag still reaches it, and it bills until something does.
-        fixture = Fixture(self.addCleanup, ROOM=json.dumps({self.FIRST: 1}), TERMINATE_FAILS="1")
+        fixture = Fixture(self.addCleanup, ROOM=json.dumps({self.FIRST: 1}), FAILS="terminate-instances:1")
         self.assertEqual(fixture.run(*SETTINGS), 1)
         self.assertEqual(fixture.launched(), [("server", self.FIRST)])
         self.assertIn("InternalError", fixture.stderr)
@@ -1174,26 +1182,38 @@ class Capacity(unittest.TestCase):
         self.assertIn("VcpuLimitExceeded", fixture.stderr)
         self.assert_nothing_left(fixture)
 
+    def test_a_machine_that_ends_for_another_reason_stops_the_run_with_that_reason(self):
+        # Asking the next zone would bill a second pair for a fault the zone did not cause.
+        fixture = Fixture(self.addCleanup, ENDS=json.dumps({self.FIRST: "Client.InvalidSnapshot.NotFound"}))
+        self.assertEqual(fixture.run(*SETTINGS), 1)
+        self.assertEqual(fixture.launched(), [("server", self.FIRST), ("client", self.FIRST)])
+        self.assertIn("server machine is terminated: Client.InvalidSnapshot.NotFound: fixture reason", fixture.stderr)
+        self.assert_nothing_left(fixture)
+
 
 class OperatorAddress(unittest.TestCase):
     """The operator's public address changes under a run (a new network, a woken laptop)."""
 
     def machine(self, fixture) -> harness.Machine:
-        """A running machine of the fixture's world, its group closed."""
+        """A machine of a run with two groups, as a server and its client have, both closed."""
+        groups = ["sg-0a0a0a0a0a0a0a0a0", "sg-0b0b0b0b0b0b0b0b0"]
         fixture.ec2.write_text(json.dumps(fixture.world() | {
-            "groups": [{"GroupId": "sg-0a0a0a0a0a0a0a0a0", "IpPermissions": []}]}))
-        return harness.Machine("server", fixture.root, "i-0a0a0a0a0a0a0a0a0", 0.0,
-                               harness.SshAccess(["sg-0a0a0a0a0a0a0a0a0"]), "192.0.2.1")
+            "groups": [{"GroupId": group, "IpPermissions": []} for group in groups]}))
+        return harness.Machine("server", fixture.root, "i-0a0a0a0a0a0a0a0a0", 0.0, harness.SshAccess(groups), "192.0.2.1")
 
-    def copy(self, fixture, machine) -> str:
-        """What the operator reads of one copy."""
+    def transfer(self, fixture, call):
+        """One of the machine's transfers, against the fixture's fakes."""
         with mock.patch.dict(os.environ, fixture.env), mock.patch.object(harness.time, "sleep"), \
-                contextlib.redirect_stderr(io.StringIO()) as err:
-            machine.copy("source", ":target")
-        return err.getvalue()
+                contextlib.redirect_stderr(io.StringIO()):
+            return call()
 
-    def ssh_rules(self, fixture) -> list[str]:
-        return [r["CidrIp"] for g in fixture.world()["groups"] for p in g["IpPermissions"] for r in p["IpRanges"]]
+    def copy(self, fixture, machine) -> None:
+        self.transfer(fixture, lambda: machine.copy("source", ":target"))
+
+    def assert_open_to(self, fixture, address):
+        """Each group lets in that address over SSH, and nothing else."""
+        self.assertEqual([[r["CidrIp"] for p in g["IpPermissions"] for r in p["IpRanges"]]
+                          for g in fixture.world()["groups"]], [[f"{address}/32"]] * 2)
 
     def test_every_call_finds_ssh_open_to_the_address_of_then_and_to_no_other(self):
         # A call that skipped the check would find the machine closed; an old rule left open would
@@ -1211,7 +1231,7 @@ class OperatorAddress(unittest.TestCase):
         # must not stay behind it, wherever the operator is by then.
         for name, then in (("still there", "198.51.100.7"), ("moved again", "198.51.100.8"), ("back", "192.0.2.99")):
             with self.subTest(name):
-                fixture = Fixture(self.addCleanup, REVOKE_FAILS="1")
+                fixture = Fixture(self.addCleanup, FAILS="revoke-security-group-ingress:2")
                 machine = self.machine(fixture)
                 self.copy(fixture, machine)
                 (fixture.root / "address").write_text("198.51.100.7")
@@ -1219,16 +1239,28 @@ class OperatorAddress(unittest.TestCase):
                     self.copy(fixture, machine)
                 (fixture.root / "address").write_text(then)
                 self.copy(fixture, machine)
-                self.assertEqual(self.ssh_rules(fixture), [f"{then}/32"])
+                self.assert_open_to(fixture, then)
 
     def test_a_cut_copy_starts_again_from_the_new_address(self):
         # Both ways scp ends on a cut connection: an upload's, and a download's or a refused one.
         fixture = Fixture(self.addCleanup)
-        (fixture.root / "scp-ends").write_text("1 lost connection\n255 scp: Connection closed\n")
+        (fixture.root / "endings").write_text("1 lost connection\n255 scp: Connection closed\n")
         self.copy(fixture, self.machine(fixture))
-        self.assertEqual((fixture.root / "scp.txt").read_text().splitlines(),
+        self.assertEqual((fixture.root / "transfers.txt").read_text().splitlines(),
                          ["192.0.2.99", "198.51.100.2", "198.51.100.1"])
-        self.assertEqual(self.ssh_rules(fixture), ["198.51.100.1/32"])
+        self.assert_open_to(fixture, "198.51.100.1")
+
+    def test_a_cut_journal_is_read_again_whole_from_the_new_address(self):
+        # A drive's readings exist only in this one read: half a journal must neither pass for one
+        # nor cost the drive.
+        fixture = Fixture(self.addCleanup)
+        shutil.copy(fixture.root / "bin/scp", fixture.root / "bin/ssh")
+        (fixture.root / "sent").write_bytes(gzip.compress(b"fixture journal"))
+        (fixture.root / "endings").write_text("255 client_loop: send disconnect: Broken pipe\n")
+        machine = self.machine(fixture)
+        self.assertEqual(self.transfer(fixture, lambda: machine.drive_gz("journal-gz", "fixture")), "fixture journal")
+        self.assertEqual((fixture.root / "transfers.txt").read_text().splitlines(), ["192.0.2.99", "198.51.100.1"])
+        self.assert_open_to(fixture, "198.51.100.1")
 
     def test_a_copy_ends_at_the_machines_own_refusal_and_after_its_last_start(self):
         # A full disk is not a cut: a second 150 MB would meet it again. A machine that is gone is
@@ -1237,16 +1269,15 @@ class OperatorAddress(unittest.TestCase):
                                     (["255 scp: Connection closed"] * 50, harness.TRANSFER_STARTS, "a copy was cut")):
             with self.subTest(cause):
                 fixture = Fixture(self.addCleanup)
-                (fixture.root / "scp-ends").write_text("\n".join(ends))
+                (fixture.root / "endings").write_text("\n".join(ends))
                 with self.assertRaisesRegex(harness.Refused, cause):
                     self.copy(fixture, self.machine(fixture))
-                self.assertEqual(len((fixture.root / "scp.txt").read_text().splitlines()), starts)
+                self.assertEqual(len((fixture.root / "transfers.txt").read_text().splitlines()), starts)
 
     def test_an_unread_address_is_asked_again_and_then_refused_before_anything_is_created(self):
-        # The change of network that moves the address also takes the network away for a while.
         fixture = Fixture(self.addCleanup, OFFLINE="2")
         self.copy(fixture, self.machine(fixture))
-        self.assertEqual(self.ssh_rules(fixture), ["192.0.2.99/32"])
+        self.assert_open_to(fixture, "192.0.2.99")
         fixture = Fixture(self.addCleanup, OFFLINE="1000")
         with mock.patch.object(harness, "ADDRESS_TIMEOUT_S", 0):
             self.assertEqual(fixture.run(*SETTINGS), 1)
@@ -1534,6 +1565,30 @@ class SessionFailures(unittest.TestCase):
             self.assertEqual(builder.shell.call_count, 2)
             say.assert_called_once()
             self.assertIn("fixture transport lost", say.call_args.args[0])
+
+    def test_a_failed_poll_that_changes_is_printed_and_the_last_one_ends_in_the_refusal(self):
+        """A blip early in a build must not hide the lasting failure after it (a sign-in that expired
+        as the address moved), and only the polls' failure explains a build nobody could see end."""
+        builder = mock.Mock()
+        seen = subprocess.CompletedProcess([], 0, "---\ncompiling\n", "")
+        blip, expired = (harness.Refused(f"fixture {name}") for name in ("blip", "sign-in expired"))
+        builder.shell.side_effect = [blip, blip, seen, blip, expired, expired]
+        with mock.patch.object(harness.time, "sleep"), \
+             mock.patch.object(harness.time, "time", side_effect=[0, *[1] * 12, harness.BUILD_TIMEOUT_S + 1]), \
+             mock.patch.object(harness, "say") as say, \
+             self.assertRaisesRegex(harness.Refused, "build was not done.*compiling.*last poll failed: fixture sign-in expired"):
+            harness.poll_build(builder)
+        self.assertEqual([re.search("blip|compiling|sign-in expired", call.args[0])[0] for call in say.call_args_list],
+                         ["blip", "compiling", "blip", "sign-in expired"])
+
+    def test_a_build_that_outlasts_its_deadline_in_sight_blames_no_poll(self):
+        builder = mock.Mock()
+        builder.shell.side_effect = [harness.Refused("fixture blip"),
+                                     subprocess.CompletedProcess([], 0, "---\ncompiling\n", "")]
+        with mock.patch.object(harness.time, "sleep"), mock.patch.object(harness, "say"), \
+             mock.patch.object(harness.time, "time", side_effect=[0, *[1] * 4, harness.BUILD_TIMEOUT_S + 1]), \
+             self.assertRaisesRegex(harness.Refused, "last line: compiling$"):
+            harness.poll_build(builder)
 
     def test_hung_ssh_polls_use_the_same_build_deadline(self):
         """Machine.shell reports an SSH timeout as Refused; it cannot abort a detached build."""

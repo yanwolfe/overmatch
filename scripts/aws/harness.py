@@ -813,9 +813,13 @@ class Machine:
         ends = [f"ubuntu@{self.public_ip}{end}" if end.startswith(":") else end for end in (source, target)]
         self.transfer("a copy", ["scp", "-q"], *ends)
 
+    @staticmethod
+    def drive_command(command: tuple[str, ...]) -> str:
+        """`drive-machine.sh` as root; the operator uploaded the script beside its archive."""
+        return "sudo -n bash drive-machine.sh " + " ".join(map(shlex.quote, command))
+
     def drive(self, *command: str, timeout: int = 120) -> str:
-        """One `drive-machine.sh` command, as root; the operator uploaded the script beside its archive."""
-        done = self.shell("sudo -n bash drive-machine.sh " + " ".join(map(shlex.quote, command)), timeout)
+        done = self.shell(self.drive_command(command), timeout)
         if done.returncode != 0:
             raise Refused(f"{self.role} machine: drive `{command[0]}` failed: {done.stderr.strip()[-300:]}")
         return done.stdout
@@ -823,8 +827,7 @@ class Machine:
     def drive_gz(self, *command: str) -> str:
         """A `drive-machine.sh` command's gzipped output, as text: a drive run's journal holds a row
         per tick, a profile's text a call chain per sample."""
-        packed = self.transfer(f"`{command[0]}`", ["ssh"], f"ubuntu@{self.public_ip}",
-                               "sudo -n bash drive-machine.sh " + " ".join(map(shlex.quote, command)))
+        packed = self.transfer(f"`{command[0]}`", ["ssh"], f"ubuntu@{self.public_ip}", self.drive_command(command))
         try:
             return gzip.decompress(packed).decode(errors="replace")
         except (OSError, EOFError) as error:
@@ -1886,11 +1889,12 @@ def read_checksums(builder: Machine) -> dict[str, str]:
 
 def poll_build(builder: Machine) -> None:
     """A detached build has a wall deadline even when every SSH poll fails."""
-    deadline, last, poll_failed = time.time() + BUILD_TIMEOUT_S, "", False
+    deadline, last, failure, printed = time.time() + BUILD_TIMEOUT_S, "", None, None
     while True:
         time.sleep(30)
         if time.time() > deadline:
-            raise Refused(f"the build was not done {BUILD_TIMEOUT_S} s after its start; last line: {last[:300]}")
+            raise Refused(f"the build was not done {BUILD_TIMEOUT_S} s after its start; last line: {last[:300]}"
+                          + (f"; its last poll failed: {failure}" if failure else ""))
         try:
             seen = builder.shell("cat build.status 2>/dev/null; echo ---; tail -n 1 build.log",
                                  timeout=max(1, min(120, math.ceil(deadline - time.time()))))
@@ -1898,10 +1902,11 @@ def poll_build(builder: Machine) -> None:
         except Refused as error:
             failure = str(error)
         if failure is not None:
-            if not poll_failed:
-                say(f"builder: first failed build poll, {failure}")
-                poll_failed = True
+            if failure != printed:
+                say(f"builder: a build poll failed, {failure}")
+                printed = failure
             continue  # The detached build runs until the deadline even without SSH.
+        printed = None
         status, _, tail = seen.stdout.partition("---\n")
         if tail.strip() != last:
             last = tail.strip()
