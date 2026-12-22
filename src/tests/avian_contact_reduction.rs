@@ -775,8 +775,8 @@ fn a_reversed_pair_clusters_on_its_oriented_normal() {
 }
 
 /// One point closing past the rest speed makes the whole body pair a landing for the step, read
-/// per chunk by the game's crumble law: every other point survives with it, as the presses of
-/// that landing. A mutant keeping only the closing point, or the hull, breaks it.
+/// per chunk by the game's crumble law: every other point survives with it, since the law stops
+/// the group at each. A mutant keeping only the closing point, or the hull, breaks it.
 #[test]
 fn a_landing_point_leaves_the_whole_pair_whole() {
     let mut manifolds: Vec<ContactManifold> = (0..6)
@@ -1539,7 +1539,7 @@ fn the_constraint_graph_holds_one_constraint_per_kept_manifold() {
 }
 
 /// A group stays whole while a point closes faster than the slower of its two bodies' rest speeds
-/// (`SleepThreshold::linear`), so every press of a landing is kept. Fixture: a slab of rest speed
+/// (`SleepThreshold::linear`), so every point of a landing is kept. Fixture: a slab of rest speed
 /// 10 m/s dropped 5 cm onto the base, closing at about 1 m/s (DERIVED: sqrt(2·g·h)), the base's
 /// rest speed above and below that. A mutant judging at the faster body's speed, or at one fixed
 /// speed, misjudges one case.
