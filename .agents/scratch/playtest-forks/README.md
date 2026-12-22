@@ -909,9 +909,10 @@ grain into `round(L / 1.6)` lengths, one site drawn anywhere in each `n`-th (`wa
 section 1). A member snaps only at a cut, and the server pays per piece.
 
 **Alternatives kept alive.**
-- *0.8 m*: 630 more chunks in house_1 and hall_1 (DERIVED from their members' lengths), 7 to
-  14 ms a tick with all of them loose, by the measured 12 to 22 µs a chunk, and the hall's 0.40 m
-  courses parting into slabs one to three widths long.
+- *0.8 m*: 630 more chunks in house_1 and hall_1 (DERIVED from their members' lengths),
+  about 26 ms a tick with all of them awake (DERIVED from the hosted server's 42 µs an awake piece,
+  MEASURED, `.agents/scratch/hosted-e3-repaired-2026-12-05.md`), and the hall's 0.40 m courses
+  parting into slabs one to three widths long.
 - *Coarser*: fewer bodies, and a longer length that never snaps again.
 
 **Why it's a playtest call.** A length is one chunk: it never snaps again, so a length across a gap

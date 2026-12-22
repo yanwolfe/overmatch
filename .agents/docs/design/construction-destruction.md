@@ -361,9 +361,9 @@ that stood here until 2026-11-22 among them) and what is known and accepted are 
 its run, the lengths its intact sections join, and a plug that takes a length behind the pressed
 cells takes its run (`fracture::bound::Standing::blocks`, `Standing::walk`). So the block law,
 which translates matter, never parts a section: bending parts one first, and the kernel is its one
-asker. Only a member cut in lengths has a section (MEASURED: wall_boards' 57; no other shipped
-kind has one). The pick and its named errors are F1 of
-`.agents/scratch/plank-fracture-premise-2026-12-12.md`; the walk's closure is the slice's,
+asker. Only a member cut in lengths has a section: the shipped fence's and houses' timber. The pick
+and its named errors are F1 of `.agents/scratch/plank-fracture-premise-2026-12-12.md`; the walk's
+closure is the slice's,
 since the gather's alone left the posts behind a pressed board and the sill above a pressed plinth
 to part at their sections (`.agents/scratch/plank-slice-1-2026-12-12.md`).
 
@@ -480,7 +480,8 @@ single chunks at once.
 
 The torn form is held to 1.0 ms for a snapped board's frame, its section's cached rebuild and its
 piece: an eighth of a 120 fps frame, beside the brick's fresh section at 1.09 ms. MEASURED, `edit`
-profile, best of five, the wall_boards fence's board_6 with its middle chunk gone:
+profile, best of five, the wall_boards fence's board_6 with its middle chunk gone, the sweep of
+house_1 and hall_1 while their timber was one chunk a member:
 
 | | square ends | torn ends |
 |---|---|---|
@@ -793,8 +794,8 @@ different pair frictions past `μ₁N₁ + μ₂N₂`, not the mean `μ` times `
 ligament cracks it past `f_t = 4 W d/(r A)`, and a press beside the hole loads it:
 `P* = (f_t r A/4 − W d)/L`; only the chunk-scale solve sees either.
 
-**The unit house under gravity** (MEASURED, `parts::tests`, observations). Its 48 roof-board rests
-lie on the gables' 36.87° slopes, where a board needs friction `tan 36.87° = 0.75` against the pair
+**The unit house under gravity** (MEASURED while its timber was one chunk a member, `parts::tests`,
+observations). Its 48 roof-board rests lie on the gables' 36.87° slopes, where a board needs friction `tan 36.87° = 0.75` against the pair
 friction 0.57 (DERIVED from the slope normal and the shipped wood): every rest slips at load, keeps
 bearing, and hands the excess to the boards' nails. The house stands: no joint fails, nothing is
 released, and its compiled field is already at rest: its first tick solves nothing and does zero
