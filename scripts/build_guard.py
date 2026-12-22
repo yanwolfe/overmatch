@@ -35,10 +35,11 @@ EX_CONFIG = 78  # its profile runs whole-program LTO
 # at up to 23.6 GB, 9.6 GB above the limit (DERIVED; up to, as not every swap file need be full). What
 # exactly makes the kernel fail is not known.
 # Peaks, build alone and with swap (MEASURED 2026-12-22, one build at a time): cold CI clippy 5.2 GB alone;
-# `edit` lib tests with an incremental session 6.1 and 8.9, another over 6.9 and 11.2; dev binaries without one 9.2 and 12.2. No run of
-# the `edit` lib tests without one finished: ended at 10.8 and 14.0 here, and under an 11 GB limit at 7.2 to
-# 7.5 alone with `-j 2`, `-j 1`, 16 codegen units, or `-j 2` without line tables. One rustc holds it, over
-# 5 GB of it in the front end, before LLVM starts, where none of those settings reaches.
+# `edit` lib tests with an incremental session 6.1 and 8.9, another over 6.9 and 11.2; dev binaries without
+# one 9.2 and 12.2. No run of the `edit` lib tests without one finished: ended at 10.8 and 14.0 here, and
+# under an 11 GB limit at 7.2 to 7.5 alone with `-j 2`, `-j 1`, 16 codegen units, or `-j 2` without line
+# tables. One rustc holds it, over 5 GB of it in the front end, before LLVM starts, where none of those
+# settings reaches.
 # OVERMATCH_BUILD_MEMORY_MB, the operator's lever, sets another.
 LIMIT_MB = 14000
 # Resolution: the time a build can grow unseen. That rustc reached 7.5 GB in 106 s, 0.04 GB a poll
