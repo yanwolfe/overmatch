@@ -14,12 +14,12 @@
 # shipped runs also carry corner-off. Each run gets its own directory under <out-dir>, named
 # <position>-<lever>; digest.txt concatenates their summaries, so each lever's two runs read
 # against the two shipped runs.
-# Every run has run-pencam-cost.sh's validity conditions (release binaries, window visible and
+# Every run has run-pencam-cost.sh's validity conditions (`perf` binaries, window visible and
 # frontmost on the primary display at 2560x1440, machine quiet, warm shader cache: discard the
 # first run after a rebuild) and is muted. A run is ~90 s, so the battery is ~15 min.
 #
 # Usage: run-pencam-attribution.sh <out-dir>
-# Build first: scripts/serial-cargo build --locked --release --features dev_ui,bitprobe --bin overmatch
+# Build first: scripts/serial-cargo build --locked --profile perf --features dev_ui,bitprobe --bin overmatch
 # (the levers are compiled into every binary; they act only when SPIKE_ABLATE names them).
 # =======================================================================
 

@@ -319,6 +319,18 @@ class SerialCargoMemoryTests(SerialCargoFixture):
         os.kill(int(watcher), signal.SIGTERM)
         self.assert_gone(pids)
 
+    def test_cargo_gets_the_queue_s_job_count_unless_the_caller_sets_one(self):
+        # Invariant: every queued build runs at the guard's job count, and a caller can still choose.
+        # Mutants killed: the setting not passed on; the caller's overwritten.
+        self.set_cargo(f'echo "$CARGO_BUILD_JOBS" >"{self.marker}"')
+        default = re.search(r"^JOBS = (\d+)$", (SCRIPTS / "build_guard.py").read_text(), re.M)[1]
+        self.env.pop("CARGO_BUILD_JOBS", None)
+        for env, jobs in (({}, default), ({"CARGO_BUILD_JOBS": "7"}, "7")):
+            with self.subTest(env=env):
+                build = self.start(**env)
+                _, stderr = build.communicate(timeout=10)
+                self.assertEqual((build.returncode, self.marker.read_text().strip()), (0, jobs), stderr)
+
     def test_a_malformed_limit_names_the_setting_and_starts_no_cargo(self):
         for setting in ("", "0", "-1", "6 GB"):
             with self.subTest(setting=setting):
@@ -330,6 +342,28 @@ class SerialCargoMemoryTests(SerialCargoFixture):
 
 
 class SerialCargoLtoTests(SerialCargoFixture):
+    def test_packaging_builds_a_release_on_a_hosted_runner_only(self):
+        # Invariant: the two packaging scripts, which build outside the queue, reach no release build on
+        # this machine and the release workflow's still does. Mutants killed: either script's gate
+        # removed; the gate applied on a runner.
+        (self.repo / "scripts").mkdir()
+        for name in ("package-macos.sh", "build-linux.sh", "build_guard.py", "default-api.sh"):
+            shutil.copy(SCRIPTS / name, self.repo / "scripts")
+        for tool in ("rustup", "security"):
+            self.stand_in(tool, ":")
+        # The stand-ins stop each script at its build step, after recording it.
+        self.set_cargo(f'touch "{self.marker}"; exit 3')
+        self.stand_in("docker", f'touch "{self.marker}"; exit 3')
+        for script in (["package-macos.sh", "--build-only"], ["build-linux.sh"]):
+            for hosted, status in (("", 78), ("true", 3)):
+                with self.subTest(script=script, hosted=hosted):
+                    self.marker.unlink(missing_ok=True)
+                    run = subprocess.run([str(self.repo / "scripts" / script[0]), *script[1:]], cwd=self.repo,
+                                         env={**self.env, "GITHUB_ACTIONS": hosted, "VERSION": "0.0.0"}, capture_output=True,
+                                         text=True, timeout=10)
+                    self.assertEqual(run.returncode, status, run.stderr)
+                    self.assertEqual(self.marker.exists(), hosted == "true")
+
     def test_a_build_is_refused_by_the_lto_its_profile_resolves_to(self):
         # Invariant: whole-program LTO never links here, whatever the profile is called and however it
         # is named; every other build, and a check that links nothing, runs. Mutants killed: a list of

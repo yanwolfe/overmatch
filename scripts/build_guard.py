@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """What keeps a build from taking this machine down; scripts/serial-cargo runs both parts.
 
-    scripts/build_guard.py profile <cargo arguments>   refuse whole-program LTO, before the queue
+    scripts/build_guard.py profile <cargo arguments>   refuse whole-program LTO, before the queue; the
+        packaging scripts, which build outside it, ask this too
     scripts/build_guard.py watch <cargo arguments>     run cargo within LIMIT_MB; its status is cargo's
 
 `watch` sums the physical footprint of cargo and all its descendants every POLL_S. The footprint
@@ -36,6 +37,10 @@ EX_CONFIG = 78  # its profile runs whole-program LTO
 # `edit` lib tests without one do not fit: ended at 10.8 with 3.2 of swap.
 # OVERMATCH_BUILD_MEMORY_MB sets another; test_build_lock.py uses it.
 LIMIT_MB = 14000
+# Operator choice, UNMEASURED: cargo's parallel jobs, which through its jobserver also cap the codegen
+# threads inside each rustc; meant to bring the `edit` lib tests without a session under the limit.
+# Neither the peak nor the added time at this value is known. `-j` or CARGO_BUILD_JOBS overrides it.
+JOBS = 4
 # Resolution: the time a build can grow unseen. That rustc reached 7.1 GB in 106 s, 0.03 GB a poll
 # on average (DERIVED); a poll costs about 9 us a process (MEASURED 2026-12-22).
 POLL_S = 0.5
@@ -110,6 +115,8 @@ def watch(args: list[str]) -> int:
         raise SystemExit(128 + number)
 
     # Cargo never outlives a watcher asked to stop; what the caller ignores (`nohup`) stays ignored.
+    # SIGKILL cannot be handled: a watcher killed by it leaves its build running unwatched, an
+    # accepted gap.
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(number) != signal.SIG_IGN:
             signal.signal(number, interrupted)
@@ -119,7 +126,7 @@ def watch(args: list[str]) -> int:
         print(f"serial-cargo: {error}; cargo did not start", file=sys.stderr)
         return EX_OSERR
     peak = peak_sum = 0
-    cargo = subprocess.Popen(["cargo", *args])
+    cargo = subprocess.Popen(["cargo", *args], env={"CARGO_BUILD_JOBS": str(JOBS), **os.environ})
     try:
         while cargo.poll() is None:
             sizes = {pid: footprint(pid) for pid in tree(cargo.pid)}

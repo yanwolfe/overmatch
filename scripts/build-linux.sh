@@ -15,6 +15,10 @@ NAME="overmatch"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# A release build can exhaust the developer Mac's memory (scripts/build_guard.py refuses it, exit 78);
+# a hosted runner has the machine to itself.
+[[ "${GITHUB_ACTIONS:-}" == true ]] || scripts/build_guard.py profile build --release
+
 # The Worker URL the client bakes in; forwarded into the container below.
 source scripts/default-api.sh
 echo ">> Worker URL: $OVERMATCH_DEFAULT_API"

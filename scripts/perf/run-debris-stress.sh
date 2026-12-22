@@ -53,7 +53,7 @@
 #
 # Usage: run-debris-stress.sh <out-dir> [condition ...]
 # Knobs (env): BIN (the directory holding `overmatch-server` and `overmatch`; default
-#   target/release), ASSET_ROOT (default the repo), BOTS (29), CLIENTS (1), PERIOD_S (5: the default
+#   target/perf), ASSET_ROOT (default the repo), BOTS (29), CLIENTS (1), PERIOD_S (5: the default
 #   conditions' period), WARMUP_S (20), DURATION_S (60), STARTUP_GRACE_S (90), CLIENT_WORKLOAD
 #   (harness script fields, src/net/harness.rs; `drive: Idle`), SERVER_ENV (extra K=V words for
 #   every server), SMOKE.
@@ -66,7 +66,7 @@ OUT="${1:?usage: run-debris-stress.sh <out-dir> [condition ...]}"
 shift
 [[ "$OUT" == /* ]] || OUT="$PWD/$OUT"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${BIN:-target/release}"
+BIN="${BIN:-target/perf}"
 [[ "$BIN" == /* ]] || BIN="$REPO/$BIN"
 ASSET_ROOT="${ASSET_ROOT:-$REPO}"
 ASSET_ROOT="$(cd "$ASSET_ROOT" && pwd)"
@@ -101,7 +101,7 @@ if (( ${#CONDITIONS[@]} == 0 )); then
 fi
 
 for exe in overmatch-server overmatch; do
-  [[ -x "$BIN/$exe" ]] || { echo "no $exe at $BIN/$exe" >&2; exit 1; }
+  [[ -x "$BIN/$exe" ]] || { echo "no $exe at $BIN/$exe — build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch --bin overmatch-server)" >&2; exit 1; }
 done
 mkdir -p "$OUT"
 printf '(duration_s: %s, %s)\n' "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"

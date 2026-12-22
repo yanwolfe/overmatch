@@ -66,7 +66,7 @@
 # Usage: run-online-cost.sh <out-dir> [condition ...]   (default condition: `online|`)
 # Knobs (env): TARGET (ip:port; unset or `local` starts $BIN/overmatch-server on 127.0.0.1:5888),
 #   DEPLOYMENT (Edgegap id: its container log is pulled at each window's edges), BIN (directory
-#   holding `overmatch` and, for a local server, `overmatch-server`; default target/release),
+#   holding `overmatch` and, for a local server, `overmatch-server`; default target/perf),
 #   ASSET_ROOT (default the repo), DURATION_S (60), WARMUP_S (20), COOLDOWN_S (5), MIN_ROWS (DURATION_S*20),
 #   STARTUP_GRACE_S (90), CLIENT_WORKLOAD and LOAD_WORKLOAD (harness script fields,
 #   src/net/harness.rs; default `drive: Idle, aim: Sweep(radius_m: 800, rate_rad_s: 1.28)`: parked, turret sweeping, no fire), BASE_FIELDS
@@ -83,7 +83,7 @@ OUT="${1:?usage: run-online-cost.sh <out-dir> [condition ...]}"
 shift
 [[ "$OUT" == /* ]] || OUT="$PWD/$OUT"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${BIN:-target/release}"
+BIN="${BIN:-target/perf}"
 [[ "$BIN" == /* ]] || BIN="$REPO/$BIN"
 ASSET_ROOT="${ASSET_ROOT:-$REPO}"
 VISIBLE="${VISIBLE:-}"
@@ -125,7 +125,7 @@ if [[ -n "$DEPLOYMENT" && "$TARGET" == local ]]; then
   exit 1
 fi
 if [[ "$TARGET" == local ]]; then
-  [[ -x "$BIN/overmatch-server" ]] || { echo "no server binary at $BIN/overmatch-server" >&2; exit 1; }
+  [[ -x "$BIN/overmatch-server" ]] || { echo "no server binary at $BIN/overmatch-server — build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch --bin overmatch-server)" >&2; exit 1; }
   ADDR="127.0.0.1:5888"
 else
   ADDR="$TARGET"

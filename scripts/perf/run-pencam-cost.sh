@@ -39,7 +39,7 @@
 #                   the net before that, nothing more: the x-ray is a player's key with an
 #                   offline-only scripted preference, so it is measured offline.
 #
-# Validity conditions are the frame sweep's (scripts/perf/run-frame-sweep.sh): release binaries,
+# Validity conditions are the frame sweep's (scripts/perf/run-frame-sweep.sh): `perf` binaries,
 # the game window VISIBLE, frontmost and unoccluded on the primary display at 2560x1440 physical,
 # machine quiet, hands off, warm shader cache (discard the first run after a rebuild). Enforced:
 # the injected settings loaded, the scenario armed, the uncapped present mode proven, the shared
@@ -55,7 +55,7 @@ setopt null_glob
 OUT="${1:?usage: run-pencam-cost.sh <out-dir> [condition ...]}"
 shift || true
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${BIN:-target/release}"
+BIN="${BIN:-target/perf}"
 CLIENT="$REPO/$BIN/overmatch"
 SERVER="$REPO/$BIN/overmatch-server"
 STARTUP_GRACE_S="${STARTUP_GRACE_S:-60}"
@@ -64,7 +64,7 @@ RELEASED='harness: released'
 # The marks are `debug!` lines: the default filter (INFO, wgpu=error, naga=warn) plus them.
 LOG_FILTER="info,wgpu=error,naga=warn,overmatch::damage_cam::pen_cam=debug"
 
-[[ -x "$CLIENT" ]] || { echo "no client binary at $CLIENT — build it first (cargo build --locked --release --bin overmatch --bin overmatch-server)" >&2; exit 1; }
+[[ -x "$CLIENT" ]] || { echo "no client binary at $CLIENT — build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch --bin overmatch-server)" >&2; exit 1; }
 
 CONDITIONS=("$@")
 if (( ${#CONDITIONS[@]} == 0 )); then
@@ -76,7 +76,7 @@ for cond in "${CONDITIONS[@]}"; do
     *) echo "unknown condition $cond" >&2; exit 1 ;;
   esac
   if [[ "$cond" == mp-* && ! -x "$SERVER" ]]; then
-    echo "no server binary at $SERVER — build it first" >&2; exit 1
+    echo "no server binary at $SERVER — build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch --bin overmatch-server)" >&2; exit 1
   fi
 done
 

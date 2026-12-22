@@ -15,13 +15,13 @@
 #   - Notarization: either $NOTARY_KEY (+$NOTARY_KEY_ID +$NOTARY_ISSUER) pointing at
 #     an App Store Connect .p8, or $NOTARYTOOL_PROFILE (a stored keychain profile).
 #
-# Local example:
-#   NOTARYTOOL_PROFILE=autoquit-notary ./scripts/package-macos.sh
+# Local example, on a dist/Overmatch.app built hosted (the build itself is refused off a hosted runner):
+#   NOTARYTOOL_PROFILE=autoquit-notary ./scripts/package-macos.sh --sign-only
 #
 # Modes (so CI can split Apple signing secrets away from the untrusted `cargo build`):
 #   --build-only   steps 1-2: arm64 build + assemble dist/Overmatch.app (unsigned, NO secrets).
 #   --sign-only    steps 3-5: sign the existing dist/Overmatch.app -> DMG -> notarize -> staple.
-#   (no arg)       full build + sign, unchanged behavior for local use.
+#   (no arg)       both.
 set -euo pipefail
 
 MODE="full"
@@ -34,6 +34,12 @@ esac
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+
+if [[ "$MODE" != "sign" ]]; then
+  # A release build can exhaust the developer Mac's memory (scripts/build_guard.py refuses it, exit 78);
+  # a hosted runner has the machine to itself.
+  [[ "${GITHUB_ACTIONS:-}" == true ]] || scripts/build_guard.py profile build --release
+fi
 
 APP_NAME="Overmatch"
 BIN_NAME="overmatch"

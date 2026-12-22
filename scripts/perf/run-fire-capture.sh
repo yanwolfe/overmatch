@@ -35,7 +35,7 @@ setopt null_glob
 OUT="${1:?usage: run-fire-capture.sh <out-dir> [condition ...]}"
 shift || true
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${BIN:-target/release}"
+BIN="${BIN:-target/perf}"
 CLIENT="$REPO/$BIN/overmatch"
 # The auto-fire schedule's end plus a tail, in app-elapsed seconds.
 RUN_S="${RUN_S:-82}"
@@ -46,7 +46,7 @@ if [[ -n "${OVERMATCH_WINDOW:-}" && "$OVERMATCH_WINDOW" != visible ]]; then
   echo "every number would be fiction. unset it." >&2
   exit 1
 fi
-[[ -x "$CLIENT" ]] || { echo "no client binary at $CLIENT — build it first" >&2; exit 1; }
+[[ -x "$CLIENT" ]] || { echo "no client binary at $CLIENT — build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch)" >&2; exit 1; }
 
 CONDITIONS=("$@")
 if (( ${#CONDITIONS[@]} == 0 )); then
