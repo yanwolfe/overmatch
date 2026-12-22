@@ -16,31 +16,27 @@ import cap_target
 from cap_target import CacheLayoutError, OBJECT_AGE_S, SweepFailed, accounted_bytes, arm, main, prune, reap_objects, sweep
 
 
-# A cargo that records its arguments, and the access time of the file $CARGO_STAT names inside the
-# checkout it is given last when that is set, and fails with $CARGO_FAILS on stderr when that is
-# set; a pgrep that exits $PGREP_EXIT (default 1, no compile), or ends by a signal when that is
-# `signal`; a rustc that knows two target triples, and fails with $RUSTC_FAILS when that is set.
+# A cargo that records its arguments, and any variable that would move its target folder, and the
+# access time of the file $CARGO_STAT names inside the checkout it is given last when that is set;
+# prints $CARGO_SAYS; and fails with $CARGO_FAILS on stderr when that is set; and a pgrep that exits
+# $PGREP_EXIT (default 1, no compile), or ends by a signal when that is `signal`.
 FAKE_CARGO = """#!/bin/sh
-printf '%s\\n' "$*" >>"$CARGO_CALLS"
+printf '%s\\n' "$*${CARGO_TARGET_DIR:+ CARGO_TARGET_DIR}${CARGO_BUILD_TARGET_DIR:+ CARGO_BUILD_TARGET_DIR}" >>"$CARGO_CALLS"
 for checkout; do :; done
 [ -z "$CARGO_STAT" ] || stat -f %a "$checkout/$CARGO_STAT" >>"$CARGO_CALLS.atimes"
+[ -z "$CARGO_SAYS" ] || printf '%s\\n' "$CARGO_SAYS"
 [ -z "$CARGO_FAILS" ] || { echo "$CARGO_FAILS" >&2; exit 7; }
 """
 FAKE_PGREP = """#!/bin/sh
 [ "$PGREP_EXIT" = signal ] && kill -TERM $$
 exit "${PGREP_EXIT:-1}"
 """
-FAKE_RUSTC = """#!/bin/sh
-[ -z "$RUSTC_FAILS" ] || { echo "$RUSTC_FAILS" >&2; exit 1; }
-[ "$*" = "--print target-list" ] || exit 2
-printf 'aarch64-apple-darwin\\nx86_64-unknown-linux-gnu\\n'
-"""
 MB = 10**6
 
 
 class Fakes(unittest.TestCase):
-    """A scratch folder, resolved as cap_target resolves its arguments, with the fake cargo, pgrep and
-    rustc first on PATH."""
+    """A scratch folder, resolved as cap_target resolves its arguments, with the fake cargo and
+    pgrep first on PATH."""
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -49,7 +45,7 @@ class Fakes(unittest.TestCase):
         self.calls = self.root / "calls"
         fakes = self.root / "bin"
         fakes.mkdir()
-        for name, text in (("cargo", FAKE_CARGO), ("pgrep", FAKE_PGREP), ("rustc", FAKE_RUSTC)):
+        for name, text in (("cargo", FAKE_CARGO), ("pgrep", FAKE_PGREP)):
             (fakes / name).write_text(text)
             (fakes / name).chmod(0o755)
         env = patch.dict(os.environ, {"PATH": f"{fakes}:{os.environ['PATH']}", "CARGO_CALLS": str(self.calls)})
@@ -120,9 +116,8 @@ class PruneTests(Fakes):
         self.assertLessEqual(kept.charged_bytes, budget)
 
     def test_a_bays_rarer_sessions_go_before_any_hot_one_however_recent(self):
-        # The next lane's gates read the hot set first, so a bay's cap keeps its sessions over a
-        # rarer profile's built later in the same window. Mutants: the order without the profile
-        # class; a target triple's `debug/` taken for the host's.
+        # The next lane reads the hot set first. Mutants: the order without the profile class; a
+        # target triple's `debug/` taken for the host's.
         hot, _ = self.session(crate="edit/incremental/game-abc", stamp="z")
         rarer = [self.session(crate=crate, stamp="10")[0] for crate in (
             "perf/incremental/game-abc", "x86_64-unknown-linux-gnu/debug/incremental/game-abc")]
@@ -330,11 +325,9 @@ class SweepTests(Fakes):
         self.assertEqual(self.calls_made(), [f"sweep --maxsize {limit}MB {self.checkout}"])
 
     def test_a_bays_rarer_units_reach_cargo_sweep_older_than_every_hot_unit(self):
-        # cargo-sweep evicts first the unit whose newest fingerprint access is oldest, and starts
-        # that search 100 years back. So it must see every rarer folder's unit older than every hot
-        # one, the rarer in their own order and within those 100 years, or a rarer profile a lane
-        # built last outlives the hot set. Mutants: no demotion; the hot folders demoted; a triple's
-        # `debug/` kept as the host's; a demotion past 100 years.
+        # cargo-sweep must see the rarer in their own order and within the 100 years DEMOTE_S names.
+        # Mutants: no demotion; the hot folders demoted; a triple's `debug/` kept as the host's; a
+        # demotion past 100 years.
         now = time.time()
         ages = {"debug/.fingerprint/dep-1/lib-dep": 300, "edit/.fingerprint/dep-2/lib-dep": 200,
                 "perf/.fingerprint/dep-3/lib-dep": 30, "release/.fingerprint/dep-4/lib-dep": 20,
@@ -361,79 +354,23 @@ class SweepTests(Fakes):
             with self.assertRaisesRegex(SweepFailed, "no such command.*install it: cargo install cargo-sweep"):
                 sweep(self.checkout, MB, frozenset())
 
+    def test_a_sweep_that_logs_an_error_and_exits_0_is_a_failure_and_a_warning_is_not(self):
+        # Release frees a bay on this verdict. Mutants: the exit status alone; any log line taken
+        # for an error.
+        self.sized("debug/.fingerprint/dep-1/lib-dep", 2 * MB)
+        said = '[INFO] Cleaning\n[ERROR] Failed to clean "/bay": Permission denied\n\nCaused by: os error 13'
+        with patch.dict(os.environ, {"CARGO_SAYS": said}):
+            with self.assertRaisesRegex(SweepFailed, r"(?s)Failed to clean.*os error 13"):
+                sweep(self.checkout, MB, frozenset())
+        with patch.dict(os.environ, {"CARGO_SAYS": "[WARN] no [ERROR] here"}):
+            sweep(self.checkout, MB, frozenset())
 
-class GateTests(Fakes):
-    """`--foreign`, which lib.sh's bay_gate runs before serial-cargo starts cargo in a bay and before
-    release frees one, and which release --force and a warm clone run with `--delete`."""
-
-    def setUp(self):
-        super().setUp()
-        self.checkout = self.root / "checkout"
-        self.target = self.checkout / "target"
-        self.target.mkdir(parents=True)
-        (self.checkout / "Cargo.toml").write_text(
-            '[package]\nname = "fixture"\n\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package."*"]\n'
-            'opt-level = 3\n\n[profile.edit]\ninherits = "dev"\n\n[profile.perf]\ninherits = "release"\n')
-
-    def made(self, *relatives):
-        for relative in relatives:
-            path = self.target / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if relative.endswith("/"):
-                path.mkdir(exist_ok=True)
-            else:
-                path.write_text("fixture")
-
-    def gate(self, *extra):
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with patch("sys.stdout", stdout), redirect_stderr(stderr):
-            status = main(["--foreign", str(self.checkout), *extra])
-        return status, stdout.getvalue().splitlines(), stderr.getvalue()
-
-    def test_cargos_own_entries_pass_and_every_other_entry_is_named(self):
-        # Invariant: the gate never refuses what cargo 1.98 writes at target/'s top level, or every
-        # build in a bay would stop; everything else is named, or a lane's files would reach the cap.
-        # Mutants: a name dropped from CARGO_TOP; dev's folder taken as `dev`; a declared profile
-        # unread; any folder holding a profile, or a link named like one, passed as cargo's.
-        self.made(*cap_target.CARGO_TOP, "debug/deps/", "release/deps/", "edit/.fingerprint/",
-                  "x86_64-unknown-linux-gnu/release/")
-        self.made("capture/sky/p1.png", "track-scorecard.json", "release-blow/.fingerprint/",
-                  "old-lane/.rustc_info.json", "old-lane/release/deps/", "profiling/", "aarch64-apple-darwin",
-                  "dev/")
-        (self.target / "perf").symlink_to("edit", target_is_directory=True)
-        self.assertEqual(self.gate(), (0, ["aarch64-apple-darwin", "capture/", "dev/", "old-lane/", "perf",
-                                           "profiling/", "release-blow/", "track-scorecard.json"], ""))
-
-    def test_delete_takes_only_what_is_not_cargos_and_never_goes_through_a_link(self):
-        # Invariant: release --force and a warm clone delete exactly what the gate names, and a link
-        # as a link: what it points at may be another checkout's. Mutants: a cargo entry deleted;
-        # rmtree through a link; a deletion left unnamed.
-        outside = self.root / "outside"
-        outside.mkdir()
-        (outside / "keep").write_text("another checkout's")
-        self.made("debug/deps/libdep.rlib", "capture/frame.png", "notes.txt")
-        (self.target / "linked").symlink_to(outside, target_is_directory=True)
-        status, printed, said = self.gate("--delete")
-        self.assertEqual((status, printed), (0, []))
-        self.assertEqual(sorted(entry.name for entry in self.target.iterdir()), ["debug"])
-        self.assertEqual((outside / "keep").read_text(), "another checkout's")
-        for name in ("capture/", "linked", "notes.txt"):
-            self.assertIn(f"{self.target}/{name}, which is not cargo's", said)
-
-    def test_what_it_cannot_tell_refuses_naming_the_cause(self):
-        # Invariant: a gate that cannot read the profiles or the triples fails, so its callers refuse;
-        # it never passes a target/ it did not judge. Mutant: an unreadable manifest or a failed
-        # rustc standing in for "nothing foreign".
-        self.made("capture/frame.png")
-        with patch.dict(os.environ, {"RUSTC_FAILS": "error: toolchain not installed"}):
-            status, printed, said = self.gate()
-        self.assertEqual((status, printed), (1, []))
-        self.assertIn("toolchain not installed", said)
-        (self.checkout / "Cargo.toml").write_text("[profile.edit\n")
-        status, printed, said = self.gate()
-        self.assertEqual((status, printed), (1, []))
-        self.assertIn("checkout/target:", said)
-        self.assertTrue((self.target / "capture/frame.png").exists())
+    def test_the_sweep_is_of_this_checkouts_target_whatever_the_callers_environment(self):
+        # Mutant: the environment passed on, so cargo-sweep cleans the folder a variable names.
+        self.sized("debug/.fingerprint/dep-1/lib-dep", 2 * MB)
+        with patch.dict(os.environ, {"CARGO_TARGET_DIR": "/elsewhere", "CARGO_BUILD_TARGET_DIR": "/elsewhere"}):
+            sweep(self.checkout, MB, frozenset())
+        self.assertEqual(self.calls_made(), [f"sweep --maxsize 1MB {self.checkout}"])
 
 
 class MainTests(Fakes):
@@ -518,8 +455,23 @@ class MainTests(Fakes):
                     self.assertEqual(self.capped(*relative), 0, "main's failure never holds the bay")
                 self.assertIn("install it: cargo install cargo-sweep; its target/ is not capped", stderr.getvalue())
 
-    def test_only_a_bay_evicts_its_rarer_profiles_first(self):
-        # The main checkout keeps the plain order: what its builds read last is what it needs.
+    def test_a_bay_keeps_an_older_edit_session_over_a_newer_perf_one_and_main_the_newer(self):
+        # Mutants: the bay capped without HOT_PROFILES; main capped with it; `edit` dropped from it.
+        for checkout in (self.bay, self.main):
+            for profile, stamp in (("edit", "10"), ("perf", "z0")):
+                session = checkout / f"target/{profile}/incremental/game-abc/s-{stamp}-000001-abc"
+                session.mkdir(parents=True)
+                # Fixture: a sparse file, so either session fits the 1 GiB budget and both do not.
+                with open(session / "query-cache.bin", "wb") as file:
+                    file.truncate(700 * 2**20)
+                (session.parent / f"s-{stamp}-000001.lock").touch()
+        with patch.dict(os.environ, {"OVERMATCH_BAY_INCREMENTAL_GIB": "1"}), redirect_stderr(io.StringIO()):
+            self.assertEqual(self.capped(), 0)
+        kept = {checkout.name: [path.parts[-4] for path in checkout.glob("target/*/incremental/*/s-*-abc")]
+                for checkout in (self.bay, self.main)}
+        self.assertEqual(kept, {"bay": ["edit"], "main": ["perf"]})
+
+    def test_only_a_bay_demotes_its_rarer_units(self):
         # Mutant: main capped with HOT_PROFILES, which demotes its release/ units.
         fingerprint = "target/release/.fingerprint/dep-1/lib-dep"
         read = int(time.time()) - 100

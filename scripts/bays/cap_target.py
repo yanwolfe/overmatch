@@ -2,20 +2,18 @@
 """Cap a released bay's target/ and the main checkout's; `release` runs it under the build lock.
 
     scripts/bays/cap_target.py <bay> --main <main checkout>
-    scripts/bays/cap_target.py --foreign <checkout> [--delete]
 
-Three steps, each bounding one way target/ grows, without evicting what the next lane reads; a
-fourth way, a file a lane leaves in target/, `--foreign` names (lib.sh's invariant 5) and with
-`--delete` deletes. `prune` and `reap_objects` find a profile at target/<profile> or
-target/<triple>/<profile> (a `--target` build); the sweep's accounting finds each profile where
-cargo-sweep does.
+Three steps, each bounding one way target/ grows, without evicting what the next lane reads.
+`prune` and `reap_objects` find a profile at target/<profile> or target/<triple>/<profile> (a
+`--target` build); the sweep's accounting finds each profile where cargo-sweep does.
 
 1. Incremental sessions (`prune`). Rust 1.98.0's persist/fs.rs (crate_path,
    find_source_directory_in_iter, lock_file_path) defines the layout and selects the newest
    finalized session:
    https://github.com/rust-lang/rust/blob/1.98.0/compiler/rustc_incremental/src/persist/fs.rs
    Recheck the layout when rust-toolchain.toml changes. Different crate hashes can serve
-   different Cargo units; only budget pressure evicts those variants. No link is followed: one
+   different Cargo units, or one unit before and after a version bump, and nothing here tells the
+   two apart; only budget pressure evicts variants, oldest first. No link is followed: one
    named `incremental` is refused, since its sessions would go wherever it points, and any other
    is passed over, such as the `<bin>.dSYM` link cargo puts beside a packed binary.
 2. Compiler leftovers (`reap_objects`): `*.rcgu.o` in a deps/ folder, older than OBJECT_AGE_S.
@@ -36,12 +34,9 @@ cargo-sweep does.
    release, so its window between two caps may hold no build of its own.
 
 In a bay, that order would keep a rarer profile a lane built last over the hot set it read first,
-so both caps evict every other profile folder's sessions and units before HOT_PROFILES': `prune`
-sorts them first, and `sweep` first moves their fingerprints' access times DEMOTE_S back, which
-`arm` then resets. cargo-sweep 0.8.0 orders a unit by its newest fingerprint access
-(fingerprint.rs, `last_used_time` and `remove_older_until_fits`), so the demoted keep their own
-order, all before the rest. The main checkout keeps the plain order: what its builds read last is
-what it needs, and its target/ seeds every warm bay.
+so steps 1 and 3 evict every other profile folder before HOT_PROFILES': `prune` sorts by it, and
+`sweep` moves the others' fingerprint access times DEMOTE_S back, which `arm` then resets. The main
+checkout keeps the plain order: what its builds read last is what it needs.
 
 The bay builds only through scripts/serial-cargo, so the build lock alone excludes its builds, and a
 failure there exits 1 before main is touched. The main checkout also builds outside the queue: it is
@@ -67,39 +62,32 @@ import stat
 import subprocess
 import sys
 import time
-import tomllib
 
 
 SESSION = re.compile(r"s-([0-9a-z]+)-([0-9a-z]+)-([0-9a-z]+)")
 LOCK = re.compile(r"s-[0-9a-z]+-[0-9a-z]+\.lock")
 CRATE = re.compile(r"[A-Za-z0-9_]+-[0-9a-z]+")
 GIB = 1024**3
-# Operator choice: the profile folders a bay's hot set builds into, evicted after every other
-# folder's (module doc): AGENTS.md's commit gates (CI clippy, the server's
-# `check --no-default-features`) and a capture's game binaries build into debug/, every targeted
-# test into edit/. Each was built into on 98% of bay-days in the queue log's last 30 days, the next,
-# perf and release, on 23% and 21% (MEASURED 2026-12-22, 44 bay-days; build_guard.py has since refused
-# release here).
+# Operator choice: the profile folders every lane builds into. AGENTS.md's commit gates (CI clippy,
+# the server's `check --no-default-features`) and a capture's game binaries build into debug/, every
+# targeted test into edit/. Each was built into on 98% of bay-days in the queue log's last 30 days, the
+# next, perf and release, on 23% and 21% (MEASURED 2026-12-22, 44 bay-days).
 HOT_PROFILES = frozenset({"debug", "edit"})
 # Resolution: how far back `sweep` moves a rarer folder's fingerprint access times. 2**30 s, 34
 # years, is more than any two builds in one target/ lie apart, so every demoted unit sorts before
-# every hot one, and less than the 100 years cargo-sweep's `last_used_time` starts from, past which
-# the demoted would tie and lose their own order.
+# every hot one, and less than the 100 years back from which cargo-sweep's `last_used_time`
+# (fingerprint.rs) starts its search for a unit's newest access, past which the demoted would tie.
 DEMOTE_S = 2**30
-# Operator choice: a bay's hot set keeps its incremental sessions whole. The four hot builds (CI
-# clippy, the server check, the edit lib tests and the capture's dev binaries) left 9.80 GiB of
-# them, and a tools-crate test, which builds into edit/ too, 2.09 GiB more (MEASURED 2026-12-22, one
-# bay, accounted bytes; .agents/scratch/bay-target-cap-2026-12-22.md). The pool operator sets
-# OVERMATCH_BAY_INCREMENTAL_GIB on release to change it.
+# Operator choice: holds the hot set's sessions, 11.89 GiB with a tools-crate test's (MEASURED
+# 2026-12-22, one bay built once, accounted bytes; .agents/scratch/bay-target-cap-2026-12-22.md).
+# The pool operator sets OVERMATCH_BAY_INCREMENTAL_GIB on release to change it.
 DEFAULT_BUDGET_GIB = 12
 # Resolution: a compile the probe misses, started in main after it, keeps its objects from codegen to
 # link; a cold release build took 601 s (MEASURED 2026-10-24). The margin to an hour covers a slower
 # compile, such as a profiling build's link with dsymutil.
 OBJECT_AGE_S = 3600
-# Operator choice: a bay's hot set keeps its dependency artifacts whole. The four hot builds left
-# 7.97 GB of them, and a tools-crate test 1.10 GB more (MEASURED 2026-12-22, one bay, file lengths
-# as cargo-sweep counts them; .agents/scratch/bay-target-cap-2026-12-22.md). Past 10 GB, rarer
-# profiles' units go first, then the hot folders', each in the order of the module doc's step 3.
+# Operator choice: holds the hot set's dependency artifacts, 9.07 GB in the same measurement (file
+# lengths, as cargo-sweep counts them).
 DEPENDENCY_CAP_GB = 10
 # scripts/serial-cargo's test for a compile outside its queue: a command that is a path to rustc.
 RUSTC = r"^[^ ]*rustc( |$)"
@@ -311,9 +299,13 @@ def sweep(checkout: Path, cap: int, hot: frozenset[str]) -> tuple[int, int]:
                 os.utime(path, ns=(info.st_atime_ns - DEMOTE_S * 10**9, info.st_mtime_ns), follow_symlinks=False)
     # cargo-sweep reads MB as 10**6 bytes (MEASURED 2026-12-03 against its size to remove).
     limit_mb = (lengths(target) - before + cap) // 10**6
+    # cargo-sweep cleans the target folder `cargo metadata` names, which either variable would move
+    # off this checkout's.
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR")}
     try:
         done = subprocess.run(["cargo", "sweep", "--maxsize", f"{limit_mb}MB", str(checkout)],
-                              cwd=checkout, capture_output=True, text=True)
+                              cwd=checkout, env=env, capture_output=True, text=True)
     except FileNotFoundError as error:
         raise SweepFailed(f"cargo is not on PATH ({error.strerror})") from error
     if done.returncode != 0:
@@ -321,6 +313,10 @@ def sweep(checkout: Path, cap: int, hot: frozenset[str]) -> tuple[int, int]:
         raise SweepFailed(f"`cargo sweep --maxsize {limit_mb}MB` exited {done.returncode}: "
                           f"{done.stderr.strip()[-400:]}"
                           + ("; install it: cargo install cargo-sweep" if missing else ""))
+    # It logs a folder it could not clean as an error on stdout, and still exits 0 (0.8.0, main.rs).
+    failed = re.search(r"^\[ERROR\].*", done.stdout, re.MULTILINE | re.DOTALL)
+    if failed:
+        raise SweepFailed(f"`cargo sweep --maxsize {limit_mb}MB`: {failed[0].strip()[:400]}")
     return before, evictable(target)
 
 
@@ -346,42 +342,6 @@ def fingerprint_files(profile: Path) -> list[str]:
     return found
 
 
-# What cargo 1.98 itself writes at target/'s top level besides profile and target-triple folders, from
-# its sources at https://github.com/rust-lang/cargo/tree/rust-1.98.0/: src/cargo/core/compiler/
-# layout.rs (`doc`, `cargo-timings`, `tmp` for integration tests and benches, `package`,
-# `.metabuild`), crates/cargo-util/src/paths.rs (`CACHEDIR.TAG`), src/cargo/util/context/mod.rs
-# (`.rustc_info.json`) and src/cargo/core/compiler/future_incompat.rs
-# (`.future-incompat-report.json`). Recheck when rust-toolchain.toml changes.
-CARGO_TOP = frozenset({"CACHEDIR.TAG", ".rustc_info.json", ".future-incompat-report.json", "doc",
-                       "cargo-timings", "tmp", "package", ".metabuild"})
-# The folders cargo fixes for its built-in profiles (src/cargo/core/profiles.rs,
-# `predefined_dir_names`); every other profile builds into a folder of its own name.
-PROFILE_FOLDER = {"dev": "debug", "test": "debug", "bench": "release"}
-
-
-def foreign(checkout: Path) -> list[Path]:
-    """Each top-level entry of the checkout's target/ that is not cargo's: neither a name of CARGO_TOP
-    nor a real folder named for a profile (cargo's built-in ones and each the checkout's Cargo.toml
-    declares) or for a target triple `rustc --print target-list` names. Raises when it cannot tell."""
-    target = checkout / "target"
-    if not os.path.lexists(target):
-        return []
-    if not is_real_dir(target):
-        raise CacheLayoutError(f"{target}: expected a directory")
-    with open(checkout / "Cargo.toml", "rb") as manifest:
-        declared = tomllib.load(manifest).get("profile", {})
-    profiles = {PROFILE_FOLDER.get(name, name) for name in (*PROFILE_FOLDER, "release", *declared)}
-    unknown = [entry for entry in sorted(target.iterdir()) if entry.name not in CARGO_TOP
-               and not (entry.name in profiles and is_real_dir(entry))]
-    if not unknown:
-        return []
-    listed = subprocess.run(["rustc", "--print", "target-list"], cwd=checkout, capture_output=True, text=True)
-    if listed.returncode != 0:
-        raise CacheLayoutError(f"`rustc --print target-list` exited {listed.returncode}: {listed.stderr.strip()[-400:]}")
-    triples = set(listed.stdout.split())
-    return [entry for entry in unknown if not (entry.name in triples and is_real_dir(entry))]
-
-
 def outside_compile() -> str | None:
     """Why the main checkout is left as it is, or None when `pgrep` finds no rustc (exit 1)."""
     probe = subprocess.run(["pgrep", "-f", RUSTC], capture_output=True, text=True)
@@ -393,41 +353,12 @@ def outside_compile() -> str | None:
     return f"pgrep {how} ({probe.stderr.strip()}), so whether a compile runs is unknown"
 
 
-def gate(checkout: Path, delete: bool) -> int:
-    """`--foreign`: print what `foreign` finds, one entry a line, or with `delete` delete each, naming
-    it; 1 when it cannot tell or cannot delete."""
-    try:
-        for entry in foreign(checkout):
-            folder = is_real_dir(entry)
-            name = entry.name + ("/" if folder else "")
-            if not delete:
-                print(name)
-                continue
-            print(f"cap-target: deleting {entry.parent}/{name}, which is not cargo's", file=sys.stderr)
-            if folder:
-                shutil.rmtree(entry)
-            else:
-                entry.unlink()
-    except (OSError, ValueError) as error:
-        print(f"cap-target: {checkout}/target: {error}", file=sys.stderr)
-        return 1
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("bay", type=Path, nargs="?", help="the released bay")
-    parser.add_argument("--main", type=Path, help="the main checkout, which also builds outside the queue")
-    parser.add_argument("--foreign", type=Path, metavar="CHECKOUT",
-                        help="print each entry of CHECKOUT's target/ that is not cargo's, one a line")
-    parser.add_argument("--delete", action="store_true", help="with --foreign: delete each, naming it")
+    parser.add_argument("bay", type=Path, help="the released bay")
+    parser.add_argument("--main", type=Path, required=True,
+                        help="the main checkout, which also builds outside the queue")
     args = parser.parse_args(argv)
-    if args.foreign is not None:
-        if args.bay is not None or args.main is not None:
-            parser.error("--foreign takes neither a bay nor --main")
-        return gate(args.foreign.resolve(), args.delete)
-    if args.bay is None or args.main is None or args.delete:
-        parser.error("the cap takes a bay and --main; --delete goes with --foreign")
     # Absolute before anything is read: a relative path would cap whatever the working folder holds.
     bay, main_checkout = args.bay.resolve(), args.main.resolve()
     try:

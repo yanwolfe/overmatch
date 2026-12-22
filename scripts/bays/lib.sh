@@ -15,9 +15,9 @@
 # Disk: `release` caps the bay's target/ and the main checkout's under the build lock, before it
 # takes the pool lock; cap_target.py owns what a cap keeps. Then, under the pool lock, it deletes
 # the bay's scratch, `tmp/` (BAYS_SCRATCH, ignored, so never work), where a lane keeps its
-# temporary files, never in target/ (invariant 5); a lease makes `tmp/` anew, empty. The caps count
-# file lengths, not physical disk usage: only df measures that, and release reports its
-# filesystem-wide delta, not a claimed saving. Incremental sizing evidence and reuse expectations:
+# temporary files; a lease makes `tmp/` anew, empty. The caps count file lengths, not physical disk
+# usage: only df measures that, and release reports its filesystem-wide delta, not a claimed
+# saving. Incremental sizing evidence and reuse expectations:
 # .agents/scratch/dev-loop-speed/bavcache.md.
 #
 # The invariants, each one a test in test_bays.sh:
@@ -38,11 +38,6 @@
 #   4. Lease and release run under one `lockf` on `<common git dir>/bays.lock`, so two concurrent
 #      leases never take the same bay. Release's caps wait on the build lock before it takes the
 #      pool lock, so no lease waits behind a compile; a free bay leased meanwhile stops the release.
-#   5. A bay's target/ holds only what cargo writes there; cap_target.py's `foreign` names anything
-#      else. `bay_gate` refuses while target/ holds any, naming each entry and the fix: in a bay,
-#      `scripts/serial-cargo` before cargo starts, and `release`. `release --force` names each and
-#      deletes it, unsaved: no commit holds what lies under the ignored target/. A warm clone of
-#      main's target/ drops them too. The main checkout's target/ is the orchestrator's, never gated.
 #
 # Lease record: `<lane> <epoch>` in `bay-lease` inside the bay's own git admin dir
 # (`.git/worktrees/<id>/`), which goes with the worktree if the worktree is ever removed. It is not
@@ -53,9 +48,9 @@
 # be merged and deleted.
 #
 # Cargo.lock: a lease keeps target/ when main's Cargo.lock has moved. Cargo rebuilds the units whose
-# inputs changed, and release's caps evict what no build reads. It cannot save the crate's own session
-# from a version bump: cargo hashes a package's version into the metadata rustc tracks, so rustc
-# discards the session, and the first compile after a bump is cold in every checkout.
+# inputs changed. A bump of the crate's version still makes its first compile cold in every checkout:
+# cargo hashes the version into the crate id (`StableCrateId`), so rustc opens a new session folder,
+# and the old one stays, charged to the sessions' cap, until that evicts it by age (#450).
 #
 # LFS: git runs with GIT_LFS_SKIP_SMUDGE=1, so a lease never touches the network, and then
 # `git lfs checkout` writes every asset whose object is already in the shared store.
@@ -64,6 +59,7 @@
 
 BAYS_COUNT=3
 # A lane's scratch inside its bay, ignored by the repository's .gitignore.
+# shellcheck disable=SC2034 # read by lease and release, which source this file
 BAYS_SCRATCH=tmp
 
 bays_here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -101,20 +97,6 @@ bay_admin() {
 
 # What a recycle would lose, one path per line; empty when the bay is clean.
 bay_dirt() { git -C "$1" --no-optional-locks status --porcelain --untracked-files=all; }
-
-# Invariant 5's gate: fails while a checkout's target/ holds an entry that is not cargo's
-# (cap_target.py's `foreign` decides), naming each and the fix, or while that cannot be told.
-bay_gate() {
-  local found
-  found=$(python3 "$bays_here/cap_target.py" --foreign "$1") || return 1
-  [[ -z $found ]] && return 0
-  {
-    echo "$(basename "$0"): $1/target/ holds what is not cargo's:"
-    printf '%s\n' "$found" | sed 's/^/  /'
-    echo "Move each to $1/$BAYS_SCRATCH/, which release deletes, or commit what a report needs under .agents/scratch/."
-  } >&2
-  return 1
-}
 
 # A bay named as `bay-2`, `2` or its path, printed as its path. Fails for anything else.
 bay_resolve() {

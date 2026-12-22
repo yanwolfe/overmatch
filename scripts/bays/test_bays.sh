@@ -12,11 +12,11 @@
 # .claude/hooks/ (bay-lease.sh, bay-release.sh), into that repository and runs the copies (with the
 # machine build-lock path redirected to a fixture lock; `pgrep` replaced by a fixture that reports a
 # compile outside the queue while FAKE_COMPILING is set; `cargo` by one that records its arguments,
-# `sysctl` by one that reports normal memory pressure and `rustc` by one that knows two target
-# triples; and HOME, where serial-cargo logs, in scratch): they find their pool from their own
-# location, so the copies drive the scratch pool with exactly the code that ships. Nothing else in
-# this work tree is read, and nothing in it is written. Its fixture targets hold no dependency
-# artifacts, so `cargo sweep` never runs here; test_cap_target.py covers it.
+# `sysctl` by one that reports normal memory pressure; and HOME, where serial-cargo logs, in
+# scratch): they find their pool from their own location, so the copies drive the scratch pool with
+# exactly the code that ships. Nothing else in this work tree is read, and nothing in it is
+# written. Its fixture targets hold no dependency artifacts, so `cargo sweep` never runs here;
+# test_cap_target.py covers it.
 #
 # Each case names the mutant that breaks it:
 #   1. A fourth lease fails, names the three holders and creates nothing past bay-3.
@@ -50,11 +50,9 @@
 #      a bay at once, and a free bay leased meanwhile is not released.
 #      Mutants: the caps under the pool lock (the lease times out); the holder not checked again
 #      under the pool lock (the new lane's bay is released from under it).
-#  10. A bay's target/ holds only cargo's output: serial-cargo starts no cargo in a bay, and release
-#      frees no bay, while it holds anything else, each naming the entry; release --force deletes
-#      it and keeps cargo's; a warm clone leaves main's behind; the main checkout is not gated.
-#      Mutants: the gate dropped from serial-cargo or from release; --force freeing the bay with
-#      the entry kept; the gate applied in the main checkout; main's entries cloned into a bay.
+#  10. serial-cargo warms a bay with no target/ from main's, and a warm-up that fails leaves none, so
+#      cargo does not start and the next call warms it again.
+#      Mutants: the clone made at target/ itself, or renamed to it before the LFS check.
 
 set -u
 
@@ -109,11 +107,7 @@ cat >"$WORK/fakes/sysctl" <<'SYSCTL'
 #!/bin/sh
 echo 1
 SYSCTL
-cat >"$WORK/fakes/rustc" <<'RUSTC'
-#!/bin/sh
-printf 'aarch64-apple-darwin\nx86_64-unknown-linux-gnu\n'
-RUSTC
-chmod +x "$WORK/fakes/pgrep" "$WORK/fakes/cargo" "$WORK/fakes/sysctl" "$WORK/fakes/rustc"
+chmod +x "$WORK/fakes/pgrep" "$WORK/fakes/cargo" "$WORK/fakes/sysctl"
 export PATH="$WORK/fakes:$PATH" HOME="$WORK/home"
 unset FAKE_COMPILING
 # Past any swap this machine may hold, which the build guard reads for itself.
@@ -368,49 +362,33 @@ says "and the release says so" yes $?
 is "the bay stays with its new lane" late "$(leased_to bay-1)"
 release_all
 
-# ── 10. a bay's target/ holds only cargo's output ────────────────────────────────────────────────
+# ── 10. a warm-up that fails never looks finished ────────────────────────────────────────────────
 
-group "10. a bay's target/ holds only cargo's output"
+group "10. a warm-up that fails never looks finished"
 : >"$WORK/cargo-calls"
 calls() { wc -l <"$WORK/cargo-calls" | tr -d ' '; }
 build_in() { (cd "$1" && scripts/serial-cargo build) >"$WORK/build.out" 2>"$ERR"; }
-pg=$(lease gate)
-mkdir -p "$pg/target/debug/deps" "$pg/target/capture"
-echo warm >"$pg/target/debug/deps/libdep.rlib"
-echo frame >"$pg/target/capture/frame.png"
-build_in "$pg"
-is "serial-cargo in a bay refuses while target/ holds what is not cargo's" 65 "$?"
-is "and starts no cargo" 0 "$(calls)"
-grep -q "capture/" "$ERR"
-says "naming the entry" yes $?
-mv "$pg/target/capture" "$pg/tmp/capture"
-build_in "$pg"
-says "with the entry moved to the bay's tmp/, cargo starts" yes $?
-is "once" 1 "$(calls)"
-mkdir "$pg/target/lab"
-release bay-1
-says "release refuses a bay whose target/ holds what is not cargo's" no $?
-grep -q "lab/" "$ERR"
-says "naming the entry" yes $?
-is "the bay stays leased, with its tmp/ and the entry" "gate yes yes" \
-  "$(leased_to bay-1) $(exists "$pg/tmp") $(exists "$pg/target/lab")"
-release --force bay-1
-says "release --force frees it" yes $?
-grep -q "lab/, which is not cargo's" "$ERR"
-says "naming what it deletes" yes $?
-is "it deletes the entry and keeps cargo's" "no warm" \
-  "$(exists "$pg/target/lab") $(cat "$pg/target/debug/deps/libdep.rlib" 2>/dev/null)"
-mkdir -p "$REPO/target/debug/deps" "$REPO/target/capture"
+mkdir -p "$REPO/target/debug/deps"
 echo warm >"$REPO/target/debug/deps/libdep.rlib"
-echo frame >"$REPO/target/capture/frame.png"
-build_in "$REPO"
-says "the main checkout's target/ is not gated" yes $?
 pw=$(lease warm)
 rm -rf "${pw:?}/target"
+# An LFS asset whose object no store holds, which the warm-up refuses after it has cloned.
+echo '*.bin filter=lfs' >"$pw/.gitattributes"
+printf 'version https://git-lfs.github.com/spec/v1\noid sha256:%064d\nsize 7\n' 1 >"$pw/asset.bin"
+commit_in "$pw" "an asset with no object"
 build_in "$pw"
-says "a bay with no target/ warms it from main's and builds" yes $?
-is "the clone keeps cargo's entries and leaves main's others behind" "warm no yes" \
-  "$(cat "$pw/target/debug/deps/libdep.rlib" 2>/dev/null) $(exists "$pw/target/capture") $(exists "$REPO/target/capture/frame.png")"
+says "a warm-up that cannot resolve an asset fails the call" no $?
+is "it leaves no target/ and no clone, and cargo did not start" "no no 0" \
+  "$(exists "$pw/target") $(exists "$pw/tmp/warming-target") $(calls)"
+git -C "$pw" rm -q asset.bin
+commit_in "$pw" "without it"
+# What a warm-up ended by SIGKILL leaves.
+mkdir -p "$pw/tmp/warming-target/debug"
+echo half >"$pw/tmp/warming-target/debug/half"
+build_in "$pw"
+says "the next call warms the bay and builds" yes $?
+is "from main's target/ alone" "warm no 1" \
+  "$(cat "$pw/target/debug/deps/libdep.rlib" 2>/dev/null) $(exists "$pw/target/debug/half") $(calls)"
 release_all
 
 # Forced release must preserve both versions of a partially staged file for the orchestrator.
