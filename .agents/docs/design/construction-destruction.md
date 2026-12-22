@@ -362,7 +362,9 @@ its run, the lengths its intact sections join, and a plug that takes a length be
 cells takes its run (`fracture::bound::Standing::blocks`, `Standing::walk`). So the block law,
 which translates matter, never parts a section: bending parts one first, and the kernel is its one
 asker. Only a member cut in lengths has a section: the shipped fence's and houses' timber. The pick
-and its named errors are F1 of `.agents/scratch/plank-fracture-premise-2026-12-12.md`; the walk's
+and its named errors are F1 of `.agents/scratch/plank-fracture-premise-2026-12-12.md`, except that
+the shipped fence boards and rafters are now fixed harder than their sections, so a pressed one
+leaves whole where it should snap (#453); the walk's
 closure is the slice's,
 since the gather's alone left the posts behind a pressed board and the sill above a pressed plinth
 to part at their sections (`.agents/scratch/plank-slice-1-2026-12-12.md`).

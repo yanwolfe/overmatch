@@ -912,8 +912,9 @@ section 1). A member snaps only at a cut, and the server pays per piece.
 - *0.8 m*: 630 more chunks in house_1 and hall_1 (DERIVED from their members' lengths),
   about 26 ms a tick with all of them awake on the hosted server, at its 42 µs an awake piece
   (DERIVED; MEASURED, `.agents/scratch/hosted-e3-repaired-2026-12-05.md`). A shared four-core
-  runner paid 103 to 134 µs for each awake piece the cut added to a felled hall (MEASURED, three
-  rams an arm, tick means over the 10 s from contact): 65 to 84 ms. And the hall's 0.40 m courses
+  runner paid 102 to 134 µs for each awake piece the cut added to a felled hall (MEASURED, hall-wall
+  rams at 20 km/h on hosted runners, 2026-12-23, three starts an arm, tick means over the 10 s from
+  contact): 65 to 84 ms. And the hall's 0.40 m courses
   parting into slabs one to three widths long.
 - *Coarser*: fewer bodies, and a longer length that never snaps again.
 
