@@ -422,9 +422,9 @@ laws and the view pay for, one for every building (`BUILDING_PITCH_M`,
 `tools/src/construction/spec.rs`, which states the reason). A building's timber member is cut
 square to its grain into lengths (`BuildingCut::Lengths`, `TIMBER_PITCH_M`, there), so it is a
 chain of pieces and snaps only at a cut. The cut that followed bed and head joints is gone. The
-village house (`house_1`) is 184 chunks of 15.71 m³ and 521 joints, 112 of the chunks timber
-(DERIVED from its spec and the cut; at the 0.21 m its masonry was first cut at, its timber whole,
-1,077 chunks, 3,240 joints, 920 KB, MEASURED; the running-bond bake: 1,122 chunks, 3,177 joints,
+village house (`house_1`) bakes 184 chunks of 15.71 m³, 112 of them timber, 521 joints, 149 KB
+(MEASURED; at the 0.21 m its masonry was first cut at, its timber whole,
+1,077 chunks, 3,240 joints, 920 KB; the running-bond bake: 1,122 chunks, 3,177 joints,
 763 KB). In the experiment that chose the cells, a rammed wall gave way sooner than the bond had: an
 observation, not a target.
 
@@ -438,7 +438,8 @@ A visual's row picks the field's form. *Rough* (masonry) moves matter every way 
 `.agents/scratch/timber-fracture-design-2026-12-11.md`) opens a break only at an end, a cut square
 to the grain, and moves matter along the grain alone, by up to `tear` (one `Taste`, 4) times the
 member's thickness, its hull's least width across the grain; across the grain the tear varies on a
-lattice one thickness wide, and along it the tear fades and varies over eight amplitudes
+lattice one thickness wide, and along it the tear varies, and fades away from the break and toward
+any end its grain crosses, square or oblique (a rafter's plumb cut), over eight amplitudes
 (`Resolution`), which keeps any length along the grain over half itself (DERIVED). A lengthwise
 split, such as a trunk's shards, draws bare. The load gate (`view::refuse_folds`) proves every face
 of a relieved chunk, hull or cut, unfolded at every reach the breaks its form can draw could give

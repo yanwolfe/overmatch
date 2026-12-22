@@ -16,11 +16,12 @@
 //!   nearest break over the field's reach, at least zero: a function of its asset-frame position,
 //!   its element's hull and the mesh's breaks alone, so faces sharing an edge draw one curve and a
 //!   piece's open face, all of whose points lie on breaks, fits the hole it left. Within the reach
-//!   of a hull plane the field fades its component along that plane's normal, so a point on the
-//!   hull stays on it and the element's silhouette never moves. No point moves farther than the
-//!   amplitude. An edge a break reaches is cut every pitch from its lexically first end, so each
-//!   face drawing it draws the same points; one along a torn relief's grain, whose points the tear
-//!   slides along it, draws its ends alone.
+//!   of a hull plane a rough field fades its component along that plane's normal, and a torn one
+//!   whole where its grain crosses the plane, square or not, so a point on the hull stays on it and
+//!   the element's silhouette never moves. No point moves farther than the amplitude. An edge a
+//!   break reaches is cut every pitch from its lexically first end, so each face drawing it draws
+//!   the same points; one along a torn relief's grain, whose points the tear slides along it, draws
+//!   its ends alone.
 //! - **Triangles.** A face with a moved point ear-clips its drawn outline seen along its normal,
 //!   which the load gate proves no break folds ([`refuse_folds`]). An open face takes the
 //!   field's normals ([`Field::normal`]); another keeps its plane's.
@@ -472,6 +473,7 @@ impl Field {
     /// The field's displacement at `p` in the element bounded by `hull` (its planes), before its
     /// reach (module doc).
     fn shift(&self, p: Vec3, hull: &[(Vec3, f32)]) -> Vec3 {
+        let depth = |(n, offset): (Vec3, f32)| (n.dot(p) - offset).abs() / self.reach_m;
         let mut d = match self.form {
             Form::Rough => {
                 let at = p / self.wavelength_m;
@@ -487,12 +489,19 @@ impl Field {
                     v.dot(p) / self.wavelength_m,
                     grain.dot(p) / self.reach_m,
                 );
-                grain * ((noise(at, 0) * 2.0 - 1.0) * self.amplitude_m)
+                // Its component along an oblique end's normal, taken out alone, would leave the
+                // rest sliding down that end, off the grain. A plane the whole tear leaves by no
+                // more than the hull's own tolerance runs along the grain and fades nothing.
+                let fade = (hull.iter())
+                    .filter(|(n, _)| n.dot(grain).abs() * self.amplitude_m > PLANE_TOLERANCE_M)
+                    .map(|&plane| depth(plane))
+                    .fold(1.0, f32::min);
+                return grain * ((noise(at, 0) * 2.0 - 1.0) * self.amplitude_m * fade);
             }
         };
         let mut near: Vec<(Vec3, f32)> = hull
             .iter()
-            .map(|&(n, offset)| (n, 1.0 - (n.dot(p) - offset).abs() / self.reach_m))
+            .map(|&plane| (plane.0, 1.0 - depth(plane)))
             .filter(|(_, weight)| *weight > 0.0)
             .collect();
         // Nearest first, each against the directions already taken out, so a point on several hull
@@ -1605,7 +1614,8 @@ mod tests {
     /// moves. The construction at half size (fixture) draws every one of those points at half. The
     /// VFX doctrine relies on it (a tear's size follows its member, one taste scaling it), and so
     /// does the collider keeping the square end: a tear never leaves the member's section. A tear
-    /// read in fixed metres, or one moving matter across the grain, fails it.
+    /// read in fixed metres, one moving matter across the grain, or one sliding a point down an end
+    /// oblique to the grain (a rafter's plumb cut) fails it.
     #[test]
     fn a_torn_end_moves_along_its_grain_by_its_member_s_size() {
         for kind in torn() {
