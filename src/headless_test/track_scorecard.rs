@@ -3361,7 +3361,7 @@ fn track_scorecard() {
 }
 
 /// Fixture: independent shipped tanks on broad slabs or separated loose pieces. Two compute
-/// workers expose population dispatch; the release probe prices the whole contact passes.
+/// workers expose population dispatch; the cost probe prices the whole contact passes.
 fn belt_cost_bed(population: usize, debris: bool) -> Bed {
     let mut bed = Bed::on_ground(Some(base_ground()), flat());
     let level = 0.402; // Fixture support top plus initial contact allowance, m.
@@ -3432,10 +3432,11 @@ fn count_belt_cost_points(
     }
 }
 
-/// Whole contact passes, including normal rows, normalized by belt-face visits. Run alone in
-/// release so the global compute pool has two workers; tick time includes the whole app update.
+/// Whole contact passes, including normal rows, normalized by belt-face visits. Run alone, so the
+/// global compute pool has two workers; tick time includes the whole app update. Its timings compare
+/// only with other `perf` timings.
 #[test]
-#[ignore = "release population cost; run alone with --release --ignored --nocapture --test-threads=1"]
+#[ignore = "population cost; run alone with --profile perf, then --ignored --nocapture --test-threads=1"]
 fn constrained_belt_relax_cost_with_two_workers() {
     use bevy::tasks::{ComputeTaskPool, TaskPoolBuilder};
     let pool = ComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(2).build());
