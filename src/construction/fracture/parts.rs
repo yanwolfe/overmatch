@@ -1507,9 +1507,8 @@ impl Assessment {
     /// connected fragments, each with the strain energy (J) the landing can still store in it.
     ///
     /// First the knocks: alone on the group as the pass finds it, they store `U₁` in a fragment's
-    /// joints. A blow stores no more than it delivers, `E_b`, and strain goes as the square of the
-    /// force, so the fragment takes its knocks at `λ = min(1, √(E_b / U₁))` ([`share_held`]). The
-    /// presses are held, not struck, and stay whole.
+    /// joints, and the fragment takes the share of them that stores what the blow can
+    /// ([`share_held`]). The presses are held, not struck, and stay whole.
     ///
     /// Then the standing law's two levels, on the presses and the shared knocks:
     /// the part graph settles its contacts and judges its interfaces, and each set's
@@ -1608,14 +1607,9 @@ impl Assessment {
         let mut pass = LandingPass {
             parted: parted.iter().map(|failure| failure.joint).collect(),
             separated: separated.into_iter().collect(),
-            #[cfg(test)]
-            held: (fragments.iter().zip(&strain).zip(&shares))
-                .map(|((&(_, delivered), &stored), &share)| Held {
-                    delivered,
-                    stored,
-                    share,
-                })
-                .collect(),
+            stored: (fragments.iter().zip(&strain))
+                .map(|(&(_, delivered), &stored)| stored.min(delivered))
+                .sum(),
             ..LandingPass::default()
         };
         let steady = &part_law.answer[..n];
@@ -1903,18 +1897,6 @@ fn share_held(delivered: f64, stored: f64) -> f64 {
     }
 }
 
-/// One fragment's knocks in a landing pass ([`Assessment::landing`]).
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Held {
-    /// `E_b`, the strain energy the blow can store in it, J.
-    pub delivered: f64,
-    /// `U₁`, what its knocks alone would store, J.
-    pub stored: f64,
-    /// `λ`.
-    pub share: f64,
-}
-
 /// One landing pass's verdict ([`Assessment::landing`]).
 #[derive(Debug, Default)]
 pub(crate) struct LandingPass {
@@ -1924,9 +1906,8 @@ pub(crate) struct LandingPass {
     pub failures: Vec<Failure>,
     /// Of those failures' joints, the ones that separate when paid.
     pub separated: std::collections::BTreeSet<usize>,
-    /// Per fragment: its knocks.
-    #[cfg(test)]
-    pub held: Vec<Held>,
+    /// The strain energy its fragments' joints store under the knocks they take, J.
+    pub stored: f64,
     /// Scalar operations of its factors and solves, a DERIVED count.
     pub work: u64,
 }

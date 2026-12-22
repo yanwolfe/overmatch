@@ -74,23 +74,67 @@ fn released_part() -> Part {
     }
 }
 
-/// A fixture body no contact moves, at the origin.
-const STILL: BodyAtStep = BodyAtStep {
-    position: Vec3::ZERO,
-    rotation: Quat::IDENTITY,
-    com: Vec3::ZERO,
-    inverse_mass: Vec3::ZERO,
-    inverse_inertia: Mat3::ZERO,
-};
-
 /// One physics step's reading of `points`, each its own constraint, on a group standing in its
-/// construction's frame ([`Landing::blow`] reads the group's mass from its chunks) against bodies
-/// no contact moves.
-fn reading(points: Vec<ContactTransfer>, dt: f32) -> ContactTransfers {
-    let groups = (points.into_iter())
-        .map(|point| (vec![point], Some([STILL, STILL])))
+/// construction's frame ([`Landing::blow`] reads the group's mass from its chunks) against `other`.
+fn reading_on(points: &[ContactTransfer], other: BodyAtStep, dt: f32) -> ContactTransfers {
+    let groups = (points.iter())
+        .map(|&point| (vec![point], [BodyAtStep::STILL, other]))
         .collect();
     ContactTransfers::struck(groups, dt)
+}
+
+/// [`reading_on`] a body no contact moves.
+fn reading(points: Vec<ContactTransfer>, dt: f32) -> ContactTransfers {
+    reading_on(&points, BodyAtStep::STILL, dt)
+}
+
+/// The landing on `body` in `transfers`, as the production adapter reads it at rest speed zero.
+fn landing_of(transfers: &ContactTransfers, body: Entity) -> Landing {
+    let touched = touched(transfers, |other| (other == body).then_some(0.0));
+    let (rest, met) = &touched[&body];
+    Landing::of(*rest, met, transfers.dt()).expect("the fixture strikes")
+}
+
+/// What `face` is to a patch, with no joints of its own.
+fn bare(face: Contactor) -> Met {
+    Met {
+        face,
+        jointed: false,
+    }
+}
+
+/// Chunks `group` as a landing's stops read them, standing in the construction's frame.
+fn masses(breakage: &Breakage, group: &[usize]) -> Vec<Mass> {
+    (group.iter())
+        .map(|&c| {
+            let centroid = breakage.live.structure.chunks[c].centroid;
+            Mass::of(
+                breakage.occupied_mass(c),
+                centroid,
+                Vec3::ZERO,
+                Quat::IDENTITY,
+            )
+        })
+        .collect()
+}
+
+/// A level ground contact under chunk `c` at `at`, closing at `speed` m/s, the solver having moved
+/// `moved` N·s through it.
+fn under(c: usize, at: Vec3, speed: f32, moved: f32) -> ContactTransfer {
+    ContactTransfer {
+        reference: entity(GROUP),
+        reference_collider: collider(c),
+        other: entity(GROUND),
+        other_collider: entity(GROUND),
+        point: at,
+        normal: Vec3::NEG_Y,
+        impulse: Vec3::NEG_Y * moved,
+        // The reading's own; the law reads the bodies.
+        effective_mass: 1.0,
+        gap: 0.0,
+        closing_speed: speed,
+        friction: 0.0,
+    }
 }
 
 impl Part {
@@ -115,29 +159,20 @@ impl Part {
             .collect()
     }
 
-    /// A ground contact point on chunk `group[i]` at its lowest point, closing at `speed` m/s, the
-    /// solver having moved `moved` N·s into the ground through it.
+    /// [`under`] chunk `group[i]` at its lowest point.
     fn point(&self, i: usize, speed: f32, moved: f32) -> ContactTransfer {
         let c = self.group[i];
         let centroid = self.structure.chunks[c].centroid;
-        ContactTransfer {
-            reference: entity(GROUP),
-            reference_collider: collider(c),
-            other: entity(GROUND),
-            other_collider: entity(GROUND),
-            point: Vec3::new(centroid.x, self.low[i], centroid.z),
-            normal: Vec3::NEG_Y,
-            impulse: Vec3::NEG_Y * moved,
-            // The reading's own; the law reads the bodies.
-            effective_mass: 1.0,
-            gap: 0.0,
-            closing_speed: speed,
-            friction: 0.0,
-        }
+        under(
+            c,
+            Vec3::new(centroid.x, self.low[i], centroid.z),
+            speed,
+            moved,
+        )
     }
 
     /// The points a solver's plastic stop leaves on chunks `struck` (by index into the group) at
-    /// `speed` m/s: the stop's impulses ([`Landing::delivered`]), and over `dt` s the part's weight
+    /// `speed` m/s: the stop's impulses ([`Strikes::whole`]), and over `dt` s the part's weight
     /// on the same points.
     fn stopped(&self, struck: &[usize], speed: f32, dt: f32) -> Vec<ContactTransfer> {
         let even = self.mass() * speed / struck.len() as f32;
@@ -147,32 +182,26 @@ impl Part {
                 .collect()
         };
         let transfers = reading(points(&vec![f64::from(even); struck.len()]), dt);
-        let landing = &landings(&transfers, |_| Some(0.0))[&entity(GROUP)];
-        let chunks: Vec<Mass> = (self.group.iter())
-            .map(|&c| {
-                let centroid = self.structure.chunks[c].centroid;
-                let matter = self.breakage.occupied_mass(c);
-                Mass::of(matter, centroid, Vec3::ZERO, Quat::IDENTITY)
-            })
-            .collect();
-        let (stop, _) = landing.delivered(&chunks, struck);
+        let landing = landing_of(&transfers, entity(GROUP));
+        let strikes = landing.strikes(masses(&self.breakage, &self.group), struck);
+        let (stop, _) = strikes.whole(&landing.shared());
         let weight = f64::from(1.0 + crate::physical_laws::gravity_mps2() * dt / speed);
         points(&(stop.impulses.iter().map(|moved| moved * weight)).collect::<Vec<_>>())
     }
 
-    /// The blow the production adapter ([`landings`], [`Landing::blow`]) reads from `transfers` on
+    /// The blow the production adapter ([`Landing::of`], [`Landing::blow`]) reads from `transfers` on
     /// the chunks `group` of the part, as a moving group at rest speed zero, against `against`.
     fn read_on(&self, transfers: &ContactTransfers, group: &[usize], against: Contactor) -> Blow {
         let ids: BTreeMap<Entity, usize> = group.iter().map(|&c| (collider(c), c)).collect();
-        let landings = landings(transfers, |body| (body == entity(GROUP)).then_some(0.0));
-        landings[&entity(GROUP)].blow(
+        let (blow, _) = landing_of(transfers, entity(GROUP)).blow(
             &self.structure,
             (group, Vec3::ZERO),
             transfers.dt(),
             |c| self.breakage.occupied_mass(c),
             |collider| ids[&collider],
-            |_| against,
-        )
+            |_| bare(against),
+        );
+        blow
     }
 
     /// [`Self::read_on`] of the whole part on the ground.
@@ -281,7 +310,7 @@ fn a_short_drop_lands_whole() {
 /// leave is solved again, and may crack whole. A mutant cracking by cost alone starts elsewhere;
 /// one ignoring the field cracks nothing.
 #[test]
-fn a_far_drop_cracks_only_where_the_force_runs() {
+fn a_far_drops_first_cracks_are_its_first_fields() {
     let part = released_part();
     let blow = part.landing(4.0 * part.threshold(Contactor::ground()));
     let energy = blow.energy;
@@ -447,43 +476,67 @@ fn member() -> (Breakage, Vec<usize>) {
     (Breakage::new(kind.clone(), 1), chunks)
 }
 
-/// A point under chunk `c` of a member at `at`, level, closing at `speed` m/s on the ground, the
-/// solver having moved `moved` N·s through it.
-fn under(c: usize, at: Vec3, speed: f32, moved: f32) -> ContactTransfer {
-    ContactTransfer {
-        reference: entity(GROUP),
-        reference_collider: collider(c),
-        other: entity(GROUND),
-        other_collider: entity(GROUND),
-        point: at,
-        normal: Vec3::NEG_Y,
-        impulse: Vec3::NEG_Y * moved,
-        effective_mass: 1.0,
-        gap: 0.0,
-        closing_speed: speed,
-        friction: 0.0,
-    }
-}
-
-/// The blow a member takes from `points`, against `against`.
-fn strike(
+/// The blow a member takes from `points` on `against`, met as `met`.
+fn strike_met(
     (breakage, chunks): &(Breakage, Vec<usize>),
     points: &[ContactTransfer],
     against: BodyAtStep,
+    met: Met,
 ) -> Blow {
-    let groups = (points.iter())
-        .map(|&point| (vec![point], Some([STILL, against])))
-        .collect();
-    let transfers = ContactTransfers::struck(groups, DT);
+    let transfers = reading_on(points, against, DT);
     let ids: BTreeMap<Entity, usize> = chunks.iter().map(|&c| (collider(c), c)).collect();
-    landings(&transfers, |body| (body == entity(GROUP)).then_some(0.0))[&entity(GROUP)].blow(
+    let (blow, _) = landing_of(&transfers, entity(GROUP)).blow(
         &breakage.live.structure,
         (chunks, Vec3::ZERO),
         DT,
         |c| breakage.occupied_mass(c),
         |collider| ids[&collider],
-        |_| Contactor::ground(),
-    )
+        |_| met,
+    );
+    blow
+}
+
+/// [`strike_met`] on the ground.
+fn strike(
+    member: &(Breakage, Vec<usize>),
+    points: &[ContactTransfer],
+    against: BodyAtStep,
+) -> Blow {
+    strike_met(member, points, against, bare(Contactor::ground()))
+}
+
+/// Chunks `group` as one rigid body, summed here apart from the law's own: kg, centre of mass (m)
+/// and its inertia about the level axis across `along` (kg m²).
+fn rigid(breakage: &Breakage, group: &[usize], along: DVec3) -> (f64, DVec3, f64) {
+    let about = along.cross(DVec3::Y).normalize();
+    let (mut kg, mut moment) = (0.0, DVec3::ZERO);
+    for &c in group {
+        let m = f64::from(breakage.occupied_mass(c).mass);
+        kg += m;
+        moment += centre(breakage, c).as_dvec3() * m;
+    }
+    let middle = moment / kg;
+    let inertia = (group.iter())
+        .map(|&c| {
+            let matter = breakage.occupied_mass(c);
+            let own = matter.angular_inertia_tensor().to_mat3().as_dmat3();
+            let arm = (centre(breakage, c).as_dvec3() - middle).cross(about);
+            about.dot(own * about) + f64::from(matter.mass) * arm.length_squared()
+        })
+        .sum();
+    (kg, middle, inertia)
+}
+
+/// The energy (J) a plastic stop of [`rigid`] takes at `at` under `speed` m/s: `½ v² / (1/M + x²/I)`
+/// (DERIVED).
+fn stop_energy(
+    (kg, middle, inertia): (f64, DVec3, f64),
+    at: DVec3,
+    along: DVec3,
+    speed: f64,
+) -> f64 {
+    let x = (at - middle).dot(along);
+    0.5 * speed * speed / (1.0 / kg + x * x / inertia)
 }
 
 /// Chunk `c`'s centre of mass, m.
@@ -528,7 +581,7 @@ fn a_flat_landing_strains_no_joint() {
         .collect();
     let whole: f32 = chunks.iter().map(|&c| mass(c)).sum();
     let energy = f64::from(0.5 * whole * speed * speed);
-    let blow = strike(&member, &flat, STILL);
+    let blow = strike(&member, &flat, BodyAtStep::STILL);
     assert!(
         blow.strain <= 1e-3 * energy,
         "a flat landing hands the joints {} J of {energy} J",
@@ -541,7 +594,7 @@ fn a_flat_landing_strains_no_joint() {
         speed,
         whole * speed,
     )];
-    let alone = strike(&member, &points, STILL).strain;
+    let alone = strike(&member, &points, BodyAtStep::STILL).strain;
     assert!(
         alone > 0.25 * energy,
         "a blow under the middle hands the joints {alone} J of {energy} J"
@@ -554,68 +607,222 @@ fn a_flat_landing_strains_no_joint() {
             ..point
         }));
     }
-    let over_ground = strike(&member, &points, STILL).strain;
+    let over_ground = strike(&member, &points, BodyAtStep::STILL).strain;
     assert!((over_ground - alone).abs() <= 1e-9 * alone);
     // The same ground as the block under the middle: due later than it, so still clear.
     for point in &mut points {
         (point.other, point.other_collider) = (entity(GROUND), entity(GROUND));
     }
-    let one_ground = strike(&member, &points, STILL).strain;
+    let one_ground = strike(&member, &points, BodyAtStep::STILL).strain;
     assert!((one_ground - alone).abs() <= 1e-9 * alone);
 }
 
 /// WHAT A RESTING END ANSWERS RIDES THE KNOCK: a member whose one end rests as the other lands at
 /// `v` presses with its weight alone, and its resting end pushes in proportion to its part of the
-/// stop. A mutant that leaves the resting point out of the stop presses there with its reaction
-/// over the step, some `M v / 6 Δt`, which no energy bounds; one that gives it no peak drops it.
-/// Fixture: the member's end lengths, struck at their centres, level at 3 m/s, the solver having
-/// moved the stop and half the weight at each.
+/// stop, however the solver shared that end's push among its points and whether the end is still or
+/// barely closing. A mutant that leaves the resting points out of the stop presses there with their
+/// reaction over the step, some `M v / 6 Δt`, which no energy bounds; one that gives them no peak
+/// drops it; one that reads a resting point alone presses with what its neighbour should have
+/// moved; one that takes any closing point for a strike presses with part of the reaction.
+/// Fixture: the member's end lengths, struck at their centres, level at 3 m/s, the resting one on
+/// two points 0.1 m apart, the solver having moved the stop and half the weight at each end.
 #[test]
 fn a_resting_ends_reaction_is_no_press() {
     let member = member();
     let (breakage, chunks) = &member;
     let speed = 3.0;
     let ends = [chunks[0], chunks[chunks.len() - 1]];
-    let whole = Mass::joined(
-        &(chunks.iter())
-            .map(|&c| {
-                let centroid = breakage.live.structure.chunks[c].centroid;
-                let matter = breakage.occupied_mass(c);
-                Mass::of(matter, centroid, Vec3::ZERO, Quat::IDENTITY)
-            })
-            .collect::<Vec<_>>(),
-    );
+    let span = (centre(breakage, ends[1]) - centre(breakage, ends[0])).as_dvec3();
+    let (long, along) = (span.length(), span.normalize());
+    let (kg, middle, inertia) = rigid(breakage, chunks, along);
     // DERIVED: it turns about the resting end at `v / (a + b)`, `a` and `b` the ends' levers about
     // its centre of mass, so `J_a + J_b = M v a / (a + b)` and `J_b b − J_a a = I v / (a + b)`.
     // The lengths differ, so that centre is off the ends' middle.
-    let span = (centre(breakage, ends[1]) - centre(breakage, ends[0])).as_dvec3();
-    let (long, along) = (span.length(), span.normalize());
-    let about = along.cross(DVec3::Y).normalize();
-    let a = (whole.centre - centre(breakage, ends[0]).as_dvec3()).dot(along);
+    let a = (middle - centre(breakage, ends[0]).as_dvec3()).dot(along);
     let turning = f64::from(speed) / long;
-    let slow = whole.kg * turning * a;
-    let turn = about.dot(whole.tensor * about) * turning;
+    let (slow, turn) = (kg * turning * a, inertia * turning);
     let stops = [(slow * (long - a) - turn) / long, (slow * a + turn) / long];
-    let weight = whole.kg * f64::from(crate::physical_laws::gravity_mps2());
-    let points = [0, 1].map(|k| {
-        let moved = stops[k] + weight * f64::from(DT) / 2.0;
-        let closing = [0.0, speed][k];
-        under(ends[k], centre(breakage, ends[k]), closing, moved as f32)
+    let weight = kg * f64::from(crate::physical_laws::gravity_mps2());
+    let across = along.cross(DVec3::Y).normalize().as_vec3() * 0.05;
+    for (closing, sharing) in [(0.0, [0.5, 0.5]), (1e-3, [0.5, 0.5]), (0.0, [0.9, 0.1])] {
+        let moved = stops.map(|stop| (stop + weight * f64::from(DT) / 2.0) as f32);
+        let points = [
+            under(
+                ends[0],
+                centre(breakage, ends[0]) + across,
+                closing,
+                moved[0] * sharing[0],
+            ),
+            under(
+                ends[0],
+                centre(breakage, ends[0]) - across,
+                closing,
+                moved[0] * sharing[1],
+            ),
+            under(ends[1], centre(breakage, ends[1]), speed, moved[1]),
+        ];
+        let blow = strike(&member, &points, BodyAtStep::STILL);
+        let pressed: f64 = (blow.presses.iter())
+            .map(|touch| f64::from(touch.force.length()))
+            .sum();
+        assert!(
+            (pressed / weight - 1.0).abs() <= 0.02,
+            "{closing} m/s, {sharing:?}: it presses with {pressed} N, and weighs {weight} N"
+        );
+        let [resting, falling] = [0, 1].map(|k| f64::from(blow.knocks[k].force.length()));
+        let part = stops[0] / stops[1];
+        assert!(
+            (resting / falling / part - 1.0).abs() <= 0.02,
+            "{closing} m/s, {sharing:?}: the resting end takes {resting} N of the falling one's \
+             {falling} N, not {part} of it"
+        );
+    }
+}
+
+/// A STEP THAT ENDS INSIDE THE STOP BRINGS WHAT IT REACHED: a member struck under its middle length
+/// alone, the solver having moved half its stop, brings `s (2 − s)` of the stop's energy at `s` of
+/// its impulse (DERIVED) and presses with nothing. A mutant that credits the whole stop charges the
+/// next step's again.
+#[test]
+fn a_step_that_ends_inside_the_stop_brings_its_part() {
+    let member = member();
+    let (breakage, chunks) = &member;
+    let speed = 3.0;
+    let middle = chunks[chunks.len() / 2];
+    let at = centre(breakage, middle);
+    let span = centre(breakage, chunks[chunks.len() - 1]) - centre(breakage, chunks[0]);
+    let along = span.as_dvec3().normalize();
+    let taken = stop_energy(
+        rigid(breakage, chunks, along),
+        at.as_dvec3(),
+        along,
+        f64::from(speed),
+    );
+    let impulse = (2.0 * taken / f64::from(speed)) as f32;
+    let [whole, half] = [1.0, 0.5].map(|part| {
+        strike(
+            &member,
+            &[under(middle, at, speed, impulse * part)],
+            BodyAtStep::STILL,
+        )
     });
-    let blow = strike(&member, &points, STILL);
-    let pressed: f64 = (blow.presses.iter())
-        .map(|touch| f64::from(touch.force.length()))
-        .sum();
+    assert!((half.strain - 0.75 * whole.strain).abs() <= 1e-2 * whole.strain);
+    assert!((half.energy - 0.75 * whole.energy).abs() <= 1e-2 * whole.energy);
+    let pressed = half.presses[0].force.length() * DT;
+    assert!(pressed <= 1e-2 * impulse, "it presses with {pressed} N s");
+}
+
+/// A FRAGMENT STORES WHAT ITS OWN STOP HANDS IT: cut beside the length it was struck under, a
+/// member's struck side is handed that side's stop less the struck length's own, and the side
+/// nothing touches is handed none. The cracks after a landing's first pass rely on it: a mutant
+/// that shares the whole's strain by mass hands this side several times that. Then a landing
+/// fast enough to cut it goes on past its first pass and spends no more than its joints stored and
+/// its contact left them.
+#[test]
+fn a_fragment_stores_what_its_own_stop_hands_it() {
+    let member = member();
+    let (breakage, chunks) = &member;
+    let speed = 3.0;
+    let k = chunks.len() / 2;
+    let at = centre(breakage, chunks[k]);
+    let span = centre(breakage, chunks[chunks.len() - 1]) - centre(breakage, chunks[0]);
+    let along = span.as_dvec3().normalize();
+    let mass: f32 = chunks.iter().map(|&c| breakage.occupied_mass(c).mass).sum();
+    let hit = |speed: f32| {
+        let point = under(chunks[k], at, speed, mass * speed);
+        strike_met(&member, &[point], BodyAtStep::STILL, bare(Contactor::RIGID))
+    };
+    let blow = hit(speed);
+    let sides = [&chunks[..k], &chunks[k..]].map(|side| ChunkGroup::new(side.to_vec()));
+    let (handed, _) = blow.pieces.handed(&sides);
+    let taken = |group: &[usize]| {
+        let body = rigid(breakage, group, along);
+        stop_energy(body, at.as_dvec3(), along, f64::from(speed))
+    };
+    let expected = taken(&chunks[k..]) - taken(&chunks[k..=k]);
+    assert_eq!(handed[0], 0.0, "nothing touches it");
     assert!(
-        (pressed / weight - 1.0).abs() <= 0.02,
-        "it presses with {pressed} N, and weighs {weight} N"
+        (handed[1] - expected).abs() <= 1e-2 * expected,
+        "handed {} J, its own stop {expected} J",
+        handed[1]
     );
-    let [resting, falling] = [0, 1].map(|k| f64::from(blow.knocks[k].force.length()));
-    let part = stops[0] / stops[1];
+    assert!(handed[1] < blow.strain, "a cut only frees it");
+    let blow = hit(5.0 * speed); // Fixture: fast enough to cut it.
+    let structure = &breakage.live.structure;
+    let mut state = breakage.live.state.clone();
+    state.retain_group(&ChunkGroup::new(chunks.clone()));
+    for (j, joint) in structure.joints.iter().enumerate() {
+        let inside = |c: usize| chunks.contains(&c);
+        // Released: only its own seams hold.
+        state.separated[j] |= !(inside(joint.a) && matches!(joint.b, Side::Chunk(b) if inside(b)));
+    }
+    let result = crumble(
+        structure,
+        &state,
+        &breakage.kind.equilibrium.designs,
+        &ChunkGroup::new(chunks.clone()),
+        &blow,
+    );
     assert!(
-        (resting / falling / part - 1.0).abs() <= 0.02,
-        "the resting end takes {resting} N of the falling one's {falling} N, not {part} of it"
+        result.passes > 1 && result.fragments.len() > 1,
+        "{result:?}"
     );
+    assert!(f64::from(result.spent) <= f64::from(blow.energy) + blow.kept * blow.strain);
+}
+
+/// A STOP THAT ENDS BELOW ITS CHUNKS' OWN STARTS AGAIN FROM THEIRS: what a landing hands the joints
+/// is never less than nothing, and its assertion relies on it. A mutant that keeps the first stop
+/// stops the server where a squeeze leaves none. Fixture: a member on its two ends, its first stop
+/// found nothing.
+#[test]
+fn a_stop_below_its_chunks_own_starts_from_theirs() {
+    let (breakage, chunks) = member();
+    let speed = 3.0;
+    let last = chunks.len() - 1;
+    let points = [0, last].map(|k| under(chunks[k], centre(&breakage, chunks[k]), speed, 1.0));
+    let landing = landing_of(&reading(points.to_vec(), DT), entity(GROUP));
+    let strikes = landing.strikes(masses(&breakage, &chunks), &[0, last]);
+    let (whole, apart) = strikes.whole(&landing.shared());
+    let nothing = Stop {
+        impulses: vec![0.0; 2],
+        shares: vec![0.0; 2],
+        ..Stop::default()
+    };
+    let all = [(0..chunks.len()).collect::<Vec<_>>()];
+    let again = strikes.bettered(&all, nothing, &apart);
+    assert!(apart.energy > 0.0 && again.energy >= apart.energy);
+    assert!((again.energy - whole.energy).abs() <= 1e-3 * whole.energy);
+}
+
+/// WHAT THE JOINTS STORE, THE GROUND DID NOT TAKE: struck through soft ground, a member's cracks may
+/// absorb what its joints store beside its contact's share of the stop, and never more than the
+/// stop took. Two moving groups that both have joints share the one stop's strain as they share its
+/// energy. A mutant that charges the ground's share on the strain leaves a board that passes its
+/// strength whole; one that gives each group the whole strain spends it twice.
+#[test]
+fn the_ground_takes_no_part_of_what_the_joints_store() {
+    let member = member();
+    let (breakage, chunks) = &member;
+    let speed = 3.0;
+    let middle = chunks[chunks.len() / 2];
+    let mass: f32 = chunks.iter().map(|&c| breakage.occupied_mass(c).mass).sum();
+    let point = under(middle, centre(breakage, middle), speed, mass * speed);
+    let hit = |jointed: bool| {
+        let face = Contactor::ground();
+        strike_met(&member, &[point], BodyAtStep::STILL, Met { face, jointed })
+    };
+    let share = f64::from(share(
+        Contactor::chunk(&breakage.live.structure, middle),
+        Contactor::ground(),
+    ));
+    let (alone, paired) = (hit(false), hit(true));
+    let stop = f64::from(alone.energy) / share;
+    assert!((alone.kept - (1.0 - share)).abs() <= 1e-6);
+    let most = f64::from(alone.energy) + alone.kept * alone.strain;
+    assert!(most > alone.strain && most <= stop * (1.0 + 1e-6));
+    assert_eq!(paired.kept, 0.0);
+    assert!((paired.strain - share * alone.strain).abs() <= 1e-6 * alone.strain);
+    assert_eq!(paired.energy, alone.energy);
 }
 
 /// LENGTHS THAT STRIKE ONE LIGHT BODY SHARE ITS ONE STOP: a member falling across a body far
@@ -635,7 +842,7 @@ fn struck_lengths_share_the_body_they_strike() {
         position: (centre(ends[0]) + centre(ends[1])) / 2.0,
         inverse_mass: Vec3::splat(1.0 / light),
         inverse_inertia: Mat3::from_diagonal(Vec3::splat(1.0 / light)),
-        ..STILL
+        ..BodyAtStep::STILL
     };
     let points = ends.map(|c| under(c, centre(c), speed, light * speed / 2.0));
     let blow = strike(&member, &points, body);
@@ -680,7 +887,7 @@ fn two_groups_colliding_spend_one_collisions_energy() {
             com: matter.center_of_mass,
             inverse_mass: Vec3::splat(1.0 / matter.mass),
             inverse_inertia: matter.angular_inertia_tensor().inverse().to_mat3(),
-            ..STILL
+            ..BodyAtStep::STILL
         }
     };
     let (at_c, at_d) = (body(c, Vec3::ZERO), body(d, Vec3::X));
@@ -703,26 +910,24 @@ fn two_groups_colliding_spend_one_collisions_energy() {
         vec![
             (
                 vec![side(a, collider(c), b, collider(d), Vec3::X)],
-                Some([at_c, at_d]),
+                [at_c, at_d],
             ),
             (
                 vec![side(b, collider(d), a, collider(c), Vec3::NEG_X)],
-                Some([at_d, at_c]),
+                [at_d, at_c],
             ),
         ],
         DT,
     );
-    let landings = landings(&transfers, |body| (body == a || body == b).then_some(0.0));
-    assert_eq!(landings.len(), 2, "each side lands");
     let spent = |body: Entity, own: usize, theirs: usize| {
         let against = Contactor::chunk(&part.structure, theirs);
-        let blow = landings[&body].blow(
+        let (blow, _) = landing_of(&transfers, body).blow(
             &part.structure,
             (&[own], part.structure.chunks[own].centroid),
             DT,
             |c| part.breakage.occupied_mass(c),
             |_| own,
-            |_| against,
+            |_| bare(against),
         );
         (
             blow.energy,
@@ -894,8 +1099,10 @@ fn the_cracks_absorb_at_most_the_energy_the_landing_dissipated() {
     assert!(total > 0.0, "the field cracks bonds");
     for share in [0.0, 0.25, 0.5, 1.0, 2.0] {
         let energy = total * share;
+        // The strain's own part of the energy is `the_ground_takes_no_part_of_what_the_joints_store`.
         let result = part.crumble(&Blow {
             energy,
+            kept: 0.0,
             ..blow.clone()
         });
         assert!(

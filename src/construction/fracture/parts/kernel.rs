@@ -414,8 +414,9 @@ impl Kernel {
     }
 
     /// The strain energy (J) of its field under `loads` (as [`Self::hold`] takes them), every face
-    /// closed and sticking: the least any settling of its faces leaves, since a face that opens or
-    /// slips only softens the set (DERIVED, the same forces on fewer constraints).
+    /// closed and sticking. A set that stays in one piece as its faces open or slip stores more
+    /// (DERIVED, the same forces on fewer constraints); one that a face cuts in two stores less,
+    /// each side easing off by its own motion.
     pub(super) fn strain(&self, loads: &[Wrench]) -> f64 {
         let field = self.field(loads);
         (self.edges.iter())
