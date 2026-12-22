@@ -5,7 +5,9 @@
 # SOURCE_CHECKOUT defaults to the main worktree (first entry of `git worktree list`).
 #
 # Two steps:
-#   1. `cp -c -R SOURCE/target ./target` — an APFS clone: seconds, no disk cost (macOS only).
+#   1. `cp -c -R SOURCE/target ./target` — an APFS clone: seconds, no disk cost (macOS only). What
+#      the clone holds that is not cargo's goes: SOURCE's target/ may keep it (main's is the
+#      orchestrator's), a bay's may not (scripts/bays/lib.sh, invariant 5).
 #   2. Every tracked file whose content is byte-identical to SOURCE's copy takes SOURCE's
 #      mtime. Cargo judges a path package (our crate and the `vendor/` [patch] crates) fresh
 #      by comparing its source mtimes against the dep-info in target/; a checkout stamps every
@@ -46,6 +48,7 @@ if [[ -e "$dest/target" ]]; then
 fi
 
 cp -c -R "$src/target" "$dest/target"
+python3 "$(dirname "$0")/../bays/cap_target.py" --foreign "$dest" --delete
 
 # A worktree is checked out without the LFS smudge, so every LFS asset is a pointer file until
 # the content is written from the shared object store (offline; `git lfs pull` only if an object

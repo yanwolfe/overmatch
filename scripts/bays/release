@@ -5,12 +5,14 @@
 #
 # Usage: scripts/bays/release [--force] <bay>        <bay>: bay-2, 2, or the bay's path
 #
-# Refuses (exit 1) while the bay holds uncommitted changes or untracked files. `--force` is the
-# orchestrator's alone, after it has looked: it first commits that work to
+# Refuses (exit 1) while the bay holds uncommitted changes or untracked files, or while its target/
+# holds what is not cargo's (lib.sh's invariant 5). `--force` is the orchestrator's alone, after it
+# has looked: it first commits that work to
 # a unique `refs/bays/salvage/bay-N-<time>-<id>` (git's own hooks skipped). Its parent saves the
 # index separately from the working copy. Embedded repositories and submodules cannot be saved
-# by a superproject commit, so --force refuses them. Only then is the bay cleared. Releasing a
-# free, clean bay only caps the two target/ folders. The pool's invariants and mechanics: lib.sh.
+# by a superproject commit, so --force refuses them. Only then is the bay cleared, and what target/
+# holds that is not cargo's is deleted, each entry named. Releasing a free, clean bay only caps the
+# two target/ folders. The pool's invariants and mechanics: lib.sh.
 set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -49,14 +51,19 @@ holder=$(lease_holder)
   die "$name changed hands ($capped_holder, then $holder) while its target/ was capped; nothing released"
 
 dirt=$(bay_dirt "$bay")
-if [[ -n $dirt ]]; then
-  if ((!force)); then
+if ((!force)); then
+  refused=0
+  if [[ -n $dirt ]]; then
     {
       echo "release: $name ($holder) holds uncommitted work; commit it on its lane branch first:"
       printf '%s\n' "$dirt" | sed 's/^/  /'
     } >&2
-    exit 1
+    refused=1
   fi
+  bay_gate "$bay" || refused=1
+  ((!refused)) || exit 1
+fi
+if [[ -n $dirt ]]; then
   # A private index leaves the lane's staging intact if snapshotting fails. The two trees can
   # differ for a partially staged file; both must be reachable before reset touches either copy.
   salvage=$(mktemp -d "$admin/bay-salvage.XXXXXX")
@@ -79,6 +86,10 @@ if [[ -n $dirt ]]; then
   git -C "$bay" reset -q --hard HEAD >&2
   git -C "$bay" clean -q -ffd -e /target >&2
   echo "release: $name's uncommitted work is saved at $ref" >&2
+fi
+if ((force)); then
+  python3 "$bays_here/cap_target.py" --foreign "$bay" --delete ||
+    die "$name is not released: its target/ still holds what is not cargo's (cause above)"
 fi
 
 rm -rf "${bay:?}/${BAYS_SCRATCH:?}"

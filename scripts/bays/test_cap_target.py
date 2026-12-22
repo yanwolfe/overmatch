@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -15,22 +16,31 @@ import cap_target
 from cap_target import CacheLayoutError, OBJECT_AGE_S, SweepFailed, accounted_bytes, arm, main, prune, reap_objects, sweep
 
 
-# A cargo that records its arguments, and fails with $CARGO_FAILS on stderr when that is set; a
-# pgrep that exits $PGREP_EXIT (default 1, no compile), or ends by a signal when that is `signal`.
+# A cargo that records its arguments, and the access time of the file $CARGO_STAT names inside the
+# checkout it is given last when that is set, and fails with $CARGO_FAILS on stderr when that is
+# set; a pgrep that exits $PGREP_EXIT (default 1, no compile), or ends by a signal when that is
+# `signal`; a rustc that knows two target triples, and fails with $RUSTC_FAILS when that is set.
 FAKE_CARGO = """#!/bin/sh
 printf '%s\\n' "$*" >>"$CARGO_CALLS"
+for checkout; do :; done
+[ -z "$CARGO_STAT" ] || stat -f %a "$checkout/$CARGO_STAT" >>"$CARGO_CALLS.atimes"
 [ -z "$CARGO_FAILS" ] || { echo "$CARGO_FAILS" >&2; exit 7; }
 """
 FAKE_PGREP = """#!/bin/sh
 [ "$PGREP_EXIT" = signal ] && kill -TERM $$
 exit "${PGREP_EXIT:-1}"
 """
+FAKE_RUSTC = """#!/bin/sh
+[ -z "$RUSTC_FAILS" ] || { echo "$RUSTC_FAILS" >&2; exit 1; }
+[ "$*" = "--print target-list" ] || exit 2
+printf 'aarch64-apple-darwin\\nx86_64-unknown-linux-gnu\\n'
+"""
 MB = 10**6
 
 
 class Fakes(unittest.TestCase):
-    """A scratch folder, resolved as cap_target resolves its arguments, with the fake cargo and pgrep
-    first on PATH."""
+    """A scratch folder, resolved as cap_target resolves its arguments, with the fake cargo, pgrep and
+    rustc first on PATH."""
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -39,7 +49,7 @@ class Fakes(unittest.TestCase):
         self.calls = self.root / "calls"
         fakes = self.root / "bin"
         fakes.mkdir()
-        for name, text in (("cargo", FAKE_CARGO), ("pgrep", FAKE_PGREP)):
+        for name, text in (("cargo", FAKE_CARGO), ("pgrep", FAKE_PGREP), ("rustc", FAKE_RUSTC)):
             (fakes / name).write_text(text)
             (fakes / name).chmod(0o755)
         env = patch.dict(os.environ, {"PATH": f"{fakes}:{os.environ['PATH']}", "CARGO_CALLS": str(self.calls)})
@@ -77,7 +87,7 @@ class PruneTests(Fakes):
         os.utime(old, (2000, 2000))
         os.utime(newest, (1000, 1000))
 
-        kept = prune(self.target, 10**9)
+        kept = prune(self.target, 10**9, frozenset())
 
         self.assertEqual(kept.variants, 1)
         self.assertTrue(newest.is_dir())
@@ -93,7 +103,7 @@ class PruneTests(Fakes):
         dependency = self.target / "debug/deps/libdep.rlib"
         dependency.parent.mkdir()
         dependency.write_text("warm")
-        prune(self.target, 10**9)
+        prune(self.target, 10**9, frozenset())
         self.assertTrue(all(path.is_dir() for path in sessions))
         self.assertEqual(dependency.read_text(), "warm")
 
@@ -102,16 +112,27 @@ class PruneTests(Fakes):
         recent, lock = self.session(crate="debug/incremental/game-def", stamp="10")
         # Derive the cap from a fixture that the current accounting says fits.
         budget = accounted_bytes(recent.parent)
-        kept = prune(self.target, budget)
+        kept = prune(self.target, budget, frozenset())
         self.assertFalse(old.parent.exists())
         self.assertTrue(recent.exists())
         self.assertTrue(lock.exists())
         self.assertEqual(kept.variants, 1)
         self.assertLessEqual(kept.charged_bytes, budget)
 
+    def test_a_bays_rarer_sessions_go_before_any_hot_one_however_recent(self):
+        # The next lane's gates read the hot set first, so a bay's cap keeps its sessions over a
+        # rarer profile's built later in the same window. Mutants: the order without the profile
+        # class; a target triple's `debug/` taken for the host's.
+        hot, _ = self.session(crate="edit/incremental/game-abc", stamp="z")
+        rarer = [self.session(crate=crate, stamp="10")[0] for crate in (
+            "perf/incremental/game-abc", "x86_64-unknown-linux-gnu/debug/incremental/game-abc")]
+        kept = prune(self.target, accounted_bytes(hot.parent), cap_target.HOT_PROFILES)
+        self.assertEqual((kept.variants, hot.exists()), (1, True))
+        self.assertFalse(any(path.parent.exists() for path in rarer))
+
     def test_oversized_single_variant_is_evicted_without_removing_target(self):
         path, _ = self.session()
-        kept = prune(self.target, 1)
+        kept = prune(self.target, 1, frozenset())
         self.assertEqual(kept.variants, 0)
         self.assertEqual(kept.charged_bytes, 0)
         self.assertFalse(path.parent.exists())
@@ -121,7 +142,7 @@ class PruneTests(Fakes):
         path, _ = self.session(suffix="working")
         empty = self.target / "edit/incremental/other-def"
         empty.mkdir(parents=True)
-        prune(self.target, 10**9)
+        prune(self.target, 10**9, frozenset())
         self.assertFalse(path.parent.exists())
         self.assertFalse(empty.exists())
 
@@ -136,14 +157,14 @@ class PruneTests(Fakes):
         suspect.parent.mkdir()
         suspect.symlink_to(foreign, target_is_directory=True)
         with self.assertRaises(CacheLayoutError):
-            prune(self.target, 1)
+            prune(self.target, 1, frozenset())
         self.assertTrue(old.is_dir())
         self.assertEqual(marker.read_text(), "outside target")
         suspect.unlink()
         unexpected = old.parent / "unexpected"
         unexpected.touch()
         with self.assertRaises(CacheLayoutError):
-            prune(self.target, 1)
+            prune(self.target, 1, frozenset())
         self.assertTrue(old.is_dir())
 
     def test_links_outside_an_incremental_cache_are_passed_over_not_refused(self):
@@ -157,7 +178,7 @@ class PruneTests(Fakes):
         foreign = self.root / "foreign"
         (foreign / "incremental/game-abc/s-0y-000001-abc").mkdir(parents=True)
         (self.target / "linked").symlink_to(foreign, target_is_directory=True)
-        prune(self.target, 10**9)
+        prune(self.target, 10**9, frozenset())
         self.assertEqual((old.exists(), newest.is_dir()), (False, True))
         self.assertTrue((self.target / "debug/game.dSYM").is_dir())
         self.assertTrue((foreign / "incremental/game-abc/s-0y-000001-abc").is_dir())
@@ -166,7 +187,7 @@ class PruneTests(Fakes):
         path, _ = self.session(suffix="working")
         (path / "link").symlink_to(self.root / "absent")
         with self.assertRaises(CacheLayoutError):
-            prune(self.target, 1)
+            prune(self.target, 1, frozenset())
         self.assertTrue(path.is_dir())
 
     def test_missing_target_is_a_legitimate_cold_bay(self):
@@ -302,17 +323,117 @@ class SweepTests(Fakes):
         for relative, length in (evictable | unevictable).items():
             self.sized(relative, length)
         total = sum(evictable.values())
-        self.assertEqual(sweep(self.checkout, total), (total, total))
+        self.assertEqual(sweep(self.checkout, total, frozenset()), (total, total))
         self.assertEqual(self.calls_made(), [], "artifacts within the cap must not start a sweep")
-        sweep(self.checkout, 4 * MB)
+        sweep(self.checkout, 4 * MB, frozenset())
         limit = (4 * MB + sum(unevictable.values())) // MB
         self.assertEqual(self.calls_made(), [f"sweep --maxsize {limit}MB {self.checkout}"])
+
+    def test_a_bays_rarer_units_reach_cargo_sweep_older_than_every_hot_unit(self):
+        # cargo-sweep evicts first the unit whose newest fingerprint access is oldest, and starts
+        # that search 100 years back. So it must see every rarer folder's unit older than every hot
+        # one, the rarer in their own order and within those 100 years, or a rarer profile a lane
+        # built last outlives the hot set. Mutants: no demotion; the hot folders demoted; a triple's
+        # `debug/` kept as the host's; a demotion past 100 years.
+        now = time.time()
+        ages = {"debug/.fingerprint/dep-1/lib-dep": 300, "edit/.fingerprint/dep-2/lib-dep": 200,
+                "perf/.fingerprint/dep-3/lib-dep": 30, "release/.fingerprint/dep-4/lib-dep": 20,
+                "x86_64-unknown-linux-gnu/debug/.fingerprint/dep-5/lib-dep": 10}
+        for relative, age in ages.items():
+            self.sized(relative, MB)
+            os.utime(self.checkout / "target" / relative, (now - age, now - age))
+        seen = {}
+
+        def sweep_reads(args, **_):
+            seen.update({relative: (self.checkout / "target" / relative).stat().st_atime for relative in ages})
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch("cap_target.subprocess.run", side_effect=sweep_reads):
+            sweep(self.checkout, MB, cap_target.HOT_PROFILES)
+        hot, rarer = [seen[r] for r in list(ages)[:2]], [seen[r] for r in list(ages)[2:]]
+        self.assertLess(max(rarer), min(hot))
+        self.assertEqual(rarer, sorted(rarer))
+        self.assertLess(now - min(rarer), 100 * 365.25 * 86400)
 
     def test_a_failed_sweep_refuses_in_its_own_words_and_names_the_install(self):
         self.sized("debug/.fingerprint/dep-1/lib-dep", 2 * MB)
         with patch.dict(os.environ, {"CARGO_FAILS": "error: no such command: `sweep`"}):
             with self.assertRaisesRegex(SweepFailed, "no such command.*install it: cargo install cargo-sweep"):
-                sweep(self.checkout, MB)
+                sweep(self.checkout, MB, frozenset())
+
+
+class GateTests(Fakes):
+    """`--foreign`, which lib.sh's bay_gate runs before serial-cargo starts cargo in a bay and before
+    release frees one, and which release --force and a warm clone run with `--delete`."""
+
+    def setUp(self):
+        super().setUp()
+        self.checkout = self.root / "checkout"
+        self.target = self.checkout / "target"
+        self.target.mkdir(parents=True)
+        (self.checkout / "Cargo.toml").write_text(
+            '[package]\nname = "fixture"\n\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package."*"]\n'
+            'opt-level = 3\n\n[profile.edit]\ninherits = "dev"\n\n[profile.perf]\ninherits = "release"\n')
+
+    def made(self, *relatives):
+        for relative in relatives:
+            path = self.target / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if relative.endswith("/"):
+                path.mkdir(exist_ok=True)
+            else:
+                path.write_text("fixture")
+
+    def gate(self, *extra):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch("sys.stdout", stdout), redirect_stderr(stderr):
+            status = main(["--foreign", str(self.checkout), *extra])
+        return status, stdout.getvalue().splitlines(), stderr.getvalue()
+
+    def test_cargos_own_entries_pass_and_every_other_entry_is_named(self):
+        # Invariant: the gate never refuses what cargo 1.98 writes at target/'s top level, or every
+        # build in a bay would stop; everything else is named, or a lane's files would reach the cap.
+        # Mutants: a name dropped from CARGO_TOP; dev's folder taken as `dev`; a declared profile
+        # unread; any folder holding a profile, or a link named like one, passed as cargo's.
+        self.made(*cap_target.CARGO_TOP, "debug/deps/", "release/deps/", "edit/.fingerprint/",
+                  "x86_64-unknown-linux-gnu/release/")
+        self.made("capture/sky/p1.png", "track-scorecard.json", "release-blow/.fingerprint/",
+                  "old-lane/.rustc_info.json", "old-lane/release/deps/", "profiling/", "aarch64-apple-darwin",
+                  "dev/")
+        (self.target / "perf").symlink_to("edit", target_is_directory=True)
+        self.assertEqual(self.gate(), (0, ["aarch64-apple-darwin", "capture/", "dev/", "old-lane/", "perf",
+                                           "profiling/", "release-blow/", "track-scorecard.json"], ""))
+
+    def test_delete_takes_only_what_is_not_cargos_and_never_goes_through_a_link(self):
+        # Invariant: release --force and a warm clone delete exactly what the gate names, and a link
+        # as a link: what it points at may be another checkout's. Mutants: a cargo entry deleted;
+        # rmtree through a link; a deletion left unnamed.
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("another checkout's")
+        self.made("debug/deps/libdep.rlib", "capture/frame.png", "notes.txt")
+        (self.target / "linked").symlink_to(outside, target_is_directory=True)
+        status, printed, said = self.gate("--delete")
+        self.assertEqual((status, printed), (0, []))
+        self.assertEqual(sorted(entry.name for entry in self.target.iterdir()), ["debug"])
+        self.assertEqual((outside / "keep").read_text(), "another checkout's")
+        for name in ("capture/", "linked", "notes.txt"):
+            self.assertIn(f"{self.target}/{name}, which is not cargo's", said)
+
+    def test_what_it_cannot_tell_refuses_naming_the_cause(self):
+        # Invariant: a gate that cannot read the profiles or the triples fails, so its callers refuse;
+        # it never passes a target/ it did not judge. Mutant: an unreadable manifest or a failed
+        # rustc standing in for "nothing foreign".
+        self.made("capture/frame.png")
+        with patch.dict(os.environ, {"RUSTC_FAILS": "error: toolchain not installed"}):
+            status, printed, said = self.gate()
+        self.assertEqual((status, printed), (1, []))
+        self.assertIn("toolchain not installed", said)
+        (self.checkout / "Cargo.toml").write_text("[profile.edit\n")
+        status, printed, said = self.gate()
+        self.assertEqual((status, printed), (1, []))
+        self.assertIn("checkout/target:", said)
+        self.assertTrue((self.target / "capture/frame.png").exists())
 
 
 class MainTests(Fakes):
@@ -396,6 +517,23 @@ class MainTests(Fakes):
                 with redirect_stderr(stderr):
                     self.assertEqual(self.capped(*relative), 0, "main's failure never holds the bay")
                 self.assertIn("install it: cargo install cargo-sweep; its target/ is not capped", stderr.getvalue())
+
+    def test_only_a_bay_evicts_its_rarer_profiles_first(self):
+        # The main checkout keeps the plain order: what its builds read last is what it needs.
+        # Mutant: main capped with HOT_PROFILES, which demotes its release/ units.
+        fingerprint = "target/release/.fingerprint/dep-1/lib-dep"
+        read = int(time.time()) - 100
+        for checkout in (self.bay, self.main):
+            path = checkout / fingerprint
+            path.parent.mkdir(parents=True)
+            with open(path, "wb") as file:
+                file.truncate(2 * 10**9)
+            os.utime(path, (read, read - 100))
+        with patch.object(cap_target, "DEPENDENCY_CAP_GB", 1), patch.dict(os.environ, {"CARGO_STAT": fingerprint}):
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(self.capped(), 0)
+        seen = Path(f"{self.calls}.atimes").read_text().split()
+        self.assertEqual(seen, [str(read - cap_target.DEMOTE_S), str(read)])
 
     def test_the_probe_is_the_queues_own(self):
         # Release must call a compile outside the queue exactly what scripts/serial-cargo waits out.
