@@ -1,0 +1,3 @@
+cell	n	kind	layout	surface	h	kg	joints	B_field	B_cracked	B_pieces	B_share3	B2_field	B2_cracked	B2_pieces	B2_share3	main_field	main_cracked	main_pieces	main_share3	E_field	E_cracked	E_pieces	E_share3	mainY_field	mainY_cracked	mainY_pieces	mainY_share3	EY_field	EY_cracked	EY_pieces	EY_share3	Ctick_field	Ctick_cracked	Ctick_pieces	Ctick_share3	C_first_field
+0.8	7	ip	edge	brick	1	1.446e+04	84	5.787	42	7	1	0.786	0	1	1	9.786e-13	0	1	1	9.786e-13	0	1	1	6.773e-13	0	1	1	6.773e-13	0	1	1	1.448	7	2	1	4.472
+0.8	7	ip	edge	brick	3	1.446e+04	84	10.57	42	7	1	1.908	14	3	1	1.772e-12	0	1	1	1.772e-12	0	1	1	1.248e-12	0	1	1	1.248e-12	0	1	1	2.221	7	2	1	12.57

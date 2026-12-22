@@ -1,0 +1,7 @@
+cell	n	kind	layout	surface	h	kg	joints	B_field	B_cracked	B_pieces	B_share3	B2_field	B2_cracked	B2_pieces	B2_share3	main_field	main_cracked	main_pieces	main_share3	E_field	E_cracked	E_pieces	E_share3	mainY_field	mainY_cracked	mainY_pieces	mainY_share3	EY_field	EY_cracked	EY_pieces	EY_share3	Ctick_field	Ctick_cracked	Ctick_pieces	Ctick_share3	C_first_field
+0.8	7	oop	corner	ground	0.1	1.446e+04	84	21.46	70	35	0	6.059	34	11	0.8776	7.171	1	1	1	7.171	1	1	1	2.865	1	1	1	2.865	1	1	1	1.173	12	4	0.9592	9.527
+0.8	7	oop	corner	ground	1	1.446e+04	84	84.26	84	49	0	12.06	58	23	0.5918	34.46	83	48	0	34.46	83	48	0	8.838	76	41	0.1224	8.838	76	41	0.1224	1.429	31	8	0.898	38.24
+0.8	7	oop	corner	ground	3	1.446e+04	84	182	84	49	0	21.07	72	37	0	78.42	84	49	0	78.42	84	49	0	14.52	84	49	0	14.52	84	49	0	3.189	28	9	0.9184	72.49
+0.8	7	ip	corner	ground	0.1	1.446e+04	84	2.153	50	18	0.7347	0.3695	0	1	1	1.312	2	1	1	1.312	2	1	1	0.3673	0	1	1	0.3673	0	1	1	1.002	2	1	1	1.937
+0.8	7	ip	corner	ground	1	1.446e+04	84	7.955	59	25	0.4286	0.4694	0	1	1	9.997	55	20	0.6122	12.33	50	15	0.6939	0.3673	0	1	1	0.3673	0	1	1	1.144	43	11	0.8367	7.713
+0.8	7	ip	corner	ground	3	1.446e+04	84	11.21	55	21	0.5714	0.4845	0	1	1	9.167	52	19	0.7143	78.92	63	28	0.4898	0.4331	0	1	1	0.4331	0	1	1	1.615	40	14	0.7755	14.9
