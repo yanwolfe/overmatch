@@ -1,0 +1,24 @@
+{
+  "what": "the 30-tank match with rubble: eight tanks each shuttle 22 m out and back through their own village house's long wall, 22 more on open ground, all at a held 15 km/h for 600 s; each house pose is e3-junction-shuttle's at house_0046, carried rigidly to a house on level, clear ground",
+  "clients": 2,
+  "bots": 28,
+  "server_script": "(server_drives: true, drive: Shuttle(reach_m: 22, hold_m_s: 4.17), aim: Sweep(radius_m: 800, rate_rad_s: 1.28), spawn_poses: [(at: (137.568, -301.732), rot: (0, 0.833028, 0, -0.553232)), (at: (-369.127, 157.810), rot: (0, 0.884318, 0, 0.466885)), (at: (-390.662, 288.518), rot: (0, 0.732055, 0, 0.681245)), (at: (76.441, -348.670), rot: (0, 0.521190, 0, -0.853441)), (at: (-300.702, 110.746), rot: (0, 0.911470, 0, 0.411366)), (at: (173.601, -495.791), rot: (0, 0.680426, 0, 0.732817)), (at: (-434.718, 152.200), rot: (0, 0.386085, 0, -0.922463)), (at: (-430.952, 198.962), rot: (0, 0.647329, 0, 0.762210)), (at: (-154, 290), rot: (0, 0, 0, 1)), (at: (-142, 290), rot: (0, 0, 0, 1)), (at: (-130, 290), rot: (0, 0, 0, 1)), (at: (-118, 290), rot: (0, 0, 0, 1)), (at: (-106, 290), rot: (0, 0, 0, 1)), (at: (-94, 290), rot: (0, 0, 0, 1)), (at: (-82, 290), rot: (0, 0, 0, 1)), (at: (-70, 290), rot: (0, 0, 0, 1)), (at: (-58, 290), rot: (0, 0, 0, 1)), (at: (-46, 290), rot: (0, 0, 0, 1)), (at: (-154, 250), rot: (0, 0, 0, 1)), (at: (-142, 250), rot: (0, 0, 0, 1)), (at: (-130, 250), rot: (0, 0, 0, 1)), (at: (-118, 250), rot: (0, 0, 0, 1)), (at: (-106, 250), rot: (0, 0, 0, 1)), (at: (-94, 250), rot: (0, 0, 0, 1)), (at: (-82, 250), rot: (0, 0, 0, 1)), (at: (-70, 250), rot: (0, 0, 0, 1)), (at: (-58, 250), rot: (0, 0, 0, 1)), (at: (-46, 250), rot: (0, 0, 0, 1)), (at: (-154, 210), rot: (0, 0, 0, 1)), (at: (-142, 210), rot: (0, 0, 0, 1))])",
+  "nudges_m": [[0, 0], [0.001, 0], [0, 0.001]],
+  "events": [
+    {
+      "at_s": 1000000.0,
+      "instances": [
+        "house_0021",
+        "house_0026",
+        "house_0029",
+        "house_0031",
+        "house_0035",
+        "house_0044",
+        "house_0046",
+        "house_0047"
+      ]
+    }
+  ],
+  "expect_falls": true,
+  "observe_s": 600
+}
