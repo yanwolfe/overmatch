@@ -15,6 +15,9 @@ import time
 import unittest
 
 SCRIPTS = Path(__file__).parent
+sys.path.insert(0, str(SCRIPTS))
+import build_guard  # noqa: E402
+
 MANIFEST = """
 [profile.edit]
 inherits = "dev"
@@ -25,6 +28,21 @@ inherits = "release"
 [profile.quick]
 inherits = "release"
 lto = false
+"""
+# The production guard, its swap reading replaced by the fixture's file; one that holds no number fails.
+GUARD = """#!{python}
+import errno, sys
+sys.path.insert(0, {scripts!r})
+import build_guard
+
+def swap_in_use():
+    text = open({swap!r}).read()
+    if not text.strip().isdigit():
+        raise OSError(errno.EIO, "swap unread")
+    return int(text) * 2**20
+
+build_guard.swap_in_use = swap_in_use
+sys.exit(build_guard.main())
 """
 
 
@@ -110,7 +128,6 @@ class SerialCargoFixture(unittest.TestCase):
         self.script = self.root / "serial-cargo"
         self.script.write_text(source)
         self.script.chmod(0o755)
-        shutil.copy(SCRIPTS / "build_guard.py", self.root)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.level = self.root / "level"
@@ -119,7 +136,16 @@ class SerialCargoFixture(unittest.TestCase):
         self.log = self.root / ".cache/overmatch/cargo-queue.tsv"
         self.set_cargo(f'touch "{self.marker}"')
         self.stand_in("pgrep", "exit 1")
-        self.set_sysctl(swap_mb=0)
+        self.swap = self.root / "swap"
+        self.set_swap(0)
+        guard = self.root / "build_guard.py"
+        guard.write_text(GUARD.format(python=sys.executable, scripts=str(SCRIPTS.resolve()), swap=str(self.swap)))
+        guard.chmod(0o755)
+        # Answers only the kernel's pressure query, so a read of any other key fails the build.
+        self.stand_in("sysctl", f'''[ "$*" = "-n kern.memorystatus_vm_pressure_level" ] || exit 2
+level=$(cat "{self.level}")
+echo >>"{self.reads}"
+echo "$level"''')
         self.env = {**os.environ, "HOME": str(self.root), "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
         for name in [n for n in self.env if n.startswith(("OVERMATCH_", "CARGO_PROFILE_"))]:
             del self.env[name]
@@ -132,23 +158,22 @@ class SerialCargoFixture(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(0o755)
 
-    def set_sysctl(self, swap_mb):
-        """Answers only the kernel's pressure and swap queries, so a read of any other key fails the build."""
-        self.stand_in("sysctl", f'''[ "$*" = "-n vm.swapusage" ] && {{ echo "total = 9.00M  used = {swap_mb}.00M  free = 1.00M"; exit; }}
-[ "$*" = "-n kern.memorystatus_vm_pressure_level" ] || exit 2
-level=$(cat "{self.level}")
-echo >>"{self.reads}"
-echo "$level"''')
-
     def set_cargo(self, body):
-        """A stand-in that names the fixture's manifest when asked for it, and otherwise runs `body`."""
-        self.stand_in("cargo", f'[ "$1" = locate-project ] && {{ echo "{self.root}/repo/Cargo.toml"; exit; }}\n{body}')
+        """A stand-in that names the manifest it is given, else the fixture's, when asked for it, and
+        otherwise runs `body`."""
+        self.stand_in("cargo", f'[ "$1" = locate-project ] && {{ echo "${{6:-{self.root}/repo/Cargo.toml}}"; exit; }}\n{body}')
+
+    def replace(self, path, text):
+        """Replaces a file whole, so a concurrent read never sees it half written."""
+        staged = self.root / "staged"
+        staged.write_text(f"{text}\n")
+        os.replace(staged, path)
 
     def set_level(self, level):
-        """Replaces the level file whole, so a concurrent read never sees it half written."""
-        staged = self.root / "level.staged"
-        staged.write_text(f"{level}\n")
-        os.replace(staged, self.level)
+        self.replace(self.level, level)
+
+    def set_swap(self, mib):
+        self.replace(self.swap, mib)
 
     def read_count(self):
         return len(self.reads.read_text().splitlines()) if self.reads.exists() else 0
@@ -160,6 +185,12 @@ echo "$level"''')
         )
         self.addCleanup(self.stop, build)
         return build
+
+    def finish(self, *args, **env):
+        """The status and stderr of one build run to its end."""
+        build = self.start(*args, **env)
+        _, stderr = build.communicate(timeout=30)
+        return build.returncode, stderr
 
     def stop(self, build):
         """Kills the whole session: the lock holder is a child of lockf, which a plain kill leaves running.
@@ -206,7 +237,7 @@ class SerialCargoPressureTests(SerialCargoFixture):
                 for path in (self.marker, self.log, self.reads):
                     path.unlink(missing_ok=True)
                 self.set_level(level)
-                build = self.start()
+                build = self.start()  # not `finish`: a wait shows as this timeout
                 _, stderr = build.communicate(timeout=self.patience_s)
                 self.assertEqual(build.returncode, 0, stderr)
                 self.assertTrue(self.marker.is_file())
@@ -221,9 +252,8 @@ class SerialCargoPressureTests(SerialCargoFixture):
         for case, body in {"read fails": "exit 1", "unknown level": "echo 3"}.items():
             with self.subTest(case):
                 self.stand_in("sysctl", body)
-                build = self.start()
-                _, stderr = build.communicate(timeout=self.patience_s)
-                self.assertEqual(build.returncode, 71, stderr)
+                status, stderr = self.finish()
+                self.assertEqual(status, 71, stderr)
                 self.assertIn("`sysctl -n kern.memorystatus_vm_pressure_level`", stderr)
                 self.assertFalse(self.marker.exists())
                 self.assertFalse(self.log.exists())
@@ -235,6 +265,8 @@ class SerialCargoMemoryTests(SerialCargoFixture):
 
     def setUp(self):
         super().setUp()
+        # Long enough for the guard to look at a steady build several times.
+        self.steady_s = 4 * build_guard.POLL_S
         self.set_level(1)
         self.pids = self.root / "pids"
 
@@ -269,124 +301,237 @@ class SerialCargoMemoryTests(SerialCargoFixture):
         self.addCleanup(bystander.kill)
         self.recorded(1)
         self.set_cargo(self.hold(self.hold(), self.hold()))
-        build = self.start(OVERMATCH_BUILD_MEMORY_MB=str(int(2.5 * self.HELD_MB)))
-        _, stderr = build.communicate(timeout=30)
-        self.assertEqual(build.returncode, 69, stderr)
+        status, stderr = self.finish(OVERMATCH_BUILD_MEMORY_MB=str(int(2.5 * self.HELD_MB)))
+        self.assertEqual(status, 69, stderr)
         self.assertIn("over the 0.15 GB limit", stderr)
         self.assert_gone([pid for pid in self.recorded(2) if pid != bystander.pid])
         self.assertIsNone(bystander.poll(), "a process outside the build was ended")
 
-    def test_a_build_under_the_limit_keeps_its_status_and_output_and_logs_its_peak(self):
-        # Invariant: the watch is invisible to a build that fits, and the log's peak is the tree's: the
-        # operator sets the limit from it. Mutants killed: cargo's status or stdout swallowed; the
-        # peak of one process logged.
-        self.set_cargo(f"echo built; {self.hold(self.hold())} & sleep 3; kill $(cat {self.pids}); exit 101")
+    def test_a_build_under_the_limit_keeps_its_status_and_output_and_logs_both_peaks(self):
+        # Invariant: the watch is invisible to a build that fits, and the log holds the tree's peak and
+        # then its peak with swap: the operator sets the limit from them. Mutants killed: cargo's status
+        # or stdout swallowed; the peak of one process logged; either peak in the other's column.
+        swap_mib = 1000
+        self.set_swap(swap_mib)
+        self.set_cargo(f"echo built; {self.hold(self.hold())} & "
+                       f"until [ $(wc -l <{self.pids}) -eq 2 ]; do sleep 0.1; done 2>/dev/null; "
+                       f"sleep {self.steady_s}; kill $(cat {self.pids}); exit 101")
         out = self.root / "out"
         with out.open("w") as stdout:
             build = subprocess.run([str(self.script), "build"], cwd=self.repo, env=self.env, stdout=stdout,
                                    stderr=subprocess.PIPE, text=True, timeout=30)
         self.assertEqual((build.returncode, out.read_text()), (101, "built\n"), build.stderr)
-        self.assertGreaterEqual(int(self.log.read_text().split("\t")[7]), 2 * self.HELD_MB)
+        tree, with_swap = map(int, self.log.read_text().split("\t")[7:])
+        self.assertGreaterEqual(tree, 2 * self.HELD_MB)
+        self.assertLess(tree, swap_mib)
+        self.assertAlmostEqual(with_swap - tree, swap_mib * 2**20 / 10**6, delta=1)
+
+    def test_clean_file_pages_do_not_count(self):
+        # Invariant: only memory the machine cannot take back counts, so a build that maps large
+        # libraries is not ended for them. Mutant killed: resident size summed.
+        library = self.root / "library"
+        library.write_bytes(bytes(10 * self.HELD_MB * 10**6))
+        body = (f"import mmap, time; f = open({str(library)!r}, 'rb'); "
+                "m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ); "
+                f"sum(m[i] for i in range(0, len(m), 4096)); time.sleep({self.steady_s})")
+        self.set_cargo(f"exec {shlex.quote(sys.executable)} -c {shlex.quote(body)}")
+        status, stderr = self.finish(OVERMATCH_BUILD_MEMORY_MB=str(5 * self.HELD_MB))
+        self.assertEqual(status, 0, stderr)
+
+    def test_a_cargo_ended_by_a_signal_reports_the_shell_s_status(self):
+        # Invariant: a caller reads a killed cargo as a shell would report it, never as a success or an
+        # out-of-range status, and cargo starts with none of the watcher's signals blocked. Mutants
+        # killed: Popen's negative return code passed on; the blocked mask inherited.
+        for number in (signal.SIGKILL, signal.SIGTERM):
+            with self.subTest(signal=number.name):
+                self.set_cargo(f"kill -{int(number)} $$")
+                status, stderr = self.finish()
+                self.assertEqual(status, 128 + number, stderr)
+
+    def test_a_process_that_lost_its_parent_still_counts_and_ends_with_the_build(self):
+        # Invariant: the limit covers all a build started, whoever its parent is now, and nothing of a
+        # failed build runs on. Mutants killed: the tree listed from cargo down only; survivors left
+        # when cargo itself dies.
+        orphan = shlex.quote(f"{self.hold()} & sleep {self.steady_s}")
+        self.set_cargo(f"/bin/sh -c {orphan}; {self.hold()}")
+        status, stderr = self.finish(OVERMATCH_BUILD_MEMORY_MB=str(int(1.7 * self.HELD_MB)))
+        self.assertEqual(status, 69, stderr)
+        self.assert_gone(self.recorded(2))
+        self.pids.unlink()
+        self.set_cargo(f"{self.hold()} &\nsleep {self.steady_s}; kill -KILL $$")
+        status, stderr = self.finish()
+        self.assertEqual(status, 137, stderr)
+        self.assert_gone(self.recorded(1))
+
+    def test_a_stranger_on_a_reused_pid_is_not_the_build_s(self):
+        # Invariant: only what the build started is ever ended. Mutant killed: a seen pid trusted
+        # without its start time.
+        stranger = subprocess.Popen(["/bin/sleep", "60"])
+        self.addCleanup(stranger.wait)
+        self.addCleanup(stranger.kill)
+        tree = build_guard.Tree(stranger.pid)
+        self.assertIn(stranger.pid, tree.scan())
+        tree.started[stranger.pid] -= 1
+        self.assertEqual(tree.scan(), {})
+
+    def test_a_build_whose_memory_cannot_be_read_is_ended(self):
+        # Invariant: nothing runs on a figure nobody read. `top` is setuid root, so the kernel refuses
+        # its footprint. Mutants killed: an unreadable process counted as 0; a swap read that fails
+        # during the build left to a traceback, its tree running.
+        self.set_cargo(f"/usr/bin/top -l 0 -s 60 >/dev/null & echo $! >{self.pids}; wait")
+        status, stderr = self.finish()
+        self.assertEqual(status, 71, stderr)
+        self.assertIn("could not be read", stderr)
+        self.assert_gone(self.recorded(1))
+        self.pids.unlink()
+        self.set_cargo(self.hold(self.hold()))
+        build = self.start()
+        pids = self.recorded(2)
+        self.set_swap("unread")
+        _, stderr = build.communicate(timeout=30)
+        self.assertEqual(build.returncode, 71, stderr)
+        self.assertIn("swap unread", stderr)
+        self.assert_gone(pids)
+
+    def test_the_swap_reading_is_the_kernel_s_used_figure(self):
+        # Mutant killed: another field of the kernel's struct, or its unit, taken for the used bytes.
+        def told():
+            text = subprocess.run(["/usr/sbin/sysctl", "-n", "vm.swapusage"], capture_output=True, text=True,
+                                  env={"LC_ALL": "C"}, check=True).stdout
+            return float(re.search(r"used = ([\d.]+)M", text)[1]) * 2**20
+        before, read, after = told(), build_guard.swap_in_use(), told()
+        slack = 64 * 2**20  # fixture: what other programs may move between the reads
+        self.assertTrue(min(before, after) - slack <= read <= max(before, after) + slack, (before, read, after))
 
     def test_swap_in_use_counts_toward_the_limit_and_an_unread_swap_starts_no_cargo(self):
         # Invariant: a build that fits alone is ended on a machine already deep in swap, the state that
-        # forced the restart. Mutants killed: swap left out of the sum; a failed read taken as none.
+        # forced the restart, and so is one whose swap fills while it runs. Mutants killed: swap left out
+        # of the sum; swap read once, before cargo; a failed read taken as none.
         self.set_cargo(self.hold())
-        self.set_sysctl(swap_mb=10 * self.HELD_MB)
         build = self.start(OVERMATCH_BUILD_MEMORY_MB=str(5 * self.HELD_MB))
+        self.recorded(1)
+        time.sleep(self.steady_s)
+        self.assertIsNone(build.poll(), "ended while it fitted")
+        self.set_swap(10 * self.HELD_MB)
         _, stderr = build.communicate(timeout=30)
         self.assertEqual(build.returncode, 69, stderr)
         self.assertIn("0.6 GB of swap in use", stderr)
         self.log.unlink()
         self.set_cargo(f'touch "{self.marker}"')
-        self.stand_in("sysctl", '[ "$2" = vm.swapusage ] && exit 1; echo 1')
-        build = self.start()
-        _, stderr = build.communicate(timeout=10)
-        self.assertEqual(build.returncode, 71, stderr)
-        self.assertIn("vm.swapusage", stderr)
+        self.set_swap("unread")
+        status, stderr = self.finish()
+        self.assertEqual(status, 71, stderr)
+        self.assertIn("swap unread", stderr)
         self.assertFalse(self.marker.exists())
 
-    def test_a_stopped_watcher_takes_its_build_with_it(self):
-        # Invariant: no build runs on unwatched. Mutant killed: the watcher's signal handling removed.
-        self.set_cargo(self.hold(self.hold()))
-        self.start()
-        pids = self.recorded(2)
-        cargo = min(pids)
-        watcher = subprocess.run(["ps", "-o", "ppid=", "-p", str(cargo)], capture_output=True, text=True).stdout
-        shell = subprocess.run(["ps", "-o", "ppid=,command=", "-p", watcher.strip()], capture_output=True, text=True).stdout
-        if "build_guard.py" not in shell:  # the fake cargo's own shell stands between them
-            watcher = shell.split()[0]
-        os.kill(int(watcher), signal.SIGTERM)
-        self.assert_gone(pids)
-
-    def test_cargo_gets_the_queue_s_job_count_unless_the_caller_sets_one(self):
-        # Invariant: every queued build runs at the guard's job count, and a caller can still choose.
-        # Mutants killed: the setting not passed on; the caller's overwritten.
-        self.set_cargo(f'echo "$CARGO_BUILD_JOBS" >"{self.marker}"')
-        default = re.search(r"^JOBS = (\d+)$", (SCRIPTS / "build_guard.py").read_text(), re.M)[1]
-        self.env.pop("CARGO_BUILD_JOBS", None)
-        for env, jobs in (({}, default), ({"CARGO_BUILD_JOBS": "7"}, "7")):
-            with self.subTest(env=env):
-                build = self.start(**env)
-                _, stderr = build.communicate(timeout=10)
-                self.assertEqual((build.returncode, self.marker.read_text().strip()), (0, jobs), stderr)
+    def test_a_watcher_asked_to_stop_takes_its_build_with_it(self):
+        # Invariant: no build runs on unwatched, and `nohup`, whose caller ignores SIGHUP, still outlives
+        # its terminal. Mutants killed: any one of the three signals unhandled; an ignored one
+        # handled; the ending open to a second signal.
+        for number in build_guard.STOPS:  # whatever this suite's own caller ignores
+            self.addCleanup(signal.signal, number, signal.signal(number, signal.SIG_DFL))
+        watcher = self.root / "watcher"
+        self.set_cargo(f'echo "$PPID" >"{watcher}"; {self.hold(self.hold())}')
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(signal=number.name):
+                self.pids.unlink(missing_ok=True)
+                self.start()
+                pids = self.recorded(2)
+                os.kill(int(watcher.read_text()), number)
+                self.assert_gone(pids)
+        with self.subTest("a burst"):
+            # A second signal must not interrupt the ending the first began.
+            for _ in range(5):
+                self.pids.unlink(missing_ok=True)
+                self.start()
+                pids = self.recorded(2)
+                deadline = time.monotonic() + 0.1
+                with contextlib.suppress(ProcessLookupError):
+                    while time.monotonic() < deadline:
+                        for number in build_guard.STOPS:
+                            os.kill(int(watcher.read_text()), number)
+                self.assert_gone(pids)
+        with self.subTest("ignored SIGHUP"):
+            self.pids.unlink(missing_ok=True)
+            handler = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # what the build inherits
+            try:
+                build = self.start()
+            finally:
+                signal.signal(signal.SIGHUP, handler)
+            pids = self.recorded(2)
+            os.kill(int(watcher.read_text()), signal.SIGHUP)
+            time.sleep(self.steady_s)
+            self.assertIsNone(build.poll(), "an ignored SIGHUP ended the build")
+            os.kill(int(watcher.read_text()), signal.SIGTERM)
+            self.assert_gone(pids)
 
     def test_a_malformed_limit_names_the_setting_and_starts_no_cargo(self):
         for setting in ("", "0", "-1", "6 GB"):
             with self.subTest(setting=setting):
-                build = self.start(OVERMATCH_BUILD_MEMORY_MB=setting)
-                _, stderr = build.communicate(timeout=10)
-                self.assertEqual(build.returncode, 64, stderr)
+                status, stderr = self.finish(OVERMATCH_BUILD_MEMORY_MB=setting)
+                self.assertEqual(status, 64, stderr)
                 self.assertIn("OVERMATCH_BUILD_MEMORY_MB", stderr)
                 self.assertFalse(self.marker.exists())
 
 
 class SerialCargoLtoTests(SerialCargoFixture):
     def test_packaging_builds_a_release_on_a_hosted_runner_only(self):
-        # Invariant: the two packaging scripts, which build outside the queue, reach no release build on
-        # this machine and the release workflow's still does. Mutants killed: either script's gate
-        # removed; the gate applied on a runner.
+        # Invariant: package-macos.sh, which builds outside the queue, reaches no release build on this
+        # machine, while the release workflow's build and a local signing of its app still run. Mutants
+        # killed: the refusal removed, applied on a runner, or applied to signing; a missing mode
+        # taken as a build.
         (self.repo / "scripts").mkdir()
-        for name in ("package-macos.sh", "build-linux.sh", "build_guard.py", "default-api.sh"):
+        for name in ("package-macos.sh", "build_guard.py", "default-api.sh"):
             shutil.copy(SCRIPTS / name, self.repo / "scripts")
         for tool in ("rustup", "security"):
             self.stand_in(tool, ":")
-        # The stand-ins stop each script at its build step, after recording it.
+        # The stand-in stops the script at its build step, after recording it.
         self.set_cargo(f'touch "{self.marker}"; exit 3')
-        self.stand_in("docker", f'touch "{self.marker}"; exit 3')
-        for script in (["package-macos.sh", "--build-only"], ["build-linux.sh"]):
-            for hosted, status in (("", 78), ("true", 3)):
-                with self.subTest(script=script, hosted=hosted):
-                    self.marker.unlink(missing_ok=True)
-                    run = subprocess.run([str(self.repo / "scripts" / script[0]), *script[1:]], cwd=self.repo,
-                                         env={**self.env, "GITHUB_ACTIONS": hosted, "VERSION": "0.0.0"}, capture_output=True,
-                                         text=True, timeout=10)
-                    self.assertEqual(run.returncode, status, run.stderr)
-                    self.assertEqual(self.marker.exists(), hosted == "true")
+        # Signing gets as far as the identity this fixture lacks, exit 65.
+        cases = [(["--build-only"], "", 78), (["--build-only"], "true", 3), (["--sign-only"], "", 65),
+                 ([], "", 64), ([], "true", 64)]
+        for mode, hosted, status in cases:
+            with self.subTest(mode=mode, hosted=hosted):
+                self.marker.unlink(missing_ok=True)
+                env = {**self.env, "GITHUB_ACTIONS": hosted, "VERSION": "0.0.0", "SIGN_IDENTITY": ""}
+                run = subprocess.run([str(self.repo / "scripts/package-macos.sh"), *mode], cwd=self.repo,
+                                     env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, status, run.stderr)
+                self.assertEqual(self.marker.exists(), status == 3)
 
     def test_a_build_is_refused_by_the_lto_its_profile_resolves_to(self):
         # Invariant: whole-program LTO never links here, whatever the profile is called and however it
         # is named; every other build, and a check that links nothing, runs. Mutants killed: a list of
         # profile names; inheritance, the alias or the environment override unread; `lto = false`
-        # taken as unset; arguments after `--` read as cargo's.
+        # taken as unset; arguments after `--` read as cargo's; a command or its short form missing;
+        # an option's value taken for the command; `-vr` or `--manifest-path` unread; what the parser
+        # cannot classify let through.
         (self.repo / ".cargo").mkdir()
         (self.repo / ".cargo/config.toml").write_text('[alias]\nshipped = "run --release"\n')
         self.set_level(1)
+        other = self.root / "other"
+        other.mkdir()
+        (other / "Cargo.toml").write_text('[profile.dev]\nlto = "fat"\n')
         off, thin = {"CARGO_PROFILE_RELEASE_LTO": "off"}, {"CARGO_PROFILE_QUICK_LTO": "thin"}
         cases = [(("build", "--release"), {}, 78), (("test", "-r"), {}, 78), (("bench",), {}, 78),
                  (("run", "--profile", "traced"), {}, 78), (("build", "--profile=traced"), {}, 78),
-                 (("shipped",), {}, 78), (("build", "--profile", "quick"), thin, 78),
-                 (("build",), {}, 0), (("test",), {}, 0), (("build", "--profile", "quick"), {}, 0),
+                 (("b", "--release"), {}, 78), (("r", "-r"), {}, 78), (("t", "--release"), {}, 78),
+                 (("rustc", "--release"), {}, 78), (("--color", "always", "build", "--release"), {}, 78),
+                 (("build", "-vr"), {}, 78), (("build", "-j", "2", "-pr"), {}, 0),
+                 (("build", "--manifest-path", str(other / "Cargo.toml")), {}, 78),
+                 (("nextest", "run"), {}, 78), (("build", "--config", "x.toml"), {}, 78),
+                 (("-C", "elsewhere", "build"), {}, 78), (("shipped",), {}, 78), (("build", "--profile", "quick"), thin, 78),
+                 (("build",), {}, 0), (("test",), {}, 0), (("b",), {}, 0), (("r",), {}, 0), (("t",), {}, 0),
+                 (("rustc",), {}, 0), (("build", "--profile", "quick"), {}, 0),
                  (("check", "--release"), {}, 0), (("run", "--", "--release"), {}, 0),
                  (("build", "--profile", "traced"), off, 0)]
         for args, env, status in cases:
             with self.subTest(args=args, env=env):
                 self.marker.unlink(missing_ok=True)
-                build = self.start(*args, **env)
-                _, stderr = build.communicate(timeout=10)
-                self.assertEqual(build.returncode, status, stderr)
+                ended, stderr = self.finish(*args, **env)
+                self.assertEqual(ended, status, stderr)
                 self.assertEqual(self.marker.exists(), status == 0)
-                self.assertEqual("release.yml" in stderr, status == 78)
+                self.assertEqual("serial-cargo: refused:" in stderr, status == 78)
 
 
 if __name__ == "__main__":

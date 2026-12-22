@@ -3,13 +3,13 @@
 #
 # Usage: scripts/serial-cargo <cargo arguments>      e.g. scripts/serial-cargo test --lib ballistics
 #
-# One compile at a time per machine (AGENTS.md): this crate's rustc peaks at 2.3–4.5 GB (MEASURED
-# 2026-10-24) on a 16 GB box, and two builds at once each run slower than alone. Callers queue on
-# one `lockf` lock file and the next starts the moment the holder exits. Inside the lock, a rustc
+# One compile at a time per machine (AGENTS.md): one build of this crate can fill most of a 16 GB box
+# (the peaks beside build_guard.py's LIMIT_MB), and two at once each run slower than alone. Callers
+# queue on one `lockf` lock file and the next starts the moment the holder exits. Inside the lock, a rustc
 # started without this script (a build in the owner's terminal) is waited out first; a game left
 # running under `cargo run` holds no rustc and does not block. Then, while the kernel reports
 # critical memory pressure (work outside this queue can cause it with no rustc to wait for), cargo
-# waits for it to fall. Warning only logs: the log's last column shows how often a build arrives
+# waits for it to fall. Warning only logs: the log's pressure column shows how often a build arrives
 # under it, for the owner to decide whether warning waits too.
 #
 # In a linked worktree with no target/, the first caller warms it from the main checkout
@@ -17,8 +17,7 @@
 #
 # While cargo runs, scripts/build_guard.py watches its memory and the machine's swap and over the
 # limit ends it, exit 69 (EX_UNAVAILABLE). Before the queue it refuses a build under a profile that runs
-# whole-program LTO, exit 78 (EX_CONFIG): one such link step exhausted this machine's swap (READ
-# 2026-12-22, the system log). It owns the limit, OVERMATCH_BUILD_MEMORY_MB.
+# whole-program LTO, exit 78 (EX_CONFIG). It owns the limit and its reasons.
 #
 # `test` builds under the `edit` profile (Cargo.toml) unless the caller names a profile, so every
 # edit loop shares one build of the crate. scripts/build-lock owns the lock and its wait timeout.
@@ -58,13 +57,13 @@ if [[ "${1:-}" == "--holding-lock" ]]; then
   while [[ $level == 4 ]]; do sleep "$poll_s"; read_pressure; done
   started=$(date +%s)
   status=0
-  # The guard writes the peak to fd 3; cargo keeps this script's stdout.
+  # The guard writes both peaks to fd 3; cargo keeps this script's stdout.
   exec 4>&1
-  peak_mb=$("$here/build_guard.py" watch "$@" 3>&1 >&4 4>&-) || status=$?
+  peaks_mb=$("$here/build_guard.py" watch "$@" 3>&1 >&4 4>&-) || status=$?
   exec 4>&-
   { mkdir -p "$HOME/.cache/overmatch" &&
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$OVERMATCH_CARGO_QUEUED_AT" "$started" "$(date +%s)" "$status" \
-      "$(basename "$top")" "$*" "$arrival_level" "$peak_mb" >>"$HOME/.cache/overmatch/cargo-queue.tsv"; } 2>/dev/null ||
+      "$(basename "$top")" "$*" "$arrival_level" "$peaks_mb" >>"$HOME/.cache/overmatch/cargo-queue.tsv"; } 2>/dev/null ||
     echo "serial-cargo: could not append to ~/.cache/overmatch/cargo-queue.tsv; the build's status stands" >&2
   exit "$status"
 fi
@@ -72,9 +71,7 @@ fi
 if [[ "${1:-}" == "test" ]] && ! printf '%s\n' "$@" | grep -qE '^(--profile|--release|-r)(=|$)'; then
   set -- test --profile edit "${@:2}"
 fi
-status=0
-"$here/build_guard.py" profile "$@" || status=$?
-((status == 0)) || exit "$status"
+"$here/build_guard.py" profile "$@"
 
 OVERMATCH_CARGO_QUEUED_AT=$(date +%s)
 export OVERMATCH_CARGO_QUEUED_AT
