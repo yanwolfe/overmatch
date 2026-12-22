@@ -363,6 +363,27 @@ class SerialCargoMemoryTests(SerialCargoFixture):
         self.assertEqual(status, 137, stderr)
         self.assert_gone(self.recorded(1))
 
+    def test_the_lock_outlives_the_queue_s_top_process_while_its_build_runs(self):
+        # Invariant: one build at a time, which the limit relies on: each guard counts its own tree alone.
+        # Mutants killed: the lock held by a process above the build; the lock passed on to cargo, whose
+        # leftovers would then hold the queue.
+        self.set_cargo(self.hold(self.hold()))
+        first = self.start()
+        pids = self.recorded(2)
+        first.kill()
+        first.wait()
+        self.set_cargo(f'touch "{self.marker}"')
+        second = self.start()
+        time.sleep(self.steady_s)
+        self.assertFalse(self.marker.exists(), "a second build ran beside the first")
+        holders = subprocess.run(["/usr/sbin/lsof", "-t", str(self.root / "build.lock")], capture_output=True, text=True)
+        self.assertFalse({str(pid) for pid in pids} & set(holders.stdout.split()), "cargo holds the lock")
+        for pid in pids:
+            os.kill(pid, signal.SIGKILL)
+        _, stderr = second.communicate(timeout=30)
+        self.assertEqual(second.returncode, 0, stderr)
+        self.assertTrue(self.marker.exists())
+
     def test_a_stranger_on_a_reused_pid_is_not_the_build_s(self):
         # Invariant: only what the build started is ever ended. Mutant killed: a seen pid trusted
         # without its start time.
