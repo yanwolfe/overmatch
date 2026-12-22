@@ -1160,7 +1160,7 @@ def main():
     parser.add_argument("--bursts", type=count, default=20, help="operator shot count (default 20)")
     parser.add_argument("--period", type=positive, default=1, help="simulation seconds between shots (default 1)")
     parser.add_argument("--sample", action="store_true", help="macOS sample during sustained slowdown, or after bursts if still real time")
-    parser.add_argument("--out", type=Path, help="artifact directory; default target/collapse-<timestamp>")
+    parser.add_argument("--out", type=Path, help="artifact directory; default tmp/collapse-<timestamp>")
     parser.add_argument("--ram", type=Path, help="ram pass JSON: one instance and heading met at each of its named contacts; shared local/hosted runner")
     parser.add_argument("--contact", help="--ram only: run this one of the pass's contacts, into --out; without it every contact runs in turn, each into --out/NAME")
     parser.add_argument("--schedule", type=Path, help="real-match mode: JSON {events: [{at_s, instances}]} for the game's construction workload")
@@ -1236,7 +1236,7 @@ def main():
         return 0
     if recipe and args.duration <= recipe["events"][-1]["at_s"] + STATS_PERIOD_S:
         parser.error("--duration must leave a complete stats period after the last scheduled break")
-    out = (args.out or ROOT / "target" / time.strftime("collapse-%Y%m%d-%H%M%S")).resolve()
+    out = (args.out or ROOT / "tmp" / time.strftime("collapse-%Y%m%d-%H%M%S")).resolve()
     out.mkdir(parents=True, exist_ok=True)
     if args.sample and not Path("/usr/bin/sample").is_file():
         parser.error("--sample needs macOS /usr/bin/sample")

@@ -73,7 +73,7 @@ compiled offline using the published manifest unchanged:
 ```sh
 scripts/serial-cargo check --offline --lib --manifest-path \
   /private/tmp/ccd4-drafts/per-collider/check-harness/Cargo.toml \
-  --target-dir target/draft-check-ccd --features dev_ui,bitprobe
+  --target-dir tmp/draft-check-ccd --features dev_ui,bitprobe
 ```
 
 The cache archive SHA-256 is

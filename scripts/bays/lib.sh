@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # lib.sh — the bay pool: exactly three fixed-path worktrees, each keeping its own warm target/.
 #
 # Sourced by `lease`, `release` and `status` beside it; not run on its own.
@@ -46,10 +47,10 @@
 # Claude Code. `release` detaches the bay's HEAD, so `lane/<lane>` keeps its commits and is free to
 # be merged and deleted.
 #
-# Cargo.lock: when main's Cargo.lock differs from the bay's checked-out one, the lease deletes the
-# bay's target/ and the first `scripts/serial-cargo` call re-warms it from main's
-# (`scripts/disk/warm-target.sh`). The checked-out copy stands for the one the target last built,
-# because a lane commits only what it has built (clippy runs before every commit).
+# Cargo.lock: a lease keeps target/ when main's Cargo.lock has moved. Cargo rebuilds the units whose
+# inputs changed. A bump of the crate's version still makes its first compile cold in every checkout:
+# cargo hashes the version into the crate id (`StableCrateId`), so rustc opens a new session folder,
+# and the old one stays, charged to the sessions' cap, until that evicts it by age (#450).
 #
 # LFS: git runs with GIT_LFS_SKIP_SMUDGE=1, so a lease never touches the network, and then
 # `git lfs checkout` writes every asset whose object is already in the shared store.

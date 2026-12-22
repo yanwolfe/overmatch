@@ -12,7 +12,7 @@
 //     OVERMATCH_CAPTURE=scripts/capture/wood-preview.ron \
 //     scripts/build-lock target/debug/overmatch --offline
 //
-// writes target/capture/wood-preview-<second>.png at each frame second, then exits. Aim points
+// writes tmp/capture/wood-preview-<second>.png at each frame second, then exits. Aim points
 // are house_1 asset metres read from its bake (board 5's section corners (0.8, 3.475),
 // (0.83, 3.515), (0.96, 3.355), (0.99, 3.395); the seam is its lower edge, shared with board 6);
 // the slope's outward normal is (0.6, 0.8, 0). Offsets, camera, frame size, times and the rounds
@@ -22,7 +22,7 @@
 // cut dishes only, 16 kg dusts two chunks; 32 kg still fells nothing).
 (
     frames: (
-        out: "target/capture/wood-preview.png",
+        out: "tmp/capture/wood-preview.png",
         at: [7.0, 9.5, 11.5, 13.5, 18.0],
         size: (3840, 2160),
         ui: false,

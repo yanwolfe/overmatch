@@ -861,7 +861,7 @@ mod tests {
     #[test]
     fn an_incompatible_replay_is_refused_before_play_naming_path_and_field() {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target/capture")
+            .join("tmp/capture")
             .join(format!("incompatible-replay-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let report_path = directory.join("report.ron");

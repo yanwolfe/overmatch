@@ -12,11 +12,11 @@
 //     OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \
 //     OVERMATCH_CAPTURE=scripts/capture/muzzle-vfx.ron target/debug/overmatch --offline
 //
-// writes target/capture/muzzle-vfx-<second>.png at each frame second, then exits. Times and size
+// writes tmp/capture/muzzle-vfx-<second>.png at each frame second, then exits. Times and size
 // are capture configuration (ASSUMED), not game data.
 (
     frames: (
-        out: "target/capture/muzzle-vfx.png",
+        out: "tmp/capture/muzzle-vfx.png",
         at: [30.0, 61.0, 63.0],
         size: (1280, 720),
         scale_factor: 1.0,

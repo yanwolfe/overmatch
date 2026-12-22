@@ -8,12 +8,12 @@
 //     OVERMATCH_WINDOW=hidden OVERMATCH_CAPTURE=scripts/capture/impact-vfx.ron \
 //     target/debug/overmatch --offline
 //
-// writes target/capture/impact-vfx-<second>.png at each frame second, then exits. The fixed frame
+// writes tmp/capture/impact-vfx-<second>.png at each frame second, then exits. The fixed frame
 // step makes the frames land on the same sprites every run (the capture seeds the view RNG). Times,
 // size and step are capture configuration (ASSUMED), not game data.
 (
     frames: (
-        out: "target/capture/impact-vfx.png",
+        out: "tmp/capture/impact-vfx.png",
         at: [10.05, 10.1, 10.3, 11.0],
         size: (1280, 720),
         scale_factor: 1.0,

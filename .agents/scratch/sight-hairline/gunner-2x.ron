@@ -6,7 +6,7 @@
 //     OVERMATCH_CAPTURE=.agents/scratch/sight-hairline/gunner-2x.ron target/debug/overmatch --offline
 (
     frames: (
-        out: "target/capture/sight-hairline/gunner-2x.png",
+        out: "tmp/capture/sight-hairline/gunner-2x.png",
         at: [10.0],
         size: (2560, 1440),
         scale_factor: 2.0,

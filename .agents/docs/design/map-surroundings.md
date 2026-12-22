@@ -752,7 +752,7 @@ does not refuse it.
 **Capture plans.** `scripts/capture/surroundings/p1-normal.ron` through
 `p7-farplane.ron` are the one home of frames 1–7, and `hull-closeup.ron` of the hull close-up.
 Each header records its start pose and a hidden, muted command under the machine lock. Outputs go
-to `target/capture/sky/`.
+to `tmp/capture/sky/`.
 Frames: 1 third person toward the south edge; 2 the same spot in the optic; 3 the highest hill;
 4 that hill in the optic; 5 outside the east edge looking back; 6 the diagonal toward the sun;
 7 the diagonal away from the sun, beyond the camera far plane; the hull close-up from the

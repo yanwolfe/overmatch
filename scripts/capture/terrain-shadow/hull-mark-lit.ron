@@ -5,7 +5,7 @@
 // height grid), so the struck face and its marks take the low sun directly.
 (
     frames: (
-        out: "target/capture/terrain-shadow/hull-mark-lit.png",
+        out: "tmp/capture/terrain-shadow/hull-mark-lit.png",
         at: [18.0, 21.0, 24.0],
         size: (1280, 720), scale_factor: 1.0, ui: false, gizmos: false, step_s: 0.015625,
     ),

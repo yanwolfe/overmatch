@@ -11,6 +11,6 @@
 //     OVERMATCH_UNATTENDED=1 OVERMATCH_WINDOW=hidden \
 //     OVERMATCH_CAPTURE=scripts/capture/optic-mask.ron target/debug/overmatch --offline
 //
-// writes target/capture/optic-mask-<second>.png at each frame second, then exits. Pose, times,
+// writes tmp/capture/optic-mask-<second>.png at each frame second, then exits. Pose, times,
 // size and step are capture configuration (ASSUMED), not game data.
-(frames: (out: "target/capture/optic-mask.png", at: [12.0, 30.0], size: (1280, 720), scale_factor: 1.0, ui: true, gizmos: false, sight: true, step_s: 0.015625))
+(frames: (out: "tmp/capture/optic-mask.png", at: [12.0, 30.0], size: (1280, 720), scale_factor: 1.0, ui: true, gizmos: false, sight: true, step_s: 0.015625))

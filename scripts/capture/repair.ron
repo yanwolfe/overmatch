@@ -5,7 +5,7 @@
 // For a requested evidence directory, copy the plan and change frames.out before running.
 (
     frames: (
-        out: "target/capture/repair/panel.png",
+        out: "tmp/capture/repair/panel.png",
         at: [20.0, 40.0],
         size: (1920, 1080),
         ui: true,

@@ -4,16 +4,16 @@
     scripts/bays/cap_target.py <bay> --main <main checkout>
 
 Three steps, each bounding one way target/ grows, without evicting what the next lane reads.
-`prune` and `reap_objects` find a profile at target/<profile> or target/<triple>/<profile>
-(a `--target` build); the sweep's
-accounting finds each profile where cargo-sweep does.
+`prune` and `reap_objects` find a profile at target/<profile> or target/<triple>/<profile> (a
+`--target` build); the sweep's accounting finds each profile where cargo-sweep does.
 
 1. Incremental sessions (`prune`). Rust 1.98.0's persist/fs.rs (crate_path,
    find_source_directory_in_iter, lock_file_path) defines the layout and selects the newest
    finalized session:
    https://github.com/rust-lang/rust/blob/1.98.0/compiler/rustc_incremental/src/persist/fs.rs
    Recheck the layout when rust-toolchain.toml changes. Different crate hashes can serve
-   different Cargo units; only budget pressure evicts those variants. No link is followed: one
+   different Cargo units, or one unit before and after a version bump, and nothing here tells the
+   two apart; only budget pressure evicts variants, oldest first. No link is followed: one
    named `incremental` is refused, since its sessions would go wherever it points, and any other
    is passed over, such as the `<bin>.dSYM` link cargo puts beside a packed binary.
 2. Compiler leftovers (`reap_objects`): `*.rcgu.o` in a deps/ folder, older than OBJECT_AGE_S.
@@ -32,6 +32,11 @@ accounting finds each profile where cargo-sweep does.
    first, oldest built first, then the rest, earliest first read since that cap first. No sweep
    after arming was run. The order reaches back one cap, and main is armed at every bay's
    release, so its window between two caps may hold no build of its own.
+
+In a bay, that order would keep a rarer profile a lane built last over the hot set it read first,
+so steps 1 and 3 evict every other profile folder before HOT_PROFILES': `prune` sorts by it, and
+`sweep` moves the others' fingerprint access times DEMOTE_S back, which `arm` then resets. The main
+checkout keeps the plain order: what its builds read last is what it needs.
 
 The bay builds only through scripts/serial-cargo, so the build lock alone excludes its builds, and a
 failure there exits 1 before main is touched. The main checkout also builds outside the queue: it is
@@ -63,19 +68,27 @@ SESSION = re.compile(r"s-([0-9a-z]+)-([0-9a-z]+)-([0-9a-z]+)")
 LOCK = re.compile(r"s-[0-9a-z]+-[0-9a-z]+\.lock")
 CRATE = re.compile(r"[A-Za-z0-9_]+-[0-9a-z]+")
 GIB = 1024**3
-# Operator choice: the three-bay pool retains useful state without allowing the
-# MEASURED 33 GB apparent incremental footprint per bay to grow without a bound.
+# Operator choice: the profile folders every lane builds into. AGENTS.md's commit gates (CI clippy,
+# the server's `check --no-default-features`) and a capture's game binaries build into debug/, every
+# targeted test into edit/. Each was built into on 98% of bay-days in the queue log's last 30 days, the
+# next, perf and release, on 23% and 21% (MEASURED 2026-12-22, 44 bay-days).
+HOT_PROFILES = frozenset({"debug", "edit"})
+# Resolution: how far back `sweep` moves a rarer folder's fingerprint access times. 2**30 s, 34
+# years, is more than any two builds in one target/ lie apart, so every demoted unit sorts before
+# every hot one, and less than the 100 years back from which cargo-sweep's `last_used_time`
+# (fingerprint.rs) starts its search for a unit's newest access, past which the demoted would tie.
+DEMOTE_S = 2**30
+# Operator choice: holds the hot set's sessions, 11.89 GiB with a tools-crate test's (MEASURED
+# 2026-12-22, one bay built once, accounted bytes; .agents/scratch/bay-target-cap-2026-12-22.md).
 # The pool operator sets OVERMATCH_BAY_INCREMENTAL_GIB on release to change it.
 DEFAULT_BUDGET_GIB = 12
 # Resolution: a compile the probe misses, started in main after it, keeps its objects from codegen to
 # link; a cold release build took 601 s (MEASURED 2026-10-24). The margin to an hour covers a slower
 # compile, such as a profiling build's link with dsymutil.
 OBJECT_AGE_S = 3600
-# Operator choice: the dependency artifacts of the four profiles lanes build (dev, edit, perf and
-# release) came to 15.7 GB in one bay (MEASURED 2026-12-03, file lengths as cargo-sweep counts
-# them). 25 GB keeps that set and one more profile or feature variant warm for the next lane;
-# beyond it, units go in the order of the module doc's step 3.
-DEPENDENCY_CAP_GB = 25
+# Operator choice: holds the hot set's dependency artifacts, 9.07 GB in the same measurement (file
+# lengths, as cargo-sweep counts them).
+DEPENDENCY_CAP_GB = 10
 # scripts/serial-cargo's test for a compile outside its queue: a command that is a path to rustc.
 RUSTC = r"^[^ ]*rustc( |$)"
 
@@ -118,6 +131,7 @@ class Variant:
     lock: Path
     timestamp: int
     charge: int
+    hot: bool
 
 
 @dataclass
@@ -126,7 +140,7 @@ class Retained:
     charged_bytes: int
 
 
-def prune(target: Path, budget_bytes: int) -> Retained:
+def prune(target: Path, budget_bytes: int, hot: frozenset[str]) -> Retained:
     if budget_bytes <= 0:
         raise ValueError("incremental budget must be positive")
     target_info = target.lstat()
@@ -156,6 +170,7 @@ def prune(target: Path, budget_bytes: int) -> Retained:
     for root in roots:
         # Validate even entries that will be discarded before any mutation.
         accounted_bytes(root)
+        hot_root = is_hot(target, root.parent, hot)
         for crate in sorted(root.iterdir()):
             if not crate.is_dir() or not CRATE.fullmatch(crate.name):
                 raise CacheLayoutError(f"{crate}: unrecognized crate directory; inspect it before release")
@@ -178,11 +193,11 @@ def prune(target: Path, budget_bytes: int) -> Retained:
             info = crate.stat()
             charge = max(info.st_size, info.st_blocks * 512)
             charge += accounted_bytes(newest) + accounted_bytes(lock)
-            variants.append(Variant(crate, newest, lock, timestamp, charge))
+            variants.append(Variant(crate, newest, lock, timestamp, charge, hot_root))
 
     total = sum(variant.charge for variant in variants)
     evicted = set()
-    for variant in sorted(variants, key=lambda v: (v.timestamp, v.path)):
+    for variant in sorted(variants, key=lambda v: (v.hot, v.timestamp, v.path)):
         if total <= budget_bytes:
             break
         evicted.add(variant.path)
@@ -210,6 +225,11 @@ def is_real_dir(path: Path) -> bool:
         return stat.S_ISDIR(path.lstat().st_mode)
     except FileNotFoundError:
         return False
+
+
+def is_hot(target: Path, profile: Path, hot: frozenset[str]) -> bool:
+    """Whether `profile` is a host profile folder `hot` names, whose units the caps evict last."""
+    return profile.parent == target and profile.name in hot
 
 
 def reap_objects(target: Path, now: float) -> int:
@@ -265,18 +285,27 @@ def evictable(target: Path) -> int:
                if is_real_dir(profile / part))
 
 
-def sweep(checkout: Path, cap: int) -> tuple[int, int]:
+def sweep(checkout: Path, cap: int, hot: frozenset[str]) -> tuple[int, int]:
     """Evict whole units, as ordered in the module doc, until they fit in `cap` bytes; returns their
-    bytes before and after."""
+    bytes before and after. With no `hot` folder, every unit is of one class and none is demoted."""
     target = checkout / "target"
     before = evictable(target)
     if before <= cap:
         return before, before
+    for profile in profiles(target) if hot else ():
+        if not is_hot(target, profile, hot):
+            for path in fingerprint_files(profile):
+                info = os.lstat(path)
+                os.utime(path, ns=(info.st_atime_ns - DEMOTE_S * 10**9, info.st_mtime_ns), follow_symlinks=False)
     # cargo-sweep reads MB as 10**6 bytes (MEASURED 2026-12-03 against its size to remove).
     limit_mb = (lengths(target) - before + cap) // 10**6
+    # cargo-sweep cleans the target folder `cargo metadata` names, which either variable would move
+    # off this checkout's.
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR")}
     try:
         done = subprocess.run(["cargo", "sweep", "--maxsize", f"{limit_mb}MB", str(checkout)],
-                              cwd=checkout, capture_output=True, text=True)
+                              cwd=checkout, env=env, capture_output=True, text=True)
     except FileNotFoundError as error:
         raise SweepFailed(f"cargo is not on PATH ({error.strerror})") from error
     if done.returncode != 0:
@@ -284,6 +313,10 @@ def sweep(checkout: Path, cap: int) -> tuple[int, int]:
         raise SweepFailed(f"`cargo sweep --maxsize {limit_mb}MB` exited {done.returncode}: "
                           f"{done.stderr.strip()[-400:]}"
                           + ("; install it: cargo install cargo-sweep" if missing else ""))
+    # It logs a folder it could not clean as an error on stdout, and still exits 0 (0.8.0, main.rs).
+    failed = re.search(r"^\[ERROR\].*", done.stdout, re.MULTILINE | re.DOTALL)
+    if failed:
+        raise SweepFailed(f"`cargo sweep --maxsize {limit_mb}MB`: {failed[0].strip()[:400]}")
     return before, evictable(target)
 
 
@@ -293,12 +326,20 @@ def arm(target: Path) -> None:
     663 units' reads move used. The modification time, which cargo reads, is rewritten with the
     value read at `lstat`, so a fingerprint written in between is rolled back (module doc)."""
     for profile in profiles(target):
-        for root, _dirs, files in os.walk(profile / ".fingerprint", onerror=refuse):
-            for name in files:
-                path = os.path.join(root, name)
-                info = os.lstat(path)
-                if stat.S_ISREG(info.st_mode):
-                    os.utime(path, ns=(info.st_mtime_ns - 10**9, info.st_mtime_ns), follow_symlinks=False)
+        for path in fingerprint_files(profile):
+            info = os.lstat(path)
+            os.utime(path, ns=(info.st_mtime_ns - 10**9, info.st_mtime_ns), follow_symlinks=False)
+
+
+def fingerprint_files(profile: Path) -> list[str]:
+    """Every regular file under the profile's `.fingerprint/`, never through a link."""
+    found = []
+    for root, _dirs, files in os.walk(profile / ".fingerprint", onerror=refuse):
+        for name in files:
+            path = os.path.join(root, name)
+            if stat.S_ISREG(os.lstat(path).st_mode):
+                found.append(path)
+    return found
 
 
 def outside_compile() -> str | None:
@@ -315,7 +356,7 @@ def outside_compile() -> str | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("bay", type=Path, help="the released bay")
-    parser.add_argument("--main", required=True, type=Path,
+    parser.add_argument("--main", type=Path, required=True,
                         help="the main checkout, which also builds outside the queue")
     args = parser.parse_args(argv)
     # Absolute before anything is read: a relative path would cap whatever the working folder holds.
@@ -325,27 +366,29 @@ def main(argv: list[str] | None = None) -> int:
         if not re.fullmatch(r"[1-9][0-9]*", setting):
             raise ValueError("OVERMATCH_BAY_INCREMENTAL_GIB must be a positive integer in GiB")
         budget = int(setting) * GIB
-        print(f"cap-target: {bay}: {cap(bay, budget)}", file=sys.stderr)
+        print(f"cap-target: {bay}: {cap(bay, budget, HOT_PROFILES)}", file=sys.stderr)
     except (OSError, ValueError, SweepFailed) as error:
         print(f"cap-target: {bay}: {error}", file=sys.stderr)
         return 1
     try:
         waiting = outside_compile()
-        done = f"{waiting}; its target/ is left for the next release" if waiting else cap(main_checkout, budget)
+        done = (f"{waiting}; its target/ is left for the next release" if waiting
+                else cap(main_checkout, budget, frozenset()))
     except (OSError, ValueError, SweepFailed) as error:
         done = f"{error}; its target/ is not capped this time"
     print(f"cap-target: {main_checkout}: {done}", file=sys.stderr)
     return 0
 
 
-def cap(checkout: Path, budget: int) -> str:
-    """The three steps on `checkout`'s target/, then `arm`; returns what they did."""
+def cap(checkout: Path, budget: int, hot: frozenset[str]) -> str:
+    """The three steps on `checkout`'s target/, `hot`'s profile folders evicted last, then `arm`;
+    returns what they did."""
     target = checkout / "target"
     if not os.path.lexists(target):
         return "no target/ yet, nothing to cap"
-    kept = prune(target, budget)
+    kept = prune(target, budget, hot)
     reaped = reap_objects(target, time.time())
-    before, after = sweep(checkout, DEPENDENCY_CAP_GB * 10**9)
+    before, after = sweep(checkout, DEPENDENCY_CAP_GB * 10**9, hot)
     arm(target)
     return (f"incremental {kept.variants} variants, {kept.charged_bytes / GIB:.2f}/{budget / GIB:g} GiB "
             f"accounted; {reaped} compiler objects reaped; dependency artifacts {before / 1e9:.1f} -> "

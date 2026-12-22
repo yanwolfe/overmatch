@@ -3,7 +3,7 @@
 environment destruction; game state only). Stdlib only.
 
     /usr/bin/lockf -k -t 2400 /tmp/overmatch-cargo.lock \\
-        python3 scripts/perf/pile_park.py --out target/pile-park [--bin target/perf]
+        python3 scripts/perf/pile_park.py --out tmp/pile-park [--bin target/perf]
 
 Holding the build lock keeps every `scripts/serial-cargo` compile off the machine for the run;
 before each condition the runner also waits for any other `rustc` to finish (at most
