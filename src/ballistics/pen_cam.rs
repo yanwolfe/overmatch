@@ -494,8 +494,9 @@ const COST_DIRECTIONS: [usize; 4] = [24, 64, 128, 256];
 /// The server cost of one burst field's throw at each of [`BURST_COST_DIRECTIONS`] (ignored; run
 /// it on demand). The first scenario's line is fired with every burst round of the registry, its
 /// march timed with the ring at `N` directions and at one; the throw's cost is the difference,
-/// scaled from `N − 1` to `N` directions, the best of [`COST_RUNS`] runs.
-/// `scripts/serial-cargo test --release --lib --features dev_ui,bitprobe pen_cam::burst_law_cost -- --ignored --nocapture`
+/// scaled from `N − 1` to `N` directions, the best of [`COST_RUNS`] runs. Its timings compare only
+/// with other `perf` timings.
+/// `scripts/serial-cargo test --profile perf --lib --features dev_ui,bitprobe pen_cam::burst_law_cost -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, run on demand"]
 fn burst_law_cost() {

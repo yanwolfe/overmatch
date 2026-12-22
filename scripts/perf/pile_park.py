@@ -3,7 +3,7 @@
 environment destruction; game state only). Stdlib only.
 
     /usr/bin/lockf -k -t 2400 /tmp/overmatch-cargo.lock \\
-        python3 scripts/perf/pile_park.py --out target/pile-park [--bin target/release]
+        python3 scripts/perf/pile_park.py --out target/pile-park [--bin target/perf]
 
 Holding the build lock keeps every `scripts/serial-cargo` compile off the machine for the run;
 before each condition the runner also waits for any other `rustc` to finish (at most
@@ -164,7 +164,7 @@ def launch(exe, env, log):
                                 start_new_session=True)
     except OSError as error:
         raise Refused(f"{exe} cannot start ({error}); build both binaries with "
-                      f"`scripts/serial-cargo build --release --locked --bin overmatch-server "
+                      f"`scripts/serial-cargo build --locked --profile perf --bin overmatch-server "
                       f"--bin overmatch`, or pass --bin a directory holding them")
 
 
@@ -424,7 +424,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--bin", type=Path, default=ROOT / "target/release")
+    parser.add_argument("--bin", type=Path, default=ROOT / "target/perf")
     parser.add_argument("conditions", nargs="*",
                         default=["pile", "flat", "rubble", "rubble", "flat", "pile"])
     parser.add_argument("--runup-m", type=positive(float), default=30.0)

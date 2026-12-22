@@ -5,7 +5,7 @@
 
 Three steps, each bounding one way target/ grows, without evicting what the next lane reads.
 `prune` and `reap_objects` find a profile at target/<profile> or target/<triple>/<profile>
-(scripts/package-macos.sh and scripts/build-linux.sh build `--target` here); the sweep's
+(a `--target` build); the sweep's
 accounting finds each profile where cargo-sweep does.
 
 1. Incremental sessions (`prune`). Rust 1.98.0's persist/fs.rs (crate_path,

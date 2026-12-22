@@ -49,18 +49,18 @@ armor = "run --bin armor_sandbox --features dev_ui"
 #      tracy-client-sys 0.28.0, which speaks the Tracy 0.13.1 wire protocol; brew's tracy is 0.13.1
 #      today (2026-07-31). A version skew shows up as the profiler refusing the connection with a
 #      protocol mismatch, and `brew info tracy` is where to check.
-#   2. `cargo tracy` (release: this repo's release profile is lto=thin + codegen-units=1, so the
-#      FIRST build after a feature change is long — the numbers are worthless off an unoptimized
-#      build, so pay it once).
+#   2. `cargo tracy` (the `perf` profile: release's optimization without its whole-program LTO, whose
+#      link step can exhaust the developer Mac's memory; the FIRST build after a feature change is
+#      long). Its timings compare only with other `perf` timings.
 #   3. Launch the `tracy` profiler and hit Connect. EITHER order works — the client waits for a
 #      profiler and the profiler waits for a client — but connecting BEFORE the game window appears
 #      is what captures asset load and the first-frame pipeline compiles, which are exactly the
 #      spikes a post-launch connect misses.
 #   4. Read `Statistics` for the CPU span totals (sort by total time — the shadow pass and the
 #      main opaque pass are the two names to look for), and the `GPU` track where it exists. Note
-#      the release profile has `strip = true`, so Tracy's *sampling* callstacks are unusable —
+#      `perf` inherits release's `strip = true`, so Tracy's *sampling* callstacks are unusable —
 #      the instrumented zones (which is what these features add) are unaffected.
 #
 # Verified 2026-07-26: the feature combination builds, and it leaves `Cargo.lock` untouched — a
 # tracy session does not dirty the tree.
-tracy = "run --release --features bevy/trace_tracy"
+tracy = "run --profile perf --features bevy/trace_tracy"

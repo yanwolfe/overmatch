@@ -15,21 +15,18 @@
 #   - Notarization: either $NOTARY_KEY (+$NOTARY_KEY_ID +$NOTARY_ISSUER) pointing at
 #     an App Store Connect .p8, or $NOTARYTOOL_PROFILE (a stored keychain profile).
 #
-# Local example:
-#   NOTARYTOOL_PROFILE=autoquit-notary ./scripts/package-macos.sh
+# Local example, on a dist/Overmatch.app built hosted (the build itself is refused off a hosted runner):
+#   NOTARYTOOL_PROFILE=autoquit-notary ./scripts/package-macos.sh --sign-only
 #
 # Modes (so CI can split Apple signing secrets away from the untrusted `cargo build`):
 #   --build-only   steps 1-2: arm64 build + assemble dist/Overmatch.app (unsigned, NO secrets).
 #   --sign-only    steps 3-5: sign the existing dist/Overmatch.app -> DMG -> notarize -> staple.
-#   (no arg)       full build + sign, unchanged behavior for local use.
 set -euo pipefail
 
-MODE="full"
 case "${1:-}" in
   --build-only) MODE="build" ;;
   --sign-only)  MODE="sign" ;;
-  "")           MODE="full" ;;
-  *) echo "Usage: $0 [--build-only|--sign-only]" >&2; exit 64 ;;
+  *) echo "Usage: $0 --build-only|--sign-only" >&2; exit 64 ;;
 esac
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -48,7 +45,7 @@ DMG="$DIST/$BIN_NAME-v$VERSION-aarch64-apple-darwin.dmg"
 
 # Signing identity is only needed for the sign phase; the build-only path must not require it
 # (that is the whole point — no Apple credentials materialized before the untrusted build runs).
-if [[ "$MODE" != "build" ]]; then
+if [[ "$MODE" == "sign" ]]; then
   IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/{print $2; exit}')}"
   if [[ -z "$IDENTITY" ]]; then
     echo "No Developer ID Application signing identity found (set SIGN_IDENTITY)." >&2
@@ -59,7 +56,11 @@ else
   echo ">> Version $VERSION (build-only, unsigned)"
 fi
 
-if [[ "$MODE" != "sign" ]]; then
+if [[ "$MODE" == "build" ]]; then
+
+# A release build can exhaust the developer Mac's memory (scripts/build_guard.py refuses it, exit 78);
+# a hosted runner has the machine to itself.
+[[ "${GITHUB_ACTIONS:-}" == true ]] || scripts/build_guard.py profile build --release
 
 # ---------- 1. Build the Apple Silicon binary ----------
 # `overmatch` is the PVP client: a plain `--release` build is the networked client, with the Worker
@@ -126,7 +127,7 @@ fi
 
 # --sign-only picks up the .app produced by the build job (downloaded as an artifact).
 if [[ ! -d "$APP" ]]; then
-  echo "Expected $APP to exist before signing (run --build-only first, or without a mode)." >&2
+  echo "Expected $APP to exist before signing (--build-only makes it, on a hosted runner)." >&2
   exit 66
 fi
 

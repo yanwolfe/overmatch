@@ -16,8 +16,8 @@
 # and level lighting, parallax or sun. Default order: mud-lighting mud-parallax mud-sun
 # base-lighting base-parallax base-sun. Deltas print per ground against its lighting condition.
 #
-# Build: the measured build is the shipped one (no dev_ui, no bitprobe), which carries the demo:
-#   scripts/serial-cargo build --locked --release --bin overmatch
+# Build: the shipped features (no dev_ui, no bitprobe), which carry the demo, under the `perf` profile:
+#   scripts/serial-cargo build --locked --profile perf --bin overmatch
 #
 # Validity: every precondition and gate of the frame sweep (run-frame-sweep.sh's runbook, code in
 # frame-run.zsh), plus this runner's own gates, per condition:
@@ -36,7 +36,7 @@
 #
 # Usage: run-track-prints-cost.sh <out-dir> [condition ...]
 # Knobs (env): BIN (directory holding `overmatch`, absolute or relative to the repo; default
-#   target/release), ASSET_ROOT (directory holding `assets/`; default the repo), VIEW (pivot or
+#   target/perf), ASSET_ROOT (directory holding `assets/`; default the repo), VIEW (pivot or
 #   drive, the demo view held; default pivot), RANGE (Near, Middle, Far or Farthest; default Far,
 #   the shipped default), DURATION_S (60), WARMUP_S (50; the hold starts ~37 s in), COOLDOWN_S (15),
 #   MIN_ROWS, SMOKE, STARTUP_GRACE_S (60).
@@ -47,7 +47,7 @@ setopt null_glob
 OUT="${1:?usage: run-track-prints-cost.sh <out-dir> [condition ...]}"
 shift
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${BIN:-target/release}"
+BIN="${BIN:-target/perf}"
 [[ "$BIN" == /* ]] || BIN="$REPO/$BIN"
 ASSET_ROOT="${ASSET_ROOT:-$REPO}"
 VIEW="${VIEW:-pivot}"

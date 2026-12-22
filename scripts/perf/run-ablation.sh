@@ -51,7 +51,7 @@
 #
 # Usage: run-ablation.sh <out-dir> <condition> ...
 # Knobs (env): BIN (directory holding `overmatch`, absolute or relative to the repo; default
-#   target/release), ASSET_ROOT (default the repo), OFFSCREEN, DURATION_S (30), WARMUP_S (15),
+#   target/perf), ASSET_ROOT (default the repo), OFFSCREEN, DURATION_S (30), WARMUP_S (15),
 #   COOLDOWN_S (5), MIN_ROWS (DURATION_S*20), STARTUP_GRACE_S (60).
 
 set -eu
@@ -62,7 +62,7 @@ shift
 (( $# > 0 )) || { echo "usage: run-ablation.sh <out-dir> <condition> ..." >&2; exit 1; }
 [[ "$OUT" == /* ]] || OUT="$PWD/$OUT"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${BIN:-target/release}"
+BIN="${BIN:-target/perf}"
 [[ "$BIN" == /* ]] || BIN="$REPO/$BIN"
 ASSET_ROOT="${ASSET_ROOT:-$REPO}"
 SMOKE="${SMOKE:-}"

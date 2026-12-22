@@ -5,7 +5,7 @@
 # product question. Offline single-player path, no server.
 #
 # REAL sweep (the measured evidence run):
-#   cargo build --locked --release --bin overmatch
+#   scripts/serial-cargo build --locked --profile perf --bin overmatch
 #   scripts/perf/run-frame-sweep.sh /tmp/frame-sweep-$(date +%Y%m%d)
 #
 # Overnight runs: `caffeinate -u` does NOT reset the screensaver timer, and backlight 0 means
@@ -109,7 +109,7 @@
 #
 # Usage: run-frame-sweep.sh <out-dir>
 # Knobs (env): BIN (directory holding `overmatch`, absolute or relative to the repo; default
-#   target/release), ASSET_ROOT (directory holding `assets/`; default the repo), DURATION_S (60),
+#   target/perf), ASSET_ROOT (directory holding `assets/`; default the repo), DURATION_S (60),
 #   WARMUP_S (10), COOLDOWN_S (15), MIN_ROWS (DURATION_S*20 — a real run at 60 fps writes
 #   ~60*DURATION_S), SMOKE (off), STARTUP_GRACE_S (60 — how much process startup the span deadline
 #   forgives).
@@ -124,7 +124,7 @@ setopt null_glob
 
 OUT="${1:?usage: run-frame-sweep.sh <out-dir>}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${BIN:-target/release}"
+BIN="${BIN:-target/perf}"
 [[ "$BIN" == /* ]] || BIN="$REPO/$BIN"
 ASSET_ROOT="${ASSET_ROOT:-$REPO}"
 SMOKE="${SMOKE:-}"

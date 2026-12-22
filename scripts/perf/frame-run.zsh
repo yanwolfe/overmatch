@@ -98,7 +98,7 @@ frame_run_begin() {
     echo "$FRAME_RUN_WINDOW (SMOKE=1 hidden, OFFSCREEN=1 offscreen, neither visible). unset it." >&2
     exit 1
   fi
-  [[ -x "$CLIENT" ]] || { echo "no client binary at $CLIENT — build it first (see the runbook)" >&2; exit 1; }
+  [[ -x "$CLIENT" ]] || { echo "no client binary at $CLIENT — build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch)" >&2; exit 1; }
   [[ -d "$ASSET_ROOT/assets" ]] || { echo "no assets/ under ASSET_ROOT=$ASSET_ROOT" >&2; exit 1; }
 
   mkdir -p "$OUT"
