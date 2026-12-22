@@ -17,7 +17,7 @@ One `#[ignore]` runner drives the shipped tank through the shipped plugin and wr
 scripts/serial-cargo test --lib --features dev_ui,bitprobe track_scorecard -- --ignored --nocapture
 ```
 
-It writes `target/track-scorecard.json` and `target/track-scorecard.md` under the crate root
+It writes `tmp/track-scorecard.json` and `tmp/track-scorecard.md` under the crate root
 after every line, then fails if a law check failed. A whole card is 45 fresh boots, about
 950 simulated seconds, and 2.5 minutes of wall time on the local Mac (MEASURED 135 to 166 s).
 
@@ -125,7 +125,7 @@ Files:
 ## Baseline: `lane/rubble`, the boat
 
 All numbers MEASURED by the card on `lane/rubble` (the boat), 2026-11-08; the shipped tank is
-the fixture. The full card, with every row and note, is `target/track-scorecard.md` after a run;
+the fixture. The full card, with every row and note, is `tmp/track-scorecard.md` after a run;
 the tables below are its headline columns. Lines 1 to 7 read the same to the last digit before
 and after the switch to `ContactTransfers`, except the wall's vertical force (line 4), which
 now includes friction.
