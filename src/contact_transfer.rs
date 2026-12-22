@@ -32,18 +32,14 @@
 //!
 //! Filled on the authority only, where the destruction laws run; a replica's stays empty.
 
-#[cfg(test)]
-use std::collections::BTreeMap;
-
 use avian3d::dynamics::solver::SolverConfig;
 use avian3d::dynamics::solver::constraint_graph::ConstraintGraph;
 use avian3d::dynamics::solver::contact::{ContactConstraint, ContactConstraintPoint};
 use avian3d::dynamics::solver::schedule::{SolverSystems, SubstepSchedule, SubstepSolverSystems};
-#[cfg(test)]
-use avian3d::dynamics::solver::solver_body::{SolverBodies, SolverBodyIndex, SolverBodyInertia};
-#[cfg(test)]
-use avian3d::prelude::{ComputedCenterOfMass, Position, Rotation};
-use avian3d::prelude::{ContactGraph, PhysicsSchedule, RigidBody};
+use avian3d::dynamics::solver::solver_body::{SolverBodies, SolverBodyIndex};
+use avian3d::prelude::{
+    ComputedCenterOfMass, ContactGraph, PhysicsSchedule, Position, RigidBody, Rotation,
+};
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice, ParallelSliceMut, TaskPool};
 
@@ -91,10 +87,17 @@ pub(crate) struct ContactTransfer {
 #[derive(Clone, Copy)]
 pub(crate) struct ContactGroup<'a> {
     points: &'a [ContactTransfer],
+    bodies: Option<&'a [BodyAtStep; 2]>,
     reversed: bool,
 }
 
 impl ContactGroup<'_> {
+    /// The reference body and the other as the step found them; none where no point closed.
+    pub(crate) fn bodies(&self) -> Option<[BodyAtStep; 2]> {
+        self.bodies
+            .map(|&[a, b]| if self.reversed { [b, a] } else { [a, b] })
+    }
+
     pub(crate) fn first(&self) -> Option<ContactTransfer> {
         self.iter().next()
     }
@@ -132,13 +135,18 @@ impl Iterator for ContactGroup<'_> {
 
 impl ExactSizeIterator for ContactGroup<'_> {}
 
-/// A contact source's solver inertia at the step's start, in world terms, including locked
-/// axes. The transfer witness checks point effective masses against this one snapshot.
-#[cfg(test)]
+/// One body of a constraint at the step's start: its pose, and what the solver let the constraint
+/// move of it, in world terms, locked axes and the pair's dominance included. The transfer witness
+/// checks point effective masses against it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct BodyInertia {
-    pub(crate) centre: Vec3,
+pub(crate) struct BodyAtStep {
+    pub(crate) position: Vec3,
+    pub(crate) rotation: Quat,
+    /// Its centre of mass from `position`, m, in world axes.
+    pub(crate) com: Vec3,
+    /// 1/kg along each axis; zero for a body the constraint cannot move.
     pub(crate) inverse_mass: Vec3,
+    /// 1/(kg m²), about its centre of mass.
     pub(crate) inverse_inertia: Mat3,
 }
 
@@ -146,8 +154,8 @@ pub(crate) struct BodyInertia {
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ContactTransfers {
     points: Vec<ContactTransfer>,
-    #[cfg(test)]
-    inertias: BTreeMap<Entity, BodyInertia>,
+    /// Per structural constraint with a closing point: its two bodies ([`Kept::bodies`]).
+    bodies: Vec<[BodyAtStep; 2]>,
     /// The last step's length, s.
     dt: f32,
     /// The steps summed.
@@ -165,27 +173,26 @@ struct Kept {
     index: usize,
     first: usize,
     structures: [bool; 2],
+    /// Its slot in [`ContactTransfers::bodies`].
+    bodies: Option<usize>,
 }
 
 struct PreparedContact {
     at: Kept,
-    #[cfg(test)]
-    inertias: [(Entity, BodyInertia); 2],
+    bodies: Option<[BodyAtStep; 2]>,
     points: Vec<ContactTransfer>,
     last: Vec<(f32, Vec2)>,
 }
 
-#[cfg(test)]
 type ContactBodies<'w, 's> = Query<
     'w,
     's,
     (
-        Option<&'static SolverBodyIndex>,
-        &'static RigidBody,
         &'static Position,
         &'static Rotation,
         &'static ComputedCenterOfMass,
     ),
+    With<RigidBody>,
 >;
 
 impl ContactTransfers {
@@ -193,13 +200,27 @@ impl ContactTransfers {
     /// physics step publishes, for a consumer's test.
     #[cfg(test)]
     pub(crate) fn fixture(groups: Vec<Vec<ContactTransfer>>, dt: f32) -> Self {
+        Self::struck(
+            groups.into_iter().map(|points| (points, None)).collect(),
+            dt,
+        )
+    }
+
+    /// [`Self::fixture`] with each constraint's reference and other body, where a point closed.
+    #[cfg(test)]
+    pub(crate) fn struck(
+        groups: Vec<(Vec<ContactTransfer>, Option<[BodyAtStep; 2]>)>,
+        dt: f32,
+    ) -> Self {
         let mut transfers = Self {
             dt,
             steps: 1,
             ..Self::default()
         };
-        for points in groups {
+        for (points, bodies) in groups {
+            let bodies = transfers.keep_bodies(bodies);
             transfers.kept.push(Kept {
+                bodies,
                 color: 0,
                 index: transfers.kept.len(),
                 first: transfers.points.len(),
@@ -210,13 +231,12 @@ impl ContactTransfers {
         transfers
     }
 
-    /// The source inertia recorded with this step's contacts, shared across all its points.
-    #[cfg(test)]
-    pub(crate) fn inertia(&self, body: Entity) -> BodyInertia {
-        *self
-            .inertias
-            .get(&body)
-            .expect("every body in this step's contacts has its inertia recorded with them")
+    /// The slot `bodies` take, one after the last.
+    fn keep_bodies(&mut self, bodies: Option<[BodyAtStep; 2]>) -> Option<usize> {
+        bodies.map(|bodies| {
+            self.bodies.push(bodies);
+            self.bodies.len() - 1
+        })
     }
 
     /// The last step's length, s: what its points' blows and presses were moved within.
@@ -238,6 +258,7 @@ impl ContactTransfers {
                 .filter_map(move |(side, structural)| {
                     structural.then_some(ContactGroup {
                         points,
+                        bodies: kept.bodies.map(|slot| &self.bodies[slot]),
                         reversed: side == 1,
                     })
                 })
@@ -279,8 +300,8 @@ fn prepare_constraint(
     constraint: &ContactConstraint,
     contacts: &ContactGraph,
     structures: &Query<&RigidBody, With<StructureBody>>,
-    #[cfg(test)] bodies: &ContactBodies,
-    #[cfg(test)] solver_bodies: &SolverBodies,
+    bodies: &ContactBodies,
+    solver_bodies: &SolverBodies,
 ) -> PreparedContact {
     let (_, pair) = contacts
         .get_by_id(constraint.contact_id)
@@ -298,28 +319,46 @@ fn prepare_constraint(
         constraint.points.len(),
         "a contact constraint holds its manifold's points one for one"
     );
-    #[cfg(test)]
-    let inertias = [body1, body2].map(|body| {
-        let (solver, kind, position, rotation, com) = bodies
-            .get(body)
-            .expect("each contact side is a rigid body with its required pose and centre of mass");
-        let inertia = if kind.is_static() {
-            &SolverBodyInertia::DUMMY
-        } else {
-            solver_bodies
-                .get_inertia(
-                    *solver.expect("Avian supplies an index for an active moving contact body"),
+    let structures = [body1, body2].map(|body| structures.contains(body));
+    // Only a landing reads the bodies, and only a closing point lands.
+    let closing = constraint.points.iter().any(|p| p.normal_speed < 0.0);
+    let bodies = (closing && structures.contains(&true)).then(|| {
+        // The dominant side of a pair takes no part of its impulse (`ContactConstraint::generate`).
+        let sides: [(Entity, SolverBodyIndex, bool); 2] = [
+            (
+                body1,
+                constraint.body_index1,
+                constraint.relative_dominance <= 0,
+            ),
+            (
+                body2,
+                constraint.body_index2,
+                constraint.relative_dominance >= 0,
+            ),
+        ];
+        sides.map(|(body, index, yields)| {
+            let (position, rotation, com) = bodies.get(body).expect(
+                "each contact side is a rigid body with its required pose and centre of mass",
+            );
+            let (inverse_mass, inverse_inertia) = if yields && index.is_valid() {
+                let inertia = solver_bodies
+                    .get_inertia(index)
+                    .expect("a live solver index addresses its inertia");
+                (
+                    inertia.effective_inv_mass(),
+                    inertia.effective_inv_angular_inertia().to_mat3(),
                 )
-                .expect("a live solver index addresses its inertia")
-        };
-        (
-            body,
-            BodyInertia {
-                centre: position.0 + rotation.0 * com.0,
-                inverse_mass: inertia.effective_inv_mass(),
-                inverse_inertia: inertia.effective_inv_angular_inertia().to_mat3(),
-            },
-        )
+            } else {
+                (Vec3::ZERO, Mat3::ZERO) // Static, or dominant.
+            };
+            BodyAtStep {
+                position: position.0,
+                rotation: rotation.0,
+                com: rotation.0 * com.0,
+                inverse_mass,
+                inverse_inertia,
+            }
+        })
     });
     let mut points = Vec::with_capacity(constraint.points.len());
     let mut last = Vec::with_capacity(constraint.points.len());
@@ -343,10 +382,10 @@ fn prepare_constraint(
             color,
             index,
             first: 0,
-            structures: [body1, body2].map(|body| structures.contains(body)),
+            structures,
+            bodies: None,
         },
-        #[cfg(test)]
-        inertias,
+        bodies,
         points,
         last,
     }
@@ -359,28 +398,19 @@ fn keep(
     graph: Res<ConstraintGraph>,
     contacts: Res<ContactGraph>,
     structures: Query<&RigidBody, With<StructureBody>>,
-    #[cfg(test)] (bodies, solver_bodies): (ContactBodies, Res<SolverBodies>),
+    (bodies, solver_bodies): (ContactBodies, Res<SolverBodies>),
     time: Res<Time>,
     mut transfers: ResMut<ContactTransfers>,
 ) {
     let _contacts =
         crate::cost::stages::Stages::start(stages.as_deref(), crate::cost::stages::Stage::Contacts);
-    let ContactTransfers {
-        points,
-        #[cfg(test)]
-        inertias,
-        dt,
-        steps,
-        kept,
-        last,
-    } = &mut *transfers;
-    points.clear();
-    #[cfg(test)]
-    inertias.clear();
-    kept.clear();
-    last.clear();
-    *dt = time.delta_secs();
-    *steps += 1;
+    let transfers = &mut *transfers;
+    transfers.points.clear();
+    transfers.bodies.clear();
+    transfers.kept.clear();
+    transfers.last.clear();
+    transfers.dt = time.delta_secs();
+    transfers.steps += 1;
     let constraints: Vec<_> = graph
         .colors
         .iter()
@@ -403,9 +433,7 @@ fn keep(
                     constraint,
                     &contacts,
                     &structures,
-                    #[cfg(test)]
                     &bodies,
-                    #[cfg(test)]
                     &solver_bodies,
                 )
             })
@@ -413,17 +441,17 @@ fn keep(
     });
     // Constraint order owns publication; workers never choose accumulator offsets or map order.
     for mut contact in prepared.into_iter().flatten() {
-        contact.at.first = points.len();
-        kept.push(contact.at);
-        #[cfg(test)]
-        for (body, inertia) in contact.inertias {
-            inertias.entry(body).or_insert(inertia);
-        }
-        points.extend(contact.points);
-        last.extend(contact.last);
+        contact.at.first = transfers.points.len();
+        contact.at.bodies = transfers.keep_bodies(contact.bodies);
+        transfers.kept.push(contact.at);
+        transfers.points.extend(contact.points);
+        transfers.last.extend(contact.last);
     }
     if let Some(stages) = stages.as_deref() {
-        stages.add(crate::cost::stages::Work::ContactRecords, kept.len() as u64);
+        stages.add(
+            crate::cost::stages::Work::ContactRecords,
+            transfers.kept.len() as u64,
+        );
     }
 }
 
@@ -647,24 +675,31 @@ mod tests {
             "the update steps physics once"
         );
         let mut transfer = Vec3::ZERO;
-        for point in app
-            .world()
-            .resource::<ContactTransfers>()
-            .groups()
-            .flatten()
-        {
-            if point.other == body {
+        for points in app.world().resource::<ContactTransfers>().groups() {
+            let bodies = points.bodies();
+            assert!(
+                bodies.is_some() || points.iter().all(|point| point.closing_speed <= 0.0),
+                "a closing point's constraint keeps its bodies"
+            );
+            for point in points.filter(|point| point.other == body) {
                 assert_eq!(point.reference, structure, "the point names its structure");
-                let inertia = app.world().resource::<ContactTransfers>().inertia(body);
-                let arm = (point.point - inertia.centre).cross(point.normal);
-                let inverse_mass = point.normal.dot(inertia.inverse_mass * point.normal)
-                    + arm.dot(inertia.inverse_inertia * arm);
+                transfer += point.impulse;
+                let Some([fixed, moving]) = bodies else {
+                    continue; // No point closed: no landing reads the bodies.
+                };
+                assert_eq!(
+                    (fixed.inverse_mass, fixed.inverse_inertia),
+                    (Vec3::ZERO, Mat3::ZERO),
+                    "the static side moves by no contact"
+                );
+                let arm = (point.point - moving.position - moving.com).cross(point.normal);
+                let inverse_mass = point.normal.dot(moving.inverse_mass * point.normal)
+                    + arm.dot(moving.inverse_inertia * arm);
                 assert!(
                     (inverse_mass.recip() - point.effective_mass).abs()
                         <= 2e-5 * point.effective_mass,
-                    "the source snapshot reproduces the solver's point effective mass"
+                    "the body kept at the step's start reproduces the solver's effective mass"
                 );
-                transfer += point.impulse;
             }
         }
         let structure_first = app

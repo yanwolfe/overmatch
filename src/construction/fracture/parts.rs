@@ -1502,8 +1502,16 @@ impl Assessment {
         (failures, columns)
     }
 
-    /// One pass of a landing on `state`'s moving group, under the forces `sources` press into it
-    /// (no blow, no spin: a landing's patch is already a force). The standing law's two levels:
+    /// One pass of a landing on `state`'s moving group, under the forces `presses` hold on it and
+    /// its blows' peaks `knocks` (no blow, no spin: both are already forces). `fragments` are its
+    /// connected fragments, each with the strain energy (J) the landing can still store in it.
+    ///
+    /// First the knocks: alone on the group as the pass finds it, they store `U₁` in a fragment's
+    /// joints. A blow stores no more than it delivers, `E_b`, and strain goes as the square of the
+    /// force, so the fragment takes its knocks at `λ = min(1, √(E_b / U₁))` ([`share_held`]). The
+    /// presses are held, not struck, and stay whole.
+    ///
+    /// Then the standing law's two levels, on the presses and the shared knocks:
     /// the part graph settles its contacts and judges its interfaces, and each set's
     /// [`Kernel`] ([`Kernel::sets`]), its design's while it is as built, judges its seams under
     /// what its attachments hand it. Partings cost no fracture work, so what opens at either
@@ -1513,51 +1521,126 @@ impl Assessment {
         designs: &Designs,
         structure: &Structure,
         state: &mut State,
-        sources: &[Load],
+        presses: &[Load],
+        knocks: &[Load],
+        fragments: &[(ChunkGroup, f64)],
     ) -> LandingPass {
         let mut part_law = Self::default();
         let mut parted = part_law.rebuild(structure, state);
-        part_law.loads = part_law.loads_of(sources, Vec3::ZERO, 1.0);
+        let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
+        // A set's kernel reads only its own chunks: the sets solve apart, one task a set
+        // ([`Kernel::sets`]), and commit in set order. No stiffness cache outlives the pass.
+        let pool = ComputeTaskPool::get();
+        let cold = StiffnessCache::default();
+
+        let loads = part_law.loads_of(knocks, Vec3::ZERO, 1.0);
+        let n = part_law.graph.parts.len();
+        let field = if part_law.factor.unknowns() == 0 {
+            vec![Wrench::default(); n] // One rigid part: no attachment to strain.
+        } else {
+            part_law.work += part_law.factor.solve_ops();
+            part_law.factor.solve(&loads[..n])
+        };
+        let mut fragment_of = vec![None; structure.chunks.len()];
+        for (f, (chunks, _)) in fragments.iter().enumerate() {
+            for &c in chunks {
+                fragment_of[c] = Some(f);
+            }
+        }
+        let fragment =
+            |c: usize| fragment_of[c].expect("a landing's fragments partition its group's chunks");
+        let mut strain = vec![0.0; fragments.len()];
+        for (edge, &j) in part_law.graph.edges.iter().zip(&part_law.graph.joints) {
+            let joint = &structure.joints[j];
+            if let Side::Chunk(far) = joint.b
+                && structure.component(joint.a) == structure.component(far)
+            {
+                continue; // A seam: its set's kernel stores its strain.
+            }
+            let (opening, sliding) = edge.energy(&part_law.graph.nodes, &field);
+            strain[fragment(joint.a)] += opening + sliding;
+        }
+        let on_chunks = part_law.chunk_loads(structure, &field, knocks);
+        let found: &State = state;
+        let sets = Self::jointed_sets(structure, found);
+        let struck = sets.par_chunk_map(pool, 1, |_, set| {
+            let chunks = &set[0];
+            let on_set: Vec<_> = chunks.iter().map(|&c| on_chunks[c]).collect();
+            let design = designs.current(structure, found, chunks);
+            let built = design.is_none().then(|| {
+                record_factors(recorder.as_ref(), || {
+                    Kernel::of(structure, found, chunks, &cold).0
+                })
+            });
+            let kernel = (design.or(built.as_ref())).expect("a set is its design's or built here");
+            let ops = built.as_ref().map_or(0, |kernel| kernel.factor.ops);
+            (
+                kernel.strain(&on_set),
+                ops + kernel.factor.solve_ops(),
+                built,
+            )
+        });
+        let mut work = 0;
+        let mut kernels = Vec::new();
+        for (set, (stored, ops, built)) in sets.iter().zip(struck) {
+            strain[fragment(set[0])] += stored;
+            work += ops;
+            kernels.extend(built);
+        }
+        let built = Designs::built(kernels);
+        let shares: Vec<f64> = (fragments.iter().zip(&strain))
+            .map(|(&(_, delivered), &stored)| share_held(delivered, stored))
+            .collect();
+        let sources: Vec<Load> = (presses.iter().copied())
+            .chain(knocks.iter().map(|knock| Load {
+                press: (knock.press.as_dvec3() * shares[fragment(knock.chunk)]).as_vec3(),
+                ..*knock
+            }))
+            .collect();
+
+        part_law.loads = part_law.loads_of(&sources, Vec3::ZERO, 1.0);
         parted.extend(
             part_law
-                .settle_contacts(structure, state, sources, Vec3::ZERO, 1.0)
+                .settle_contacts(structure, state, &sources, Vec3::ZERO, 1.0)
                 .0,
         );
         let (mut failures, separated) = part_law.bonds(structure);
         let mut pass = LandingPass {
             parted: parted.iter().map(|failure| failure.joint).collect(),
             separated: separated.into_iter().collect(),
+            #[cfg(test)]
+            held: (fragments.iter().zip(&strain).zip(&shares))
+                .map(|((&(_, delivered), &stored), &share)| Held {
+                    delivered,
+                    stored,
+                    share,
+                })
+                .collect(),
             ..LandingPass::default()
         };
-        let steady = &part_law.answer[..part_law.graph.parts.len()];
-        let loads = part_law.chunk_loads(structure, steady, sources);
+        let steady = &part_law.answer[..n];
+        let loads = part_law.chunk_loads(structure, steady, &sources);
         let field: &State = state;
-        // A lone chunk's set has no edge to judge: a moving group holds no anchor (`Live::group`).
-        let sets: Vec<Vec<usize>> = (Kernel::sets(structure, field).into_iter())
-            .filter(|set| set.len() > 1)
-            .collect();
-        // A set's kernel reads only its own chunks: the sets solve apart, one task a set
-        // ([`Kernel::sets`]), and their verdicts commit in set order. A pass builds each set's
-        // kernel once: no stiffness cache outlives it.
-        let recorder = FACTOR_RECORDER.with(|slot| slot.borrow().clone());
-        let cold = StiffnessCache::default();
-        let holds = sets.par_chunk_map(ComputeTaskPool::get(), 1, |_, set| {
+        let holds = Self::jointed_sets(structure, field).par_chunk_map(pool, 1, |_, set| {
             let chunks = &set[0];
-            let built;
-            let (kernel, factored) = match designs.current(structure, field, chunks) {
-                Some(design) => (design, 0),
+            // A set the part law's settling opened is no longer the one built for the knocks.
+            let kept = (designs.current(structure, field, chunks))
+                .or_else(|| built.current(structure, field, chunks));
+            let fresh;
+            let (kernel, factored) = match kept {
+                Some(kernel) => (kernel, 0),
                 None => {
-                    built = record_factors(recorder.as_ref(), || {
+                    fresh = record_factors(recorder.as_ref(), || {
                         Kernel::of(structure, field, chunks, &cold).0
                     });
-                    (&built, built.factor.ops)
+                    (&fresh, fresh.factor.ops)
                 }
             };
             let on_set: Vec<_> = chunks.iter().map(|&c| loads[c]).collect();
             let hold = record_factors(recorder.as_ref(), || kernel.hold(structure, &on_set));
             (factored, hold)
         });
-        pass.work = part_law.work;
+        pass.work = work + part_law.work;
         // A seam between two elements is a part interface too: where both levels break it, it
         // breaks once, by the part law's verdict.
         let judged: std::collections::BTreeSet<usize> = failures.iter().map(|f| f.joint).collect();
@@ -1570,6 +1653,14 @@ impl Assessment {
         }
         pass.failures = failures;
         pass
+    }
+
+    /// A moving group's sets with a joint to judge ([`Kernel::sets`]): a lone chunk's has no edge,
+    /// since a moving group holds no anchor (`Live::group`).
+    fn jointed_sets(structure: &Structure, state: &State) -> Vec<Vec<usize>> {
+        (Kernel::sets(structure, state).into_iter())
+            .filter(|set| set.len() > 1)
+            .collect()
     }
 
     /// Holes: each set beside a chunk in `removed` ([`Kernel::sets`]) is solved at chunk scale
@@ -1801,6 +1892,29 @@ impl Assessment {
     }
 }
 
+/// The share of its knocks a fragment holds: strain energy is quadratic in the force, so knocks
+/// that would store `stored` J store the `delivered` J they brought at its root (DERIVED). A
+/// fragment that stores less than that, a stiff one or a slow push, takes them whole.
+fn share_held(delivered: f64, stored: f64) -> f64 {
+    if stored <= delivered {
+        1.0
+    } else {
+        (delivered / stored).sqrt()
+    }
+}
+
+/// One fragment's knocks in a landing pass ([`Assessment::landing`]).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Held {
+    /// `E_b`, the strain energy the blow can store in it, J.
+    pub delivered: f64,
+    /// `U₁`, what its knocks alone would store, J.
+    pub stored: f64,
+    /// `λ`.
+    pub share: f64,
+}
+
 /// One landing pass's verdict ([`Assessment::landing`]).
 #[derive(Debug, Default)]
 pub(crate) struct LandingPass {
@@ -1810,6 +1924,9 @@ pub(crate) struct LandingPass {
     pub failures: Vec<Failure>,
     /// Of those failures' joints, the ones that separate when paid.
     pub separated: std::collections::BTreeSet<usize>,
+    /// Per fragment: its knocks.
+    #[cfg(test)]
+    pub held: Vec<Held>,
     /// Scalar operations of its factors and solves, a DERIVED count.
     pub work: u64,
 }

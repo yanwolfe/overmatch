@@ -1871,7 +1871,9 @@ fn an_element_line_changes_no_kernel_verdict() {
         }
         // Fixture pull, N: any force cracks a zero-strength seam it loads.
         let pull = press(0, structure.chunks[0].centroid, Vec3::NEG_X * 1e4);
-        Assessment::landing(&Designs::default(), structure, &mut state, &[pull]).failures
+        let whole = ChunkGroup::new((0..structure.chunks.len()).collect());
+        let bare = Designs::default();
+        Assessment::landing(&bare, structure, &mut state, &[pull], &[], &[(whole, 0.0)]).failures
     };
     let on_line = |j: usize| match split.joints[j].b {
         Side::Chunk(b) => split.part_of[split.joints[j].a] != split.part_of[b],
@@ -2237,13 +2239,108 @@ fn a_landing_force_reaches_the_part_it_does_not_touch() {
         let design = Assessment::at_rest(&structure).designs;
         let mut state = State::new(&structure);
         let load = press(0, Vec3::ZERO, Vec3::NEG_X * pull);
-        Assessment::landing(&design, &structure, &mut state, &[load])
-            .failures
-            .iter()
-            .any(|failure| failure.joint == 2 && matches!(failure.cause, Cause::Tension))
+        let whole = ChunkGroup::new(vec![0, 1, 2, 3]);
+        // Held, not struck: no energy bounds it.
+        Assessment::landing(
+            &design,
+            &structure,
+            &mut state,
+            &[load],
+            &[],
+            &[(whole, 0.0)],
+        )
+        .failures
+        .iter()
+        .any(|failure| failure.joint == 2 && matches!(failure.cause, Cause::Tension))
     };
     assert!(breaks(0.99), "past the carried F/4 the far joint cracks");
     assert!(!breaks(1.01), "the far joint carries F/4 and no more");
+}
+
+/// A BLOW STORES IN A PIECE'S JOINTS NO MORE THAN IT DELIVERED. The free chain pulled at one end
+/// by a knock: its joints carry 3F/4, F/2 and F/4 (DERIVED, equal masses) and store
+/// `U₁ = Σ N² / 2k`, each once, whether its element line is an attachment (the part graph's) or a
+/// seam (a kernel's); a mutant that counts the seam at both levels stores more. Delivered a quarter
+/// of that, the knock acts at half its force, so its last joint cracks just under F/8 and holds
+/// just over; delivered more than it, it acts whole.
+#[test]
+fn a_knock_stores_no_more_than_its_blow_delivered() {
+    compute_pool();
+    let pull = 4e6_f32;
+    let whole = || ChunkGroup::new(vec![0, 1, 2, 3]);
+    let knock = press(0, Vec3::ZERO, Vec3::NEG_X * pull);
+    for components in [vec![0, 1], vec![0, 0]] {
+        let landed = |strength: f32, delivered: f64| {
+            let (mut structure, _) = free_chain(Bond::Bonded(seam(strength, 1e12)));
+            structure.component_of = components.clone().into();
+            let design = Assessment::at_rest(&structure).designs;
+            let mut state = State::new(&structure);
+            let pass = Assessment::landing(
+                &design,
+                &structure,
+                &mut state,
+                &[],
+                &[knock],
+                &[(whole(), delivered)],
+            );
+            let cracked = (pass.failures.iter())
+                .any(|failure| failure.joint == 2 && matches!(failure.cause, Cause::Tension));
+            (pass.held[0], cracked)
+        };
+        let (structure, area) = free_chain(Bond::Bonded(seam(1e12, 1e12)));
+        let stored: f64 = [0.75, 0.5, 0.25]
+            .into_iter()
+            .enumerate()
+            .map(|(j, share)| {
+                let stiffness = joint_edge(&structure, j, 1, Some(0), false).normal_stiffness;
+                (share * f64::from(pull)).powi(2) / (2.0 * stiffness)
+            })
+            .sum();
+        let last = pull / 4.0 / area;
+        for (delivered, share) in [(stored / 4.0, 0.5_f32), (2.0 * stored, 1.0)] {
+            let (held, breaks) = landed(share * last * 0.99, delivered);
+            assert!(
+                (held.stored / stored - 1.0).abs() < 1e-6,
+                "{components:?}: stores {} J of {stored} J",
+                held.stored
+            );
+            assert!((held.share - f64::from(share)).abs() < 1e-6);
+            assert!(
+                breaks,
+                "{components:?}: past its share the far joint cracks"
+            );
+            let (_, breaks) = landed(share * last * 1.01, delivered);
+            assert!(
+                !breaks,
+                "{components:?}: the far joint carries its share only"
+            );
+        }
+    }
+}
+
+/// A PRESS IS HELD WHOLE, WHATEVER THE BLOW DELIVERED: a slow push reads the static answer. The
+/// chain's end pull, held, cracks the far joint at F/4 beside a knock whose blow delivered nothing;
+/// a mutant that scales the presses with the knocks holds it.
+#[test]
+fn a_press_is_no_part_of_the_blows_bound() {
+    compute_pool();
+    let pull = 4e6_f32;
+    let (area, whole) = (
+        free_chain(Bond::Resting).1,
+        ChunkGroup::new(vec![0, 1, 2, 3]),
+    );
+    let (structure, _) = free_chain(Bond::Bonded(seam(pull / 4.0 / area * 0.99, 1e12)));
+    let design = Assessment::at_rest(&structure).designs;
+    let load = press(0, Vec3::ZERO, Vec3::NEG_X * pull);
+    let breaks = |presses: &[Load], knocks: &[Load]| {
+        let mut state = State::new(&structure);
+        let bounds = [(whole.clone(), 0.0)];
+        !Assessment::landing(&design, &structure, &mut state, presses, knocks, &bounds)
+            .failures
+            .is_empty()
+    };
+    assert!(breaks(&[load], &[load]), "the press acts whole");
+    assert!(!breaks(&[], &[load]), "the knock acts not at all");
 }
 
 /// A PARTING COSTS NOTHING, A CRACK COSTS ITS FRACTURE WORK. A landing that dissipated no energy
@@ -2274,8 +2371,10 @@ fn a_landing_with_no_energy_parts_a_rest_and_cracks_no_bond() {
         &State::new(&structure),
         &design,
         &ChunkGroup::new(vec![0, 1, 2]),
-        &[touch(0, Vec3::NEG_X * 1e6), touch(2, Vec3::X * 1e6)],
-        0.0,
+        &crate::debris::crumble::Blow {
+            presses: vec![touch(0, Vec3::NEG_X * 1e6), touch(2, Vec3::X * 1e6)],
+            ..Default::default()
+        },
     );
     assert_eq!(landed.separated, vec![0], "the rest opens for free");
     assert!(landed.cracked.is_empty(), "no energy pays for a bond");

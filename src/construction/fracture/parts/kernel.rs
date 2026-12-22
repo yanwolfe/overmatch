@@ -78,6 +78,12 @@ impl Designs {
         Self(std::sync::Arc::new(designs))
     }
 
+    /// The kernels a landing pass built for its own sets, ordered by first chunk
+    /// ([`Kernel::sets`]).
+    pub(super) fn built(kernels: Vec<Kernel>) -> Self {
+        Self(std::sync::Arc::new(kernels))
+    }
+
     /// The design of the set `chunks` while it still states that set under `state`
     /// ([`Kernel::current`]). A set none states, changed since load or on an owner with no
     /// design, is the caller's to factor.
@@ -405,6 +411,19 @@ impl Kernel {
             }
         }
         hold
+    }
+
+    /// The strain energy (J) of its field under `loads` (as [`Self::hold`] takes them), every face
+    /// closed and sticking: the least any settling of its faces leaves, since a face that opens or
+    /// slips only softens the set (DERIVED, the same forces on fewer constraints).
+    pub(super) fn strain(&self, loads: &[Wrench]) -> f64 {
+        let field = self.field(loads);
+        (self.edges.iter())
+            .map(|edge| {
+                let (opening, sliding) = edge.energy(&self.nodes, &field);
+                opening + sliding
+            })
+            .sum()
     }
 
     /// The field of `loads` (per node), with each chunk's weight added on anchored node sets. An
