@@ -13,14 +13,18 @@ geometry. A law proven on a document only this suite can make is a law about not
 """
 
 import ast
+import fcntl
 import io
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
+import threading
 import types
 import unittest
+import unittest.mock
 
 import numpy as np
 
@@ -973,10 +977,10 @@ class CacheIntegrity(unittest.TestCase):
             handle.write("{}")
         os.makedirs(os.path.join(cache, "shared"))
         with open(os.path.join(cache, "shared", build.RECORD), "w", encoding="utf-8") as handle:
-            handle.write('{"first": true}')
+            handle.write('{"first": true, "rungs": []}')
         build.harvest(out, cache)
         with open(os.path.join(cache, "shared", build.RECORD), encoding="utf-8") as handle:
-            self.assertEqual(handle.read(), '{"first": true}')
+            self.assertEqual(handle.read(), '{"first": true, "rungs": []}')
         self.assertEqual(os.listdir(out), [])
 
     def test_harvest_replaces_a_destination_that_holds_no_record(self):
@@ -1158,6 +1162,67 @@ class CacheSelfHeal(unittest.TestCase):
         with self.assertRaises(build.Refused):
             self.cut(blender=self.idle)
         self.assertFalse(os.path.exists(os.path.join(self.cache, self.digests[0])))
+
+    def while_another_build_lands(self, digest, run):
+        """Run `run` while another checkout's build holds the cache's lock, land a readable chain of
+        `digest` once `run` waits for that lock, and let it go."""
+        waiting, real, raised = threading.Event(), fcntl.flock, []
+
+        def flock(handle, operation):
+            waiting.set()
+            real(handle, operation)
+
+        def guarded():
+            try:
+                run()
+            except Exception as error:  # reported below, on the test's own thread
+                raised.append(error)
+
+        other = os.open(self.cache, os.O_RDONLY)
+        real(other, fcntl.LOCK_EX)
+        with unittest.mock.patch.object(build.fcntl, "flock", flock):
+            thread = threading.Thread(target=guarded)
+            thread.start()
+            waited = waiting.wait(10)
+            shutil.rmtree(os.path.join(self.cache, digest), ignore_errors=True)
+            self.seed(digest, self.valid_record())
+            os.close(other)
+            thread.join()
+        self.assertTrue(waited, "it never waited for the lock the other build holds")
+        self.assertEqual(raised, [])
+
+    def test_a_chain_another_build_lands_meanwhile_is_neither_healed_away_nor_replaced(self):
+        """The cache is shared between checkouts, and a build that already read an entry's record goes
+        on to read its rungs. Mutants: the heal or the harvest without the lock, or judging the
+        entry before taking it, which deletes the chain the other build has just landed."""
+        digest = self.digests[0]
+        for other in self.digests[1:]:
+            self.seed(other, self.valid_record())
+        out = tempfile.mkdtemp(prefix="trio-race-out-")
+        os.makedirs(os.path.join(out, digest))
+        with open(os.path.join(out, digest, build.RECORD), "w", encoding="utf-8") as handle:
+            handle.write('{"rungs": []}')
+        no_blender = os.path.join(self.cache, "no-blender-here")
+        for step, run in (("heal", lambda: self.cut(blender=no_blender)),
+                          ("harvest", lambda: build.harvest(out, self.cache))):
+            with self.subTest(step=step):
+                self.seed(digest, "{not json")
+                self.while_another_build_lands(digest, run)
+                with open(os.path.join(self.cache, digest, build.RECORD), encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), self.valid_record())
+
+    def test_no_cut_holds_the_caches_lock(self):
+        """A cut takes minutes, and another checkout's build must not wait it out. Mutant: the lock
+        taken around `cut_chains`."""
+        probe = os.path.join(os.path.dirname(self.glb), "blender-that-probes")
+        with open(self.blender, encoding="utf-8") as handle:
+            shim = handle.read()
+        with open(probe, "w", encoding="utf-8") as handle:
+            handle.write(shim + "\nimport fcntl\nfcntl.flock(os.open({!r}, os.O_RDONLY), "
+                                "fcntl.LOCK_EX | fcntl.LOCK_NB)\n".format(self.cache))
+        os.chmod(probe, 0o755)
+        records, _printed = self.cut(blender=probe)
+        self.assertEqual(sorted(records), self.digests)
 
 
 # ── the shipped trio ─────────────────────────────────────────────────────────────────────────────
