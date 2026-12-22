@@ -309,8 +309,8 @@ const FIXTURE_HOUSE: &str = r#"House(
         (parts: ("pier", "pier"), by: "mortared"),
         (parts: ("pier", "wall_plate"), by: "mortared"),
         (parts: ("gable", "wall_plate"), by: "mortared"),
-        (parts: ("wall_plate", "roof"), by: "nailed"),
-        (parts: ("roof", "roof"), by: "nailed"),
+        (parts: ("wall_plate", "roof"), by: "plank_nailed_along"),
+        (parts: ("roof", "roof"), by: "plank_edge_nailed"),
         (parts: ("gable", "roof"), by: "resting"),
     ],
 )"#;
@@ -335,12 +335,12 @@ fn framed_fixture_house() -> House {
                 ridge_width_m: 0.15, ridge_depth_m: 0.25))"#,
         )
         .replace(
-            r#"(parts: ("wall_plate", "roof"), by: "nailed"),"#,
-            r#"(parts: ("rafter", "wall_plate"), by: "nailed"),
-            (parts: ("rafter", "ridge"), by: "nailed"),
-            (parts: ("rafter", "rafter"), by: "nailed"),
-            (parts: ("ridge", "ridge"), by: "nailed"),
-            (parts: ("roof", "rafter"), by: "nailed"),
+            r#"(parts: ("wall_plate", "roof"), by: "plank_nailed_along"),"#,
+            r#"(parts: ("rafter", "wall_plate"), by: "rafter_foot_nailed"),
+            (parts: ("rafter", "ridge"), by: "rafter_head_nailed"),
+            (parts: ("rafter", "rafter"), by: "rafter_pair_nailed"),
+            (parts: ("ridge", "ridge"), by: "beam_end_nailed"),
+            (parts: ("roof", "rafter"), by: "plank_nailed"),
             (parts: ("gable", "ridge"), by: "mortared"),"#,
         )
         .replace(r#"("gable", "roof")"#, r#"("gable", "rafter")"#);
@@ -479,7 +479,7 @@ fn an_additional_material_bakes_from_data_alone() {
                     beam,
                 ),
             ],
-            "(parts: (\"block_part\", \"beam_part\"), by: \"nailed\")",
+            "(parts: (\"block_part\", \"beam_part\"), by: \"post_foot_nailed\")",
         )
     };
     let counts = |block: &str, beam: &str| {
@@ -1011,9 +1011,9 @@ fn fastening_follows_the_joins_never_the_pattern() {
     use overmatch::construction::schema::SurfaceFrame;
     let base = fixture_house();
     let rotate = |by: &str| match by {
-        "mortared" => "nailed",
-        "nailed" => "resting",
-        _ => "mortared",
+        "mortared" => "plank_nailed",
+        "resting" => "mortared",
+        _ => "resting",
     };
     // Laid upright in lengths, every wall element is under a length and a half of the timber pitch
     // tall, so it is one chunk.

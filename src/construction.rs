@@ -1071,7 +1071,7 @@ pub(crate) mod tests {
         let mut wrong = asset;
         wrong.attachments.push(wrong.attachments[0].clone());
         assert!(wrong.check().unwrap_err().contains("named twice"));
-        let glued = text.replacen("\"nailed\"", "\"glued\"", 1);
+        let glued = text.replacen("\"plank_edge_nailed\"", "\"glued\"", 1);
         assert_ne!(glued, text, "the shipped house names a nailed joint");
         let err = resolved(HOUSE_ID, &glued).unwrap_err();
         for part in ["attachments[", "\"glued\"", attachments::ATTACHMENTS_PATH] {

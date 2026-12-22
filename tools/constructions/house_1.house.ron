@@ -98,11 +98,8 @@ House(
         (parts: ("gable", "wall_plate"), by: "mortared"),
         // Each board nailed to the plates it lies on and to the boards beside it, the two top
         // boards to each other at the ridge.
-        // The nailed kind has no sourced c or lateral separation work G_II for this fixing.
-        // Its seams answer by the opening law alone, and no punch ring forms across them; see
-        // .agents/scratch/collision-c6-shear-sources.md. Never substitute solid wood's values.
-        (parts: ("wall_plate", "roof"), by: "nailed"),
-        (parts: ("roof", "roof"), by: "nailed"),
+        (parts: ("wall_plate", "roof"), by: "plank_nailed_along"),
+        (parts: ("roof", "roof"), by: "plank_edge_nailed"),
         // The roof laid on the gables' rakes, nothing fixing it there.
         (parts: ("gable", "roof"), by: "resting"),
     ],

@@ -64,9 +64,7 @@ House(
     // ASSUMED construction, every section and spacing Unknown (settled by a span table for the
     // period's softwood rafters and beams over these spans): 100 × 200 mm rafters at up to 1.0 m
     // centres, their tails 0.1 m past the long walls, on a 150 × 250 mm ridge beam that spans from
-    // wall to wall, 6 m at most. The beam carries the rafters' heads, so the frame states no ties:
-    // a tie lapped to a rafter's foot needs a fixing far denser than the one nailed kind
-    // (`assets/materials/attachments.ron`), and that kind's lateral strength is itself Unknown.
+    // wall to wall, 6 m at most. The beam carries the rafters' heads, so the frame states no ties.
     roof_frame: Some((
         material: "Wood",
         cut: Lengths(wander: (1.0, Taste("timber break look, the village house's"))),
@@ -90,15 +88,13 @@ House(
         // settled (backlog destruction-02).
         (parts: ("gable", "ridge"), by: "mortared"),
         // Each rafter nailed to its plate, to the ridge beam and to its pair, each board to the
-        // rafters under it and the boards beside it, each ridge segment to the next. The nailed
-        // kind spreads one nailing density over a joint's area, so it under-counts a rafter's
-        // few nails on its small bearing; its shear is Unknown (both stated on the kind).
-        (parts: ("rafter", "wall_plate"), by: "nailed"),
-        (parts: ("rafter", "ridge"), by: "nailed"),
-        (parts: ("rafter", "rafter"), by: "nailed"),
-        (parts: ("ridge", "ridge"), by: "nailed"),
-        (parts: ("roof", "rafter"), by: "nailed"),
-        (parts: ("roof", "roof"), by: "nailed"),
+        // rafters under it and the boards beside it, each ridge segment to the next.
+        (parts: ("rafter", "wall_plate"), by: "rafter_foot_nailed"),
+        (parts: ("rafter", "ridge"), by: "rafter_head_nailed"),
+        (parts: ("rafter", "rafter"), by: "rafter_pair_nailed"),
+        (parts: ("ridge", "ridge"), by: "beam_end_nailed"),
+        (parts: ("roof", "rafter"), by: "plank_nailed"),
+        (parts: ("roof", "roof"), by: "plank_edge_nailed"),
         // The rafter over a wall laid on its gable's rake, nothing fixing it there.
         (parts: ("gable", "rafter"), by: "resting"),
     ],

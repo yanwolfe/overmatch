@@ -377,9 +377,10 @@ impl Standing<'_> {
     /// section to buried matter stays a face.
     ///
     /// Taking a run whole is statics only where a member's fixings give before its sections bend
-    /// through: a fence board's five nailed faces hold 324 N and its section 1.67 kN over its 2 m
-    /// span (DERIVED, `.agents/scratch/plank-fracture-premise-2026-12-12.md`, section 1). A member
-    /// fixed harder than its sections bend would part at one in place, which no law here asks.
+    /// through. The shipped timber's do not: a fence board's five faces hold 10.5 kN in pull
+    /// (DERIVED, `board_nailed` over 0.02 m² each) and its section 1.67 kN over its 2 m span
+    /// (DERIVED, `.agents/scratch/plank-fracture-premise-2026-12-12.md`, section 1). So a pressed
+    /// member leaves whole where it would part at a section in place, which no law here asks.
     fn joins(&self, face: &Face) -> bool {
         self.structure.section(face.joint)
             && !self.state.cracked[face.joint]
