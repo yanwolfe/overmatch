@@ -387,18 +387,10 @@ pub struct Part<Cut> {
     pub cut: Cut,
 }
 
-/// Resolution: the pitch, m, a building's masonry is cut at ([`BuildingCut::Planar`]), for two
-/// reasons that are the game's and no building's. The solver carries a push only through a piece
-/// inside its carry law's range ([`BuildingCut::Whole`]): at this pitch the shipped masonry's
-/// lightest chunk lies deep inside it (ρ 0.03 to 0.04 on fixed ground, at most 0.18 on a loose
-/// piece, DERIVED: `.agents/scratch/track-slice-2-landing-plan-2026-12-10.md`, decision 2), and on
-/// the wall-release build no piece passed kill line 1's speed, against one at 0.5 m (MEASURED,
-/// `.agents/scratch/wall-release-build-2026-12-10.md`, "Kill line 1 restated, and the coarse
-/// bakes"). That reason is derived for the shipped masonry alone: a new material or wall thickness
-/// must pass the carry check, the track slice 2 guard (#354, not yet on main). And the server pays
-/// per piece: one ram on the village house (`house_1`) ran the server tick at 3.3 ms against
-/// 5.5 ms at 0.5 m, mean over the 6.3 s after impact (MEASURED, local, indicative,
-/// `.agents/scratch/coarse-chunks-look-2026-12-07.md`).
+/// Resolution: the pitch, m, a building's masonry is cut at ([`BuildingCut::Planar`]). The server
+/// pays per piece: one ram on the village house (`house_1`) ran the server tick at 3.3 ms against
+/// 5.5 ms at 0.5 m, mean over the 6.3 s after impact (MEASURED, local, indicative, its timber
+/// whole, `.agents/scratch/coarse-chunks-look-2026-12-07.md`).
 pub const BUILDING_PITCH_M: f64 = 0.8;
 const _: () = assert!(
     BUILDING_PITCH_M.is_finite() && BUILDING_PITCH_M > 0.0,
@@ -406,12 +398,12 @@ const _: () = assert!(
 );
 
 /// Resolution: the length, m, a building's timber is cut at ([`BuildingCut::Lengths`]): a member
-/// snaps only at a cut, and the server pays per piece. At half this pitch the shipped buildings
-/// would hold 933 more chunks, 11 to 21 ms a tick at the measured 12 to 22 µs a chunk, past the
-/// tick's mean bar on their own (DERIVED, `.agents/scratch/timber-fracture-design-2026-12-11.md`,
-/// section 1). Its error is the loose length, a piece with no bond in it that never snaps again
-/// (that design, section 3), whose look in play playtest fork F24 settles. A collider for each
-/// intact run, which lets a member snap anywhere, deletes it
+/// snaps only at a cut, and the server pays per piece. At half this pitch `house_1` and `hall_1`
+/// would hold 630 more chunks (DERIVED from their members' lengths), 7 to 14 ms a tick with all of
+/// them loose, at the measured 12 to 22 µs a chunk. Its error is the loose length, a piece with no
+/// bond in it that never snaps again (`.agents/scratch/timber-fracture-design-2026-12-11.md`,
+/// section 3), whose look in play playtest fork F24 settles. A collider for each intact run, which
+/// lets a member snap anywhere, deletes it
 /// (`.agents/scratch/plank-fracture-premise-2026-12-12.md`, section 4).
 pub const TIMBER_PITCH_M: f64 = 1.6;
 const _: () = assert!(
@@ -419,21 +411,10 @@ const _: () = assert!(
     "TIMBER_PITCH_M: a length cut needs a finite pitch above zero"
 );
 
-/// A building part's cut: its masonry's look at the buildings' pitch, its timber's lengths, or a
-/// member whole.
+/// A building part's cut: its masonry's look at the buildings' pitch, or its timber's lengths.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum BuildingCut {
-    /// Resolution: one chunk, the member itself, for the solver's carry law: a station's load `L`
-    /// sinks a piece `ρ = L / (m_e ω² t)` of its thickness `t`, where `m_e ω²` is the solver's
-    /// spring under the least mass `m_e` a station meets, and at `ρ = 1` the station lets the piece
-    /// go (`.agents/scratch/track-slice-2-landing-plan-2026-12-10.md`, decisions 1 and 2). The
-    /// lightest member the shipped buildings hold, `house_1`'s roof board (29.6 kg, MEASURED in its
-    /// bake; 50 mm thick), sits on that range's edge (ρ 0.37 to 0.63 on fixed ground, past 1 on a
-    /// loose piece; DERIVED there); a cut member is lighter, so further out. Derived for the shipped
-    /// timber sections: a new section must pass the carry check, the track slice 2 guard (#354, not
-    /// yet on main).
-    Whole,
     /// Cells through the element's depth at [`BUILDING_PITCH_M`], `keep_share` of their sites
     /// kept.
     Planar { keep_share: Choice<f64> },
@@ -453,7 +434,6 @@ pub enum WallCut {
 /// A generated part's cut: a [`Pattern`] whose depth the generator supplies.
 #[derive(Debug)]
 pub enum PartCut {
-    Whole,
     /// Cells through the element's depth, the wall's thickness.
     Planar(PlanarRule),
     Lengths(Lengths),
@@ -462,7 +442,6 @@ pub enum PartCut {
 impl From<&BuildingCut> for PartCut {
     fn from(cut: &BuildingCut) -> Self {
         match cut {
-            BuildingCut::Whole => Self::Whole,
             BuildingCut::Planar { keep_share } => Self::Planar(PlanarRule {
                 pitch_m: Choice(
                     BUILDING_PITCH_M,
@@ -493,7 +472,6 @@ impl From<&WallCut> for PartCut {
 impl PartCut {
     pub(super) fn check(&self) -> Result<(), String> {
         match self {
-            Self::Whole => Ok(()),
             Self::Planar(rule) => rule.check(),
             Self::Lengths(lengths) => lengths.check(),
         }
@@ -502,7 +480,6 @@ impl PartCut {
     /// The cutter's pattern of this cut, a planar one running through `depth`.
     pub(super) fn pattern(self, depth: DVec3) -> Pattern {
         match self {
-            Self::Whole => Pattern::Whole,
             Self::Planar(rule) => Pattern::Planar(Planar { depth, rule }),
             Self::Lengths(lengths) => Pattern::Lengths(lengths),
         }

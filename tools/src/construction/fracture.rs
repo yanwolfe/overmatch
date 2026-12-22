@@ -4,10 +4,6 @@
 //! is (strength is the material's row and the attachments' list). Every cut is a plane through the
 //! piece's [`Polyhedron`], so two chunks either side of one cut share its plane exactly.
 //!
-//! # Whole
-//!
-//! One chunk: the piece itself.
-//!
 //! # Planar: cells through the depth
 //!
 //! StandIn for a rate-dependent fracture law of masonry the game does not have: under a slow load
@@ -85,7 +81,6 @@ impl Stream {
 /// material, kind or fastening.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub enum Pattern {
-    Whole,
     Planar(Planar),
     Cells(Cells),
     Lengths(Lengths),
@@ -154,7 +149,6 @@ impl Pattern {
     /// field.
     pub fn check(&self) -> Result<(), String> {
         match self {
-            Self::Whole => Ok(()),
             Self::Planar(planar) => {
                 let depth = planar.depth;
                 if !(depth.is_finite() && (depth.length() - 1.0).abs() <= UNIT) {
@@ -214,15 +208,14 @@ impl PlanarRule {
 pub fn chunks(piece: &Piece, asset: &str) -> Result<Vec<Polyhedron>, String> {
     let solid = &piece.solid;
     match &piece.pattern {
-        Pattern::Whole => Ok(vec![solid.clone()]),
         Pattern::Lengths(_) if piece.surface_frame == SurfaceFrame::Upright => Err(format!(
             "{}: an Upright piece has no grain to cut lengths across; frame it Grain along the \
              member, or cut it Planar",
             piece.name
         )),
         Pattern::Planar(_) | Pattern::Lengths(_) if sliver(solid) => Err(format!(
-            "{}: corners nearer than {SLIVER_M} m leave its cut no chunk to keep; cut the piece \
-             Whole or widen it",
+            "{}: corners nearer than {SLIVER_M} m leave its cut no chunk to keep; widen the \
+             piece",
             piece.name
         )),
         Pattern::Planar(planar) => Ok(kept_cells(solid, planar_sites(piece, asset, planar))),
