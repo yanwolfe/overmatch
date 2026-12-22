@@ -1033,14 +1033,16 @@ fn fastening_follows_the_joins_never_the_pattern() {
         let asset = bake(&built, schema::substance_density).unwrap();
         assert_bond_kinds(&built, &asset);
         let element = |c: u32| usize::from(asset.chunks[c as usize].element);
-        let walls: Vec<u32> = (asset.elements.iter())
-            .filter(|e| asset.materials[usize::from(e.material)] == house.parts.walls.material)
-            .map(|e| e.chunks[1] - e.chunks[0])
-            .collect();
+        let matter = &house.parts.walls.material;
         assert!(
-            !walls.is_empty(),
+            house.parts.plates.material != *matter && house.parts.roof.material != *matter,
             "{arm}: premise, the walls' matter is theirs alone"
         );
+        let walls: Vec<u32> = (asset.elements.iter())
+            .filter(|e| asset.materials[usize::from(e.material)] == *matter)
+            .map(|e| e.chunks[1] - e.chunks[0])
+            .collect();
+        assert!(!walls.is_empty(), "{arm}: premise, the bake holds walls");
         assert_eq!(
             walls.iter().any(|&chunks| chunks > 1),
             cut,

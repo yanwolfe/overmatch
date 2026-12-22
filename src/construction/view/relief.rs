@@ -18,10 +18,10 @@
 //!   piece's open face, all of whose points lie on breaks, fits the hole it left. Within the reach
 //!   of a hull plane a rough field fades its component along that plane's normal, and a torn one
 //!   whole, over the run along its grain to a plane that grain crosses, square or not, so a point
-//!   on the hull stays on it and the element's silhouette never moves. No point moves farther than
-//!   the amplitude. An edge a break reaches is cut every pitch from its lexically first end, so each
-//!   face drawing it draws the same points; one along a torn relief's grain, whose points the tear
-//!   slides along it, draws its ends alone.
+//!   on the hull stays on it, the element's silhouette never moves, and so a member tapered on every
+//!   side draws its cut clean. No point moves farther than the amplitude. An edge a break reaches is
+//!   cut every pitch from its lexically first end, so each face drawing it draws the same points;
+//!   one along a torn relief's grain, whose points the tear slides along it, draws its ends alone.
 //! - **Triangles.** A face with a moved point ear-clips its drawn outline seen along its normal,
 //!   which the load gate proves no break folds ([`refuse_folds`]). An open face takes the
 //!   field's normals ([`Field::normal`]); another keeps its plane's.
