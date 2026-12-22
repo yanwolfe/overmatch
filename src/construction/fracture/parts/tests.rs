@@ -2292,7 +2292,8 @@ fn a_knock_stores_no_more_than_its_blow_delivered() {
             .into_iter()
             .enumerate()
             .map(|(j, share)| {
-                let stiffness = joint_edge(&structure, j, 1, Some(0), false).normal_stiffness;
+                let stiffness =
+                    bondsolve::joint_edge(&structure, j, 1, Some(0), false).normal_stiffness;
                 (share * f64::from(pull)).powi(2) / (2.0 * stiffness)
             })
             .sum();

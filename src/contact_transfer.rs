@@ -72,7 +72,9 @@ pub(crate) struct ContactTransfer {
     /// world), normal and friction together; the reference took its opposite.
     pub(crate) impulse: Vec3,
     /// The mass the solver sees along the normal at this point (kg): against a static reference,
-    /// the other's own effective mass there, its rotation included.
+    /// the other's own effective mass there, its rotation included. The witness that
+    /// [`BodyAtStep`] is what the solver used.
+    #[cfg(test)]
     pub(crate) effective_mass: f32,
     /// How fast the other closed on the reference along the normal before the solve (m/s);
     /// negative when the two were parting.
@@ -371,6 +373,7 @@ fn prepare_constraint(
             point: contact.point,
             normal: constraint.normal,
             impulse: Vec3::ZERO,
+            #[cfg(test)]
             effective_mass: point.normal_part.effective_mass,
             closing_speed: -point.normal_speed,
             friction: constraint.friction,

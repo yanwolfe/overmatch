@@ -2392,41 +2392,76 @@ fn landing_slab() -> (Arc<ConstructionKind>, ChunkGroup) {
 }
 
 /// [`landing_slab`]'s group released tilted, its lowest corner 3 m over flat ground (fixture
-/// placement), and run 3 s on the shipped sim with the crumble mounted: the group, the live pieces
-/// then and the record.
+/// placement), and run 3 s: the group, the live pieces then and the record.
 fn drop_slab() -> (ChunkGroup, Vec<Piece>, Record) {
-    let (mut app, construction) = composed_kind(false, &geometry_fixture(&shipped_house()));
-    crate::debris::crumble::sim_plugin(&mut app);
-    app.insert_resource(Gravity(Vec3::NEG_Y * crate::physical_laws::gravity_mps2()));
     let (kind, group) = landing_slab();
+    let live = Live::new(&kind).group(&group);
+    let rotation = Quat::from_rotation_x(0.25) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    let mut app = dropped(
+        &geometry_fixture(&shipped_house()),
+        (kind, live, &group),
+        (rotation, 3.0),
+        &[],
+    );
+    let pieces = app
+        .world_mut()
+        .query::<&Piece>()
+        .iter(app.world())
+        .cloned()
+        .collect();
+    (group, pieces, app.world().resource::<Record>().clone())
+}
+
+/// `group` of the kind, `live` its state, released still and turned by `rotation`, its lowest
+/// point `drop` m over the tallest of what lies under it, 30 m from the `placed` construction it
+/// left, and run 3 s on the shipped sim with the crumble mounted and its landings logged: the app.
+/// Under it lie flat ground and `blocks`, static boxes on that ground, each
+/// its middle (m, across the ground from the group's own) and its size (m).
+fn dropped(
+    placed: &Arc<ConstructionKind>,
+    (kind, live, group): (Arc<ConstructionKind>, Live, &ChunkGroup),
+    (rotation, drop): (Quat, f32),
+    blocks: &[(Vec2, Vec3)],
+) -> App {
+    let (mut app, construction) = composed_kind(false, placed);
+    crate::debris::crumble::sim_plugin(&mut app);
+    app.init_resource::<crate::debris::crumble::LandingLog>();
+    app.insert_resource(Gravity(Vec3::NEG_Y * crate::physical_laws::gravity_mps2()));
     {
         let mut fixed = app
             .world_mut()
             .get_mut::<Breakage>(construction)
             .expect("the fixture's placed root");
-        let live = &mut fixed.live;
-        for &c in &group {
-            live.state.fate[c] = Fate::Fallen;
-            live.swapped[usize::from(kind.layout.element_of[c])] = true;
+        let state = &mut fixed.live;
+        for &c in group {
+            state.state.fate[c] = Fate::Fallen;
+            state.swapped[usize::from(kind.layout.element_of[c])] = true;
         }
     }
-    let rotation = Quat::from_rotation_x(0.25) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-    let low = group
+    let (low, high) = group
         .iter()
         .flat_map(|&c| kind.layout.blocks[c].points.iter())
-        .map(|p| (rotation * *p).y)
-        .fold(f32::INFINITY, f32::min);
-    let root = Transform::from_xyz(30.0, 3.0 - low, 0.0).with_rotation(rotation);
-    let live = Live::new(&kind).group(&group);
-    let launch = launch(&kind, &live, &group, &[]);
+        .map(|p| rotation * *p)
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| {
+            (low.min(p), high.max(p))
+        });
+    let middle = (low + high) / 2.0;
+    let top = blocks.iter().map(|(_, size)| size.y).fold(0.0, f32::max);
+    let root =
+        Transform::from_xyz(30.0 - middle.x, top + drop - low.y, -middle.z).with_rotation(rotation);
+    let launch = launch(&kind, &live, group, &[]);
     {
         let world = app.world_mut();
-        world.spawn((
-            RigidBody::Static,
-            Position(Vec3::new(30.0, -0.5, 0.0)),
-            Collider::cuboid(40.0, 1.0, 40.0),
-            CollisionLayers::new([Layer::Terrain], LayerMask::ALL),
-        ));
+        let ground = (Vec2::ZERO, Vec3::new(40.0, 1.0, 40.0), -0.5);
+        let blocks = blocks.iter().map(|&(at, size)| (at, size, size.y / 2.0));
+        for (at, size, height) in std::iter::once(ground).chain(blocks) {
+            world.spawn((
+                RigidBody::Static,
+                Position(Vec3::new(30.0 + at.x, height, at.y)),
+                Collider::cuboid(size.x, size.y, size.z),
+                CollisionLayers::new([Layer::Terrain], LayerMask::ALL),
+            ));
+        }
         let mut queue = bevy::ecs::world::CommandQueue::default();
         let mut commands = Commands::new(&mut queue, world);
         spawn_group(
@@ -2446,14 +2481,129 @@ fn drop_slab() -> (ChunkGroup, Vec<Piece>, Record) {
     for _ in 0..crate::sim_tick::seconds(3) {
         app.update();
     }
-    let pieces = app
-        .world_mut()
-        .query::<&Piece>()
-        .iter(app.world())
-        .cloned()
-        .collect();
     assert!(app.world().get_entity(construction).is_ok());
-    (group, pieces, app.world().resource::<Record>().clone())
+    app
+}
+
+/// WHAT A FALLING MEMBER'S JOINTS TAKE IS WHAT ITS LANDING HANDS THEM, through the real solver and
+/// the shipped landing: one member in five lengths, face down. Flat from 3 m each length stops
+/// itself, so nothing reaches the joints and none cracks. On its two ends from half a metre none
+/// cracks, and it presses with no more than its weight explains. Across its middle from 3 m it
+/// cracks. A mutant that leaves half a blow in the press leaves ten weights there at the lowest
+/// drop (DERIVED, `v / 2 g Δt`), and one that hands the joints the whole blow cracks the flat
+/// landing.
+///
+/// Fixture: the board wall's own boards, the asset that holds members cut in lengths; the blocks
+/// under it are a brick's size, met as the ground is (the bound leaves a knock's own stiffness
+/// out). What each landing brought is printed.
+#[test]
+fn a_member_cracks_where_its_landing_bends_it() {
+    let kind = crate::construction::tests::shipped_library()
+        .get("wall_boards")
+        .expect("the shipped board wall");
+    let (chunks, blocks) = (&kind.structure.chunks, &kind.layout.blocks);
+    let e = (0..kind.layout.elements.len())
+        .find(|&e| {
+            let mut lengths = kind.layout.chunks_of(e);
+            let level = chunks[lengths.start].centroid.y;
+            lengths.len() == 5
+                && lengths.all(|c| {
+                    chunks[c].material.grained().is_some()
+                        && kind.structure.footing(c) == Footing::Clear
+                        && (chunks[c].centroid.y - level).abs() < 1e-3
+                })
+        })
+        .expect("the board wall holds a level member in five lengths");
+    let group = ChunkGroup::new(kind.layout.chunks_of(e).collect());
+    let (low, high) = (group.iter())
+        .flat_map(|&c| blocks[c].points.iter())
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| {
+            (low.min(*p), high.max(*p))
+        });
+    let size = high - low;
+    // Its row along x, its thinnest side up.
+    let row = chunks[group[4]].centroid - chunks[group[0]].centroid;
+    let thin = Vec3::AXES[size.min_position()];
+    let row = (row - thin * row.dot(thin)).normalize();
+    let face_down = Quat::from_mat3(&Mat3::from_cols(row, thin, row.cross(thin)).transpose());
+    let length = size.max_element();
+    let weight =
+        group.iter().map(|&c| chunks[c].mass).sum::<f32>() * crate::physical_laws::gravity_mps2();
+
+    let brick = Vec3::new(0.12, 0.07, 0.25);
+    let end = Vec2::X * (length - brick.x) / 2.0;
+    // Its landings, and how many bodies it ends in.
+    let land = |name: &str, drop: f32, blocks: &[(Vec2, Vec3)]| {
+        let live = Live::new(kind).freed(&group);
+        let mut app = dropped(
+            kind,
+            (kind.clone(), live, &group),
+            (face_down, drop),
+            blocks,
+        );
+        let world = app.world_mut();
+        let pieces: Vec<Piece> = world.query::<&Piece>().iter(world).cloned().collect();
+        assert!(
+            (pieces.iter().flat_map(|piece| &piece.chunks))
+                .all(|&c| group.binary_search(&usize::from(c)).is_ok()),
+            "the wall it left stands: every landing logged is the member's"
+        );
+        let landings = world
+            .resource::<crate::debris::crumble::LandingLog>()
+            .0
+            .clone();
+        assert!(!landings.is_empty(), "{name}: it lands");
+        for landed in &landings {
+            let blow = &landed.blow;
+            println!(
+                "{name}, tick {}: struck {:.3} of {:.3} N s moved, press {:.3} weights, E_b {:.4} J, \
+                 {:?}, {} cracked",
+                landed.tick,
+                blow.struck,
+                blow.moved,
+                pressed(blow) / weight,
+                blow.strain,
+                landed.crumble.held,
+                landed.crumble.cracked.len(),
+            );
+        }
+        (landings, pieces.len())
+    };
+    let whole = |landings: &[crate::debris::crumble::Landed]| {
+        landings
+            .iter()
+            .all(|landed| landed.crumble.cracked.is_empty())
+    };
+
+    let (flat, pieces) = land("flat from 3 m", 3.0, &[]);
+    let fallen = f64::from(weight) * 3.0;
+    let strain: f64 = flat.iter().map(|landed| landed.blow.strain).sum();
+    assert!(
+        strain <= 1e-2 * fallen,
+        "a flat landing hands the joints {strain} J of the {fallen} J it fell with"
+    );
+    assert!(whole(&flat) && pieces == 1, "a flat landing cracks nothing");
+
+    let ends = [(end, brick), (-end, brick)];
+    let (ends, pieces) = land("two ends from 0.5 m", 0.5, &ends);
+    for landed in &ends {
+        // Its weight, and as much again for a step that ends inside the stop.
+        let press = pressed(&landed.blow);
+        assert!(
+            press <= 2.0 * weight,
+            "tick {}: it presses with {press} N, and weighs {weight} N",
+            landed.tick
+        );
+    }
+    assert!(whole(&ends) && pieces == 1, "a low drop cracks nothing");
+
+    let (middle, pieces) = land("middle from 3 m", 3.0, &[(Vec2::ZERO, brick)]);
+    assert!(!whole(&middle) && pieces > 1, "it cracks across the brick");
+}
+
+/// The size of all a landing's presses, N.
+fn pressed(blow: &crate::debris::crumble::Blow) -> f32 {
+    blow.presses.iter().map(|touch| touch.force.length()).sum()
 }
 
 /// A RELEASED PART LANDS AND CRUMBLES INTO BODIES, end to end on the authority's shipped plugins

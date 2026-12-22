@@ -714,6 +714,11 @@ pub(crate) mod tests {
         })
     }
 
+    /// Every kind of [`shipped_library`], in id order.
+    pub(crate) fn shipped_kinds() -> impl Iterator<Item = &'static Arc<ConstructionKind>> {
+        shipped_library().kinds.values()
+    }
+
     /// A library holding `kinds`, keyed by their asset ids, for a fixture map that places them.
     pub(crate) fn library_of(
         kinds: impl IntoIterator<Item = Arc<ConstructionKind>>,

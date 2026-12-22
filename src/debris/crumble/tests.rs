@@ -5,7 +5,7 @@
 use super::*;
 use crate::construction::fracture::Footing;
 use crate::construction::fracture::parts::Designs;
-use crate::construction::tests::shipped_house;
+use crate::construction::tests::{shipped_house, shipped_kinds};
 
 /// A fixture reading's entity: the moving group, another body, and a chunk's collider at `c + 1`.
 fn entity(raw: u32) -> Entity {
@@ -350,8 +350,9 @@ fn a_landing_cracks_alike_at_any_physics_step() {
     assert!(!cracked.is_empty(), "the landing cracks");
     for (other, spent, pushed) in &read {
         assert_eq!(other, cracked);
-        assert!((spent - energy).abs() <= 1e-3 * energy);
-        assert!((*pushed - *force).length() <= 1e-3 * force.length());
+        // A longer step hands the stop more weight to share, so its sharing differs a little.
+        assert!((spent - energy).abs() <= 1e-2 * energy);
+        assert!((*pushed - *force).length() <= 1e-2 * force.length());
     }
 }
 
@@ -416,8 +417,7 @@ fn a_blows_friction_rides_its_knock() {
 /// A member's lengths: the shipped library's grained element of most chunks in one row, each
 /// chunk's centroid level with the others', freed whole.
 fn member() -> (Breakage, Vec<usize>) {
-    let kinds = &crate::construction::tests::shipped_library().kinds;
-    let (kind, e) = (kinds.values())
+    let (kind, e) = shipped_kinds()
         .flat_map(|kind| (0..kind.layout.elements.len()).map(move |e| (kind, e)))
         .filter(|(kind, e)| {
             kind.layout.chunks_of(*e).all(|c| {
@@ -557,7 +557,7 @@ fn unlike(structure: &Structure, c: usize) -> usize {
         .expect("the house holds chunks of more than one material")
 }
 
-/// A chunk's share of a patch's energy against `against`, `c / (c + c_other)` ([`touches`]).
+/// A chunk's share of a patch's energy against `against`, `c / (c + c_other)` ([`Blow::energy`]).
 fn share(own: Contactor, against: Contactor) -> f32 {
     (own.compliance / (own.compliance + against.compliance)) as f32
 }
@@ -574,11 +574,11 @@ fn two_groups_colliding_spend_one_collisions_energy() {
     let (c, d) = (part.group[0], unlike(&part.structure, part.group[0]));
     let speed = 3.0;
     let (a, b) = (entity(GROUP), entity(GROUND));
-    // Each body stands at its chunk's centroid, turned as built.
-    let body = |chunk: usize, position: Vec3| {
+    // Each body stands with its mass centred at `centre`, turned as built.
+    let body = |chunk: usize, centre: Vec3| {
         let matter = part.breakage.occupied_mass(chunk);
         BodyAtStep {
-            position,
+            position: centre - matter.center_of_mass,
             com: matter.center_of_mass,
             inverse_mass: Vec3::splat(1.0 / matter.mass),
             inverse_inertia: matter.angular_inertia_tensor().inverse().to_mat3(),
