@@ -1607,9 +1607,6 @@ impl Assessment {
         let mut pass = LandingPass {
             parted: parted.iter().map(|failure| failure.joint).collect(),
             separated: separated.into_iter().collect(),
-            stored: (fragments.iter().zip(&strain))
-                .map(|(&(_, delivered), &stored)| stored.min(delivered))
-                .sum(),
             ..LandingPass::default()
         };
         let steady = &part_law.answer[..n];
@@ -1906,8 +1903,6 @@ pub(crate) struct LandingPass {
     pub failures: Vec<Failure>,
     /// Of those failures' joints, the ones that separate when paid.
     pub separated: std::collections::BTreeSet<usize>,
-    /// The strain energy its fragments' joints store under the knocks they take, J.
-    pub stored: f64,
     /// Scalar operations of its factors and solves, a DERIVED count.
     pub work: u64,
 }

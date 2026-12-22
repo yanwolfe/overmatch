@@ -95,14 +95,6 @@ fn landing_of(transfers: &ContactTransfers, body: Entity) -> Landing {
     Landing::of(*rest, met, transfers.dt()).expect("the fixture strikes")
 }
 
-/// What `face` is to a patch, with no joints of its own.
-fn bare(face: Contactor) -> Met {
-    Met {
-        face,
-        jointed: false,
-    }
-}
-
 /// Chunks `group` as a landing's stops read them, standing in the construction's frame.
 fn masses(breakage: &Breakage, group: &[usize]) -> Vec<Mass> {
     (group.iter())
@@ -199,7 +191,7 @@ impl Part {
             transfers.dt(),
             |c| self.breakage.occupied_mass(c),
             |collider| ids[&collider],
-            |_| bare(against),
+            |_| against,
         );
         blow
     }
@@ -476,12 +468,11 @@ fn member() -> (Breakage, Vec<usize>) {
     (Breakage::new(kind.clone(), 1), chunks)
 }
 
-/// The blow a member takes from `points` on `against`, met as `met`.
-fn strike_met(
+/// The blow a member takes on the ground from `points` on `against`.
+fn strike(
     (breakage, chunks): &(Breakage, Vec<usize>),
     points: &[ContactTransfer],
     against: BodyAtStep,
-    met: Met,
 ) -> Blow {
     let transfers = reading_on(points, against, DT);
     let ids: BTreeMap<Entity, usize> = chunks.iter().map(|&c| (collider(c), c)).collect();
@@ -491,18 +482,9 @@ fn strike_met(
         DT,
         |c| breakage.occupied_mass(c),
         |collider| ids[&collider],
-        |_| met,
+        |_| Contactor::ground(),
     );
     blow
-}
-
-/// [`strike_met`] on the ground.
-fn strike(
-    member: &(Breakage, Vec<usize>),
-    points: &[ContactTransfer],
-    against: BodyAtStep,
-) -> Blow {
-    strike_met(member, points, against, bare(Contactor::ground()))
 }
 
 /// Chunks `group` as one rigid body, summed here apart from the law's own: kg, centre of mass (m)
@@ -712,64 +694,6 @@ fn a_step_that_ends_inside_the_stop_brings_its_part() {
     assert!(pressed <= 1e-2 * impulse, "it presses with {pressed} N s");
 }
 
-/// A FRAGMENT STORES WHAT ITS OWN STOP HANDS IT: cut beside the length it was struck under, a
-/// member's struck side is handed that side's stop less the struck length's own, and the side
-/// nothing touches is handed none. The cracks after a landing's first pass rely on it: a mutant
-/// that shares the whole's strain by mass hands this side several times that. Then a landing
-/// fast enough to cut it goes on past its first pass and spends no more than its joints stored and
-/// its contact left them.
-#[test]
-fn a_fragment_stores_what_its_own_stop_hands_it() {
-    let member = member();
-    let (breakage, chunks) = &member;
-    let speed = 3.0;
-    let k = chunks.len() / 2;
-    let at = centre(breakage, chunks[k]);
-    let span = centre(breakage, chunks[chunks.len() - 1]) - centre(breakage, chunks[0]);
-    let along = span.as_dvec3().normalize();
-    let mass: f32 = chunks.iter().map(|&c| breakage.occupied_mass(c).mass).sum();
-    let hit = |speed: f32| {
-        let point = under(chunks[k], at, speed, mass * speed);
-        strike_met(&member, &[point], BodyAtStep::STILL, bare(Contactor::RIGID))
-    };
-    let blow = hit(speed);
-    let sides = [&chunks[..k], &chunks[k..]].map(|side| ChunkGroup::new(side.to_vec()));
-    let (handed, _) = blow.pieces.handed(&sides);
-    let taken = |group: &[usize]| {
-        let body = rigid(breakage, group, along);
-        stop_energy(body, at.as_dvec3(), along, f64::from(speed))
-    };
-    let expected = taken(&chunks[k..]) - taken(&chunks[k..=k]);
-    assert_eq!(handed[0], 0.0, "nothing touches it");
-    assert!(
-        (handed[1] - expected).abs() <= 1e-2 * expected,
-        "handed {} J, its own stop {expected} J",
-        handed[1]
-    );
-    assert!(handed[1] < blow.strain, "a cut only frees it");
-    let blow = hit(5.0 * speed); // Fixture: fast enough to cut it.
-    let structure = &breakage.live.structure;
-    let mut state = breakage.live.state.clone();
-    state.retain_group(&ChunkGroup::new(chunks.clone()));
-    for (j, joint) in structure.joints.iter().enumerate() {
-        let inside = |c: usize| chunks.contains(&c);
-        // Released: only its own seams hold.
-        state.separated[j] |= !(inside(joint.a) && matches!(joint.b, Side::Chunk(b) if inside(b)));
-    }
-    let result = crumble(
-        structure,
-        &state,
-        &breakage.kind.equilibrium.designs,
-        &ChunkGroup::new(chunks.clone()),
-        &blow,
-    );
-    assert!(
-        result.passes > 1 && result.fragments.len() > 1,
-        "{result:?}"
-    );
-    assert!(f64::from(result.spent) <= f64::from(blow.energy) + blow.kept * blow.strain);
-}
-
 /// A STOP THAT ENDS BELOW ITS CHUNKS' OWN STARTS AGAIN FROM THEIRS: what a landing hands the joints
 /// is never less than nothing, and its assertion relies on it. A mutant that keeps the first stop
 /// stops the server where a squeeze leaves none. Fixture: a member on its two ends, its first stop
@@ -785,44 +709,12 @@ fn a_stop_below_its_chunks_own_starts_from_theirs() {
     let (whole, apart) = strikes.whole(&landing.shared());
     let nothing = Stop {
         impulses: vec![0.0; 2],
-        shares: vec![0.0; 2],
         ..Stop::default()
     };
     let all = [(0..chunks.len()).collect::<Vec<_>>()];
     let again = strikes.bettered(&all, nothing, &apart);
     assert!(apart.energy > 0.0 && again.energy >= apart.energy);
     assert!((again.energy - whole.energy).abs() <= 1e-3 * whole.energy);
-}
-
-/// WHAT THE JOINTS STORE, THE GROUND DID NOT TAKE: struck through soft ground, a member's cracks may
-/// absorb what its joints store beside its contact's share of the stop, and never more than the
-/// stop took. Two moving groups that both have joints share the one stop's strain as they share its
-/// energy. A mutant that charges the ground's share on the strain leaves a board that passes its
-/// strength whole; one that gives each group the whole strain spends it twice.
-#[test]
-fn the_ground_takes_no_part_of_what_the_joints_store() {
-    let member = member();
-    let (breakage, chunks) = &member;
-    let speed = 3.0;
-    let middle = chunks[chunks.len() / 2];
-    let mass: f32 = chunks.iter().map(|&c| breakage.occupied_mass(c).mass).sum();
-    let point = under(middle, centre(breakage, middle), speed, mass * speed);
-    let hit = |jointed: bool| {
-        let face = Contactor::ground();
-        strike_met(&member, &[point], BodyAtStep::STILL, Met { face, jointed })
-    };
-    let share = f64::from(share(
-        Contactor::chunk(&breakage.live.structure, middle),
-        Contactor::ground(),
-    ));
-    let (alone, paired) = (hit(false), hit(true));
-    let stop = f64::from(alone.energy) / share;
-    assert!((alone.kept - (1.0 - share)).abs() <= 1e-6);
-    let most = f64::from(alone.energy) + alone.kept * alone.strain;
-    assert!(most > alone.strain && most <= stop * (1.0 + 1e-6));
-    assert_eq!(paired.kept, 0.0);
-    assert!((paired.strain - share * alone.strain).abs() <= 1e-6 * alone.strain);
-    assert_eq!(paired.energy, alone.energy);
 }
 
 /// LENGTHS THAT STRIKE ONE LIGHT BODY SHARE ITS ONE STOP: a member falling across a body far
@@ -927,7 +819,7 @@ fn two_groups_colliding_spend_one_collisions_energy() {
             DT,
             |c| part.breakage.occupied_mass(c),
             |_| own,
-            |_| bare(against),
+            |_| against,
         );
         (
             blow.energy,
@@ -1099,10 +991,8 @@ fn the_cracks_absorb_at_most_the_energy_the_landing_dissipated() {
     assert!(total > 0.0, "the field cracks bonds");
     for share in [0.0, 0.25, 0.5, 1.0, 2.0] {
         let energy = total * share;
-        // The strain's own part of the energy is `the_ground_takes_no_part_of_what_the_joints_store`.
         let result = part.crumble(&Blow {
             energy,
-            kept: 0.0,
             ..blow.clone()
         });
         assert!(

@@ -2400,7 +2400,7 @@ fn drop_slab() -> (ChunkGroup, Vec<Piece>, Record) {
     let mut app = dropped(
         &geometry_fixture(&shipped_house()),
         (kind, live, &group),
-        (rotation, 3.0),
+        (rotation, 3.0, 0),
         &[],
     );
     let pieces = app
@@ -2415,19 +2415,22 @@ fn drop_slab() -> (ChunkGroup, Vec<Piece>, Record) {
 /// `group` of the kind, `live` its state, released still and turned by `rotation`, its lowest
 /// point `drop` m over the tallest of what lies under it, 30 m from the `placed` construction it
 /// left, and run 3 s on the shipped sim with the crumble mounted and its landings logged: the app.
+/// `phase` quarters of a step of that fall are done at the start, height and speed alike, so a
+/// drop's phases bring one energy to four places in the step.
 /// Under it lie flat ground and `blocks`, static boxes on that ground, each its middle (m, across
 /// the ground from the group's own), its size (m) and its layer: `Terrain` is met as the ground,
 /// another as rigid ([`crate::contact_law::Contactor::RIGID`]).
 fn dropped(
     placed: &Arc<ConstructionKind>,
     (kind, live, group): (Arc<ConstructionKind>, Live, &ChunkGroup),
-    (rotation, drop): (Quat, f32),
+    (rotation, drop, phase): (Quat, f32, u8),
     blocks: &[(Vec2, Vec3, Layer)],
 ) -> App {
     let (mut app, construction) = composed_kind(false, placed);
     crate::debris::crumble::sim_plugin(&mut app);
     app.init_resource::<crate::debris::crumble::LandingLog>();
-    app.insert_resource(Gravity(Vec3::NEG_Y * crate::physical_laws::gravity_mps2()));
+    let gravity = crate::physical_laws::gravity_mps2();
+    app.insert_resource(Gravity(Vec3::NEG_Y * gravity));
     {
         let mut fixed = app
             .world_mut()
@@ -2448,8 +2451,9 @@ fn dropped(
         });
     let middle = (low + high) / 2.0;
     let top = blocks.iter().map(|(_, size, _)| size.y).fold(0.0, f32::max);
-    let root =
-        Transform::from_xyz(30.0 - middle.x, top + drop - low.y, -middle.z).with_rotation(rotation);
+    let speed = gravity * STEP * f32::from(phase) / 4.0;
+    let height = top + drop - speed * speed / (2.0 * gravity) - low.y;
+    let root = Transform::from_xyz(30.0 - middle.x, height, -middle.z).with_rotation(rotation);
     let launch = launch(&kind, &live, group, &[]);
     {
         let world = app.world_mut();
@@ -2478,6 +2482,8 @@ fn dropped(
             },
         );
         queue.apply(world);
+        let mut falling = world.query_filtered::<&mut LinearVelocity, With<Piece>>();
+        falling.single_mut(world).expect("one released piece").0 = Vec3::NEG_Y * speed;
     }
     for _ in 0..crate::sim_tick::seconds(3) {
         app.update();
@@ -2487,14 +2493,17 @@ fn dropped(
 }
 
 /// WHAT A FALLING MEMBER'S JOINTS TAKE IS WHAT ITS LANDING HANDS THEM, through the real solver and
-/// the shipped landing: one member in five lengths, face down. Across its middle from 3 m it cracks,
-/// on a rigid block and on a hump of ground alike. Flat from 4 m each length stops itself, so
-/// nothing reaches the joints and none cracks, and on its two ends from 1 m none does, though either
+/// the shipped landing: one member in five lengths, face down. Across its middle from 3 m it cracks
+/// on a rigid block. On a hump of ground its joints store more than a crack costs and none cracks,
+/// since the ground takes most of the contact: a limit of the law, which lacks a ledger of the
+/// energy a loose piece still holds and so lets no strain pay
+/// ([`crate::debris::crumble::Blow::strain`]). Flat from 4 m each length stops itself, so nothing
+/// reaches the joints and none cracks, and on its two ends from 1 m none does, though either
 /// landing could pay for a crack; and on its ends it presses with no more than its weight explains.
 /// Tilted from 1 m, one end rests as the other slaps down, and what the resting end answers is no
 /// press. A mutant that leaves half a blow in the press leaves ten weights there at the lowest
-/// drop (DERIVED, `v / 2 g Δt`), one that hands the joints the whole blow cracks the flat
-/// landing, and one that lets the ground take part of what the joints store leaves the hump's whole.
+/// drop (DERIVED, `v / 2 g Δt`), and one that hands the joints the whole blow cracks the flat
+/// landing.
 ///
 /// Fixture: the board wall's first board, its thinnest member cut in lengths; the blocks under it
 /// are a brick's size. What each landing brought is printed.
@@ -2544,7 +2553,7 @@ fn a_member_cracks_where_its_landing_bends_it() {
         let mut app = dropped(
             kind,
             (kind.clone(), live, &group),
-            (Quat::from_rotation_z(tilt) * face_down, drop),
+            (Quat::from_rotation_z(tilt) * face_down, drop, 0),
             blocks,
         );
         let world = app.world_mut();
@@ -2580,21 +2589,30 @@ fn a_member_cracks_where_its_landing_bends_it() {
             .all(|landed| landed.crumble.cracked.is_empty())
     };
 
-    let mut price = 0.0_f32;
-    for layer in [Layer::Vehicle, Layer::Terrain] {
-        let block = [(Vec2::ZERO, brick, layer)];
-        let (middle, pieces) = land(&format!("middle from 3 m, {layer:?}"), 0.0, 3.0, &block);
-        assert!(!whole(&middle) && pieces > 1, "{layer:?}: it cracks");
-        for landed in middle.iter().map(|landed| &landed.crumble) {
-            if !landed.cracked.is_empty() {
-                price = price.max(landed.spent / landed.cracked.len() as f32);
-            }
-        }
-    }
+    let across = |layer| [(Vec2::ZERO, brick, layer)];
+    let (middle, pieces) = land("middle from 3 m, rigid", 0.0, 3.0, &across(Layer::Vehicle));
+    assert!(!whole(&middle) && pieces > 1, "it cracks across the brick");
     // Its sections are alike, so each crack costs the same.
+    let price = (middle.iter().map(|landed| &landed.crumble))
+        .filter(|crumble| !crumble.cracked.is_empty())
+        .map(|crumble| crumble.spent / crumble.cracked.len() as f32)
+        .fold(0.0, f32::max);
     let pays = |landings: &[crate::debris::crumble::Landed]| {
         landings.iter().any(|landed| landed.blow.energy > price)
     };
+
+    let (hump, _) = land("middle from 3 m, ground", 0.0, 3.0, &across(Layer::Terrain));
+    let short: Vec<_> = (hump.iter())
+        .filter(|landed| landed.blow.energy < price)
+        .collect();
+    assert!(
+        (short.iter()).any(|landed| landed.blow.strain > f64::from(price)),
+        "premise: a landing whose joints store a crack's {price} J and whose contact leaves less"
+    );
+    assert!(
+        (short.iter()).all(|landed| landed.crumble.cracked.is_empty()),
+        "the contact's share cannot pay, and nothing else does"
+    );
 
     let (flat, pieces) = land("flat from 4 m", 0.0, 4.0, &[]);
     assert!(pays(&flat), "premise: a crack costs {price} J");
@@ -2633,6 +2651,79 @@ fn a_member_cracks_where_its_landing_bends_it() {
             landed.tick
         );
     }
+}
+
+/// A LANDING'S CRACKS COST NO MORE THAN ITS CONTACT'S SHARE OF ITS STOP, whichever chunks the narrow
+/// phase shows: the group's part of the work done at its contacts is all that pays
+/// ([`crate::debris::crumble::Blow::energy`]), and that is no more than the chunk's compliance share
+/// of the motion the fall gave it. A step can show a level panel on two chunks and leave the rest
+/// just out of its reach, and the joints then read as stopping those: a mutant that lets that strain
+/// pay breaks a panel wholly from a drop whose contact pays for a few cracks.
+///
+/// Fixture: the brick wall's panel, level, from low drops and a high one, each arriving at four
+/// places in the step.
+#[test]
+fn a_landing_cracks_what_its_contact_pays_for() {
+    use crate::contact_law::Contactor;
+    let kind = crate::construction::tests::shipped_library()
+        .get("wall_brick")
+        .expect("the shipped brick wall");
+    let chunks = &kind.structure.chunks;
+    let group = (0..kind.layout.elements.len())
+        .map(|e| {
+            (kind.layout.chunks_of(e))
+                .filter(|&c| {
+                    kind.structure.footing(c) == Footing::Clear
+                        && chunks[c].material.grained().is_none()
+                })
+                .collect::<Vec<_>>()
+        })
+        .max_by_key(Vec::len)
+        .expect("a construction has elements");
+    let group = ChunkGroup::new(group);
+    let level = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    let mass: f32 = group.iter().map(|&c| chunks[c].mass).sum();
+    let ground = Contactor::ground().compliance;
+    let share = (group.iter())
+        .map(|&c| Contactor::chunk(&kind.structure, c).compliance)
+        .map(|own| (own / (own + ground)) as f32)
+        .fold(0.0, f32::max);
+    let gravity = crate::physical_laws::gravity_mps2();
+    let (mut strained, mut cracks) = (false, 0);
+    for drop in [0.05_f32, 0.1, 0.2, 1.0] {
+        // It meets the ground within a step of the fall's end, and that step adds its own speed.
+        let speed = (2.0 * gravity * drop).sqrt() + 2.0 * gravity * STEP;
+        let most = share * 0.5 * mass * speed * speed;
+        for phase in 0..4 {
+            let live = Live::new(kind).freed(&group);
+            let app = dropped(
+                kind,
+                (kind.clone(), live, &group),
+                (level, drop, phase),
+                &[],
+            );
+            let log = app.world().resource::<crate::debris::crumble::LandingLog>();
+            assert!(!log.0.is_empty(), "{drop} m, phase {phase}: it lands");
+            for landed in &log.0 {
+                let (blow, spent) = (&landed.blow, landed.crumble.spent);
+                assert!(
+                    spent <= blow.energy && blow.energy <= most,
+                    "{drop} m, phase {phase}, tick {}: its cracks cost {spent} J, its contact left \
+                     {} J of at most {most} J, its joints stored up to {} J",
+                    landed.tick,
+                    blow.energy,
+                    blow.strain
+                );
+                strained |= blow.strain > f64::from(blow.energy);
+                cracks += landed.crumble.cracked.len();
+            }
+        }
+    }
+    assert!(
+        strained,
+        "premise: a landing's strain could pay for more than its contact"
+    );
+    assert!(cracks > 0, "premise: some landing cracks");
 }
 
 /// The size of all a landing's presses, N.

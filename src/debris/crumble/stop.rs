@@ -30,12 +30,11 @@ pub(super) struct Row {
     pub(super) closing: f64,
 }
 
-/// Per row its impulse, N·s, and the energy it takes, J; the energy they take together, never below
-/// zero; and the scalar operations it cost, a DERIVED count.
+/// Per row its impulse, N·s; the energy they take together, J, never below zero; and the scalar
+/// operations it cost, a DERIVED count.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Stop {
     pub(super) impulses: Vec<f64>,
-    pub(super) shares: Vec<f64>,
     pub(super) energy: f64,
     pub(super) work: u64,
 }
@@ -254,7 +253,6 @@ fn balance_one(
 pub(super) fn stop(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
     let mut whole = Stop {
         impulses: vec![0.0; rows.len()],
-        shares: vec![0.0; rows.len()],
         ..Stop::default()
     };
     let stopped = STOPPED * rows.iter().map(|row| row.closing).fold(0.0, f64::max);
@@ -278,7 +276,6 @@ pub(super) fn stop(bodies: &[Mobility], rows: &[Row], from: &[f64]) -> Stop {
         let stop = settle(&own, &own_rows, &own_from, stopped);
         for (i, &r) in part.iter().enumerate() {
             whole.impulses[r] = stop.impulses[i];
-            whole.shares[r] = stop.shares[i];
         }
         whole.energy += stop.energy;
         whole.work += stop.work;
@@ -384,13 +381,11 @@ fn settle(bodies: &[Mobility], rows: &[Row], from: &[f64], stopped: f64) -> Stop
         pressing[back] = true;
     }
     let slowed = slowed(bodies, rows, &impulses);
-    let shares: Vec<f64> = (0..rows.len())
-        .map(|i| impulses[i] * (closing[i] - 0.5 * slowed[i]))
-        .collect();
     Stop {
-        energy: shares.iter().sum(),
+        energy: (0..rows.len())
+            .map(|i| impulses[i] * (closing[i] - 0.5 * slowed[i]))
+            .sum(),
         impulses,
-        shares,
         work,
     }
 }
