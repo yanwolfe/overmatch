@@ -398,12 +398,10 @@ const _: () = assert!(
 );
 
 /// Resolution: the length, m, a building's timber is cut at ([`BuildingCut::Lengths`]): a member
-/// snaps only at a cut, and the server pays per piece. At half this pitch `house_1` and `hall_1`
-/// would hold 630 more chunks (DERIVED from their members' lengths), 7 to 14 ms a tick with all of
-/// them loose, at the measured 12 to 22 µs a chunk. Its error is the loose length, a piece with no
-/// bond in it that never snaps again (`.agents/scratch/timber-fracture-design-2026-12-11.md`,
-/// section 3), whose look in play playtest fork F24 settles. A collider for each intact run, which
-/// lets a member snap anywhere, deletes it
+/// snaps only at a cut, and the server pays per piece; playtest fork F24 prices a finer one. Its
+/// error is the loose length, a piece with no bond in it that never snaps again
+/// (`.agents/scratch/timber-fracture-design-2026-12-11.md`, section 3), whose look in play that
+/// fork settles. A collider for each intact run, which lets a member snap anywhere, deletes it
 /// (`.agents/scratch/plank-fracture-premise-2026-12-12.md`, section 4).
 pub const TIMBER_PITCH_M: f64 = 1.6;
 const _: () = assert!(

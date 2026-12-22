@@ -63,7 +63,7 @@ House(
             surface_frame: Grain((0.0, 0.0, 1.0)),
             // Each board is its own piece and component; the joins below hold it to the boards
             // beside it, the plates and the gables.
-            cut: Lengths(wander: (1.0, Taste("timber break look: a cut wanders over its length's whole share, so neighbouring members never part on one line"))),
+            cut: Lengths(wander: (1.0, Taste("timber break look, the plates'"))),
         ),
     ),
     // Openings per wall, `u` along the wall in its own frame (east and west: `u` = −z and +z; north

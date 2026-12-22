@@ -25,13 +25,14 @@
 //!
 //! # Lengths: a member cut across its grain
 //!
-//! A member breaks across its grain into lengths, so its pieces are a chain. Its length `L` along
-//! the grain ([`grain`]) takes `n = round(L / pitch_m)` pieces, at least one; one site lies on the
-//! line through its centroid along the grain in each `n`-th of `L`, drawn uniformly over the
-//! `wander` share of its `n`-th about the `n`-th's middle from a stream seeded by the asset, the
-//! piece and the index; a site outside the piece is dropped. Every cut, the plane bisecting two
-//! sites, lies square to the grain through the whole section, halfway between them: at `wander` 1
-//! a piece runs 0.5 to 1.5 of `L / n`. An upright piece has no grain to cut across.
+//! A member breaks across its grain into lengths, so its pieces are a chain. Its length `L`, the
+//! run inside it of the line through its centroid along the grain ([`grain`]), takes
+//! `n = round(L / pitch_m)` pieces, at least one; one site lies on that run in each `n`-th of it,
+//! drawn uniformly over the `wander` share of its `n`-th about the `n`-th's middle from a stream
+//! seeded by the asset, the piece and the index. Every cut, the plane bisecting two sites, lies
+//! square to the grain through the whole section, halfway between them: at `wander` 1 a piece runs
+//! 0.5 to 1.5 of `L / n` along that line, whatever its member's ends are cut to. An upright piece
+//! has no grain to cut across.
 //!
 //! # All three
 //!
@@ -298,19 +299,36 @@ pub(super) fn planar_sites(piece: &Piece, asset: &str, planar: &Planar) -> Vec<D
 pub(super) fn length_sites(piece: &Piece, asset: &str, lengths: &Lengths) -> Vec<DVec3> {
     let solid = &piece.solid;
     let grain = grain(piece.surface_frame);
-    let (lo, hi) = solid.extent(grain);
-    let count = ((hi - lo) / lengths.pitch_m.0).round().max(1.0) as usize;
-    let share = (hi - lo) / count as f64;
     let centre = solid.centroid();
-    let line = centre - grain * grain.dot(centre);
+    let (near, far) = run_through(solid, centre, grain);
+    let count = ((far - near) / lengths.pitch_m.0).round().max(1.0) as usize;
+    let share = (far - near) / count as f64;
     (0..count)
-        .filter_map(|k| {
+        .map(|k| {
             let mut stream = Stream::new(&[asset, &piece.name, "lengths", &k.to_string()]);
             let middle = k as f64 + 0.5 + lengths.wander.0 * (stream.unit() - 0.5);
-            let site = line + grain * (lo + middle * share);
-            inside(solid, site).then_some(site)
+            let site = centre + grain * (near + middle * share);
+            inside(solid, site).then_some(site).expect(
+                "a site drawn on the centroid line's run inside a convex piece is inside it",
+            )
         })
         .collect()
+}
+
+/// Where the line through `p`, a point inside `solid`, along unit `axis` enters and leaves it, m
+/// along `axis` from `p`.
+fn run_through(solid: &Polyhedron, p: DVec3, axis: DVec3) -> (f64, f64) {
+    (solid.faces.iter()).fold((f64::NEG_INFINITY, f64::INFINITY), |(near, far), face| {
+        let lean = face.normal.dot(axis);
+        let at = (face.offset - face.normal.dot(p)) / lean;
+        if lean > 0.0 {
+            (near, far.min(at))
+        } else if lean < 0.0 {
+            (near.max(at), far)
+        } else {
+            (near, far) // The line runs along this face.
+        }
+    })
 }
 
 /// Whether `p` lies strictly inside `solid`.

@@ -313,7 +313,7 @@ fn within_budget(spec: &str, text: &str) -> Result<(), String> {
     Err(format!(
         "{spec}: its bake is {} bytes, over the {BAKED_BYTES_MAX} a construction file may hold; \
          coarsen a cut (a spec's own `pitch_m` or `size_m`, or the buildings' \
-         `spec::BUILDING_PITCH_M`)",
+         `spec::BUILDING_PITCH_M` or `spec::TIMBER_PITCH_M`)",
         text.len()
     ))
 }

@@ -455,7 +455,7 @@ fn with_clinker(name: &str) -> Result<f64, String> {
 /// a hard-coded material, or picks a piece's pattern from its material fails.
 #[test]
 fn an_additional_material_bakes_from_data_alone() {
-    let planar = planar(DVec3::Z, 0.3);
+    let planar = planar(DVec3::Z, 0.15);
     let grain = "Grain((1.0, 0.0, 0.0))";
     let text = |block: &str, beam: &str| {
         construction(
@@ -502,17 +502,16 @@ fn an_additional_material_bakes_from_data_alone() {
             .map(|element| element.chunks[1] - element.chunks[0])
             .collect::<Vec<_>>()
     };
-    let striped = cells(0.1, 3.0);
     let [block, beam] = counts(&planar, &uncut())[..] else {
         unreachable!("two pieces")
     };
     assert!(block > 1, "the planar cut cuts the block");
     assert_eq!(beam, 1, "the beam is one chunk");
-    let [block, beam] = counts(&uncut(), &striped)[..] else {
+    let [block, beam] = counts(&uncut(), &planar)[..] else {
         unreachable!("two pieces")
     };
     assert_eq!(block, 1, "the block is one chunk");
-    assert!(beam > 1, "the cells cut the beam");
+    assert!(beam > 1, "the planar cut cuts the beam");
     let err = bake(
         &ConstructionSpec::from_ron(&text(&planar, &uncut())).unwrap(),
         schema::substance_density,
@@ -859,6 +858,61 @@ fn a_member_is_cut_square_to_its_grain_into_a_chain_of_lengths() {
     }
 }
 
+/// A RAKED END COSTS A MEMBER NO LENGTH: a member whose ends are cut oblique to its grain, as a
+/// rafter's are cut plumb, parts into as many lengths as its centroid line's run takes, each 0.5 to
+/// 1.5 of an `n`-th of that run. A length never snaps again, so play relies on none being longer
+/// than the pitch promises. Mutant: sites drawn over the member's whole extent, the one that falls
+/// outside its raked end dropped, leaves three lengths here.
+#[test]
+fn a_raked_end_costs_a_member_no_length() {
+    // FIXTURE DATA: 0.2 m deep, its grain along X, both ends raked at 45 degrees, so its centroid
+    // line runs from 0.1 m to 5.9 m of its 6 m extent; a name whose first draw is low.
+    let (name, depth, run) = ("rafter_3", 0.2, 5.8);
+    let mut piece = lone(box_piece(
+        name,
+        "Rafter",
+        "Wood",
+        "Grain((1.0, 0.0, 0.0))",
+        DVec3::ZERO,
+        DVec3::ONE,
+        &lengths(1.6, 1.0),
+    ));
+    piece.solid = geom::Prism {
+        frame: geom::Frame {
+            origin: DVec3::ZERO,
+            u: DVec3::X,
+            v: DVec3::Y,
+        },
+        profile: [(0.0, 0.0), (run, 0.0), (run + depth, depth), (depth, depth)]
+            .map(|(x, y)| glam::DVec2::new(x, y))
+            .to_vec(),
+        near: 0.0,
+        far: 0.1,
+    }
+    .solid();
+    let first = fracture::Stream::new(&["fixture", name, "lengths", "0"]).unit();
+    assert!(
+        first * (run + depth) / 4.0 < 0.5 * depth,
+        "premise: drawn over the whole extent, the first site falls in the rake"
+    );
+    let cut = fracture::chunks(&piece, "fixture").unwrap();
+    assert_eq!(cut.len(), 4, "round(5.8 / 1.6) lengths");
+    let mut ends: Vec<f64> = cut.iter().map(|chunk| chunk.extent(DVec3::X).1).collect();
+    ends.sort_by(f64::total_cmp);
+    // The last length ends at the rake, met on the centroid line.
+    let last = ends.last_mut().expect("four lengths");
+    *last = 0.5 * depth + run;
+    let mut from = 0.5 * depth;
+    for (k, end) in ends.into_iter().enumerate() {
+        let share = (end - from) / (run / 4.0);
+        assert!(
+            0.5 < share && share < 1.5,
+            "length {k} runs {share} of a fourth of the member"
+        );
+        from = end;
+    }
+}
+
 /// A WALL RUN IS THE BOX ITS NUMBERS STATE, CUT THROUGH ITS THICKNESS WHEREVER IT POINTS: its
 /// length along the plan line, its thickness across it, and every chunk reaching both faces. The
 /// laws read a wall's cells as through-thickness (a breach opens the whole leaf), and a spec's
@@ -979,9 +1033,19 @@ fn fastening_follows_the_joins_never_the_pattern() {
         let asset = bake(&built, schema::substance_density).unwrap();
         assert_bond_kinds(&built, &asset);
         let element = |c: u32| usize::from(asset.chunks[c as usize].element);
-        let seams = (asset.joints.iter())
-            .filter(|joint| joint.bond == Bond::Seam && element(joint.a) == element(joint.b));
-        assert_eq!(seams.count() > 0, cut, "{arm}: seams inside an element");
+        let walls: Vec<u32> = (asset.elements.iter())
+            .filter(|e| asset.materials[usize::from(e.material)] == house.parts.walls.material)
+            .map(|e| e.chunks[1] - e.chunks[0])
+            .collect();
+        assert!(
+            !walls.is_empty(),
+            "{arm}: premise, the walls' matter is theirs alone"
+        );
+        assert_eq!(
+            walls.iter().any(|&chunks| chunks > 1),
+            cut,
+            "{arm}: the wall elements hold {walls:?} chunks"
+        );
         let part = |c: u32| asset.elements[element(c)].part.as_str();
         for join in &house.joins {
             let made = asset.joints.iter().any(|joint| {
