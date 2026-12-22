@@ -150,8 +150,9 @@ elif op == "run-instances":
     if os.environ.get("ENDS_IN") == zone:
         state["instances"][-1] |= {"State": {"Name": "terminated"}, "StateReason": {
             "Code": "Server.InsufficientInstanceCapacity", "Message": "Server.InsufficientInstanceCapacity: no capacity"}}
-    state["volumes"].append({"VolumeId": new_id("vol"), "Instance": iid, "Tags": tags_for("volume")})
-    state["interfaces"].append({"NetworkInterfaceId": new_id("eni"), "Instance": iid, "Tags": tags_for("network-interface")})
+    else:
+        state["volumes"].append({"VolumeId": new_id("vol"), "Instance": iid, "Tags": tags_for("volume")})
+        state["interfaces"].append({"NetworkInterfaceId": new_id("eni"), "Instance": iid, "Tags": tags_for("network-interface")})
     out = {"Instances": [{"InstanceId": iid}]}
 elif op == "reboot-instances":
     for i in state["instances"]:
@@ -1207,16 +1208,18 @@ class OperatorAddress(unittest.TestCase):
 
     def test_a_move_that_fails_part_way_is_finished_by_the_next_call(self):
         # A session outlives a failed call (`measure_session`, `poll_build`), so the half-moved rules
-        # must not stay behind it.
-        fixture = Fixture(self.addCleanup, REVOKE_FAILS="1")
-        machine = self.machine(fixture)
-        self.copy(fixture, machine)
-        (fixture.root / "address").write_text("198.51.100.7")
-        with self.assertRaisesRegex(harness.Refused, "revoke-security-group-ingress"):
-            self.copy(fixture, machine)
-        (fixture.root / "address").write_text("198.51.100.8")
-        self.copy(fixture, machine)
-        self.assertEqual(self.ssh_rules(fixture), ["198.51.100.8/32"])
+        # must not stay behind it, wherever the operator is by then.
+        for name, then in (("still there", "198.51.100.7"), ("moved again", "198.51.100.8"), ("back", "192.0.2.99")):
+            with self.subTest(name):
+                fixture = Fixture(self.addCleanup, REVOKE_FAILS="1")
+                machine = self.machine(fixture)
+                self.copy(fixture, machine)
+                (fixture.root / "address").write_text("198.51.100.7")
+                with self.assertRaisesRegex(harness.Refused, "revoke-security-group-ingress"):
+                    self.copy(fixture, machine)
+                (fixture.root / "address").write_text(then)
+                self.copy(fixture, machine)
+                self.assertEqual(self.ssh_rules(fixture), [f"{then}/32"])
 
     def test_a_cut_copy_starts_again_from_the_new_address(self):
         # Both ways scp ends on a cut connection: an upload's, and a download's or a refused one.
