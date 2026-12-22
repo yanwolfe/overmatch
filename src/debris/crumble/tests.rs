@@ -511,7 +511,7 @@ fn a_flat_landing_strains_no_joint() {
             // The last length's stop falls to the others.
             let shares = match i {
                 _ if i + 1 == chunks.len() => [0.0; 4],
-                _ if i % 2 == 0 => [0.9, 0.5, 0.0, 0.0],
+                _ if i.is_multiple_of(2) => [0.9, 0.5, 0.0, 0.0],
                 _ => [0.0, 0.2, 0.8, 0.0],
             };
             face(c, shares)

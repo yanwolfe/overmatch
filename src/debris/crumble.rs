@@ -334,10 +334,10 @@ fn due(point: &ContactTransfer) -> Option<f32> {
 /// rests or slides, and lands nowhere. A point closing past the group's rest speed (Avian's
 /// `SleepThreshold`) and pushed on strikes, and the step is then a landing on every point that
 /// pushed, resting ones too: what they hold up, they stop. A point the solver never pushed lands
-/// too when it was due on its body no later than one that struck it: the solver stops a face by whichever of its
-/// points it reads first, and the rest closed with them. One due later, or on a body nothing
-/// struck, stayed clear. `rest_speed` is a moving group's rest speed (m/s), `None` for a body that
-/// is not one free to crumble this step.
+/// too when it was due on its body no later than one that struck it: the solver stops a face by
+/// whichever of its points it reads first, and the rest closed with them. One due later, or on a
+/// body nothing struck, stayed clear. `rest_speed` is a moving group's rest speed (m/s), `None` for
+/// a body that is not one free to crumble this step.
 fn landings(
     transfers: &ContactTransfers,
     rest_speed: impl Fn(Entity) -> Option<f32>,

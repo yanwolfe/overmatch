@@ -255,7 +255,7 @@ impl ContactTransfers {
 
     /// Each structural side's view of its solver constraints, in solver order.
     pub(crate) fn groups(&self) -> impl Iterator<Item = ContactGroup<'_>> {
-        self.solved().flat_map(|(kept, points)| {
+        self.solved().flat_map(move |(kept, points)| {
             kept.structures
                 .into_iter()
                 .enumerate()
