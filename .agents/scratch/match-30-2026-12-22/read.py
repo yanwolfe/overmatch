@@ -27,7 +27,7 @@ import capread as c  # noqa: E402
 import drive_price  # noqa: E402
 from collapse import ram_parts  # noqa: E402
 
-# Resolution: E3's house tank turns about every 11 s (600 s over its 55 to 60 legs, MEASURED,
+# Resolution: E3's house tank turns about every 11 s (600 s over its 55 to 58 legs, MEASURED,
 # `hosted-e3-repaired-2026-12-05/`), so this holds its first way in and out and the fall's settling.
 SETTLE_S = 30.0
 
