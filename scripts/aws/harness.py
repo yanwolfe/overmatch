@@ -61,10 +61,11 @@ RUN, in order (progress on stderr, the tables on stdout):
      amd64 image from its public SSM parameter, checked to be the public AWS-listed image of that
      name (the release needs glibc 2.43, so Amazon Linux 2023 cannot run it); both machine types
      (x86_64, not burstable) and their vCPUs, beside every instance already running, against the
-     region's quota; that no harness resource is left; one zone that offers both types.
-  2. Two security groups: server (UDP PORT from the client group only, SSH from the operator's
-     address) and client (SSH from the operator's address).
-  3. Both machines, booting `machine.sh` as user-data (its header lists the boot steps),
+     region's quota; that no harness resource is left; the zones that offer both types; that the
+     operator's public address can be read.
+  2. Two security groups: server (UDP PORT from the client group only) and client, SSH into both
+     as THE RESULTS CHANNEL says.
+  3. Both machines, in the first zone with capacity for both (`launch`), booting `machine.sh` as user-data (its header lists the boot steps),
      rendered locally by Node through the backend's shared comment stripper, launched
      with shutdown behaviour `terminate` and powering themselves off at the run's cap. A machine
      that boots without a network is rebooted once (REACH_TIMEOUT_S).
@@ -93,7 +94,7 @@ client count, client script (`machine.sh` CLIENT_SCRIPT) and both machine types.
 follows entity allocation, which client join timing moves, so knockouts and rounds differ between
 runs: read the spread over the windows, never one window.
 
-TEARDOWN is by tag. Every resource carries Project=overmatch, Purpose=harness and Run=<run id>. A run
+TEARDOWN is by tag, in every zone. Every resource carries Project=overmatch, Purpose=harness and Run=<run id>. A run
 terminates its own machines, deletes its own groups, then proves region-wide that nothing tagged
 Purpose=harness is left: instances not terminated, volumes, network interfaces, security groups, key
 pairs. `teardown` does the same for every harness resource; its user is an operator whose run was
@@ -102,7 +103,8 @@ powers off at its cap and is terminated.
 
 THE RESULTS CHANNEL is SSH as `ubuntu` with a key generated locally per run, its public half in the
 user-data: no EC2 key pair, IAM role or standing resource to create, tag and delete. SSH is open
-only to the operator's current public address.
+only to the operator's current public address: every call to a machine reads it again first and moves
+the rule if it changed (`SshAccess`), and a transfer whose connection is cut starts again.
 
 OUT: every command but `teardown` requires `--out`, made and proved writable before anything is
 paid for; what a caller keeps is written there and on stdout, all of it through `scrub`: the report
@@ -194,8 +196,14 @@ REACH_TIMEOUT_S = 120
 SLOT_TIMEOUT_S = 60
 # Resolution: the cap's allowance after the last window, for collection and teardown.
 COLLECT_S = 300
-# Resolution: an archive's upload to its machine; the client's is about 150 MB.
+# Resolution: an archive's upload to its machine, every start of it; the client's is about 150 MB.
 UPLOAD_TIMEOUT_S = 1800
+# Resolution: starts of one transfer whose connection keeps being cut. UPLOAD_TIMEOUT_S bounds slow
+# ones; this ends the quick failures of a machine that is gone.
+TRANSFER_STARTS = 5
+# Resolution: how long the operator's address is asked for: the change of network that moves it also
+# leaves the operator offline for a while.
+ADDRESS_TIMEOUT_S = 120
 # Resolution: after the last input slot, the recorder's admission and the journal's last lines.
 DRIVE_SLACK_S = 20
 # Resolution: a build's cap. Cold, the release profile's two binaries took about an hour on four
@@ -221,6 +229,10 @@ SIGN_IN = re.compile(
     r"security token included in the request is expired|unable to locate credentials",
     re.IGNORECASE,
 )
+# The service's code in the AWS CLI's message; the CLI may print more lines after that one.
+AWS_CODE = re.compile(r"An error occurred \(([\w.]+)\)")
+# EC2's code for a zone without room for a machine type; an account's quota has other codes.
+NO_CAPACITY = "InsufficientInstanceCapacity"
 SCRUB = (
     (re.compile(r"arn:aws[\w-]*:[^\s\"',)]*"), "<arn>"),
     (re.compile(r"\b(?:i|sg|sgr|vol|eni|ami|subnet|vpc|r|key|snap|igw|rtb|acl|eipalloc)-[0-9a-f]{8,17}\b"), "<id>"),
@@ -228,6 +240,7 @@ SCRUB = (
     (re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])"), "<ip>"),
     (re.compile(r"(?<![\w:])[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{0,4}){4,7}(?![\w:])"), "<ip>"),
     (re.compile(r"(?<!\d)\d{12}(?!\d)"), "<account>"),
+    (re.compile(rf"\b{REGION}[a-z]\b"), "<zone>"),
 )
 JOURNAL_LINE = re.compile(r"^\[\s*(\d+\.\d+)\]\s")
 BATTLE = re.compile(r"server: Battle (\d+) (\w+)")
@@ -237,6 +250,21 @@ SETTINGS_MARK = "# @settings\n"
 class Refused(Exception):
     """One failure with one cause the operator reads: an AWS error, a bad tag, a checksum mismatch,
     an expired sign-in, or a machine or the release not doing its part."""
+
+
+class AwsError(Refused):
+    """A refused AWS call; `code` is the service's, empty where the CLI printed none."""
+
+    def __init__(self, message: str, code: str):
+        super().__init__(message)
+        self.code = code
+
+
+class NoCapacity(Refused):
+    """The zone asked has no room for one machine type; another zone may."""
+
+    def __init__(self, kind: str):
+        super().__init__(f"no capacity for {kind} in the zone asked")
 
 
 class Interrupted(Exception):
@@ -306,11 +334,12 @@ def aws(*args: str) -> dict:
         raise Refused(f"aws {' '.join(args[:2])}: no answer in 180 s") from error
     if run.returncode != 0:
         lines = run.stderr.strip().splitlines()
-        detail = lines[-1] if lines else f"exit {run.returncode}"
+        detail = next(filter(AWS_CODE.search, lines), lines[-1] if lines else f"exit {run.returncode}")
         if SIGN_IN.search(run.stderr):
             raise Refused(f"the AWS sign-in is missing or expired ({detail}); run "
                           f"`aws sso login --profile {PROFILE}` and run again")
-        raise Refused(f"aws {' '.join(args[:2])}: {detail}")
+        code = AWS_CODE.search(run.stderr)
+        raise AwsError(f"aws {' '.join(args[:2])}: {detail}", code.group(1) if code else "")
     return json.loads(run.stdout) if run.stdout.strip() else {}
 
 
@@ -441,9 +470,7 @@ class Cloud:
     image: str
     root_device: str
     vpc: str
-    subnet: str
-    zone: str
-    operator_cidr: str
+    subnets: tuple[str, ...]  # one in each zone that offers every type, in the order they are asked
 
 
 def machine_script() -> str:
@@ -612,8 +639,8 @@ def preflight_session(s: Settings, drives: list[Drive]) -> Plan:
 
 
 def cloud(kinds: list[str]) -> Cloud:
-    """The image, the machine types against the quota, no harness resource left, one zone that
-    offers every type, and the operator's address; creates nothing."""
+    """The image, the machine types against the quota, no harness resource left, the zones that
+    offer every type, and that the operator's address can be read; creates nothing."""
     image_id = aws("ssm", "get-parameter", "--name", AMI_PARAMETER)["Parameter"]["Value"]
     images = aws("ec2", "describe-images", "--owners", "amazon", "--image-ids", image_id)["Images"]
     if len(images) != 1:
@@ -657,14 +684,8 @@ def cloud(kinds: list[str]) -> Cloud:
     usable = sorted((sn["AvailabilityZone"], sn["SubnetId"]) for sn in subnets if sn["AvailabilityZone"] in zones)
     if not usable:
         raise Refused(f"no zone in {REGION} offers {' and '.join(sorted(set(kinds)))}")
-    zone, subnet = usable[0]
-
-    address = fetch("https://checkip.amazonaws.com", "the operator's public address").strip()
-    try:
-        operator = ipaddress.IPv4Address(address)
-    except ValueError as error:
-        raise Refused("the operator's public address is not one IPv4 address") from error
-    return Cloud(image["ImageId"], image["RootDeviceName"], vpc, subnet, zone, f"{operator}/32")
+    operator_cidr()
+    return Cloud(image["ImageId"], image["RootDeviceName"], vpc, tuple(subnet for _, subnet in usable))
 
 
 # ------------------------------------------------------------------------------------- machines
@@ -674,12 +695,73 @@ def cloud(kinds: list[str]) -> Cloud:
 SSH_FAILED = 255
 
 
+def operator_cidr() -> str:
+    """The operator's public address now, asked for until ADDRESS_TIMEOUT_S."""
+    deadline = time.time() + ADDRESS_TIMEOUT_S
+    while True:
+        try:
+            address = fetch("https://checkip.amazonaws.com", "the operator's public address").strip()
+            return f"{ipaddress.IPv4Address(address)}/32"
+        except ValueError as error:
+            raise Refused("the operator's public address is not one IPv4 address") from error
+        except Refused:
+            if time.time() > deadline:
+                raise
+            time.sleep(3)
+
+
+def create_group(role: str, run_id: str, vpc: str) -> str:
+    """A security group that lets nothing in."""
+    return aws("ec2", "create-security-group", "--group-name", f"harness-{role}-{run_id}",
+               "--description", f"Overmatch measurement harness, {role}", "--vpc-id", vpc,
+               "--tag-specifications", tag_specs(run_id, role, "security-group"))["GroupId"]
+
+
+def ingress(change: str, group: str, rule: dict) -> None:
+    """`authorize` or `revoke` one inbound rule."""
+    aws("ec2", f"{change}-security-group-ingress", "--group-id", group, "--ip-permissions", json.dumps([rule]))
+
+
+@dataclass
+class SshAccess:
+    """SSH into a run's security groups: open to the operator's public address, and to no other."""
+    groups: list[str]
+    open_to: str | None = None  # what every group lets in, alone; None while that is not known
+    asked: set[str] = field(default_factory=set)  # every address a group may still let in
+
+    def follow(self) -> None:
+        """Move every group to the operator's address of now. A move that failed part-way is done
+        again whole by the next call: a rule already open or already closed is no error."""
+        here = operator_cidr()
+        if here == self.open_to:
+            return
+        if self.open_to:
+            say("the operator's address changed: moving SSH to the new one")
+        self.open_to = None
+        self.asked.add(here)
+        for group in self.groups:
+            try:
+                ingress("authorize", group, ssh_from(here))
+            except AwsError as error:
+                if error.code != "InvalidPermission.Duplicate":
+                    raise
+            for gone in self.asked - {here}:
+                # In a default VPC, the only kind `cloud` admits, EC2 lets an absent rule be revoked.
+                ingress("revoke", group, ssh_from(gone))
+        self.open_to, self.asked = here, {here}
+
+
+def ssh_from(cidr: str) -> dict:
+    return {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": cidr}]}
+
+
 @dataclass
 class Machine:
     role: str
     state_dir: Path
     instance_id: str
     launched_at: float  # operator clock, just before the launch call
+    access: SshAccess
     public_ip: str = ""
     private_ip: str = ""
     boot_at: float = 0.0  # operator clock at the machine's kernel start
@@ -687,32 +769,49 @@ class Machine:
     phases: dict[str, float] = field(default_factory=dict)
     rebooted: bool = False  # after a boot without a network (REACH_TIMEOUT_S)
 
-    def options(self) -> list[str]:
+    def reach(self) -> list[str]:
+        """The ssh options of one remote call, once SSH is open to where the operator is now. Every
+        call to a machine takes its options here, so none can skip that."""
+        self.access.follow()
         return ["-i", str(self.state_dir / "key"), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
                 "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.state_dir / 'known_hosts'}",
                 "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "LogLevel=ERROR"]
 
     def argv(self) -> list[str]:
-        return ["ssh", *self.options(), f"ubuntu@{self.public_ip}", "sudo", "-n", "/usr/local/bin/om-harness"]
+        return ["ssh", *self.reach(), f"ubuntu@{self.public_ip}", "sudo", "-n", "/usr/local/bin/om-harness"]
 
     def shell(self, command: str, timeout: int = 120) -> subprocess.CompletedProcess:
         """`command` as `ubuntu`, outside om-harness: the builder's channel."""
         try:
-            return subprocess.run(["ssh", *self.options(), f"ubuntu@{self.public_ip}", command],
+            return subprocess.run(["ssh", *self.reach(), f"ubuntu@{self.public_ip}", command],
                                   capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired as error:
             raise Refused(f"{self.role} machine: no answer over SSH in {timeout} s") from error
 
+    def transfer(self, what: str, program: list[str], *rest: str) -> bytes:
+        """The output of a `program` (ssh or scp) that moves a file's worth of data, started again
+        whole when its connection is cut: only for a command that is harmless to repeat."""
+        deadline = time.time() + UPLOAD_TIMEOUT_S
+        for start in range(1, TRANSFER_STARTS + 1):
+            try:
+                done = subprocess.run([*program, *self.reach(), *rest], capture_output=True,
+                                      timeout=max(1, deadline - time.time()))
+            except subprocess.TimeoutExpired as error:
+                raise Refused(f"{self.role} machine: {what} took over {UPLOAD_TIMEOUT_S} s") from error
+            if done.returncode == 0:
+                return done.stdout
+            why = done.stderr.decode(errors="replace").strip()[-300:]
+            # MEASURED, OpenSSH 10.5: a cut upload ends scp with status 1 and these words, a cut
+            # download or a connection never made with ssh's own status.
+            if done.returncode != SSH_FAILED and "lost connection" not in why:
+                raise Refused(f"{self.role} machine: {what} ended {done.returncode}: {why}")
+            say(f"{self.role}: {what} was cut, start {start} of at most {TRANSFER_STARTS}")
+        raise Refused(f"{self.role} machine: {what} was cut {TRANSFER_STARTS} times: {why}")
+
     def copy(self, source: str, target: str) -> None:
         """One file by scp; either end may be `:<path>` on the machine, in `ubuntu`'s home when relative."""
         ends = [f"ubuntu@{self.public_ip}{end}" if end.startswith(":") else end for end in (source, target)]
-        try:
-            done = subprocess.run(["scp", "-q", *self.options(), *ends], capture_output=True, text=True,
-                                  timeout=UPLOAD_TIMEOUT_S)
-        except subprocess.TimeoutExpired as error:
-            raise Refused(f"{self.role} machine: a copy took over {UPLOAD_TIMEOUT_S} s") from error
-        if done.returncode != 0:
-            raise Refused(f"{self.role} machine: a copy failed: {done.stderr.strip()[-300:]}")
+        self.transfer("a copy", ["scp", "-q"], *ends)
 
     def drive(self, *command: str, timeout: int = 120) -> str:
         """One `drive-machine.sh` command, as root; the operator uploaded the script beside its archive."""
@@ -724,17 +823,10 @@ class Machine:
     def drive_gz(self, *command: str) -> str:
         """A `drive-machine.sh` command's gzipped output, as text: a drive run's journal holds a row
         per tick, a profile's text a call chain per sample."""
+        packed = self.transfer(f"`{command[0]}`", ["ssh"], f"ubuntu@{self.public_ip}",
+                               "sudo -n bash drive-machine.sh " + " ".join(map(shlex.quote, command)))
         try:
-            done = subprocess.run(["ssh", *self.options(), f"ubuntu@{self.public_ip}",
-                                   "sudo -n bash drive-machine.sh " + " ".join(map(shlex.quote, command))],
-                                  capture_output=True, timeout=UPLOAD_TIMEOUT_S)
-        except subprocess.TimeoutExpired as error:
-            raise Refused(f"{self.role} machine: `{command[0]}` took over {UPLOAD_TIMEOUT_S} s") from error
-        if done.returncode != 0:
-            raise Refused(f"{self.role} machine: `{command[0]}` ended {done.returncode}: "
-                          f"{done.stderr.decode(errors='replace')[-300:]}")
-        try:
-            return gzip.decompress(done.stdout).decode(errors="replace")
+            return gzip.decompress(packed).decode(errors="replace")
         except (OSError, EOFError) as error:
             raise Refused(f"{self.role} machine: the output of `{command[0]}` arrived cut short ({error})") from error
 
@@ -792,20 +884,6 @@ FAILED_STEP = {
 }
 
 
-def create_groups(run_id: str, plan: Plan) -> dict[str, str]:
-    groups = {}
-    for role in ("client", "server"):
-        groups[role] = aws("ec2", "create-security-group", "--group-name", f"harness-{role}-{run_id}",
-                           "--description", f"Overmatch measurement harness, {role}", "--vpc-id", plan.cloud.vpc,
-                           "--tag-specifications", tag_specs(run_id, role, "security-group"))["GroupId"]
-    ssh_rule = {"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": plan.cloud.operator_cidr}]}
-    game_rule = {"IpProtocol": "udp", "FromPort": PORT, "ToPort": PORT, "UserIdGroupPairs": [{"GroupId": groups["client"]}]}
-    aws("ec2", "authorize-security-group-ingress", "--group-id", groups["client"], "--ip-permissions", json.dumps([ssh_rule]))
-    aws("ec2", "authorize-security-group-ingress", "--group-id", groups["server"],
-        "--ip-permissions", json.dumps([ssh_rule, game_rule]))
-    return groups
-
-
 def user_data(role: str, s: Settings, plan: Plan, public_key: str) -> str:
     url, checksum = plan.archives[role]
     values = {"ROLE": role, "CAP_MIN": cap_min(s), "PUBKEY": public_key, "ARCHIVE_URL": url, "ARCHIVE_SHA256": checksum}
@@ -817,28 +895,57 @@ def user_data(role: str, s: Settings, plan: Plan, public_key: str) -> str:
     return script.replace(SETTINGS_MARK, block, 1)
 
 
-def launch(role: str, kind: str, s: Settings, plan: Plan, groups: dict[str, str], run_id: str,
-           state: Path, public_key: str) -> Machine:
-    return launch_machine(role, kind, user_data(role, s, plan, public_key), plan.cloud, groups[role], run_id, state, {})
+@dataclass(frozen=True)
+class Order:
+    """One machine to launch."""
+    role: str
+    kind: str
+    group: str
+    user_data: str
+    disk: dict = field(default_factory=dict)  # added to its root volume's settings
 
 
-def launch_machine(role: str, kind: str, text: str, place: Cloud, group: str, run_id: str, state: Path,
-                   disk: dict) -> Machine:
-    """One machine booting `text` as user-data; `disk` adds to its root volume's settings."""
-    data = state / f"{role}.user-data"
-    write_private(data, text)
+def launch(orders: list[Order], place: Cloud, access: SshAccess, run_id: str, state: Path) -> list[Machine]:
+    """The ordered machines, running, together in the first zone with capacity for them all. What a
+    zone gave before it refused is terminated before the next is asked: the quota holds one set."""
+    kinds = " and ".join(sorted({order.kind for order in orders}))
+    for zone, subnet in enumerate(place.subnets, 1):
+        machines: list[Machine] = []
+        try:
+            for order in orders:
+                machines.append(launch_machine(order, place, subnet, access, run_id, state))
+                write_private(state / "ids.json", json.dumps({
+                    "groups": {each.role: each.group for each in orders},
+                    "instances": {machine.role: machine.instance_id for machine in machines}}))
+            wait_running(machines)
+            return machines
+        except NoCapacity as error:
+            say(f"{error}, {zone} of {len(place.subnets)} that offer {kinds}")
+            terminate([machine.instance_id for machine in machines])
+    raise Refused(f"no zone has capacity: all {len(place.subnets)} that offer {kinds} refused; run again "
+                  "later or with another machine type")
+
+
+def launch_machine(order: Order, place: Cloud, subnet: str, access: SshAccess, run_id: str, state: Path) -> Machine:
+    data = state / f"{order.role}.user-data"
+    write_private(data, order.user_data)
+    ebs = {"DeleteOnTermination": True, "VolumeType": "gp3"} | order.disk
     launched_at = time.time()
-    out = aws("ec2", "run-instances", "--image-id", place.image, "--instance-type", kind, "--count", "1",
-              "--instance-initiated-shutdown-behavior", "terminate",
-              "--metadata-options", "HttpTokens=required,HttpEndpoint=enabled,HttpPutResponseHopLimit=1",
-              "--block-device-mappings", json.dumps([{"DeviceName": place.root_device,
-                                                      "Ebs": {"DeleteOnTermination": True, "VolumeType": "gp3"} | disk}]),
-              "--network-interfaces", json.dumps([{"DeviceIndex": 0, "SubnetId": place.subnet, "Groups": [group],
-                                                   "AssociatePublicIpAddress": True, "DeleteOnTermination": True}]),
-              "--user-data", f"file://{data}",
-              "--tag-specifications", tag_specs(run_id, role, "instance", "volume", "network-interface"))
-    say(f"{role}: launched {kind} in {place.zone}")
-    return Machine(role, state, out["Instances"][0]["InstanceId"], launched_at)
+    try:
+        out = aws("ec2", "run-instances", "--image-id", place.image, "--instance-type", order.kind, "--count", "1",
+                  "--instance-initiated-shutdown-behavior", "terminate",
+                  "--metadata-options", "HttpTokens=required,HttpEndpoint=enabled,HttpPutResponseHopLimit=1",
+                  "--block-device-mappings", json.dumps([{"DeviceName": place.root_device, "Ebs": ebs}]),
+                  "--network-interfaces", json.dumps([{"DeviceIndex": 0, "SubnetId": subnet, "Groups": [order.group],
+                                                       "AssociatePublicIpAddress": True, "DeleteOnTermination": True}]),
+                  "--user-data", f"file://{data}",
+                  "--tag-specifications", tag_specs(run_id, order.role, "instance", "volume", "network-interface"))
+    except AwsError as error:
+        if error.code == NO_CAPACITY:
+            raise NoCapacity(order.kind) from error
+        raise
+    say(f"{order.role}: launched {order.kind}")
+    return Machine(order.role, state, out["Instances"][0]["InstanceId"], launched_at, access)
 
 
 def wait_running(machines: list[Machine]) -> None:
@@ -849,8 +956,11 @@ def wait_running(machines: list[Machine]) -> None:
         for machine in machines:
             instance = instances[machine.instance_id]
             if instance["State"]["Name"] in ("shutting-down", "terminated", "stopping", "stopped"):
-                reason = instance.get("StateReason", {}).get("Message", "no reason given")
-                raise Refused(f"{machine.role} machine is {instance['State']['Name']}: {reason}")
+                reason = instance.get("StateReason", {})
+                if reason.get("Code") == f"Server.{NO_CAPACITY}":  # accepted, then ended for want of room
+                    raise NoCapacity(instance["InstanceType"])
+                raise Refused(f"{machine.role} machine is {instance['State']['Name']}: "
+                              f"{reason.get('Message', 'no reason given')}")
             machine.public_ip = instance.get("PublicIpAddress", "")
             machine.private_ip = instance.get("PrivateIpAddress", "")
         if all(instances[m.instance_id]["State"]["Name"] == "running" and m.public_ip for m in machines):
@@ -1561,12 +1671,14 @@ def drive_report(s: Settings, host: dict[str, str], result: dict, server: Interv
 def boot_pair(s: Settings, plan: Plan, run_id: str, state: Path) -> tuple[Machine, Machine, dict[str, str]]:
     """Boot both machines and read their clocks; drive runs deliver their archives afterward."""
     public_key = make_key(state)
-    groups = create_groups(run_id, plan)
-    server = launch("server", s.server_type, s, plan, groups, run_id, state, public_key)
-    client = launch("client", s.client_type, s, plan, groups, run_id, state, public_key)
-    machines = [server, client]
-    write_private(state / "ids.json", json.dumps({"groups": groups, "instances": {m.role: m.instance_id for m in machines}}))
-    wait_running(machines)
+    groups = {role: create_group(role, run_id, plan.cloud.vpc) for role in ("client", "server")}
+    ingress("authorize", groups["server"], {"IpProtocol": "udp", "FromPort": PORT, "ToPort": PORT,
+                                            "UserIdGroupPairs": [{"GroupId": groups["client"]}]})
+    access = SshAccess(list(groups.values()))
+    access.follow()
+    orders = [Order(role, kind, groups[role], user_data(role, s, plan, public_key))
+              for role, kind in (("server", s.server_type), ("client", s.client_type))]
+    machines = server, client = launch(orders, plan.cloud, access, run_id, state)
     wait_booted(machines, delivered=bool(s.workload or s.session_s))
     for machine in machines:
         measure_boot_clock(machine)
@@ -1804,17 +1916,12 @@ def build(kind: str, server_build: str, place: Cloud, run_id: str, state: Path, 
     source, commit = source_archive(state)
     say(f"build: commit {commit[:10]}, sources {source.stat().st_size / 1e6:.0f} MB")
     public_key = make_key(state)
-    group = aws("ec2", "create-security-group", "--group-name", f"harness-builder-{run_id}",
-                "--description", "Overmatch measurement harness, builder", "--vpc-id", place.vpc,
-                "--tag-specifications", tag_specs(run_id, "builder", "security-group"))["GroupId"]
-    aws("ec2", "authorize-security-group-ingress", "--group-id", group, "--ip-permissions", json.dumps(
-        [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": place.operator_cidr}]}]))
+    group = create_group("builder", run_id, place.vpc)
+    access = SshAccess([group])
+    access.follow()
     boot = BUILDER_BOOT.format(cap_min=math.ceil((BUILD_TIMEOUT_S + BOOT_TIMEOUT_S + COLLECT_S) / 60),
                                key=shlex.quote(public_key))
-    builder = launch_machine("builder", kind, boot, place, group, run_id, state, {"VolumeSize": BUILDER_DISK_GB})
-    write_private(state / "ids.json", json.dumps({"groups": {"builder": group},
-                                                  "instances": {"builder": builder.instance_id}}))
-    wait_running([builder])
+    builder, = launch([Order("builder", kind, group, boot, {"VolumeSize": BUILDER_DISK_GB})], place, access, run_id, state)
     wait_ssh(builder)
     started = time.time()
     builder.copy(str(source), ":src.tar.gz")
@@ -1875,17 +1982,23 @@ def teardown(run_id: str | None) -> bool:
             signal.signal(signum, handler)
 
 
+def terminate(ids: list[str]) -> None:
+    """End these machines and wait until none is live: they hold quota and security groups until then."""
+    if not ids:
+        return
+    aws("ec2", "terminate-instances", "--instance-ids", *ids)
+    deadline = time.time() + 600
+    while live_instances(f"Name=instance-id,Values={','.join(ids)}"):
+        if time.time() > deadline:
+            raise Refused("the machines were not terminated 600 s after the request")
+        time.sleep(3)
+
+
 def remove_and_prove(run_id: str | None) -> bool:
     filters = harness_filters(run_id)
     try:
         ids = [i["InstanceId"] for i in live_instances(*filters)]
-        if ids:
-            aws("ec2", "terminate-instances", "--instance-ids", *ids)
-            deadline = time.time() + 600
-            while live_instances(f"Name=instance-id,Values={','.join(ids)}"):
-                if time.time() > deadline:
-                    raise Refused("the machines were not terminated 600 s after the request")
-                time.sleep(3)
+        terminate(ids)
         say(f"teardown: {len(ids)} machines terminated")
         groups = aws("ec2", "describe-security-groups", "--filters", *filters)["SecurityGroups"]
         # The server group's game rule names the client group, so the server group goes first.
@@ -1896,8 +2009,8 @@ def remove_and_prove(run_id: str | None) -> bool:
                 try:
                     aws("ec2", "delete-security-group", "--group-id", group["GroupId"])
                     break
-                except Refused as error:  # a terminated machine's interface can hold it for a while
-                    if "DependencyViolation" not in str(error) or time.time() > deadline:
+                except AwsError as error:  # a terminated machine's interface can hold it for a while
+                    if error.code != "DependencyViolation" or time.time() > deadline:
                         raise
                     time.sleep(5)
         say(f"teardown: {len(groups)} security groups deleted")
