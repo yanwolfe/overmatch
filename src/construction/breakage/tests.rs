@@ -2415,8 +2415,8 @@ fn drop_slab() -> (ChunkGroup, Vec<Piece>, Record) {
 /// `group` of the kind, `live` its state, released still and turned by `rotation`, its lowest
 /// point `drop` m over the tallest of what lies under it, 30 m from the `placed` construction it
 /// left, and run 3 s on the shipped sim with the crumble mounted and its landings logged: the app.
-/// Under it lie flat ground and `blocks`, static boxes on that ground, each
-/// its middle (m, across the ground from the group's own) and its size (m).
+/// Under it lie flat ground and `blocks`, static boxes on that ground, each its middle (m, across
+/// the ground from the group's own) and its size (m).
 fn dropped(
     placed: &Arc<ConstructionKind>,
     (kind, live, group): (Arc<ConstructionKind>, Live, &ChunkGroup),
