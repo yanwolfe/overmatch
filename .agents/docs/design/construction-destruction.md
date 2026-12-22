@@ -976,36 +976,36 @@ Subject: the game's environment destruction, game state only. A released group c
 landing's force runs, and every fragment stays a server body.
 Code: `src/debris/crumble.rs`.
 
-**Law.** A landing is a physics step in which `contact_transfer` delivers a moving group a blow
-past its rest speed (Avian's linear `SleepThreshold`, the split between a blow and a press). The
-blows one chunk takes from one other collider are one patch: summed, at their blow-weighted centre
-and closing speed, before any force law reads them, so the narrow phase's point count changes
-nothing (converting each point alone would multiply the summed peak by `n^(2/5)`, DERIVED). Each
-patch's blow peaks as two elastic bodies stopping each other do (Hertz impact; K. L.
-Johnson, *Contact Mechanics*, 1985, §11.4): `1/E* = Σ (1 − ν²)/E`, `1/R = Σ 1/R`, approach
-`δ = (15 m v² / (16 E* √R))^(2/5)`, peak `P = (4/3) E* √R δ^(3/2)`, with `m = |J| / v` the mass a
-plastic stop of the patch moved (DERIVED). `J` is the patch's share of the stop of the whole group
-at all its contact points together (`src/debris/crumble/stop.rs`): the impulses that take the most
-energy while no point pulls, and never more than the solver moved. A stop of each point alone counts
-a landing on two ends at half its momentum; a stop of each patch at one centre has a flat chunk
-turn about it, since the solver shares a face's push among its corners by the order it reads them. A
-corner it never pushed, due on the same body no later than one it did, closed too and is in the
-stop. Points at rest are in the stop too, with their own closing speed: a piece that slaps down pushes on its
-resting end as hard as the stop asks, and that reaction rides the knock, peaking as long as the
-strike it answers. What else the solver moved is a press, the group's weight and the load it holds
-through the step. Friction splits as the push it rode on does: the blow's part rides the knock. What
-friction bends the struck chunks by is not in `E_b` below: its own term alone,
-`½ J_t·(W_own − W_group)·J_t`, strains a cube sliding flat by up to `3 μ² / 2` of its energy
-(DERIVED), where the push shifting across its face lets it strain nothing; the whole law needs
-friction inside the stop. The landing chunk's side is its material (`ν` from its
-two moduli) curved as the sphere of its volume (StandIn for the patch's own curvature); the other
-side is the chunk it meets by that one's material, a whole element flat by its substance's
-stiffness (a breakable one's moduli, or the material facts of one that never breaks; a substance
-stating neither is refused at the load gate), the ground by
-`ground_youngs_modulus_pa` and `ground_poisson_ratio` (`Unknown`, `physical_laws.ron`), or a body
-with no stiffness data, such as a hull, as rigid (StandIn). The solver's step enters nowhere: the
-contact's stiffness sets how hard it stops. The patch's peak, a knock, and each point's press, is a force on
-the chunk it touches.
+**Law.** A landing is a physics step in which `contact_transfer` delivers a moving group a blow past
+its rest speed (Avian's linear `SleepThreshold`, the split between a blow and a press). The blows
+one chunk takes from one other collider are one patch, whose force law reads one blow, at their
+momentum-weighted centre and speed, so the narrow phase's point count changes nothing (converting
+each point alone would multiply the summed peak by `n^(2/5)`, DERIVED). Each patch's blow peaks as
+two elastic bodies stopping each other do (Hertz impact; K. L. Johnson, *Contact Mechanics*, 1985,
+§11.4): `1/E* = Σ (1 − ν²)/E`, `1/R = Σ 1/R`, approach `δ = (15 m v² / (16 E* √R))^(2/5)`, peak `P =
+(4/3) E* √R δ^(3/2)`, with `m = |J| / v` the mass a plastic stop of the patch moved (DERIVED). `J`
+is the patch's share of the stop of the whole group at all its contact points together
+(`src/debris/crumble/stop.rs`): the impulses that take the most energy while no point pulls, and
+never more than the solver moved. A stop of each point alone counts a landing on two ends at half
+its momentum; a stop of each patch at one centre has a flat chunk turn about it, since the solver
+shares a face's push among its corners by the order it reads them. A corner it never pushed, due on
+the same body no later than one it did, closed too and is in the stop. Points at rest are in the
+stop too, with their own closing speed: a piece that slaps down pushes on its resting end as hard as
+the stop asks, and that reaction rides the knock, peaking as long as the strike it answers. It is
+read over the resting face, not point by point, since the solver shares a face's push by the order
+it reads it. What else the solver moved is a press, the group's weight and the load it holds through
+the step. Friction splits as the push it rode on does: the blow's part rides the knock. What
+friction bends the struck chunks by is not in `E_b` below: its own term alone, `½ J_t·(W_own −
+W_group)·J_t`, strains a cube sliding flat by up to `3 μ² / 2` of its energy (DERIVED), where the
+push shifting across its face lets it strain nothing; the whole law needs friction inside the stop.
+The landing chunk's side is its material (`ν` from its two moduli) curved as the sphere of its
+volume (StandIn for the patch's own curvature); the other side is the chunk it meets by that one's
+material, a whole element flat by its substance's stiffness (a breakable one's moduli, or the
+material facts of one that never breaks; a substance stating neither is refused at the load gate),
+the ground by `ground_youngs_modulus_pa` and `ground_poisson_ratio` (`Unknown`,
+`physical_laws.ron`), or a body with no stiffness data, such as a hull, as rigid (StandIn). The
+solver's step enters nowhere: the contact's stiffness sets how hard it stops. The patch's peak, a
+knock, and each point's press, is a force on the chunk it touches.
 
 **A knock stores no more than its blow delivered.** A peak held as a static force would bend a long
 piece as if it lasted; the piece can store only what the blow handed its joints. That is
@@ -1013,50 +1013,64 @@ piece as if it lasted; the piece can store only what the blow handed its joints.
 themselves, each free of the group with its hull's inertia, against the same bodies. It is never
 negative, because joints only constrain (DERIVED, Rayleigh; asserted). The knocks alone would store
 `U₁`, summed over the part graph's attachments and every set's kernel, each joint once, faces
-closed (a lower bound: an opened face only softens). Strain goes as the square of the force, so
+closed. Strain goes as the square of the force, so
 each connected fragment takes its knocks at `λ = min(1, √(E_b / U₁))`, found before any verdict; the
 presses stay whole. A piece landing flat stops chunk by chunk, so `E_b` is zero and nothing cracks;
-a slow push reads the static answer. What earlier passes' cracks took is gone from `E_b`. Two moving
-groups each claim their own `E_b` of one collision: accepted, not conservation. Paper and bench:
+a slow push reads the static answer. What earlier passes' cracks took is gone from `E_b`, and once
+a joint parts each touched fragment stores what its own stop hands it, `E_b` read again on that
+fragment. (Sharing `E_b` by mass instead misses that by 0.11 to 2.1 times on uniform bars of 3 to 9
+lengths cut once, DERIVED.)
+
+Closed faces are an approximation, in both directions, kept because the settled field of the knocks
+alone would cost solves of its own. Where cracked faces open and the piece stays in one, it is
+softer and stores more than `U₁`, so `λ` reads high. Where an opened face cuts it in two, each side
+eases off by its own motion and stores less, so `λ` reads low for that pass: a uniform bar already
+cracked through at its struck middle stores 640/3360 of the closed one's energy, so `λ` reads 2.3
+times low (DERIVED). The parting is committed in that pass and the next reads each side alone. An
+uncracked piece has no such face.
+
+Two moving groups with joints share one collision's `E_b` by their struck chunks' compliance, as
+they share its energy below: conserved, but a StandIn for the compliance of their joints, so a
+slender piece of a stiff material reads low against a softer one. Paper and bench:
 `.agents/scratch/landing-premise-check-2026-12-22.md`.
 
-A standing building's two levels judge those forces, one pass at a time
-(`Assessment::landing`). A part is what it is there: the chunks of one element joined by intact
-bonds, and since a falling group's bonds change as it cracks, the part graph is rebuilt each pass.
-The graph is balanced by the group's rigid acceleration, so uniform gravity cancels and the internal
-forces are the inertial relief. Its contacts settle by the standing law's active set: a rest that
-lifts or tips opens, and one past its friction slips for that pass. The part law judges each
-interface, which cracks whole. Each set's kernel (**Inside a standing component**, `Kernel::hold`)
-then judges its seams, element lines included, under the presses on its chunks and the forces its
-attachments hand them: a bond past its tensile strength, or past its cohesion plus friction, cracks
-and bears only push; a push-only face parts when it lifts or tips, or when its slip leaves chunks
-free. A seam both levels break breaks once, by the part law's verdict. A set still as designed
-reuses its load-time factor; one that is not, always the case for a group released from its anchors,
-is factored for the pass. The field is solved again on what is left until it holds (at most 16
-passes, `Resolution`); once a joint parts, a touched fragment takes only its share `m_f / M` of the
-landing's force and of the strain energy left, the momentum a plastic stop of that fragment alone needs (DERIVED). Cracks lie
-where the force runs, and a short drop cracks nothing. The law runs on the authority alone
-(ADR-0037): players receive the record and the pieces. Everything it builds lives for the pass, so
-no sim state is added (ADR-0014).
+A standing building's two levels judge those forces, one pass at a time (`Assessment::landing`). A
+part is what it is there: the chunks of one element joined by intact bonds, and since a falling
+group's bonds change as it cracks, the part graph is rebuilt each pass. The graph is balanced by the
+group's rigid acceleration, so uniform gravity cancels and the internal forces are the inertial
+relief. Its contacts settle by the standing law's active set: a rest that lifts or tips opens, and
+one past its friction slips for that pass. The part law judges each interface, which cracks whole.
+Each set's kernel (**Inside a standing component**, `Kernel::hold`) then judges its seams, element
+lines included, under the presses on its chunks and the forces its attachments hand them: a bond
+past its tensile strength, or past its cohesion plus friction, cracks and bears only push; a
+push-only face parts when it lifts or tips, or when its slip leaves chunks free. A seam both levels
+break breaks once, by the part law's verdict. A set still as designed reuses its load-time factor;
+one that is not, always the case for a group released from its anchors, is factored for the pass.
+The field is solved again on what is left until it holds (at most 16 passes, `Resolution`); once a
+joint parts, a touched fragment takes only its share `m_f / M` of the landing's force, the momentum
+a plastic stop of that fragment alone needs (DERIVED). Cracks lie where the force runs, and a short
+drop cracks nothing. The law runs on the authority alone (ADR-0037): players receive the record and
+the pieces. Everything it builds lives for the pass, so no sim state is added (ADR-0014).
 
 Energy is conserved, not capped. A crack absorbs its fracture work `G × A`: its seam's fracture
 energy in the failing mode (`fracture_energy`, mode I, for tension; `shear.energy`, mode II, for
 shear; material data with their own labels) over the joint's area. A parting holds by no cohesion
 and costs nothing, so a parting commits whatever energy is left, at either level. All cracks
-together never absorb more than the group's share of the kinetic energy the landing dissipated,
-`E = ½ Σ J_i v_i` over its blows and closing speeds (DERIVED, a plastic impact). Each patch's
-share is its chunk's compliance share against whatever it meets, `c_self / (c_self + c_other)` with
-`c = (1 − ν²)/E`: under one force each side's approach, and so the work done on it, is in
-proportion to its compliance (DERIVED from Hertz). The other side's compliance is the one its
-force law reads (above), whatever the side is: the ground's data takes most of a brick chunk's
-blow (and four fifths of a timber's, so an 8 m board falling level across a hump of ground stays
-whole below 3.3 m for want of energy, `h = G / (share ρ L g)`, DERIVED; across a rigid block its
-field alone decides), a rigid hull (StandIn) none, and two moving groups reading one collision, each with its one
-effective mass and closing speed, spend its energy once between them. Past that the cracks are
-taken most overloaded first, and the landing stops at the first crack the energy left cannot pay;
-what it does not spend stays in the solver's contact dissipation. What
-stays connected over the joints that did not part is a fragment. The crumble moves nothing: every
-fragment leaves with the parent's rigid field `v + ω × r`.
+together never absorb more than what the group's joints store and the group's share of what the
+contacts take. The stop dissipates `E = ½ Σ J_i v_i` over the blows and closing speeds (DERIVED, a
+plastic impact). Of that the joints store `S = min(E_b, U₁)` in the landing's first field, and the
+rest is the contacts'. Each patch's share of a contact is its chunk's compliance share against
+whatever it meets, `c_self / (c_self + c_other)` with `c = (1 − ν²)/E`: under one force each side's
+approach, and so the work done on it, is in proportion to its compliance (DERIVED from Hertz). The
+other side's compliance is the one its force law reads (above), whatever the side is: the ground's
+data takes most of a brick chunk's or a timber's contact, a rigid hull (StandIn) none. So the cracks
+may take `S + share (E − S)`. Against another moving group with joints it is `share E`, its own
+strain within it, and the two spend the collision once between them. `S` and not `E_b`: a piece too
+stiff to store what it was handed (`U₁ < E_b`, `λ = 1`) stops with its contact, and the ground takes
+the rest. Past that the cracks are taken most overloaded first, and the landing stops at the first
+crack the energy left cannot pay; what it does not spend stays in the solver's contact dissipation.
+What stays connected over the joints that did not part is a fragment. The crumble moves nothing:
+every fragment leaves with the parent's rigid field `v + ω × r`.
 
 This replaces the moving group's contact load (the decided **Collision loads** row's "one load for
 every source" now covers fields and placed constructions only); that reading is the owner's to
@@ -1071,6 +1085,31 @@ the contact law it turned most of the wall in a hull's path into decoration, sin
 a small plug per block per tick; its server cost was never priced (#306). A mass floor was
 rejected before it, because it ties the floor to material. The pricing and the readings behind
 the deletion are in `.agents/scratch/rubble-explore/cutter/brick-account.md`.
+
+**MEASURED on hosted runs, three starts a row, fragments before and after the energy bound** (the
+crack energy then `share E`; drops of 1, 2 and 3 m on the ground):
+
+| construction (chunks) | flat, before | flat, after | edge, corner (little changed) |
+|---|---|---|---|
+| `house_1` (5) | 5 | 1 | 4 to 5, 5 |
+| `wall_brick` (21) | 21 | 1 to 11 | 20 to 21, both |
+| `wall_brick_double` (25) | 25 | 2 to 7 | 24 to 25, both |
+| `wall_brick_corner` (13) | 10 to 13 | 10 to 13 | 12 to 13, both |
+| `wall_brick_long` (33) | 15 to 33 | 13 to 33 | 32 to 33, both |
+| `hall_1` (36) | 25 to 36 | 12 to 36 | 36, both |
+| `wall_brick_fine` (693) | 142 to 693 | 18 to 673 | 277 to 692, 328 to 685 |
+
+A small panel that lands truly flat on flat ground from 3 m in one piece is believable: every chunk
+is stopped from below at once, and the push runs through its thickness, across no joint. Real ground
+is uneven and a real fall tilted, so a few slabs is the usual end. What the model still lacks shows
+in the last column: an edge or a corner on ground that cannot yield breaks a panel to single
+chunks.
+
+**Expected of the joints' own part of the energy, DERIVED on the bench, not measured in the game:**
+panels of 0.8 m chunks on the ground, corner down, end in more pieces from a low drop than under
+`share E`: 2.4 m square, 3 for 1 from 0.2 m and 8 for 3 from 0.5 m; 5.6 m square, 40 for 1 from
+0.1 m, where the stepped reference with a yielding ground ends in 11. The old share stood in for
+that yield at low drops; the yield itself is the missing truth.
 
 **MEASURED before the energy bound, not measured again:** on the shipped house's element with the most internal joints (7 chunks, 1,427 kg),
 landing on the ground on its lowest chunks: it cracks nothing below a 0.56 m drop (3.32 m/s,
