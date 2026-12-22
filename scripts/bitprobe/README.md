@@ -10,7 +10,9 @@ settling. The library test checks for a fresh capture on every settling tick in 
 
 ## Run the pair
 
-From the repository root on macOS aarch64, with the fixture's Git LFS asset present:
+The macOS aarch64 leg is a release build, which can exhaust the developer Mac's memory, so it needs a
+hosted macOS runner; no workflow runs it. There, from the repository root, with the fixture's Git LFS
+asset present:
 
 ```sh
 cargo run --release --locked --features bitprobe --bin bitprobe -- \

@@ -49,5 +49,6 @@ registration or smoke publishes nothing. Release clients join through the matchm
 (`backend/`), whose URL is baked in. The signed + notarized Apple-Silicon macOS `.dmg` is cut on
 demand, not on the tag: dispatch `Release` with the `tag` input and it is attached to that tag's
 existing Release. See `.agents/docs/adr/0009-release-artifacts-and-repo-layout.md` for the full
-layout, `DEPLOY.md` for the server, and `scripts/` for local builds (`build-linux.sh`,
-`package-macos.sh`) and icon generation (`gen-icons.sh`).
+layout, `DEPLOY.md` for the server, and `scripts/` for the macOS app
+(`package-macos.sh`: built on a hosted runner, signed there or locally) and icon generation
+(`gen-icons.sh`).

@@ -58,13 +58,14 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="${BIN:-target/perf}"
 CLIENT="$REPO/$BIN/overmatch"
 SERVER="$REPO/$BIN/overmatch-server"
+BUILD_HINT="build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch --bin overmatch-server)"
 STARTUP_GRACE_S="${STARTUP_GRACE_S:-60}"
 WARMUP_S=5
 RELEASED='harness: released'
 # The marks are `debug!` lines: the default filter (INFO, wgpu=error, naga=warn) plus them.
 LOG_FILTER="info,wgpu=error,naga=warn,overmatch::damage_cam::pen_cam=debug"
 
-[[ -x "$CLIENT" ]] || { echo "no client binary at $CLIENT — build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch --bin overmatch-server)" >&2; exit 1; }
+[[ -x "$CLIENT" ]] || { echo "no client binary at $CLIENT — $BUILD_HINT" >&2; exit 1; }
 
 CONDITIONS=("$@")
 if (( ${#CONDITIONS[@]} == 0 )); then
@@ -76,7 +77,7 @@ for cond in "${CONDITIONS[@]}"; do
     *) echo "unknown condition $cond" >&2; exit 1 ;;
   esac
   if [[ "$cond" == mp-* && ! -x "$SERVER" ]]; then
-    echo "no server binary at $SERVER — build it first (scripts/serial-cargo build --locked --profile perf --bin overmatch --bin overmatch-server)" >&2; exit 1
+    echo "no server binary at $SERVER — $BUILD_HINT" >&2; exit 1
   fi
 done
 

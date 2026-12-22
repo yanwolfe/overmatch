@@ -235,21 +235,14 @@ strip = true
 lto = "thin"
 codegen-units = 1
 
-# The symbolicated release variant for profilers (`cargo build --profile profiling`, or
-# `--profile profiling` on any run/test invocation). Release's `strip = true` blinds every
-# SAMPLING profiler — Instruments and samply resolve stacks from the binary's symbols, so a
-# stripped build profiles as one anonymous blob — and sim numbers are only honest at release
-# optimization (the dev profile builds THIS crate at opt-level 1). Same codegen as release;
-# only symbols + debug info differ, so the numbers transfer.
+# Release's code generation with its symbols and line tables kept, for a sampling profiler. Its user is
+# the AWS builder, `scripts/aws/build-remote.sh profiled`; scripts/build_guard.py refuses it on the
+# developer Mac. Off keeps the line tables in the binary, the one file that build's archive carries.
 [profile.profiling]
 inherits = "release"
 strip = false
 debug = true
-# macOS outcomes, MEASURED 2026-12-03 on a crate of this profile's shape: packed keeps no object
-# and puts the line tables, which profilers read for inlined frames, in a dSYM beside the binary;
-# unpacked, cargo's default, keeps 20 objects per unit in deps/ for the binary to point at; off keeps
-# neither objects nor line tables. scripts/aws/build-remote.sh sets off for its Linux build.
-split-debuginfo = "packed"
+split-debuginfo = "off"
 
 # Release optimization without release's slow build, for the on-demand measurements that need
 # optimized code (`cargo test --profile perf …`): no LTO, 16 codegen units, incremental. Release
