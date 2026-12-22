@@ -1016,10 +1016,12 @@ negative, because joints only constrain (DERIVED, Rayleigh; asserted). The knock
 closed. Strain goes as the square of the force, so
 each connected fragment takes its knocks at `λ = min(1, √(E_b / U₁))`, found before any verdict; the
 presses stay whole. A piece landing flat stops chunk by chunk, so `E_b` is zero and nothing cracks;
-a slow push reads the static answer. What earlier passes' cracks took is gone from `E_b`, and once
-a joint parts each touched fragment stores what its own stop hands it, `E_b` read again on that
-fragment. (Sharing `E_b` by mass instead misses that by 0.11 to 2.1 times on uniform bars of 3 to 9
-lengths cut once, DERIVED.)
+a slow push reads the static answer. What earlier passes' cracks took is gone from `E_b`, and once a
+joint parts each touched fragment takes its share `m_f / M` of what is left. That share is an
+approximation: a stop of the fragments themselves would hand each 0.11 to 2.1 times it on uniform
+bars of 3 to 9 lengths cut once (DERIVED). Those stops were built and deleted: they scale only the
+knocks of passes after a parting, and on the bench 55 of 56 drops of `wall_brick` ended in as many
+fragments without them (DERIVED, a port of the law).
 
 Closed faces are an approximation, in both directions, kept because the settled field of the knocks
 alone would cost solves of its own. Where cracked faces open and the piece stays in one, it is
@@ -1029,9 +1031,8 @@ cracked through at its struck middle stores 640/3360 of the closed one's energy,
 times low (DERIVED). The parting is committed in that pass and the next reads each side alone. An
 uncracked piece has no such face.
 
-Two moving groups with joints share one collision's `E_b` by their struck chunks' compliance, as
-they share its energy below: conserved, but a StandIn for the compliance of their joints, so a
-slender piece of a stiff material reads low against a softer one. Paper and bench:
+Two moving groups each read the whole of one collision's `E_b`: a bound on what either's joints can
+store, not a sharing. What their cracks spend is shared (below). Paper and bench:
 `.agents/scratch/landing-premise-check-2026-12-22.md`.
 
 A standing building's two levels judge those forces, one pass at a time (`Assessment::landing`). A
@@ -1056,21 +1057,51 @@ Energy is conserved, not capped. A crack absorbs its fracture work `G × A`: its
 energy in the failing mode (`fracture_energy`, mode I, for tension; `shear.energy`, mode II, for
 shear; material data with their own labels) over the joint's area. A parting holds by no cohesion
 and costs nothing, so a parting commits whatever energy is left, at either level. All cracks
-together never absorb more than what the group's joints store and the group's share of what the
-contacts take. The stop dissipates `E = ½ Σ J_i v_i` over the blows and closing speeds (DERIVED, a
-plastic impact). Of that the joints store `S = min(E_b, U₁)` in the landing's first field, and the
-rest is the contacts'. Each patch's share of a contact is its chunk's compliance share against
-whatever it meets, `c_self / (c_self + c_other)` with `c = (1 − ν²)/E`: under one force each side's
-approach, and so the work done on it, is in proportion to its compliance (DERIVED from Hertz). The
-other side's compliance is the one its force law reads (above), whatever the side is: the ground's
-data takes most of a brick chunk's or a timber's contact, a rigid hull (StandIn) none. So the cracks
-may take `S + share (E − S)`. Against another moving group with joints it is `share E`, its own
-strain within it, and the two spend the collision once between them. `S` and not `E_b`: a piece too
-stiff to store what it was handed (`U₁ < E_b`, `λ = 1`) stops with its contact, and the ground takes
-the rest. Past that the cracks are taken most overloaded first, and the landing stops at the first
-crack the energy left cannot pay; what it does not spend stays in the solver's contact dissipation.
-What stays connected over the joints that did not part is a fragment. The crumble moves nothing:
-every fragment leaves with the parent's rigid field `v + ω × r`.
+together never absorb more than the group's share of the kinetic energy the landing dissipated, `E =
+½ Σ J_i v_i` over its blows and closing speeds (DERIVED, a plastic impact). Each patch's share is
+its chunk's compliance share against whatever it meets, `c_self / (c_self + c_other)` with `c = (1 −
+ν²)/E`: under one force each side's approach, and so the work done on it, is in proportion to its
+compliance (DERIVED from Hertz). The other side's compliance is the one its force law reads (above),
+whatever the side is: the ground's data takes most of a brick chunk's or a timber's contact, a rigid
+hull (StandIn) none, and two moving groups reading one collision spend its energy once between them.
+Past that the cracks are taken most overloaded first, and the landing stops at the first crack the
+energy left cannot pay; what it does not spend stays in the solver's contact dissipation. What stays
+connected over the joints that did not part is a fragment. The crumble moves nothing: every fragment
+leaves with the parent's rigid field `v + ω × r`.
+
+**`E_b` scales the knocks and pays for no crack.** The ground takes no part of what the joints
+store, so a budget of `share E + (1 − share) min(E_b, U₁)` is the truer account of one whole stop.
+It was built and lost, because `E_b` is read from the points one step shows and not from the
+landing: a chunk the narrow phase has not reached (its band is 20 mm), or whose points the solver
+left parting, reads as one the joints stopped. MEASURED on hosted runs, 324 panel drops from 0.05 to
+3 m, untilted and at 1 and 2 mrad, each at four places in the step: with the joints' part 12,486 of
+14,259 cracks came from landings with a chunk no point showed, and 5,116 from landings that spent
+more than the contact's share. A level panel first shown on 2 of its 21 chunks, the rest 20 to 24 mm
+clear, broke wholly from 0.05 m. Fragments at the four places, untilted:
+
+| drop | with the joints' part | contact's share alone (the law) |
+|---|---|---|
+| `wall_brick` (21 chunks), 0.05 m | 2, 21, 2, 1 | 2, 1, 1, 1 |
+| `wall_brick`, 0.1 m | 21, 1, 1, 2 | 1, 1, 1, 2 |
+| `wall_brick`, 3 m | 4, 4, 4, 17 | 4, 4, 4, 4 |
+| `wall_brick_long` (33) on its end, 0.1 m | 33, 33, 29, 33 | 2, 2, 2, 2 |
+| `hall_1` (36) on its end, 0.05 m | 36, 34, 36, 36 | 5, 1, 1, 2 |
+| a board's middle on a hump of ground, 3 m | 2, 2, 2, 2 | 1, 1, 1, 1 |
+
+Open limits:
+
+- **Strain that pays for no crack.** A board falling across a hump of ground from 3 m stores up to
+  420 J in its joints, a crack costs 120 J, and the contact's share leaves 109 J, so it stays
+  whole (MEASURED); on a rigid block it cracks. The missing term is an account of the energy a
+  loose piece still holds: a landing read as one stop over all its steps, spending only what that
+  stop left and what the world has added since, the pushes of other bodies included. It needs
+  state per loose piece, built at spawn (ADR-0014).
+- **The stop's cost on a fine wall.** One stop of `hall_1`'s largest component, 262 points, takes
+  1.26 M operations, about 0.6 ms; of `wall_brick_fine`'s, 3,181 points, 255 M, about 0.12 s,
+  several ticks (DERIVED, a port's counts at 0.47 ns each). The map places one such wall. For one
+  moving body a stop in its six freedoms takes at most 9 rounds and gives the same energy to
+  2.2e-4 (DERIVED, 1,900 random cases to 262 points); it leaves at most six bearing points, so the
+  knocks would need a sharing step of their own.
 
 This replaces the moving group's contact load (the decided **Collision loads** row's "one load for
 every source" now covers fields and placed constructions only); that reading is the owner's to
@@ -1086,30 +1117,28 @@ a small plug per block per tick; its server cost was never priced (#306). A mass
 rejected before it, because it ties the floor to material. The pricing and the readings behind
 the deletion are in `.agents/scratch/rubble-explore/cutter/brick-account.md`.
 
-**MEASURED on hosted runs, three starts a row, fragments before and after the energy bound** (the
-crack energy then `share E`; drops of 1, 2 and 3 m on the ground):
+**MEASURED on hosted runs, three starts a row, fragments before and after the bound on `E_b`**
+(drops of 1, 2 and 3 m on the ground; the cracks paid by the contact's share alone in both; edge and
+corner landings changed little):
 
-| construction (chunks) | flat, before | flat, after | edge, corner (little changed) |
-|---|---|---|---|
-| `house_1` (5) | 5 | 1 | 4 to 5, 5 |
-| `wall_brick` (21) | 21 | 1 to 11 | 20 to 21, both |
-| `wall_brick_double` (25) | 25 | 2 to 7 | 24 to 25, both |
-| `wall_brick_corner` (13) | 10 to 13 | 10 to 13 | 12 to 13, both |
-| `wall_brick_long` (33) | 15 to 33 | 13 to 33 | 32 to 33, both |
-| `hall_1` (36) | 25 to 36 | 12 to 36 | 36, both |
-| `wall_brick_fine` (693) | 142 to 693 | 18 to 673 | 277 to 692, 328 to 685 |
+| construction (chunks) | pose | before | after | edge, corner |
+|---|---|---|---|---|
+| `wall_brick` (21) | flat | 21 | 1 to 11 | 20 to 21, both |
+| `wall_brick_double` (25) | flat | 25 | 2 to 7 | 24 to 25, both |
+| `wall_brick_fine` (693) | flat | 142 to 693 | 18 to 673 | 277 to 692, 328 to 685 |
+| `house_1` (5) | on its end | 5 | 1 | 4 to 5, 5 |
+| `wall_brick_corner` (13) | on its end | 10 to 13 | 10 to 13 | 12 to 13, both |
+| `wall_brick_long` (33) | on its end | 15 to 33 | 13 to 33 | 32 to 33, both |
+| `hall_1` (36) | on its end | 25 to 36 | 12 to 36 | 36, both |
+
+One turn was used for all, and it lays flat only a wall that is thin along its own z axis: the last
+four stand on their ends, 2 chunks touching, so their rows say nothing of a flat landing.
 
 A small panel that lands truly flat on flat ground from 3 m in one piece is believable: every chunk
 is stopped from below at once, and the push runs through its thickness, across no joint. Real ground
 is uneven and a real fall tilted, so a few slabs is the usual end. What the model still lacks shows
 in the last column: an edge or a corner on ground that cannot yield breaks a panel to single
 chunks.
-
-**Expected of the joints' own part of the energy, DERIVED on the bench, not measured in the game:**
-panels of 0.8 m chunks on the ground, corner down, end in more pieces from a low drop than under
-`share E`: 2.4 m square, 3 for 1 from 0.2 m and 8 for 3 from 0.5 m; 5.6 m square, 40 for 1 from
-0.1 m, where the stepped reference with a yielding ground ends in 11. The old share stood in for
-that yield at low drops; the yield itself is the missing truth.
 
 **MEASURED before the energy bound, not measured again:** on the shipped house's element with the most internal joints (7 chunks, 1,427 kg),
 landing on the ground on its lowest chunks: it cracks nothing below a 0.56 m drop (3.32 m/s,
