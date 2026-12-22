@@ -193,7 +193,8 @@ echo "$level"''')
         return build.returncode, stderr
 
     def stop(self, build):
-        """Kills the whole session: the lock holder is a child of lockf, which a plain kill leaves running.
+        """Kills the whole session: a plain kill of the top process leaves the guard and
+        its build running, and with them the lock.
         A group already gone is ESRCH, or EPERM on macOS while its exited leader is unreaped."""
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(build.pid, signal.SIGKILL)
@@ -447,13 +448,13 @@ class SerialCargoMemoryTests(SerialCargoFixture):
 
     def test_a_watcher_asked_to_stop_takes_its_build_with_it(self):
         # Invariant: no build runs on unwatched, and `nohup`, whose caller ignores SIGHUP, still outlives
-        # its terminal. Mutants killed: any one of the three signals unhandled; an ignored one
-        # handled; the ending open to a second signal.
+        # its terminal. Mutants killed: any one of the four signals unhandled; an ignored one
+        # handled; the ending open to a second signal; cargo started with the signals unblocked.
         for number in build_guard.STOPS:  # whatever this suite's own caller ignores
             self.addCleanup(signal.signal, number, signal.signal(number, signal.SIG_DFL))
         watcher = self.root / "watcher"
         self.set_cargo(f'echo "$PPID" >"{watcher}"; {self.hold(self.hold())}')
-        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT):
             with self.subTest(signal=number.name):
                 self.pids.unlink(missing_ok=True)
                 self.start()
@@ -472,6 +473,21 @@ class SerialCargoMemoryTests(SerialCargoFixture):
                         for number in build_guard.STOPS:
                             os.kill(int(watcher.read_text()), number)
                 self.assert_gone(pids)
+        with self.subTest("a signal between cargo's start and the watch"):
+            guard = self.root / "build_guard.py"
+            shipped = guard.read_text()
+            # Widens that gap, which is microseconds, by half a second.
+            guard.write_text(shipped.replace("sys.exit(", """import time
+tree = build_guard.Tree
+build_guard.Tree = lambda root: (time.sleep(0.5), tree(root))[1]
+sys.exit("""))
+            self.pids.unlink(missing_ok=True)
+            self.set_cargo(f'echo $$ >"{self.pids}"; kill -TERM "$PPID"; exec sleep 60')
+            status, stderr = self.finish()
+            self.assertEqual(status, 143, stderr)
+            self.assert_gone(self.recorded(1))
+            guard.write_text(shipped)
+            self.set_cargo(f'echo "$PPID" >"{watcher}"; {self.hold(self.hold())}')
         with self.subTest("ignored SIGHUP"):
             self.pids.unlink(missing_ok=True)
             handler = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # what the build inherits
@@ -540,6 +556,7 @@ class SerialCargoLtoTests(SerialCargoFixture):
                  (("rustc", "--release"), {}, 78), (("--color", "always", "build", "--release"), {}, 78),
                  (("build", "-vr"), {}, 78), (("build", "-j", "2", "-pr"), {}, 0),
                  (("build", "--manifest-path", str(other / "Cargo.toml")), {}, 78),
+                 (("mutants", "--profile", "edit", "--file", "x.rs"), {}, 0), (("mutants", "--release"), {}, 78),
                  (("nextest", "run"), {}, 78), (("build", "--config", "x.toml"), {}, 78),
                  (("-C", "elsewhere", "build"), {}, 78), (("shipped",), {}, 78), (("build", "--profile", "quick"), thin, 78),
                  (("build",), {}, 0), (("test",), {}, 0), (("b",), {}, 0), (("r",), {}, 0), (("t",), {}, 0),

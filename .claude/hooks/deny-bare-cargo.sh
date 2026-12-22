@@ -12,7 +12,7 @@ queue=$(cd "$(dirname "$0")/../.." && pwd -P)/scripts/serial-cargo
 [[ -x "$queue" ]] || exit 0
 lead='(^|&&|\|\||;|\||\(|\$\(|then[[:space:]]|do[[:space:]])[[:space:]]*'
 prefix='(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|nohup|time|/usr/bin/time|-l|env|caffeinate|-i)[[:space:]]+)*'
-sub='(build|b|check|c|clippy|test|t|run|r|bench|doc|rustc|nextest|mutants|armor|track|tracy|install)'
+sub='(build|b|check|c|clippy|test|t|run|r|bench|doc|rustc|mutants|armor|track|tracy)'
 if grep -Eq "${lead}${prefix}cargo[[:space:]]+(\+[^[:space:]]+[[:space:]]+)?${sub}([[:space:]]|$)" <<<"$cmd"; then
   jq -n --arg q "$queue" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:("Compile through the build queue: " + $q + " <cargo args>, run from your checkout (it builds the checkout it is run in), e.g. " + $q + " test --lib --features dev_ui,bitprobe ballistics. It queues on the machine-wide lock with no polling, waits out a build started elsewhere, and warms a fresh worktree from main on its first call. Scripts that compile (mutant runners) call it too. cargo fmt --all --check, cargo tree and cargo metadata need no queue.")}}'
 fi

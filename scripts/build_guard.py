@@ -46,14 +46,15 @@ LIMIT_MB = 14000
 # on average (DERIVED); a poll of 41 processes, swap included, takes 0.35 ms (MEASURED 2026-12-22).
 POLL_S = 0.5
 
-# cargo's commands that generate code, with their short forms; `check`, `clippy` and `doc` run no LTO.
-CODEGEN = {"build", "b", "run", "r", "test", "t", "bench", "rustc"}
+# cargo's commands that generate code, with their short forms, and cargo-mutants, which runs `test`.
+# `check`, `clippy` and `doc` run no LTO.
+CODEGEN = {"build", "b", "run", "r", "test", "t", "bench", "rustc", "mutants"}
 NO_CODEGEN = {"check", "c", "clippy", "doc", "d", "fmt", "tree", "metadata", "fetch", "update", "clean",
               "locate-project", "sweep", "help", "version"}
 BUILT_IN_PARENT = {"test": "dev", "bench": "release"}
 NO_WHOLE_PROGRAM_LTO = {None, False, "false", "off", "n", "no"}
 
-STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
 libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
 libc = ctypes.CDLL(None, use_errno=True)
