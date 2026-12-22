@@ -301,7 +301,7 @@ pub fn admitted(asset: &ConstructionAsset, spec: &str) -> Result<String, String>
 /// Resolution: the most bytes a baked construction's text may hold, the orchestrator's standing
 /// repository rule that no file over 1 MB is committed outside LFS (a rule of practice, written
 /// nowhere else in the repository), read here as 10⁶ bytes. The text grows with the chunk and joint
-/// counts, so this bounds every cut; the buildings' pitch has reasons of its own
+/// counts, so this bounds every cut; the buildings' pitch has a reason of its own
 /// ([`spec::BUILDING_PITCH_M`]).
 pub const BAKED_BYTES_MAX: usize = 1_000_000;
 
