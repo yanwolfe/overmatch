@@ -285,7 +285,7 @@ fn a_yielding_chunk_stays_bounded_under_a_press_it_holds() {
     assert!(returned <= most * 1.001, "{returned} N·s past {most}");
 }
 
-/// WHAT A YIELDING CHUNK RETURNS IS WHAT IT HOLDS, HOWEVER HARD IT IS PRESSED THERE: its own weight
+/// WHAT A YIELDING CHUNK RETURNS IS WHAT IT HOLDS, UNDER EVERY PRESS THAT IT HOLDS: its own weight
 /// asks for part of its strength, and its presses have the rest. Read too high under a light press,
 /// a chunk throws off what falls on it next; too low, it gives under what it would hold. It holds
 /// more or less with where its rests bear, which moves while they take the load up, so each press is

@@ -28,7 +28,7 @@
 //! **StandIns**: crushed matter bears nothing, though a heap of units would carry the next chunk; a
 //! lone chunk has no law for a blow, so one that lasts a whole step, as through several pieces that
 //! rest on it, is a press for that step, and a shorter one asks nothing; and those of
-//! `fracture::sections`.
+//! [`Met::contacts`] and `fracture::sections`.
 
 use std::collections::BTreeMap;
 
@@ -213,6 +213,11 @@ impl Met {
 
     /// Its contacts, or, not `pressed`, what they are without its presses: its rests then hold up
     /// the rest of what they held, each in the same proportion.
+    ///
+    /// StandIn for the friction at its sides scaled down with its rests: it stays whole, the part
+    /// that carried the presses with it, so a chunk held up by its sides alone reads part of their
+    /// bending as its own, and past about twice its strength it gets no bound and holds them rigid
+    /// (DERIVED, friction 0.6 assumed: near-vertical sides, a length over about 3.3 times its height).
     fn contacts(&self, pressed: bool) -> Vec<Contact> {
         let share = |part: Part| match part {
             Part::Press if !pressed => 0.0,

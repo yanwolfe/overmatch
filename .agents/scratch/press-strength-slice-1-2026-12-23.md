@@ -137,6 +137,11 @@ These win over sections 1 and 2.
   the chunk's two overloads mixed two sections, the one its own weight asks most and the one the press
   parts: a slab returned 241, 439 and 415 N·s under three presses (MEASURED, a hosted test run). A
   step without a reading keeps the last bound.
+- **Where the bound is off:** the reading without the presses scales the rests down and leaves side
+  friction whole (a StandIn), so a chunk held up by its sides alone holds rigid past about twice its
+  strength (DERIVED, friction 0.6 assumed: near-vertical sides, a length over about 3.3 times its
+  height). Under a strong side squeeze the bound alternates between part of the true value and none;
+  the bounded steps still count work, so the chunk is still crushed.
 - **A group's bound** goes to its points by need, small needs whole and the large at one level. Cut
   alike, a 10 kg body beside a hull sank 0.2 m in 14 steps (DERIVED, a one-dimensional model). The
   level is per point: a 200 kg piece on one corner beside a hull on 16 points gets about 1.7 of

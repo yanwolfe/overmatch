@@ -267,7 +267,9 @@ impl Sections {
     /// Section by section: the one the chunk's own weight asks most need not be the one the press
     /// parts, so the overloads with and without it say nothing of the share. DERIVED: the line
     /// between a section's two readings, exact where what it is asked grows in proportion with the
-    /// press; elsewhere the next step reads what the bound left and corrects it.
+    /// press. Elsewhere the next step reads what the bound left, which need not correct it: under a
+    /// strong side squeeze the share alternates between part of the true one and none, the chunk
+    /// rigid; the bounded steps still count work, so it is still crushed.
     pub(crate) fn share(
         &self,
         block: &Block,
