@@ -51,9 +51,10 @@
 //! A moving support needs none of these: a tank's pass never finds it at rest on one, and a body
 //! it carries through a pair shares its island.
 //!
-//! A piece remains simulated until it crosses the admitted play-area floor. The authority retires
-//! it there, logging its speed; construction chunks publish dust and a retirement tick for the
-//! shared presentation cursor. A tank crossing the floor is a broken containment invariant.
+//! A piece remains simulated until it crosses the admitted play-area floor, where the authority
+//! logs its speed, or a press crushes it ([`press`]). Either retires it the one way: construction
+//! chunks publish dust, or what they were crushed to and where, and a retirement tick for the shared
+//! presentation cursor. A tank crossing the floor is a broken containment invariant.
 //!
 //! HOW MANY CONSTRUCTION PIECES (DERIVED from `construction::breakage`): a chunk leaves its construction at most once
 //! and every split partitions its owned chunks, so live construction bodies never exceed the map's
@@ -65,6 +66,7 @@
 pub(crate) mod crumble;
 pub(crate) mod freeze;
 pub(crate) mod launch;
+pub(crate) mod press;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -100,9 +102,9 @@ impl PresentationClock {
 }
 
 /// A piece body under the rule. A piece spawns dynamic with it, and loose for the belts' pin
-/// (`track::contact::pin::Loose`).
+/// (`track::contact::pin::Loose`), at its whole strength.
 #[derive(Component, Clone, Copy, Debug)]
-#[require(crate::track::contact::pin::Loose)]
+#[require(crate::track::contact::pin::Loose, press::Strength)]
 pub(crate) struct DebrisPiece;
 
 /// The sleeping bodies a support carries (module doc).
@@ -267,30 +269,39 @@ fn wake_on_static_moved(
     }
 }
 
-struct FloorRetirement {
+/// Why a piece leaves the simulation.
+enum Cause {
+    /// It fell below the play area's floor: its height, m, and speed, m/s.
+    Floor { height: f32, speed: f32 },
+    /// A press did the work that crushes its one chunk ([`press`]).
+    Crushed,
+}
+
+struct Retirement {
     entity: Entity,
-    height: f32,
-    speed: f32,
+    cause: Cause,
     /// Stress-fixture pieces have no construction ledger state.
     entries: Option<Vec<crate::construction::breakage::Entry>>,
 }
 
-/// The game's destruction model: no escaped piece falls forever. Independent bodies prepare
-/// their departures in parallel; ledger entries, carrier retirement and body removal commit
-/// together in entity order.
+/// The game's destruction model: a piece leaves once, whatever takes it: no escaped piece falls
+/// forever, and a crushed chunk is no obstacle. Below the floor it leaves by the floor, crushed or
+/// not: nobody sees what lies there. Independent bodies prepare their departures in parallel;
+/// ledger entries, carrier retirement and body removal commit together in entity order.
 ///
 /// Every law that reads a step's contacts sees the bodies that made them: the step's contact
 /// reading names a retiring piece's colliders, and a piece it struck is owed that side's material
 /// ([`crumble`]). So the commit follows the laws ([`sim_plugin`]), and a piece below the floor
 /// meets that tick's march and laws once more. It precedes the splits: a retiring piece the laws
 /// also split leaves no children, its chunks being dust here.
-fn retire_below_floor(
+fn retire(
     map: Res<crate::map::MapManifest>,
     pieces: Query<
         (
             Entity,
-            &Position,
+            (&Position, &Rotation),
             &LinearVelocity,
+            &press::Strength,
             Option<&crate::construction::breakage::Piece>,
         ),
         With<DebrisPiece>,
@@ -298,35 +309,45 @@ fn retire_below_floor(
     clock: Option<Res<crate::ShotClock>>,
     mut commands: Commands,
 ) {
-    use crate::construction::breakage::{Entry, Event, Record, RetirePiece};
+    use crate::construction::breakage::{Entry, Event, Lay, Record, RetirePiece};
     let floor = map.play_area.floor_m();
     // Clockless analytical fixtures publish at their explicit zero cursor.
     let tick = clock.as_deref().map_or(0, |clock| clock.0.raw());
-    let mut departures = bevy::utils::Parallel::<Vec<FloorRetirement>>::default();
+    let mut departures = bevy::utils::Parallel::<Vec<Retirement>>::default();
     pieces
         .par_iter()
-        .for_each(|(entity, position, velocity, piece)| {
-            if position.y < floor {
-                let entries = piece.map(|piece| {
-                    piece
-                        .chunks
-                        .iter()
-                        .map(|&chunk| Entry {
-                            construction: piece.construction,
-                            event: Event::Dust(chunk),
-                            tick,
-                        })
-                        .collect()
-                });
-                departures.scope(|departures| {
-                    departures.push(FloorRetirement {
-                        entity,
-                        height: position.y,
-                        speed: velocity.length(),
-                        entries,
+        .for_each(|(entity, (at, turn), velocity, strength, piece)| {
+            let cause = if at.y < floor {
+                Cause::Floor {
+                    height: at.y,
+                    speed: velocity.length(),
+                }
+            } else if strength.crushed() {
+                Cause::Crushed
+            } else {
+                return;
+            };
+            let entries = piece.map(|piece| {
+                (piece.chunks.iter())
+                    .map(|&chunk| Entry {
+                        construction: piece.construction,
+                        event: match cause {
+                            Cause::Floor { .. } => Event::Dust(chunk),
+                            // A crushed piece is its one chunk, so its body's origin is the
+                            // chunk's centroid.
+                            Cause::Crushed => Event::Crushed(chunk, Lay::of(at.0, turn.0)),
+                        },
+                        tick,
                     })
+                    .collect()
+            });
+            departures.scope(|departures| {
+                departures.push(Retirement {
+                    entity,
+                    cause,
+                    entries,
                 });
-            }
+            });
         });
     let mut departures: Vec<_> = departures.drain().collect();
     departures.sort_unstable_by_key(|departure| departure.entity);
@@ -334,8 +355,10 @@ fn retire_below_floor(
         return;
     }
     for departure in &departures {
-        warn!(piece = %departure.entity, speed_mps = departure.speed, height_m = departure.height,
-            floor_m = floor, "debris: retiring piece below the play-area floor");
+        if let Cause::Floor { height, speed } = departure.cause {
+            warn!(piece = %departure.entity, speed_mps = speed, height_m = height,
+                floor_m = floor, "debris: retiring piece below the play-area floor");
+        }
     }
     commands.queue(move |world: &mut World| {
         for departure in departures {
@@ -348,7 +371,7 @@ fn retire_below_floor(
             }
             assert!(
                 world.despawn(departure.entity),
-                "the floor gate owns each selected live piece until retirement"
+                "this system owns each selected live piece until retirement"
             );
         }
     });
@@ -389,7 +412,7 @@ pub(crate) fn sim_plugin(app: &mut App) {
                 // Ordered against the step (below) and publication directly, not only through the
                 // laws' sets: the test fixtures `tests::settling` and `net::debris_stress`'s
                 // `physics_app` mount no laws.
-                retire_below_floor
+                retire
                     .after(crate::construction::breakage::LawSet)
                     .before(crate::construction::breakage::SplitSet)
                     .before(crate::state::SimPhase::Publish),
@@ -538,7 +561,7 @@ mod tests {
     }
 
     /// Run until `body` sleeps, at most 10 s.
-    fn until_asleep(app: &mut App, body: Entity) {
+    pub(super) fn until_asleep(app: &mut App, body: Entity) {
         (0..crate::sim_tick::seconds(10))
             .find(|_| {
                 app.update();
@@ -549,7 +572,7 @@ mod tests {
 
     /// The same cube with no [`DebrisPiece`]: a launched turret's stand-in, which sleeps where a
     /// piece would freeze (fixture data).
-    fn other_body(app: &mut App, at: Vec3) -> Entity {
+    pub(super) fn other_body(app: &mut App, at: Vec3) -> Entity {
         let body = piece(app, at);
         app.world_mut().entity_mut(body).remove::<DebrisPiece>();
         body
@@ -557,7 +580,7 @@ mod tests {
 
     /// `resting`, asleep on a support at 1 m that `go` has just taken away: awake in the tick
     /// after, and fallen below the support's top within 16 more.
-    fn wakes_and_falls(app: &mut App, resting: Entity) {
+    pub(super) fn wakes_and_falls(app: &mut App, resting: Entity) {
         app.update();
         assert!(app.world().get::<Sleeping>(resting).is_none(), "it woke");
         for _ in 0..16 {

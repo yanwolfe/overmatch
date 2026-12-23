@@ -233,8 +233,9 @@ pub(crate) fn footings(
                         ground.feet.push(foot);
                         u16::try_from(ground.feet.len() - 1).expect("a seam foot a chunk at most")
                     });
+                    let sections = super::hulls::sections(&part.block, &occupied.1, &material);
                     ground.parts.push(fracture::FootedPart { foot, ..part });
-                    hulls.push(contact, occupied);
+                    hulls.push(contact, occupied, sections);
                     Footing::Footed(slot)
                 }
                 Err(Unfooted::NoPart | Unfooted::NoFoot) => Footing::Buried,
@@ -679,7 +680,9 @@ impl Layout {
     pub(crate) fn admits(&self, event: Event) -> bool {
         let within = |len: usize, i: u16| usize::from(i) < len;
         match event {
-            Event::Wear(c) | Event::Dust(c) | Event::Hole(c, _) => within(self.chunks.len(), c),
+            Event::Wear(c) | Event::Dust(c) | Event::Crushed(c, _) | Event::Hole(c, _) => {
+                within(self.chunks.len(), c)
+            }
             Event::Crack(j) | Event::Separate(j) => within(self.record_joints(), j.0),
         }
     }
@@ -737,13 +740,44 @@ impl Hole {
     }
 }
 
+/// Where a crushed chunk lay: its centroid in the world, mm, and its turn from the construction's
+/// frame, a quaternion in 127ths. Resolution: a drawn unit stands within 0.5 mm along each axis
+/// and, turned, within a degree (DERIVED, half a step of each component), which a player cannot
+/// tell on loose bricks.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Lay {
+    at: [i32; 3],
+    turn: [i8; 4],
+}
+
+impl Lay {
+    /// The lay of a chunk whose centroid stands at `at`, m, turned by unit `turn`.
+    pub(crate) fn of(at: Vec3, turn: Quat) -> Self {
+        Self {
+            at: (at * 1000.0).round().to_array().map(|x| x as i32),
+            turn: (turn.to_array()).map(|x| (x * f32::from(i8::MAX)).round() as i8),
+        }
+    }
+
+    /// The pose it states; `None` where its turn is none, which no authority writes ([`Self::of`]:
+    /// a unit quaternion's greatest component is at least a half).
+    pub(crate) fn pose(self) -> Option<Transform> {
+        let turn = Vec4::from_array(self.turn.map(f32::from)).try_normalize()?;
+        let at = self.at.map(|mm| (f64::from(mm) / 1000.0) as f32);
+        Some(Transform::from_translation(at.into()).with_rotation(Quat::from_vec4(turn)))
+    }
+}
+
 /// The game's environment destruction causes, with stable [`Layout`] addresses. Wear disturbs
-/// occupied matter; dust removes it; cracks remove cohesion; separation ends contact; holes carry presentation geometry.
+/// occupied matter; dust removes it; crushing removes it too and leaves its units drawn where it
+/// lay; cracks remove cohesion; separation ends contact; holes carry presentation geometry.
 /// Peers derive element replacement and departure from these causes and the admitted graph.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Event {
     Wear(u16),
     Dust(u16),
+    /// A loose chunk a press broke into its units (`debris::press`).
+    Crushed(u16, Lay),
     Crack(RecordJoint),
     Hole(u16, Hole),
     /// Loss of compression contact; cohesion alone may already have cracked.
@@ -783,6 +817,8 @@ pub(crate) enum EntryError {
     OutsideLayout(u16, Event),
     /// The entry names the seam foot of this chunk, which its construction's site did not build.
     NoSeamFoot(u16, usize),
+    /// The entry crushes this chunk at a lay that states no turn ([`Lay::pose`]).
+    NoTurn(u16, u16),
 }
 
 impl std::fmt::Display for EntryError {
@@ -803,6 +839,10 @@ impl std::fmt::Display for EntryError {
                     "construction {construction}'s site built no seam foot at chunk {chunk}"
                 )
             }
+            Self::NoTurn(construction, chunk) => write!(
+                f,
+                "construction {construction}'s chunk {chunk} was crushed at a lay with no turn"
+            ),
         }
     }
 }
@@ -827,6 +867,11 @@ impl Entry {
             && site.live.structure.foot(c).is_none()
         {
             return Err(EntryError::NoSeamFoot(self.construction, c));
+        }
+        if let Event::Crushed(c, lay) = self.event
+            && lay.pose().is_none()
+        {
+            return Err(EntryError::NoTurn(self.construction, c));
         }
         Ok(self)
     }
@@ -873,7 +918,7 @@ impl Shape {
         match event {
             Event::Wear(c) => touch(usize::from(c)),
             Event::Hole(..) => {}
-            Event::Dust(c) => {
+            Event::Dust(c) | Event::Crushed(c, _) => {
                 touch(usize::from(c));
                 self.fate[usize::from(c)] = Fate::Dust;
             }
@@ -1239,6 +1284,14 @@ impl Breakage {
     ) -> &avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::MassProperties3d {
         let (hulls, at) = self.live.hulls(&self.kind, c);
         &hulls.occupied(at).1
+    }
+
+    /// Chunk `c`'s shape and its sections, in the construction frame; none where no press breaks
+    /// it whole ([`super::hulls::sections`]).
+    pub(crate) fn sections(&self, c: usize) -> Option<(&Block, &fracture::sections::Sections)> {
+        let (hulls, at) = self.live.hulls(&self.kind, c);
+        let block = (self.live.structure).block(c, &self.kind.layout.blocks);
+        hulls.sections(at).map(|sections| (block, sections))
     }
 
     pub(crate) fn shape(&self) -> Shape {
@@ -3200,7 +3253,7 @@ pub(crate) fn launch(
 /// Spawn one loose group's body (module doc): at its chunks' centre of mass, turned as its
 /// construction `(ordinal, root pose)`, moving as its bounded plastic exchange leaves it ([`launch`]).
 #[cfg(test)]
-fn spawn_piece(
+pub(crate) fn spawn_piece(
     commands: &mut Commands,
     kind: &Arc<ConstructionKind>,
     (construction, root): (u16, Transform),
@@ -3709,7 +3762,7 @@ pub(crate) struct SplitSet;
 
 /// Inside [`LawSet`], after the deposits: the step's contacts still name live colliders here. No
 /// system despawns a collider between the physics step and this set; the refit, the splits and
-/// the floor retirement (`debris::retire_below_floor`) follow it.
+/// the pieces' retirement (`debris::retire`) follow it.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct LandingSet;
 

@@ -279,8 +279,13 @@ struct Patch {
 }
 
 /// The momentum a point moved along its normal, N·s.
-fn moved(point: &ContactTransfer) -> f32 {
+pub(super) fn moved(point: &ContactTransfer) -> f32 {
     point.impulse.dot(point.normal).max(0.0)
+}
+
+/// Whether `point` struck a body that rests under `rest` m/s: it closed faster and moved momentum.
+pub(super) fn strikes(point: &ContactTransfer, rest: f32) -> bool {
+    point.closing_speed > rest && moved(point) > 0.0
 }
 
 /// A patch's part of a blow.
@@ -319,8 +324,8 @@ fn due(point: &ContactTransfer) -> Option<f32> {
 }
 
 /// Each moving group's contacts this physics step, with its rest speed (m/s, Avian's
-/// `SleepThreshold`): `rest_speed` is `None` for a body that is not a group free to crumble.
-fn touched(
+/// `SleepThreshold`): `rest_speed` is `None` for a body whose contacts the caller does not read.
+pub(super) fn touched(
     transfers: &ContactTransfers,
     rest_speed: impl Fn(Entity) -> Option<f32>,
 ) -> BTreeMap<Entity, (f32, Vec<ContactGroup<'_>>)> {
@@ -328,7 +333,7 @@ fn touched(
     for points in transfers.groups() {
         let first = points.first().expect("a landing manifold is nonempty");
         let Some(rest) = rest_speed(first.reference) else {
-            continue; // Not a moving group free to crumble this step.
+            continue; // Not the caller's to read.
         };
         let (_, groups) = met.entry(first.reference).or_insert((rest, Vec::new()));
         groups.push(points);
@@ -488,10 +493,10 @@ impl Landing {
     /// whichever of its points it reads first, and the rest closed with them. One due later, or on a
     /// body nothing struck, stayed clear.
     fn of(rest: f32, met: &[ContactGroup], dt: f32) -> Option<Self> {
-        let strikes = |point: &ContactTransfer| point.closing_speed > rest && moved(point) > 0.0;
         // Per body struck: when the last of the points that struck it was due.
         let mut struck: BTreeMap<Entity, f32> = BTreeMap::new();
-        for point in met.iter().flat_map(ContactGroup::iter).filter(strikes) {
+        let points = met.iter().flat_map(ContactGroup::iter);
+        for point in points.filter(|point| strikes(point, rest)) {
             let last = struck.entry(point.other).or_insert(0.0);
             *last = due(&point).map_or(*last, |due| last.max(due));
         }
@@ -749,7 +754,7 @@ impl Landing {
     }
 }
 
-type Moving<'a> = (Entity, &'a Piece, &'a mut Breakage, Has<PendingSplit>);
+pub(super) type Moving<'a> = (Entity, &'a Piece, &'a mut Breakage, Has<PendingSplit>);
 
 type ColliderOf<'a> = (
     Option<&'a ChunkCollider>,
@@ -761,7 +766,7 @@ type ColliderOf<'a> = (
 /// The physics steps' contacts, read once each, what each collider stands for, and the placed
 /// constructions a landing may meet.
 #[derive(bevy::ecs::system::SystemParam)]
-struct Contacts<'w, 's> {
+pub(super) struct Contacts<'w, 's> {
     transfers: Res<'w, ContactTransfers>,
     read: Local<'s, u64>,
     colliders: Query<'w, 's, ColliderOf<'static>>,
@@ -827,8 +832,8 @@ pub(crate) struct LandingLog(pub(crate) Vec<Landed>);
 
 /// AUTHORITY: each physics step's landings crumble the moving groups they reach (module doc). A
 /// group a field load already splits this tick keeps that split; its landing is not read twice. A
-/// lone chunk has no joint and is not read.
-fn crumble_landings(
+/// lone chunk has no joint and is not read here ([`super::press`]).
+pub(super) fn crumble_landings(
     mut contacts: Contacts,
     mut groups: Query<Moving>,
     clock: Res<ShotClock>,

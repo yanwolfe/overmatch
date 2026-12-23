@@ -367,7 +367,7 @@ fn standing(owner: &mut Breakage) -> Standing<'_> {
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-struct BoundContacts<'w, 's> {
+pub(crate) struct BoundContacts<'w, 's> {
     contacts: Res<'w, ContactGraph>,
     owned: Owned<'w, 's>,
     owners: Owners<'w, 's>,
@@ -548,7 +548,7 @@ impl Prefix<'_> {
 }
 
 /// Inside the physics step, between the narrow phase and the solver's constraints (module doc).
-fn bound_contacts(mut p: BoundContacts) {
+pub(crate) fn bound_contacts(mut p: BoundContacts) {
     bound(&mut p, ComputeTaskPool::get());
 }
 

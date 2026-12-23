@@ -716,6 +716,7 @@ impl Plugin for SimPlugin {
             construction::breakage::sim_plugin,
             debris::sim_plugin,
             debris::crumble::sim_plugin,
+            debris::press::sim_plugin,
             contact_transfer::sim_plugin,
         ));
     }

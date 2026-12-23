@@ -44,7 +44,8 @@
 //!
 //! Who relies on it: the game's building model (`construction::breakage::bounded`), where a
 //! block of standing cells returns no more than its bonds can, wherever a body presses it,
-//! until the body has done the work its bonds take.
+//! until the body has done the work its bonds take; and a loose chunk breaking under a press
+//! (`debris::press`).
 
 use avian3d::collision::contact_types::ContactId;
 use avian3d::dynamics::integrator::IntegrationSystems;

@@ -1245,6 +1245,7 @@ fn apply_deposit(
     deposit: &Deposit,
     step: f32,
 ) -> Applied {
+    use crate::construction::breakage::Event;
     let mut applied = Applied::default();
     let (loads, holes) = match deposit {
         Deposit::Continue => (Vec::new(), Vec::new()),
@@ -1335,8 +1336,8 @@ fn apply_deposit(
         .events
         .iter()
         .filter_map(|event| match event {
-            crate::construction::breakage::Event::Dust(c) => Some(usize::from(*c)),
-            _ => None,
+            Event::Dust(c) | Event::Crushed(c, _) => Some(usize::from(*c)),
+            Event::Wear(_) | Event::Crack(_) | Event::Hole(..) | Event::Separate(_) => None,
         })
         .collect();
     applied.local = local_cracks(&changes.events, &changes.failures, &wall.live.structure);

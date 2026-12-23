@@ -24,7 +24,7 @@ fn composed(replica: bool) -> (App, Entity) {
     composed_kind(replica, &shipped_house())
 }
 
-pub(super) fn composed_kind(replica: bool, kind: &Arc<ConstructionKind>) -> (App, Entity) {
+pub(crate) fn composed_kind(replica: bool, kind: &Arc<ConstructionKind>) -> (App, Entity) {
     composed_at(replica, kind, Isometry3d::IDENTITY, Site::Level)
 }
 
@@ -1098,6 +1098,52 @@ fn the_clients_hold_the_authoritys_holes_a_late_joiner_too() {
     late.update();
     assert_eq!(held_holes(&growing, root), authority.holes, "growing");
     assert_eq!(held_holes(&late, late_root), authority.holes, "late joiner");
+}
+
+/// A CRUSHED CHUNK IS GONE ALIKE FROM A CLIENT PRESENT AND ONE THAT JOINS LATER, AND ITS LAY IS IN THE
+/// RECORD ALONE: a joiner receives no carrier for a chunk crushed before it came, and its peers
+/// lose theirs. Mutants: the replica's shape without the crushed arm; the lay's turn or millimetres
+/// written in another scale than they are read.
+#[test]
+fn the_clients_lose_a_crushed_chunk_alike_and_read_its_lay_from_the_record() {
+    let kind = column_construction();
+    // Fixture: a pose a map holds, far from the origin and turned about no axis of the frame.
+    let (at, turn) = (
+        Vec3::new(-731.258, 12.346, 1204.771),
+        Quat::from_euler(EulerRot::YXZ, 2.1, -0.4, 0.9),
+    );
+    let log = [
+        (Event::Separate(RecordJoint(1)), 6),
+        (Event::Crushed(2, Lay::of(at, turn)), 9),
+    ]
+    .map(|(event, tick)| Entry {
+        construction: 3,
+        event,
+        tick,
+    });
+    let shape = |app: &App, root: Entity| {
+        let owner = app.world().get::<Breakage>(root).unwrap();
+        owner.live.shape(&kind.layout)
+    };
+    let (mut present, root) = composed_kind(true, &kind);
+    for entry in log {
+        (present.world_mut().resource_mut::<Record>().entries).push(entry);
+        present.update();
+    }
+    let (mut joiner, late) = composed_kind(true, &kind);
+    joiner.world_mut().resource_mut::<Record>().entries = log.to_vec();
+    joiner.update();
+    let held = shape(&present, root);
+    assert_eq!(held.fate[2], Fate::Dust);
+    assert_eq!(held, shape(&joiner, late));
+
+    let Event::Crushed(_, lay) = log[1].event else {
+        unreachable!("the fixture's second entry");
+    };
+    let pose = lay.pose().expect("a unit turn");
+    // DERIVED: half a millimetre an axis, and f32 there; half of a 127th a component.
+    assert!(pose.translation.distance(at) < 1.5e-3);
+    assert!(pose.rotation.angle_between(turn) < 0.02);
 }
 
 /// A HOLE CHANGES NO COLLIDER, MASS OR STRUCTURAL RESULT: two copies of the house take the same
