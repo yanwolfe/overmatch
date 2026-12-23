@@ -187,6 +187,31 @@ pub struct BulkFacts {
     /// seam holds [`Self::tensile`] and [`Self::fracture_energy`]. `None`: alike every way. An
     /// element's laying checks the grain it implies (`construction::fracture::Material::laid`).
     pub along_grain: Option<AlongGrain>,
+    /// The units it is laid of, where it is: a loose chunk of it breaks into them under a press it
+    /// cannot carry (`debris::press`). `None`: the game has no law for what such a chunk breaks
+    /// into, so no press breaks one whole.
+    pub units: Option<UnitFormat>,
+}
+
+/// The unit a coursed material is laid of and the joint round it, m: what a chunk of it breaks
+/// into, and how much joint face that opens. Stated whole, beside a seam and no grain, each length
+/// finite and positive (checked at parse).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnitFormat {
+    /// Along its courses, up through them, and through the wall.
+    pub unit: [f64; 3],
+    pub joint: f64,
+}
+
+impl UnitFormat {
+    /// The joint face in a cubic metre laid of it, m². DERIVED: across each of its lengths one face
+    /// a unit and its joint.
+    pub fn faces(&self) -> f64 {
+        self.unit
+            .iter()
+            .map(|length| (length + self.joint).recip())
+            .sum()
+    }
 }
 
 /// A grain's facts along it, stated whole (checked at parse): each finite and positive, beside a
@@ -495,6 +520,60 @@ struct BulkFile {
     along_grain_tensile_strength: Option<Sourced<f64>>,
     along_grain_bending_strength: Option<Sourced<f64>>,
     along_grain_fracture_energy: Option<Sourced<f64>>,
+    units: Option<UnitsFile>,
+}
+
+/// A material's authored unit and joint, m ([`UnitFormat`]).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnitsFile {
+    length: Sourced<f64>,
+    height: Sourced<f64>,
+    width: Sourced<f64>,
+    joint: Sourced<f64>,
+}
+
+impl UnitsFile {
+    /// Row `name`'s format, or why it is refused beside its seam's `fracture_energy` and `grain`.
+    fn format(
+        self,
+        name: &str,
+        fracture_energy: Option<f64>,
+        grain: Option<&AlongGrain>,
+    ) -> Result<UnitFormat, String> {
+        let lengths = [
+            ("length", self.length.0),
+            ("height", self.height.0),
+            ("width", self.width.0),
+            ("joint", self.joint.0),
+        ];
+        for (field, value) in lengths {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(format!(
+                    "substance {name:?}: bulk.units.{field} must be finite and positive (got \
+                     {value}); author the unit's length in metres with its source"
+                ));
+            }
+        }
+        if fracture_energy.is_none() {
+            return Err(format!(
+                "substance {name:?}: bulk.units stands beside no seam: author \
+                 bulk.fracture_energy, the work that opens a joint between two units, or drop the \
+                 units"
+            ));
+        }
+        if grain.is_some() {
+            return Err(format!(
+                "substance {name:?}: bulk.units stands beside a grain (bulk.along_grain_*): grained \
+                 matter is laid of no units; drop one of the two"
+            ));
+        }
+        let [length, height, width, joint] = lengths.map(|(_, value)| value);
+        Ok(UnitFormat {
+            unit: [length, height, width],
+            joint,
+        })
+    }
 }
 
 impl BulkFile {
@@ -561,15 +640,20 @@ impl BulkFile {
                 ));
             }
         };
+        let fracture_energy = self.fracture_energy.map(|value| value.0);
+        let units = (self.units)
+            .map(|file| file.format(name, fracture_energy, along_grain.as_ref()))
+            .transpose()?;
         Ok(BulkFacts {
             density: self.density.0,
             tensile,
-            fracture_energy: self.fracture_energy.map(|value| value.0),
+            fracture_energy,
             shear_cohesion: self.shear_cohesion.map(|value| value.0),
             shear_fracture_energy: self.shear_fracture_energy.map(|value| value.0),
             shear_modulus: self.shear_modulus.map(|value| value.0 as f32),
             blast,
             along_grain,
+            units,
         })
     }
 }
@@ -1584,6 +1668,66 @@ mod tests {
             "no seam",
         );
     }
+
+    /// Units load only whole, positive and beside the seam that joins them and no grain: what a
+    /// crushed chunk breaks into and the work that takes are read off them, so a length left out
+    /// or non-positive would make the work infinite or none. Fixture data.
+    #[test]
+    fn units_load_only_whole_and_positive_beside_a_seam_and_no_grain() {
+        let lengths = ["length", "height", "width", "joint"];
+        let units = |changed: usize, value: Option<&str>| -> String {
+            let stated = (lengths.iter().enumerate()).filter_map(|(k, name)| {
+                let value = if k == changed { value } else { Some("0.2") };
+                value.map(|v| format!(r#"{name}: ({v}, Fixture("fixture")),"#))
+            });
+            format!("units: Some(({})),", stated.collect::<String>())
+        };
+        let row = |seam: bool, rest: &str| {
+            let seam = if seam { UNIT_SEAM } else { "" };
+            with(&format!(
+                r#"{FIXTURE}
+                bulk: Some((density: (1800.0, Fixture("fixture")), {seam} {rest}))),"#
+            ))
+        };
+        let whole = units(usize::MAX, None);
+        let registry = SubstanceRegistry::from_ron(&row(true, &whole)).expect("whole units load");
+        let bulk = registry.hard("Fixture").unwrap().bulk.unwrap();
+        let faces = bulk.units.expect("the units stated").faces();
+        assert!((faces - 3.0 / 0.4).abs() < 1e-9, "{faces} m²/m³");
+        let refusal = |text: String, required: &[&str]| {
+            let err = SubstanceRegistry::from_ron(&text).unwrap_err().to_string();
+            for word in required {
+                assert!(err.contains(word), "{word}: {err}");
+            }
+        };
+        for (k, name) in lengths.iter().enumerate() {
+            refusal(row(true, &units(k, None)), &[*name]);
+            for invalid in ["0.0", "-0.1", "NaN", "inf"] {
+                let field = format!("bulk.units.{name}");
+                let text = row(true, &units(k, Some(invalid)));
+                refusal(text, &["Fixture", &field, "finite and positive", "author"]);
+            }
+        }
+        refusal(row(false, &whole), &["Fixture", "bulk.units", "no seam"]);
+        let grain = r#"along_grain_youngs_modulus: Some((1e10, Fixture("fixture"))),
+            along_grain_tensile_strength: Some((3e7, Fixture("fixture"))),
+            along_grain_bending_strength: Some((4e7, Fixture("fixture"))),
+            along_grain_fracture_energy: Some((1e3, Fixture("fixture"))),"#;
+        let grained = row(true, &format!("{whole} {grain}"));
+        refusal(grained, &["Fixture", "bulk.units", "grain", "drop one"]);
+    }
+
+    /// A whole seam beside its blast facts, as the unit tests' rows state one. Fixture data.
+    const UNIT_SEAM: &str = r#"tensile: Some((1.0e6, Fixture("fixture"))),
+        fracture_energy: Some((10.0, Fixture("fixture"))),
+        shear_modulus: Some((4e8, Fixture("fixture"))),
+        shear_cohesion: Some((200000.0, Fixture("fixture"))),
+        shear_fracture_energy: Some((30.0, Fixture("fixture"))),
+        blast: Some((compressive_strength: Some((5e6, Fixture("fixture"))),
+            compressive_dif: Some((2.0, Fixture("fixture"))),
+            solid_density: Some((2500.0, Fixture("fixture"))),
+            youngs_modulus: Some((1e9, Fixture("fixture"))),
+            tensile_dif: Some((3.0, Fixture("fixture"))))),"#;
 
     /// BREAKABLE BLAST INPUTS ARE COMPLETE AND SOURCED BEFORE PLAY (the game's environment
     /// destruction model). The crush law and the scab law rely on no missing field becoming a

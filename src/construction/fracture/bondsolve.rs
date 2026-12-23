@@ -30,6 +30,14 @@ impl Wrench {
         self.angular += other.angular * scale;
     }
 
+    /// This wrench about a point it acts at `arm` from.
+    pub(crate) fn about(self, arm: DVec3) -> Self {
+        Self {
+            linear: self.linear,
+            angular: self.angular + arm.cross(self.linear),
+        }
+    }
+
     fn point(self, arm: DVec3) -> DVec3 {
         self.linear + self.angular.cross(arm)
     }
@@ -88,7 +96,7 @@ enum Rim {
     Polygon(std::sync::Arc<[DVec3]>),
 }
 
-fn outer(v: DVec3) -> DMat3 {
+pub(super) fn outer(v: DVec3) -> DMat3 {
     DMat3::from_cols(v * v.x, v * v.y, v * v.z)
 }
 
@@ -229,6 +237,103 @@ impl Patch {
             bending: peak,
             shear,
         }
+    }
+
+    /// The reading of `plane` under `carried` ([`Reading`]), one plane a seam over this face, of
+    /// unit `normal` and `area` m², is read on: over the face where the plane is the seam's own,
+    /// else over the face's shadow ([`Self::shadow`]), of `plane.share` its area. Its tension reads
+    /// against its tensile strength ([`Traction::tension`]), its shear against its cohesion plus
+    /// `friction` on its compression, and its fracture energies over its area.
+    pub(crate) fn reading(
+        &self,
+        area: f64,
+        normal: DVec3,
+        plane: &Plane,
+        carried: Wrench,
+        friction: f64,
+    ) -> Reading {
+        let second = if plane.share == 1.0 {
+            (self.bending, self.polar)
+        } else {
+            self.shadow(normal, plane.normal)
+        };
+        let area = area * plane.share;
+        let traction = self.traction(second, area, carried, plane.normal);
+        let compression = (-carried.linear.dot(plane.normal) / area).max(0.0);
+        let [tensile, sliding] = JointStrength::of(Some(&plane.seam), friction).limits(compression);
+        Reading {
+            modes: [
+                (traction.tension(&plane.seam), tensile),
+                (traction.shear, sliding),
+            ],
+            work: [
+                area * f64::from(plane.seam.fracture_energy),
+                area * f64::from(plane.seam.shear.energy),
+            ],
+        }
+    }
+
+    /// `carried` toward this face's unit `normal`, its compression standing where in the face it
+    /// leaves the least bending, and taken out with what it holds there; a pull is left as it is.
+    /// DERIVED, statics: a push `c` at `r` from the centre holds the couple `c n × r`, so at
+    /// `(m × n) / c` it holds all of a bending `m`, and off the face its nearest point holds the
+    /// most of it.
+    pub(crate) fn past_thrust(&self, carried: Wrench, normal: DVec3) -> Wrench {
+        let push = -carried.linear.dot(normal);
+        if push <= 0.0 {
+            return carried;
+        }
+        let bend = carried.angular - normal * carried.angular.dot(normal);
+        let stands = self.nearest(bend.cross(normal) / push, normal);
+        Wrench {
+            linear: carried.linear + normal * push,
+            angular: carried.angular - normal.cross(stands) * push,
+        }
+    }
+
+    /// The point of this face, of unit `normal`, nearest `r`, a point of its plane; both from its
+    /// centre.
+    fn nearest(&self, r: DVec3, normal: DVec3) -> DVec3 {
+        let corners = match &self.rim {
+            Rim::Circle(radius) => return r.clamp_length_max(*radius),
+            Rim::Polygon(corners) => corners,
+        };
+        let edges = || corners.iter().zip(corners.iter().cycle().skip(1));
+        // The inside is one side of every edge, whichever way the corners turn about `normal`.
+        let side = |(p, q): (&DVec3, &DVec3)| normal.cross(*q - *p).dot(r - *p);
+        if edges().all(|edge| side(edge) >= 0.0) || edges().all(|edge| side(edge) <= 0.0) {
+            return r;
+        }
+        (edges())
+            .map(|(&p, &q)| {
+                let along = q - p;
+                p + along * ((r - p).dot(along) / along.length_squared()).clamp(0.0, 1.0)
+            })
+            .min_by(|a, b| a.distance_squared(r).total_cmp(&b.distance_squared(r)))
+            .expect("a face has corners")
+    }
+
+    /// The most a unit bending puts on its rim, times its area, 1/m: its area over its least
+    /// section modulus. DERIVED from [`Self::traction`]: the peak is
+    /// `m · B⁻¹(r × n) / A` over the corners `r`.
+    pub(crate) fn weakest(&self, normal: DVec3) -> f64 {
+        let inverse = (self.bending + outer(normal)).inverse();
+        self.corners()
+            .map(|r| (inverse * r.cross(normal)).length())
+            .fold(0.0, f64::max)
+    }
+
+    /// Its corners from its centre. A polygon's: a declared circular footprint has none.
+    fn corners(&self) -> impl Iterator<Item = DVec3> + '_ {
+        let Rim::Polygon(corners) = &self.rim else {
+            panic!("a chunk's section is a polygon: a disk is an area share's or a fixture's");
+        };
+        corners.iter().copied()
+    }
+
+    /// How far its rim reaches from its centre, m.
+    pub(crate) fn radius(&self) -> f64 {
+        self.corners().map(DVec3::length).fold(0.0, f64::max)
     }
 
     /// The patch over convex `face`, its corners in order about unit `normal`, of area `area` and
@@ -558,6 +663,7 @@ impl Edge {
     }
 
     /// The affine spring field's tractions over its face, Pa ([`Patch::traction`]).
+    #[cfg(test)]
     pub(crate) fn stress(&self, carried: Wrench, toward_a: DVec3) -> Traction {
         (self.patch).traction(
             (self.patch.bending, self.patch.polar),
@@ -587,39 +693,9 @@ impl Edge {
             .collect()
     }
 
-    /// The tractions `carried` puts on `plane`, one its seam is read on, Pa: over its face where
-    /// the plane is the seam's own, else over the face's shadow ([`Patch::shadow`]), of
-    /// `plane.share` its area.
-    fn plane_stress(&self, plane: &Plane, carried: Wrench) -> Traction {
-        if plane.share == 1.0 {
-            return self.stress(carried, plane.normal);
-        }
-        (self.patch).traction(
-            self.patch.shadow(self.normal, plane.normal),
-            self.area * plane.share,
-            carried,
-            plane.normal,
-        )
-    }
-
-    /// `plane`'s reading under `carried` ([`Reading`]): its tension against its tensile strength
-    /// ([`Traction::tension`]), its shear against its cohesion plus `friction` on its compression,
-    /// and its fracture energies over its area.
+    /// `plane`'s reading under `carried` ([`Patch::reading`]).
     fn reading(&self, plane: &Plane, carried: Wrench, friction: f64) -> Reading {
-        let traction = self.plane_stress(plane, carried);
-        let area = self.area * plane.share;
-        let compression = (-carried.linear.dot(plane.normal) / area).max(0.0);
-        let [tensile, sliding] = JointStrength::of(Some(&plane.seam), friction).limits(compression);
-        Reading {
-            modes: [
-                (traction.tension(&plane.seam), tensile),
-                (traction.shear, sliding),
-            ],
-            work: [
-                area * f64::from(plane.seam.fracture_energy),
-                area * f64::from(plane.seam.shear.energy),
-            ],
-        }
+        (self.patch).reading(self.area, self.normal, plane, carried, friction)
     }
 }
 
@@ -704,6 +780,80 @@ impl Traction {
     }
 }
 
+/// A free body's rigid motion under its loads.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Motion {
+    centre: DVec3,
+    /// Its acceleration, of its centre of mass and about it.
+    acceleration: Wrench,
+    spin: DVec3,
+}
+
+impl Motion {
+    /// The motion of `nodes` as one body turning at `spin`, each of a mass, an `own_inertia` about
+    /// its centre and an applied wrench there.
+    pub(crate) fn of(
+        nodes: &[Node],
+        masses: &[f64],
+        own_inertia: &[DMat3],
+        spin: DVec3,
+        loads: &[Wrench],
+    ) -> Self {
+        let mass: f64 = masses.iter().sum();
+        let centre: DVec3 = nodes
+            .iter()
+            .zip(masses)
+            .map(|(n, m)| n.centre * m)
+            .sum::<DVec3>()
+            / mass;
+        let mut inertia = DMat3::ZERO;
+        let mut total = Wrench::default();
+        for (((node, &m), own), &load) in nodes.iter().zip(masses).zip(own_inertia).zip(loads) {
+            let r = node.centre - centre;
+            inertia += *own + DMat3::from_diagonal(DVec3::splat(m * r.length_squared()))
+                - DMat3::from_cols(r * r.x, r * r.y, r * r.z) * m;
+            total.add(
+                Wrench {
+                    linear: load.linear,
+                    angular: load.angular + r.cross(load.linear),
+                },
+                1.0,
+            );
+        }
+        let inverse = inertia.inverse();
+        assert!(
+            inverse.is_finite(),
+            "occupied free matter has finite positive inertia"
+        );
+        Self {
+            centre,
+            acceleration: Wrench {
+                linear: total.linear / mass,
+                angular: inverse * (total.angular - spin.cross(inertia * spin)),
+            },
+            spin,
+        }
+    }
+
+    /// The wrench about `centre` that keeps a part of the body in the motion: a part of mass `m`,
+    /// centroid `centre` and `own` inertia about it.
+    pub(crate) fn keeping(&self, m: f64, centre: DVec3, own: DMat3) -> Wrench {
+        let r = centre - self.centre;
+        let Wrench { linear, angular } = self.acceleration;
+        let spin = self.spin;
+        Wrench {
+            linear: m * (linear + angular.cross(r) + spin.cross(spin.cross(r))),
+            angular: own * angular + spin.cross(own * spin),
+        }
+    }
+
+    /// The most acceleration it gives a point within `reach` m of its centre of mass, m/s².
+    pub(crate) fn most_within(&self, reach: f64) -> f64 {
+        let Wrench { linear, angular } = self.acceleration;
+        linear.length() + (angular.length() + self.spin.length_squared()) * reach
+    }
+}
+
 /// Sum a free owner's applied wrenches once, then remove its rigid acceleration once per node.
 /// `own_inertia` is the caller's chunk inertia, about its centroid; spin contributes centrifugal
 /// loading and Euler's gyroscopic term. Uniform gravity cancels exactly from internal demand.
@@ -714,38 +864,9 @@ pub(crate) fn accelerating_frame(
     spin: DVec3,
     loads: &mut [Wrench],
 ) {
-    let mass: f64 = masses.iter().sum();
-    let centre: DVec3 = nodes
-        .iter()
-        .zip(masses)
-        .map(|(n, m)| n.centre * m)
-        .sum::<DVec3>()
-        / mass;
-    let mut inertia = DMat3::ZERO;
-    let mut total = Wrench::default();
-    for (((node, &m), own), &load) in nodes.iter().zip(masses).zip(own_inertia).zip(loads.iter()) {
-        let r = node.centre - centre;
-        inertia += *own + DMat3::from_diagonal(DVec3::splat(m * r.length_squared()))
-            - DMat3::from_cols(r * r.x, r * r.y, r * r.z) * m;
-        total.add(
-            Wrench {
-                linear: load.linear,
-                angular: load.angular + r.cross(load.linear),
-            },
-            1.0,
-        );
-    }
-    let inverse = inertia.inverse();
-    assert!(
-        inverse.is_finite(),
-        "occupied free matter has finite positive inertia"
-    );
-    let angular_acceleration = inverse * (total.angular - spin.cross(inertia * spin));
+    let motion = Motion::of(nodes, masses, own_inertia, spin, loads);
     for (((node, &m), own), load) in nodes.iter().zip(masses).zip(own_inertia).zip(loads) {
-        let r = node.centre - centre;
-        load.linear -=
-            m * (total.linear / mass + angular_acceleration.cross(r) + spin.cross(spin.cross(r)));
-        load.angular -= *own * angular_acceleration + spin.cross(*own * spin);
+        load.add(motion.keeping(m, node.centre, *own), -1.0);
     }
 }
 
