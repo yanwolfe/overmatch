@@ -25,7 +25,7 @@ fn brick() -> Material {
 }
 
 fn sections(block: &Block) -> Sections {
-    Sections::of(block, DQuat::IDENTITY)
+    Sections::of(block, DQuat::IDENTITY).expect("a slab's sections are no slivers")
 }
 
 /// A line contact across the slab's width at `x` on its bed (`up` false) or its top, pushing it
@@ -198,47 +198,4 @@ fn a_chunk_is_sheared_between_two_patches_side_by_side() {
     let asked = sections(&block).overload(&block, &brick, DVec3::ZERO, &contacts);
     let shear = push / (4.0 * HALF.y * HALF.z) / f64::from(brick.seam.shear.cohesion);
     assert!(close(asked, shear), "{asked} against the shear's {shear}");
-}
-
-/// The skip is exact: a chunk it holds without a cut has no section past its strength. `press`
-/// reads no other verdict of such a chunk. Mutant: a lever, a side or the inertia left out of it.
-#[test]
-fn a_chunk_the_skip_holds_has_no_section_past_its_strength() {
-    let (block, brick) = (leaning(), brick());
-    let sections = sections(&block);
-    // Fixture: a plain linear congruential walk over places, directions and loads.
-    let mut seed = 7_u32;
-    let mut next = || {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        f64::from(seed >> 8) / f64::from(1_u32 << 24)
-    };
-    let (mut held, mut failed) = (0, 0);
-    for _ in 0..400 {
-        let scale = 10_f64.powf(2.0 + 3.0 * next());
-        let contacts: Vec<Contact> = (0..3)
-            .filter_map(|k| {
-                let up = if k == 0 { 1.0 } else { -1.0 };
-                let at = DVec3::new(
-                    (next() - 0.5) * 1.2 * HALF.x,
-                    up * HALF.y,
-                    (next() - 0.5) * 1.2 * HALF.z,
-                );
-                let aside = DVec3::new(next() - 0.5, 0.0, next() - 0.5);
-                let force = (DVec3::Y * -up + aside) * scale * next();
-                let out = DVec3::Y * up;
-                Contact::of(&[Point { at, out, force }])
-            })
-            .collect();
-        let spin = DVec3::new(next(), next(), next()) * 3.0;
-        let asked = sections.overload(&block, &brick, spin, &contacts);
-        if sections.hold(&brick, spin, &contacts) {
-            held += 1;
-            assert!(asked <= 1.0, "held, yet asked {asked} by {contacts:?}");
-        }
-        failed += usize::from(asked > 1.0);
-    }
-    assert!(
-        held > 0 && failed > 0,
-        "{held} held, {failed} past their strength"
-    );
 }

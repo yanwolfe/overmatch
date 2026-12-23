@@ -47,6 +47,9 @@ struct Entry {
     /// own reading (`Bounds::returned`), N·s.
     group: Option<usize>,
     group_returned: f32,
+    /// Whether the last step ended with any of its points' own groups short, and with the group
+    /// of them all (`Bounds::short`).
+    short: [bool; 2],
     /// The work its points have done, J: their budgets' counts, summed as the building model
     /// keeps them (`breakage::bounded::settle`).
     done: f64,
@@ -119,6 +122,10 @@ fn settle(bounds: Res<Bounds>, hands: Res<Hands>, mut ledger: ResMut<Ledger>) {
     for entry in ledger.bodies.values_mut() {
         entry.returned = entry.each.iter().map(|&group| bounds.returned(group)).sum();
         entry.group_returned = entry.group.map_or(0.0, |group| bounds.returned(group));
+        entry.short = [
+            entry.each.iter().any(|&group| bounds.short(group)),
+            entry.group.is_some_and(|group| bounds.short(group)),
+        ];
         entry.done += (entry.points.iter())
             .map(|&at| f64::from(bounds.work(at)))
             .sum::<f64>();
@@ -416,6 +423,50 @@ fn a_point_in_two_groups_returns_the_lesser_deal() {
             (loss - 40.0).abs() < allowed,
             "{each} N·s a point and {group} N·s between them: a step takes {loss} N·s"
         );
+    }
+}
+
+/// A group reads short where its own bound, or a budget of its points, is why what presses it was
+/// not held, and nowhere else. The building model charges a yielding chunk the work of a step that
+/// ends short, and of no other (`debris::press`). Fixture: on four points, a 2,000 kg body at 4 m/s,
+/// which no bound here stops, and a 2 kg one at 1 m/s, which 100 N·s does. Mutants: a point another
+/// group holds lower counted at what it wants (the roomier group reads short); short read off the
+/// bound returned whole (a budget spent early reads held).
+#[test]
+fn a_group_is_short_where_its_own_bound_or_budget_is_what_gave() {
+    let (heavy, light) = ((2_000.0_f32, 4.0), (2.0, 1.0));
+    for (what, (mass, approach), hands, short) in [
+        ("a bound passed", heavy, (None, 100.0, None), [false, true]),
+        ("a bound that holds", light, (None, 100.0, None), [false; 2]),
+        (
+            "the points' own lower",
+            heavy,
+            (Some(10.0), 100.0, None),
+            [true, false],
+        ),
+        (
+            "the points' own higher",
+            heavy,
+            (Some(100.0), 40.0, None),
+            [false, true],
+        ),
+        (
+            "a budget spent",
+            heavy,
+            (None, 100.0, Some(10.0)),
+            [false, true],
+        ),
+    ] {
+        let (each, group, work) = hands;
+        let mut app = world(Hands {
+            each,
+            group: Some(group),
+            work,
+            ..default()
+        });
+        let it = body(&mut app, Shape::Four, mass, INTO, approach);
+        step(&mut app);
+        assert_eq!(entry(&app, it).short, short, "{what}");
     }
 }
 

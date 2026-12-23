@@ -161,7 +161,7 @@ impl Site<'_> {
 pub(crate) fn on_level(
     blocks: &[Block],
     baked: &fracture::bound::Built,
-) -> Result<fracture::bound::Built, Unfaced> {
+) -> Result<fracture::bound::Built, Unsited> {
     let (level, _) = footings(blocks, baked, Site::Level)?;
     Ok(baked.sited(level))
 }
@@ -176,26 +176,35 @@ pub(crate) const LEVEL_FOOTS: &str =
 pub(crate) const FIXTURE_FOOTS: &str =
     "the fixture's ground leaves every footed part a face for each joint of its chunk";
 
-/// A footed part with no face for a joint of its chunk ([`footed`]): joint `joint` lies on a face of
-/// chunk `chunk` that reaches over the ground line, and the collision library's hull of the part
-/// over the ground has no face it lies on, so freed, the part would meet that neighbour with no
-/// contact gap. A bake's crease meets it on level ground, and so does a long, thin member's part
-/// on sloped ground, whose hull the library can build without one of its faces (MEASURED on
-/// random slopes under the shipped buildings).
+/// A footed part ([`footed`]) the laws cannot take.
 #[derive(Debug)]
-pub(crate) struct Unfaced {
-    chunk: usize,
-    joint: usize,
+pub(crate) enum Unsited {
+    /// It has no face for a joint of its chunk: joint `joint` lies on a face of chunk `chunk` that
+    /// reaches over the ground line, and the collision library's hull of the part over the ground
+    /// has no face it lies on, so freed, the part would meet that neighbour with no contact gap. A
+    /// bake's crease meets it on level ground, and so does a long, thin member's part on sloped
+    /// ground, whose hull the library can build without one of its faces (MEASURED on random slopes
+    /// under the shipped buildings).
+    Unfaced { chunk: usize, joint: usize },
+    /// Chunk `chunk`'s is a sliver, so no press on it can be read ([`super::hulls::Sliver`]).
+    Sliver { chunk: usize },
 }
 
-impl std::fmt::Display for Unfaced {
+impl std::fmt::Display for Unsited {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(
-            f,
-            "joints[{}] lies on a face of chunk {} that reaches over the ground, and the \
-             collision library's hull of the chunk's part over the ground has no face it lies on",
-            self.joint, self.chunk
-        )
+        match self {
+            Self::Unfaced { chunk, joint } => write!(
+                f,
+                "joints[{joint}] lies on a face of chunk {chunk} that reaches over the ground, and \
+                 the collision library's hull of the chunk's part over the ground has no face it \
+                 lies on"
+            ),
+            Self::Sliver { chunk } => write!(
+                f,
+                "chunk {chunk}'s part over the ground is a sliver across its middle, so no press \
+                 on it can be read"
+            ),
+        }
     }
 }
 
@@ -205,12 +214,12 @@ impl std::fmt::Display for Unfaced {
 /// Resolution: over the ground, a body within it of the ground already touches it; under, the
 /// solver answers any overlap, and a body born that deep rises out at about 0.3 m/s, 4 mm (DERIVED
 /// on an assumed bias form, unconfirmed in the fork), under what a player sees. Refuses the first
-/// footed part that lacks a face for a joint of its chunk ([`Unfaced`]).
+/// footed part the laws cannot take ([`Unsited`]).
 pub(crate) fn footings(
     blocks: &[Block],
     structure: &Structure,
     site: Site,
-) -> Result<(fracture::Ground, Hulls), Unfaced> {
+) -> Result<(fracture::Ground, Hulls), Unsited> {
     let line = crate::avian_ext::narrow_phase::touching_distance();
     let incident = fracture::incident(blocks.len(), structure.joints.baked().iter());
     let (mut ground, mut hulls) = (fracture::Ground::default(), Hulls::default());
@@ -233,14 +242,15 @@ pub(crate) fn footings(
                         ground.feet.push(foot);
                         u16::try_from(ground.feet.len() - 1).expect("a seam foot a chunk at most")
                     });
-                    let sections = super::hulls::sections(&part.block, &occupied.1, &material);
+                    let sections = super::hulls::sections(&part.block, &occupied.1, &material)
+                        .map_err(|super::hulls::Sliver| Unsited::Sliver { chunk: c })?;
                     ground.parts.push(fracture::FootedPart { foot, ..part });
                     hulls.push(contact, occupied, sections);
                     Footing::Footed(slot)
                 }
                 Err(Unfooted::NoPart | Unfooted::NoFoot) => Footing::Buried,
                 Err(Unfooted::Unfaced(k)) => {
-                    return Err(Unfaced {
+                    return Err(Unsited::Unfaced {
                         chunk: c,
                         joint: incident[c][k],
                     });
@@ -259,7 +269,7 @@ enum Unfooted {
     NoPart,
     /// Its cut spans no seam foot ([`seam_foot`]). The soil holds the chunk whole.
     NoFoot,
-    /// Its part has no face for its joint `joints[k]` ([`Unfaced`]).
+    /// Its part has no face for its joint `joints[k]` ([`Unsited::Unfaced`]).
     Unfaced(usize),
 }
 
@@ -1015,7 +1025,7 @@ impl Live {
     /// on shares that structure and its equilibrium; any other shares its rows and holds its own
     /// ground and equilibrium. Every site holds its own parts' hulls. Refuses what [`footings`]
     /// refuses.
-    fn sited(kind: &ConstructionKind, site: Site) -> Result<Self, Unfaced> {
+    fn sited(kind: &ConstructionKind, site: Site) -> Result<Self, Unsited> {
         let (ground, parts) = footings(&kind.layout.blocks, &kind.structure, site)?;
         let structure = kind.structure.sited(ground);
         let (parts, elements) = (Arc::new(parts), kind.layout.elements.len());
@@ -1256,7 +1266,7 @@ impl Breakage {
         kind: Arc<ConstructionKind>,
         construction: u16,
         site: Site,
-    ) -> Result<Self, Unfaced> {
+    ) -> Result<Self, Unsited> {
         let live = Live::sited(&kind, site)?;
         Ok(Self {
             kind,

@@ -10,12 +10,12 @@
 //! - **A contact is a patch**, read as its resultant where its push acts, never as its points.
 //! - **The planes** stand across the chunk's three axes at each contact, through its resultant and
 //!   at each end of its patch: between them the bending and the shear have no peak (DERIVED, beam
-//!   statics; the chunk's own matter bends between them). Each is read a hair to either side, so a
-//!   contact on the plane itself lies past it once and once not.
+//!   statics; the chunk's own matter bends between them), and those that all but coincide are one
+//!   ([`APART`]). Each is read from both its sides, and what stands on it lies past it from neither.
 //! - **Tension** is what bending the compression across the plane cannot hold: brickwork parts
 //!   where its thrust leaves it, not where a rim opens ([`Patch::past_thrust`]).
 //! - **Shear** is the least that any spread of the patches the plane runs through leaves on it
-//!   ([`Contact::share`], [`least_shear`]): a contact is known by its resultant, not by how its push
+//!   ([`Along::share`], [`least_shear`]): a contact is known by its resultant, not by how its push
 //!   spreads. All the compression across the plane grips it.
 //!
 //! So a press above its own rest asks for no more however hard it presses, wherever on the chunk it
@@ -55,8 +55,6 @@ pub(crate) struct Contact {
     on: Wrench,
     /// All its points, m, those that pushed nothing with them: how far it reaches.
     points: Vec<DVec3>,
-    /// Its points' forces, summed without direction, N.
-    size: f64,
 }
 
 impl Contact {
@@ -76,32 +74,72 @@ impl Contact {
             at,
             on,
             points: points.iter().map(|p| p.at).collect(),
-            size: points.iter().map(|p| p.force.length()).sum(),
         })
     }
 
-    /// Where its points begin and end along unit `axis`, m from the frame's origin.
-    fn reach(&self, axis: DVec3) -> (f64, f64) {
-        (self.points.iter())
+    /// Where it stands along unit `axis`.
+    fn along(&self, axis: DVec3) -> Along {
+        let (near, far) = (self.points.iter())
             .map(|p| p.dot(axis))
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(near, far), x| {
                 (near.min(x), far.max(x))
-            })
+            });
+        Along {
+            near,
+            at: self.at.dot(axis),
+            far,
+        }
+    }
+}
+
+/// Resolution: planes this near each other, m, are one plane, and what stands this near one stands
+/// on it. A force bends a section by itself times that at most between the two, a hundredth of what
+/// it does over the decimetre a chunk's least lever is.
+const APART: f64 = 1e-3;
+
+/// Where a contact's first point, its resultant and its last point stand along an axis, m.
+#[derive(Clone, Copy, Debug)]
+struct Along {
+    near: f64,
+    at: f64,
+    far: f64,
+}
+
+impl Along {
+    /// It from a plane at `stands`, toward the axis or, `back`, against it.
+    fn beside(self, stands: f64, back: bool) -> Self {
+        let Self { near, at, far } = self;
+        if back {
+            Self {
+                near: stands - far,
+                at: stands - at,
+                far: stands - near,
+            }
+        } else {
+            Self {
+                near: near - stands,
+                at: at - stands,
+                far: far - stands,
+            }
+        }
     }
 
-    /// The least and the most share of it that can lie past the plane at `stands` along unit
-    /// `toward`, its resultant where it is: all or nothing where the plane does not run through its
-    /// points. DERIVED, statics, with its resultant `d` past the plane: the least is `d / far` at
-    /// its farthest point, the rest on the plane; before the plane the same holds of what does not
-    /// lie past it.
-    fn share(&self, stands: f64, toward: DVec3) -> (f64, f64) {
-        let d = self.at.dot(toward) - stands;
-        let (near, far) = self.reach(toward);
-        let (near, far) = (near - stands, far - stands);
-        if near < 0.0 && far > 0.0 {
-            ((d / far).max(0.0), (1.0 - d / near).min(1.0))
+    /// Whether its resultant lies past the plane it is from.
+    fn past(&self) -> bool {
+        self.at > APART
+    }
+
+    /// The least and the most share of the contact that can lie past the plane it is from, its
+    /// resultant where it is: all or nothing where the plane does not run through its points.
+    /// DERIVED, statics, with its resultant `at` past the plane: the least is `at / far` at its
+    /// farthest point, the rest on the plane; before the plane the same holds of what does not lie
+    /// past it.
+    fn share(&self) -> (f64, f64) {
+        let &Self { near, at, far } = self;
+        if near < -APART && far > APART {
+            ((at / far).max(0.0), (1.0 - at / near).min(1.0))
         } else {
-            let past = if d > 0.0 { 1.0 } else { 0.0 };
+            let past = if self.past() { 1.0 } else { 0.0 };
             (past, past)
         }
     }
@@ -150,9 +188,8 @@ fn least_shear(
 pub(crate) struct Sections {
     /// m³.
     volume: f64,
-    /// Its centre of mass in the construction frame, m, and how far its corners reach from it.
+    /// Its centre of mass in the construction frame, m.
     centre: DVec3,
-    radius: f64,
     /// Its inertia about its centre of mass per unit density, m⁵.
     tensor: DMat3,
     cuts: [Cut; 3],
@@ -165,100 +202,45 @@ struct Cut {
     /// m².
     area: f64,
     patch: Patch,
-    /// The longest lever a load on the chunk has about the section's centre, on whichever plane
-    /// across the axis, m.
-    lever: f64,
 }
 
 impl Cut {
-    fn of(block: &Block, centre: DVec3, normal: DVec3) -> Self {
+    /// None where the plane across `normal` through `centre` cuts `block` in no face, or in a sliver.
+    fn of(block: &Block, centre: DVec3, normal: DVec3) -> Option<Self> {
         let face = block.cross_section(centre.as_vec3(), normal.as_vec3());
-        assert!(
-            face.len() >= 3,
-            "a plane through a solid's centre of mass crosses it: {block:?} across {normal}"
-        );
+        if face.len() < 3 {
+            return None;
+        }
         let (area, middle) = polygon(&face, normal);
-        let patch = Patch::moments(&face, normal, area, middle)
-            .expect("a section through the middle of a law block, a solid, is no sliver");
-        let from = || block.points.iter().map(|p| p.as_dvec3() - middle);
-        let along = || from().map(|r| r.dot(normal));
-        let length =
-            along().fold(f64::NEG_INFINITY, f64::max) - along().fold(f64::INFINITY, f64::min);
-        let aside = from().map(|r| r.reject_from_normalized(normal).length());
-        Self {
+        let patch = Patch::moments(&face, normal, area, middle)?;
+        Some(Self {
             normal,
             area,
             patch,
-            lever: length.hypot(aside.fold(0.0, f64::max)),
-        }
+        })
     }
 }
 
 impl Sections {
-    /// The sections of `block` across the axes of `frame`, its principal ones.
-    pub(crate) fn of(block: &Block, frame: DQuat) -> Self {
+    /// The sections of `block` across the axes of `frame`, its principal ones; none where one of
+    /// them is a sliver.
+    pub(crate) fn of(block: &Block, frame: DQuat) -> Option<Self> {
         let about = block.center().as_dvec3();
         let whole = block.matter(about);
         let centre = about + whole.centroid();
-        Self {
+        let cut = |axis: DVec3| Cut::of(block, centre, (frame * axis).normalize());
+        Some(Self {
             volume: whole.volume,
             centre,
-            radius: (block.points.iter())
-                .map(|p| p.as_dvec3().distance(centre))
-                .fold(0.0, f64::max),
             tensor: whole.tensor(),
-            cuts: [DVec3::X, DVec3::Y, DVec3::Z]
-                .map(|axis| Cut::of(block, centre, (frame * axis).normalize())),
-        }
+            cuts: [cut(DVec3::X)?, cut(DVec3::Y)?, cut(DVec3::Z)?],
+        })
     }
 
     /// The work that opens every unit face in the chunk, J: all that holds its matter together.
     /// It leaves out the friction of units sliding apart, for which the game has no law.
     pub(crate) fn work(&self, material: &Material, units: UnitFormat) -> f64 {
         self.volume * units.faces() * f64::from(material.seam.fracture_energy)
-    }
-
-    /// Its rigid motion under `contacts` alone, turning at `spin` (construction frame): its weight
-    /// moves every part of it alike and bends none.
-    fn motion(&self, density: f64, spin: DVec3, contacts: &[Contact]) -> Motion {
-        let node = Node {
-            centre: self.centre,
-            fixed: false,
-        };
-        Motion::of(
-            &[node],
-            &[density * self.volume],
-            &[self.tensor * density],
-            spin,
-            &[total(contacts, self.centre)],
-        )
-    }
-
-    /// Whether `contacts` cannot ask a section for more than it holds, whichever planes they
-    /// stand on: [`Self::overload`] is then at most 1. DERIVED: what crosses a plane balances what
-    /// lies on either side of it, so in tension it is at most half of all that acts on the chunk,
-    /// its matter's inertia with it, at the longest lever; the shear reading may take a share of a
-    /// patch without what balances it, so it is bounded by the whole.
-    pub(crate) fn hold(&self, material: &Material, spin: DVec3, contacts: &[Contact]) -> bool {
-        let density = f64::from(material.density);
-        let inertia =
-            density * self.volume * (self.motion(density, spin, contacts)).most_within(self.radius);
-        let all = inertia + contacts.iter().map(|contact| contact.size).sum::<f64>();
-        let [tensile, bending, cohesion] = [
-            material.seam.tensile,
-            material.seam.bending,
-            material.seam.shear.cohesion,
-        ]
-        .map(f64::from);
-        self.cuts.iter().all(|cut| {
-            let per_area = all / cut.area;
-            let (pull, bent) = (
-                per_area / 2.0,
-                per_area / 2.0 * cut.lever * cut.patch.weakest(cut.normal),
-            );
-            let twisted = per_area * cut.lever * cut.patch.radius() / cut.patch.polar;
-            pull + tensile / bending * bent <= tensile && per_area + twisted <= cohesion
-        })
     }
 
     /// Demand over capacity of the chunk's most overloaded section, `block` its shape, under
@@ -272,19 +254,31 @@ impl Sections {
         contacts: &[Contact],
     ) -> f64 {
         let density = f64::from(material.density);
-        let motion = self.motion(density, spin, contacts);
         let friction = f64::from(material.friction);
+        let mut total = Wrench::default();
+        for contact in contacts {
+            total.add(contact.on.about(contact.at - self.centre), 1.0);
+        }
+        // Under the contacts alone: its weight moves every part of it alike and bends none.
+        let motion = Motion::of(
+            &[Node {
+                centre: self.centre,
+                fixed: false,
+            }],
+            &[density * self.volume],
+            &[self.tensor * density],
+            spin,
+            &[total],
+        );
         let mut most = 0.0_f64;
         for cut in &self.cuts {
             let normal = cut.normal;
-            let mut planes: Vec<f64> = (contacts.iter())
-                .flat_map(|contact| {
-                    let (near, far) = contact.reach(normal);
-                    [near, contact.at.dot(normal), far]
-                })
+            let along: Vec<Along> = contacts.iter().map(|on| on.along(normal)).collect();
+            let mut planes: Vec<f64> = (along.iter())
+                .flat_map(|on| [on.near, on.at, on.far])
                 .collect();
             planes.sort_unstable_by(f64::total_cmp);
-            planes.dedup();
+            planes.dedup_by(|next, kept| *next - *kept < APART);
             for stands in planes {
                 let centre = cut.patch.centre + normal * (stands - cut.patch.centre.dot(normal));
                 let past = block.past(centre, normal);
@@ -300,18 +294,19 @@ impl Sections {
                         past.tensor() * density,
                     )
                     .about(middle);
-                let mut rest = total(contacts, centre);
+                let mut rest = total.about(self.centre - centre);
                 rest.add(kept, -1.0);
-                for (toward, stands, kept) in [(normal, stands, kept), (-normal, -stands, rest)] {
+                for (toward, back, kept) in [(normal, false, kept), (-normal, true, rest)] {
                     let mut bent = Wrench::default();
                     bent.add(kept, -1.0);
                     let (mut whole, mut spread) = (bent, Vec::new());
-                    for contact in contacts {
+                    for (contact, along) in contacts.iter().zip(&along) {
                         let on = contact.on.about(contact.at - centre);
-                        if contact.at.dot(toward) > stands {
+                        let along = along.beside(stands, back);
+                        if along.past() {
                             bent.add(on, 1.0);
                         }
-                        let (least, all) = contact.share(stands, toward);
+                        let (least, all) = along.share();
                         if least < all {
                             spread.push((on, least, all));
                         } else {
@@ -331,15 +326,6 @@ impl Sections {
         }
         most
     }
-}
-
-/// What `contacts` put on a chunk together, about `centre`.
-fn total(contacts: &[Contact], centre: DVec3) -> Wrench {
-    let mut total = Wrench::default();
-    for contact in contacts {
-        total.add(contact.on.about(contact.at - centre), 1.0);
-    }
-    total
 }
 
 #[cfg(test)]

@@ -724,9 +724,9 @@ Form: **hook**, for a game divergence: upstream's contact is rigid by design, so
 the contact is Avian's bit for bit:
 
 - **An impulse clamp.** `ContactNormalPart` gains `max_impulse` (infinite), the largest
-  accumulated impulse the point holds, and `clamped`, whether the last solve left the point
-  there. `solve_impulse` gains the upper side of its accumulated-impulse clamp and sets
-  `clamped`; `apply_restitution` gains `max_impulse`. A point's accumulated impulse is what one
+  accumulated impulse the point holds, and `wanted`, the accumulated impulse the last solve found
+  before that clamp. `solve_impulse` gains the upper side of its accumulated-impulse clamp and sets
+  `wanted`; `apply_restitution` gains `max_impulse`. A point's accumulated impulse is what one
   substep applies, so a finite bound is the most the point returns per substep.
 - **A limiter call.** `ContactNormalPart` gains `limit` (`u32::MAX`: none), a token of the
   limiter's own, and `limit_state`, two floats of the limiter's own. `SolverBody` gains

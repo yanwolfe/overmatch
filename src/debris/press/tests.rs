@@ -2,10 +2,13 @@
 //! authority's shipped plugins and Avian's own contacts. Fixture throughout: a brick slab across
 //! two rests, clear of the placed construction it is a chunk of, and blocks standing on its middle.
 
+use std::sync::Arc;
+
 use super::*;
+use crate::construction::ConstructionKind;
 use crate::construction::breakage::tests::composed_kind;
 use crate::construction::breakage::{
-    Entry, Event, LOOSE_GAP_M, Lay, Record, RetirePiece, launch, piece_layers, spawn_piece,
+    Entry, Event, LOOSE_GAP_M, Lay, Record, RetirePiece, Site, launch, piece_layers, spawn_piece,
 };
 use crate::construction::schema::{Bond, SurfaceFrame};
 use crate::construction::tests::Column;
@@ -22,6 +25,8 @@ const THICK: f32 = 0.2;
 /// Fixture: each rest's width along the span and its height, m.
 const REST: f32 = 0.2;
 const RAISED: f32 = 0.5;
+/// How high the slab's top lies, m: its contact hull stands back from its bed and its top.
+const TOP: f32 = RAISED + THICK - 2.0 * LOOSE_GAP_M;
 /// Fixture: a block's sides, m.
 const BLOCK: Vec3 = Vec3::new(0.2, 0.2, 0.4);
 /// Fixture: a block's mass, kg. The slab holds about 1200 kg at its middle (DERIVED, `P L / 4` and
@@ -34,6 +39,52 @@ const SLAB: u16 = 1;
 /// Fixture: where the slab lies, clear of the placed construction at the origin.
 const AT: Vec3 = Vec3::new(50.0, 0.0, 0.0);
 
+/// The brick column the slab is a length of.
+fn column() -> Arc<ConstructionKind> {
+    Column {
+        base: 0.0,
+        attachment: "mortared",
+        substance: "Brick",
+        frame: SurfaceFrame::Upright,
+        bond: Bond::Seam,
+        width: WIDE,
+        length: THICK,
+        taper: 0.0,
+    }
+    .kind()
+}
+
+/// Lays the slab of the column `placed`, of kind `kind`, at `at` across two rests that are bodies of
+/// type `rests`.
+fn lay_slab(
+    app: &mut App,
+    kind: &Arc<ConstructionKind>,
+    placed: Entity,
+    at: Vec3,
+    rests: RigidBody,
+) -> Entity {
+    for side in [-1.0, 1.0] {
+        let at = at + Vec3::new(side * (WIDE - REST) / 2.0, RAISED / 2.0, 0.0);
+        block(app, rests, at, Vec3::new(REST, RAISED, WIDE), 400.0);
+    }
+    let placed = app.world().get::<Breakage>(placed).unwrap();
+    let (construction, live) = (placed.construction, placed.live.clone());
+    let centroid = live.structure.chunks[usize::from(SLAB)].centroid;
+    let at = at + Vec3::Y * (RAISED + THICK / 2.0 - LOOSE_GAP_M);
+    let root = Transform::from_translation(at - centroid);
+    let world = app.world_mut();
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    let mut commands = Commands::new(&mut queue, world);
+    let group = [usize::from(SLAB)];
+    let launch = launch(kind, &live, &group, &[]);
+    spawn_piece(&mut commands, kind, (construction, root), &group, launch);
+    queue.apply(world);
+    (world.query::<(Entity, &Piece)>().iter(world))
+        .find(|(_, piece)| piece.construction == construction)
+        .expect("the slab is its construction's one piece")
+        .0
+}
+
 struct Rig {
     app: App,
     slab: Entity,
@@ -42,17 +93,7 @@ struct Rig {
 impl Rig {
     /// The slab across two rests that are bodies of type `rests` on fixed ground.
     fn new(rests: RigidBody) -> Self {
-        let kind = Column {
-            base: 0.0,
-            attachment: "mortared",
-            substance: "Brick",
-            frame: SurfaceFrame::Upright,
-            bond: Bond::Seam,
-            width: WIDE,
-            length: THICK,
-            taper: 0.0,
-        }
-        .kind();
+        let kind = column();
         let (mut app, placed) = composed_kind(false, &kind);
         sim_plugin(&mut app);
         app.insert_resource(Gravity(Vec3::NEG_Y * GRAVITY));
@@ -64,34 +105,20 @@ impl Rig {
             Vec3::new(8.0, 1.0, 8.0),
             1.0,
         );
-        for side in [-1.0, 1.0] {
-            let at = AT + Vec3::new(side * (WIDE - REST) / 2.0, RAISED / 2.0, 0.0);
-            block(&mut app, rests, at, Vec3::new(REST, RAISED, WIDE), 400.0);
-        }
-        let placed = app.world().get::<Breakage>(placed).unwrap();
-        let (construction, live) = (placed.construction, placed.live.clone());
-        let centroid = live.structure.chunks[usize::from(SLAB)].centroid;
-        // Its contact hull stands back from its joint faces, its bed and its top.
-        let at = AT + Vec3::Y * (RAISED + THICK / 2.0 - LOOSE_GAP_M);
-        let root = Transform::from_translation(at - centroid);
-        let world = app.world_mut();
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        let mut commands = Commands::new(&mut queue, world);
-        let group = [usize::from(SLAB)];
-        let launch = launch(&kind, &live, &group, &[]);
-        spawn_piece(&mut commands, &kind, (construction, root), &group, launch);
-        queue.apply(world);
-        let slab = (world.query_filtered::<Entity, With<Piece>>())
-            .single(world)
-            .expect("the slab is the one piece");
+        let slab = lay_slab(&mut app, &kind, placed, AT, rests);
         Self { app, slab }
+    }
+
+    /// A cuboid of `size` m and `mass` kg, its underside's middle `from` the middle of the slab's
+    /// top.
+    fn place(&mut self, body: RigidBody, from: Vec3, size: Vec3, mass: f32) -> Entity {
+        let at = AT + from + Vec3::Y * (TOP + size.y / 2.0);
+        block(&mut self.app, body, at, size, mass)
     }
 
     /// A block of `mass` kg on the slab's middle at `z` m across it, moving down at `speed` m/s.
     fn press(&mut self, z: f32, mass: f32, speed: f32) -> Entity {
-        let top = RAISED + THICK - 2.0 * LOOSE_GAP_M;
-        let at = AT + Vec3::new(0.0, top + BLOCK.y / 2.0, z);
-        let body = block(&mut self.app, RigidBody::Dynamic, at, BLOCK, mass);
+        let body = self.place(RigidBody::Dynamic, Vec3::Z * z, BLOCK, mass);
         self.push(body, speed);
         body
     }
@@ -148,7 +175,7 @@ impl Rig {
     /// The most the slab returns its presses over the next step, N·s.
     fn most(&self) -> f32 {
         let yielding = self.yielding().expect("the slab yields");
-        yielding.most.expect("a block stands on it")
+        (yielding.most).expect("a block that stands on it asks it for more than it holds")
     }
 
     fn crushed(&self) -> Vec<Lay> {
@@ -247,6 +274,75 @@ fn a_yielding_chunk_stays_bounded_under_a_press_it_holds() {
     assert!(returned <= most * 1.001, "{returned} N·s past {most}");
 }
 
+/// WHAT A YIELDING CHUNK RETURNS IS WHAT IT HOLDS, HOWEVER HARD IT IS PRESSED THERE: its own weight
+/// asks for part of its strength, and its presses have the rest. Read too high under a light press,
+/// a chunk throws off what falls on it next; too low, it gives under what it would hold. Mutant: the
+/// presses charged for the chunk's own weight (their push over the overload).
+#[test]
+fn what_a_yielding_chunk_returns_is_the_same_under_every_press() {
+    let returns = [HELD, 3.0 * HELD, HEAVY].map(|mass| {
+        let mut rig = Rig::new(RigidBody::Static);
+        rig.crack();
+        rig.press(0.0, mass, 0.0);
+        rig.app.update();
+        rig.app.update();
+        rig.most()
+    });
+    for most in returns {
+        let share = most / returns[0];
+        assert!((0.95..1.05).contains(&share), "{returns:?} N·s");
+    }
+}
+
+/// THE BOUND OUTLASTS A STEP THAT READS NO PRESS. A tank's pin comes and goes with its tracks, and a
+/// chunk unbounded after each pinned step pushes the tank back up out of it, for ever. Mutant: the
+/// bound cleared in a step that gives no reading.
+#[test]
+fn a_step_that_reads_no_press_keeps_the_bound() {
+    let mut rig = Rig::new(RigidBody::Static);
+    let heavy = rig.press(0.0, HEAVY, 0.0);
+    rig.app.update();
+    rig.app.update();
+    let most = rig.most();
+    rig.app.insert_resource(Pins::fixture([heavy]));
+    rig.app.update();
+    rig.app.insert_resource(Pins::default());
+    let returned = rig.step(heavy, HEAVY);
+    assert!(returned <= most * 1.001, "{returned} N·s past {most}");
+}
+
+/// WHAT LIES ON A CHUNK THAT SOMETHING ELSE BREAKS IS NOT LET INTO IT: a bound on it would spare the
+/// chunk nothing. Fixture: the slab's rests lift it against a fixed block over its middle, with near
+/// twice what it holds, and a light block lies beside that. Mutant: the presses charged for all the
+/// chunk is asked.
+#[test]
+fn a_piece_on_a_chunk_others_overload_does_not_sink() {
+    /// Fixture: what lifts each rest, N.
+    const LIFT: f32 = 25_000.0;
+    let mut rig = Rig::new(RigidBody::Dynamic);
+    let app = &mut rig.app;
+    let rests: Vec<Entity> = (app.world_mut())
+        .query_filtered::<(Entity, &RigidBody), Without<Piece>>()
+        .iter(app.world())
+        .filter(|(_, body)| body.is_dynamic())
+        .map(|(rest, _)| rest)
+        .collect();
+    assert_eq!(rests.len(), 2);
+    for rest in rests {
+        (app.world_mut().entity_mut(rest)).insert(ConstantForce(Vec3::Y * LIFT));
+    }
+    rig.place(RigidBody::Static, Vec3::ZERO, BLOCK, 1.0);
+    let light = rig.press(0.6, 10.0, 0.0);
+    let lay = rig.height(light) - rig.height(rig.slab);
+    for _ in 0..crate::sim_tick::seconds(1) {
+        rig.app.update();
+        assert!(rig.stands(), "the light block breaks nothing");
+    }
+    assert!(rig.yielding().is_some(), "fixture: the slab is overloaded");
+    let sunk = lay - (rig.height(light) - rig.height(rig.slab));
+    assert!(sunk < 0.005, "it sank {sunk} m into the slab");
+}
+
 /// A PRESS UNDER WHAT A YIELDING CHUNK CARRIES TAKES NOTHING FROM IT: the contact stops it, and the
 /// matter under it holds. Light traffic would otherwise wear a cracked chunk away. Mutant: every
 /// step's work counted.
@@ -267,12 +363,12 @@ fn a_press_a_yielding_chunk_holds_does_no_work_on_it() {
     assert!(rig.fall(held).abs() < 0.02, "the slab holds the press");
 }
 
-/// TWO PRESSES SPEND ONE CHUNK'S WORK ONCE BETWEEN THEM, AND IT LEAVES IN THE STEP THEY SPEND IT:
-/// the budget is met inside the step, so the chunk returns nothing for the rest of it and falls
-/// short of its bound. A chunk kept then renews its budget for ever, and the bodies on it sink in.
-/// Mutants: a budget a press; the work met counted only where the whole bound came back.
+/// TWO PRESSES SPEND ONE CHUNK'S WORK ONCE BETWEEN THEM, AND IT LEAVES AS THEY SPEND IT: the budget
+/// is met inside the step, so the chunk returns nothing for the rest of it and falls short of its
+/// bound. A chunk kept then renews its budget for ever, and the bodies on it sink in. Mutants: a
+/// budget a press; the work met counted only where the whole bound came back.
 #[test]
-fn two_presses_spend_the_work_once_and_the_chunk_leaves_that_step() {
+fn two_presses_spend_the_work_once_and_the_chunk_leaves() {
     let mut rig = Rig::new(RigidBody::Static);
     rig.crack();
     let pair = [-0.4, 0.4].map(|z| rig.press(z, HELD, 0.0));
@@ -286,7 +382,6 @@ fn two_presses_spend_the_work_once_and_the_chunk_leaves_that_step() {
         rig.push(body, speed);
     }
     rig.app.update();
-    assert!(!rig.stands(), "it leaves in the step its work is done");
     // DERIVED: what the contacts took of each, its weight's work less the energy it gained.
     let done: f32 = (pair.iter())
         .map(|&body| {
@@ -297,6 +392,8 @@ fn two_presses_spend_the_work_once_and_the_chunk_leaves_that_step() {
         .sum();
     let share = f64::from(done) / price;
     assert!((0.5..1.5).contains(&share), "{share} of the slab's work");
+    rig.app.update(); // What rounding left of the budget.
+    assert!(!rig.stands(), "it leaves as its work is done");
 }
 
 /// A BODY THAT COMES ONTO A YIELDING CHUNK BESIDE ANOTHER IS HELD FROM WHAT THE OTHER LEAVES: one
@@ -324,6 +421,52 @@ fn a_newcomer_is_held_beside_a_press_the_chunk_holds() {
     );
 }
 
+/// NOTHING A YIELDING CHUNK AND WHAT ELSE IS UNDER IT CAN HOLD SINKS: a body too heavy for the chunk
+/// comes to rest on its other support, and a light one beside it is held whole, though the heavy one
+/// goes on asking for all the chunk returns. Else a loose brick would sink through the one it lies on
+/// wherever a tank stands on both. Fixture: a beam on the slab's middle and past its ends on two fixed
+/// footings a little lower. Mutant: every point cut alike past the group's bound.
+#[test]
+fn neither_a_heavy_press_with_another_support_nor_a_light_one_beside_it_sinks() {
+    /// Fixture: how far under the slab's top the footings stand, m.
+    const LOWER: f32 = 0.002;
+    /// Far over a contact's give, far under the 0.2 m the light body sinks in a second where it is
+    /// cut alike (DERIVED, a one-dimensional model of the solve).
+    const SUNK: f32 = 0.01;
+    let mut rig = Rig::new(RigidBody::Static);
+    rig.crack();
+    for side in [-1.0, 1.0] {
+        rig.place(
+            RigidBody::Static,
+            Vec3::new(0.0, -TOP, side * 1.3),
+            Vec3::new(0.4, TOP - LOWER, 0.2),
+            1.0,
+        );
+    }
+    let beam = rig.place(
+        RigidBody::Dynamic,
+        Vec3::ZERO,
+        Vec3::new(0.2, 0.2, 3.0),
+        HEAVY,
+    );
+    let from = rig.height(beam);
+    for _ in 0..8 {
+        rig.app.update();
+    }
+    let light = rig.place(RigidBody::Dynamic, Vec3::X * 0.4, BLOCK, 10.0);
+    let met = rig.height(light);
+    for _ in 0..crate::sim_tick::seconds(1) {
+        rig.app.update();
+    }
+    assert!(rig.stands(), "the footings hold what the slab does not");
+    for (what, sunk) in [
+        ("beam", from - rig.height(beam)),
+        ("light block", met - rig.height(light)),
+    ] {
+        assert!(sunk < SUNK, "the {what} sank {sunk} m");
+    }
+}
+
 /// A YIELDING CHUNK IS NEVER LET INTO THE LOOSE MATTER IT RESTS ON: only what pushes it down is
 /// bounded, and its rests stay Avian's rigid contacts, so pieces under a press keep interacting.
 /// Mutant: every point on a moving body in the bound.
@@ -345,17 +488,30 @@ fn a_yielding_chunk_stays_on_the_loose_bodies_it_rests_on() {
     assert!(gave > 1, "fixture: the slab gives over several steps");
 }
 
-/// A STRIKE ALONE TURNS NOTHING YIELDING: a blow is over before a section answers it as a press, and
-/// in a collapse every chunk is struck. The block's stop moves in one step what [`HEAVY`] presses in
-/// one, which turns the slab (`an_overloaded_chunk_gives_under_its_press_until_it_leaves`). Mutant:
-/// the strike test dropped.
+/// A BLOW ALONE TURNS NOTHING YIELDING, THE CHUNK'S OWN OR ONE PASSED DOWN THROUGH WHAT RESTS ON IT:
+/// it is over before a section answers it as a press, and in a collapse every chunk is struck. The
+/// block's stop moves in one step what [`HEAVY`] presses in one, which turns the slab
+/// (`an_overloaded_chunk_gives_under_its_press_until_it_leaves`). Mutants: the step's whole impulse
+/// read in place of what the contact carries through it; a blow told by its own point's closing
+/// speed, which is zero under the block between.
 #[test]
-fn a_strike_alone_leaves_a_chunk_whole() {
-    let mut rig = Rig::new(RigidBody::Static);
-    rig.press(0.0, HELD, (HEAVY / HELD - 1.0) * GRAVITY * DT);
-    for _ in 0..4 {
-        rig.app.update();
-        assert!(rig.stands() && rig.yielding().is_none());
+fn a_blow_alone_leaves_a_chunk_whole() {
+    for between in [0, 1] {
+        let mut rig = Rig::new(RigidBody::Static);
+        for layer in 0..between {
+            let from = Vec3::Y * BLOCK.y * layer as f32;
+            rig.place(RigidBody::Dynamic, from, BLOCK, HELD);
+        }
+        let from = Vec3::Y * BLOCK.y * between as f32;
+        let falling = rig.place(RigidBody::Dynamic, from, BLOCK, HELD);
+        rig.push(falling, (HEAVY / HELD - 1.0) * GRAVITY * DT);
+        for _ in 0..4 {
+            rig.app.update();
+            assert!(
+                rig.stands() && rig.yielding().is_none(),
+                "through {between} blocks"
+            );
+        }
     }
 }
 
@@ -439,4 +595,44 @@ fn what_sleeps_on_a_crushed_chunk_wakes_and_falls() {
     until_asleep(&mut app, resting);
     app.world_mut().entity_mut(under).insert(yielding(1.0, 1.0));
     wakes_and_falls(&mut app, resting);
+}
+
+/// IN THE SHIPPED GAME A BODY ON SEVERAL LOOSE CHUNKS THAT CANNOT CARRY IT BETWEEN THEM COMES DOWN: a
+/// tank does not hang on loose bricks. Fixture: two slabs under one beam of twice [`HEAVY`], on the
+/// game's own composition. Mutant: this module's plugin left out of the game's.
+#[test]
+fn a_body_too_heavy_for_the_chunks_under_it_comes_down_in_the_shipped_game() {
+    use crate::headless_test::{booted_driving_grid, driving_plane, start_fixed_clock};
+    /// Fixture: between the two slabs' middles, m, and no shipped instance's map ordinals.
+    const APART: f32 = 2.5;
+    const ORDINALS: [u16; 2] = [60_000, 60_001];
+    let mut app = booted_driving_grid(driving_plane(0.0));
+    start_fixed_clock(&mut app);
+    app.update();
+    let kind = column();
+    for (ordinal, side) in ORDINALS.into_iter().zip([-0.5, 0.5]) {
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, app.world());
+        let placed = crate::construction::spawn(
+            &mut commands,
+            &kind,
+            crate::scatter::MapInstance {
+                id: format!("press_fixture_{ordinal}"),
+                ordinal,
+            },
+            Isometry3d::from_translation(AT + Vec3::new(10.0, 0.0, side * 10.0)),
+            Site::Level,
+        );
+        queue.apply(app.world_mut());
+        let at = AT + Vec3::Z * side * APART;
+        lay_slab(&mut app, &kind, placed, at, RigidBody::Static);
+    }
+    let beam = Vec3::new(0.2, 0.2, 2.0 * APART);
+    let at = AT + Vec3::Y * (TOP + beam.y / 2.0);
+    let heavy = block(&mut app, RigidBody::Dynamic, at, beam, 2.0 * HEAVY);
+    for _ in 0..crate::sim_tick::seconds(2) {
+        app.update();
+    }
+    let height = app.world().get::<Position>(heavy).unwrap().0.y;
+    assert!(height < RAISED, "it stands {height} m high");
 }

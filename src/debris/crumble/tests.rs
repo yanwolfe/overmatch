@@ -90,9 +90,8 @@ fn reading(points: Vec<ContactTransfer>, dt: f32) -> ContactTransfers {
 
 /// The landing on `body` in `transfers`, as the production adapter reads it at rest speed zero.
 fn landing_of(transfers: &ContactTransfers, body: Entity) -> Landing {
-    let touched = touched(transfers, |other| (other == body).then_some(0.0));
-    let (rest, met) = &touched[&body];
-    Landing::of(*rest, met, transfers.dt()).expect("the fixture strikes")
+    let met: Vec<ContactGroup> = transfers.touching(body).collect();
+    Landing::of(0.0, &met, transfers.dt()).expect("the fixture strikes")
 }
 
 /// Chunks `group` as a landing's stops read them, standing in the construction's frame.

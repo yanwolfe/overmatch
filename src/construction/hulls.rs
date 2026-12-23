@@ -39,15 +39,22 @@ pub(crate) fn occupied(
     (centred, props)
 }
 
+/// A chunk whose section across a principal axis is a sliver, so no press on it can be read.
+#[derive(Debug)]
+pub(crate) struct Sliver;
+
 /// The sections across `block`'s principal axes, `props` its occupied hull's; none where no press
 /// breaks a chunk of `material` whole ([`Material::units`]).
 pub(crate) fn sections(
     block: &Block,
     props: &MassProperties3d,
     material: &Material,
-) -> Option<Sections> {
-    material.units?;
-    Some(Sections::of(block, props.local_inertial_frame.as_dquat()))
+) -> Result<Option<Sections>, Sliver> {
+    if material.units.is_none() {
+        return Ok(None);
+    }
+    let frame = props.local_inertial_frame.as_dquat();
+    Sections::of(block, frame).map(Some).ok_or(Sliver)
 }
 
 /// Two kinds' hulls are one when their occupied masses are: both are functions of the kind's
@@ -79,17 +86,14 @@ pub(crate) fn posed(mut collider: Collider, rotation: Quat) -> Collider {
 }
 
 impl Hulls {
-    /// Refuses a joint on no face of its chunks or a contact hull that cannot be built; the
-    /// caller names the asset file.
+    /// Refuses a joint on no face of its chunks, a contact hull that cannot be built or a chunk a
+    /// press cannot be read on; the caller names the asset file.
     pub(crate) fn new(blocks: &[Block], structure: &Structure) -> Result<Self, String> {
         let incident = super::fracture::incident(blocks.len(), structure.joints.iter());
         let mut contact = Vec::with_capacity(blocks.len());
         let mut occupied = Vec::with_capacity(blocks.len());
         let mut sections = Vec::with_capacity(blocks.len());
         for (c, (block, chunk)) in blocks.iter().zip(structure.chunks.iter()).enumerate() {
-            let hull = self::occupied(block, chunk.centroid, chunk.material.density);
-            sections.push(self::sections(block, &hull.1, &chunk.material));
-            occupied.push(hull);
             let joints = incident[c].iter().map(|&j| (j, &structure.joints[j]));
             let faces = super::breakage::joint_faces(block, joints).map_err(|j| {
                 format!(
@@ -107,6 +111,15 @@ impl Hulls {
                     )
                 })?;
             contact.push(hull);
+            let hull = self::occupied(block, chunk.centroid, chunk.material.density);
+            let across = self::sections(block, &hull.1, &chunk.material).map_err(|Sliver| {
+                format!(
+                    "chunk {c} is a sliver across its middle, so no press on it can be read: it \
+                     must be a solid of some thickness along every axis"
+                )
+            })?;
+            occupied.push(hull);
+            sections.push(across);
         }
         Ok(Self {
             contact,

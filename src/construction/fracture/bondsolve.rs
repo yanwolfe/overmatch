@@ -313,29 +313,6 @@ impl Patch {
             .expect("a face has corners")
     }
 
-    /// The most a unit bending puts on its rim, times its area, 1/m: its area over its least
-    /// section modulus. DERIVED from [`Self::traction`]: the peak is
-    /// `m · B⁻¹(r × n) / A` over the corners `r`.
-    pub(crate) fn weakest(&self, normal: DVec3) -> f64 {
-        let inverse = (self.bending + outer(normal)).inverse();
-        self.corners()
-            .map(|r| (inverse * r.cross(normal)).length())
-            .fold(0.0, f64::max)
-    }
-
-    /// Its corners from its centre. A polygon's: a declared circular footprint has none.
-    fn corners(&self) -> impl Iterator<Item = DVec3> + '_ {
-        let Rim::Polygon(corners) = &self.rim else {
-            panic!("a chunk's section is a polygon: a disk is an area share's or a fixture's");
-        };
-        corners.iter().copied()
-    }
-
-    /// How far its rim reaches from its centre, m.
-    pub(crate) fn radius(&self) -> f64 {
-        self.corners().map(DVec3::length).fold(0.0, f64::max)
-    }
-
     /// The patch over convex `face`, its corners in order about unit `normal`, of area `area` and
     /// centroid `centre` ([`polygon`]); `None` where its area moments are degenerate (a sliver).
     pub(crate) fn moments(
@@ -845,12 +822,6 @@ impl Motion {
             linear: m * (linear + angular.cross(r) + spin.cross(spin.cross(r))),
             angular: own * angular + spin.cross(own * spin),
         }
-    }
-
-    /// The most acceleration it gives a point within `reach` m of its centre of mass, m/s².
-    pub(crate) fn most_within(&self, reach: f64) -> f64 {
-        let Wrench { linear, angular } = self.acceleration;
-        linear.length() + (angular.length() + self.spin.length_squared()) * reach
     }
 }
 

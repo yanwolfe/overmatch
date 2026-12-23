@@ -3,18 +3,17 @@
 //! `.agents/scratch/press-strength-design-2026-12-23.md`, corrected by
 //! `.agents/scratch/press-strength-slice-1-2026-12-23.md`.
 //!
-//! THE LAW. What meets a lone chunk asks its sections for stress (`fracture::sections`). Asked
-//! past what they hold it is [`Yielding`] from then on: each step it returns the bodies pressing it
-//! down at most what it carries, and gives while they push harder, until what they did on it is the
-//! work that opens every unit face in it. It then leaves in that tick (`debris::retire`), recorded
-//! where it lay. It is asked:
+//! THE LAW. What a lone chunk's contacts carry through a whole step ([`ContactGroup::held`]) asks
+//! its sections for stress (`fracture::sections`). Asked past what they hold it is [`Yielding`]
+//! from then on: each step it returns the bodies pressing it down at most what it carries, and gives
+//! while they push harder, until what they did on it is the work that opens every unit face in it.
+//! It then leaves in that tick (`debris::retire`), recorded where it lay. It is asked:
 //! - a piece of one chunk whose material states its units (`fracture::Material::units`); a chunk
 //!   of other matter carries any press, and a piece of several breaks at its joints
 //!   ([`super::crumble`]);
+//! - in a step some body that moves presses it down: nothing else is ever let into it;
 //! - never in a step the pin holds it, or a pinned body presses it down: a pinned body gives
-//!   nothing back, so its contacts state no load (`track::contact::pin`);
-//! - never to turn yielding in a step something struck it: a blow is over before a section
-//!   answers it as a press, and a lone chunk has no law for one yet.
+//!   nothing back, so its contacts state no load (`track::contact::pin`).
 //!
 //! * [`name`], inside the physics step: a yielding chunk's one group and one budget, over the
 //!   points that push it down from bodies that move. What it rests on stays rigid, so it is never
@@ -22,23 +21,25 @@
 //! * [`read`], after it: counts the work that step did, then reads the step's contacts for what
 //!   the chunk returns in the next.
 //!
-//! The bound follows the load by a step: a chunk returns next step what this step's contacts would
-//! put on it at its strength, so a step that read none bounds none.
+//! The bound follows the load by a step: a chunk returns next step what the last step it was asked
+//! in would leave its presses at its strength ([`within`]).
 //!
-//! **StandIns**: crushed matter bears nothing, though a heap of units would carry the next chunk;
-//! and those of `fracture::sections`.
+//! **StandIns**: crushed matter bears nothing, though a heap of units would carry the next chunk; a
+//! lone chunk has no law for a blow, so one that several pieces resting on it pass down over a whole
+//! step presses it for that step; and those of `fracture::sections`.
 
 use std::collections::BTreeMap;
 
 use avian3d::dynamics::solver::schedule::SolverSystems;
 use avian3d::prelude::{
-    AngularVelocity, ContactGraph, PhysicsLengthUnit, PhysicsSchedule, PhysicsStepSystems,
-    RigidBody, RigidBodyColliders, SleepThreshold,
+    AngularVelocity, ContactGraph, PhysicsSchedule, PhysicsStepSystems, RigidBody,
+    RigidBodyColliders,
 };
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
 
 use super::DebrisPiece;
-use super::crumble::{crumble_landings, moved, strikes, touched};
+use super::crumble::{crumble_landings, moved};
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
 use crate::construction::breakage::bounded::bound_contacts;
 use crate::construction::breakage::{Breakage, LandingSet, PendingSplit, Piece};
@@ -63,27 +64,12 @@ pub(crate) struct Yielding {
     /// The work that crushes it, and what its presses have done of it, J.
     price: f64,
     taken: f64,
-    /// The most it returns its presses between them over the next step, N·s; `None` where the last
-    /// step read no press.
+    /// The most it returns its presses between them over the next step, N·s; `None` where they are
+    /// not what asks it for more than it holds ([`within`]).
     most: Option<f32>,
-    /// The bound the last step held it to.
-    named: Option<Named>,
+    /// The bound the last step held it to: its group in `Bounds` and its points, all in one budget.
+    named: Option<(usize, Vec<At>)>,
 }
-
-/// One step's bound on a yielding chunk's presses.
-#[derive(Debug)]
-struct Named {
-    /// Its group in `Bounds`, at `most` N·s, and its points, all in one budget.
-    group: usize,
-    most: f32,
-    points: Vec<At>,
-}
-
-/// Resolution: the share of a bound, or of the work left, that a step's sum counts as the whole of
-/// it. The seam's dealing hands what a group has left to points another group may already hold, so
-/// a sum closes on its bound by halves over the step's six substeps, to 1/64 (DERIVED for half the
-/// points so held); f32 rounding is far under it.
-const WHOLE: f64 = 1.0 - 1.0 / 64.0;
 
 impl Strength {
     /// Whether its presses have done the work that crushes it.
@@ -93,31 +79,27 @@ impl Strength {
 }
 
 impl Yielding {
-    /// Counts a step that let its presses `most` N·s, of which they took `returned`, doing `work` J.
-    /// Under its bound the chunk held them: the contact stopped them, and its matter took nothing. A
-    /// budget met inside the step returns nothing for the rest of it, so the work met counts by
-    /// itself.
-    fn count(&mut self, most: f32, returned: f32, work: f64) {
-        if work >= (self.price - self.taken) * WHOLE {
-            self.taken = self.price;
-        } else if f64::from(returned) >= f64::from(most) * WHOLE {
-            self.taken += work;
+    /// Counts the last step's work on the chunk where it went short of its presses. Where it held
+    /// them the contact stopped them, and its matter took nothing.
+    fn count(&mut self, bounds: &Bounds) {
+        if let Some((group, points)) = self.named.take()
+            && bounds.short(group)
+        {
+            self.taken += (points.iter())
+                .map(|&at| f64::from(bounds.work(at)))
+                .sum::<f64>();
         }
     }
 }
 
+/// Resolution: how far from level a normal leans before its push is down or up, as a sine. Far over
+/// the rounding of an `f32` normal, which would else pick the side; a push within it moves the chunk
+/// down or up with a thousandth of itself.
+const LEVEL: f32 = 1e-3;
+
 /// Whether a contact of outward unit `normal` on a chunk pushes it down, world.
 fn pushes_down(normal: Vec3) -> bool {
-    normal.y > 0.0
-}
-
-/// What met a lone chunk over a step, in its construction's frame.
-struct Met {
-    contacts: Vec<Contact>,
-    /// What moving bodies pushed it down with, N·s.
-    pressed: f32,
-    /// Whether anything struck it.
-    struck: bool,
+    normal.y > LEVEL
 }
 
 /// The bodies a chunk meets, as its reading tells them apart.
@@ -140,60 +122,122 @@ impl Others<'_, '_> {
     }
 }
 
-impl Met {
-    /// The contacts `groups` of a chunk whose body rests under `rest` m/s and whose origin stands at
-    /// `origin` in its construction's frame, over a step of `dt` s; `None` where a pinned body
-    /// pushes it down (module doc). One patch a collider it met; one a body where that body is a
-    /// piece, since the contact reduction keeps a rest's outline on whichever of its chunks hold it
+/// What the bodies that move pressed a chunk down with through the step, along the normals of its
+/// contacts `groups`, N·s; `None` where none did, or a pinned body pressed it too (module doc).
+fn pressed<'a>(groups: impl Iterator<Item = ContactGroup<'a>>, others: &Others) -> Option<f32> {
+    let mut pressed = 0.0;
+    for group in groups {
+        for (point, held) in group.iter().zip(group.held()) {
+            if held > 0.0 && pushes_down(point.normal) {
+                if others.pinned(point.other) {
+                    return None;
+                }
+                if others.moves(point.other) {
+                    pressed += held;
+                }
+            }
+        }
+    }
+    (pressed > 0.0).then_some(pressed)
+}
+
+/// What a contact point is to the presses on a chunk.
+#[derive(Clone, Copy)]
+enum Part {
+    /// One of them.
+    Press,
+    /// It holds the chunk up, and them with it.
+    Rest,
+    /// Neither: beside the chunk, or matter on it that does not move.
+    Apart,
+}
+
+/// What a pressed chunk's contacts carried through a step, in its construction's frame.
+#[derive(Default)]
+struct Met {
+    /// One patch a collider it met; one a body where that body is a piece, since the contact
+    /// reduction keeps a rest's outline on whichever of its chunks hold it
     /// (`avian_ext::contact_reduction`).
-    fn of(
-        groups: &[ContactGroup],
+    patches: BTreeMap<Entity, Vec<(Part, Point)>>,
+    /// What its presses pushed it down with and what its rests pushed it up with, N.
+    down: f64,
+    up: f64,
+}
+
+impl Met {
+    /// The contacts `groups` of a chunk whose origin stands at `origin` in its construction's frame,
+    /// over a step of `dt` s.
+    fn of<'a>(
+        groups: impl Iterator<Item = ContactGroup<'a>>,
         origin: Vec3,
-        rest: f32,
         dt: f32,
         others: &Others,
-    ) -> Option<Self> {
-        let mut patches: BTreeMap<Entity, Vec<Point>> = BTreeMap::new();
-        let (mut pressed, mut struck) = (0.0, false);
+    ) -> Self {
+        let mut met = Self::default();
         for group in groups {
             let [body, _] = group.bodies();
             let turn = body.rotation.inverse();
-            for point in group.iter() {
-                struck |= strikes(&point, rest);
-                if pushes_down(point.normal) && moved(&point) > 0.0 {
-                    if others.pinned(point.other) {
-                        return None;
-                    }
-                    if others.moves(point.other) {
-                        pressed += moved(&point);
-                    }
-                }
+            for (point, held) in group.iter().zip(group.held()) {
+                // Friction with it, in the proportion the whole step moved both.
+                let force = if held > 0.0 {
+                    -point.impulse * (held / moved(&point)).min(1.0) / dt
+                } else {
+                    Vec3::ZERO
+                };
+                let part = if pushes_down(-point.normal) {
+                    met.up += f64::from(force.y);
+                    Part::Rest
+                } else if pushes_down(point.normal) && others.moves(point.other) {
+                    met.down -= f64::from(force.y);
+                    Part::Press
+                } else {
+                    Part::Apart
+                };
                 let patch = if others.loose.contains(point.other) {
                     point.other
                 } else {
                     point.other_collider
                 };
-                patches.entry(patch).or_default().push(Point {
+                let point = Point {
                     at: (turn * (point.point - body.position) + origin).as_dvec3(),
                     out: (turn * point.normal).as_dvec3(),
-                    force: (turn * (-point.impulse / dt)).as_dvec3(),
-                });
+                    force: (turn * force).as_dvec3(),
+                };
+                met.patches.entry(patch).or_default().push((part, point));
             }
         }
-        Some(Self {
-            contacts: patches.values().filter_map(|p| Contact::of(p)).collect(),
-            pressed,
-            struck,
-        })
+        met
     }
 
-    /// The most the chunk returns these presses between them, N·s, `overload` what they asked of it
-    /// over what it holds: that share of what they pushed. `None` where nothing pressed it, or
-    /// asked nothing.
-    fn most(&self, overload: f64) -> Option<f32> {
-        let most = (f64::from(self.pressed) / overload) as f32;
-        (most > 0.0 && most.is_finite()).then_some(most)
+    /// Its contacts, or, not `pressed`, what they are without its presses: its rests then hold up
+    /// the rest of what they held, each in the same proportion.
+    fn contacts(&self, pressed: bool) -> Vec<Contact> {
+        let share = |part: Part| match part {
+            Part::Press if !pressed => 0.0,
+            Part::Rest if !pressed && self.up > 0.0 => 1.0 - (self.down / self.up).clamp(0.0, 1.0),
+            Part::Press | Part::Rest | Part::Apart => 1.0,
+        };
+        (self.patches.values())
+            .filter_map(|points| {
+                let points: Vec<Point> = (points.iter())
+                    .map(|&(part, point)| Point {
+                        force: point.force * share(part),
+                        ..point
+                    })
+                    .collect();
+                Contact::of(&points)
+            })
+            .collect()
     }
+}
+
+/// The share of its presses' push that asks a chunk for just what it holds, where with them it is
+/// asked `asked` of that and without them `alone`; `None` where no bound on them would help: they add
+/// nothing, or it is past its strength without them. DERIVED: the line between the two, exact where
+/// what a section is asked grows in proportion with the push; elsewhere the next step reads what the
+/// bound left and corrects it.
+fn within(asked: f64, alone: f64) -> Option<f64> {
+    (alone < 1.0 && asked > alone).then(|| (1.0 - alone) / (asked - alone))
 }
 
 /// What [`read`] reads beside the pieces.
@@ -203,8 +247,6 @@ struct Reading<'w, 's> {
     steps: Local<'s, u64>,
     bounds: Res<'w, Bounds>,
     others: Others<'w, 's>,
-    rests: Query<'w, 's, &'static SleepThreshold>,
-    length_unit: Res<'w, PhysicsLengthUnit>,
     stages: Option<Res<'w, Stages>>,
 }
 
@@ -234,76 +276,57 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
     *p.steps = p.transfers.steps();
     let stages = p.stages.as_deref();
     let _press = Stages::start(stages, Stage::Press);
-    let touched = touched(&p.transfers, |entity| {
-        let (_, piece, breakage, ..) = pieces.get(entity).ok()?;
-        lone(piece, breakage)?;
-        let rest = (p.rests.get(entity))
-            .expect("a moving group's dynamic body carries its sleep threshold");
-        Some(rest.linear * p.length_unit.0)
-    });
-    let (dt, bounds, others) = (p.transfers.dt(), &*p.bounds, &p.others);
-    // Each piece reads its own state and what the step left still.
-    pieces
-        .par_iter_mut()
-        .for_each(|(entity, piece, breakage, spin, mut strength)| {
-            let met = touched.get(&entity);
-            if met.is_none() && matches!(*strength, Strength::Whole) {
-                return; // Nothing met it, and nothing is counted on it.
-            }
+    let (transfers, bounds, others) = (&*p.transfers, &*p.bounds, &p.others);
+    // One walk of each lone chunk's own contacts, so the readings below are spread evenly.
+    let mut loaded: Vec<_> = (pieces.iter_mut())
+        .filter_map(|(entity, piece, breakage, spin, mut strength)| {
             if let Strength::Yielding(yielding) = &mut *strength {
-                yielding.most = None;
-                if let Some(Named {
-                    group,
-                    most,
-                    points,
-                }) = yielding.named.take()
-                {
-                    let work = points.iter().map(|&at| f64::from(bounds.work(at))).sum();
-                    yielding.count(most, bounds.returned(group), work);
-                }
+                yielding.count(bounds);
             }
-            let Some((rest, groups)) = met else {
-                return;
-            };
-            if others.pinned(entity) {
-                return;
-            }
-            let Some(met) = Met::of(groups, breakage.origin, *rest, dt, others) else {
-                return;
-            };
-            let chunk = lone(piece, breakage).expect("`touched` keeps the lone chunks");
-            let (block, sections) = breakage.sections(chunk).expect("a lone chunk has sections");
-            let material = &breakage.live.structure.chunks[chunk].material;
-            let [body, _] = groups[0].bodies();
-            let spin = (body.rotation.inverse() * spin.0).as_dvec3();
-            let whole = matches!(*strength, Strength::Whole);
-            if whole && (met.struck || sections.hold(material, spin, &met.contacts)) {
+            let chunk = lone(piece, breakage).filter(|_| !others.pinned(entity))?;
+            let pressed = pressed(transfers.touching(entity), others)?;
+            Some((entity, chunk, breakage, spin, pressed, strength))
+        })
+        .collect();
+    if let Some(stages) = stages {
+        stages.add(Work::PressCuts, loaded.len() as u64);
+    }
+    // One chunk a task: each reads its own contacts and writes its own strength.
+    loaded.par_chunk_map_mut(ComputeTaskPool::get(), 1, |_, loaded| {
+        let (entity, chunk, breakage, spin, pressed, strength) = &mut loaded[0];
+        let (block, sections) = (breakage.sections(*chunk)).expect("a lone chunk has sections");
+        let material = &breakage.live.structure.chunks[*chunk].material;
+        let [body, _] = (transfers.touching(*entity).next())
+            .expect("a pressed chunk is touched")
+            .bodies();
+        let spin = (body.rotation.inverse() * spin.0).as_dvec3();
+        let groups = transfers.touching(*entity);
+        let met = Met::of(groups, breakage.origin, transfers.dt(), others);
+        let asks = |pressed| sections.overload(block, material, spin, &met.contacts(pressed));
+        let asked = asks(true);
+        if matches!(**strength, Strength::Whole) {
+            if asked <= 1.0 {
                 return;
             }
             if let Some(stages) = stages {
-                stages.add(Work::PressCuts, 1);
+                stages.add(Work::PressYielded, 1);
             }
-            let overload = sections.overload(block, material, spin, &met.contacts);
-            let most = met.most(overload);
-            match &mut *strength {
-                Strength::Yielding(yielding) => yielding.most = most,
-                Strength::Whole if overload > 1.0 => {
-                    if let Some(stages) = stages {
-                        stages.add(Work::PressYielded, 1);
-                    }
-                    let units = material
-                        .units
-                        .expect("a chunk with sections states its units");
-                    *strength = Strength::Yielding(Yielding {
-                        price: sections.work(material, units),
-                        taken: 0.0,
-                        most,
-                        named: None,
-                    });
-                }
-                Strength::Whole => {}
-            }
-        });
+            let units = (material.units).expect("a chunk with sections states its units");
+            **strength = Strength::Yielding(Yielding {
+                price: sections.work(material, units),
+                taken: 0.0,
+                most: None,
+                named: None,
+            });
+        }
+        let Strength::Yielding(yielding) = &mut **strength else {
+            unreachable!("a whole chunk asked for more than it holds yields");
+        };
+        yielding.most = within(asked, asks(false))
+            .map(|share| (f64::from(*pressed) * share) as f32)
+            // A press that all but asks nothing.
+            .filter(|most| most.is_finite());
+    });
 }
 
 /// Inside the physics step (module doc), in the chunks' entity order, so a step names its bounds in
@@ -329,7 +352,7 @@ fn name(
         };
         yielding.named = None;
         let Some(most) = yielding.most.filter(|_| !others.pinned(*entity)) else {
-            continue; // The last step read no press, or the solver holds it still for this one.
+            continue; // Its presses are not what asks too much, or the solver holds it still.
         };
         let mut points = Vec::new();
         for collider in &**colliders {
@@ -362,11 +385,7 @@ fn name(
             points.iter().copied(),
             (yielding.price - yielding.taken) as f32,
         );
-        yielding.named = Some(Named {
-            group: bounds.group(members, most),
-            most,
-            points,
-        });
+        yielding.named = Some((bounds.group(members, most), points));
     }
 }
 

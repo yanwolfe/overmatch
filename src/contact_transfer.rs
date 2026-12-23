@@ -18,6 +18,10 @@
 //! - after each substep's relax pass ([`SubstepSolverSystems::Relax`]): the substep's momentum;
 //! - after restitution ([`SolverSystems::Restitution`]): its increment.
 //!
+//! What a point carries the step through is its least substep's momentum along its normal, times
+//! their count ([`ContactGroup::held`]): a press is there in every substep, and a blow, its own or
+//! one passed down through the bodies above it, in part of them.
+//!
 //! Avian builds a constraint only where at least one body is dynamic. Each structure side
 //! reads a signed view of the same record; [`ContactTransfers::solver_groups`] reads every solver
 //! constraint once, independently of [`StructureBody`]. The other side
@@ -39,6 +43,7 @@ use avian3d::dynamics::solver::schedule::{SolverSystems, SubstepSchedule, Subste
 use avian3d::dynamics::solver::solver_body::{SolverBodies, SolverBodyIndex};
 use avian3d::prelude::{
     ComputedCenterOfMass, ContactGraph, PhysicsSchedule, Position, RigidBody, Rotation,
+    SubstepCount,
 };
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice, ParallelSliceMut, TaskPool};
@@ -90,6 +95,8 @@ pub(crate) struct ContactTransfer {
 #[derive(Clone, Copy)]
 pub(crate) struct ContactGroup<'a> {
     points: &'a [ContactTransfer],
+    running: &'a [Running],
+    substeps: f32,
     bodies: &'a [BodyAtStep; 2],
     reversed: bool,
 }
@@ -108,6 +115,11 @@ impl ContactGroup<'_> {
     pub(crate) fn iter(&self) -> Self {
         *self
     }
+
+    /// What each of its points moved along its normal through the whole step, N·s (module doc).
+    pub(crate) fn held(self) -> impl Iterator<Item = f32> {
+        (self.running.iter()).map(move |point| point.least * self.substeps)
+    }
 }
 
 impl Iterator for ContactGroup<'_> {
@@ -116,6 +128,7 @@ impl Iterator for ContactGroup<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         let (&point, rest) = self.points.split_first()?;
         self.points = rest;
+        self.running = &self.running[1..];
         Some(if self.reversed {
             ContactTransfer {
                 reference: point.other,
@@ -175,11 +188,26 @@ pub(crate) struct ContactTransfers {
     dt: f32,
     /// The steps summed.
     steps: u64,
+    /// The last step's substeps.
+    substeps: u32,
     /// One record per constraint: its graph address, first point slot, and structural sides.
     kept: Vec<Kept>,
-    /// Per point, beside `points`: the accumulated normal and friction impulse at the last
-    /// reading (N·s, the friction in the constraint's tangent basis).
-    last: Vec<(f32, Vec2)>,
+    /// Per point, beside `points`.
+    running: Vec<Running>,
+    /// Each structural side: its body, its constraint in `kept`, and whether it is that
+    /// constraint's second. Ordered, so a body's lie together, in solver order.
+    sides: Vec<(Entity, usize, bool)>,
+}
+
+/// What a point's step comes to between two readings of the solver.
+#[derive(Debug, Clone, Copy)]
+struct Running {
+    /// The accumulated normal and friction impulse at the last reading (N·s, the friction in the
+    /// constraint's tangent basis).
+    normal: f32,
+    friction: Vec2,
+    /// The least one substep moved along the normal, N·s.
+    least: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -206,7 +234,7 @@ struct PreparedContact {
     /// [`Structural::sides`] and the two bodies.
     structural: Option<([bool; 2], [BodyAtStep; 2])>,
     points: Vec<ContactTransfer>,
-    last: Vec<(f32, Vec2)>,
+    running: Vec<Running>,
 }
 
 type ContactBodies<'w, 's> = Query<
@@ -239,24 +267,39 @@ impl ContactTransfers {
         let mut transfers = Self {
             dt,
             steps: 1,
+            substeps: 1,
             ..Self::default()
         };
         for (points, bodies) in groups {
             let index = transfers.kept.len();
-            transfers.keep((0, index), Some(([true, false], bodies)), points);
+            let running = (points.iter())
+                .map(|point| Running {
+                    normal: 0.0,
+                    friction: Vec2::ZERO,
+                    least: point.impulse.dot(point.normal),
+                })
+                .collect();
+            transfers.keep((0, index), Some(([true, false], bodies)), points, running);
         }
+        transfers.sides.sort_unstable();
         transfers
     }
 
     /// Record one constraint after the last: its graph address, its structures and bodies, its
-    /// points.
+    /// points and what they run on.
     fn keep(
         &mut self,
         (color, index): (usize, usize),
         structural: Option<([bool; 2], [BodyAtStep; 2])>,
         points: Vec<ContactTransfer>,
+        running: Vec<Running>,
     ) {
         let structural = structural.map(|(sides, bodies)| {
+            let first = points.first().expect("a solver constraint has a point");
+            let ends = [(first.reference, false), (first.other, true)];
+            for (&(body, second), _) in ends.iter().zip(sides).filter(|&(_, side)| side) {
+                self.sides.push((body, self.kept.len(), second));
+            }
             self.bodies.push(bodies);
             Structural {
                 sides,
@@ -270,6 +313,7 @@ impl ContactTransfers {
             structural,
         });
         self.points.extend(points);
+        self.running.extend(running);
     }
 
     /// The last step's length, s: what its points' blows and presses were moved within.
@@ -284,35 +328,51 @@ impl ContactTransfers {
 
     /// Each structural side's view of its solver constraints, in solver order.
     pub(crate) fn groups(&self) -> impl Iterator<Item = ContactGroup<'_>> {
-        self.solved()
-            .filter_map(|(kept, points)| Some((kept.structural?, points)))
-            .flat_map(move |(kept, points)| {
-                (kept.sides.into_iter().enumerate())
-                    .filter(|&(_, structure)| structure)
-                    .map(move |(side, _)| ContactGroup {
-                        points,
-                        bodies: &self.bodies[kept.bodies],
-                        reversed: side == 1,
-                    })
+        (self.kept.iter().enumerate())
+            .filter_map(|(index, kept)| Some((index, kept.structural?)))
+            .flat_map(move |(index, structural)| {
+                (structural.sides.into_iter().zip([false, true]))
+                    .filter(|&(structure, _)| structure)
+                    .map(move |(_, second)| self.group(index, second))
             })
+    }
+
+    /// Each structure a constraint touched, once, in entity order.
+    pub(crate) fn touched(&self) -> impl Iterator<Item = Entity> {
+        (self.sides.chunk_by(|a, b| a.0 == b.0)).map(|sides| sides[0].0)
+    }
+
+    /// Structure `body`'s view of each constraint that touched it, in solver order.
+    pub(crate) fn touching(&self, body: Entity) -> impl Iterator<Item = ContactGroup<'_>> + Clone {
+        let first = self.sides.partition_point(|side| side.0 < body);
+        (self.sides[first..].iter())
+            .take_while(move |side| side.0 == body)
+            .map(|&(_, index, second)| self.group(index, second))
+    }
+
+    /// The view of constraint `index` from its first structure's side, or its second's.
+    fn group(&self, index: usize, second: bool) -> ContactGroup<'_> {
+        let kept = &self.kept[index];
+        let structural = (kept.structural).expect("a side is a structure's of its constraint");
+        let points = self.points_of(index);
+        ContactGroup {
+            points: &self.points[points.clone()],
+            running: &self.running[points],
+            substeps: self.substeps as f32,
+            bodies: &self.bodies[structural.bodies],
+            reversed: second,
+        }
+    }
+
+    /// Where constraint `index`'s points are.
+    fn points_of(&self, index: usize) -> std::ops::Range<usize> {
+        let end = (self.kept.get(index + 1)).map_or(self.points.len(), |next| next.first);
+        self.kept[index].first..end
     }
 
     /// Every solver constraint once, oriented from Avian's first body into its second.
     pub(crate) fn solver_groups(&self) -> impl Iterator<Item = &[ContactTransfer]> {
-        self.solved().map(|(_, points)| points)
-    }
-
-    fn solved(&self) -> impl Iterator<Item = (&Kept, &[ContactTransfer])> {
-        let ends = self
-            .kept
-            .iter()
-            .skip(1)
-            .map(|kept| kept.first)
-            .chain([self.points.len()]);
-        self.kept
-            .iter()
-            .zip(ends)
-            .map(|(kept, end)| (kept, &self.points[kept.first..end]))
+        (0..self.kept.len()).map(|index| &self.points[self.points_of(index)])
     }
 }
 
@@ -393,7 +453,7 @@ fn prepare_constraint(
         (structures, bodies)
     });
     let mut points = Vec::with_capacity(constraint.points.len());
-    let mut last = Vec::with_capacity(constraint.points.len());
+    let mut running = Vec::with_capacity(constraint.points.len());
     for (point, contact) in constraint.points.iter().zip(&manifold.points) {
         points.push(ContactTransfer {
             reference: body1,
@@ -409,14 +469,18 @@ fn prepare_constraint(
             gap: point.initial_separation,
             friction: constraint.friction,
         });
-        last.push((point.normal_part.impulse, friction(point)));
+        running.push(Running {
+            normal: point.normal_part.impulse,
+            friction: friction(point),
+            least: f32::INFINITY,
+        });
     }
     PreparedContact {
         color,
         index,
         structural,
         points,
-        last,
+        running,
     }
 }
 
@@ -428,7 +492,7 @@ fn keep(
     contacts: Res<ContactGraph>,
     structures: Query<&RigidBody, With<StructureBody>>,
     (bodies, solver_bodies): (ContactBodies, Res<SolverBodies>),
-    time: Res<Time>,
+    (time, substeps): (Res<Time>, Res<SubstepCount>),
     mut transfers: ResMut<ContactTransfers>,
 ) {
     let _contacts =
@@ -437,8 +501,10 @@ fn keep(
     transfers.points.clear();
     transfers.bodies.clear();
     transfers.kept.clear();
-    transfers.last.clear();
+    transfers.running.clear();
+    transfers.sides.clear();
     transfers.dt = time.delta_secs();
+    transfers.substeps = substeps.0;
     transfers.steps += 1;
     let constraints: Vec<_> = graph
         .colors
@@ -471,9 +537,9 @@ fn keep(
     // Constraint order owns publication; workers never choose accumulator offsets or map order.
     for contact in prepared.into_iter().flatten() {
         let address = (contact.color, contact.index);
-        transfers.keep(address, contact.structural, contact.points);
-        transfers.last.extend(contact.last);
+        transfers.keep(address, contact.structural, contact.points, contact.running);
     }
+    transfers.sides.sort_unstable();
     if let Some(stages) = stages.as_deref() {
         stages.add(
             crate::cost::stages::Work::ContactRecords,
@@ -488,23 +554,23 @@ fn update_contacts(
     pool: &TaskPool,
     kept: &[Kept],
     points: &mut [ContactTransfer],
-    last: &mut [(f32, Vec2)],
-    update: impl Fn(&Kept, &mut [ContactTransfer], &mut [(f32, Vec2)]) + Send + Sync,
+    running: &mut [Running],
+    update: impl Fn(&Kept, &mut [ContactTransfer], &mut [Running]) + Send + Sync,
 ) {
     let total = points.len();
-    let (mut points, mut last) = (points, last);
+    let (mut points, mut running) = (points, running);
     let mut slots = Vec::with_capacity(kept.len());
     for (index, at) in kept.iter().enumerate() {
         let end = kept.get(index + 1).map_or(total, |next| next.first);
         let count = end - at.first;
         let (owned_points, remaining_points) = points.split_at_mut(count);
-        let (owned_last, remaining_last) = last.split_at_mut(count);
-        slots.push((at, owned_points, owned_last));
-        (points, last) = (remaining_points, remaining_last);
+        let (owned_running, remaining_running) = running.split_at_mut(count);
+        slots.push((at, owned_points, owned_running));
+        (points, running) = (remaining_points, remaining_running);
     }
     slots.par_splat_map_mut(pool, None, |_, slots| {
-        for (at, points, last) in slots {
-            update(at, points, last);
+        for (at, points, running) in slots {
+            update(at, points, running);
         }
     });
 }
@@ -520,30 +586,37 @@ fn add_substep(
         crate::cost::stages::Stages::start(stages.as_deref(), crate::cost::stages::Stage::Contacts);
     let unapplied = 1.0 - config.warm_start_coefficient;
     let ContactTransfers {
-        points, kept, last, ..
+        points,
+        kept,
+        running,
+        ..
     } = &mut *transfers;
     update_contacts(
         ComputeTaskPool::get(),
         kept,
         points,
-        last,
-        |constraint_at, points, last| {
+        running,
+        |constraint_at, points, running| {
             let constraint =
                 &graph.colors[constraint_at.color].contact_constraints[constraint_at.index];
             let [tangent1, tangent2] = constraint.tangent_directions();
             for (slot, point) in constraint.points.iter().enumerate() {
                 let (normal_now, friction_now) = (point.normal_part.impulse, friction(point));
-                let (normal_before, friction_before) = last[slot];
-                let normal = normal_now - unapplied * normal_before;
+                let before = running[slot];
+                let normal = normal_now - unapplied * before.normal;
                 let tangent = crate::avian_ext::surface_motion::tangent_impulse(
                     constraint,
                     slot,
-                    friction_before,
+                    before.friction,
                     unapplied,
                 );
                 points[slot].impulse +=
                     normal * constraint.normal + tangent.x * tangent1 + tangent.y * tangent2;
-                last[slot] = (normal_now, friction_now);
+                running[slot] = Running {
+                    normal: normal_now,
+                    friction: friction_now,
+                    least: before.least.min(normal),
+                };
             }
         },
     );
@@ -558,20 +631,23 @@ fn add_restitution(
     let _contacts =
         crate::cost::stages::Stages::start(stages.as_deref(), crate::cost::stages::Stage::Contacts);
     let ContactTransfers {
-        points, kept, last, ..
+        points,
+        kept,
+        running,
+        ..
     } = &mut *transfers;
     update_contacts(
         ComputeTaskPool::get(),
         kept,
         points,
-        last,
-        |constraint_at, points, last| {
+        running,
+        |constraint_at, points, running| {
             let constraint =
                 &graph.colors[constraint_at.color].contact_constraints[constraint_at.index];
             for (slot, point) in constraint.points.iter().enumerate() {
                 let normal_now = point.normal_part.impulse;
-                points[slot].impulse += (normal_now - last[slot].0) * constraint.normal;
-                last[slot].0 = normal_now;
+                points[slot].impulse += (normal_now - running[slot].normal) * constraint.normal;
+                running[slot].normal = normal_now;
             }
         },
     );

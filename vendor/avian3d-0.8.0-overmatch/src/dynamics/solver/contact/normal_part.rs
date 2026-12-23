@@ -41,8 +41,9 @@ pub struct ContactNormalPart {
     /// OVERMATCH PATCH: the limiter's own state for this point.
     pub limit_state: [f32; 2],
 
-    /// OVERMATCH PATCH: whether the last solve left the point at its upper clamp.
-    pub clamped: bool,
+    /// OVERMATCH PATCH: the accumulated impulse the last solve found, before the upper clamp;
+    /// the warm start's on a new part.
+    pub wanted: f32,
 }
 
 impl ContactNormalPart {
@@ -123,7 +124,7 @@ impl ContactNormalPart {
             max_impulse: f32::INFINITY, // OVERMATCH PATCH
             limit: u32::MAX,            // OVERMATCH PATCH
             limit_state: [0.0; 2],      // OVERMATCH PATCH
-            clamped: false,             // OVERMATCH PATCH
+            wanted: warm_start_impulse.unwrap_or_default(), // OVERMATCH PATCH
         }
     }
 
@@ -172,8 +173,8 @@ impl ContactNormalPart {
 
         // Clamp the accumulated impulse.
         // OVERMATCH PATCH: the upper clamp.
-        let new_impulse = (self.impulse + impulse).max(0.0).min(self.max_impulse);
-        self.clamped = new_impulse >= self.max_impulse;
+        self.wanted = (self.impulse + impulse).max(0.0);
+        let new_impulse = self.wanted.min(self.max_impulse);
         impulse = new_impulse - self.impulse;
         self.impulse = new_impulse;
         self.total_impulse += new_impulse;
