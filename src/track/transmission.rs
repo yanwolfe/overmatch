@@ -1990,7 +1990,6 @@ fn foot(pedal: f32, asked: f32) -> f32 {
 #[derive(Clone, Copy, Debug)]
 struct Controls {
     input: TransmissionInput,
-    command: f32,
     dir: f32,
     propulsive: f32,
     /// The side stops refuse motion back against the gear at whole capacity, whatever the pedal:
@@ -2026,9 +2025,10 @@ fn driver(
     };
     let requested = command.abs() >= dead();
     let mean = (input.speeds[0] + input.speeds[1]) * 0.5;
-    // The last of a stop: the slower belt of the turn asked for would run below first gear's idle
-    // speed. Without the turn's own belt difference (none when going straight) a tight turn never
-    // gets here: its inner belt rests against the stop while the crank drives the outer one on.
+    // The last of a stop: a turning tank's slower belt runs below first gear's idle speed. One going
+    // straight is refused the turn at a speed higher by half its belt difference, so steering that
+    // has centred, which evens the belts, does not flicker back. Without that difference a tight
+    // turn never gets here: its inner belt rests against the stop while the crank drives the outer.
     let landing = input.speeds[0].abs().max(input.speeds[1].abs())
         - 2.0 * tp.detent_ratio(steer_detent(input.steer)) * tp.steer_omega(input.steer)
         < tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(st.reverse, 1);
@@ -2119,7 +2119,6 @@ fn driver(
     let clutch_open = shifting || (st.launch == LaunchState::Unchosen && propulsive >= dead());
     Controls {
         input,
-        command,
         dir,
         propulsive,
         hold_back: asked > 0.0 || (requested && !shifting),

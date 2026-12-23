@@ -971,7 +971,10 @@ asked for, never past it, and the side stops slow the hull with that share of th
   idle speed plus the turn's belt difference at the crank speed its pedal asks for; going straight it
   is the released Driver's sub-idle band. Geared steering keeps its turn at any pedal, both sides
   braking alike. A clutch-and-brake tank turns by the difference between its whole inner stop and
-  the pedal's share, so at full pedal it stops straight.
+  the pedal's share, so at full pedal it stops straight. Open: under a light brake with steer held,
+  on a grade between that tank's two brake totals (turning and straight), it would stutter, since
+  the turn slows it into the band and centring lets it speed up out of it (DERIVED). No such tank
+  ships; the first one has to settle it.
 - **No pull against the foot**: propulsion and gear choice wait until the pedal is up, since the
   Driver's ledger would read the brake's force as the gear's own shortfall. Engine drag still flows
   through the closed clutch.

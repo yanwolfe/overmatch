@@ -2867,7 +2867,8 @@ fn construction_refuses_an_unresolved_idle_catch() {
 /// Fixture: mean/side-clutch constructions, both ladders, subdynamic/static/overload loads,
 /// forward/released/opposing requests, steering, entry windows and motion signs. Players rely on
 /// fixed intent never selecting alternating active couplings or releasing a passive latch: the
-/// orders change at most once in a phase, twice for a release, which brakes and then parks.
+/// orders change at most once in a phase, twice for a release, which brakes and then parks, and
+/// for an opposed turn, which straightens and then parks.
 /// Gear selection is isolated by an absent ledger; a chosen gear and its crank still integrate.
 #[test]
 fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
@@ -2918,12 +2919,16 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             * window_share
                                             * driver_actuation().neutral_speed_m_s.value;
                                         let mut speeds = [mean * 1.1, mean * 0.9];
-                                        let allowed =
-                                            1 + usize::from(command == 0.0 && steer == 0.0);
+                                        let opposed_turn = command * dir < 0.0 && steer != 0.0;
+                                        let release = command == 0.0 && steer == 0.0;
+                                        let allowed = 1 + usize::from(opposed_turn || release);
                                         let mut st = TransmissionState {
                                             reverse,
                                             launch,
                                             mean_hold: latched && held_mean,
+                                            // Fixture: the foot already down. While it builds, a
+                                            // load can outrun it and bring the turn back.
+                                            brake_pedal: if opposed_turn { 1.0 } else { 0.0 },
                                             ..fresh(&tp)
                                         };
                                         let mut previous = None;
@@ -2989,6 +2994,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                                 preview.park,
                                                 orders.mean_hold,
                                                 orders.hold_back,
+                                                orders.input.steer != 0.0,
                                             );
                                             let next_phase = (preview.reverse, orders.shifting);
                                             if phase != Some(next_phase) {
