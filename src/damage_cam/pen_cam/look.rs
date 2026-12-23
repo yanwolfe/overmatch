@@ -428,7 +428,7 @@ impl MaterialExtension for BeltLook {
         layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         _key: MaterialExtensionKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        crate::track::belt_draw::bind_link_attribute(descriptor, layout)
+        crate::track::belt_draw::bind_record_attribute(descriptor, layout)
     }
 }
 

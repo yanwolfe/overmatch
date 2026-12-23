@@ -135,6 +135,14 @@ pub(crate) fn break_params(visual: &str) -> [Vec4; 3] {
     }
 }
 
+/// The mortar `visual`'s units are laid in; `None` for matter laid in none.
+pub(super) fn mortar_linear(visual: &str) -> Option<[f32; 3]> {
+    match RELIEFS.get(visual)? {
+        Relief::Rough { units, .. } => units.as_ref().map(|units| units.mortar_linear.0),
+        Relief::Torn { .. } => None,
+    }
+}
+
 /// Per element, how its view draws a break ([`Field`]): `None` for an element that never breaks or
 /// whose visual draws bare.
 #[derive(Debug, Clone, PartialEq)]

@@ -86,7 +86,7 @@ impl ImpactAssets {
 }
 
 impl ImpactAssets {
-    fn powder_lut(&self, feedback: SurfaceFeedback) -> Handle<Image> {
+    pub(super) fn powder_lut(&self, feedback: SurfaceFeedback) -> Handle<Image> {
         self.powder_luts
             .get(&feedback.powder)
             .expect("all hard-substance powder palettes are preloaded")
@@ -94,7 +94,7 @@ impl ImpactAssets {
     }
 
     /// Alpha-blended powder through its resolved palette; atlas frame lanes are set at spawn.
-    fn dust_material(&self, palette: Handle<Image>) -> BillboardLook {
+    pub(super) fn dust_material(&self, palette: Handle<Image>) -> BillboardLook {
         BillboardLook {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),

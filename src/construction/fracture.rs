@@ -1158,14 +1158,15 @@ impl Block {
     /// of the face it enters through; `None` when it misses or the shape lies behind. A ray
     /// starting inside enters at 0 through no face, and reads as meeting one square on (`-dir`).
     pub fn entry_face(&self, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
-        self.cut(origin, dir).map(|(near, _, face)| (near, face))
+        self.cut(origin, dir, 0.0)
+            .map(|(near, _, face)| (near, face))
     }
 
     /// The stretch of the ray from `origin` along unit `dir` inside this shape, `(enter, leave)`
     /// distances, `None` when it misses or the shape lies behind. A ray starting inside enters at
     /// 0.
     pub fn span(&self, origin: Vec3, dir: Vec3) -> Option<(f32, f32)> {
-        self.cut(origin, dir).map(|(near, far, _)| (near, far))
+        self.cut(origin, dir, 0.0).map(|(near, far, _)| (near, far))
     }
 
     /// How far a point on this shape's boundary travels along unit `dir` before it leaves, through
@@ -1181,13 +1182,13 @@ impl Block {
             .expect("a bounded hull has a plane facing every direction")
     }
 
-    /// [`Self::span`], with the outward normal of the plane the ray enters through (`-dir` when it
-    /// starts inside).
-    fn cut(&self, origin: Vec3, dir: Vec3) -> Option<(f32, f32, Vec3)> {
+    /// [`Self::span`] with every plane moved out by `out`, and the outward normal of the plane the
+    /// ray enters through (`-dir` when it starts inside).
+    pub(crate) fn cut(&self, origin: Vec3, dir: Vec3, out: f32) -> Option<(f32, f32, Vec3)> {
         let (mut near, mut far, mut face) = (0.0_f32, f32::INFINITY, -dir);
         for &(n, o) in &self.planes {
             let rate = n.dot(dir);
-            let gap = o - n.dot(origin);
+            let gap = o + out - n.dot(origin);
             // Resolution: a unit ray this near parallel to a plane (far under f32's 1.2e-7 for
             // unit vectors) crosses it nowhere a hull reaches; dividing by it would overflow.
             if rate.abs() < 1e-9 {

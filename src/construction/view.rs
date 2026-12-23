@@ -64,7 +64,7 @@ use bevy::render::storage::ShaderBuffer;
 
 use super::ConstructionKind;
 use super::breakage::{
-    Breakage, Event, HOLES_PER_CHUNK, Hole, Layout, Piece, Record, ReplicaSet, Shape,
+    Breakage, Event, HOLES_PER_CHUNK, Hole, Layout, Piece, Record, Recorded, ReplicaSet, Shape,
 };
 use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
@@ -73,6 +73,8 @@ use crate::debris::PresentationClock;
 use crate::scatter::MapInstance;
 use crate::track::oracle::HullField;
 
+/// Small rubble: what crushed chunks break into, and its motion under what is drawn.
+pub(crate) mod crumbs;
 mod relief;
 pub(crate) use relief::{Reliefs, break_params, refuse_folds};
 
@@ -778,13 +780,14 @@ pub(crate) fn crack_material() -> StandardMaterial {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Specimens<'w, 's> {
     look: Option<Res<'w, Look>>,
+    crumbs: Option<Res<'w, crumbs::Kit>>,
     views: Query<'w, 's, &'static Mesh3d, With<View>>,
     surfaces: ResMut<'w, Assets<ConstructionMaterial>>,
 }
 
 impl Specimens<'_, '_> {
     /// Under `rig`, unculled and casting: a placed construction's mesh in the shared material and in
-    /// a [`holed`] copy, and one crack strip. [`Faces::mesh`] and [`Strips::mesh`] give a broken
+    /// a [`holed`] copy, one crack strip, and one batch of small rubble. [`Faces::mesh`] and [`Strips::mesh`] give a broken
     /// construction, a fallen piece and every crack the vertex layouts drawn here.
     pub(crate) fn spawn(
         &mut self,
@@ -826,6 +829,9 @@ impl Specimens<'_, '_> {
             MeshMaterial3d(look.cracks.clone()),
             NoFrustumCulling,
         ));
+        if let Some(crumbs) = &self.crumbs {
+            crumbs.specimen(commands, rig);
+        } // A composition that mounts no small rubble has none to warm.
     }
 }
 
@@ -865,7 +871,10 @@ struct OwnMesh {
 
 /// Present the record up to the presentation clock ([`PresentationClock`]: the interpolation cursor on a
 /// replica, the sim tick elsewhere), so a break appears when the round that made it is drawn
-/// arriving (ADR-0037), and redraw every construction whose shown shape moved.
+/// arriving (ADR-0037), and redraw every construction whose shown shape moved. Small rubble is told
+/// of each crushed chunk and of each baked joint ([`crumbs::BreakShown`]), a joint once, by the event
+/// that first cracks it: one that parts in the tick it cracks, or bounds a plug, is recorded as
+/// [`Event::Separate`] alone.
 fn present_record(
     record: Res<Record>,
     clock: Res<PresentationClock>,
@@ -880,6 +889,7 @@ fn present_record(
         ),
         Without<Piece>,
     >,
+    mut breaks: MessageWriter<crumbs::BreakShown>,
     mut commands: Commands,
 ) {
     let reset = presented.0 != record.generation;
@@ -910,12 +920,12 @@ fn present_record(
     if due == 0 {
         return;
     }
-    let mut events: std::collections::BTreeMap<u16, Vec<Event>> = Default::default();
+    let mut events: BTreeMap<u16, Vec<(Event, u32)>> = BTreeMap::new();
     for entry in &record.entries[presented.1..presented.1 + due] {
         events
             .entry(entry.construction)
             .or_default()
-            .push(entry.event);
+            .push((entry.event, entry.tick));
     }
     presented.1 += due;
     for (root, identity, breakage, shown, shown_holes) in &mut constructions {
@@ -931,8 +941,27 @@ fn present_record(
             |holes| (*holes).clone(),
         );
         holes.0.resize(shape.fate.len(), Vec::new());
-        for event in events {
+        for (event, tick) in events {
+            let opened = opened(&shape, event, &breakage.kind.layout);
             shape.apply(event, &breakage.kind.layout);
+            let mut tell = |broke| {
+                breaks.write(crumbs::BreakShown {
+                    construction: root,
+                    broke,
+                    age_ticks: clock
+                        .since(tick)
+                        .expect("an entry is due only once the clock has passed its tick"),
+                });
+            };
+            (opened.into_iter())
+                .map(crumbs::Broke::Joint)
+                .for_each(&mut tell);
+            if let Event::Crushed(c, lay) = event {
+                let pose = lay
+                    .pose()
+                    .expect("no authority writes a lay with no turn, and admission refuses one");
+                tell(crumbs::Broke::Chunk(usize::from(c), pose.to_isometry()));
+            }
             if let Event::Hole(c, hole) = event {
                 holes.0[usize::from(c)].push(hole);
             }
@@ -960,6 +989,32 @@ fn present_record(
         "a construction record names only constructions this map places: {:?}",
         events.keys().collect::<Vec<_>>()
     );
+}
+
+/// The baked joints `event` is the first to open in `shape`: its own, or every one its spent chunk
+/// still held. A joint is open once it has cracked or a chunk of it is spent.
+fn opened(shape: &Shape, event: Event, layout: &Layout) -> Vec<usize> {
+    let spent = |c: usize| shape.fate[c] == Fate::Dust;
+    let shut = |&j: &usize| {
+        let joint = &layout.joints[j];
+        let far = matches!(joint.b, Side::Chunk(b) if spent(b));
+        !(shape.cracked[j] || spent(joint.a) || far)
+    };
+    match event {
+        Event::Crack(j) | Event::Separate(j) => match layout.recorded(j) {
+            Recorded::Baked(j) => Some(j).filter(shut).into_iter().collect(),
+            Recorded::Foot(_) => Vec::new(),
+        },
+        Event::Dust(c) | Event::Crushed(c, _) => {
+            let c = usize::from(c);
+            let of = |j: &usize| {
+                let joint = &layout.joints[*j];
+                joint.a == c || joint.b == Side::Chunk(c)
+            };
+            (0..layout.joints.len()).filter(of).filter(shut).collect()
+        }
+        Event::Wear(_) | Event::Hole(..) => Vec::new(),
+    }
 }
 
 /// The stores a construction's own material is made in ([`crate::construction_surface::holed`]): absent
@@ -1431,6 +1486,7 @@ pub(crate) struct ViewSet;
 /// the fallen groups dressed and shown, then the broken constructions redrawn around them.
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PresentationClock>()
+        .add_message::<crumbs::BreakShown>()
         .add_systems(
             Update,
             publish_sim_clock
@@ -1701,6 +1757,7 @@ mod tests {
             ))
             .id();
         let mut schedule = Schedule::default();
+        world.init_resource::<Messages<crumbs::BreakShown>>();
         schedule.add_systems(present_record);
         schedule.run(&mut world);
         assert!(world.get::<ShownShape>(root).is_none());
@@ -1735,6 +1792,7 @@ mod tests {
             ..default()
         });
         let mut schedule = Schedule::default();
+        world.init_resource::<Messages<crumbs::BreakShown>>();
         schedule.add_systems(present_record);
         schedule.run(&mut world);
         world.resource_mut::<Record>().entries.clear();

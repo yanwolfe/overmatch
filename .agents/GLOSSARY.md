@@ -41,6 +41,10 @@ A tree's authored generation and appearance parameters; its placed trunk and fol
 Visual-only traces of action on an otherwise simulation-static surface, such as track marks, impact scars, scorch, dust, and shallow visual craters.
 _Avoid_: terrain deformation (surface evidence does not change ground collision or traversal)
 
+**Small rubble** (code: `Crumb`):
+The loose bricks, whole and half, that a chunk crushed by a press breaks into, drawn on each player's machine where it lay and moved there by what is drawn. No collider, nothing on the server, and no two players need see the same crumb.
+_Avoid_: piece, debris (both are server bodies)
+
 ## Aiming
 
 **Sight** (reticle):

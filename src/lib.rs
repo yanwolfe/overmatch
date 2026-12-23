@@ -793,6 +793,8 @@ impl Plugin for ClientPlugin {
             ballistics::view_plugin,
             // The broken constructions and their fallen pieces (view-only, ADR-0014).
             construction::view::plugin,
+            // The small rubble they shed (view-only, ADR-0014).
+            construction::view::crumbs::plugin,
         ));
         app.add_plugins(drive_hud::plugin);
         // The pen cam's shooter corner over the player's own hits (view-only; the store it reads
@@ -875,6 +877,8 @@ impl Plugin for NetClientPlugin {
             ballistics::view_plugin,
             // The broken constructions and their fallen pieces (view-only, ADR-0014).
             construction::view::plugin,
+            // The small rubble they shed (view-only, ADR-0014).
+            construction::view::crumbs::plugin,
             drive_hud::plugin,
             // Required by every scope/profile declarer; see `render_policy`.
             render_policy::plugin,

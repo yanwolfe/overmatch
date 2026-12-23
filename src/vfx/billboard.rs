@@ -46,8 +46,9 @@ use crate::view::PlayerView;
 pub(super) const BILLBOARD_CAP: usize = 96;
 
 /// Entries in the lane table: the shared ring's slots `0..BILLBOARD_CAP`, then the ground-mark
-/// ring's. Every ring's slot range lies inside it (asserted by [`BillboardRing::new`]).
-pub(super) const BILLBOARD_SLOTS: usize = BILLBOARD_CAP + super::impact::GROUND_MARK_CAP;
+/// ring's, then the rubble dust's. Every ring's slot range lies inside it (asserted by [`BillboardRing::new`]).
+pub(super) const BILLBOARD_SLOTS: usize =
+    BILLBOARD_CAP + super::impact::GROUND_MARK_CAP + super::rubble_dust::RUBBLE_DUST_CAP;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<BillboardRing>()
@@ -315,6 +316,12 @@ impl BillboardRing {
     fn push(&mut self, commands: &mut Commands, entity: Entity) {
         crate::push_capped_entity(commands, &mut self.live, entity, self.cap);
         self.next = (self.next + 1) % self.cap;
+    }
+
+    /// How many spawns it takes before one evicts a sprite still `alive`.
+    pub(super) fn room(&self, alive: impl Fn(Entity) -> bool) -> usize {
+        let ended = self.live.iter().take_while(|&&sprite| !alive(sprite));
+        self.cap - self.live.len() + ended.count()
     }
 
     /// The slot the next spawn takes.

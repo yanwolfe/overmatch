@@ -66,7 +66,7 @@ fn dominant_fraction(value: &f32) -> Result<(), &'static str> {
         Err("in (0.5,1] so opposite unit directions cannot cancel")
     }
 }
-fn positive(value: &f32) -> Result<(), &'static str> {
+pub(crate) fn positive(value: &f32) -> Result<(), &'static str> {
     finite(value)?;
     if *value > 0.0 {
         Ok(())
@@ -74,7 +74,7 @@ fn positive(value: &f32) -> Result<(), &'static str> {
         Err("positive")
     }
 }
-fn fraction(value: &f32) -> Result<(), &'static str> {
+pub(crate) fn fraction(value: &f32) -> Result<(), &'static str> {
     finite(value)?;
     if (0.0..=1.0).contains(value) {
         Ok(())
@@ -82,7 +82,7 @@ fn fraction(value: &f32) -> Result<(), &'static str> {
         Err("in [0,1]")
     }
 }
-fn fraction_vec3(value: &Vec3) -> Result<(), &'static str> {
+pub(crate) fn fraction_vec3(value: &Vec3) -> Result<(), &'static str> {
     value.to_array().iter().try_for_each(fraction)
 }
 fn positive_pair(value: &(f32, f32)) -> Result<(), &'static str> {
@@ -124,6 +124,7 @@ macro_rules! look_table {
         }
     };
 }
+pub(crate) use look_table;
 
 look_table! { pub(super) ImpactLook {
     debris_gravity: Vec3 => finite,
@@ -406,6 +407,18 @@ pub(crate) fn construction_dressing() -> &'static ConstructionDressing {
     &load().construction_dressing
 }
 
+look_table! { pub(super) RubbleDustLook {
+    cloud_per_matter: f32 => positive,
+    radius_m: (f32, f32) => sampled_pair,
+    birth_scale: f32 => fraction,
+    lifetime_s: (f32, f32) => sampled_pair,
+    alpha: f32 => fraction,
+    rise_mps: f32 => nonnegative,
+}}
+pub(super) fn rubble_dust() -> &'static RubbleDustLook {
+    &load().rubble_dust
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct VfxLook {
@@ -416,6 +429,7 @@ pub(super) struct VfxLook {
     diagram: DiagramLook,
     construction_cracks: ConstructionCracks,
     construction_dressing: ConstructionDressing,
+    rubble_dust: RubbleDustLook,
 }
 
 pub(super) fn load() -> &'static VfxLook {

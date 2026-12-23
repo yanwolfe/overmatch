@@ -1,0 +1,23 @@
+// View only, about the game's environment destruction (game state only): the loose bricks a crushed
+// chunk breaks into and the dust of its mortar and of a cracked joint's
+// (`src/construction/view/crumbs.rs`), drawn on each player's machine. Neither a collider nor the
+// wire reads this file. `matter` is keyed by material visual, and every substance that states
+// `bulk.units` (materials.ron: the unit and its joint) must have a row, or its crushed chunk would
+// vanish. A visual without one sheds nothing (no press crushes timber, and its break makes no dust
+// worth drawing). Colours linear.
+(
+    look: (
+        chipped: (0.12, Taste("small rubble silhouette: a corner is knocked in by up to this share of its half side: enough that no two bricks look alike, little enough that a brick reads as one")),
+        tips_rad_s: (5.0, Taste("small rubble motion: how fast a brick in the air turns to lie flat, so that one off a tilted chunk lands lying rather than snapping flat")),
+        roughness: (0.95, Taste("small rubble optics: broken masonry is matt")),
+    ),
+    matter: {
+        "brick": (
+            dust_share: (0.5, Unknown("share of the mortar of a cracked joint, or of a crushed chunk, that hangs in the air as dust, the rest lying unseen between the bricks: ASSUMED half. Settled by a sieve grading of demolition mortar")),
+            broken_share: (0.5, Unknown("share of a crushed chunk's bricks broken across their length, of which one half is drawn: ASSUMED half. Settled by counting whole bricks and bats in a demolition heap")),
+            skin_linear_rgb: ((0.428, 0.154, 0.073), Measured("brick_wall_006's shipped diffuse, level 0: the mean in linear light of its brick pixels, those over 6 px from each bed and head joint's line, sRGB (175, 109, 76). Leaving out 4 to 8 px moves no channel by more than 0.006. A whole brick shows this skin, not the core a break face does")),
+            mortar_cover: (0.5, Unknown("the most of a loose brick's skin that old mortar covers, each brick's own share drawn evenly up to it: ASSUMED half. Settled by photographs of bricks taken out of a wall in this mortar")),
+            restitution: (0.2, Unknown("speed a brick keeps along the normal of a hard landing: ASSUMED; broken masonry lands nearly dead. Settled by a drop test on masonry")),
+        ),
+    },
+)

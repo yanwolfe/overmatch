@@ -9,6 +9,14 @@
         skin_srgb: ((0.42, 0.34, 0.28), Taste("construction dressing: ASSUMED sRGB tint over a skinned part's own surface on its original exterior, so a trunk's bark reads darker and duller than its exposed wood")),
         card_srgb: ((0.24, 0.42, 0.2), Taste("construction dressing: ASSUMED sRGB tint over a branch card's surface, so a fir's needles read green")),
     ),
+    rubble_dust: (
+        cloud_per_matter: (600.0, Taste("dust over broken masonry: ASSUMED m3 of drawn cloud per m3 of matter lost to dust. The one scale between the two: a village wall's typical cracked joint (0.17 m2, 0.85 L of dust) makes a puff 0.5 m in radius (DERIVED)")),
+        radius_m: ((0.25, 0.6), Taste("dust over broken masonry: ASSUMED radii of the least puff drawn and the largest, half the sprite's side: below a belt's top run, so it hides no vehicle")),
+        birth_scale: (0.4, Taste("dust over broken masonry: ASSUMED share of its final size a puff is born at")),
+        lifetime_s: ((0.8, 1.5), Taste("dust over broken masonry: ASSUMED how long a puff hangs (s): short, so a driven heap clears behind its tank")),
+        alpha: (0.35, Taste("dust over broken masonry: ASSUMED opacity where the sheet saturates: thin, the ground and the belt show through it")),
+        rise_mps: (0.15, Taste("dust over broken masonry: ASSUMED rise (m/s): under a hand's width a second, so it stays by the ground")),
+    ),
     diagram: (
         lead_m: (1.5, Taste("damage-model diagram: ASSUMED metres of incoming line before contact")),
         run_out_m: (1.5, Taste("damage-model diagram: ASSUMED metres of outgoing line beyond the tank")),

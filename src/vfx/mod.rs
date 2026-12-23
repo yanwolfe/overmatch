@@ -11,10 +11,12 @@ mod ground;
 /// The decals that draw each vehicle's replicated hull marks.
 mod hull_marks;
 mod impact;
-mod look;
+pub(crate) mod look;
 pub(crate) use look::{ConstructionCracks, construction_cracks, construction_dressing, diagram};
 mod muzzle;
 mod prewarm;
+mod rubble_dust;
+pub(crate) use rubble_dust::RubbleDust;
 mod scatter_hit;
 mod tracer;
 mod trail;
@@ -33,6 +35,9 @@ pub(crate) fn reconstruct_world(world: &mut World) {
     if let Some(mut ring) = world.get_resource_mut::<impact::GroundMarkRing>() {
         occupants.extend(std::mem::take(&mut *ring).0.live);
     }
+    if let Some(mut ring) = world.get_resource_mut::<rubble_dust::RubbleDustRing>() {
+        occupants.extend(std::mem::take(&mut *ring).puffs.live);
+    }
     for entity in occupants {
         // A ring keeps an occupant's id past its own end-of-life despawn; that one is already gone.
         let _ = world.try_despawn(entity);
@@ -43,16 +48,18 @@ pub(crate) fn reconstruct_world(world: &mut World) {
 mod world_cycle_tests {
     use super::*;
 
-    /// Ground scars have their own eviction ring; a world change must retire that ring too,
-    /// even when the ordinary effects' occupants have already expired. The next map's players
-    /// rely on neither lifetime owner retaining a mark from the previous construction.
+    /// Ground scars and rubble dust have eviction rings of their own; a world change must retire
+    /// those too, even when the ordinary effects' occupants have already expired. The next map's
+    /// players rely on no ring retaining a mark from the previous construction.
     #[test]
     fn a_fresh_world_retires_ground_scars_and_other_billboards() {
         let mut world = World::new();
         world.init_resource::<billboard::BillboardRing>();
         world.init_resource::<impact::GroundMarkRing>();
+        world.init_resource::<rubble_dust::RubbleDustRing>();
         let live = world.spawn_empty().id();
         let scar = world.spawn_empty().id();
+        let puff = world.spawn_empty().id();
         let expired = world.spawn_empty().id();
         world.despawn(expired);
         world
@@ -64,10 +71,18 @@ mod world_cycle_tests {
             .0
             .live
             .push_back(scar);
+        world
+            .resource_mut::<rubble_dust::RubbleDustRing>()
+            .puffs
+            .live
+            .push_back(puff);
         reconstruct_world(&mut world);
-        assert!(world.get_entity(live).is_err() && world.get_entity(scar).is_err());
+        for retired in [live, scar, puff] {
+            assert!(world.get_entity(retired).is_err());
+        }
         assert!(world.resource::<billboard::BillboardRing>().live.is_empty());
         assert!(world.resource::<impact::GroundMarkRing>().0.live.is_empty());
+        assert!((world.resource::<rubble_dust::RubbleDustRing>().puffs.live).is_empty());
     }
 }
 
@@ -89,6 +104,7 @@ pub fn plugin(app: &mut App) {
         // The scatter-crossing read: rides `impact`'s terrain effects, so it mounts after it.
         scatter_hit::plugin,
         hull_marks::plugin,
+        rubble_dust::plugin,
     ));
     // The prewarm rig wants the OTHER modules' preloaded assets (it warms the exact mesh/material
     // combinations they will draw), so its spawn orders after their Startup setups, the map's placed
@@ -101,6 +117,7 @@ pub fn plugin(app: &mut App) {
             .after(impact::setup_impact_assets)
             .after(ember::setup_ember_assets)
             .after(crate::world::spawn_environment)
+            .after(crate::construction::view::crumbs::setup)
             .after(hull_marks::build_materials),
     );
     app.add_systems(

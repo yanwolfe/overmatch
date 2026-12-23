@@ -5,7 +5,7 @@
 //!
 //! A belt's mesh is its rung's shoe repeated once per material link ([`repeated_shoe`]): the
 //! authored geometry untouched, every vertex tagged with the link it belongs to
-//! ([`ATTRIBUTE_BELT_LINK`]). The vertex shader (`shaders/track_belt_mesh.wesl`, placing through
+//! ([`ATTRIBUTE_RECORD`]). The vertex shader (`shaders/track_belt_mesh.wesl`, placing through
 //! `shaders/track_belt.wesl`) reads that link's span from the belt's block of the shared table and
 //! places the vertex rigidly, as [`BeltFrames::pose`] places the shoe on the CPU: the template
 //! correction, the swing about the belt's lateral axis onto the chord, the anchor. A shoe is never
@@ -100,13 +100,14 @@ use super::link_view::{BeltFrames, LinkTemplate};
 use super::side::{PerSide, Side};
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
 
-/// The material link a belt-mesh vertex belongs to: its record in the belt's table.
-pub(crate) const ATTRIBUTE_BELT_LINK: MeshVertexAttribute =
-    MeshVertexAttribute::new("BeltLink", 0x0B31_7172, VertexFormat::Uint32);
+/// The record that places a vertex, in the table its material binds: a belt's material link, or a
+/// crumb of small rubble (`construction::view::crumbs`).
+pub(crate) const ATTRIBUTE_RECORD: MeshVertexAttribute =
+    MeshVertexAttribute::new("Record", 0x0B31_7172, VertexFormat::Uint32);
 
-/// The vertex shader location [`ATTRIBUTE_BELT_LINK`] is bound at. Above every location bevy's
+/// The vertex shader location [`ATTRIBUTE_RECORD`] is bound at. Above every location bevy's
 /// forward (0–7) and prepass (0–7) layouts use, and inside wgpu's default 16 vertex attributes.
-pub(crate) const LINK_LOCATION: u32 = 15;
+pub(crate) const RECORD_LOCATION: u32 = 15;
 
 /// The belt's vertex shader, for the main pass and the prepass alike (`PREPASS_PIPELINE` selects).
 const MESH_SHADER: &str = "shaders/track_belt_mesh.wesl";
@@ -161,28 +162,29 @@ impl MaterialExtension for BeltShoes {
         layout: &MeshVertexBufferLayoutRef,
         _key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        bind_link_attribute(descriptor, layout)
+        bind_record_attribute(descriptor, layout)
     }
 }
 
 /// The belt's material: the shoe's own look, placed by [`BeltShoes`].
 pub(crate) type BeltMaterial = ExtendedMaterial<StandardMaterial, BeltShoes>;
 
-/// Add [`ATTRIBUTE_BELT_LINK`] at [`LINK_LOCATION`] to a pipeline's vertex buffer: every material
-/// that draws a belt mesh calls this from its `specialize`, after the base layout is built.
-pub(crate) fn bind_link_attribute(
+/// Add [`ATTRIBUTE_RECORD`] at [`RECORD_LOCATION`] to a pipeline's vertex buffer: every material
+/// that places its vertices by record calls this from its `specialize`, after the base layout is
+/// built.
+pub(crate) fn bind_record_attribute(
     descriptor: &mut RenderPipelineDescriptor,
     layout: &MeshVertexBufferLayoutRef,
 ) -> Result<(), SpecializedMeshPipelineError> {
-    let link = layout
+    let record = layout
         .0
-        .get_layout(&[ATTRIBUTE_BELT_LINK.at_shader_location(LINK_LOCATION)])?;
+        .get_layout(&[ATTRIBUTE_RECORD.at_shader_location(RECORD_LOCATION)])?;
     let buffer = descriptor
         .vertex
         .buffers
         .first_mut()
-        .expect("the base mesh pipeline supplies the certified shoe's vertex buffer");
-    buffer.attributes.extend(link.attributes);
+        .expect("the base mesh pipeline supplies the mesh's one vertex buffer");
+    buffer.attributes.extend(record.attributes);
     Ok(())
 }
 
@@ -598,7 +600,7 @@ fn canonical_reach(shoe: &Mesh, origin: Vec3) -> Result<f32, String> {
     Ok(reach)
 }
 
-/// `shoe` repeated `count` times, copy `k` tagged as link `k` in [`ATTRIBUTE_BELT_LINK`]: every
+/// `shoe` repeated `count` times, copy `k` tagged as link `k` in [`ATTRIBUTE_RECORD`]: every
 /// attribute and index of the source, copy after copy, nothing transformed. Render-world only: no
 /// CPU reader needs the stack, and it is the shoe's size times the link count.
 fn repeated_shoe(shoe: &Mesh, count: usize) -> Result<Mesh, String> {
@@ -633,7 +635,7 @@ fn repeated_shoe(shoe: &Mesh, count: usize) -> Result<Mesh, String> {
     let links: Vec<u32> = (0..count as u32)
         .flat_map(|link| std::iter::repeat_n(link, vertices))
         .collect();
-    mesh.insert_attribute(ATTRIBUTE_BELT_LINK, links);
+    mesh.insert_attribute(ATTRIBUTE_RECORD, links);
     let corners: Vec<u32> = match shoe.indices() {
         Some(Indices::U16(indices)) => indices.iter().map(|&i| u32::from(i)).collect(),
         Some(Indices::U32(indices)) => indices.clone(),
@@ -1220,7 +1222,7 @@ mod tests {
         let belt = repeated_shoe(&shoe, COUNT).expect("a triangle list repeats");
         let vertices = shoe.count_vertices();
         assert_eq!(belt.count_vertices(), vertices * COUNT);
-        let Some(VertexAttributeValues::Uint32(links)) = belt.attribute(ATTRIBUTE_BELT_LINK) else {
+        let Some(VertexAttributeValues::Uint32(links)) = belt.attribute(ATTRIBUTE_RECORD) else {
             panic!("the link tag is a u32 per vertex");
         };
         let (
