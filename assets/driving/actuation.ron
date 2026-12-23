@@ -3,4 +3,5 @@
     dead: (0.05, Taste("Driver axis perception: requested motion and steering dead band")),
     park_engage_speed: (0.05, Taste("Driver perception of hull rest for sensing; never a friction or coupling selector, m/s")),
     neutral_speed_m_s: (0.5, Taste("turn feel: maximum along-gear speed for admitting a passive pivot hold, m/s")),
+    brake_apply_s: (1.0, Unknown("Time a Driver's foot takes from an untouched service brake to full braking, linkage and linings included, s. No timed application was found. 1 s is inferred from one tank: an even build-up to the rated-slope strength stops it from 33 km/h in 11.8 m (DERIVED, no rolling or engine drag) against the 12 m of Tigerfibel D 656/27 p. 34; that strength is derived too, so the distance proves neither. Settled by a timed brake application, or by a measured brake torque beside that distance")),
 )

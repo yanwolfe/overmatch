@@ -96,6 +96,10 @@ pub(crate) fn dead() -> f32 {
 pub(crate) fn park_engage_speed() -> f32 {
     driver_actuation().park_engage_speed.value
 }
+/// Time the Driver's foot takes from an untouched brake pedal to its full travel (s).
+pub(crate) fn brake_apply_s() -> f32 {
+    driver_actuation().brake_apply_s.value
+}
 
 /// Shared Driver actuation parameters, admitted before play. Labels live with their data.
 #[derive(serde::Deserialize)]
@@ -105,6 +109,7 @@ struct DriverActuation {
     dead: crate::provenance::Labelled<f32>,
     park_engage_speed: crate::provenance::Labelled<f32>,
     neutral_speed_m_s: crate::provenance::Labelled<f32>,
+    brake_apply_s: crate::provenance::Labelled<f32>,
 }
 
 fn driver_actuation() -> &'static DriverActuation {
@@ -141,6 +146,15 @@ fn driver_actuation() -> &'static DriverActuation {
                     crate::provenance::Provenance::Taste(_)
                 ),
             "{PATH}: reversal_hold_s must be positive, fit the fixed-tick countdown and be labelled Taste; author the stop-to-reverse pause"
+        );
+        assert!(
+            data.brake_apply_s.value.is_finite()
+                && data.brake_apply_s.value > 0.0
+                && matches!(
+                    data.brake_apply_s.label,
+                    crate::provenance::Provenance::Unknown(_)
+                ),
+            "{PATH}: brake_apply_s must be finite, positive and labelled Unknown; author the time a Driver's foot takes to full braking and what would settle it"
         );
         data
     });
@@ -205,7 +219,7 @@ pub struct TransmissionParams {
     /// Mean-stop force rating (N); None means this construction has no mean stop.
     pub mean_hold_capacity_n: Option<f32>,
     /// Static/dynamic multiplier for a latched, at-rest stop. Sliding uses that stop's own
-    /// force rating; service braking uses the side stops' dynamic rating.
+    /// force rating; the service pedal scales the side stops' dynamic rating.
     pub brake_static_factor: f32,
     /// Zero-throttle engine drag (compression braking): the MID-BAND anchor of the rising
     /// motoring-torque curve, as a fraction of peak torque. [`engine_drag`] equals
@@ -894,12 +908,14 @@ pub struct TransmissionState {
     pub steer_step: u8,
     /// Which ladder is engaged (reverse uses the R ladder).
     pub reverse: bool,
-    /// Park lever: set at rest and while braking released motion against the gear outside a
-    /// neutral pivot, by a released sub-idle stop along it, or by a cut that brings the hull to
-    /// rest or back. It holds both ways during reversal pause/cut, through such a cut and without
-    /// intent; launch carries only the rollback shortfall.
+    /// Park lever: set at rest, against released motion back over the gear outside a neutral
+    /// pivot, or by a cut that brings the hull to rest or back. It holds both ways during reversal
+    /// pause/cut, through such a cut and without intent; launch carries only the rollback shortfall.
     /// A breached lever retains its dynamic brake capacity.
     pub park: bool,
+    /// Travel of the Driver's service brake pedal in [0, 1]: the share of the side stops' sliding
+    /// capacity that slows the hull. The foot moves it at a finite rate (`foot`).
+    pub brake_pedal: f32,
     /// Engine crank speed ω_e (rad/s). Initialized explicitly from
     /// vehicle data by [`Self::from_spec`]; the regenerative tick path has no in-band sentinel.
     pub omega_e: f32,
@@ -926,13 +942,14 @@ pub(crate) enum TransmissionProjectionValue {
 /// Adding state fails this destructure until the field is classified exactly once here.
 pub(crate) fn transmission_state_projection(
     state: &TransmissionState,
-) -> [TransmissionProjectionValue; 10] {
+) -> [TransmissionProjectionValue; 11] {
     let TransmissionState {
         gear,
         shift_ticks,
         steer_step,
         reverse,
         park,
+        brake_pedal,
         omega_e,
         clutch,
         reversal_hold_ticks,
@@ -946,6 +963,7 @@ pub(crate) fn transmission_state_projection(
         U8(steer_step),
         Bool(reverse),
         Bool(park),
+        F32(brake_pedal),
         F32(omega_e),
         U8(match clutch {
             ClutchState::Out => 0,
@@ -982,6 +1000,7 @@ impl TransmissionState {
             steer_step: 0,
             reverse: false,
             park: true,
+            brake_pedal: 0.0,
             omega_e,
             clutch: ClutchState::Out,
             reversal_hold_ticks: 0,
@@ -1354,8 +1373,7 @@ pub(super) fn candidate_pull(
         command,
         dir: 1.0,
         propulsive: command,
-        service: false,
-        one_way: false,
+        hold_back: false,
         ceiling: false,
         shifting: false,
         mean_hold: false,
@@ -1574,25 +1592,30 @@ fn passive_rows(
         }) {
             let inner = tp.couplings.iter().any(|c| matches!(c, Coupling::Clutch(output)
                 if *output != Output::Mean && output.weights()[side] != 0.0 && output.inner(inp.steer)));
-            if st.park || controls.service || controls.one_way || inner {
-                let bounds = |capacity| {
-                    if controls.one_way && !controls.service && !inner {
-                        if controls.command > 0.0 {
-                            Bounds {
-                                lower: 0.0,
-                                upper: capacity,
-                            }
-                        } else {
-                            Bounds {
-                                lower: -capacity,
-                                upper: 0.0,
-                            }
+            let pedal = f64::from(st.brake_pedal) * capacity;
+            if st.park || controls.hold_back || inner || pedal > 0.0 {
+                // The foot slows motion along the gear; a lever refuses motion back against it.
+                let whole = st.park || inner;
+                let bounds = |held: f64| {
+                    let slows = if whole { held } else { pedal };
+                    let holds = if whole || controls.hold_back {
+                        held
+                    } else {
+                        pedal
+                    };
+                    if controls.dir > 0.0 {
+                        Bounds {
+                            lower: -slows,
+                            upper: holds,
                         }
                     } else {
-                        symmetric(capacity)
+                        Bounds {
+                            lower: -holds,
+                            upper: slows,
+                        }
                     }
                 };
-                let lever = st.park || (!controls.service && !inner);
+                let lever = st.park || (controls.hold_back && !inner);
                 rows.push(Row {
                     jacobian: super::block::Inline::from_slice(&coupling.jacobian(0.0, 0.0)),
                     target: 0.0,
@@ -1767,12 +1790,9 @@ fn prepare_rows(
     let first_stop = rows.len();
     rows.extend(passive_rows(tp, st, controls, capacity, dt));
     let stops = first_stop..rows.len();
-    if controls.ceiling
-        && !controls.clutch_open
-        && !controls.mean_hold
-        && !st.park
-        && !controls.service
-    {
+    // The ceiling brakes with the capacity the pedal leaves: one device, used once.
+    let spare = capacity * (1.0 - f64::from(st.brake_pedal));
+    if controls.ceiling && !controls.clutch_open && !controls.mean_hold && !st.park && spare > 0.0 {
         for output in tp.couplings.iter().filter_map(|c| match c {
             Coupling::Clutch(output) if !output.inner(inp.steer) => Some(*output),
             _ => None, // Only a connected drive output has a crank-speed ceiling to protect.
@@ -1782,7 +1802,7 @@ fn prepare_rows(
                 jacobian: smallvec::smallvec![0.0, dir * weights[0], dir * weights[1]],
                 target: f64::from(tp.engine.crank_limit_rpm * RPM_TO_RAD) / k,
                 bounds: Bounds {
-                    lower: -capacity / weights[0].max(weights[1]),
+                    lower: -spare / weights[0].max(weights[1]),
                     upper: 0.0,
                 },
                 dynamic: None,
@@ -1955,14 +1975,26 @@ fn swap_ladder_direction(
     }
 }
 
+/// One tick of the Driver's foot on the service brake: toward the travel `asked` for and never
+/// past it, pressing over [`brake_apply_s`] and lifting at the pedals' shared rate.
+fn foot(pedal: f32, asked: f32) -> f32 {
+    let rate = if asked > pedal {
+        1.0 / brake_apply_s()
+    } else {
+        super::drive::drive_feel().rise_per_second.0
+    };
+    super::drive::approach(pedal, asked, rate * crate::sim_tick::SIM_STEP.dt())
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Controls {
     input: TransmissionInput,
     command: f32,
     dir: f32,
     propulsive: f32,
-    service: bool,
-    one_way: bool,
+    /// The side stops refuse motion back against the gear at whole capacity, whatever the pedal:
+    /// a launch never rolls back, and a light stop up a slope ends held.
+    hold_back: bool,
     ceiling: bool,
     shifting: bool,
     mean_hold: bool,
@@ -2028,16 +2060,8 @@ fn driver(
             }
             // Steering intent releases the side stops; a constructed hold takes their mean.
             st.park = false;
-        } else if !st.mean_hold {
-            let speed = input.speeds[0].abs().max(input.speeds[1].abs());
-            let stop_speed =
-                tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(st.reverse, 1);
-            if input.speeds == [0.0; 2]
-                || mean * dir < 0.0
-                || (input.steer.abs() < dead() && speed < stop_speed)
-            {
-                st.park = true;
-            }
+        } else if !st.mean_hold && (input.speeds == [0.0; 2] || mean * dir < 0.0) {
+            st.park = true;
         }
     }
     if work {
@@ -2045,10 +2069,29 @@ fn driver(
     }
     let opposing = requests_other_ladder(command, st.reverse);
     let dir = if st.reverse { -1.0 } else { 1.0 };
-    let service = brake || opposing;
-    // A pending mean-stop handover serves no propulsion against its own stop. The exact-rest
-    // transfer above admits the replacement lever's static capacity before the pedal can drive.
-    let propulsive = if brake || opposing || st.mean_hold {
+    // Released below first gear's idle speed, the Driver brakes to rest: a lever holds, a foot
+    // stops, so park waits for that rest.
+    let settling = staffed
+        && !requested
+        && !steer_only
+        && !st.park
+        && !st.mean_hold
+        && input.speeds[0].abs().max(input.speeds[1].abs())
+            < tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(st.reverse, 1);
+    // A lever pulled against the motion asks for its own share of travel.
+    let asked = if brake || settling {
+        1.0
+    } else if opposing {
+        command.abs().min(1.0)
+    } else {
+        0.0
+    };
+    st.brake_pedal = foot(st.brake_pedal, asked);
+    let braking = st.brake_pedal > 0.0;
+    // No pull works against the Driver's own foot, whose force the gear choice would read as load.
+    // A pending mean-stop handover serves none against its own stop: the exact-rest transfer
+    // above admits the replacement lever's static capacity before the pedal can drive.
+    let propulsive = if braking || st.mean_hold {
         0.0
     } else {
         (input.throttle * dir).clamp(0.0, 1.0)
@@ -2061,7 +2104,7 @@ fn driver(
             fp,
             &input,
             // A backward crank cannot combust; a paid cut cannot buy that unavailable source.
-            if service || st.omega_e < 0.0 {
+            if braking || st.omega_e < 0.0 {
                 0.0
             } else {
                 command.abs().min(1.0)
@@ -2077,8 +2120,7 @@ fn driver(
         command,
         dir,
         propulsive,
-        service,
-        one_way: !brake && requested && !opposing && !shifting,
+        hold_back: asked > 0.0 || (requested && !shifting),
         ceiling: staffed,
         shifting,
         mean_hold: st.mean_hold,

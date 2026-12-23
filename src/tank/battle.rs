@@ -168,10 +168,10 @@ const STEER_FULL_DEG: f32 = 20.0;
 const LOOKAHEAD_M: f32 = 10.0;
 /// Taste: scripted shuttle cadence, seconds before an unfinished leg reverses anyway.
 const LEG_TIMEOUT_S: f32 = 25.0;
-/// DERIVED stopping advance (m, signed along the lane): full-brake stopping distance plus
-/// travel during the command slew. The estimate holds speed during that transition; it is a
-/// controller lookahead, and the evidence still checks actual lane overruns.
-fn stopping_advance(speed: f32, deceleration: f32, fixed_dt: f32) -> f32 {
+/// DERIVED stopping advance (m, signed along the lane): full-brake stopping distance plus half the
+/// foot's build-up at the entry speed, since an even build withholds half its time's impulse. A
+/// controller lookahead: the evidence still checks actual lane overruns.
+fn stopping_advance(speed: f32, deceleration: f32) -> f32 {
     if speed == 0.0 {
         return 0.0;
     }
@@ -179,10 +179,8 @@ fn stopping_advance(speed: f32, deceleration: f32, fixed_dt: f32) -> f32 {
         // These brakes cannot arrest the downslope load: reverse intent immediately.
         return f32::INFINITY.copysign(speed);
     }
-    // DERIVED: one neutral snap tick, then one full stroke in the opposite direction.
-    // The script authors raw commands, so the player's tap window is not part of this path.
-    let reversal_secs = fixed_dt + 1.0 / crate::track::drive::drive_feel().rise_per_second.0;
-    speed * speed.abs() / (2.0 * deceleration) + speed * reversal_secs
+    speed * speed.abs() / (2.0 * deceleration)
+        + speed * crate::track::transmission::brake_apply_s() / 2.0
 }
 
 // ---- The evidence ----
@@ -552,7 +550,7 @@ struct Runs {
 /// leg's throttle and steer, the held shot's aim and range, the main-gun edge when a shot comes
 /// due and the machine-gun level through a burst.
 fn drive(
-    (time, fixed_time): (Res<Time<Virtual>>, Res<Time<Fixed>>),
+    time: Res<Time<Virtual>>,
     plan: Option<Res<Plan>>,
     grid: Option<Res<HeightGrid>>,
     geometry: Res<crate::track::rig_geom::RigGeom>,
@@ -663,7 +661,6 @@ fn drive(
                     .dot(Vec3::new(lane_axis.x, 0.0, lane_axis.y))
                     * speed.signum(),
             ),
-            fixed_time.timestep().as_secs_f32(),
         );
         let timed_out = t - run.leg_since > LEG_TIMEOUT_S;
         let next = match run.leg {
@@ -1156,19 +1153,18 @@ mod ownership_tests {
     /// and request reversal immediately on a grade with no finite stopping distance.
     #[test]
     fn stopping_lookahead_uses_current_speed_and_braking_capability() {
-        let fixed_dt = crate::sim_tick::SIM_STEP.dt(); // Fixture simulation tick.
-        let weak = stopping_advance(4.0, 1.0, fixed_dt);
-        let strong = stopping_advance(4.0, 2.0, fixed_dt);
+        let weak = stopping_advance(4.0, 1.0);
+        let strong = stopping_advance(4.0, 2.0);
         assert!(strong < weak);
-        assert_eq!(stopping_advance(-4.0, 1.0, fixed_dt), -weak);
-        assert_eq!(stopping_advance(0.0, 0.0, fixed_dt), 0.0);
-        assert_eq!(stopping_advance(1.0, -0.1, fixed_dt), f32::INFINITY);
+        assert_eq!(stopping_advance(-4.0, 1.0), -weak);
+        assert_eq!(stopping_advance(0.0, 0.0), 0.0);
+        assert_eq!(stopping_advance(1.0, -0.1), f32::INFINITY);
     }
 
     /// The scripted driver prices live capacity and delivered rolling when choosing reversal.
     /// Dropping either input or reversing the rolling projection fails this caller witness.
     /// FIXTURE: one slab-lane pose between two capacities' stopping points. Approach speed
-    /// fits the lane at any declared brake strength and command slew.
+    /// fits the lane at any declared brake strength and build-up.
     #[cfg(feature = "bitprobe")]
     #[test]
     fn scripted_reversal_reads_live_contact_capacity() {
@@ -1176,10 +1172,7 @@ mod ownership_tests {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
         app.add_plugins((crate::bake::plugin, crate::track::sim::sim_plugin))
-            .init_resource::<Time<Virtual>>()
-            .insert_resource(Time::<Fixed>::from_duration(
-                crate::sim_tick::SIM_STEP.timestep,
-            ));
+            .init_resource::<Time<Virtual>>();
         app.world_mut().run_schedule(Startup);
         app.world_mut().run_schedule(PreUpdate);
         let plan = Plan::new(SEED);
@@ -1188,22 +1181,12 @@ mod ownership_tests {
         let mass = gear.landing_mass();
         let available = 2.0 * gear.trans().brake_capacity_n;
         let capacities = [available * 0.1, available * 0.4]; // FIXTURE brake-limited shares.
-        let dt = app
-            .world()
-            .resource::<Time<Fixed>>()
-            .timestep()
-            .as_secs_f32();
-        let transition = dt + 1.0 / crate::track::drive::drive_feel().rise_per_second.0;
-        // FIXTURE: stopping and command-transition travel each fit a quarter lane.
+        // FIXTURE: stopping and build-up travel each fit a quarter lane.
         let speed = 1.0_f32
             .min((capacities[0] * lane.length() / (2.0 * mass)).sqrt())
-            .min(lane.length() / (4.0 * transition));
+            .min(lane.length() / (2.0 * crate::track::transmission::brake_apply_s()));
         let stops = capacities.map(|capacity| {
-            stopping_advance(
-                speed,
-                gear.braking_deceleration(0.0, 1.0, capacity, 0.0),
-                dt,
-            )
+            stopping_advance(speed, gear.braking_deceleration(0.0, 1.0, capacity, 0.0))
         });
         let remaining = (stops[0] + stops[1]) / 2.0;
         let axis = lane.axis();

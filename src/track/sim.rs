@@ -100,12 +100,11 @@ pub struct DriveSignal {
 }
 
 /// The joint transmission's path-dependent state (gear/window/detent/direction/crank plus the
-/// clutch regime, park lever and reversal pause). Server-authoritative, advanced only
+/// clutch regime, park lever, brake pedal and reversal pause). Server-authoritative, advanced only
 /// where the body is dynamic through [`collect_surface_speeds`], and
 /// replicated as one atomic snapshot to the tank's OWNER only; every other listener reads the
 /// crank through [`EngineRpm`]. The determinism trace hashes every field of the exhaustive
-/// projection (`transmission::transmission_state_projection`) in stable order, with raw bits for
-/// the crank float.
+/// projection (`transmission::transmission_state_projection`) in stable order, floats as raw bits.
 #[derive(Component, Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct TankTransmission(pub TransmissionState);
 

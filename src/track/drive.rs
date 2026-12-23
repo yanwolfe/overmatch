@@ -97,7 +97,7 @@ pub(crate) fn drive_feel() -> &'static DriveFeel {
 }
 
 /// Move `current` toward `target` by at most `step` — never overshoots, exact at the target.
-fn approach(current: f32, target: f32, step: f32) -> f32 {
+pub(super) fn approach(current: f32, target: f32, step: f32) -> f32 {
     if current < target {
         (current + step).min(target)
     } else {

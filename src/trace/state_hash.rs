@@ -581,6 +581,7 @@ mod tests {
             steer_step: 2,
             reverse: true,
             park: true,
+            brake_pedal: 0.5,
             omega_e: 250.0,
             clutch: crate::track::transmission::ClutchState::Out,
             reversal_hold_ticks: 11,
@@ -957,18 +958,19 @@ mod tests {
         let grip = TrackGrip::default();
         let base = sample_transmission();
         let base_hash = hash_sample((p, q, lv, av), &drive, &grip, &base, &sim).trn;
-        let mut variants = [base; 10];
+        let mut variants = [base; 11];
         variants[0].0.gear = variants[0].0.gear.wrapping_add(1);
         variants[1].0.shift_ticks = variants[1].0.shift_ticks.wrapping_add(1);
         variants[2].0.steer_step = variants[2].0.steer_step.wrapping_add(1);
         variants[3].0.reverse = !variants[3].0.reverse;
         variants[4].0.park = !variants[4].0.park;
-        variants[5].0.omega_e = f32::from_bits(variants[5].0.omega_e.to_bits() ^ 1);
-        variants[6].0.clutch = crate::track::transmission::ClutchState::Slip;
-        variants[7].0.reversal_hold_ticks = variants[7].0.reversal_hold_ticks.wrapping_add(1);
+        variants[5].0.brake_pedal = f32::from_bits(variants[5].0.brake_pedal.to_bits() ^ 1);
+        variants[6].0.omega_e = f32::from_bits(variants[6].0.omega_e.to_bits() ^ 1);
+        variants[7].0.clutch = crate::track::transmission::ClutchState::Slip;
+        variants[8].0.reversal_hold_ticks = variants[8].0.reversal_hold_ticks.wrapping_add(1);
 
-        variants[8].0.mean_hold = !variants[8].0.mean_hold;
-        variants[9].0.launch = crate::track::transmission::LaunchState::TakingUp;
+        variants[9].0.mean_hold = !variants[9].0.mean_hold;
+        variants[10].0.launch = crate::track::transmission::LaunchState::TakingUp;
 
         for (index, variant) in variants.iter().enumerate() {
             let hash = hash_sample((p, q, lv, av), &drive, &grip, variant, &sim).trn;
@@ -1010,8 +1012,8 @@ mod tests {
         assert_eq!(
             base,
             CanonicalTankStateDigest {
-                simulation: 11_609_060_252_553_426_457,
-                rollback: 8_566_930_976_692_078_083,
+                simulation: 5_620_450_838_429_598_386,
+                rollback: 3_536_685_054_590_397_164,
                 position: 5_276_285_167_157_175_194,
                 rotation: 5_407_327_877_548_523_030,
                 linear_velocity: 8_825_002_124_784_658_797,
@@ -1021,7 +1023,7 @@ mod tests {
                 weapon_gate: 18_442_197_694_147_503_009,
                 recoil: 12_037_784_973_900_930_602,
                 belts: 16_317_528_332_690_472_771,
-                transmission: 16_826_025_868_273_765_622,
+                transmission: 642_610_626_414_265_683,
                 elements: 6_815_987_066_798_852_301,
                 rounds_fired: 17_086_694_953_553_481_862,
             }

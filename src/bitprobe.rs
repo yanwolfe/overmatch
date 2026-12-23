@@ -168,6 +168,7 @@ const TRANSMISSION_STATE_FIELDS: &[(&str, &str)] = &[
     ("steer_step", "u32"),
     ("reverse", "bool"),
     ("park", "bool"),
+    ("brake_pedal", "f32"),
     ("omega_e", "f32"),
     ("clutch", "u32"),
     ("reversal_hold_ticks", "u32"),

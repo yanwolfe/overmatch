@@ -129,10 +129,12 @@ fn brake_hold_stops_a_rolling_tank_and_parks_it() {
     let initial_speed = 6.0;
     let load = 5_000.0;
     let fixture = input(0.0, 0.0, [initial_speed; 2], [-load; 2]);
-    // DERIVED: per-side momentum divided by net brake impulse per tick, rounded up;
-    // one further tick lets the Driver latch park after the belt lands at rest.
-    let stop_deadline =
-        (fp.inertia * initial_speed / ((tp.brake_capacity_n - load) * DT)).ceil() as usize + 1;
+    // DERIVED: the foot's full travel, whose net impulse only brakes, then per-side momentum
+    // divided by net whole-brake impulse per tick, each rounded up; one further tick lets the
+    // Driver latch park after the belt lands at rest.
+    let stop_deadline = (brake_apply_s() / DT).ceil() as usize
+        + (fp.inertia * initial_speed / ((tp.brake_capacity_n - load) * DT)).ceil() as usize
+        + 1;
     // DERIVED: one stopping window followed by an equally long parked window.
     let trace_budget = 2 * stop_deadline;
     let run = |brake: bool| {
@@ -437,7 +439,10 @@ fn brake_capacity_breach_backdrives() {
 #[test]
 fn parking_brake_settles_creep() {
     let (fp, tp) = (lab_fp(), lab_tp());
-    let mut st = fresh(&tp);
+    let mut st = TransmissionState {
+        park: true,
+        ..fresh(&tp)
+    };
     // Fixture: input speeds in m/s and ground reactions in N.
     let rep = step(
         &fp,
@@ -445,7 +450,6 @@ fn parking_brake_settles_creep() {
         &mut st,
         &input(0.0, 0.0, [0.03, 0.03], [20_000.0, 20_000.0]),
     );
-    assert!(st.park, "zero command near standstill must latch the park");
     for v in rep.next_speeds {
         assert_eq!(
             v, 0.0,
@@ -707,7 +711,7 @@ fn derived_parameter_overflow_is_refused_at_construction() {
 
 /// The game's damage model: under a full command the clutch latches at any positive task rate
 /// (intent thresholds read the command, never the rate), and a half rate pulls away more weakly
-/// than a whole one. Full reverse while rolling brakes at full service capacity through `step`
+/// than a whole one. A pedal at full travel brakes at full service capacity through `step`
 /// whatever the rate: brakes are construction. A step that scales the service brakes, or a
 /// command threshold that turns a small rate into no drive, fails here. Fixture rates are
 /// 30/336, 0.5 and 1; the belts run free of ground reactions.
@@ -740,7 +744,7 @@ fn reduced_supply_pulls_away_and_retains_full_service_brakes() {
     );
 
     let rolling = TransmissionState {
-        park: false,
+        brake_pedal: 1.0,
         ..fresh(&tp)
     };
     let mut reverse = input(-1.0, 0.0, [10.0; 2], [0.0; 2]);
@@ -835,8 +839,10 @@ fn assert_full_service_brakes(supply: DriveSupply) {
     let fp = lab_fp();
     let mut tp = lab_tp();
     tp.clutch_capacity = 0.0; // Fixture isolation: no main-clutch torque.
-    let mut st = fresh(&tp);
-    st.park = false;
+    let mut st = TransmissionState {
+        brake_pedal: 1.0,
+        ..fresh(&tp)
+    };
     let mut inp = input(-1.0, 0.0, [10.0; 2], [0.0; 2]); // Fixture rolling state.
     inp.supply = supply;
     assert_eq!(
@@ -1954,23 +1960,153 @@ fn a_cut_on_a_grade_loses_no_ground_past_the_latch() {
     }
 }
 
-/// Releasing between solver rest and first-gear idle must stop and park. Removing the
-/// construction-derived stop clause leaves this moving entry unlatched.
+/// Released between solver rest and first-gear idle, the Driver's foot stops the hull and park
+/// latches at that rest. Without the construction-derived settling ask this entry coasts on; a
+/// lever thrown on the rolling hull is the whole brake at once.
 #[test]
 fn released_sub_idle_motion_stops_and_parks() {
-    for (fp, tp) in [(lab_fp(), lab_tp()), (grade_fixture_fp(), tiger_tp())] {
+    for (fp, tp) in class_drivetrains() {
         let idle_speed = tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.gears_fwd[0];
-        let speed = (idle_speed + park_engage_speed()) * 0.5;
-        let mut state = TransmissionState {
-            park: false,
-            ..fresh(&tp)
-        };
-        let mut speeds = [speed; 2];
-        for _ in 0..8 {
+        let mut state = fresh(&tp);
+        let mut speeds = [(idle_speed + park_engage_speed()) * 0.5; 2];
+        // DERIVED: half a full stroke's impulse exceeds every fixture's sub-idle momentum.
+        for _ in 0..(brake_apply_s() / DT).ceil() as usize + 1 {
+            let start = speeds;
             speeds = step(&fp, &tp, &mut state, &input(0.0, 0.0, speeds, [0.0; 2])).next_speeds;
-            assert!(state.park);
+            assert_eq!(state.park, start == [0.0; 2], "park latches at rest only");
         }
-        assert!(speeds.iter().all(|v| v.abs() < 1e-5));
+        assert!(state.park);
+        assert_eq!(speeds, [0.0; 2]);
+    }
+}
+
+/// The service brake's force is its pedal's share of the sliding capacity. A player's light
+/// lever relies on never getting more than its own share, and a full one on building to the
+/// whole. A yes/no brake, a foot that jumps to its ask and a release that keeps braking fail.
+#[test]
+fn service_force_follows_the_pedal_to_the_levers_share_and_back() {
+    let feel = super::super::drive::drive_feel();
+    for (fp, mut tp) in class_drivetrains() {
+        tp.clutch_capacity = 0.0; // Fixture isolation: no main-clutch torque.
+        for reverse in [false, true] {
+            let dir = if reverse { -1.0 } else { 1.0 };
+            let ladder = if reverse {
+                &tp.gears_rev
+            } else {
+                &tp.gears_fwd
+            };
+            // Fixture: belts held near the top gear's governed speed, below the crank ceiling.
+            let speeds = [0.9 * tp.governed_speed(reverse) * dir; 2];
+            for share in [feel.notch_step(), 1.0] {
+                let mut state = TransmissionState {
+                    gear: ladder.len() as u8,
+                    reverse,
+                    ..fresh(&tp)
+                };
+                let mut brake = |command: f32| {
+                    let report = step(&fp, &tp, &mut state, &input(command, 0.0, speeds, [0.0; 2]));
+                    assert!(
+                        report.next_speeds.iter().all(|v| *v * dir > 0.0),
+                        "the fixture must slide through the whole tick"
+                    );
+                    report.forces.map(|force| -force * dir)
+                };
+                let pressing = (brake_apply_s() / DT).ceil() as usize;
+                for tick in 1..=pressing {
+                    let travel = (tick as f32 * DT / brake_apply_s()).min(share);
+                    // Resolution: one f32 rounding per tick of travel, then the f32 publication.
+                    let rounding = (tick + 2) as f32 * f32::EPSILON * tp.brake_capacity_n;
+                    for force in brake(-dir * share) {
+                        assert!(
+                            (force - travel * tp.brake_capacity_n).abs() <= rounding,
+                            "tick {tick} of a {share} lever brakes {force} N at travel {travel}"
+                        );
+                    }
+                }
+                let mut previous = [share * tp.brake_capacity_n; 2];
+                for _ in 0..(share / (feel.rise_per_second.0 * DT)).ceil() as usize {
+                    let force = brake(0.0);
+                    assert!((0..2).all(|side| force[side] < previous[side]));
+                    previous = force;
+                }
+                assert_eq!(previous, [0.0; 2], "a released pedal leaves no brake on");
+            }
+        }
+    }
+}
+
+/// A braked stop up a grade becomes a hold: however light the lever that slowed the hull, the
+/// stops refuse motion back over the gear whole, so the player never rolls back between the brake
+/// and park. Bounds that scale the hold with the pedal, or open before park latches, roll back.
+#[test]
+fn any_braked_stop_up_the_rated_grade_ends_held() {
+    for (fp, tp) in class_drivetrains() {
+        for reverse in [false, true] {
+            let dir = if reverse { -1.0 } else { 1.0 };
+            // The sliding rating is the rated grade's pull per side.
+            let load = dir * tp.brake_capacity_n;
+            for share in [super::super::drive::drive_feel().notch_step(), 1.0] {
+                let mut state = TransmissionState {
+                    reverse,
+                    ..fresh(&tp)
+                };
+                let mut speeds = [dir; 2]; // Fixture: 1 m/s up the grade.
+                let mut rested = 0;
+                // DERIVED: the grade alone stops the hull within `v I / R`; two ticks more
+                // land it and latch park.
+                for _ in 0..(fp.inertia / (tp.brake_capacity_n * DT)).ceil() as usize + 2 {
+                    let inp = input(-dir * share, 0.0, speeds, [load; 2]);
+                    speeds = step(&fp, &tp, &mut state, &inp).next_speeds;
+                    assert!(
+                        speeds.iter().all(|v| *v * dir >= 0.0),
+                        "a {share} lever rolled back to {speeds:?}"
+                    );
+                    rested += usize::from(speeds == [0.0; 2]);
+                }
+                assert!(rested > 1 && state.park, "a {share} lever must end parked");
+            }
+        }
+    }
+}
+
+/// A light brake keeps the Driver's crank ceiling, and pedal and ceiling spend one device once.
+/// The engine relies on the first on a descent, the brake's rating on the second: a ceiling
+/// dropped under any service brake overspeeds here, one with its own whole budget overbrakes.
+#[test]
+fn a_light_brake_and_the_ceiling_share_one_capacity() {
+    let notch = super::super::drive::drive_feel().notch_step();
+    for (fp, mut tp) in class_drivetrains() {
+        tp.clutch_capacity = 0.0; // Fixture isolation: no main-clutch torque.
+        let gear = tp.gears_fwd.len() as u8;
+        let ceiling = tp.engine.crank_limit_rpm * RPM_TO_RAD * tp.sprocket_radius
+            / tp.gears_fwd[usize::from(gear - 1)];
+        // Fixture: descents between the notch's share and the rating, and past the rating.
+        for load in [(notch + 1.0) * 0.5, 2.0].map(|share| share * tp.brake_capacity_n) {
+            let mut state = TransmissionState {
+                gear,
+                brake_pedal: notch,
+                ..fresh(&tp)
+            };
+            let report = step(
+                &fp,
+                &tp,
+                &mut state,
+                &input(-notch, 0.0, [ceiling; 2], [-load; 2]),
+            );
+            // Resolution: f32 integration and publication at data-derived magnitudes.
+            if load < tp.brake_capacity_n {
+                assert!(report.next_speeds.iter().all(|v| *v <= ceiling + 1e-5));
+            }
+            assert!(
+                report
+                    .forces
+                    .iter()
+                    .all(|force| -force <= tp.brake_capacity_n * (1.0 + 4.0 * f32::EPSILON)),
+                "pedal and ceiling brake {:?} N against one {} N device",
+                report.forces,
+                tp.brake_capacity_n
+            );
+        }
     }
 }
 
@@ -2646,7 +2782,8 @@ fn construction_refuses_an_unresolved_idle_catch() {
 
 /// Fixture: mean/side-clutch constructions, both ladders, subdynamic/static/overload loads,
 /// forward/released/opposing requests, steering, entry windows and motion signs. Players rely on
-/// fixed intent never selecting alternating active couplings or releasing a passive latch.
+/// fixed intent never selecting alternating active couplings or releasing a passive latch: each
+/// order changes at most once in a phase, as a release ends held and then parked.
 /// Gear selection is isolated by an absent ledger; a chosen gear and its crank still integrate.
 #[test]
 fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
@@ -2704,7 +2841,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             ..fresh(&tp)
                                         };
                                         let mut previous = None;
-                                        let mut changes = 0;
+                                        let mut changes = [0; 4];
                                         let mut phase = None;
                                         let mut direction_cuts = 0;
                                         for _ in 0..crate::sim_tick::seconds(5) {
@@ -2750,7 +2887,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                                         );
                                                     } else if command * dir < 0.0 {
                                                         assert!(
-                                                            orders.service,
+                                                            preview.brake_pedal > 0.0,
                                                             "reverse regains its stopping authority"
                                                         );
                                                     }
@@ -2761,21 +2898,22 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                                     );
                                                 }
                                             }
-                                            let signature = (
+                                            let signature = [
                                                 orders.clutch_open,
                                                 preview.park,
                                                 orders.mean_hold,
-                                                orders.service,
-                                                orders.one_way,
-                                            );
+                                                preview.park || orders.hold_back,
+                                            ];
                                             let next_phase = (preview.reverse, orders.shifting);
                                             if phase != Some(next_phase) {
-                                                changes = 0;
+                                                changes = [0; 4];
                                                 previous = None;
                                                 phase = Some(next_phase);
                                             }
-                                            if previous.is_some_and(|prior| prior != signature) {
-                                                changes += 1;
+                                            for (i, change) in changes.iter_mut().enumerate() {
+                                                *change += usize::from(previous.is_some_and(
+                                                    |prior: [bool; 4]| prior[i] != signature[i],
+                                                ));
                                             }
                                             previous = Some(signature);
                                             let prior_reverse = st.reverse;
@@ -2787,8 +2925,8 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                                 "fixed intent permits one direction cut"
                                             );
                                             assert!(
-                                                changes <= 1,
-                                                "fixed intent chattered: mean_held={held_mean} reverse={reverse} load={load_share} command={command} steer={steer} entry={mean}: {changes}"
+                                                changes.iter().all(|change| *change <= 1),
+                                                "fixed intent chattered: mean_held={held_mean} reverse={reverse} load={load_share} command={command} steer={steer} entry={mean}: {changes:?}"
                                             );
                                         }
                                     }
@@ -3559,7 +3697,7 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
                 match path {
                     0 => assert!(orders.propulsive > 0.0 && !orders.mean_hold),
                     1 | 3 => {
-                        assert!(orders.service && !orders.mean_hold);
+                        assert!(st.brake_pedal > 0.0 && !orders.mean_hold);
                         assert_eq!(
                             passive_rows(
                                 &tp,
