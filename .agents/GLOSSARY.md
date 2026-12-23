@@ -272,7 +272,7 @@ The park lever's support against rollback during launch, carrying only the short
 _Avoid_: grip anchor
 
 **Engine-brake / coast-down**:
-Zero-throttle crank drag transmitted through the engaged clutch and gear, bleeding belt and hull speed toward the parking regime. Service braking comes from opposite-throttle intent and is a separate, capacity-limited stop force.
+Zero-throttle crank drag transmitted through the engaged clutch and gear, bleeding belt and hull speed toward the parking regime. Service braking is a separate, capacity-limited stop force, the share its brake pedal has travelled; opposite-throttle intent presses that pedal.
 
 ## Netcode
 

@@ -155,7 +155,7 @@ path-dependent transmission state inventoried below.
 
 ### Authoritative transmission-state inventory
 
-The current `TransmissionState` has **10 fields DERIVED by exhaustive struct inventory**, all
+The current `TransmissionState` has **11 fields DERIVED by exhaustive struct inventory**, all
 `REPLICATE-EXACT`; `DERIVE` and `LOCAL-VIEW` each contain **0 fields DERIVED**. `TankTransmission`
 replicates as one atomic server-authoritative component. Clients render the server stream and do
 not simulate it (ADR-0037). The exhaustive projection owns the hash and trace order.
@@ -165,6 +165,7 @@ not simulate it (ADR-0037). The exhaustive projection owns the hash and trace or
 - `steer_step`: the retained straight/wide/tight detent.
 - `reverse`: the engaged direction ladder.
 - `park`: the persistent parking lever.
+- `brake_pedal`: the service brake pedal's travel, 0 at spawn.
 - `omega_e`: crank speed, with raw float bits; constructed at idle from data at spawn.
 - `clutch`: `Out`, `Slip` or `In`, the solved row outcome.
 - `mean_hold`: the passive mean-stop latch retained through side-stop handover.
@@ -197,9 +198,10 @@ B_i=\operatorname{clamp}\!\left(R_i-Q_i-\frac{v_iI}{\Delta t},\;-h B_{\max},\;+h
 \]
 
 `Q_i` is this side's assembled sprocket force, including the other rows' delivered impulses over
-the step. `I` includes the sampled ground's affine slope times the step. `h` is full engagement
-when the Driver orders a stop; a launch lever restricts the impulse to its rollback-opposing
-half. `B_max` has static and dynamic limits — see the split below.
+the step. `I` includes the sampled ground's affine slope times the step. `h` differs by direction:
+against motion along the gear it is the service pedal's travel, against motion back over it the
+whole; park is whole both ways ("Service brake pedal"). `B_max` has static and dynamic limits —
+see the split below.
 
 Two corrections to this section's original form, both of which the implementation has always had: the brake is priced against THIS side's `Q_i`, never against `Q_{other,i}`, and the stop-force term `v_iI/\Delta t` is present.
 
@@ -934,7 +936,7 @@ available device is used once; an inner side brake cannot also supply a second c
 Static capacity requires exact starting rest. A moving stop uses dynamic capacity, and one that
 exhausts static capacity re-solves at dynamic bounds in the same block call. A stop latch survives
 speed changes; only intent can release it. Requested motion along the ladder orders a one-way
-launch lever; Brake intent or a request against the ladder orders service braking. Reversal waits
+launch lever; Brake intent or a request against the ladder presses the service pedal. Reversal waits
 for exactly resting belts before its stopped countdown and paid direction cut.
 
 A constructed mean stop can latch on a steer-only request below the authored pivot entry speed or
@@ -945,6 +947,50 @@ exact belt rest then transfers to side park or the along-ladder one-way launch l
 handover defers propulsion. A sliding mean has no static support to preserve and transfers to side
 stops immediately. Brake, either ladder request, steer release and loss of staff use that same
 handover. A layout with a mean stop supplies the steering tie needed to complete it.
+
+### Service brake pedal
+
+One foot works the service brake for the keyboard and a script alike. It moves toward the travel
+asked for, never past it, and the side stops slow the hull with that share of their sliding capacity.
+
+- **Asked**: a command against the engaged ladder asks for its own size (one notch of three asks for
+  a third); Brake intent asks for all of it; so does a released Driver whose hull still rolls along
+  its gear below first gear's idle speed. Anything else asks for none.
+- **Rates**: the foot presses a full stroke in `brake_apply_s` (`assets/driving/actuation.ron`) and
+  lifts at the pedals' shared rate (`rise_per_second`, `assets/input/drive.ron`). A change of mind
+  moves the target and the foot turns from where it is.
+- **A foot slows, a lever holds**: while the pedal is asked for or the Driver pulls, the stops refuse
+  motion back over the gear at whole static and sliding capacity, whatever the pedal. A light stop up
+  a grade therefore ends held, at the exact rest that park and the reversal countdown read.
+- **One device, used once**: the crank ceiling brakes with the capacity the pedal leaves. A
+  clutch-and-brake turn holds its inner side whole in place of the pedal's share there, never on top
+  of it, and that side has no ceiling.
+- **Steering lasts to the landing**: a braked Driver, by either request, steers until the slower belt
+  of the turn asked for would run below first gear's idle speed. Then the steering centres, and both
+  belts land at the rest that park and a reversal wait for. The band is the fastest belt under that
+  idle speed plus the turn's belt difference at the crank speed its pedal asks for; going straight it
+  is the released Driver's sub-idle band. Geared steering keeps its turn at any pedal, both sides
+  braking alike. A clutch-and-brake tank turns by the difference between its whole inner stop and
+  the pedal's share, so at full pedal it stops straight. Open: under a light brake with steer held,
+  on a grade between that tank's two brake totals (turning and straight), it would stutter, since
+  the turn slows it into the band and centring lets it speed up out of it (DERIVED). No such tank
+  ships; the first one has to settle it.
+- **No pull against the foot**: propulsion and gear choice wait until the pedal is up, since the
+  Driver's ledger would read the brake's force as the gear's own shortfall. Engine drag still flows
+  through the closed clutch.
+
+A light brake on a grade steeper than its share slows the descent and does not stop it. A hull
+released at a creep on a descent that outruns the foot leaves the sub-idle band and coasts, as one
+released above that band does.
+
+Rejected: whole braking on any opposing command, because a tap was a full stop; park thrown on the
+still rolling sub-idle hull, because the band follows each tank's first gear and the whole brake
+there is that same sudden stop in small; a hold scaled by the pedal, because a light stop then rolls
+back before park latches; and a second authored lift time, because nothing separates it from the
+lift every pedal already has. For steering: centring it on any opposing command, because a light
+brake down a long grade then never steers; and a landing band without the turn's belt difference,
+because a tight turn never enters it: the inner belt rests on its stop, the crank drives the outer
+one on, and neither park nor the reversal comes.
 
 ### Neutral mean hold
 
@@ -974,10 +1020,11 @@ the tick belongs to the contact slice.
 
 ### Released-motion policy
 
-A staffed Driver brakes released rollback outside a steer-only pivot with side park and retains
-its sub-idle stop along the ladder. A pivot's retiring mean hold follows the static-support
-handover above, including loss of staff, so supported rest can sleep. A breached stop uses its
-dynamic rating; no rating is enlarged to guarantee an outcome.
+A staffed Driver brakes released rollback outside a steer-only pivot with side park; along the
+ladder a released sub-idle hull is braked by the service pedal and parks at rest. A pivot's
+retiring mean hold follows the static-support handover above, including loss of staff, so supported
+rest can sleep. A breached stop uses its dynamic rating; no rating is enlarged to guarantee an
+outcome.
 
 Rejected: idle-catch hill holding (it adds engine support beyond the brake rating), released
 rollback without braking (it runs away even within brake capacity), exempting all steering from
@@ -988,8 +1035,8 @@ stuck. Deriving a complete perceptible brake-state display remains open: launch 
 use Slip or In, and an unstaffed clutch can remain In with park applied.
 
 The retained `park` bit is the Driver's latch, not proof that a brake is stuck. A breach keeps its
-dynamic capacity. Released rollback and the released sub-idle stop can latch park; a motion or
-steering request releases it. `dead`, `park_engage_speed` and `neutral_speed_m_s` are tastes in
+dynamic capacity. Released rollback and exact rest can latch park; a motion or steering request
+releases it. `dead`, `park_engage_speed` and `neutral_speed_m_s` are tastes in
 `assets/driving/actuation.ron`; only the last admits a passive pivot latch. None chooses static
 friction, clutch engagement or completion of a direction swap. The rated-grade rule above owns
 side-brake and stand-in mean capacity; the gearbox-brake torque and reduction remain missing.
