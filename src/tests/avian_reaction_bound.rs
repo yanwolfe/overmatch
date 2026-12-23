@@ -457,6 +457,42 @@ fn a_body_that_can_pay_loses_the_budget_whatever_its_points() {
     }
 }
 
+/// Two moving bodies closing on each other lose the budget of the points between them, and no
+/// more, whatever those points' number. The building model relies on it for a loose chunk breaking
+/// under a press (`debris::press`): the chunk moves as its presser does, so what breaks it is the
+/// speed they close at, never the presser's own. Fixture: a 200 kg body at rest, clear of the slab
+/// and the budget's own, met by one of 20,000 kg at 4 m/s, which stands in the slab's place in the
+/// hands ([`Slab`]); the pair can lose 1,584 J of its 160,000 (DERIVED, the reduced mass's). Mutant:
+/// a budget's work read off one body's speed (its count passes what the pair loses).
+#[test]
+fn two_moving_bodies_lose_the_budget_of_the_points_between_them() {
+    let (light, heavy, approach, work) = (200.0_f32, 20_000.0_f32, 4.0, 400.0);
+    for shape in [Shape::One, Shape::Four, Shape::Sixteen] {
+        let mut app = world(Hands {
+            work: Some(work),
+            ..default()
+        });
+        let chunk = body(&mut app, shape, light, 1.0, 0.0);
+        let presser = body(&mut app, Shape::Four, heavy, 2.0 + INTO, approach);
+        app.insert_resource(Slab(presser));
+        let pair = |app: &App| energy(app, chunk, light) + energy(app, presser, heavy);
+        let had = pair(&app);
+        step(&mut app);
+        let (lost, entry) = (had - pair(&app), entry(&app, chunk));
+        assert_eq!(entry.points.len(), shape.points(), "fixture: {shape:?}");
+        let allowed = 2.0 * f64::from(rounding(&app, shape.points(), 1)) * had;
+        assert!(
+            (lost - f64::from(work)).abs() < allowed
+                && (entry.done - lost).abs() < allowed
+                && entry.reached == Some(1),
+            "{shape:?}: the pair lost {lost} J and the points counted {} J of a budget of {work} \
+             J, reached on step {:?}",
+            entry.done,
+            entry.reached
+        );
+    }
+}
+
 /// A body with less energy than a budget has left is stopped, the budget stands, and the
 /// budget's points have done what the body had. The building model relies on it for a loose
 /// piece meeting a standing block: its own energy is all it can cost the block's bonds, and it
