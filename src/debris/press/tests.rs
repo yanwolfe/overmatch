@@ -421,18 +421,19 @@ fn a_newcomer_is_held_beside_a_press_the_chunk_holds() {
     );
 }
 
-/// NOTHING A YIELDING CHUNK AND WHAT ELSE IS UNDER IT CAN HOLD SINKS: a body too heavy for the chunk
-/// comes to rest on its other support, and a light one beside it is held whole, though the heavy one
-/// goes on asking for all the chunk returns. Else a loose brick would sink through the one it lies on
-/// wherever a tank stands on both. Fixture: a beam on the slab's middle and past its ends on two fixed
-/// footings a little lower. Mutant: every point cut alike past the group's bound.
+/// A LIGHT BODY THAT COMES BESIDE A PRESS PAST WHAT THE CHUNK CARRIES IS HELD: the heavy one comes to
+/// rest on its other support and holds on to all the chunk returns, and each of the light one's points
+/// needs less than the heavy one's get. The deal is per point: a light body that needs more at one
+/// point than they get sinks until the chunk leaves (`avian_ext::reaction_bound`). Fixture: a beam on
+/// the slab's middle and past its ends on two fixed footings a little lower. Mutant: a point's need
+/// read after the clamp, so a newcomer, returned nothing yet, is dealt nothing.
 #[test]
-fn neither_a_heavy_press_with_another_support_nor_a_light_one_beside_it_sinks() {
+fn a_light_newcomer_is_held_beside_a_press_past_what_the_chunk_carries() {
     /// Fixture: how far under the slab's top the footings stand, m.
     const LOWER: f32 = 0.002;
-    /// Far over a contact's give, far under the 0.2 m the light body sinks in a second where it is
-    /// cut alike (DERIVED, a one-dimensional model of the solve).
-    const SUNK: f32 = 0.01;
+    /// Over the footings' drop and a contact's give, 2.1 mm; the mutant sinks the light body 5 mm in
+    /// its first step (DERIVED, a one-dimensional model of the solve).
+    const SUNK: f32 = 0.003;
     let mut rig = Rig::new(RigidBody::Static);
     rig.crack();
     for side in [-1.0, 1.0] {
@@ -488,14 +489,14 @@ fn a_yielding_chunk_stays_on_the_loose_bodies_it_rests_on() {
     assert!(gave > 1, "fixture: the slab gives over several steps");
 }
 
-/// A BLOW ALONE TURNS NOTHING YIELDING, THE CHUNK'S OWN OR ONE PASSED DOWN THROUGH WHAT RESTS ON IT:
-/// it is over before a section answers it as a press, and in a collapse every chunk is struck. The
-/// block's stop moves in one step what [`HEAVY`] presses in one, which turns the slab
+/// A BLOW THAT LASTS PART OF A STEP TURNS NOTHING YIELDING, THE CHUNK'S OWN OR ONE PASSED DOWN THROUGH
+/// WHAT RESTS ON IT: a lone chunk has no law for a blow yet, and its reading must not invent a press
+/// from one. The block's stop moves in one step what [`HEAVY`] presses in one, which turns the slab
 /// (`an_overloaded_chunk_gives_under_its_press_until_it_leaves`). Mutants: the step's whole impulse
 /// read in place of what the contact carries through it; a blow told by its own point's closing
 /// speed, which is zero under the block between.
 #[test]
-fn a_blow_alone_leaves_a_chunk_whole() {
+fn a_blow_shorter_than_a_step_leaves_a_chunk_whole() {
     for between in [0, 1] {
         let mut rig = Rig::new(RigidBody::Static);
         for layer in 0..between {

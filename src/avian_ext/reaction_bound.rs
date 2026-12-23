@@ -11,13 +11,14 @@
 //! (its `OVERMATCH_PATCH.md`, "Bounded contact") holds a point's accumulated impulse, which is
 //! what one substep applies (the warm start reapplies the whole of it,
 //! `SolverConfig::warm_start_coefficient` 1). So a group's bound is dealt to its points before
-//! every substep ([`deal`]), by what the last solve found each to need (the fork's `wanted`): none
-//! goes short while another is returned more than it, so a light body a group can hold is held
-//! whatever presses beside it ([`shares`]). The points' bounds always sum to the group's, whatever
-//! the split, so the group returns at most its bound over the step and Coulomb friction, which the
-//! solve clamps to the normal impulse, at most its coefficient times that. A point in several
-//! groups takes the least of them, and needs of each no more than the others let it have, so what
-//! it cannot use goes to the group's other points.
+//! every substep ([`deal`]), by what the last solve found each to need (the fork's `wanted`): no
+//! point goes short while another is returned more than it ([`shares`]). That is per point, not per
+//! body: past the bound a body that presses hard through few points, beside one that presses
+//! through many, goes short though the bound could hold it alone. The points' bounds always sum to
+//! the group's, whatever the split, so the group returns at most its bound over the step and Coulomb
+//! friction, which the solve clamps to the normal impulse, at most its coefficient times that. A
+//! point in several groups takes the least of them, and needs of each no more than the others let it
+//! have, so what it cannot use goes to the group's other points.
 //!
 //! **Work.** The work an impulse `p` does over a substep on bodies closing at a point at `c0`
 //! before the substep's forces and `c1` after its last solve is `p · ½(c0 + c1)`: the bodies'
@@ -1032,13 +1033,13 @@ mod tests {
     /// The points' bounds sum to the group's, whatever the split, so a group never returns more
     /// than its bound in a substep; and a point goes short of its need only where none gets more
     /// than it. Relied on by the game's building model: a block's points return its bonds' bound
-    /// between them, and what a block or a yielding chunk can hold beside a heavier press never
-    /// sinks into it (`debris::press`). Fixture: what four points need of a bound of 8. Mutants:
-    /// what is left handed whole to each short point (the sum passes the bound); every point cut
-    /// alike past the bound (one that needs little goes short beside one that gets more); the level
-    /// left where the first pass puts it (the sum falls short).
+    /// between them, and a body beside a heavier press is held while each of its points needs no
+    /// more than the heavier one's get (`debris::press`). Fixture: what four points need of a bound
+    /// of 8. Mutants: what is left handed whole to each short point (the sum passes the bound);
+    /// every point cut alike past the bound (one that needs little goes short beside one that gets
+    /// more); the level left where the first pass puts it (the sum falls short).
     #[test]
-    fn a_groups_bound_is_dealt_whole_and_none_goes_short_beside_one_that_gets_more() {
+    fn a_groups_bound_is_dealt_whole_and_no_point_goes_short_beside_one_that_gets_more() {
         let bound = 8.0_f32;
         let rounding = 8.0 * bound * f32::EPSILON;
         for needs in [

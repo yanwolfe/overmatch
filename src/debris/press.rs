@@ -7,7 +7,8 @@
 //! its sections for stress (`fracture::sections`). Asked past what they hold it is [`Yielding`]
 //! from then on: each step it returns the bodies pressing it down at most what it carries, and gives
 //! while they push harder, until what they did on it is the work that opens every unit face in it.
-//! It then leaves in that tick (`debris::retire`), recorded where it lay. It is asked:
+//! It then leaves (`debris::retire`), recorded where it lay: in that tick, or the next where
+//! rounding left a remainder of its budget. It is asked:
 //! - a piece of one chunk whose material states its units (`fracture::Material::units`); a chunk
 //!   of other matter carries any press, and a piece of several breaks at its joints
 //!   ([`super::crumble`]);
@@ -25,8 +26,9 @@
 //! in would leave its presses at its strength ([`within`]).
 //!
 //! **StandIns**: crushed matter bears nothing, though a heap of units would carry the next chunk; a
-//! lone chunk has no law for a blow, so one that several pieces resting on it pass down over a whole
-//! step presses it for that step; and those of `fracture::sections`.
+//! lone chunk has no law for a blow, so one that lasts a whole step, as through several pieces that
+//! rest on it, is a press for that step, and a shorter one asks nothing; and those of
+//! `fracture::sections`.
 
 use std::collections::BTreeMap;
 

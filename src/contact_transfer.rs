@@ -19,8 +19,8 @@
 //! - after restitution ([`SolverSystems::Restitution`]): its increment.
 //!
 //! What a point carries the step through is its least substep's momentum along its normal, times
-//! their count ([`ContactGroup::held`]): a press is there in every substep, and a blow, its own or
-//! one passed down through the bodies above it, in part of them.
+//! their count ([`ContactGroup::held`]): a lower bound on what it moved over the step, which what
+//! it moved in only part of the substeps cannot raise, so it never invents a press.
 //!
 //! Avian builds a constraint only where at least one body is dynamic. Each structure side
 //! reads a signed view of the same record; [`ContactTransfers::solver_groups`] reads every solver
@@ -106,10 +106,6 @@ impl ContactGroup<'_> {
     pub(crate) fn bodies(&self) -> [BodyAtStep; 2] {
         let &[a, b] = self.bodies;
         if self.reversed { [b, a] } else { [a, b] }
-    }
-
-    pub(crate) fn first(&self) -> Option<ContactTransfer> {
-        self.iter().next()
     }
 
     pub(crate) fn iter(&self) -> Self {
