@@ -123,9 +123,10 @@ fn place<'a>(instances: &[Instance<'a>], grid: &HeightGrid) -> Vec<Placement<'a>
         .collect()
 }
 
-/// The asset server and stores for the shared construction material.
+/// The asset server and stores for the constructions' materials.
 pub(crate) struct ViewAssets<'a> {
     pub(crate) server: &'a AssetServer,
+    pub(crate) materials: &'a mut Assets<StandardMaterial>,
     pub(crate) construction_materials: &'a mut Assets<ConstructionMaterial>,
     pub(crate) buffers: &'a mut Assets<bevy::render::storage::ShaderBuffer>,
     pub(crate) terrain_shadow: &'a crate::terrain_shadow::TerrainShadow,
@@ -142,9 +143,9 @@ struct ScatterView {
     /// elements' faces in the construction frame ([`crate::construction::view::mesh`]), shared by every
     /// instance.
     structure: BTreeMap<String, Handle<Mesh>>,
-    /// The ONE material every construction wears, graybox or not: no instance gets its own, so the
-    /// constructions batch.
-    surface: Handle<ConstructionMaterial>,
+    /// The ONE material every construction wears, graybox or not (no instance gets its own, so the
+    /// constructions batch), and what the breaks' view adds.
+    look: crate::construction::view::Look,
 }
 
 /// Parsed construction data and shared view handles for a fresh scatter. The initial world and
@@ -195,13 +196,18 @@ impl ScatterView {
                     )
                 })
                 .collect(),
-            surface: crate::construction_surface::material(
-                commands,
-                assets.server,
-                assets.construction_materials,
-                assets.buffers,
-                assets.terrain_shadow,
-            ),
+            look: crate::construction::view::Look {
+                surface: crate::construction_surface::material(
+                    commands,
+                    assets.server,
+                    assets.construction_materials,
+                    assets.buffers,
+                    assets.terrain_shadow,
+                ),
+                cracks: assets
+                    .materials
+                    .add(crate::construction::view::crack_material()),
+            },
         }
     }
 }
@@ -249,9 +255,7 @@ impl ScatterScene {
         let view = &self.view;
         if let Some(view) = view {
             // The breaks' view draws a construction's new meshes in the same one material.
-            commands.insert_resource(crate::construction::view::Look {
-                surface: view.surface.clone(),
-            });
+            commands.insert_resource(view.look.clone());
         }
         let statics = CollisionLayers::new([Layer::Terrain], LayerMask::ALL);
         let (mut constructions, mut structures) = (0usize, 0usize);
@@ -276,7 +280,7 @@ impl ScatterScene {
                             ChildOf(root),
                             Transform::IDENTITY,
                             Mesh3d(view.structure[asset].clone()),
-                            MeshMaterial3d(view.surface.clone()),
+                            MeshMaterial3d(view.look.surface.clone()),
                             crate::render_cost::CasterClass::Construction,
                             crate::construction::view::View,
                         ));
@@ -305,7 +309,7 @@ impl ScatterScene {
                     if let Some(view) = view {
                         entity.insert((
                             Mesh3d(view.construction[placement.prototype].clone()),
-                            MeshMaterial3d(view.surface.clone()),
+                            MeshMaterial3d(view.look.surface.clone()),
                             crate::render_cost::CasterClass::Construction,
                         ));
                     }
@@ -424,6 +428,7 @@ mod tests {
         let mut obstacles: Vec<Transform> = Vec::new();
         let server = draw.then(|| app.world().resource::<AssetServer>().clone());
         let terrain_shadow = crate::terrain_shadow::TerrainShadow::default();
+        let mut materials = Assets::<StandardMaterial>::default();
         let world = app.world_mut();
         world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             world.resource_scope(
@@ -439,6 +444,7 @@ mod tests {
                                 &grid,
                                 server.as_ref().map(|server| ViewAssets {
                                     server,
+                                    materials: &mut materials,
                                     construction_materials: &mut constructions,
                                     buffers: &mut buffers,
                                     terrain_shadow: &terrain_shadow,

@@ -52,6 +52,21 @@ impl TracerStreak {
             scale: Vec3::new(1.0, len, 1.0),
         }
     }
+
+    /// A shipped round's streak as drawn ([`TracerAssets::of`]), for the startup prewarm: streaks
+    /// differ only in numbers, so one covers every round's pipeline. `None` when no shipped round
+    /// draws one.
+    pub(crate) fn specimen(
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> Option<impl Bundle + use<>> {
+        let rounds = crate::rounds::RoundRegistry::shipped();
+        let look = rounds.keys().find_map(|key| {
+            let round = rounds.get(key).expect("a registry holds its own keys");
+            round.effects.streak
+        })?;
+        Some(TracerAssets::default().of(&look, meshes, materials))
+    }
 }
 
 /// Every round model's scene ([`crate::rounds::BodyModel`]), preloaded by scene path and cloned
@@ -83,8 +98,8 @@ fn setup_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
 }
 
 impl TracerAssets {
-    /// The streak's mesh and material: a thin capsule of the authored radius and UNIT length
-    /// along its local +Y. The per-shot child transform ([`TracerStreak::drawn_transform`]) rotates
+    /// What draws the streak, its mesh, material and shadow scope: a thin capsule of the authored
+    /// radius and UNIT length along its local +Y. The per-shot child transform ([`TracerStreak::drawn_transform`]) rotates
     /// that axis onto the shell's local −Z (its travel axis — the projectile `Transform` is kept
     /// `look_to(velocity)` by `integrate_projectiles`) and scales the capsule to the drawn length.
     fn of(
@@ -92,7 +107,7 @@ impl TracerAssets {
         streak: &StreakEmission,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
-    ) -> (Handle<Mesh>, Handle<StandardMaterial>) {
+    ) -> impl Bundle + use<> {
         let mesh = self
             .meshes
             .entry(streak.radius_m.to_bits())
@@ -116,7 +131,14 @@ impl TracerAssets {
                 })
             })
             .clone();
-        (mesh, material)
+        // A light streak neither casts nor receives shadow — without this the sun dragged a long
+        // capsule shadow across the terrain under every tracer. World geometry otherwise: it is a
+        // child of a SHELL, never of a tank, so it is drawn in every view.
+        (
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            VisualScope::WORLD_EFFECT,
+        )
     }
 }
 
@@ -132,20 +154,11 @@ fn shell_dressing(scene: Handle<WorldAsset>) -> impl Bundle {
 }
 
 /// The tracer dressing, as a description: the streak child's own bundle.
-fn tracer_dressing(
-    (mesh, material): (Handle<Mesh>, Handle<StandardMaterial>),
-    streak: TracerStreak,
-    flown: f32,
-) -> impl Bundle {
+fn tracer_dressing(drawn: impl Bundle, streak: TracerStreak, flown: f32) -> impl Bundle {
     (
-        Mesh3d(mesh),
-        MeshMaterial3d(material),
+        drawn,
         // Seed clamped: an observer's round may be born after the per-frame maintainer has run.
         streak.drawn_transform(flown),
-        // A light streak neither casts nor receives shadow — without this the sun dragged a long
-        // capsule shadow across the terrain under every tracer. World geometry otherwise: it is a
-        // child of a SHELL, never of a tank, so it is drawn in every view.
-        VisualScope::WORLD_EFFECT,
         streak,
     )
 }
@@ -192,11 +205,11 @@ fn dress_projectile(
             .points
             .first()
             .map_or(0.0, |muzzle| transform.translation.distance(*muzzle));
-        let handles = tracer_assets.of(&look, &mut meshes, &mut materials);
+        let drawn = tracer_assets.of(&look, &mut meshes, &mut materials);
         commands
             .entity(add.entity)
             // The root carries the visibility the streak child inherits.
             .insert(Visibility::Inherited)
-            .with_child(tracer_dressing(handles, streak, flown));
+            .with_child(tracer_dressing(drawn, streak, flown));
     }
 }

@@ -17,10 +17,13 @@ use super::impact::ImpactAssets;
 use super::muzzle::MuzzleVfxAssets;
 use super::trail::{TrailAssets, prewarm_ribbon_mesh};
 
-/// Where the rig hides: far below the map (terrain sits near y = 0), still inside the camera's
-/// default 1000 m far plane so depth math stays sane.
+/// Resolution: where the rig hides, far below the map (terrain sits near y = 0) and so past every
+/// receiver its specimens could shadow, still inside the camera's default 1000 m far plane so depth
+/// math stays sane.
 const PREWARM_POSITION: Vec3 = Vec3::new(0.0, -400.0, 0.0);
-/// How long the rig lives (s). Generous: asset decode + scene instantiation + async pipeline
+/// Resolution: how long the rig lives (s) once the constructions' maps have loaded
+/// ([`crate::construction_surface::maps_loaded`]). Generous: asset decode + scene instantiation + the
+/// view's environment map, whose arrival changes every view pipeline's key, + async pipeline
 /// compilation all have to land inside it, and the rig costs nearly nothing while it does.
 const PREWARM_SECS: f32 = 5.0;
 
@@ -39,8 +42,8 @@ impl PrewarmRig {
 }
 
 /// Spawn the warm-up set: every round model's scene + one billboard per blend mode + one trail ribbon + one
-/// impact puff + one hull-mark decal per kind. Ordered after the other vfx Startup setups (see
-/// `vfx::plugin`) so their preloaded assets exist.
+/// tracer streak + one impact puff + one hull-mark decal per kind + the constructions' specimens. Ordered
+/// after the setups that make their assets (see `vfx::plugin`).
 #[expect(
     clippy::too_many_arguments,
     reason = "warms every vfx pipeline: one parameter per asset set and store"
@@ -57,6 +60,10 @@ pub(super) fn spawn_prewarm_rig(
     mut standard_materials: ResMut<Assets<StandardMaterial>>,
     mut rng: ResMut<ViewRng>,
     mut ring: ResMut<BillboardRing>,
+    mut constructions: crate::construction::view::Specimens,
+    // Every world inserts it at Startup: without it this ran before the map placed its constructions,
+    // which would warm none of them in silence.
+    _placed: Res<crate::world::TerrainMap>,
 ) {
     // Every round model's scene — the same asset paths `ballistics::view`'s setup preloads, so
     // this rides the identical (already started) loads and only ADDS the instantiate + first-draw
@@ -136,16 +143,28 @@ pub(super) fn spawn_prewarm_rig(
         NotShadowReceiver,
     ));
 
+    if let Some(streak) =
+        crate::ballistics::TracerStreak::specimen(&mut meshes, &mut standard_materials)
+    {
+        commands.spawn((
+            PrewarmRig::new(),
+            streak,
+            Transform::from_translation(PREWARM_POSITION),
+            NoFrustumCulling,
+        ));
+    }
+
     // One forward decal per hull-mark kind: each kind's material is its own pipeline permutation,
-    // and the first hit would otherwise compile it.
-    let marks = commands
+    // and the first hit would otherwise compile it. The constructions' first break likewise.
+    let rig = commands
         .spawn((
             PrewarmRig::new(),
             Transform::from_translation(PREWARM_POSITION),
             Visibility::default(),
         ))
         .id();
-    super::hull_marks::spawn_prewarm(&mut commands, marks);
+    super::hull_marks::spawn_prewarm(&mut commands, rig);
+    constructions.spawn(&mut commands, &mut meshes, rig);
 }
 
 /// As the warm-up shell scene instantiates, stamp `NoFrustumCulling` (+ shadow opt-outs) onto its
