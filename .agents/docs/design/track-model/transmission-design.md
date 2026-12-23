@@ -950,9 +950,8 @@ handover. A layout with a mean stop supplies the steering tie needed to complete
 
 ### Service brake pedal
 
-One foot works the service brake for the keyboard, a gamepad and a script alike. It moves toward the
-travel asked for, never past it, and the side stops slow the hull with that share of their sliding
-capacity.
+One foot works the service brake for the keyboard and a script alike. It moves toward the travel
+asked for, never past it, and the side stops slow the hull with that share of their sliding capacity.
 
 - **Asked**: a command against the engaged ladder asks for its own size (one notch of three asks for
   a third); Brake intent asks for all of it; so does a released Driver whose hull still rolls along
@@ -963,7 +962,16 @@ capacity.
 - **A foot slows, a lever holds**: while the pedal is asked for or the Driver pulls, the stops refuse
   motion back over the gear at whole static and sliding capacity, whatever the pedal. A light stop up
   a grade therefore ends held, at the exact rest that park and the reversal countdown read.
-- **One device, used once**: the crank ceiling brakes with the capacity the pedal leaves.
+- **One device, used once**: the crank ceiling brakes with the capacity the pedal leaves. A
+  clutch-and-brake turn holds its inner side whole in place of the pedal's share there, never on top
+  of it, and that side has no ceiling.
+- **Steering lasts to the landing**: a braked Driver, by either request, steers until the slower belt
+  of the turn asked for would run below first gear's idle speed. Then the steering centres, and both
+  belts land at the rest that park and a reversal wait for. The band is the fastest belt under that
+  idle speed plus the turn's belt difference at the crank speed its pedal asks for; going straight it
+  is the released Driver's sub-idle band. Geared steering keeps its turn at any pedal, both sides
+  braking alike. A clutch-and-brake tank turns by the difference between its whole inner stop and
+  the pedal's share, so at full pedal it stops straight.
 - **No pull against the foot**: propulsion and gear choice wait until the pedal is up, since the
   Driver's ledger would read the brake's force as the gear's own shortfall. Engine drag still flows
   through the closed clutch.
@@ -976,7 +984,10 @@ Rejected: whole braking on any opposing command, because a tap was a full stop; 
 still rolling sub-idle hull, because the band follows each tank's first gear and the whole brake
 there is that same sudden stop in small; a hold scaled by the pedal, because a light stop then rolls
 back before park latches; and a second authored lift time, because nothing separates it from the
-lift every pedal already has.
+lift every pedal already has. For steering: centring it on any opposing command, because a light
+brake down a long grade then never steers; and a landing band without the turn's belt difference,
+because a tight turn never enters it: the inner belt rests on its stop, the crank drives the outer
+one on, and neither park nor the reversal comes.
 
 ### Neutral mean hold
 

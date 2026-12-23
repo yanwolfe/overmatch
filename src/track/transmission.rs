@@ -124,12 +124,13 @@ fn driver_actuation() -> &'static DriverActuation {
             ("dead", &data.dead),
             ("park_engage_speed", &data.park_engage_speed),
             ("neutral_speed_m_s", &data.neutral_speed_m_s),
+            ("brake_apply_s", &data.brake_apply_s),
         ] {
             assert!(
                 number.value.is_finite()
                     && number.value > 0.0
                     && matches!(number.label, crate::provenance::Provenance::Taste(_)),
-                "{PATH}: {field} must be finite, positive and labelled Taste; author the Driver perception"
+                "{PATH}: {field} must be finite, positive and labelled Taste; author the Driver's feel"
             );
         }
         assert!(
@@ -146,15 +147,6 @@ fn driver_actuation() -> &'static DriverActuation {
                     crate::provenance::Provenance::Taste(_)
                 ),
             "{PATH}: reversal_hold_s must be positive, fit the fixed-tick countdown and be labelled Taste; author the stop-to-reverse pause"
-        );
-        assert!(
-            data.brake_apply_s.value.is_finite()
-                && data.brake_apply_s.value > 0.0
-                && matches!(
-                    data.brake_apply_s.label,
-                    crate::provenance::Provenance::Unknown(_)
-                ),
-            "{PATH}: brake_apply_s must be finite, positive and labelled Unknown; author the time a Driver's foot takes to full braking and what would settle it"
         );
         data
     });
@@ -855,6 +847,21 @@ impl TransmissionParams {
     pub(crate) fn launch_omega(&self, command: f32) -> f32 {
         (self.engine.idle_rpm + command * (self.peak_torque_rpm - self.engine.idle_rpm))
             * RPM_TO_RAD
+    }
+
+    /// Crank speed ratio of a steering detent: straight, wide or tight.
+    fn detent_ratio(&self, detent: u8) -> f32 {
+        match detent {
+            0 => 0.0,
+            1 => self.steer_crank_ratio.1,
+            2 => self.steer_crank_ratio.0,
+            _ => panic!("the Driver admits only straight, wide and tight detents"),
+        }
+    }
+
+    /// Crank speed (rad/s) the Driver fuels toward for a steering pedal's travel.
+    fn steer_omega(&self, steer: f32) -> f32 {
+        self.launch_omega(steer.abs().min(1.0))
     }
 
     /// Torque scale of the crank-acceleration subtraction, J*omega/h at the over-rev bound, over
@@ -1660,13 +1667,7 @@ fn coupling_budget(
     let over = f64::from((tp.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD);
     let down_budget = f64::from(tp.engine_inertia) * (crank_free - f64::from(floor)).max(0.0);
     let up_budget = f64::from(tp.engine_inertia) * (over - crank_free).max(0.0);
-    let steer_ratio = match st.steer_step {
-        0 => 0.0,
-        1 => tp.steer_crank_ratio.1,
-        2 => tp.steer_crank_ratio.0,
-        _ => panic!("the Driver admits only straight, wide and tight detents"),
-    };
-    let signed_steer = f64::from(branch(inp.steer) * steer_ratio);
+    let signed_steer = f64::from(branch(inp.steer) * tp.detent_ratio(st.steer_step));
     let steering_capacity =
         2.0 * f64::from(tp.steer_capacity_n * inp.supply.transmission_condition) * dt;
     let floor_impulse = -down_budget;
@@ -2025,8 +2026,14 @@ fn driver(
     };
     let requested = command.abs() >= dead();
     let mean = (input.speeds[0] + input.speeds[1]) * 0.5;
-    if brake
-        || requests_other_ladder(command, st.reverse)
+    // The last of a stop: the slower belt of the turn asked for would run below first gear's idle
+    // speed. Without the turn's own belt difference (none when going straight) a tight turn never
+    // gets here: its inner belt rests against the stop while the crank drives the outer one on.
+    let landing = input.speeds[0].abs().max(input.speeds[1].abs())
+        - 2.0 * tp.detent_ratio(steer_detent(input.steer)) * tp.steer_omega(input.steer)
+        < tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(st.reverse, 1);
+    // A braked tank steers until then; both belts must land at rest for park and a reversal.
+    if (landing && (brake || requests_other_ladder(command, st.reverse)))
         || (st.mean_hold && mean == 0.0 && requested)
     {
         input.steer = 0.0;
@@ -2069,15 +2076,9 @@ fn driver(
     }
     let opposing = requests_other_ladder(command, st.reverse);
     let dir = if st.reverse { -1.0 } else { 1.0 };
-    // Released below first gear's idle speed, the Driver brakes to rest: a lever holds, a foot
-    // stops, so park waits for that rest.
-    let settling = staffed
-        && !requested
-        && !steer_only
-        && !st.park
-        && !st.mean_hold
-        && input.speeds[0].abs().max(input.speeds[1].abs())
-            < tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(st.reverse, 1);
+    // Released while landing, the Driver brakes to rest: a lever holds, a foot stops, so park
+    // waits for that rest.
+    let settling = landing && staffed && !requested && !steer_only && !st.park && !st.mean_hold;
     // A lever pulled against the motion asks for its own share of travel.
     let asked = if brake || settling {
         1.0
@@ -2088,7 +2089,8 @@ fn driver(
     };
     st.brake_pedal = foot(st.brake_pedal, asked);
     let braking = st.brake_pedal > 0.0;
-    // No pull works against the Driver's own foot, whose force the gear choice would read as load.
+    // No pull works against the Driver's own foot: the ledger reads the sprockets' net force, so
+    // the brake would pass for the engaged gear delivering less.
     // A pending mean-stop handover serves none against its own stop: the exact-rest transfer
     // above admits the replacement lever's static capacity before the pedal can drive.
     let propulsive = if braking || st.mean_hold {
@@ -2096,7 +2098,7 @@ fn driver(
     } else {
         (input.throttle * dir).clamp(0.0, 1.0)
     };
-    update_steer_detent(st, input.steer);
+    st.steer_step = steer_detent(input.steer);
     if work && let Some(sensed) = input.sensed {
         super::driver::choose(
             st,
@@ -2129,14 +2131,15 @@ fn driver(
     }
 }
 
-fn update_steer_detent(st: &mut TransmissionState, steer: f32) {
+/// The detent a steering pedal's travel selects: 0 straight, 1 wide, 2 tight.
+fn steer_detent(steer: f32) -> u8 {
     let a = steer.abs();
     let feel = super::drive::drive_feel();
-    st.steer_step = if a >= feel.tight_on.0 {
+    if a >= feel.tight_on.0 {
         2
     } else {
         u8::from(a >= feel.wide_on.0)
-    };
+    }
 }
 
 /// The crank's free impulse over one interval of `dt` (N m s): `fuel` torque whole, construction
@@ -2186,10 +2189,8 @@ fn crank_free(
     } else {
         omega_idle
     };
-    let omega_steer =
-        omega_idle + (tp.peak_torque_rpm * RPM_TO_RAD - omega_idle) * inp.steer.abs().min(1.0);
     let steer_fuel = if inp.steer.abs() >= dead() || shifting {
-        ((omega_match.max(omega_steer) - omega_e)
+        ((omega_match.max(tp.steer_omega(inp.steer)) - omega_e)
             / (engine_control().rev_match_band_rpm.value * RPM_TO_RAD))
             .clamp(0.0, 1.0)
     } else {

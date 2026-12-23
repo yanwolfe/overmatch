@@ -2069,43 +2069,122 @@ fn any_braked_stop_up_the_rated_grade_ends_held() {
     }
 }
 
-/// A light brake keeps the Driver's crank ceiling, and pedal and ceiling spend one device once.
-/// The engine relies on the first on a descent, the brake's rating on the second: a ceiling
-/// dropped under any service brake overspeeds here, one with its own whole budget overbrakes.
+/// A light brake keeps the Driver's crank ceiling, and pedal, ceiling and a turn's inner stop
+/// spend one device once. The engine relies on the first on a descent, the brake's rating on the
+/// second: a ceiling dropped under any service brake overspeeds here; a ceiling with its own whole
+/// budget, or an inner stop added to the pedal's share, overbrakes.
 #[test]
 fn a_light_brake_and_the_ceiling_share_one_capacity() {
     let notch = super::super::drive::drive_feel().notch_step();
     for (fp, mut tp) in class_drivetrains() {
-        tp.clutch_capacity = 0.0; // Fixture isolation: no main-clutch torque.
+        // Fixture isolation: the belts feel the brakes alone.
+        tp.clutch_capacity = 0.0;
+        tp.steer_capacity_n = 0.0;
         let gear = tp.gears_fwd.len() as u8;
         let ceiling = tp.engine.crank_limit_rpm * RPM_TO_RAD * tp.sprocket_radius
             / tp.gears_fwd[usize::from(gear - 1)];
         // Fixture: descents between the notch's share and the rating, and past the rating.
         for load in [(notch + 1.0) * 0.5, 2.0].map(|share| share * tp.brake_capacity_n) {
+            for steer in [0.0, 1.0] {
+                let mut state = TransmissionState {
+                    gear,
+                    brake_pedal: notch,
+                    ..fresh(&tp)
+                };
+                let report = step(
+                    &fp,
+                    &tp,
+                    &mut state,
+                    &input(-notch, steer, [ceiling; 2], [-load; 2]),
+                );
+                // Resolution: f32 integration and publication at data-derived magnitudes.
+                if load < tp.brake_capacity_n {
+                    assert!(report.next_speeds.iter().all(|v| *v <= ceiling + 1e-5));
+                }
+                assert!(
+                    report
+                        .forces
+                        .iter()
+                        .all(|force| -force <= tp.brake_capacity_n * (1.0 + 4.0 * f32::EPSILON)),
+                    "steering {steer}, the stops brake {:?} N against one {} N device a side",
+                    report.forces,
+                    tp.brake_capacity_n
+                );
+            }
+        }
+    }
+}
+
+/// A braking Driver still steers, and the stop still ends with both belts at rest, which park and
+/// the reversal wait for. Steering dropped by any opposing lever fails the first tick; steering
+/// kept to the end, or a landing band that leaves out the turn's own belt difference, holds the
+/// inner belt at rest while the crank drives the outer one, and never parks.
+#[test]
+fn an_opposing_lever_steers_and_still_lands_both_belts() {
+    for (fp, tp) in class_drivetrains() {
+        for reverse in [false, true] {
+            let (ladder, dir) = if reverse {
+                (&tp.gears_rev, -1.0)
+            } else {
+                (&tp.gears_fwd, 1.0)
+            };
+            let entry = tp.governed_speed(reverse);
+            for share in [super::super::drive::drive_feel().notch_step(), 1.0] {
+                let mut state = TransmissionState {
+                    gear: ladder.len() as u8,
+                    reverse,
+                    ..fresh(&tp)
+                };
+                let mut brake = |speeds: [f32; 2]| {
+                    let inp = input(-dir * share, 1.0, speeds, [0.0; 2]);
+                    let next = step(&fp, &tp, &mut state, &inp).next_speeds;
+                    (next, state.park)
+                };
+                let (mut speeds, _) = brake([dir * entry; 2]);
+                assert_ne!(
+                    speeds[0], speeds[1],
+                    "a {share} lever turned the steering off"
+                );
+                // DERIVED: the foot's travel, then the belts' momentum over the lever's share;
+                // Fixture watchdog: twice that.
+                let stop_s = brake_apply_s() + fp.inertia * entry / (share * tp.brake_capacity_n);
+                let mut parked = false;
+                for _ in 0..(2.0 * stop_s / DT).ceil() as usize {
+                    (speeds, parked) = brake(speeds);
+                    if parked {
+                        break;
+                    }
+                }
+                assert!(
+                    parked && speeds == [0.0; 2],
+                    "a {share} lever with the steering held left the belts at {speeds:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Throttle pressed while the foot still lifts waits for it: no pull and no gear choice until the
+/// brake is off, then both at once. The Driver's ledger relies on a pull it reads being the gear's
+/// alone; dropping either gate drives or picks a gear against the brake here.
+#[test]
+fn throttle_waits_for_the_lifting_foot() {
+    let lift = 1.0 / super::super::drive::drive_feel().rise_per_second.0;
+    for (fp, tp) in class_drivetrains() {
+        for dir in [1.0, -1.0] {
             let mut state = TransmissionState {
-                gear,
-                brake_pedal: notch,
+                reverse: dir < 0.0,
+                brake_pedal: 1.0,
                 ..fresh(&tp)
             };
-            let report = step(
-                &fp,
-                &tp,
-                &mut state,
-                &input(-notch, 0.0, [ceiling; 2], [-load; 2]),
-            );
-            // Resolution: f32 integration and publication at data-derived magnitudes.
-            if load < tp.brake_capacity_n {
-                assert!(report.next_speeds.iter().all(|v| *v <= ceiling + 1e-5));
+            let inp = driver_input(dir, 0.0, dir); // Fixture: rolling at 1 m/s on the level.
+            for _ in 0..(lift / DT).ceil() as usize {
+                let report = step(&fp, &tp, &mut state, &inp);
+                let lifted = state.brake_pedal == 0.0;
+                assert_eq!(report.pulling, lifted);
+                assert_eq!(state.launch != LaunchState::Unchosen, lifted);
             }
-            assert!(
-                report
-                    .forces
-                    .iter()
-                    .all(|force| -force <= tp.brake_capacity_n * (1.0 + 4.0 * f32::EPSILON)),
-                "pedal and ceiling brake {:?} N against one {} N device",
-                report.forces,
-                tp.brake_capacity_n
-            );
+            assert_eq!(state.brake_pedal, 0.0);
         }
     }
 }
@@ -2478,7 +2557,12 @@ fn steer_detents_use_one_threshold_from_every_history() {
                 steer_step: prior,
                 ..fresh(&lab_tp())
             };
-            update_steer_detent(&mut state, intent);
+            step(
+                &lab_fp(),
+                &lab_tp(),
+                &mut state,
+                &input(0.0, intent, [0.0; 2], [0.0; 2]),
+            );
             assert_eq!(state.steer_step, expected, "prior={prior}, lever={intent}");
         }
     }
@@ -2782,8 +2866,8 @@ fn construction_refuses_an_unresolved_idle_catch() {
 
 /// Fixture: mean/side-clutch constructions, both ladders, subdynamic/static/overload loads,
 /// forward/released/opposing requests, steering, entry windows and motion signs. Players rely on
-/// fixed intent never selecting alternating active couplings or releasing a passive latch: each
-/// order changes at most once in a phase, as a release ends held and then parked.
+/// fixed intent never selecting alternating active couplings or releasing a passive latch: the
+/// orders change at most once in a phase, twice for a release, which brakes and then parks.
 /// Gear selection is isolated by an absent ledger; a chosen gear and its crank still integrate.
 #[test]
 fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
@@ -2834,6 +2918,8 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             * window_share
                                             * driver_actuation().neutral_speed_m_s.value;
                                         let mut speeds = [mean * 1.1, mean * 0.9];
+                                        let allowed =
+                                            1 + usize::from(command == 0.0 && steer == 0.0);
                                         let mut st = TransmissionState {
                                             reverse,
                                             launch,
@@ -2841,7 +2927,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             ..fresh(&tp)
                                         };
                                         let mut previous = None;
-                                        let mut changes = [0; 4];
+                                        let mut changes = 0;
                                         let mut phase = None;
                                         let mut direction_cuts = 0;
                                         for _ in 0..crate::sim_tick::seconds(5) {
@@ -2898,22 +2984,20 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                                     );
                                                 }
                                             }
-                                            let signature = [
+                                            let signature = (
                                                 orders.clutch_open,
                                                 preview.park,
                                                 orders.mean_hold,
-                                                preview.park || orders.hold_back,
-                                            ];
+                                                orders.hold_back,
+                                            );
                                             let next_phase = (preview.reverse, orders.shifting);
                                             if phase != Some(next_phase) {
-                                                changes = [0; 4];
+                                                changes = 0;
                                                 previous = None;
                                                 phase = Some(next_phase);
                                             }
-                                            for (i, change) in changes.iter_mut().enumerate() {
-                                                *change += usize::from(previous.is_some_and(
-                                                    |prior: [bool; 4]| prior[i] != signature[i],
-                                                ));
+                                            if previous.is_some_and(|prior| prior != signature) {
+                                                changes += 1;
                                             }
                                             previous = Some(signature);
                                             let prior_reverse = st.reverse;
@@ -2925,8 +3009,8 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                                 "fixed intent permits one direction cut"
                                             );
                                             assert!(
-                                                changes.iter().all(|change| *change <= 1),
-                                                "fixed intent chattered: mean_held={held_mean} reverse={reverse} load={load_share} command={command} steer={steer} entry={mean}: {changes:?}"
+                                                changes <= allowed,
+                                                "fixed intent chattered: mean_held={held_mean} reverse={reverse} load={load_share} command={command} steer={steer} entry={mean}: {changes}"
                                             );
                                         }
                                     }
