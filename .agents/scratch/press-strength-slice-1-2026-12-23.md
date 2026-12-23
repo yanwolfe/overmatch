@@ -118,3 +118,21 @@ free one standing on pinned pieces (trajectory 1, 49 %); that is slice 2.
 Timber; pieces of several chunks; joints under a press; any change to the pin; the block law's third
 way; blows on lone chunks; bearing at a point; motion or treading of drawn units; run-time cuts. Name
 in the module doc as StandIns: crushed matter bears nothing; two flat rests read as two points.
+
+## 7. Corrections from the first review and runs
+
+These win over sections 1 and 2. MEASURED: hosted runs of the first candidate, `267192525`.
+
+- **Load** is what a contact carries through the whole step: its least substep's momentum times their
+  count. It replaces section 1's fourth point and the strike test, which saw a direct strike only: a
+  blow passed down through a resting piece reads a closing speed of zero, and the felling with no tank
+  near crushed 15 chunks (MEASURED). Rejected: netting the momentum the bodies above lost (a walk up
+  the stack), and two steps in a row (a grace period).
+- **Bound:** the share of the presses' push that takes the chunk from what it is asked without them to
+  its strength; none where it is past it without them. `pressed / n` charged them for the chunk's own
+  weight. A step without a reading keeps the last bound.
+- **A group's bound** goes to its points by need, small needs whole and the large at one level. Cut
+  alike, a 10 kg body beside a hull sank 0.2 m in 14 steps (DERIVED, a one-dimensional model).
+- **Work** counts in the steps the group ends short (`Bounds::short`), which covers both clauses of
+  "Work taken".
+- **No skip:** it failed for nearly every loaded chunk. Only chunks a moving body presses are read.

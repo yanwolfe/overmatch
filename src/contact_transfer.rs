@@ -347,7 +347,7 @@ impl ContactTransfers {
         let first = self.sides.partition_point(|side| side.0 < body);
         (self.sides[first..].iter())
             .take_while(move |side| side.0 == body)
-            .map(|&(_, index, second)| self.group(index, second))
+            .map(move |&(_, index, second)| self.group(index, second))
     }
 
     /// The view of constraint `index` from its first structure's side, or its second's.
@@ -372,7 +372,7 @@ impl ContactTransfers {
 
     /// Every solver constraint once, oriented from Avian's first body into its second.
     pub(crate) fn solver_groups(&self) -> impl Iterator<Item = &[ContactTransfer]> {
-        (0..self.kept.len()).map(|index| &self.points[self.points_of(index)])
+        (0..self.kept.len()).map(move |index| &self.points[self.points_of(index)])
     }
 }
 
