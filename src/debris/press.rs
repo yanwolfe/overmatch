@@ -23,7 +23,7 @@
 //!   the chunk returns in the next.
 //!
 //! The bound follows the load by a step: a chunk returns next step what the last step it was asked
-//! in would leave its presses at its strength ([`within`]).
+//! in would leave its presses at its strength (`fracture::sections::Sections::share`).
 //!
 //! **StandIns**: crushed matter bears nothing, though a heap of units would carry the next chunk; a
 //! lone chunk has no law for a blow, so one that lasts a whole step, as through several pieces that
@@ -67,7 +67,7 @@ pub(crate) struct Yielding {
     price: f64,
     taken: f64,
     /// The most it returns its presses between them over the next step, N·s; `None` where they are
-    /// not what asks it for more than it holds ([`within`]).
+    /// not what asks it for more than it holds (`Sections::share`).
     most: Option<f32>,
     /// The bound the last step held it to: its group in `Bounds` and its points, all in one budget.
     named: Option<(usize, Vec<At>)>,
@@ -233,15 +233,6 @@ impl Met {
     }
 }
 
-/// The share of its presses' push that asks a chunk for just what it holds, where with them it is
-/// asked `asked` of that and without them `alone`; `None` where no bound on them would help: they add
-/// nothing, or it is past its strength without them. DERIVED: the line between the two, exact where
-/// what a section is asked grows in proportion with the push; elsewhere the next step reads what the
-/// bound left and corrects it.
-fn within(asked: f64, alone: f64) -> Option<f64> {
-    (alone < 1.0 && asked > alone).then(|| (1.0 - alone) / (asked - alone))
-}
-
 /// What [`read`] reads beside the pieces.
 #[derive(bevy::ecs::system::SystemParam)]
 struct Reading<'w, 's> {
@@ -304,10 +295,9 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
         let spin = (body.rotation.inverse() * spin.0).as_dvec3();
         let groups = transfers.touching(*entity);
         let met = Met::of(groups, breakage.origin, transfers.dt(), others);
-        let asks = |pressed| sections.overload(block, material, spin, &met.contacts(pressed));
-        let asked = asks(true);
+        let with = met.contacts(true);
         if matches!(**strength, Strength::Whole) {
-            if asked <= 1.0 {
+            if sections.overload(block, material, spin, &with) <= 1.0 {
                 return;
             }
             if let Some(stages) = stages {
@@ -324,9 +314,9 @@ fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<Pen
         let Strength::Yielding(yielding) = &mut **strength else {
             unreachable!("a whole chunk asked for more than it holds yields");
         };
-        yielding.most = within(asked, asks(false))
+        yielding.most = (sections.share(block, material, spin, &with, &met.contacts(false)))
             .map(|share| (f64::from(*pressed) * share) as f32)
-            // A press that all but asks nothing.
+            // A press that asks no section for more, or all but.
             .filter(|most| most.is_finite());
     });
 }

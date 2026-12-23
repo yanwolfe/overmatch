@@ -163,6 +163,17 @@ impl Rig {
         }
     }
 
+    /// Steps until the slab yields: a press builds up in it over some steps.
+    fn turn(&mut self) {
+        for _ in 0..crate::sim_tick::seconds(1) {
+            self.app.update();
+            if self.yielding().is_some() {
+                return;
+            }
+        }
+        panic!("fixture: the press overloads the slab");
+    }
+
     /// Fixture: the slab as an earlier press left it, yielding with none of its work done.
     fn crack(&mut self) {
         let breakage = self.app.world().get::<Breakage>(self.slab).unwrap();
@@ -276,16 +287,22 @@ fn a_yielding_chunk_stays_bounded_under_a_press_it_holds() {
 
 /// WHAT A YIELDING CHUNK RETURNS IS WHAT IT HOLDS, HOWEVER HARD IT IS PRESSED THERE: its own weight
 /// asks for part of its strength, and its presses have the rest. Read too high under a light press,
-/// a chunk throws off what falls on it next; too low, it gives under what it would hold. Mutant: the
-/// presses charged for the chunk's own weight (their push over the overload).
+/// a chunk throws off what falls on it next; too low, it gives under what it would hold. It holds
+/// more or less with where its rests bear, which moves while they take the load up, so each press is
+/// one the slab holds, read once that is over. Mutants: the presses charged for the chunk's own
+/// weight (their push over the overload); one line between two sections' readings.
 #[test]
-fn what_a_yielding_chunk_returns_is_the_same_under_every_press() {
-    let returns = [HELD, 3.0 * HELD, HEAVY].map(|mass| {
+fn what_a_yielding_chunk_returns_is_the_same_under_every_press_it_holds() {
+    /// Resolution: over the eight steps in which the rests take the load up (DERIVED, a
+    /// three-dimensional model of the solve).
+    const SETTLED: usize = 12;
+    let returns = [HELD, 2.0 * HELD, 4.0 * HELD].map(|mass| {
         let mut rig = Rig::new(RigidBody::Static);
         rig.crack();
         rig.press(0.0, mass, 0.0);
-        rig.app.update();
-        rig.app.update();
+        for _ in 0..SETTLED {
+            rig.app.update();
+        }
         rig.most()
     });
     for most in returns {
@@ -301,8 +318,7 @@ fn what_a_yielding_chunk_returns_is_the_same_under_every_press() {
 fn a_step_that_reads_no_press_keeps_the_bound() {
     let mut rig = Rig::new(RigidBody::Static);
     let heavy = rig.press(0.0, HEAVY, 0.0);
-    rig.app.update();
-    rig.app.update();
+    rig.turn();
     let most = rig.most();
     rig.app.insert_resource(Pins::fixture([heavy]));
     rig.app.update();
@@ -431,9 +447,10 @@ fn a_newcomer_is_held_beside_a_press_the_chunk_holds() {
 fn a_light_newcomer_is_held_beside_a_press_past_what_the_chunk_carries() {
     /// Fixture: how far under the slab's top the footings stand, m.
     const LOWER: f32 = 0.002;
-    /// Over the footings' drop and a contact's give, 2.1 mm; the mutant sinks the light body 5 mm in
-    /// its first step (DERIVED, a one-dimensional model of the solve).
-    const SUNK: f32 = 0.003;
+    /// Over the 7.4 mm a body falls and gives before a contact holds it, kept while the beam asks for
+    /// all the slab returns; the mutant sinks the light body 20 mm in its first step on the slab, and
+    /// on (DERIVED, a three-dimensional model of the solve).
+    const SUNK: f32 = 0.01;
     let mut rig = Rig::new(RigidBody::Static);
     rig.crack();
     for side in [-1.0, 1.0] {

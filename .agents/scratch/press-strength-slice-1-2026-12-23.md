@@ -132,8 +132,11 @@ These win over sections 1 and 2.
   reads as a press. Rejected: netting the momentum the bodies above lost (a walk up the stack), and two
   steps in a row (a grace period).
 - **Bound:** the share of the presses' push that takes the chunk from what it is asked without them to
-  its strength; none where it is past it without them. `pressed / n` charged them for the chunk's own
-  weight. A step without a reading keeps the last bound.
+  its strength, the least over its sections, each read with and without them; none where one is past
+  its strength without them. `pressed / n` charged them for the chunk's own weight. One line between
+  the chunk's two overloads mixed two sections, the one its own weight asks most and the one the press
+  parts: a slab returned 241, 439 and 415 N·s under three presses (MEASURED, a hosted test run). A
+  step without a reading keeps the last bound.
 - **A group's bound** goes to its points by need, small needs whole and the large at one level. Cut
   alike, a 10 kg body beside a hull sank 0.2 m in 14 steps (DERIVED, a one-dimensional model). The
   level is per point: a 200 kg piece on one corner beside a hull on 16 points gets about 1.7 of

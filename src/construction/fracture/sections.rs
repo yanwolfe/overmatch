@@ -253,6 +253,55 @@ impl Sections {
         spin: DVec3,
         contacts: &[Contact],
     ) -> f64 {
+        let readings = self.readings(block, material, spin, contacts, contacts);
+        (readings.iter())
+            .map(|(demand, capacity)| demand / capacity)
+            .fold(0.0, f64::max)
+    }
+
+    /// The share of a press that leaves each section of the chunk what it holds, `with` its contacts
+    /// under the press and `without` them without it, the rest as in [`Self::overload`]: `None` where
+    /// a section is past its strength without the press, so no bound on it would help, and infinite
+    /// where the press asks none for more.
+    ///
+    /// Section by section: the one the chunk's own weight asks most need not be the one the press
+    /// parts, so the overloads with and without it say nothing of the share. DERIVED: the line
+    /// between a section's two readings, exact where what it is asked grows in proportion with the
+    /// press; elsewhere the next step reads what the bound left and corrects it.
+    pub(crate) fn share(
+        &self,
+        block: &Block,
+        material: &Material,
+        spin: DVec3,
+        with: &[Contact],
+        without: &[Contact],
+    ) -> Option<f64> {
+        let spare = |contacts| {
+            let readings = self.readings(block, material, spin, contacts, with);
+            (readings.into_iter()).map(|(demand, capacity)| capacity - demand)
+        };
+        let mut share = f64::INFINITY;
+        for (alone, pressed) in spare(without).zip(spare(with)) {
+            if alone <= 0.0 {
+                return None;
+            }
+            if pressed < alone {
+                share = share.min(alone / (alone - pressed));
+            }
+        }
+        Some(share)
+    }
+
+    /// What each section is asked and holds under `contacts`, Pa, in each mode from each of its
+    /// sides, across the planes that `across` gives (module doc): in one order for one `across`.
+    fn readings(
+        &self,
+        block: &Block,
+        material: &Material,
+        spin: DVec3,
+        contacts: &[Contact],
+        across: &[Contact],
+    ) -> Vec<(f64, f64)> {
         let density = f64::from(material.density);
         let friction = f64::from(material.friction);
         let mut total = Wrench::default();
@@ -270,11 +319,12 @@ impl Sections {
             spin,
             &[total],
         );
-        let mut most = 0.0_f64;
+        let mut readings = Vec::new();
         for cut in &self.cuts {
             let normal = cut.normal;
             let along: Vec<Along> = contacts.iter().map(|on| on.along(normal)).collect();
-            let mut planes: Vec<f64> = (along.iter())
+            let mut planes: Vec<f64> = (across.iter())
+                .map(|on| on.along(normal))
                 .flat_map(|on| [on.near, on.at, on.far])
                 .collect();
             planes.sort_unstable_by(f64::total_cmp);
@@ -318,13 +368,14 @@ impl Sections {
                     let plane = Plane::own(toward, material.seam);
                     let read =
                         |carried| (cut.patch).reading(cut.area, toward, &plane, carried, friction);
-                    let (tension, tensile) = read(cut.patch.past_thrust(bent, toward)).modes[0];
-                    let (shear, sliding) = read(sheared).modes[1];
-                    most = most.max(tension / tensile).max(shear / sliding);
+                    readings.extend([
+                        read(cut.patch.past_thrust(bent, toward)).modes[0],
+                        read(sheared).modes[1],
+                    ]);
                 }
             }
         }
-        most
+        readings
     }
 }
 

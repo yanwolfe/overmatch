@@ -108,6 +108,36 @@ fn a_bridging_slab_is_asked_for_the_beams_bending_at_its_press() {
     assert!(close(asked, beam), "{asked} against the beam's {beam}");
 }
 
+/// What a press may be returned is the beam's load at its strength, less what the slab's own weight
+/// asks there, however light or heavy the press (DERIVED, simple bending): `debris::press` bounds a
+/// yielding chunk's presses with it. Fixture: rests so near that the slab's weight bends it most
+/// across its width, where the press adds nothing, so that section is the worst until the press is
+/// near a quarter of the weight. Mutant: one line between the overloads with the press and without
+/// it, which mixes the two sections.
+#[test]
+fn what_a_press_may_be_returned_is_the_same_however_hard_it_presses() {
+    let (block, brick) = (slab(), brick());
+    let sections = sections(&block);
+    let weight = 9.81 * f64::from(brick.density) * sections.volume;
+    let span = 0.5;
+    let rests = |load: f64| [-0.5, 0.5].map(|side| line(side * span, false, load / 2.0));
+    let without = rests(weight);
+    let modulus = 2.0 * HALF.z * (2.0 * HALF.y).powi(2) / 6.0;
+    let own = weight * (span / 4.0 - 2.0 * HALF.x / 8.0);
+    let beam = (f64::from(brick.seam.bending) * modulus - own) / (span / 4.0);
+    for load in [0.1 * weight, weight, 10.0 * beam] {
+        let [left, right] = rests(weight + load);
+        let with = [line(0.0, true, load), left, right];
+        let share = (sections.share(&block, &brick, DVec3::ZERO, &with, &without))
+            .expect("the slab holds its own weight");
+        assert!(
+            close(share * load, beam),
+            "{} N under {load} N, against the beam's {beam}",
+            share * load
+        );
+    }
+}
+
 /// A free slab pushed at its middle bends by its own inertia alone, `F L / 8` there (DERIVED: half
 /// its mass, moved by half the push, at a quarter of its length). Mutant: the rigid acceleration
 /// left in, which asks nothing.
