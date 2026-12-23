@@ -1377,7 +1377,6 @@ pub(super) fn candidate_pull(
     let h = crate::sim_tick::SIM_STEP.solver_dt();
     let controls = Controls {
         input,
-        command,
         dir: 1.0,
         propulsive: command,
         hold_back: false,
