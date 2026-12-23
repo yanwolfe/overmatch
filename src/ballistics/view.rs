@@ -52,6 +52,20 @@ impl TracerStreak {
             scale: Vec3::new(1.0, len, 1.0),
         }
     }
+
+    /// A shipped round's streak, mesh and material, for the startup prewarm: streaks differ only in
+    /// numbers, so one covers every round's pipeline. `None` when no shipped round draws one.
+    pub(crate) fn specimen(
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> Option<(Handle<Mesh>, Handle<StandardMaterial>)> {
+        let rounds = crate::rounds::RoundRegistry::shipped();
+        let look = rounds.keys().find_map(|key| {
+            let round = rounds.get(key).expect("a registry holds its own keys");
+            round.effects.streak
+        })?;
+        Some(TracerAssets::default().of(&look, meshes, materials))
+    }
 }
 
 /// Every round model's scene ([`crate::rounds::BodyModel`]), preloaded by scene path and cloned

@@ -172,7 +172,7 @@ pub(crate) struct RoundFacts {
     core: MaterialFacts,
     pub(crate) burst: Option<Burst>,
     pub(crate) fuze: Option<fuze::Spec>,
-    effects: FlightEffects,
+    pub(crate) effects: FlightEffects,
 }
 
 impl RoundFacts {

@@ -461,6 +461,7 @@ pub(crate) fn spawn_environment(
                 buffers.as_deref_mut().zip(view_shadow.as_ref()).map(
                     |(buffers, terrain_shadow)| crate::scatter::ViewAssets {
                         server: &asset_server,
+                        materials: &mut materials,
                         construction_materials: &mut construction_materials,
                         buffers,
                         terrain_shadow,

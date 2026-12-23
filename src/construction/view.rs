@@ -56,6 +56,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
@@ -663,6 +664,37 @@ const CRACK_EDGE_MIN_M: f32 = 1e-4;
 /// joint faces.
 const CRACK_FACE_TOLERANCE_M: f32 = 1e-3;
 
+/// Crack strips as they are added, and the one vertex layout they are drawn in.
+#[derive(Default)]
+struct Strips {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    indices: Vec<u32>,
+}
+
+impl Strips {
+    /// A strip along `p → q` on the face whose outward normal is `out`.
+    fn add(&mut self, (p, q): (Vec3, Vec3), out: Vec3, look: &crate::vfx::ConstructionCracks) {
+        let side = out.cross((q - p).normalize()) * look.half_width_m;
+        let lift = out * look.standoff_m;
+        let first = self.positions.len() as u32;
+        for corner in [p - side, q - side, q + side, p + side] {
+            self.positions.push((corner + lift).to_array());
+            self.normals.push(out.to_array());
+        }
+        // `side` is `out × along`: p − side → q − side → q + side turns about `out`.
+        self.indices
+            .extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
+    }
+
+    fn mesh(self) -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+            .with_inserted_indices(Indices::U32(self.indices))
+    }
+}
+
 /// The cracks a broken construction shows, in its frame at authored size: for every cracked joint between
 /// two standing chunks, a dark strip along each edge of their shared face that lies on a bounding
 /// plane of the first chunk's element, where the crack opens to the element's surface, drawn
@@ -675,7 +707,7 @@ pub(crate) fn crack_mesh(
     let layout = &kind.layout;
     let standing = |c: usize| shape.fate[c] == Fate::Standing;
     let mut relieved = BTreeMap::new();
-    let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    let mut strips = Strips::default();
     for (j, joint) in layout.joints.iter().enumerate() {
         let Side::Chunk(b) = joint.b else {
             continue;
@@ -709,26 +741,12 @@ pub(crate) fn crack_mesh(
                     None => vec![p, q],
                 };
                 for pair in line.windows(2) {
-                    let (p, q) = (pair[0], pair[1]);
-                    let side = out.cross((q - p).normalize()) * look.half_width_m;
-                    let lift = out * look.standoff_m;
-                    let first = positions.len() as u32;
-                    for corner in [p - side, q - side, q + side, p + side] {
-                        positions.push((corner + lift).to_array());
-                        normals.push(out.to_array());
-                    }
-                    // `side` is `out × along`: p − side → q − side → q + side turns about `out`.
-                    indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+                    strips.add((pair[0], pair[1]), out, look);
                 }
             }
         }
     }
-    (!indices.is_empty()).then(|| {
-        Mesh::new(PrimitiveTopology::TriangleList, default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-            .with_inserted_indices(Indices::U32(indices))
-    })
+    (!strips.indices.is_empty()).then(|| strips.mesh())
 }
 
 /// A construction's drawn child: the entity the scatter gave the construction's mesh and material, at the
@@ -736,16 +754,76 @@ pub(crate) fn crack_mesh(
 #[derive(Component, Debug, Clone, Copy)]
 pub(crate) struct View;
 
-/// The one material every construction wears ([`crate::construction_surface`]), for the meshes the breaks
-/// add; and the cracks' dark material.
+/// The materials the breaks' view draws in.
 #[derive(Resource, Clone)]
 pub(crate) struct Look {
-    pub(crate) surface: Handle<crate::construction_surface::ConstructionMaterial>,
+    /// The one material every construction wears ([`crate::construction_surface`]).
+    pub(crate) surface: Handle<ConstructionMaterial>,
+    /// [`crack_material`].
+    pub(crate) cracks: Handle<StandardMaterial>,
 }
 
 /// The cracks' material: unlit near-black, the shadow inside an opened seam.
-#[derive(Resource, Clone)]
-struct CrackLook(Handle<StandardMaterial>);
+pub(crate) fn crack_material() -> StandardMaterial {
+    StandardMaterial {
+        base_color: Color::srgb_from_array(crate::vfx::construction_cracks().color_srgb.to_array()),
+        unlit: true,
+        ..default()
+    }
+}
+
+/// What the startup prewarm draws of the constructions, so that neither the first one seen nor the
+/// first break compiles a pipeline during play.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Specimens<'w, 's> {
+    look: Option<Res<'w, Look>>,
+    views: Query<'w, 's, &'static Mesh3d, With<View>>,
+    surfaces: ResMut<'w, Assets<ConstructionMaterial>>,
+}
+
+impl Specimens<'_, '_> {
+    /// Under `rig`, unculled and casting: a placed construction's mesh in the shared material and in
+    /// a [`holed`] copy, and one crack strip. [`Faces::mesh`] and [`Strips::mesh`] give a broken
+    /// construction, a fallen piece and every crack the vertex layouts drawn here.
+    pub(crate) fn spawn(
+        &mut self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        rig: Entity,
+    ) {
+        let (Some(look), Some(construction)) = (&self.look, self.views.iter().next()) else {
+            return; // The map places nothing that breaks.
+        };
+        let shared = self
+            .surfaces
+            .get(&look.surface)
+            .expect("`Look` holds the shared material's handle");
+        let holed = holed(shared, shared.extension.holes.clone());
+        let holed = self.surfaces.add(holed);
+        for surface in [look.surface.clone(), holed] {
+            commands.spawn((
+                ChildOf(rig),
+                Transform::IDENTITY,
+                construction.clone(),
+                MeshMaterial3d(surface),
+                NoFrustumCulling,
+            ));
+        }
+        let mut strips = Strips::default();
+        strips.add(
+            (Vec3::ZERO, Vec3::X),
+            Vec3::Y,
+            crate::vfx::construction_cracks(),
+        );
+        commands.spawn((
+            ChildOf(rig),
+            Transform::IDENTITY,
+            Mesh3d(meshes.add(strips.mesh())),
+            MeshMaterial3d(look.cracks.clone()),
+            NoFrustumCulling,
+        ));
+    }
+}
 
 /// What a construction shows: the record presented up to the presentation clock.
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -935,10 +1013,8 @@ fn redraw(
         ),
         With<View>,
     >,
-    look: Option<Res<CrackLook>>,
     mut surfaces: SurfaceStores,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut commands: Commands,
 ) {
     for (breakage, shown, holes, on_pieces, children) in &constructions {
@@ -965,8 +1041,6 @@ fn redraw(
         };
         let broken = broken_mesh(kind, &shape, sections);
         let mesh = (broken.count_vertices() > 0).then(|| meshes.add(broken));
-        let cracks =
-            crack_mesh(kind, &shape, crate::vfx::construction_cracks()).map(|m| meshes.add(m));
         match (&mesh, drawn) {
             (Some(mesh), Some(mut drawn)) => drawn.0 = mesh.clone(),
             (Some(mesh), None) => {
@@ -990,34 +1064,18 @@ fn redraw(
                 });
             }
         }
-        let material = match (&look, materials.as_deref_mut()) {
-            (Some(look), _) => Some(look.0.clone()),
-            (None, Some(materials)) => {
-                let handle = materials.add(StandardMaterial {
-                    base_color: Color::srgb_from_array(
-                        crate::vfx::construction_cracks().color_srgb.to_array(),
-                    ),
-                    unlit: true,
-                    ..default()
-                });
-                commands.insert_resource(CrackLook(handle.clone()));
-                Some(handle)
-            }
-            (None, None) => None,
-        };
-        let child = match (cracks, material) {
-            (Some(cracks), Some(material)) => Some(
+        let child = crack_mesh(kind, &shape, crate::vfx::construction_cracks())
+            .zip(surfaces.look.as_ref())
+            .map(|(cracks, look)| {
                 commands
                     .spawn((
                         ChildOf(view),
                         Transform::IDENTITY,
-                        Mesh3d(cracks),
-                        MeshMaterial3d(material),
+                        Mesh3d(meshes.add(cracks)),
+                        MeshMaterial3d(look.cracks.clone()),
                     ))
-                    .id(),
-            ),
-            _ => None,
-        };
+                    .id()
+            });
         commands.queue(move |world: &mut World| {
             if let Some(mut own) = world.get_mut::<OwnMesh>(view) {
                 own.cracks = child;
@@ -2147,6 +2205,7 @@ mod tests {
                 });
         world.insert_resource(Look {
             surface: shared.clone(),
+            cracks: default(),
         });
         shared
     }
@@ -2394,6 +2453,105 @@ mod tests {
                 out.abs() < 1e-4,
                 "vertex {p} off the hull the shader tests by {out}"
             );
+        }
+    }
+
+    /// What keys a mesh's pipelines, as far as this module chooses it: its vertex layout, its
+    /// material's variant (a construction surface's alpha mode, or the cracks' material) and whether
+    /// it casts.
+    type PipelineKey = (
+        Vec<bevy::mesh::MeshVertexAttributeId>,
+        Result<AlphaMode, AssetId<StandardMaterial>>,
+        bool,
+    );
+
+    /// The key of each mesh `F` selects.
+    fn pipeline_keys<F: bevy::ecs::query::QueryFilter>(world: &mut World) -> Vec<PipelineKey> {
+        let mut drawn = world.query_filtered::<(
+            &Mesh3d,
+            Option<&MeshMaterial3d<ConstructionMaterial>>,
+            Option<&MeshMaterial3d<StandardMaterial>>,
+            Has<bevy::light::NotShadowCaster>,
+        ), F>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let surfaces = world.resource::<Assets<ConstructionMaterial>>();
+        drawn
+            .iter(world)
+            .map(|(mesh, surface, cracks, shadowless)| {
+                let mesh = meshes.get(&mesh.0).unwrap();
+                let layout = mesh.attributes().map(|(attribute, _)| attribute.id);
+                let material = match surface {
+                    Some(surface) => Ok(surfaces.get(&surface.0).unwrap().base.alpha_mode),
+                    None => Err(cracks.expect("a mesh here wears one of the two").id()),
+                };
+                (layout.collect(), material, !shadowless)
+            })
+            .collect()
+    }
+
+    /// EVERY MESH A BREAK DRAWS HAS AN UNCULLED SPECIMEN of its pipelines' key, or the player's first
+    /// break stalls while bevy compiles it: a holed construction, its cracks and a plain fallen piece,
+    /// against the [`Specimens`] taken while the construction stood whole. The fates, cracks and hole
+    /// are ASSUMED fixture state, set directly rather than reached by law.
+    #[test]
+    fn a_break_draws_nothing_the_specimens_lack() {
+        use bevy::ecs::system::RunSystemOnce;
+        let kind = bare_house();
+        let mut world = World::new();
+        let shared = shared_look(&mut world);
+        let intact = world.resource_mut::<Assets<Mesh>>().add(mesh(&kind));
+        let root = world
+            .spawn((
+                MapInstance {
+                    id: "fixture".to_owned(),
+                    ordinal: 3,
+                },
+                Breakage::new(kind.clone(), 3),
+            ))
+            .id();
+        world.spawn((View, Mesh3d(intact), MeshMaterial3d(shared), ChildOf(root)));
+        let rig = world.spawn_empty().id();
+        world
+            .run_system_once(
+                move |mut specimens: Specimens,
+                      mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>| {
+                    specimens.spawn(&mut commands, &mut meshes, rig);
+                },
+            )
+            .unwrap();
+
+        let (e, chunks) = chunked_element(&kind);
+        let (holed, fallen) = (chunks.start, chunks.start + 1);
+        let mut shape = Shape::intact(&kind.layout);
+        shape.swapped[e] = true;
+        shape.cracked.fill(true);
+        shape.fate[fallen] = Fate::Fallen;
+        let mut holes = ShownHoles(vec![Vec::new(); kind.layout.chunks.len()]);
+        holes.0[holed].push(Hole {
+            from: [0, -60, 0],
+            to: [0, 60, 0],
+            radius: 40,
+        });
+        world.entity_mut(root).insert((ShownShape(shape), holes));
+        world.spawn((
+            Piece {
+                construction: 3,
+                chunks: vec![fallen as u16],
+                born: 0,
+                retired: None,
+            },
+            Transform::IDENTITY,
+        ));
+        let mut schedule = Schedule::default();
+        schedule.add_systems((dress_pieces, show_pieces, redraw).chain());
+        schedule.run(&mut world);
+
+        let specimens = pipeline_keys::<With<NoFrustumCulling>>(&mut world);
+        let drawn = pipeline_keys::<Without<NoFrustumCulling>>(&mut world);
+        assert_eq!(drawn.len(), 3, "the construction, its cracks and the piece");
+        for key in &drawn {
+            assert!(specimens.contains(key), "{key:?} is not in {specimens:?}");
         }
     }
 
@@ -2719,7 +2877,6 @@ mod tests {
         world.insert_resource(Time::<Fixed>::from_duration(
             crate::sim_tick::SIM_STEP.timestep,
         ));
-        world.init_resource::<Assets<StandardMaterial>>();
         world.insert_resource(Record {
             entries: causes
                 .map(|event| (event, 10))

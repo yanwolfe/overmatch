@@ -91,7 +91,8 @@ pub fn plugin(app: &mut App) {
         hull_marks::plugin,
     ));
     // The prewarm rig wants the OTHER modules' preloaded assets (it warms the exact mesh/material
-    // combinations they will draw), so its spawn orders after their Startup setups.
+    // combinations they will draw), so its spawn orders after their Startup setups, the map's placed
+    // constructions included.
     app.add_systems(
         Startup,
         prewarm::spawn_prewarm_rig
@@ -99,11 +100,18 @@ pub fn plugin(app: &mut App) {
             .after(trail::setup_trail_assets)
             .after(impact::setup_impact_assets)
             .after(ember::setup_ember_assets)
+            .after(crate::world::spawn_environment)
             .after(hull_marks::build_materials),
     );
     app.add_systems(
         Update,
-        (prewarm::tag_prewarm_meshes, prewarm::expire_prewarm),
+        (
+            prewarm::tag_prewarm_meshes,
+            prewarm::expire_prewarm.run_if(
+                any_with_component::<prewarm::PrewarmRig>
+                    .and_then(crate::construction_surface::maps_loaded),
+            ),
+        ),
     );
     app.init_resource::<crate::assets::PresentationLoads>();
     app.add_systems(PreStartup, verify_vfx_paths);
