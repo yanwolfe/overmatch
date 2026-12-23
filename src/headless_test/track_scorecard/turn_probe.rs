@@ -12,6 +12,9 @@
 //! slopes (`TURNPROBE-PARK`: hull travel) and a brake stop (`TURNPROBE-BRAKE`: stopping travel and
 //! the rock-back after it) print one line each. Every line is an observation.
 //!
+//! `stop_probe`, run the same way, prints one `STOPPROBE {json}` line per entry speed and lever:
+//! time and distance from the lever's move to rest on the shipped base ground.
+//!
 //! Frames: `ahead` is metres forward of the contact centre (the midpoint of the road-wheel span
 //! on the hull's long axis), `right` metres to the hull's right. The rotation centre follows from
 //! the hull's planar velocity `v` at that point and its yaw rate `w` about hull up (positive
@@ -921,5 +924,55 @@ fn pivot_probe() {
     }
     for case in &cases {
         run(case, PIVOT_TURN_S);
+    }
+}
+
+/// Straight stops on level base ground: a full opposing hold, one opposing notch and a release,
+/// each from the first tick at the entry speed of a full-throttle run-up.
+#[test]
+#[ignore = "the stop probe, run on demand"]
+fn stop_probe() {
+    // Fixture: entry speeds (km/h).
+    for entry_kmh in [20.0_f32, 33.0] {
+        for (lever, name) in [
+            (-1.0, "full hold"),
+            (-crate::track::drive::drive_feel().notch_step(), "one notch"),
+            (0.0, "release"),
+        ] {
+            let mut bed = settled(&Ground::Flat);
+            let mut run_up = 0;
+            while bed.hull().speed() < entry_kmh / 3.6 {
+                assert!(
+                    run_up < RUN_UP_CAP_S * TICKS,
+                    "the run-up reached {} m/s, short of {entry_kmh} km/h",
+                    bed.hull().speed()
+                );
+                bed.tick(1.0, 0.0);
+                run_up += 1;
+            }
+            let entry = bed.hull();
+            let entry_gear = transmission(&bed).gear;
+            let (mut ticks, mut peak, mut last) = (0, 0.0_f32, entry.speed());
+            while last > crate::track::transmission::park_engage_speed()
+                && ticks < RUN_UP_CAP_S * TICKS
+            {
+                bed.tick(lever, 0.0);
+                ticks += 1;
+                let speed = bed.hull().speed();
+                peak = peak.max((last - speed) / DT);
+                last = speed;
+            }
+            let distance = (bed.hull().position - entry.position).dot(entry.forward());
+            let line = json!({
+                "lever": name,
+                "entry_kmh": entry.speed() * 3.6,
+                "entry_gear": entry_gear,
+                "rested": last <= crate::track::transmission::park_engage_speed(),
+                "time_s": ticks as f32 * DT,
+                "distance_m": distance,
+                "peak_tick_deceleration_m_s2": peak,
+            });
+            println!("STOPPROBE {line}");
+        }
     }
 }
