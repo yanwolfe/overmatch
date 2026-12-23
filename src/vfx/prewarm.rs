@@ -61,6 +61,9 @@ pub(super) fn spawn_prewarm_rig(
     mut rng: ResMut<ViewRng>,
     mut ring: ResMut<BillboardRing>,
     mut constructions: crate::construction::view::Specimens,
+    // Every world inserts it at Startup: without it this ran before the map placed its constructions,
+    // which would warm none of them in silence.
+    _placed: Res<crate::world::TerrainMap>,
 ) {
     // Every round model's scene — the same asset paths `ballistics::view`'s setup preloads, so
     // this rides the identical (already started) loads and only ADDS the instantiate + first-draw
@@ -140,16 +143,14 @@ pub(super) fn spawn_prewarm_rig(
         NotShadowReceiver,
     ));
 
-    if let Some((mesh, material)) =
+    if let Some(streak) =
         crate::ballistics::TracerStreak::specimen(&mut meshes, &mut standard_materials)
     {
         commands.spawn((
             PrewarmRig::new(),
-            Mesh3d(mesh),
-            MeshMaterial3d(material),
+            streak,
             Transform::from_translation(PREWARM_POSITION),
             NoFrustumCulling,
-            crate::render_policy::VisualScope::WORLD_EFFECT,
         ));
     }
 

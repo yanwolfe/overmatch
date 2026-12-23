@@ -772,8 +772,9 @@ pub(crate) fn crack_material() -> StandardMaterial {
     }
 }
 
-/// What the startup prewarm draws of the constructions, so that neither the first one seen nor the
-/// first break compiles a pipeline during play.
+/// What the startup prewarm draws of the constructions that can break, so that neither the first of
+/// them seen nor its first break compiles a pipeline during play. A plain placed block is not among
+/// them, and [`crate::construction_surface::unit_box`] has a vertex layout of its own, so it stays cold.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Specimens<'w, 's> {
     look: Option<Res<'w, Look>>,
@@ -791,7 +792,10 @@ impl Specimens<'_, '_> {
         meshes: &mut Assets<Mesh>,
         rig: Entity,
     ) {
-        let (Some(look), Some(construction)) = (&self.look, self.views.iter().next()) else {
+        let Some(look) = &self.look else {
+            return; // This world was built without constructions to draw.
+        };
+        let Some(construction) = self.views.iter().next() else {
             return; // The map places nothing that breaks.
         };
         let shared = self
@@ -2489,10 +2493,11 @@ mod tests {
             .collect()
     }
 
-    /// EVERY MESH A BREAK DRAWS HAS AN UNCULLED SPECIMEN of its pipelines' key, or the player's first
-    /// break stalls while bevy compiles it: a holed construction, its cracks and a plain fallen piece,
-    /// against the [`Specimens`] taken while the construction stood whole. The fates, cracks and hole
-    /// are ASSUMED fixture state, set directly rather than reached by law.
+    /// EVERY MESH A BREAK DRAWS HAS ITS PIPELINES' KEY AMONG THE UNCULLED [`Specimens`], or the
+    /// prewarm that spawns them leaves the player's first break to stall: a holed construction, its
+    /// cracks and a plain fallen piece, against the specimens of the construction standing whole. That
+    /// the startup rig spawns them, and lives until they are prepared, is not held here. The fates,
+    /// cracks and hole are ASSUMED fixture state, set directly rather than reached by law.
     #[test]
     fn a_break_draws_nothing_the_specimens_lack() {
         use bevy::ecs::system::RunSystemOnce;
