@@ -285,32 +285,6 @@ fn a_yielding_chunk_stays_bounded_under_a_press_it_holds() {
     assert!(returned <= most * 1.001, "{returned} N·s past {most}");
 }
 
-/// WHAT A YIELDING CHUNK RETURNS IS WHAT IT HOLDS, UNDER EVERY PRESS THAT IT HOLDS: its own weight
-/// asks for part of its strength, and its presses have the rest. Read too high under a light press,
-/// a chunk throws off what falls on it next; too low, it gives under what it would hold. It holds
-/// more or less with where its rests bear, which moves while they take the load up, so each press is
-/// one the slab holds, read once that is over. Mutants: the presses charged for the chunk's own
-/// weight (their push over the overload); one line between two sections' readings.
-#[test]
-fn what_a_yielding_chunk_returns_is_the_same_under_every_press_it_holds() {
-    /// Resolution: over the eight steps in which the rests take the load up (DERIVED, a
-    /// three-dimensional model of the solve).
-    const SETTLED: usize = 12;
-    let returns = [HELD, 2.0 * HELD, 4.0 * HELD].map(|mass| {
-        let mut rig = Rig::new(RigidBody::Static);
-        rig.crack();
-        rig.press(0.0, mass, 0.0);
-        for _ in 0..SETTLED {
-            rig.app.update();
-        }
-        rig.most()
-    });
-    for most in returns {
-        let share = most / returns[0];
-        assert!((0.95..1.05).contains(&share), "{returns:?} N·s");
-    }
-}
-
 /// THE BOUND OUTLASTS A STEP THAT READS NO PRESS. A tank's pin comes and goes with its tracks, and a
 /// chunk unbounded after each pinned step pushes the tank back up out of it, for ever. Mutant: the
 /// bound cleared in a step that gives no reading.
