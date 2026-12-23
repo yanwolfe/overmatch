@@ -47,6 +47,9 @@ struct Entry {
     /// own reading (`Bounds::returned`), N·s.
     group: Option<usize>,
     group_returned: f32,
+    /// Whether the last step ended with any of its points' own groups short, and with the group
+    /// of them all (`Bounds::short`).
+    short: [bool; 2],
     /// The work its points have done, J: their budgets' counts, summed as the building model
     /// keeps them (`breakage::bounded::settle`).
     done: f64,
@@ -119,6 +122,10 @@ fn settle(bounds: Res<Bounds>, hands: Res<Hands>, mut ledger: ResMut<Ledger>) {
     for entry in ledger.bodies.values_mut() {
         entry.returned = entry.each.iter().map(|&group| bounds.returned(group)).sum();
         entry.group_returned = entry.group.map_or(0.0, |group| bounds.returned(group));
+        entry.short = [
+            entry.each.iter().any(|&group| bounds.short(group)),
+            entry.group.is_some_and(|group| bounds.short(group)),
+        ];
         entry.done += (entry.points.iter())
             .map(|&at| f64::from(bounds.work(at)))
             .sum::<f64>();
@@ -419,6 +426,50 @@ fn a_point_in_two_groups_returns_the_lesser_deal() {
     }
 }
 
+/// A group reads short where its own bound, or a budget of its points, is why what presses it was
+/// not held, and nowhere else. The building model charges a yielding chunk the work of a step that
+/// ends short, and of no other (`debris::press`). Fixture: on four points, a 2,000 kg body at 4 m/s,
+/// which no bound here stops, and a 2 kg one at 1 m/s, which 100 N·s does. Mutants: a point another
+/// group holds lower counted at what it wants (the roomier group reads short); short read off the
+/// bound returned whole (a budget spent early reads held).
+#[test]
+fn a_group_is_short_where_its_own_bound_or_budget_is_what_gave() {
+    let (heavy, light) = ((2_000.0_f32, 4.0), (2.0, 1.0));
+    for (what, (mass, approach), hands, short) in [
+        ("a bound passed", heavy, (None, 100.0, None), [false, true]),
+        ("a bound that holds", light, (None, 100.0, None), [false; 2]),
+        (
+            "the points' own lower",
+            heavy,
+            (Some(10.0), 100.0, None),
+            [true, false],
+        ),
+        (
+            "the points' own higher",
+            heavy,
+            (Some(100.0), 40.0, None),
+            [false, true],
+        ),
+        (
+            "a budget spent",
+            heavy,
+            (None, 100.0, Some(10.0)),
+            [false, true],
+        ),
+    ] {
+        let (each, group, work) = hands;
+        let mut app = world(Hands {
+            each,
+            group: Some(group),
+            work,
+            ..default()
+        });
+        let it = body(&mut app, Shape::Four, mass, INTO, approach);
+        step(&mut app);
+        assert_eq!(entry(&app, it).short, short, "{what}");
+    }
+}
+
 /// A body with more energy than a budget has left loses that work, whatever the number of its
 /// points, and its points count it in the step; they then do no more. The building model's
 /// block parts on that count, having cost the body its bonds' work and no more
@@ -453,6 +504,42 @@ fn a_body_that_can_pay_loses_the_budget_whatever_its_points() {
             (entry.done - lost).abs() < allowed,
             "{shape:?}: its points counted {} J of the {lost} J it lost",
             entry.done
+        );
+    }
+}
+
+/// Two moving bodies closing on each other lose the budget of the points between them, and no
+/// more, whatever those points' number. The building model relies on it for a loose chunk breaking
+/// under a press (`debris::press`): the chunk moves as its presser does, so what breaks it is the
+/// speed they close at, never the presser's own. Fixture: a 200 kg body at rest, clear of the slab
+/// and the budget's own, met by one of 20,000 kg at 4 m/s, which stands in the slab's place in the
+/// hands ([`Slab`]); the pair can lose 1,584 J of its 160,000 (DERIVED, the reduced mass's). Mutant:
+/// a budget's work read off one body's speed (its count passes what the pair loses).
+#[test]
+fn two_moving_bodies_lose_the_budget_of_the_points_between_them() {
+    let (light, heavy, approach, work) = (200.0_f32, 20_000.0_f32, 4.0, 400.0);
+    for shape in [Shape::One, Shape::Four, Shape::Sixteen] {
+        let mut app = world(Hands {
+            work: Some(work),
+            ..default()
+        });
+        let chunk = body(&mut app, shape, light, 1.0, 0.0);
+        let presser = body(&mut app, Shape::Four, heavy, 2.0 + INTO, approach);
+        app.insert_resource(Slab(presser));
+        let pair = |app: &App| energy(app, chunk, light) + energy(app, presser, heavy);
+        let had = pair(&app);
+        step(&mut app);
+        let (lost, entry) = (had - pair(&app), entry(&app, chunk));
+        assert_eq!(entry.points.len(), shape.points(), "fixture: {shape:?}");
+        let allowed = 2.0 * f64::from(rounding(&app, shape.points(), 1)) * had;
+        assert!(
+            (lost - f64::from(work)).abs() < allowed
+                && (entry.done - lost).abs() < allowed
+                && entry.reached == Some(1),
+            "{shape:?}: the pair lost {lost} J and the points counted {} J of a budget of {work} \
+             J, reached on step {:?}",
+            entry.done,
+            entry.reached
         );
     }
 }

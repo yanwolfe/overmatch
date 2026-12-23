@@ -1490,9 +1490,11 @@ mod tests {
         }
     }
 
+    /// Under a step whose `points` are a constraint each: the solver holds none without a point.
     fn lift(app: &mut App, points: Vec<crate::contact_transfer::ContactTransfer>) -> PieceLift {
+        let groups = points.into_iter().map(|point| vec![point]).collect();
         app.world_mut()
-            .insert_resource(ContactTransfers::fixture(vec![points], DT));
+            .insert_resource(ContactTransfers::fixture(groups, DT));
         read_pairs(app).piece_lift
     }
 

@@ -11,11 +11,14 @@
 //! (its `OVERMATCH_PATCH.md`, "Bounded contact") holds a point's accumulated impulse, which is
 //! what one substep applies (the warm start reapplies the whole of it,
 //! `SolverConfig::warm_start_coefficient` 1). So a group's bound is dealt to its points before
-//! every substep ([`deal`]): each keeps what it carries, and what the group has left goes to the
-//! points the last solve left wanting more ([`shares`]). The points' bounds always sum to the
-//! group's, whatever the split, so the group returns at most its bound over the step and Coulomb
+//! every substep ([`deal`]), by what the last solve found each to need (the fork's `wanted`): no
+//! point goes short while another is returned more than it ([`shares`]). That is per point, not per
+//! body: past the bound a body that presses hard through few points, beside one that presses
+//! through many, goes short though the bound could hold it alone. The points' bounds always sum to
+//! the group's, whatever the split, so the group returns at most its bound over the step and Coulomb
 //! friction, which the solve clamps to the normal impulse, at most its coefficient times that. A
-//! point in several groups takes the least of them.
+//! point in several groups takes the least of them, and needs of each no more than the others let it
+//! have, so what it cannot use goes to the group's other points.
 //!
 //! **Work.** The work an impulse `p` does over a substep on bodies closing at a point at `c0`
 //! before the substep's forces and `c1` after its last solve is `p · ½(c0 + c1)`: the bodies'
@@ -44,7 +47,8 @@
 //!
 //! Who relies on it: the game's building model (`construction::breakage::bounded`), where a
 //! block of standing cells returns no more than its bonds can, wherever a body presses it,
-//! until the body has done the work its bonds take.
+//! until the body has done the work its bonds take; and a loose chunk breaking under a press
+//! (`debris::press`).
 
 use avian3d::collision::contact_types::ContactId;
 use avian3d::dynamics::integrator::IntegrationSystems;
@@ -87,8 +91,10 @@ struct Located {
 struct Group {
     /// Its members and their leans, in [`Bounds::members`].
     members: Range<usize>,
-    /// The most its points return between them over the step, each times its lean, N·s.
+    /// The most its points return between them over the step, each times its lean, N·s, and over
+    /// the last substep.
     most: f32,
+    dealt: f32,
 }
 
 /// The work one dynamic body's points may do between them over the step, J.
@@ -100,15 +106,58 @@ struct Budget {
     work: f32,
 }
 
-/// One read point: this substep's impulse bound, the least its groups dealt it; the normal
-/// impulse it has returned over the step, N·s; its share of its budget's count, J; and
-/// whether a budget holds it.
+/// What a point's groups dealt it for a substep, N·s: the least, the group that dealt it, and the
+/// least of the others'.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Deal {
+    least: f32,
+    by: usize,
+    others: f32,
+}
+
+impl Deal {
+    /// A point no group bounds.
+    const RIGID: Self = Self {
+        least: f32::INFINITY,
+        by: usize::MAX,
+        others: f32::INFINITY,
+    };
+
+    /// Group `group` dealt it `impulse`. No order of the groups changes what it holds: of two that
+    /// deal the same, each reads the other's.
+    fn take(&mut self, group: usize, impulse: f32) {
+        if impulse < self.least {
+            *self = Self {
+                least: impulse,
+                by: group,
+                others: self.least,
+            };
+        } else {
+            self.others = self.others.min(impulse);
+        }
+    }
+
+    /// The most the groups but `group` let it hold.
+    fn without(&self, group: usize) -> f32 {
+        if self.by == group {
+            self.others
+        } else {
+            self.least
+        }
+    }
+}
+
+/// One read point: this substep's deal; the normal impulse it has returned over the step, N·s, and
+/// what the step's last solve found for it before its bound; its share of its budget's count, J;
+/// whether a budget holds it, and whether that budget cut the last solve ([`cut`]).
 #[derive(Debug, Clone, Copy)]
 struct Record {
-    bound: f32,
+    deal: Deal,
     returned: f32,
+    wanted: f32,
     work: f32,
     budgeted: bool,
+    cut: bool,
 }
 
 /// A read manifold: its prepared constraint and its points' records.
@@ -229,10 +278,12 @@ impl Bounds {
             records.resize(
                 manifold.records().end,
                 Record {
-                    bound: f32::INFINITY,
+                    deal: Deal::RIGID,
                     returned: 0.0,
+                    wanted: 0.0,
                     work: 0.0,
                     budgeted: false,
+                    cut: false,
                 },
             );
         }
@@ -262,6 +313,7 @@ impl Bounds {
         self.groups.push(Group {
             members: first..self.members.len(),
             most,
+            dealt: 0.0,
         });
         self.groups.len() - 1
     }
@@ -316,6 +368,17 @@ impl Bounds {
         (self.members[self.groups[group].members.clone()].iter())
             .map(|&(located, lean)| self.record_of(located).returned * lean)
             .sum()
+    }
+
+    /// Whether the last step ended with group `group`'s points needing more than it had for them,
+    /// or a budget of theirs keeping one from what it needed: what pressed them was not held.
+    pub fn short(&self, group: usize) -> bool {
+        let Group { members, dealt, .. } = &self.groups[group];
+        let members = &self.members[members.clone()];
+        let records = || (members.iter()).map(|&(located, lean)| (self.record_of(located), lean));
+        let needs =
+            records().map(|(record, lean)| record.wanted.min(record.deal.without(group)) * lean);
+        records().any(|(record, _)| record.cut) || needs.sum::<f32>() > *dealt
     }
 }
 
@@ -494,13 +557,23 @@ fn limit(
         // The root lies under `found`, where the `min` holds it against rounding.
         part.impulse = if biased { to } else { to.max(held) }.min(found);
         part.total_impulse -= found - part.impulse;
-        // Held by the budget, not at the impulse bound: `deal` does not read it as wanting more.
-        part.clamped = false;
     }
     let did = does(part.impulse);
     body.limit_scratch[cell + 1] += did - work;
     part.limit_state = [before, did];
     part.impulse - held
+}
+
+/// Whether a budget cut `part`'s last solve ([`limit`]): it holds less than the solve found and its
+/// bound let through.
+fn cut(part: &ContactNormalPart) -> bool {
+    part.impulse < part.wanted.min(part.max_impulse)
+}
+
+/// What `part` needs of the groups it is in, N·s: what the last solve found for it, or what it holds
+/// where its budget is what keeps it there, for no group's bound would give it more.
+fn need(part: &ContactNormalPart) -> f32 {
+    if cut(part) { part.impulse } else { part.wanted }
 }
 
 /// The bodies' closing speed at point `at` of `constraint`, m/s.
@@ -592,7 +665,9 @@ fn account(
                     work.is_finite(),
                     "a point's work is finite: {at:?} did {work} J"
                 );
-                works.push((manifold.record(located.point), work));
+                let record = manifold.record(located.point);
+                points[record].cut = cut(part);
+                works.push((record, work));
                 did += work;
             }
             let carried = part.impulse * speed.max(0.0);
@@ -622,41 +697,44 @@ fn account(
     }
 }
 
-/// Each point's share of a group's bound, given what each carries against it (a point's
-/// impulse times its lean) and whether the last solve left it at its bound (`points`), whether
-/// this is the step's first deal, and the bound. The shares sum to one, so the points' bounds sum
-/// to the group's whatever the split: a point keeps what it carries, and what the group has left
-/// goes evenly to the points that want more, or to all when none does. The first deal has no
-/// solve behind it and gives what is left to the points by what they carried into the step.
-/// Carried past the bound, every point is cut alike.
-fn shares(points: &[(f32, bool)], first: bool, bound: f32) -> impl Iterator<Item = f32> + '_ {
-    let total: f32 = points.iter().map(|&(carried, _)| carried).sum();
-    let count = points.len() as f32;
-    let wanters = points.iter().filter(|&&(_, wanting)| wanting).count() as f32;
-    points.iter().map(move |&(carried, wanting)| {
-        if total >= bound {
-            // A bound of nothing deals nothing; the split is then no one's.
-            return if total > 0.0 {
-                carried / total
-            } else {
-                count.recip()
-            };
-        }
-        let of_left = if first && total > 0.0 {
-            carried / total
-        } else if first || wanters == 0.0 {
-            count.recip()
-        } else if wanting {
-            wanters.recip()
-        } else {
-            0.0
-        };
-        (carried + (bound - total) * of_left) / bound
-    })
+/// What a group's points may return of its `bound` over a substep, given what each needs of it
+/// (against it: a point's impulse times its lean). Where the needs fit, each point gets its own and
+/// an even part of what is left; else each gets its own up to one [`level`]. They sum to the bound
+/// whatever the split.
+fn shares(needs: &[f32], bound: f32) -> impl Iterator<Item = f32> + '_ {
+    let total: f32 = needs.iter().sum();
+    let (level, spare) = if total > bound {
+        (level(needs, bound), 0.0)
+    } else {
+        (f32::INFINITY, (bound - total) / needs.len() as f32)
+    };
+    needs.iter().map(move |&need| need.min(level) + spare)
 }
 
-/// Adds what each of `manifold`'s points carries to what it has returned; nothing for a
-/// manifold the step prepared no constraint for.
+/// The most any of `needs` gets of a `bound` they pass between them, where each gets its own up to
+/// that and they get the bound together: what the needs under it leave, shared by the rest.
+fn level(needs: &[f32], bound: f32) -> f32 {
+    let mut level = 0.0;
+    loop {
+        let (mut left, mut over) = (bound, 0.0);
+        for &need in needs {
+            if need <= level {
+                left -= need;
+            } else {
+                over += 1.0;
+            }
+        }
+        // It only rises, by a need it passes each time; at the last one rounding may pass them all.
+        let next = if over > 0.0 { left / over } else { level };
+        if next <= level {
+            return level;
+        }
+        level = next;
+    }
+}
+
+/// Adds what each of `manifold`'s points carries to what it has returned, and keeps what the last
+/// solve found for it; nothing for a manifold the step prepared no constraint for.
 fn add_returned(manifold: &Manifold, records: &mut [Record], constraints: &ConstraintGraph) {
     let Some(constraint) = manifold.constraint(constraints) else {
         return;
@@ -666,13 +744,15 @@ fn add_returned(manifold: &Manifold, records: &mut [Record], constraints: &Const
         .zip(&constraint.points)
     {
         record.returned += point.normal_part.impulse;
+        record.wanted = point.normal_part.wanted;
     }
 }
 
 /// Before each substep's solve: deals every group's bound over one substep to its points (the
 /// module doc) and cuts what a point carries to its bound. Another writer of the substep's
 /// constraints orders itself against this system. A point in several groups takes the least of
-/// their deals, which no order of the groups changes.
+/// their deals, which no order of the groups changes: what the others let it have is read from the
+/// last substep's.
 ///
 /// The groups are walked on one thread. Only that least ties them: a split would deal each group
 /// apart and take the least per point after, and whether it pays is open. A call walks about
@@ -685,7 +765,8 @@ pub(crate) fn deal(
     mut bounds: ResMut<Bounds>,
     mut constraints: ResMut<ConstraintGraph>,
     substeps: Res<SubstepCount>,
-    mut carried: Local<Vec<(f32, bool)>>,
+    mut needs: Local<Vec<f32>>,
+    mut deals: Local<Vec<Deal>>,
 ) {
     let dealt = match bounds.phase {
         Phase::Opened => false,
@@ -712,32 +793,35 @@ pub(crate) fn deal(
             add_returned(manifold, points, &constraints); // What the last substep applied.
         }
     }
-    for record in points.iter_mut() {
-        record.bound = f32::INFINITY;
-    }
-    for group in groups.iter() {
+    deals.clear();
+    deals.resize(points.len(), Deal::RIGID);
+    for (index, group) in groups.iter_mut().enumerate() {
         let members = &members[group.members.clone()];
-        carried.clear();
-        // A member whose manifold has no constraint this step carries and wants nothing.
-        carried.extend(members.iter().map(|&(located, lean)| {
-            (manifolds[located.manifold].constraint(&constraints))
-                .map(|constraint| &constraint.points[located.point].normal_part)
-                .map_or((0.0, false), |part| (part.impulse * lean, part.clamped))
+        needs.clear();
+        needs.extend(members.iter().map(|&(located, lean)| {
+            let manifold = &manifolds[located.manifold];
+            let Some(constraint) = manifold.constraint(&constraints) else {
+                return 0.0; // The step solves no such point.
+            };
+            let others = (points[manifold.record(located.point)].deal).without(index);
+            need(&constraint.points[located.point].normal_part).min(others) * lean
         }));
-        let impulse = group.most * substep;
-        for (&(located, lean), share) in members.iter().zip(shares(&carried, !dealt, impulse)) {
+        group.dealt = group.most * substep;
+        for (&(located, lean), share) in members.iter().zip(shares(&needs, group.dealt)) {
             let record = manifolds[located.manifold].record(located.point);
-            let bound = &mut points[record].bound;
-            *bound = bound.min(impulse * share / lean);
+            deals[record].take(index, share / lean);
         }
+    }
+    for (record, &deal) in points.iter_mut().zip(&*deals) {
+        record.deal = deal;
     }
     for manifold in manifolds.iter() {
         let Some(constraint) = manifold.constraint_mut(&mut constraints) else {
             continue;
         };
         for (point, record) in (constraint.points.iter_mut()).zip(&points[manifold.records()]) {
-            point.normal_part.max_impulse = record.bound;
-            point.normal_part.impulse = point.normal_part.impulse.min(record.bound);
+            point.normal_part.max_impulse = record.deal.least;
+            point.normal_part.impulse = point.normal_part.impulse.min(record.deal.least);
         }
     }
 }
@@ -866,7 +950,7 @@ mod tests {
             max_impulse: f32::INFINITY,
             limit: 0,
             limit_state: [BEFORE, 0.0],
-            clamped: false,
+            wanted: found,
         };
         let mut body = SolverBody {
             limit_scratch: vec![left, 0.0],
@@ -946,48 +1030,39 @@ mod tests {
         }
     }
 
-    /// The points' bounds sum to the group's, whatever the split, so a group never returns
-    /// more than its bound in a substep; and a point is never dealt less than it carries while
-    /// the group has room, so the deal itself cuts no contact. Relied on by the game's
-    /// building model: a block's points return its bonds' bound between them. Fixture: splits
-    /// of a bound of 8 over four points. Mutants: what is left handed whole to each wanting
-    /// point (the sum passes the bound); the bound split evenly whatever is carried (a loaded
-    /// point is dealt less than it carries).
+    /// The points' bounds sum to the group's, whatever the split, so a group never returns more
+    /// than its bound in a substep; and a point goes short of its need only where none gets more
+    /// than it. Relied on by the game's building model: a block's points return its bonds' bound
+    /// between them, and a body beside a heavier press is held while each of its points needs no
+    /// more than the heavier one's get (`debris::press`). Fixture: what four points need of a bound
+    /// of 8. Mutants: what is left handed whole to each short point (the sum passes the bound);
+    /// every point cut alike past the bound (one that needs little goes short beside one that gets
+    /// more); the level left where the first pass puts it (the sum falls short).
     #[test]
-    fn a_groups_points_are_dealt_exactly_its_bound_whatever_the_split() {
+    fn a_groups_bound_is_dealt_whole_and_no_point_goes_short_beside_one_that_gets_more() {
         let bound = 8.0_f32;
-        let splits: [[f32; 4]; 5] = [
+        let rounding = 8.0 * bound * f32::EPSILON;
+        for needs in [
             [0.0, 0.0, 0.0, 0.0],
             [6.0, 0.0, 0.0, 0.0],
-            [1.0, 2.0, 0.5, 0.0],
             [4.0, 4.0, 0.0, 0.0],
             [9.0, 3.0, 0.0, 0.0],
-        ];
-        let wants = [
-            [false; 4],
-            [true, false, false, false],
-            [true, true, false, true],
-            [true; 4],
-        ];
-        for carried in splits {
-            for wanting in wants {
-                for first in [true, false] {
-                    let points: Vec<(f32, bool)> = carried.into_iter().zip(wanting).collect();
-                    let shares: Vec<f32> = shares(&points, first, bound).collect();
-                    let sum: f32 = shares.iter().sum();
-                    assert!(
-                        (sum - 1.0).abs() < 1e-5,
-                        "{carried:?} {wanting:?} first {first}: shares {shares:?} sum to {sum}"
-                    );
-                    let over = carried.iter().sum::<f32>() > bound;
-                    for (&carried, &share) in carried.iter().zip(&shares) {
-                        assert!(
-                            over || share * bound >= carried - 1e-5,
-                            "a point carrying {carried} is dealt {}",
-                            share * bound
-                        );
-                    }
-                }
+            [900.0, 900.0, 0.1, 0.0],
+            [900.0, 3.0, 2.0, 0.1],
+            [5.0, 5.0, 5.0, 5.0],
+        ] {
+            let dealt: Vec<f32> = shares(&needs, bound).collect();
+            let sum: f32 = dealt.iter().sum();
+            assert!(
+                (sum - bound).abs() < rounding,
+                "{needs:?}: {dealt:?} sum to {sum}"
+            );
+            let most = dealt.iter().copied().fold(0.0, f32::max);
+            for (need, dealt) in needs.into_iter().zip(&dealt) {
+                assert!(
+                    *dealt >= need.min(most - rounding),
+                    "{needs:?}: a point that needs {need} is dealt {dealt} beside {most}"
+                );
             }
         }
     }

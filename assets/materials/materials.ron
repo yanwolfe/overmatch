@@ -729,6 +729,18 @@
                     Figure 10c, cohesive mode-II energy extrapolated to zero normal stress by
                     the authors' linear regression of the experimental results. Excludes the
                     residual-friction work and the distinct G_II_2.5% integral. Read primary"))),
+                units: Some((
+                    length: (0.25, Unknown("ASSUMED the solid brick of the old German Reich
+                        format, 250 x 120 x 65 mm; CLAIMED, not read. What this wall is laid of is
+                        not stated; a dated section of the brickwork it stands for would settle
+                        the four lengths")),
+                    height: (0.065, Unknown("ASSUMED with bulk.units.length, the same brick; the
+                        same section would settle it")),
+                    width: (0.12, Unknown("ASSUMED with bulk.units.length, the same brick; the
+                        same section would settle it")),
+                    joint: (0.01, Unknown("ASSUMED the common 10 mm mortar joint, bed and head
+                        alike; the same section would settle it")),
+                )),
             )),
         ),
         // The 8.8 cm Pzgr. 39's burst core, named by its burst block's `core_substance`.

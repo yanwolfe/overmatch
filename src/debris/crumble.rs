@@ -279,7 +279,7 @@ struct Patch {
 }
 
 /// The momentum a point moved along its normal, N·s.
-fn moved(point: &ContactTransfer) -> f32 {
+pub(super) fn moved(point: &ContactTransfer) -> f32 {
     point.impulse.dot(point.normal).max(0.0)
 }
 
@@ -316,24 +316,6 @@ const TOGETHER: f32 = 1e-2;
 /// does not close.
 fn due(point: &ContactTransfer) -> Option<f32> {
     (point.closing_speed > 0.0).then(|| point.gap.max(0.0) / point.closing_speed)
-}
-
-/// Each moving group's contacts this physics step, with its rest speed (m/s, Avian's
-/// `SleepThreshold`): `rest_speed` is `None` for a body that is not a group free to crumble.
-fn touched(
-    transfers: &ContactTransfers,
-    rest_speed: impl Fn(Entity) -> Option<f32>,
-) -> BTreeMap<Entity, (f32, Vec<ContactGroup<'_>>)> {
-    let mut met: BTreeMap<Entity, (f32, Vec<ContactGroup>)> = BTreeMap::new();
-    for points in transfers.groups() {
-        let first = points.first().expect("a landing manifold is nonempty");
-        let Some(rest) = rest_speed(first.reference) else {
-            continue; // Not a moving group free to crumble this step.
-        };
-        let (_, groups) = met.entry(first.reference).or_insert((rest, Vec::new()));
-        groups.push(points);
-    }
-    met
 }
 
 /// Resolution: how far below zero `f64`'s rounding may take what a stop hands the joints
@@ -749,7 +731,7 @@ impl Landing {
     }
 }
 
-type Moving<'a> = (Entity, &'a Piece, &'a mut Breakage, Has<PendingSplit>);
+pub(super) type Moving<'a> = (Entity, &'a Piece, &'a mut Breakage, Has<PendingSplit>);
 
 type ColliderOf<'a> = (
     Option<&'a ChunkCollider>,
@@ -761,7 +743,7 @@ type ColliderOf<'a> = (
 /// The physics steps' contacts, read once each, what each collider stands for, and the placed
 /// constructions a landing may meet.
 #[derive(bevy::ecs::system::SystemParam)]
-struct Contacts<'w, 's> {
+pub(super) struct Contacts<'w, 's> {
     transfers: Res<'w, ContactTransfers>,
     read: Local<'s, u64>,
     colliders: Query<'w, 's, ColliderOf<'static>>,
@@ -827,8 +809,8 @@ pub(crate) struct LandingLog(pub(crate) Vec<Landed>);
 
 /// AUTHORITY: each physics step's landings crumble the moving groups they reach (module doc). A
 /// group a field load already splits this tick keeps that split; its landing is not read twice. A
-/// lone chunk has no joint and is not read.
-fn crumble_landings(
+/// lone chunk has no joint and is not read here ([`super::press`]).
+pub(super) fn crumble_landings(
     mut contacts: Contacts,
     mut groups: Query<Moving>,
     clock: Res<ShotClock>,
@@ -841,31 +823,26 @@ fn crumble_landings(
     }
     let _crumble = Stages::start(stages.as_deref(), Stage::Crumble);
     *contacts.read = contacts.transfers.steps();
-    let touched = touched(&contacts.transfers, |entity| {
-        (groups
-            .get(entity)
-            .is_ok_and(|item| !item.3 && item.1.chunks.len() > 1))
-        .then(|| {
-            contacts
-                .rests
-                .get(entity)
-                .expect("a moving group's dynamic body carries its sleep threshold")
-                .linear
-                * contacts.length_unit.0
-        })
-    });
     let tick = clock.0.raw();
     let dt = contacts.transfers.dt();
-    let touched: Vec<_> = touched.into_iter().collect();
+    let touched: Vec<Entity> = (contacts.transfers.touched())
+        .filter(|&entity| (groups.get(entity)).is_ok_and(|item| !item.3 && item.1.chunks.len() > 1))
+        .collect();
     // One landing per task, as below: each reads its own group and what the step left still.
     let blows: BTreeMap<Entity, Blow> = {
         let (contacts, groups) = (&contacts, &groups);
         touched.par_chunk_map(ComputeTaskPool::get(), 1, |_, touched| {
-            let (entity, (rest, met)) = &touched[0];
-            let landing = Landing::of(*rest, met, dt)?;
+            let entity = touched[0];
+            // Its rest speed, m/s (Avian's `SleepThreshold`).
+            let rest = (contacts.rests.get(entity))
+                .expect("a moving group's dynamic body carries its sleep threshold")
+                .linear
+                * contacts.length_unit.0;
+            let met: Vec<ContactGroup> = contacts.transfers.touching(entity).collect();
+            let landing = Landing::of(rest, &met, dt)?;
             let _solve = Stages::detail(stages.as_deref(), Detail::CrumbleSolve);
             let (_, piece, breakage, _) = groups
-                .get(*entity)
+                .get(entity)
                 .expect("the landings were filtered to these groups");
             let chunk = |collider: Entity| {
                 usize::from(
@@ -890,7 +867,7 @@ fn crumble_landings(
             if let Some(stages) = stages.as_deref() {
                 stages.add(Work::LandingOps, ops);
             }
-            Some((*entity, blow))
+            Some((entity, blow))
         })
     }
     .into_iter()

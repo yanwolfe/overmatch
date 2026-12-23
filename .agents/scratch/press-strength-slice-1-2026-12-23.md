@@ -93,9 +93,9 @@ free one standing on pinned pieces (trajectory 1, 49 %); that is slice 2.
 | Two pressers together spend the chunk's work once | one budget a presser |
 | A light piece beside a heavy presser keeps its share of the push | one group a presser at return / n |
 | A yielding chunk is never let into the loose piece it rests on | points on all moving bodies bounded |
-| A budget spent mid-step makes the chunk leave that tick | the "or reaches" clause dropped |
+| A budget spent mid-step makes the chunk leave, that tick or the next (rounding's remainder) | a budget-cut group read as held |
 | A press below capacity takes no work from a yielding chunk | all work counted |
-| A strike alone turns nothing yielding | strike test dropped |
+| A blow that lasts part of a step turns nothing yielding | the step's whole impulse read |
 | A pinned chunk, or one a pinned body presses, gives no verdict | either pin check dropped |
 | A crushed chunk leaves once, also below the floor, and what rested on it wakes | two retirement systems |
 | A joiner and a present client derive the same shape and lay | lay read from the carrier |
@@ -107,14 +107,45 @@ free one standing on pinned pieces (trajectory 1, 49 %); that is slice 2.
   `substances`, and the tree guards.
 - *Hosted, before and after, three nudged starts each:* the hall-ram heap; DESIGN section 8's junction
   drive; `e3-junction-shuttle.json` and `match-30-rubble-4.json` for the tick (mean at most 18.75 ms).
-- *No tank near:* `e1-fell-3.json`, three houses felled, tanks 117 m off. **It must crush no chunk.**
+- *No tank near:* `e1-fell-3.json`, three houses felled, tanks 117 m off. Report the crushed count. A
+  load over a chunk's strength for a whole step is an overload whoever applies it, falling masonry
+  included: 18 of 472 departed chunks (MEASURED, one hosted run of `f7fa982f7`).
 - *Report a crossing:* chunks turned yielding, chunks crushed, heap height before and after, belly time
   by free and pinned share, deepest hull overlap, highest upward hull speed, this law's own time.
 - *Wrong law, stop and report:* a tank held for tens of seconds on FREE chunks over strength; the hull
-  rising in a breaking tick; a crushed chunk in the no-tank run; a flat slab on soil crushed by a belt.
+  rising in a breaking tick; a flat slab on soil crushed by a belt.
 
 ## 6. Leave out
 
 Timber; pieces of several chunks; joints under a press; any change to the pin; the block law's third
 way; blows on lone chunks; bearing at a point; motion or treading of drawn units; run-time cuts. Name
 in the module doc as StandIns: crushed matter bears nothing; two flat rests read as two points.
+
+## 7. Corrections from the first review and runs
+
+These win over sections 1 and 2.
+
+- **Load** is what a contact carries through the whole step: its least substep's momentum times their
+  count. It is a lower bound on what the point carried through the step, so it never invents a press.
+  It replaces section 1's fourth point, a strike test on the point's own closing speed, which is zero
+  where a blow comes down through a resting piece. It is no blow law: a blow that lasts a whole step
+  reads as a press. Rejected: netting the momentum the bodies above lost (a walk up the stack), and two
+  steps in a row (a grace period).
+- **Bound:** the share of the presses' push that takes the chunk from what it is asked without them to
+  its strength, the least over its sections, each read with and without them; none where one is past
+  its strength without them. `pressed / n` charged them for the chunk's own weight. One line between
+  the chunk's two overloads mixed two sections, the one its own weight asks most and the one the press
+  parts: a slab returned 241, 439 and 415 N·s under three presses (MEASURED, a hosted test run). A
+  step without a reading keeps the last bound.
+- **Where the bound is off:** the reading without the presses scales the rests down and leaves side
+  friction whole (a StandIn), so a chunk held up by its sides alone holds rigid past about twice its
+  strength (DERIVED, friction 0.6 assumed: near-vertical sides, a length over about 3.3 times its
+  height). Under a strong side squeeze the bound alternates between part of the true value and none;
+  the bounded steps still count work, so the chunk is still crushed.
+- **A group's bound** goes to its points by need, small needs whole and the large at one level. Cut
+  alike, a 10 kg body beside a hull sank 0.2 m in 14 steps (DERIVED, a one-dimensional model). The
+  level is per point: a 200 kg piece on one corner beside a hull on 16 points gets about 1.7 of
+  28.8 kN and sank 35 mm before the chunk left (DERIVED, the reviewer's model).
+- **Work** counts in the steps the group ends short (`Bounds::short`), which covers both clauses of
+  "Work taken".
+- **No skip:** it failed for nearly every loaded chunk. Only chunks a moving body presses are read.

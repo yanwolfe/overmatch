@@ -277,7 +277,7 @@ impl Loadtest {
     ) -> Value {
         let mut dust_by_construction = BTreeMap::<u16, usize>::new();
         for entry in &record.entries {
-            if matches!(entry.event, Event::Dust(_)) {
+            if matches!(entry.event, Event::Dust(_) | Event::Crushed(..)) {
                 *dust_by_construction.entry(entry.construction).or_default() += 1;
             }
         }

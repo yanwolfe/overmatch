@@ -1,0 +1,410 @@
+//! AUTHORITY: a loose chunk breaking under a press, in the game's building-destruction model (game
+//! state only). The narrative, its alternatives and its prices are
+//! `.agents/scratch/press-strength-design-2026-12-23.md`, corrected by
+//! `.agents/scratch/press-strength-slice-1-2026-12-23.md`.
+//!
+//! THE LAW. What a lone chunk's contacts carry through a whole step ([`ContactGroup::held`]) asks
+//! its sections for stress (`fracture::sections`). Asked past what they hold it is [`Yielding`]
+//! from then on: each step it returns the bodies pressing it down at most what it carries, and gives
+//! while they push harder, until what they did on it is the work that opens every unit face in it.
+//! It then leaves (`debris::retire`), recorded where it lay: in that tick, or the next where
+//! rounding left a remainder of its budget. It is asked:
+//! - a piece of one chunk whose material states its units (`fracture::Material::units`); a chunk
+//!   of other matter carries any press, and a piece of several breaks at its joints
+//!   ([`super::crumble`]);
+//! - in a step some body that moves presses it down: nothing else is ever let into it;
+//! - never in a step the pin holds it, or a pinned body presses it down: a pinned body gives
+//!   nothing back, so its contacts state no load (`track::contact::pin`).
+//!
+//! * [`name`], inside the physics step: a yielding chunk's one group and one budget, over the
+//!   points that push it down from bodies that move. What it rests on stays rigid, so it is never
+//!   let into it; and a point pushes one of its two sides down at most, so no point has two budgets.
+//! * [`read`], after it: counts the work that step did, then reads the step's contacts for what
+//!   the chunk returns in the next.
+//!
+//! The bound follows the load by a step: a chunk returns next step what the last step it was asked
+//! in would leave its presses at its strength (`fracture::sections::Sections::share`).
+//!
+//! **StandIns**: crushed matter bears nothing, though a heap of units would carry the next chunk; a
+//! lone chunk has no law for a blow, so one that lasts a whole step, as through several pieces that
+//! rest on it, is a press for that step, and a shorter one asks nothing; and those of
+//! [`Met::contacts`] and `fracture::sections`.
+
+use std::collections::BTreeMap;
+
+use avian3d::dynamics::solver::schedule::SolverSystems;
+use avian3d::prelude::{
+    AngularVelocity, ContactGraph, PhysicsSchedule, PhysicsStepSystems, RigidBody,
+    RigidBodyColliders,
+};
+use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSliceMut};
+
+use super::DebrisPiece;
+use super::crumble::{crumble_landings, moved};
+use crate::avian_ext::reaction_bound::{At, Bounds, Member};
+use crate::construction::breakage::bounded::bound_contacts;
+use crate::construction::breakage::{Breakage, LandingSet, PendingSplit, Piece};
+use crate::construction::fracture::sections::{Contact, Point};
+use crate::contact_transfer::{ContactGroup, ContactTransfers};
+use crate::cost::stages::{Stage, Stages, Work};
+use crate::track::contact::pin::Pins;
+
+/// How far a press has broken a piece's one chunk.
+#[derive(Component, Debug, Default)]
+pub(crate) enum Strength {
+    /// It has carried all it was asked, or no press breaks it (module doc).
+    #[default]
+    Whole,
+    /// Asked for more than it holds once; its cracks do not heal.
+    Yielding(Yielding),
+}
+
+/// A chunk giving under what presses it.
+#[derive(Debug)]
+pub(crate) struct Yielding {
+    /// The work that crushes it, and what its presses have done of it, J.
+    price: f64,
+    taken: f64,
+    /// The most it returns its presses between them over the next step, N·s; `None` where they are
+    /// not what asks it for more than it holds (`Sections::share`).
+    most: Option<f32>,
+    /// The bound the last step held it to: its group in `Bounds` and its points, all in one budget.
+    named: Option<(usize, Vec<At>)>,
+}
+
+impl Strength {
+    /// Whether its presses have done the work that crushes it.
+    pub(super) fn crushed(&self) -> bool {
+        matches!(self, Self::Yielding(yielding) if yielding.taken >= yielding.price)
+    }
+}
+
+impl Yielding {
+    /// Counts the last step's work on the chunk where it went short of its presses. Where it held
+    /// them the contact stopped them, and its matter took nothing.
+    fn count(&mut self, bounds: &Bounds) {
+        if let Some((group, points)) = self.named.take()
+            && bounds.short(group)
+        {
+            self.taken += (points.iter())
+                .map(|&at| f64::from(bounds.work(at)))
+                .sum::<f64>();
+        }
+    }
+}
+
+/// Resolution: how far from level a normal leans before its push is down or up, as a sine. Far over
+/// the rounding of an `f32` normal, which would else pick the side; a push within it moves the chunk
+/// down or up with a thousandth of itself.
+const LEVEL: f32 = 1e-3;
+
+/// Whether a contact of outward unit `normal` on a chunk pushes it down, world.
+fn pushes_down(normal: Vec3) -> bool {
+    normal.y > LEVEL
+}
+
+/// The bodies a chunk meets, as its reading tells them apart.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Others<'w, 's> {
+    pins: Res<'w, Pins>,
+    bodies: Query<'w, 's, &'static RigidBody>,
+    loose: Query<'w, 's, (), With<Piece>>,
+}
+
+impl Others<'_, '_> {
+    /// Whether the solver holds `body` still against the bodies it meets for the step.
+    fn pinned(&self, body: Entity) -> bool {
+        self.pins.get(body).is_some()
+    }
+
+    /// Whether `body` moves as it is pushed.
+    fn moves(&self, body: Entity) -> bool {
+        !self.pinned(body) && self.bodies.get(body).is_ok_and(RigidBody::is_dynamic)
+    }
+}
+
+/// What the bodies that move pressed a chunk down with through the step, along the normals of its
+/// contacts `groups`, N·s; `None` where none did, or a pinned body pressed it too (module doc).
+fn pressed<'a>(groups: impl Iterator<Item = ContactGroup<'a>>, others: &Others) -> Option<f32> {
+    let mut pressed = 0.0;
+    for group in groups {
+        for (point, held) in group.iter().zip(group.held()) {
+            if held > 0.0 && pushes_down(point.normal) {
+                if others.pinned(point.other) {
+                    return None;
+                }
+                if others.moves(point.other) {
+                    pressed += held;
+                }
+            }
+        }
+    }
+    (pressed > 0.0).then_some(pressed)
+}
+
+/// What a contact point is to the presses on a chunk.
+#[derive(Clone, Copy)]
+enum Part {
+    /// One of them.
+    Press,
+    /// It holds the chunk up, and them with it.
+    Rest,
+    /// Neither: beside the chunk, or matter on it that does not move.
+    Apart,
+}
+
+/// What a pressed chunk's contacts carried through a step, in its construction's frame.
+#[derive(Default)]
+struct Met {
+    /// One patch a collider it met; one a body where that body is a piece, since the contact
+    /// reduction keeps a rest's outline on whichever of its chunks hold it
+    /// (`avian_ext::contact_reduction`).
+    patches: BTreeMap<Entity, Vec<(Part, Point)>>,
+    /// What its presses pushed it down with and what its rests pushed it up with, N.
+    down: f64,
+    up: f64,
+}
+
+impl Met {
+    /// The contacts `groups` of a chunk whose origin stands at `origin` in its construction's frame,
+    /// over a step of `dt` s.
+    fn of<'a>(
+        groups: impl Iterator<Item = ContactGroup<'a>>,
+        origin: Vec3,
+        dt: f32,
+        others: &Others,
+    ) -> Self {
+        let mut met = Self::default();
+        for group in groups {
+            let [body, _] = group.bodies();
+            let turn = body.rotation.inverse();
+            for (point, held) in group.iter().zip(group.held()) {
+                // Friction with it, in the proportion the whole step moved both.
+                let force = if held > 0.0 {
+                    -point.impulse * (held / moved(&point)).min(1.0) / dt
+                } else {
+                    Vec3::ZERO
+                };
+                let part = if pushes_down(-point.normal) {
+                    met.up += f64::from(force.y);
+                    Part::Rest
+                } else if pushes_down(point.normal) && others.moves(point.other) {
+                    met.down -= f64::from(force.y);
+                    Part::Press
+                } else {
+                    Part::Apart
+                };
+                let patch = if others.loose.contains(point.other) {
+                    point.other
+                } else {
+                    point.other_collider
+                };
+                let point = Point {
+                    at: (turn * (point.point - body.position) + origin).as_dvec3(),
+                    out: (turn * point.normal).as_dvec3(),
+                    force: (turn * force).as_dvec3(),
+                };
+                met.patches.entry(patch).or_default().push((part, point));
+            }
+        }
+        met
+    }
+
+    /// Its contacts, or, not `pressed`, what they are without its presses: its rests then hold up
+    /// the rest of what they held, each in the same proportion.
+    ///
+    /// StandIn for the friction at its sides scaled down with its rests: it stays whole, the part
+    /// that carried the presses with it, so a chunk held up by its sides alone reads part of their
+    /// bending as its own, and past about twice its strength it gets no bound and holds them rigid
+    /// (DERIVED, friction 0.6 assumed: near-vertical sides, a length over about 3.3 times its height).
+    fn contacts(&self, pressed: bool) -> Vec<Contact> {
+        let share = |part: Part| match part {
+            Part::Press if !pressed => 0.0,
+            Part::Rest if !pressed && self.up > 0.0 => 1.0 - (self.down / self.up).clamp(0.0, 1.0),
+            Part::Press | Part::Rest | Part::Apart => 1.0,
+        };
+        (self.patches.values())
+            .filter_map(|points| {
+                let points: Vec<Point> = (points.iter())
+                    .map(|&(part, point)| Point {
+                        force: point.force * share(part),
+                        ..point
+                    })
+                    .collect();
+                Contact::of(&points)
+            })
+            .collect()
+    }
+}
+
+/// What [`read`] reads beside the pieces.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Reading<'w, 's> {
+    transfers: Res<'w, ContactTransfers>,
+    steps: Local<'s, u64>,
+    bounds: Res<'w, Bounds>,
+    others: Others<'w, 's>,
+    stages: Option<Res<'w, Stages>>,
+}
+
+type Loose<'a> = (
+    Entity,
+    &'a Piece,
+    &'a Breakage,
+    &'a AngularVelocity,
+    &'a mut Strength,
+);
+
+/// The one chunk of `piece`, where it has one that a press may break (module doc).
+fn lone(piece: &Piece, breakage: &Breakage) -> Option<usize> {
+    let [chunk] = piece.chunks[..] else {
+        return None;
+    };
+    let chunk = usize::from(chunk);
+    breakage.sections(chunk).map(|_| chunk)
+}
+
+/// After the physics step (module doc). A piece a deposit already splits this tick is left to that
+/// split.
+fn read(mut p: Reading, mut pieces: Query<Loose, (With<DebrisPiece>, Without<PendingSplit>)>) {
+    if p.transfers.steps() == *p.steps {
+        return;
+    }
+    *p.steps = p.transfers.steps();
+    let stages = p.stages.as_deref();
+    let _press = Stages::start(stages, Stage::Press);
+    let (transfers, bounds, others) = (&*p.transfers, &*p.bounds, &p.others);
+    // One walk of each lone chunk's own contacts, so the readings below are spread evenly.
+    let mut loaded: Vec<_> = (pieces.iter_mut())
+        .filter_map(|(entity, piece, breakage, spin, mut strength)| {
+            if let Strength::Yielding(yielding) = &mut *strength {
+                yielding.count(bounds);
+            }
+            let chunk = lone(piece, breakage).filter(|_| !others.pinned(entity))?;
+            let pressed = pressed(transfers.touching(entity), others)?;
+            Some((entity, chunk, breakage, spin, pressed, strength))
+        })
+        .collect();
+    if let Some(stages) = stages {
+        stages.add(Work::PressCuts, loaded.len() as u64);
+    }
+    // One chunk a task: each reads its own contacts and writes its own strength.
+    loaded.par_chunk_map_mut(ComputeTaskPool::get(), 1, |_, loaded| {
+        let (entity, chunk, breakage, spin, pressed, strength) = &mut loaded[0];
+        let (block, sections) = (breakage.sections(*chunk)).expect("a lone chunk has sections");
+        let material = &breakage.live.structure.chunks[*chunk].material;
+        let [body, _] = (transfers.touching(*entity).next())
+            .expect("a pressed chunk is touched")
+            .bodies();
+        let spin = (body.rotation.inverse() * spin.0).as_dvec3();
+        let groups = transfers.touching(*entity);
+        let met = Met::of(groups, breakage.origin, transfers.dt(), others);
+        let with = met.contacts(true);
+        if matches!(**strength, Strength::Whole) {
+            if sections.overload(block, material, spin, &with) <= 1.0 {
+                return;
+            }
+            if let Some(stages) = stages {
+                stages.add(Work::PressYielded, 1);
+            }
+            let units = (material.units).expect("a chunk with sections states its units");
+            **strength = Strength::Yielding(Yielding {
+                price: sections.work(material, units),
+                taken: 0.0,
+                most: None,
+                named: None,
+            });
+        }
+        let Strength::Yielding(yielding) = &mut **strength else {
+            unreachable!("a whole chunk asked for more than it holds yields");
+        };
+        yielding.most = (sections.share(block, material, spin, &with, &met.contacts(false)))
+            .map(|share| (f64::from(*pressed) * share) as f32)
+            // A press that asks no section for more, or all but.
+            .filter(|most| most.is_finite());
+    });
+}
+
+/// Inside the physics step (module doc), in the chunks' entity order, so a step names its bounds in
+/// one order. Serial: one walk of the yielding chunks' contacts, a few chunks.
+fn name(
+    contacts: Res<ContactGraph>,
+    others: Others,
+    mut pieces: Query<(Entity, &RigidBodyColliders, &mut Strength)>,
+    mut bounds: ResMut<Bounds>,
+    stages: Option<Res<Stages>>,
+) {
+    let mut yielding: Vec<_> = (pieces.iter_mut())
+        .filter(|(.., strength)| matches!(**strength, Strength::Yielding(_)))
+        .collect();
+    if yielding.is_empty() {
+        return;
+    }
+    let _press = Stages::start(stages.as_deref(), Stage::Press);
+    yielding.sort_unstable_by_key(|(entity, ..)| *entity);
+    for (entity, colliders, strength) in &mut yielding {
+        let Strength::Yielding(yielding) = &mut **strength else {
+            unreachable!("the yielding were kept");
+        };
+        yielding.named = None;
+        let Some(most) = yielding.most.filter(|_| !others.pinned(*entity)) else {
+            continue; // Its presses are not what asks too much, or the solver holds it still.
+        };
+        let mut points = Vec::new();
+        for collider in &**colliders {
+            for pair in contacts.contact_pairs_with(collider) {
+                let (sign, other) = if pair.collider1 == collider {
+                    (1.0, pair.body2)
+                } else {
+                    (-1.0, pair.body1)
+                };
+                if !other.is_some_and(|other| others.moves(other)) {
+                    continue;
+                }
+                for (manifold, met) in pair.manifolds.iter().enumerate() {
+                    if pushes_down(sign * met.normal) {
+                        points.extend((0..met.points.len()).map(|point| At {
+                            contact: pair.contact_id,
+                            manifold,
+                            point,
+                        }));
+                    }
+                }
+            }
+        }
+        if points.is_empty() {
+            continue;
+        }
+        let members = points.iter().map(|&at| Member { at, lean: 1.0 }).collect();
+        bounds.budget(
+            *entity,
+            points.iter().copied(),
+            (yielding.price - yielding.taken) as f32,
+        );
+        yielding.named = Some((bounds.group(members, most), points));
+    }
+}
+
+pub(crate) fn sim_plugin(app: &mut App) {
+    // Without the belts' pass nothing is pinned, and the verdicts stay empty.
+    app.init_resource::<Pins>()
+        .add_systems(
+            PhysicsSchedule,
+            // After the bounds' other writers, so a step names its groups in one order.
+            name.in_set(PhysicsStepSystems::Solver)
+                .after(bound_contacts)
+                .before(SolverSystems::PrepareContactConstraints)
+                .run_if(not(resource_exists::<crate::ClientReplica>)),
+        )
+        .add_systems(
+            FixedPostUpdate,
+            // Before the landings, which write the pieces' seams: a lone chunk has none.
+            read.in_set(LandingSet)
+                .before(crumble_landings)
+                .run_if(not(resource_exists::<crate::ClientReplica>)),
+        );
+}
+
+#[cfg(test)]
+mod tests;

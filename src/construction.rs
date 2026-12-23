@@ -336,9 +336,9 @@ fn element_bundle(kind: &ConstructionKind, k: usize) -> impl Bundle {
 /// Spawn one construction of `kind` at `pose`, the ground pose: the authored XZ, the grid's Y, the
 /// authored yaw, on `site`, the ground under that pose, which foots each chunk by its corners
 /// ([`breakage::footings`]). Refused (ADR-0011): a tilted instance, since a construction stands on
-/// its foundation plane, and one whose ground leaves a footed part no face for a joint of its
-/// chunk ([`breakage::Unfaced`]), which the map must place on other ground. Returns the root; the
-/// body is whole without a view.
+/// its foundation plane, and one whose ground leaves a footed part the laws cannot take
+/// ([`breakage::Unsited`]), which the map must place on other ground. Returns the root; the body is
+/// whole without a view.
 /// The root carries `Visibility` because a view, where one draws, is its child and inherits
 /// visibility through it.
 pub(crate) fn spawn(
@@ -355,9 +355,9 @@ pub(crate) fn spawn(
         pose.rotation,
     );
     let breakage =
-        breakage::Breakage::sited(kind.clone(), identity.ordinal, site).unwrap_or_else(|unfaced| {
+        breakage::Breakage::sited(kind.clone(), identity.ordinal, site).unwrap_or_else(|refusal| {
             panic!(
-                "construction: instance {} of {} cannot stand on its ground: {unfaced}; place it \
+                "construction: instance {} of {} cannot stand on its ground: {refusal}; place it \
                  on other ground",
                 identity.id, kind.asset.id
             )

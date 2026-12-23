@@ -8,7 +8,8 @@ use avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::{
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use super::fracture::{Block, Structure};
+use super::fracture::sections::Sections;
+use super::fracture::{Block, Material, Structure};
 
 /// Per chunk of a kind, or per footed part of a site in slot order (`fracture::Footing::Footed`).
 #[derive(Debug, Clone, Default)]
@@ -19,6 +20,8 @@ pub(crate) struct Hulls {
     /// Its occupied hull about its centroid and that hull's mass properties at its material's
     /// density.
     occupied: Vec<(Collider, MassProperties3d)>,
+    /// What a press on it alone is read against ([`sections`]).
+    sections: Vec<Option<Sections>>,
 }
 
 /// The occupied hull of `block` about `centroid`, and its mass properties at `density`.
@@ -34,6 +37,24 @@ pub(crate) fn occupied(
         .expect("a law block's corners bound a solid the collision library hulls about any origin");
     let props = centred.mass_properties(density);
     (centred, props)
+}
+
+/// A chunk whose section across a principal axis is a sliver, so no press on it can be read.
+#[derive(Debug)]
+pub(crate) struct Sliver;
+
+/// The sections across `block`'s principal axes, `props` its occupied hull's; none where no press
+/// breaks a chunk of `material` whole ([`Material::units`]).
+pub(crate) fn sections(
+    block: &Block,
+    props: &MassProperties3d,
+    material: &Material,
+) -> Result<Option<Sections>, Sliver> {
+    if material.units.is_none() {
+        return Ok(None);
+    }
+    let frame = props.local_inertial_frame.as_dquat();
+    Sections::of(block, frame).map(Some).ok_or(Sliver)
 }
 
 /// Two kinds' hulls are one when their occupied masses are: both are functions of the kind's
@@ -65,18 +86,14 @@ pub(crate) fn posed(mut collider: Collider, rotation: Quat) -> Collider {
 }
 
 impl Hulls {
-    /// Refuses a joint on no face of its chunks or a contact hull that cannot be built; the
-    /// caller names the asset file.
+    /// Refuses a joint on no face of its chunks, a contact hull that cannot be built or a chunk a
+    /// press cannot be read on; the caller names the asset file.
     pub(crate) fn new(blocks: &[Block], structure: &Structure) -> Result<Self, String> {
         let incident = super::fracture::incident(blocks.len(), structure.joints.iter());
         let mut contact = Vec::with_capacity(blocks.len());
         let mut occupied = Vec::with_capacity(blocks.len());
+        let mut sections = Vec::with_capacity(blocks.len());
         for (c, (block, chunk)) in blocks.iter().zip(structure.chunks.iter()).enumerate() {
-            occupied.push(self::occupied(
-                block,
-                chunk.centroid,
-                chunk.material.density,
-            ));
             let joints = incident[c].iter().map(|&j| (j, &structure.joints[j]));
             let faces = super::breakage::joint_faces(block, joints).map_err(|j| {
                 format!(
@@ -94,15 +111,34 @@ impl Hulls {
                     )
                 })?;
             contact.push(hull);
+            let hull = self::occupied(block, chunk.centroid, chunk.material.density);
+            let across = self::sections(block, &hull.1, &chunk.material).map_err(|Sliver| {
+                format!(
+                    "chunk {c} is a sliver across its middle, so no press on it can be read: it \
+                     must be a solid of some thickness along every axis"
+                )
+            })?;
+            occupied.push(hull);
+            sections.push(across);
         }
-        Ok(Self { contact, occupied })
+        Ok(Self {
+            contact,
+            occupied,
+            sections,
+        })
     }
 
-    /// The next footed part's, in slot order: its contact hull and its occupied hull with their
-    /// mass properties.
-    pub(crate) fn push(&mut self, contact: Collider, occupied: (Collider, MassProperties3d)) {
+    /// The next footed part's, in slot order: its contact hull, its occupied hull with its mass
+    /// properties, and its [`sections`].
+    pub(crate) fn push(
+        &mut self,
+        contact: Collider,
+        occupied: (Collider, MassProperties3d),
+        sections: Option<Sections>,
+    ) {
         self.contact.push(contact);
         self.occupied.push(occupied);
+        self.sections.push(sections);
     }
 
     pub(crate) fn contact(&self, chunk: usize) -> &Collider {
@@ -112,6 +148,11 @@ impl Hulls {
     /// Chunk `chunk`'s occupied hull and its mass properties, in the centroid frame.
     pub(crate) fn occupied(&self, chunk: usize) -> &(Collider, MassProperties3d) {
         &self.occupied[chunk]
+    }
+
+    /// Chunk `chunk`'s [`sections`].
+    pub(crate) fn sections(&self, chunk: usize) -> Option<&Sections> {
+        self.sections[chunk].as_ref()
     }
 }
 

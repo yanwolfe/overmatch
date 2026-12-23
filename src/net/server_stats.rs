@@ -48,6 +48,8 @@
 //!   inside this leaf, and `belt_partition_us` inside `belt_read_us` (or `belt_settle_us` for a
 //!   tank read late). Different owners can overlap those spans; never add them to the tick's
 //!   phases or leaves.
+//! - `press_us`: the press on lone chunks (`debris::press`): naming their bounds, inside
+//!   `physics_us`, and reading their sections after the step.
 //! - `phases_us`: complete schedule/phase intervals after debiting the leaf brackets above.
 //!   ECS application, synchronous hooks and dispatch stay in their phase; `physics_step_us`
 //!   includes sleep. Add phases and leaves once; `physics_us` and `sleep_us` are nested detail.
@@ -867,6 +869,7 @@ fn emit_line(
     });
     let mut cracks = std::collections::BTreeSet::new();
     let mut separated = std::collections::BTreeSet::new();
+    let mut crushed = 0_usize;
     for entry in &record.entries {
         match entry.event {
             crate::construction::breakage::Event::Crack(j) => {
@@ -876,6 +879,7 @@ fn emit_line(
                 cracks.insert((entry.construction, j));
                 separated.insert((entry.construction, j));
             }
+            crate::construction::breakage::Event::Crushed(..) => crushed += 1,
             crate::construction::breakage::Event::Wear(_)
             | crate::construction::breakage::Event::Dust(_)
             | crate::construction::breakage::Event::Hole(..) => {}
@@ -895,7 +899,7 @@ fn emit_line(
         fallen.scope(|sum| *sum += count);
     });
     let departed: usize = fallen.iter_mut().map(|sum| *sum).sum();
-    let construction = json!({"cracked_joints": cracks.len(), "separated_joints": separated.len(), "departed_chunks": departed});
+    let construction = json!({"cracked_joints": cracks.len(), "separated_joints": separated.len(), "departed_chunks": departed, "crushed_chunks": crushed});
     let snapshot = Snapshot {
         elapsed,
         budget_us,

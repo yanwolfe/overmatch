@@ -36,6 +36,9 @@ labelled!(Stage, NAMES, COUNT {
     Release = "release_us",
     ContactCensus = "contact_census_us",
     Crumble = "crumble_us",
+    // A press on a lone chunk (`debris::press`): naming its bound inside the step, and the reading
+    // after it.
+    Press = "press_us",
     ChildColliderWriteback = "child_collider_writeback_us",
     // The belts' pass (`track::contact`), one bracket per instant of the step.
     BeltRead = "belt_read_us",
@@ -173,6 +176,10 @@ labelled!(
         // where a recorder is mounted: the structure stage, and a landing's part law.
         EdgeStiffnessReused = "edge_stiffness_reused",
         EdgeStiffnessComputed = "edge_stiffness_computed",
+        // A press on a lone chunk (`debris::press`): chunks whose sections were cut, and chunks
+        // that turned yielding. The record counts the ones it crushed.
+        PressCuts = "press_cuts",
+        PressYielded = "press_yielded",
     }
 );
 

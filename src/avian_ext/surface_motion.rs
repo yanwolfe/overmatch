@@ -463,7 +463,7 @@ mod tests {
                     max_impulse: f32::INFINITY,
                     limit: u32::MAX,
                     limit_state: [0.0; 2],
-                    clamped: false,
+                    wanted: 0.0,
                 },
                 tangent_part: Some(ContactTangentPart::generate(
                     Vec3::splat(1.0 / mass),

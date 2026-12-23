@@ -12,8 +12,8 @@
 //! solver points ([`ContactTransfers`], held until the next step) and the bounded blocks'
 //! account ([`BoundAccount`]). The row follows the whole fixed tick (`cost::TickClosed`), so a
 //! piece the step touched can be gone by then: the laws split it after a landing or a deposit
-//! parted it (`construction::breakage`'s `split_groups`), or the floor retired it
-//! (`debris::retire_below_floor`). Its points count as `retired`.
+//! parted it (`construction::breakage`'s `split_groups`), or it left below the floor or crushed
+//! (`debris::retire`). Its points count as `retired`.
 
 use avian3d::prelude::{LinearVelocity, Position, Rotation, Sleeping};
 use bevy::ecs::query::QueryEntityError;

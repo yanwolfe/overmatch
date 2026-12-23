@@ -12,6 +12,7 @@
 pub(crate) mod bondsolve;
 pub(crate) mod bound;
 pub(crate) mod parts;
+pub(crate) mod sections;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::{f32::consts::PI, sync::Arc};
@@ -55,6 +56,9 @@ pub(crate) struct Material<G = Grain> {
     /// The friction coefficient its surface brings to a contact, dimensionless: one side of a
     /// rest's pair ([`crate::substances::pair_friction`]).
     pub friction: f32,
+    /// The units a loose chunk of it breaks into under a press ([`sections::Sections::work`]);
+    /// `None`: no press breaks one whole.
+    pub units: Option<crate::substances::UnitFormat>,
 }
 
 /// A substance's material before an element lays its grain: the facts along one, if it has one.
@@ -324,6 +328,7 @@ impl Unlaid {
             spall: Spall::of(&blast, bulk.density, least),
             seam,
             friction,
+            units: bulk.units,
         }))
     }
 
@@ -342,6 +347,7 @@ impl Unlaid {
             spall,
             seam,
             friction,
+            units,
         } = self;
         let grain = match (grain, frame) {
             (None, SurfaceFrame::Upright) => Grain::None,
@@ -378,6 +384,7 @@ impl Unlaid {
             spall,
             seam,
             friction,
+            units,
         })
     }
 }
@@ -1014,27 +1021,12 @@ impl Block {
     /// 5, 12.5 and 20 mm at 0.21, 0.5 and 0.8 m edges for a change of 10 %).
     pub fn above(&self, depths: &[f32], line: f32) -> Option<Above> {
         assert_eq!(depths.len(), self.points.len(), "a depth per corner");
-        let under = |k: usize| depths[k] > line;
-        let mut kept: Vec<Vec3> = (0..self.points.len())
-            .filter(|&k| !under(k))
+        let (cut, crossings) = self.cut_at(depths, line);
+        let kept = (0..self.points.len())
+            .filter(|&k| depths[k] <= line)
             .map(|k| self.points[k])
+            .chain(cut[crossings..].iter().copied())
             .collect();
-        let mut cut: Vec<Vec3> = (0..self.points.len())
-            .filter(|&k| depths[k].abs() <= line)
-            .map(|k| self.points[k])
-            .collect();
-        for ring in &self.rings {
-            for (i, &p) in ring.iter().enumerate() {
-                let q = ring[(i + 1) % ring.len()];
-                // A solid's edge runs once each way round its two faces: met once, from under.
-                if under(p) && depths[q] < -line {
-                    let at = depths[p] / (depths[p] - depths[q]);
-                    let crossing = self.points[p] + (self.points[q] - self.points[p]) * at;
-                    kept.push(crossing);
-                    cut.push(crossing);
-                }
-            }
-        }
         let part = Self::hull(kept)?;
         // The collision library keeps its input corners exactly, so a cut point is found by value.
         let on_cut = (part.rings.iter())
@@ -1043,25 +1035,85 @@ impl Block {
         Some(Above { part, cut, on_cut })
     }
 
+    /// Where the surface of zero depth cuts this block, `depths` each corner's depth in `points`
+    /// order, linear along each edge: the corners within `line` of it, then, from the returned
+    /// index on, its crossing of each edge that runs from past `line` to past `-line`.
+    fn cut_at(&self, depths: &[f32], line: f32) -> (Vec<Vec3>, usize) {
+        let mut cut: Vec<Vec3> = (0..self.points.len())
+            .filter(|&k| depths[k].abs() <= line)
+            .map(|k| self.points[k])
+            .collect();
+        let crossings = cut.len();
+        for ring in &self.rings {
+            for (i, &p) in ring.iter().enumerate() {
+                let q = ring[(i + 1) % ring.len()];
+                // A solid's edge runs once each way round its two faces: met once, from under.
+                if depths[p] > line && depths[q] < -line {
+                    let at = depths[p] / (depths[p] - depths[q]);
+                    cut.push(self.points[p] + (self.points[q] - self.points[p]) * at);
+                }
+            }
+        }
+        (cut, crossings)
+    }
+
+    /// The convex face the plane through `at` of unit normal `normal` cuts this block in, its
+    /// corners counter-clockwise about `normal`; under three where the plane does not cross it.
+    pub fn cross_section(&self, at: Vec3, normal: Vec3) -> Vec<Vec3> {
+        let depths: Vec<f32> = self.points.iter().map(|&p| normal.dot(p - at)).collect();
+        let (mut cut, _) = self.cut_at(&depths, ON_PLANE);
+        if cut.len() < 3 {
+            return Vec::new();
+        }
+        let (u, v) = plane_axes(normal);
+        convex_hull(&mut cut, |p| (p.dot(u), p.dot(v)))
+    }
+
+    /// This block's matter, about `at`.
+    pub fn matter(&self, at: DVec3) -> Matter {
+        let mut matter = Matter::NONE;
+        for ring in &self.rings {
+            let corner = |k: usize| self.points[ring[k]].as_dvec3() - at;
+            for k in 1..ring.len() - 1 {
+                matter.add(corner(0), corner(k), corner(k + 1));
+            }
+        }
+        matter
+    }
+
+    /// This block's matter past the plane through `at` of unit normal `normal`, about `at`. Summed
+    /// over the tetrahedra from `at` to each face's part past the plane: the cut itself holds `at`,
+    /// so it adds nothing and is never built.
+    pub fn past(&self, at: DVec3, normal: DVec3) -> Matter {
+        let mut matter = Matter::NONE;
+        for ring in &self.rings {
+            // The fan of the face's part from its first corner past the plane, and the last one.
+            let mut fan: Option<(DVec3, DVec3)> = None;
+            let mut meet = |c: DVec3| {
+                let (first, last) = fan.unwrap_or((c, c));
+                matter.add(first, last, c);
+                fan = Some((first, c));
+            };
+            for (i, &p) in ring.iter().enumerate() {
+                let q = ring[(i + 1) % ring.len()];
+                let [p, q] = [p, q].map(|k| self.points[k].as_dvec3() - at);
+                let (from, to) = (normal.dot(p), normal.dot(q));
+                if from >= 0.0 {
+                    meet(p);
+                }
+                if (from >= 0.0) != (to >= 0.0) {
+                    meet(p + (q - p) * (from / (from - to)));
+                }
+            }
+        }
+        matter
+    }
+
     /// Its volume, m³ (the shape's units cubed), and that volume's centroid.
     pub fn moments(&self) -> (f32, Vec3) {
         let origin = self.center().as_dvec3();
-        let (mut six_volume, mut first) = (0.0, DVec3::ZERO);
-        for ring in &self.rings {
-            let corner = |k: usize| self.points[ring[k]].as_dvec3() - origin;
-            for k in 1..ring.len() - 1 {
-                let (a, b, c) = (corner(0), corner(k), corner(k + 1));
-                // Six times the tetrahedron from the origin, positive for a ring counter-clockwise
-                // seen from outside; its centroid is the corners' sum over four.
-                let six = a.dot(b.cross(c));
-                six_volume += six;
-                first += (a + b + c) * six;
-            }
-        }
-        (
-            (six_volume / 6.0) as f32,
-            (origin + first / (4.0 * six_volume)).as_vec3(),
-        )
+        let matter = self.matter(origin);
+        (matter.volume as f32, (origin + matter.centroid()).as_vec3())
     }
 
     /// How far `at` lies outside this shape past its farthest bounding plane, m; 0 inside or on
@@ -1194,6 +1246,46 @@ impl Block {
     }
 }
 
+/// A volume of matter by its integrals about a point: `∫dV`, m³, `∫r dV` and `∫r rᵀ dV`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Matter {
+    pub volume: f64,
+    pub first: DVec3,
+    pub second: DMat3,
+}
+
+impl Matter {
+    const NONE: Self = Self {
+        volume: 0.0,
+        first: DVec3::ZERO,
+        second: DMat3::ZERO,
+    };
+
+    /// Adds the tetrahedron from the point to `a`, `b`, `c`, its volume positive where they turn
+    /// counter-clockwise seen from outside. DERIVED: over a tetrahedron from the origin `∫r` is
+    /// `V s / 4` and `∫r rᵀ` is `V (a aᵀ + b bᵀ + c cᵀ + s sᵀ) / 20`, `s = a + b + c`.
+    fn add(&mut self, a: DVec3, b: DVec3, c: DVec3) {
+        let volume = a.dot(b.cross(c)) / 6.0;
+        let sum = a + b + c;
+        self.volume += volume;
+        self.first += sum * (volume / 4.0);
+        let outer = bondsolve::outer;
+        self.second += (outer(a) + outer(b) + outer(c) + outer(sum)) * (volume / 20.0);
+    }
+
+    /// Its centroid from the point.
+    pub fn centroid(&self) -> DVec3 {
+        self.first / self.volume
+    }
+
+    /// Its angular inertia about its centroid per unit density, m⁵.
+    pub fn tensor(&self) -> DMat3 {
+        let about = self.second - bondsolve::outer(self.first) * self.volume.recip();
+        let trace = about.x_axis.x + about.y_axis.y + about.z_axis.z;
+        DMat3::from_diagonal(DVec3::splat(trace)) - about
+    }
+}
+
 /// What the ground leaves of a block ([`Block::above`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Above {
@@ -1291,7 +1383,8 @@ pub(crate) fn clip_polygon(a: &[Vec3], b: &[Vec3], normal: Vec3) -> Vec<Vec3> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fate {
     Standing,
-    /// Gone from the simulation: its pool was spent, or its piece crossed the play-area floor.
+    /// Gone from the simulation: its pool was spent, a press crushed it, or its piece crossed the
+    /// play-area floor.
     Dust,
     /// Fell with a loose group.
     Fallen,

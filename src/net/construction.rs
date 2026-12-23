@@ -1,8 +1,8 @@
 //! The construction ledger, about the game's environment destruction (game state only): one globally
 //! visible entity per Battle whose component lists every change the authority made to every
 //! construction in that Battle's world (`net::world_reset` replaces it at the next Battle)
-//! ([`Entry`]: wear, dust, a hole or a crack, with its construction's ordinal and tick),
-//! replicated as diffs — a client whose acknowledged ledger is within the history the authority
+//! ([`Entry`]: wear, dust, a crushed chunk, a hole or a crack, with its construction's ordinal and
+//! tick), replicated as diffs — a client whose acknowledged ledger is within the history the authority
 //! retains ([`Ledger`]'s `HISTORY_LEN`) receives only the entries past it, one further behind and
 //! a late joiner the whole list as a snapshot. A client copies it into its [`Record`], from
 //! which `construction::breakage` derives the colliders and `construction::view` the drawn constructions: the
@@ -85,7 +85,7 @@ impl Diffable for Ledger {
     type Diff = Appended;
     /// Resolution: the entries the authority retains for a client still behind. A client further
     /// behind gets the whole ledger once, the deliberate outcome for that case. A longer history
-    /// costs authority memory, 28 B a diff (DERIVED from `Appended`'s layout), 0.9 MB at this
+    /// costs authority memory, 32 B a diff (DERIVED from `Appended`'s layout), 1.0 MB at this
     /// length, the longest the wrapping diff index allows. It costs bytes only to a client with
     /// most of the ledger past its cursor, whose run of diffs adds each entry's position (up to
     /// 3 B below 2097152 entries) and can outweigh the whole copy. The largest tick of the
@@ -401,7 +401,7 @@ fn refuse_peer_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::construction::breakage::{Event, Hole, RecordJoint, Recorded, Site};
+    use crate::construction::breakage::{Event, Hole, Lay, RecordJoint, Recorded, Site};
     use lightyear::prelude::client::NetcodeClient;
 
     fn entry(event: Event, tick: u32) -> Entry {
@@ -494,6 +494,8 @@ mod tests {
                 .expect("fixture: a chunk whose site built no seam foot")
         };
         let max = RecordJoint(u16::MAX);
+        let lay = Lay::of(Vec3::ZERO, Quat::IDENTITY);
+        let unturned = Lay::of(Vec3::ZERO, Quat::from_vec4(Vec4::ZERO));
         for (bad, error) in [
             (
                 Entry {
@@ -505,6 +507,14 @@ mod tests {
             (
                 entry(Event::Dust(u16::MAX), 5),
                 EntryError::OutsideLayout(1, Event::Dust(u16::MAX)),
+            ),
+            (
+                entry(Event::Crushed(u16::MAX, lay), 5),
+                EntryError::OutsideLayout(1, Event::Crushed(u16::MAX, lay)),
+            ),
+            (
+                entry(Event::Crushed(0, unturned), 5),
+                EntryError::NoTurn(1, 0),
             ),
             (
                 entry(Event::Crack(max), 6),
