@@ -69,7 +69,7 @@ pub(crate) struct RubbleQuery<'w, 's> {
     spatial: SpatialQuery<'w, 's>,
     field_surfaces: Query<'w, 's, (), With<FieldSurface>>,
     standing: Query<'w, 's, (), StandingConstruction>,
-    owners: Owners<'w, 's>,
+    pub(super) owners: Owners<'w, 's>,
     sensors: Query<'w, 's, (), With<Sensor>>,
     disabled: Query<'w, 's, (), With<RigidBodyDisabled>>,
     shapes: Query<
@@ -94,7 +94,7 @@ impl RubbleQuery<'_, '_> {
         let layers = self.owners.layers(collider);
         super::world_contact::solid(&layers, self.sensors.contains(collider))
             && !self.field_surfaces.contains(collider)
-            && !self.disabled.contains(self.body_of(collider))
+            && !self.disabled.contains(self.owners.body(collider))
     }
 
     /// The support colliders meeting the AABB of half-extent `radius` about `center`, ascending
@@ -115,17 +115,12 @@ impl RubbleQuery<'_, '_> {
         near
     }
 
-    /// The rigid body `collider` belongs to (itself when it has none).
-    pub(crate) fn body_of(&self, collider: Entity) -> Entity {
-        self.owners.body(collider)
-    }
-
     /// The friction avian's narrow phase gives `collider` in a pair: its own, else its body's,
     /// else [`DefaultFriction`].
     fn friction(&self, collider: Entity) -> Friction {
         self.frictions
             .get(collider)
-            .or_else(|_| self.frictions.get(self.body_of(collider)))
+            .or_else(|_| self.frictions.get(self.owners.body(collider)))
             .copied()
             .unwrap_or(self.default_friction.0)
     }
@@ -311,7 +306,7 @@ impl RubbleBodies<'_> {
             colliders
                 .iter()
                 .map(|&collider| {
-                    let body = rubble.body_of(collider);
+                    let body = rubble.owners.body(collider);
                     let kind = rubble.owners.kind(body);
                     let motion = if kind.is_kinematic() || kind.is_dynamic() {
                         let (forces, com, mass, inertia) = bodies.get(body).expect(
@@ -1473,6 +1468,47 @@ mod tests {
                         "a patch at {place} is not over the piece, {from} to {to}"
                     );
                 }
+            })
+            .unwrap();
+    }
+
+    /// WHAT THE SUPPORT KEEPS LIFTS THE BELT, AND WHAT IT SETS ASIDE DOES NOT. A loose body beside
+    /// taller standing matter meets the run where that matter holds the belt (`run_face`'s row
+    /// starts); lifted by the loose body itself, the belt would stand clear of it and carry
+    /// nothing. Mutants: the lift never raised; raised by every patch. FIXTURE DATA: a pad over one
+    /// piece, kept, then set aside.
+    #[test]
+    fn a_link_is_lifted_by_the_matter_the_support_keeps() {
+        let deep = 0.004;
+        let hull = Affine3A::from_translation(Vec3::Y);
+        // The pad's face stands 5 mm under the hull's origin ([`pad_reading`]).
+        let top = hull.translation.y - 0.005 + deep;
+        let size = Vec3::new(1.0, 0.1, 1.0);
+        let mut app = physics();
+        piece_box(&mut app, Vec3::Y * (top - size.y / 2.0), size);
+        app.update();
+        app.world_mut()
+            .run_system_once(move |rubble: RubbleQuery, bodies: Query<PieceData>| {
+                let near = rubble.near(hull.translation.into(), 3.0);
+                let pieces = RubbleBodies::gather(&rubble, &near, &bodies);
+                let lift = |loose: fn(Entity) -> Option<Entity>| {
+                    let mut reading = pad_reading(
+                        pad_grip(contact_friction(0.9)),
+                        &ground(),
+                        &pieces,
+                        hull,
+                        SideState::default(),
+                    );
+                    reading.set_aside(loose, |_| Vec3::ZERO);
+                    (reading.rise().iter().map(|link| link.lift)).fold(0.0, f32::max)
+                };
+                let kept = lift(|_| None);
+                // Resolution: f32 round-off of the pad's own metres.
+                assert!(
+                    (kept - deep).abs() < 1e-5,
+                    "lifted {kept} m by matter {deep} m deep"
+                );
+                assert_eq!(lift(Some), 0.0, "a loose body lifts the belt off itself");
             })
             .unwrap();
     }

@@ -571,7 +571,7 @@ impl Ground<'_, '_> {
                     if let Some(stages) = self.stages.as_deref() {
                         stages.add(Work::BeltNearColliders, near.len() as u64);
                     }
-                    near.retain(|&collider| self.rubble.body_of(collider) != source.tank);
+                    near.retain(|&collider| self.rubble.owners.body(collider) != source.tank);
                     near
                 })
                 .collect::<Vec<_>>()
