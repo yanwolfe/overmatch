@@ -274,6 +274,38 @@ pub(crate) fn require_file(root: &Path, path: &str, field: &str) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// A file that loads while a map it names does not stops the game and is named. The player relies
+    /// on it: read as loaded, a tank is drawn without its surface; read as still on its way, the
+    /// loading screen never ends.
+    #[test]
+    #[should_panic(expected = "required asset `fixture.glb` failed to load")]
+    fn a_required_asset_whose_own_map_fails_stops_the_game() {
+        use bevy::prelude::*;
+
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>();
+        app.register_asset_loader(bevy::image::ImageLoader::new(
+            bevy::image::CompressedImageFormats::NONE,
+        ));
+        let server = app.world().resource::<AssetServer>().clone();
+        let owner = server.add(StandardMaterial {
+            base_color_texture: Some(server.load("no/such/map.png")),
+            ..default()
+        });
+        // Fixture bound on a missing file's refusal by the disk.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
+            app.update();
+            assert!(
+                !required_loaded(&server, "fixture.glb", &owner),
+                "its map is missing"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     /// Client admission relies on readable exports. A missing path or an LFS pointer must refuse
     /// at the file gate rather than becoming silent audio or a blank effect during play.
     #[test]

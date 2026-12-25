@@ -95,11 +95,9 @@ impl WarmUp {
     /// One whose first rig has fallen, for a test of what waits for that.
     #[cfg(test)]
     pub(crate) fn finished() -> Self {
-        let keys = Keys {
-            msaa: Msaa::default(),
-            sun_casts: true,
-        };
-        Self { warmed: vec![keys] }
+        Self {
+            warmed: vec![Keys::FIXTURE],
+        }
     }
 
     /// Whether every pipeline `keys` asks for is built. The sample count is in the views' keys
@@ -117,11 +115,30 @@ struct Keys {
     sun_casts: bool,
 }
 
+#[cfg(test)]
+impl Keys {
+    /// Fixture: any one setting.
+    const FIXTURE: Self = Self {
+        msaa: Msaa::Sample4,
+        sun_casts: true,
+    };
+}
+
 /// The specimens' root. Its `Add` asks every module that draws in a match for its specimens.
 #[derive(Component)]
 #[require(Transform::from_translation(UNDER_THE_MAP), Visibility, FallsWithRig)]
 pub(crate) struct Rig {
     keys: Keys,
+}
+
+#[cfg(test)]
+impl Rig {
+    /// One to spawn where [`plugin`], which needs a renderer, is not mounted.
+    pub(crate) fn fixture() -> Self {
+        Self {
+            keys: Keys::FIXTURE,
+        }
+    }
 }
 
 /// Despawned when the rig falls: the rig itself, and a specimen that cannot be its descendant (a UI
@@ -722,11 +739,7 @@ mod tests {
             .init_resource::<WarmUp>()
             .init_resource::<Mailbox>()
             .add_systems(Update, read_mail);
-        let keys = Keys {
-            msaa: Msaa::default(),
-            sun_casts: true,
-        };
-        let rig = app.world_mut().spawn(Rig { keys }).id();
+        let rig = app.world_mut().spawn(Rig::fixture()).id();
         (app, rig)
     }
 

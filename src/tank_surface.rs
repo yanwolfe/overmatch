@@ -1620,6 +1620,74 @@ mod tests {
         assert!(app.world().resource::<SurfaceVehicles>().waiting.is_empty());
     }
 
+    /// A surface asks for the same pipeline while its images load and once it wears them, whatever its
+    /// look. The warm-up draws the first alone and relies on it: a difference is a pipeline built in
+    /// a match, when a tank's maps land.
+    #[test]
+    fn a_waiting_surface_and_the_one_it_becomes_share_a_pipeline() {
+        let relief = Relief {
+            normal: Handle::default(),
+            arm: Handle::default(),
+            repeats_per_metre: 1.0,
+        };
+        let coat = Coat {
+            paint: Vec4::ONE,
+            camouflage: Some(CamouflageCoat {
+                colours: [Vec4::ONE; CAMO_COLOURS],
+                repeats_per_metre: 0.25,
+                pattern: Handle::default(),
+            }),
+        };
+        // Fixture: glb materials of every kind of map, one also cut out and two-sided.
+        let plain = StandardMaterial {
+            base_color_texture: Some(Handle::default()),
+            normal_map_texture: Some(Handle::default()),
+            metallic_roughness_texture: Some(Handle::default()),
+            occlusion_texture: Some(Handle::default()),
+            emissive_texture: Some(Handle::default()),
+            ..default()
+        };
+        let cut_out = StandardMaterial {
+            alpha_mode: AlphaMode::Mask(0.5),
+            cull_mode: None,
+            double_sided: true,
+            ..plain.clone()
+        };
+        let looks = [
+            ("painted", Look::Painted(Some(relief.clone()))),
+            ("painted flat", Look::Painted(None)),
+            (
+                "pack",
+                Look::Pack {
+                    albedo: Handle::default(),
+                    relief,
+                },
+            ),
+            (
+                "flat",
+                Look::Flat {
+                    colour: Srgb([10, 20, 30]),
+                    roughness: 0.5,
+                    metallic: 0.5,
+                },
+            ),
+        ];
+        let shadow = TerrainShadow::default();
+        for original in [&plain, &cut_out] {
+            let waiting = waiting_material(original, Handle::default(), &shadow);
+            for (name, look) in &looks {
+                let stand_in = Handle::default();
+                let made =
+                    surface_material(original, look, &coat, &stand_in, Handle::default(), &shadow);
+                assert!(
+                    waiting.bind_group_data() == made.bind_group_data(),
+                    "{name}: another material key"
+                );
+                assert_eq!(waiting.alpha_mode(), made.alpha_mode(), "{name}");
+            }
+        }
+    }
+
     /// THE REST TABLE PREPARES BEFORE THE SURFACE THAT BINDS IT. A vehicle's rest table and its
     /// first surface materials are made the same frame; a material prepared before the table finds
     /// none and its meshes go undrawn a frame. Both preparations touch the prepared tables, so bevy
