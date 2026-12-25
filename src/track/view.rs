@@ -54,9 +54,9 @@ pub fn view_plugin(app: &mut App) {
     phase_heal_omega();
     app.add_observer(rebind_on_reinstance)
         .add_observer(show_ribbon);
-    // The shoe template: one read of the glb's `Link` node, and the every-frame `Added<Name>` scan
-    // that hides it and `Link_Box`, shared verbatim with the sandbox. Either node left visible draws
-    // stray geometry beside the hull: a white marker box, a loose shoe.
+    // The shoe template: one read of the glb's `Link` node, and the observer that hides it and
+    // `Link_Box` as their scene lands, shared verbatim with the sandbox. Either node left visible
+    // draws stray geometry beside the hull: a white marker box, a loose shoe.
     app.add_plugins(link_view::template_plugin);
     // The belt's shadow caster ([`super::shadow_proxy`]).
     app.add_systems(Update, (bind_track_rigs, attach_shadow_proxies).chain());
