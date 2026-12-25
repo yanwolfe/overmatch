@@ -1,0 +1,28 @@
+// The 85 mm S-53: every round it chambers and the muzzle speed it fires each at, its single-shot
+// mechanism and its report.
+// The file's fields are `src/guns.rs`'s module doc.
+(
+    names: [
+        ("85 mm S-53", Measured("T-34 manual, 1944, S-53 appendix
+            (wio.ru/tank/manual/t34manual9-6.htm): 85 mm tank gun, model 1944 (S-53)")),
+    ],
+    caliber: (0.085, Measured("T-34-85 service manual, 1949, p. 16 (archive.org/details/nikita_201905):
+        calibre 85 mm")),
+    ammunition: {
+        "85mm_AP": (muzzle_speed: (792.0, Measured("T-34 manual, 1944, S-53 appendix: the
+            armour-piercing tracer round's initial speed, 792 m/s"))),
+        "85mm_HE": (muzzle_speed: (785.0, Measured("T-34 manual, 1944, S-53 appendix: the
+            high-explosive round's initial speed, 785 m/s"))),
+    },
+    mechanism: Single,
+    // The 88 mm gun's takes, standing in until this gun has its own.
+    report_clips: [
+        "sfx/explosion/88_cannon_1.ogg",
+        "sfx/explosion/88_cannon_2.ogg",
+        "sfx/explosion/88_cannon_3.ogg",
+        "sfx/explosion/88_cannon_4.ogg",
+        "sfx/explosion/88_cannon_5.ogg",
+    ],
+    muzzle_shape: (FlashHider, StandIn("the barrel ends plain, and the shapes hold no plain muzzle; the
+        one that sends its gas forward is the nearer of the two. A plain shape replaces it")),
+)

@@ -2,6 +2,8 @@
 
 Status: ACCEPTED by the owner 2026-12-25, the split in section 2 in particular. Of section 5, step 2 is
 built, and its narrative is in [the transmission design](track-model/transmission-design.md#steering-mechanisms).
+Of step 4, the electric turret drive is built
+([the damage design, section 7c](armor-penetration-and-damage.md#7c-powered-servo-drive-257)).
 Subject: a video game's code and data. Lines are at `9328df57d`. MEASURED = read or counted in the
 source; DERIVED = worked out here.
 
@@ -66,11 +68,9 @@ which end drives is read off where the sprocket sits, not authored twice.
   assembler turns that order into rows without asking which mechanism wrote it. Built; the types and
   laws are in [Steering mechanisms](track-model/transmission-design.md#steering-mechanisms).
 - **Brakes**: rated by a slope, or by their own force (below).
-- **Turret power**: a share of the engine's, or an electric motor's own:
-
-```rust
-enum PowerSource { Engine { share }, Electric { power_w } }    // inside a Powered servo drive
-```
+- **Turret power**: a share of the engine's, or an electric motor's own, stated inside a powered servo
+  drive. Built; the law is in
+  [Powered servo drive](armor-penetration-and-damage.md#7c-powered-servo-drive-257).
 
 ### Brakes: a hole all three designs shared
 
