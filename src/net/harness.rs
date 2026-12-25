@@ -861,17 +861,9 @@ pub(crate) fn buffer_input(
     };
     let now = time.startup().elapsed();
     sim.hold_slot(now);
-    let battle = match battles.single() {
-        Ok(battle) => battle,
-        // The tank and Battle snapshots may arrive separately. Wait for the release fact.
-        Err(QuerySingleError::NoEntities(_)) => {
-            state.command = TankCommand::default();
-            return;
-        }
-        Err(QuerySingleError::MultipleEntities(_)) => {
-            panic!("a peer holds at most one replicated Battle")
-        }
-    };
+    let battle = battles
+        .single()
+        .expect("no tank reaches a client before its one Battle, and a link's end takes both");
     // The same predicate as `battle::hold_commands`; no local countdown releases a command.
     // Combat and the operator barrier own release; input has no timeline-ready gate.
     if !battle.is_combat() || !sim.start.ready() {

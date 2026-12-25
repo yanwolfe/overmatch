@@ -205,8 +205,8 @@ fn hold_commands(
 ) {
     let combat = match battles.single() {
         Ok(battle) => battle.is_combat(),
-        // The local tank may precede its Battle snapshot. It commands nothing until the phase
-        // arrives, and the published state must agree with the raw and parsed commands.
+        // A client's first frames have no Battle yet. Nothing is commanded until one arrives, and
+        // the published state must agree with the raw and parsed commands.
         Err(bevy::ecs::query::QuerySingleError::NoEntities(_)) => false,
         Err(bevy::ecs::query::QuerySingleError::MultipleEntities(_)) => {
             panic!("a peer holds at most one Battle: the server spawns one, a client replicates it")
@@ -245,15 +245,16 @@ pub(super) fn in_combat(battles: Query<&BattleState>) -> bool {
 mod tests {
     use super::*;
 
-    /// A local tank can arrive before its Battle snapshot. Gameplay and instruments both rely
-    /// on that interval holding raw and parsed commands, rather than publishing a hold alone.
+    /// WITHOUT A BATTLE EVERY COMMAND IS HELD, as published and as applied. A client has none before
+    /// its first and between links, when it has no tank either: instruments rely on the published hold
+    /// there. Only a fixture that mounts the plugin without a Battle has a tank to hold.
     #[test]
-    fn a_tank_before_its_battle_snapshot_commands_nothing() {
+    fn without_a_battle_every_command_is_held() {
         use bevy::ecs::system::RunSystemOnce;
         bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let mut world = World::new();
         world.insert_resource(MatchCommands::Live);
-        // Fixture intent: nonzero drive and a fire edge expose an unheld pre-snapshot command.
+        // Fixture intent: nonzero drive and a fire edge expose an unheld command.
         let raw = TankCommand {
             throttle: 1.0,
             fire_primary: true,

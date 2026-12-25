@@ -711,10 +711,8 @@ mod tests {
         assert_eq!(world.query::<&Mesh3d>().iter(world).count(), 0);
     }
 
-    /// The game's environment destruction view shares a skin-and-card mesh per admitted kind and
-    /// one surface material. Each view and physical root keeps the authored geometry.
-    #[test]
-    fn drawing_shares_each_constructions_authored_mesh() {
+    /// The fixture map with a second instance of each construction it places.
+    fn doubled_manifest() -> MapManifest {
         let mut manifest = construction_fixture_manifest();
         let originals = manifest.instances.clone();
         for mut second in originals {
@@ -727,6 +725,45 @@ mod tests {
                 manifest.instances.push(second);
             }
         }
+        manifest
+    }
+
+    /// ONE COMPUTED HULL PER ELEMENT OF A KIND, however many instances stand. A joining player and the
+    /// server at every Battle wait for this spawn: a hull computed per instance is computed again for
+    /// every tree and house on the map. The copy a turned instance scales from it is Avian's
+    /// (`hulls::posed`), and no part of this.
+    #[test]
+    fn instances_of_a_kind_share_its_element_hulls() {
+        let (mut app, _) = spawned(&doubled_manifest(), false, false);
+        let world = app.world_mut();
+        let mut query = world.query::<(&ChildOf, &crate::construction::Element, &Collider)>();
+        let mut hulls: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (parent, element, collider) in query.iter(world) {
+            let body = world
+                .get::<crate::construction::breakage::Breakage>(parent.parent())
+                .expect("an element's parent is its construction");
+            hulls
+                .entry((&body.kind.asset.id, element.0))
+                .or_default()
+                .push(&collider.shape().0);
+        }
+        assert!(!hulls.is_empty());
+        for (element, hulls) in hulls {
+            assert!(hulls.len() > 1, "{element:?} stands once");
+            assert!(
+                hulls
+                    .windows(2)
+                    .all(|pair| std::sync::Arc::ptr_eq(pair[0], pair[1])),
+                "{element:?} has a hull of its own per instance"
+            );
+        }
+    }
+
+    /// The game's environment destruction view shares a skin-and-card mesh per admitted kind and
+    /// one surface material. Each view and physical root keeps the authored geometry.
+    #[test]
+    fn drawing_shares_each_constructions_authored_mesh() {
+        let manifest = doubled_manifest();
         let (mut app, _) = spawned(&manifest, true, false);
         let world = app.world_mut();
         let views: Vec<_> = world

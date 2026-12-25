@@ -299,8 +299,8 @@ impl std::fmt::Display for ConstructionRefusal {
     }
 }
 
-/// A selected CurrentWorld has synchronously reconstructed all map owners. Only a piece of a
-/// different generation waits; a missing ordinal in the selected map is malformed peer input.
+/// A selected CurrentWorld has all its map owners standing. Only a piece of a different generation
+/// waits; a missing ordinal in the selected map is malformed peer input.
 fn receive_pieces(
     pieces: Query<
         (

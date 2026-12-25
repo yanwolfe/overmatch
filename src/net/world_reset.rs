@@ -9,10 +9,18 @@ use lightyear::prelude::ReplicationSystems;
 use super::battle::BattleState;
 use crate::world::{CurrentWorld, WorldGeneration};
 
-/// The identity of the construction currently installed here. The authority entity distinguishes
-/// reconnects to servers whose Battle numbers happen to coincide.
-#[derive(Resource, Default)]
-struct BuiltWorld(Option<(Entity, u32)>);
+/// Who has had the world standing on this client, and so whether it is still as built. Only a
+/// selected Battle marks it: records and pieces wait for [`CurrentWorld`], and no tank or round
+/// reaches a client before the Battle its server spawned at startup.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+enum BuiltWorld {
+    /// Nobody: startup built it.
+    #[default]
+    Unused,
+    /// The Battle last selected, on this link or an earlier one. Its authority entity distinguishes
+    /// reconnects to servers whose Battle numbers happen to coincide.
+    Battle { authority: Entity, number: u32 },
+}
 
 /// The authority always has a selected generation; only a replica can await one. The Battle
 /// installation inserts it from the Battle it spawns, so a publisher mounted without a Battle has
@@ -59,29 +67,33 @@ pub(super) fn install_client(app: &mut App) {
 }
 
 fn follow_battle(world: &mut World) {
-    let identity = match world.query::<(Entity, &BattleState)>().single(world) {
+    let (authority, number) = match world.query::<(Entity, &BattleState)>().single(world) {
         Ok((entity, battle)) => (entity, battle.number),
         Err(QuerySingleError::NoEntities(_)) => {
-            // A ledger may arrive before the first Battle, including on reconnect. No construction
-            // is selected, so whichever Battle arrives next constructs its world.
+            // Before the first Battle and between links. A ledger may arrive first, including on
+            // reconnect: with no world selected, it waits.
             world.resource_mut::<CurrentWorld>().0 = None;
-            world.resource_mut::<BuiltWorld>().0 = None;
             return;
         }
         Err(QuerySingleError::MultipleEntities(_)) => {
             panic!("a client has one active authority Battle after replication receive")
         }
     };
-    if world.resource::<BuiltWorld>().0 == Some(identity) {
+    let selected = BuiltWorld::Battle { authority, number };
+    let had = std::mem::replace(&mut *world.resource_mut::<BuiltWorld>(), selected);
+    if had == selected {
         return;
     }
-    world.insert_resource(CurrentWorld(Some(WorldGeneration(identity.1))));
-    crate::world::reconstruct(world);
-    world.resource_mut::<BuiltWorld>().0 = Some(identity);
+    world.insert_resource(CurrentWorld(Some(WorldGeneration(number))));
+    match had {
+        BuiltWorld::Unused => {}
+        BuiltWorld::Battle { .. } => crate::world::reconstruct(world),
+    }
 }
 
-/// Called in the same command flush as the authority's next Battle. New ledger entities start
-/// new diff histories, so no acknowledged append cursor can span two worlds.
+/// Called in the same command flush as the authority's next Battle, which always follows a played
+/// one: the first takes the startup world and never comes here. New ledger entities start new diff
+/// histories, so no acknowledged append cursor can span two worlds.
 pub(super) fn start_next(world: &mut World, number: u32) {
     let old: Vec<_> = world
         // Generation-tagged wire roots share the world's boundary lifetime.

@@ -15,8 +15,6 @@
 //! pair within rounding of [`TOUCH_M`] differently (unmeasured). CI holds the shipped map
 //! [`AUTHORING_MARGIN_M`] inside that tolerance.
 
-use std::collections::BTreeMap;
-
 use avian3d::collision::collider::contact_query::contact;
 use avian3d::parry::math::Pose3;
 use avian3d::parry::query::details::intersection_test_support_map_support_map_with_params;
@@ -139,28 +137,10 @@ fn interpenetrations(
     grid: &HeightGrid,
     tolerance: f32,
 ) -> Vec<Interpenetration> {
-    let hulls: BTreeMap<&str, Vec<Collider>> = manifest
-        .prototypes
-        .values()
-        .filter_map(|prototype| match prototype {
-            Prototype::Construction { asset } => Some(asset.as_str()),
-            Prototype::Block { .. } => None,
-        })
-        .map(|asset| {
-            let kind = manifest
-                .constructions
-                .get(asset)
-                .expect("map::load loaded every construction asset the library names");
-            let hulls = (0..kind.asset.elements.len())
-                .map(|k| crate::construction::element_collider(kind, k))
-                .collect();
-            (asset, hulls)
-        })
-        .collect();
     let placements = place(&resolve(&manifest.instances, &manifest.prototypes), grid);
     let mut placed: Vec<Solids> = placements
         .iter()
-        .map(|placement| solids(placement, &hulls))
+        .map(|placement| solids(placement, manifest))
         .collect();
     placed.sort_by(|a, b| a.bounds.min.x.total_cmp(&b.bounds.min.x));
     let mut found = Vec::new();
@@ -196,9 +176,13 @@ fn interpenetrations(
 }
 
 /// `placement`'s solids: a construction's element hulls at its ground pose, a block's box.
-fn solids<'a>(placement: &'a Placement<'_>, hulls: &BTreeMap<&str, Vec<Collider>>) -> Solids<'a> {
+fn solids<'a>(placement: &'a Placement<'_>, manifest: &MapManifest) -> Solids<'a> {
     let solids: Vec<Solid> = match placement.shape {
-        Prototype::Construction { asset } => hulls[asset.as_str()]
+        Prototype::Construction { asset } => manifest
+            .constructions
+            .get(asset)
+            .expect("map::load loaded every construction asset the library names")
+            .element_hulls
             .iter()
             .map(|hull| {
                 Solid::new(
@@ -384,6 +368,8 @@ fn interval_end(a: &Solid, b: &Solid, along: Vec3, from: f32, limit: f32) -> Opt
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::construction::tests::{column_construction, library_of};
     use crate::map::tests::{fixture_box_surface, fixture_manifest, fixture_records};
