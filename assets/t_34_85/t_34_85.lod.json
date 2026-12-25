@@ -1,0 +1,54 @@
+{
+  "view_glb_sha": "7fd093ec481da161b15efeb3d726f0bce16214afd9c222a75ff0bb2fe5da84fd",
+  "sim_glb_sha": "d84ee0697ec6545d849b9dd5021722912c7c9724e24d842bf26fec585171b310",
+  "mesh_count": 57,
+  "chains": {
+    "Link#0": {
+      "radius_m": 0.264492,
+      "rungs": [
+        {
+          "mesh": "Link#0_LOD4",
+          "deviation_mm": 20.960388
+        }
+      ]
+    },
+    "Wheel#0": {
+      "radius_m": 0.410163,
+      "rungs": [
+        {
+          "mesh": "Wheel#0_LOD3",
+          "deviation_mm": 11.042143
+        },
+        {
+          "mesh": "Wheel#0_LOD4",
+          "deviation_mm": 28.894147
+        },
+        {
+          "mesh": "Wheel#0_LOD6",
+          "deviation_mm": 108.184225
+        },
+        {
+          "mesh": "Wheel#0_LOD7",
+          "deviation_mm": 207.834677
+        }
+      ]
+    },
+    "Wheel#1": {
+      "radius_m": 0.480634,
+      "rungs": [
+        {
+          "mesh": "Wheel#1_LOD4",
+          "deviation_mm": 20.035
+        },
+        {
+          "mesh": "Wheel#1_LOD5",
+          "deviation_mm": 62.230541
+        },
+        {
+          "mesh": "Wheel#1_LOD6",
+          "deviation_mm": 120.19629
+        }
+      ]
+    }
+  }
+}

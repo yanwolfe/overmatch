@@ -1,0 +1,9 @@
+// This vehicle's default livery (`.agents/docs/design/tank-surfaces.md`): one plain green, no pattern.
+(
+    paint: (
+        colour: ("#4A5231", StandIn("a plain dark green picked by eye; no paint standard read. A sourced
+            sample of the factory green settles it")),
+        sheen: (0.1, Taste("livery surface appearance: ASSUMED: a matte military finish")),
+    ),
+    camouflage: None,
+)

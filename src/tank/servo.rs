@@ -51,6 +51,41 @@ fn angular_rate<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Sourced<f32>, 
     Ok(Sourced(radians))
 }
 
+/// What powers a `Powered` drive's motor.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum PowerSource {
+    /// A share of what the engine gives at the live crank.
+    Engine { share: Sourced<f32> },
+    /// An electric motor's own power (W). No battery or generator is modelled behind it, so it
+    /// turns with the engine out of action.
+    Electric { power_w: Sourced<f32> },
+}
+
+impl PowerSource {
+    /// The power (W) the motor has; `engine_w` answers what the engine gives.
+    fn supply_w(self, engine_w: impl FnOnce() -> f32) -> f32 {
+        match self {
+            Self::Engine { share } => engine_w() * share.0,
+            Self::Electric { power_w } => power_w.0,
+        }
+    }
+
+    fn admission_fault(self) -> Option<&'static str> {
+        let (holds, refusal) = match self {
+            Self::Engine { share } => (
+                share.0 > 0.0 && share.0 <= 1.0,
+                "drive.Powered.power.Engine.share must be above 0 and at most 1; author the share of the engine's power the drive takes",
+            ),
+            Self::Electric { power_w } => (
+                power_w.0.is_finite() && power_w.0 > 0.0,
+                "drive.Powered.power.Electric.power_w must be finite and positive; author the motor's own watts",
+            ),
+        };
+        (!holds).then_some(refusal)
+    }
+}
+
 /// Construction selects a motor law; all runtime angular quantities use radians.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,7 +95,7 @@ enum ServoDrive {
         hand_rate: Sourced<f32>,
     },
     Powered {
-        power_share: Sourced<f32>,
+        power: PowerSource,
         stall_torque: Sourced<f32>,
         bearing_friction: Sourced<f32>,
         /// Moment of inertia (kg m²) of everything this servo turns, about its own axis.
@@ -110,7 +145,7 @@ pub struct ServoSpec {
     drive: ServoDrive,
     travel: Travel,
     /// In the game's damage model (game state only), this requirement scales slew effectiveness.
-    /// Required: `[]` supplies full operator work; powered work still depends on the engine.
+    /// Required: `[]` supplies full operator work; the motor's power still comes from its source.
     pub(crate) requires: Requirement,
 }
 
@@ -133,15 +168,17 @@ impl ServoSpec {
     /// so the window holds its own start), and `drive_servos` never lets `current` leave it.
     pub(crate) fn admission_fault(&self) -> Option<String> {
         if let ServoDrive::Powered {
-            power_share,
+            power,
             stall_torque,
             bearing_friction,
             moving_inertia_kgm2,
             hand_rate,
         } = self.drive
         {
+            if let Some(refusal) = power.admission_fault() {
+                return Some(refusal.into());
+            }
             for (field, value) in [
-                ("power_share", power_share.0),
                 ("stall_torque", stall_torque.0),
                 ("bearing_friction", bearing_friction.0),
                 ("moving_inertia_kgm2", moving_inertia_kgm2.0),
@@ -152,8 +189,8 @@ impl ServoSpec {
                     ));
                 }
             }
-            if power_share.0 > 1.0 || stall_torque.0 <= bearing_friction.0 {
-                return Some("drive.Powered needs power_share <= 1 and stall_torque > bearing_friction; correct the drive facts".into());
+            if stall_torque.0 <= bearing_friction.0 {
+                return Some("drive.Powered.stall_torque must exceed bearing_friction, or the motor cannot turn the mount; correct the drive facts".into());
             }
             let hand_work = hand_rate.0 * bearing_friction.0;
             if !hand_work.is_finite() || hand_work <= 0.0 {
@@ -363,7 +400,7 @@ pub(crate) fn restore_servo_truth(
 }
 
 /// Each tank integrates its own slots from its own crew, modules and crank and this update's
-/// commands. Powered traverse reads the previous tick's EngineRpm: crank publication follows
+/// commands. An engine-powered mount reads the previous tick's EngineRpm: crank publication follows
 /// driving physics, after this fixed-update reader. Tanks write only their own integrators (Bevy
 /// 0.20.1's `QueryParIter`); a tank's slots step in slot order.
 pub(crate) fn drive_servos(
@@ -423,13 +460,14 @@ pub(crate) fn drive_servos(
                     .expect("every registered servo slot belongs to its selected mechanism state");
                 state.previous = state.current;
                 let slew = evaluate(&spec.requires, &facts.quality);
-                let power = match spec.drive {
+                let motor_w = match spec.drive {
                     ServoDrive::Hand { .. } => 0.0,
-                    ServoDrive::Powered { .. } => {
-                        let mechanism = mechanism
-                            .expect("a powered authority servo has its spawn-built ServoMechanism");
+                    ServoDrive::Powered { power, .. } => power.supply_w(|| {
+                        let mechanism = mechanism.expect(
+                            "an engine-powered authority servo has its spawn-built ServoMechanism",
+                        );
                         let rpm = rpm.expect(
-                            "a powered authority servo has its spawn-built EngineRpm crank speed",
+                            "an engine-powered authority servo has its spawn-built EngineRpm crank speed",
                         );
                         let quality = live_quality(&facts.quality, Part::Engine);
                         // Accessory capacity saturates at the governed budget; fuel cut does not
@@ -437,9 +475,9 @@ pub(crate) fn drive_servos(
                         // section 7c.
                         let crank = rpm.rpm().min(mechanism.engine.engine.governed_rpm);
                         mechanism.engine.torque_at(crank) * crank * RPM_TO_RAD * quality
-                    }
+                    }),
                 };
-                advance_servo(state, spec, command.target, power, slew, dt);
+                advance_servo(state, spec, command.target, motor_w, slew, dt);
             }
         });
     // The sim node always carries fixed-step truth; smoothing writes the view tree only.
@@ -496,17 +534,18 @@ fn powered_velocity(
     }
 }
 
+/// `motor_w` is the drive's supply (W) at full operator work; hand work needs none.
 fn advance_servo(
     state: &mut ServoState,
     spec: &ServoSpec,
     target: f32,
-    engine_power: f32,
+    motor_w: f32,
     slew: f32,
     dt: f32,
 ) {
     assert!(
-        dt.is_finite() && dt >= 0.0 && engine_power.is_finite() && engine_power >= 0.0,
-        "servo time and available engine power are finite nonnegative simulation facts"
+        dt.is_finite() && dt >= 0.0 && motor_w.is_finite() && motor_w >= 0.0,
+        "servo time and the motor's supply are finite nonnegative simulation facts"
     );
     if dt == 0.0 {
         // No elapsed simulation time, including a fresh test world.
@@ -535,14 +574,13 @@ fn advance_servo(
             state.velocity.signum() * (state.velocity.abs() - braking).max(0.0)
         }
         ServoDrive::Powered {
-            power_share,
             stall_torque,
             bearing_friction,
             moving_inertia_kgm2,
             ..
         } => {
             let (friction, inertia) = (bearing_friction.0, moving_inertia_kgm2.0);
-            let motor_power = engine_power * power_share.0 * slew;
+            let motor_power = motor_w * slew;
             // Hand rate names sustained motion against the same bearing: P = Tf*ω.
             // No handwheel torque curve is supplied; do not borrow the powered motor's stall.
             let hand_power = hand_rate * slew * friction;
@@ -649,11 +687,13 @@ mod tests {
     /// Fixture moving inertia (kg m²) of [`powered_spec`]'s mount.
     const FIXTURE_INERTIA: f32 = 10.0;
 
-    fn powered_spec(share: f32, stall: f32, friction: f32) -> ServoSpec {
-        // Fixture: a small powered mount with a one-degree/s hand drive.
+    fn powered_spec(stall: f32, friction: f32) -> ServoSpec {
+        // Fixture: a small engine-powered mount with a one-degree/s hand drive.
         ServoSpec {
             drive: ServoDrive::Powered {
-                power_share: Sourced(share),
+                power: PowerSource::Engine {
+                    share: Sourced(0.001),
+                },
                 stall_torque: Sourced(stall),
                 bearing_friction: Sourced(friction),
                 moving_inertia_kgm2: Sourced(FIXTURE_INERTIA),
@@ -661,6 +701,15 @@ mod tests {
             },
             ..ServoSpec::test_continuous(ServoRole::Yaw, 1.0)
         }
+    }
+
+    /// `spec` with its powered mount's source replaced.
+    fn with_power(mut spec: ServoSpec, source: PowerSource) -> ServoSpec {
+        let ServoDrive::Powered { power, .. } = &mut spec.drive else {
+            unreachable!("the fixture mount is powered")
+        };
+        *power = source;
+        spec
     }
 
     /// `spec` with its powered mount's moving inertia (kg m²) replaced.
@@ -731,7 +780,7 @@ mod tests {
         let servo = world
             .spawn((
                 Transform::default(),
-                powered_spec(0.001, 100.0, 20.0),
+                powered_spec(100.0, 20.0),
                 ServoRest(Quat::IDENTITY),
                 ServoCommand::default(),
                 ServoIndex(0),
@@ -776,7 +825,7 @@ mod tests {
     }
 
     /// Authority construction faults must stop the simulation rather than freeze a mount unseen.
-    /// Each missing fact is required by the registered powered servo, including its root state.
+    /// Each missing fact is required by the registered engine-powered servo, including its root state.
     #[test]
     fn authority_servos_refuse_broken_spawn_state() {
         for missing in ["TankVolumes", "ServoMechanism", "EngineRpm", "TankServos"] {
@@ -902,12 +951,13 @@ mod tests {
             // Fixture power share keeps steady speed below the controller's stopping envelope at
             // the shortest-arc command's finite lead; this test isolates available work.
             let power = 0.0001;
-            let ServoDrive::Powered { power_share, .. } =
-                &mut world.get_mut::<ServoSpec>(servo).unwrap().drive
-            else {
-                unreachable!()
-            };
-            *power_share = Sourced(power);
+            let mut spec = world.get_mut::<ServoSpec>(servo).unwrap();
+            *spec = with_power(
+                spec.clone(),
+                PowerSource::Engine {
+                    share: Sourced(power),
+                },
+            );
             world.get_mut::<EngineRpm>(root).unwrap().0 = rpm;
             for _ in 0..4096 {
                 tick_servo(&mut world, root, servo);
@@ -924,13 +974,44 @@ mod tests {
         }
     }
 
+    /// An electric drive's power is its motor's own: the engine's HP pool and crank never reach it,
+    /// and it settles where that power meets the bearing. The gunner of an electric mount relies on
+    /// it to lay the gun with the engine out of action.
+    #[test]
+    fn an_electric_drive_turns_alike_whatever_the_engine_does() {
+        // Fixture: 10 W against the mount's 20 N m, above its hand work and below the stopping
+        // envelope at the command's lead.
+        let power = 10.0;
+        let runs = [(1.0, 2400), (0.0, 0)].map(|(engine_share, rpm)| {
+            let (mut world, root, servo, _) = powered_world(engine_share);
+            let mut spec = world.get_mut::<ServoSpec>(servo).unwrap();
+            *spec = with_power(
+                spec.clone(),
+                PowerSource::Electric {
+                    power_w: Sourced(power),
+                },
+            );
+            world.get_mut::<EngineRpm>(root).unwrap().0 = rpm;
+            (0..crate::sim_tick::seconds(16))
+                .map(|_| tick_servo(&mut world, root, servo))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(runs[0], runs[1]);
+        let expected = power / 20.0;
+        let steady = runs[0].last().unwrap().velocity;
+        assert!(
+            (steady - expected).abs() < expected * 0.001,
+            "{steady} vs {expected}"
+        );
+    }
+
     /// At unchanged supply, aim consumers rely on monotone arrival within float angle
-    /// resolution, on the hand arm (no engine power) as on the motor's. A command jump retains
+    /// resolution, on the hand arm (no motor supply) as on the motor's. A command jump retains
     /// the separate momentum contract.
     #[test]
     fn a_constant_target_is_approached_within_angle_resolution() {
         // Fixture drive, inertia, target and solver steps, spanning the stall/power knee.
-        let spec = powered_spec(1.0, 100.0, 20.0);
+        let spec = powered_spec(100.0, 20.0);
         for dt in [1.0 / 32.0, DT, 1.0 / 128.0] {
             for power in [0.0, 1.0, 10.0, 1000.0] {
                 for target in [-0.5_f32, 0.5] {
@@ -958,7 +1039,7 @@ mod tests {
     /// independently of a later controller tick that could hide the missed collision.
     #[test]
     fn a_mechanical_stop_absorbs_velocity_on_impact() {
-        let mut spec = powered_spec(1.0, 100.0, 20.0);
+        let mut spec = powered_spec(100.0, 20.0);
         spec.travel = Travel::Limited {
             min: -0.5,
             max: 0.5,
@@ -1055,9 +1136,9 @@ mod tests {
     /// partial operator must retain stall acceleration while reaching a proportional steady rate.
     #[test]
     fn operator_throughput_limits_power_without_changing_stall_torque() {
-        // Fixture engine work and drive facts; one-step speed stays below the power knee.
-        let power = 1000.0 * 600.0 * RPM_TO_RAD;
-        let spec = powered_spec(0.001, 100.0, 20.0);
+        // Fixture supply (W) and drive facts; one-step speed stays below the power knee.
+        let power = 60.0;
+        let spec = powered_spec(100.0, 20.0);
         for operator in [1.0, 0.5] {
             let mut state = ServoState::default();
             advance_servo(&mut state, &spec, 2.9, power, operator, DT);
@@ -1066,7 +1147,7 @@ mod tests {
                 let target = state.current + 2.9;
                 advance_servo(&mut state, &spec, target, power, operator, DT);
             }
-            let expected = power * 0.001 * operator / 20.0;
+            let expected = power * operator / 20.0;
             assert!((state.velocity - expected).abs() < expected * 0.001);
         }
     }
@@ -1076,7 +1157,7 @@ mod tests {
     #[test]
     fn a_command_jump_preserves_momentum_until_the_drive_can_brake_it() {
         // Fixture torque = 100 N m, bearing = 20 N m, I = 10 kg m²; Δω <= 12*dt rad/s.
-        let spec = powered_spec(1.0, 100.0, 20.0);
+        let spec = powered_spec(100.0, 20.0);
         let dt = DT;
         for target in [0.0, 0.001, -0.001] {
             let mut state = ServoState::test_new(0.0, 0.0, 1.0);
@@ -1090,7 +1171,7 @@ mod tests {
     /// Available torque, rather than crossing the command angle, controls its velocity changes.
     #[test]
     fn a_powered_mount_settles_and_reverses_within_its_window() {
-        let mut spec = powered_spec(1.0, 100.0, 20.0);
+        let mut spec = powered_spec(100.0, 20.0);
         // Fixture window, step and inertia; target changes include both mechanical limits.
         spec.travel = Travel::Limited {
             min: -1.0,
@@ -1176,25 +1257,42 @@ mod tests {
             assert!(ron::from_str::<ServoSpec>(&row).is_err());
         }
         // Fixture power-drive facts; each admitted drive must overcome its own bearing friction.
-        for (share, stall, friction) in [
-            (0.0, 10.0, 1.0),
-            (2.0, 10.0, 1.0),
-            (0.1, 1.0, 1.0),
-            (0.1, 10.0, 0.0),
+        for (stall, friction, field) in
+            [(1.0, 1.0, "stall_torque"), (10.0, 0.0, "bearing_friction")]
+        {
+            let fault = powered_spec(stall, friction).admission_fault().unwrap();
+            assert!(fault.contains(field), "{fault}");
+        }
+        // Each source is refused by its own fact's name.
+        let engine = |share| PowerSource::Engine {
+            share: Sourced(share),
+        };
+        let electric = |power_w| PowerSource::Electric {
+            power_w: Sourced(power_w),
+        };
+        for (source, field) in [
+            (engine(0.0), "Engine.share"),
+            (engine(2.0), "Engine.share"),
+            (engine(f32::NAN), "Engine.share"),
+            (electric(0.0), "Electric.power_w"),
+            (electric(f32::NAN), "Electric.power_w"),
+            (electric(f32::INFINITY), "Electric.power_w"),
         ] {
-            let spec = powered_spec(share, stall, friction);
-            assert!(spec.admission_fault().is_some());
+            let fault = with_power(powered_spec(10.0, 1.0), source)
+                .admission_fault()
+                .unwrap();
+            assert!(fault.contains(field), "{fault}");
         }
         // A powered row states its own moving load: absent, it does not parse; unusable, it is
         // refused by name.
-        let row = "(role: Yaw, drive: Powered(power_share: (0.1, Fixture(\"share\")), \
+        let row = "(role: Yaw, drive: Powered(power: Engine(share: (0.1, Fixture(\"share\"))), \
                    stall_torque: (10.0, Fixture(\"stall\")), bearing_friction: (1.0, \
                    Fixture(\"bearing\")), hand_rate: (1.0, Fixture(\"rate\"))), \
                    travel: Continuous, requires: [])";
         let err = ron::from_str::<ServoSpec>(row).err().unwrap().to_string();
         assert!(err.contains("moving_inertia_kgm2"), "{err}");
         for inertia in [0.0, -1.0, f32::NAN, f32::INFINITY] {
-            let fault = with_inertia(powered_spec(0.1, 10.0, 1.0), inertia)
+            let fault = with_inertia(powered_spec(10.0, 1.0), inertia)
                 .admission_fault()
                 .unwrap();
             assert!(fault.contains("moving_inertia_kgm2"), "{fault}");
@@ -1202,13 +1300,13 @@ mod tests {
         // Fixture individually representable facts whose coast deceleration overflows, is
         // subnormal, or underflows.
         for (friction, inertia) in [(1e30, 1e-10), (1e-20, 1e20), (1e-30, 1e30)] {
-            let spec = with_inertia(powered_spec(0.1, 2.0 * friction, friction), inertia);
+            let spec = with_inertia(powered_spec(2.0 * friction, friction), inertia);
             let fault = spec.admission_fault().unwrap();
             assert!(fault.contains("/ moving_inertia_kgm2"), "{fault}");
         }
         // Fixture individually representable facts whose derived hand work over/underflows.
         for (rate, friction) in [(1e30, 1e20), (1e-20, 1e-30)] {
-            let mut spec = powered_spec(1.0, 2.0 * friction, friction);
+            let mut spec = powered_spec(2.0 * friction, friction);
             let ServoDrive::Powered { hand_rate, .. } = &mut spec.drive else {
                 unreachable!()
             };

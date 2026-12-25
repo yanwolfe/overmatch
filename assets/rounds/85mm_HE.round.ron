@@ -1,0 +1,53 @@
+// Subject: the game's damage model and its view, game state only.
+// The O-365K, the T-34-85's high-explosive round, with its KTM-1 nose fuze. The manuals read give its
+// mass, calibre, speed and fuze name and nothing of its construction: the burst numbers below are
+// Unknown and sized after a like round, or follow from those, and one sectioned drawing would settle
+// them together.
+// The file's fields are `src/rounds.rs`'s module doc.
+(
+    nose: None,
+    penetrator: None,
+    name: ("O-365K", Measured("T-34 manual, 1944, S-53 appendix, Ammunition
+        (wio.ru/tank/manual/t34manual9-6.htm): steel high-explosive round with the KTM-1 fuze")),
+    round_type: ("HE", Measured("T-34 manual, 1944, S-53 appendix, Ammunition: a round against
+        unarmoured targets")),
+    core: ("GunSteel", Unknown("the shell body as the provisional body steel; the manual says only
+        steel. Settled by a sourced body-alloy specification")),
+    mass: (9.6, Measured("T-34-85 service manual, 1949, p. 17 (archive.org/details/nikita_201905):
+        9.6 kg; the 1944 manual agrees")),
+    caliber: (0.085, Measured("T-34-85 service manual, 1949, p. 16: calibre 85 mm")),
+    wound: (30.0, Unit("the main-gun crew line rate, for the shell's own line before it bursts and its
+        nose piece's after")),
+    fuze: Some((
+        trigger: (Impact(sensitivity_n: 30.0), StandIn("the 88 mm shell's nose fuze's sensitivity; no
+            page read gives the KTM-1's")),
+        // The fuze's second setting, cap left on against tanks, waits for a sourced delay.
+        modes: [
+            (name: ("instant", Derived("T-34 manual, 1944, S-53 appendix: the fuze's cap is unscrewed
+                    before firing at soft targets, read as the setting without delay")),
+                delay_s: (0.0, StandIn("no page read gives a time; none is taken as zero"))),
+        ],
+        default_mode: ("instant", Derived("the one mode authored")),
+    )),
+    burst: Some((
+        core_substance: ("Amatol60_40", Unknown("no page read names the filler; the 88 mm shell's.
+            Settled by a sourced filler")),
+        core_mass: (0.9, Unknown("no page read gives it; the 88 mm shell's, rounded, the two rounds
+            weighing 9.6 and 9.3 kg. Settled by a sourced filler mass")),
+        base_mass: (0.3, Unknown("the parts behind the cavity, as the 88 mm shell's; settled by a
+            sourced drawing")),
+        cavity_diameter: (0.0628, Unknown("the 88 mm shell's 0.74 of a calibre; settled by a sourced
+            drawing")),
+        filler_setback: (0.198, Derived("half the 0.182 m cavity this core fills, plus the derived
+            4.75 kg nose piece over body steel at 7,800 kg/m3 and the full calibre's area")),
+    )),
+    effects: (
+        impact: (Layered, Taste("round impact effects: ASSUMED: the main-gun contact-read recipe")),
+        ember: (None, Taste("round flight effects: untraced shell")),
+        smoke: (None, Taste("round flight effects: ASSUMED: no sustained flight smoke")),
+        body: (None, Taste("round flight effects: undrawn: a drawn body has its round's own diameter,
+            and the one shell model is 88 mm")),
+        streak: (None, Taste("round flight effects: an untraced main-gun round; no belt streak")),
+    ),
+
+)
