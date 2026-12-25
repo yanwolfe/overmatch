@@ -9,80 +9,86 @@ use super::*;
 /// The CI-scale ray count.
 ///
 /// §13.6 asks for 10⁵–10⁶ at bake scale (`cargo run --bin ballistic_fuzzer`); this is the tenth of
-/// that which fits in a test suite. MEASURED on the M4: ~1.0 s for the world plus 10⁴ rays, against
-/// the 30 s budget — the ceiling is the whole suite's patience, not this test's need.
+/// that which fits in a test suite. MEASURED on the M4: ~1.0 s for one tank's world plus 10⁴ rays,
+/// against the 30 s budget — the ceiling is the whole suite's patience, not this test's need.
 const CI_RAYS: u64 = 10_000;
 
-/// A run of `config` at the fixture tank.
-fn run(config: FuzzConfig) -> Report {
-    fuzz(crate::kind::fixture(), &config).expect("the probe world builds")
+/// A run of `config` at a tank of `kind`.
+fn run_at(kind: &Kind, config: FuzzConfig) -> Report {
+    fuzz(kind, &config).expect("the probe world builds")
 }
 
-/// THE GATE. Every §13.6 invariant, over 10⁴ rays at the fixture tank, and no corridor reaching crew
-/// or ammunition at all.
+/// A run of `config` at the fixture tank, for a test of the instrument itself.
+fn run(config: FuzzConfig) -> Report {
+    run_at(crate::kind::fixture(), config)
+}
+
+/// THE GATE. Every §13.6 invariant, over 10⁴ rays at every shipped tank, and no corridor reaching
+/// crew or ammunition at all.
 ///
-/// ANTI-VACUITY, on the same run: a gate that never reaches the crew has not cleared them, it has
+/// ANTI-VACUITY, on the same runs: a gate that never reaches the crew has not cleared them, it has
 /// ignored them. Every crew and ammunition volume is crossed and has a cost-to-reach recorded, and
 /// the generator stays on the target.
 #[test]
 fn the_union_field_contract_holds_at_ci_scale() {
-    let report = run(FuzzConfig {
-        rays: CI_RAYS,
-        ..default()
-    });
+    for kind in crate::kind::shipped_kinds() {
+        let tank = kind.id();
+        let report = run_at(
+            kind,
+            FuzzConfig {
+                rays: CI_RAYS,
+                ..default()
+            },
+        );
 
-    assert!(
-        report.violations.is_empty(),
-        "§13.6 invariant violated at seed {} — replay the named ray with that seed, it depends on \
-         nothing else:\n{:#?}",
-        report.seed,
-        report.violations,
-    );
-    assert!(
-        report.duplication_checks > 0,
-        "the idempotence/monotonicity gate never ran — no ray crossed material, or the stride is \
-         larger than the run"
-    );
-    assert!(
-        report.walk_errors.is_empty(),
-        "a corridor through the tank failed to walk. Every one of these is a round that stops \
-         dead in mid-armour — re-fire the named ray with `--replay` at this seed, it depends on \
-         nothing else:\n{:#?}",
-        report.walk_errors,
-    );
+        assert!(
+            report.violations.is_empty(),
+            "{tank}: §13.6 invariant violated at seed {} — replay the named ray with that seed, it \
+             depends on nothing else:\n{:#?}",
+            report.seed,
+            report.violations,
+        );
+        assert!(
+            report.duplication_checks > 0,
+            "{tank}: the idempotence/monotonicity gate never ran — no ray crossed material, or the \
+             stride is larger than the run"
+        );
+        assert!(
+            report.walk_errors.is_empty(),
+            "{tank}: a corridor through the tank failed to walk. Every one of these is a round that \
+             stops dead in mid-armour — re-fire the named ray with `--replay` at this seed, it \
+             depends on nothing else:\n{:#?}",
+            report.walk_errors,
+        );
 
-    assert!(
-        report.regions.is_empty(),
-        "a corridor reaches crew or ammunition below the gate floor — an effectively unarmoured \
-         route into the tank. There is no exemption: fix it in the model.\n{}",
-        render(&report),
-    );
+        assert!(
+            report.regions.is_empty(),
+            "{tank}: a corridor reaches crew or ammunition below the gate floor — an effectively \
+             unarmoured route into the tank. There is no exemption: fix it in the model.\n{}",
+            render(&report),
+        );
 
-    for (volume, _) in crate::kind::fixture()
-        .sheet()
-        .volumes
-        .iter()
-        .filter(|(_, volume)| {
+        for (volume, _) in kind.sheet().volumes.iter().filter(|(_, volume)| {
             volume
                 .component()
                 .is_some_and(|component| component.crew.is_some() || component.ammo)
-        })
-    {
+        }) {
+            assert!(
+                report.presence_census.get(volume).is_some_and(|n| *n > 0),
+                "{tank}: no ray crossed `{volume}` in {CI_RAYS} rays — the gate is not covering it",
+            );
+            assert!(
+                report.min_reach.contains_key(volume),
+                "{tank}: `{volume}` was crossed but no cost-to-reach was recorded for it",
+            );
+        }
         assert!(
-            report.presence_census.get(volume).is_some_and(|n| *n > 0),
-            "no ray crossed `{volume}` in {CI_RAYS} rays — the gate is not covering it",
-        );
-        assert!(
-            report.min_reach.contains_key(volume),
-            "`{volume}` was crossed but no cost-to-reach was recorded for it",
+            report.rays_crossing > report.rays / 10,
+            "{tank}: only {} of {} rays met the tank — the generator has drifted off the target",
+            report.rays_crossing,
+            report.rays,
         );
     }
-    assert!(
-        report.rays_crossing > report.rays / 10,
-        "only {} of {} rays met the tank — the generator has drifted off the target",
-        report.rays_crossing,
-        report.rays,
-    );
 }
 
 /// The gate has teeth: raise the finding floor until real corridors appear, and the run must FAIL.
@@ -195,15 +201,21 @@ fn a_run_is_a_pure_function_of_its_seed() {
     );
 }
 
-/// SURVEY (`cargo test -- --ignored survey --nocapture`): the full report at CI scale, for a human.
+/// SURVEY (`cargo test -- --ignored survey --nocapture`): the full report of every shipped tank at
+/// CI scale, for a human.
 #[test]
 #[ignore]
 fn survey() {
-    let report = run(FuzzConfig {
-        rays: 20_000,
-        ..default()
-    });
-    println!("{}", render(&report));
+    for kind in crate::kind::shipped_kinds() {
+        let report = run_at(
+            kind,
+            FuzzConfig {
+                rays: 20_000,
+                ..default()
+            },
+        );
+        println!("{}", render(&report));
+    }
 }
 
 /// The game's damage model panics on a broken material binding. The fuzzer must retain each

@@ -1,4 +1,4 @@
-//! The game's damage model: field walks over real fixture geometry at two rigid poses.
+//! The game's damage model: field walks over every shipped tank's geometry at two rigid poses.
 //!
 //! Cone, lattice, grazing and box-directed rays must resolve to finite reaches and nonnegative
 //! doses. An unobstructed inline box proves struck-tank filter admission independently of any
@@ -15,6 +15,7 @@ use bevy::time::TimeUpdateStrategy;
 use super::fuzz::{PROBE_TANK_AT, ProbeTank, probe_world};
 use super::spall_cone::{ConeShape, FieldDescriptor};
 use super::*;
+use crate::kind::Kind;
 
 /// Fixture strength `S` (J): a lattice, graze or box ray carries it whole, a cone
 /// direction `S·f_k`. Fixture data.
@@ -25,6 +26,8 @@ const CONE_RATIO: f32 = 2.27;
 
 /// The tank-local layout, read once at spawn pose.
 struct Layout {
+    /// Its kind's folder, which every ray's label opens with.
+    tank: String,
     lo: Vec3,
     hi: Vec3,
     /// Damageable boxes by name: (name, local AABB centre).
@@ -80,6 +83,7 @@ fn rays(layout: &Layout, pose: Pose) -> Vec<WorldRay> {
         .spread(FieldDescriptor::ball(CONE_RATIO))
         .expect("the fixture ratio lies in the ball's domain");
     let weight = 1.0 / spread.directions_count() as f32;
+    let family = format!("{}/{}", layout.tank, pose.label);
     let mut out = Vec::new();
 
     // cone: 3 axes × 2 sides × 2 lateral offsets, each a cone pointing inward.
@@ -92,7 +96,7 @@ fn rays(layout: &Layout, pose: Pose) -> Vec<WorldRay> {
                 let axis_local = -s * axis(a) + 0.2 * k * b + 0.1 * d;
                 for (n, (dir, profile)) in spread.directions(dir_world(axis_local)).enumerate() {
                     out.push(WorldRay {
-                        label: format!("{}/cone/{a}{si}{ki}/{n:02}", pose.label),
+                        label: format!("{family}/cone/{a}{si}{ki}/{n:02}"),
                         origin: to_world(origin),
                         dir,
                         strength: STRENGTH * profile,
@@ -117,7 +121,7 @@ fn rays(layout: &Layout, pose: Pose) -> Vec<WorldRay> {
                         + axis(d) * (v * 0.9 * half[d]);
                     let dir = -s * axis(a) + 0.07 * axis(b) + 0.04 * axis(d);
                     out.push(WorldRay {
-                        label: format!("{}/lattice/{a}{si}/{i}{j}", pose.label),
+                        label: format!("{family}/lattice/{a}{si}/{i}{j}"),
                         origin: to_world(origin),
                         dir: dir_world(dir),
                         strength: STRENGTH,
@@ -141,7 +145,7 @@ fn rays(layout: &Layout, pose: Pose) -> Vec<WorldRay> {
                     + axis(d) * (w * half[d]);
                 let dir = axis(b) - s * 0.04 * axis(a);
                 out.push(WorldRay {
-                    label: format!("{}/graze/{fi}/{ri}{wi}", pose.label),
+                    label: format!("{family}/graze/{fi}/{ri}{wi}"),
                     origin: to_world(origin),
                     dir: dir_world(dir),
                     strength: STRENGTH,
@@ -157,7 +161,7 @@ fn rays(layout: &Layout, pose: Pose) -> Vec<WorldRay> {
         for (qi, q) in quadrants.into_iter().enumerate() {
             let from = q.normalize();
             out.push(WorldRay {
-                label: format!("{}/box/{name}/{qi}", pose.label),
+                label: format!("{family}/box/{name}/{qi}"),
                 origin: to_world(*at + from * (2.0 * half.length() + 1.0)),
                 dir: dir_world(-from),
                 strength: STRENGTH,
@@ -168,13 +172,17 @@ fn rays(layout: &Layout, pose: Pose) -> Vec<WorldRay> {
     out
 }
 
-/// The bounds the layout is built from: the armour set's parts and damageable boxes, at spawn
-/// pose, as the march's broad query boxes them ([`ProjectileMarchWorld::everything`]).
-fn layout(app: &mut App) -> Layout {
+/// The layout of the tank of `kind` in `app`: the bounds of its armour set's parts and damageable
+/// boxes, at spawn pose, as the march's broad query boxes them
+/// ([`ProjectileMarchWorld::everything`]).
+fn layout(app: &mut App, kind: &Kind) -> Layout {
+    let tank = kind.id().to_owned();
     let layout = app
         .world_mut()
         .run_system_once(
-            |world: ProjectileMarchWorld, health: Query<&ComponentHealth>, names: Query<&Name>| {
+            move |world: ProjectileMarchWorld,
+                  health: Query<&ComponentHealth>,
+                  names: Query<&Name>| {
                 let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
                 let mut boxes: Vec<(String, Vec3, Vec3)> = Vec::new();
                 // The broad query's visit order is unspecified; sorting by name below makes the
@@ -203,6 +211,7 @@ fn layout(app: &mut App) -> Layout {
                 });
                 boxes.sort_by(|a, b| a.0.cmp(&b.0));
                 Layout {
+                    tank: tank.clone(),
                     lo,
                     hi,
                     boxes: boxes
@@ -215,7 +224,8 @@ fn layout(app: &mut App) -> Layout {
         .expect("the layout system runs");
     assert!(
         layout.lo.cmple(layout.hi).all() && !layout.boxes.is_empty(),
-        "the fixture tank has armour bounds and damageable boxes"
+        "{}: the tank has armour bounds and damageable boxes",
+        layout.tank
     );
     layout
 }
@@ -326,16 +336,24 @@ fn field_cast_filter_admits_only_the_struck_tanks_reachable_box() {
     }
 }
 
-/// The game's damage model must walk valid cast families independently of historical outputs.
-#[test]
-fn field_casts_walk_real_geometry_at_both_poses() {
-    let mut app = probe_world(crate::kind::fixture()).expect("the fixture tank builds");
+/// The probe world of a tank of `kind`, on a clock of its own.
+fn cast_world(kind: &Kind) -> App {
+    let mut app = probe_world(kind).expect("a shipped tank builds");
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
         16,
     )));
-    let layout = layout(&mut app);
-    for pose in fixture_poses() {
-        cast_pose(&mut app, &layout, pose);
+    app
+}
+
+/// The game's damage model must walk valid cast families independently of historical outputs.
+#[test]
+fn field_casts_walk_real_geometry_at_both_poses() {
+    for kind in crate::kind::shipped_kinds() {
+        let mut app = cast_world(kind);
+        let layout = layout(&mut app, kind);
+        for pose in fixture_poses() {
+            cast_pose(&mut app, &layout, pose);
+        }
     }
 }
 
@@ -343,20 +361,25 @@ fn field_casts_walk_real_geometry_at_both_poses() {
 const PRICED_REPEATS: usize = 25;
 
 /// A PRICING BED, NOT A GATE (#202): the wall time of one spall cone thrown by the shipped sampler
-/// on this tree, in the game's damage model (game state only), over this module's `cone` family
-/// ([`rays`]) at both poses: the throw's reach ([`resolve::FieldReach::of_throw`]) once, then
-/// [`resolve::field_direction`] along every direction, as the march's `walk_field` throws it. The
-/// repeats run in rounds over every cone, so drift spreads over all of them; a cone's price is
-/// its median. One thread; asserts nothing about time.
+/// on this tree, in the game's damage model (game state only), at every shipped tank, over this
+/// module's `cone` family ([`rays`]) at both poses: the throw's reach
+/// ([`resolve::FieldReach::of_throw`]) once, then [`resolve::field_direction`] along every
+/// direction, as the march's `walk_field` throws it. The repeats run in rounds over every cone, so
+/// drift spreads over all of them; a cone's price is its median. One thread; asserts nothing about
+/// time.
 #[test]
 #[ignore = "a pricing bed, run on demand"]
 fn the_shipped_cone_sampler_priced_per_cone() {
+    for kind in crate::kind::shipped_kinds() {
+        price_cones(kind);
+    }
+}
+
+/// The price of each cone at a tank of `kind`, printed.
+fn price_cones(kind: &Kind) {
     use std::time::Instant;
-    let mut app = probe_world(crate::kind::fixture()).expect("the fixture tank builds");
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-        16,
-    )));
-    let layout = layout(&mut app);
+    let mut app = cast_world(kind);
+    let layout = layout(&mut app, kind);
     let tank = app.world().resource::<ProbeTank>().0;
     let mut prices: Vec<(String, usize, f64)> = Vec::new();
     for pose in fixture_poses() {
@@ -432,13 +455,14 @@ fn the_shipped_cone_sampler_priced_per_cone() {
         prices.extend(priced);
     }
     for (key, directions, micros) in &prices {
-        println!("   {key:<12} {directions:>3} directions {micros:>8.0} µs");
+        println!("   {key:<20} {directions:>3} directions {micros:>8.0} µs");
     }
     let mut column: Vec<f64> = prices.iter().map(|(.., micros)| *micros).collect();
     column.sort_by(f64::total_cmp);
     let at = |q: f64| column[((column.len() - 1) as f64 * q).round() as usize];
     println!(
-        "MEASURED shipped cone sampler, {} cones, µs a cone: p50 {:.0} p95 {:.0} mean {:.0} max {:.0}",
+        "MEASURED shipped cone sampler at {}, {} cones, µs a cone: p50 {:.0} p95 {:.0} mean {:.0} max {:.0}",
+        kind.id(),
         column.len(),
         at(0.5),
         at(0.95),
