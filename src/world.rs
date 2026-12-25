@@ -432,11 +432,7 @@ pub(crate) fn spawn_environment(
             // geometry, chunked into world-space tiles (positions are absolute, transforms
             // identity) purely so bevy frustum-culls per tile.
             //
-            // Each tile ships as a LADDER rather than a single mesh (`terrain_lod`): the exact
-            // surface up close, then RTIN levels whose declared deviation is sub-pixel at the
-            // distance bevy switches them in. Generated HERE, from the in-memory grid, so there is
-            // no build product that can go stale against the surface the sim reads. Tangent
-            // generation (ADR-0011, required with no fallback) happens per level inside `spawn`.
+            // Each tile ships as a ladder of levels (`terrain_lod`).
             crate::terrain_lod::spawn(
                 &mut commands,
                 &mut meshes,

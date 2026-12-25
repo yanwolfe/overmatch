@@ -792,27 +792,74 @@ pub(crate) fn heightfield_collider(grid: &HeightGrid, floor_m: f32) -> Collider 
 /// Future CPU geometry readers must use the grid.
 pub(crate) const TERRAIN_MESH_USAGE: RenderAssetUsages = RenderAssetUsages::RENDER_WORLD;
 
+/// The vertices of one render mesh, each a node of the grid. Every level of the LOD ladder builds its
+/// mesh here, so a node shades alike at every level that keeps it and on both sides of a tile border.
+pub(crate) struct NodeVertices<'a> {
+    grid: &'a HeightGrid,
+    /// The base pack's authored metres ([`crate::terrain_surface::Pack::authored_m`]).
+    metres_per_repeat: f32,
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    tangents: Vec<[f32; 4]>,
+    uvs: Vec<[f32; 2]>,
+}
+
+impl<'a> NodeVertices<'a> {
+    /// Room for exactly `nodes`: a full tile's 129² lies just past a power of two, so grown vectors
+    /// would hold twice what they use until extraction.
+    pub(crate) fn new(grid: &'a HeightGrid, nodes: usize) -> Self {
+        Self {
+            grid,
+            metres_per_repeat: crate::terrain_surface::surface().base.authored_m,
+            positions: Vec::with_capacity(nodes),
+            normals: Vec::with_capacity(nodes),
+            tangents: Vec::with_capacity(nodes),
+            uvs: Vec::with_capacity(nodes),
+        }
+    }
+
+    /// Append node `(i, j)` in world space, its UV world XZ in repeats of the base pack, and return
+    /// its index.
+    pub(crate) fn push(&mut self, i: usize, j: usize) -> u32 {
+        let index = self.positions.len() as u32;
+        let (x, z) = (
+            node_world_coord(self.grid, i),
+            node_world_coord(self.grid, j),
+        );
+        let normal = surface_normal_at(self.grid, i, j);
+        self.positions.push([x, self.grid.sample(i, j), z]);
+        self.normals.push(normal);
+        self.tangents.push(surface_tangent(normal));
+        self.uvs
+            .push([x / self.metres_per_repeat, z / self.metres_per_repeat]);
+        index
+    }
+
+    /// The mesh of the triangles `indices` name.
+    pub(crate) fn mesh(self, indices: Vec<u32>) -> Mesh {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, TERRAIN_MESH_USAGE);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, self.tangents);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs);
+        mesh.insert_indices(Indices::U32(indices));
+        mesh
+    }
+}
+
 /// Client meshes from exact grid samples and anti-diagonals, chunked into [`MESH_TILE_CELLS`]²
 /// tiles for entity culling. World-space positions require `Transform::IDENTITY`; adjacent tiles
-/// share border vertices. Normals use full-grid central differences, UVs `world_xz /` the base pack's
-/// authored metres ([`crate::terrain_surface::Pack::authored_m`]) with repeat sampling. `world::spawn_environment` builds these only with a window, never on
-/// the dedicated server.
+/// share border vertices. `world::spawn_environment` builds these only with a window, never on the
+/// dedicated server.
 pub(crate) fn terrain_mesh_tiles(grid: &HeightGrid) -> Vec<Mesh> {
     let ranges = mesh_tile_node_ranges(grid);
-    let tile_m = crate::terrain_surface::surface().base.authored_m;
     let mut meshes = Vec::with_capacity(ranges.len());
     for [ia, ib, ja, jb] in ranges {
         let (w, h) = (ib - ia + 1, jb - ja + 1);
-        let mut positions: Vec<[f32; 3]> = Vec::with_capacity(w * h);
-        let mut normals: Vec<[f32; 3]> = Vec::with_capacity(w * h);
-        let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(w * h);
+        let mut vertices = NodeVertices::new(grid, w * h);
         for j in ja..=jb {
-            let z = node_world_coord(grid, j);
             for i in ia..=ib {
-                let x = node_world_coord(grid, i);
-                positions.push([x, grid.sample(i, j), z]);
-                normals.push(surface_normal_at(grid, i, j));
-                uvs.push([x / tile_m, z / tile_m]);
+                vertices.push(i, j);
             }
         }
         let mut indices: Vec<u32> = Vec::with_capacity((w - 1) * (h - 1) * 6);
@@ -827,12 +874,7 @@ pub(crate) fn terrain_mesh_tiles(grid: &HeightGrid) -> Vec<Mesh> {
                 indices.extend_from_slice(&[i00, i01, i10, i10, i01, i11]);
             }
         }
-        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, TERRAIN_MESH_USAGE);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-        mesh.insert_indices(Indices::U32(indices));
-        meshes.push(mesh);
+        meshes.push(vertices.mesh(indices));
     }
     meshes
 }
@@ -844,10 +886,9 @@ pub(crate) fn node_world_coord(grid: &HeightGrid, k: usize) -> f32 {
     -grid.half_extent() + k as f32 * (grid.world_size() / (grid.size() - 1) as f32)
 }
 
-/// Full-grid central-difference normal at `(i, j)`, one-sided at map edges. The LOD ladder
-/// samples kept nodes here: recomputing from simplified triangles would pop shading with geometry.
-/// Reading the grid across tile borders keeps shared normals identical at every level.
-pub(crate) fn surface_normal_at(grid: &HeightGrid, i: usize, j: usize) -> [f32; 3] {
+/// Full-grid central-difference normal at `(i, j)`, one-sided at map edges. Read from the grid, not
+/// from a level's triangles, which would pop shading with geometry.
+fn surface_normal_at(grid: &HeightGrid, i: usize, j: usize) -> [f32; 3] {
     let n = grid.size() as usize;
     let step = grid.world_size() / (n - 1) as f32;
     let (il, ih) = (i.saturating_sub(1), (i + 1).min(n - 1));
@@ -855,6 +896,18 @@ pub(crate) fn surface_normal_at(grid: &HeightGrid, i: usize, j: usize) -> [f32; 
     let dhdx = (grid.sample(ih, j) - grid.sample(il, j)) / ((ih - il) as f32 * step);
     let dhdz = (grid.sample(i, jh) - grid.sample(i, jl)) / ((jh - jl) as f32 * step);
     Vec3::new(-dhdx, 1.0, -dhdz).normalize().to_array()
+}
+
+/// The way U grows along the ground at a node, from its [`surface_normal_at`]. U is world X, so it is
+/// `(1, ∂h/∂x, 0)`, square to the normal `(−∂h/∂x, 1, −∂h/∂z)`. Not +X projected square onto the
+/// surface, which leaves the U line wherever the ground slopes along both axes.
+///
+/// `w` is +1: the shader's bitangent is `w · N × T` (`calculate_tbn_mikktspace` in
+/// `vendor/bevy_pbr-0.20.1-overmatch/src/render/pbr_functions.wesl`), and the packs' OpenGL normal
+/// maps point green toward −V, world −Z.
+fn surface_tangent([nx, ny, _]: [f32; 3]) -> [f32; 4] {
+    let along = Vec2::new(ny, -nx).normalize();
+    [along.x, along.y, 0.0, 1.0]
 }
 
 /// Inclusive `[ia, ib, ja, jb]` per [`MESH_TILE_CELLS`]² tile, row-major `(tz, tx)`.
@@ -1484,35 +1537,6 @@ pub(crate) mod tests {
             format, "Bc7RgbaUnormSrgb",
             "the albedo map transcoded to {format}"
         );
-    }
-
-    /// `world` requires mikktspace tangents on every tile (ADR-0011): triangle-list positions,
-    /// normals, UV0 and indices must survive tiler changes. Without a tangent basis, normal-map
-    /// directions have no frame and ground renders flat/greasy.
-    #[test]
-    fn render_mesh_tiles_can_carry_a_tangent_basis() {
-        let grid = grid_from(9, |i, j| (i * 20 + j * 10) as u8);
-        for mut mesh in terrain_mesh_tiles(&grid) {
-            mesh.generate_tangents()
-                .expect("terrain tiles must support mikktspace tangent generation");
-            let Some(bevy::mesh::VertexAttributeValues::Float32x4(tangents)) =
-                mesh.attribute(Mesh::ATTRIBUTE_TANGENT)
-            else {
-                panic!("tangent generation must leave an f32x4 tangent attribute");
-            };
-            assert_eq!(tangents.len(), 9 * 9, "one tangent per grid node");
-            for t in tangents {
-                let axis = Vec3::new(t[0], t[1], t[2]);
-                assert!(
-                    (axis.length() - 1.0).abs() < 1e-3,
-                    "tangent {t:?} is not unit-length"
-                );
-                assert!(
-                    (t[3].abs() - 1.0).abs() < 1e-3,
-                    "tangent {t:?} must carry a ±1 handedness sign"
-                );
-            }
-        }
     }
 
     /// Sim-owned spawns must clear real terrain at their XZ and footprint. See

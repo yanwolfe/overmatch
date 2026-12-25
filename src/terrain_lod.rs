@@ -76,13 +76,13 @@ use std::time::Instant;
 
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::{NoAutoAabb, VisibilityRange};
-use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
+use bevy::mesh::{Mesh, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::render_policy::VisualScope;
 use crate::terrain_grid::{
-    HeightGrid, MESH_TILE_CELLS, TERRAIN_MESH_USAGE, mesh_tile_node_ranges, node_world_coord,
-    surface_normal_at,
+    HeightGrid, MESH_TILE_CELLS, NodeVertices, TERRAIN_MESH_USAGE, mesh_tile_node_ranges,
+    node_world_coord,
 };
 use crate::view::{ViewFacts, ViewProfile};
 
@@ -125,16 +125,12 @@ pub(crate) struct TerrainLodLevel {
     pub(crate) rung: usize,
     /// Extraction threshold, a heuristic, not the guarantee. MEASURED: the pyramid under-reports
     /// continuous deviation by up to 15.9× on the shipped map. Errors compound down levels, and
-    /// node measurements miss between-node differences. Martini/Cesium use it as a heuristic;
-    /// [`Self::measured_dev_m`]'s exact continuous maximum determines the declared rung instead.
+    /// node measurements miss between-node differences.
     pub(crate) extracted_at_m: f32,
     /// The EXACT continuous maximum of |this level − the canonical surface| over the whole tile,
-    /// metres ([`worst_deviation_m`]) — every point, not every node. Always ≤ the declared rung;
-    /// that is the invariant the switch distance rests on.
+    /// metres ([`worst_deviation_m`]) — every point, not every node.
     pub(crate) measured_dev_m: f32,
     pub(crate) triangles: usize,
-    /// The renderable mesh: world-space positions, full-grid central-difference normals, world-XZ
-    /// UVs and (after spawn) a mikktspace tangent basis.
     pub(crate) mesh: Mesh,
 }
 
@@ -307,36 +303,19 @@ pub(crate) fn build(grid: &HeightGrid) -> TerrainLod {
     }
 }
 
-/// RTIN indices → world-space grid samples, [`surface_normal_at`] full-grid shading and shared
-/// world-XZ UVs. Recomputing normals from simplified triangles would pop shading with geometry.
+/// The mesh of RTIN triangles `tris` over the `size`² patch whose first node is `(ia, ja)`.
 fn tile_mesh(grid: &HeightGrid, ia: usize, ja: usize, size: usize, tris: &[[u32; 3]]) -> Mesh {
-    let mut remap = vec![u32::MAX; size * size];
-    let mut positions: Vec<[f32; 3]> = Vec::new();
-    let mut normals: Vec<[f32; 3]> = Vec::new();
-    let mut uvs: Vec<[f32; 2]> = Vec::new();
-    let mut indices: Vec<u32> = Vec::with_capacity(tris.len() * 3);
-    let tile_m = crate::terrain_surface::surface().base.authored_m;
-    for tri in tris {
-        for &node in tri {
-            let slot = &mut remap[node as usize];
-            if *slot == u32::MAX {
-                let (u, v) = (node as usize % size, node as usize / size);
-                let (i, j) = (ia + u, ja + v);
-                let (x, z) = (node_world_coord(grid, i), node_world_coord(grid, j));
-                *slot = positions.len() as u32;
-                positions.push([x, grid.sample(i, j), z]);
-                normals.push(surface_normal_at(grid, i, j));
-                uvs.push([x / tile_m, z / tile_m]);
-            }
-            indices.push(*slot);
-        }
+    let corners = tris.as_flattened();
+    let mut kept = vec![false; size * size];
+    for &node in corners {
+        kept[node as usize] = true;
     }
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, TERRAIN_MESH_USAGE);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
+    let mut vertices = NodeVertices::new(grid, kept.iter().filter(|kept| **kept).count());
+    let mut vertex = vec![u32::MAX; size * size];
+    for node in (0..size * size).filter(|&node| kept[node]) {
+        vertex[node] = vertices.push(ia + node % size, ja + node / size);
+    }
+    vertices.mesh(corners.iter().map(|&node| vertex[node as usize]).collect())
 }
 
 /// Exact continuous maximum |LOD − canonical surface| over a tile, metres.
@@ -639,73 +618,6 @@ pub(crate) mod rtin {
 // Spawning + the adaptive layer
 // ---------------------------------------------------------------------------------------------
 
-/// OS failures before terrain mesh publication.
-#[derive(Debug)]
-enum TangentStartupError {
-    Parallelism(std::io::Error),
-    Worker(std::io::Error),
-}
-
-impl std::fmt::Display for TangentStartupError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Parallelism(error) => {
-                write!(f, "cannot discover terrain tangent worker count: {error}")
-            }
-            Self::Worker(error) => write!(f, "cannot start a terrain tangent worker: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for TangentStartupError {}
-
-/// Require mikktspace tangents at every rung (ADR-0011); without a basis, normal-map directions
-/// have no frame and terrain renders flat/greasy. Parallelize per-mesh stateless work without
-/// changing tangent order or values. MEASURED shipped map: 3.19 s single-threaded on 3.83 M pyramid
-/// triangles versus 134 ms for generation, so tangents dominate startup cost.
-fn generate_tangents(
-    lod: &mut TerrainLod,
-    parallelism: impl FnOnce() -> std::io::Result<std::num::NonZeroUsize>,
-) -> Result<(), TangentStartupError> {
-    let mut pending: Vec<(usize, usize, &mut Mesh)> = lod
-        .tiles
-        .iter_mut()
-        .enumerate()
-        .flat_map(|(tile, levels)| {
-            levels
-                .levels
-                .iter_mut()
-                .enumerate()
-                .map(move |(level, entry)| (tile, level, &mut entry.mesh))
-        })
-        .collect();
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let threads = parallelism()
-        .map_err(TangentStartupError::Parallelism)?
-        .get()
-        .min(pending.len());
-    let chunk = pending.len().div_ceil(threads);
-    std::thread::scope(|scope| {
-        for batch in pending.chunks_mut(chunk) {
-            std::thread::Builder::new()
-                .spawn_scoped(scope, move || {
-                    for (tile, level, mesh) in batch {
-                        mesh.generate_tangents().unwrap_or_else(|err| {
-                            panic!(
-                                "terrain LOD tile {tile} level {level} failed mikktspace tangent \
-                             generation: {err}"
-                            )
-                        });
-                    }
-                })
-                .map_err(TangentStartupError::Worker)?;
-        }
-        Ok(())
-    })
-}
-
 /// Build, spawn and log the census for windowed `world::spawn_environment`.
 /// At Startup the declared camera may not have supplied a view: `None` gives exact levels every
 /// distance and coarser levels none, until [`adapt_ranges`] gets facts. A seeded profile would
@@ -722,12 +634,6 @@ pub(crate) fn spawn(
     scope: VisualScope,
 ) {
     let mut lod = build(grid);
-    let tangents_started = Instant::now();
-    generate_tangents(&mut lod, std::thread::available_parallelism).unwrap_or_else(|error| {
-        error!("terrain startup refused before mesh publication: {error}");
-        std::process::exit(1);
-    });
-    let tangents = tangents_started.elapsed();
     let mut census = vec![(0usize, 0usize, 0.0f32); TERRAIN_LOD_LADDER.len()];
     let mut entities = 0usize;
     let radius = lod.bounding_radius_m;
@@ -750,8 +656,8 @@ pub(crate) fn spawn(
             *tiles_kept += 1;
             *tris += level.triangles;
             *worst = worst.max(level.measured_dev_m);
-            // Move tangented geometry; retain only the census. DERIVED: a second resident copy
-            // of the whole pyramid would cost ~200 MB.
+            // Move the geometry; retain only the census. DERIVED: a second resident copy of the
+            // whole pyramid would cost ~200 MB.
             let mesh = std::mem::replace(
                 &mut level.mesh,
                 Mesh::new(PrimitiveTopology::TriangleList, TERRAIN_MESH_USAGE),
@@ -801,11 +707,10 @@ pub(crate) fn spawn(
         );
     }
     info!(
-        "terrain LOD: {tiles} tiles → {entities} entities, generated in {gen} ms \
-         (+{tan} ms tangents), radius {radius:.1} m, {view}",
+        "terrain LOD: {tiles} tiles → {entities} entities, generated in {gen} ms, \
+         radius {radius:.1} m, {view}",
         tiles = lod.tiles.len(),
         gen = lod.build.as_millis(),
-        tan = tangents.as_millis(),
         view = match view {
             Some(view) => format!(
                 "view fov {:.3} rad × {:.0} px @ {} px budget",
@@ -935,33 +840,54 @@ mod tests {
 
     use crate::terrain_grid::tests::shipped_grid;
 
-    /// Terrain normal maps need tangent bases on every published mesh. An OS discovery refusal
-    /// must remain an error before any worker runs, never silently select one worker.
+    /// EVERY LEVEL CARRIES THE BASIS ITS NORMAL MAPS ARE READ IN. The base pack and the blended layers
+    /// read their relief through the mesh's tangents: a missing, turned or mirrored one lights bumps
+    /// from the wrong side under the low sun. The oracle is Bevy's own generator, reading each mesh's
+    /// own UVs: on a plane every triangle at a node agrees, so it has one answer to give.
     #[test]
-    fn tangent_startup_refuses_os_errors_before_writing_meshes() {
-        // Fixture: a flat 2x2 grid; its geometry requires a tangent basis but no LOD reduction.
-        let grid = HeightGrid::new(vec![0.0; 4].into(), 2, crate::terrain_grid::FIXTURE_EXTENT);
-        let mut lod = build(&grid);
-        let refusal = generate_tangents(&mut lod, || {
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-        })
-        .expect_err("OS discovery failure must refuse startup");
-        assert!(matches!(refusal, TangentStartupError::Parallelism(error)
-            if error.kind() == std::io::ErrorKind::PermissionDenied));
-        assert!(
-            lod.tiles
-                .iter()
-                .flat_map(|tile| &tile.levels)
-                .all(|level| !level.mesh.contains_attribute(Mesh::ATTRIBUTE_TANGENT))
+    fn every_level_carries_the_basis_its_normal_maps_are_read_in() {
+        use bevy::mesh::VertexAttributeValues::Float32x4;
+        // FIXTURE: one full tile of a plane sloping along both axes, its heights exact in f32.
+        let size = MESH_TILE_CELLS + 1;
+        let heights: Vec<f32> = (0..size * size)
+            .map(|k| (k % size) as f32 * 2.5 + (k / size) as f32 * 2.0)
+            .collect();
+        let grid = HeightGrid::new(
+            heights.into(),
+            size as u32,
+            crate::terrain_grid::FIXTURE_EXTENT,
         );
-        generate_tangents(&mut lod, || Ok(std::num::NonZeroUsize::new(1).unwrap()))
-            .expect("one available fixture worker builds tangent bases");
+        let levels = build(&grid).tiles.into_iter().flat_map(|tile| tile.levels);
+        let mut meshes = crate::terrain_grid::terrain_mesh_tiles(&grid);
+        meshes.extend(levels.map(|level| level.mesh));
         assert!(
-            lod.tiles
+            meshes
                 .iter()
-                .flat_map(|tile| &tile.levels)
-                .all(|level| level.mesh.contains_attribute(Mesh::ATTRIBUTE_TANGENT))
+                .any(|mesh| mesh.count_vertices() < size * size),
+            "the plane reduces, so a reduced level is among the meshes"
         );
+        // Resolution: f32 rounding of the generator's edge vectors, far below what any wrong axis
+        // or sign moves on this slope.
+        const ROUNDING: f32 = 1.0e-3;
+        for mesh in meshes {
+            let generated = mesh
+                .clone()
+                .with_generated_tangents()
+                .expect("a terrain mesh has all the generator reads");
+            let (Some(Float32x4(ours)), Some(Float32x4(theirs))) = (
+                mesh.attribute(Mesh::ATTRIBUTE_TANGENT),
+                generated.attribute(Mesh::ATTRIBUTE_TANGENT),
+            ) else {
+                panic!("a terrain mesh carries f32x4 tangents");
+            };
+            assert_eq!(ours.len(), theirs.len());
+            for (ours, theirs) in ours.iter().zip(theirs) {
+                assert!(
+                    Vec4::from_array(*ours).abs_diff_eq(Vec4::from_array(*theirs), ROUNDING),
+                    "{ours:?} is not the generated {theirs:?}"
+                );
+            }
+        }
     }
 
     /// One tile's height patch, in the layout the hierarchy expects.
