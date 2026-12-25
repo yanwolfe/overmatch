@@ -7,8 +7,6 @@ mod admission;
 pub(crate) mod battle;
 /// The Battle's match UI: the time left on screen, the scoreboard on Tab and the results.
 mod battle_hud;
-/// The Battle mode's data: one file, parsed and checked once.
-mod battle_mode;
 mod client;
 /// What a build states at the handshake, and the cause a refused peer of another build is shown.
 mod compatibility;
@@ -51,12 +49,10 @@ pub(crate) mod physics;
 mod protocol;
 mod ram;
 mod rig;
-mod rig_admission;
 /// The match score: knockouts and losses per combatant, and each knocked-out life's respawn
 /// opening, held by the server and replicated. `pub(crate)` for the ballistics fixture that fires
 /// a real round at it.
 pub(crate) mod score;
-mod servo_wire;
 // `pub(crate)` for its spawn POINTS — see the note on `tank::scenario`.
 pub(crate) mod server;
 /// The dedicated server's host: its task-pool sizing, its startup line and its levers.
@@ -75,6 +71,7 @@ mod shot_transport;
 mod construction;
 pub(crate) mod spawn_map;
 mod spawn_placement;
+mod tank_wire;
 #[cfg(test)]
 mod test_harness;
 /// The netcode boundary scan and the upstream lightyear tripwires.
@@ -103,8 +100,8 @@ pub(super) use input_feedback::plugin as input_feedback_plugin;
 pub(crate) use protocol::NetBot;
 pub(super) use spawn_map::plugin as spawn_map_plugin;
 
+use crate::assets::PresentationLoads;
 use crate::state::AppState;
-use crate::tank::PendingTankAssets;
 
 /// This build's version: the string the release tag names (`v` + it), the protocol fingerprint
 /// folds, the matchmaking Worker matches servers on, and the Edgegap app version is named after.
@@ -114,7 +111,6 @@ pub(crate) const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 fn plugin(app: &mut App) {
     app.init_resource::<timing::Timing>();
     protocol::plugin(app);
-    rig_admission::plugin(app);
     battle::install_hold(app);
     physics::plugin(app);
     // Record corrupt values before Avian's physics preparation consumes them.
@@ -124,9 +120,10 @@ fn plugin(app: &mut App) {
     );
 }
 
-/// Enter gameplay when the current tank view assets are ready.
+/// Enter gameplay when what this peer draws with has loaded: on the server, which draws nothing, at
+/// once.
 fn open_gameplay_gate(
-    assets: Res<PendingTankAssets>,
+    loads: Res<PresentationLoads>,
     asset_server: Res<AssetServer>,
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
@@ -134,8 +131,8 @@ fn open_gameplay_gate(
     if *state.get() != AppState::Loading {
         return;
     }
-    if assets.loaded(&asset_server) {
-        info!("net: tank assets loaded — entering AppState::Playing");
+    if loads.loaded(&asset_server) {
+        info!("net: presentation loaded — entering AppState::Playing");
         next.set(AppState::Playing);
     }
 }

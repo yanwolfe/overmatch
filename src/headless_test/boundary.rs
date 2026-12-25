@@ -1,10 +1,7 @@
 //! Production hull driving against the map's admitted side bound, relied on by the server sim.
 
 use super::*;
-use crate::track::{
-    rig_geom::{Pose, RigGeom},
-    side::Side,
-};
+use crate::track::{rig_geom::Pose, side::Side};
 use avian3d::prelude::*;
 
 /// Fixture: the ramp's rise per metre run, 1:8.
@@ -43,7 +40,7 @@ impl Bed {
             ramp_height(x).map(|y| Vec2::new(x, y))
         });
         let grid = crate::terrain_grid::HeightGrid::new(heights.into(), size, manifest.extent);
-        let mut app = booted_sim_on_map(Some(grid), Some(manifest));
+        let mut app = booted_sim_on_map(Some(grid), Some(manifest), None);
         start_fixed_clock(&mut app);
         app.update();
         let world = app.world_mut();
@@ -65,13 +62,9 @@ impl Bed {
             !hulls.is_empty(),
             "the witness must observe the production hull proxies"
         );
-        let geom = world.resource::<RigGeom>();
-        let params = world
-            .resource::<TankBlueprint>()
-            .spec
-            .track
-            .suspension
-            .params();
+        let kind = kind_of(world, tank);
+        let geom = kind.running_gear().geometry();
+        let params = kind.sheet().track.suspension.params();
         let rest = geom.hull_rest_y;
         // DERIVED: each roadwheel's lowest reachable outer shoe point at full chain-limited droop.
         // If an end rises past this reach on flat ground, it has reared or climbed off support.
@@ -164,11 +157,7 @@ impl Bed {
             drive_tick(&mut self.app, self.tank, 0.0, 0.0);
         }
         let position = self.pose().0;
-        let trans = self
-            .app
-            .world()
-            .resource::<crate::track::sim::TrackGear>()
-            .trans();
+        let trans = kind_of(self.app.world(), self.tank).drivetrain().trans();
         let (speed, gear) = if rolling {
             (trans.governed_speed(false), trans.gears_fwd.len() as u8)
         } else {

@@ -1628,7 +1628,7 @@ mod tests {
     /// the volume, fails here.
     #[test]
     fn the_colour_reads_no_gain() {
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let masks = MaskSet::default();
         let atlas = Handle::<Image>::default();
         let print = fixture_print();
@@ -1726,7 +1726,7 @@ mod tests {
     /// and the eye depth mirrored ([`the_eye_depth_runs_forward_in_both_projections`]).
     #[test]
     fn the_body_draws_behind_the_scene() {
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let masks = MaskSet::default();
         for kind in [
             CornerKind::Glass,
@@ -2238,7 +2238,7 @@ mod tests {
     #[test]
     fn a_crew_station_is_painted_as_a_witness_and_nothing_else_is() {
         let masks = MaskSet::default();
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let tank = Some(&potency);
         for role in [Role::Crew, Role::Module, Role::Ammo, Role::Engine] {
             // A role added to `Role` fails to compile here until it is listed above.
@@ -2293,7 +2293,7 @@ mod tests {
         }];
         let print = print_of(&cone, &picture, Vec3::ZERO, 5.0, 1.0);
         let prints = std::slice::from_ref(&print);
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let paint = |rule, p, n| painting(prints, &seen, &potency, rule, p, n);
         let p = picture.axis;
         let held = intensity(prints, &seen, &potency, p);
@@ -2365,7 +2365,7 @@ mod tests {
             reach: &|d| casters.reach(Vec3::ZERO, AXIS, d),
         }];
         let prints = std::slice::from_ref(&print);
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let paint = |rule, p, n| painting(prints, &seen, &potency, rule, p, n);
         // The plate's faces: toward the origin, and away from it behind.
         let (toward, away) = (-picture.axis, picture.axis);
@@ -2414,7 +2414,7 @@ mod tests {
             reach: &|_| 2.0,
         }];
         let prints = std::slice::from_ref(&print);
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let d =
             picture.axis * 10.0_f32.to_radians().cos() + picture.u * 10.0_f32.to_radians().sin();
         let paint = |rule, r: f32| painting(prints, &seen, &potency, rule, d * r, -d);
@@ -2458,7 +2458,7 @@ mod tests {
             reach: &|d| casters.reach(Vec3::ZERO, AXIS, d),
         }];
         let prints = std::slice::from_ref(&print);
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let paint = |p, n| painting(prints, &seen, &potency, Footprint::Witness, p, n);
         let normals = [
             picture.axis,
@@ -2490,7 +2490,7 @@ mod tests {
     /// origin and at 200 directions 2 cm to 1 m out, its front past them.
     #[test]
     fn a_field_the_record_stops_at_its_origin_draws_nothing() {
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
         let mut stopped = 0;
         for (name, report) in super::super::plan::tests::records() {
@@ -2562,7 +2562,7 @@ mod tests {
             band(reach),
             sphere(reach),
         ];
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let scale = 2.0;
         for cone in &fields {
             let picture = Picture::of(cone, PITCH);
@@ -3124,7 +3124,7 @@ mod tests {
         }
         let top = f32::from_bits(lo);
         assert!(top > 1.0e7, "the law resolves ratios up to {top}");
-        let potency = Potency::bound();
+        let potency = Potency::of_fixture_kind();
         let masks = MaskSet::default();
         let (strength, reach) = (10.0, 2.0);
         let fields = [

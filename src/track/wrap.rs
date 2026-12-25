@@ -766,7 +766,7 @@ mod tests {
     use crate::track::derive::SuspensionParams;
     use crate::track::gear_phase::{fold, tooth_tip_angle};
     use crate::track::oracle::{BlockField, DepthOracle};
-    use crate::track::rig_geom::{Pose, rear_drive_spec, rig_of, tiger_rig, tiger_spec};
+    use crate::track::rig_geom::{Pose, fixture_rig, fixture_sheet, rear_drive_sheet, rig_of};
     use crate::track::route::{SAG_CLIP_INSET, chord_inset, deepest_inside, on_circle};
     use crate::track::side::Side;
     use crate::track::wheels::{
@@ -877,7 +877,7 @@ mod tests {
     fn the_drawn_pins_sit_between_the_teeth_at_either_drive_end() {
         let params = SuspensionParams::default();
         let field = BlockField::new(vec![]);
-        for rig in [tiger_rig(), rig_of(rear_drive_spec())] {
+        for rig in [fixture_rig(), rig_of(rear_drive_sheet())] {
             let rest = rig.rest.get(Side::Right);
             let hub = rest.sprocket().0;
             let outward = (hub.x - rest.idler().0.x).signum();
@@ -941,12 +941,12 @@ mod tests {
     /// Simulation deliberately omits this clip because its length cost is not free; test drawn joints.
     #[test]
     fn the_drawn_shoe_never_cuts_a_road_wheel_deeper_than_the_pin_polygon() {
-        let rig = tiger_rig();
+        let rig = fixture_rig();
         let params = SuspensionParams::default();
         let field = BlockField::new(vec![]);
         let pti = rig.model.pin_to_inner;
         let droop = rig.droop_travel(&params).effective;
-        let lift = tiger_spec().track.suspension.bump_stop;
+        let lift = fixture_sheet().track.suspension.bump_stop;
         let dt = 1.0 / 60.0;
 
         /// Resolution: evenly spaced phases over the material-pitch period (see test doc).
@@ -1007,7 +1007,7 @@ mod tests {
                     (
                         "the idler".into(),
                         circles.idler(),
-                        tiger_spec().track.idler.radius.right,
+                        fixture_sheet().track.idler.radius.right,
                     ),
                 ];
                 for (i, (&circle, station)) in (circles.road_wheels().iter())
@@ -1221,7 +1221,7 @@ mod tests {
         WheelParams {
             reach: rig.wheel_pin_radius() + rig.model.pin_to_outer,
             ease_omega: wheel_lift_rise_omega(),
-            max_lift: tiger_spec().track.suspension.bump_stop,
+            max_lift: fixture_sheet().track.suspension.bump_stop,
             max_droop: rig.droop_travel(params).effective,
             lateral_spans: &[(-0.08, 0.08)],
             probe_reach: crate::track::contact::forces::PROBE_REACH,
@@ -1245,7 +1245,7 @@ mod tests {
     /// temporal lag; the static gate below isolates geometry.
     #[test]
     fn a_swept_crest_never_lifts_the_drawn_belt_above_a_wheel() {
-        let rig = tiger_rig();
+        let rig = fixture_rig();
         let params = SuspensionParams::default();
         let dt = 1.0 / 60.0;
         let rest = rig.rest.get(Side::Right);
@@ -1328,7 +1328,7 @@ mod tests {
     /// while drawing through the crest. MEASURED current fixture: −1.35 mm clamped.
     #[test]
     fn a_static_crest_never_lifts_the_drawn_belt_above_a_wheel() {
-        let rig = tiger_rig();
+        let rig = fixture_rig();
         let params = SuspensionParams::default();
         let dt = 1.0 / 60.0;
         let rest = rig.rest.get(Side::Right);

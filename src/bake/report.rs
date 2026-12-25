@@ -46,6 +46,8 @@ impl Severity {
 pub enum SubjectKind {
     /// The door itself; the subject name is the stage that refused.
     Door,
+    /// A tank's folder, or a file it should hold; the subject name is its path.
+    Folder,
     /// The `.tank.ron` spec sheet; the subject name is its path.
     Spec,
     /// The GLB document as a whole; the subject name is its path.
@@ -58,6 +60,7 @@ impl SubjectKind {
     fn label(self) -> &'static str {
         match self {
             Self::Door => "door",
+            Self::Folder => "folder",
             Self::Spec => "spec",
             Self::Document => "document",
             Self::Node => "node",
@@ -79,6 +82,14 @@ impl Subject {
         Self {
             kind: SubjectKind::Door,
             name: stage.to_owned(),
+            element: None,
+        }
+    }
+
+    pub(crate) fn folder(path: &std::path::Path) -> Self {
+        Self {
+            kind: SubjectKind::Folder,
+            name: path.display().to_string(),
             element: None,
         }
     }

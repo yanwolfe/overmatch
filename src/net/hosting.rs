@@ -1704,8 +1704,7 @@ mod tests {
         let config = hosted(&contract_env());
         let port = free_port();
         let mut server = capped_server(port, &config);
-        let mode =
-            crate::net::battle_mode::BattleMode::parse(include_str!("fixtures/battle-short.ron"));
+        let mode = crate::battle_mode::BattleMode::parse(include_str!("fixtures/battle-short.ron"));
         crate::net::server::install_battle(&mut server, mode);
         server.add_observer(crate::net::server::attach_replication_sender);
         let shared = Arc::new(Shared::default());

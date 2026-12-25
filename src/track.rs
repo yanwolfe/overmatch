@@ -34,6 +34,7 @@ pub(crate) mod loop_geom;
 pub(crate) mod marker_model;
 pub(crate) mod rig_geom;
 pub mod route;
+pub(crate) mod running_gear;
 #[cfg(test)]
 pub(crate) mod schedule_path;
 pub(crate) mod surface_motion;

@@ -1,9 +1,9 @@
 //! The locomotion sim (phase B): the track model's belt forces ARE how tanks drive. The
 //! drivetrain's adapter over the belts' pass ([`super::contact`], which sets every contact force
 //! inside the physics step): this module owns the drivetrain's step, opened on the pass's
-//! [`Traction`] and committed with its [`BeltHold`], capability gating, the running gear's
-//! construction ([`TrackGear`]) and the netcode-visible [`TrackDrive`] state; belt dynamics live
-//! behind `transmission::advance`.
+//! [`Traction`] and committed with its [`BeltHold`], capability gating and the netcode-visible
+//! [`TrackDrive`] state. Each tank is driven by its own [`Kind`]'s [`Drivetrain`]; belt dynamics
+//! live behind `transmission::advance`.
 //!
 //! Sim discipline (hard rules, each bought with a measured MP failure in the raycast sim this
 //! replaces):
@@ -27,29 +27,25 @@ use avian3d::prelude::{
     Rotation, Sleeping, SolverSystems, SubstepSchedule, Substeps, WriteRigidBodyForces,
 };
 use bevy::ecs::query::QueryData;
-use bevy::math::Vec2;
 use bevy::prelude::*;
 use bevy::utils::Parallel;
 use serde::{Deserialize, Serialize};
 
-use crate::bake::TankBlueprint;
 use crate::command::ParsedTankCommand;
 use crate::damage::{
     Capability, TankCapabilities, TankVolumes, VolumeFacets, evaluate, live_quality, part_facts,
 };
+use crate::kind::Kind;
 use crate::state::{GameplaySet, SimPhase};
 use crate::tank::Tank;
 
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::BitprobeCapture;
 
-use super::contact::forces::{
-    BeltContact, ForceParams, GripElements, GripParams, LinkRise, PROBE_REACH, SideInput,
-};
-use super::contact::rubble::footprint_radius;
+use super::contact::forces::{BeltContact, GripElements, LinkRise};
 use super::contact::{BeltHold, BeltLoad, BeltStep, Rest, Step, Traction};
 use super::drive::{DriveAxes, DriveIntent, DriveTarget, shape_drive};
-use super::route::build_route;
+use super::running_gear::Drivetrain;
 use super::side::Side;
 use super::transmission::{
     self, DriveState, DriveSupply, DriveTick, TransmissionInput, TransmissionParams,
@@ -224,6 +220,7 @@ pub(crate) enum DriveKind {
 /// Simulation per-element shear and loss dwell, one field per side, built at spawn
 /// ([`GripElements::for_stations`]). Clients render the server stream.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[component(on_add = crate::kind::admit_tank)]
 #[require(
     TrackGripEffect,
     DrivetrainStep,
@@ -281,223 +278,11 @@ pub(crate) fn coarse_grip_digest(elements: &TrackGripElements) -> u32 {
     (hash ^ (hash >> 32)) as u32
 }
 
-/// The blueprint's running gear as force-station geometry, built once (single blueprint
-/// today; per-variant when a second vehicle lands): the closed rest pin-line loop, the
-/// station count, the side planes, and the assembled [`ForceParams`].
-#[derive(Resource)]
-pub struct TrackGear {
-    loop_pts: [Vec<Vec2>; 2],
-    count: usize,
-    plane_x: [f32; 2],
-    /// The contact envelope's per-position reach profile ((z, travel) knots — 0 at the
-    /// unsprung sprocket/idler, full droop at the road wheels), ridden via
-    /// [`super::contact::forces::TravelField`] every tick.
-    travel_knots: [Vec<(f32, f32)>; 2],
-    /// Per-side collocation columns ([`SideInput::columns`], indexed by `Side::index()`):
-    /// quadrature across the MEASURED shoe bounds from
-    /// [`RigGeom::grip_column_offsets`](super::rig_geom::RigGeom::grip_column_offsets).
-    /// Offsets are signed per side; the shoe need not be centred on its pins.
-    columns: [super::contact::forces::LateralColumns; 2],
-    params: ForceParams,
-    construction: transmission::DriveConstruction,
-    /// DERIVED bound over both sides' complete support slabs, in body-local metres.
-    rubble_radius: f32,
-    /// The declared joint transmission tables, derived against the measured geometry.
-    trans: TransmissionParams,
-}
-
-impl TrackGear {
-    /// The declared joint transmission params. Read-only accessor for the shared drive HUD; the
-    /// field stays private so only the drive step and HUD consume it.
-    pub fn trans(&self) -> &TransmissionParams {
-        &self.trans
-    }
-
-    /// The grip law's spawn construction.
-    #[cfg(test)]
-    pub(crate) fn grip(&self) -> GripParams {
-        self.construction.grip()
-    }
-
-    /// One side's belt translation and reflected wheel inertia (kg).
-    #[cfg(test)]
-    pub(crate) fn belt_inertia(&self) -> f32 {
-        self.construction.belt_inertia
-    }
-
-    /// Coupled translation mass for a torque-cut landing: hull plus both belt inertias (kg).
-    #[cfg(all(test, feature = "bitprobe"))]
-    pub(crate) fn landing_mass(&self) -> f32 {
-        transmission::coupled_mass(&self.construction)
-    }
-
-    /// The construction the Driver prices candidates against.
-    #[cfg(all(test, feature = "bitprobe"))]
-    pub(crate) fn construction(&self) -> transmission::DriveConstruction {
-        self.construction
-    }
-
-    /// DERIVED full service-brake deceleration along the direction of motion (m/s^2).
-    /// Grip is limited by brakes and observed capacity; delivered rolling acts alongside it.
-    /// `rolling_braking_n` is the contact law's rolling force projected opposite travel, so
-    /// its support-relative speed and fade are read once at delivery. Hull mass plus both
-    /// reflected belt inertias must be arrested. Nonpositive means the stop is unaffordable.
-    pub(crate) fn braking_deceleration(
-        &self,
-        grade_sine: f32,
-        direction: f32,
-        contact_capacity_n: f32,
-        rolling_braking_n: f32,
-    ) -> f32 {
-        let grip = self.construction.grip();
-        let weight = 2.0 * grip.side_weight;
-        let available =
-            (2.0 * self.trans.brake_capacity_n).min(contact_capacity_n) + rolling_braking_n;
-        (available + direction * weight * grade_sine)
-            / transmission::coupled_mass(&self.construction)
-    }
-
-    /// The chain-clamped droop (m): the maximum wheel-travel knot — how far below its rest line a
-    /// road wheel may drop. `0.0` when the profile is empty. The track view spans its cosmetic
-    /// wheels this far below rest so a fully-drooped wheel's drawn belt wrap stays feasible at the
-    /// chain-limited link count (the knots' peak IS `RigGeom::droop_travel(..).effective`, floored).
-    pub(crate) fn max_droop(&self, side: Side) -> f32 {
-        self.travel_knots[side.index()]
-            .iter()
-            .map(|&(_, travel)| travel)
-            .fold(0.0_f32, f32::max)
-    }
-
-    /// The measured ground face offset (m): pin line → the shoe's sole (`pin_to_outer`). The view's
-    /// wheel-probe reach adds it to the pin-line wheel radius — no mid-plate assumption.
-    pub(crate) fn face_offset(&self) -> f32 {
-        self.params.face_offset
-    }
-
-    #[cfg(feature = "bitprobe")]
-    pub(crate) fn bitprobe_startup(&self, out: &mut crate::bitprobe::StartupBuilder) {
-        out.u32("track_gear.count", self.count as u32);
-        for side in Side::ALL {
-            let si = side.index();
-            out.f32(&format!("track_gear.{side:?}.plane_x"), self.plane_x[si]);
-            for (index, point) in self.loop_pts[si].iter().enumerate() {
-                out.vec2(&format!("track_gear.{side:?}.route[{index}]"), *point);
-            }
-        }
-        let p = &self.params;
-        out.f32("force.face_offset", p.face_offset);
-        out.f32("force.free_travel", p.free_travel);
-        for side in Side::ALL {
-            for (index, (z, travel)) in self.travel_knots[side.index()].iter().copied().enumerate()
-            {
-                out.f32(&format!("force.{side:?}.travel_knots[{index}].z"), z);
-                out.f32(
-                    &format!("force.{side:?}.travel_knots[{index}].travel"),
-                    travel,
-                );
-            }
-        }
-        for (si, side) in ["left", "right"].into_iter().enumerate() {
-            for (index, (offset, weight)) in self.columns[si].samples().iter().copied().enumerate()
-            {
-                out.f32(&format!("force.columns.{side}[{index}].offset"), offset);
-                out.f32(&format!("force.columns.{side}[{index}].weight"), weight);
-            }
-        }
-        out.f32("force.support_stiffness_per_m", p.support_stiffness_per_m);
-        out.f32("force.support_damping_per_m", p.support_damping_per_m);
-        out.f32("force.engage_depth", p.engage_depth);
-        out.f32("force.probe_reach", p.probe_reach);
-        out.f32("force.inertia", self.construction.belt_inertia);
-        let grip = self.construction.grip();
-        out.f32("force.grip.track", grip.track.dynamic_coefficient);
-        out.f32("force.grip.nominal_pressure_kpa", grip.nominal_pressure_kpa);
-        out.f32("force.grip.side_weight", grip.side_weight);
-        out.f32("force.grip.hull_coupling", grip.hull_coupling);
-
-        let tp = &self.trans;
-        out.f32("transmission.engine.idle_rpm", tp.engine.idle_rpm);
-        out.f32("transmission.engine.governed_rpm", tp.engine.governed_rpm);
-        out.f32(
-            "transmission.engine.crank_limit_rpm",
-            tp.engine.crank_limit_rpm,
-        );
-        for (index, (rpm, torque)) in tp.engine.torque_nm.iter().copied().enumerate() {
-            out.f32(&format!("transmission.engine.torque[{index}].rpm"), rpm);
-            out.f32(
-                &format!("transmission.engine.torque[{index}].torque_nm"),
-                torque,
-            );
-        }
-        for (index, value) in tp.gears_fwd.iter().copied().enumerate() {
-            out.f32(&format!("transmission.gears_fwd[{index}]"), value);
-        }
-        for (index, value) in tp.gears_rev.iter().copied().enumerate() {
-            out.f32(&format!("transmission.gears_rev[{index}]"), value);
-        }
-        out.f32("transmission.sprocket_radius", tp.sprocket_radius);
-        out.u32("transmission.launch_gears", u32::from(tp.launch_gears));
-        out.u32("transmission.max_step", u32::from(tp.max_step));
-        tp.steering_startup(out);
-        out.f32("transmission.brake_capacity_n", tp.brake_capacity_n);
-        out.f32("transmission.brake_static_factor", tp.brake_static_factor);
-        out.f32("transmission.drag_fraction", tp.drag_fraction);
-        out.f32("transmission.engine_inertia", tp.engine_inertia);
-        out.f32("transmission.clutch_capacity", tp.clutch_capacity);
-        out.u32("transmission.shift_ticks", u32::from(tp.shift_ticks.get()));
-        out.f32("transmission.peak_torque_rpm", tp.peak_torque_rpm);
-        out.f32("transmission.peak_torque_nm", tp.peak_torque_nm);
-    }
-
-    /// One side's force stations, as the contact pass reads them.
-    pub(crate) fn side_input(&self, side: Side) -> SideInput<'_> {
-        let si = side.index();
-        SideInput {
-            loop_pts: &self.loop_pts[si],
-            count: self.count,
-            plane_x: self.plane_x[si],
-            columns: self.columns[si],
-            travel: super::contact::forces::TravelField {
-                knots: &self.travel_knots[si],
-            },
-        }
-    }
-
-    /// The contact law's parameters.
-    pub(crate) fn params(&self) -> &ForceParams {
-        &self.params
-    }
-
-    /// The radius (m) the pass gathers solids within.
-    pub(crate) fn rubble_radius(&self) -> f32 {
-        self.rubble_radius
-    }
-
-    /// Test-only construction variation for contact-law fixtures.
-    #[cfg(test)]
-    pub(crate) fn params_mut(&mut self) -> &mut ForceParams {
-        &mut self.params
-    }
-
-    /// The longest patch a force station holds on `side` ([`super::contact::forces::station_pitch`]).
-    #[cfg(test)]
-    pub(crate) fn station_pitch(&self, side: Side) -> f32 {
-        super::contact::forces::station_pitch(&self.loop_pts[side.index()], self.count)
-    }
-}
-
-/// The drivetrain and the running gear's construction. The belts' pass ([`super::contact::plugin`])
-/// is mounted beside it wherever physics steps.
+/// The drivetrain. The belts' pass ([`super::contact::plugin`]) is mounted beside it wherever
+/// physics steps.
 pub fn sim_plugin(app: &mut App) {
     super::contact::mount_rest(app);
     app.insert_resource(super::transmission::DriverResolution::load());
-    // Lazy one-shot: the blueprint lands at Startup (bake); the gear builds on the first
-    // frame after and never again.
-    app.add_systems(
-        PreUpdate,
-        init_track_gear
-            .run_if(resource_exists::<TankBlueprint>.and_then(not(resource_exists::<TrackGear>))),
-    );
     app.add_systems(
         FixedUpdate,
         wake_driven_tanks
@@ -553,182 +338,6 @@ fn publish_engine_rpm(
         });
 }
 
-/// Build [`TrackGear`] from the baked blueprint: the marker-derived running gear
-/// ([`RigGeom`](super::rig_geom::RigGeom) — the SAME derivation the track sandbox proved),
-/// closed via `build_route` with the material length, and the contact-envelope support law
-/// calibrated on that loop so the authored rest pose is the flat-ground equilibrium
-/// ([`super::contact::envelope`]). Pin pitch and axle positions come from the sim artifact; the sheet's
-/// contact radii and teeth complete the circles and the reflected-inertia derivation.
-fn init_track_gear(blueprint: Res<TankBlueprint>, mut commands: Commands) {
-    let spec = &blueprint.spec.track;
-    let sus = spec.suspension.params();
-    let (geom, trans, inertia) = super::rig_geom::RigGeom::build(
-        &blueprint,
-        // The SIM artifact — the same file the ballistic walk is extracted from, so the running
-        // gear and the armour are measured off one set of accessor bytes (ADR-0035).
-        &crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH),
-        spec.sprocket.teeth,
-        spec.link_count,
-        &sus,
-    );
-    let gear = TrackGear::from_construction(&blueprint, &geom, &sus, trans, inertia);
-    commands.insert_resource(gear);
-    // Keep the marker-derived running gear alive as the game's single geometry source: the track
-    // VIEW (`track::view`) reads its rest circles / pitch / plate / plane directly, and the bit
-    // probe echoes the measured scalars. Built once here alongside `TrackGear`, never re-derived.
-    commands.insert_resource(geom);
-}
-
-impl TrackGear {
-    /// The running gear of `blueprint` measured as `geom`, its support law calibrated for the
-    /// suspension `sus` (the spec's own in the game, the live knobs in the track sandbox).
-    pub(crate) fn from_construction(
-        blueprint: &TankBlueprint,
-        geom: &super::rig_geom::RigGeom,
-        sus: &super::derive::SuspensionParams,
-        trans: TransmissionParams,
-        inertia: crate::spec::ReflectedBeltInertia,
-    ) -> Self {
-        let resolution = super::contact::forces::CONTACT_RESOLUTION;
-        let spec = &blueprint.spec.track;
-        let belt_len = geom.belt_len();
-        let loop_pts = Side::ALL.map(|side| {
-            let mut points = build_route(geom.rest.get(side), belt_len).pts;
-            let first = *points
-                .first()
-                .expect("a certified running gear has a closed route");
-            if points.last() != Some(&first) {
-                points.push(first);
-            }
-            points
-        });
-        let droop = geom.droop_travel(sus);
-        let columns = Side::ALL.map(|side| {
-            super::contact::forces::LateralColumns::from(geom.grip_column_offsets(side))
-        });
-        let travel_knots = Side::ALL.map(|side| {
-            super::contact::envelope::wheel_travel_knots(
-                geom.rest.get(side),
-                geom.side_droop_travel(side, sus).effective,
-            )
-        });
-        let cal = super::contact::envelope::calibrate(
-            &[Side::Left, Side::Right].map(|s| super::contact::envelope::EnvelopeSide {
-                loop_pts: &loop_pts[s.index()],
-                plane_x: geom.side_plane_x(s),
-                knots: &travel_knots[s.index()],
-                columns: columns[s.index()],
-            }),
-            resolution.stations,
-            geom.model.pin_to_outer,
-            spec.suspension.engage,
-            PROBE_REACH,
-            blueprint.spec.mass * super::derive::G,
-            droop.effective,
-            sus.ride_frequency,
-            sus.damping_ratio,
-        );
-        info!(
-            "envelope law: travel {:.1} mm ({}), k {:.0} kN/m per m, c {:.2} kN·s/m per m \
-         (ride {:.2} Hz, ζ {:.2})",
-            cal.free_travel * 1e3,
-            if droop.chain_limited() {
-                "CHAIN-limited"
-            } else {
-                "spring-limited"
-            },
-            cal.stiffness_per_m / 1e3,
-            cal.damping_per_m / 1e3,
-            sus.ride_frequency,
-            sus.damping_ratio,
-        );
-
-        let gearbox = &spec.powertrain.transmission.gearbox;
-        info!(
-            "declared transmission: {}F/{}R",
-            gearbox.forward_speeds_kmh.0.len(),
-            gearbox.reverse_speeds_kmh.0.len()
-        );
-        let mut pin_radius = 0.0_f32;
-        for side in Side::ALL {
-            for point in &loop_pts[side.index()] {
-                pin_radius =
-                    pin_radius.max(Vec3::new(geom.side_plane_x(side), point.y, point.x).length());
-            }
-        }
-        let column = columns
-            .iter()
-            .map(|columns| {
-                let (lo, hi) = columns.bounds();
-                lo.abs().max(hi.abs())
-            })
-            .fold(0.0_f32, f32::max);
-        let travel = travel_knots
-            .iter()
-            .flatten()
-            .map(|(_, t)| *t)
-            .fold(0.0_f32, f32::max);
-        let rubble_radius = footprint_radius(
-            pin_radius,
-            column,
-            geom.model.pin_to_outer,
-            travel,
-            PROBE_REACH,
-        );
-        let grip = GripParams::of(
-            &blueprint.spec,
-            crate::track::rig_geom::tank_ground_pressure_kpa(geom),
-            crate::track::rig_geom::com_rest_height_m(&blueprint.geometry, geom),
-        );
-        let floor_per_grip = grip.step_shear_per_grip_m(crate::sim_tick::SIM_STEP.dt());
-        // The grounds whose own shear length the step's floor replaces on the field.
-        let floored: Vec<String> = crate::ground_types::GroundTypes::load_shipped()
-            .types
-            .iter()
-            .filter(|(_, ground)| ground.grip.value * floor_per_grip > ground.shear_length_m.value)
-            .map(|(name, ground)| {
-                format!(
-                    "{name} {:.1} mm over its {:.1} mm",
-                    ground.grip.value * floor_per_grip * 1e3,
-                    ground.shear_length_m.value * 1e3,
-                )
-            })
-            .collect();
-        info!(
-            "grip law: hull coupling {:.3}, shortest shear length {:.2} mm per unit grip at the fixed step; \
-             it governs on [{}]",
-            grip.hull_coupling,
-            floor_per_grip * 1e3,
-            floored.join(", "),
-        );
-        let construction = transmission::DriveConstruction::new(grip, inertia.0);
-        Self {
-            loop_pts,
-            count: resolution.stations,
-            plane_x: Side::ALL.map(|side| geom.side_plane_x(side)),
-            travel_knots,
-            columns,
-            trans,
-            rubble_radius,
-            construction,
-            params: ForceParams {
-                // The contact-envelope suspension: measured face datum, free length at the
-                // droop envelope, spring/damper calibrated above — the authored rest pose is
-                // the flat-ground equilibrium by construction (nothing about the support law
-                // is authored except the ride model in the RON's `suspension:` block).
-                face_offset: geom.model.pin_to_outer,
-                free_travel: cal.free_travel,
-                support_stiffness_per_m: cal.stiffness_per_m,
-                support_damping_per_m: cal.damping_per_m,
-                engage_depth: spec.suspension.engage,
-                probe_reach: PROBE_REACH,
-
-                grip: Some(grip),
-            },
-        }
-    }
-}
-
 /// The Driver feels the step ([`super::driver`]) on its load: the sampled contacts as pushes and
 /// the solver's faces as history for the ledger.
 pub(crate) fn feel_tick(
@@ -745,11 +354,11 @@ pub(crate) fn feel_tick(
 /// `sensed`; no mechanical speed lands before the substeps.
 #[expect(
     clippy::too_many_arguments,
-    reason = "one drivetrain step: running gear, target, signal, belt and transmission state, and \
+    reason = "one drivetrain step: drivetrain, target, signal, belt and transmission state, and \
               the step's load as felt"
 )]
 fn drivetrain_tick(
-    gear: &TrackGear,
+    drivetrain: &Drivetrain,
     target: DriveTarget,
     signal: &mut DriveSignal,
     drive: &TrackDrive,
@@ -779,8 +388,8 @@ fn drivetrain_tick(
     signal.steer = shaped.steer;
     let speeds = drive.sides.map(|side| side.speed);
     DriveTick::new(
-        &gear.construction,
-        &gear.trans,
+        &drivetrain.construction,
+        &drivetrain.trans,
         DriveState {
             transmission: state,
             speeds,
@@ -908,10 +517,9 @@ fn axes(command: &ParsedTankCommand) -> DriveAxes {
 )]
 fn wake_driven_tanks(
     time: Res<Time>,
-    gear: Option<Res<TrackGear>>,
     mut tanks: Query<
         (
-            Entity,
+            (Entity, &Kind),
             &RigidBody,
             &ParsedTankCommand,
             &TrackDrive,
@@ -928,7 +536,7 @@ fn wake_driven_tanks(
     let dt = time.delta_secs();
     tanks.par_iter_mut().for_each(
         |(
-            entity,
+            (entity, kind),
             body,
             command,
             drive,
@@ -940,12 +548,10 @@ fn wake_driven_tanks(
                 return; // A replica: its authority wakes it.
             }
             if !demand(axes(command), drive) {
-                let gear = gear
-                    .as_deref()
-                    .expect("a dynamic tank is admitted only after startup constructs TrackGear");
+                let drivetrain = kind.drivetrain();
                 let mut signal = *signal;
                 let mut tick = drivetrain_tick(
-                    gear,
+                    drivetrain,
                     drive_target(command, tank, caps, &volumes),
                     &mut signal,
                     drive,
@@ -960,7 +566,11 @@ fn wake_driven_tanks(
                 // clock's advance, so that clock's own delta is stale.
                 let owner = crate::sim_tick::SIM_STEP;
                 for _ in 0..owner.substeps.get() {
-                    tick.advance(&gear.construction, &gear.trans, owner.solver_dt());
+                    tick.advance(
+                        &drivetrain.construction,
+                        &drivetrain.trans,
+                        owner.solver_dt(),
+                    );
                 }
                 let report = tick.report(owner.substeps.get());
                 if held(axes(command), drive, &report) {
@@ -982,6 +592,7 @@ fn wake_driven_tanks(
 #[query_data(mutable)]
 struct OpenTank {
     entity: Entity,
+    kind: &'static Kind,
     body: &'static RigidBody,
     rotation: &'static Rotation,
     velocity: &'static LinearVelocity,
@@ -1004,7 +615,6 @@ struct OpenTank {
 fn open_drivetrains(
     time: Res<Time>,
     step: Res<Step>,
-    gear: Option<Res<TrackGear>>,
     volumes: Query<VolumeFacets>,
     mut tanks: Query<OpenTank, (With<Tank>, With<SolverBodyIndex>)>,
     #[cfg(feature = "bitprobe")] mut capture: Option<ResMut<BitprobeCapture>>,
@@ -1025,9 +635,6 @@ fn open_drivetrains(
             );
             return; // A resting trial a wake carried into the solver.
         }
-        let gear = gear
-            .as_deref()
-            .expect("a dynamic tank is admitted only after startup constructs TrackGear");
         let load = tank.traction.of(step);
         let sensed = feel_tick(
             &mut tank.sense,
@@ -1037,13 +644,13 @@ fn open_drivetrains(
                 tank.velocity.0,
                 tank.turning.0,
                 tank.mass.value(),
-                gear.plane_x,
+                Side::ALL.map(|side| tank.kind.running_gear().geometry.side_plane_x(side)),
             ),
             dt,
         );
         let target = drive_target(tank.command, tank.volumes, tank.capabilities, &volumes);
         let mut tick = drivetrain_tick(
-            gear,
+            tank.kind.drivetrain(),
             target,
             &mut tank.signal,
             tank.drive,
@@ -1079,12 +686,11 @@ fn prepare_surface_speeds(
         (
             &avian3d::dynamics::solver::solver_body::SolverBodyIndex,
             &RigidBody,
-            Option<&mut DrivetrainStep>,
+            Option<(&mut DrivetrainStep, &Kind)>,
             &TrackDrive,
         ),
         With<Tank>,
     >,
-    gear: Option<Res<TrackGear>>,
     time: Res<Time<Substeps>>,
     mut bodies: ResMut<avian3d::dynamics::solver::solver_body::SolverBodies>,
     mut prepared: Local<Parallel<StagedSurfaces>>,
@@ -1096,17 +702,16 @@ fn prepare_surface_speeds(
     let h = time.delta_secs();
     tanks.par_iter_mut().for_each(|(index, body, step, drive)| {
         let coordinates = if body.is_dynamic() {
-            let mut step = step.expect("a dynamic belt owner carries its spawn-built drivetrain");
-            let gear = gear
-                .as_deref()
-                .expect("an admitted dynamic tank has running gear");
+            let (mut step, kind) =
+                step.expect("a dynamic belt owner carries its spawn-built drivetrain");
+            let drivetrain = kind.drivetrain();
             let pending = step.pending.as_mut().expect(
                 "a dynamic tank in the solver opened its drivetrain after its pass settled",
             );
             let resting = matches!(pending.kind, DriveKind::Resting(_));
             pending
                 .tick
-                .prepare_contact(&gear.construction, &gear.trans, h, resting)
+                .prepare_contact(&drivetrain.construction, &drivetrain.trans, h, resting)
         } else {
             // A replica consumes streamed belt speeds, with no local mechanical integration.
             crate::track::surface_motion::Coordinates::Prescribed(
@@ -1133,10 +738,10 @@ type StagedSurfaces = Vec<(
 /// Readback and mechanical publication are one owner-local pass after contact relaxation.
 fn collect_surface_speeds(
     bodies: Res<avian3d::dynamics::solver::solver_body::SolverBodies>,
-    gear: Option<Res<TrackGear>>,
     time: Res<Time<Substeps>>,
     mut tanks: Query<
         (
+            &Kind,
             &RigidBody,
             &avian3d::dynamics::solver::solver_body::SolverBodyIndex,
             &mut DrivetrainStep,
@@ -1147,28 +752,27 @@ fn collect_surface_speeds(
     if tanks.is_empty() {
         return;
     } // No active tank has mechanical work to finish.
-    tanks.par_iter_mut().for_each(|(body, index, mut step)| {
-        if !body.is_dynamic() {
-            return;
-        } // Replicas consume streamed belt state.
-        let tick = &mut step
-            .pending
-            .as_mut()
-            .expect("surface preparation creates this interval's mechanical state")
-            .tick;
-        tick.finish_contact(
-            &gear
-                .as_deref()
-                .expect("a dynamic tank has running gear")
-                .trans,
-            crate::track::surface_motion::surface(
-                bodies
-                    .get(*index)
-                    .expect("an active tank's solver index addresses its state"),
-            ),
-            time.delta_secs(),
-        );
-    });
+    tanks
+        .par_iter_mut()
+        .for_each(|(kind, body, index, mut step)| {
+            if !body.is_dynamic() {
+                return;
+            } // Replicas consume streamed belt state.
+            let tick = &mut step
+                .pending
+                .as_mut()
+                .expect("surface preparation creates this interval's mechanical state")
+                .tick;
+            tick.finish_contact(
+                &kind.drivetrain().trans,
+                crate::track::surface_motion::surface(
+                    bodies
+                        .get(*index)
+                        .expect("an active tank's solver index addresses its state"),
+                ),
+                time.delta_secs(),
+            );
+        });
 }
 
 /// Avian 0.8.0's PostSubstep is after the whole substep loop, before island sleeping.
@@ -1275,20 +879,21 @@ mod tests {
     // The held-pose fixture has no contact loop; it advances the same mechanical law.
     fn advance_drivetrains(
         time: Res<Time<Substeps>>,
-        gear: Option<Res<TrackGear>>,
-        mut tanks: Query<(&RigidBody, &mut DrivetrainStep), With<Tank>>,
+        mut tanks: Query<(&Kind, &RigidBody, &mut DrivetrainStep), With<Tank>>,
     ) {
-        tanks.par_iter_mut().for_each(|(body, mut step)| {
+        tanks.par_iter_mut().for_each(|(kind, body, mut step)| {
             if *body == RigidBody::Dynamic
                 && let Some(PendingDrive {
                     tick,
                     kind: DriveKind::Awake,
                 }) = &mut step.pending
             {
-                let gear = gear
-                    .as_deref()
-                    .expect("a prepared drivetrain has admitted running gear");
-                tick.advance(&gear.construction, &gear.trans, time.delta_secs());
+                let drivetrain = kind.drivetrain();
+                tick.advance(
+                    &drivetrain.construction,
+                    &drivetrain.trans,
+                    time.delta_secs(),
+                );
             }
         });
     }
@@ -1318,6 +923,15 @@ mod tests {
         }
     }
 
+    /// The kind the app's [`fixture_tank`]s are built as.
+    #[derive(Resource)]
+    struct FixtureKind(Kind);
+
+    /// The kind `tank` carries.
+    fn kind_of(app: &App, tank: Entity) -> &Kind {
+        (app.world().get::<Kind>(tank)).expect("a fixture tank carries its kind")
+    }
+
     /// The shipped belts' pass and drivetrain on real data-derived running gear, over a flat field
     /// (top face y = 0), with no gravity and one owner timestep per update: every update steps
     /// them. The held-pose fixture ([`run_adapter`]) runs the same systems outside the step, with
@@ -1343,7 +957,6 @@ mod tests {
             bevy::transform::TransformPlugin,
             AssetPlugin::default(),
             crate::offline_physics(),
-            crate::bake::plugin,
             pass::plugin::<M>,
             drivetrain_physics_plugin,
         ))
@@ -1376,10 +989,7 @@ mod tests {
                 ),
             ])),
         })
-        .add_systems(
-            PreUpdate,
-            init_track_gear.run_if(not(resource_exists::<TrackGear>)),
-        );
+        .insert_resource(FixtureKind(crate::kind::fixture().share()));
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -1389,25 +999,27 @@ mod tests {
         app.init_resource::<BitprobeCapture>();
         matter(&mut app);
         app.update();
-        let gear = app.world().resource::<TrackGear>();
-        let low = gear
+        let running = crate::kind::fixture().running_gear();
+        let low = running
             .loop_pts
             .iter()
             .flatten()
             .map(|p| p.y)
             .fold(f32::INFINITY, f32::min);
-        let upper_y = 0.25 - low + gear.params.face_offset - 0.01;
+        let upper_y = 0.25 - low + running.params.face_offset - 0.01;
         (app, upper_y)
     }
 
-    /// A fixture tank root: a 30 t box hull with the gear's carried driving state.
+    /// A fixture tank root: a 30 t box hull of the app's [`FixtureKind`], with the driving state
+    /// that kind carries.
     fn fixture_tank(app: &mut App, at: Vec3) -> Entity {
         use avian3d::prelude::*;
-        let gear = app.world().resource::<TrackGear>();
-        let trans = TankTransmission::from_spec(gear.trans());
-        let sense = super::super::driver::DriverSense::for_cut(gear.trans().shift_ticks);
-        let count = gear.count;
-        let lateral_points = gear.columns[0].samples().len();
+        let kind = app.world().resource::<FixtureKind>().0.share();
+        let (running, declared) = (kind.running_gear(), kind.drivetrain().trans());
+        let trans = TankTransmission::from_spec(declared);
+        let sense = super::super::driver::DriverSense::for_cut(declared.shift_ticks);
+        let elements =
+            TrackGripElements::for_links(running.count, running.columns[0].samples().len());
         app.world_mut()
             .spawn((
                 Tank,
@@ -1417,11 +1029,10 @@ mod tests {
                 Collider::cuboid(12.0, 0.5, 12.0),
                 Mass(30_000.0),
                 AngularInertia::new(Vec3::splat(30_000.0)),
-                NoAutoMass,
-                NoAutoAngularInertia,
-                NoAutoCenterOfMass,
+                (NoAutoMass, NoAutoAngularInertia, NoAutoCenterOfMass),
                 CenterOfMass(Vec3::ZERO),
-                TrackGripElements::for_links(count, lateral_points),
+                kind,
+                elements,
                 DriveSignal::default(),
                 trans,
                 sense,
@@ -1459,9 +1070,11 @@ mod tests {
         tp: &TransmissionParams,
     ) -> App {
         let (mut app, _) = adapter_app();
-        let mut gear = app.world_mut().resource_mut::<TrackGear>();
-        gear.construction = super::super::drive_fixture::construction(fp);
-        gear.trans = tp.clone();
+        let kind = crate::kind::fixture().refitted(|_, drivetrain| {
+            drivetrain.construction = super::super::drive_fixture::construction(fp);
+            drivetrain.trans = tp.clone();
+        });
+        app.insert_resource(FixtureKind(kind));
         app
     }
 
@@ -1892,16 +1505,13 @@ mod tests {
                             .expect("the fixture hull is a box")
                             .half_extents
                             .y;
-                        let gear = app.world().resource::<TrackGear>();
+                        let kind = kind_of(&app, root);
+                        let trans = kind.drivetrain().trans();
                         // DERIVED fixture: downhill demand is half or twice this side stop's static rating.
                         let demand = if overload { 2.0 } else { 0.5 };
-                        let mass =
-                            demand * gear.trans.brake_capacity_n * gear.trans.brake_static_factor
-                                / (super::super::derive::G * degrees.to_radians().sin());
-                        let link = app
-                            .world()
-                            .resource::<super::super::rig_geom::RigGeom>()
-                            .pitch;
+                        let mass = demand * trans.brake_capacity_n * trans.brake_static_factor
+                            / (super::super::derive::G * degrees.to_radians().sin());
+                        let link = kind.running_gear().geometry().pitch;
                         let at = top + rotation * Vec3::Y * radius;
                         app.world_mut().entity_mut(root).insert((
                             // Fixture: a tetrahedron standing on its apex, `radius` below the
@@ -2137,7 +1747,7 @@ mod tests {
     fn resting_belts_do_not_mark_the_replicated_drive_changed() {
         use super::super::drive_fixture::{class_drivetrains, construction, input};
         for (fp, tp) in class_drivetrains() {
-            let (mut app, _) = adapter_app();
+            let mut app = adapter_app_for(&fp, &tp);
             let root = fixture_tank(&mut app, Vec3::Y * 100.0);
             app.update();
             let drive = TrackDrive {
@@ -2300,7 +1910,7 @@ mod tests {
 
     /// A hull whose weight rests wholly on solver belt-face rows (a run face or a bump stop on
     /// loose pieces) reports the sum of both sides' grip limits as its capacity. A stopping
-    /// forecast relies on it (`TrackGear::braking_deceleration`): a sum over sampled contacts
+    /// forecast relies on it (`Drivetrain::braking_deceleration`): a sum over sampled contacts
     /// alone reads zero here and plans a stop with no grip; one side alone, or the greater side,
     /// reads short.
     #[test]
@@ -2322,7 +1932,7 @@ mod tests {
             .id();
         app.update();
         app.update();
-        let weight = app.world().resource::<TrackGear>().construction.weight_n();
+        let weight = kind_of(&app, root).drivetrain().construction.weight_n();
         // Fixture: the weight's shares on the left and right faces.
         let press = |share: f32| Vec3::NEG_Y * share * weight * step;
         face_transfers(
@@ -2892,7 +2502,7 @@ mod tests {
             Self::on(Quat::IDENTITY, |_| {})
         }
 
-        /// [`Self::new`] at `attitude`, on the field and running gear `setup` leaves in the
+        /// [`Self::new`] at `attitude`, of the kind and on the field `setup` leaves in the
         /// adapter ([`respec`]).
         fn on(attitude: Quat, setup: impl FnOnce(&mut App)) -> Self {
             use crate::ballistics::ComponentHealth;
@@ -2900,17 +2510,10 @@ mod tests {
             use avian3d::prelude::{Gravity, Mass, Rotation, Sensor};
             let (mut app, _) = adapter_app();
             setup(&mut app);
-            let grip = app
-                .world()
-                .resource::<TrackGear>()
-                .params
-                .grip
-                .expect("the shipped running gear carries a grip law");
+            let running = app.world().resource::<FixtureKind>().0.running_gear();
+            let grip = (running.params.grip).expect("a kind's running gear carries a grip law");
             let mass = 2.0 * grip.side_weight / super::super::derive::G;
-            let rest = app
-                .world()
-                .resource::<super::super::rig_geom::RigGeom>()
-                .hull_rest_y;
+            let rest = running.geometry().hull_rest_y;
             let root = fixture_tank(&mut app, Vec3::Y * (rest + CLEAR));
             app.world_mut()
                 .entity_mut(root)
@@ -3162,7 +2765,7 @@ mod tests {
     #[test]
     fn an_emptied_engine_runs_down_with_the_belt_and_recovers_from_there() {
         let mut hull = DrivenHull::new();
-        let engine = &hull.app.world().resource::<TrackGear>().trans.engine;
+        let engine = &kind_of(&hull.app, hull.root).drivetrain().trans().engine;
         // Fixture: reach the upper operating band on the sheet's own rpm scale.
         let target_rpm = engine.idle_rpm + 0.95 * (engine.governed_rpm - engine.idle_rpm);
         for _ in 0..crate::sim_tick::seconds(60) {
@@ -3191,7 +2794,7 @@ mod tests {
         );
         let (run_down, slowest) = (hull.rpm(), hull.speed);
         hull.engine_held(DrivenHull::POOL);
-        let tp = &hull.app.world().resource::<TrackGear>().trans;
+        let tp = kind_of(&hull.app, hull.root).drivetrain().trans();
         let drag_base = transmission::motoring_drag_base_share();
         let mid_rpm = (tp.engine.idle_rpm + tp.engine.governed_rpm) * 0.5;
         let drag = tp.peak_torque_nm
@@ -3203,13 +2806,16 @@ mod tests {
             * hull.app.world().resource::<Time>().delta_secs()
             / tp.engine_inertia
             / transmission::RPM_TO_RAD;
+        // Fixture: a second to pull in, after a change through every gear the ladder has, each of
+        // which takes the engine off the belts for its whole length.
+        let changes = tp.gears_fwd.len() * usize::from(tp.shift_ticks.get());
         hull.tick(1.0, 0.0);
         let first = hull.rpm();
-        for _ in 0..crate::sim_tick::seconds(1) {
+        for _ in 0..changes as u32 + crate::sim_tick::seconds(1) {
             hull.tick(1.0, 0.0);
         }
         println!(
-            "MEASURED recovery: {run_down} rpm, first tick {first} rpm, after 1 s {} rpm and {} m/s",
+            "MEASURED recovery: {run_down} rpm, first tick {first} rpm, then {} rpm and {} m/s",
             hull.rpm(),
             hull.speed
         );
@@ -3516,29 +3122,23 @@ mod tests {
     /// retaining a force or mass from its fixture. A brake-only or mass-only scale mutant fails.
     #[test]
     fn braking_capability_is_invariant_under_uniform_vehicle_scaling() {
-        let mut app = App::new();
-        app.add_plugins((crate::bake::plugin, sim_plugin));
-        app.world_mut().run_schedule(Startup);
-        app.world_mut().run_schedule(PreUpdate);
-        let mut gear = app.world_mut().resource_mut::<TrackGear>();
-        let before = gear.braking_deceleration(0.1, -1.0, gear.construction.weight_n(), 0.0);
+        let kind = crate::kind::fixture();
         let scale = 3.0; // Fixture scale, dimensionless.
-        gear.construction.belt_inertia *= scale;
-        gear.params.grip.as_mut().unwrap().side_weight *= scale;
-        gear.construction = transmission::DriveConstruction::new(
-            gear.params.grip.unwrap(),
-            gear.construction.belt_inertia,
-        );
-        gear.trans.brake_capacity_n *= scale;
-        assert!(
-            (gear.braking_deceleration(0.1, -1.0, gear.construction.weight_n(), 0.0) - before)
-                .abs()
-                < 1e-5
-        );
-        assert!(
-            gear.braking_deceleration(0.1, 1.0, gear.construction.weight_n(), 0.0)
-                > gear.braking_deceleration(0.1, -1.0, gear.construction.weight_n(), 0.0)
-        );
+        let scaled = kind.refitted(|_, drivetrain| {
+            let mut grip = drivetrain.construction.grip();
+            grip.side_weight *= scale;
+            let inertia = scale * drivetrain.construction.belt_inertia;
+            drivetrain.construction = transmission::DriveConstruction::new(grip, inertia);
+            drivetrain.trans.brake_capacity_n *= scale;
+        });
+        // Fixture: a slope of 0.1, on contacts that carry the whole weight.
+        let braking = |kind: &Kind, direction| {
+            let drivetrain = kind.drivetrain();
+            let capacity = drivetrain.construction.weight_n();
+            drivetrain.braking_deceleration(0.1, direction, capacity, 0.0)
+        };
+        assert!((braking(&scaled, -1.0) - braking(kind, -1.0)).abs() < 1e-5);
+        assert!(braking(&scaled, 1.0) > braking(&scaled, -1.0));
     }
 
     /// The drive controller relies on construction reaching the actual brake predictor.
@@ -3547,23 +3147,23 @@ mod tests {
     #[test]
     fn doubled_link_mass_brakes_slower_by_its_derived_inertia() {
         let measure = |scale: f32| {
-            let mut app = App::new();
-            app.add_plugins((crate::bake::plugin, sim_plugin));
-            app.world_mut().run_schedule(Startup);
-            let mut spec = super::super::rig_geom::tiger_spec();
+            let mut spec = super::super::rig_geom::fixture_sheet();
             let link_inertia = spec.track.link_count as f32 * spec.track.link_mass.0;
             spec.track.link_mass.0 *= scale;
-            app.world_mut().resource_mut::<TankBlueprint>().spec = std::sync::Arc::new(spec);
-            app.world_mut().run_schedule(PreUpdate);
-            let gear = app.world().resource::<TrackGear>();
-            let mass = gear.params.grip.unwrap().side_weight * 2.0 / super::super::derive::G;
-            let inertia = gear.construction.belt_inertia;
-            let decel = gear.braking_deceleration(0.0, 1.0, gear.construction.weight_n(), 0.0);
+            let kind = crate::kind::on_sheet(spec);
+            let Drivetrain {
+                trans,
+                construction,
+            } = kind.drivetrain();
+            let weight = construction.weight_n();
+            let mass = weight / super::super::derive::G;
+            let inertia = construction.belt_inertia;
+            let decel = (kind.drivetrain()).braking_deceleration(0.0, 1.0, weight, 0.0);
             // DERIVED full-throttle, no-slip flat acceleration at the peak-torque operating
             // point in the highest gear: crank inertia is reflected separately through k^2.
-            let k = gear.trans.gears_fwd.last().unwrap() / gear.trans.sprocket_radius;
-            let crank_mass = gear.trans.engine_inertia * k * k;
-            let drive_force = gear.trans.torque_at(gear.trans.peak_torque_rpm) * k;
+            let k = trans.gears_fwd.last().unwrap() / trans.sprocket_radius;
+            let crank_mass = trans.engine_inertia * k * k;
+            let drive_force = trans.torque_at(trans.peak_torque_rpm) * k;
             println!(
                 "DERIVED construction: scale={scale}, links={link_inertia} kg/side, inertia={inertia} kg/side, mass={mass} kg, brake={decel} m/s^2, flat peak-torque top-gear acceleration={} m/s^2, drive_force={drive_force} N, reflected_crank={crank_mass} kg",
                 drive_force / (mass + 2.0 * inertia + crank_mass)
@@ -3582,32 +3182,25 @@ mod tests {
     /// right loop, placement or travel profile would make the asymmetric fixture indistinguishable.
     #[test]
     fn asymmetric_construction_reaches_both_force_routes() {
-        let mut app = App::new();
-        app.add_plugins((crate::bake::plugin, sim_plugin));
-        app.world_mut().run_schedule(Startup);
-        {
-            let mut blueprint = app.world_mut().resource_mut::<TankBlueprint>();
-            let mut spec = super::super::rig_geom::tiger_spec();
-            spec.track.pin_plane_x.left -= 0.2;
-            // FIXTURE: preserve the idler's reflected inertia while changing its contact geometry:
-            // the moment scales with the square of the pin-line radius the belt turns it at.
-            let pin_to_inner = super::super::rig_geom::tiger_rig().model.pin_to_inner;
-            let radius = spec.track.idler.radius.left;
-            let pin_ratio = (0.9 * radius + pin_to_inner) / (radius + pin_to_inner);
-            spec.track.idler.radius.left *= 0.9;
-            spec.track.idler.spin_inertia_kgm2.0.left *= pin_ratio * pin_ratio;
-            blueprint.spec = std::sync::Arc::new(spec);
-        }
-        app.world_mut().run_schedule(PreUpdate);
-        let gear = app.world().resource::<TrackGear>();
-        let geom = app.world().resource::<super::super::rig_geom::RigGeom>();
-        assert_eq!(gear.plane_x[0], geom.side_plane_x(Side::Left));
-        assert_eq!(gear.plane_x[1], geom.side_plane_x(Side::Right));
-        assert_ne!(gear.plane_x[0], -gear.plane_x[1]);
-        assert_ne!(gear.loop_pts[0], gear.loop_pts[1]);
-        assert_ne!(gear.travel_knots[0], gear.travel_knots[1]);
+        let mut spec = super::super::rig_geom::fixture_sheet();
+        spec.track.pin_plane_x.left -= 0.2;
+        // FIXTURE: preserve the idler's reflected inertia while changing its contact geometry:
+        // the moment scales with the square of the pin-line radius the belt turns it at.
+        let pin_to_inner = super::super::rig_geom::fixture_rig().model.pin_to_inner;
+        let radius = spec.track.idler.radius.left;
+        let pin_ratio = (0.9 * radius + pin_to_inner) / (radius + pin_to_inner);
+        spec.track.idler.radius.left *= 0.9;
+        spec.track.idler.spin_inertia_kgm2.0.left *= pin_ratio * pin_ratio;
+        let planes = spec.track.pin_plane_x;
+        let kind = crate::kind::on_sheet(spec);
+        let [left, right] = Side::ALL.map(|side| kind.running_gear().side_input(side));
+        assert_eq!([left.plane_x, right.plane_x], [planes.left, planes.right]);
+        assert_ne!(left.plane_x, -right.plane_x);
+        assert_ne!(left.loop_pts, right.loop_pts);
+        assert_ne!(left.travel.knots, right.travel.knots);
     }
-    /// The running gear the match builds (`TrackGear::from_construction`) carries its spec's
+
+    /// The running gear a kind is built with ([`RunningGear::with_drivetrain`]) carries its sheet's
     /// weight at the rig's rest height over flat ground: its support law is calibrated on the loop
     /// it rides, at the datum a hull spawns at (`RigGeom::hull_rest_y`), so a hull placed there
     /// starts in equilibrium, whichever end drives. Mutants: the law calibrated for nine tenths of
@@ -3618,22 +3211,19 @@ mod tests {
     fn a_constructed_gear_carries_its_weight_at_rest_height() {
         use super::super::contact::{forces, rubble::RubbleBodies};
         use super::super::oracle::{BlockField, TerrainBlock};
-        use super::super::rig_geom::{RigGeom, rear_drive_spec, tiger_spec};
+        use super::super::rig_geom::rear_drive_sheet;
         let field = BlockField::new(vec![TerrainBlock::new(
             Vec3::NEG_Y * 0.5,
             Quat::IDENTITY,
             Vec3::new(200.0, 1.0, 200.0),
         )]);
-        for (drive, spec) in [("shipped", tiger_spec()), ("exchanged", rear_drive_spec())] {
-            let mut app = App::new();
-            app.add_plugins((crate::bake::plugin, sim_plugin));
-            app.world_mut().run_schedule(Startup);
-            app.world_mut().resource_mut::<TankBlueprint>().spec = std::sync::Arc::new(spec);
-            app.world_mut().run_schedule(PreUpdate);
-            let world = app.world();
-            let gear = world.resource::<TrackGear>();
-            let rest = world.resource::<RigGeom>().hull_rest_y;
-            let weight = world.resource::<TankBlueprint>().spec.mass * super::super::derive::G;
+        for (drive, kind) in [
+            ("shipped", crate::kind::fixture().share()),
+            ("exchanged", crate::kind::on_sheet(rear_drive_sheet())),
+        ] {
+            let gear = kind.running_gear();
+            let rest = gear.geometry().hull_rest_y;
+            let weight = kind.sheet().mass * super::super::derive::G;
             let mut elements =
                 TrackGripElements::for_links(gear.count, gear.columns[0].samples().len());
             let support: f32 = (Side::ALL.into_iter())
@@ -3662,13 +3252,10 @@ mod tests {
         }
     }
 
-    /// The adapter's running gear rebuilt for `spec`, as the match builds its own
-    /// (`init_track_gear`), on `field`.
+    /// The adapter's fixture tanks built on the sheet `spec`, as the game builds a kind
+    /// ([`crate::kind::on_sheet`]), on `field`.
     fn respec(app: &mut App, spec: crate::spec::TankSpec, field: super::super::oracle::BlockField) {
-        spec.validate().unwrap();
-        app.world_mut().resource_mut::<TankBlueprint>().spec = std::sync::Arc::new(spec);
-        app.world_mut().remove_resource::<TrackGear>();
-        app.world_mut().run_schedule(PreUpdate);
+        app.insert_resource(FixtureKind(crate::kind::on_sheet(spec)));
         app.insert_resource(TrackField {
             revision: None,
             field: Some(field),
@@ -3702,13 +3289,14 @@ mod tests {
         )])
         .with_ground(Some(crate::ground_field::GroundField::uniform(ground())));
         let mut hull = DrivenHull::on(rotation, |app| respec(app, spec, field));
-        let gear = hull.app.world().resource::<TrackGear>();
-        assert_eq!(gear.trans.launch_gears, launch_limit);
+        let kind = kind_of(&hull.app, hull.root);
+        let trans = kind.drivetrain().trans();
+        assert_eq!(trans.launch_gears, launch_limit);
         assert_eq!(
-            gear.params.grip.unwrap().side_weight * 2.0,
+            kind.running_gear().params.grip.unwrap().side_weight * 2.0,
             mass * super::super::derive::G
         );
-        assert!(gear.trans.engine.crank_limit_rpm > gear.trans.engine.governed_rpm);
+        assert!(trans.engine.crank_limit_rpm > trans.engine.governed_rpm);
         let weight = mass * super::super::derive::G;
         hull.app.world_mut().entity_mut(hull.root).insert((
             HELD_ATTITUDE,
@@ -3782,16 +3370,13 @@ mod tests {
     fn a_pressure_heavy_construction_stalls_in_the_rolling_fade() {
         use super::super::contact::forces::ROLLING_FADE_SPEED;
         use super::super::oracle::{BlockField, TerrainBlock};
-        let baseline_pressure = {
-            let mut app = App::new();
-            app.add_plugins((crate::bake::plugin, sim_plugin));
-            app.world_mut().run_schedule(Startup);
-            app.world_mut().resource_mut::<TankBlueprint>().spec =
-                std::sync::Arc::new(super::super::drive_fixture::compact_spec());
-            app.world_mut().run_schedule(PreUpdate);
-            let gear = app.world().resource::<TrackGear>();
-            gear.params.grip.unwrap().nominal_pressure_kpa
+        let pressure_of = |kind: &Kind| {
+            let grip = kind.running_gear().params.grip;
+            grip.unwrap().nominal_pressure_kpa
         };
+        let baseline_pressure = pressure_of(&crate::kind::on_sheet(
+            super::super::drive_fixture::compact_spec(),
+        ));
         // Fixture: grip-limited, engine-limited and affordable full-drag travel, respectively.
         for (case, pressure, mu) in [
             ("grip", 40.0, 0.3),
@@ -3824,9 +3409,7 @@ mod tests {
             )])
             .with_ground(Some(crate::ground_field::GroundField::uniform(ground)));
             let mut hull = DrivenHull::on(Quat::IDENTITY, |app| respec(app, spec, field));
-            let pressure = (hull.app.world().resource::<TrackGear>().params.grip)
-                .unwrap()
-                .nominal_pressure_kpa;
+            let pressure = pressure_of(kind_of(&hull.app, hull.root));
             hull.speed = ROLLING_FADE_SPEED;
             hull.app.world_mut().entity_mut(hull.root).insert((
                 HELD_ATTITUDE,
@@ -3873,10 +3456,10 @@ mod tests {
                 }
                 hull.speed += force / mass * DT;
             }
-            let gear = hull.app.world().resource::<TrackGear>();
-            let engine_pull = gear.trans.peak_torque_nm.min(gear.trans.clutch_capacity)
-                * gear.trans.gears_fwd.iter().copied().fold(0.0_f32, f32::max)
-                / gear.trans.sprocket_radius;
+            let trans = kind_of(&hull.app, hull.root).drivetrain().trans();
+            let engine_pull = trans.peak_torque_nm.min(trans.clutch_capacity)
+                * trans.gears_fwd.iter().copied().fold(0.0_f32, f32::max)
+                / trans.sprocket_radius;
             println!(
                 "MEASURED pressure case={case} mass_kg={mass:.3} pressure_kpa={pressure:.6} drag_n={:.3} grip_n={:.3} engine_pull_n={engine_pull:.3} late_speed=[{late_min:.8},{late_max:.8}] late_force_n={late_force:.4} late_drag_n={late_drag:.4} late_grip_n={late_grip:.4} full_drag_force_n={full_drag_force:.4}",
                 rolling_n, grip_n
@@ -3965,12 +3548,12 @@ mod tests {
             // Resolution: contact quadrature and f32 force accumulation, 1 N.
             assert!((effect.traction_capacity_n - expected).abs() < 1.0);
             capacity = expected;
-            let gear = hull.app.world().resource::<TrackGear>();
+            let drivetrain = kind_of(&hull.app, hull.root).drivetrain();
             assert!(
-                2.0 * gear.trans.brake_capacity_n > expected,
+                2.0 * drivetrain.trans.brake_capacity_n > expected,
                 "fixture brakes exceed ground capacity, so the contact budget limits the forecast"
             );
-            let decel = gear.braking_deceleration(
+            let decel = drivetrain.braking_deceleration(
                 0.0,
                 1.0,
                 effect.traction_capacity_n,
@@ -3979,7 +3562,7 @@ mod tests {
             let grip_force: f32 = contacts.0.iter().flatten().map(|c| c.traction.z).sum();
             let rolling: f32 = contacts.0.iter().flatten().map(|c| c.rolling_force.z).sum();
             assert!((effect.rolling_force.z - rolling).abs() < 1.0);
-            let forecast = decel * transmission::coupled_mass(&gear.construction);
+            let forecast = decel * transmission::coupled_mass(&drivetrain.construction);
             let delivered = grip_force + rolling;
             // Resolution: independently accumulated f32 contact sums, 2 N.
             assert!(

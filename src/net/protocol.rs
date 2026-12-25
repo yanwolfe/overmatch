@@ -20,6 +20,7 @@ use crate::command::{DeviceClaim, ParsedTankCommand};
 use crate::damage::{CrewStation, Crewman, Dead, LaunchedTurret, PendingSwap, TankVolumes};
 use crate::damage_cam::wire::ShotExplanation;
 use crate::fingerprint::{fingerprint_field, fnv1a_64};
+use crate::kind::Kind;
 use crate::sim_tick::{SIM_STEP, SimStep};
 use crate::state::GameplaySet;
 use crate::tank::{Rig, ServoCommand, ServoIndex, ServoSpec, TankServos, WeaponGate, WeaponLoads};
@@ -38,8 +39,9 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// foot numbered by its chunk (`construction::breakage::RecordJoint`). The construction ledger
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
-/// history; the hull marks replicate whole.
-pub const PROTOCOL_REV: u32 = 113;
+/// history; the hull marks replicate whole. A tank's kind rides before the rest of its root, as its
+/// place among the folders the compatibility record covers.
+pub const PROTOCOL_REV: u32 = 114;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -118,8 +120,11 @@ const fn protocol_fingerprint_for(
     fingerprint_field(hash, b"crate_version", crate_version.as_bytes())
 }
 
-/// Replicated tank identity; local `Tank` simulation state is never replicated.
+/// Replicated tank identity; local `Tank` simulation state is never replicated. No root holds it
+/// without a kind: a peer that sends one is refused (`tank_wire`), and a spawn that forgets one
+/// panics.
 #[derive(Component, Clone, Copy, Default, Serialize, Deserialize)]
+#[component(on_add = crate::kind::admit_tank)]
 #[require(ParsedTankCommand)]
 pub struct NetTank;
 
@@ -133,23 +138,20 @@ pub struct NetBot;
 #[serde(try_from = "ServoAnglesWire")]
 pub struct ServoAngles(pub Vec<f32>);
 
-/// Untrusted peer angles, admitted before they enter interpolation history.
+/// Untrusted peer angles, admitted before they enter interpolation history (`tank_wire`).
 #[derive(Deserialize)]
 pub(super) struct ServoAnglesWire(Vec<f32>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ServoAnglesError {
-    Encoding(postcard::Error),
     NonFinite { slot: usize },
     Count { expected: usize, received: usize },
     OutOfTravel { slot: usize },
-    MissingRig,
 }
 
 impl std::fmt::Display for ServoAnglesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Encoding(error) => write!(f, "Server sent unreadable servo angles: {error}"),
             Self::NonFinite { slot } => write!(
                 f,
                 "Server servo slot {slot}: send a finite angle in radians"
@@ -162,7 +164,6 @@ impl std::fmt::Display for ServoAnglesError {
                 f,
                 "Server servo slot {slot}: send an angle within the tank data travel limits"
             ),
-            Self::MissingRig => f.write_str("Server sent servo angles before tank rig admission"),
         }
     }
 }
@@ -798,6 +799,7 @@ pub(crate) fn drive_signal_lerp(start: DriveSignal, end: DriveSignal, t: f32) ->
 #[cfg(test)]
 const WIRE_SURFACE: &[&str] = &[
     // Plain-replicated markers/snapshots — `app.component::<_>().replicate()`, in order:
+    "Kind",
     "NetTank",
     "NetBot",
     "CombatantId",
@@ -844,7 +846,7 @@ const WIRE_SURFACE: &[&str] = &[
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0xe0c58ef85843197d;
+const WIRE_SURFACE_HASH: u64 = 0xe84e7d769e16e85f;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -859,7 +861,7 @@ const WIRE_SURFACE_HASH: u64 = 0xe0c58ef85843197d;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0xf24cba79b4bc6988;
+const WIRE_TYPES_HASH: u64 = 0x2a5cc01be4efe5da;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's
@@ -874,7 +876,7 @@ const WIRE_DEP_REPLICON: &str = "0.45.5";
 /// Register the exact shared wire surface represented by [`WIRE_SURFACE`].
 pub(crate) fn plugin(app: &mut App) {
     super::tick_stamp::install(app);
-    super::servo_wire::install(app);
+    super::tank_wire::install(app);
     install_shot_clock(app);
     app.add_systems(
         FixedUpdate,
@@ -883,7 +885,12 @@ pub(crate) fn plugin(app: &mut App) {
             .run_if(in_state(bevy_replicon::prelude::ServerState::Running)),
     );
     app.init_resource::<crate::ballistics::PathClock>();
-    app.component::<NetTank>().replicate();
+    // Before every other component of its entity, and public: what follows of a tank is admitted
+    // against its kind (`tank_wire`).
+    app.component::<Kind>()
+        .replicate_custom_with_priority(super::tank_wire::KIND_FIRST, super::tank_wire::kind());
+    app.component::<NetTank>()
+        .replicate_with(super::tank_wire::identity());
     app.component::<NetBot>().replicate();
     app.component::<CombatantId>().replicate();
     // Immutable spawn identity: which of its combatant's lives a root is, so a record of a shot
@@ -891,7 +898,7 @@ pub(crate) fn plugin(app: &mut App) {
     app.component::<CombatantLife>().replicate();
     // Sampled on the hull's cursor, so every servo and hull are one picture (`net::rig`).
     app.component::<ServoAngles>()
-        .replicate_with(super::servo_wire::replication())
+        .replicate_with(super::tank_wire::servo_angles())
         .add_interpolation_with(servo_angles_lerp);
     // Owner-private atomic combat snapshot; public life state is `NetTankStatus`.
     app.component::<NetCrew>().replicate();
@@ -1017,7 +1024,8 @@ pub(crate) fn plugin(app: &mut App) {
     // The declared transmission's correlated state: one atomic snapshot, owner-only
     // (`disclosure::CombatDisclosure`). Every other client hears the crank through `EngineRpm`,
     // applied on arrival like the transmission it is read off.
-    app.component::<TankTransmission>().replicate();
+    app.component::<TankTransmission>()
+        .replicate_with(super::tank_wire::transmission());
     app.component::<EngineRpm>().replicate();
     // Complete weapon eligibility state: one atomic server snapshot.
     app.component::<WeaponGate>().replicate();
@@ -1272,7 +1280,7 @@ mod tests {
     #[test]
     fn a_replica_has_parsed_input_before_its_rig_attaches() {
         let mut world = World::new();
-        let root = world.spawn(NetTank).id();
+        let root = world.spawn((NetTank, crate::kind::fixture().share())).id();
         let parsed = world
             .get::<ParsedTankCommand>(root)
             .expect("identity requires parsed input at spawn");
@@ -1892,7 +1900,7 @@ mod tests {
         "src/net/tick_stamp/wire.rs",
         "src/net/admission/denial.rs",
         "src/net/debris_stress/pose.rs",
-        "src/net/servo_wire.rs",
+        "src/net/tank_wire.rs",
     ];
 
     /// FNV-1a over every own wire type's normalized definition, then every codec's normalized

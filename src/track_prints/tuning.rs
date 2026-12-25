@@ -18,8 +18,9 @@ use bevy_egui::{
 
 use super::CLEARANCE_SPAN_M;
 use crate::ground_types::GroundTypes;
+use crate::kind::Kind;
 use crate::state::AppState;
-use crate::track::rig_geom::RigGeom;
+use crate::tank::Controlled;
 use crate::view::PlayerView;
 
 /// The panel's width, logical pixels.
@@ -64,12 +65,13 @@ fn panel(
     mut contexts: EguiContexts,
     mut ground: ResMut<GroundTypes>,
     mut status: ResMut<Status>,
-    geom: Option<Res<RigGeom>>,
+    tank: Query<&Kind, With<Controlled>>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let kpa = geom.map(|geom| super::tank_ground_pressure_kpa(&geom));
+    let kpa = crate::tank::controlled_one(tank.single())
+        .map(|kind| super::tank_ground_pressure_kpa(kind.running_gear().geometry()));
     let mut table = ground.clone();
     let mut save = false;
     let mut reload = false;
@@ -90,7 +92,7 @@ fn panel(
                 ui.heading("Ground types");
                 ui.label(match kpa {
                     Some(kpa) => format!("This tank bears {kpa:.1} kPa on the ground."),
-                    None => "No running gear yet.".to_string(),
+                    None => "No tank yet.".to_string(),
                 });
                 let surface = crate::terrain_surface::surface();
                 let packs: Vec<String> = std::iter::once(&surface.base)

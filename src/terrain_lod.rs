@@ -797,21 +797,11 @@ mod tests {
         ViewFacts::new(vfov_rad, height_px).expect("a measured view")
     }
 
-    /// The reference view the shipped corpus was cut against: the gunner optic at 4K native.
-    fn reference_facts() -> ViewFacts {
-        measured(
-            crate::bake::selected_spec().views[&crate::spec::ViewKind::Gunner]
-                .optics
-                .vertical_fov(),
-            2160.0,
-        )
-    }
-
     /// The view cannot leave stale ranges on a marker outside the ladder that spawned it.
     /// FIXTURE DATA: an empty tile separates a missing tile from a missing level, with no meshes.
     fn adapt_invalid_marker(tile: usize, level: usize) {
         let mut app = App::new();
-        app.insert_resource(reference_facts())
+        app.insert_resource(ViewFacts::corpus())
             .insert_resource(TerrainLodLadder(TerrainLod {
                 tiles: vec![TerrainLodTile {
                     min: Vec3::ZERO,
@@ -1174,7 +1164,7 @@ mod tests {
     fn terrain_lod_ranges_are_complementary() {
         let lod = build(&shipped_grid());
         let mut views = vec![
-            terrain_view(reference_facts()),
+            terrain_view(ViewFacts::corpus()),
             // Built FIELD-BY-FIELD rather than through `ViewFacts::new`, whose whole job is to
             // refuse this: the chain must survive a degenerate profile even if one ever reaches it.
             ViewProfile {
@@ -1228,7 +1218,7 @@ mod tests {
     #[test]
     fn wired_thresholds_are_the_derivation() {
         let lod = build(&shipped_grid());
-        let view = terrain_view(reference_facts());
+        let view = terrain_view(ViewFacts::corpus());
         // Independent re-derivation of the whole chain, from the constants only.
         let radius = lod
             .tiles

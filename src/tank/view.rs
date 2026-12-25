@@ -1,53 +1,12 @@
 use std::collections::HashMap;
 
-use bevy::app::SceneSpawnerSystems;
-use bevy::gltf::Gltf;
 use bevy::prelude::*;
-use bevy::world_serialization::{
-    WorldAsset, WorldAssetRoot, WorldInstanceReady, WorldInstanceSpawner,
-};
+use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
 use super::model::GunBarrel;
 use super::servo::{ServoCommand, ServoSpec};
+use crate::kind::Kind;
 use crate::render_policy::VisualScope;
-
-/// The view glb a root shows the scene of, from the frame the file has landed ([`show_scenes`]).
-///
-/// A VIEW GLB IS LOADED ONCE. The levels of detail need the whole file, so everyone asks for the
-/// file, and for a label of it only once it has landed. Bevy loads the whole file again for a label
-/// asked for before that, and the load that lands second replaces every asset of the first: each
-/// scene that stands is torn down and spawned again.
-#[derive(Component)]
-pub(crate) struct ViewGlb(pub(crate) Handle<Gltf>);
-
-/// The scene of the tank view glb `glb`; `None` while the file is loading.
-pub(crate) fn view_scene<'a>(
-    glb: &Handle<Gltf>,
-    gltfs: &'a Assets<Gltf>,
-) -> Option<&'a Handle<WorldAsset>> {
-    let scene = gltfs.get(glb)?.scenes.first();
-    Some(scene.unwrap_or_else(|| {
-        panic!(
-            "{:?} holds no scene, and `bake` refuses the `.sim.glb` built from it without one",
-            glb.path()
-        )
-    }))
-}
-
-/// Spawn the scene of every [`ViewGlb`] that has landed. One that fails to load is refused where it
-/// is asked for (`PendingTankAssets::loaded`, `geometry_lod`).
-fn show_scenes(
-    waiting: Query<(Entity, &ViewGlb), Without<WorldAssetRoot>>,
-    gltfs: Res<Assets<Gltf>>,
-    mut commands: Commands,
-) {
-    for (root, glb) in &waiting {
-        let Some(scene) = view_scene(&glb.0, &gltfs) else {
-            continue; // Still loading.
-        };
-        commands.entity(root).insert(WorldAssetRoot(scene.clone()));
-    }
-}
 
 /// Name-keyed sim part table used to attach a separately loaded view tree.
 #[derive(Component)]
@@ -76,20 +35,19 @@ pub struct TankViewReady;
 #[derive(Component)]
 pub struct ViewServo;
 
-/// Join an instantiated GLB view to the already-complete sim skeleton by node name. This hides
-/// declared collision proxies, binds declared shadow proxies to the assemblies they stand in for,
-/// seeds moving parts from current sim pose, and repairs a turret view whose sim part detached
-/// before presentation arrived. It never creates simulation state.
+/// Join a tank's instantiated GLB view to its already-complete sim skeleton by node name. This
+/// hides its kind's declared collision proxies, binds declared shadow proxies to the assemblies
+/// they stand in for, seeds moving parts from current sim pose, and repairs a turret view whose sim
+/// part detached before presentation arrived. It never creates simulation state.
 #[expect(
     clippy::too_many_arguments,
     reason = "an observer joining a view to its skeleton: hierarchy, names, transforms and \
               part-role filters"
 )]
-pub fn bind_tank_view(
+fn bind_tank_view(
     ready: On<WorldInstanceReady>,
     scenes: Res<WorldInstanceSpawner>,
-    blueprint: Option<Res<crate::bake::TankBlueprint>>,
-    roots: Query<&SimParts>,
+    tanks: Query<(&SimParts, &Kind)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     names: Query<&Name>,
@@ -99,23 +57,18 @@ pub fn bind_tank_view(
     transforms: Query<&Transform>,
     mut commands: Commands,
 ) {
-    let Ok(parts) = roots.get(ready.entity) else {
-        return;
+    let Ok((parts, kind)) = tanks.get(ready.entity) else {
+        return; // A scene that shows no simulated tank.
     };
     // Which glb nodes must not render: the declared collision and shadow proxies, nothing else.
     // The SHEET decides — never a name suffix. The ballistic plates are the vehicle's rendered body
     // since mesh unification, and enclosed component volumes stay because the closed hull
     // occludes them. A shadow proxy is not hidden here: it is bound as a caster, and its scope
     // keeps it out of every camera instead.
-    let geometry = blueprint.as_deref().map(|blueprint| &blueprint.geometry);
-    let spec = blueprint.as_deref().map(|blueprint| &*blueprint.spec);
-    let shadow_proxy =
-        |name: &str| spec.is_some_and(|spec| spec.shadow_proxies.iter().any(|p| p == name));
-    let articulated =
-        |name: &str| spec.is_some_and(|spec| spec.articulated_nodes().any(|node| node == name));
-    let hidden = |name: &str| {
-        !shadow_proxy(name) && geometry.is_some_and(|geometry| geometry.is_collision_proxy(name))
-    };
+    let (geometry, spec) = (kind.body().geometry(), kind.sheet());
+    let shadow_proxy = |name: &str| spec.shadow_proxies.iter().any(|p| p == name);
+    let articulated = |name: &str| spec.articulated_nodes().any(|node| node == name);
+    let hidden = |name: &str| !shadow_proxy(name) && geometry.is_collision_proxy(name);
     let mut proxy_nodes: Vec<(Entity, bool)> = Vec::new();
     let mut articulated_nodes: Vec<Entity> = Vec::new();
     // The scene that landed and no other entity under the root: the sim skeleton shares its names.
@@ -213,25 +166,21 @@ fn detach_view_on_turret_launch(
         .remove::<(ViewOf, ViewServo)>();
 }
 
-/// Install the view's scene and its attachment, barrel pose synchronization and the tank caster
+/// Install the view's attachment to its tank, barrel pose synchronization and the tank caster
 /// switch.
 pub fn view_attach_plugin(app: &mut App) {
-    app.add_observer(detach_view_on_turret_launch);
-    app.add_systems(
-        Update,
-        (sync_view_barrels, super::shadow_proxy::switch_tank_casters),
-    )
-    .add_systems(
-        SpawnScene,
-        show_scenes
-            // No root carries one on the dedicated server, which shows nothing.
-            .run_if(any_with_component::<ViewGlb>)
-            .before(SceneSpawnerSystems::WorldInstanceSpawn),
-    );
+    app.add_observer(bind_tank_view)
+        .add_observer(detach_view_on_turret_launch)
+        .add_systems(
+            Update,
+            (sync_view_barrels, super::shadow_proxy::switch_tank_casters),
+        );
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
+
     use super::*;
     use crate::render_policy::{self, CameraProfile};
 
@@ -307,10 +256,11 @@ mod tests {
             .id();
         let parts = [("Hull", hull), ("Turret", turret)];
         let parts = parts.map(|(name, part)| (name.to_owned(), part));
-        world
-            .entity_mut(tank)
-            .insert((SimParts(parts.into()), WorldAssetRoot(scene)))
-            .observe(bind_tank_view);
+        world.entity_mut(tank).insert((
+            crate::kind::fixture().share(),
+            SimParts(parts.into()),
+            WorldAssetRoot(scene),
+        ));
         app.update();
         app.update();
 

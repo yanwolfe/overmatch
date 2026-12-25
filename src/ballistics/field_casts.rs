@@ -1,8 +1,8 @@
 //! The game's damage model: field walks over real fixture geometry at two rigid poses.
 //!
 //! Cone, lattice, grazing and box-directed rays must resolve to finite reaches and nonnegative
-//! doses. An unobstructed inline box proves struck-tank filter admission independently of the
-//! selected vehicle. Clients receive these resolved reaches (`damage_cam::record` and
+//! doses. An unobstructed inline box proves struck-tank filter admission independently of any
+//! kind's geometry. Clients receive these resolved reaches (`damage_cam::record` and
 //! `damage_cam::pen_cam::plan`); they do not repeat the casts.
 //! Cross-platform direction generation remains guarded by `spall_cone`'s independent invariants.
 
@@ -329,7 +329,7 @@ fn field_cast_filter_admits_only_the_struck_tanks_reachable_box() {
 /// The game's damage model must walk valid cast families independently of historical outputs.
 #[test]
 fn field_casts_walk_real_geometry_at_both_poses() {
-    let mut app = probe_world().expect("the bound tank builds");
+    let mut app = probe_world(crate::kind::fixture()).expect("the fixture tank builds");
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
         16,
     )));
@@ -352,7 +352,7 @@ const PRICED_REPEATS: usize = 25;
 #[ignore = "a pricing bed, run on demand"]
 fn the_shipped_cone_sampler_priced_per_cone() {
     use std::time::Instant;
-    let mut app = probe_world().expect("the bound tank builds");
+    let mut app = probe_world(crate::kind::fixture()).expect("the fixture tank builds");
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
         16,
     )));

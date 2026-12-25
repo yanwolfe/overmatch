@@ -71,21 +71,20 @@ use super::super::timeline::CornerKind;
 use super::super::view::{self, Tier};
 use super::NewMatch;
 use super::killcam::Victim;
-use super::{Recency, RecordPictures, tank_asset};
-use crate::bake::TankBlueprint;
+use super::{Recency, RecordPictures};
 use crate::ballistics::ComponentHealth;
 use crate::command::Bindings;
 use crate::damage::{Ammo, CrewStation, Dead, FunctionRole, TankKnockedOut, TankVolumes};
 use crate::damage_cam::delivery::{
     ExplanationKey, ImpactPresence, ShotExplanations, StoredExplanation,
 };
-use crate::damage_cam::shapes::{TankAsset, TankShapes};
+use crate::damage_cam::shapes::{TankShapes, crew_face};
 use crate::damage_cam::wire::{Audience, TankLife};
 use crate::damage_cam::{PenetrationReport, Role};
 use crate::geometry_lod::{GeometryLodScanned, LodBand, SourceDetailOnly};
+use crate::kind::Kind;
 use crate::render_policy::VisualScope;
 use crate::sight::SightMode;
-use crate::spec::TankSpecHandle;
 #[cfg(any(feature = "dev_ui", test))]
 use crate::tank::Tank;
 use crate::tank::{Controlled, Rig as TankRig, ViewNode};
@@ -115,18 +114,18 @@ pub(crate) enum XRaySubject {
     Struck(CombatantId),
 }
 
-/// A candidate subject tank: who it is, its components, its file, its rig and its knockout.
+/// A candidate subject tank: who it is, its components, its kind, its rig and its knockout.
 type SubjectRow = (
     Entity,
     &'static CombatantId,
     &'static CombatantLife,
     Option<&'static TankVolumes>,
-    Option<&'static TankSpecHandle>,
+    &'static Kind,
     Option<&'static TankRig>,
     Has<TankKnockedOut>,
 );
 
-/// The x-ray's subject as [`XRaySubject`] chooses it: the tank, its life, its file, its live state
+/// The x-ray's subject as [`XRaySubject`] chooses it: the tank, its life, its kind, its live state
 /// and the record drawn over it.
 #[derive(SystemParam)]
 pub(super) struct Subject<'w, 's> {
@@ -147,7 +146,7 @@ impl Subject<'_, '_> {
         &CombatantId,
         &CombatantLife,
         Option<&TankVolumes>,
-        Option<&TankSpecHandle>,
+        &Kind,
         Option<&TankRig>,
         bool,
     )> {
@@ -186,11 +185,9 @@ impl Subject<'_, '_> {
         Some((entity, rig?))
     }
 
-    /// The subject's tank file, as a record names it.
-    fn vehicle(&self) -> Option<String> {
-        let (_, _, _, _, spec, _, _) = self.tank()?;
-        let path = spec?.0.path()?;
-        Some(path.path().to_string_lossy().into_owned())
+    fn kind(&self) -> Option<&Kind> {
+        let (_, _, _, _, kind, _, _) = self.tank()?;
+        Some(kind)
     }
 
     /// The subject's components as they stand.
@@ -291,8 +288,6 @@ pub(super) struct XRayState {
     /// can come back as the latest. A connection clears it ([`forget_shown`]): a new match's keys
     /// start over.
     shown: BTreeMap<ExplanationKey, f64>,
-    /// Each tank file's asset, read once.
-    tanks: HashMap<String, Arc<TankAsset>>,
     /// The game's damage-model view: each authored body scene, cached by its identity.
     shells: HashMap<&'static str, Handle<WorldAsset>>,
 }
@@ -532,7 +527,7 @@ pub(super) fn drive(
 /// rebuilds the whole x-ray, the record shown on from the plan and pictures it held.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the x-ray's builder: the need and the masks, the clock, the record store, the blueprint, the subject, its own state, the asset server, the stores, the hierarchy and what it holds"
+    reason = "the x-ray's builder: the need and the masks, the clock, the record store, the subject, its own state, the asset server, the stores, the hierarchy and what it holds"
 )]
 pub(super) fn build(
     mut commands: Commands,
@@ -540,7 +535,6 @@ pub(super) fn build(
     masks: Res<Masks>,
     time: Res<Time>,
     store: Option<Res<ShotExplanations>>,
-    blueprint: Option<Res<TankBlueprint>>,
     subject: Subject,
     mut state: ResMut<XRayState>,
     asset_server: Res<AssetServer>,
@@ -554,14 +548,12 @@ pub(super) fn build(
     let Some(set) = masks.of(viewer) else {
         return;
     };
-    let (Some((tank, rig)), Some(life), Some(vehicle)) =
-        (subject.body(), subject.life(), subject.vehicle())
+    let (Some((tank, rig)), Some(life), Some(kind)) =
+        (subject.body(), subject.life(), subject.kind())
     else {
         return;
     };
-    let blueprint = blueprint.as_deref();
     let state = &mut *state;
-    let asset = tank_asset(&mut state.tanks, &vehicle, blueprint);
     let hull = ViewNode::resolve(scene.view_nodes.get(rig.hull).ok(), rig.hull);
     if let Some(built) = state
         .built
@@ -608,7 +600,7 @@ pub(super) fn build(
         let (dressed, skipped) = dress(
             &mut commands,
             tank,
-            &asset,
+            kind,
             &live,
             built,
             &mut stores.looks,
@@ -646,7 +638,7 @@ pub(super) fn build(
     let servo_deg = report
         .map(|report| report.servo_deg.clone())
         .unwrap_or_default();
-    let mut plan = plan(report, &built.live, &asset.shapes(&servo_deg));
+    let mut plan = plan(report, &built.live, &TankShapes::of(kind, &servo_deg));
     if let Some(key) = record {
         stores.pictures.share(key, &mut plan);
     }
@@ -743,8 +735,8 @@ pub(super) fn forget_shown(_new: On<NewMatch>, mut state: ResMut<XRayState>) {
 }
 
 /// Dress every undressed render primitive under `root` in its tier's look, a component's painted
-/// by the role `live` gives its component ([`LiveState::role_of`]) in the bands of the tank
-/// `asset`'s potency ([`Potency::of_crew_face`] of [`TankAsset::crew_face`]), against `built`'s
+/// by the role `live` gives its component ([`LiveState::role_of`]) in the bands of its `kind`'s
+/// potency ([`Potency::of_crew_face`] of [`crew_face`]), against `built`'s
 /// masks, with a mask copy under it: whether any was, and whether one was left for the LOD
 /// ladder's scan — a glTF primitive the ladder has not scanned yet (it binds the primitive's rungs
 /// off the handle this would take), which the next frame looks at again; under
@@ -753,12 +745,12 @@ pub(super) fn forget_shown(_new: On<NewMatch>, mut state: ResMut<XRayState>) {
 /// proxy, and the x-ray's own meshes.
 #[expect(
     clippy::too_many_arguments,
-    reason = "dresses one tank: the command sink, the tank, its asset and live state, the build, the material stores and the hierarchy and held reads are separate inputs"
+    reason = "dresses one tank: the command sink, the tank, its kind and live state, the build, the material stores and the hierarchy and held reads are separate inputs"
 )]
 fn dress(
     commands: &mut Commands,
     root: Entity,
-    asset: &TankAsset,
+    kind: &Kind,
     live: &LiveState,
     built: &mut Built,
     looks: &mut Assets<LookMaterial>,
@@ -771,8 +763,8 @@ fn dress(
         Mesh(&'a Mesh3d, Original),
         Belt(&'a Mesh3d, &'a Handle<BeltMaterial>, &'a MeshTag),
     }
-    let spec = asset.spec();
-    let potency = asset.crew_face().map(Potency::of_crew_face);
+    let spec = kind.sheet();
+    let potency = crew_face(kind).map(Potency::of_crew_face);
     let mut any = false;
     let mut skipped = false;
     for entity in scene.children.iter_descendants(root) {
@@ -1331,7 +1323,6 @@ fn newest(
 mod tests {
     use super::*;
     use crate::damage_cam::pen_cam::timeline::Condition;
-    use crate::damage_cam::shapes::TankAsset;
 
     /// The operator's x-ray window parses only as finite, ordered, non-negative seconds: the
     /// pricing script's `65-95` does, and a typo or reversed window is refused, never read as an
@@ -1352,18 +1343,10 @@ mod tests {
 
     /// Every recorded scenario, by stem, with its tank's shapes as posed at its shot.
     fn records() -> Vec<(String, PenetrationReport, TankShapes)> {
-        let mut assets = HashMap::<String, TankAsset>::new();
         crate::damage_cam::pen_cam::plan::tests::records()
             .into_iter()
             .map(|(stem, report)| {
-                let vehicle = report
-                    .vehicle
-                    .clone()
-                    .expect("a recorded scenario names its vehicle");
-                let shapes = assets
-                    .entry(vehicle)
-                    .or_insert_with_key(|vehicle| TankAsset::load(vehicle).unwrap())
-                    .shapes(&report.servo_deg);
+                let shapes = crate::damage_cam::pen_cam::plan::tests::shapes(&report);
                 (stem, report, shapes)
             })
             .collect()

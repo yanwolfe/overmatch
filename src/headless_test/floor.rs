@@ -12,7 +12,7 @@ fn an_outward_round_retires_on_its_first_tick_below_the_map_floor() {
     let half = manifest.extent.half_extent();
     let floor = manifest.play_area.floor_m();
     let grid = crate::terrain_grid::HeightGrid::new(vec![0.0; 81].into(), 9, manifest.extent);
-    let mut app = booted_sim_on_map(Some(grid), Some(manifest));
+    let mut app = booted_sim_on_map(Some(grid), Some(manifest), None);
     start_fixed_clock(&mut app);
     app.update();
     let round = crate::rounds::tests::of_type("Blunt", "1.0", "0.02", "");

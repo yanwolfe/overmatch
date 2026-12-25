@@ -210,17 +210,6 @@ impl WrapCircles {
         outer
     }
 
-    /// The gear with a sprocket of another tooth count.
-    #[cfg(any(feature = "dev_ui", test))]
-    pub(crate) fn with_sprocket_radius(mut self, radius: f32) -> Self {
-        let sprocket = match self.front {
-            EndWheel::Sprocket => 0,
-            EndWheel::Idler => self.circles.len() - 1,
-        };
-        self.circles[sprocket].1 = radius;
-        self
-    }
-
     /// The return run's ends in belt order, rear then front: the points where the end circles'
     /// upper common tangent leaves the rear one and lands on the front one.
     pub(crate) fn return_ends(&self) -> (Vec2, Vec2) {

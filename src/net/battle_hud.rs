@@ -1317,7 +1317,7 @@ mod tests {
     #[test]
     fn the_view_follows_the_replicated_phase() {
         let tick = Duration::from_millis(500); // Fixture presentation timestep.
-        let mode = super::super::battle_mode::BattleMode::shipped();
+        let mode = crate::battle_mode::BattleMode::shipped();
         let end = |duration| {
             crate::sim_tick::SimTick::new(40)
                 .after(crate::sim_tick::TickSpan::from_duration(duration, tick).unwrap())

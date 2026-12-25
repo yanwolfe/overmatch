@@ -9,9 +9,10 @@ use avian3d::prelude::{LinearVelocity, Rotation};
 use bevy::prelude::*;
 
 use crate::flow::{Flow, FlowScoped, InMatchSystems, MatchResourceExt};
+use crate::kind::Kind;
 use crate::tank::Controlled;
 use crate::track::side::Side;
-use crate::track::sim::{DriveSignal, TankTransmission, TrackDrive, TrackGear};
+use crate::track::sim::{DriveSignal, TankTransmission, TrackDrive};
 use crate::track::transmission::{Detent, DriveReadout, TransmissionState, Turn, readout};
 use crate::ui_font::{UiFonts, set_text};
 
@@ -264,16 +265,13 @@ fn toggle_drive_debug(keys: Res<ButtonInput<KeyCode>>, mut visible: ResMut<Drive
 }
 
 /// Compact normal-play row: `P` is a latched passive stop (side park or mean hold).
-/// A paid shift has no extra marker. Before construction is ready only speed is shown.
+/// A paid shift has no extra marker.
 pub(crate) fn standard_drive_row(
-    transmission: Option<(&TransmissionState, &DriveReadout)>,
+    state: &TransmissionState,
+    operating: &DriveReadout,
     ground_speed_mps: f32,
 ) -> String {
     let speed = format!("Speed {:>3.0} km/h", ground_speed_mps * 3.6);
-    let Some((state, operating)) = transmission else {
-        return speed;
-    };
-
     let mut gear = operating.gear_label.clone();
     if state.park || state.steer.holds_mean() {
         gear.push('P');
@@ -324,10 +322,10 @@ fn steering_hud_line(turn: Turn) -> String {
 /// The standard row is always visible once a controlled body exists; detailed formatting is skipped
 /// entirely while F3 is closed.
 fn update_drive_hud(
-    gear: Option<Res<TrackGear>>,
     debug_visible: Res<DriveDebugVisible>,
     controlled: Query<
         (
+            &Kind,
             &TrackDrive,
             &DriveSignal,
             &TankTransmission,
@@ -351,7 +349,7 @@ fn update_drive_hud(
     let (mut debug_text, mut debug_visibility) = debug_label
         .single_mut()
         .expect("the drive HUD mounts exactly one debug row for this match");
-    let Some((drive, signal, transmission, velocity, rotation)) =
+    let Some((kind, drive, signal, transmission, velocity, rotation)) =
         crate::tank::controlled_one(controlled.single())
     else {
         set_text(standard_text.reborrow(), "");
@@ -361,15 +359,12 @@ fn update_drive_hud(
         return;
     };
 
-    let params = gear.as_deref().map(TrackGear::trans);
-    let operating = params.map(|params| readout(&transmission.0, params));
-    let standard_operating = operating
-        .as_ref()
-        .map(|operating| (&transmission.0, operating));
+    let params = kind.drivetrain().trans();
+    let operating = readout(&transmission.0, params);
     let ground_speed = horizontal_ground_speed(velocity.0);
     set_text(
         standard_text.reborrow(),
-        &standard_drive_row(standard_operating, ground_speed),
+        &standard_drive_row(&transmission.0, &operating, ground_speed),
     );
     standard_visibility.set_if_neq(Visibility::Visible);
 
@@ -387,10 +382,7 @@ fn update_drive_hud(
     let projected = horizontal.dot(forward_horizontal);
     let signed_ground = horizontal.length() * projected.signum();
     let speeds = [drive.sides[0].speed, drive.sides[1].speed];
-    // No running gear is built yet: no steering to read.
-    let steering = params.map_or_else(String::new, |tp| {
-        steering_hud_line(tp.turn(&transmission.0))
-    });
+    let steering = steering_hud_line(params.turn(&transmission.0));
 
     let debug = format!(
         "hull {signed_ground:+5.2} m/s ({:+6.1} km/h)\n\
@@ -440,24 +432,16 @@ mod tests {
     /// magnitude, while the owner row preserves the signed crank state.
     #[test]
     fn backward_crank_keeps_public_rotation_and_signed_hud_rpm() {
-        let spec: crate::spec::TankSpec = crate::provenance::from_shipped_str(
-            crate::tank::TANK_SPEC_PATH,
-            include_str!("../assets/tiger_1/tiger_1.tank.ron"),
-        )
-        .unwrap();
-        let tp = spec
-            .track
-            .nominal_transmission_params(&spec.roadwheels, spec.mass)
-            .unwrap();
+        let tp = crate::kind::fixture().drivetrain().trans();
         // Fixture: backward rotations covering visible rpm and values rounding to zero.
         for rpm in [-3100.0_f32, -40.0, -0.0] {
             let state = TransmissionState {
                 omega_e: rpm * crate::track::transmission::RPM_TO_RAD,
-                ..TransmissionState::from_spec(&tp)
+                ..TransmissionState::from_spec(tp)
             };
             let public = crate::track::sim::EngineRpm::of(&TankTransmission(state));
-            let operating = crate::track::transmission::readout(&state, &tp);
-            let row = standard_drive_row(Some((&state, &operating)), 0.0);
+            let operating = crate::track::transmission::readout(&state, tp);
+            let row = standard_drive_row(&state, &operating, 0.0);
             assert_eq!(public.rpm(), operating.rpm.abs());
             assert!(!row.contains("-0.0k"));
             if rpm == -3100.0 {

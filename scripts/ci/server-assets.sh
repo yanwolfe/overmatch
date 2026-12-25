@@ -23,14 +23,14 @@
 #   <id>/<id>.sim.glb                the bake's consumer contract, the geometry_lod trio
 #                                    fingerprint, and the track rig's marker read — the ONE
 #                                    geometry artifact the server opens (ADR 0035)
-#   <id>/<id>.lod.json               geometry_lod::load_certificate, which panics without it
-#   <id>/<id>.tank.ron               the spec sheet, loaded through the AssetServer
+#   <id>/<id>.lod.json               geometry_lod::certificate::load, which panics without it
+#   <id>/<id>.tank.ron               the spec sheet, read with both by kind::Kinds::load
 #   terrain/ground_types.ron         crate::ground_types::GroundTypes::load_shipped, the friction
 #                                    the terrain collider carries (world::spawn_environment);
 #                                    it panics without it
 #
 # WHAT IS DELIBERATELY ABSENT, each proven client-only by the plugin that loads it: `<id>.glb`,
-# the 64 MB view artifact (geometry_lod::view_plugin, mounted only by the client roots);
+# the 64 MB view artifact (kind::look::plugin, mounted only by the client roots);
 # `shell/shell.glb`, the main-gun round's model, loaded only by ballistics::view_plugin — the
 # server mounts ballistics::sim_plugin, which spawns a bare projectile and opens nothing; the
 # terrain KTX2 (behind `!windows.is_empty()`, and the server builds no primary window); the

@@ -7,10 +7,10 @@ use std::time::Duration;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::battle_mode::BattleMode;
 use super::input_arrival::InputBridge;
 use super::score::Scoreboard;
 use crate::CombatantId;
+use crate::battle_mode::BattleMode;
 pub(crate) use crate::command::HoldCommands;
 use crate::command::{ParsedTankCommand, TankCommand};
 use crate::sim_tick::{SimTick, TickSpan};

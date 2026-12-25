@@ -36,7 +36,6 @@ use super::fuzz::PROBE_TANK_AT;
 use super::mechanism::SolidShot;
 use super::walk::{Begin, DiscFrame, Shot};
 use super::*;
-use crate::tank::{TankTemplate, spawn_headless_tank};
 
 /// The record the sweep's tables land in, from the manifest directory.
 const RECORD: &str = ".agents/scratch/research/contact-classes-2026-11-03.md";
@@ -361,33 +360,6 @@ fn face(sample: usize, hit: &walk::FaceHit, from: Vec3, axis: Vec3, run_primitiv
 
 // --- The range -----------------------------------------------------------------------------------
 
-#[derive(Resource)]
-struct Mount(RigidBody);
-
-#[derive(Resource)]
-struct Mounted(Entity);
-
-fn mount_tank(
-    mut commands: Commands,
-    template: Res<TankTemplate>,
-    mount: Res<Mount>,
-    mounted: Option<Res<Mounted>>,
-) {
-    if mounted.is_some() {
-        return;
-    }
-    let tank = spawn_headless_tank(
-        &mut commands,
-        &template,
-        (
-            Transform::from_translation(PROBE_TANK_AT),
-            Name::new(template.spec().display_name.clone()),
-            mount.0,
-        ),
-    );
-    commands.insert_resource(Mounted(tank));
-}
-
 /// The sim as it ships (march, collider motion, fixed tick) around the shipped tank. No damage
 /// plugin: an emptied pool has no consequence here, and every shot starts from full pools.
 struct Range {
@@ -421,24 +393,26 @@ impl Range {
         .init_asset::<Mesh>()
         .insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
         .insert_resource(RetainSpentShells(true))
-        .insert_resource(Mount(mount))
-        .add_plugins((crate::bake::plugin, sim_plugin))
-        .add_systems(Update, mount_tank);
+        .add_plugins(sim_plugin);
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(1));
         }
         app.finish();
         app.cleanup();
-        for _ in 0..16 {
-            app.update();
-            if app.world().get_resource::<Mounted>().is_some() {
-                break;
-            }
-        }
+        let kind = crate::kind::fixture();
+        let world = app.world_mut();
+        let root = kind.spawn(
+            &mut world.commands(),
+            (
+                Transform::from_translation(PROBE_TANK_AT),
+                Name::new(kind.sheet().display_name.clone()),
+                mount,
+            ),
+        );
+        world.flush();
         for _ in 0..8 {
             app.update();
         }
-        let root = app.world().resource::<Mounted>().0;
         app.insert_resource(ContactLog {
             notes: Mutex::new(Vec::new()),
             restart_disagreements: AtomicUsize::new(0),

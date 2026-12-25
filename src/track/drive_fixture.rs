@@ -12,11 +12,16 @@ use super::transmission::{
 use crate::provenance::{Provenance, Sourced};
 use crate::spec::{BrakeRating, BrakesSpec, EngineSpec, GearboxSpec, TransmissionSpec};
 
-/// Fixture: a lighter three-speed construction using the seed's declared running-gear geometry.
-/// Its engine has a tail past the governor, lower power/weight and a distinct gear ladder.
+/// Fixture: a lighter three-speed construction on the fixture kind's model and running gear, its
+/// boxes kept and its density lowered. Its engine has a tail past the governor, lower power/weight
+/// and a distinct gear ladder.
 pub(crate) fn compact_spec() -> crate::spec::TankSpec {
-    let mut spec = super::rig_geom::tiger_spec();
-    spec.mass = 18_000.0;
+    let mut spec = super::rig_geom::fixture_sheet();
+    let mass = 18_000.0;
+    // The turret keeps its share of the mass, so what it leaves at rest is still a hull
+    // (`HullBody::new`).
+    spec.turret.mass.0 *= mass / spec.mass;
+    spec.mass = mass;
     let tr = &mut spec.track.powertrain.transmission;
     tr.engine = EngineSpec {
         idle_rpm: Sourced(700.0),
@@ -236,10 +241,20 @@ pub(crate) fn lab_drivetrain() -> FixtureDrivetrain {
 /// assert gear choices at this coupling; none is a pass condition on the shipped vehicle.
 pub(crate) const TIGER_BELT_INERTIA: f32 = 4_750.0;
 
+/// FIXTURE DATA: the sheet the arithmetic fixtures below take their curve, ladder and mass from. It
+/// is named, not dealt: [`TIGER_BELT_INERTIA`] and the mount are at its scale.
+fn tiger_spec() -> crate::spec::TankSpec {
+    crate::kind::shipped()
+        .named("tiger_1")
+        .unwrap_or_else(|unknown| panic!("the drive fixtures: {unknown}"))
+        .sheet()
+        .clone()
+}
+
 /// Fixture: the shipped sheet's drivetrain on geometry at the sheet's scale, not its measured or
 /// derived one, so arithmetic tests exercise an authored curve and ladder without the ECS.
 pub(crate) fn tiger_drivetrain() -> FixtureDrivetrain {
-    let spec = super::rig_geom::tiger_spec();
+    let spec = tiger_spec();
     FixtureDrivetrain {
         mount: DriveMount {
             sprocket_radius_m: 19.0 * 0.130 / std::f32::consts::TAU,
@@ -387,7 +402,7 @@ pub(crate) fn fresh(tp: &TransmissionParams) -> TransmissionState {
 pub(crate) fn grade_fixture_fp() -> FixtureConstruction {
     let mut fp = lab_fp();
     fp.inertia = TIGER_BELT_INERTIA;
-    fp.grip.side_weight = super::rig_geom::tiger_spec().mass * super::derive::G / 2.0;
+    fp.grip.side_weight = tiger_spec().mass * super::derive::G / 2.0;
     fp
 }
 

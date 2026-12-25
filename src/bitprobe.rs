@@ -21,13 +21,11 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::SimPlugin;
-use crate::bake::TankBlueprint;
 use crate::command::TankCommand;
+use crate::kind::{Kind, Kinds};
 use crate::state::AppState;
-use crate::tank::{Controlled, TankTemplate, spawn_headless_tank};
-use crate::track::sim::{
-    DriveSignal, TankTransmission, TrackDrive, TrackGear, TrackGrip, TrackGripEffect,
-};
+use crate::tank::Controlled;
+use crate::track::sim::{DriveSignal, TankTransmission, TrackDrive, TrackGrip, TrackGripEffect};
 use crate::track::terrain::TrackField;
 use crate::track::transmission::{TransmissionProjectionValue, transmission_state_projection};
 use crate::world::TerrainMap;
@@ -408,24 +406,27 @@ impl StartupBuilder {
     }
 }
 
+/// The kind of tank the run drives, named on the command line.
+#[derive(Resource)]
+struct FixtureKind(Kind);
+
 #[derive(Resource)]
 struct FixtureEntity(Entity);
 
 fn spawn_fixture(
     mut commands: Commands,
-    template: Res<TankTemplate>,
+    kind: Res<FixtureKind>,
     fixture: Option<Res<FixtureEntity>>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
     if fixture.is_some() {
         return;
     }
-    let tank = spawn_headless_tank(
+    let tank = kind.0.spawn(
         &mut commands,
-        &template,
         (
             Transform::from_translation(SPAWN_TRANSLATION).with_rotation(SPAWN_ROTATION),
-            Name::new("bitprobe Tiger I"),
+            Name::new("bitprobe tank"),
             RigidBody::Dynamic,
             // Every recorded tick must exercise the full driving pass, even at neutral rest.
             SleepingDisabled,
@@ -455,7 +456,8 @@ pub(crate) fn physics_plugins() -> bevy::app::PluginGroupBuilder {
     crate::offline_physics().disable::<PhysicsInterpolationPlugin>()
 }
 
-fn build_app() -> App {
+/// The probe's app, driving the tank whose folder is `tank`.
+fn build_app(tank: &str) -> Result<App, BitprobeError> {
     let mut app = App::new();
     // The network authority's plugin floor, so the fixture tank simulates beside the same bevy
     // systems the dedicated server runs.
@@ -475,7 +477,14 @@ fn build_app() -> App {
         .insert_resource(crate::terrain_grid::ForceFlatWorld)
         .init_resource::<BitprobeCapture>()
         .add_systems(PreUpdate, spawn_fixture);
-    app
+    let kind = app
+        .world()
+        .resource::<Kinds>()
+        .named(tank)
+        .map_err(|unknown| BitprobeError::Tank(unknown.to_string()))?
+        .share();
+    app.insert_resource(FixtureKind(kind));
+    Ok(app)
 }
 
 fn wait_for_plugins(app: &mut App) -> Result<(), BitprobeError> {
@@ -494,21 +503,21 @@ fn prepare_fixture(app: &mut App) -> Entity {
     for _ in 0..16 {
         app.update();
         let world = app.world();
-        let ready = world.get_resource::<TrackGear>().is_some()
-            && world
-                .get_resource::<TrackField>()
-                .is_some_and(|field| field.field.is_some())
+        let ready = world
+            .get_resource::<TrackField>()
+            .is_some_and(|field| field.field.is_some())
             && world.get_resource::<FixtureEntity>().is_some()
             && *world.resource::<State<AppState>>().get() == AppState::Playing;
         if ready {
             return world.resource::<FixtureEntity>().0;
         }
     }
-    panic!("the fixture must reach Playing with TrackGear and TrackField after 16 frozen updates")
+    panic!("the fixture must reach Playing with a TrackField after 16 frozen updates")
 }
 
 fn startup_dump(app: &App, tank: Entity) -> StartupBuilder {
     let world = app.world();
+    let kind = world.get::<Kind>(tank).expect("a tank carries its kind");
     let mut out = StartupBuilder::default();
     out.u32("format.version", FORMAT_VERSION);
     out.u32("scenario.tick_hz", TICK_HZ as u32);
@@ -541,7 +550,8 @@ fn startup_dump(app: &App, tank: Entity) -> StartupBuilder {
         .as_ref()
         .expect("fixture readiness checked the field")
         .bitprobe_startup(&mut out);
-    world.resource::<TrackGear>().bitprobe_startup(&mut out);
+    kind.running_gear().bitprobe_startup(&mut out);
+    kind.drivetrain().bitprobe_startup(&mut out);
     let resolution = world.resource::<crate::track::transmission::DriverResolution>();
     out.f32(
         "driver.crank_roundoff_share",
@@ -549,10 +559,10 @@ fn startup_dump(app: &App, tank: Entity) -> StartupBuilder {
     );
     out.f32(
         "driver.landing_force_margin_n",
-        resolution.margin_n(world.resource::<TrackGear>().trans()),
+        resolution.margin_n(kind.drivetrain().trans()),
     );
 
-    let spec = &world.resource::<TankBlueprint>().spec;
+    let spec = kind.sheet();
     out.f32("spec.mass", spec.mass);
     out.f32("spec.inertia_extents.x", spec.inertia_extents.0);
     out.f32("spec.inertia_extents.y", spec.inertia_extents.1);
@@ -572,10 +582,10 @@ fn startup_dump(app: &App, tank: Entity) -> StartupBuilder {
     );
     out.u32("spec.track.sprocket.teeth", track.sprocket.teeth);
     // Running-gear GEOMETRY is MEASURED off the glb now — a fresh cross-target divergence surface
-    // (marker measurement + derivation runs per target). Echo the derived scalars the `TrackGear`
-    // dump does not already carry: `plane_x` is `track_gear.plane_x`, the sprocket pitch radius is
+    // (marker measurement + derivation runs per target). Echo the derived scalars the
+    // running gear's dump does not already carry: `plane_x` is `track_gear.plane_x`, the sprocket pitch radius is
     // `transmission.sprocket_radius`, and the full rest route is `track_gear.route[..]`.
-    let geom = world.resource::<crate::track::rig_geom::RigGeom>();
+    let geom = kind.running_gear().geometry();
     out.f32("derived.pitch", geom.pitch);
     out.f32("derived.thickness", geom.thickness);
     out.f32("derived.width", geom.model.width);
@@ -611,8 +621,11 @@ fn schema(fields: &[(&str, &str)]) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn header(startup: &StartupBuilder) -> serde_json::Value {
+/// The dump's header. Two dumps of different tanks are not a pair: the comparator refuses them by
+/// the `tank` they name.
+fn header(tank: &str, startup: &StartupBuilder) -> serde_json::Value {
     json!({
+        "tank": tank,
         "format": "overmatch-bitprobe",
         "version": FORMAT_VERSION,
         "endianness": "little",
@@ -930,6 +943,8 @@ fn tick_payloads(world: &World, tank: Entity) -> [Vec<u32>; SEAM_NAMES.len()] {
 #[derive(Debug)]
 pub enum BitprobeError {
     Usage,
+    /// No tank folder has the given name; holds the refusal's text.
+    Tank(String),
     PluginInitializationTimeout,
     Output(std::io::Error),
 }
@@ -938,8 +953,9 @@ impl std::fmt::Display for BitprobeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Usage => {
-                f.write_str("usage: bitprobe <output.obp.gz>; supply exactly one output path")
+                f.write_str("usage: bitprobe <tank folder under assets/> <output.obp.gz>")
             }
+            Self::Tank(unknown) => f.write_str(unknown),
             Self::PluginInitializationTimeout => {
                 f.write_str("plugins did not finish initialization within 60 seconds")
             }
@@ -954,21 +970,22 @@ impl From<std::io::Error> for BitprobeError {
     }
 }
 
-/// Run the fixed canned fixture and write one complete raw-bit dump.
+/// Run the fixed canned fixture on the tank named by the first argument and write one complete
+/// raw-bit dump to the second.
 pub fn run_bitprobe() -> Result<(), BitprobeError> {
     let mut args = std::env::args_os().skip(1);
-    let output = match (args.next(), args.next()) {
-        (Some(path), None) => path,
-        _ => return Err(BitprobeError::Usage),
+    let (Some(tank), Some(output), None) = (args.next(), args.next(), args.next()) else {
+        return Err(BitprobeError::Usage);
     };
 
-    let mut app = build_app();
+    let mut app = build_app(&tank.to_string_lossy())?;
     wait_for_plugins(&mut app)?;
     let tank = prepare_fixture(&mut app);
     app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
 
     let startup = startup_dump(&app, tank);
-    let mut writer = DumpWriter::create(PathBuf::from(output), &header(&startup))?;
+    let kind = &app.world().resource::<FixtureKind>().0;
+    let mut writer = DumpWriter::create(PathBuf::from(output), &header(kind.id(), &startup))?;
     for tick in 0..TICK_COUNT {
         let (throttle, steer) = scripted_input(tick);
         {
@@ -993,7 +1010,7 @@ mod tests {
     /// The differential instrument relies on `spawn_fixture`'s every-tick driving contract.
     #[test]
     fn fixture_captures_one_driving_pass_per_settling_tick() {
-        let mut app = build_app();
+        let mut app = build_app(crate::kind::fixture().id()).expect("a shipped tank");
         wait_for_plugins(&mut app).expect("the probe's plugins initialize");
         let tank = prepare_fixture(&mut app);
         app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
@@ -1054,7 +1071,7 @@ mod tests {
         world.insert_resource(capture);
 
         let payloads = tick_payloads(&world, tank);
-        let header = header(&StartupBuilder::default());
+        let header = header("fixture", &StartupBuilder::default());
         let seams = header["seams"]
             .as_array()
             .expect("the header lists its seams");

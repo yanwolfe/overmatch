@@ -155,6 +155,18 @@ impl ServoSpec {
         self.role
     }
 
+    /// Its motor lives on the engine's crank.
+    #[cfg(test)]
+    pub(crate) fn engine_powered(&self) -> bool {
+        matches!(
+            self.drive,
+            ServoDrive::Powered {
+                power: PowerSource::Engine { .. },
+                ..
+            }
+        )
+    }
+
     /// Authored travel window converted to runtime radians; `None` means continuous rotation.
     pub fn travel_limits(&self) -> Option<(f32, f32)> {
         match self.travel {
@@ -758,11 +770,9 @@ mod tests {
         use crate::ballistics::ComponentHealth;
         use crate::damage::{FunctionRole, VolumeOf};
         // Fixture drive facts; no shipped vehicle output determines the assertions.
-        let template = crate::bake::selected_spec();
-        let mut mechanism =
-            ServoMechanism::new(&template.validate().expect("the selected sheet is admitted"));
+        let mut mechanism = ServoMechanism::new(crate::kind::fixture().drivetrain().trans());
         // Fixture engine inputs replace every engine field the servo reads; unused transmission
-        // construction comes from the admitted template and does not determine the expectations.
+        // construction comes from the fixture kind and does not determine the expectations.
         mechanism.engine.engine.torque_nm = vec![(600.0, 1000.0), (2400.0, 1000.0)];
         mechanism.engine.engine.governed_rpm = 2400.0;
         let rpm = EngineRpm(600);

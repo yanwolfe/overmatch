@@ -2216,7 +2216,7 @@ mod tests {
     use super::super::plan::LEG_EPS_M;
     use super::super::plan::tests::Library;
     use super::*;
-    use crate::damage_cam::shapes::{TankAsset, TankShapes};
+    use crate::damage_cam::shapes::TankShapes;
     use crate::damage_cam::{PenetrationReport, RoundEnd};
 
     /// Tolerance on a drawn position (m): DERIVED, f32 rounding of a transform over a few metres
@@ -2554,7 +2554,6 @@ mod tests {
     fn a_round_that_left_runs_on_past_its_last_node() {
         use crate::damage_cam::PathPoint;
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let mut leaving = 0;
         for (index, record) in library.records.iter().enumerate() {
             let RoundEnd::Left { at } = record.report.end else {
@@ -2574,7 +2573,7 @@ mod tests {
                 t: cut.path[k].t + (next.t - cut.path[k].t) * 0.05 / leg.length(),
                 point: (at + leg.normalize() * 0.05).to_array(),
             });
-            let cut_plan = Plan::new(&cut, &asset.shapes(&cut.servo_deg));
+            let cut_plan = Plan::new(&cut, &TankShapes::of(library.tank, &cut.servo_deg));
             let name = record.stem.as_str();
             for (plan, played) in [(&*record.plan, "as recorded"), (&cut_plan, "cut")] {
                 let line = &plan.line;
@@ -2617,7 +2616,7 @@ mod tests {
                 }
             }
             let plan = &record.plan;
-            let (mut app, _) = staged(&library, &asset, index, plan.kind, Vec3::ZERO);
+            let (mut app, _) = staged(&library, index, plan.kind, Vec3::ZERO);
             let c = time_at_arc(plan, plan.kind, plan.line.length(), false) + 0.5;
             let head = head_arc(plan, plan.kind, c, false);
             let (tail_arc, tail) = trail_end(plan, head, shell_share(plan, plan.kind, c, false));
@@ -3139,13 +3138,15 @@ mod tests {
     #[test]
     fn a_burst_without_a_field_still_settles_the_corner() {
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let record = library
             .records
             .iter()
             .find(|record| record.plan.burst.is_some())
             .expect("the library holds a burst");
-        let mut plan = Plan::new(&record.report, &asset.shapes(&record.report.servo_deg));
+        let mut plan = Plan::new(
+            &record.report,
+            &TankShapes::of(library.tank, &record.report.servo_deg),
+        );
         let kind = plan.kind;
         let last = pace(&plan, kind).settle;
         let burst = plan.burst.as_mut().unwrap();
@@ -3162,7 +3163,6 @@ mod tests {
     #[test]
     fn a_bursts_pieces_share_one_mesh_and_the_rounds_material() {
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let mut built = 0;
         for (index, record) in library.records.iter().enumerate() {
             let Some(cone) = record.plan.burst.as_ref().and_then(|b| b.cone) else {
@@ -3170,7 +3170,7 @@ mod tests {
             };
             let count = record.plan.cones[cone].rays.len();
             let name = record.stem.as_str();
-            let (mut app, _) = staged(&library, &asset, index, record.plan.kind, Vec3::ZERO);
+            let (mut app, _) = staged(&library, index, record.plan.kind, Vec3::ZERO);
             let world = app.world_mut();
             let round = world.resource::<Stage>().round_material.id();
             let mut pieces = world.query::<(
@@ -3376,7 +3376,6 @@ mod tests {
     #[test]
     fn the_shot_frames_fit_the_box_through_the_turn() {
         let library = Library::load();
-        let asset = crate::damage_cam::shapes::TankAsset::load(&library.vehicle).unwrap();
         let step = 360 / ORBIT_SAMPLES;
         let mut across = 0;
         for record in &library.records {
@@ -3391,7 +3390,10 @@ mod tests {
                 (false, (lo, hi)),
                 (true, (center - half * stretch, center + half * stretch)),
             ] {
-                let mut plan = Plan::new(&record.report, &asset.shapes(&record.report.servo_deg));
+                let mut plan = Plan::new(
+                    &record.report,
+                    &TankShapes::of(library.tank, &record.report.servo_deg),
+                );
                 plan.tank_bounds = Some(bounds);
                 let name = format!(
                     "{}{}",
@@ -3441,8 +3443,7 @@ mod tests {
     fn the_shot_fit_is_solved_once_per_record() {
         let index = 0;
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
-        let (mut app, _) = staged(&library, &asset, index, CornerKind::Glass, Vec3::ZERO);
+        let (mut app, _) = staged(&library, index, CornerKind::Glass, Vec3::ZERO);
         let (lo, hi) = app.world().resource::<Exhibits>().0[index]
             .plan
             .tank_bounds
@@ -3505,32 +3506,22 @@ mod tests {
     }
 
     /// The stage over record `index` in frame `kind`, built by the real [`rebuild`] once: each of
-    /// the tank's component shapes stands in for its view mesh, authored a metre back from where the
-    /// record has it under a parent a metre forward along `offset`, so only the chain carries it into
-    /// the record's frame. `library` holds the records and `asset` their tank, both loaded once by
-    /// the caller. Returns the app and each shape's entity, name and bounds' corners in the
-    /// record's frame.
+    /// the tank's component shapes stands in for its view mesh, authored a metre back from where
+    /// the record has it under a parent a metre forward along `offset`, so only the chain carries
+    /// it into the record's frame. `library` is loaded once by the caller. Returns the app and each
+    /// shape's entity, name and bounds' corners in the record's frame.
     fn staged(
         library: &Library,
-        asset: &TankAsset,
         index: usize,
         kind: CornerKind,
         offset: Vec3,
     ) -> (App, Vec<(Entity, String, [Vec3; 8])>) {
-        staged_on(
-            library,
-            asset,
-            index,
-            kind,
-            offset,
-            super::super::Surface::Corner,
-        )
+        staged_on(library, index, kind, offset, super::super::Surface::Corner)
     }
 
     /// [`staged`] on `surface`: the corner, or the world as the kill cam's lesson draws it.
     fn staged_on(
         library: &Library,
-        asset: &TankAsset,
         index: usize,
         kind: CornerKind,
         offset: Vec3,
@@ -3538,7 +3529,7 @@ mod tests {
     ) -> (App, Vec<(Entity, String, [Vec3; 8])>) {
         use bevy::camera::primitives::MeshAabb;
         let record = &library.records[index];
-        let shapes = asset.shapes(&record.report.servo_deg);
+        let shapes = TankShapes::of(library.tank, &record.report.servo_deg);
         let mut app = App::new();
         let mut meshes = Assets::<Mesh>::default();
         let mut standard = Assets::<StandardMaterial>::default();
@@ -3575,7 +3566,7 @@ mod tests {
                 .id();
             placed.push((entity, name.to_owned(), corners(local).map(|p| p + offset)));
         }
-        let mut view = StageView::standing_in(Handle::default(), root);
+        let mut view = StageView::standing_in(root);
         // A strong handle of its own, so a piece drawn with any other material is told apart.
         let round_material = standard.add(StandardMaterial::default());
         view.hull = Some(hull);
@@ -3624,14 +3615,13 @@ mod tests {
     #[test]
     fn the_slice_dissolves_what_its_plane_misses() {
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let (mut wholly, mut cut) = (0, 0);
         for (index, record) in library.records.iter().enumerate() {
             if record.plan.kind != CornerKind::Slice {
                 continue;
             }
             let (normal, point) = slice_plane(&record.plan);
-            let (app, placed) = staged(&library, &asset, index, CornerKind::Slice, normal);
+            let (app, placed) = staged(&library, index, CornerKind::Slice, normal);
             let world = app.world();
             for (entity, name, corners) in placed {
                 let glass = world.get::<MeshMaterial3d<GlowMaterial>>(entity);
@@ -3679,10 +3669,11 @@ mod tests {
     fn the_fields_are_one_volume_in_their_bands() {
         use super::super::potency::Band;
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let (mut looked, mut sliced) = (0, 0);
         let mut opacities: Vec<Vec3> = Vec::new();
-        let potency = Potency::bound();
+        let potency = crate::damage_cam::shapes::crew_face(library.tank)
+            .map(Potency::of_crew_face)
+            .expect("the struck tank has crew");
         let luminance = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722));
         let colour = |band: Band| LinearRgba::from(band.colour()).to_vec3();
         let (knockout, reduced) = (colour(Band::Knockout), colour(Band::Reduced));
@@ -3699,7 +3690,7 @@ mod tests {
                 (kind, super::super::Surface::Corner),
                 (CornerKind::Glass, super::super::Surface::World),
             ] {
-                let (mut app, _) = staged_on(&library, &asset, index, kind, Vec3::X, surface);
+                let (mut app, _) = staged_on(&library, index, kind, Vec3::X, surface);
                 held(&mut app, &record.plan, kind);
                 app.update();
                 app.world().resource::<PictureJobs>().submit_all();
@@ -3817,7 +3808,6 @@ mod tests {
     #[test]
     fn the_fields_are_painted_on_the_components_alone() {
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let (mut painted, mut glass, mut bare, mut rules) = (0, 0, 0, Vec::new());
         for (index, record) in library.records.iter().enumerate() {
             let plan = &record.plan;
@@ -3826,7 +3816,7 @@ mod tests {
             }
             for kind in [CornerKind::Glass, CornerKind::Victim, CornerKind::Damaged] {
                 let at = format!("{} {kind:?}", record.stem);
-                let (mut app, placed) = staged(&library, &asset, index, kind, Vec3::ZERO);
+                let (mut app, placed) = staged(&library, index, kind, Vec3::ZERO);
                 let body = with_body(&mut app);
                 held(&mut app, plan, kind);
                 app.update();
@@ -3929,7 +3919,6 @@ mod tests {
     #[test]
     fn the_fields_wait_for_their_pictures() {
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let (index, record) = library
             .records
             .iter()
@@ -3937,7 +3926,7 @@ mod tests {
             .find(|(_, r)| !r.plan.cones.is_empty() && r.plan.kind != CornerKind::Ricochet)
             .expect("a record throws a field");
         let kind = CornerKind::Glass;
-        let (mut app, _) = staged(&library, &asset, index, kind, Vec3::ZERO);
+        let (mut app, _) = staged(&library, index, kind, Vec3::ZERO);
         held(&mut app, &record.plan, kind);
         let read = |app: &mut App| {
             let world = app.world_mut();
@@ -4033,7 +4022,6 @@ mod tests {
     fn the_x_ray_draws_the_body_behind() {
         use super::super::Surface;
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         // Records checked, and outlines checked, per frame; the order is per mesh, never per
         // record, so a few records cover it.
         let (mut checked, mut outlined) = ([0; 4], 0);
@@ -4053,7 +4041,7 @@ mod tests {
             .into_iter()
             .enumerate()
             {
-                let (mut app, placed) = staged_on(&library, &asset, index, kind, Vec3::X, surface);
+                let (mut app, placed) = staged_on(&library, index, kind, Vec3::X, surface);
                 let body = with_body(&mut app);
                 let world = app.world_mut();
                 let (masks, plane) = {
@@ -4206,7 +4194,6 @@ mod tests {
     fn the_round_is_on_the_scene_side() {
         use super::super::Surface;
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let index = library
             .records
             .iter()
@@ -4220,7 +4207,7 @@ mod tests {
             (CornerKind::Damaged, Surface::Corner),
             (CornerKind::Ricochet, Surface::Corner),
         ] {
-            let (mut app, _) = staged_on(&library, &asset, index, kind, Vec3::X, surface);
+            let (mut app, _) = staged_on(&library, index, kind, Vec3::X, surface);
             let round = with_round(&mut app);
             app.world_mut().resource_mut::<Stage>().invalidate();
             app.update();
@@ -4323,8 +4310,7 @@ mod tests {
         use super::super::warm::{self, View};
 
         let library = with_prior_damage();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
-        let shapes = asset.shapes(&library.records[0].report.servo_deg);
+        let shapes = TankShapes::of(library.tank, &library.records[0].report.servo_deg);
         let (_, part) = shapes.iter().next().expect("a tank has parts");
         let warm = warm::tests::warmed(&part.mesh(), &round_mesh());
         let mut materials = HashSet::new();
@@ -4343,7 +4329,7 @@ mod tests {
                 {
                     continue;
                 }
-                let (mut app, _) = staged_on(&library, &asset, index, kind, Vec3::ZERO, surface);
+                let (mut app, _) = staged_on(&library, index, kind, Vec3::ZERO, surface);
                 with_round(&mut app);
                 let world = app.world_mut();
                 let (view, lens) = match surface {
@@ -4471,13 +4457,12 @@ mod tests {
     fn a_component_reads_the_share_of_its_pool_gone() {
         use bevy::ecs::system::RunSystemOnce;
         let library = with_prior_damage();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let (mut reduced, mut out) = ([0; 2], [0; 2]);
         for (index, record) in library.records.iter().enumerate() {
-            let shapes = asset.shapes(&record.report.servo_deg);
+            let shapes = TankShapes::of(library.tank, &record.report.servo_deg);
             for kind in [CornerKind::Glass, CornerKind::Damaged, CornerKind::Victim] {
                 let victim = (kind == CornerKind::Victim) as usize;
-                let (mut app, _) = staged(&library, &asset, index, kind, Vec3::X);
+                let (mut app, _) = staged(&library, index, kind, Vec3::X);
                 let plan = record.plan.clone();
                 let settle = pace(&plan, kind).settle;
                 app.world_mut()
@@ -4580,7 +4565,6 @@ mod tests {
     #[test]
     fn a_fill_is_measured_on_the_part_as_it_stands() {
         let library = with_prior_damage();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let kind = CornerKind::Victim;
         let slope = Quat::from_euler(EulerRot::XYZ, 0.3, 0.7, -0.2);
         let tank = GlobalTransform::from(Transform::from_xyz(4.0, 2.0, -3.0).with_rotation(slope));
@@ -4589,7 +4573,7 @@ mod tests {
         let up = *tank.up();
         let (mut reduced, mut out) = (0, 0);
         for (index, record) in library.records.iter().enumerate() {
-            let (mut app, parts) = staged(&library, &asset, index, kind, Vec3::ZERO);
+            let (mut app, parts) = staged(&library, index, kind, Vec3::ZERO);
             held(&mut app, &record.plan, kind);
             let world = app.world_mut();
             let hull = world.resource::<Stage>().hull.expect("a rebuilt stage");
@@ -5011,7 +4995,6 @@ mod tests {
     #[test]
     fn the_approach_paces_no_front() {
         let library = Library::load();
-        let asset = TankAsset::load(&library.vehicle).unwrap();
         let mut compared = 0;
         for record in &library.records {
             let base = &record.plan;
@@ -5035,7 +5018,7 @@ mod tests {
                 report.path[0].point = from.to_array();
                 report.path[0].t = -l / speed;
                 report.origin = from.to_array();
-                Plan::new(&report, &asset.shapes(&report.servo_deg))
+                Plan::new(&report, &TankShapes::of(library.tank, &report.servo_deg))
             };
             let (short, long) = (cut(0.25), cut(0.75));
             for kind in [CornerKind::Glass, base.kind] {

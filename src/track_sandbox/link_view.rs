@@ -1,78 +1,72 @@
 //! The sandbox's adapter onto the shared TRACK-LINK render layer ([`crate::track::link_view`]).
 //!
-//! Everything about the shoe itself — reading the glb's `Link` template, hiding it, the scale
+//! Everything about the shoe itself — reading the glb's `Link`, hiding it, the scale
 //! contract, the canonical pin frame, the mirrored left-side mesh, the frame table and its
 //! phase-rotated link↔station map, and the belt's GPU draw — lives in the shared modules, because
-//! the game draws the SAME shoes from the SAME template and two copies of that is two answers to
+//! the game draws the SAME shoes from the SAME [`Look`] and two copies of that is two answers to
 //! "what does this tank's track look like".
 //!
 //! What is genuinely the sandbox's is here and only here: the station source
-//! ([`super::ConformedBelts`], rewritten every frame by the wrap view), the LIVE link count (the
-//! `;`/`'` knob rebuilds [`RigGeom`] under the running rig, so each belt's table and draw follow
-//! it), and the `links` visibility switch — which writes `Visible`/`Hidden` EXPLICITLY rather than
-//! `Inherited`, because hiding the hull model must leave the track on screen (the tooth-mesh view).
+//! ([`super::ConformedBelts`], rewritten every frame by the wrap view), the LIVE link count (a
+//! retune gives the running rig another kind, so each belt's table and draw follow it), and the
+//! `links` visibility switch — which writes `Visible`/`Hidden` EXPLICITLY rather than `Inherited`,
+//! because hiding the hull model must leave the track on screen (the tooth-mesh view).
 
 use bevy::prelude::*;
 
+use crate::kind::{Kind, Look};
 use crate::track::belt_draw::BeltAssets;
-use crate::track::link_view::{BeltFrames, LinkTemplate, ShoeBelt, Stragglers, spawn_belt};
+use crate::track::link_view::{BeltFrames, ShoeBelt, Stragglers, spawn_belt};
 
-use super::rig_geom::RigGeom;
-use super::{ConformedBelts, Hull, PerSide, Side, VizLayers};
+use super::{ConformedBelts, Hull, ONE_HULL, PerSide, Side, VizLayers};
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<LinkPool>()
-        // The template read + the template hide: shared with the game, mounted once per binary.
+        // The belts' draw and the glb shoe's hiding: shared with the game, mounted once per binary.
         .add_plugins(crate::track::link_view::template_plugin)
         .add_systems(
             Update,
             (
-                sync_link_pool.run_if(resource_exists::<LinkTemplate>),
+                // The hull model carries the look from the frame its glb is shown.
+                sync_link_pool.run_if(any_with_component::<Look>),
                 // The stations come from `ConformedBelts`, which the view system rewrites every
                 // frame — so the table must land after it, or the shoes would render one frame of
                 // lag behind the line drawn through them.
                 place_links
                     .after(super::belt::conform_belts_field)
                     .after(sync_link_pool),
-            )
-                .run_if(resource_exists::<RigGeom>),
+            ),
         );
 }
 
-/// Each side's belt entity, once the hull exists.
+/// Each side's belt entity, once the model has landed.
 #[derive(Resource, Default)]
 struct LinkPool(PerSide<Option<Entity>>);
 
 /// Keep each side's belt the size of the material loop.
 ///
-/// The link count is LIVE (`;` / `'` retunes it and rebuilds [`RigGeom`] under the running rig), so
-/// a count change resizes the belt's table in place and gives the belt a draw of the new size: the
-/// repeated mesh of that count, and a block of the shared table sized to it.
+/// The link count is LIVE, so a count change resizes the belt's table in place and gives the belt a
+/// draw of the new size: the repeated mesh of that count, and a block of the shared table sized to
+/// it.
 fn sync_link_pool(
     mut commands: Commands,
-    template: Res<LinkTemplate>,
-    geom: Res<RigGeom>,
-    hull: Query<Entity, With<Hull>>,
+    look: Query<&Look>,
+    hull: Query<(Entity, &Kind), With<Hull>>,
     mut belts: Query<&mut BeltFrames>,
     mut assets: BeltAssets,
     mut pool: ResMut<LinkPool>,
 ) {
-    let hull = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
-    let want = geom.link_count;
-    if !assets.ready(&template, want) {
-        return;
-    }
+    let (hull, kind) = hull.single().expect(ONE_HULL);
+    let geom = kind.running_gear().geometry();
+    let look = (look.single()).expect("the sandbox shows one tank model");
+    let (shoe, want) = (look.shoe(), geom.link_count);
     for side in Side::ALL {
         let slot = pool.0.get_mut(side);
         match *slot {
             None => {
-                let frames = BeltFrames::new(template.frame(side), geom.link_center_x(side), want);
-                let draw = assets.draw(&template, side, &frames).expect(
-                    "BeltAssets::ready verified this template and frame count before drawing",
-                );
-                *slot = Some(spawn_belt(&mut commands, side, hull, frames, draw));
+                let frames = BeltFrames::new(shoe.frame(side), geom.link_center_x(side), want);
+                let draw = assets.draw(shoe, side, &frames);
+                *slot = Some(spawn_belt(&mut commands, look, side, hull, frames, draw));
             }
             Some(belt) => {
                 let mut frames = belts
@@ -82,9 +76,7 @@ fn sync_link_pool(
                     continue;
                 }
                 frames.resize(want);
-                let draw = assets
-                    .draw(&template, side, &frames)
-                    .expect("BeltAssets::ready verified this template and resized frame count");
+                let draw = assets.draw(shoe, side, &frames);
                 commands.entity(belt).insert(draw);
             }
         }
@@ -103,20 +95,18 @@ fn sync_link_pool(
 fn place_links(
     pool: Res<LinkPool>,
     belts: Res<ConformedBelts>,
-    hull: Query<&crate::track::sim::TrackDrive, With<super::Hull>>,
-    geom: Res<RigGeom>,
+    hull: Query<(&crate::track::sim::TrackDrive, &Kind), With<Hull>>,
     viz: Res<VizLayers>,
     mut tables: Query<(&mut BeltFrames, &mut Visibility), With<ShoeBelt>>,
     // One reusable station buffer: `ConformedBelts` carries world positions alongside the
     // side-plane ones, and the shared fit wants the side-plane points on their own.
     mut stations: Local<Vec<Vec2>>,
 ) {
-    let drive = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (drive, kind) = hull.single().expect(ONE_HULL);
+    let pitch = kind.running_gear().geometry().pitch;
     for side in Side::ALL {
         let Some(belt) = *pool.0.get(side) else {
-            continue; // The glb template or GPU draw assets are still loading.
+            continue; // The view glb is still loading.
         };
         let (mut frames, mut visibility) = tables
             .get_mut(belt)
@@ -137,7 +127,7 @@ fn place_links(
         if frames.bypass_change_detection().fit(
             &stations,
             drive.sides[side.index()].phase,
-            geom.pitch,
+            pitch,
             Stragglers::Park,
         ) {
             frames.set_changed();

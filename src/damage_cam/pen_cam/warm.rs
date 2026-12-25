@@ -62,13 +62,13 @@ impl View {
 
 /// What the damage camera draws that it does not make itself.
 struct Sources {
-    /// One of the tank's meshes of each layout, its LOD rungs included.
+    /// One of the tanks' meshes of each layout, their LOD rungs included.
     tank: Vec<Handle<Mesh>>,
-    /// The tank's scene, one mesh of each layout and material.
+    /// The tanks' scenes, one mesh of each layout and material.
     authored: Vec<Authored>,
     /// The rounds' scenes, likewise.
     rounds: Vec<Authored>,
-    /// The tank's track shoe, one level of detail of each layout.
+    /// The tanks' track shoes, one level of detail of each layout and material.
     shoes: Vec<Mesh>,
 }
 
@@ -95,12 +95,12 @@ pub(super) fn show_specimens(
     mut commands: Commands,
 ) {
     let meshes = &stores.meshes;
-    let (shoes, _) = glbs.shoes(meshes);
+    let shoes = glbs.shoes(meshes).into_iter().map(|(shoe, _)| shoe);
     let sources = Sources {
         tank: glbs.tank_layouts(meshes),
         authored: glbs.tank(meshes),
         rounds: glbs.rounds(meshes),
-        shoes,
+        shoes: shoes.collect(),
     };
     draw(&mut commands, add.entity, &sources, &mut stores);
 }

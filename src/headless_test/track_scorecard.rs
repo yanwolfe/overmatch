@@ -247,12 +247,9 @@ struct Bed {
     pieces: Vec<Entity>,
 }
 
-/// The tank the game spawns, parsed from the file the game loads.
-fn shipped_spec() -> crate::spec::TankSpec {
-    let path = crate::tank::TANK_SPEC_PATH;
-    let text = std::fs::read_to_string(crate::assets::asset_root().join(path))
-        .unwrap_or_else(|err| panic!("the shipped tank spec {path} must read: {err}"));
-    crate::provenance::from_shipped_str(path, &text).expect("the shipped tank spec parses")
+/// The sheet of the tank a [`Bed`] drives, for a fixture sized before its bed is built.
+fn driven_sheet() -> &'static crate::spec::TankSpec {
+    crate::kind::fixture().sheet()
 }
 
 fn card_grid(height: impl Fn(f32, f32) -> f32) -> HeightGrid {
@@ -366,7 +363,13 @@ impl Bed {
         for other in others {
             world.despawn(other);
         }
-        let rest_y = world.resource::<RigGeom>().hull_rest_y;
+        let kind = kind_of(world, tank);
+        assert_eq!(
+            kind.id(),
+            crate::kind::fixture().id(),
+            "a bed drives the kind its fixtures were sized for ([`driven_sheet`])"
+        );
+        let rest_y = kind.running_gear().geometry().hull_rest_y;
         Self {
             app,
             tank,
@@ -394,11 +397,7 @@ impl Bed {
         let at = ground + rotation * Vec3::Y * self.rest_y;
         // A teleport is no motion the Driver felt: the ledger starts again.
         let sense = crate::track::driver::DriverSense::for_cut(
-            self.app
-                .world()
-                .resource::<crate::track::sim::TrackGear>()
-                .trans()
-                .shift_ticks,
+            self.kind().drivetrain().trans().shift_ticks,
         );
         let mut e = self.app.world_mut().entity_mut(self.tank);
         *e.get_mut::<crate::track::driver::DriverSense>()
@@ -529,8 +528,13 @@ impl Bed {
         0.5 * self.mass() * hull.velocity.length_squared() + 0.5 * w.dot(inertia.mul_vec3(w))
     }
 
+    /// The kind the driven tank carries.
+    fn kind(&self) -> &Kind {
+        kind_of(self.app.world(), self.tank)
+    }
+
     fn geom(&self) -> &RigGeom {
-        self.app.world().resource::<RigGeom>()
+        self.kind().running_gear().geometry()
     }
 
     /// A static block as the map makes a graybox: centre and full size (m).
@@ -980,7 +984,7 @@ fn slope_per_second(values: &[f32]) -> f32 {
 ///   awaiting the owner's decision. A bound that is not positive admits hold, creep and stop
 ///   alike, so such a row has no verdict.
 fn slope_hold(card: &mut Card) {
-    let spec = shipped_spec();
+    let spec = driven_sheet();
     let tr = &spec.track.powertrain.transmission;
     let g = crate::track::derive::G;
     let brake_capacity =
@@ -1007,7 +1011,9 @@ fn slope_hold(card: &mut Card) {
             // The plane falls toward +z; the tank faces uphill, toward −z.
             let mut bed =
                 Bed::on_ground(Some(ground.contact()), card_grid(|_, z| -z * angle.tan()));
-            let rolling = ground.contact().rolling_at(nominal_pressure(&bed.app));
+            let rolling = ground
+                .contact()
+                .rolling_at(nominal_pressure(&bed.app, bed.tank));
             let rotation = Quat::from_rotation_x(angle);
             let downhill = rotation * Vec3::Z;
             bed.place(Vec3::ZERO, rotation);
@@ -1138,7 +1144,7 @@ fn turning(card: &mut Card) {
                 .get::<crate::track::sim::TankTransmission>(bed.tank)
                 .expect("a tank carries its transmission")
                 .0;
-            let trans = world.resource::<crate::track::sim::TrackGear>().trans();
+            let trans = bed.kind().drivetrain().trans();
             turn = trans.turn(&state);
             gears.insert(format!(
                 "{}{} {turn:?}",
@@ -1160,7 +1166,7 @@ fn turning(card: &mut Card) {
         let (w, w_rms) = mean_rms(&yaws);
         let (long, _) = mean_rms(&m_long);
         let (side, _) = mean_rms(&m_lat);
-        let geom = bed.app.world().resource::<RigGeom>();
+        let geom = bed.kind().running_gear().geometry();
         let span = 0.5
             * (road_wheel_span(geom.stations.get(Side::Left))
                 + road_wheel_span(geom.stations.get(Side::Right)));
@@ -2408,7 +2414,7 @@ fn a_tank_on_loose_pieces_wakes_for_either_coasting_belt_without_a_command() {
 /// twice Avian's own sleep duration.
 #[test]
 fn a_braked_tank_on_a_slope_rests_where_it_stopped() {
-    let spec = shipped_spec();
+    let spec = driven_sheet();
     let tr = &spec.track.powertrain.transmission;
     let ground = base_ground();
     let brake_limit = (2.0 * tr.brakes.capacity_n(spec.mass).unwrap() * tr.brakes.static_factor.0
@@ -2877,7 +2883,7 @@ impl Straddle {
     fn new() -> Self {
         let mut bed = Bed::on_ground(Some(base_ground()), flat());
         let [(inner, inboard), (outer, outboard)] = left_slices(&mut bed);
-        let bump = shipped_spec().track.suspension.params().bump_stop;
+        let bump = bed.kind().sheet().track.suspension.params().bump_stop;
         let overlap = (outboard.1 - outboard.0).min(bump) / 2.0;
         let (length, height) = (1.0, 1.5 * bump);
         let ahead = (front_z(bed.geom()) - 0.5 - length / 2.0, length);
@@ -2916,17 +2922,16 @@ impl Straddle {
 #[cfg(feature = "bitprobe")]
 #[test]
 fn the_drivetrains_books_close_over_standing_matter() {
-    use crate::track::sim::{TankTransmission, TrackDrive, TrackGear, TrackGripEffect};
+    use crate::track::sim::{TankTransmission, TrackDrive, TrackGripEffect};
     let mut straddle = Straddle::new();
     let tank = straddle.bed.tank;
-    let world = straddle.bed.app.world();
-    let gear = world.resource::<TrackGear>();
-    let trans = gear.trans();
+    let drivetrain = straddle.bed.kind().drivetrain();
+    let trans = drivetrain.trans();
     let torque =
         (trans.engine.torque_nm.iter()).fold(0.0_f32, |most, &(_, torque)| most.max(torque));
     let engine =
         torque * trans.engine.crank_limit_rpm * crate::track::transmission::RPM_TO_RAD * DT;
-    let (belt, crank) = (gear.belt_inertia(), trans.engine_inertia);
+    let (belt, crank) = (drivetrain.belt_inertia(), trans.engine_inertia);
     let energy = |bed: &Bed| {
         let world = bed.app.world();
         let belts = world.get::<TrackDrive>(tank).expect("a driving tank");
@@ -3073,7 +3078,7 @@ fn a_vacated_band_is_read_stale_only_in_the_step_that_wakes_its_tank() {
     for wake in [Wake::Index, Wake::Arrival, Wake::Push] {
         let mut bed = Bed::on_ground(Some(base_ground()), flat());
         let [_, (slice, outboard)] = left_slices(&mut bed);
-        let height = shipped_spec().track.suspension.params().bump_stop / 2.0;
+        let height = bed.kind().sheet().track.suspension.params().bump_stop / 2.0;
         let config = bed.app.world().resource::<NarrowPhaseConfig>();
         let beside = outboard.1 + config.contact_tolerance / 2.0;
         // Fixture: a 1 m block under the middle of the ground run.
@@ -3170,7 +3175,7 @@ fn a_vacated_band_is_read_stale_only_in_the_step_that_wakes_its_tank() {
 fn a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band() {
     let mut bed = Bed::on_ground(Some(base_ground()), flat());
     let [(inner, inboard), (outer, outboard)] = left_slices(&mut bed);
-    let bump = shipped_spec().track.suspension.params().bump_stop;
+    let bump = bed.kind().sheet().track.suspension.params().bump_stop;
     let (overlap, height) = ((outboard.1 - outboard.0).min(bump) / 4.0, bump / 2.0);
     let spans = [
         (inboard.0 - 0.5, inboard.0 + overlap),
@@ -3354,7 +3359,7 @@ fn track_scorecard() {
 fn belt_cost_bed(population: usize, debris: bool) -> Bed {
     let mut bed = Bed::on_ground(Some(base_ground()), flat());
     let level = 0.402; // Fixture support top plus initial contact allowance, m.
-    let (_, template) = crate::tank::shipped_construction();
+    let kind = bed.kind().share();
     for owner in 0..population {
         let offset = Vec3::X * (owner as f32 * 12.0); // Fixture: disjoint owners and supports.
         if debris {
@@ -3373,9 +3378,8 @@ fn belt_cost_bed(population: usize, debris: bool) -> Bed {
             let at = offset + Vec3::Y * (level + bed.rest_y);
             let world = bed.app.world_mut();
             let mut commands = world.commands();
-            crate::tank::spawn_headless_tank(
+            kind.spawn(
                 &mut commands,
-                &template,
                 (
                     Transform::from_translation(at),
                     crate::eased_dynamic_body(),

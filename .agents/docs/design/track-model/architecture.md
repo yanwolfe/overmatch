@@ -44,7 +44,8 @@ What is true now:
 
 - `src/driving/` is DELETED. Locomotion is `src/track/forces.rs` (pure belt force law — the
   sandbox model, extracted verbatim, bit-parity-proven) + `src/track/sim.rs` (ECS adapter:
-  `TrackDrive`/`TrackContacts`/`TrackGear`, capability gate, `SimPhase::DrivingForces`).
+  `TrackDrive`/`TrackContacts`, the kind's `RunningGear` and `Drivetrain`, capability gate,
+  `SimPhase::DrivingForces`).
 - `DriveState` is gone. `TrackDrive {throttle, steer, [speed, phase f64]×2}` is
   owner-predicted + replicated + rolled back (LinearVelocity pattern, NOT local_rollback);
   `hblt` hash stream; PROTOCOL_REV 12.
@@ -195,11 +196,9 @@ the unsprung sprocket/idler, full droop at every road wheel, linear tapers betwe
 `Option`, no lift-only compatibility mode, and no scalar fallback: the law reads the profile
 unconditionally.
 
-Type mapping from the sandbox: `PinBelt` → `MaterialLoop` (immutable, §7); sandbox `Suspension`
-→ `WheelViewState` (never reuse the game's sim `Suspension` name); `BeltSample` → `LinkPose`
-(one representation, full orthonormal frame — §8); the wrap's filter memory is private inside
-`WrapState`; `ConformedBelts`/`TautReference` stay sandbox debug adapters. `RunningGear` is baked
-synchronously from `TankGeometry + TrackSpec`, born with the root, and holds **no asset
+The wrap's filter memory is private inside `WrapState`; the sandbox's `ConformedBelts` and
+`TautReference` are its debug adapters. `RunningGear` is a part of the tank's `kind::Kind`, built
+synchronously from `TankGeometry + TrackSpec` before any schedule runs, and holds **no asset
 handles**.
 
 Mounting: `view_plugin` in the presentation roots only (like `vfx`); `sim_plugin` (phase B) in

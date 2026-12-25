@@ -31,7 +31,7 @@
 //! # Reusing the glb meshes, not rebuilding from proxy data
 //!
 //! The rendered volumes are the glb node meshes the scene already instantiated, not fresh meshes
-//! built from `blueprint.geometry.collision_proxies`. Two reasons: only the two `*_Collider` nodes
+//! built from the kind's `collision_proxies`. Two reasons: only the two `*_Collider` nodes
 //! have a physics-proxy position buffer at all (the ~30 `*_Ballistic` nodes are render-only in this
 //! tool — the sandbox builds no ballistic colliders), so rebuilding would cover a fraction of the
 //! volumes; and tagging the existing meshes both tames the pile and supplies the render geometry in
@@ -49,8 +49,8 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 
 use super::wheel_view::authored_gear;
-use super::{Hull, VizLayers};
-use crate::bake::TankBlueprint;
+use super::{Hull, ONE_HULL, VizLayers};
+use crate::kind::Kind;
 
 /// Render layer for volumes drawn "on top" — the [`OverlayCamera`] renders only this, with its own
 /// depth buffer and no clear, so it composites over the main scene regardless of containment. Layer 0
@@ -213,7 +213,7 @@ fn classify(
     hull: Entity,
     parents: &Query<&ChildOf>,
     names: &Query<&Name>,
-    blueprint: &TankBlueprint,
+    kind: &Kind,
 ) -> ViewClass {
     if entity != hull
         && !parents
@@ -225,7 +225,7 @@ fn classify(
     let mut probe = entity;
     loop {
         if let Ok(name) = names.get(probe)
-            && let Some(class) = role_for_name(name.as_str(), blueprint)
+            && let Some(class) = role_for_name(name.as_str(), kind)
         {
             return class;
         }
@@ -248,14 +248,14 @@ fn classify(
 /// Authored running-gear membership wins over ballistic membership: a roadwheel’s moving mesh
 /// belongs to its own layer even when it is also an armour volume. Link markers follow the shared
 /// shoe-template contract; every remaining role asks the bake.
-fn role_for_name(name: &str, blueprint: &TankBlueprint) -> Option<ViewClass> {
+fn role_for_name(name: &str, kind: &Kind) -> Option<ViewClass> {
     // Running gear and the link template/markers are other layers' meshes — skip.
-    if authored_gear(&blueprint.spec, name).is_some()
+    if authored_gear(kind.sheet(), name).is_some()
         || matches!(name, "Link" | "Link_Box" | "Pin_Start" | "Pin_End")
     {
         return Some(ViewClass::Skip);
     }
-    let geometry = &blueprint.geometry;
+    let geometry = kind.body().geometry();
     if geometry
         .collision_proxies
         .iter()
@@ -289,31 +289,20 @@ enum ViewClass {
 /// carry none. Every tagged mesh gets an explicit `RenderLayers::layer(0)` so [`apply_view_layers`]
 /// can move a volume to the overlay layer and back with a uniform query.
 ///
-/// Deferred until the [`Hull`] body exists: the ancestry test [`classify`] runs needs the
-/// tank root, and until it is up the course meshes could not be told from a hull visual. The pre-rig
-/// frames simply defer — the glb meshes are not instantiated yet either, and the course meshes are
-/// tagged the frame the hull lands.
+/// The hull tells the course's meshes from the tank's and, through its kind, a node's role.
 fn tag_view_meshes(
-    hull: Query<Entity, With<Hull>>,
+    hull: Query<(Entity, &Kind), With<Hull>>,
     candidates: Query<
         (Entity, &MeshMaterial3d<StandardMaterial>),
         (With<Mesh3d>, Without<ViewMesh>),
     >,
     parents: Query<&ChildOf>,
     names: Query<&Name>,
-    blueprint: Option<Res<crate::bake::TankBlueprint>>,
     mut commands: Commands,
 ) {
-    let hull = match hull.single() {
-        Ok(hull) => hull,
-        Err(bevy::ecs::query::QuerySingleError::NoEntities(_)) => return, // The rig has not spawned yet.
-        Err(bevy::ecs::query::QuerySingleError::MultipleEntities(_)) => {
-            panic!("the sandbox builds exactly one hull")
-        }
-    };
-    let blueprint = blueprint.expect("the sandbox hull is built from its published TankBlueprint");
+    let (hull, kind) = hull.single().expect(ONE_HULL);
     for (entity, material) in &candidates {
-        let view = match classify(entity, hull, &parents, &names, &blueprint) {
+        let view = match classify(entity, hull, &parents, &names, kind) {
             ViewClass::Hull => ViewMesh::Hull(material.0.clone()),
             ViewClass::Collider => ViewMesh::Collider,
             ViewClass::Ballistic => ViewMesh::Ballistic,

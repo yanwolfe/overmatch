@@ -1,5 +1,5 @@
-//! The game's damage-model crew-outcome sweep (ADR-0040), game state only: main-gun hits on the
-//! bound tank, counted per station as knocked out, reduced and untouched, and per hit as a tank
+//! The game's damage-model crew-outcome sweep (ADR-0040), game state only: main-gun hits on one
+//! shipped tank, counted per station as knocked out, reduced and untouched, and per hit as a tank
 //! knocked out by the one rule ([`crate::damage::knockout_from_counts`]); over the same random
 //! hits, the crew outcomes that change with the spall cone's direction count; and aimed shots
 //! fired in sequence at one tank until it is knocked out, as shots and pen verdicts to the
@@ -138,7 +138,7 @@ pub(super) fn unit(state: &mut u64) -> f32 {
 /// The probe world with the march driven on [`STEP`], throwing the shipped shape at `directions`
 /// (its own count when `None`).
 fn sweep_world(directions: Option<usize>) -> App {
-    let mut app = probe_world().expect("the bound tank builds");
+    let mut app = probe_world(crate::kind::fixture()).expect("the fixture tank builds");
     app.insert_resource(TimeUpdateStrategy::ManualDuration(STEP))
         .insert_resource(RetainSpentShells(true))
         // Fixture: bounds enclose the analytical flight space independently of the selected map.
@@ -277,8 +277,12 @@ fn world_bounds(app: &mut App, aim: Aim) -> (Vec3, Vec3) {
 
 /// The main gun's round, ready to fire.
 fn main_round(app: &App) -> crate::rounds::Round {
-    let spec = &app.world().resource::<crate::bake::TankBlueprint>().spec;
-    spec.weapons
+    let tank = app.world().resource::<super::fuzz::ProbeTank>().0;
+    let kind = app
+        .world()
+        .get::<crate::kind::Kind>(tank)
+        .expect("a tank carries its kind");
+    (kind.sheet().weapons)
         .values()
         .find(|weapon| weapon.trigger == Trigger::Primary)
         .expect("the tank has a weapon on the primary trigger")

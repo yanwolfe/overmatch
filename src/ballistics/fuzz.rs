@@ -1,15 +1,15 @@
 //! The game's damage model, game state only: the §13.6 ray fuzzer, enforcing the union-field
 //! contract mechanically.
 //!
-//! §13.6 lists six invariants and then names exactly one instrument for them: "10⁵–10⁶ random rays
-//! at the bound tank, asserting the invariants, and reporting every corridor/opening that reaches
-//! crew/ammo with its admitting caliber and per-caliber η". This module is that instrument, at both
-//! scales — the same code runs 10⁴ rays inside `cargo test` and 10⁶ from
+//! §13.6 lists six invariants and then names exactly one instrument for them: 10⁵–10⁶ random rays
+//! at a tank, asserting the invariants, and reporting every corridor and opening that reaches crew
+//! or ammunition with its admitting caliber and per-caliber η. This module is that instrument, at
+//! both scales — the same code runs 10⁴ rays inside `cargo test` and 10⁶ from
 //! `cargo run --bin ballistic_fuzzer`.
 //!
-//! # It fires at the REAL tank
+//! # It fires at a REAL tank
 //!
-//! The target is the bound tank: `bake`'s glb extraction, the material-keyed volumes, the
+//! The target is a shipped tank: `bake`'s glb extraction, the material-keyed volumes, the
 //! per-primitive trimesh colliders, at spawn pose. Not synthetic plates. A gate built on slabs
 //! proves things about slabs, and every defect §13.1 catalogues lives at a JOINT of authored
 //! geometry.
@@ -46,13 +46,14 @@ use std::time::{Duration, Instant};
 
 use avian3d::prelude::RigidBody;
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
 
 use super::resolve::{self, Decision, Flight, ResolveContext};
 use super::walk::{self, DiscFrame, DiscWalk, FaceHit, RayCorridor, Span, VolumeTable, WalkError};
 use super::{Ahead, ProjectileMarchWorld, RoundBody, capability, next_surface, speed_for, wound};
 use crate::damage::{Ammo, CrewStation};
+use crate::kind::{Kind, Kinds};
 use crate::substances::SubstanceId;
-use crate::tank::{TankTemplate, spawn_headless_tank};
 
 // ---------------------------------------------------------------------------------------------
 // The gun list
@@ -173,7 +174,7 @@ pub struct FuzzConfig {
     /// driven at the speed where its capability is this ([`floor_probe`]). `None` is the gate's
     /// definition: that round at its own reference speed, i.e. "a route even a machine-gun bullet
     /// takes". Raise it to survey the graded weakspots above that line — the number that reads as a
-    /// hole rather than as armour is the thinnest authored plate (25 mm on this tank), and
+    /// hole rather than as armour is the thinnest authored plate (fixture datum: 25 mm), and
     /// everything between the two is a real, deliberate, thin spot rather than a defect.
     pub finding_floor: Option<f32>,
 }
@@ -338,7 +339,7 @@ fn blamed_shell(error: &WalkError) -> Option<walk::ShellKey> {
 /// Everything one run learned.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
-    /// The selected tank's authored display name, copied from the spawned probe.
+    /// The fired-at tank's authored display name, copied from the spawned probe.
     pub target: String,
     pub seed: u64,
     pub rays: u64,
@@ -467,13 +468,9 @@ fn ray_for(index: u64, config: &FuzzConfig, center: Vec3, radius: f32) -> FuzzRa
 /// Resolution: a translated coordinate probe exposes frame mixing that an origin pose hides.
 pub(super) const PROBE_TANK_AT: Vec3 = Vec3::new(12.0, 3.0, -7.0);
 
-/// The bound tank, once spawned.
+/// The tank fired at.
 #[derive(Resource, Clone, Copy)]
 pub(super) struct ProbeTank(pub Entity);
-
-/// The pose the probe tank is spawned at.
-#[derive(Resource, Clone, Copy)]
-struct ProbePose(Transform);
 
 /// Two bare entities the duplication gate uses as the identity of the DUPLICATED volume. Real
 /// entities rather than synthesized ids: `PrimitiveKey` is entity-keyed, and a fabricated id is
@@ -484,43 +481,18 @@ struct Spares {
     primitive: Entity,
 }
 
-fn spawn_probe_tank(
-    mut commands: Commands,
-    template: Res<TankTemplate>,
-    pose: Res<ProbePose>,
-    existing: Option<Res<ProbeTank>>,
-) {
-    if existing.is_some() {
-        return;
-    }
-    let tank = spawn_headless_tank(
-        &mut commands,
-        &template,
-        (
-            pose.0,
-            Name::new(template.spec().display_name.clone()),
-            RigidBody::Static,
-        ),
-    );
-    let volume = commands.spawn(Name::new("fuzz duplicate volume")).id();
-    let primitive = commands.spawn(Name::new("fuzz duplicate primitive")).id();
-    commands.insert_resource(ProbeTank(tank));
-    commands.insert_resource(Spares { volume, primitive });
-}
-
-/// An Avian world holding nothing but the bound tank — the target the fuzzer and the fixture
+/// An Avian world holding nothing but one tank of `kind` — the target the fuzzer and the fixture
 /// shots fire at.
 ///
 /// Deliberately NOT `SimPlugin`: the fuzzer wants the tank's GEOMETRY at spawn pose, and every
 /// system that could move it (tracks, servos, gravity) is a source of nondeterminism the gate has no
-/// use for. `RigidBody::Static` pins the pose; `bake::plugin` supplies the same blueprint the game
-/// binds from.
-pub(super) fn probe_world() -> Result<App, String> {
-    probe_world_posed(Transform::from_translation(PROBE_TANK_AT))
+/// use for. `RigidBody::Static` pins the pose.
+pub(super) fn probe_world(kind: &Kind) -> Result<App, String> {
+    probe_world_posed(kind, Transform::from_translation(PROBE_TANK_AT))
 }
 
 /// [`probe_world`] with the tank spawned at `pose`.
-pub(super) fn probe_world_posed(pose: Transform) -> Result<App, String> {
+pub(super) fn probe_world_posed(kind: &Kind, pose: Transform) -> Result<App, String> {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -533,9 +505,11 @@ pub(super) fn probe_world_posed(pose: Transform) -> Result<App, String> {
         crate::offline_physics(),
     ))
     .init_asset::<Mesh>()
-    .add_plugins(crate::bake::plugin)
-    .insert_resource(ProbePose(pose))
-    .add_systems(Update, spawn_probe_tank);
+    // The colliders reach the broad phase on a fixed step, and a wall clock could settle without
+    // running one.
+    .insert_resource(TimeUpdateStrategy::ManualDuration(
+        crate::sim_tick::SIM_STEP.timestep,
+    ));
 
     // Avian registers diagnostics resources in `Plugin::finish`, and its spatial-query systems
     // require them — a bare `update()` loop skips both hooks.
@@ -549,17 +523,21 @@ pub(super) fn probe_world_posed(pose: Transform) -> Result<App, String> {
     app.finish();
     app.cleanup();
 
-    // Settle: extraction (Startup), the spawn, the collider hierarchy, and the broad phase all have
-    // to land before a single ray is cast.
-    for _ in 0..16 {
-        app.update();
-        if app.world().get_resource::<ProbeTank>().is_some() {
-            break;
-        }
-    }
-    if app.world().get_resource::<ProbeTank>().is_none() {
-        return Err("the probe tank never spawned from the blueprint".into());
-    }
+    let world = app.world_mut();
+    let tank = kind.spawn(
+        &mut world.commands(),
+        (
+            pose,
+            Name::new(kind.sheet().display_name.clone()),
+            RigidBody::Static,
+        ),
+    );
+    world.flush();
+    let volume = world.spawn(Name::new("fuzz duplicate volume")).id();
+    let primitive = world.spawn(Name::new("fuzz duplicate primitive")).id();
+    world.insert_resource(ProbeTank(tank));
+    world.insert_resource(Spares { volume, primitive });
+    // Settle: the collider hierarchy and the broad phase have to land before a single ray is cast.
     for _ in 0..8 {
         app.update();
     }
@@ -929,7 +907,7 @@ impl Pass<'_, '_, '_> {
         out
     }
 
-    /// §13.6 idempotence + monotonicity, on a REAL corridor through the bound tank.
+    /// §13.6 idempotence + monotonicity, on a REAL corridor through the tank.
     ///
     /// One primitive's crossings are copied onto a spare entity pair and the same ray re-walked. At
     /// the SAME factor the union `max` is idempotent, so the cost must come back bit-identical; at a
@@ -1162,7 +1140,7 @@ fn run_fuzz(
         .collect();
     assert!(
         !targets.is_empty(),
-        "the bound tank declared no crew or ammunition volume — the fuzzer would be vacuous"
+        "the tank declared no crew or ammunition volume — the fuzzer would be vacuous"
     );
 
     let pass = Pass {
@@ -1470,12 +1448,12 @@ fn cluster_findings(
 // Entry points
 // ---------------------------------------------------------------------------------------------
 
-/// Build the world, fire `config.rays` rays at the bound tank, and report.
-pub fn fuzz(config: &FuzzConfig) -> Result<Report, String> {
+/// Build the world, fire `config.rays` rays at a tank of `kind`, and report.
+fn fuzz(kind: &Kind, config: &FuzzConfig) -> Result<Report, String> {
     if config.rays == 0 {
         return Err("rays: 0 rays exercise no gate and report clean; give --rays 1 or more".into());
     }
-    let mut app = probe_world()?;
+    let mut app = probe_world(kind)?;
     app.init_resource::<FuzzOutput>()
         .insert_resource(FuzzJob(config.clone()))
         .add_systems(Update, run_fuzz.run_if(resource_exists::<FuzzJob>));
@@ -1582,8 +1560,8 @@ fn run_replay(
 }
 
 /// Re-fire one ray of a run and dump its corridor — see [`ReplayJob`].
-pub fn replay_ray(config: &FuzzConfig, ray: u64) -> Result<String, String> {
-    let mut app = probe_world()?;
+fn replay_ray(kind: &Kind, config: &FuzzConfig, ray: u64) -> Result<String, String> {
+    let mut app = probe_world(kind)?;
     app.init_resource::<ReplayOutput>()
         .insert_resource(ReplayJob {
             config: config.clone(),
@@ -1595,7 +1573,8 @@ pub fn replay_ray(config: &FuzzConfig, ray: u64) -> Result<String, String> {
 }
 
 /// The game's damage-model bake-scale sweep. User: asset authors run `scripts/ballistics/fuzz.sh`
-/// with `--rays N --seed S --out PATH` (or `--replay` for a named ray).
+/// with `--tank FOLDER` and optionally `--rays N --seed S --out PATH` (or `--replay` for a named
+/// ray).
 ///
 /// Exit code 1 means the gate FAILED: a violated invariant, a walk error, or a corridor to crew or
 /// ammunition. The report file is written either way, because a failing run is exactly the one
@@ -1607,10 +1586,12 @@ pub fn run_ballistic_fuzzer() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut out = std::path::PathBuf::from("tmp/ballistic-fuzzer-report.md");
     let mut replay: Vec<u64> = Vec::new();
+    let mut tank: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
+            "--tank" => tank = Some(value()?),
             "--rays" => config.rays = value()?.parse()?,
             "--seed" => config.seed = value()?.parse()?,
             "--out" => out = value()?.into(),
@@ -1618,14 +1599,20 @@ pub fn run_ballistic_fuzzer() -> Result<(), Box<dyn std::error::Error>> {
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
+    let tank = tank.ok_or("--tank FOLDER is required: the tank folder under assets/ to fire at")?;
+    let kinds = Kinds::load(&crate::assets::asset_root())
+        .map_err(|findings| crate::bake::render(&findings))?;
+    let kind = kinds
+        .named(&tank)
+        .map_err(|unknown| format!("--tank: {unknown}"))?;
     if !replay.is_empty() {
         for ray in replay {
-            println!("{}", replay_ray(&config, ray)?);
+            println!("{}", replay_ray(kind, &config, ray)?);
         }
         return Ok(());
     }
 
-    let report = fuzz(&config)?;
+    let report = fuzz(kind, &config)?;
     let text = render(&report);
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)?;

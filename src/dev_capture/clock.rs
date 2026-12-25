@@ -1,7 +1,7 @@
-//! Offline and sandbox loading frames consume no time or fixed ticks. All their capture cues,
-//! including the game's damage-model cues (game state only), share the placement origin.
-//! Online clients and dedicated servers count from startup: loading consumes time there and
-//! network arrivals are live input, never repeatable.
+//! Offline and armour sandbox loading frames consume no time or fixed ticks. All their capture
+//! cues, including the game's damage-model cues (game state only), share the placement origin.
+//! The rest count from startup ([`Anchor`]); online, network arrivals are live input, never
+//! repeatable.
 //!
 //! [`install`] suspends the selected pacing; [`start_clock`] restores it before Bevy's time
 //! update when the composition is ready. [`Cues`] gates every timeline consumer during loading.
@@ -23,9 +23,8 @@ pub enum Anchor {
     Scenario,
     /// Armour sandbox: the placed target's view is bound.
     TankView,
-    /// Track sandbox: the rig has been built from its blueprint.
-    TrackRig,
-    /// Online clients and dedicated servers keep their startup clock, including loading time.
+    /// The track sandbox, online clients and dedicated servers keep their startup clock, including
+    /// loading time.
     Startup,
     /// A scripted network client keeps its startup clock; its frames count from its controlled
     /// tank's approach to construction `instance` (the plan's `frames.lead_s`), and a follow
@@ -38,7 +37,6 @@ pub enum Anchor {
 enum Gate {
     Scenario,
     TankView,
-    TrackRig,
 }
 
 #[derive(Resource)]
@@ -68,7 +66,6 @@ pub(super) fn install(app: &mut App, anchor: &Anchor) {
         }
         Anchor::Scenario => Gate::Scenario,
         Anchor::TankView => Gate::TankView,
-        Anchor::TrackRig => Gate::TrackRig,
     };
     let strategy = std::mem::replace(
         &mut *app.world_mut().resource_mut::<TimeUpdateStrategy>(),
@@ -92,7 +89,6 @@ fn start_clock(
     mut real: ResMut<Time<Real>>,
     state: Option<Res<State<crate::state::AppState>>>,
     tanks: Query<Has<crate::tank::TankViewReady>, With<crate::tank::Tank>>,
-    rig: Option<Res<crate::track::rig_geom::RigGeom>>,
 ) {
     let Clock::Waiting { gate, deadline, .. } = &*clock else {
         return;
@@ -106,12 +102,11 @@ fn start_clock(
                 .get()
                 == crate::state::AppState::Playing
         }
-        Gate::TankView | Gate::TrackRig => false,
+        Gate::TankView => false,
     };
     let ready = match gate {
         Gate::Scenario => playing && views_ready(),
         Gate::TankView => views_ready(),
-        Gate::TrackRig => rig.is_some(),
     };
     if !ready {
         if Instant::now() >= *deadline {
@@ -122,12 +117,9 @@ fn start_clock(
                     state.as_ref().map(|s| s.get())
                 ));
             }
-            if matches!(gate, Gate::Scenario | Gate::TankView) && !views_ready() {
+            if !views_ready() {
                 let bound = tanks.iter().filter(|ready| *ready).count();
                 missing.push(format!("{bound} of {} tank views bound; requires at least one tank and every view bound", tanks.iter().count()));
-            }
-            if matches!(gate, Gate::TrackRig) && rig.is_none() {
-                missing.push("rig geometry absent".into());
             }
             panic!(
                 "capture: {gate:?} anchor readiness deadline: {}",
@@ -266,32 +258,11 @@ mod tests {
         }
     }
 
-    /// The track sandbox opens on geometry publication, independently of gameplay and tank views.
-    #[test]
-    fn track_anchor_waits_for_the_constructed_rig() {
-        let mut app = app();
-        install(&mut app, &Anchor::TrackRig);
-        app.update();
-        assert!(!matches!(app.world().resource::<Clock>(), Clock::Running));
-        let mut construction = App::new();
-        construction.add_plugins((crate::bake::plugin, crate::track::sim::sim_plugin));
-        construction.world_mut().run_schedule(Startup);
-        construction.world_mut().run_schedule(PreUpdate);
-        app.insert_resource(
-            construction
-                .world()
-                .resource::<crate::track::rig_geom::RigGeom>()
-                .clone(),
-        );
-        app.update();
-        assert!(matches!(app.world().resource::<Clock>(), Clock::Running));
-    }
-
     /// Broken readiness must terminate independently of frozen game time and identify its gate
     /// and missing facts, so unattended automation can distinguish loading failures.
     #[test]
     fn wall_deadline_names_the_anchor_and_missing_readiness() {
-        for anchor in [Anchor::Scenario, Anchor::TankView, Anchor::TrackRig] {
+        for anchor in [Anchor::Scenario, Anchor::TankView] {
             let mut app = app();
             install(&mut app, &anchor);
             app.world_mut()
@@ -322,7 +293,6 @@ mod tests {
                 Anchor::TankView => {
                     assert!(message.contains("1 of 2 tank views bound"), "{message}")
                 }
-                Anchor::TrackRig => assert!(message.contains("rig geometry absent"), "{message}"),
                 Anchor::Startup | Anchor::Approach { .. } => {
                     unreachable!("fixture uses only waiting gates")
                 }

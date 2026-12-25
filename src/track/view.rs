@@ -22,8 +22,8 @@ use bevy::math::{Affine3A, Vec2};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 
-use crate::bake::TankBlueprint;
 use crate::construction::view::DrawnPieces;
+use crate::kind::{Kind, Look};
 use crate::render_policy::VisualScope;
 use crate::tank::{Roadwheel, Tank, TrackSide, ViewNode};
 use crate::warm_up;
@@ -32,9 +32,8 @@ use super::belt_draw::BeltAssets;
 use super::circles::WrapCircles;
 use super::contact::forces::PROBE_REACH;
 use super::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
-use super::link_view::{self, BeltFrames, LinkTemplate, Stragglers};
+use super::link_view::{self, BeltFrames, Stragglers};
 use super::oracle::{BlockField, DepthOracle, HullField};
-use super::rig_geom::RigGeom;
 use super::shadow_proxy::{self, ProxySide, ProxyStep};
 use super::side::Side;
 use super::sim::TrackDrive;
@@ -54,7 +53,7 @@ pub fn view_plugin(app: &mut App) {
     phase_heal_omega();
     app.add_observer(rebind_on_reinstance)
         .add_observer(show_ribbon);
-    // The shoe template: one read of the glb's `Link` node, and the observer that hides it and
+    // The belts' draw and rung selection, and the observer that hides the glb's own `Link` and
     // `Link_Box` as their scene lands, shared verbatim with the sandbox. Either node left visible
     // draws stray geometry beside the hull: a white marker box, a loose shoe.
     app.add_plugins(link_view::template_plugin);
@@ -188,7 +187,7 @@ pub(crate) const SNAP_AXIS: f32 = 0.5;
 #[derive(Component)]
 struct TrackRig {
     /// The immutable material loop: `belt_len = pitch × count`, exact (MEASURED pitch, from
-    /// [`RigGeom::belt_len`]).
+    /// [`RigGeom::belt_len`](super::rig_geom::RigGeom::belt_len)).
     belt_len: f32,
     count: usize,
     /// Sprocket tooth count (authored) — the tooth-lock spins one tooth per link pitch of travel.
@@ -203,7 +202,9 @@ struct TrackRig {
     /// Last frame's presented affine — the snap detector's previous frame. `None` = cold start.
     prev_affine: Option<Affine3A>,
     field_revision: Option<u64>,
-    fit_dependencies: Option<FitDependencies>,
+    /// The change tick of the print depths its contacts last sampled; `None` without a printed
+    /// world.
+    prints: Option<u32>,
     contact_clock: ContactClock,
     fit_affine: Option<Affine3A>,
     contacts: [wrap::ContactCache; 2],
@@ -214,15 +215,16 @@ struct TrackRig {
 
 impl TrackRig {
     /// A contact sample reads the presented pose, coalescing any fixed steps since the last
-    /// render. Discontinuities and non-pose dependencies discard both target histories.
+    /// render. A discontinuity or a change of the print depths (`prints`) discards both target
+    /// histories, on a parked hull too; the terrain's own revision change is a snap already.
     fn begin_contact_frame(
         &mut self,
         affine: Affine3A,
-        dependencies: FitDependencies,
+        prints: Option<u32>,
         refresh: bool,
         snapped: bool,
     ) -> bool {
-        if snapped || self.fit_dependencies.as_ref() != Some(&dependencies) {
+        if snapped || self.prints != prints {
             self.contacts = Default::default();
             self.fit_affine = None;
             for side in &mut self.sides {
@@ -231,7 +233,7 @@ impl TrackRig {
                 }
             }
         }
-        self.fit_dependencies = Some(dependencies);
+        self.prints = prints;
         // PostUpdate reads the presented hull after writeback. Several fixed steps in one render
         // frame coalesce into the latest target; frames between steps never cast moving fit rays.
         let wheel_changed = self.fit_affine != Some(affine);
@@ -240,17 +242,6 @@ impl TrackRig {
         }
         wheel_changed
     }
-}
-
-/// Every non-pose input to the exact contact queries besides terrain, whose revision change is
-/// a snap and already discards the targets. Rig geometry is immutable for a bind; reinstance
-/// constructs a fresh rig. Resource changes invalidate targets even on a parked hull.
-#[derive(PartialEq)]
-struct FitDependencies {
-    print: Option<u32>,
-    pressure: Option<f32>,
-    gear: u32,
-    blueprint: u32,
 }
 
 /// Where a presented frame falls between the two latest contact samples, on the fixed clock.
@@ -325,11 +316,11 @@ impl ContactTarget {
 struct RigSide {
     /// Signed track-centreline x (left −, right +).
     plane_x: f32,
-    /// The wrap's lateral terrain stations ([`RigGeom::grip_stations`]): the physics collocation
+    /// The wrap's lateral terrain stations (`RigGeom::grip_stations`): the physics collocation
     /// columns as signed hull-x offsets from this side's plane — the measured shoe faces, per-side
     /// because the shoe is not centred on its pins.
     lateral_stations: [f32; 3],
-    /// This side's [`RigGeom::rest`], which each frame's wheel lift articulates.
+    /// This side's `RigGeom::rest`, which each frame's wheel lift articulates.
     rest: WrapCircles,
     /// Per road wheel, front→rear as in `rest`.
     wheels: Vec<RigWheel>,
@@ -400,24 +391,18 @@ fn rebind_on_reinstance(
     commands.entity(ready.entity).remove::<TrackRig>();
 }
 
-/// Attach a [`TrackRig`] to every tank whose presentation is ready: all roadwheel sim entities
-/// carry `ViewNode` links (i.e. `bind_tank_view` ran), the per-side `Sprocket_*`/`Idler_*` rig
-/// meshes are found in the GLB tree, and the measured [`RigGeom`] is live. Retries lazily until
-/// then — no ordering coupling to the `WorldInstanceReady` observer. All numeric geometry (pitch,
-/// plate, sprocket/idler/wheel circles) comes from `RigGeom`; the GLB scan only finds the entities
-/// to spin.
+/// Attach a [`TrackRig`] to every tank whose presentation is ready: it has its [`Look`], all
+/// roadwheel sim entities carry `ViewNode` links (i.e. `bind_tank_view` ran), and the per-side
+/// `Sprocket_*`/`Idler_*` rig meshes are found in the GLB tree. Retries until then — no ordering
+/// coupling to the `WorldInstanceReady` observer. All numeric geometry (pitch, plate,
+/// sprocket/idler/wheel circles) comes from its own kind; the GLB scan only finds the entities to
+/// spin.
 #[expect(
     clippy::too_many_arguments,
-    reason = "attaches a rig: blueprint, rig, template, tanks, hierarchy, names, wheels, transforms and the belt assets"
+    reason = "attaches a rig: tanks, hierarchy, names, wheels, transforms and the belt assets"
 )]
 fn bind_track_rigs(
-    blueprint: Res<TankBlueprint>,
-    geom: Option<Res<RigGeom>>,
-    // The shoe template ([`super::link_view`]): the glb's own `Link` mesh, its mirror, the shared
-    // material and both sides' canonical pin frames. Bound by the shared plugin as soon as the
-    // scene lands; until then there are no shoes to pool, so the whole rig waits.
-    template: Option<Res<LinkTemplate>>,
-    tanks: Query<Entity, (With<Tank>, Without<TrackRig>)>,
+    tanks: Query<(Entity, &Kind, &Look), (With<Tank>, Without<TrackRig>)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     names: Query<&Name>,
@@ -428,17 +413,9 @@ fn bind_track_rigs(
     mut belt_assets: BeltAssets,
     mut commands: Commands,
 ) {
-    // The measured running gear lands with `TrackGear` on the first sim frame; until then there is
-    // nothing to bind the numeric geometry against.
-    let Some(geom) = geom else {
-        return;
-    };
-    let Some(template) = template else {
-        return;
-    };
-    let spec = &blueprint.spec.track;
-    let belt_len = geom.belt_len();
-    'tank: for root in &tanks {
+    'tank: for (root, kind, look) in &tanks {
+        let (sheet, geom, shoe) = (kind.sheet(), kind.running_gear().geometry(), look.shoe());
+        let track = &sheet.track;
         let mut side_wheels: [Vec<(Vec3, GearFrame, Entity, usize)>; 2] = [Vec::new(), Vec::new()];
         let mut sprocket_view = [None, None];
         let mut idler_view = [None, None];
@@ -453,13 +430,12 @@ fn bind_track_rigs(
                 let parent = hull_from_parent(view.0, root, &parents, &node_transforms)
                     .expect("a wheel ViewNode belongs to its owning hull hierarchy");
                 let frame = GearFrame::new(rest, parent).unwrap_or_else(|fault| {
-                    panic!("{}: roadwheel view {:?}: {fault}", blueprint.file, view.0)
+                    panic!("{}: roadwheel view {:?}: {fault}", kind.file(), view.0)
                 });
                 let address = names
                     .get(entity)
                     .expect("a spawn-built wheel station retains its declared node name");
-                let row = blueprint
-                    .spec
+                let row = sheet
                     .roadwheels
                     .iter()
                     .position(|declared| declared.node == address.as_str())
@@ -471,9 +447,9 @@ fn bind_track_rigs(
                     row,
                 ));
             } else if let Ok(name) = names.get(entity) {
-                if let Some(side) = spec.sprocket.nodes.side_of(name) {
+                if let Some(side) = track.sprocket.nodes.side_of(name) {
                     sprocket_view[side] = Some(entity);
-                } else if let Some(side) = spec.idler.nodes.side_of(name) {
+                } else if let Some(side) = track.idler.nodes.side_of(name) {
                     idler_view[side] = Some(entity);
                 }
             }
@@ -496,39 +472,24 @@ fn bind_track_rigs(
             let parent = hull_from_parent(node, root, &parents, &node_transforms)
                 .expect("a declared gear view belongs to its owning hull hierarchy");
             GearFrame::new(rest, parent).unwrap_or_else(|fault| {
-                panic!("{}: running-gear view {node:?}: {fault}", blueprint.file)
+                panic!("{}: running-gear view {node:?}: {fault}", kind.file())
             })
         };
         let (sl_rest, sr_rest, il_rest, ir_rest) = (frame(sl), frame(sr), frame(il), frame(ir));
         // The tooth datum is construction data, not a statistic of decorative view vertices.
         let (sl_tip, sr_tip) = (
-            spec.sprocket.tooth_tip_rad.left,
-            spec.sprocket.tooth_tip_rad.right,
+            track.sprocket.tooth_tip_rad.left,
+            track.sprocket.tooth_tip_rad.right,
         );
 
         // The belts: one entity per side drawing the glb's OWN link mesh once per material link, the
-        // left side wearing the template's genuine mirror. Every rung's shoe must be checked
-        // repeatable and the shoe's material loaded before either side spawns, so a bind never
-        // half-lands.
-        if !belt_assets.ready(&template, spec.link_count) {
-            continue;
-        }
-        let table = |side: Side| {
-            BeltFrames::new(
-                template.frame(side),
-                geom.link_center_x(side),
-                spec.link_count,
-            )
-        };
-        let (frames_l, frames_r) = (table(Side::Left), table(Side::Right));
-        let (Some(draw_l), Some(draw_r)) = (
-            belt_assets.draw(&template, Side::Left, &frames_l),
-            belt_assets.draw(&template, Side::Right, &frames_r),
-        ) else {
-            continue;
-        };
-        let belt_l = link_view::spawn_belt(&mut commands, Side::Left, root, frames_l, draw_l);
-        let belt_r = link_view::spawn_belt(&mut commands, Side::Right, root, frames_r, draw_r);
+        // left side wearing its genuine mirror.
+        let [belt_l, belt_r] = Side::ALL.map(|side| {
+            let frames =
+                BeltFrames::new(shoe.frame(side), geom.link_center_x(side), track.link_count);
+            let draw = belt_assets.draw(shoe, side, &frames);
+            link_view::spawn_belt(&mut commands, look, side, root, frames, draw)
+        });
         // Each station's view, found by the sheet row both were declared in.
         let rig_wheels = |side: Side| -> Vec<RigWheel> {
             (geom.stations.get(side).iter())
@@ -539,7 +500,7 @@ fn bind_track_rigs(
                         .unwrap_or_else(|| {
                             panic!(
                                 "{}: roadwheels[{}] has no view node; repair the scene/spec correspondence",
-                                blueprint.file, station.row
+                                kind.file(), station.row
                             )
                         });
                     RigWheel {
@@ -587,15 +548,15 @@ fn bind_track_rigs(
             },
         ];
         commands.entity(root).insert(TrackRig {
-            belt_len,
-            count: spec.link_count,
+            belt_len: geom.belt_len(),
+            count: track.link_count,
             teeth: geom.teeth,
             wrap: Default::default(),
             presented_phase: [None; 2],
             sides,
             prev_affine: None,
             field_revision: None,
-            fit_dependencies: None,
+            prints: None,
             contact_clock: Default::default(),
             fit_affine: None,
             contacts: Default::default(),
@@ -613,13 +574,12 @@ fn bind_track_rigs(
 /// see [`shadow_proxy::ProxySide::mesh`] for why neither an empty mesh nor shoes silenced against
 /// one may exist for even a frame.
 ///
-/// A separate system rather than more parameters on [`bind_track_rigs`], which already takes eleven:
-/// this one needs the material writer, and the ribbon's mesh cannot be built until the belt has
-/// been fitted once anyway. The `.chain()` that orders it after the bind puts a sync point between
-/// them, so `Added<TrackRig>` sees the rig in the bind's own frame.
+/// A separate system rather than more parameters on [`bind_track_rigs`]: this one needs the
+/// material writer, and the ribbon's mesh cannot be built until the belt has been fitted once
+/// anyway. The `.chain()` that orders it after the bind puts a sync point between them, so
+/// `Added<TrackRig>` sees the rig in the bind's own frame.
 fn attach_shadow_proxies(
-    geom: Option<Res<RigGeom>>,
-    mut rigs: Query<(Entity, &mut TrackRig), Added<TrackRig>>,
+    mut rigs: Query<(Entity, &Kind, &mut TrackRig), Added<TrackRig>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     // One material for every proxy in the session — the ribbons differ in MESH, never in look.
     mut material: Local<Option<Handle<StandardMaterial>>>,
@@ -628,13 +588,11 @@ fn attach_shadow_proxies(
     if rigs.is_empty() {
         return;
     }
-    let Some(geom) = geom else {
-        return;
-    };
     let material = material
         .get_or_insert_with(|| materials.add(shadow_proxy::proxy_material()))
         .clone();
-    for (root, mut rig) in &mut rigs {
+    for (root, kind, mut rig) in &mut rigs {
+        let shoe = &kind.running_gear().geometry().model;
         for (si, side) in rig.sides.iter_mut().enumerate() {
             let proxy = commands.spawn((
                 Name::new(if si == 0 {
@@ -656,9 +614,9 @@ fn attach_shadow_proxies(
                 proxy.id(),
                 shadow_proxy::Section::from_shoe(
                     side.link_center_x,
-                    geom.model.width,
-                    geom.model.pin_to_inner,
-                    geom.model.pin_to_outer,
+                    shoe.width,
+                    shoe.pin_to_inner,
+                    shoe.pin_to_outer,
                 ),
             ));
         }
@@ -683,21 +641,17 @@ fn show_ribbon(
 /// propagation, so the whole tank renders one consistent frame.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the per-frame track view: clock, field, gear, blueprint, proxy meshes, tanks, views and belt tables"
+    reason = "the per-frame track view: clocks, field, proxy meshes, tanks, views, belt tables, \
+              print depths and drawn pieces"
 )]
 fn drive_track_views(
     time: Res<Time>,
     fixed: Res<Time<Fixed>>,
     track: Res<TrackField>,
-    // The wheel-travel band: `TrackGear` carries the loop-clamped droop (its travel knots' peak),
-    // the blueprint spec carries the bump stop. Both are single-blueprint globals today, read
-    // per frame — well below the SystemParam ceiling.
-    gear: Res<super::sim::TrackGear>,
-    blueprint: Res<TankBlueprint>,
     // The assets the shadow ribbons write into: one `Mesh` per tank SIDE, created by its first fit
     // and rewritten in place (never shared — two tanks stand on different ground).
     mut proxy_meshes: ResMut<Assets<Mesh>>,
-    mut tanks: Query<(&Transform, &TrackDrive, &mut TrackRig)>,
+    mut tanks: Query<(&Kind, &Transform, &TrackDrive, &mut TrackRig)>,
     // Running-gear view nodes; a loose piece is none, and its pose is read below.
     mut views: Query<
         &mut Transform,
@@ -711,40 +665,29 @@ fn drive_track_views(
     // The caster swap's writes: the ribbon's `Mesh3d` and `VisualScope::PROXIED_CASTER` onto this
     // side's belt, on the frame its ribbon first exists. Once per side per bind, never per frame.
     mut commands: Commands,
-    // The belt sink: the depth the ground's shader draws a print at, and the running gear the
-    // tank's ground pressure is read from. Absent without a printed world, where nothing sinks.
-    sink: (
-        Option<Res<crate::track_prints::PrintDepths>>,
-        Option<Res<RigGeom>>,
-    ),
+    // The belt sink: the depth the ground's shader draws a print at. Absent without a printed
+    // world, where nothing sinks.
+    depths: Option<Res<crate::track_prints::PrintDepths>>,
     // The loose pieces as drawn, gathered per tank within its running gear's bounding sphere.
-    pieces: (
-        DrawnPieces,
-        Local<HullField>,
-        Res<crate::tank::TankTemplate>,
-    ),
+    drawn: DrawnPieces,
+    mut hulls: Local<HullField>,
 ) {
     let Some(ground) = track.field.as_ref() else {
         return;
     };
-    let (depths, geom) = sink;
-    let (drawn, mut hulls, template) = pieces;
-    // A probe station lies on the running gear's shapes moved by at most its travel, and its ray
-    // runs PROBE_REACH past the station.
-    let travel = Side::ALL
-        .into_iter()
-        .map(|side| gear.max_droop(side))
-        .fold(blueprint.spec.track.suspension.bump_stop, f32::max);
-    let gather_m = template.track_colliders().contact_radius() + travel + PROBE_REACH;
-    let pressure_kpa = geom
-        .as_deref()
-        .map(crate::track_prints::tank_ground_pressure_kpa);
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
-    for (root, drive, mut rig) in &mut tanks {
+    for (kind, root, drive, mut rig) in &mut tanks {
         let rig = &mut *rig;
+        let gear = kind.running_gear();
+        let bump_stop = kind.sheet().track.suspension.bump_stop;
+        let max_droop = Side::ALL
+            .map(|side| gear.max_droop(side))
+            .into_iter()
+            .fold(0.0, f32::max);
+        let pressure_kpa = crate::track_prints::tank_ground_pressure_kpa(gear.geometry());
         let affine =
             Affine3A::from_scale_rotation_translation(root.scale, root.rotation, root.translation);
         // Discontinuity: teleport / respawn / snap-consumed correction / terrain swap → reset the
@@ -769,14 +712,9 @@ fn drive_track_views(
             }
             rig.presented_phase = [None; 2];
         }
-        let dependencies = FitDependencies {
-            print: depths.as_ref().map(|d| d.last_changed().get()),
-            pressure: pressure_kpa,
-            gear: gear.last_changed().get(),
-            blueprint: blueprint.last_changed().get(),
-        };
+        let prints = depths.as_ref().map(|d| d.last_changed().get());
         let (refresh, alpha) = rig.contact_clock.advance(&fixed);
-        let wheel_changed = rig.begin_contact_frame(affine, dependencies, refresh, snapped);
+        let wheel_changed = rig.begin_contact_frame(affine, prints, refresh, snapped);
         rig.prev_affine = Some(affine);
         rig.field_revision = track.revision;
 
@@ -786,15 +724,15 @@ fn drive_track_views(
         // the oracle and the collider read the ground as it is.
         let sunk = Sunk {
             ground,
-            depth_m: |xz| match (&depths, pressure_kpa) {
-                (Some(depths), Some(kpa)) => depths.full_press_m(xz, kpa),
-                _ => 0.0,
+            depth_m: |xz| {
+                (depths.as_ref()).map_or(0.0, |depths| depths.full_press_m(xz, pressure_kpa))
             },
-            max_sink_m: Side::ALL
-                .into_iter()
-                .map(|side| gear.max_droop(side))
-                .fold(0.0, f32::max),
+            max_sink_m: max_droop,
         };
+        // A probe station lies on the running gear's shapes moved by at most its travel, and its ray
+        // runs PROBE_REACH past the station.
+        let gather_m =
+            kind.body().track_colliders().contact_radius() + bump_stop.max(max_droop) + PROBE_REACH;
         hulls.clear();
         drawn.near(affine.translation.into(), gather_m, &mut hulls);
         let pieces_changed = refresh && rig.pieces != *hulls;
@@ -840,7 +778,7 @@ fn drive_track_views(
                 let wparams = WheelParams {
                     reach: pin_radius + gear.face_offset(),
                     ease_omega: wheel_lift_rise_omega(),
-                    max_lift: blueprint.spec.track.suspension.bump_stop,
+                    max_lift: bump_stop,
                     max_droop: gear.max_droop(Side::ALL[si]),
                     lateral_spans: &wheel.tread.spans,
                     probe_reach: PROBE_REACH,
@@ -977,6 +915,7 @@ fn drive_track_views(
 #[cfg(test)]
 mod tests {
     use super::super::link_view::LinkFrame;
+    use super::super::rig_geom::RigGeom;
     use super::*;
 
     /// Tank-part presentation consumes fresh view facts, then writes running gear before globals
@@ -996,7 +935,7 @@ mod tests {
         ))
         .add_plugins((
             crate::view::plugin,
-            crate::geometry_lod::view_plugin,
+            crate::geometry_lod::plugin,
             crate::render_policy::plugin,
             crate::construction::view::plugin,
             view_plugin,
@@ -1023,12 +962,11 @@ mod tests {
                     let pair = [a.as_str(), b.as_str()];
                     let contains = |name| pair.contains(&name);
                     assert!(
-                        !(contains("bind_link_template") && contains("compose_view_profile")
-                            || contains("drive_track_views")
-                                && (contains("upload_belt_frames")
-                                    || contains("mark_dirty_trees")
-                                    || contains("propagate_parent_transforms")
-                                    || contains("sync_simple_transforms"))),
+                        !(contains("drive_track_views")
+                            && (contains("upload_belt_frames")
+                                || contains("mark_dirty_trees")
+                                || contains("propagate_parent_transforms")
+                                || contains("sync_simple_transforms"))),
                         "presented tank part has an unordered producer/consumer: {a} / {b}"
                     );
                 }
@@ -1039,15 +977,15 @@ mod tests {
                     .expect("initialized schedule")
                     .map(|(_, system)| system.name().shortname().to_string())
                     .collect();
-                let required: &[(&str, &str)] = if label == Update.intern() {
-                    &[("compose_view_profile", "bind_link_template")]
-                } else {
+                let required: &[(&str, &str)] = if label == PostUpdate.intern() {
                     &[
                         ("drive_track_views", "upload_belt_frames"),
                         ("drive_track_views", "mark_dirty_trees"),
                         ("mark_dirty_trees", "propagate_parent_transforms"),
                         ("propagate_parent_transforms", "sync_simple_transforms"),
                     ]
+                } else {
+                    &[]
                 };
                 for &(producer, consumer) in required {
                     let index = |name| order.iter().position(|system| system == name).expect(name);
@@ -1096,16 +1034,10 @@ mod tests {
         }
     }
 
-    /// The shipped rig's construction world (`bake` and `sim` plugins, `Startup` and `PreUpdate`
-    /// only: a presentation fixture has no physics or asset-loader clock) and its measured
-    /// running gear. Fixture data: no pass condition reads a count from it.
-    fn construction_app() -> (App, RigGeom) {
-        let mut app = App::new();
-        app.add_plugins((crate::bake::plugin, super::super::sim::sim_plugin));
-        app.world_mut().run_schedule(Startup);
-        app.world_mut().run_schedule(PreUpdate);
-        let geom = app.world().resource::<RigGeom>().clone();
-        (app, geom)
+    /// The fixture kind and its measured running gear: no pass condition reads a count from it.
+    fn fixture_gear() -> (&'static Kind, &'static RigGeom) {
+        let kind = crate::kind::fixture();
+        (kind, kind.running_gear().geometry())
     }
 
     /// A rig on `geom` with its wheel, sprocket, idler and belt entities spawned, as
@@ -1163,7 +1095,7 @@ mod tests {
             sides,
             prev_affine: None,
             field_revision: None,
-            fit_dependencies: None,
+            prints: None,
             contact_clock: Default::default(),
             fit_affine: None,
             contacts: Default::default(),
@@ -1205,15 +1137,16 @@ mod tests {
             writes.tables = tables.iter().collect();
             writes.meshes = meshes.is_changed();
         }
-        let (mut app, geom) = construction_app();
-        let world = app.world_mut();
-        let mut rig = fixture_rig(world, &geom);
+        let (kind, geom) = fixture_gear();
+        let world = &mut World::new();
+        let mut rig = fixture_rig(world, geom);
         for (side, rig_side) in [Side::Left, Side::Right].into_iter().zip(&mut rig.sides) {
             let entity = world.spawn(Transform::IDENTITY).id();
-            rig_side.proxy = Some(ProxySide::new(entity, fixture_section(&geom, side)));
+            rig_side.proxy = Some(ProxySide::new(entity, fixture_section(geom, side)));
         }
         let tank = world
             .spawn((
+                kind.share(),
                 Transform::from_translation(Vec3::Y * geom.hull_rest_y),
                 TrackDrive::default(),
                 rig,
@@ -1355,20 +1288,11 @@ mod tests {
                 .map(|(from, to)| to - from)
                 .fold(f32::NEG_INFINITY, f32::max)
         }
-        let (mut app, geom) = construction_app();
-        let travel = app
-            .world()
-            .resource::<TankBlueprint>()
-            .spec
-            .track
-            .suspension
-            .bump_stop;
-        let face_offset = app
-            .world()
-            .resource::<super::super::sim::TrackGear>()
-            .face_offset();
-        let world = app.world_mut();
-        let rig = fixture_rig(world, &geom);
+        let (kind, geom) = fixture_gear();
+        let travel = kind.sheet().track.suspension.bump_stop;
+        let face_offset = kind.running_gear().face_offset();
+        let world = &mut World::new();
+        let rig = fixture_rig(world, geom);
         let side = &rig.sides[1];
         let wheel = &side.wheels[side.wheels.len() / 2];
         let reach = (side.rest.road_wheels().iter())
@@ -1390,6 +1314,7 @@ mod tests {
         let at = |top: f32| Transform::from_xyz(middle_x, top - half.y, under_z);
         let tank = world
             .spawn((
+                kind.share(),
                 Transform::from_translation(Vec3::Y * geom.hull_rest_y),
                 TrackDrive::default(),
                 rig,
@@ -1483,12 +1408,15 @@ mod tests {
     fn no_empty_mesh_reaches_a_render_entity_before_or_after_the_first_fit() {
         /// Frames the fixture runs before the belt state lands. ASSUMED.
         const LATE_FRAMES: usize = 5;
-        let (mut app, geom) = construction_app();
-        let world = app.world_mut();
-        let rig = fixture_rig(world, &geom);
+        let (kind, geom) = fixture_gear();
+        let world = &mut World::new();
+        let rig = fixture_rig(world, geom);
         let belts: Vec<Entity> = rig.sides.iter().map(|side| side.belt).collect();
         let tank = world
-            .spawn(Transform::from_translation(Vec3::Y * geom.hull_rest_y))
+            .spawn((
+                kind.share(),
+                Transform::from_translation(Vec3::Y * geom.hull_rest_y),
+            ))
             .id();
         world.insert_resource(Assets::<Mesh>::default());
         world.insert_resource(Assets::<StandardMaterial>::default());

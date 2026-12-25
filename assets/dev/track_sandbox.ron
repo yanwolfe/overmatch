@@ -1,4 +1,6 @@
 (
+    // The folder under `assets/` of the tank the rig is.
+    tank: "tiger_1",
     trenches: [
         (forward_m: (30.0, Taste("Course trench distance down -Z.")), width_m: (2.2, Taste("Some road wheels still catch the lips.")), label: "narrow trench"),
         (forward_m: (42.0, Taste("Course trench distance down -Z.")), width_m: (5.0, Taste("Wider than the road-wheel span: end-wheel diagonals catch.")), label: "wide trench (pure diagonal bridge)"),
