@@ -638,7 +638,8 @@ mod tests {
                     let speed = if held { 0.25 } else { 2.0 } * capacity / mass;
                     let state = TransmissionState {
                         park: true,
-                        ..TransmissionState::stopped()
+                        omega_e: 0.0,
+                        ..TransmissionState::from_spec(&tp)
                     };
                     let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 0.0);
                     let mut body = SolverBody {
@@ -730,12 +731,13 @@ mod tests {
                     let state = TransmissionState {
                         park: false,
                         launch: LaunchState::Locked,
-                        ..TransmissionState::stopped()
+                        omega_e: 0.0,
+                        ..TransmissionState::from_spec(&tp)
                     };
                     let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 1.0);
                     let k = tp.ratio(false, tick.state.transmission.gear) / tp.sprocket_radius;
-                    // DERIVED fixture impulse scale from both finite coupling budgets.
-                    let warm = scale * h * (tp.clutch_capacity * k + 2.0 * tp.steer_capacity_n);
+                    // DERIVED fixture impulse scale from the main clutch and both brakes.
+                    let warm = scale * h * (tp.clutch_capacity * k + 2.0 * tp.brake_capacity_n);
                     for velocity in [-1.68, 0.0, 1.68] {
                         // Fixture hull motion, m/s.
                         for forced in [false, true] {

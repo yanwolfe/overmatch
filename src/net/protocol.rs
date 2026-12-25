@@ -39,7 +39,7 @@ use crate::{CombatantId, CombatantLife, ShotId};
 /// reaches a client as the diffs past its acknowledged cursor (bevy_replicon 0.45.5), each naming
 /// the position it lands at, and a whole copy only to a client without one or behind the retained
 /// history; the hull marks replicate whole.
-pub const PROTOCOL_REV: u32 = 112;
+pub const PROTOCOL_REV: u32 = 113;
 
 /// The compatibility record's wire term: the pinned wire manifest, [`PROTOCOL_REV`], the
 /// simulation step and the crate version. The step is in it because every tick a peer sends or
@@ -1641,6 +1641,8 @@ mod tests {
         ("src/track/sim.rs", "TankTransmission"),
         ("src/track/sim.rs", "EngineRpm"),
         ("src/track/transmission.rs", "TransmissionState"),
+        ("src/track/transmission/steering.rs", "SteerState"),
+        ("src/track/transmission/steering.rs", "Detent"),
         ("src/track/transmission.rs", "ClutchState"),
         ("src/track/transmission.rs", "LaunchState"),
         ("src/tank/model.rs", "WeaponGate"),

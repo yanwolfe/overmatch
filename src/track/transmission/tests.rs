@@ -23,6 +23,20 @@ fn kinetic_energy(tp: &TransmissionParams, fp: &FixtureConstruction, state: &Dri
             .sum::<f64>()
 }
 
+/// The steering gear of a fixture that has one.
+fn gear_of(tp: &TransmissionParams) -> &steering::Geared {
+    let Steering::Geared(gear) = &tp.steering else {
+        panic!("the fixture steers by gears")
+    };
+    gear
+}
+
+/// The gearbox brake's latch on the belts' mean, set.
+const HELD: SteerState = SteerState::Geared {
+    detent: None,
+    neutral_hold: true,
+};
+
 /// Fixture: the Driver has felt a hull at rest meeting nothing, on ground that grips beyond any
 /// gear's pull. From an open clutch it launches in its highest launch gear; once engaged, no gear
 /// launches with more than the one it holds, so no gear changes.
@@ -205,7 +219,7 @@ fn steer_release_arrests_pivot() {
     let d0 = (speeds[0] - speeds[1]) / 2.0;
     assert!(d0 > 0.0, "the fixture must actually pivot (d = {d0})");
     // The difference row applies half its impulse to each belt: stopping impulse is 2 I d.
-    let stop_ticks = (2.0 * fp.inertia * d0 / (tp.steer_capacity_n * DT)).ceil() as usize + 1;
+    let stop_ticks = (2.0 * fp.inertia * d0 / (gear_of(&tp).capacity_n * DT)).ceil() as usize + 1;
     let mut previous = d0;
     for _ in 0..stop_ticks {
         let rep = step(&fp, &tp, &mut st, &input(0.0, 0.0, speeds, [0.0, 0.0]));
@@ -244,10 +258,11 @@ fn two_parked_brakes_share_a_neutral_stop_from_exact_rest() {
     );
     assert!(!report.brakes_slide);
     // Fixture: the same construction with insufficient steering transfer cannot share the load.
-    let limited = TransmissionParams {
-        steer_capacity_n: 0.01 * static_cap,
-        ..tp
+    let mut limited = tp;
+    let Steering::Geared(gear) = &mut limited.steering else {
+        panic!("the lab steers by gears")
     };
+    gear.capacity_n = 0.01 * static_cap;
     let report = step(&fp, &limited, &mut fresh(&limited), &inp);
     assert!(
         report.next_speeds.iter().any(|v| *v != 0.0),
@@ -269,11 +284,20 @@ fn l600_constraint_holds_geared_ratio() {
         last = step(&fp, &tp, &mut st, &inp);
         speeds = last.next_speeds;
     }
-    assert_eq!(st.steer_step, 2, "|steer| = 1 must engage the tight detent");
+    assert!(
+        matches!(
+            tp.turn(&st),
+            Turn::Radius {
+                detent: Detent::Tight,
+                ..
+            }
+        ),
+        "|steer| = 1 must engage the tight detent"
+    );
     let m = (speeds[0] + speeds[1]) / 2.0;
     let d = (speeds[0] - speeds[1]) / 2.0;
     assert!(m > 0.5, "the tank must be driving (m = {m})");
-    let kappa = tp.steer_kappa[(last.gear - 1) as usize].0;
+    let kappa = gear_of(&tp).crank_ratio.0 * tp.ratio(false, last.gear) / tp.sprocket_radius;
     let ratio = d / m.abs();
     assert!(
         (ratio - kappa).abs() < 0.01 * kappa.max(0.05),
@@ -338,16 +362,22 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
         &input(1.0, wide, [cruise_m, cruise_m], [0.0, 0.0]),
     );
 
-    assert_eq!(
-        rep.steer_step, 1,
+    assert!(
+        matches!(
+            tp.turn(&st),
+            Turn::Radius {
+                detent: Detent::Wide,
+                ..
+            }
+        ),
         "a steer between the thresholds engages the WIDE detent"
     );
     let m = (rep.next_speeds[0] + rep.next_speeds[1]) / 2.0;
     let d = (rep.next_speeds[0] - rep.next_speeds[1]) / 2.0;
-    // The steering member couples the differential to the crank (`Coupling::Steering`), not to the
-    // belts' mean, which the fixture's clutch does not hold to the crank within the tick. The radius
-    // that ratio makes is the table's, refused at load past its rounding share.
-    let expected_d = tp.steer_crank_ratio.1 * st.omega_e;
+    // The tie couples the differential to the crank, not to the belts' mean, which the fixture's
+    // clutch does not hold to the crank within the tick. The radius that ratio makes is the
+    // table's, refused at load past its rounding share.
+    let expected_d = gear_of(&tp).crank_ratio.1 * st.omega_e;
     assert!(
         rep.next_speeds[0] > tp.governed_speed(false),
         "top-gear WIDE outer belt must exceed the {limit} m/s mean-axis limit by its kinematic \
@@ -371,7 +401,6 @@ fn top_gear_wide_steer_preserves_the_outer_belt_differential() {
 fn steering_does_not_reverse_when_the_mean_crosses_rest() {
     let (fp, tp) = (lab_fp(), lab_tp()); // The paid cut and released park isolate steering.
     let mut st = TransmissionState {
-        steer_step: 2,
         shift_ticks: 5,
         ..fresh(&tp)
     };
@@ -685,28 +714,28 @@ fn braking_never_teleports_crank_past_clutch_capacity() {
     );
 }
 
-/// An individually finite authoring cannot publish unusable derived ratios. The live coupling
+/// Why the load gate refuses `drivetrain`.
+fn refusal(drivetrain: &FixtureDrivetrain) -> String {
+    drivetrain
+        .admit()
+        .expect_err("the load gate must refuse this drivetrain")
+        .to_string()
+}
+
+/// An individually finite sheet cannot publish unusable derived ratios. The live coupling
 /// and Driver rely on this load gate instead of encountering infinities during play.
 #[test]
 fn derived_parameter_overflow_is_refused_at_construction() {
-    let mut authoring = tiger_authoring();
-    authoring.sprocket_radius_m = f32::MAX;
-    assert!(
-        TransmissionParams::from_authoring(&authoring)
-            .unwrap_err()
-            .to_string()
-            .contains("derived")
-    );
-    let mut authoring = tiger_authoring();
-    authoring.half_tread_m = f32::MIN_POSITIVE;
-    let radii = vec![(f32::MAX, f32::MAX); authoring.forward_speeds_kmh.len()];
-    authoring.steer_radii_m = &radii;
-    assert!(
-        TransmissionParams::from_authoring(&authoring)
-            .unwrap_err()
-            .to_string()
-            .contains("derived steering curvature")
-    );
+    let mut drivetrain = tiger_drivetrain();
+    drivetrain.mount.sprocket_radius_m = f32::MAX;
+    assert!(refusal(&drivetrain).contains("derived"));
+    let mut drivetrain = tiger_drivetrain();
+    drivetrain.mount.half_tread_m = f32::MIN_POSITIVE;
+    let SteeringSpec::Geared { radii, .. } = &mut drivetrain.spec.steering else {
+        panic!("the fixture steers by gears")
+    };
+    radii.0.fill((f32::MAX, f32::MAX));
+    assert!(refusal(&drivetrain).contains("derived steering curvature"));
 }
 
 /// The game's damage model: under a full command the clutch latches at any positive task rate
@@ -1269,17 +1298,6 @@ fn the_fuel_cut_includes_drag_reconstruction() {
         );
         assert!(drag > 0.0);
     }
-}
-
-/// Each reverse gear requires its own steering row before the server ticks.
-#[test]
-fn reverse_ladder_without_steering_radii_is_refused() {
-    let mut authoring = tiger_authoring();
-    authoring.reverse_speeds_kmh = &[2.8, 4.3, 6.2, 9.2, 14.1, 20.9, 30.5, 45.4, 60.0];
-    let error = TransmissionParams::from_authoring(&authoring)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("steering.reverse_radii"), "{error}");
 }
 
 /// The game's driving and damage model: a shift's interruption must expire even after
@@ -2069,17 +2087,14 @@ fn any_braked_stop_up_the_rated_grade_ends_held() {
     }
 }
 
-/// A light brake keeps the Driver's crank ceiling, and pedal, ceiling and a turn's inner stop
+/// The game's driving model: a light brake keeps the Driver's crank ceiling, and pedal, ceiling and a turn's inner stop
 /// spend one device once. The engine relies on the first on a descent, the brake's rating on the
 /// second: a ceiling dropped under any service brake overspeeds here; a ceiling with its own whole
 /// budget, or an inner stop added to the pedal's share, overbrakes.
 #[test]
 fn a_light_brake_and_the_ceiling_share_one_capacity() {
     let notch = super::super::drive::drive_feel().notch_step();
-    for (fp, mut tp) in class_drivetrains() {
-        // Fixture isolation: the belts feel the brakes alone.
-        tp.clutch_capacity = 0.0;
-        tp.steer_capacity_n = 0.0;
+    for (fp, tp) in class_drivetrains() {
         let gear = tp.gears_fwd.len() as u8;
         let ceiling = tp.engine.crank_limit_rpm * RPM_TO_RAD * tp.sprocket_radius
             / tp.gears_fwd[usize::from(gear - 1)];
@@ -2091,12 +2106,11 @@ fn a_light_brake_and_the_ceiling_share_one_capacity() {
                     brake_pedal: notch,
                     ..fresh(&tp)
                 };
-                let report = step(
-                    &fp,
-                    &tp,
-                    &mut state,
-                    &input(-notch, steer, [ceiling; 2], [-load; 2]),
-                );
+                let mut inp = input(-notch, steer, [ceiling; 2], [-load; 2]);
+                // Fixture, the game's damage model: a knocked-out transmission passes nothing, so
+                // the belts feel the brakes alone.
+                inp.supply.transmission_condition = 0.0;
+                let report = step(&fp, &tp, &mut state, &inp);
                 // Resolution: f32 integration and publication at data-derived magnitudes.
                 if load < tp.brake_capacity_n {
                     assert!(report.next_speeds.iter().all(|v| *v <= ceiling + 1e-5));
@@ -2268,11 +2282,11 @@ fn rev_match_requires_a_window_or_steering_and_authority() {
             inp.supply.control_authority = authority;
 
             let controls = driver(&construction(&lab_fp()), &tp, &mut fresh(&tp), &inp);
-            let inp = &controls.input;
             let mut probe = TransmissionProbe::default();
             crank_free(
                 &tp,
-                inp,
+                controls.input.supply,
+                controls.order.crank,
                 false,
                 shifting,
                 0.0,
@@ -2407,8 +2421,10 @@ fn restaffed_rollback_retains_gear_and_refuses_backward_overrev() {
 #[test]
 fn free_crank_drag_stops_without_crossing_zero() {
     for tp in [lab_tp(), tiger_tp()] {
-        let mut inp = input(0.0, 0.0, [0.0; 2], [0.0; 2]);
-        inp.supply.task_rate = 0.0;
+        let supply = DriveSupply {
+            task_rate: 0.0,
+            ..DriveSupply::WHOLE
+        };
         let h = crate::sim_tick::SIM_STEP.solver_dt();
         // Fixture: rest, and half and a third of one interval's Coulomb drag decrement on both
         // sides of it, so every moving case lies inside the stop.
@@ -2425,7 +2441,8 @@ fn free_crank_drag_stops_without_crossing_zero() {
             let mut probe = TransmissionProbe::default();
             let (impulse, _) = crank_free(
                 &tp,
-                &inp,
+                supply,
+                None,
                 false,
                 false,
                 0.0,
@@ -2539,76 +2556,41 @@ fn explicit_hold_without_a_driver_retains_construction_rest() {
     );
 }
 
-/// One lever value must select one radius immediately from every prior detent. Entry and
-/// release use the same authored threshold; a retained exit band fails below either threshold.
-#[test]
-fn steer_detents_use_one_threshold_from_every_history() {
-    let feel = super::super::drive::drive_feel();
-    for prior in [0, 1, 2] {
-        for (intent, expected) in [
-            (0.0, 0),
-            (feel.wide_on.0.next_down(), 0),
-            (feel.wide_on.0, 1),
-            (feel.tight_on.0.next_down(), 1),
-            (feel.tight_on.0, 2),
-            (1.0, 2),
-        ] {
-            let mut state = TransmissionState {
-                steer_step: prior,
-                ..fresh(&lab_tp())
-            };
-            step(
-                &lab_fp(),
-                &lab_tp(),
-                &mut state,
-                &input(0.0, intent, [0.0; 2], [0.0; 2]),
-            );
-            assert_eq!(state.steer_step, expected, "prior={prior}, lever={intent}");
-        }
-    }
-}
-
 /// Admission follows algebraic domains and representability, not a vehicle class's scale.
 /// Fixture extremes must retain both representable arithmetic and resolvable conditioning.
 #[test]
 fn construction_admits_finite_scales_and_refuses_unrepresentable_arithmetic() {
-    let mut a = tiger_authoring();
-    a.idle_rpm = 25000.0;
-    a.governed_rpm = 40000.0;
-    a.crank_limit_rpm = 40100.0; // Fixture: completed fuel cut.
-    a.rated_rpm = 40000.0;
-    a.torque_nm = &[(25000.0, 200000.0), (40000.0, 150000.0)];
-    a.brake_static_factor = 3.0;
-    a.engine_inertia_kgm2 = (200000.0 / engine_control().idle_catch_droop_rpm.value
-        + 200000.0 * a.drag_fraction * (1.0 - motoring_drag_base_share()) / 32500.0)
+    let mut a = tiger_drivetrain();
+    let engine = &mut a.spec.engine;
+    engine.idle_rpm.0 = 25000.0;
+    engine.governed_rpm.0 = 40000.0;
+    engine.crank_limit_rpm.0 = 40100.0; // Fixture: completed fuel cut.
+    engine.rated_rpm.0 = 40000.0;
+    engine.torque_curve.0 = vec![(25000.0, 200000.0), (40000.0, 150000.0)];
+    let resolved_inertia = (200000.0 / engine_control().idle_catch_droop_rpm.value
+        + 200000.0 * engine.drag_fraction.0 * (1.0 - motoring_drag_base_share()) / 32500.0)
         * inertia_per_slope()
         * 1.001;
-    a.clutch_capacity_nm = 100000.0;
-    a.belt_inertia = 0.5;
-    a.shift_secs = 3.5;
-    assert!(
-        TransmissionParams::from_authoring(&a)
-            .unwrap_err()
-            .to_string()
-            .contains("conditioning")
-    );
-    a.belt_inertia = 8_000.0; // Fixture: separates the independent steering and stop normals.
-    assert!(TransmissionParams::from_authoring(&a).is_ok());
-    a.engine_inertia_kgm2 = 0.01;
-    a.clutch_capacity_nm = 50.0;
-    assert!(TransmissionParams::from_authoring(&a).is_err());
-    a.engine_inertia_kgm2 = (200000.0 / engine_control().idle_catch_droop_rpm.value
-        + 200000.0 * a.drag_fraction * (1.0 - motoring_drag_base_share()) / 32500.0)
-        * inertia_per_slope()
-        * 1.001;
-    a.shift_secs = (f32::from(u8::MAX) + 1.0) / (1.0 / DT);
-    assert!(TransmissionParams::from_authoring(&a).is_err());
+    engine.inertia_kgm2.0 = resolved_inertia;
+    engine.clutch_capacity_nm.0 = 100000.0;
+    a.spec.brakes.static_factor.0 = 3.0;
+    a.mount.belt_inertia = 0.5;
+    a.spec.gearbox.shift_secs.0 = 3.5;
+    assert!(refusal(&a).contains("conditioning"));
+    a.mount.belt_inertia = 8_000.0; // Fixture: separates the independent steering and stop normals.
+    assert!(a.admit().is_ok());
+    a.spec.engine.inertia_kgm2.0 = 0.01;
+    a.spec.engine.clutch_capacity_nm.0 = 50.0;
+    assert!(a.admit().is_err());
+    a.spec.engine.inertia_kgm2.0 = resolved_inertia;
+    a.spec.gearbox.shift_secs.0 = (f32::from(u8::MAX) + 1.0) / (1.0 / DT);
+    assert!(a.admit().is_err());
     // A cut that rounds to no tick would change gear with the clutch in, unfelt by the ledger.
-    a.shift_secs = 0.4 / (1.0 / DT);
-    assert!(TransmissionParams::from_authoring(&a).is_err());
-    a.shift_secs = 3.5;
-    a.belt_inertia = f32::MIN_POSITIVE;
-    assert!(TransmissionParams::from_authoring(&a).is_err());
+    a.spec.gearbox.shift_secs.0 = 0.4 / (1.0 / DT);
+    assert!(a.admit().is_err());
+    a.spec.gearbox.shift_secs.0 = 3.5;
+    a.mount.belt_inertia = f32::MIN_POSITIVE;
+    assert!(a.admit().is_err());
 }
 
 /// The coast expectation must solve the same force balance below and above the rolling
@@ -2661,41 +2643,51 @@ fn coast_expectation_includes_the_rolling_fade_for_every_drivetrain() {
 /// The constructor protects every admitted drivetrain, including Blender's fixture sheet.
 #[test]
 fn unresolved_crank_inertia_is_refused() {
-    let mut a = tiger_authoring();
+    let mut a = tiger_drivetrain();
     let raw_slope = a
-        .torque_nm
+        .spec
+        .engine
+        .torque_curve
+        .0
         .windows(2)
         .map(|p| ((p[1].1 - p[0].1) / (p[1].0 - p[0].0)).abs())
         .fold(0.0_f32, f32::max);
-    let resolved = TransmissionParams::from_authoring(&a).unwrap();
-    let cut_slope =
-        resolved.raw_torque_at(a.governed_rpm) / engine_control().governor_cut_rpm.value;
+    let resolved = a.admit().unwrap();
+    let cut_slope = resolved.raw_torque_at(resolved.engine.governed_rpm)
+        / engine_control().governor_cut_rpm.value;
     assert!(
         cut_slope > raw_slope,
         "the fixture distinguishes raw slope from fuel cut"
     );
-    a.engine_inertia_kgm2 = (raw_slope + cut_slope) * 0.5 * inertia_per_slope();
-    assert!(TransmissionParams::from_authoring(&a).is_err());
+    a.spec.engine.inertia_kgm2.0 = (raw_slope + cut_slope) * 0.5 * inertia_per_slope();
+    assert!(a.admit().is_err());
 }
 
 /// Finite authored scalars must not publish an overflowing crank-energy budget to the work law.
 #[test]
 fn overflowing_crank_energy_is_refused_before_play() {
-    let mut a = tiger_authoring();
+    let mut a = tiger_drivetrain();
     // Fixture: finite inertia and angular speed whose energy overflows f32, with tiny reductions.
-    a.idle_rpm = 1e7;
-    a.governed_rpm = 1e8;
-    a.crank_limit_rpm = 2e8; // Fixture: finite crank whose energy overflows.
-    a.rated_rpm = 1e8;
-    a.torque_nm = &[(1e7, 1.0), (1e8, 1.0)];
-    a.engine_inertia_kgm2 = 1e25;
-    a.forward_speeds_kmh = &[1e25, 2e25];
-    a.reverse_speeds_kmh = &[1e25];
-    a.reverse_steer_radii_m = &[(6.0, 16.0)];
-    a.steer_radii_m = &[(3.0, 8.0), (7.0, 19.0)];
-    let error = TransmissionParams::from_authoring(&a)
-        .unwrap_err()
-        .to_string();
+    let engine = &mut a.spec.engine;
+    engine.idle_rpm.0 = 1e7;
+    engine.governed_rpm.0 = 1e8;
+    engine.crank_limit_rpm.0 = 2e8; // Fixture: finite crank whose energy overflows.
+    engine.rated_rpm.0 = 1e8;
+    engine.torque_curve.0 = vec![(1e7, 1.0), (1e8, 1.0)];
+    engine.inertia_kgm2.0 = 1e25;
+    a.spec.gearbox.forward_speeds_kmh = vec![1e25, 2e25];
+    a.spec.gearbox.reverse_speeds_kmh = vec![1e25];
+    let SteeringSpec::Geared {
+        radii,
+        reverse_radii,
+        ..
+    } = &mut a.spec.steering
+    else {
+        panic!("the fixture steers by gears")
+    };
+    radii.0 = vec![(3.0, 8.0), (6.0, 16.0)];
+    reverse_radii.0 = vec![(3.0, 8.0)];
+    let error = refusal(&a);
     assert!(error.contains("crank energy"), "{error}");
 }
 
@@ -2715,32 +2707,29 @@ fn coupled_mass_uses_each_constructions_own_weight() {
 /// Admission refuses a live fuel rack at the do-not-exceed limit before any Driver can brake it.
 #[test]
 fn the_crank_limit_requires_completed_fuel_cut() {
-    let mut a = tiger_authoring();
-    a.crank_limit_rpm = a.governed_rpm;
-    let error = TransmissionParams::from_authoring(&a)
-        .unwrap_err()
-        .to_string();
+    let mut a = tiger_drivetrain();
+    a.spec.engine.crank_limit_rpm.0 = a.spec.engine.governed_rpm.0;
+    let error = refusal(&a);
     assert!(
         error.contains("engine.crank_limit_rpm") && error.contains("fuel cut"),
         "{error}"
     );
-    a.crank_limit_rpm += engine_control().governor_cut_rpm.value;
-    assert!(TransmissionParams::from_authoring(&a).is_ok());
+    a.spec.engine.crank_limit_rpm.0 += engine_control().governor_cut_rpm.value;
+    assert!(a.admit().is_ok());
 }
 
 /// Admission follows the torque law's slope, not how many samples the author used.
 /// A collinear point must not force a construction fact to change.
 #[test]
 fn a_collinear_knot_does_not_change_crank_admission() {
-    let original = tiger_authoring();
-    let base = TransmissionParams::from_authoring(&original).unwrap();
-    let mut curve = original.torque_nm.to_vec();
-    curve.insert(1, (826.0, 1311.0)); // Fixture: 26 rpm and 11 N m on the first line.
-    let refined = TransmissionParams::from_authoring(&TransmissionAuthoring {
-        torque_nm: &curve,
-        ..original
-    })
-    .expect("a collinear knot must leave the inertia admission unchanged");
+    let mut drivetrain = tiger_drivetrain();
+    let base = drivetrain.admit().unwrap();
+    // Fixture: 26 rpm and 11 N m on the first line.
+    let curve = &mut drivetrain.spec.engine.torque_curve.0;
+    curve.insert(1, (826.0, 1311.0));
+    let refined = drivetrain
+        .admit()
+        .expect("a collinear knot must leave the inertia admission unchanged");
     for rpm in [800.0, 826.0, 1000.0, 1500.0, 2100.0, 2550.0] {
         // Fixture samples.
         assert!((base.torque_at(rpm) - refined.torque_at(rpm)).abs() < 0.001);
@@ -2751,22 +2740,18 @@ fn a_collinear_knot_does_not_change_crank_admission() {
 /// correct physical inputs or the solver resolution, rather than change curve sampling.
 #[test]
 fn a_steep_torque_branch_is_refused_by_its_slope() {
-    let original = tiger_authoring();
-    let mut curve = original.torque_nm.to_vec();
+    let mut drivetrain = tiger_drivetrain();
+    let engine = &mut drivetrain.spec.engine;
+    let curve = &mut engine.torque_curve.0;
     // Fixture: one rpm past the first point, a rise of twice the slope this crank resolves.
     let (rpm, torque) = curve[0];
-    let rise = 2.0 * original.engine_inertia_kgm2 / inertia_per_slope();
+    let rise = 2.0 * engine.inertia_kgm2.0 / inertia_per_slope();
     assert!(
         torque + rise < curve[1].1,
         "the fixture's knot stays under the curve's peak"
     );
     curve.insert(1, (rpm + 1.0, torque + rise));
-    let error = TransmissionParams::from_authoring(&TransmissionAuthoring {
-        torque_nm: &curve,
-        ..original
-    })
-    .unwrap_err()
-    .to_string();
+    let error = refusal(&drivetrain);
     assert!(
         error.contains("torque slope") && error.contains("inertia_kgm2"),
         "{error}"
@@ -2782,30 +2767,28 @@ fn launch_peak_can_lie_inside_the_fuel_cut_ramp() {
     let w = engine_control().governor_cut_rpm.value;
     let governed = 1000.0;
     let end = governed + 2.0 * w;
-    let curve = [
+    let mut drivetrain = tiger_drivetrain();
+    let engine = &mut drivetrain.spec.engine;
+    engine.governed_rpm.0 = governed;
+    engine.crank_limit_rpm.0 = end;
+    engine.torque_curve.0 = vec![
         (800.0, w),
         (governed, w),
         (governed + w, 10.0 * w),
         (end, 10.0 * w),
     ];
-    let mut a = tiger_authoring();
-    a.governed_rpm = governed;
-    a.crank_limit_rpm = end;
-    a.torque_nm = &curve;
-    let tp = TransmissionParams::from_authoring(&a).unwrap();
+    let tp = drivetrain.admit().unwrap();
     // DERIVED: d/dx (w + 9x)(1 − x/w) = 8 − 18x/w vanishes at x = 4w/9.
     let expected = governed + 4.0 * w / 9.0;
     assert!((tp.peak_torque_rpm - expected).abs() < 0.01); // Resolution: f32 rpm interpolation.
-    assert!(tp.torque_at(tp.peak_torque_rpm) > tp.torque_at(a.governed_rpm));
+    assert!(tp.torque_at(tp.peak_torque_rpm) > tp.torque_at(governed));
 }
 
 /// Admission must include the steep idle catch, independently of the high-rpm fuel ramp.
 /// Fixture: a compact sheet at low inertia; operators must get the control widths in its refusal.
 #[test]
 fn construction_refuses_an_unresolved_idle_catch() {
-    let spec = super::super::drive_fixture::compact_spec();
-    let tr = &spec.track.powertrain.transmission;
-    let mut params = tr.params(0.3, 1.0, 3000.0, spec.mass).unwrap();
+    let (_, mut params) = compact_drivetrain();
     let control = engine_control();
     let drag_slope =
         params.peak_torque_nm * params.drag_fraction * (1.0 - motoring_drag_base_share())
@@ -2866,7 +2849,7 @@ fn construction_refuses_an_unresolved_idle_catch() {
 
 /// Fixture: mean/side-clutch constructions, both ladders, subdynamic/static/overload loads,
 /// forward/released/opposing requests, steering, entry windows and motion signs. Players rely on
-/// fixed intent never selecting alternating active couplings or releasing a passive latch: the
+/// fixed intent never selecting alternating active rows or releasing a passive latch: the
 /// orders change at most once in a phase, twice for a release, which brakes and then parks, and
 /// for an opposed turn, which straightens and then parks.
 /// Gear selection is isolated by an absent ledger; a chosen gear and its crank still integrate.
@@ -2875,20 +2858,17 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
     let classes = class_drivetrains();
     let expected: Vec<_> = classes
         .iter()
-        .map(|(_, tp)| [true, tp.couplings.contains(&Coupling::Steering)])
+        .map(|(_, tp)| [true, matches!(tp.steering, Steering::Geared(_))])
         .collect();
     let mut covered = vec![[false; 2]; classes.len()];
     for (class, (fp, base)) in classes.into_iter().enumerate() {
         for held_mean in [true, false] {
             let mut tp = base.clone();
-            tp.couplings.retain(|c| *c != Coupling::Stop(Output::Mean));
-            tp.mean_hold_capacity_n = None;
-            if held_mean {
-                if !tp.couplings.contains(&Coupling::Steering) {
-                    continue;
-                }
-                tp.couplings.push(Coupling::Stop(Output::Mean));
-                tp.mean_hold_capacity_n = Some(2.0 * tp.brake_capacity_n); // Fixture rating.
+            if let Steering::Geared(gear) = &mut tp.steering {
+                // Fixture rating.
+                gear.neutral_hold_n = held_mean.then_some(2.0 * tp.brake_capacity_n);
+            } else if held_mean {
+                continue;
             }
             for (launch, staffed, latched, slopes) in [
                 (LaunchState::Locked, true, false, [0.0, 0.0]),
@@ -2920,12 +2900,18 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             * driver_actuation().neutral_speed_m_s.value;
                                         let mut speeds = [mean * 1.1, mean * 0.9];
                                         let opposed_turn = command * dir < 0.0 && steer != 0.0;
-                                        let release = command == 0.0 && steer == 0.0;
+                                        let mut steering = tp.steering.untouched();
+                                        if latched {
+                                            tp.steering.latch_mean(&mut steering);
+                                        }
+                                        // A turn that asks the engine for nothing is a release too.
+                                        let release = command == 0.0
+                                            && tp.steer_order(steer, &steering).crank.is_none();
                                         let allowed = 1 + usize::from(opposed_turn || release);
                                         let mut st = TransmissionState {
                                             reverse,
                                             launch,
-                                            mean_hold: latched && held_mean,
+                                            steer: steering,
                                             // Fixture: the foot already down. While it builds, a
                                             // load can outrun it and bring the turn back.
                                             brake_pedal: if opposed_turn { 1.0 } else { 0.0 },
@@ -2953,8 +2939,8 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             let mut preview = st;
                                             let orders =
                                                 driver(&construction(&fp), &tp, &mut preview, &inp);
-                                            if st.mean_hold
-                                                && !preview.mean_hold
+                                            if st.steer.holds_mean()
+                                                && !preview.steer.holds_mean()
                                                 && inp.speeds[0] + inp.speeds[1] == 0.0
                                             {
                                                 assert_eq!(
@@ -2963,12 +2949,12 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                                 );
                                             }
                                             if staffed
-                                                && st.mean_hold
+                                                && st.steer.holds_mean()
                                                 && inp.speeds[0] + inp.speeds[1] != 0.0
                                             {
                                                 if command != 0.0 {
                                                     assert!(
-                                                        !orders.mean_hold,
+                                                        orders.order.mean_stop_n().is_none(),
                                                         "a breached hold cannot suppress either ladder request"
                                                     );
                                                     if command * dir > 0.0 && !orders.shifting {
@@ -2992,7 +2978,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                             let signature = (
                                                 orders.clutch_open,
                                                 preview.park,
-                                                orders.mean_hold,
+                                                orders.order.mean_stop_n().is_some(),
                                                 orders.hold_back,
                                                 orders.input.steer != 0.0,
                                             );
@@ -3034,28 +3020,22 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
     );
 }
 
-/// Fixture: every geared-steering construction with an independently rated mean hold.
+/// Fixture: every construction that steers by gears, each gearbox with a brake of its own worth
+/// both side brakes.
 fn mean_hold_drivetrains() -> impl Iterator<Item = (FixtureConstruction, TransmissionParams)> {
-    class_drivetrains()
-        .into_iter()
-        .filter(|(_, tp)| tp.couplings.contains(&Coupling::Steering))
-        .map(|(fp, mut tp)| {
-            if !tp.has_mean_hold() {
-                tp.couplings.push(Coupling::Stop(Output::Mean));
-                tp.mean_hold_capacity_n = Some(2.0 * tp.brake_capacity_n); // Fixture mean-brake rating.
-            }
-            (fp, tp)
-        })
+    class_drivetrains().into_iter().filter_map(|(fp, mut tp)| {
+        if let Steering::Geared(gear) = &mut tp.steering {
+            gear.neutral_hold_n = Some(2.0 * tp.brake_capacity_n);
+            Some((fp, tp))
+        } else {
+            None
+        }
+    })
 }
 
-/// Fixture load per side inside both devices' static interval, above the weaker sliding rating.
+/// Fixture load per side inside both devices' static interval, above their sliding rating.
 fn handover_load_per_side(tp: &TransmissionParams) -> f32 {
-    let capacity = tp.brake_capacity_n.min(
-        tp.mean_hold_capacity_n
-            .expect("the handover fixture constructs a mean brake")
-            / 2.0,
-    );
-    capacity * (1.0 + tp.brake_static_factor) * 0.5
+    tp.brake_capacity_n * (1.0 + tp.brake_static_factor) * 0.5
 }
 
 /// Releasing a pivot must transfer a supported common-mode load without losing static grip.
@@ -3070,7 +3050,7 @@ fn pivot_release_hands_static_load_to_side_stops_from_exact_rest() {
                 for brake in [false, true] {
                     let mut st = TransmissionState {
                         reverse,
-                        mean_hold: true,
+                        steer: HELD,
                         ..fresh(&tp)
                     };
                     // Fixture: opposite belt motion at a resting mean, as a pivot's steer ramp ends.
@@ -3094,11 +3074,11 @@ fn pivot_release_hands_static_load_to_side_stops_from_exact_rest() {
                                 start, [0.0; 2],
                                 "replacement stops latch only from exact rest"
                             );
-                            assert!(!st.mean_hold);
+                            assert!(!st.steer.holds_mean());
                             assert_eq!(speeds, [0.0; 2]);
                             transferred = true;
                         } else {
-                            assert!(st.mean_hold);
+                            assert!(st.steer.holds_mean());
                         }
                     }
                     assert!(
@@ -3156,38 +3136,37 @@ fn no_fuel_or_external_work_cannot_raise_total_kinetic_energy() {
     }
 }
 
-/// Locked clutch and steering rows reproduce construction radii across both ladders. The HUD
-/// and Driver rely on one crank ratio per detent; the table is allowed only its declared rounding.
+/// Locked clutch and steering rows turn at the authored radius, which is the one a display reads,
+/// in every gear of both ladders: the HUD and the Driver rely on one crank ratio a detent, and the
+/// table is allowed only its declared rounding.
 #[test]
 fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
-    for (fp, tp) in class_drivetrains() {
-        if !tp.couplings.contains(&Coupling::Steering) {
-            continue;
-        }
-        for reverse in [false, true] {
-            for gear in 1..=if reverse {
-                tp.gears_rev.len()
-            } else {
-                tp.gears_fwd.len()
-            } as u8
-            {
-                for (steer, index) in [
-                    (1.0, 0),
-                    (
-                        (super::super::drive::drive_feel().wide_on.0
-                            + super::super::drive::drive_feel().tight_on.0)
-                            * 0.5,
-                        1,
-                    ),
+    let feel = super::super::drive::drive_feel();
+    let wide_steer = (feel.wide_on.0 + feel.tight_on.0) * 0.5;
+    for (fp, drivetrain) in [
+        (lab_fp(), lab_drivetrain()),
+        (grade_fixture_fp(), tiger_drivetrain()),
+    ] {
+        let tp = drivetrain.admit().unwrap();
+        let ratios = gear_of(&tp).crank_ratio;
+        let SteeringSpec::Geared {
+            radii,
+            reverse_radii,
+            radius_rounding_share,
+            ..
+        } = &drivetrain.spec.steering
+        else {
+            panic!("the fixture steers by gears")
+        };
+        for (reverse, rows) in [(false, &radii.0), (true, &reverse_radii.0)] {
+            for (gear, &(tight, wide)) in (1..).zip(rows) {
+                for (steer, detent, c, authored) in [
+                    (1.0, Detent::Tight, ratios.0, tight),
+                    (wide_steer, Detent::Wide, ratios.1, wide),
                 ] {
                     let dir = if reverse { -1.0 } else { 1.0 };
                     let omega = tp.engine.governed_rpm * RPM_TO_RAD;
                     let mean = dir * omega / (tp.ratio(reverse, gear) / tp.sprocket_radius);
-                    let c = if index == 0 {
-                        tp.steer_crank_ratio.0
-                    } else {
-                        tp.steer_crank_ratio.1
-                    };
                     let mut st = TransmissionState {
                         gear,
                         reverse,
@@ -3199,14 +3178,17 @@ fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
                     let inp = input(dir, steer, [mean + c * omega, mean - c * omega], [0.0; 2]);
                     let rep = step(&fp, &tp, &mut st, &inp);
                     assert!(rep.locked, "unloaded synchronous clutch must hold");
+                    assert_eq!(
+                        tp.turn(&st),
+                        Turn::Radius {
+                            detent,
+                            metres: authored
+                        }
+                    );
                     let [left, right] = rep.next_speeds;
-                    let radius_over_half_tread = ((left + right) / (left - right)).abs();
-                    let radius = radius_over_half_tread * tp.half_tread_m;
-                    let pair = tp.steering_radii(reverse, gear);
-                    let authored = if index == 0 { pair.0 } else { pair.1 };
+                    let radius = ((left + right) / (left - right)).abs() * tp.half_tread_m;
                     // Resolution: subtraction of near-equal f32 belt speeds at wide radii.
-                    let allowance =
-                        authored * (tp.steering_radius_rounding_share + 64.0 * f32::EPSILON);
+                    let allowance = authored * (radius_rounding_share.0 + 64.0 * f32::EPSILON);
                     assert!(
                         (radius - authored).abs() <= allowance,
                         "radius {radius} vs table {authored}"
@@ -3217,98 +3199,160 @@ fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
     }
 }
 
-/// Fixture: two side clutches, each with its belt's brake, without a steering tie. Future
-/// constructions rely on the production assembler, rather than a special analytic drivetrain.
+/// A lever turns a driven tank toward its own side, and more of it turns the tank more: the part-open
+/// clutch passes the inner belt no more than its share, a free one passes none, and the brake then
+/// slows that belt. Players rely on the order; an inner clutch still driving, or a lever that works
+/// the outer belt, fails. Fixture: one tick from a locked cruise in first gear, each belt against
+/// three quarters of what a closed side clutch passes.
 #[test]
-fn clutch_and_brake_construction_drives_turns_and_stops_through_step() {
+fn more_lever_turns_a_driven_tank_more() {
     let (fp, tp) = side_clutch_drivetrain();
-    let mut st = fresh(&tp);
-    let mut speeds = [0.0; 2];
-    for _ in 0..crate::sim_tick::seconds(2) {
-        let mut inp = input(1.0, 0.0, speeds, [0.0; 2]);
-        inp.sensed = Some(Sensed::steady(0.0, 0.0, 0.0));
-        speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
-    }
-    assert!(speeds[0] > 0.0 && speeds[1] > 0.0);
-    for _ in 0..crate::sim_tick::seconds(1) {
-        let mut inp = input(1.0, 1.0, speeds, [0.0; 2]);
-        inp.sensed = Some(Sensed::steady(0.0, 0.0, 0.0));
-        speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
-    }
-    assert!(
-        speeds[0] > speeds[1] && speeds[1] == 0.0,
-        "inner clutch releases and its brake holds"
-    );
-    for _ in 0..crate::sim_tick::seconds(2) {
-        let mut inp = input(0.0, 0.0, speeds, [0.0; 2]);
-        inp.intent = DriveIntent::Brake;
-        speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
-    }
-    assert_eq!(speeds, [0.0; 2]);
-}
-
-/// The asset loader must refuse a radius table that contradicts its single crank ratio.
-/// Designers rely on a named field and repair, rather than a per-gear steering exception.
-#[test]
-fn inconsistent_steering_radii_are_refused_at_load() {
-    for reverse in [false, true] {
-        for wide in [false, true] {
-            let mut a = lab_authoring();
-            let mut radii = if reverse {
-                a.reverse_steer_radii_m
-            } else {
-                a.steer_radii_m
-            }
-            .to_vec();
-            // Fixture: an error well beyond the declared rounding, without changing the anchor.
-            let index = radii.len() - 1;
-            if wide {
-                radii[index].1 *= 2.0;
-            } else {
-                radii[index].0 *= 2.0;
-            }
-            if reverse {
-                a.reverse_steer_radii_m = &radii;
-            } else {
-                a.steer_radii_m = &radii;
-            }
-            let error = TransmissionParams::from_authoring(&a)
-                .unwrap_err()
-                .to_string();
+    let DrivePath::Sided { capacity_n, .. } = tp.steer_order(0.0, &tp.steering.untouched()).path
+    else {
+        panic!("the fixture steers by side clutches")
+    };
+    let omega = tp.peak_torque_rpm * RPM_TO_RAD;
+    let cruise = omega * tp.sprocket_radius / tp.gears_fwd[0];
+    let turn = |steer: f32| {
+        let mut st = TransmissionState {
+            omega_e: omega,
+            launch: LaunchState::Locked,
+            clutch: ClutchState::In,
+            ..fresh(&tp)
+        };
+        let inp = input(1.0, steer, [cruise; 2], [0.75 * capacity_n; 2]);
+        let report = step(&fp, &tp, &mut st, &inp);
+        (report, tp.turn(&st))
+    };
+    let (straight, readout) = turn(0.0);
+    assert_eq!(readout, Turn::Straight);
+    let [left, right] = straight.next_speeds;
+    // Resolution: f32 publication of two equal belts' solved speeds.
+    assert!((left - right).abs() <= 4.0 * f32::EPSILON * cruise);
+    for pulled in crate::track::side::Side::ALL {
+        let (inner, outer) = (pulled.index(), 1 - pulled.index());
+        let mut last = 0.0;
+        // Fixture: a quarter, half (the clutch just free), three quarters and the whole of the lever.
+        for travel in [0.25, 0.5, 0.75, 1.0] {
+            let (report, readout) = turn(pulled.sign() * travel);
+            let Turn::Lever {
+                side,
+                clutch,
+                brake,
+            } = readout
+            else {
+                panic!("a pulled lever turns")
+            };
+            assert_eq!(side, pulled);
+            let faster = report.next_speeds[outer] - report.next_speeds[inner];
+            assert!(faster > last, "{travel} of the lever turns by {faster} m/s");
+            last = faster;
+            // Resolution: f32 publication of the solved force.
+            let slack = 8.0 * f32::EPSILON * capacity_n;
+            let bound = clutch * capacity_n - brake * tp.brake_capacity_n;
             assert!(
-                error.contains("radii[")
-                    && error.contains("radius_rounding_share")
-                    && error.contains("author radii"),
-                "{error}"
+                (report.forces[inner] - bound).abs() <= slack,
+                "at {travel} of the lever the slipping inner belt gets its clutch's share less its \
+                 brake's, {bound} N: {:?}",
+                report.forces
             );
         }
     }
 }
 
-/// A layout must describe distinct paths and be able to finish its own passive handover.
-/// Asset authors get a refusal before play; no missing connection gets a code default.
+/// A full lever stops the inner belt of a slow tank and holds it while the engine drives the outer
+/// one round it; a service stop then rests both. Players rely on the tightest turn being about a
+/// standing track. A clutch that still drives the inner belt, or a brake it overcomes, never stops
+/// it.
 #[test]
-fn invalid_coupling_construction_is_refused_before_play() {
-    let invalid: &[&[Coupling]] = &[
-        &[],
-        &[Coupling::Clutch(Output::Left)],
-        &[
-            Coupling::Clutch(Output::Mean),
-            Coupling::Clutch(Output::Mean),
-        ],
-        &[
-            Coupling::Clutch(Output::Left),
-            Coupling::Clutch(Output::Right),
-            Coupling::Stop(Output::Mean),
-        ],
-    ];
-    for couplings in invalid {
-        let mut a = lab_authoring();
-        a.couplings = couplings;
-        let error = TransmissionParams::from_authoring(&a)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("transmission.couplings"), "{error}");
+fn a_full_lever_at_low_speed_turns_about_the_inner_belt() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let mut st = fresh(&tp);
+    let mut speeds = [0.0; 2];
+    let mut drive = |seconds, throttle, steer, intent| {
+        for _ in 0..crate::sim_tick::seconds(seconds) {
+            let mut inp = felt_free_at_rest(input(throttle, steer, speeds, [0.0; 2]));
+            inp.intent = intent;
+            speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
+        }
+        (speeds, st.park)
+    };
+    let axes = |throttle, steer| DriveIntent::Axes(DriveAxes { throttle, steer });
+    let ([left, right], _) = drive(2, 1.0, 0.0, axes(1.0, 0.0));
+    assert!(left > 0.0 && right > 0.0, "straight: {left}, {right} m/s");
+    let ([left, right], _) = drive(1, 1.0, 1.0, axes(1.0, 1.0));
+    assert!(left > 0.0 && right == 0.0, "turning: {left}, {right} m/s");
+    assert_eq!(drive(3, 0.0, 0.0, DriveIntent::Brake), ([0.0; 2], true));
+}
+
+/// Side clutches give the engine nothing to turn the tank with at rest: without throttle a pulled
+/// lever moves nothing and the park lever keeps its hold on a grade. A steering request that
+/// releases park rolls the tank; one that asks the engine for speed creeps it.
+#[test]
+fn a_lever_at_rest_without_throttle_moves_nothing() {
+    let (fp, tp) = side_clutch_drivetrain();
+    for steer in [-1.0, -0.5, 0.25, 1.0] {
+        // Fixture: grades within the side brakes' static hold.
+        for load in [0.0, 0.5 * tp.brake_capacity_n, -0.5 * tp.brake_capacity_n] {
+            let mut st = TransmissionState {
+                park: true,
+                ..fresh(&tp)
+            };
+            for _ in 0..crate::sim_tick::seconds(1) {
+                let report = step(&fp, &tp, &mut st, &input(0.0, steer, [0.0; 2], [load; 2]));
+                assert_eq!(
+                    report.next_speeds, [0.0; 2],
+                    "lever {steer} against {load} N"
+                );
+                assert!(st.park && !report.driving);
+            }
+        }
+    }
+}
+
+/// The main clutch sits above both side clutches: with both slipping the crank passes the main
+/// clutch's rating and no more, and with one free, what the other side's clutch passes. The engine
+/// relies on the first in every launch; bounding each side alone would pass their sum. Fixture: a
+/// crank at governed speed over belts at rest, so every closed clutch slips through the interval.
+#[test]
+fn the_main_clutch_bounds_the_sum_of_both_side_clutches() {
+    let (fp, tp) = side_clutch_drivetrain();
+    let construction = construction(&fp);
+    let omega = tp.engine.governed_rpm * RPM_TO_RAD;
+    let h = crate::sim_tick::SIM_STEP.solver_dt();
+    let passed = |steer: f32| {
+        let mut st = TransmissionState {
+            omega_e: omega,
+            launch: LaunchState::Locked,
+            clutch: ClutchState::Slip,
+            ..fresh(&tp)
+        };
+        let inp = input(1.0, steer, [0.0; 2], [0.0; 2]);
+        let controls = driver(&construction, &tp, &mut st, &inp);
+        let DrivePath::Sided { capacity_n, .. } = controls.order.path else {
+            panic!("the fixture steers by side clutches")
+        };
+        let [fuel, catch, drag] = engine_torques(&tp, inp.supply, omega, 1.0);
+        let (_, torque, _) = advance_rows(
+            &construction,
+            &tp,
+            &mut st,
+            &controls,
+            free_crank_impulse(&tp, omega, fuel + catch, drag, h),
+            &mut WarmStart::default(),
+            h,
+        );
+        (torque, capacity_n * tp.sprocket_radius / tp.gears_fwd[0])
+    };
+    for (steer, main_rules) in [(0.0, true), (1.0, false), (-1.0, false)] {
+        let (torque, side) = passed(steer);
+        assert!(side < tp.clutch_capacity && tp.clutch_capacity < 2.0 * side);
+        let rating = if main_rules { tp.clutch_capacity } else { side };
+        // Resolution: f64 solve, f32 publication.
+        assert!(
+            (torque - rating).abs() <= 8.0 * f32::EPSILON * rating,
+            "lever {steer}: the crank passes {torque} N m against {rating}"
+        );
     }
 }
 
@@ -3333,7 +3377,7 @@ fn parked_static_load_survives_pivot_and_service_handover() {
                 if !pivot {
                     assert_eq!(report.next_speeds, [0.0; 2]);
                 }
-                assert_eq!(state.mean_hold, pivot);
+                assert_eq!(state.steer.holds_mean(), pivot);
             }
         }
     }
@@ -3456,7 +3500,7 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
                 // Loss of staff and stored-crank discharge are covered by the shipped sleep proof.
                 let mut st = TransmissionState {
                     launch,
-                    mean_hold: true,
+                    steer: HELD,
                     omega_e: 0.0, // Fixture: stored crank energy is absent from this passive-support proof.
                     ..fresh(&tp)
                 };
@@ -3499,13 +3543,13 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
                         }
                     }
                     let start = speeds;
-                    let before_hold = st.mean_hold;
+                    let before_hold = st.steer.holds_mean();
                     let report = step(&fp, &tp, &mut st, &inp);
                     speeds = report.next_speeds;
                     let delta = ((start[0] - start[1]) - (speeds[0] - speeds[1])) * 0.5;
                     largest_coupled_load = largest_coupled_load
                         .max(((inp.reaction_slopes[1] - inp.reaction_slopes[0]) * delta).abs());
-                    if before_hold && !st.mean_hold {
+                    if before_hold && !st.steer.holds_mean() {
                         assert_eq!(
                             start, [0.0; 2],
                             "passive replacement must start at exact rest"
@@ -3526,7 +3570,7 @@ fn supported_driver_handover_keeps_support_through_an_unequal_ground_steer_ramp(
                         parked = true;
                         break; // An opposing request may drive after its paid reversal, outside this handover.
                     }
-                    if path == 4 && st.mean_hold {
+                    if path == 4 && st.steer.holds_mean() {
                         assert!(
                             !report.pulling && !report.driving,
                             "propulsion waits for its passive handover instead of fighting the held stop"
@@ -3570,12 +3614,16 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
         ] {
             for staffed in [false, true] {
                 for latched in [false, true] {
-                    if latched && !tp.has_mean_hold() {
-                        continue;
+                    let mut steer = tp.steering.untouched();
+                    if latched {
+                        tp.steering.latch_mean(&mut steer);
+                        if !steer.holds_mean() {
+                            continue;
+                        }
                     }
                     let mut st = TransmissionState {
                         launch,
-                        mean_hold: latched,
+                        steer,
                         omega_e: tp.engine.governed_rpm * RPM_TO_RAD,
                         ..fresh(&tp)
                     };
@@ -3686,13 +3734,17 @@ fn affine_ground_energy_account_covers_launch_staff_and_latched_states() {
 fn unused_steering_rating_cannot_reduce_a_powered_launch() {
     let (fp, base) = (lab_fp(), lab_tp());
     let omega = base.launch_omega(1.0);
-    let d = base.steer_crank_ratio.0 * omega;
+    let d = gear_of(&base).crank_ratio.0 * omega;
     let mean = 0.5 * omega * base.sprocket_radius / base.gears_fwd[0];
     let mut outcomes = Vec::new();
     for share in [2.0, 4.0] {
         // Fixture: two ratings above the solved steering demand.
         let mut tp = base.clone();
-        tp.steer_capacity_n *= share;
+        let Steering::Geared(gear) = &mut tp.steering else {
+            panic!("the lab steers by gears")
+        };
+        gear.capacity_n *= share;
+        let rating = 2.0 * gear.capacity_n;
         let mut st = TransmissionState {
             omega_e: omega,
             launch: LaunchState::TakingUp,
@@ -3712,43 +3764,13 @@ fn unused_steering_rating_cannot_reduce_a_powered_launch() {
             &mut WarmStart::default(),
             h,
         );
-        assert!(
-            steering.abs() < 2.0 * tp.steer_capacity_n,
-            "the member rating must be unused"
-        );
+        assert!(steering.abs() < rating, "the member rating must be unused");
         assert!(report.driving, "the witness must deliver clutch propulsion");
         outcomes.push(report.forces.iter().sum::<f32>());
     }
     // Resolution: f64 elimination followed by f32 publication, scaled by delivered force.
     assert!((outcomes[0] - outcomes[1]).abs() <= 8.0 * f32::EPSILON * outcomes[0].abs());
     assert!(outcomes[0] > 0.0, "the witness must deliver propulsion");
-}
-
-/// The mean stop consumes an admitted, finite positive capacity; other constructions consume
-/// none. Sheet admission owns the StandIn label and rated-grade derivation.
-#[test]
-fn a_mean_stop_requires_admitted_positive_capacity_and_no_other_construction_consumes_it() {
-    let mut a = tiger_authoring();
-    a.mean_hold_capacity_n = None;
-    assert!(
-        TransmissionParams::from_authoring(&a)
-            .unwrap_err()
-            .to_string()
-            .contains("mean_hold_capacity_n")
-    );
-    for rating in [0.0, -1.0, f32::INFINITY, f32::NAN] {
-        // Fixture malformed asset inputs.
-        a.mean_hold_capacity_n = Some(rating);
-        assert!(TransmissionParams::from_authoring(&a).is_err());
-    }
-    let mut a = lab_authoring();
-    a.mean_hold_capacity_n = Some(192_000.0); // Fixture rating without a device is invalid.
-    assert!(
-        TransmissionParams::from_authoring(&a)
-            .unwrap_err()
-            .to_string()
-            .contains("mean_hold_capacity_n")
-    );
 }
 
 /// A breached passive hold cannot trap the driver under a load it cannot arrest. Forward,
@@ -3761,16 +3783,12 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
             for path in 0..4 {
                 let mut st = TransmissionState {
                     reverse,
-                    mean_hold: true,
+                    steer: HELD,
                     launch: LaunchState::Locked,
                     ..fresh(&tp)
                 };
-                let mut inp = input(
-                    0.0,
-                    0.0,
-                    [-dir; 2],
-                    [2.0 * tp.mean_hold_capacity_n.unwrap(); 2],
-                ); // Fixture: load exceeds the dynamic rating.
+                // Fixture: load exceeds the dynamic rating.
+                let mut inp = input(0.0, 0.0, [-dir; 2], [4.0 * tp.brake_capacity_n; 2]);
                 match path {
                     0 | 3 => {
                         inp.throttle = if path == 0 { dir } else { -dir };
@@ -3784,10 +3802,11 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
                     _ => unreachable!(),
                 }
                 let orders = driver(&construction(&fp), &tp, &mut st, &inp);
+                let held = orders.order.mean_stop_n().is_some();
                 match path {
-                    0 => assert!(orders.propulsive > 0.0 && !orders.mean_hold),
+                    0 => assert!(orders.propulsive > 0.0 && !held),
                     1 | 3 => {
-                        assert!(st.brake_pedal > 0.0 && !orders.mean_hold);
+                        assert!(st.brake_pedal > 0.0 && !held);
                         assert_eq!(
                             passive_rows(
                                 &tp,
@@ -3812,24 +3831,22 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
 /// Admission must refuse that construction before an operator can reach the solver panic.
 #[test]
 fn construction_refuses_consistent_but_unresolved_steering_rows() {
-    let mut a = lab_authoring();
-    let radii: Vec<_> = a
-        .steer_radii_m
-        .iter()
-        .map(|(t, w)| (t * 100_000.0, w * 100_000.0))
-        .collect();
-    let reverse: Vec<_> = a
-        .reverse_steer_radii_m
-        .iter()
-        .map(|(t, w)| (t * 100_000.0, w * 100_000.0))
-        .collect();
-    a.steer_radii_m = &radii;
-    a.reverse_steer_radii_m = &reverse;
-    let error = TransmissionParams::from_authoring(&a)
-        .unwrap_err()
-        .to_string();
+    let mut a = lab_drivetrain();
+    let SteeringSpec::Geared {
+        radii,
+        reverse_radii,
+        ..
+    } = &mut a.spec.steering
+    else {
+        panic!("the lab steers by gears")
+    };
+    for (tight, wide) in radii.0.iter_mut().chain(&mut reverse_radii.0) {
+        *tight *= 100_000.0;
+        *wide *= 100_000.0;
+    }
+    let error = refusal(&a);
     assert!(
-        error.contains("conditioning") && error.contains("steering.radii"),
+        error.contains("conditioning") && error.contains("transmission.steering"),
         "{error}"
     );
 }
@@ -3841,10 +3858,13 @@ fn construction_refuses_consistent_but_unresolved_steering_rows() {
 fn free_belts_gain_force_times_tick_duration_over_inertia() {
     let mut fp = lab_fp();
     fp.inertia = 8192.0; // Fixture reflected mass, kg.
-    let mut tp = lab_tp();
-    tp.couplings.clear(); // Fixture: free belts, no clutch, steering or stop rows.
+    let tp = lab_tp();
     let force = [1024.0, 2048.0]; // Fixture constant applied forces, N.
-    let inp = input(0.0, 0.0, [4.0, 5.0], force.map(|f| -f));
+    let mut inp = input(0.0, 0.0, [4.0, 5.0], force.map(|f| -f));
+    // Fixture, the game's damage model: no operator works a brake and a knocked-out transmission
+    // passes nothing, so the belts are free.
+    inp.supply.control_authority = false;
+    inp.supply.transmission_condition = 0.0;
     let mut state = TransmissionState {
         park: false,
         launch: LaunchState::Locked,

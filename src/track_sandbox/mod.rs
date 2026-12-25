@@ -391,7 +391,7 @@ struct SideDynamics {
     engine: PerSide<f32>,
 }
 
-/// The joint transmission's state (gear, shift countdown, steering detent, direction) and the
+/// The joint transmission's state (gear, shift countdown, steering, direction) and the
 /// Driver's ledger — the sandbox analogue of the game's `TankTransmission` and `DriverSense`
 /// components. Reset with the rig.
 #[derive(Resource)]
@@ -409,7 +409,7 @@ impl TransState {
     }
 }
 
-/// Last tick's transmission report (gear/rpm/detent/power scale) — harness `tr` rows + the
+/// Last tick's transmission report (gear/rpm/power scale) — harness `tr` rows + the
 /// legend. `None` before the first tick.
 #[derive(Resource, Default)]
 struct TransTelemetry(Option<crate::track::transmission::TransmissionReport>);

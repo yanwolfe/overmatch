@@ -738,7 +738,13 @@ fn neutral_pivot_gate(app: &mut App, tank: Entity) {
         .world()
         .resource::<crate::track::rig_geom::RigGeom>()
         .plane_x;
-    let crank_ratio = gear.trans().steer_crank_ratio.0;
+    let trans = gear.trans();
+    // Full steer from rest, where the tank turns on the spot.
+    let full = trans.steer_order(
+        1.0,
+        &crate::track::transmission::TransmissionState::from_spec(trans).steer,
+    );
+    let crank_ratio = full.tie_ratio();
     let mut ceiling_sum = 0.0;
     let mut yaw_sum = 0.0f32;
     let mut samples = 0u32;
@@ -848,7 +854,8 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
             .get::<TankTransmission>(tank)
             .unwrap()
             .0
-            .mean_hold,
+            .steer
+            .holds_mean(),
         "the fixture must enter a constructed pivot hold"
     );
     let drivers: Vec<Entity> = app
@@ -865,7 +872,7 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
     for tick in 0..budget {
         drive_tick(&mut app, tank, 0.0, 0.0);
         let state = app.world().get::<TankTransmission>(tank).unwrap().0;
-        if !state.mean_hold && transition.is_none() {
+        if !state.steer.holds_mean() && transition.is_none() {
             assert!(
                 state.park,
                 "the mean hold must hand support to both side discs"
@@ -881,7 +888,7 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
     }
     let state = app.world().get::<TankTransmission>(tank).unwrap().0;
     assert!(
-        state.park && !state.mean_hold,
+        state.park && !state.steer.holds_mean(),
         "passive support must complete its exact-rest transfer"
     );
     assert!(
@@ -1297,11 +1304,11 @@ fn contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistanc
     let spec = crate::track::rig_geom::tiger_spec();
     let tr = &spec.track.powertrain.transmission;
     let weight = spec.mass * crate::track::derive::G;
-    let brake_limit =
-        (2.0 * tr.brake_capacity_n(spec.mass).unwrap() * tr.brake_static_factor.value / weight)
-            .min(1.0)
-            .asin();
-    let moving_brake_limit = (2.0 * tr.brake_capacity_n(spec.mass).unwrap() / weight)
+    let brake_limit = (2.0 * tr.brakes.capacity_n(spec.mass).unwrap() * tr.brakes.static_factor.0
+        / weight)
+        .min(1.0)
+        .asin();
+    let moving_brake_limit = (2.0 * tr.brakes.capacity_n(spec.mass).unwrap() / weight)
         .min(1.0)
         .asin();
     let pressure = {

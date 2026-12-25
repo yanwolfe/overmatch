@@ -516,6 +516,7 @@ pub(crate) fn canonical_tank_state_digest(state: &TankState) -> CanonicalTankSta
 mod tests {
     use super::*;
     use crate::tank::WeaponState;
+    use crate::track::transmission::{Detent, SteerState};
 
     /// The streaming hasher is FNV-1a 64 over little-endian bytes, so an offline tool re-derives
     /// every trace hash: the published vector for `"a"` (0xaf63dc4c8601ec8c) and a u32 fed as its
@@ -578,14 +579,16 @@ mod tests {
         TankTransmission(crate::track::transmission::TransmissionState {
             gear: 5,
             shift_ticks: 3,
-            steer_step: 2,
+            steer: SteerState::Geared {
+                detent: Some(Detent::Tight),
+                neutral_hold: true,
+            },
             reverse: true,
             park: true,
             brake_pedal: 0.5,
             omega_e: 250.0,
             clutch: crate::track::transmission::ClutchState::Out,
             reversal_hold_ticks: 11,
-            mean_hold: true,
             launch: crate::track::transmission::LaunchState::Locked,
         })
     }
@@ -958,10 +961,13 @@ mod tests {
         let grip = TrackGrip::default();
         let base = sample_transmission();
         let base_hash = hash_sample((p, q, lv, av), &drive, &grip, &base, &sim).trn;
-        let mut variants = [base; 11];
+        let mut variants = [base; 12];
         variants[0].0.gear = variants[0].0.gear.wrapping_add(1);
         variants[1].0.shift_ticks = variants[1].0.shift_ticks.wrapping_add(1);
-        variants[2].0.steer_step = variants[2].0.steer_step.wrapping_add(1);
+        variants[2].0.steer = SteerState::Geared {
+            detent: Some(Detent::Wide),
+            neutral_hold: true,
+        };
         variants[3].0.reverse = !variants[3].0.reverse;
         variants[4].0.park = !variants[4].0.park;
         variants[5].0.brake_pedal = f32::from_bits(variants[5].0.brake_pedal.to_bits() ^ 1);
@@ -969,8 +975,12 @@ mod tests {
         variants[7].0.clutch = crate::track::transmission::ClutchState::Slip;
         variants[8].0.reversal_hold_ticks = variants[8].0.reversal_hold_ticks.wrapping_add(1);
 
-        variants[9].0.mean_hold = !variants[9].0.mean_hold;
-        variants[10].0.launch = crate::track::transmission::LaunchState::TakingUp;
+        variants[9].0.steer = SteerState::Geared {
+            detent: Some(Detent::Tight),
+            neutral_hold: false,
+        };
+        variants[10].0.steer = SteerState::ClutchBrake { lever: 0.5 };
+        variants[11].0.launch = crate::track::transmission::LaunchState::TakingUp;
 
         for (index, variant) in variants.iter().enumerate() {
             let hash = hash_sample((p, q, lv, av), &drive, &grip, variant, &sim).trn;

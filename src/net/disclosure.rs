@@ -188,8 +188,7 @@ mod tests {
         server.connect_client(&mut other);
         let owner_link = **owner.world().resource::<TestClientEntity>();
 
-        let transmission =
-            TankTransmission(crate::track::transmission::TransmissionState::stopped());
+        let transmission = TankTransmission::from_spec(&crate::track::drive_fixture::lab_tp());
         let signal = DriveSignal {
             throttle: 0.5,
             steer: -0.25,

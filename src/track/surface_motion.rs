@@ -259,10 +259,10 @@ pub(crate) fn free_fixture(speeds: [f32; 2], inertia: f32) -> Coordinates {
     let mut tp = lab_tp();
     tp.brake_capacity_n = 0.0;
     tp.clutch_capacity = 0.0;
-    tp.steer_capacity_n = 0.0;
     let state = transmission::TransmissionState {
         park: false,
-        ..transmission::TransmissionState::stopped()
+        omega_e: 0.0,
+        ..transmission::TransmissionState::from_spec(&tp)
     };
     let mut tick = unpowered_contact_tick(&fp, &tp, state, speeds, 0.0);
     tick.prepare_contact(&fp, &tp, 1.0, false)
@@ -286,7 +286,8 @@ mod tests {
             for sign in [-1.0, 1.0] {
                 let state = transmission::TransmissionState {
                     park: true,
-                    ..transmission::TransmissionState::stopped()
+                    omega_e: 0.0,
+                    ..transmission::TransmissionState::from_spec(&tp)
                 };
                 let mut tick = unpowered_contact_tick(&fp, &tp, state, [0.0; 2], 0.0);
                 let mut coordinates = tick.prepare_contact(&fp, &tp, h, false);
@@ -335,7 +336,6 @@ mod tests {
                             transmission: TransmissionState {
                                 omega_e: 100.0,
                                 park,
-                                mean_hold: false,
                                 ..TransmissionState::from_spec(&tp)
                             },
                             speeds,

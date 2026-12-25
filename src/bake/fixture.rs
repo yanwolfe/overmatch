@@ -229,17 +229,16 @@ TankSpec(
         idler: (spin_inertia_kgm2: ((left: 1.0, right: 1.0), Fixture(\"fixture idlers\")), radius: (left: 0.4, right: 0.4), nodes: (left: \"Idler_L\", right: \"Idler_R\")),
         powertrain: (
             transmission: (
-                couplings: [Clutch(Mean), Steering, Stop(Left), Stop(Right)],
                 engine: (
-                    idle_rpm: 600.0,
-                    governed_rpm: 2000.0,
+                    idle_rpm: (600.0, Fixture(\"fixture idle\")),
+                    governed_rpm: (2000.0, Fixture(\"fixture governor\")),
                     crank_limit_rpm: (2400.0, Fixture(\"fixture crank limit\")),
-                    rated_rpm: 2400.0,
-                    cylinders: 1,
-                    torque_curve: [(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)],
-                    drag_fraction: 0.25,
-                    inertia_kgm2: 4.0,
-                    clutch_capacity_nm: 1600.0,
+                    rated_rpm: (2400.0, Fixture(\"fixture gear-speed anchor\")),
+                    cylinders: (1, Fixture(\"fixture cylinders\")),
+                    torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture(\"fixture curve\")),
+                    drag_fraction: (0.25, Fixture(\"fixture motoring drag\")),
+                    inertia_kgm2: (4.0, Fixture(\"fixture crank\")),
+                    clutch_capacity_nm: (1600.0, Fixture(\"fixture main clutch\")),
                 ),
                 gearbox: (
                     forward_speeds_kmh: [5.0, 8.0],
@@ -250,14 +249,17 @@ TankSpec(
                     shift_secs: (0.3, Fixture(\"fixture shift interruption\")),
 
                 ),
-                steering: (
-                    radii: [(4.0, 12.0), (6.4, 19.2)],
-                    reverse_radii: [(4.0, 12.0)],
-                    capacity: 1.0,
+                steering: Geared(
+                    radii: ([(4.0, 12.0), (6.4, 19.2)], Fixture(\"fixture radii\")),
+                    reverse_radii: ([(4.0, 12.0)], Fixture(\"fixture radii\")),
+                    capacity: (1.0, Fixture(\"fixture steering gear\")),
                     radius_rounding_share: (0.01, Fixture(\"relative radius-table rounding bound: one percent\")),
+                    neutral_hold: None,
                 ),
-                rated_slope_deg: (30.0, Fixture(\"rated climbing slope\")),
-                brake_static_factor: (1.5, Fixture(\"missing static to dynamic brake ratio; settled by measured breakaway and sliding torque\")),
+                brakes: (
+                    rating: RatedSlope((30.0, Fixture(\"rated climbing slope\"))),
+                    static_factor: (1.5, Fixture(\"fixture breakaway over sliding torque\")),
+                ),
             ),
         ),
         suspension: (

@@ -99,7 +99,7 @@ pub struct DriveSignal {
     pub steer: f32,
 }
 
-/// The joint transmission's path-dependent state (gear/window/detent/direction/crank plus the
+/// The joint transmission's path-dependent state (gear/window/steering/direction/crank plus the
 /// clutch regime, park lever, brake pedal and reversal pause). Server-authoritative, advanced only
 /// where the body is dynamic through [`collect_surface_speeds`], and
 /// replicated as one atomic snapshot to the tank's OWNER only; every other listener reads the
@@ -438,64 +438,8 @@ impl TrackGear {
         out.f32("transmission.sprocket_radius", tp.sprocket_radius);
         out.u32("transmission.launch_gears", u32::from(tp.launch_gears));
         out.u32("transmission.max_step", u32::from(tp.max_step));
-        for (index, (tight, wide)) in tp.steer_kappa.iter().copied().enumerate() {
-            out.f32(&format!("transmission.steer_kappa[{index}].tight"), tight);
-            out.f32(&format!("transmission.steer_kappa[{index}].wide"), wide);
-        }
-        for (index, (tight, wide)) in tp.steer_radii_m.iter().copied().enumerate() {
-            out.f32(&format!("transmission.steer_radii[{index}].tight"), tight);
-            out.f32(&format!("transmission.steer_radii[{index}].wide"), wide);
-        }
-        for (index, (tight, wide)) in tp.reverse_steer_kappa.iter().copied().enumerate() {
-            out.f32(
-                &format!("transmission.reverse_steer_kappa[{index}].tight"),
-                tight,
-            );
-            out.f32(
-                &format!("transmission.reverse_steer_kappa[{index}].wide"),
-                wide,
-            );
-        }
-        for (index, (tight, wide)) in tp.reverse_steer_radii_m.iter().copied().enumerate() {
-            out.f32(
-                &format!("transmission.reverse_steer_radii[{index}].tight"),
-                tight,
-            );
-            out.f32(
-                &format!("transmission.reverse_steer_radii[{index}].wide"),
-                wide,
-            );
-        }
-        out.f32("transmission.steer_capacity_n", tp.steer_capacity_n);
-        out.f32(
-            "transmission.tight_speed_at_governor",
-            tp.steering_speed_at_governor(),
-        );
-        out.f32(
-            "transmission.steer_crank_ratio.tight",
-            tp.steer_crank_ratio.0,
-        );
-        out.f32(
-            "transmission.steer_crank_ratio.wide",
-            tp.steer_crank_ratio.1,
-        );
-        for (i, coupling) in tp.couplings.iter().enumerate() {
-            use super::transmission::{Coupling, Output};
-            let tag = match coupling {
-                Coupling::Clutch(Output::Mean) => 0,
-                Coupling::Clutch(Output::Left) => 1,
-                Coupling::Clutch(Output::Right) => 2,
-                Coupling::Steering => 3,
-                Coupling::Stop(Output::Left) => 4,
-                Coupling::Stop(Output::Right) => 5,
-                Coupling::Stop(Output::Mean) => 6,
-            };
-            out.u32(&format!("transmission.couplings[{i}]"), tag);
-        }
+        tp.steering_startup(out);
         out.f32("transmission.brake_capacity_n", tp.brake_capacity_n);
-        if let Some(rating) = tp.mean_hold_capacity_n {
-            out.f32("transmission.mean_hold_capacity_n", rating);
-        }
         out.f32("transmission.brake_static_factor", tp.brake_static_factor);
         out.f32("transmission.drag_fraction", tp.drag_fraction);
         out.f32("transmission.engine_inertia", tp.engine_inertia);
@@ -3857,7 +3801,7 @@ mod tests {
             let mut spec = super::super::drive_fixture::compact_spec();
             if case == "engine" {
                 // Fixture: a flat net curve makes available pull independent of crank RPM.
-                let curve = &mut spec.track.powertrain.transmission.engine.torque_curve;
+                let curve = &mut spec.track.powertrain.transmission.engine.torque_curve.0;
                 let torque = curve[0].1;
                 for point in curve {
                     point.1 = torque;

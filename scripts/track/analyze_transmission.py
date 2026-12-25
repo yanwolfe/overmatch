@@ -12,7 +12,7 @@ gates as numbers:
                                    command) asserts the radius is strictly smaller.
   pivot FILE [--max-yaw R]         steady pivot yaw rate (finite; statelier than the
                                    governor snap when --max-yaw is given).
-  fixed FILE --radii t1,w1;t2,w2…  fixed-radius run: dominant gear + detent, the BELT
+  fixed FILE                       fixed-radius run: dominant gear + radius, the BELT
                                    ratio d/m vs the commanded κ (the constraint's own
                                    contract), and the hull radius vs the commanded one
                                    (reported with the slip gap — the element grip law's
@@ -128,24 +128,31 @@ def cmd_pivot(path, max_yaw=None):
     return ok
 
 
-def cmd_fixed(path, radii):
+def cmd_fixed(path):
     meta, ks, trs = load(path)
     win = on_course_window(meta, ks, settle_s=6.0)
     win = [k for k in win if k["k"] in trs]
     from collections import Counter
 
-    gear = Counter(trs[k["k"]]["gear"] for k in win).most_common(1)[0][0]
-    step = Counter(trs[k["k"]]["step"] for k in win).most_common(1)[0][0]
-    win = [k for k in win if trs[k["k"]]["gear"] == gear]
+    def held(k):
+        """The tick's gear and the fixed radius its steering holds, if it holds one."""
+        tr = trs[k["k"]]
+        return (tr["gear"], tr["turn"]["Radius"]["metres"]) if "Radius" in tr["turn"] else None
+
+    turns = Counter(held(k) for k in win if held(k))
+    if not turns:
+        print("GATE fixed: FAIL (no tick in the window holds a fixed radius)")
+        return False
+    gear, r_cmd = turns.most_common(1)[0][0]
+    win = [k for k in win if held(k) == (gear, r_cmd)]
     half_tread = meta["half_tread"]
-    r_cmd = radii[gear - 1][0] if step == 2 else radii[gear - 1][1]
     kappa_cmd = half_tread / r_cmd
     m = st.mean((k["belt"][0] + k["belt"][1]) / 2 for k in win)
     d = st.mean((k["belt"][0] - k["belt"][1]) / 2 for k in win)
     v = st.mean(planar_speed(k) for k in win)
     w = st.mean(abs(k["yawrate"]) for k in win)
     r_hull = v / w
-    print(f"dominant gear {gear} step {step} (2=tight,1=wide) n={len(win)}")
+    print(f"dominant gear {gear} radius {r_cmd:.1f} m n={len(win)}")
     print(
         f"belt ratio d/m = {d / m:.4f} vs commanded kappa = {kappa_cmd:.4f} "
         f"({100 * (d / m - kappa_cmd) / kappa_cmd:+.1f}%)"
@@ -195,9 +202,7 @@ def main():
         my = float(rest[rest.index("--max-yaw") + 1]) if "--max-yaw" in rest else None
         ok = cmd_pivot(path, my)
     elif cmd == "fixed":
-        raw = rest[rest.index("--radii") + 1]
-        radii = [tuple(float(x) for x in pair.split(",")) for pair in raw.split(";")]
-        ok = cmd_fixed(path, radii)
+        ok = cmd_fixed(path)
     elif cmd == "hold":
         ok = cmd_hold(path)
     else:

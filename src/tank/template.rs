@@ -1080,9 +1080,9 @@ fn engine_sound(spec: &TankSpec) -> Option<EngineSound> {
     Some(EngineSound {
         clip: sound.clip.clone(),
         clip_pop_hz: sound.clip_pop_hz,
-        cylinders: engine.cylinders,
-        idle_rpm: engine.idle_rpm,
-        governed_rpm: engine.governed_rpm,
+        cylinders: engine.cylinders.0,
+        idle_rpm: engine.idle_rpm.0,
+        governed_rpm: engine.governed_rpm.0,
     })
 }
 

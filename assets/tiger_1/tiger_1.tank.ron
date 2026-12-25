@@ -63,54 +63,37 @@ TankSpec(
         // The crank/flywheel inertia remains engine-side in the transmission below.
         powertrain: (
             // Drivetrain anchors: .agents/docs/design/track-model/tiger-transmission-data.md.
-            // The full TransmissionState replicates atomically.
-            // Architecture: "wheel controlled hydraulic operated regenerative" [ANCHOR] — the
-            // L600 fixed-radius box: a mean clutch and a differential steering member.
+            // Architecture: "wheel controlled hydraulic operated regenerative" [ANCHOR]: the
+            // L600 fixed-radius box, whose steering gear turns the belts' difference while the main
+            // clutch drives their mean.
             transmission: (
-                // Parking clamps both Argus side discs: Tigerfibel D 656/27 p. 41;
-                // Spielberger pp. 51-55. The neutral-turn gearbox brake acts on the mean.
-                couplings: [Clutch(Mean), Steering, Stop(Left), Stop(Right), Stop(Mean)],
-                mean_hold: Some(StandIn("gearbox-brake torque and reduction to mean belt force are missing; mean hold carries the service brakes' rated slope until a sourced torque and reduction replace this rule (OLVAR manual D 656/21+ Pt 2 or measurement)")),
+                // HL230 P45.
                 engine: (
-                    // HL230 P45. idle INFERRED (~600, typical for the engine class);
-                    // governed 2500 = the fleet condition from Nov 1943 [ANCHOR]; per-gear
-                    // speed anchors are quoted @ 3000 [ANCHOR].
-                    idle_rpm: 600.0,
-                    governed_rpm: 2500.0,
+                    idle_rpm: (600.0, Unknown("HL230 idle speed: about 600 rpm is inferred from the engine class; settled by a manual figure or a recording")),
+                    governed_rpm: (2500.0, Measured("fleet governor setting from November 1943; tiger-transmission-data.md, Anchors")),
                     crank_limit_rpm: (3000.0, Measured("Tigerfibel p.38: tachometer instruction never over 3000 rpm; independent of the torque curve")),
-                    rated_rpm: 3000.0,
-                    // V-12 [ANCHOR]. Four-stroke, so the crank fires 6 times per revolution:
-                    // 60 Hz at idle, 250 Hz at the governor.
-                    cylinders: 12,
+                    rated_rpm: (3000.0, Measured("the engine speed the per-gear speeds are quoted at; tiger-transmission-data.md, Anchors")),
+                    // Four-stroke, so the crank fires 6 times per revolution: 60 Hz at idle,
+                    // 250 Hz at the governor.
+                    cylinders: (12, Measured("HL230 P45 is a V-12")),
                     // No `sound` block: the engine is silent until a loop worthy of the HL230
                     // exists (a `sound` is `(clip, clip_pop_hz)` — the pop rate MEASURED off the
                     // file at playback speed 1.0; `sfx` derives the rpm→playback-speed mapping
                     // from those two numbers and the rpm band above).
-                    // (rpm, N·m): 800→1300 INFERRED (~0.70 × peak); 2100→1850 ANCHOR
-                    // (medium); 2500→1686 DERIVED (600 PS); 3000→1639 DERIVED (700 PS).
-                    torque_curve: [(800.0, 1300.0), (2100.0, 1850.0), (2500.0, 1686.0), (3000.0, 1639.0)],
-                    // Compression braking at zero throttle: the MID-BAND anchor of
-                    // the rising motoring-torque curve, as a fraction of peak torque.
-                    // The sim's motoring torque equals drag_fraction × peak at
-                    // ω_mid = (idle + governed)/2 = 1550 rpm and grows linearly with
-                    // crank speed (1/3 base + 2/3 linear — pumping/friction losses
+                    torque_curve: ([(800.0, 1300.0), (2100.0, 1850.0), (2500.0, 1686.0), (3000.0, 1639.0)], Derived("2100 rpm is the published peak torque; 2500 and 3000 rpm follow from 600 and 700 PS there; 800 rpm is inferred at 0.70 of the peak, no low-speed point reached")),
+                    // Compression braking at zero throttle, the MID-BAND anchor of
+                    // the rising motoring-torque curve. The sim's motoring torque equals
+                    // drag_fraction × peak at ω_mid = (idle + governed)/2 = 1550 rpm and grows
+                    // linearly with crank speed (1/3 base + 2/3 linear — pumping/friction losses
                     // rise with speed; ≈ 1.41× at governed, ≈ 1.62× at rated), so each
-                    // gear has a bounded downhill equilibrium. Motoring runs ~20–30%
-                    // of rated torque mid-band — INFERRED (no HL230 motoring curve
-                    // reachable).
-                    drag_fraction: 0.25,
-                    // Crank + flywheel + main-clutch inertia J (kg·m²), the
-                    // engine crank state. INFERRED by engine-class scaling (no HL230
-                    // flywheel datum reachable): large multi-cylinder tank diesels/petrols
-                    // land in a 2.5–6 kg·m² band, flywheel-dominant (a ~0.5 m, ~50–80 kg
-                    // flywheel rim alone is 2–4 kg·m²; crank + clutch add the rest) —
-                    // mid-band 4.0.
-                    inertia_kgm2: 4.0,
-                    // ASSUMED dry-clutch sizing margin: DERIVED about 1.3 × the
-                    // 1850 N·m peak, rounded to 2400 N·m; no Argus/OLVAR rating available.
+                    // gear has a bounded downhill equilibrium.
+                    drag_fraction: (0.25, Unknown("HL230 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
+                    // DERIVED band: a ~0.5 m, ~50–80 kg flywheel rim alone is 2–4 kg·m²; crank and
+                    // clutch add the rest.
+                    inertia_kgm2: (4.0, Unknown("HL230 crank, flywheel and main-clutch inertia: the middle of the 2.5-6 kg m^2 band of large multi-cylinder tank engines; settled by a flywheel datum")),
                     // This bounds transmitted torque; launch slip transmits available
                     // free torque, up to this capacity.
-                    clutch_capacity_nm: 2400.0,
+                    clutch_capacity_nm: (2400.0, Unknown("main-clutch rating: sized at about 1.3 of the 1850 N m peak, the usual dry-clutch margin; settled by an Argus or OLVAR rating")),
                 ),
                 gearbox: (
                     // OLVAR OG 40 12 16, 8F/4R [ANCHOR]. Per-gear top speeds @ 3000 rpm
@@ -123,11 +106,9 @@ TankSpec(
                     max_step: (3, Derived("Tigerfibel D 656/27 (1943) p. 40: 1-2 gears may be skipped, up or down, once the transmission is warm; skipping two, one selector event moves three gears")),
                     shift_secs: (0.31, Unknown("OLVAR preselector: a pre-selected shift completes with the drive uncoupled for a noticeable fraction of a second; 0.31 s is inferred from that, no shift-time datum reached. Settled by a measured OLVAR shift interruption time")),
                 ),
-                steering: (
-                    // (R_tight, R_wide) per forward gear (m): anchored at BOTH corners
-                    // (3.44 m F1-tight, 165 m F8-wide), R ∝ 1/G within each step, tight:wide
-                    // = 2.958 per gear [DERIVED — tiger-transmission-data.md table].
-                    radii: [
+                steering: Geared(
+                    // (R_tight, R_wide) per forward gear (m).
+                    radii: ([
                         (3.44,  10.2),
                         (5.28,  15.6),
                         (7.62,  22.5),
@@ -136,25 +117,25 @@ TankSpec(
                         (25.68, 76.0),
                         (37.47, 110.8),
                         (55.78, 165.0),
-                    ],
-                    // DERIVED: these reverse gears have the same speed anchors as the first four
-                    // forward gears; each reverse row states its own construction radius.
-                    reverse_radii: [(3.44, 10.2), (5.28, 15.6), (7.62, 22.5), (11.30, 33.4)],
-                    // Steering-member force capacity PER OUTPUT (N): the grip-limit
-                    // gearing rule's per-track datum (≈ μ·W/2, same as `force`). The
-                    // member drives the two outputs DIFFERENTIALLY, so the belt-difference
-                    // axis F_s is bounded by 2× this: 500 kN → 745 kN·m of yaw moment
-                    // against DERIVED ~478 kN·m footprint scrub: breakaway ratio 1.56.
+                    ], Derived("the published corners 3.44 m (first gear, tight) and 165 m (eighth, wide) with R proportional to 1/G within each detent, tight:wide 2.958 in every gear; tiger-transmission-data.md, The ladder")),
+                    reverse_radii: ([(3.44, 10.2), (5.28, 15.6), (7.62, 22.5), (11.30, 33.4)], Derived("the reverse gears have the speed anchors of the first four forward gears, so their radii")),
+                    // The gear drives one belt on and holds the other back, so the belts'
+                    // difference is bounded by 2× this: DERIVED 500 kN → 745 kN·m of yaw moment
+                    // against ~478 kN·m footprint scrub, breakaway ratio 1.56.
                     // Treating capacity as the total difference-axis bound instead yields
-                    // DERIVED 373 kN·m, below scrub. INFERRED sizing; no published
-                    // steering-member torque rating reachable.
-                    capacity: Some(250_000.0),
+                    // DERIVED 373 kN·m, below scrub.
+                    capacity: (250_000.0, Unknown("steering-gear torque rating: sized at the grip limit of one track, about mu W / 2; settled by a published rating")),
                     // Resolution: the rounded radius table checks one crank ratio per detent.
                     radius_rounding_share: (0.01, Resolution("relative radius-table rounding bound: one percent")),
+                    // This gearbox brake acts on the belts' mean in the neutral turn; parking clamps
+                    // both side discs: Tigerfibel D 656/27 p. 41; Spielberger pp. 51-55.
+                    neutral_hold: Some(StandIn("gearbox-brake torque and reduction to mean belt force are missing; the hold carries what both side brakes do until a sourced torque and reduction replace this rule (OLVAR manual D 656/21+ Pt 2 or measurement)")),
                 ),
-                rated_slope_deg: (35.0, Measured("Spielberger, Der Panzerkampfwagen Tiger und seine Abarten, 6th ed. 1998, pp. 190-192: climbing ability 35 degrees up and down")),
-                brake_static_factor: (1.2, StandIn("side-disc and gearbox-brake static/sliding lining ratios unknown; one handbook stand-in covers both devices until either has a sourced lining ratio: DARCOM-P 706-358 (1976), section 14-8, pp. 14-17 to 14-18: tank brake design example uses service factor 0.50 and static factor 0.60 for larger static pad-rotor friction; ratio 1.2")),
-
+                // Argus side discs.
+                brakes: (
+                    rating: RatedSlope((35.0, Measured("Spielberger, Der Panzerkampfwagen Tiger und seine Abarten, 6th ed. 1998, pp. 190-192: climbing ability 35 degrees up and down"))),
+                    static_factor: (1.2, StandIn("side-disc and gearbox-brake static/sliding lining ratios unknown; one handbook stand-in covers both devices until either has a sourced lining ratio: DARCOM-P 706-358 (1976), section 14-8, pp. 14-17 to 14-18: tank brake design example uses service factor 0.50 and static factor 0.60 for larger static pad-rotor friction; ratio 1.2")),
+                ),
             ),
         ),
         // The ride model — everything else derives: spring rate m·(2πf)², static deflection

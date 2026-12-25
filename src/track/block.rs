@@ -32,6 +32,16 @@ pub(crate) struct Bounds {
     pub upper: f64,
 }
 
+impl Bounds {
+    /// The same `capacity` either way.
+    pub(crate) fn symmetric(capacity: f64) -> Self {
+        Self {
+            lower: -capacity,
+            upper: capacity,
+        }
+    }
+}
+
 /// Positive impulse adds `jacobian[i] * impulse / inertia[i]` to speed i.
 /// `dynamic` supplies sliding bounds for a static element; static bounds are available only
 /// when its starting row speed equals `target` exactly. Nonstatic elements use `bounds` alone.
