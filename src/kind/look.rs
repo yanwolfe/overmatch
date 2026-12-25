@@ -9,7 +9,7 @@
 //! [`ViewGlb`] from its spawn and takes the look with the scene ([`show_scenes`]), so whatever
 //! reacts to a landed scene finds its look on the root.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bevy::app::SceneSpawnerSystems;
@@ -87,8 +87,8 @@ struct Asked {
     glb: Handle<Gltf>,
     certificate: Certificate,
     livery: Livery,
-    /// The library visuals the glb's materials name.
-    visuals: BTreeSet<&'static str>,
+    /// The library visuals the glb's materials name, each with such a material.
+    visuals: BTreeMap<&'static str, String>,
     /// Absent while the glb is loading.
     look: Option<Look>,
 }
@@ -105,11 +105,11 @@ impl Looks {
         self.0.push(asked);
     }
 
-    /// Every kind asked for, with its livery and the library visuals its glb's materials name: what
-    /// `tank_surface` asks for the maps of.
+    /// Every kind asked for, with its livery and the library visuals its glb's materials name, each
+    /// with such a material: what `tank_surface` asks for the maps of.
     pub(crate) fn surfaces(
         &self,
-    ) -> impl Iterator<Item = (&Kind, &Livery, &BTreeSet<&'static str>)> {
+    ) -> impl Iterator<Item = (&Kind, &Livery, &BTreeMap<&'static str, String>)> {
         (self.0.iter()).map(|asked| (&asked.kind, &asked.livery, &asked.visuals))
     }
 
@@ -153,7 +153,7 @@ impl Looks {
             glb: Handle::default(),
             certificate: certificate::load(&root, kind.id()),
             livery: Livery::load(kind.id()),
-            visuals: BTreeSet::new(),
+            visuals: BTreeMap::new(),
             look: None,
         };
         Self(super::shipped_kinds().map(asked).collect())

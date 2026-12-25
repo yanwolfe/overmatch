@@ -131,13 +131,13 @@ reconstruction of a documented scheme.
 
 **Per-player liveries later.** Players will choose camouflage, so a livery must one day replicate.
 Stage 1 builds nothing for it, and leaves this room: the livery is plain data the client reads, the
-server never does, and the dress (§6) takes the livery it is handed. A chosen livery becomes a
-component on the tank root that rides the wire; the dress then keys a material on (material, livery)
-instead of material alone.
+server never does, and the dress (§6) reads the coat made at startup for the tank's kind. A chosen
+livery becomes a component on the tank root that rides the wire; the dress then keys a material on
+(material, livery) instead of material alone.
 
 ## 6. The tank surface material
 
-`src/tank_surface.rs` and `assets/shaders/tank_surface.wgsl`: one generic
+`src/tank_surface.rs` and `assets/shaders/tank_surface.wesl`: one generic
 `ExtendedMaterial<StandardMaterial, TankSurface>` (the terrain blend's pattern).
 
 - **Where it goes.** When a tank's view glb lands, every primitive wearing a material whose

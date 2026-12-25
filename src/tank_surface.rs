@@ -1,8 +1,8 @@
 //! The tank surface: every drawn primitive wearing a material that names a visual
 //! (`assets/materials/materials.ron`) draws through ONE generic [`TankSurfaceMaterial`] — the
 //! material's visual from the shared library (`assets/materials/visuals.ron`), then its kind's
-//! livery (`assets/<tank>/<tank>.livery.ron`, held by the kind's `Look`): its paint and camouflage,
-//! where the visual takes paint. Design, the material table and the library:
+//! livery (`assets/<tank>/<tank>.livery.ron`): its paint and camouflage, where the visual takes
+//! paint. Design, the material table and the library:
 //! `.agents/docs/design/tank-surfaces.md`.
 //!
 //! VIEW ONLY (ADR-0014). Nothing here is sim state: the dedicated server reads neither data file,
@@ -33,7 +33,8 @@
 //!   ([`rest_row`]), so plates of one rigid part share it and a moving part carries it.
 //! - A TANK LANDS WHOLE. Bevy draws nothing of a material whose images are not yet on the GPU, so
 //!   every map is among the loads the game waits for before a tank stands ([`ask_for_maps`],
-//!   [`PresentationLoads`]), and a dress asks for none.
+//!   [`PresentationLoads`]), and a dress asks for none. The armour sandbox waits for no load: its
+//!   target stands from the first frame, each surface undrawn until its maps are in.
 //! - A MAP IS BOUND AS IT WAS PREPARED. A finished surface material's bind group holds its maps'
 //!   GPU textures as they were when it prepared, and nothing here rebinds it. A map reloaded with
 //!   its descriptor unchanged keeps its texture (bevy writes the new texels into it); one whose
@@ -47,7 +48,7 @@
 //!   renormalises. Startup refuses a worn rest frame with unequal or nonorthogonal axes beyond
 //!   [`UNIFORM_SCALE_TOLERANCE`], naming the view file, node and export fix.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::schedule::{InternedSystemSet, ScheduleConfigs};
@@ -764,10 +765,13 @@ fn visual_of(name: Option<&str>) -> Option<&'static str> {
     SubstanceRegistry::shipped_static().visual(name?)
 }
 
-/// The library visuals the materials of the view glb `document` name.
-pub(crate) fn worn_visuals(document: &gltf::Document) -> BTreeSet<&'static str> {
+/// The library visuals the materials of the view glb `document` name, each with such a material.
+pub(crate) fn worn_visuals(document: &gltf::Document) -> BTreeMap<&'static str, String> {
     (document.materials())
-        .filter_map(|material| visual_of(material.name()))
+        .filter_map(|material| {
+            let name = material.name()?;
+            Some((visual_of(Some(name))?, name.to_owned()))
+        })
         .collect()
 }
 
@@ -966,15 +970,15 @@ fn ask_for_maps(
 ) {
     let library = VisualLibrary::shipped();
     for (kind, livery, visuals) in asked.surfaces() {
-        for &key in visuals {
+        for (&key, material) in visuals {
             if vehicles.looks.contains_key(key) {
                 continue; // Another kind wears it too.
             }
             let visual = library.get(key).unwrap_or_else(|| {
                 panic!(
-                    "tank surface: a material of {} names visual {key:?}, which {VISUALS_PATH} \
-                     does not carry",
-                    kind.file()
+                    "materials/materials.ron substance {material:?}, which {} wears, names visual \
+                     {key:?}, and {VISUALS_PATH} carries none; author it there, or name one it does",
+                    kind.id()
                 )
             });
             (vehicles.looks).insert(key, visual_look(visual, &server, &mut loads));
@@ -1437,8 +1441,8 @@ mod tests {
             panic!("a painted pack, a bare pack and a painted flat visual look as such");
         };
         assert_eq!(painted.normal, bare.normal, "one relief, loaded once");
-        let asked: HashSet<_> = loads.0.iter().map(|(_, load)| load.id()).collect();
-        assert_eq!(asked.len(), 3, "the albedo once, the normal and ARM once");
+        let albedos = (loads.0.iter()).filter(|(map, _)| map.ends_with("_diff.ktx2"));
+        assert_eq!(albedos.count(), 1, "the bare pack's albedo alone");
     }
 
     /// Surfaces of one glb material ask for the same pipeline whatever their look and coat. The
@@ -1461,7 +1465,7 @@ mod tests {
         };
         let plain_coat = Coat {
             camouflage: None,
-            ..patterned.clone()
+            ..patterned
         };
         // Fixture: glb materials of every kind of map, one also cut out and two-sided.
         let plain = StandardMaterial {
