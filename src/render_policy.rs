@@ -44,9 +44,9 @@
 //!
 //! **Every battlefield camera always draws `BattlefieldWorld`.** The gunner optic does not stop drawing the
 //! world; it merely stops drawing `ViewSubjectBody`. That is what makes the rest of the codebase
-//! able to ignore this module completely: an effect, a gizmo, an impact marker or a warm-up rig
-//! that carries no [`VisualScope`] at all is on `BattlefieldWorld` by construction and is therefore
-//! visible in every view, in every mode, forever. Nothing outside a tank body needs scoping, and
+//! able to ignore this module completely: an effect, a gizmo or an impact marker that carries no
+//! [`VisualScope`] at all is on `BattlefieldWorld` by construction and is therefore visible in every
+//! view, in every mode, forever. Nothing outside a tank body needs scoping, and
 //! "helpfully" scoping it is a regression.
 //!
 //! The one camera that is not a battlefield camera is the pen cam inset

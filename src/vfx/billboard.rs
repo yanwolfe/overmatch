@@ -212,7 +212,7 @@ impl BillboardMaterials<'_> {
 }
 
 /// Put a specimen of each of `looks` under the warm-up's `rig`: `quad` in the look's family
-/// material. The family outlives the rig, so its bind group is ready for its first live sprite.
+/// material. A look's blend alone chooses its pipeline, so one of each blend stands for them all.
 pub(super) fn show_specimens(
     commands: &mut Commands,
     materials: &mut BillboardMaterials,

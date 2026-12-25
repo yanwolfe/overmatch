@@ -48,26 +48,7 @@ pub(super) fn plugin(app: &mut App) {
         // The ship impact read: a view-side subscriber to `ballistics`' sim `Impact` event
         // (ADR-0014) — the same seam the debug marker and the sandbox subscribe to. Dust/ping/sparks
         // ride the shared billboard ring + ager, so no impact-local ring or aging system is needed.
-        .add_observer(spawn_impact_read)
-        .add_observer(show_specimen);
-}
-
-/// The warm-up's specimen of the sparks: the muzzle flash's pipeline, in a family of their own. The
-/// dust is the muzzle smoke's.
-fn show_specimen(
-    add: On<Add<crate::warm_up::Rig>>,
-    assets: Res<ImpactAssets>,
-    mut materials: BillboardMaterials,
-    mut commands: Commands,
-) {
-    let sparks = [assets.spark_material()];
-    super::billboard::show_specimens(
-        &mut commands,
-        &mut materials,
-        add.entity,
-        &assets.quad,
-        &sparks,
-    );
+        .add_observer(spawn_impact_read);
 }
 
 /// Shared geometry, atlases and material palettes.

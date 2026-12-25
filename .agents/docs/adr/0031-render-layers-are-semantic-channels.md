@@ -72,10 +72,11 @@ is the right answer for a spectator or replay camera too.
 `BattlefieldThirdPerson` = {World, ViewSubjectBody}. `BattlefieldOptic` = {World}. **A camera never
 stops drawing `BattlefieldWorld`** — the optic drops exactly one channel. That invariant is what
 lets the other ~30 view modules ignore this one entirely: nothing in `vfx`, no gizmo, no impact
-marker, no warm-up rig needs a scope to be seen, so all of it is on `BattlefieldWorld` by construction
+marker needs a scope to be seen, so all of it is on `BattlefieldWorld` by construction
 and survives every view. "Helpfully" scoping any of it is a regression, and the module doc says so.
-The exception takes a scope for its shadow role alone: a tracer streak, and with it the streak the
-warm-up rig draws, wears `WORLD_EFFECT`, which names that same channel.
+The exception takes a scope for its shadow role alone: a tracer streak wears `WORLD_EFFECT`, which
+names that same channel. The warm-up's specimens do take scopes, each that of the live mesh it stands
+for.
 
 Lights subscribe through `LightProfile`, whose variants (`BattlefieldSun`,
 `BattlefieldMuzzleFlash`) currently resolve to the same all-three-channel mask. That is not an
