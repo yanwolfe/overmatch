@@ -22,8 +22,8 @@
 //!   try again on resume and stay in the match: the give-up counts failed attempts, not a stall.
 //!
 //! What the first connect waits for is stood in for: the test marks the attempt initiated and
-//! triggers `Connect` itself, as `drive_connection` does once the tank assets have loaded and the
-//! warm-up is over (`refusals` holds that it waits).
+//! triggers `Connect` itself, as `drive_connection` does once everything it draws with has loaded
+//! and the warm-up is over (`refusals` holds that it waits).
 
 use bevy::time::TimeUpdateStrategy;
 use lightyear::connection::client_of::ClientOf;
@@ -71,17 +71,11 @@ pub(super) fn client_app() -> App {
     app.insert_resource(crate::kind::shipped().share());
     crate::net::protocol::plugin(&mut app);
     crate::net::debris_stress::install_client(&mut app);
+    // The tests mark the attempt initiated, so what the loading screen waits for never lands.
+    hold_loading(&mut app);
     // The lobby screen's card draws with the bundled font.
-    app.init_asset::<Font>()
-        .add_plugins((crate::ui_font::plugin, crate::flow::plugin))
+    app.add_plugins((crate::ui_font::plugin, crate::flow::plugin))
         .insert_state(AppState::Playing);
-    // The tests mark the attempt initiated, so the asset gate is never read: an unloaded handle
-    // stands in for the resource `load_tank_assets` inserts at startup.
-    app.insert_resource(PendingTankAssets {
-        spec: Handle::default(),
-        view: None,
-        effects: Vec::new(),
-    });
     install_connection_lifecycle(&mut app);
     // A closed local port: the lobby's location fetch fails at once, which no exit depends on.
     install_matchmaking_link(&mut app, "http://127.0.0.1:9");

@@ -81,13 +81,12 @@ impl Potency {
         }
     }
 
-    /// The bound tank's potency (`tank::TANK_SPEC_PATH`, the fixture tank), the one every plan of
-    /// its records carries: for the tests that read the shipped bands.
+    /// The bound tank's potency (the [`fixture`](crate::kind::fixture) kind's), the one every plan
+    /// of its records carries: for the tests that read the shipped bands.
     #[cfg(test)]
     pub fn bound() -> Self {
         static BOUND: std::sync::LazyLock<Potency> = std::sync::LazyLock::new(|| {
-            let asset = crate::damage_cam::shapes::TankAsset::load(crate::tank::TANK_SPEC_PATH)
-                .expect("the bound tank loads");
+            let asset = crate::damage_cam::shapes::TankAsset::of(crate::kind::fixture());
             Potency::of_tank(&asset.shapes(&Default::default())).expect("the bound tank has crew")
         });
         *BOUND
@@ -172,8 +171,7 @@ mod tests {
         let fixture = fixture();
         assert_eq!(fixture.mid, 120.0);
         assert!((fixture.floor - 3.998).abs() < 1e-6, "{}", fixture.floor);
-        let asset = crate::damage_cam::shapes::TankAsset::load(crate::tank::TANK_SPEC_PATH)
-            .expect("the bound tank loads");
+        let asset = crate::damage_cam::shapes::TankAsset::of(crate::kind::fixture());
         let face = asset.crew_face().expect("the bound tank has crew");
         let bound = Potency::bound();
         let classes = BoxClasses::shipped();

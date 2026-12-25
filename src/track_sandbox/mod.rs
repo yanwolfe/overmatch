@@ -195,14 +195,16 @@ pub fn plugin(app: &mut App) {
     scene(); // Refuse tool data before construction or spawning the inspection scene.
     crate::track::wheels::wheel_lift_rise_omega();
     crate::track::wrap::wrap_feel_zeta();
-    // Fingerprint the sim artifact before bake reads it and resolve the shoe's certified chain.
     app.add_plugins((
-        crate::geometry_lod::sim_plugin,
+        // The kinds, and what the rig's is drawn with.
+        (
+            crate::kind::plugin,
+            crate::battle_mode::plugin,
+            crate::kind::look::plugin,
+        ),
         // The live view the shoe's chain is selected through.
         crate::view::plugin,
-        crate::geometry_lod::view_plugin,
-        // Shows the scene of the rig's `ViewGlb`.
-        crate::tank::view_attach_plugin,
+        crate::geometry_lod::plugin,
     ));
     // Inspect the authored surface at every distance: belt wrap, suspension envelope and tooth
     // mesh are checked by eye against millimetre overlays (`suspension_viz::draw_sprocket`).
@@ -211,7 +213,7 @@ pub fn plugin(app: &mut App) {
     // inside the road wheels' 12.9 m switch. Reducing the measured mesh through the certificate
     // being checked would invalidate that inspection.
     app.insert_resource(crate::geometry_lod::SourceDetailOnly);
-    app.add_plugins((crate::spec::plugin, crate::bake::plugin))
+    app.add_plugins(crate::bake::plugin)
         // Windowed `DefaultPlugins` needs `crate::quit` to avoid Bevy's exit deadlock.
         .add_plugins(crate::quit::plugin)
         // View layers wait for their inputs: overlay needs `RigGeom` + `Hull`; shoes need
@@ -899,9 +901,12 @@ fn tiger_sim_glb() -> std::path::PathBuf {
 fn build_rig(
     mut commands: Commands,
     blueprint: Res<TankBlueprint>,
+    lineup: Res<crate::battle_mode::Lineup>,
+    mut looks: ResMut<crate::kind::Looks>,
     asset_server: Res<AssetServer>,
     mut suspension: ResMut<RigSuspension>,
 ) {
+    let kind = lineup.deal(0);
     let spec = &blueprint.spec;
     let track = &spec.track;
     suspension.0 = track.suspension.params();
@@ -959,6 +964,7 @@ fn build_rig(
     let hull = commands
         .spawn((
             Hull,
+            kind.share(),
             crate::track::sim::TrackDrive::default(),
             // The tank's belt state, as a game tank carries it.
             rest_grip_elements(),
@@ -986,7 +992,7 @@ fn build_rig(
             // The game's scene has authored hull-local vertices: an identity child aligns
             // the visual exactly with the derived geometry overlay.
             parent.spawn((
-                crate::tank::ViewGlb(asset_server.load(crate::tank::TANK_GLB_PATH)),
+                looks.view(kind, &asset_server),
                 Transform::IDENTITY,
                 Visibility::default(),
             ));

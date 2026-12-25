@@ -8,7 +8,7 @@
 The tank's sim body — servo frames, wheel stations, collision hulls, armor trimeshes,
 `Rig`/`TankSim`/indices, and mass properties — is built synchronously from extracted data
 (`bake::TankGeometry`). Authority and analytical routes create the root and complete body together
-through `tank::spawn_complete_tank`. The GLB is only a view that may attach later.
+through `kind::Kind::spawn`. The GLB is only a view that may attach later.
 
 One explicit violation remains: the network client receives a replicated root first and calls
 `tank::attach_replicated_tank_body` after its wire pose arrives. That path is asset-independent and
@@ -35,9 +35,9 @@ does not weaken the target; it names the remaining work honestly.
 
 ## The architecture
 
-**Extract once, as pure data.** `bake::extract_tank_geometry` parses the tank's `.glb` **as data** — the `gltf` crate against the file, no Bevy scene, no asset dependency — into `TankGeometry`: every node's name, parent, local transform, root-relative pose, and (for sim-consumed meshes) raw vertex/index buffers. It runs at startup into a resource. The same function is phase 2's offline-compiler core: one parser, two mounting points.
+**Extract once, as pure data.** `bake::certify_sheet` parses the tank's `.glb` **as data** — the `gltf` crate against the file, no Bevy scene, no asset dependency — into `TankGeometry`: every node's name, parent, local transform, root-relative pose, and (for sim-consumed meshes) raw vertex/index buffers. It runs once per tank folder, into that kind, before any schedule. The same function is phase 2's offline-compiler core: one parser, two mounting points.
 
-**Construct the complete sim body synchronously from data.** `tank::spawn_complete_tank` creates
+**Construct the complete sim body synchronously from data.** `kind::Kind::spawn` creates
 normal roots and queues the private body assembler in the same command batch. The client exception
 uses `tank::attach_replicated_tank_body` only after replicated `Position` and `Rotation` exist; view
 asset readiness is not an input to either constructor.

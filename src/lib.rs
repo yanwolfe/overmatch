@@ -463,8 +463,7 @@ mod drive_row_tests {
     use super::*;
     use track::transmission::{DriveReadout, TransmissionState};
 
-    /// Both clients share this row: `P` means park, missing readout hides gear/rpm but retains
-    /// horizontal ground speed.
+    /// Both clients share this row: `P` means park, and the speed is the horizontal ground speed.
     #[test]
     fn standard_drive_row_format_is_shared_and_compact() {
         fn fields(row: String) -> Vec<String> {
@@ -481,10 +480,7 @@ mod drive_row_tests {
             gear_label: "F1".to_string(),
         };
         assert_eq!(
-            fields(drive_hud::standard_drive_row(
-                Some((&state, &operating)),
-                speed_mps
-            )),
+            fields(drive_hud::standard_drive_row(&state, &operating, speed_mps)),
             ["Gear", "F1P", "RPM", "2.6k", "Speed", "45", "km/h"]
         );
 
@@ -492,10 +488,7 @@ mod drive_row_tests {
         state.gear = 8;
         operating.gear_label = "F8".to_string();
         assert_eq!(
-            fields(drive_hud::standard_drive_row(
-                Some((&state, &operating)),
-                speed_mps
-            )),
+            fields(drive_hud::standard_drive_row(&state, &operating, speed_mps)),
             ["Gear", "F8", "RPM", "2.6k", "Speed", "45", "km/h"]
         );
 
@@ -503,16 +496,8 @@ mod drive_row_tests {
         state.reverse = true;
         operating.gear_label = "R2".to_string();
         assert_eq!(
-            fields(drive_hud::standard_drive_row(
-                Some((&state, &operating)),
-                speed_mps
-            )),
+            fields(drive_hud::standard_drive_row(&state, &operating, speed_mps)),
             ["Gear", "R2", "RPM", "2.6k", "Speed", "45", "km/h"]
-        );
-        assert_eq!(
-            fields(drive_hud::standard_drive_row(None, speed_mps)),
-            ["Speed", "45", "km/h"],
-            "with no readout the row retains speed and omits the gear and rpm fields"
         );
         assert_eq!(
             drive_hud::horizontal_ground_speed(Vec3::new(3.0, 99.0, 4.0)),
@@ -690,11 +675,6 @@ impl Plugin for SimPlugin {
             // Shared oracle built from `TerrainMap` for sim forces and client track views
             // on server, offline and net client.
             track::terrain_plugin,
-            // Register `.tank.ron` loading before `tank` requests it (ADR-0010).
-            spec::plugin,
-            // The trio's certificate, and the fingerprint of the ONE artifact both ends walk
-            // (`<id>.sim.glb`). Mounted before `bake`, which opens that artifact.
-            geometry_lod::sim_plugin,
             (bake::plugin, kind::plugin, battle_mode::plugin),
             tank::sim_plugin,
             // Put commands on every tank and consume latched edges each tick.
@@ -784,8 +764,7 @@ impl Plugin for ClientPlugin {
             // pose (view-only, ADR-0014 — the server never mounts this).
             track::view_plugin,
         ));
-        // The live view, the render half of the certificate (the view artifact's fingerprint, the
-        // chain resolution and the two range writers), and the render half of ballistics (the shell
+        // The live view, the tanks' levels of detail, and the render half of ballistics (the shell
         // glb, the tracer streak, and the visibility a hold draws with — never mounted by
         // `SimPlugin`, which births a bare shell). Separate call — the tuple above is at bevy's
         // 15-plugin arity limit.
@@ -794,7 +773,7 @@ impl Plugin for ClientPlugin {
         // a windowed root that mounts a ladder without it has a terrain layer that never reselects.
         app.add_plugins((
             view::plugin,
-            geometry_lod::view_plugin,
+            geometry_lod::plugin,
             // Each tank's surface: its materials' visuals under the livery (view-only, ADR-0014).
             tank_surface::plugin,
             ballistics::view_plugin,
@@ -875,7 +854,7 @@ impl Plugin for NetClientPlugin {
         // Both LOD ladders require `view`; see `ClientPlugin`.
         app.add_plugins((
             view::plugin,
-            geometry_lod::view_plugin,
+            geometry_lod::plugin,
             tank_surface::plugin,
             warm_up::plugin,
         ));

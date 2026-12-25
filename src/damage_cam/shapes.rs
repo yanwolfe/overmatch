@@ -1,8 +1,8 @@
-//! A struck tank's component shapes, resolved by name from the tank asset: the record names a
+//! A struck tank's component shapes, resolved by name from its [`Kind`]: the record names a
 //! component and this module answers with its real mesh.
 //!
-//! The source is the one the sim builds its trimesh colliders from: `bake`'s extraction of the
-//! vehicle's sim artifact (`<id>.sim.glb`, beside `<id>.tank.ron`), whose ballistic primitives are
+//! The source is the one the sim builds its trimesh colliders from: the kind's geometry, extracted
+//! from its sim artifact (`<id>.sim.glb`, beside `<id>.tank.ron`), whose ballistic primitives are
 //! the component volumes, triangle for triangle. A shape is stated in the record's frame (the hull
 //! node's, the rig contract's `Hull`), with every servo the tank file declares turned to the
 //! record's angle for it: the node's local rotation becomes [`servo_pose`] of its authored rest,
@@ -20,9 +20,10 @@ use bevy::prelude::*;
 use avian3d::parry::query::{Ray, RayCast, RayCullingMode};
 use avian3d::parry::shape::TriMesh;
 
-use crate::bake::{TankBlueprint, TankGeometry, extract_tank_geometry};
+use crate::bake::TankGeometry;
+use crate::kind::Kind;
 use crate::spec::TankSpec;
-use crate::substances::{Matter, SubstanceRegistry};
+use crate::substances::Matter;
 use crate::tank::{ServoRole, servo_pose};
 
 /// The node every tank file's rig names its hull: the record's frame.
@@ -78,65 +79,46 @@ impl ComponentShape {
     }
 }
 
-/// A tank file and the geometry it names, read once.
-pub struct TankAsset {
-    geometry: Arc<TankGeometry>,
-    spec: Arc<TankSpec>,
-}
+/// A tank as a record's views read it: its kind.
+pub struct TankAsset(Kind);
 
 impl TankAsset {
-    /// The tank file `vehicle` (relative to the asset root) and its sim artifact.
-    pub fn load(vehicle: &str) -> Result<Self, String> {
-        let root = crate::assets::asset_root();
-        let path = root.join(vehicle);
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let spec: TankSpec = crate::provenance::from_shipped_str(vehicle, &text)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        let stem = vehicle.strip_suffix(".tank.ron").unwrap_or(vehicle);
-        let glb = root.join(format!("{stem}.sim.glb"));
-        let geometry = extract_tank_geometry(&glb, &spec, &SubstanceRegistry::shipped())
-            .map_err(|findings| format!("{}: {} findings", glb.display(), findings.len()))?;
-        Ok(Self {
-            geometry: Arc::new(geometry),
-            spec: Arc::new(spec),
-        })
+    pub(crate) fn of(kind: &Kind) -> Self {
+        Self(kind.share())
     }
 
-    /// The tank the blueprint holds: its tank file and sim artifact, already read.
-    pub(crate) fn of_blueprint(blueprint: &TankBlueprint) -> Self {
-        Self {
-            geometry: blueprint.geometry.clone(),
-            spec: blueprint.spec.clone(),
-        }
-    }
-
-    /// The extracted sim artifact.
+    /// The shipped kind whose sheet is `file`, as a recorded scenario names it.
     #[cfg(test)]
+    pub(crate) fn load(file: &str) -> Result<Self, String> {
+        let kind = crate::kind::shipped().of_sheet(file);
+        kind.map(Self::of)
+            .ok_or_else(|| format!("no shipped tank's sheet is {file}"))
+    }
+
     pub(crate) fn geometry(&self) -> &TankGeometry {
-        &self.geometry
+        self.0.body().geometry()
     }
 
     /// The tank file.
     pub(crate) fn spec(&self) -> &TankSpec {
-        &self.spec
+        self.0.sheet()
     }
 
     /// Its crew stations' mean face (m², [`crew_face`]), whatever any servo's angle.
     pub fn crew_face(&self) -> Option<f32> {
-        crew_face(&self.geometry, &self.spec)
+        crew_face(self.geometry(), self.spec())
     }
 
     /// The name a player reads for this vehicle.
     pub fn display_name(&self) -> &str {
-        &self.spec.display_name
+        &self.spec().display_name
     }
 
     /// Every component's shape, each servo at its angle in `servo_deg` (degrees, by node name, a
     /// record's [`crate::damage_cam::PenetrationReport::servo_deg`]); a servo it does not name is at
     /// rest, which only a synthetic clip asks for (a simulated record names every declared servo).
     pub fn shapes(&self, servo_deg: &BTreeMap<String, f32>) -> TankShapes {
-        TankShapes::from_geometry(&self.geometry, &self.spec, servo_deg)
+        TankShapes::from_geometry(self.geometry(), self.spec(), servo_deg)
     }
 }
 
@@ -488,9 +470,9 @@ mod tests {
     /// over the tank file's own entries.
     #[test]
     fn every_component_resolves_to_its_real_mesh() {
-        let asset = TankAsset::load(crate::tank::TANK_SPEC_PATH).unwrap();
+        let asset = TankAsset::of(crate::kind::fixture());
         let rest = asset.shapes(&BTreeMap::new());
-        for (name, volume) in &asset.spec.volumes {
+        for (name, volume) in &asset.spec().volumes {
             if volume.component().is_none() {
                 continue;
             }
@@ -505,14 +487,14 @@ mod tests {
     /// where it was; at least one servo carries a component.
     #[test]
     fn each_servo_turns_the_components_under_it_about_its_own_rest_frame() {
-        let asset = TankAsset::load(crate::tank::TANK_SPEC_PATH).unwrap();
-        let geometry = &asset.geometry;
+        let asset = TankAsset::of(crate::kind::fixture());
+        let geometry = asset.geometry();
         let rest = asset.shapes(&BTreeMap::new());
         let mut carried = 0;
-        for (servo_name, servo) in &asset.spec.servos {
+        for (servo_name, servo) in &asset.spec().servos {
             let servo_index = geometry.by_name[servo_name];
             let posed = asset.shapes(&BTreeMap::from([(servo_name.clone(), POSE_DEG)]));
-            for (name, volume) in &asset.spec.volumes {
+            for (name, volume) in &asset.spec().volumes {
                 if volume.component().is_none() {
                     continue;
                 }

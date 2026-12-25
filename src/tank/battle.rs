@@ -74,7 +74,6 @@ use avian3d::prelude::{LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 
 use super::model::{Tank, TankRoot, Weapon, WeaponIndex};
-use super::spawn::TankPresentation;
 use crate::ballistics::{FireShell, Impact, ImpactSurface, ShellStrike};
 use crate::battle_mode::Lineup;
 use crate::command::{AimIntent, TankCommand};
@@ -411,7 +410,6 @@ struct BattleSlot(usize);
 pub(super) fn spawn(
     commands: &mut Commands,
     lineup: &Lineup,
-    presentation: TankPresentation,
     grid: Option<&HeightGrid>,
     manifest: Option<&MapManifest>,
 ) {
@@ -423,7 +421,6 @@ pub(super) fn spawn(
         let root = super::scenario::spawn_tank(
             commands,
             kind,
-            presentation.clone(),
             Transform::from_translation(at).with_rotation(turn),
             &format!("Battle tank {index}"),
             index,

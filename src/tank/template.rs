@@ -1142,16 +1142,10 @@ fn stance_points(geometry: &TankGeometry, track_colliders: &TrackColliders) -> V
 /// The shipped tank's construction data, a fixture: its blueprint and template.
 pub(crate) fn shipped_construction() -> (TankBlueprint, Body) {
     let (spec, glb) = shipped_sheet();
-    let geometry = crate::bake::extract_tank_geometry(
-        &glb,
-        &spec,
-        &crate::substances::SubstanceRegistry::shipped(),
-    )
-    .unwrap();
-    let blueprint = TankBlueprint::new(
-        super::spawn::TANK_SPEC_PATH.into(),
-        crate::bake::CertifiedAsset::fixture(spec, geometry),
-    );
+    let asset =
+        crate::bake::certify_sheet(&glb, spec, &crate::substances::SubstanceRegistry::shipped())
+            .unwrap_or_else(|findings| panic!("{}", crate::bake::render(&findings)));
+    let blueprint = TankBlueprint::new(super::spawn::TANK_SPEC_PATH.into(), asset);
     let template = Body::new(&blueprint, TrackColliders::of_blueprint(&blueprint, &glb));
     (blueprint, template)
 }

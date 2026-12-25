@@ -13,13 +13,16 @@
 //! one-octave band, the exponential slew — plus the presentation constants (volumes, falloff) that
 //! are properties of the mix rather than of any vehicle.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::audio::{DefaultSpatialScale, SpatialScale, Volume};
 use bevy::prelude::*;
+use std::path::Path;
 
 use crate::ballistics::{FireShell, STALE_FIRE_TICKS};
+use crate::battle_mode::Lineup;
 use crate::command::{Bindings, TankDeviceSet};
+use crate::kind::Kind;
 use crate::state::{GameplaySet, PlayerInputSet};
 use crate::tank::{EngineSound, Muzzle, TankRoot, Weapon, WeaponIndex};
 use crate::track::sim::EngineRpm;
@@ -60,9 +63,10 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Update, verify_sfx_clips);
 }
 
-/// Every clip this layer can play, keyed by asset path. The click is loaded at Startup from its
-/// fixed path; every other entry arrives from a tank's spec-derived components. `AssetServer::load`
-/// already dedupes by path — this map is what lets a play site reach a handle without one.
+/// Every clip this layer can play, keyed by asset path: tanks that name one recording share it. The
+/// click is loaded at Startup from its fixed path, with the clips of every kind the lineup can deal;
+/// every other entry arrives from a tank's spec-derived components. `AssetServer::load` already
+/// dedupes by path — this map is what lets a play site reach a handle without one.
 #[derive(Resource)]
 pub(crate) struct SfxClips {
     pub(crate) click: Handle<AudioSource>,
@@ -82,27 +86,31 @@ impl SfxClips {
 fn setup_sfx_clips(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
+    lineup: Res<Lineup>,
     mut required: ResMut<crate::assets::PresentationLoads>,
 ) {
     let root = crate::assets::asset_root();
+    let click = asset_server.load(CLICK_CLIP);
+    admit_clip(&root, CLICK_CLIP, "sfx::CLICK_CLIP");
+    (required.0).push((CLICK_CLIP.to_owned(), click.clone().untyped()));
     let mut clips = SfxClips {
-        click: asset_server.load(CLICK_CLIP),
+        click,
         tank: HashMap::new(),
     };
-    for (path, field) in required_clips(crate::bake::selected_spec()) {
-        verify_clip(
-            crate::assets::require_file(&root, &path, &field),
-            &path,
-            &field,
-        );
-        let handle = if path == CLICK_CLIP {
-            clips.click.clone()
-        } else {
-            clips.tank_clip(&asset_server, &path)
-        };
-        required.0.push((path, handle.untyped()));
+    let mut admitted = HashSet::new();
+    for (path, field) in lineup.kinds().flat_map(clips_of) {
+        if admitted.insert(path.clone()) {
+            admit_clip(&root, &path, &field);
+            let handle = clips.tank_clip(&asset_server, &path);
+            required.0.push((path, handle.untyped()));
+        }
     }
     commands.insert_resource(clips);
+}
+
+/// Refuse a clip whose file is missing or cannot play.
+fn admit_clip(root: &Path, path: &str, field: &str) {
+    verify_clip(crate::assets::require_file(root, path, field), path, field);
 }
 
 /// Bevy's audio loader stores bytes without opening the codec. Construct its exact decoder here
@@ -123,13 +131,13 @@ fn verify_clip(bytes: Vec<u8>, path: &str, field: &str) {
     });
 }
 
-/// Every selected tank clip is checked and warmed before any tank exists. Gun reports belong to
-/// the gun registry; the engine loop belongs to the tank sheet. An empty report list and an absent
-/// engine sound are authored silence.
-fn required_clips(spec: &crate::spec::TankSpec) -> Vec<(String, String)> {
-    let mut clips = vec![(CLICK_CLIP.to_owned(), "sfx::CLICK_CLIP".to_owned())];
+/// Every clip a tank of `kind` plays, with the field that names it. Gun reports belong to the gun
+/// registry; the engine loop belongs to the tank sheet. An empty report list and an absent engine
+/// sound are authored silence.
+fn clips_of(kind: &Kind) -> Vec<(String, String)> {
+    let mut clips = Vec::new();
     let registry = crate::guns::GunRegistry::shipped();
-    for weapon in spec.weapons.values() {
+    for weapon in kind.sheet().weapons.values() {
         let gun = registry
             .gun(&weapon.gun)
             .expect("the bake certifies every mounted gun");
@@ -140,12 +148,12 @@ fn required_clips(spec: &crate::spec::TankSpec) -> Vec<(String, String)> {
             ));
         }
     }
-    if let Some(sound) = &spec.track.powertrain.transmission.engine.sound {
+    if let Some(sound) = &kind.sheet().track.powertrain.transmission.engine.sound {
         clips.push((
             sound.clip.clone(),
             format!(
                 "{} track.powertrain.transmission.engine.sound.clip",
-                crate::tank::TANK_SPEC_PATH
+                kind.file()
             ),
         ));
     }
@@ -435,17 +443,15 @@ mod tests {
 
     use super::*;
 
-    /// Every selected tank dependency must exist before admission; another weapon or engine
-    /// recording must extend this same list rather than depending on its first play call.
+    /// Every shipped kind's recordings exist and play, whether or not the lineup deals it: a kind
+    /// that enters the lineup must not stop the game at its loading screen.
     #[test]
-    fn authored_sfx_dependencies_resolve_before_play() {
+    fn every_shipped_kinds_clips_are_admitted() {
         let root = crate::assets::asset_root();
-        for (path, field) in required_clips(crate::bake::selected_spec()) {
-            verify_clip(
-                crate::assets::require_file(&root, &path, &field),
-                &path,
-                &field,
-            );
+        admit_clip(&root, CLICK_CLIP, "sfx::CLICK_CLIP");
+        let kinds = crate::battle_mode::Lineup::of_every_shipped_kind();
+        for (path, field) in kinds.kinds().flat_map(clips_of) {
+            admit_clip(&root, &path, &field);
         }
     }
 

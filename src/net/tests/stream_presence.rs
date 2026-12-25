@@ -184,14 +184,14 @@ mod tests {
     }
 
     fn client_gameplay_app() -> App {
+        client_gameplay_app_with(|_| {})
+    }
+
+    /// [`client_gameplay_app`] with what `mount` adds before its first frame.
+    fn client_gameplay_app_with(mount: impl FnOnce(&mut App)) -> App {
         let mut app = crate::headless_test::headless_shell();
         app.insert_resource(crate::terrain_grid::ForceFlatWorld)
             .insert_resource(crate::ClientReplica)
-            .insert_resource(crate::tank::PendingTankAssets {
-                spec: Handle::default(),
-                view: None,
-                effects: Vec::new(),
-            })
             .add_plugins((
                 ClientPlugins {
                     tick_duration: crate::sim_tick::SIM_STEP.timestep,
@@ -203,6 +203,7 @@ mod tests {
 
         crate::net::view_clock::install(&mut app);
         crate::net::client::install_replica_consumers(&mut app);
+        mount(&mut app);
         app.init_resource::<FixedFrames>()
             .add_systems(FixedUpdate, |mut frames: ResMut<FixedFrames>| frames.0 += 1);
         finish(&mut app);
@@ -484,8 +485,7 @@ mod tests {
     #[test]
     fn own_and_remote_barrels_are_drawn_where_the_stream_puts_them() {
         use crate::tank::{
-            PendingTankAssets, Rig, ServoIndex, ServoRest, ServoSpec, TankRoot, TankViewReady,
-            ViewNode,
+            Rig, ServoIndex, ServoRest, ServoSpec, TankRoot, TankViewReady, ViewNode,
         };
         use bevy::time::TimeUpdateStrategy;
         use std::time::{Duration, Instant};
@@ -499,14 +499,11 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         for controlled in [false, true] {
-            let mut app = client_gameplay_app();
+            let mut app = client_gameplay_app_with(|app| {
+                app.add_plugins(crate::kind::look::plugin);
+            });
             let rest = fixture_pose(0.0, 0.0, 0.0);
             app.insert_resource(crate::net::timing::Timing::view_fixture());
-            let glb = app
-                .world()
-                .resource::<AssetServer>()
-                .load(crate::tank::TANK_GLB_PATH);
-            app.world_mut().resource_mut::<PendingTankAssets>().view = Some(glb);
             app.insert_resource(TimeUpdateStrategy::ManualDuration(
                 crate::sim_tick::SIM_STEP.timestep.mul_f64(FRAME),
             ));

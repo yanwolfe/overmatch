@@ -1,21 +1,20 @@
-//! What the specimens take from the view glbs: the tank's and the rounds' own meshes and materials,
-//! read from the loaded files, before any view stands to take them from. One tank's file is read
-//! because the game opens one ([`crate::tank::TANK_GLB_PATH`]): what a second one alone draws with
-//! would be built in play.
+//! What the specimens take from the view glbs: the tanks' and the rounds' own meshes and materials,
+//! read from the loaded files, before any view stands to take them from. The tanks are every kind
+//! asked for by then ([`Looks`]): from the first frame, every kind the lineup can deal.
 
 use std::collections::HashSet;
 use std::hash::Hash;
 
 use bevy::ecs::system::SystemParam;
-use bevy::gltf::{Gltf, GltfMaterialName, GltfMesh, GltfNode, GltfPrimitive};
+use bevy::gltf::{Gltf, GltfMaterialName, GltfMesh};
 use bevy::mesh::{MeshVertexAttributeId, PrimitiveTopology, VertexFormat};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
 
 use crate::assets::PresentationLoads;
-use crate::geometry_lod::{ChainRef, GeometryLodChains};
+use crate::kind::{Look, Looks};
 use crate::rounds::BodyModel;
-use crate::track::link_view;
+use crate::track::side::Side;
 
 /// A mesh's share of the choice of its pipeline: its topology and vertex attributes.
 pub(crate) type Layout = (
@@ -47,14 +46,11 @@ pub(crate) struct Authored {
     pub(crate) name: Option<String>,
 }
 
-/// The view glbs, each asked for as what draws it live asks (the tank's file, a round's scene), so
-/// both share one load (`tank::view::ViewGlb`). Every one of them is in [`PresentationLoads`],
-/// which [`super::raise`] waits for, so what reads them ([`Glbs`]) finds them whole.
+/// The rounds' scenes, each asked for as what draws it live asks, so both share one load. They are
+/// in [`PresentationLoads`], which [`super::raise`] waits for, so what reads them ([`Glbs`]) finds
+/// them whole.
 #[derive(Resource)]
-pub(super) struct Handles {
-    tank: Handle<Gltf>,
-    rounds: Vec<Handle<WorldAsset>>,
-}
+pub(super) struct Rounds(Vec<Handle<WorldAsset>>);
 
 /// Load what [`Glbs`] reads.
 pub(crate) fn plugin(app: &mut App) {
@@ -62,45 +58,40 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(PreStartup, request);
 }
 
-/// Ask for the [`Handles`].
+/// Ask for the [`Rounds`].
 fn request(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut required: ResMut<PresentationLoads>,
 ) {
     let root = crate::assets::asset_root();
-    let mut require = |path: &str, load: UntypedHandle| required.0.push((path.to_owned(), load));
-    let tank: Handle<Gltf> = asset_server.load(crate::tank::TANK_GLB_PATH);
-    require(crate::tank::TANK_GLB_PATH, tank.clone().untyped());
     let rounds = BodyModel::shipped().iter().map(|model| {
         crate::assets::require_file(&root, model.scene, "rounds::BodyModel");
         let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.scene));
-        require(model.scene, scene.clone().untyped());
+        (required.0).push((model.scene.to_owned(), scene.clone().untyped()));
         scene
     });
-    let rounds = rounds.collect();
-    commands.insert_resource(Handles { tank, rounds });
+    commands.insert_resource(Rounds(rounds.collect()));
 }
 
-/// Why [`Glbs`] finds every one of the [`Handles`] loaded.
+/// Why [`Glbs`] finds what it reads loaded.
 const LOADED: &str = "no rig stands before every view glb has loaded";
 
 /// Reads the view glbs for an observer of `Add<Rig>`.
 #[derive(SystemParam)]
 pub(crate) struct Glbs<'w> {
-    handles: Res<'w, Handles>,
+    rounds: Res<'w, Rounds>,
+    looks: Res<'w, Looks>,
     gltfs: Res<'w, Assets<Gltf>>,
-    nodes: Res<'w, Assets<GltfNode>>,
     gltf_meshes: Res<'w, Assets<GltfMesh>>,
     scenes: Res<'w, Assets<WorldAsset>>,
-    chains: Res<'w, GeometryLodChains>,
 }
 
 impl Glbs<'_> {
-    /// One of the tank's meshes of each layout, its levels of detail included.
+    /// One of the tanks' meshes of each layout, their levels of detail included.
     pub(crate) fn tank_layouts(&self, meshes: &Assets<Mesh>) -> Vec<Handle<Mesh>> {
-        let tank = self.tank_glb();
-        let drawn = tank.meshes.iter().flat_map(|mesh| {
+        let tanks = (self.looks.made()).map(|(glb, _)| self.gltfs.get(glb).expect(LOADED));
+        let drawn = tanks.flat_map(|tank| &tank.meshes).flat_map(|mesh| {
             let mesh = self.gltf_meshes.get(mesh);
             let mesh = mesh.expect("a loaded glb's meshes load with it");
             mesh.primitives
@@ -110,58 +101,57 @@ impl Glbs<'_> {
         one_of_each(drawn, |mesh| layout_of(meshes, mesh))
     }
 
-    /// The tank's scene, one mesh of each layout and material.
+    /// The tanks' scenes, one mesh of each layout and material.
     pub(crate) fn tank(&self, meshes: &Assets<Mesh>) -> Vec<Authored> {
-        one_of_each(self.tank_scene(), |authored| key(meshes, authored))
+        let tanks = self.looks.made();
+        let drawn = tanks.flat_map(|(_, look)| self.scene(look.scene()));
+        one_of_each(drawn, |authored| key(meshes, authored))
     }
 
-    /// The tank's scene without its shoe, which the belt draws, at every level of detail: a level
-    /// wears its source's material (`geometry_lod`). One mesh of each layout and material.
+    /// The tanks' scenes without their shoes, which the belts draw, at every level of detail: a
+    /// level wears its source's material (`geometry_lod`). One mesh of each layout and material.
     pub(crate) fn tank_body(&self, meshes: &Assets<Mesh>) -> Vec<Authored> {
-        let shoe = &self.shoe().mesh;
-        let tank = self.tank_scene();
-        let body = tank.into_iter().filter(|authored| authored.mesh != *shoe);
-        let levels = body.flat_map(|authored| {
-            let chain = self.chains.of_mesh(authored.mesh.id());
-            let rungs = chain.map_or(&[][..], ChainRef::rungs);
-            let mut levels = vec![authored.clone()];
-            levels.extend(rungs.iter().map(|rung| Authored {
-                mesh: rung.clone(),
-                ..authored.clone()
-            }));
-            levels
-        });
+        let tanks = self.looks.made();
+        let levels = tanks.flat_map(|(_, look)| self.body_levels(look));
         one_of_each(levels, |authored| key(meshes, authored))
+    }
+
+    fn body_levels(&self, look: &Look) -> Vec<Authored> {
+        let mut levels = Vec::new();
+        for authored in self.scene(look.scene()) {
+            if authored.mesh.id() == look.shoe().id() {
+                continue;
+            }
+            let chain = look.chains().of_mesh(authored.mesh.id());
+            for rung in chain.into_iter().flat_map(|chain| chain.rungs()) {
+                levels.push(Authored {
+                    mesh: rung.clone(),
+                    ..authored.clone()
+                });
+            }
+            levels.push(authored);
+        }
+        levels
     }
 
     /// The rounds' scenes, one mesh of each layout and material.
     pub(crate) fn rounds(&self, meshes: &Assets<Mesh>) -> Vec<Authored> {
-        let rounds = self.handles.rounds.iter();
-        let rounds = rounds.flat_map(|round| self.scene(round));
+        let rounds = self.rounds.0.iter().flat_map(|round| self.scene(round));
         one_of_each(rounds, |authored| key(meshes, authored))
     }
 
-    /// The tank's track shoe, one level of detail of each layout, and the material a belt draws it
-    /// in.
-    pub(crate) fn shoes(&self, meshes: &Assets<Mesh>) -> (Vec<Mesh>, Handle<StandardMaterial>) {
-        let shoe = self.shoe();
-        let worn = self
-            .tank_scene()
-            .into_iter()
-            .find(|authored| authored.mesh == shoe.mesh)
-            .expect("`require_shoe_template` refuses a view glb whose shoe has no material");
-        let shoes = link_view::shoes(&shoe.mesh, &self.chains, meshes);
-        (one_of_each(shoes, layout), worn.material)
-    }
-
-    fn shoe(&self) -> &GltfPrimitive {
-        let tank = self.tank_glb();
-        link_view::shoe_primitive(tank, &self.nodes, &self.gltf_meshes)
-    }
-
-    fn tank_scene(&self) -> Vec<Authored> {
-        let scene = crate::tank::view_scene(&self.handles.tank, &self.gltfs);
-        self.scene(scene.expect(LOADED))
+    /// The tanks' track shoes, one level of detail of each layout and material, each with the
+    /// material a belt draws it in.
+    pub(crate) fn shoes(&self, meshes: &Assets<Mesh>) -> Vec<(Mesh, Handle<StandardMaterial>)> {
+        let shoes = (self.looks.made()).map(|(_, look)| look.shoe());
+        let levels = shoes.flat_map(|shoe| {
+            (0..shoe.levels()).map(move |level| {
+                let mesh = meshes.get(&shoe.rung_mesh(level, Side::Right));
+                let mesh = mesh.expect("a look holds every level of its shoe");
+                (mesh.clone(), shoe.material().clone())
+            })
+        });
+        one_of_each(levels, |(shoe, material)| (layout(shoe), material.id()))
     }
 
     /// Every mesh of `scene`.
@@ -178,10 +168,6 @@ impl Glbs<'_> {
                 .map(|name| name.0.clone()),
         };
         drawn.iter(world).map(authored).collect()
-    }
-
-    fn tank_glb(&self) -> &Gltf {
-        self.gltfs.get(&self.handles.tank).expect(LOADED)
     }
 }
 

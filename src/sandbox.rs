@@ -52,9 +52,7 @@ use crate::command::{Bindings, RoundStep};
 use crate::damage::{self, CookedOff, Dead, LaunchedTurret, TankKnockedOut, VolumeOf};
 use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRayRelease, XRaySubject};
 use crate::settings::{PenCamCorner, Settings};
-use crate::tank::{
-    Tank, TankPresentation, TankRoot, ViewOf, Weapon, WeaponIndex, spawn_complete_tank,
-};
+use crate::tank::{Tank, TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::view::PlayerView;
 use crate::{
     CombatantId, CombatantLife, FreeShooter, Layer, ShotClock, ShotId, bake, battle_mode, kind,
@@ -229,7 +227,6 @@ struct ArmourCopy {
 struct MetTank;
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Update, report_failed_target);
     // The armor sandbox stays on the flat slab + authored blocks: its target placement and shot
     // scripting assume y=0 ground, and a dev tool should not shift when the game's heightmap does.
     app.insert_resource(crate::terrain_grid::ForceFlatWorld);
@@ -251,20 +248,17 @@ pub fn plugin(app: &mut App) {
         world::plugin,
         ballistics::sim_plugin,
         damage::plugin,
-        // `spec` registers the `.tank.ron` loader so the target tank's volumes bind with their data.
-        spec::plugin,
-        // The certificate: the sim artifact `bake` opens is fingerprinted before it is read, and
-        // the tank's scene primitives get their certified rungs.
-        crate::geometry_lod::sim_plugin,
         // The live view both LOD ladders select through — this root mounts `world::plugin`'s
         // terrain layer as well as the tank's chains.
         crate::view::plugin,
-        crate::geometry_lod::view_plugin,
+        crate::geometry_lod::plugin,
         // The target's surface: its materials' visuals under its livery, as the game draws it.
         crate::tank_surface::plugin,
         // The tank-geometry extractor: the target's sim body (armor volumes included) spawns from
         // its kind, exactly like the game's tanks; the shadow harness rides along.
         (bake::plugin, kind::plugin, battle_mode::plugin),
+        // What the target is drawn with, as the game's client holds it.
+        kind::look::plugin,
         // The render-side view attach: the target is static, but cook-off detaches the sim
         // turret and the rendered glb turret must follow the free body.
         crate::tank::view_attach_plugin,
@@ -352,7 +346,7 @@ pub fn plugin(app: &mut App) {
             time_controls.run_if(not(panel_capturing)),
             toggle_full_pause,
             clear_shots,
-            spawn_target_from_blueprint,
+            spawn_target,
             (toggle_armour_overlay, draw_armour_overlay).chain(),
             (
                 sweep_tank_shots,
@@ -494,41 +488,18 @@ fn spawn_targets(
     }
 }
 
-/// Presentation handles for a pending target. Simulation data comes from the kind and does not
-/// wait for either asset to resolve.
+/// The target the next [`spawn_target`] builds is due.
 #[derive(Resource)]
-struct PendingTarget(TankPresentation);
+struct PendingTarget;
 
-/// The seed tank's presentation, the target the next [`spawn_target_from_blueprint`] builds.
-fn pending_target(asset_server: &AssetServer) -> PendingTarget {
-    PendingTarget(TankPresentation::new(
-        Some(asset_server.load(crate::tank::TANK_GLB_PATH)),
-        asset_server.load(crate::tank::TANK_SPEC_PATH),
-    ))
-}
-
-/// A required target view cannot become a permanent readiness wait: a failed load names the glb's
-/// path, even after the pending spawn handle was consumed.
-fn report_failed_target(mut failures: MessageReader<bevy::asset::UntypedAssetLoadFailedEvent>) {
-    for failure in failures.read() {
-        if failure.path.path() == std::path::Path::new(crate::tank::TANK_GLB_PATH) {
-            panic!(
-                "required sandbox target `{}` failed to load: {}; restore or rebuild the required target glb",
-                failure.path, failure.error
-            );
-        }
-    }
-}
-
-fn load_target(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.insert_resource(pending_target(&asset_server));
+fn load_target(mut commands: Commands) {
+    commands.insert_resource(PendingTarget);
 }
 
 /// Rebuilding the target: the look lets go of it, every tank and launched turret goes, and the
 /// next life of [`RANGE_TARGET`] is pending.
 #[derive(SystemParam)]
 struct TargetRebuild<'w, 's> {
-    asset_server: Res<'w, AssetServer>,
     targets: Query<'w, 's, Entity, Or<(With<Tank>, With<LaunchedTurret>)>>,
     life: ResMut<'w, TargetLife>,
     xray: XRayRelease<'w, 's>,
@@ -542,25 +513,22 @@ impl TargetRebuild<'_, '_> {
             self.commands.entity(entity).despawn();
         }
         self.life.0 = self.life.0.saturating_add(1);
-        self.commands
-            .insert_resource(pending_target(&self.asset_server));
+        self.commands.insert_resource(PendingTarget);
     }
 }
 
-/// Spawn the static target synchronously from the blueprint; its glb view may attach later.
-fn spawn_target_from_blueprint(
+/// Spawn the static target from its kind; its glb view may attach later.
+fn spawn_target(
     mut commands: Commands,
     pending: Option<Res<PendingTarget>>,
     life: Res<TargetLife>,
     lineup: Res<battle_mode::Lineup>,
 ) {
-    let Some(pending) = pending else {
+    if pending.is_none() {
         return; // No initial target or rebuild is pending.
-    };
-    spawn_complete_tank(
+    }
+    lineup.deal(0).spawn(
         &mut commands,
-        lineup.deal(0),
-        pending.0.clone(),
         (
             Transform::from_xyz(0.0, 2.0, -12.0),
             Name::new("range target"),

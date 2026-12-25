@@ -30,7 +30,7 @@ use crate::state::{GameplaySet, SimPhase};
 // every composition, so the offline duel, the lanes, the bot and the spawn-map overrides cannot
 // drift apart. Spawn points here are HORIZONTAL (XZ) — Y is sampled at the moment of spawn, under
 // the tank's own stance.
-use crate::tank::{PendingTankAssets, Rig, load_tank_sim_assets, spawn_complete_tank};
+use crate::tank::Rig;
 use crate::terrain_grid::{HeightGrid, spawn_pos};
 // The spawn selector reads the world's standing geometry through the SAME encoding the analytic
 // track field is built from (`world::TerrainMap` blocks → `TerrainBlock`), so the two cannot drift.
@@ -82,7 +82,7 @@ pub fn run() {
         super::compatibility::Compatibility::build_line()
     );
     // No GPU supplies compression support. Declare the loaders' existing NONE fallback explicitly;
-    // the server allowlist carries only PNG textures and `load_tank_sim_assets` opens no scene.
+    // the server allowlist carries only PNG textures, and the server opens no scene.
     app.insert_resource(bevy::image::CompressedImageFormatSupport(
         bevy::image::CompressedImageFormats::NONE,
     ));
@@ -132,10 +132,6 @@ pub fn run() {
         .after(admit_spawn_levers),
     );
     app.add_systems(PostStartup, admit_spawn_levers);
-    // The SIM load: the spec sheet only. The dedicated server opens no view artifact — no scene,
-    // no textures, no rungs (ADR-0035); the walk's geometry arrives through `bake`'s extraction of
-    // `<id>.sim.glb`.
-    app.add_systems(Startup, load_tank_sim_assets);
     install_battle(&mut app, BattleMode::shipped());
     app.insert_resource(bot_count).init_resource::<BotSpawns>();
     install_spawn_picks(&mut app);
@@ -1076,7 +1072,6 @@ enum PlayerLife {
 /// entities and inserts the kind's values with its links.
 fn commit_player_spawns(
     mut spawns: ResMut<PlayerSpawns>,
-    assets: Res<PendingTankAssets>,
     mut combatants: ResMut<CombatantIds>,
     mut commands: Commands,
 ) {
@@ -1099,7 +1094,6 @@ fn commit_player_spawns(
                 spawn_player_tank(
                     &mut commands,
                     &kind,
-                    &assets,
                     link,
                     client_id,
                     pos,
@@ -1120,7 +1114,6 @@ fn commit_player_spawns(
                 let fresh = spawn_player_tank(
                     &mut commands,
                     &kind,
-                    &assets,
                     link,
                     client_id,
                     pos,
@@ -1144,12 +1137,11 @@ fn commit_player_spawns(
 /// bundle so reacquisition cannot drift from first spawn.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the authoritative tank's construction inputs: kind, assets, link, peer, pose and combatant identity"
+    reason = "the authoritative tank's construction inputs: kind, link, peer, pose and combatant identity"
 )]
 fn spawn_player_tank(
     commands: &mut Commands,
     kind: &Kind,
-    assets: &PendingTankAssets,
     link: Entity,
     client_id: PeerId,
     spawn_pos: Vec3,
@@ -1157,10 +1149,8 @@ fn spawn_player_tank(
     combatant: CombatantId,
     life: CombatantLife,
 ) -> Entity {
-    let root = spawn_complete_tank(
+    let root = kind.spawn(
         commands,
-        kind,
-        assets.presentation(),
         (
             (
                 Name::new("Tank"),
@@ -1416,17 +1406,14 @@ fn ground_spawns(grid: Option<&HeightGrid>, points: &[(&Kind, Vec2, Quat)]) -> V
 /// `bot.turn` — never a constant.
 fn spawn_bot_entity(
     commands: &mut Commands,
-    assets: &PendingTankAssets,
     kind: &Kind,
     bot: Bot,
     combatant: CombatantId,
     life: CombatantLife,
     spawn_pos: Vec3,
 ) -> Entity {
-    spawn_complete_tank(
+    kind.spawn(
         commands,
-        kind,
-        assets.presentation(),
         (
             (
                 Name::new("Bot"),
@@ -1504,7 +1491,6 @@ fn respawn_dead_bots(
 /// instantiates its kind, as in [`commit_player_spawns`].
 fn commit_bot_spawns(
     mut spawns: ResMut<BotSpawns>,
-    assets: Res<PendingTankAssets>,
     mut combatants: ResMut<CombatantIds>,
     mut commands: Commands,
 ) {
@@ -1522,8 +1508,7 @@ fn commit_bot_spawns(
             BotLife::First(index) => {
                 let combatant = combatants.bot(index);
                 let life = combatants.life(combatant);
-                let root =
-                    spawn_bot_entity(&mut commands, &assets, &kind, bot, combatant, life, pos);
+                let root = spawn_bot_entity(&mut commands, &kind, bot, combatant, life, pos);
                 let brain = match bot.brain {
                     BotBrain::Circling { .. } => "circling",
                     BotBrain::Scripted => "scripted",
@@ -1543,8 +1528,7 @@ fn commit_bot_spawns(
                 commands.entity(root).despawn();
                 commands.entity(turret).try_despawn();
                 let life = combatants.life(combatant);
-                let fresh =
-                    spawn_bot_entity(&mut commands, &assets, &kind, bot, combatant, life, pos);
+                let fresh = spawn_bot_entity(&mut commands, &kind, bot, combatant, life, pos);
                 info!("server: respawned bot as {fresh} (was {root})");
             }
         }
@@ -2125,11 +2109,6 @@ mod tests {
     fn n_bots_spawn_n_tanks_each_its_own_combatant_at_its_own_home() {
         let mut app = App::new();
         app.insert_resource(shipped_lineup())
-            .insert_resource(PendingTankAssets {
-                spec: Handle::default(),
-                view: None,
-                effects: Vec::new(),
-            })
             .insert_resource(BotCount(4))
             .init_resource::<CombatantIds>()
             .init_resource::<BotSpawns>()
@@ -2231,11 +2210,6 @@ mod tests {
         // Lightyear's replicated-component removal hooks read this registry on despawn.
         app.init_resource::<bevy_replicon::server::visibility::registry::FilterRegistry>()
             .insert_resource(shipped_lineup())
-            .insert_resource(PendingTankAssets {
-                spec: Handle::default(),
-                view: None,
-                effects: Vec::new(),
-            })
             .insert_resource(crate::map::tests::fixture_manifest(750.0, 0.0, 50.0))
             .insert_resource(SpawnPlacement::new(BattleMode::shipped().spawn))
             // Fixture world: no standing blocks or constructions.

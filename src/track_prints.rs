@@ -9,10 +9,10 @@
 //!
 //! # The pipeline
 //!
-//! 1. **The stamp** ([`stamp`]). Once the shoe template binds (`track::link_view`), the authored
-//!    shoe's underside is baked at full detail into a height-and-coverage stamp in its canonical
-//!    frame, then pooled to the near store's texel. The left shoe is the right's genuine mirror
-//!    (`link_view::mirrored_mesh`), so it reads the same stamp mirrored.
+//! 1. **The stamp** ([`stamp`]). Once a kind's look is made (`kind::look`), its authored shoe's
+//!    underside is baked at full detail into a height-and-coverage stamp in its canonical frame,
+//!    then pooled to the near store's texel: one stamp a shoe ([`Shoes`]). The left shoe is the
+//!    right's genuine mirror (`link_view::mirrored_mesh`), so it reads the same stamp mirrored.
 //! 2. **The stamper** ([`stamper`], [`stamp_shoes`]). Every frame, after transform propagation,
 //!    each shoe of every belt the conformed belt view drew is read at its drawn pose; a grounded
 //!    one is stamped as its press deepens over one pitch of travel, and again whenever it has slid
@@ -60,12 +60,12 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::ground_types::GroundTypes;
+use crate::kind::{Kind, Looks};
 use crate::settings::{Settings, TrackPrintRange, TrackPrintRelief};
 use crate::tank::Tank;
 use crate::terrain_blend::{TerrainBlendParams, TerrainMaterial};
 use crate::terrain_grid::HeightGrid;
 use crate::track::link_view::{BeltFrames, LinkTemplate, ShoeBelt};
-use crate::track::rig_geom::RigGeom;
 use crate::track::side::Side;
 use crate::view::PlayerView;
 
@@ -129,7 +129,15 @@ fn print_appearance() -> &'static PrintAppearance {
     &DATA
 }
 
-/// The prints' CPU half: the baked shoe, the stores and each tank's shoe memory, plus the GPU
+/// The baked shoes, pooled to the near store's texel, each found by its authored mesh, which is an
+/// asset of its own kind's view glb: no two kinds share an entry.
+#[derive(Default)]
+struct Shoes {
+    stamps: Vec<ClearanceStamp>,
+    of_mesh: HashMap<AssetId<Mesh>, u8>,
+}
+
+/// The prints' CPU half: the baked shoes, the stores and each tank's shoe memory, plus the GPU
 /// images and the material they are drawn through.
 #[derive(Resource)]
 pub(crate) struct TrackPrints {
@@ -137,8 +145,7 @@ pub(crate) struct TrackPrints {
     world_image: Handle<Image>,
     material: Handle<TerrainMaterial>,
     law: PrintLaw,
-    /// The baked shoes, pooled to the near store's texel: empty until the template binds.
-    shoes: Vec<ClearanceStamp>,
+    shoes: Shoes,
     stores: PrintStores,
     tanks: HashMap<Entity, TankPrints>,
     /// The near window's origin as the material last heard it.
@@ -154,7 +161,7 @@ impl TrackPrints {
             law: PrintLaw {
                 contact_m: print_appearance().contact_m.value,
             },
-            shoes: Vec::new(),
+            shoes: Shoes::default(),
             stores: PrintStores::new(world_size_m, WORLD_SIDE),
             tanks: HashMap::new(),
             told: None,
@@ -183,9 +190,12 @@ pub(crate) fn reconstruct(world: &mut World) {
     world.resource_mut::<PrintWrites>().0.clear();
 }
 
-/// One tank's stamping memory.
-#[derive(Default)]
+/// One tank's stamping memory, and the two facts of its kind a stamp reads.
 struct TankPrints {
+    /// Its belt's link pitch, m.
+    pitch: f32,
+    /// Its ground pressure, kPa.
+    kpa: f32,
     memory: ShoeMemory,
     /// The root's pose last frame: the teleport detector's previous frame.
     last: Option<Affine3A>,
@@ -193,6 +203,20 @@ struct TankPrints {
     /// read nothing new from it.
     moved: bool,
     seen: bool,
+}
+
+impl TankPrints {
+    fn new(kind: &Kind) -> Self {
+        let geom = kind.running_gear().geometry();
+        Self {
+            pitch: geom.pitch,
+            kpa: tank_ground_pressure_kpa(geom),
+            memory: ShoeMemory::default(),
+            last: None,
+            moved: false,
+            seen: false,
+        }
+    }
 }
 
 /// What the depth a print reaches is read from, CPU-side: the material's print lanes as the shader
@@ -359,23 +383,28 @@ pub(crate) fn relief_params(relief: TrackPrintRelief, range: TrackPrintRange) ->
     )
 }
 
-/// Bake the shoe once the template has bound. Binding certifies the shoe before it publishes the
-/// template (`track::belt_draw::certify_template`): loaded, finite `Float32x3` positions, complete
-/// triangles indexing only them. A shoe whose underside covers no print cell is refused here, the
-/// first system that reads it, in every build.
-fn bake_shoes(
-    mut prints: ResMut<TrackPrints>,
-    template: Option<Res<LinkTemplate>>,
-    geom: Option<Res<RigGeom>>,
-    meshes: Res<Assets<Mesh>>,
-) {
-    // The template has not bound yet: no shoe to bake.
-    let Some(template) = template else {
-        return;
-    };
+/// Bake the shoe of every look made since the last run, before any belt of it is stamped.
+fn bake_shoes(mut prints: ResMut<TrackPrints>, looks: Res<Looks>, meshes: Res<Assets<Mesh>>) {
+    for (_, look) in looks.made() {
+        let shoe = look.shoe();
+        if prints.shoes.of_mesh.contains_key(&shoe.id()) {
+            continue;
+        }
+        let index = u8::try_from(prints.shoes.stamps.len()).expect("fewer than 256 kinds ship");
+        prints.shoes.stamps.push(bake_shoe(shoe, &meshes));
+        prints.shoes.of_mesh.insert(shoe.id(), index);
+    }
+}
+
+/// The stamp of `template`'s shoe, which its look's certification found loaded, with finite
+/// `Float32x3` positions and complete triangles indexing only them
+/// (`track::belt_draw::certify_template`). A shoe whose underside covers no print cell is refused
+/// here, the first reader of its underside, in every build.
+fn bake_shoe(template: &LinkTemplate, meshes: &Assets<Mesh>) -> ClearanceStamp {
+    let shoe = template.shoe_mesh(Side::Right);
     let mesh = meshes
-        .get(template.shoe_mesh(Side::Right))
-        .expect("a published template's shoe was certified loaded, and the template holds it");
+        .get(shoe)
+        .expect("a made look's shoe was certified loaded, and the look holds it");
     let frame = template.frame(Side::Right);
     let Some(VertexAttributeValues::Float32x3(positions)) =
         mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -402,9 +431,9 @@ fn bake_shoes(
     let started = Instant::now();
     let Some(baked) = stamp::bake(&triangles) else {
         panic!(
-            "{}: track shoe `{}`: its underside covers no print cell; export the shoe with its \
+            "{:?}: track shoe `{}`: its underside covers no print cell; export the shoe with its \
              ground face toward the canonical outside",
-            crate::tank::TANK_GLB_PATH,
+            shoe.path(),
             crate::track::link_view::LINK_NODE,
         );
     };
@@ -418,9 +447,10 @@ fn bake_shoes(
         .map_or(0.0, |h| f32::from(h) * baked.height_scale_m);
     let (low, high) = baked.bounds();
     info!(
-        "track prints: shoe stamp baked from {} triangles into {}x{} cells of {} mm \
+        "track prints: the stamp of shoe {:?} baked from {} triangles into {}x{} cells of {} mm \
          ({:.3} x {:.3} m, relief {:.1} mm, {:.0} % covered) and pooled to the near texel in {} µs \
-         MEASURED; ground pressure {} kPa DERIVED",
+         MEASURED",
+        shoe.path(),
         baked.triangles,
         baked.size.x,
         baked.size.y,
@@ -431,12 +461,8 @@ fn bake_shoes(
         baked.coverage.iter().filter(|&&c| c > 0).count() as f32 * 100.0
             / baked.coverage.len() as f32,
         elapsed.as_micros(),
-        geom.map_or("unknown".into(), |geom| format!(
-            "{:.1}",
-            tank_ground_pressure_kpa(&geom)
-        )),
     );
-    prints.shoes.push(pooled);
+    pooled
 }
 
 /// Whether a root moved from `previous` to `now` in a way no frame of motion does: the track
@@ -458,20 +484,14 @@ fn snapped(previous: Affine3A, now: Affine3A) -> bool {
 /// `GlobalTransform`, the pose the belt draws it at. No GPU readback; the table is the CPU's.
 ///
 /// A belt is read when one of its inputs moved since the last run: its table, its pose, its
-/// tank's pose, or the ground, template or rig. With none moved its shoes' contacts are the ones
-/// already observed, and observing a contact again changes no memory and stamps nothing
+/// tank's pose, or the ground. With none moved its shoes' contacts are the ones already observed,
+/// and observing a contact again changes no memory and stamps nothing
 /// ([`stamper::ShoeMemory::observe`]), so a settled tank's belts are skipped whole.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the one stamping system: the stores, the ground, the template, the rig, the depth a texel prints, tanks, belts and its scratch"
-)]
 fn stamp_shoes(
     mut prints: ResMut<TrackPrints>,
     grid: Res<HeightGrid>,
-    template: Res<LinkTemplate>,
-    geom: Res<RigGeom>,
     depths: Res<PrintDepths>,
-    tanks: Query<(Entity, &GlobalTransform), With<Tank>>,
+    tanks: Query<(Entity, &Kind, &GlobalTransform), With<Tank>>,
     belts: Query<(
         Entity,
         &ShoeBelt,
@@ -488,16 +508,11 @@ fn stamp_shoes(
         tanks: memory,
         ..
     } = &mut *prints;
-    let Some(shoe) = shoes.first() else {
-        return;
-    };
-    // One running gear today, every tank's: the spec and model the rig was derived from.
-    let (pitch, kpa) = (geom.pitch, tank_ground_pressure_kpa(&geom));
     for tank in memory.values_mut() {
         tank.seen = false;
     }
-    for (root, pose) in &tanks {
-        let tank = memory.entry(root).or_default();
+    for (root, kind, pose) in &tanks {
+        let tank = (memory.entry(root)).or_insert_with(|| TankPrints::new(kind));
         let now = pose.affine();
         if tank.last.is_some_and(|last| snapped(last, now)) {
             tank.memory.reset();
@@ -507,7 +522,7 @@ fn stamp_shoes(
         tank.seen = true;
     }
     memory.retain(|_, tank| tank.seen);
-    let refit = grid.is_changed() || template.is_changed() || geom.is_changed();
+    let refit = grid.is_changed();
 
     let ground = |xz: Vec2| {
         grid.contains_xz(xz.x, xz.y)
@@ -527,7 +542,10 @@ fn stamp_shoes(
             .inverse();
         let side = belt.side();
         let mirrored = side == Side::Left;
-        let to_mesh = template.frame(side).canonical_to_mesh();
+        let to_mesh = belt.shoe().frame(side).canonical_to_mesh();
+        let index = *(shoes.of_mesh.get(&belt.shoe().id()))
+            .expect("`bake_shoes`, just before, baked the shoe of every look that stands");
+        let shoe = &shoes.stamps[usize::from(index)];
         let bounds = shoe.bounds(mirrored);
         let belt_pose = at.affine();
         for link in 0..frames.count() {
@@ -546,16 +564,16 @@ fn stamp_shoes(
                 continue;
             };
             let hull_local = hull.transform_point3(global.translation.into());
-            if let Some(sweep) = tank.memory.observe(key, &contact, hull_local, pitch) {
+            if let Some(sweep) = tank.memory.observe(key, &contact, hull_local, tank.pitch) {
                 laid.extend(sweep.map(|(contact, press)| {
-                    StampEntry::new(contact.placement(0, mirrored), press, kpa)
+                    StampEntry::new(contact.placement(index, mirrored), press, tank.kpa)
                 }));
             }
         }
     }
     let depth = |at: IVec2, texel: [u8; 2]| depths.texel_depth_m(at, texel);
     for entry in laid.drain(..) {
-        stores.stamp(&entry, shoes, law, &depth);
+        stores.stamp(&entry, &shoes.stamps, law, &depth);
     }
 }
 
@@ -647,6 +665,13 @@ pub(crate) fn composed(world: &World) -> bool {
         || world.contains_resource::<GroundTypes>()
 }
 
+/// Whether `shoe` is baked, so that a belt of it can press a print.
+#[cfg(test)]
+pub(crate) fn baked(world: &World, shoe: &LinkTemplate) -> bool {
+    let prints = world.resource::<TrackPrints>();
+    prints.shoes.of_mesh.contains_key(&shoe.id())
+}
+
 /// The system set every prints system runs in, in `PostUpdate` after the drawn poses propagate.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct TrackPrintsSet;
@@ -655,12 +680,6 @@ pub(crate) struct TrackPrintsSet;
 pub(crate) fn plugin(app: &mut App) {
     print_appearance();
     app.add_plugins(upload::plugin);
-    app.add_systems(
-        Update,
-        bake_shoes.run_if(|prints: Option<Res<TrackPrints>>| {
-            prints.is_some_and(|prints| prints.shoes.is_empty())
-        }),
-    );
     app.configure_sets(
         PostUpdate,
         TrackPrintsSet
@@ -672,10 +691,8 @@ pub(crate) fn plugin(app: &mut App) {
         PostUpdate,
         (
             sync_material,
-            stamp_shoes
-                .run_if(resource_exists::<HeightGrid>)
-                .run_if(resource_exists::<LinkTemplate>)
-                .run_if(resource_exists::<RigGeom>),
+            bake_shoes,
+            stamp_shoes.run_if(resource_exists::<HeightGrid>),
             follow_eye,
             flush,
         )
@@ -729,6 +746,7 @@ mod tests {
         let old_images = (prints.near_image.id(), prints.world_image.id());
         prints
             .shoes
+            .stamps
             .push(ClearanceStamp::pooled(&stamp_fixture(), NEAR_TEXEL_M));
         prints.stores.recentre(Vec2::ZERO);
         prints.stores.stamp(
@@ -744,13 +762,13 @@ mod tests {
                 1.0,
                 100.0,
             ),
-            &prints.shoes,
+            &prints.shoes.stamps,
             &prints.law,
             &|_, _| 0.0,
         );
         assert!(prints.stores.log.len() > 0);
         let tank = world.spawn_empty().id();
-        prints.tanks.insert(tank, TankPrints::default());
+        (prints.tanks).insert(tank, TankPrints::new(crate::kind::fixture()));
         prints.told = Some(Vec2::ONE);
         world.insert_resource(prints);
         world.resource_mut::<PrintWrites>().0.push(TileWrite {
@@ -764,7 +782,7 @@ mod tests {
         reconstruct(&mut world);
         let fresh = world.resource::<TrackPrints>();
         assert_eq!(fresh.stores.log.len(), 0);
-        assert!(fresh.shoes.is_empty() && fresh.tanks.is_empty() && fresh.told.is_none());
+        assert!(fresh.shoes.stamps.is_empty() && fresh.tanks.is_empty() && fresh.told.is_none());
         assert_ne!(old_images, (fresh.near_image.id(), fresh.world_image.id()));
         let terrain = world
             .resource::<Assets<TerrainMaterial>>()

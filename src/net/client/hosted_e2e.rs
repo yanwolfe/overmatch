@@ -116,7 +116,7 @@ fn client_app(api: &str, log: bool) -> App {
         conditioner: None,
         seeded: None,
     });
-    app.add_systems(Startup, load_tank_assets);
+    app.add_plugins(crate::kind::look::plugin);
     // No input writer: the own tank's command stays idle.
     install_replica_consumers(&mut app);
 
@@ -167,7 +167,6 @@ fn ticketed_players_reach_the_match_over_real_udp() {
         })
         .add_plugins((crate::net::plugin, physics::physics_plugins(), SimPlugin))
         .add_observer(server::attach_replication_sender)
-        .add_systems(Startup, crate::tank::load_tank_sim_assets)
         .add_systems(Update, open_gameplay_gate);
     crate::net::disclosure::install_server(&mut server_app);
     server::install_battle(&mut server_app, BattleMode::shipped());

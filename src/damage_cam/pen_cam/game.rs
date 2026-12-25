@@ -40,7 +40,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 
 use bevy::ecs::system::SystemParam;
-use bevy::gltf::Gltf;
 use bevy::prelude::*;
 
 pub(crate) use self::killcam::{GameDeathScreen, KillCamGate, KillCamGateSet};
@@ -56,13 +55,12 @@ use super::stage::{self, Stage};
 use super::timeline::{self, CornerKind, Lineup};
 use super::view::{self, StageView};
 use super::{Corner, CornerRig, Exhibit, Exhibits, Knobs, Showing, Surface};
-use crate::bake::TankBlueprint;
 use crate::damage::TankKnockedOut;
 use crate::damage_cam::delivery::{ExplanationKey, ImpactPresence, ShotExplanations};
 use crate::damage_cam::shapes::TankAsset;
 use crate::damage_cam::wire::{Audience, ShotExplanation, TankLife};
+use crate::kind::{Kind, Kinds, Looks};
 use crate::settings::{PenCamCorner, Settings};
-use crate::spec::TankSpec;
 use crate::tank::Controlled;
 use crate::{CombatantId, CombatantLife, FreeShooter};
 
@@ -238,50 +236,9 @@ pub(crate) struct Slot {
     epoch: Option<f64>,
     /// Whether the inset camera, its lights and the corner's UI exist.
     rigged: bool,
-    /// Each tank file's asset, read once.
-    tanks: HashMap<String, Arc<TankAsset>>,
-    /// Each staged tank file's view assets, held loaded until the slot is closed by a
-    /// [`CloseCorner`].
-    loaded: HashMap<String, (Handle<Gltf>, Handle<TankSpec>)>,
-}
-
-/// The tank file `vehicle`'s asset, read once into `cache`: the blueprint's when it names that
-/// file, else read from disk. The decoded vocabulary names certified shipped assets; failure is
-/// an internal asset-contract bug, never a silently disabled view.
-pub(super) fn tank_asset(
-    cache: &mut HashMap<String, Arc<TankAsset>>,
-    vehicle: &str,
-    blueprint: Option<&TankBlueprint>,
-) -> Arc<TankAsset> {
-    if let Some(tank) = cache.get(vehicle) {
-        return tank.clone();
-    }
-    let tank = match blueprint.filter(|blueprint| blueprint.file == vehicle) {
-        Some(blueprint) => TankAsset::of_blueprint(blueprint),
-        None => TankAsset::load(vehicle).unwrap_or_else(|error| {
-            panic!("the game's damage-model view requires the vocabulary's certified tank asset {vehicle}: {error}; rebuild its tank/spec artifacts")
-        }),
-    };
-    let tank = Arc::new(tank);
-    cache.insert(vehicle.to_owned(), tank.clone());
-    tank
 }
 
 impl Slot {
-    /// The tank file `vehicle`'s asset ([`tank_asset`]).
-    fn tank(&mut self, vehicle: &str, blueprint: Option<&TankBlueprint>) -> Arc<TankAsset> {
-        tank_asset(&mut self.tanks, vehicle, blueprint)
-    }
-
-    /// Hold `vehicle`'s view assets loaded, so a stage view of it can spawn by the time the slot
-    /// opens.
-    fn preload(&mut self, asset_server: &AssetServer, vehicle: &str) {
-        if !self.loaded.contains_key(vehicle) {
-            let assets = StageView::load(asset_server, vehicle);
-            self.loaded.insert(vehicle.to_owned(), assets);
-        }
-    }
-
     /// Seconds on the slot's clock, starting it at zero if it is stopped.
     fn clock(&mut self, time: &Time) -> f32 {
         let epoch = *self.epoch.get_or_insert(time.elapsed_secs_f64());
@@ -312,6 +269,8 @@ impl Slot {
 pub(crate) struct Rig<'w, 's> {
     commands: Commands<'w, 's>,
     asset_server: Res<'w, AssetServer>,
+    kinds: Res<'w, Kinds>,
+    looks: ResMut<'w, Looks>,
     images: ResMut<'w, Assets<Image>>,
     view: Option<Res<'w, StageView>>,
     stage: ResMut<'w, Stage>,
@@ -323,6 +282,12 @@ pub(crate) struct Rig<'w, 's> {
 }
 
 impl Rig<'_, '_> {
+    /// The kind a decoded record names the struck tank by: `vehicle`, its sheet.
+    fn kind(&self, vehicle: &str) -> &Kind {
+        (self.kinds.of_sheet(vehicle))
+            .expect("a record decodes against the vocabulary of this build's own kinds")
+    }
+
     /// The inset, its lights and the corner's UI, and the stage view of `vehicle`, spawning what
     /// is missing. Whether the stage view is placed.
     fn ready(&mut self, state: &mut Slot, vehicle: &str) -> bool {
@@ -332,14 +297,20 @@ impl Rig<'_, '_> {
             hud::spawn_corner(&mut self.commands, &mut self.images);
             state.rigged = true;
         }
+        let kind = self.kind(vehicle).share();
         match self.view.as_deref() {
-            Some(view) if view.vehicle == vehicle => view.placed(),
+            Some(view) if view.kind.id() == kind.id() => view.placed(),
             stale => {
                 if let Some(old) = stale {
                     self.commands.entity(old.root).despawn();
                 }
                 self.stage.invalidate();
-                let view = StageView::spawn(&mut self.commands, &self.asset_server, vehicle);
+                let view = StageView::spawn(
+                    &mut self.commands,
+                    &mut self.looks,
+                    &self.asset_server,
+                    kind,
+                );
                 self.commands.insert_resource(view);
                 false
             }
@@ -415,21 +386,15 @@ fn close(
 ) {
     rig.teardown(&mut state);
     state.forget(store.as_deref());
-    state.loaded.clear();
 }
 
 /// Queue each newly presented explanation the slot admits, run the replacement rule on the slot's
 /// clock, keep the rig for what is on show and write the corner.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the slot's clock, store, settings and blueprint are separate inputs; `Player` and `Rig` already bundle what belongs together"
-)]
 fn drive(
     time: Res<Time>,
     mut state: ResMut<Slot>,
     store: Option<Res<ShotExplanations>>,
     settings: Option<Res<Settings>>,
-    blueprint: Option<Res<TankBlueprint>>,
     player: Player,
     mut knobs: ResMut<Knobs>,
     mut rig: Rig,
@@ -440,7 +405,6 @@ fn drive(
         knobs.reduce_motion = reduce_motion;
     }
     let store = store.as_deref();
-    let blueprint = blueprint.as_deref();
     let life = player.shooter();
     let admits = settings.pen_cam_corner;
     if life != state.life || Some(admits) != state.admits {
@@ -475,8 +439,6 @@ fn drive(
                 continue;
             };
             let admitted = settings.pen_cam_corner.opens(entry.report.impact.verdict);
-            // Loaded while the impact is still to draw.
-            state.preload(&rig.asset_server, &vehicle);
             let recency = Recency::of(*key, explanation);
             match entry.presence {
                 ImpactPresence::Pending => {
@@ -500,7 +462,7 @@ fn drive(
         if floor.is_some_and(|floor| recency < floor) {
             continue;
         }
-        let tank = state.tank(&vehicle, blueprint);
+        let tank = TankAsset::of(rig.kind(&vehicle));
         let mut plan = Plan::new(&entry.report, &tank.shapes(&entry.report.servo_deg));
         rig.pictures.share(recency.key, &mut plan);
         let exhibit = Exhibit {
@@ -603,14 +565,14 @@ mod tests {
     use crate::damage_cam::pen_cam::look::{LookMaterial, Masks};
     use crate::damage_cam::pen_cam::stage::StageCamera;
     use crate::damage_cam::wire::{BuiltExplanation, ShotVocabulary};
-    use crate::spec::TankSpecHandle;
 
     /// The test's frame step (s), a 30 Hz frame: fixture data.
     pub(super) const STEP_S: f32 = 1.0 / 30.0;
 
-    /// The corner's systems over a headless app, the player's tank (the shooter's combatant), an
-    /// empty store, an idle keyboard and mouse, no turret pivot, empty collider
-    /// trees and bevy's shared default image ([`default_image_kept`]), one frame run.
+    /// The corner's systems over a headless app, the player's tank (the shooter's combatant, of the
+    /// fixture kind), no view glb landed, an empty store, an idle keyboard and mouse, no turret
+    /// pivot, empty collider trees and bevy's shared default image ([`default_image_kept`]), one
+    /// frame run.
     fn corner_app(settings: Settings) -> (App, Entity) {
         corner_app_with(settings, |_| {}, |_, _| {})
     }
@@ -636,8 +598,8 @@ mod tests {
         }
         app.finish();
         app.cleanup();
-        app.init_asset::<TankSpec>()
-            .init_asset::<Gltf>()
+        app.insert_resource(crate::kind::shipped().share())
+            .insert_resource(Looks::unmade_fixture())
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Image>()
@@ -672,7 +634,12 @@ mod tests {
         });
         let player = app
             .world_mut()
-            .spawn((SHOOTER, CombatantLife(0), Controlled))
+            .spawn((
+                SHOOTER,
+                CombatantLife(0),
+                Controlled,
+                crate::kind::fixture().share(),
+            ))
             .id();
         world(&mut app, player);
         app.update();
@@ -703,12 +670,12 @@ mod tests {
         );
     }
 
-    /// Tank files whose stage assets load in the fixture ([`stage_of`]).
+    /// Tank files whose view glb lands in the fixture ([`stage_of`]).
     #[derive(Resource, Default)]
     struct StandIns(BTreeSet<String>);
 
-    /// Tank file `vehicle`'s stage assets load: once the slot rigs the corner and spawns the stage
-    /// view (`Rig::ready`), [`load_stand_ins`] gives the view what its glb and tank file would.
+    /// Tank file `vehicle`'s view glb lands: once the slot rigs the corner and spawns the stage view
+    /// (`Rig::ready`), [`load_stand_ins`] gives the view what its glb would.
     pub(super) fn stage_of(app: &mut App, vehicle: &str) {
         app.world_mut()
             .get_resource_or_init::<StandIns>()
@@ -716,43 +683,28 @@ mod tests {
             .insert(vehicle.to_owned());
     }
 
-    /// Loads a spawned stage view's assets in place of the headless app's loaders, which have none
-    /// for a glb or a tank file: the tank file's asset at the handle the view holds, and under the
-    /// view's root the hull node and a node per servo of the glb's scene. A view of a tank file
-    /// [`stage_of`] has not named is never placed, as a view whose glb has not loaded.
+    /// Spawns a stage view's scene in place of the glb the headless app has no loader for: under the
+    /// view's root the hull node and a node per servo. A view of a tank file [`stage_of`] has not
+    /// named is never placed, as a view whose glb has not landed.
     fn load_stand_ins(
         mut commands: Commands,
         staged: Option<Res<StageView>>,
         stand_ins: Option<Res<StandIns>>,
-        asset_server: Res<AssetServer>,
-        mut specs: ResMut<Assets<TankSpec>>,
         loaded: Query<(), With<Children>>,
     ) {
-        // No view spawned, or none whose assets load: nothing to load.
+        // No view spawned, or none whose glb lands: nothing to spawn.
         let (Some(staged), Some(stand_ins)) = (staged, stand_ins) else {
             return;
         };
-        if !stand_ins.0.contains(&staged.vehicle) || loaded.contains(staged.root) {
+        if !stand_ins.0.contains(staged.kind.file()) || loaded.contains(staged.root) {
             return;
         }
-        let path = crate::assets::asset_root().join(&staged.vehicle);
-        let spec: TankSpec = crate::provenance::from_shipped_str(
-            crate::tank::TANK_SPEC_PATH,
-            &std::fs::read_to_string(path).expect("the tank file"),
-        )
-        .expect("the tank file parses");
         commands.entity(staged.root).with_children(|scene| {
             scene.spawn((Name::new(view::HULL_NODE), Transform::IDENTITY));
-            for name in spec.servos.keys() {
+            for name in staged.kind.sheet().servos.keys() {
                 scene.spawn((Name::new(name.clone()), Transform::IDENTITY));
             }
         });
-        let handle = asset_server
-            .get_handle::<TankSpec>(bevy::asset::AssetPath::parse(staged.vehicle.as_str()))
-            .expect("a spawned stage view holds its tank file's handle");
-        specs
-            .insert(handle.id(), spec)
-            .expect("the view's tank file handle is live");
     }
 
     /// How long `report`'s corner runs in its verdict's frame ([`stage::pace`]); a component's
@@ -1264,17 +1216,10 @@ mod tests {
         assert_eq!(kinds, [CornerKind::Glass], "arriving together");
     }
 
-    /// The player's tank file: fixture data, the file the fixtures' records name.
-    const OWN: &str = "tiger_1/tiger_1.tank.ron";
-
-    /// [`corner_app`] with the player's tank file and, as volumes of the player's tank, every
-    /// component of the fixture `s9_breech_and_loader`'s tank at its full pool.
+    /// [`corner_app`] with, as volumes of the player's tank, every component of the fixture
+    /// `s9_breech_and_loader`'s tank at its full pool.
     fn xray_app(settings: Settings) -> (App, Entity) {
         let (mut app, player) = corner_app(settings);
-        let spec = app.world().resource::<AssetServer>().load::<TankSpec>(OWN);
-        app.world_mut()
-            .entity_mut(player)
-            .insert(TankSpecHandle(spec));
         for component in report("s9_breech_and_loader").components {
             app.world_mut().spawn((
                 Name::new(component.name),
@@ -1641,7 +1586,7 @@ mod tests {
 
     /// [`world_xray_app`] with the x-ray's subject the [`STRUCK`] combatant's tank and the corner
     /// closed, as the armour sandbox mounts it: a second body like the player's — the player's
-    /// tank file, the fixture's components at their full pools, a hull and a turret mesh — standing
+    /// kind, the fixture's components at their full pools, a hull and a turret mesh — standing
     /// as `STRUCK`'s first life. The app, the player's meshes, the struck tank and its meshes.
     fn struck_xray_app() -> (App, [Entity; 2], Entity, [Entity; 2]) {
         let (mut app, player, own, _) = world_xray_app();
@@ -1650,7 +1595,7 @@ mod tests {
                 pen_cam_corner: PenCamCorner::Off,
                 ..default()
             });
-        let spec = app.world().get::<TankSpecHandle>(player).unwrap().0.clone();
+        let kind = app.world().get::<Kind>(player).unwrap().share();
         let standard = app
             .world()
             .get::<MeshMaterial3d<StandardMaterial>>(own[0])
@@ -1664,7 +1609,7 @@ mod tests {
                 STRUCK,
                 CombatantLife(0),
                 crate::tank::Tank,
-                TankSpecHandle(spec),
+                kind,
                 Transform::from_xyz(0.0, 0.0, -12.0),
                 Visibility::default(),
             ))
@@ -1754,7 +1699,7 @@ mod tests {
         // stored.
         app.insert_resource(Settings::default());
         step(&mut app);
-        stage_of(&mut app, OWN);
+        stage_of(&mut app, crate::kind::fixture().file());
         let (shot, _, vocabulary, _) = explained("s1_through_crew", 1200);
         receive(&mut app, shot, &vocabulary);
         press_x(&mut app);
@@ -1934,7 +1879,7 @@ mod tests {
         press_x(&mut app);
         run(&mut app, 0.2);
         assert_eq!(xray_census(&mut app).2, vec![camera]);
-        stage_of(&mut app, OWN);
+        stage_of(&mut app, crate::kind::fixture().file());
         let (shooter, _, vocabulary, report) = explained("s1_through_crew", 1200);
         let kind = CornerKind::of(report.impact.verdict);
         assert_eq!(
@@ -2162,12 +2107,13 @@ mod tests {
             let rung = world.spawn((material, pose)).id();
             let levels = [source, rung];
             let bands = [(0.0, switch), (switch, f32::INFINITY)];
+            let worn = GeometryLodLevel::fixture();
             for (level, (from, to)) in bands.into_iter().enumerate() {
                 let cuboid = Cuboid::new(1.0, 2.0 * HALF_HEIGHTS[level], 1.0);
                 let mesh = world.resource_mut::<Assets<Mesh>>().add(cuboid);
                 world.entity_mut(levels[level]).insert((
                     Mesh3d(mesh),
-                    GeometryLodLevel { chain: 0, level },
+                    worn[level].clone(),
                     VisibilityRange::abrupt(from, to),
                 ));
             }

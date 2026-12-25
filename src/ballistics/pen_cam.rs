@@ -309,7 +309,7 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         .world()
         .get::<GlobalTransform>(rig.hull)
         .expect("a posed hull");
-    let asset = TankAsset::load(kind.file()).expect("the struck tank's file loads");
+    let asset = TankAsset::of(kind);
     let at_rest = asset.shapes(&BTreeMap::new());
     let elevated = asset.shapes(&BTreeMap::from([(gun.clone(), ELEVATION_DEG)]));
     let (component, _) = (kind.sheet().volumes)

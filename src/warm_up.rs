@@ -44,7 +44,7 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::{Shader, ShaderCacheError, ShaderDefVal};
 
 use crate::assets::{PresentationLoads, required_loaded};
-use crate::geometry_lod::GeometryLodChains;
+use crate::kind::Looks;
 use crate::render_policy::{LightProfile, VisualScope};
 use crate::view::PlayerView;
 
@@ -213,9 +213,9 @@ pub(crate) fn plugin(app: &mut App) {
 
 /// Stand a rig for the player's settings, unless one stands for them or has fallen for them, once
 /// everything its specimens are made of is there: the loads, then the sky's light, which is in the
-/// key of every pipeline the player's view draws with, and the levels of detail, meshes of their
-/// own. One that stands for other settings falls first: it would be drawn at these and count for
-/// its own.
+/// key of every pipeline the player's view draws with, and the tanks' looks, which hold levels of
+/// detail of their own. One that stands for other settings falls first: it would be drawn at these
+/// and count for its own.
 #[expect(
     clippy::too_many_arguments,
     reason = "everything a rig waits for: the sky, the loads, the view, the sun and what already \
@@ -225,7 +225,7 @@ fn raise(
     In(sky_settled): In<bool>,
     warm_up: Res<WarmUp>,
     loads: Res<PresentationLoads>,
-    chains: Option<Res<GeometryLodChains>>,
+    looks: Res<Looks>,
     server: Res<AssetServer>,
     views: Query<&Msaa, With<PlayerView>>,
     lights: Query<(&DirectionalLight, &LightProfile)>,
@@ -262,8 +262,8 @@ fn raise(
     }
     let unmade = if !sky_settled {
         Some("the sky's light")
-    } else if chains.is_none() {
-        Some("the tank's levels of detail")
+    } else if !looks.all_made() {
+        Some("a tank's look")
     } else {
         None
     };
@@ -795,7 +795,7 @@ mod tests {
             .init_asset::<Image>()
             .init_resource::<WarmUp>()
             .init_resource::<PresentationLoads>()
-            .insert_resource(GeometryLodChains::none())
+            .init_resource::<Looks>()
             .add_systems(Update, (|| true).pipe(raise));
         app.world_mut().spawn((PlayerView, Msaa::Off));
         app
@@ -835,11 +835,11 @@ mod tests {
     /// With everything loaded, what the game makes itself and never comes stops the game by name.
     /// The player and an unattended run rely on it: neither would ever leave the loading screen.
     #[test]
-    #[should_panic(expected = "still lacks the tank's levels of detail")]
+    #[should_panic(expected = "still lacks a tank's look")]
     fn a_rig_that_waits_for_the_games_own_work_does_not_wait_for_ever() {
         let mut app = raising();
         app.insert_resource(TimeUpdateStrategy::ManualDuration(LONGEST_FRAME));
-        app.world_mut().remove_resource::<GeometryLodChains>();
+        app.insert_resource(Looks::unmade_fixture());
         for _ in 0..2 * STUCK_AFTER.as_secs() {
             assert!(raised(&mut app).is_empty());
         }

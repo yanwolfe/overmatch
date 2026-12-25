@@ -53,6 +53,15 @@ impl Lineup {
         &self.0[nth % self.0.len()]
     }
 
+    /// Each kind it deals, once.
+    pub(crate) fn kinds(&self) -> impl Iterator<Item = &Kind> {
+        let earlier =
+            move |nth: usize, kind: &Kind| self.0[..nth].iter().any(|k| k.id() == kind.id());
+        (self.0.iter().enumerate())
+            .filter(move |&(nth, kind)| !earlier(nth, kind))
+            .map(|(_, kind)| kind)
+    }
+
     /// The contact radius (m) of the widest kind it deals: tanks set twice this apart clear each
     /// other whichever kinds they are.
     pub(crate) fn contact_radius(&self) -> f32 {

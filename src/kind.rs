@@ -2,8 +2,9 @@
 //!
 //! Every tank carries its [`Kind`] from the batch that creates it, and whoever needs a fact about a
 //! tank asks that tank. [`Kinds`] answers to a name written in data or a place a peer sent, and
-//! offers no first, only or list of kinds, so nothing can ask the world for "the tank's" facts. The design and what it
-//! rejected: `.agents/docs/design/tank-kinds.md`.
+//! offers no first, only or list of kinds, so nothing can ask the world for "the tank's" facts. What
+//! a client draws a kind with is its [`Look`]. The design and what it rejected:
+//! `.agents/docs/design/tank-kinds.md`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,7 +16,10 @@ use bevy::prelude::*;
 use crate::bake::{
     CertifiedAsset, Check, Finding, Severity, Stage, Subject, TankBlueprint, certify_asset, render,
 };
+use crate::ballistics::spall_cone::{BurstFields, ConeShape};
+use crate::damage_cam::wire::ShotVocabulary;
 use crate::geometry_lod::certificate::{self, TrioMember, member_path};
+use crate::rounds::RoundRegistry;
 use crate::spec::TankSpec;
 use crate::substances::SubstanceRegistry;
 use crate::tank::Body;
@@ -25,12 +29,14 @@ use crate::track::running_gear::{Drivetrain, RunningGear};
 
 mod aim_chain;
 mod folders;
+pub(crate) mod look;
 /// Every tank folder's sheet as `(id, text)`, in byte order of the id. Written by `build.rs`.
 mod index {
     include!(concat!(env!("OUT_DIR"), "/tank_sheets.rs"));
 }
 
 use index::TANK_SHEETS;
+pub(crate) use look::{Look, Looks, ViewGlb};
 
 static FOLDER: Check = Check {
     id: "KIND.FOLDER",
@@ -279,6 +285,22 @@ impl Kinds {
         let mut roster = self.share();
         roster.0.pop();
         roster
+    }
+
+    /// The kind whose sheet is `file`, as a shot's record names the tank it struck.
+    pub(crate) fn of_sheet(&self, file: &str) -> Option<&Kind> {
+        self.0.iter().find(|kind| kind.file() == file)
+    }
+
+    /// The words this build's shot records are told in: every kind's, the shipped rounds' and the
+    /// shapes their fields are thrown in. The game's damage model, game state only.
+    pub(crate) fn shot_vocabulary(&self) -> ShotVocabulary {
+        ShotVocabulary::new(
+            (self.0.iter()).map(|kind| (kind.file(), kind.body().geometry(), kind.sheet())),
+            RoundRegistry::shipped(),
+            ConeShape::shipped(),
+            BurstFields::shipped(),
+        )
     }
 
     /// The kind whose folder is `id`, for a name written in data.

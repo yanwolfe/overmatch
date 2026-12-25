@@ -12,9 +12,10 @@ use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
-use crate::spec::{NodeReference, NodeRole, TankSpec, TankSpecHandle};
+use crate::kind::Kind;
+use crate::spec::{NodeReference, NodeRole, TankSpec};
 use crate::substances::{Matter, SubstanceRegistry};
-use crate::tank::{TrackSide, rig_world_pose};
+use crate::tank::{Tank, TrackSide, rig_world_pose};
 use crate::track::transmission::TransmissionParams;
 
 mod embedding;
@@ -416,17 +417,6 @@ const TANK_SPEC_RON: &str = include_str!(concat!(
     crate::assets::tank_file!(".tank.ron")
 ));
 
-/// [`TANK_SPEC_RON`] parsed once, for a check that holds before any blueprint exists (the sfx load
-/// gate's `required_clips`). The bake certifies the same text at startup, so a sheet that fails to
-/// parse here is a broken build.
-pub(crate) fn selected_spec() -> &'static TankSpec {
-    static SPEC: std::sync::LazyLock<TankSpec> = std::sync::LazyLock::new(|| {
-        crate::provenance::from_shipped_str(crate::assets::tank_file!(".tank.ron"), TANK_SPEC_RON)
-            .expect("the selected tank's embedded sheet parses")
-    });
-    &SPEC
-}
-
 /// Which primitives' mesh buffers the sim consumes, and why (§12):
 ///
 /// * **Ballistic volumes — DECLARED.** A node marches iff the sheet names it
@@ -444,7 +434,7 @@ pub(crate) fn selected_spec() -> &'static TankSpec {
 /// of its own — the wheel nodes are keyed in `volumes` and wear `MildSteel`/`Rubber`.
 ///
 /// A declared node that mixes substance and non-substance primitives is REFUSED (see
-/// [`extract_tank_geometry`]): half-armour has no honest meaning here, and the shadow compare's
+/// [`capture_tank_geometry`]): half-armour has no honest meaning here, and the shadow compare's
 /// whole-node mesh diff would quietly stop covering the uncaptured half.
 ///
 /// This lookup does not decide armour membership; the sheet does. `Some(Err(material))` names an
@@ -854,14 +844,9 @@ fn outward_shells(
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    // After the certificate: a trio whose bytes do not match their recorded hashes must refuse
-    // before anything is extracted from them.
-    app.add_systems(
-        Startup,
-        extract_at_startup.after(crate::geometry_lod::load_certificate),
-    );
+    app.add_systems(Startup, extract_at_startup);
     // Global observer, not per-spawn `.observe()`: fires for every world instance and self-gates
-    // on `TankSpecHandle`, so no spawn path can forget to arm the shadow.
+    // on the tank's `Kind`, so no spawn path can forget to arm the shadow.
     app.add_observer(shadow_compare_on_instance_ready);
 }
 
@@ -873,8 +858,8 @@ fn extract_at_startup(mut commands: Commands) {
     // THE SIM ARTIFACT (ADR-0035), not the view glb: a byte-strip of the certified view glb holding
     // LOD0 geometry and material names — the walk's substance lookup
     // travels with it. The server opens this file and no other; the client opens it too, so both
-    // sides walk identical accessor bytes by construction. `geometry_lod` has already fingerprinted
-    // it against the certificate by the time this runs.
+    // sides walk identical accessor bytes by construction. `kind` has already fingerprinted it
+    // against the certificate by the time this runs.
     let path = root.join(crate::tank::TANK_SIM_GLB_PATH);
     let asset = crate::provenance::with_shipped_policy(|| {
         certify_asset(&path, TANK_SPEC_RON, &SubstanceRegistry::shipped())
@@ -946,7 +931,9 @@ pub(crate) fn certify_asset(
     certify_sheet(glb, spec, registry)
 }
 
-/// [`certify_asset`] for a sheet already parsed.
+/// [`certify_asset`] for a sheet already parsed. The one door to the capture: duplicate or
+/// overlapping declarations (e.g. collider + armour) would make it unsound, so the sheet is admitted
+/// first.
 pub(crate) fn certify_sheet(
     glb: &Path,
     spec: TankSpec,
@@ -1091,19 +1078,6 @@ fn canon_lists_in_policy(
     .to_string())
 }
 
-/// Parse GLB data into [`TankGeometry`] using only `gltf`, independent of app state, for both
-/// runtime and offline compilation.
-pub(crate) fn extract_tank_geometry(
-    path: &Path,
-    spec: &TankSpec,
-    registry: &SubstanceRegistry,
-) -> Result<TankGeometry, Vec<Finding>> {
-    // Validate before capture: duplicate or overlapping declarations (e.g. collider + armour)
-    // would make capture unsound, regardless of caller.
-    admit_sheet(spec, path)?;
-    capture_tank_geometry(path, spec, registry)
-}
-
 /// The sheet's admission ([`TankSpec::validate`]) as an `L2.SPEC` refusal.
 fn admit_sheet(spec: &TankSpec, path: &Path) -> Result<TransmissionParams, Vec<Finding>> {
     spec.validate().map_err(|err| {
@@ -1117,7 +1091,8 @@ fn admit_sheet(spec: &TankSpec, path: &Path) -> Result<TransmissionParams, Vec<F
     })
 }
 
-/// Capture an admitted sheet's geometry from the glb.
+/// Capture an admitted sheet's geometry from the glb, using only `gltf`, independent of app state,
+/// for both runtime and offline compilation.
 fn capture_tank_geometry(
     path: &Path,
     spec: &TankSpec,
@@ -1686,18 +1661,17 @@ fn station_has_solid(geometry: &TankGeometry, station: usize) -> bool {
     })
 }
 
-/// Compare every instantiated tank view with extracted sim data: the entities of the scene that
-/// landed and no other, since the sim skeleton shares its names and the game hangs things of its
-/// own under the root before a view lands (the x-ray's round). Read-only and global, hence
-/// order-independent of `tank::bind_tank_view`, the entity-scoped observer of the same event.
+/// Compare every instantiated tank view with its kind's extracted sim data: the entities of the
+/// scene that landed and no other, since the sim skeleton shares its names and the game hangs
+/// things of its own under the root before a view lands (the x-ray's round). Read-only and global,
+/// hence order-independent of `tank::view::bind_tank_view`, the other observer of the same event.
 #[expect(
     clippy::too_many_arguments,
-    reason = "an observer comparing the blueprint with an instantiated scene: hierarchy, names, transforms and meshes are separate reads"
+    reason = "an observer comparing a kind's geometry with an instantiated scene: hierarchy, names, transforms and meshes are separate reads"
 )]
 fn shadow_compare_on_instance_ready(
     ready: On<WorldInstanceReady>,
-    blueprint: Option<Res<TankBlueprint>>,
-    tanks: Query<(), With<TankSpecHandle>>,
+    tanks: Query<&Kind, With<Tank>>,
     scenes: Res<WorldInstanceSpawner>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
@@ -1706,14 +1680,10 @@ fn shadow_compare_on_instance_ready(
     primitives: Query<&Mesh3d>,
     meshes: Res<Assets<Mesh>>,
 ) {
-    if !tanks.contains(ready.entity) {
-        return;
-    }
-    let Some(blueprint) = blueprint.as_deref() else {
-        // Startup extraction precedes any instantiation; absence is a wiring bug, not a race.
-        fail(vec!["TankBlueprint resource missing at bind".into()]);
+    let Ok(kind) = tanks.get(ready.entity) else {
+        return; // A scene that shows no tank.
     };
-    let geometry = &blueprint.geometry;
+    let geometry = kind.body().geometry();
     let mut mismatches: Vec<String> = Vec::new();
 
     // Compare named glTF nodes, excluding `Mesh3d` primitive leaves. `GltfMaterialName` cannot
@@ -1891,6 +1861,7 @@ fn transform_bits_eq(a: &Transform, b: &Transform) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry_lod::certificate::{TrioMember, member_path};
     use crate::spec::ViewKind;
     use fixture::{CLOSED, Node, Primitive, pierced, solid};
 
@@ -1952,8 +1923,9 @@ mod tests {
         let (nodes, sheet) = sound_vehicle();
         let asset = fixture::write("assembly-root", &nodes, &sheet);
         let mut spec: TankSpec = ron::from_str(&sheet).unwrap();
-        let geometry =
-            extract_tank_geometry(&asset.glb, &spec, &SubstanceRegistry::shipped()).unwrap();
+        let geometry = certify_sheet(&asset.glb, spec.clone(), &SubstanceRegistry::shipped())
+            .unwrap()
+            .geometry;
         let expected = geometry.by_name["Hull"];
         assert_eq!(
             geometry.by_name.get(&spec.turret.node).copied(),
@@ -2269,24 +2241,14 @@ mod tests {
         );
     }
 
-    /// The selected tank's server and client walk `<id>.sim.glb`; rendering reads `<id>.glb`.
-    /// Both ends call [`extract_at_startup`] with the same path constant. On shipped bytes, repeated
-    /// sim extraction must give bit-identical positions, indices, substances and composed poses;
-    /// extracting the view must agree too, since the sim artifact is its byte-strip (ADR-0035).
-    /// A moved vertex would expose a geometry change hidden in packaging.
+    /// Server and client walk each tank's `<id>.sim.glb`; rendering reads its `<id>.glb`. On every
+    /// shipped folder's bytes, repeated sim extraction must give bit-identical positions, indices,
+    /// substances and composed poses; extracting the view must agree too, since the sim artifact is
+    /// its byte-strip (ADR-0035). A moved vertex would expose a geometry change hidden in packaging.
     #[test]
     fn the_sim_artifact_walks_the_bytes_the_view_glb_carried() {
         let root = crate::assets::asset_root();
         let registry = SubstanceRegistry::shipped();
-        let spec: TankSpec = crate::provenance::from_shipped_str(
-            crate::assets::tank_file!(".tank.ron"),
-            TANK_SPEC_RON,
-        )
-        .expect("the shipped sheet parses");
-        let extract = |path: &Path| {
-            extract_tank_geometry(path, &spec, &registry)
-                .unwrap_or_else(|f| panic!("{} extracts: {}", path.display(), render(&f)))
-        };
         // Bitwise, on everything the walk consumes: the node's identity and composed pose, and
         // every captured primitive's positions, indices and substance verdict.
         let fingerprint = |geometry: &TankGeometry| -> Vec<String> {
@@ -2331,21 +2293,31 @@ mod tests {
                 .collect()
         };
 
-        let sim = root.join(crate::tank::TANK_SIM_GLB_PATH);
-        let view = root.join(crate::tank::TANK_GLB_PATH);
-        assert_eq!(
-            fingerprint(&extract(&sim)),
-            fingerprint(&extract(&sim)),
-            "extraction is not a pure function of the sim artifact's bytes, so the server and the \
-             client cannot be relied on to walk the same geometry from the same file",
-        );
-        assert_eq!(
-            fingerprint(&extract(&sim)),
-            fingerprint(&extract(&view)),
-            "the sim artifact and the view glb do not carry the same walked geometry — the sim \
-             artifact is a byte-strip of the certified view glb (ADR-0035), so a difference here \
-             is a ballistics change wearing a packaging change's clothes",
-        );
+        for id in crate::kind::shipped_ids() {
+            let kind = crate::kind::shipped().named(id).expect("a shipped folder");
+            let walked = |member: TrioMember| {
+                let path = member_path(&root, id, member);
+                let asset = certify_sheet(&path, kind.sheet().clone(), &registry);
+                let asset = asset.unwrap_or_else(|findings| {
+                    panic!("{} extracts: {}", path.display(), render(&findings))
+                });
+                fingerprint(&asset.geometry)
+            };
+            assert_eq!(
+                walked(TrioMember::Sim),
+                walked(TrioMember::Sim),
+                "{id}: extraction is not a pure function of the sim artifact's bytes, so the \
+                 server and the client cannot be relied on to walk the same geometry from the same \
+                 file",
+            );
+            assert_eq!(
+                walked(TrioMember::Sim),
+                walked(TrioMember::View),
+                "{id}: the sim artifact and the view glb do not carry the same walked geometry — \
+                 the sim artifact is a byte-strip of the certified view glb (ADR-0035), so a \
+                 difference here is a ballistics change wearing a packaging change's clothes",
+            );
+        }
     }
 
     /// Discover every shipped asset through the real gate; a synthetic origin-axle vehicle shares
@@ -2694,12 +2666,11 @@ mod tests {
         assert_eq!(document["spec_validates"], serde_json::json!(false));
     }
 
-    /// Extraction validates the sheet itself. Invariant: no caller reaches capture with an
-    /// unvalidated sheet, so a repeated declaration is refused as `L2.SPEC` and never yields two
-    /// volume indices for one node; `damage_cam::shapes::TankAsset::load` relies on this, since it
-    /// parses and extracts without the certification door.
+    /// A sheet already parsed is validated before its model is captured, so a repeated declaration is
+    /// refused as `L2.SPEC` and never yields two volume indices for one node. A kind on an edited
+    /// sheet (`Kind::retuned`) relies on it.
     #[test]
-    fn extraction_refuses_a_sheet_that_does_not_validate() {
+    fn a_parsed_sheet_that_does_not_validate_is_refused() {
         let (nodes, spec) = sound_vehicle();
         let spec = spec.replacen(
             "colliders: [(node: \"Proxy\", substance: \"RHA\")]",
@@ -2708,9 +2679,9 @@ mod tests {
         );
         let asset = fixture::write("unvalidated-extraction", &nodes, &spec);
         let parsed: TankSpec = ron::de::from_str(&spec).expect("it parses");
-        let findings = extract_tank_geometry(&asset.glb, &parsed, &SubstanceRegistry::shipped())
+        let findings = certify_sheet(&asset.glb, parsed, &SubstanceRegistry::shipped())
             .err()
-            .expect("an invalid sheet is refused at extraction");
+            .expect("an invalid sheet is refused before its model is captured");
         assert_eq!(refusals(&findings), ["L2.SPEC"], "{}", render(&findings));
     }
 

@@ -3,12 +3,9 @@
 //! configs — that differ per tank variant. A `.tank.ron` file deserializes (via serde) straight
 //! into the same values the sim reads (`Mass`, `ForceParams`, `ServoSpec`), so
 //! values stay plain-text, git-diffable, and separate from Blender. There are **no code defaults**
-//! (ADR-0011): a competitive sim never runs on guessed stats. The shipped RON is embedded into the
-//! eager `TankBlueprint` for simulation construction and also loaded as a Bevy asset for validation
-//! and presentation diagnostics; simulation never reads the asset handle.
+//! (ADR-0011): a competitive sim never runs on guessed stats. A sheet is read once, into its tank's
+//! [`Kind`](crate::kind::Kind), before any schedule runs.
 
-use bevy::asset::io::Reader;
-use bevy::asset::{AssetLoadFailedEvent, AssetLoader, LoadContext, LoadState};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -20,7 +17,7 @@ use crate::damage::{
 use crate::guns::{GunError, GunRegistry, Mechanism};
 use crate::provenance::Sourced;
 use crate::sim_tick::TickSpan;
-use crate::tank::{ServoSpec, Tank};
+use crate::tank::ServoSpec;
 use crate::track::transmission::{DriveMount, SteeringSpec, TransmissionParams, refused};
 
 /// One declared armour node, keyed by model node name in [`TankSpec::volumes`]: main armour, external
@@ -1256,7 +1253,7 @@ pub struct LinkAngleSpec {
     pub outward_deg: f32,
 }
 
-#[derive(Asset, TypePath, Deserialize, Clone)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TankSpec {
     /// The name a player reads for this vehicle: the kill feed's, the pen cam's.
@@ -1765,8 +1762,8 @@ impl TankSpec {
     /// Fail-fast semantic validation past what serde's shape check catches (ADR-0011: a competitive
     /// sim never runs on silently-bricked stats). serde proves the *fields* exist and typecheck; this
     /// proves the *values* yield a weapon that can actually fire and cycle. Each rejection names the
-    /// offending weapon. Called at asset-load (so a bad hot-reload/authoring slip is a hard load
-    /// error, surfaced by `report_failed_spec`), and re-run by the schema test on the shipped sheet.
+    /// offending weapon. Called as a tank's folder is read (`bake::certify_sheet`), and re-run by the
+    /// schema test on the shipped sheet.
     ///
     /// The rejections and their failure modes:
     /// - `Automatic { belt_size: 0 }` — a permanently dry belt: the swap timer is only armed *inside*
@@ -2026,76 +2023,6 @@ impl TankSpec {
             }
         }
         Ok(transmission)
-    }
-}
-
-/// The handle to a tank's spec sheet, carried on its root entity so each tank knows its variant
-/// (multi-variant ready). `spawn_tank` loads it alongside the model.
-#[derive(Component)]
-pub struct TankSpecHandle(pub Handle<TankSpec>);
-
-/// Parses a `.tank.ron` file into a [`TankSpec`]. Tiny by design — the work is serde + RON.
-#[derive(TypePath)]
-struct TankSpecLoader;
-
-impl AssetLoader for TankSpecLoader {
-    type Asset = TankSpec;
-    type Settings = ();
-    type Error = BevyError;
-
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        _settings: &(),
-        load_context: &mut LoadContext<'_>,
-    ) -> Result<TankSpec, BevyError> {
-        let mut bytes = Vec::new();
-        reader.read_to_end(&mut bytes).await?;
-        let spec: TankSpec = ron::de::from_bytes(&bytes)?;
-        // Past serde's shape check: reject values that parse but yield an unfirable weapon (ADR-0011).
-        spec.validate()
-            .map_err(|error| BevyError::from(format!("{}: {error}", load_context.path())))?;
-        Ok(spec)
-    }
-
-    fn extensions(&self) -> &[&str] {
-        &["tank.ron"]
-    }
-}
-
-pub fn plugin(app: &mut App) {
-    app.init_asset::<TankSpec>()
-        .register_asset_loader(TankSpecLoader)
-        .add_systems(Update, report_failed_spec);
-}
-
-/// Surface a failed spec-sheet load instead of swallowing it. The `.tank.ron` is required, in-repo
-/// config with **no fallback** (ADR-0011): a competitive sim must never run on guessed stats, so a
-/// parse/schema/IO error is fatal — we log the carried `AssetLoadError` and **panic in every
-/// build**. (The schema test catches this class pre-ship; this is the runtime backstop for a bad
-/// hot-reload or a file that slipped through.)
-///
-/// Checked on its two triggers: a tank's handle when it arrives, for a sheet that failed first,
-/// and each failure as it arrives, for a tank already holding that sheet. A failure no tank holds
-/// (the pen cam's stage view of a peer's vehicle) is not this check's.
-fn report_failed_spec(
-    asset_server: Res<AssetServer>,
-    mut failures: MessageReader<AssetLoadFailedEvent<TankSpec>>,
-    arrived: Query<&TankSpecHandle, (With<Tank>, Changed<TankSpecHandle>)>,
-    tanks: Query<&TankSpecHandle, With<Tank>>,
-) {
-    for handle in &arrived {
-        if let LoadState::Failed(err) = asset_server.load_state(&handle.0) {
-            error!("required tank spec sheet failed to load: {err}");
-            panic!("required tank spec sheet failed to load: {err}");
-        }
-    }
-    for failure in failures.read() {
-        if tanks.iter().any(|handle| handle.0.id() == failure.id) {
-            let err = &failure.error;
-            error!("required tank spec sheet failed to load: {err}");
-            panic!("required tank spec sheet failed to load: {err}");
-        }
     }
 }
 

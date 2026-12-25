@@ -13,15 +13,20 @@ use bevy::gltf::extensions::{
 };
 use bevy::gltf::{GltfLoaderSettings, gltf};
 use bevy::window::PrimaryWindow;
+use bevy::world_serialization::WorldAssetRoot;
 
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
 use crate::construction_surface::ConstructionMaterial;
+use crate::geometry_lod::GeometryLodLevel;
+use crate::geometry_lod::certificate;
+use crate::kind::{Look, Looks};
 use crate::render_policy::{self, CameraProfile, LightProfile};
 use crate::tank::{TankRoot, Weapon, WeaponIndex};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::terrain_blend::TerrainMaterial;
 use crate::track::belt_draw::BeltMaterial;
+use crate::track::link_view::ShoeBelt;
 use crate::vfx::billboard::VfxBillboardMaterial;
 use crate::vfx::{MarkMaterial, VfxTrailMaterial};
 use crate::view::PlayerView;
@@ -119,8 +124,9 @@ impl GltfExtensionHandler for GlbLoads {
     }
 }
 
-/// The offline game's battle and every plugin that draws in it, on level ground with the
-/// construction fixtures, before its first frame. No renderer, and the camera stands still.
+/// The offline game's battle, of two tanks of different kinds, and every plugin that draws in it, on
+/// level ground with the construction fixtures, before its first frame. No renderer, and the camera
+/// stands still.
 fn drawn_battle() -> App {
     let mut app = headless_shell();
     let loads = GlbLoads::default();
@@ -145,7 +151,7 @@ fn drawn_battle() -> App {
         .add_plugins((
             render_policy::plugin,
             crate::view::plugin,
-            crate::geometry_lod::view_plugin,
+            crate::geometry_lod::plugin,
             crate::tank_surface::plugin,
             crate::ballistics::view_plugin,
             crate::construction::view::plugin,
@@ -154,7 +160,8 @@ fn drawn_battle() -> App {
             crate::vfx::plugin,
             crate::damage_cam::pen_cam::materials,
             warm_up::glbs::plugin,
-        ));
+        ))
+        .insert_resource(Lineup::of_every_shipped_kind());
     let window = Window {
         visible: false,
         ..default()
@@ -169,8 +176,8 @@ fn drawn_battle() -> App {
     app
 }
 
-/// Run `app` with its clock frozen until the tanks stand with their belts drawn, by when everything
-/// the loading screen waits for has loaded.
+/// Run `app` with its clock frozen until the tanks stand with their belts drawn and every kind the
+/// lineup deals has its look, by when everything the loading screen waits for has loaded.
 fn load(app: &mut App) {
     let started = Instant::now();
     loop {
@@ -181,7 +188,7 @@ fn load(app: &mut App) {
             .iter(world)
             .count();
         // Two tanks of two belts.
-        if belts >= 4 && world.contains_resource::<crate::geometry_lod::GeometryLodChains>() {
+        if belts >= 4 && world.resource::<Looks>().all_made() {
             return;
         }
         let elapsed = started.elapsed();
@@ -194,10 +201,9 @@ fn load(app: &mut App) {
     }
 }
 
-/// The game's damage model: every round the first tank's weapons load, fired as a tracer from above
-/// it, at the second tank and into the sky, where its trail and streak have room to grow. Each is a
-/// shot of its own, as a weapon's are: a round with no identity reports no strike, so it marks
-/// nothing.
+/// The game's damage model: every round either tank's weapons load, fired as a tracer from above it,
+/// at the other tank and into the sky, where its trail and streak have room to grow. Each is a shot
+/// of its own, as a weapon's are: a round with no identity reports no strike, so it marks nothing.
 fn fire_every_round(app: &mut App) {
     let world = app.world_mut();
     let tanks: Vec<(Entity, Vec3)> = world
@@ -205,60 +211,63 @@ fn fire_every_round(app: &mut App) {
         .iter(world)
         .map(|(tank, position)| (tank, position.0))
         .collect();
-    let [(shooter, at), (target, _)] = tanks[..] else {
+    let [first, second] = tanks[..] else {
         panic!("the offline battle stands two tanks, not {}", tanks.len());
     };
-    let (low, high) = crate::ballistics::armour_set::live_box(world, target)
-        .expect("the target carries its armour set");
-    let muzzle = at + Vec3::Y * 4.0; // Fixture: clear of the shooter.
-    let combatant = *world
-        .get::<CombatantId>(shooter)
-        .expect("a tank stands with its identity");
-    let mut rounds = Vec::new();
-    let mut weapons = world.query::<(&Weapon, &WeaponIndex, &TankRoot)>();
-    for (weapon, slot, _) in weapons.iter(world).filter(|(.., root)| root.0 == shooter) {
-        for (index, loaded) in weapon.rounds.iter().enumerate() {
-            let source = ShotSource {
-                tank: shooter,
-                weapon: slot.0,
-                round: index as u8,
-            };
-            rounds.push((loaded.round, weapon.fire_cycle.mechanism(), source));
+    for ((shooter, at), (target, _)) in [(first, second), (second, first)] {
+        let (low, high) = crate::ballistics::armour_set::live_box(world, target)
+            .expect("the target carries its armour set");
+        let muzzle = at + Vec3::Y * 4.0; // Fixture: clear of the shooter.
+        let combatant = *world
+            .get::<CombatantId>(shooter)
+            .expect("a tank stands with its identity");
+        let mut rounds = Vec::new();
+        let mut weapons = world.query::<(&Weapon, &WeaponIndex, &TankRoot)>();
+        for (weapon, slot, _) in weapons.iter(world).filter(|(.., root)| root.0 == shooter) {
+            for (index, loaded) in weapon.rounds.iter().enumerate() {
+                let source = ShotSource {
+                    tank: shooter,
+                    weapon: slot.0,
+                    round: index as u8,
+                };
+                rounds.push((loaded.round, weapon.fire_cycle.mechanism(), source));
+            }
         }
-    }
-    let aims = [(low + high) * 0.5 - muzzle, Vec3::new(1.0, 1.0, 0.0)];
-    let mut fire_tick = 0;
-    for (round, mechanism, source) in &rounds {
-        for aim in aims {
-            fire_tick += 1;
-            world.trigger(FireShell::of_round(
-                round,
-                muzzle,
-                muzzle,
-                Dir3::new(aim).expect("the tanks stand apart"),
-                *mechanism,
-                true,
-                Some(*source),
-                Some(ShotId {
-                    combatant,
-                    weapon: source.weapon as u8,
-                    fire_tick,
-                }),
-            ));
+        let aims = [(low + high) * 0.5 - muzzle, Vec3::new(1.0, 1.0, 0.0)];
+        let mut fire_tick = 0;
+        for (round, mechanism, source) in &rounds {
+            for aim in aims {
+                fire_tick += 1;
+                world.trigger(FireShell::of_round(
+                    round,
+                    muzzle,
+                    muzzle,
+                    Dir3::new(aim).expect("the tanks stand apart"),
+                    *mechanism,
+                    true,
+                    Some(*source),
+                    Some(ShotId {
+                        combatant,
+                        weapon: source.weapon as u8,
+                        fire_tick,
+                    }),
+                ));
+            }
         }
     }
 }
 
 /// A BATTLE DRAWS NOTHING THE WARM-UP LACKS: every mesh a second of one shows (the ground, the
-/// constructions, the tanks at every level of detail, their belts and shadow ribbons, each round with
-/// its flash, smoke, trail and streak, and the marks it leaves) has its pipelines among the
-/// specimens. The player relies on it: one that is not there is a freeze, or a missing object, in the
-/// middle of a match. Mutant: a module that no longer observes `Add<Rig>`, or a specimen made another
-/// way than the live mesh.
+/// constructions, a tank of every shipped kind at every level of detail, their belts and shadow
+/// ribbons, each round with its flash, smoke, trail and streak, and the marks it leaves) has its
+/// pipelines among the specimens, and every kind's shoe is baked for the prints. The player relies
+/// on it: one that is not there is a freeze, or a missing object, in the middle of a match. Mutant:
+/// a module that no longer observes `Add<Rig>`, a specimen made another way than the live mesh, or
+/// a warm-up of the lineup's first kind alone.
 ///
 /// AND IT LOADS EACH VIEW GLB ONCE: a second load replaces the scene of every tank that stands, and
 /// the player sees its view torn down and built again. Mutant: a module that asks for a label of a
-/// glb another asks for whole (`tank::view::ViewGlb`).
+/// glb another asks for whole (`kind::look::ViewGlb`).
 ///
 /// Not held here: what a construction draws as it breaks and what the damage camera draws, which
 /// are held against their specimens beside them, and the optic's mask, a UI node.
@@ -269,6 +278,12 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut app = drawn_battle();
     load(&mut app);
+    for (_, look) in app.world().resource::<Looks>().made() {
+        assert!(
+            crate::track_prints::baked(app.world(), look.shoe()),
+            "a kind the lineup deals would bake its shoe in the middle of a match"
+        );
+    }
 
     app.world_mut().spawn(Rig::fixture());
     app.update();
@@ -333,8 +348,10 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
     let loads = app.world().resource::<GlbLoads>().0.lock();
     let loads = loads.expect("no load panics while it counts");
     let rounds = crate::rounds::BodyModel::shipped().iter();
-    for glb in rounds.map(|model| model.scene).chain([TANK_GLB_PATH]) {
-        assert!(loads.contains_key(glb), "this battle never loaded {glb}");
+    let rounds = rounds.map(|model| model.scene.to_owned());
+    let tanks = crate::kind::shipped_ids().map(view_file);
+    for glb in rounds.chain(tanks) {
+        assert!(loads.contains_key(&glb), "this battle never loaded {glb}");
     }
     assert!(
         loads.values().all(|&count| count == 1),
@@ -348,5 +365,128 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
                 .any(|asked| asked.pipeline.material == material),
             "this battle drew no {material}, so it holds nothing about it"
         );
+    }
+}
+
+/// Everything hanging under `root`, itself included.
+fn under(world: &World, root: Entity) -> Vec<Entity> {
+    let mut nodes = vec![root];
+    let mut next = 0;
+    while let Some(&node) = nodes.get(next) {
+        nodes.extend(world.get::<Children>(node).into_iter().flatten().copied());
+        next += 1;
+    }
+    nodes
+}
+
+/// The paints the surfaces of `nodes` are drawn in. A surface wears none while its maps load.
+fn paints(world: &World, nodes: &[Entity]) -> Vec<Vec4> {
+    let surfaces = world.resource::<Assets<TankSurfaceMaterial>>();
+    (nodes.iter())
+        .filter_map(|&node| world.get::<MeshMaterial3d<TankSurfaceMaterial>>(node))
+        .map(|worn| surfaces.get(&worn.0).expect("a drawn mesh's material"))
+        .map(|surface| surface.extension.params.paint)
+        .filter(|&paint| paint != Vec4::ZERO)
+        .collect()
+}
+
+/// The view glb of the tank folder `id`, under the asset root.
+fn view_file(id: &str) -> String {
+    format!("{id}/{id}.glb")
+}
+
+/// EACH TANK IS DRAWN FROM ITS OWN KIND'S FILES, with two kinds in one client's world: its scene,
+/// the shoe its belts repeat, its levels of detail and its paint. The player tells one tank from
+/// another by them. Mutant: a view resource that holds one tank's, or a cache keyed by what two
+/// kinds share. What two kinds of one link count would share is held by
+/// `track::belt_draw::tests::two_shoes_of_one_count_share_no_mesh_material_or_eviction`: the
+/// shipped counts differ.
+#[test]
+fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
+    let _lease = BOOT_LEASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut app = drawn_battle();
+    load(&mut app);
+
+    let world = app.world_mut();
+    let tanks: Vec<(Entity, Kind)> = world
+        .query_filtered::<(Entity, &Kind), With<Tank>>()
+        .iter(world)
+        .map(|(tank, kind)| (tank, kind.share()))
+        .collect();
+    let ids: HashSet<&str> = tanks.iter().map(|(_, kind)| kind.id()).collect();
+    assert_eq!(
+        (tanks.len(), ids.len()),
+        (2, 2),
+        "two tanks of two kinds stand"
+    );
+
+    let started = Instant::now();
+    while (tanks.iter()).any(|&(tank, _)| {
+        let world = app.world();
+        paints(world, &under(world, tank)).is_empty()
+    }) {
+        let elapsed = started.elapsed();
+        assert!(elapsed < BOOT_DEADLINE, "a tank's paint never landed");
+        std::thread::sleep(Duration::from_millis(1));
+        app.update();
+    }
+
+    let world = app.world();
+    let server = world.resource::<AssetServer>();
+    // The file an asset was read from; `None` for one made at runtime.
+    let file_of = |asset: bevy::asset::UntypedAssetId| {
+        let path = server.get_path(asset)?;
+        Some(path.path().to_str().expect("an asset path").to_owned())
+    };
+    let mut liveries = Vec::new();
+    for (tank, kind) in &tanks {
+        let id = kind.id();
+        let own = Some(view_file(id));
+        let nodes = under(world, *tank);
+        let scene = world.get::<WorldAssetRoot>(*tank).expect("a shown tank");
+        assert_eq!(file_of(scene.0.id().untyped()), own, "{id}: its scene");
+        let look = world.get::<Look>(*tank).expect("a shown tank has its look");
+        let levels = certificate::load(&crate::assets::asset_root(), id).chains;
+
+        let (mut belts, mut reduced) = (0, 0);
+        for &node in &nodes {
+            if let Some(mesh) = world.get::<Mesh3d>(node)
+                && let Some(file) = file_of(mesh.0.id().untyped())
+            {
+                assert_eq!(Some(file), own, "{id}: a mesh it is drawn with");
+            }
+            if let Some(level) = world.get::<GeometryLodLevel>(node) {
+                let chain = level.chain();
+                let certified = levels.get(chain.key());
+                assert_eq!(
+                    certified.map(|certified| certified.radius_m),
+                    Some(chain.chain().radius_m),
+                    "{id}: `{}`, a level's chain, is its own certificate's",
+                    chain.key()
+                );
+                reduced += 1;
+            }
+            if let Some(belt) = world.get::<ShoeBelt>(node) {
+                let shoe = belt.shoe().id();
+                assert_eq!(file_of(shoe.untyped()), own, "{id}: its belts' shoe");
+                assert_eq!(shoe, look.shoe().id(), "{id}: one shoe for look and belts");
+                belts += 1;
+            }
+        }
+        assert_eq!(belts, 2, "{id}: a belt a side");
+        assert!(reduced > 0, "{id}: no level of detail stands");
+
+        let paint = crate::tank_surface::Livery::load(id).drawn_paint();
+        assert!(
+            paints(world, &nodes).iter().all(|&drawn| drawn == paint),
+            "{id}: its painted surfaces wear its own livery"
+        );
+        assert!(
+            !liveries.contains(&paint),
+            "two kinds of one paint show no leak"
+        );
+        liveries.push(paint);
     }
 }

@@ -1,87 +1,10 @@
-use bevy::gltf::Gltf;
 use bevy::prelude::*;
 
 use super::model::Tank;
 use super::servo::StreamedServoPose;
 use super::template::Body;
-use super::view::{ViewGlb, bind_tank_view};
-use crate::assets::required_loaded;
 use crate::kind::Kind;
-use crate::spec::{TankSpec, TankSpecHandle};
 use crate::track::contact::bump_stop::{spawn_replica_track_colliders, spawn_track_colliders};
-
-/// Presentation handles. Loading may gate admission or view attachment, never simulation data.
-///
-/// `view` is `None` on the DEDICATED SERVER, which opens no view artifact at all (ADR-0035): the
-/// glb is scene, textures and every rung, and nothing the server simulates reads any of it. The
-/// walk's geometry comes from `bake`'s extraction of `<id>.sim.glb`, which is not an asset-server
-/// load at all.
-#[derive(Resource, Clone)]
-pub(crate) struct PendingTankAssets {
-    pub spec: Handle<TankSpec>,
-    pub view: Option<Handle<Gltf>>,
-    /// Client presentation dependencies, loaded before admission; empty on the dedicated server.
-    pub effects: Vec<(String, bevy::asset::UntypedHandle)>,
-}
-
-impl PendingTankAssets {
-    /// Every presentation asset this composition asked for has loaded; one that failed stops the
-    /// game here ([`required_loaded`]).
-    ///
-    /// THE ONE READINESS PREDICATE: single player, net client and net server all gate admission on
-    /// it.
-    pub(crate) fn loaded(&self, asset_server: &AssetServer) -> bool {
-        required_loaded(asset_server, TANK_SPEC_PATH, &self.spec)
-            && self
-                .view
-                .as_ref()
-                .is_none_or(|glb| required_loaded(asset_server, TANK_GLB_PATH, glb))
-            && self
-                .effects
-                .iter()
-                .all(|(path, handle)| required_loaded(asset_server, path, handle.id()))
-    }
-
-    /// Clone handles for a root; the spec handle remains available to presentation validation.
-    pub(crate) fn presentation(&self) -> TankPresentation {
-        TankPresentation::new(self.view.clone(), self.spec.clone())
-    }
-}
-
-/// Presentation-only root handles, deliberately separate from the simulation's [`Body`].
-#[derive(Clone)]
-pub(crate) struct TankPresentation {
-    view: Option<Handle<Gltf>>,
-    spec: Handle<TankSpec>,
-}
-
-impl TankPresentation {
-    pub(crate) fn new(view: Option<Handle<Gltf>>, spec: Handle<TankSpec>) -> Self {
-        Self { view, spec }
-    }
-
-    /// The view artifact a root shows, ABSENT on the dedicated server: no scene to instantiate,
-    /// and therefore no view bind, no shadow compare and no textures.
-    pub(super) fn view_glb(&self) -> Option<ViewGlb> {
-        self.view.clone().map(ViewGlb)
-    }
-
-    pub(super) fn root_bundle(&self) -> impl Bundle {
-        (
-            TankSpecHandle(self.spec.clone()),
-            // The ROOT of this body's rendering policy: the glb lands asynchronously over many
-            // frames and every leaf of it inherits from here, so the scope must exist before the
-            // first mesh does. Ordinary world geometry until the local player takes control, at
-            // which point `sight::mark_view_subject_body` flips this ONE component to
-            // `VIEW_SUBJECT_BODY` and the whole body follows (`render_policy`).
-            crate::render_policy::VisualScope::WORLD_SOLID,
-        )
-    }
-}
-
-/// The VIEW artifact — scene, textures and every certified rung. The presentation loader's file,
-/// and no simulation's (ADR-0035).
-pub(crate) const TANK_GLB_PATH: &str = crate::assets::tank_file!(".glb");
 
 /// The SIM artifact — rung-0 geometry and material names, no textures, no UVs, no rungs. The ONE
 /// file the ballistic/armour walk is extracted from, on the dedicated server and on the client
@@ -90,47 +13,6 @@ pub(crate) const TANK_SIM_GLB_PATH: &str = crate::assets::tank_file!(".sim.glb")
 
 /// The spec sheet beside them.
 pub(crate) const TANK_SPEC_PATH: &str = crate::assets::tank_file!(".tank.ron");
-
-/// The windowed compositions' load: the spec sheet, the view artifact and what the
-/// presentation needs, so it runs after `world::spawn_environment` has asked for its maps.
-pub(crate) fn load_tank_assets(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    effects: Res<crate::assets::PresentationLoads>,
-) {
-    commands.insert_resource(PendingTankAssets {
-        spec: asset_server.load(TANK_SPEC_PATH),
-        view: Some(asset_server.load(TANK_GLB_PATH)),
-        effects: effects.0.clone(),
-    });
-}
-
-/// The dedicated server's load: the spec sheet, and nothing else. The sim artifact reaches the
-/// server through `bake`'s startup extraction, not through the asset server.
-pub(crate) fn load_tank_sim_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.insert_resource(PendingTankAssets {
-        spec: asset_server.load(TANK_SPEC_PATH),
-        view: None,
-        effects: Vec::new(),
-    });
-}
-
-/// Spawn a tank of `kind` that may be drawn, in one command batch: [`Kind::spawn`] with the
-/// handles its view is bound from.
-pub(crate) fn spawn_complete_tank<B: Bundle>(
-    commands: &mut Commands,
-    kind: &Kind,
-    presentation: TankPresentation,
-    root_bundle: B,
-) -> Entity {
-    let root = kind.spawn(commands, (presentation.root_bundle(), root_bundle));
-    let mut root_commands = commands.entity(root);
-    if let Some(glb) = presentation.view_glb() {
-        root_commands.insert(glb);
-    }
-    root_commands.observe(bind_tank_view);
-    root
-}
 
 /// Spawn an authority tank's root, state and colliders in one command batch. [`Kind::spawn`] is
 /// the entry: it puts the kind `body` belongs to on the root.
@@ -150,31 +32,22 @@ pub(crate) fn spawn_authority<B: Bundle>(
 /// Transitional ADR-0014 exception for `net::rig`: attach to a replicated root of `kind` with a
 /// valid pose and its authoritative [`EngineRpm`](crate::track::sim::EngineRpm) (and, on the owner's own tank,
 /// [`TankTransmission`](crate::track::sim::TankTransmission)) already present. Normal spawn paths
-/// must use [`spawn_complete_tank`].
+/// must use [`Kind::spawn`].
 pub(crate) fn attach_replicated_tank_body<B: Bundle>(
     commands: &mut Commands,
     root: Entity,
     kind: &Kind,
-    presentation: TankPresentation,
     root_bundle: B,
     pose: StreamedServoPose,
 ) {
-    let mut root_commands = commands.entity(root);
-    if let Some(glb) = presentation.view_glb() {
-        root_commands.insert(glb);
-    }
-    root_commands
-        .insert((
-            Tank,
-            presentation.root_bundle(),
-            // Replicated authority state (EngineRpm, the public ServoAngles; the owner's
-            // TankTransmission, DriveSignal, WeaponGate, WeaponLoads) arrived in the replication
-            // init snapshot. Do not overwrite it with fresh spec-derived values.
-            root_bundle,
-        ))
-        .observe(bind_tank_view);
-    // A replica's client servo state; the authority's `TankServos` is never manufactured here.
-    root_commands.insert(pose);
+    // Replicated authority state (EngineRpm, the public ServoAngles; the owner's TankTransmission,
+    // DriveSignal, WeaponGate, WeaponLoads) arrived in the replication init snapshot. Do not
+    // overwrite it with fresh spec-derived values.
+    commands
+        .entity(root)
+        .insert((Tank, root_bundle))
+        // A replica's client servo state; the authority's `TankServos` is never manufactured here.
+        .insert(pose);
     let body = kind.body();
     body.assemble(commands, root);
     spawn_replica_track_colliders(commands, root, body.track_colliders());
@@ -219,7 +92,6 @@ mod proxy_tests {
             &mut commands,
             replica,
             kind,
-            TankPresentation::new(None, Handle::default()),
             (kind.share(), RigidBody::Static, Transform::IDENTITY),
             StreamedServoPose(angles),
         );
@@ -340,7 +212,6 @@ mod proxy_tests {
             &mut commands,
             replica,
             kind,
-            TankPresentation::new(None, Handle::default()),
             (RigidBody::Static, Transform::IDENTITY),
             pose,
         );

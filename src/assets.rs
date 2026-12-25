@@ -176,9 +176,6 @@ macro_rules! tank_file {
 
 pub(crate) use {tank_file, tank_id};
 
-/// The selected tank's asset id.
-pub(crate) const TANK_ID: &str = tank_id!();
-
 /// Shared root for Bevy and direct readers. `BEVY_ASSET_ROOT` deliberately places assets away
 /// from the binary (the packaged Windows smoke server uses it); otherwise the layout owns it.
 /// OS paths preserve non-UTF-8 overrides. A matching Cargo layout must prove its checkout.
@@ -204,12 +201,20 @@ pub(crate) fn asset_root() -> PathBuf {
         .unwrap_or_else(|error| crate::refuse_start(error.to_string()))
 }
 
-/// What the loading screen waits for, each with its path: the first tank and the warm-up both wait
-/// until all of it has loaded. Each view plugin adds its own in `PreStartup`, and
-/// `world::spawn_environment` the ground's and the constructions' maps, before
-/// `tank::load_tank_assets` reads it. Empty where nothing is drawn.
+/// What the loading screen waits for, each with its path: every tank kind the lineup can deal
+/// (`kind::look`), the ground's and the constructions' maps (`world::spawn_environment`), and each
+/// view plugin's own, added in `PreStartup`. Empty where nothing is drawn.
 #[derive(bevy::prelude::Resource, Default)]
 pub(crate) struct PresentationLoads(pub Vec<(String, bevy::asset::UntypedHandle)>);
+
+impl PresentationLoads {
+    /// Whether all of it has loaded. THE ONE READINESS PREDICATE: the offline game, the net client
+    /// and the server all gate play on it, the server with nothing to wait for. A load that failed
+    /// stops the game here ([`required_loaded`]).
+    pub(crate) fn loaded(&self, server: &bevy::asset::AssetServer) -> bool {
+        (self.0.iter()).all(|(path, load)| required_loaded(server, path, load.id()))
+    }
+}
 
 /// Stop the game when one of the [`PresentationLoads`] fails (ADR-0011), in a root where nothing
 /// waits for them too (the armour sandbox): bevy draws nothing with an image or a font that failed.
@@ -356,7 +361,7 @@ mod tests {
             (tank_file!(".tank.ron"), ".tank.ron"),
             (tank_file!(".lod.json"), ".lod.json"),
         ] {
-            assert_eq!(path, format!("{TANK_ID}/{TANK_ID}{suffix}"));
+            assert_eq!(path, format!("{0}/{0}{suffix}", tank_id!()));
         }
     }
 

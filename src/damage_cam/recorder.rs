@@ -49,7 +49,8 @@ use crate::damage::{
     Ammo, CrewStation, DamageConsequences, Dead, KnockoutCause, KnockoutReason, TankKnockedOut,
     TankKnockout, TankVolumes, VolumeOf,
 };
-use crate::spec::{FireMechanism, TankSpecHandle};
+use crate::kind::Kind;
+use crate::spec::FireMechanism;
 use crate::state::{GameplaySet, SimPhase};
 use crate::tank::{Rig, Weapon, rig_world_pose};
 use crate::{ClientReplica, CombatantId, CombatantLife, ShotClock, ShotId};
@@ -578,10 +579,8 @@ fn recorded(
     let mut report = record::report_from(world, &tank, log, &recording.facts)?;
     report.killed = struck.killed;
     if report.vehicle.is_none() {
-        report.vehicle = world
-            .get::<TankSpecHandle>(struck.tank)
-            .and_then(|spec| spec.0.path())
-            .map(|path| path.path().to_string_lossy().into_owned());
+        let kind = world.get::<Kind>(struck.tank);
+        report.vehicle = kind.map(|kind| kind.file().to_owned());
     }
     let life = world
         .get::<CombatantId>(struck.tank)

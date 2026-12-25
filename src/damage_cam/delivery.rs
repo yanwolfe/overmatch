@@ -21,9 +21,7 @@ use super::wire::{
     Audience, BuiltExplanation, CodecError, ShooterReplay, ShotExplanation, ShotVocabulary,
     TankLife,
 };
-use crate::bake::TankBlueprint;
-use crate::ballistics::spall_cone::{BurstFields, ConeShape};
-use crate::rounds::RoundRegistry;
+use crate::kind::Kinds;
 use crate::state::GameplaySet;
 use crate::tank::Controlled;
 use crate::{CombatantId, FreeShooter, ShotClock, ShotId, WeaponClock};
@@ -47,28 +45,10 @@ pub(crate) const READ_WINDOW_S: f64 = 10.0;
 /// past a second the client's picture of the shot is missing, not late.
 pub(crate) const IMPACT_TIMEOUT_S: f64 = 1.0;
 
-/// [`ShotVocabulary`] from the tank blueprint, on every composition that has one.
+/// The [`ShotVocabulary`] of this build's kinds. Mounted after [`crate::kind::plugin`].
 pub(crate) fn plugin(app: &mut App) {
-    app.add_systems(
-        PreUpdate,
-        build_vocabulary
-            .run_if(resource_exists::<TankBlueprint>)
-            .run_if(not(resource_exists::<ShotVocabulary>)),
-    );
-}
-
-/// Every vehicle this build spawns, the shipped round registry, cone shape and burst fields.
-fn build_vocabulary(blueprint: Res<TankBlueprint>, mut commands: Commands) {
-    commands.insert_resource(ShotVocabulary::new(
-        [(
-            blueprint.file.as_str(),
-            &*blueprint.geometry,
-            &*blueprint.spec,
-        )],
-        RoundRegistry::shipped(),
-        ConeShape::shipped(),
-        BurstFields::shipped(),
-    ));
+    let vocabulary = app.world().resource::<Kinds>().shot_vocabulary();
+    app.insert_resource(vocabulary);
 }
 
 /// Where a stored explanation's world impact stands on this client.
@@ -363,21 +343,15 @@ fn publish_offline_shot_clock(weapon: Res<WeaponClock>, mut shot: ResMut<ShotClo
 /// impact on its tick, past a perforation too.
 pub(crate) fn deliver_offline(
     mut records: MessageReader<RecordedShot>,
-    vocabulary: Option<Res<ShotVocabulary>>,
+    vocabulary: Res<ShotVocabulary>,
     player: Query<&CombatantId, Or<(With<Controlled>, With<FreeShooter>)>>,
     time: Res<Time<Virtual>>,
     mut store: ResMut<ShotExplanations>,
 ) {
-    if records.is_empty() {
-        return; // No explanation to deliver, including before the blueprint/vocabulary loads.
-    }
-    let vocabulary = vocabulary.expect(
-        "the game's damage model builds its vocabulary before a complete tank can record a shot",
-    );
     let now = time.elapsed_secs_f64();
     for recorded in records.read() {
         let built = BuiltExplanation::build(&vocabulary, recorded).expect(
-            "the game's damage model records the certified blueprint, complete pose and shot identity its vocabulary encodes"
+            "the game's damage model records the kind, complete pose and shot identity its vocabulary encodes"
         );
         for (combatant, explanation) in built.projections() {
             if !player.iter().any(|&player| player == combatant) {

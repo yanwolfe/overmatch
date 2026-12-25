@@ -800,7 +800,7 @@ mod tests {
     /// The reference view the shipped corpus was cut against: the gunner optic at 4K native.
     fn reference_facts() -> ViewFacts {
         measured(
-            crate::bake::selected_spec().views[&crate::spec::ViewKind::Gunner]
+            crate::kind::fixture().sheet().views[&crate::spec::ViewKind::Gunner]
                 .optics
                 .vertical_fov(),
             2160.0,

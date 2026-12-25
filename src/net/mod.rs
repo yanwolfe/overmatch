@@ -101,8 +101,8 @@ pub(super) use input_feedback::plugin as input_feedback_plugin;
 pub(crate) use protocol::NetBot;
 pub(super) use spawn_map::plugin as spawn_map_plugin;
 
+use crate::assets::PresentationLoads;
 use crate::state::AppState;
-use crate::tank::PendingTankAssets;
 
 /// This build's version: the string the release tag names (`v` + it), the protocol fingerprint
 /// folds, the matchmaking Worker matches servers on, and the Edgegap app version is named after.
@@ -121,9 +121,10 @@ fn plugin(app: &mut App) {
     );
 }
 
-/// Enter gameplay when the current tank view assets are ready.
+/// Enter gameplay when what this peer draws with has loaded: on the server, which draws nothing, at
+/// once.
 fn open_gameplay_gate(
-    assets: Res<PendingTankAssets>,
+    loads: Res<PresentationLoads>,
     asset_server: Res<AssetServer>,
     state: Res<State<AppState>>,
     mut next: ResMut<NextState<AppState>>,
@@ -131,8 +132,8 @@ fn open_gameplay_gate(
     if *state.get() != AppState::Loading {
         return;
     }
-    if assets.loaded(&asset_server) {
-        info!("net: tank assets loaded — entering AppState::Playing");
+    if loads.loaded(&asset_server) {
+        info!("net: presentation loaded — entering AppState::Playing");
         next.set(AppState::Playing);
     }
 }

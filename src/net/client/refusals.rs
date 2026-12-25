@@ -19,20 +19,15 @@ pub(in crate::net) fn direct_app() -> App {
     crate::net::protocol::plugin(&mut app);
     // The explicit direct-screen mount does not depend on Flow already being initialized.
     install_direct_connect_screen(&mut app);
-    app.init_asset::<Font>()
-        .add_plugins((crate::ui_font::plugin, crate::flow::plugin))
+    hold_loading(&mut app);
+    app.add_plugins((crate::ui_font::plugin, crate::flow::plugin))
         .insert_state(AppState::Playing)
-        .init_resource::<crate::overlay::Overlays>()
-        .insert_resource(PendingTankAssets {
-            spec: Handle::default(),
-            view: None,
-            effects: Vec::new(),
-        });
+        .init_resource::<crate::overlay::Overlays>();
     install_connection_lifecycle(&mut app);
     app.init_resource::<Connects>().add_observer(count_connects);
     app.add_plugins(connect_screen_plugin);
     install_screen_flow(&mut app);
-    // Fixture endpoint and client identity; no Connect is sent while assets are pending.
+    // Fixture endpoint and client identity; no Connect is sent while a load is pending.
     install_direct_link(
         &mut app,
         &ClientLinkTemplate {
@@ -85,14 +80,7 @@ fn the_client_neither_connects_nor_offers_a_match_until_its_warm_up_is_over() {
 
     for (has_link, first_screen) in [(true, Flow::Joining), (false, Flow::Lobby)] {
         let mut app = direct_app();
-        app.init_asset::<crate::spec::TankSpec>()
-            .insert_resource(WarmUp::default());
-        // Fixture data: any sheet that has loaded, so that only the warm-up is left to wait for.
-        let spec = app
-            .world()
-            .resource::<AssetServer>()
-            .add(crate::track::rig_geom::fixture_sheet());
-        app.world_mut().resource_mut::<PendingTankAssets>().spec = spec;
+        app.insert_resource(WarmUp::default());
         if !has_link {
             let link = app
                 .world_mut()
@@ -101,16 +89,14 @@ fn the_client_neither_connects_nor_offers_a_match_until_its_warm_up_is_over() {
                 .unwrap();
             app.world_mut().despawn(link);
         }
-        // Fixture frames: the sheet loads and a screen could have changed.
+        // Every load is in, so that only the warm-up is left to wait for.
+        app.update();
+        app.insert_resource(PresentationLoads::default());
+        // Fixture frames: a Connect could have been sent and a screen could have changed.
         for _ in 0..8 {
             app.update();
         }
         let world = app.world();
-        assert!(
-            world
-                .resource::<PendingTankAssets>()
-                .loaded(world.resource::<AssetServer>())
-        );
         assert_eq!(world.resource::<Connects>().0, 0, "link: {has_link}");
         assert_eq!(*world.resource::<State<Flow>>().get(), Flow::Boot);
 

@@ -6,11 +6,10 @@ use bevy::prelude::*;
 use serde::Deserialize;
 use std::path::PathBuf;
 
-use crate::ballistics::spall_cone::{BurstFields, ConeShape};
 use crate::damage_cam::PenetrationReport;
 use crate::damage_cam::delivery::ShotExplanations;
-use crate::damage_cam::wire::{ShooterReplay, ShotVocabulary, TankLife};
-use crate::rounds::RoundRegistry;
+use crate::damage_cam::wire::{ShooterReplay, TankLife};
+use crate::kind::Kinds;
 use crate::tank::{Controlled, Tank};
 use crate::{CombatantId, CombatantLife, ShotClock, ShotId};
 
@@ -33,19 +32,10 @@ impl TryFrom<PathBuf> for ReplayReport {
             )
         };
         let report = PenetrationReport::load(&path).map_err(refusal)?;
-        let spec = crate::bake::selected_spec();
-        let geometry = crate::bake::extract_tank_geometry(
-            &crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH),
-            spec,
-            &crate::substances::SubstanceRegistry::shipped(),
-        )
-        .map_err(|findings| refusal(crate::bake::render(&findings)))?;
-        let vocabulary = ShotVocabulary::new(
-            [(crate::tank::TANK_SPEC_PATH, &geometry, spec)],
-            RoundRegistry::shipped(),
-            ConeShape::shipped(),
-            BurstFields::shipped(),
-        );
+        // A plan is read before there is an app to hold the kinds.
+        let kinds = Kinds::load(&crate::assets::asset_root())
+            .map_err(|findings| refusal(crate::bake::render(&findings)))?;
+        let vocabulary = kinds.shot_vocabulary();
         let payload = ShooterReplay::build(&vocabulary, &report)
             .map_err(|error| refusal(error.to_string()))?;
         Ok(Self { path, payload })

@@ -252,14 +252,23 @@ impl Chain {
     /// Where each rung TAKES OVER, nearest first: `switches[i]` is the distance beyond which
     /// `rungs[i]` is legal. Strictly ascending, because the certified deviations are.
     ///
-    /// The one derivation of the ladder's metres. Consumers that select by hand
-    /// ([`crate::track::link_view`]'s belts) take these; [`Self::bands`] is the same list
-    /// stated as ranges for the consumers bevy selects for.
+    /// [`Self::bands`] is the same list stated as ranges for the consumers bevy selects for;
+    /// [`Self::level_at`] answers one distance for those that select by hand
+    /// ([`crate::track::link_view`]'s belts).
     pub(crate) fn switches(&self, view: ViewProfile) -> Vec<f32> {
         self.rungs
             .iter()
             .map(|rung| view.switch_distance_m(rung.deviation_m(), self.radius_m))
             .collect()
+    }
+
+    /// The level that owns `distance_m` under `view`: 0 the source, `1 + i` rung `i`. A boundary
+    /// belongs to the level that takes over there, as in [`Self::bands`]; a distance nearer than
+    /// every switch, or no number, is the source's.
+    pub(crate) fn level_at(&self, view: ViewProfile, distance_m: f32) -> usize {
+        (self.rungs).partition_point(|rung| {
+            view.switch_distance_m(rung.deviation_m(), self.radius_m) <= distance_m
+        })
     }
 
     /// The complementary ranges this chain's levels own: `[0, s₁) [s₁, s₂) … [sₙ, ∞)`, one entry
@@ -289,9 +298,6 @@ impl Chain {
 mod tests {
     use super::*;
     use crate::view::ViewFacts;
-
-    /// The shipped tank's id, and the only trio in the tree today.
-    const TIGER: &str = "tiger_1";
 
     /// A synthetic trio on disk: two artifacts of arbitrary bytes and a certificate that names
     /// their real hashes. Enough to exercise the whole failure law without copying 68 MB.
@@ -474,30 +480,19 @@ mod tests {
         }
     }
 
-    /// THE SHIPPED TRIO. The one that matters: the certificate in the tree describes the two
-    /// artifacts in the tree, byte for byte, and parses into the shape the runtime reads.
+    /// THE SHIPPED TRIOS. The ones that matter: every tank folder's certificate describes the two
+    /// artifacts beside it, byte for byte, and passes [`validate`].
     #[test]
-    fn the_shipped_trio_is_coherent() {
+    fn every_shipped_trio_is_coherent() {
         let root = crate::assets::asset_root();
-        let certificate = load(&root, TIGER);
-        verify_member(&certificate, &root, TIGER, TrioMember::View);
-        verify_member(&certificate, &root, TIGER, TrioMember::Sim);
-        assert!(
-            !certificate.chains.is_empty(),
-            "the shipped certificate names no chain at all",
-        );
-        for (key, chain) in &certificate.chains {
+        for id in crate::kind::shipped_ids() {
+            let certificate = load(&root, id);
+            verify_member(&certificate, &root, id, TrioMember::View);
+            verify_member(&certificate, &root, id, TrioMember::Sim);
             assert!(
-                chain.radius_m > 0.0,
-                "{key} carries a non-positive bounding radius",
+                !certificate.chains.is_empty(),
+                "{id}: the certificate names no chain at all",
             );
-            assert!(!chain.rungs.is_empty(), "{key} carries no rung");
-            for pair in chain.rungs.windows(2) {
-                assert!(
-                    pair[1].deviation_mm > pair[0].deviation_mm,
-                    "{key}: deviations must ascend strictly",
-                );
-            }
         }
     }
 
@@ -526,13 +521,14 @@ mod tests {
     }
 
     /// THE BANDS TILE `[0, ∞)`: one level per distance, no gap and no double-draw, with the
-    /// half-open `[start, end)` boundary belonging to the level below it.
+    /// half-open `[start, end)` boundary belonging to the level that takes over there, and a belt,
+    /// which selects by hand, draws that same level. Fixture: every shipped chain.
     #[test]
     fn every_distance_is_owned_by_exactly_one_level() {
         let root = crate::assets::asset_root();
-        let certificate = load(&root, TIGER);
         let view = ViewProfile::of(ViewFacts::new(0.12, 2160.0).expect("a measured view"), 1.0);
-        for (key, chain) in &certificate.chains {
+        let certificates = crate::kind::shipped_ids().map(|id| load(&root, id));
+        for (key, chain) in certificates.flat_map(|certificate| certificate.chains) {
             let bands = chain.bands(view);
             assert_eq!(
                 bands.len(),
@@ -548,11 +544,13 @@ mod tests {
             }
             probes.push(1e6);
             for probe in probes.into_iter().filter(|d| *d >= 0.0) {
-                let owners = bands
-                    .iter()
-                    .filter(|band| probe >= band.start_margin.start && probe < band.end_margin.end)
-                    .count();
-                assert_eq!(owners, 1, "{key}: {probe} m is owned by {owners} levels");
+                let owners: Vec<usize> = (0..bands.len())
+                    .filter(|&level| {
+                        let band = &bands[level];
+                        probe >= band.start_margin.start && probe < band.end_margin.end
+                    })
+                    .collect();
+                assert_eq!(owners, [chain.level_at(view, probe)], "{key}: {probe} m");
             }
         }
     }

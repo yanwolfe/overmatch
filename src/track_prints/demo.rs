@@ -40,6 +40,7 @@ use bevy::prelude::*;
 use crate::camera::{CameraCaptive, CaptiveCameraPlaced};
 use crate::command::TankCommand;
 use crate::dev_capture::plan::{self, DemoHold, PlanError};
+use crate::kind::Kind;
 use crate::settings::{Settings, TrackPrintRelief};
 use crate::tank::{Controlled, Tank};
 use crate::view::PlayerView;
@@ -255,9 +256,9 @@ fn place(
     time: Res<Time>,
     mut demo: ResMut<Demo>,
     grid: Option<Res<crate::terrain_grid::HeightGrid>>,
-    template: Res<crate::tank::Body>,
     mut tank: Query<
         (
+            &Kind,
             &mut Position,
             &mut Rotation,
             &mut LinearVelocity,
@@ -269,7 +270,7 @@ fn place(
     if demo.set_down_at.is_some() || time.elapsed_secs() < demo.set_down_from {
         return;
     }
-    let (mut position, mut rotation, mut linear, mut angular) = match tank.single_mut() {
+    let (kind, mut position, mut rotation, mut linear, mut angular) = match tank.single_mut() {
         Ok(tank) => tank,
         // The player's tank has not spawned yet: the demo waits for it.
         Err(bevy::ecs::query::QuerySingleError::NoEntities(_)) => {
@@ -285,8 +286,8 @@ fn place(
     };
     // The hull faces its own −Z: a turn of `heading + π` about Y points it along the heading.
     rotation.0 = Quat::from_rotation_y(demo.heading + std::f32::consts::PI);
-    position.0 =
-        crate::terrain_grid::spawn_pos(grid.as_deref(), demo.at, template.stance(rotation.0));
+    let stance = kind.body().stance(rotation.0);
+    position.0 = crate::terrain_grid::spawn_pos(grid.as_deref(), demo.at, stance);
     linear.0 = Vec3::ZERO;
     angular.0 = Vec3::ZERO;
     demo.set_down_at = Some(time.elapsed_secs());

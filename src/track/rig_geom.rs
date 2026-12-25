@@ -1056,12 +1056,13 @@ fn fixture_model() -> std::path::PathBuf {
 /// The fixture kind's model as `spec` declares it.
 #[cfg(test)]
 pub(crate) fn fixture_geometry(spec: &crate::spec::TankSpec) -> crate::bake::TankGeometry {
-    crate::bake::extract_tank_geometry(
+    crate::bake::certify_sheet(
         &fixture_model(),
-        spec,
+        spec.clone(),
         &crate::substances::SubstanceRegistry::shipped(),
     )
-    .expect("the shipped glb extracts")
+    .unwrap_or_else(|findings| panic!("{}", crate::bake::render(&findings)))
+    .geometry
 }
 
 /// The running gear `spec` declares over `geometry`.

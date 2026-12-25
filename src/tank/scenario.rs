@@ -5,19 +5,15 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::prelude::*;
 
 use super::model::{Controlled, Tank};
-use super::spawn::{PendingTankAssets, TankPresentation, load_tank_assets, spawn_complete_tank};
+use crate::assets::PresentationLoads;
 use crate::battle_mode::Lineup;
-use crate::kind::Kind;
+use crate::kind::{Kind, Look, Looks};
 use crate::sight::SightMode;
 use crate::state::{AppState, GameplaySet};
 use crate::{CombatantId, CombatantLife};
 
 pub fn sp_spawn_plugin(app: &mut App) {
-    app.add_systems(
-        Startup,
-        load_tank_assets.after(crate::world::spawn_environment),
-    )
-    .add_systems(
+    app.add_plugins(crate::kind::look::plugin).add_systems(
         Update,
         spawn_tank_when_loaded.run_if(in_state(AppState::Loading)),
     );
@@ -520,21 +516,21 @@ pub(crate) fn probe_spawn_xz(far: bool, index: usize) -> Vec2 {
 /// is an admission policy; assets do not initialize simulation state. Failed loads remain fatal.
 #[expect(
     clippy::too_many_arguments,
-    reason = "admission spans the loader, assets, lineup, terrain, map, certificate, view profile and app state"
+    reason = "admission spans the loader, its loads, lineup, looks, terrain, map, view profile and app state"
 )]
 fn spawn_tank_when_loaded(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    pending: Res<PendingTankAssets>,
+    loads: Res<PresentationLoads>,
     lineup: Res<Lineup>,
+    looks: Res<Looks>,
     height: Option<Res<crate::terrain_grid::HeightGrid>>,
-    certificate: Res<crate::geometry_lod::TankCertificate>,
     view: Option<Res<crate::view::ViewProfile>>,
     manifest: Option<Res<crate::map::MapManifest>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     // `loaded` is where a FAILED load aborts, for every composition at once — see it.
-    if !pending.loaded(&asset_server) {
+    if !loads.loaded(&asset_server) {
         return;
     }
     // Both bodies simulate; only the Controlled marker selects input ownership. Each spawn point is
@@ -543,32 +539,18 @@ fn spawn_tank_when_loaded(
     if crate::lod_showcase::enabled() {
         // THE SHOWCASE STANDS ITS PAIRS AT THEIR OWN SWITCH DISTANCES, so it cannot be laid out
         // until the view those distances are derived from has been read (`crate::view`: there is no
-        // default view to lay it out against). Waiting a frame is the whole handling — this system
-        // retries until the assets land anyway.
-        let Some(view) = view else {
+        // default view to lay it out against) and the shoe they belong to has been made. Waiting a
+        // frame is the whole handling: this system retries until the assets land anyway.
+        let kind = lineup.deal(0);
+        let (Some(view), Some(look)) = (view, looks.of(kind)) else {
             return;
         };
-        spawn_lod_showcase(
-            &mut commands,
-            &lineup,
-            pending.presentation(),
-            grid,
-            &certificate,
-            *view,
-        );
-        commands.remove_resource::<PendingTankAssets>();
+        spawn_lod_showcase(&mut commands, kind, look, grid, *view);
         next.set(AppState::Playing);
         return;
     }
     if super::battle::enabled() {
-        super::battle::spawn(
-            &mut commands,
-            &lineup,
-            pending.presentation(),
-            grid,
-            manifest.as_deref(),
-        );
-        commands.remove_resource::<PendingTankAssets>();
+        super::battle::spawn(&mut commands, &lineup, grid, manifest.as_deref());
         next.set(AppState::Playing);
         return;
     }
@@ -601,7 +583,6 @@ fn spawn_tank_when_loaded(
     spawn_tank(
         &mut commands,
         a_kind,
-        pending.presentation(),
         Transform::from_translation(crate::terrain_grid::spawn_pos(
             grid,
             a_at,
@@ -615,7 +596,6 @@ fn spawn_tank_when_loaded(
     spawn_tank(
         &mut commands,
         b_kind,
-        pending.presentation(),
         Transform::from_translation(crate::terrain_grid::spawn_pos(
             grid,
             duel[1],
@@ -626,8 +606,7 @@ fn spawn_tank_when_loaded(
         1,
         false,
     );
-    spawn_probe_tanks(&mut commands, &lineup, pending.presentation(), grid, far);
-    commands.remove_resource::<PendingTankAssets>();
+    spawn_probe_tanks(&mut commands, &lineup, grid, far);
     next.set(AppState::Playing);
 }
 
@@ -690,7 +669,6 @@ const PROBE_GRID_COLUMNS: usize = 6;
 fn spawn_probe_tanks(
     commands: &mut Commands,
     lineup: &Lineup,
-    presentation: TankPresentation,
     grid: Option<&crate::terrain_grid::HeightGrid>,
     far: bool,
 ) {
@@ -716,7 +694,6 @@ fn spawn_probe_tanks(
         spawn_tank(
             commands,
             kind,
-            presentation.clone(),
             Transform::from_translation(crate::terrain_grid::spawn_pos(
                 grid,
                 xz,
@@ -759,20 +736,18 @@ fn spawn_probe_tanks(
 ///
 /// The layout and the legend both come from `lod_showcase`, which derives them from the chain; this
 /// function's whole job is turning poses into tanks and putting the legend next to them in the log.
-/// One kind's chain is shown: the lineup's first.
+/// One kind's chain is shown: `look` is `kind`'s.
 fn spawn_lod_showcase(
     commands: &mut Commands,
-    lineup: &Lineup,
-    presentation: TankPresentation,
+    kind: &Kind,
+    look: &Look,
     grid: Option<&crate::terrain_grid::HeightGrid>,
-    certificate: &crate::geometry_lod::TankCertificate,
     view: crate::view::ViewProfile,
 ) {
-    let kind = lineup.deal(0);
     // The staging distances are derived at the LIVE profile, which by now has seen the real window:
     // a pair belongs where its switch actually happens in the session it is being judged in.
-    let switches = crate::lod_showcase::shoe_switches(certificate, view);
-    let deviations = crate::lod_showcase::shoe_deviations(certificate);
+    let switches = crate::lod_showcase::shoe_switches(look.shoe(), view);
+    let deviations = crate::lod_showcase::shoe_deviations(look.shoe());
     let stage = crate::lod_showcase::Stage::new(crate::terrain_grid::world_extent(grid));
     for line in crate::lod_showcase::legend(&switches, &deviations, stage) {
         info!("{line}");
@@ -781,10 +756,8 @@ fn spawn_lod_showcase(
         .into_iter()
         .enumerate()
     {
-        let root = spawn_complete_tank(
+        let root = kind.spawn(
             commands,
-            kind,
-            presentation.clone(),
             (
                 Transform::from_translation(crate::terrain_grid::spawn_pos(
                     grid,
@@ -819,16 +792,13 @@ fn identity(index: usize) -> (CombatantId, CombatantLife) {
 pub(super) fn spawn_tank(
     commands: &mut Commands,
     kind: &Kind,
-    presentation: TankPresentation,
     transform: Transform,
     name: &str,
     index: usize,
     controlled: bool,
 ) -> Entity {
-    let root = spawn_complete_tank(
+    let root = kind.spawn(
         commands,
-        kind,
-        presentation,
         (
             transform,
             Name::new(name.to_string()),

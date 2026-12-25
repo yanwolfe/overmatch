@@ -3575,7 +3575,7 @@ mod tests {
                 .id();
             placed.push((entity, name.to_owned(), corners(local).map(|p| p + offset)));
         }
-        let mut view = StageView::standing_in(Handle::default(), root);
+        let mut view = StageView::standing_in(root);
         // A strong handle of its own, so a piece drawn with any other material is told apart.
         let round_material = standard.add(StandardMaterial::default());
         view.hull = Some(hull);

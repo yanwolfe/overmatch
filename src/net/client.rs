@@ -25,6 +25,7 @@ use super::protocol::{
     DamageConfirm, DamageReceipt, FireEvent, FireVisualBatch, FireVisualFact, NetTank,
 };
 use super::{diagnostics, harness, open_gameplay_gate, physics, rig};
+use crate::assets::PresentationLoads;
 use crate::ballistics::{
     FireShell, FireShellOrigin, FlightOutcome, SanctionedInsert, SanctionedShots, ShotSource,
 };
@@ -32,8 +33,7 @@ use crate::command::{DeviceCommand, TankCommand};
 use crate::run_window::RunWindow;
 use crate::state::{AppState, GameplaySet};
 use crate::tank::{
-    Controlled as GameControlled, Muzzle, PendingTankAssets, Rig, TankRoot, TankSim, Weapon,
-    WeaponIndex, load_tank_assets,
+    Controlled as GameControlled, Muzzle, Rig, TankRoot, TankSim, Weapon, WeaponIndex,
 };
 use crate::ui_font::UiFonts;
 use crate::warm_up::WarmUp;
@@ -601,10 +601,7 @@ pub fn run() -> AppExit {
         }
     }
     app.insert_resource(template);
-    app.add_systems(
-        Startup,
-        load_tank_assets.after(crate::world::spawn_environment),
-    );
+    app.add_plugins(crate::kind::look::plugin);
     // Connect screens share `NetClientPlugin`'s window gate; headless automation observes
     // `drive_connection` logs instead.
     if !headless {
@@ -776,8 +773,8 @@ fn observe_connection(
 ///
 /// * `Connected`: [`observe_connection`] has reset the ledger; leave the healthy link alone.
 /// * Uninitiated: await the warm-up, whose pipeline builds would stall a live link past its
-///   timeout, and the tank assets, so the replicated root assembles whole from extracted data
-///   with view pop-in of CLAIMED ~one frame. `SimPlugin` / `world::plugin` supplies real terrain
+///   timeout, and everything the loading screen waits for, so a replicated root is drawn with view
+///   pop-in of CLAIMED ~one frame. `SimPlugin` / `world::plugin` supplies real terrain
 ///   on both peers for track probes; no local ground spawn.
 /// * `Connecting`: await netcode's SendingConnectionRequest/ChallengeResponse.
 /// * Authenticated denial: the lifecycle closes the link before retries.
@@ -785,7 +782,7 @@ fn observe_connection(
 ///   disconnect can remain `Linked`; UDP `LinkStart` then skips it, reusing the source socket.
 fn drive_connection(
     real: Res<Time<Real>>,
-    assets: Res<PendingTankAssets>,
+    loads: Res<PresentationLoads>,
     asset_server: Res<AssetServer>,
     warm_up: Option<Res<WarmUp>>,
     client: Query<
@@ -820,7 +817,7 @@ fn drive_connection(
     }
 
     if !retry.initiated {
-        if !assets.loaded(&asset_server) || !WarmUp::over(warm_up.as_deref()) {
+        if !loads.loaded(&asset_server) || !WarmUp::over(warm_up.as_deref()) {
             return;
         }
         retry.initiated = true;
@@ -866,15 +863,21 @@ fn drive_connection(
     }
 }
 
+/// Leave the loading screen up: the fonts a fixture mounts next load as shipped, and one load beside
+/// them never lands, so no Connect is sent until the test says so.
+#[cfg(test)]
+fn hold_loading(app: &mut App) {
+    let never = Handle::<Mesh>::default().untyped();
+    app.init_asset::<Font>()
+        .init_asset_loader::<bevy::text::FontLoader>()
+        .insert_resource(PresentationLoads(vec![("fixture".to_owned(), never)]));
+}
+
 /// A headless adapter for the shipped lifecycle and its rendered connection label.
 #[cfg(test)]
 pub(super) fn mount_refusal_probe(app: &mut App) {
-    // The probe starts initiated, so the asset gate is never read: an unloaded handle stands in.
-    app.insert_resource(PendingTankAssets {
-        spec: Handle::default(),
-        view: None,
-        effects: Vec::new(),
-    });
+    // The probe starts initiated, so nothing waits for these.
+    app.init_resource::<PresentationLoads>();
     install_connection_lifecycle(app);
     app.add_systems(Update, update_joining_screen.after(drive_connection));
     app.world_mut().resource_mut::<ConnectRetry>().initiated = true;

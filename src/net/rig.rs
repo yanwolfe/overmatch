@@ -17,9 +17,7 @@ use lightyear::prelude::*;
 use super::protocol::{NetTank, ServoAngles};
 use crate::damage::LaunchedTurret;
 use crate::kind::Kind;
-use crate::tank::{
-    PendingTankAssets, Rig, ServoView, StreamedServoPose, attach_replicated_tank_body,
-};
+use crate::tank::{Rig, ServoView, StreamedServoPose, attach_replicated_tank_body};
 use crate::track::sim::EngineRpm;
 
 /// Attach simulation only after interpolation has established this frame's visible component
@@ -49,7 +47,6 @@ fn attach_visible_rigs(
             Without<RigidBody>,
         ),
     >,
-    assets: Res<PendingTankAssets>,
     mut commands: Commands,
 ) {
     for (entity, kind, angles) in &tanks {
@@ -57,7 +54,6 @@ fn attach_visible_rigs(
             &mut commands,
             entity,
             kind,
-            assets.presentation(),
             (
                 NetTank,
                 // The local hierarchy requires `Transform`; Avian writes it from the wire pose.

@@ -9,12 +9,12 @@ use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
 use crate::SimPlugin;
+use crate::assets::PresentationLoads;
 use crate::battle_mode::Lineup;
 use crate::command::TankCommand;
 use crate::kind::Kind;
-use crate::spec::TankSpec;
 use crate::state::AppState;
-use crate::tank::{Controlled, PendingTankAssets, TANK_GLB_PATH, Tank};
+use crate::tank::{Controlled, Tank};
 
 /// Resolution: backstop for async asset/state polling after synchronous Startup admission,
 /// never a performance budget. A missing gate fails with its asset diagnosis rather than
@@ -194,63 +194,43 @@ pub(crate) fn finish_plugins(app: &mut App) {
     app.cleanup();
 }
 
-/// Reports each boot gate separately so a timeout identifies the unavailable prerequisite.
+/// Reports each load the boot waits for, so a timeout names the one that never came.
 fn boot_diagnosis(app: &App, elapsed: Duration) -> String {
     let world = app.world();
     let state = *world.resource::<State<AppState>>().get();
     let assets = world.resource::<AssetServer>();
-    let specs = world.resource::<Assets<TankSpec>>();
-
-    // The three gates `tank::spawn_tank_when_loaded` waits on, reported individually.
-    let (spec_state, view_state, spec_parsed) = match world.get_resource::<PendingTankAssets>() {
-        Some(p) => (
-            format!("{:?}", assets.load_state(&p.spec)),
-            p.view.as_ref().map_or_else(
-                || "absent (sim-only composition)".to_string(),
-                |glb| format!("{:?}", assets.load_state(glb)),
-            ),
-            specs.get(&p.spec).is_some(),
-        ),
-        // Removed only by the spawn itself, which sets `Playing` in the same run — so if it is gone
-        // while we are still Loading, the state machine, not the assets, is the suspect.
-        None => {
-            let gone = "<resource gone — the spawn already ran>".to_string();
-            (gone.clone(), gone, false)
-        }
-    };
-
-    // Size on disk catches the other way this can break: a Git LFS **pointer file** (~130 bytes of
-    // text) instead of the 65 MB model, which is what a checkout without `lfs: true` leaves behind.
-    let glb = crate::assets::asset_root().join(TANK_GLB_PATH);
-    let glb_report = match std::fs::metadata(&glb) {
-        Ok(m) if m.len() < 1024 => format!(
-            "{} — {} bytes: THIS IS A GIT LFS POINTER, not the model (checkout without `lfs: true`)",
-            glb.display(),
-            m.len()
-        ),
-        Ok(m) => format!("{} — {} bytes", glb.display(), m.len()),
-        Err(e) => format!("{} — CANNOT STAT: {e}", glb.display()),
-    };
-
+    let root = crate::assets::asset_root();
+    let loads = world.resource::<PresentationLoads>().0.iter();
+    let loads: String = loads
+        .map(|(path, load)| {
+            // Size on disk catches the other way this can break: a Git LFS **pointer file** (~130
+            // bytes of text) instead of a 65 MB model, which is what a checkout without `lfs: true`
+            // leaves behind.
+            let on_disk = match std::fs::metadata(root.join(path)) {
+                Ok(m) if m.len() < 1024 => format!("{} bytes: A GIT LFS POINTER", m.len()),
+                Ok(m) => format!("{} bytes", m.len()),
+                Err(e) => format!("CANNOT STAT: {e}"),
+            };
+            let state = assets.load_state(load.id());
+            format!("  {path}: {state:?}, {on_disk}\n")
+        })
+        .collect();
     format!(
-        "sim never reached AppState::Playing headless after {:.1} s (deadline {:?}).\n\
+        "sim never got ready headless after {:.1} s (deadline {BOOT_DEADLINE:?}), in {state:?}.\n\
          \n\
-         The boot waits on three gates (tank::spawn_tank_when_loaded); their state right now:\n  \
-           AppState ............... {state:?}\n  \
-           spec  (tiger_1.tank.ron) {spec_state}\n  \
-           view  (tiger_1.glb) .... {view_state}\n  \
-           TankSpec parsed ........ {spec_parsed}\n  \
-           glb on disk ............ {glb_report}\n\
+         The boot waits for these (`PresentationLoads::loaded`), under {}:\n\
+         {loads}\
          \n\
          How to read this:\n  \
-           * still `Loading` + a full-size glb -> the box was too slow or too contended to finish\n    \
-             the asset IO in time. NOT a broken asset. Check whether several full apps booted at\n    \
-             once (see BOOT_LEASE above — they are supposed to take turns).\n  \
+           * `Loading` + a full-size file -> the box was too slow or too contended to finish the\n    \
+             asset IO in time. NOT a broken asset. Check whether several full apps booted at once\n    \
+             (see BOOT_LEASE above — they are supposed to take turns).\n  \
            * `Failed(..)` -> a genuine load failure; the error is printed in the state above.\n  \
-           * a ~130-byte glb -> a Git LFS pointer, not the model: the checkout ran without `lfs: true`.\n  \
-           * `NotLoaded` -> `load_tank_assets` never ran: a plugin-wiring bug, not an asset problem.",
+           * a ~130-byte file -> a Git LFS pointer, not the model: the checkout ran without `lfs: true`.\n  \
+           * no tank's file in the list -> nothing asked for one: a plugin-wiring bug.\n  \
+           * every one `Loaded` -> the state machine, not the assets, is the suspect.",
         elapsed.as_secs_f32(),
-        BOOT_DEADLINE,
+        root.display(),
     )
 }
 
@@ -332,7 +312,7 @@ fn booted_sim_on_map(
         app.insert_resource(lineup);
     }
 
-    // Asset IO is genuinely async on wall-clock IO threads (the spec RON + tiger_1.glb), so poll
+    // Asset IO is genuinely async on wall-clock IO threads (each kind's view glb), so poll
     // until the spawn gate opens and the app enters Playing. Each not-yet-Playing pass yields 1 ms
     // to those IO threads: a bare CPU-bound spin starves them. The sleep is WALL-CLOCK only — the
     // clock is `ManualDuration(ZERO)` here, so no sim tick advances and the frozen-load invariant
@@ -371,8 +351,8 @@ fn booted_sim_on_map(
     assert!(
         declared > 0 && wheels >= declared,
         "the sim reached Playing but the rigs never bound headless: the tanks' sheets declare \
-         {declared} road wheels and the world has {wheels}. The spec and scene both loaded, so \
-         this is a scene-bind/spec-match failure, not an asset-IO one.",
+         {declared} road wheels and the world has {wheels}. Everything the boot waits for loaded, \
+         so this is a scene-bind/spec-match failure, not an asset-IO one.",
     );
 
     // Final census complements the insertion-time observers above and catches any alternate
@@ -3060,24 +3040,25 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
 #[cfg(feature = "dev_ui")]
 #[test]
 fn a_target_shot_before_its_view_lands_still_shows_it() {
-    use crate::tank::{TankViewReady, ViewGlb};
-    use bevy::gltf::Gltf;
+    use crate::kind::ViewGlb;
+    use crate::tank::TankViewReady;
     use bevy::window::PrimaryWindow;
     use bevy::world_serialization::WorldAssetRoot;
 
     /// The target's view, kept from it until the round's model hangs, however fast the file lands.
     #[derive(Component)]
-    struct Withheld(Handle<Gltf>);
+    struct Withheld(Option<ViewGlb>);
 
     fn withhold(
         asked: On<Add<ViewGlb>>,
-        fresh: Query<&ViewGlb, (With<Tank>, Without<Withheld>)>,
+        fresh: Query<(), (With<Tank>, Without<Withheld>)>,
         mut commands: Commands,
     ) {
-        if let Ok(glb) = fresh.get(asked.entity) {
-            let withheld = Withheld(glb.0.clone());
-            let mut target = commands.entity(asked.entity);
-            target.insert(withheld).remove::<ViewGlb>();
+        if fresh.contains(asked.entity) {
+            (commands.entity(asked.entity)).queue(|mut target: EntityWorldMut| {
+                let glb = target.take::<ViewGlb>();
+                target.insert(Withheld(glb));
+            });
         }
     }
 
@@ -3110,9 +3091,10 @@ fn a_target_shot_before_its_view_lands_still_shows_it() {
         })
     });
 
-    let withheld = app.world().get::<Withheld>(target);
-    let glb = withheld.expect("the target asked for its view").0.clone();
-    app.world_mut().entity_mut(target).insert(ViewGlb(glb));
+    let mut withheld = app.world_mut().get_mut::<Withheld>(target);
+    let glb = withheld.as_mut().and_then(|withheld| withheld.0.take());
+    let glb = glb.expect("the target asked for its view");
+    app.world_mut().entity_mut(target).insert(glb);
     run_until(&mut app, "the target's view", |world| {
         world.get::<TankViewReady>(target).is_some()
     });
