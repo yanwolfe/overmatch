@@ -78,7 +78,7 @@ pub(super) fn client_app() -> App {
     // stands in for the resource `load_tank_assets` inserts at startup.
     app.insert_resource(PendingTankAssets {
         spec: Handle::default(),
-        scene: None,
+        view: None,
         effects: Vec::new(),
     });
     install_connection_lifecycle(&mut app);

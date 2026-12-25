@@ -2094,7 +2094,7 @@ mod tests {
             .insert_resource(template)
             .insert_resource(PendingTankAssets {
                 spec: Handle::default(),
-                scene: None,
+                view: None,
                 effects: Vec::new(),
             })
             .insert_resource(BotCount(4))
@@ -2201,7 +2201,7 @@ mod tests {
             .insert_resource(template)
             .insert_resource(PendingTankAssets {
                 spec: Handle::default(),
-                scene: None,
+                view: None,
                 effects: Vec::new(),
             })
             .insert_resource(crate::map::tests::fixture_manifest(750.0, 0.0, 50.0))

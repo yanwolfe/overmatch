@@ -189,7 +189,7 @@ mod tests {
             .insert_resource(crate::ClientReplica)
             .insert_resource(crate::tank::PendingTankAssets {
                 spec: Handle::default(),
-                scene: None,
+                view: None,
                 effects: Vec::new(),
             })
             .add_plugins((
@@ -502,11 +502,11 @@ mod tests {
             let mut app = client_gameplay_app();
             let rest = fixture_pose(app.world(), 0.0, 0.0, 0.0);
             app.insert_resource(crate::net::timing::Timing::view_fixture());
-            let scene = app
+            let glb = app
                 .world()
                 .resource::<AssetServer>()
-                .load(GltfAssetLabel::Scene(0).from_asset(crate::tank::TANK_GLB_PATH));
-            app.world_mut().resource_mut::<PendingTankAssets>().scene = Some(scene);
+                .load(crate::tank::TANK_GLB_PATH);
+            app.world_mut().resource_mut::<PendingTankAssets>().view = Some(glb);
             app.insert_resource(TimeUpdateStrategy::ManualDuration(
                 crate::sim_tick::SIM_STEP.timestep.mul_f64(FRAME),
             ));

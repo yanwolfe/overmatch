@@ -1,11 +1,38 @@
 use std::collections::{HashMap, HashSet};
 
+use bevy::app::SceneSpawnerSystems;
+use bevy::gltf::Gltf;
 use bevy::prelude::*;
-use bevy::world_serialization::WorldInstanceReady;
+use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 
 use super::model::GunBarrel;
 use super::servo::{ServoCommand, ServoSpec};
 use crate::render_policy::VisualScope;
+
+/// The view glb a root shows the scene of, from the frame the file has landed ([`show_scenes`]).
+///
+/// A VIEW GLB IS LOADED ONCE. The levels of detail need the whole file, so everyone asks for the
+/// file, and for a label of it only once it has landed. Bevy loads the whole file again for a label
+/// asked for before that, and the load that lands second replaces every asset of the first: each
+/// scene that stands is torn down and spawned again.
+#[derive(Component)]
+pub(crate) struct ViewGlb(pub(crate) Handle<Gltf>);
+
+/// Spawn the scene of every [`ViewGlb`] that has landed. One that fails to load is refused where it
+/// is asked for (`PendingTankAssets::loaded`, `geometry_lod`).
+fn show_scenes(
+    waiting: Query<(Entity, &ViewGlb), Without<WorldAssetRoot>>,
+    gltfs: Res<Assets<Gltf>>,
+    mut commands: Commands,
+) {
+    for (root, glb) in &waiting {
+        let Some(gltf) = gltfs.get(&glb.0) else {
+            continue; // Still loading.
+        };
+        let scene = gltf.scenes.first().expect("a view glb holds a scene");
+        commands.entity(root).insert(WorldAssetRoot(scene.clone()));
+    }
+}
 
 /// Name-keyed sim part table used to attach a separately loaded view tree.
 #[derive(Component)]
@@ -174,12 +201,20 @@ fn detach_view_on_turret_launch(
         .remove::<(ViewOf, ViewServo)>();
 }
 
-/// Install presentation attachment, barrel pose synchronization and the tank caster switch.
+/// Install the view's scene and its attachment, barrel pose synchronization and the tank caster
+/// switch.
 pub fn view_attach_plugin(app: &mut App) {
     app.add_observer(detach_view_on_turret_launch);
     app.add_systems(
         Update,
         (sync_view_barrels, super::shadow_proxy::switch_tank_casters),
+    )
+    .add_systems(
+        SpawnScene,
+        show_scenes
+            // No root carries one on the dedicated server, which shows nothing.
+            .run_if(any_with_component::<ViewGlb>)
+            .before(SceneSpawnerSystems::WorldInstanceSpawn),
     );
 }
 

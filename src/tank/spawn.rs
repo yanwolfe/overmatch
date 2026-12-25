@@ -1,23 +1,24 @@
+use bevy::gltf::Gltf;
 use bevy::prelude::*;
 
 use super::model::Tank;
 use super::servo::StreamedServoPose;
 use super::template::TankTemplate;
-use super::view::bind_tank_view;
+use super::view::{ViewGlb, bind_tank_view};
 use crate::assets::required_loaded;
 use crate::spec::{TankSpec, TankSpecHandle};
 use crate::track::contact::bump_stop::{spawn_replica_track_colliders, spawn_track_colliders};
 
 /// Presentation handles. Loading may gate admission or view attachment, never simulation data.
 ///
-/// `scene` is `None` on the DEDICATED SERVER, which opens no view artifact at all (ADR-0035): the
+/// `view` is `None` on the DEDICATED SERVER, which opens no view artifact at all (ADR-0035): the
 /// glb is scene, textures and every rung, and nothing the server simulates reads any of it. The
 /// walk's geometry comes from `bake`'s extraction of `<id>.sim.glb`, which is not an asset-server
 /// load at all.
 #[derive(Resource, Clone)]
 pub(crate) struct PendingTankAssets {
     pub spec: Handle<TankSpec>,
-    pub scene: Option<Handle<bevy::world_serialization::WorldAsset>>,
+    pub view: Option<Handle<Gltf>>,
     /// Client presentation dependencies, loaded before admission; empty on the dedicated server.
     pub effects: Vec<(String, bevy::asset::UntypedHandle)>,
 }
@@ -31,9 +32,9 @@ impl PendingTankAssets {
     pub(crate) fn loaded(&self, asset_server: &AssetServer) -> bool {
         required_loaded(asset_server, TANK_SPEC_PATH, &self.spec)
             && self
-                .scene
+                .view
                 .as_ref()
-                .is_none_or(|scene| required_loaded(asset_server, TANK_GLB_PATH, scene))
+                .is_none_or(|glb| required_loaded(asset_server, TANK_GLB_PATH, glb))
             && self
                 .effects
                 .iter()
@@ -42,29 +43,26 @@ impl PendingTankAssets {
 
     /// Clone handles for a root; the spec handle remains available to presentation validation.
     pub(crate) fn presentation(&self) -> TankPresentation {
-        TankPresentation::new(self.scene.clone(), self.spec.clone())
+        TankPresentation::new(self.view.clone(), self.spec.clone())
     }
 }
 
 /// Presentation-only root handles, deliberately separate from [`TankTemplate`].
 #[derive(Clone)]
 pub(crate) struct TankPresentation {
-    scene: Option<Handle<bevy::world_serialization::WorldAsset>>,
+    view: Option<Handle<Gltf>>,
     spec: Handle<TankSpec>,
 }
 
 impl TankPresentation {
-    pub(crate) fn new(
-        scene: Option<Handle<bevy::world_serialization::WorldAsset>>,
-        spec: Handle<TankSpec>,
-    ) -> Self {
-        Self { scene, spec }
+    pub(crate) fn new(view: Option<Handle<Gltf>>, spec: Handle<TankSpec>) -> Self {
+        Self { view, spec }
     }
 
-    /// The view artifact's scene root, ABSENT on the dedicated server: no scene to instantiate,
+    /// The view artifact a root shows, ABSENT on the dedicated server: no scene to instantiate,
     /// and therefore no view bind, no shadow compare and no textures.
-    pub(super) fn scene_root(&self) -> Option<WorldAssetRoot> {
-        self.scene.clone().map(WorldAssetRoot)
+    pub(super) fn view_glb(&self) -> Option<ViewGlb> {
+        self.view.clone().map(ViewGlb)
     }
 
     pub(super) fn root_bundle(&self) -> impl Bundle {
@@ -93,7 +91,7 @@ pub(crate) const TANK_SIM_GLB_PATH: &str = crate::assets::tank_file!(".sim.glb")
 /// The spec sheet beside them.
 pub(crate) const TANK_SPEC_PATH: &str = crate::assets::tank_file!(".tank.ron");
 
-/// The windowed compositions' load: the spec sheet, the view artifact's scene and what the
+/// The windowed compositions' load: the spec sheet, the view artifact and what the
 /// presentation needs, so it runs after `world::spawn_environment` has asked for its maps.
 pub(crate) fn load_tank_assets(
     mut commands: Commands,
@@ -102,7 +100,7 @@ pub(crate) fn load_tank_assets(
 ) {
     commands.insert_resource(PendingTankAssets {
         spec: asset_server.load(TANK_SPEC_PATH),
-        scene: Some(asset_server.load(GltfAssetLabel::Scene(0).from_asset(TANK_GLB_PATH))),
+        view: Some(asset_server.load(TANK_GLB_PATH)),
         effects: effects.0.clone(),
     });
 }
@@ -112,7 +110,7 @@ pub(crate) fn load_tank_assets(
 pub(crate) fn load_tank_sim_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(PendingTankAssets {
         spec: asset_server.load(TANK_SPEC_PATH),
-        scene: None,
+        view: None,
         effects: Vec::new(),
     });
 }
@@ -129,8 +127,8 @@ pub(crate) fn spawn_complete_tank<B: Bundle>(
         template.authority_state(),
         root_bundle,
     ));
-    if let Some(scene) = presentation.scene_root() {
-        root.insert(scene);
+    if let Some(glb) = presentation.view_glb() {
+        root.insert(glb);
     }
     root.observe(bind_tank_view);
     let entity = root.id();
@@ -167,8 +165,8 @@ pub(crate) fn attach_replicated_tank_body<B: Bundle>(
     pose: StreamedServoPose,
 ) {
     let mut root_commands = commands.entity(root);
-    if let Some(scene) = presentation.scene_root() {
-        root_commands.insert(scene);
+    if let Some(glb) = presentation.view_glb() {
+        root_commands.insert(glb);
     }
     root_commands
         .insert((

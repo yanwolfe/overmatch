@@ -55,6 +55,8 @@ pub(crate) use template::proxy_friction;
 #[cfg(test)]
 pub(crate) use template::shipped_construction;
 #[cfg(feature = "dev_ui")]
+pub(crate) use view::ViewGlb;
+#[cfg(feature = "dev_ui")]
 pub use view::ViewOf;
 pub use view::{SimParts, TankViewReady, ViewNode, view_attach_plugin};
 

@@ -25,7 +25,7 @@ pub(in crate::net) fn direct_app() -> App {
         .init_resource::<crate::overlay::Overlays>()
         .insert_resource(PendingTankAssets {
             spec: Handle::default(),
-            scene: None,
+            view: None,
             effects: Vec::new(),
         });
     install_connection_lifecycle(&mut app);
