@@ -26,10 +26,10 @@ use super::marker_model::DerivedModel;
 pub(crate) const EDGE_COLUMN_SHARE: f32 = 1.0 / 6.0;
 /// Centre share: total load stays one, matching the single-column flat-ground model.
 pub(crate) const CENTER_COLUMN_SHARE: f32 = 1.0 - 2.0 * EDGE_COLUMN_SHARE;
-/// Resolution: how much of its material length the built rest loop may fail to take up. The drape
-/// takes its sag from a small-slack formula ([`super::route::sag_depth`]) and lies on the wheels
-/// under it, so a belt with many spare links is built shorter than it is: at this share, each shoe
-/// by a two-hundredth of its pitch.
+/// StandIn for a drape solved from the return run's true arc length: how much of its material
+/// length the built rest loop may fail to take up. The sag comes from a small-slack formula
+/// ([`super::route::sag_depth`]) and lies on the wheels under it, so a belt with many spare links is
+/// built shorter than it is: at this share, each shoe by a two-hundredth of its pitch.
 const LOOP_CLOSURE_SHARE: f32 = 0.005;
 
 /// Which vertical offset the SPRUNG road wheels get before the belt envelope is built. Sprocket and
@@ -145,7 +145,9 @@ fn size_field(role: WrapRole) -> &'static str {
     match role {
         WrapRole::End(EndWheel::Sprocket) => "track.sprocket.teeth",
         WrapRole::End(EndWheel::Idler) => "track.idler.radius",
-        WrapRole::RoadWheel(_) => "roadwheels[].tread.radius",
+        WrapRole::RoadWheel(_) => {
+            "roadwheels[].tread.radius (the wheel's number counts from the front, not by row)"
+        }
     }
 }
 
@@ -1570,7 +1572,14 @@ mod tests {
             rig.validate(&SuspensionParams::default())
                 .expect("the return run takes up the slack of every count in the window");
         }
-        let message = (valid.rebuild(20, most + 1))
+        let long = valid.rebuild(20, most + 1);
+        let built = build_route(long.rest.get(Side::Right), long.belt_len()).total();
+        assert!(
+            long.belt_len() - built > LOOP_CLOSURE_SHARE * long.belt_len(),
+            "the window ends short: {} links still build a {built} m loop",
+            long.link_count
+        );
+        let message = long
             .validate(&SuspensionParams::default())
             .expect_err("one link more is slack the return run cannot take up")
             .to_string();

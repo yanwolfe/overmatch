@@ -49,7 +49,7 @@ pub(super) use crate::track::terrain::TrackField as TerrainField;
 /// The belt as the physics sees it: the MATERIAL loop's length and its link count. Both come
 /// straight off [`RigGeom`] — `pitch × link_count` and `link_count` — because the loop is a real
 /// chain of rigid links, not a length budget: there is no slack term to add and no rounding to do.
-/// Slack is simply what the authored link count leaves over, reported by `RigGeom::window`.
+/// Slack is simply what the authored link count leaves over, reported by `RigGeom::link_window`.
 #[derive(Resource, Default)]
 pub(super) struct PinBelt {
     pub(super) length: f32,

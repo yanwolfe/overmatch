@@ -913,26 +913,15 @@ fn build_rig(
         track.link_count,
         &suspension.0,
     );
-    let window = geom.link_window(&suspension.0);
     // No provenance branch: a failed marker read aborts in `marker_model::refuse` rather than falling
     // back to the RON, so a rig that exists was measured off the glb by construction.
     info!(
-        "rig: {} (glb markers) — {} road wheels/side, pitch {:.4} m × {} links = {:.3} m loop \
-         vs a {:.3} m rest wrap (slack {:+.3} m, droop limiter {:?}; n_min {} = the hard floor, \
-         n_droop {} = the chain→spring crossover, which is SOFT — above it the belt simply carries \
-         slack, as a real tensioned track does, up to n_max {}); ride height {:.3} m, \
+        "rig: {} (glb markers) — {} road wheels/side, pitch {:.4} m × {}; ride height {:.3} m, \
          track plane ±{:.3} m",
         blueprint.file,
         geom.wheel_count(Side::Right),
         geom.pitch,
-        geom.link_count,
-        geom.belt_len(),
-        geom.taut_perimeter(Side::Right, Pose::Rest, &suspension.0),
-        window.slack_rest,
-        window.limiter,
-        window.n_min,
-        window.n_droop,
-        window.n_max,
+        loop_readout(&geom, &suspension.0),
         geom.hull_rest_y,
         geom.plane_x,
     );
@@ -1380,12 +1369,19 @@ fn apply_rig_counts(
     *pin_belt = PinBelt::for_rig(&geom);
     belt_state.reseat();
     // Keep tuning verdicts in the log for choosing values to commit to RON.
-    let window = geom.link_window(params);
     info!(
-        "tuned: {} teeth, {} links = {:.3} m loop vs a {:.3} m rest wrap (slack {:+.3} m, \
-         {:?}-limited; n_min {} = hard floor, n_droop {} = the soft chain→spring crossover, \
-         n_max {} = the most the return run takes up)",
+        "tuned: {} teeth, {}",
         geom.teeth,
+        loop_readout(&geom, params)
+    );
+}
+
+/// The belt loop and its [`LinkWindow`](crate::track::rig_geom::LinkWindow), for the tuning log.
+fn loop_readout(geom: &RigGeom, params: &SuspensionParams) -> String {
+    let window = geom.link_window(params);
+    format!(
+        "{} links = {:.3} m loop vs a {:.3} m rest wrap (slack {:+.3} m, {:?}-limited; n_min {}, \
+         n_droop {}, n_max {})",
         geom.link_count,
         geom.belt_len(),
         geom.taut_perimeter(Side::Right, Pose::Rest, params),
@@ -1394,7 +1390,7 @@ fn apply_rig_counts(
         window.n_min,
         window.n_droop,
         window.n_max,
-    );
+    )
 }
 
 /// `L` logs exact model diagnostics beside the panel: height, grounded stations, support/weight,

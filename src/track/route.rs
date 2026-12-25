@@ -995,8 +995,8 @@ mod tests {
     /// lifts the wheel there. The contact loop, the hard stop and the drawn belt all take the run
     /// from [`sag_span`]; one that passes through the wheel puts all three inside it. A chord
     /// between two points on a wheel cuts it by [`chord_inset`], so that is what the simulated
-    /// run's own samples may cost. FIXTURE: five wheels whose tops stand 0.04 m above the end
-    /// wheels', at rest, all raised, and one raised, from taut to slack.
+    /// run's uniform samples may cost, taken over the whole span. FIXTURE: five wheels whose tops
+    /// stand 0.04 m above the end wheels', at rest, all raised, and one raised, from taut to slack.
     #[test]
     fn the_return_run_goes_over_a_wheel_taller_than_its_ends() {
         let rest = WrapCircles::fixture(
@@ -1011,6 +1011,8 @@ mod tests {
         ];
         for (pose, lift) in poses {
             let circles = rest.lifted(lift);
+            let (from, to) = circles.return_ends();
+            let step = from.distance(to) / SAG_SEGMENTS as f32;
             for excess in [0.0, 0.02, 0.2] {
                 let run = |clip| {
                     let mut pts = Vec::new();
@@ -1018,7 +1020,6 @@ mod tests {
                     pts
                 };
                 let (simulated, drawn) = (run(SagClip::RoadWheels), run(SagClip::EveryCircle));
-                let step = (simulated.windows(2).map(|w| w[0].distance(w[1]))).fold(0.0, f32::max);
                 for &(centre, radius) in circles.road_wheels() {
                     for (belt, pts, budget) in [
                         ("simulated", &simulated, chord_inset(radius, step)),

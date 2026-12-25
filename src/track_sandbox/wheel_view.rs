@@ -36,9 +36,7 @@
 //! shoes on, against the rotation this module actually writes — the nearest tip sits within a
 //! fraction of a degree of the exact half tooth, on BOTH sides, in both drive directions, and it
 //! STAYS there: the wrap spaces its pins at the MATERIAL pitch, not the drawn one
-//! ([`crate::track::wrap::station_params`]). Resampling at the naive `polyline_len / link_count`
-//! instead spaced them at the DRAWN pitch — ~0.07 % off on this rig — and the belt walked out from
-//! under the teeth at exactly that rate: one tooth per ~160–195 m. `belt`'s
+//! ([`crate::track::wrap::station_params`]). `belt`'s
 //! `the_wrap_view_keeps_its_pins_seated_over_three_hundred_metres` pins the seated wrap.
 //!
 //! # Binding, and why it composes the whole transform chain
