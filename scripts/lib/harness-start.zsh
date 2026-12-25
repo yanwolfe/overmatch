@@ -2,9 +2,10 @@
 # Arguments: start file, primary PID/log, optional second PID/log.
 # Handle failure explicitly: zsh errexit inside a function can skip an EXIT trap.
 await_harness_slots() {
-  local ready="$1" first_pid="$2" first_log="$3" second_pid="${4:-}" second_log="${5:-}" poll
-  # ASSUMED 15 s admission allowance, below harness::WATCHDOG_SLACK's 20 s launch bound.
-  for poll in {1..75}; do
+  local ready="$1" first_pid="$2" first_log="$3" second_pid="${4:-}" second_log="${5:-}"
+  # No count here: a client that gets no slot ends itself, harness::WATCHDOG_SLACK after its
+  # warm-up, however long a cold shader cache made that.
+  while true; do
     if ! kill -0 "$first_pid" 2>/dev/null; then
       echo "primary client exited before admission; see $first_log" >&2
       return 1
@@ -20,6 +21,4 @@ await_harness_slots() {
     fi
     sleep 0.2
   done
-  echo "clients did not all take input slots before the tool barrier; see $first_log $second_log" >&2
-  return 1
 }

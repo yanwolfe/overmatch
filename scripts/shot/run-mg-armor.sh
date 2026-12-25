@@ -80,11 +80,8 @@ TARGET_PID=$!
 # assumes the target holds lane 0. A fixed sleep raced that under load
 # (shooter connected first, took lane 0, aimed away — zero hits, gate-failed run).
 #
-# COLD-START MODE: the first capture after a rebuild can stall >10 s on Metal pipeline
-# compilation — the client's ESTABLISHED connection dies on keepalive, each auto-reconnect burns
-# a lane, and the run fails the validity gate loudly. The fix is simply to re-run (one throwaway
-# run warms the cache). Deliberately NOT auto-retried here: an evidence pipeline should fail
-# loud, not silently loop.
+# The first run after a rebuild builds its pipelines behind the loading screen, before the client
+# connects: ASSUMED within these 30 s. A run that needs longer fails here, and a rerun is warm.
 for _ in {1..150}; do
   grep -q "client connected" "$OUT/server.log" 2>/dev/null && break
   sleep 0.2

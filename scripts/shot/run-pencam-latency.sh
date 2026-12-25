@@ -86,11 +86,10 @@ client() {
 }
 
 # Lane assignment is connect-order: the first client to CONNECT takes lane 0, and each aim assumes
-# its lane. The second client starts only once the server logged the first connection. A cold
-# Metal shader cache (the first run after a rebuild) can stall a client past keepalive and burn a
-# lane on reconnect. The analyzer refuses such a run from the server trace's `link` rows (a
-# connect count other than one per client) and exits non-zero, which this script, its last
-# command, returns; a rerun is warm.
+# its lane. The second client starts only once the server logged the first connection. A client
+# that reconnected has burned a lane: the analyzer refuses such a run from the server trace's `link`
+# rows (a connect count other than one per client) and exits non-zero, which this script, its last
+# command, returns.
 # Both scripts share the barrier, trigger end and capture end. Their primaries are two seconds
 # (half an interval, DERIVED) apart so the two main guns do not fire together.
 client a "8,1.2,2.2" 5 &
