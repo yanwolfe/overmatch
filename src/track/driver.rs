@@ -497,7 +497,8 @@ impl DriverSense {
 /// stall no less than the stall's bound ([`Stall::bound`]), plus the contacts' whole rolling
 /// ([`Sensed::rolling`]), as far as the steering order puts it on the crank
 /// (`SteerOrder::crank_load`). A gear *holds* what it pulls on the pedal's own fuel, capped by the
-/// contacts' grip budget ([`Sensed::grip`]).
+/// contacts' grip budget ([`Sensed::grip`]) and by what any side clutches pass
+/// (`SteerOrder::passes_n`).
 ///
 /// `L` is a mean over driven ticks, known to their sample standard error `u`
 /// ([`Evidence::error`]). A gear is *viable* when it holds at least `L + u` and *short* when it
@@ -517,8 +518,8 @@ impl DriverSense {
 ///    else the one that holds most.
 /// 3. Straight, clutch in, a held window and the hull moving where the cut lands: of the higher
 ///    viable gears in reach that pull more than the engaged gear's drive by M ([`force_margin`])
-///    where they land ([`candidate_pull`], capped by grip), the one that pulls hardest, the higher
-///    on a tie.
+///    where they land ([`candidate_pull`], under the same caps), the one that pulls hardest, the
+///    higher on a tie.
 ///
 /// Clauses 2 and 3 pay the cut, and only for a gear that pulls where it lands: one the pedal's own
 /// fuel cannot drive at the crank it lands on only brakes less than the engaged gear. A cut to the
@@ -552,6 +553,10 @@ pub(super) fn choose(
     let straight = |[net, rolling, _]: [f32; 3]| at_least(dir * net) + rolling;
     let ratio = |gear: u8| ladder[usize::from(gear - 1)];
     let order = tp.steer_order(inp.steer, &st.steer);
+    // The most any gear puts on the ground, whatever it pulls.
+    let taken = sensed
+        .grip
+        .min(order.passes_n(inp.supply.transmission_condition));
     // The load `gear` carries by `evidence`, and its standard error.
     let carried = |evidence: &Evidence, gear: u8| {
         let load = order.crank_load(
@@ -567,7 +572,7 @@ pub(super) fn choose(
     };
     let window = sensed.window();
     let lands = |gear: u8, at: f32| {
-        landing_pull(tp, inp.supply, at, ratio(gear), command).map(|pull| pull.min(sensed.grip))
+        landing_pull(tp, inp.supply, at, ratio(gear), command).map(|pull| pull.min(taken))
     };
     let viable = |gear: u8, holds: Option<f32>| {
         holds.is_some_and(|holds| verdict(holds, carried(&window, gear)) == Verdict::Viable)
@@ -619,8 +624,7 @@ pub(super) fn choose(
     .max(0.0);
     let reach =
         st.gear.saturating_sub(tp.max_step).max(1)..=st.gear.saturating_add(tp.max_step).min(top);
-    let held =
-        viable_pull(tp, inp.supply, speed, ratio(st.gear), command, st.clutch).min(sensed.grip);
+    let held = viable_pull(tp, inp.supply, speed, ratio(st.gear), command, st.clutch).min(taken);
     // The design's "A cut buys drive, never less braking" (section 5a) says why.
     let buys = |gear: u8| lands(gear, landing).filter(|&pull| pull > 0.0);
     let offer = |gear: u8| {
@@ -671,7 +675,7 @@ pub(super) fn choose(
                     carried(&window, gear).0,
                     ClutchState::Out,
                 );
-                (gear, pull.min(sensed.grip))
+                (gear, pull.min(taken))
             })
             .filter(|&(_, pull)| pull > dir * sensed.drive + margin)
             .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -711,6 +715,7 @@ mod tests {
         DriveMount, DriveSupply, RPM_TO_RAD, SteeringSpec, price_driver_force,
     };
     use super::*;
+    use crate::provenance::Sourced;
 
     /// Fixture: a 40 t point hull at the shipped tick, a 20-tick cut from tick 60, and a push of
     /// 45 kN before it and 60 kN after.
@@ -1268,6 +1273,38 @@ mod tests {
             (2, 0),
             "every gear holds the grip"
         );
+    }
+
+    /// The game's driving model: a gear holds no more than its side clutches pass, so gears they cap
+    /// alike tie and the launch takes the higher. A price blind to them launches in the lower gear
+    /// for pull that never reaches the belt. Fixture: the lab under side clutches passing less than
+    /// second gear launches with, a full lever, and a load on the outer belt no gear holds.
+    #[test]
+    fn a_launch_takes_the_highest_gear_its_side_clutch_caps() {
+        let mut drivetrain = lab_drivetrain();
+        let lab = lab_tp();
+        drivetrain.spec.steering = SteeringSpec::ClutchBrake {
+            clutch_capacity: Sourced(0.5 * (launch_force(&lab, 2) + launch_force(&lab, 3))),
+            clutch_free_at: Sourced(0.5),
+        };
+        let tp = drivetrain.admit().expect("the lab takes side clutches");
+        let load = 2.0 * launch_force(&lab, 1);
+        let mut inp = driver_input(0.0, load, 1.0);
+        inp.steer = 1.0;
+        inp.sensed
+            .as_mut()
+            .expect("a Driver-policy reading")
+            .push_difference = load;
+        let mut st = fresh(&tp);
+        choose(
+            &mut st,
+            &tp,
+            &construction(&lab_fp()),
+            &inp,
+            1.0,
+            felt(&inp),
+        );
+        assert_eq!(st.gear, 2);
     }
 
     /// Fixture: `inp`'s hull held at rest under a forward pull of the resistance it feels, which is

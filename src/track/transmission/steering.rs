@@ -158,6 +158,17 @@ impl SteerOrder {
         2.0 * self.tie_ratio().abs() * self.crank.unwrap_or(0.0)
     }
 
+    /// The most belt force (N) the clutches below the gearbox pass at the transmission's
+    /// `condition`; the main clutch alone bounds a tied path.
+    pub(crate) fn passes_n(&self, condition: f32) -> f32 {
+        match self.path {
+            DrivePath::Tied { .. } => f32::INFINITY,
+            DrivePath::Sided { capacity_n, clutch } => {
+                (clutch[0] + clutch[1]) * capacity_n * condition
+            }
+        }
+    }
+
     /// The crank's share of the load `whole` along travel `dir`, with the belts' push `difference`
     /// (left less right, along the heading), through a gear of reduction `gear`; `condition` is
     /// the transmission's.
