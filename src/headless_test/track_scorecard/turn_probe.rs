@@ -94,9 +94,9 @@ impl Series {
 fn contact_center_z(geom: &RigGeom) -> (f32, f32) {
     let (lo, hi) = Side::ALL
         .iter()
-        .flat_map(|&side| geom.road_wheels.get(side).iter())
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), w| {
-            (lo.min(w.z), hi.max(w.z))
+        .map(|&side| road_wheel_reach(geom.stations.get(side)))
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), (a, b)| {
+            (lo.min(a), hi.max(b))
         });
     ((lo + hi) / 2.0, hi - lo)
 }

@@ -203,8 +203,11 @@ A load-bearing wheel that shapes the track route and its presentation. Roadwheel
 _Avoid_: wheel (ambiguous with the sprocket / idler / return rollers)
 
 **Sprocket / Idler**:
-The drive sprocket, where transmission output sets belt motion, and the idler, which closes and tensions the route at the other end. Their pin-line circles shape the belt loop.
-_Avoid_: drive wheel
+The drive sprocket, where transmission output sets belt motion, and the idler, which closes and tensions the route at the other end. The sprocket may be the front or the rear one of the two.
+_Avoid_: drive wheel; front wheel for the sprocket, rear wheel for the idler
+
+**Wrap circles**:
+One side's sprocket, roadwheels and idler as the belt wraps them: a centre in the side plane and a pin-line radius each, ordered front to rear with the sprocket at one end and the idler at the other.
 
 **Track** (belt):
 The continuous material loop around one side's running gear. Its advected speed and phase are simulation state; its contact stations are the tank's ground-contact model, while the rendered links are only its view.

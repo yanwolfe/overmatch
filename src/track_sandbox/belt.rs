@@ -49,7 +49,7 @@ pub(super) use crate::track::terrain::TrackField as TerrainField;
 /// The belt as the physics sees it: the MATERIAL loop's length and its link count. Both come
 /// straight off [`RigGeom`] — `pitch × link_count` and `link_count` — because the loop is a real
 /// chain of rigid links, not a length budget: there is no slack term to add and no rounding to do.
-/// Slack is simply what the authored link count leaves over, reported by `RigGeom::window`.
+/// Slack is simply what the authored link count leaves over, reported by `RigGeom::link_window`.
 #[derive(Resource, Default)]
 pub(super) struct PinBelt {
     pub(super) length: f32,
@@ -400,7 +400,7 @@ pub(super) struct ViewPerf {
 )]
 pub(super) fn conform_belts_field(
     hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive), With<Hull>>,
-    wheels: Query<(&RigWheel, &Suspension, &super::RoadTread)>,
+    wheels: Query<(&RigWheel, &Suspension)>,
     field: Res<TerrainField>,
     pin_belt: Res<PinBelt>,
     time: Res<Time>,
@@ -417,25 +417,15 @@ pub(super) fn conform_belts_field(
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     let affine = transform.affine();
-    // Articulated pin-line circles per side, front→rear: the hull-fixed sprocket + idler from the
-    // rig's `rest` list, the road wheels at their pin radius lifted by the cosmetic suspension travel.
-    let circles: [Vec<(Vec2, f32)>; 2] = Side::ALL.map(|side| {
-        let rest = geom.rest.get(side);
-        let mut roads: Vec<(Vec2, f32)> = wheels
-            .iter()
-            .filter(|(w, _, _)| w.side == side)
-            .map(|(_, s, tread)| {
-                (
-                    Vec2::new(s.pivot_local.z, s.pivot_local.y + s.dy),
-                    tread.0.radius + geom.model.pin_to_inner,
-                )
-            })
-            .collect();
-        roads.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
-        let mut c = vec![rest[0]];
-        c.extend(roads);
-        c.push(*rest.last().expect("a side has a sprocket and an idler"));
-        c
+    // Each side's gear, its road wheels lifted by the cosmetic suspension travel.
+    let circles = Side::ALL.map(|side| {
+        geom.rest.get(side).lifted(|station| {
+            (wheels.iter())
+                .find(|(wheel, _)| wheel.side == side && wheel.role == WrapRole::RoadWheel(station))
+                .expect("the rig spawns one suspension carrier per road-wheel station")
+                .1
+                .dy
+        })
     });
     let input = wrap::WrapInput {
         dt: time.delta_secs(),
@@ -468,9 +458,6 @@ pub(super) fn conform_belts_field(
         match side {
             Side::Left => reference.left = ref_world,
             Side::Right => reference.right = ref_world,
-        }
-        if out[si].joints.len() < 3 {
-            continue;
         }
         *belts.get_mut(side) = out[si]
             .joints

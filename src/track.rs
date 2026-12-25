@@ -11,6 +11,7 @@
 //! game's ECS adapter over `wrap`, mounted by the windowed clients only.
 
 pub(crate) mod block;
+pub(crate) mod circles;
 pub mod contact;
 pub mod drive;
 #[cfg(test)]

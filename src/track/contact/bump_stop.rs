@@ -54,12 +54,7 @@ impl TrackColliders {
             plates(geom, Side::Right, params),
         );
         let faces = PerSide(Side::ALL.map(|side| {
-            let rest: Vec<_> = geom
-                .rest
-                .get(side)
-                .iter()
-                .map(|&(centre, radius)| (centre, radius + geom.model.pin_to_outer))
-                .collect();
+            let rest = geom.rest.get(side).grown(geom.model.pin_to_outer);
             // The inboard plate's shoe face looks toward the hull's centre, the outboard's away.
             let plate = |out: f32| {
                 BeltFace::new(
@@ -156,12 +151,7 @@ fn plates(geom: &RigGeom, side: Side, params: &SuspensionParams) -> [Collider; 2
         depth.is_finite() && depth > 0.0,
         "Link_Box must have positive finite radial thickness and width; fix its shoe volume"
     );
-    let outer: Vec<_> = geom
-        .rest
-        .get(side)
-        .iter()
-        .map(|&(c, r)| (c, r + geom.model.pin_to_outer))
-        .collect();
+    let outer = geom.rest.get(side).grown(geom.model.pin_to_outer);
     let mut profile = geom.hard_stop_polyline(side, params);
     profile.extend(build_route(&outer, 0.0).pts);
     let cols = geom.grip_columns(side);

@@ -248,13 +248,12 @@ pub(crate) fn proxy_material() -> StandardMaterial {
     StandardMaterial::default()
 }
 
-/// A bound ribbon has a fixed station count, loop winding and cross-section. Rebinding the rig
-/// constructs a fresh cache. Positions live in the mesh's retained attribute buffer; the joint copy
-/// is the equality key.
+/// A bound ribbon has a fixed station count and cross-section. Rebinding the rig constructs a fresh
+/// cache. Positions live in the mesh's retained attribute buffer; the joint copy is the equality
+/// key.
 #[derive(Default)]
 pub(crate) struct RibbonCache {
     stations: Vec<Vec2>,
-    winding: f32,
 }
 
 impl RibbonCache {
@@ -262,18 +261,17 @@ impl RibbonCache {
         self.stations != stations
     }
 
-    /// The first fit: the whole ribbon, topology and all. Fixes the station count and winding for
-    /// the life of the bound rig. Called only while [`ProxySide::mesh`] is `None`; that field is
-    /// the one record of whether the ribbon is built.
+    /// The first fit: the whole ribbon, topology and all. Fixes the station count for the life of
+    /// the bound rig. Called only while [`ProxySide::mesh`] is `None`; that field is the one record
+    /// of whether the ribbon is built.
     pub(crate) fn build(&mut self, stations: &[Vec2], section: Section) -> Mesh {
         assert!(
             stations.len() >= 3,
             "the wrap resamples to the admitted `track.link_count`, at least three links"
         );
         assert!(self.stations.is_empty(), "a built ribbon never rebuilds");
-        self.winding = loop_geom::loop_winding(stations);
         self.stations.extend_from_slice(stations);
-        build_ribbon(stations, section, self.winding)
+        build_ribbon(stations, section)
     }
 
     /// Every later fit: write only a changed hull-local shape into the retained position buffer
@@ -290,7 +288,7 @@ impl RibbonCache {
         else {
             panic!("`build_ribbon` gives the ribbon its positions as Float32x3");
         };
-        ribbon_vertices(stations, section, self.winding, |i, position, _, _, _| {
+        ribbon_vertices(stations, section, |i, position, _, _, _| {
             positions[i] = position;
         });
         self.stations.copy_from_slice(stations);
@@ -302,12 +300,10 @@ impl RibbonCache {
 fn ribbon_vertices(
     stations: &[Vec2],
     section: Section,
-    winding: f32,
     mut vertex: impl FnMut(usize, [f32; 3], f32, Vec2, f32),
 ) {
     let n = stations.len();
-    let edge_normal =
-        |i: usize| loop_geom::outward_normal(stations[i], stations[(i + 1) % n], winding);
+    let edge_normal = |i: usize| loop_geom::outward_normal(stations[i], stations[(i + 1) % n]);
     for (i, &s) in stations.iter().enumerate() {
         let normal = (edge_normal((i + n - 1) % n) + edge_normal(i)).normalize_or_zero();
         // Ring order: outer -x, outer +x, inner +x, inner -x. Side-plane (z, y) becomes (x, y, z).
@@ -333,38 +329,28 @@ fn ribbon_vertices(
 /// Build topology and attribute buffers at the first valid fit. The opaque shadow pass reads
 /// positions only (`bevy_pbr`'s depth-only prepass); the visible diagnostic uses an unlit material.
 /// Normals and UVs retain the common vertex layout but need no subsequent writes.
-fn build_ribbon(stations: &[Vec2], section: Section, winding: f32) -> Mesh {
+fn build_ribbon(stations: &[Vec2], section: Section) -> Mesh {
     let n = stations.len();
     let mut positions = Vec::with_capacity(n * 4);
     let mut normals = Vec::with_capacity(n * 4);
     let uvs = vec![[0.0, 0.0]; n * 4];
-    ribbon_vertices(
-        stations,
-        section,
-        winding,
-        |_, position, dx, normal, radial| {
-            positions.push(position);
-            normals.push(
-                Vec3::new(dx, normal.y * radial, normal.x * radial)
-                    .normalize_or_zero()
-                    .to_array(),
-            );
-        },
-    );
+    ribbon_vertices(stations, section, |_, position, dx, normal, radial| {
+        positions.push(position);
+        normals.push(
+            Vec3::new(dx, normal.y * radial, normal.x * radial)
+                .normalize_or_zero()
+                .to_array(),
+        );
+    });
+    // Each triangle is wound to face out of the tube, the belt running counter-clockwise: the
+    // shadow pass culls back faces.
     let mut indices: Vec<u32> = Vec::with_capacity(n * 24);
     for i in 0..n {
         let a = (i * 4) as u32;
         let b = (((i + 1) % n) * 4) as u32;
         for k in 0..4u32 {
             let k2 = (k + 1) % 4;
-            indices.extend_from_slice(&[a + k, b + k, b + k2, a + k, b + k2, a + k2]);
-        }
-    }
-    // Positive signed volume names outward faces: back-face culling must preserve the caster.
-    // The wrap keeps this loop's winding and connectivity for the lifetime of the bound rig.
-    if signed_volume(&positions, &indices) < 0.0 {
-        for tri in indices.as_chunks_mut::<3>().0 {
-            tri.swap(1, 2);
+            indices.extend_from_slice(&[a + k, b + k2, b + k, a + k, a + k2, b + k2]);
         }
     }
     let mut mesh = Mesh::new(
@@ -387,25 +373,6 @@ pub(crate) fn specimen() -> Mesh {
         inner: -1.0,
     };
     RibbonCache::default().build(&[Vec2::ZERO, Vec2::X, Vec2::Y], section)
-}
-
-#[cfg(test)]
-fn ribbon_mesh(stations: &[Vec2], section: Section) -> Mesh {
-    build_ribbon(stations, section, loop_geom::loop_winding(stations))
-}
-
-/// Six times the signed volume of a closed triangle soup (the divergence-theorem sum). Positive when
-/// the triangles are wound outward.
-fn signed_volume(positions: &[[f32; 3]], indices: &[u32]) -> f32 {
-    indices
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|tri| {
-            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from_array(positions[tri[k] as usize]));
-            a.dot(b.cross(c))
-        })
-        .sum()
 }
 
 #[cfg(test)]
@@ -445,58 +412,53 @@ mod tests {
 
     /// Invariant: a bound ribbon builds its topology once and retains all buffers while its shape
     /// deforms. Shadow extraction relies on unchanged connectivity and exact fresh-build positions.
-    /// ASSUMED synthetic rings exercise both windings and changing mitres, independently of assets.
+    /// An ASSUMED synthetic ring exercises changing mitres, independently of assets.
     #[test]
     fn a_deforming_ribbon_builds_indices_once_and_retains_its_buffers() {
-        for reverse in [false, true] {
-            let mut cache = RibbonCache::default();
-            let mut stations = ring(48, 2.0);
-            if reverse {
-                stations.reverse();
-            }
-            let mut mesh = cache.build(&stations, tiger_section());
-            let Some(Indices::U32(indices)) = mesh.indices() else {
+        let mut cache = RibbonCache::default();
+        let stations = ring(48, 2.0);
+        let mut mesh = cache.build(&stations, tiger_section());
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("indexed ribbon")
+        };
+        let index_ptr = indices.as_ptr();
+        let indices = indices.clone();
+        let position_ptr = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .as_ptr();
+        let normal = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().clone();
+        let uv = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap().clone();
+        let joint_ptr = cache.stations.as_ptr();
+        for frame in 1..64 {
+            let shape = stations
+                .iter()
+                .map(|p| Vec2::new(p.x, p.y + (p.x * frame as f32 * 0.01).sin() * 0.1))
+                .collect::<Vec<_>>();
+            assert!(cache.needs_update(&shape));
+            cache.write(&mut mesh, &shape, tiger_section());
+            let reference = build_ribbon(&shape, tiger_section());
+            assert_eq!(positions(&mesh), positions(&reference));
+            let Some(Indices::U32(current)) = mesh.indices() else {
                 panic!("indexed ribbon")
             };
-            let index_ptr = indices.as_ptr();
-            let indices = indices.clone();
-            let position_ptr = mesh
-                .attribute(Mesh::ATTRIBUTE_POSITION)
-                .unwrap()
-                .as_float3()
-                .unwrap()
-                .as_ptr();
-            let normal = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().clone();
-            let uv = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap().clone();
-            let joint_ptr = cache.stations.as_ptr();
-            for frame in 1..64 {
-                let shape = stations
-                    .iter()
-                    .map(|p| Vec2::new(p.x, p.y + (p.x * frame as f32 * 0.01).sin() * 0.1))
-                    .collect::<Vec<_>>();
-                assert!(cache.needs_update(&shape));
-                cache.write(&mut mesh, &shape, tiger_section());
-                let reference = ribbon_mesh(&shape, tiger_section());
-                assert_eq!(positions(&mesh), positions(&reference));
-                let Some(Indices::U32(current)) = mesh.indices() else {
-                    panic!("indexed ribbon")
-                };
-                assert_eq!(current, &indices);
-                assert_eq!(current.as_ptr(), index_ptr);
-                assert_eq!(mesh.indices(), reference.indices());
-                assert_eq!(
-                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-                        .unwrap()
-                        .as_float3()
-                        .unwrap()
-                        .as_ptr(),
-                    position_ptr
-                );
-                assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_NORMAL), Some(&normal));
-                assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_UV_0), Some(&uv));
-                assert_eq!(cache.stations.as_ptr(), joint_ptr);
-                assert!(!cache.needs_update(&shape));
-            }
+            assert_eq!(current, &indices);
+            assert_eq!(current.as_ptr(), index_ptr);
+            assert_eq!(mesh.indices(), reference.indices());
+            assert_eq!(
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                    .unwrap()
+                    .as_float3()
+                    .unwrap()
+                    .as_ptr(),
+                position_ptr
+            );
+            assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_NORMAL), Some(&normal));
+            assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_UV_0), Some(&uv));
+            assert_eq!(cache.stations.as_ptr(), joint_ptr);
+            assert!(!cache.needs_update(&shape));
         }
     }
 
@@ -505,7 +467,7 @@ mod tests {
     #[test]
     fn the_ribbon_costs_eight_triangles_per_link() {
         for count in [12, 97, 240] {
-            let mesh = ribbon_mesh(&ring(count, 1.0), tiger_section());
+            let mesh = build_ribbon(&ring(count, 1.0), tiger_section());
             let Some(Indices::U32(indices)) = mesh.indices() else {
                 panic!("the ribbon is indexed");
             };
@@ -516,61 +478,45 @@ mod tests {
         assert_eq!(97 * 8, 776);
     }
 
-    /// The ribbon is flush with the measured shoe: every vertex sits within its envelope, on both a
-    /// CCW and a CW belt (the wrap is free to emit either winding).
+    /// The ribbon is flush with the measured shoe: every vertex sits within its envelope.
     #[test]
     fn the_ribbon_stays_inside_the_shoe_envelope() {
         let section = tiger_section();
-        for reversed in [false, true] {
-            let mut stations = ring(64, 1.5);
-            if reversed {
-                stations.reverse();
-            }
-            let mesh = ribbon_mesh(&stations, section);
-            for p in positions(&mesh) {
-                let dx = (p.x - CENTER_X).abs();
-                assert!(
-                    dx <= WIDTH * 0.5 + 1e-4,
-                    "lateral {dx} escapes the shoe (reversed={reversed})"
-                );
-                // Radial: the belt is a circle about the origin, so the shoe's outer face is at
-                // `1.5 + pin_to_outer` and its inner face at `1.5 - pin_to_inner`.
-                let radius = Vec2::new(p.z, p.y).length();
-                assert!(
-                    radius <= 1.5 + PIN_TO_OUTER + 1e-4,
-                    "radius {radius} escapes the outer face (reversed={reversed})"
-                );
-                assert!(
-                    radius >= 1.5 - PIN_TO_INNER - 1e-4,
-                    "radius {radius} escapes the inner face (reversed={reversed})"
-                );
-            }
+        let mesh = build_ribbon(&ring(64, 1.5), section);
+        for p in positions(&mesh) {
+            let dx = (p.x - CENTER_X).abs();
+            assert!(dx <= WIDTH * 0.5 + 1e-4, "lateral {dx} escapes the shoe");
+            // Radial: the belt is a circle about the origin, so the shoe's outer face is at
+            // `1.5 + pin_to_outer` and its inner face at `1.5 - pin_to_inner`.
+            let radius = Vec2::new(p.z, p.y).length();
+            assert!(
+                radius <= 1.5 + PIN_TO_OUTER + 1e-4,
+                "radius {radius} escapes the outer face"
+            );
+            assert!(
+                radius >= 1.5 - PIN_TO_INNER - 1e-4,
+                "radius {radius} escapes the inner face"
+            );
         }
     }
 
-    /// The tube is wound OUTWARD whichever way the belt runs. A back-wound proxy is culled by the
-    /// shadow pass and casts nothing — the silent failure the volume check exists to prevent, so it
-    /// is checked on both windings.
+    /// The tube's triangles face outward. A back-wound proxy is culled by the shadow pass and casts
+    /// nothing, silently. Six times the signed volume of the closed triangle soup (the
+    /// divergence-theorem sum) is positive exactly when they do.
     #[test]
-    fn the_tube_is_wound_outward_on_either_belt_winding() {
-        for reversed in [false, true] {
-            let mut stations = ring(48, 2.0);
-            if reversed {
-                stations.reverse();
-            }
-            let mesh = ribbon_mesh(&stations, tiger_section());
-            let Some(Indices::U32(indices)) = mesh.indices() else {
-                panic!("the ribbon is indexed");
-            };
-            let volume = signed_volume(
-                &positions(&mesh)
-                    .iter()
-                    .map(Vec3::to_array)
-                    .collect::<Vec<_>>(),
-                indices,
-            );
-            assert!(volume > 0.0, "inside-out tube (reversed={reversed})");
-        }
+    fn the_tube_is_wound_outward() {
+        let mesh = build_ribbon(&ring(48, 2.0), tiger_section());
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("the ribbon is indexed");
+        };
+        let positions = positions(&mesh);
+        let volume: f32 = (indices.as_chunks::<3>().0.iter())
+            .map(|tri| {
+                let [a, b, c] = tri.map(|vertex| positions[vertex as usize]);
+                a.dot(b.cross(c))
+            })
+            .sum();
+        assert!(volume > 0.0, "inside-out tube");
     }
 
     /// The alpha modes whose SHADOW item bevy tags with `MeshPipelineKey::MAY_DISCARD` — copied by
@@ -655,7 +601,7 @@ mod tests {
         );
         assert_eq!(
             positions(meshes.get(&mesh).unwrap()),
-            positions(&ribbon_mesh(&stations, tiger_section())),
+            positions(&build_ribbon(&stations, tiger_section())),
             "the ribbon follows the latest joints"
         );
     }

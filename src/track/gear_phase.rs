@@ -15,9 +15,9 @@ use bevy::prelude::*;
 /// the `f32` cast so a long session's accumulated travel never erodes the angle's precision.
 ///
 /// The sign is the one place the rotation convention lives, and it is forced: positive phase scrolls
-/// the belly toward `+z` (the loop is ordered sprocket → belly → idler), so a wheel's contact point
-/// must travel `+z`, and a positive rotation about `+x` moves the bottom of a wheel toward `−z`.
-/// Hence negative. The load gate certifies the finite positive radius.
+/// the belly toward `+z` whichever end drives, so a wheel's contact point must travel `+z`, and a
+/// positive rotation about `+x` moves the bottom of a wheel toward `−z`. Hence negative. The load
+/// gate certifies the finite positive radius.
 pub(crate) fn spin_angle(travel: f64, radius: f32) -> f32 {
     assert!(
         radius.is_finite() && radius > 0.0,
@@ -33,8 +33,8 @@ pub(crate) fn spin_angle(travel: f64, radius: f32) -> f32 {
 /// Two terms and no fitting: `origin` (the angle zero phase puts pin 0 at) `+ ½ tooth` (the rule
 /// itself) `+` one tooth per pitch of travel (the proven rate lock), wrapped per full REVOLUTION of
 /// the sprocket (`teeth × pitch` metres of belt) in `f64`. Increasing, because positive travel
-/// scrolls the belt forward around the sprocket's front, i.e. counter-clockwise in the `(z, y)`
-/// side plane the angle is measured in.
+/// carries the belt counter-clockwise around the loop, and so around every wheel inside it, in the
+/// `(z, y)` side plane the angle is measured in.
 pub(crate) fn tooth_tip_angle(travel: f64, pitch: f32, teeth: u32, origin: f32) -> f32 {
     let tooth = std::f32::consts::TAU / teeth as f32;
     let per_revolution = f64::from(pitch) * f64::from(teeth);
@@ -286,7 +286,9 @@ mod tests {
         );
     }
 
-    /// at exactly half a tooth.
+    /// The teeth turn with the belt: at every phase, negative ones and long sessions included, the
+    /// posed mesh holds a pin at exactly half a tooth from its tips. The drawn sprocket relies on
+    /// it; a spin of the wrong sign or rate drives a tooth through a link.
     #[test]
     fn a_pin_lands_in_a_gullet_at_every_phase() {
         let tooth = std::f32::consts::TAU / TEETH as f32;

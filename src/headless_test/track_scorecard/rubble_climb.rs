@@ -183,7 +183,7 @@ fn read(
     let inverse = hull.rotation.inverse();
     let wheels: Vec<Vec3> = Side::ALL
         .iter()
-        .flat_map(|&side| geom.road_wheels.get(side).iter().copied())
+        .flat_map(|&side| geom.stations.get(side).iter().map(|station| station.centre))
         .collect();
     // The nearest road-wheel station on a world point's side of the hull.
     let station = |point: Vec3| {
@@ -824,7 +824,7 @@ fn flips(after: &[Tick], weight: f32, wheels_per_side: usize) -> Value {
 
 fn run(case: &Case) {
     let (mut bed, site) = settle(case);
-    let wheels_per_side = bed.geom().road_wheels.get(Side::Left).len();
+    let wheels_per_side = bed.geom().stations.get(Side::Left).len();
     let max_droop = bed
         .app
         .world()

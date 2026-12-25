@@ -171,9 +171,8 @@ fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
     // DERIVED fixture dimensions: the piece fits wholly in the band below the rigid stop.
     let size = clearance * 0.5;
     let top = clearance * 0.1;
-    let z = (geom.rest.get(Side::Right)[0].0.x - geom.rest.get(Side::Right).last().unwrap().0.x)
-        .abs()
-        * 0.25;
+    let rest = geom.rest.get(Side::Right);
+    let z = (rest.rear().0.x - rest.front().0.x) * 0.25;
     let terrain_shape = Collider::cuboid(20.0, 1.0, 20.0); // FIXTURE ground extent.
     let terrain_at = Vec3::Y * (top - 0.5);
     for side in Side::ALL {
