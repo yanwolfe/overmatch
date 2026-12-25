@@ -13,6 +13,15 @@ pub(crate) struct ClutchBrake {
     clutch_free_at: f32,
 }
 
+/// The lever travel, positive on the right, that yaws the hull as `steer` asks. The slowed belt
+/// leads the hull round to its own side driving forward and to the other in reverse, so an engaged
+/// reverse gear takes the opposite lever. A feel choice: the key orders the yaw, alike in every
+/// tank; the owner judges it by driving.
+pub(super) fn lever(steer: f32, reverse: bool) -> f32 {
+    let travel = steer.clamp(-1.0, 1.0);
+    if reverse { -travel } else { travel }
+}
+
 impl ClutchBrake {
     pub(super) fn admit(clutch_capacity_n: f32, clutch_free_at: f32) -> Result<Self, BevyError> {
         if !(clutch_capacity_n.is_finite() && clutch_capacity_n > 0.0) {

@@ -235,7 +235,7 @@ mod tests {
                         detent: prior,
                         neutral_hold: false,
                     };
-                    state.follow(steer);
+                    state.follow(steer, false);
                     let SteerState::Geared { detent, .. } = state else {
                         panic!("a pedal keeps its mechanism")
                     };
@@ -273,10 +273,10 @@ mod tests {
             let tp = drivetrain
                 .admit()
                 .expect("a fixture drivetrain is admitted");
-            let mut state = tp.steering.untouched();
-            tp.steering.latch_mean(&mut state);
+            let mut st = fresh(&tp);
+            tp.steering.latch_mean(&mut st.steer);
             assert_eq!(
-                tp.steer_order(1.0, &state).mean_stop_n(),
+                tp.steer_order(1.0, &st).mean_stop_n(),
                 fitted.then_some(2.0 * tp.brake_capacity_n)
             );
         }

@@ -552,7 +552,7 @@ pub(super) fn choose(
     // the rolling delivered where it was read, so it floors the share that is not rolling.
     let straight = |[net, rolling, _]: [f32; 3]| at_least(dir * net) + rolling;
     let ratio = |gear: u8| ladder[usize::from(gear - 1)];
-    let order = tp.steer_order(inp.steer, &st.steer);
+    let order = tp.steer_order(inp.steer, st);
     // The most any gear puts on the ground, whatever it pulls.
     let taken = sensed
         .grip

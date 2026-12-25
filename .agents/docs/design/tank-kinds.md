@@ -107,7 +107,8 @@ grip 0.6, 3.85 m contact, outer belt on 295 kW, full lever held; not the game's 
 So a lever tank states its brake's own capacity, and that one number is most of how it handles. It
 needs a source, or an owner's taste. A held key reaches full lever in 0.25 s
 (`assets/input/drive.ron`, `rise_per_second` 4), so a strong brake makes a held key at speed a
-handbrake turn. First build: the key moves the lever, nothing cleverer. The owner judges by driving.
+handbrake turn. First build: the key moves the lever that yaws the hull its way, nothing
+cleverer. The owner judges by driving.
 
 ## 3. The wire
 

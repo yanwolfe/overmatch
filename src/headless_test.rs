@@ -742,7 +742,7 @@ fn neutral_pivot_gate(app: &mut App, tank: Entity) {
     // Full steer from rest, where the tank turns on the spot.
     let full = trans.steer_order(
         1.0,
-        &crate::track::transmission::TransmissionState::from_spec(trans).steer,
+        &crate::track::transmission::TransmissionState::from_spec(trans),
     );
     let crank_ratio = full.tie_ratio();
     let mut ceiling_sum = 0.0;

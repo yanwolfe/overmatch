@@ -6,8 +6,8 @@
 //!
 //! A further mechanism is its own file beside [`geared`] and [`clutch_brake`], a variant of these
 //! three enums with its arms here, and its data. The narrative is `transmission-design.md`,
-//! "Steering mechanisms". Steer is travel in [-1, 1], positive to the right; pairs are left then
-//! right.
+//! "Steering mechanisms". Steer is travel in [-1, 1], positive to yaw the hull right whichever way
+//! it drives; pairs are left then right.
 
 use bevy::ecs::error::BevyError;
 
@@ -69,7 +69,7 @@ pub enum SteerState {
         neutral_hold: bool,
     },
     ClutchBrake {
-        /// The pulled lever's travel, signed as steer.
+        /// The travel of the lever really pulled, positive on the right.
         lever: f32,
     },
 }
@@ -296,11 +296,11 @@ impl TransmissionParams {
         }
     }
 
-    /// The order the pedal's travel `steer` gives, with the mechanism in `state`.
-    pub(crate) fn steer_order(&self, steer: f32, state: &SteerState) -> SteerOrder {
+    /// The order the pedal's travel `steer` gives a tank in `st`.
+    pub(crate) fn steer_order(&self, steer: f32, st: &TransmissionState) -> SteerOrder {
         match &self.steering {
-            Steering::Geared(gear) => gear.order(self, steer, state.holds_mean()),
-            Steering::ClutchBrake(levers) => levers.order(steer),
+            Steering::Geared(gear) => gear.order(self, steer, st.steer.holds_mean()),
+            Steering::ClutchBrake(levers) => levers.order(clutch_brake::lever(steer, st.reverse)),
         }
     }
 
@@ -322,11 +322,11 @@ impl TransmissionParams {
 }
 
 impl SteerState {
-    /// Move the mechanism to the pedal's travel `steer`.
-    pub(super) fn follow(&mut self, steer: f32) {
+    /// Move the mechanism to the pedal's travel `steer`, on the `reverse` ladder or the forward.
+    pub(super) fn follow(&mut self, steer: f32, reverse: bool) {
         match self {
             Self::Geared { detent, .. } => *detent = geared::detent(steer),
-            Self::ClutchBrake { lever } => *lever = steer.clamp(-1.0, 1.0),
+            Self::ClutchBrake { lever } => *lever = clutch_brake::lever(steer, reverse),
         }
     }
 

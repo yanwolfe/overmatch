@@ -962,7 +962,9 @@ their impulses.
 **A clutch and a brake a side** (`ClutchBrake`). One lever works both on its side. With `d` the shared
 dead band and `c = clutch_free_at`, the clutch lets go evenly over travel `[d, c]` and the brake comes
 on evenly over `[c, 1]`; the other side stays whole. A part-open clutch passes that share of
-`clutch_capacity`, a belt force. Nothing ties the belts to the crank, so:
+`clutch_capacity`, a belt force. The key orders which way the hull yaws, alike in every tank, so in an
+engaged reverse gear the Driver pulls the opposite lever: a feel choice the owner judges by driving.
+The state and the display hold the lever really pulled. Nothing ties the belts to the crank, so:
 
 - the tank turns only as far as the pulled belt is slowed, by the ground against a slipping clutch and
   then by its brake: the brake's own capacity is most of how it handles;
@@ -975,8 +977,9 @@ on evenly over `[c, 1]`; the other side stays whole. A part-open clutch passes t
 Straight, two closed side clutches still tie the belts through the shaft between them, main clutch
 open or not: each passes up to its rating from the faster belt to the slower.
 
-Rejected: opening the clutch and braking whole at one threshold, because a lever is then a switch; and
-a list of couplings in the sheet, because most lists describe no tank and each had to be refused.
+Rejected: opening the clutch and braking whole at one threshold, because a lever is then a switch; a key
+bound to its own side's lever, because reversing would then yaw this tank against the geared one; and a
+list of couplings in the sheet, because most lists describe no tank and each had to be refused.
 
 ### Service brake pedal
 

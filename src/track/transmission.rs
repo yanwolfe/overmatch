@@ -1152,7 +1152,7 @@ pub(super) fn candidate_pull(
         hold_back: false,
         ceiling: false,
         shifting: false,
-        order: tp.steer_order(0.0, &state.steer),
+        order: tp.steer_order(0.0, &state),
         clutch_open: false,
         ratio,
     };
@@ -1730,7 +1730,7 @@ fn driver(
     // has centred, which evens the belts, does not flicker back. Without that difference a tight
     // turn never gets here: its inner belt rests against the stop while the crank drives the outer.
     let landing = input.speeds[0].abs().max(input.speeds[1].abs())
-        - tp.steer_order(input.steer, &st.steer).tied_difference()
+        - tp.steer_order(input.steer, st).tied_difference()
         < tp.engine.idle_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.ratio(st.reverse, 1);
     // A braked tank steers until then; both belts must land at rest for park and a reversal.
     if (landing && (brake || requests_other_ladder(command, st.reverse)))
@@ -1739,7 +1739,7 @@ fn driver(
         input.steer = 0.0;
     }
     // Without a pedal, only a turn that asks the engine for speed moves the tank.
-    let steer_only = !brake && !requested && tp.steer_order(input.steer, &st.steer).crank.is_some();
+    let steer_only = !brake && !requested && tp.steer_order(input.steer, st).crank.is_some();
     let dir = if st.reverse { -1.0 } else { 1.0 };
     // Keep a retiring mean hold only while it has static support to preserve. The straight
     // steering tie arrests differential motion before exact-rest transfer to both side discs.
@@ -1797,7 +1797,7 @@ fn driver(
     } else {
         (input.throttle * dir).clamp(0.0, 1.0)
     };
-    st.steer.follow(input.steer);
+    st.steer.follow(input.steer, st.reverse);
     if work && let Some(sensed) = input.sensed {
         super::driver::choose(
             st,
@@ -1823,7 +1823,7 @@ fn driver(
         hold_back: asked > 0.0 || (requested && !shifting),
         ceiling: staffed,
         shifting,
-        order: tp.steer_order(input.steer, &st.steer),
+        order: tp.steer_order(input.steer, st),
         clutch_open,
         ratio: tp.ratio(st.reverse, st.gear),
     }

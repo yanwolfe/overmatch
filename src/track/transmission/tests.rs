@@ -2906,7 +2906,7 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                         }
                                         // A turn that asks the engine for nothing is a release too.
                                         let release = command == 0.0
-                                            && tp.steer_order(steer, &steering).crank.is_none();
+                                            && tp.steer_order(steer, &fresh(&tp)).crank.is_none();
                                         let allowed = 1 + usize::from(opposed_turn || release);
                                         let mut st = TransmissionState {
                                             reverse,
@@ -3207,8 +3207,7 @@ fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
 #[test]
 fn more_lever_turns_a_driven_tank_more() {
     let (fp, tp) = side_clutch_drivetrain();
-    let DrivePath::Sided { capacity_n, .. } = tp.steer_order(0.0, &tp.steering.untouched()).path
-    else {
+    let DrivePath::Sided { capacity_n, .. } = tp.steer_order(0.0, &fresh(&tp)).path else {
         panic!("the fixture steers by side clutches")
     };
     let omega = tp.peak_torque_rpm * RPM_TO_RAD;
@@ -3256,6 +3255,44 @@ fn more_lever_turns_a_driven_tank_more() {
                  brake's, {bound} N: {:?}",
                 report.forces
             );
+        }
+    }
+}
+
+/// Positive steer yaws the hull right, its left belt outrunning its right, whichever way the tank
+/// drives and whatever mechanism turns it: one key means one yaw to a player changing tanks. A
+/// lever bound to its key's side yaws the other way in reverse, and a display naming the key
+/// instead of the lever pulled names the belt that is not slowed. Fixture: one tick from a locked
+/// cruise in first gear of either ladder.
+#[test]
+fn steer_yaws_the_hull_its_own_way_in_both_directions() {
+    for (fp, tp) in class_drivetrains() {
+        for reverse in [false, true] {
+            let dir = if reverse { -1.0 } else { 1.0 };
+            let omega = tp.peak_torque_rpm * RPM_TO_RAD;
+            let cruise = dir * omega * tp.sprocket_radius / tp.ratio(reverse, 1);
+            for steer in [-1.0, 1.0] {
+                let mut st = TransmissionState {
+                    reverse,
+                    omega_e: omega,
+                    launch: LaunchState::Locked,
+                    clutch: ClutchState::In,
+                    ..fresh(&tp)
+                };
+                let inp = input(dir, steer, [cruise; 2], [0.0; 2]);
+                let speeds = step(&fp, &tp, &mut st, &inp).next_speeds;
+                assert!(
+                    (speeds[0] + speeds[1]) * dir > 0.0 && (speeds[0] - speeds[1]) * steer > 0.0,
+                    "reverse={reverse} steer={steer}: belts at {speeds:?}"
+                );
+                if let Turn::Lever { side, .. } = tp.turn(&st) {
+                    let [pulled, other] = [side.index(), 1 - side.index()].map(|i| speeds[i].abs());
+                    assert!(
+                        pulled < other,
+                        "the display names the slowed belt's lever, not {side:?}: {speeds:?}"
+                    );
+                }
+            }
         }
     }
 }
