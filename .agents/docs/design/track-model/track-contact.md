@@ -346,11 +346,13 @@ lateral pressure through a cubic profile.
   station: pinned where its rests returned its load, it was locked for the step as ground to the
   sampled support, its load passed to its chain's ends; free, it met the run. MEASURED on hosted
   runners (`.agents/scratch/pin-need-verdict-2026-12-25.md`; the arm without the pin shared the load
-  by station, the next entry, and its successor is not measured yet):
+  by station, the next entry, except where a line names another; the form that landed is not in
+  these figures):
   - *The verdict alternated* under a moving track, 7.6 to 17.3 changes a second in the shuttle drive
     (DERIVED from the counts), and a tank waking on rubble was bumped up to 0.211 m, against 0.022.
   - *A held piece resisted the turn.* The pivot that prompted the question reached 0.92 of its angle
-    on clear ground in two of three starts, and all of it in all three without the pin. On a flat
+    on clear ground in two of three starts, and all of it in all three without the pin, on the free
+    path before its whole load was returned; the scene has not been run since. On a flat
     layer of boxes a held layer turned the hull further than clear ground: 0.929 rad, against 0.834
     without and 0.823 on clear ground.
   - *What it hid* was a fault of the free path, whose rows returned only the load of the stations
@@ -358,9 +360,9 @@ lateral pressure through a cubic profile.
     layer it stood at 0.336 m, at 0.479 with the whole load bounded and at 0.485 pinned.
   - *On heaps the hull rides lower without it*: 0.009 to 0.026 m on average through the heap against
     0.101 to 0.114 pinned, 0.164 to 0.228 through the yard against 0.228 to 0.342, and at the ground
-    against 0.105 to 0.131 at rest after the heap pivot. The bounds held 98 to 100 % of the law's
-    load there and the rows returned 57 to 76 % of it through the heap. The cause is not traced; it
-    may be yielding chunks, shares lost on clear rows (the next entry) or both.
+    against 0.105 to 0.131 at rest after the heap pivot. The cause is not traced. Through the heap
+    the rows returned 57 to 76 % of the law's load; in the hall they returned about all of it and
+    the hull still rode lower, so a load not returned is not the whole of it.
   - *Cost.* Reading, judging, settling and closing the contact took 31 % less in the hall, 41 % in
     the shuttle and 57 % in the heap pivot; the bounds that replace the verdict are outside those
     figures. The whole tick on the box layer took 4.39 to 4.40 ms against 4.09 to 4.14 pinned.

@@ -49,7 +49,8 @@ on the run's layer being the exception. The rest stays superseded with the soft 
 contact and fork patch stay deleted.
 
 The verdict alternated under a moving track, and what pinning was kept for, a hull standing at its
-sprung height on a flat bed of loose pieces, the whole load gives. On heaps the hull rides lower
+sprung height on a flat bed of loose pieces, the whole load gives (measured with each station's part
+fixed before the solve, the form before this one). On heaps the hull rides lower
 without it, for a cause not traced. The measurements, the costs and two open faults of planks, which
 wait for breaking timber (#436), are the design doc's, under *Pinning*.
 
