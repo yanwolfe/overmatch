@@ -114,9 +114,9 @@ cleverer. The owner judges by driving.
 3. Built. The kind: every reader, the wire, the look. One merge, because an earlier cut needs a
    temporary "the only kind", which is the thing being removed. 159 lines in 57 files named a
    single-tank value before it (MEASURED by one designer's grep).
-4. The T-34-85 folder with a crude model and the electric turret drive
-   ([the damage design, section 7c](armor-penetration-and-damage.md#7c-powered-servo-drive-257)) are
-   built: every build reads both folders. The lineup's second line and bots of both kinds are not.
+4. Built, but for bots that drive both. The T-34-85 folder with a crude model, the electric turret
+   drive ([the damage design, section 7c](armor-penetration-and-damage.md#7c-powered-servo-drive-257)),
+   and the lineup that deals both kinds.
 
 ## 6. Weakest points
 

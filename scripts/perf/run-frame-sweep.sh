@@ -116,7 +116,7 @@
 # Per-run graphics settings are injected via OVERMATCH_CONFIG_DIR: each condition gets its own
 # scratch config dir with a generated video.ron (vsync_mode: Off so frames are never
 # refresh-clamped), so the sweep never touches the developer's real settings. Tank count rides
-# the existing OVERMATCH_PROBE_TANKS lever (total tanks; the 2 duel Tigers + N-2 idle probes on
+# the existing OVERMATCH_PROBE_TANKS lever (total tanks; the duel's 2 + N-2 idle probes on
 # the valley floor — see src/tank/scenario.rs).
 
 set -eu

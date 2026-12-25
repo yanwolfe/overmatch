@@ -1653,16 +1653,14 @@ fn a_tank_repaired_at_rest_catches_its_idle_and_its_powered_traverse() {
 /// when a same-tick wake opens a sampled pass, and both paths publish only at PostSubstep.
 /// Witness: an in-flight shift countdown, which every Driver decision
 /// lowers by one tick (`transmission::advance_shift_window`). Fixture: the scenario's two
-/// tanks parked side by side on flat ground, their hulls half Avian's contact tolerance apart so a
-/// touching solver contact joins their islands; an 8-tick shift countdown, so the two ticks read
-/// 6 left from a single step a tick and 5 from a double step; the 8 s rest watchdog.
+/// tanks parked side by side on flat ground, their facing sides half Avian's contact tolerance
+/// apart so a touching solver contact joins their islands; an 8-tick shift countdown, so the two
+/// ticks read 6 left from a single step a tick and 5 from a double step; the 8 s rest watchdog.
 #[test]
 fn a_drivetrain_advances_once_per_tick_whatever_wakes_its_island() {
     use crate::track::sim::TankTransmission;
     use avian3d::dynamics::solver::islands::BodyIslandNode;
-    use avian3d::prelude::{
-        Collider, Position, RigidBodyColliders, Rotation, SimpleCollider, Sleeping,
-    };
+    use avian3d::prelude::Sleeping;
 
     let mut app = booted_driving_grid(driving_plane(0.0));
     start_fixed_clock(&mut app);
@@ -1677,53 +1675,22 @@ fn a_drivetrain_advances_once_per_tick_whatever_wakes_its_island() {
         .query_filtered::<Entity, (With<Tank>, Without<Controlled>)>()
         .single(app.world())
         .expect("the scenario's second tank");
-    let rest_y = rest_height(app.world(), a);
-    drive_load::place(
-        &mut app,
-        a,
-        Vec3::new(100.0, rest_y, 0.0),
-        Quat::IDENTITY,
-        0.0,
-        1,
-    );
-    app.update();
-    // The hull's own bounds: a collider's `ColliderAabb` is grown by the contact tolerance.
+    // How far (m) the tank's collision construction reaches from its root along `side`.
+    let reach = |tank: Entity, side: Vec3| {
+        (kind_of(app.world(), tank).body())
+            .collision_points(Quat::IDENTITY)
+            .map(|point| point.dot(side))
+            .fold(f32::NEG_INFINITY, f32::max)
+    };
     let tolerance = app
         .world()
         .resource::<avian3d::prelude::NarrowPhaseConfig>()
         .contact_tolerance;
-    let (lo, hi) = app
-        .world()
-        .get::<RigidBodyColliders>(a)
-        .expect("a tank carries its colliders")
-        .iter()
-        .map(|collider| {
-            let world = app.world();
-            world
-                .get::<Collider>(collider)
-                .expect("a body's collider membership names live colliders")
-                .aabb(
-                    world
-                        .get::<Position>(collider)
-                        .expect("a collider is posed")
-                        .0,
-                    *world
-                        .get::<Rotation>(collider)
-                        .expect("a collider is posed"),
-                    0.0,
-                )
-        })
-        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), aabb| {
-            (lo.min(aabb.min), hi.max(aabb.max))
-        });
-    drive_load::place(
-        &mut app,
-        b,
-        Vec3::new(100.0 + (hi.x - lo.x) + tolerance / 2.0, rest_y, 0.0),
-        Quat::IDENTITY,
-        0.0,
-        1,
-    );
+    let apart = reach(a, Vec3::X) + reach(b, Vec3::NEG_X) + tolerance / 2.0;
+    for (tank, x) in [(a, 100.0), (b, 100.0 + apart)] {
+        let at = Vec3::new(x, rest_height(app.world(), tank), 0.0);
+        drive_load::place(&mut app, tank, at, Quat::IDENTITY, 0.0, 1);
+    }
     let resting = |app: &App, tank: Entity| app.world().get::<Sleeping>(tank).is_some();
     let mut ticks = 0;
     let budget = rest_tick_budget(&app, a) + rest_tick_budget(&app, b);
@@ -2331,9 +2298,19 @@ fn capture_scripted_determinism_tick(
         With<Tank>,
     >,
     projectiles: Query<&crate::ballistics::ShellPath>,
+    touches: Res<avian3d::prelude::ContactGraph>,
     mut run: ResMut<ScriptedDeterminismRun>,
 ) {
     let tick = run.digests.len();
+    let is_tank = |body: Option<Entity>| body.is_some_and(|body| roots.contains(body));
+    assert!(
+        tick > SCRIPT_CHECKPOINTS[2]
+            || !touches
+                .iter_active_touching()
+                .any(|pair| is_tank(pair.body1) && is_tank(pair.body2)),
+        "the duel's tanks met at tick {tick}: until the steered checkpoint the pose and the slip \
+         must be the driven tank's own",
+    );
     let mut digests = Vec::with_capacity(roots.iter().len());
     let mut controlled = None;
     for (
@@ -2390,8 +2367,8 @@ fn capture_scripted_determinism_tick(
 
     // Slip is witnessed by the contact law's own measure: a gripping patch carries its whole
     // budget μ·N_elastic only while it slides. Resolution: a 1e-4 share of that budget absorbs the
-    // capped grip vector's roundoff. The witness closes at the steered checkpoint, before the hull
-    // meets the other tank, whose push would slide the belts without any steer.
+    // capped grip vector's roundoff. The witness closes at the steered checkpoint: past it the hull
+    // may meet the other tank, whose push would slide the belts without any steer.
     let loaded_contact_is_slipping = contacts.0.iter().flatten().any(|c| {
         let budget = c.mu * c.load_elastic;
         budget > 0.0 && c.f_long.hypot(c.f_lat) >= budget * (1.0 - 1e-4)
@@ -2402,9 +2379,6 @@ fn capture_scripted_determinism_tick(
     run.saw_shot |= sim.weapons.iter().any(|weapon| weapon.rounds_fired > 0);
     run.saw_projectile_spawn |= !projectiles.is_empty();
     run.saw_projectile_march |= projectiles.iter().any(|path| path.points.len() > 1);
-    // The steered pose is taken before the hull reaches the duel's other tank, parked in its
-    // path: MEASURED at the 32 Hz step (31.25 ms), the two bodies first touch at tick 201 and stay
-    // touching to the flat script's end.
     if SCRIPT_CHECKPOINTS.contains(&tick) {
         run.checkpoints.push(ScriptedPose {
             tick,
@@ -2625,7 +2599,8 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
     let mut transmission = fresh_tank_transmission(&app, tank);
     // Fixture: the upper-middle gear, too tall for the entry speed on this grade.
     let ladder = &kind_of(app.world(), tank).drivetrain().trans().gears_fwd;
-    transmission.0.gear = (ladder.len() * 3 / 4).max(1) as u8;
+    let entry_gear = (ladder.len() * 3 / 4).max(1) as u8;
+    transmission.0.gear = entry_gear;
     {
         let mut e = app.world_mut().entity_mut(tank);
         e.get_mut::<avian3d::prelude::Position>().unwrap().0 = approach;
@@ -2659,7 +2634,7 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
                  contacts lie up to {off} m off the face",
             );
         }
-        shifted |= state.gear != 6;
+        shifted |= state.gear != entry_gear;
     }
 
     let mut run = app

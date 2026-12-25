@@ -3,7 +3,7 @@
 (
     // The tanks a Battle deals, by folder name, in the order players join and bots are numbered;
     // past the last the order starts over.
-    lineup: ["tiger_1"],
+    lineup: ["tiger_1", "t_34_85"],
     target_distance_m: 400.0,
     minimum_distance_m: 200.0,
     respawn_wait_s: 10.0,

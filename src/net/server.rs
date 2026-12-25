@@ -2110,20 +2110,20 @@ mod tests {
 
         let radius = app.world().resource::<Lineup>().contact_radius();
         let world = app.world_mut();
-        let cadences: Vec<_> = world.query::<&Bot>().iter(world).map(cadence).collect();
-        let period = cadences[0].0;
-        assert!(cadences.iter().all(|&(ticks, _)| ticks == period));
-        assert_cyclic_spread(
-            period,
-            &cadences.iter().map(|&(_, phase)| phase).collect::<Vec<_>>(),
-        );
-        for tick in 0..period {
-            assert!(
-                cadences.iter().filter(|&&(_, phase)| phase == tick).count()
-                    <= (cadences.len() as u32).div_ceil(period) as usize,
-                "the production spawn path must assign distinct identity slots at tick resolution"
-            );
+        // Four bots split their cycles in quarters: each holds its own quarter of its own kind's
+        // primary cycle, its phase the quarter's start rounded down to a tick.
+        let mut quarters = Vec::new();
+        for (bot, kind) in world.query::<(&Bot, &Kind)>().iter(world) {
+            let primary = (kind.sheet().weapons.values())
+                .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
+                .expect("the tank load gate requires exactly one primary weapon");
+            let own = Bot::circling(bot.home, 0, 4, primary.fire_cycle);
+            let (period, phase) = cadence(bot);
+            assert_eq!(period, cadence(&own).0, "{}: its own reload", kind.id());
+            quarters.push((phase * 4).div_ceil(period));
         }
+        quarters.sort_unstable();
+        assert_eq!(quarters, [0, 1, 2, 3], "one bot to each quarter");
         let bots: Vec<(Vec2, CombatantId)> = world
             .query_filtered::<(&Bot, &CombatantId), With<crate::tank::Tank>>()
             .iter(world)
