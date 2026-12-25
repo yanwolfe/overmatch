@@ -4,6 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+use bevy::asset::UntypedAssetLoadFailedEvent;
+use bevy::prelude::{MessageReader, Res};
+
 /// The checkout arm requires a Git marker before its assets can be used. A player's folder
 /// can imitate Cargo's path shape; that ambiguity must refuse startup, never select another tree.
 #[derive(Debug, PartialEq, Eq)]
@@ -201,11 +204,26 @@ pub(crate) fn asset_root() -> PathBuf {
         .unwrap_or_else(|error| crate::refuse_start(error.to_string()))
 }
 
-/// Client-only dependencies collected in `PreStartup`, before tank admission starts in `Startup`.
-/// Each view plugin contributes its own handles. A headless composition with no view plugins has
-/// no such resource and no presentation dependencies.
+/// What the loading screen waits for, each with its path: the first tank and the warm-up both wait
+/// until all of it has loaded. Each view plugin adds its own in `PreStartup`, and
+/// `world::spawn_environment` the ground's and the constructions' maps, before
+/// `tank::load_tank_assets` reads it. Empty where nothing is drawn.
 #[derive(bevy::prelude::Resource, Default)]
 pub(crate) struct PresentationLoads(pub Vec<(String, bevy::asset::UntypedHandle)>);
+
+/// Stop the game when one of the [`PresentationLoads`] fails (ADR-0011), in a root where nothing
+/// waits for them too (the armour sandbox): bevy draws nothing with an image or a font that failed.
+pub(crate) fn report_failed_load(
+    mut failures: MessageReader<UntypedAssetLoadFailedEvent>,
+    loads: Res<PresentationLoads>,
+) {
+    for UntypedAssetLoadFailedEvent { id, path, error } in failures.read() {
+        assert!(
+            loads.0.iter().all(|(_, load)| load.id() != *id),
+            "required asset {path} failed to load: {error} — restore or re-export the file"
+        );
+    }
+}
 
 /// Whether the required asset `path` has loaded with everything it depends on. A load that failed is
 /// not one still in flight: read as "not yet" it holds its waiter for the rest of the session with

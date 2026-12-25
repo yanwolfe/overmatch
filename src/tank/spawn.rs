@@ -93,17 +93,17 @@ pub(crate) const TANK_SIM_GLB_PATH: &str = crate::assets::tank_file!(".sim.glb")
 /// The spec sheet beside them.
 pub(crate) const TANK_SPEC_PATH: &str = crate::assets::tank_file!(".tank.ron");
 
-/// The windowed compositions' load: the spec sheet and the view artifact's scene.
+/// The windowed compositions' load: the spec sheet, the view artifact's scene and what the
+/// presentation needs, so it runs after `world::spawn_environment` has asked for its maps.
 pub(crate) fn load_tank_assets(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    effects: Option<Res<crate::assets::PresentationLoads>>,
+    effects: Res<crate::assets::PresentationLoads>,
 ) {
     commands.insert_resource(PendingTankAssets {
         spec: asset_server.load(TANK_SPEC_PATH),
         scene: Some(asset_server.load(GltfAssetLabel::Scene(0).from_asset(TANK_GLB_PATH))),
-        // No view plugins means no client effects (headless test composition).
-        effects: effects.map_or_else(Vec::new, |loads| loads.0.clone()),
+        effects: effects.0.clone(),
     });
 }
 

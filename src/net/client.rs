@@ -601,7 +601,10 @@ pub fn run() -> AppExit {
         }
     }
     app.insert_resource(template);
-    app.add_systems(Startup, load_tank_assets);
+    app.add_systems(
+        Startup,
+        load_tank_assets.after(crate::world::spawn_environment),
+    );
     // Connect screens share `NetClientPlugin`'s window gate; headless automation observes
     // `drive_connection` logs instead.
     if !headless {

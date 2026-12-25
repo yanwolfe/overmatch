@@ -351,17 +351,18 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(show_specimen);
 }
 
-/// The ground's specimen for the warm-up, a tile of the map's own, so that the loading screen stays
-/// until the ground's maps have loaded. A fixture world of flat ground has none.
+/// The ground's specimen for the warm-up: a tile of the map's own.
 fn show_specimen(
     add: On<Add<warm_up::Rig>>,
     tiles: Query<(&Mesh3d, &MeshMaterial3d<TerrainMaterial>, &VisualScope)>,
     mut commands: Commands,
 ) {
-    if let Some((mesh, material, &scope)) = tiles.iter().next() {
-        let group = warm_up::group(&mut commands, add.entity, scope);
-        warm_up::show(&mut commands, group, &mesh.0, &material.0);
-    }
+    let (mesh, material, &scope) = tiles
+        .iter()
+        .next()
+        .expect("every root that mounts the warm-up draws the map's ground");
+    let group = warm_up::group(&mut commands, add.entity, scope);
+    warm_up::show(&mut commands, group, &mesh.0, &material.0);
 }
 
 #[cfg(test)]
