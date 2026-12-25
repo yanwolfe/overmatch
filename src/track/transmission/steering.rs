@@ -271,9 +271,19 @@ impl Steering {
 
     /// Latch the brake on the belts' mean, where the mechanism has one.
     pub(super) fn latch_mean(&self, state: &mut SteerState) {
-        if let (Self::Geared(gear), SteerState::Geared { neutral_hold, .. }) = (self, state) {
-            *neutral_hold = gear.neutral_hold_n.is_some();
+        match (self, state) {
+            (Self::Geared(gear), SteerState::Geared { neutral_hold, .. }) => {
+                *neutral_hold = gear.neutral_hold_n.is_some();
+            }
+            (Self::ClutchBrake(_), SteerState::ClutchBrake { .. }) => {} // It holds no mean.
+            (_, state) => self.mismatched(*state),
         }
+    }
+
+    fn mismatched(&self, state: SteerState) -> ! {
+        panic!(
+            "a tank's steering state is built from its own mechanism, never {state:?} beside {self:?}"
+        )
     }
 }
 
@@ -306,11 +316,7 @@ impl TransmissionParams {
             (Steering::ClutchBrake(levers), SteerState::ClutchBrake { lever }) => {
                 levers.turn(lever)
             }
-            (Steering::Geared(_) | Steering::ClutchBrake(_), state) => panic!(
-                "a tank's steering state is built from its own mechanism, never {state:?} beside \
-                 {:?}",
-                self.steering
-            ),
+            (steering, state) => steering.mismatched(state),
         }
     }
 }
