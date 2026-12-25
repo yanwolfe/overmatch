@@ -14,11 +14,17 @@
 //! naming the file: a stray file there is an authoring slip, never an ignored one. Dotfiles are
 //! skipped (a platform's folder metadata is not data).
 //!
+//! Writes `$OUT_DIR/tank_sheets.rs` in the same form: every tank folder's sheet
+//! (`assets/<id>/<id>.tank.ron`) under its id. A folder no tank can be read from fails the build
+//! (`src/kind/folders.rs`).
+//!
 //! Sets `OVERMATCH_FEATURES`, the build's enabled cargo features by name, sorted and
 //! comma-separated, for the startup build line (`net::compatibility`).
 
 #[path = "src/ballistics/authored.rs"]
 mod authored;
+#[path = "src/kind/folders.rs"]
+mod folders;
 #[path = "src/presentation_authored.rs"]
 mod presentation_authored;
 #[path = "src/provenance.rs"]
@@ -44,23 +50,43 @@ fn main() {
     features.sort();
     println!("cargo:rustc-env=OVERMATCH_FEATURES={}", features.join(","));
     write_authored_data(&manifest, &out);
-    let mut text = String::from("// Written by build.rs from assets/rounds/ and assets/guns/.\n");
+    let mut armaments = String::new();
     for (constant, directory, suffix) in INDEXES {
         let directory = manifest.join(directory);
         println!("cargo:rerun-if-changed={}", directory.display());
-        writeln!(text, "pub(crate) const {constant}: &[(&str, &str)] = &[").unwrap();
-        for (stem, path) in entries(&directory, suffix) {
-            println!("cargo:rerun-if-changed={}", path.display());
-            let path = path
-                .to_str()
-                .unwrap_or_else(|| panic!("{} is not UTF-8", path.display()));
-            writeln!(text, "    ({stem:?}, include_str!({path:?})),").unwrap();
-        }
-        writeln!(text, "];").unwrap();
+        armaments += &index(constant, entries(&directory, suffix));
     }
-    let target = out.join("armaments_index.rs");
-    std::fs::write(&target, text)
-        .unwrap_or_else(|err| panic!("writing {}: {err}", target.display()));
+    write(&out.join("armaments_index.rs"), armaments);
+    // Each sheet is watched, and no folder: cargo watches a directory to its leaves, so a texture
+    // edit would recompile the crate. The game refuses a folder this build did not see.
+    let assets = manifest.join("assets");
+    let sheets = folders::tank_ids(&assets)
+        .unwrap_or_else(|fault| panic!("{fault}"))
+        .into_iter()
+        .map(|id| {
+            let sheet = assets.join(&id).join(format!("{id}{}", folders::SHEET));
+            (id, sheet)
+        })
+        .collect();
+    write(&out.join("tank_sheets.rs"), index("TANK_SHEETS", sheets));
+}
+
+/// `files` as the embedded index `constant`, each `(key, file text)`, rebuilt when one changes.
+fn index(constant: &str, files: Vec<(String, PathBuf)>) -> String {
+    let mut text = format!("pub(crate) const {constant}: &[(&str, &str)] = &[\n");
+    for (key, path) in files {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let path = path
+            .to_str()
+            .unwrap_or_else(|| panic!("{} is not UTF-8", path.display()));
+        writeln!(text, "    ({key:?}, include_str!({path:?})),").unwrap();
+    }
+    text + "];\n"
+}
+
+fn write(target: &Path, text: String) {
+    std::fs::write(target, text)
+        .unwrap_or_else(|error| panic!("writing {}: {error}", target.display()));
 }
 
 /// Required authored scalars keep constant interfaces without handwritten copies of their values.
@@ -94,9 +120,7 @@ fn write_authored_data(manifest: &Path, out: &Path) {
                 .unwrap_or_else(|error| panic!("{error}")),
         ),
     ] {
-        let target = out.join(name);
-        std::fs::write(&target, text)
-            .unwrap_or_else(|error| panic!("writing {}: {error}", target.display()));
+        write(&out.join(name), text);
     }
 }
 

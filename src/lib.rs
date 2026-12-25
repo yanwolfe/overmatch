@@ -114,6 +114,9 @@ mod hud;
 mod hull_marks;
 /// A data file's table keyed by name, refusing a duplicated key at parse.
 mod keyed_map;
+/// A kind of tank: everything one tank folder says, finished before play. Every tank carries its
+/// own (`.agents/docs/design/tank-kinds.md`).
+mod kind;
 /// Capture-plan LOD inspection: certified fine/coarse shoe pairs at each reachable switch range.
 mod lod_showcase;
 /// Select/parse `assets/maps/<id>/level.json` once: terrain, placements and export coordinates.
@@ -690,7 +693,7 @@ impl Plugin for SimPlugin {
             // The trio's certificate, and the fingerprint of the ONE artifact both ends walk
             // (`<id>.sim.glb`). Mounted before `bake`, which opens that artifact.
             geometry_lod::sim_plugin,
-            bake::plugin,
+            (bake::plugin, kind::plugin),
             tank::sim_plugin,
             // Put commands on every tank and consume latched edges each tick.
             command::core_plugin,

@@ -1256,7 +1256,7 @@ pub struct LinkAngleSpec {
     pub outward_deg: f32,
 }
 
-#[derive(Asset, TypePath, Deserialize)]
+#[derive(Asset, TypePath, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TankSpec {
     /// The name a player reads for this vehicle: the kill feed's, the pen cam's.

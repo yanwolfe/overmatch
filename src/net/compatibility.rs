@@ -56,8 +56,8 @@ impl Compatibility {
     ///   spawn heights or hull collisions reach play.
     /// * `materials`: embedded `materials.ron` sets every hard body's resistance and is invisible to
     ///   the map digest and the wire manifest.
-    /// * `tank`: the construction digest covers the embedded tank sheet and the adjacent sim
-    ///   artifact, which decide the weapon, stowage and health-volume indices.
+    /// * `tank`: every kind's id, embedded sheet and adjacent sim artifact, which number the kinds
+    ///   and decide each one's weapon, stowage and health-volume indices.
     /// * `armaments`: the game's damage model binds fuze modes and round facts from the embedded
     ///   round-type, round and gun registries, so a handshake-matched receiver can refuse an
     ///   unresolvable index as malformed input rather than wait for data skew to resolve.
@@ -86,7 +86,7 @@ impl Compatibility {
                 content: [
                     ("map", crate::map::content_digest(&root)),
                     ("materials", bytes_digest(crate::substances::MATERIALS_RON)),
-                    ("tank", crate::bake::construction_digest(&root)),
+                    ("tank", crate::kind::content_digest(&root)),
                     (
                         "armaments",
                         armaments_digest(
@@ -536,7 +536,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("the record states `{key}`"))
         };
         assert_eq!(stated("map"), crate::map::content_digest(&root));
-        assert_eq!(stated("tank"), crate::bake::construction_digest(&root));
+        assert_eq!(stated("tank"), crate::kind::content_digest(&root));
         assert_eq!(stated("ground"), fnv1a_64(FNV_OFFSET_BASIS, &ground));
         assert_eq!(
             stated("materials"),

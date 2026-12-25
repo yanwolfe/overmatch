@@ -358,7 +358,7 @@ impl NodeGeometry {
 
 /// Spawn data assembled before network receive: an embedded spec and synchronous GLB extraction
 /// remove asset-server timing from spawn. Runtime extraction remains the transitional seam in
-/// `ARCHITECTURE.md`; [`construction_digest`] supplies the handshake's construction fingerprint.
+/// `ARCHITECTURE.md`; `kind::content_digest` supplies the handshake's construction fingerprint.
 #[derive(Resource, Clone)]
 pub(crate) struct TankBlueprint {
     /// The tank file, relative to the asset root: the name a record gives the vehicle.
@@ -425,23 +425,6 @@ pub(crate) fn selected_spec() -> &'static TankSpec {
             .expect("the selected tank's embedded sheet parses")
     });
     &SPEC
-}
-
-/// The selected tank's CONSTRUCTION digest: the embedded sheet and the sim artifact the bake reads
-/// (`tank::TANK_SIM_GLB_PATH` under `root`), each length-prefixed. Every peer builds each tank's
-/// construction and registry keys from these two sources. Armament and substance registries supply
-/// the keyed facts. `net::protocol::protocol_id` folds all these inputs into the handshake: peers
-/// over different game data refuse at connect instead of resolving facts against another model. A sim
-/// artifact that cannot be read panics naming its path, as the bake would at startup.
-pub(crate) fn construction_digest(root: &Path) -> u64 {
-    use crate::fingerprint::{FNV_OFFSET_BASIS, fnv1a_64};
-    let path = root.join(crate::tank::TANK_SIM_GLB_PATH);
-    let sim = std::fs::read(&path)
-        .unwrap_or_else(|err| panic!("bake: {} cannot be read: {err}", path.display()));
-    [TANK_SPEC_RON.as_bytes(), sim.as_slice()].iter().fold(
-        fnv1a_64(FNV_OFFSET_BASIS, b"overmatch-tank-construction-v1"),
-        |hash, bytes| fnv1a_64(fnv1a_64(hash, &(bytes.len() as u64).to_le_bytes()), bytes),
-    )
 }
 
 /// Which primitives' mesh buffers the sim consumes, and why (§12):
@@ -960,6 +943,15 @@ pub(crate) fn certify_asset(
              position and field",
         )]
     })?;
+    certify_sheet(glb, spec, registry)
+}
+
+/// [`certify_asset`] for a sheet already parsed.
+pub(crate) fn certify_sheet(
+    glb: &Path,
+    spec: TankSpec,
+    registry: &SubstanceRegistry,
+) -> Result<CertifiedAsset, Vec<Finding>> {
     let transmission = admit_sheet(&spec, glb)?;
     let geometry = capture_tank_geometry(glb, &spec, registry)?;
     Ok(CertifiedAsset {
