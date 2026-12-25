@@ -2,9 +2,9 @@
 
 ### Issue tracker
 
-Issues live on GitHub (`vikng-dev/overmatch`, public): epics are parent issues labelled `epic`, tasks are their native sub-issues, dependencies are native "blocked by" edges. See `.agents/docs/issue-tracker.md`. The skills themselves are vendored under `.claude/skills/`.
+Issues live on GitHub (`yanwolfe/overmatch`, public): epics are parent issues labelled `epic`, tasks are their native sub-issues, dependencies are native "blocked by" edges. See `.agents/docs/issue-tracker.md`. The skills themselves are vendored under `.claude/skills/`.
 
-Find an issue from a description with GitHub's hybrid search (meaning plus keywords), which `gh issue list --search` lacks: `gh api -X GET search/issues -f q='repo:vikng-dev/overmatch is:issue <description>' -f search_type=hybrid --jq '.items[] | "#\(.number) \(.title)"'`.
+Find an issue from a description with GitHub's hybrid search (meaning plus keywords), which `gh issue list --search` lacks: `gh api -X GET search/issues -f q='repo:yanwolfe/overmatch is:issue <description>' -f search_type=hybrid --jq '.items[] | "#\(.number) \(.title)"'`.
 
 ### Triage labels
 

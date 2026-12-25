@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues, epics and specs for this repo live as GitHub issues on `vikng-dev/overmatch` (public). Use the `gh` CLI for every operation. The repo is public: no credentials, no agent ids, and the damage-model vocabulary of `AGENTS.md` in every issue and comment.
+Issues, epics and specs for this repo live as GitHub issues on `yanwolfe/overmatch` (public). Use the `gh` CLI for every operation. The repo is public: no credentials, no agent ids, and the damage-model vocabulary of `AGENTS.md` in every issue and comment.
 
 ## Shape
 
@@ -14,14 +14,14 @@ Issues, epics and specs for this repo live as GitHub issues on `vikng-dev/overma
 - **Create an issue**: `gh issue create --title "..." --body-file <file>` (write the body to a scratch file first; no heredocs in `run_in_background` shells).
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
 - **List issues**: `gh issue list --state open --json number,title,labels` with `--label` filters.
-- **Sub-issue**: `gh issue create --parent <epic> ...`, or `gh issue edit <epic> --add-sub-issue <child>` (`gh` 2.94+). Older `gh`: `gh api --method POST repos/vikng-dev/overmatch/issues/<epic>/sub_issues -F sub_issue_id=<child-db-id>` (database id: `gh api repos/vikng-dev/overmatch/issues/<n> --jq .id`).
-- **Blocking**: `gh issue create --blocked-by <n>,<n>` or `gh issue edit <child> --add-blocked-by <blocker>` (`gh` 2.94+). Older `gh`: `gh api --method POST repos/vikng-dev/overmatch/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`.
-- **Count open blockers**: `gh api repos/vikng-dev/overmatch/issues/<n> --jq .issue_dependencies_summary.blocked_by` (0 means startable).
+- **Sub-issue**: `gh issue create --parent <epic> ...`, or `gh issue edit <epic> --add-sub-issue <child>` (`gh` 2.94+). Older `gh`: `gh api --method POST repos/yanwolfe/overmatch/issues/<epic>/sub_issues -F sub_issue_id=<child-db-id>` (database id: `gh api repos/yanwolfe/overmatch/issues/<n> --jq .id`).
+- **Blocking**: `gh issue create --blocked-by <n>,<n>` or `gh issue edit <child> --add-blocked-by <blocker>` (`gh` 2.94+). Older `gh`: `gh api --method POST repos/yanwolfe/overmatch/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`.
+- **Count open blockers**: `gh api repos/yanwolfe/overmatch/issues/<n> --jq .issue_dependencies_summary.blocked_by` (0 means startable).
 - **Comment**: `gh issue comment <number> --body-file <file>`.
 - **Labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`.
 - **Close**: comment the resolution, then `gh issue close <number>`.
 
-File issues only into `vikng-dev/overmatch`. Never file, open or comment in an external repository (`AGENTS.md`, hard rules).
+File issues only into `yanwolfe/overmatch`. Never file, open or comment in an external repository (`AGENTS.md`, hard rules).
 
 ## Pull requests as a triage surface
 
