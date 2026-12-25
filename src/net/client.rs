@@ -37,6 +37,7 @@ use crate::tank::{
     WeaponIndex, load_tank_assets,
 };
 use crate::ui_font::UiFonts;
+use crate::warm_up::WarmUp;
 use crate::{CombatantId, NetClientPlugin, ShotId, SimPlugin};
 
 mod policy;
@@ -568,7 +569,7 @@ pub fn run() -> AppExit {
     }
     super::view_clock::install(&mut app);
     super::frontier::install(&mut app);
-    // The connection state machine: gate the FIRST connect on the tank assets, then auto-retry a
+    // The connection state machine: gate the FIRST connect on this client's start, then auto-retry a
     // failed/dropped connection on a short backoff. See [`drive_connection`] for the full states.
     install_connection_lifecycle(&mut app);
     let client_id = template.client_id;
@@ -772,7 +773,8 @@ fn observe_connection(
 /// Frame-rate first-connect/retry driver over the single link's markers.
 ///
 /// * `Connected`: [`observe_connection`] has reset the ledger; leave the healthy link alone.
-/// * Uninitiated: await tank assets so the replicated root assembles whole from extracted data
+/// * Uninitiated: await the warm-up, whose pipeline builds would stall a live link past its
+///   timeout, and the tank assets, so the replicated root assembles whole from extracted data
 ///   with view pop-in of CLAIMED ~one frame. `SimPlugin` / `world::plugin` supplies real terrain
 ///   on both peers for track probes; no local ground spawn.
 /// * `Connecting`: await netcode's SendingConnectionRequest/ChallengeResponse.
@@ -783,6 +785,7 @@ fn drive_connection(
     real: Res<Time<Real>>,
     assets: Res<PendingTankAssets>,
     asset_server: Res<AssetServer>,
+    warm_up: Option<Res<WarmUp>>,
     client: Query<
         (
             Entity,
@@ -815,12 +818,12 @@ fn drive_connection(
     }
 
     if !retry.initiated {
-        if !assets.loaded(&asset_server) {
+        if !assets.loaded(&asset_server) || !WarmUp::over(warm_up.as_deref()) {
             return;
         }
         retry.initiated = true;
         commands.trigger(Connect { entity });
-        info!("client: tank assets loaded — connecting");
+        info!("client: ready — connecting");
         return;
     }
 
@@ -919,10 +922,11 @@ fn latch_tank_seen(
     }
 }
 
-/// The screen this client is on, from its link (`flow::flow_of`): no link is the Join menu, a link
-/// whose match has not yet shown this client's tank is the loading screen, and one that has is the
-/// match.
+/// The screen this client is on (`flow::flow_of`): the loading screen until the warm-up is over;
+/// then, from its link, no link is the Join menu, a link whose match has not yet shown this client's
+/// tank is the loading screen, and one that has is the match.
 fn derive_flow(
+    warm_up: Option<Res<WarmUp>>,
     links: Query<(), With<NetcodeClient>>,
     retry: Res<ConnectRetry>,
     state: Res<State<AppState>>,
@@ -931,6 +935,7 @@ fn derive_flow(
     crate::flow::write(
         &mut next,
         crate::flow::FlowFacts::Net {
+            warming: !WarmUp::over(warm_up.as_deref()),
             link: !links.is_empty(),
             connected_once: retry.connected_once,
             playing: *state.get() != AppState::Loading,
@@ -1152,6 +1157,7 @@ pub(super) fn connect_screen_plugin(app: &mut App) {
     use crate::flow::{Flow, InMatchSystems};
     crate::overlay::look::get();
     app.add_systems(Startup, spawn_connect_status)
+        .add_systems(OnEnter(Flow::Boot), spawn_joining_screen)
         .add_systems(OnEnter(Flow::Joining), spawn_joining_screen)
         .add_systems(
             Update,

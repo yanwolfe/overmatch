@@ -4,10 +4,6 @@
 //! randomness is view-local. Windowed client compositions mount this module, not the server.
 
 use bevy::prelude::*;
-use bevy::render::view::Msaa;
-
-use crate::damage_cam::pen_cam::warm;
-use crate::view::PlayerView;
 
 pub(crate) mod billboard;
 mod ember;
@@ -18,7 +14,6 @@ mod impact;
 pub(crate) mod look;
 pub(crate) use look::{ConstructionCracks, construction_cracks, construction_dressing, diagram};
 mod muzzle;
-mod prewarm;
 mod rubble_dust;
 pub(crate) use rubble_dust::RubbleDust;
 mod scatter_hit;
@@ -110,38 +105,8 @@ pub fn plugin(app: &mut App) {
         hull_marks::plugin,
         rubble_dust::plugin,
     ));
-    // The prewarm rig wants the OTHER modules' preloaded assets (it warms the exact mesh/material
-    // combinations they will draw), so its spawn orders after their Startup setups, the map's placed
-    // constructions included.
-    app.add_systems(
-        Startup,
-        prewarm::spawn_prewarm_rig
-            .after(muzzle::setup_muzzle_assets)
-            .after(trail::setup_trail_assets)
-            .after(impact::setup_impact_assets)
-            .after(ember::setup_ember_assets)
-            .after(crate::world::spawn_environment)
-            .after(crate::construction::view::crumbs::setup)
-            .after(hull_marks::build_materials),
-    );
-    app.add_systems(
-        Update,
-        (
-            // Due once its glbs have loaded, and again at every multisampling the player picks:
-            // each pipeline of the player's camera is compiled for one.
-            prewarm::spawn_damage_camera_rig.run_if(
-                warm::loaded.and_then(any_match_filter::<(With<PlayerView>, Changed<Msaa>)>),
-            ),
-            prewarm::tag_prewarm_meshes,
-            prewarm::expire_prewarm.run_if(
-                any_with_component::<prewarm::PrewarmRig>
-                    .and_then(crate::construction_surface::maps_loaded),
-            ),
-        ),
-    );
-    app.init_resource::<crate::assets::PresentationLoads>();
-    app.add_systems(PreStartup, (verify_vfx_paths, warm::request));
-    app.add_systems(Update, verify_vfx_assets);
+    app.init_resource::<crate::assets::PresentationLoads>()
+        .add_systems(PreStartup, require_textures);
 }
 
 /// The texture catalog shared by the load gate and the effect setups. Procedural noise and LUTs
@@ -184,7 +149,8 @@ impl Texture {
     }
 }
 
-fn verify_vfx_paths(
+/// Check each file is there, and make the warm-up and the first tank wait for it to load.
+fn require_textures(
     asset_server: Res<AssetServer>,
     mut required: ResMut<crate::assets::PresentationLoads>,
 ) {
@@ -196,29 +162,6 @@ fn verify_vfx_paths(
             .0
             .push((texture.path().to_owned(), handle.untyped()));
     }
-}
-
-/// A format or decode failure is an asset fault in every build. Loading is a legitimate startup
-/// state; once every texture is loaded there is no remaining dependency to poll.
-fn verify_vfx_assets(asset_server: Res<AssetServer>, mut done: Local<bool>) {
-    use bevy::asset::LoadState;
-
-    if *done {
-        return;
-    }
-    let mut all_loaded = true;
-    for texture in Texture::ALL {
-        let path = texture.path();
-        let handle: Handle<Image> = asset_server.load(path);
-        match asset_server.load_state(&handle) {
-            LoadState::Failed(err) => panic!(
-                "{path}: required vfx texture failed to load: {err} — restore the texture or correct vfx::Texture"
-            ),
-            LoadState::Loaded => {}
-            LoadState::NotLoaded | LoadState::Loading => all_loaded = false,
-        }
-    }
-    *done = all_loaded;
 }
 
 /// The splitmix64 finalizer's two multiply-xorshift rounds — the bit-mixing core shared by

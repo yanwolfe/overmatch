@@ -673,7 +673,7 @@ enum Leg {
 const HOLD_BAND_M_S: f32 = 0.5;
 
 /// The launch phases in order, each a state the script really passes through. Waiting is bounded
-/// from launch; execution is bounded from its first released input.
+/// from the end of the client's warm-up; execution is bounded from its first released input.
 #[derive(Debug)]
 enum ScriptClock {
     /// No input slot yet: not connected, or the own tank not replicated.
@@ -734,6 +734,14 @@ impl SimulateInput {
             clock: ScriptClock::AwaitingSlot {
                 deadline: WATCHDOG_SLACK,
             },
+        }
+    }
+
+    /// The warm-up, which bounds itself, still runs at `now`: the client asks for no slot yet, so
+    /// the wait for one starts here.
+    fn hold_for_warm_up(&mut self, now: Duration) {
+        if let ScriptClock::AwaitingSlot { deadline } = &mut self.clock {
+            *deadline = now + WATCHDOG_SLACK;
         }
     }
 
@@ -1270,6 +1278,10 @@ fn mount_server_drive(app: &mut App, script: Script) {
 }
 
 /// Exit once the released script has played out; separately bound startup and execution.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the script, its clocks, and each thing that ends or delays it"
+)]
 pub(crate) fn simulate_watchdog(
     mut simulate: ResMut<SimulateInput>,
     time: Res<Time<Real>>,
@@ -1277,6 +1289,7 @@ pub(crate) fn simulate_watchdog(
     mut exit: MessageWriter<AppExit>,
     timeline: Res<LocalTimeline>,
     terminal: Res<super::client::ClosedConnection>,
+    warm_up: Option<Res<crate::warm_up::WarmUp>>,
     mut trace: Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     if let Some(cause) = &terminal.cause {
@@ -1285,6 +1298,9 @@ pub(crate) fn simulate_watchdog(
         return;
     }
     let now = time.startup().elapsed();
+    if !crate::warm_up::WarmUp::over(warm_up.as_deref()) {
+        simulate.hold_for_warm_up(now);
+    }
     if simulate.ticks >= simulate.total && matches!(simulate.clock, ScriptClock::Released { .. }) {
         simulate.clock = ScriptClock::Finished;
         info!(
@@ -2526,6 +2542,21 @@ mod tests {
         assert_eq!(
             sim.timeout(deadline + tick, tick),
             Some(ScriptTimeout::Completion)
+        );
+    }
+
+    /// A slow first launch builds its pipelines before it asks for a slot; runners rely on the
+    /// launch bound not reading that as a stalled connection.
+    #[test]
+    fn the_launch_bound_opens_when_the_warm_up_ends() {
+        let tick = crate::sim_tick::SIM_STEP.timestep;
+        let mut sim = SimulateInput::new(&Script::parse("(duration_s: 100.0)").unwrap());
+        let warm = WATCHDOG_SLACK * 2; // Fixture: a warm-up longer than the bound.
+        sim.hold_for_warm_up(warm);
+        assert_eq!(sim.timeout(warm + WATCHDOG_SLACK, tick), None);
+        assert_eq!(
+            sim.timeout(warm + WATCHDOG_SLACK + tick, tick),
+            Some(ScriptTimeout::Release)
         );
     }
 

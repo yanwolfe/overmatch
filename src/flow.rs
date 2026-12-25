@@ -13,8 +13,9 @@
 //!   `StateTransition` applies it before the next frame's `Update`.
 //! - **Every UI root has an owner**: [`FlowScoped`] (spawned on `OnEnter`, despawned on exit), an
 //!   `overlay::OverlayNode` (persistent, shown by the overlay authority), the settings page (the
-//!   Esc menu's content), or the offline pause banner (`DespawnOnExit(AppState::Paused)`).
-//!   `net::ui_ownership` fails on a root with none.
+//!   Esc menu's content), the offline pause banner (`DespawnOnExit(AppState::Paused)`), or the
+//!   warm-up's one-pixel specimen (`warm_up::FallsWithRig`). `net::ui_ownership` fails on a root
+//!   with none.
 
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
@@ -24,7 +25,10 @@ use bevy::prelude::*;
 /// stack inside [`Flow::InMatch`] under `overlay::Overlays`.
 #[derive(States, Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) enum Flow {
-    /// Before the first derivation, and the offline root's asset load. Nothing is spawned for it.
+    /// Before the first derivation and through the start: the offline root's asset load, which
+    /// draws nothing over the view, and the net client's warm-up (`crate::warm_up`), which its
+    /// loading screen covers. The Join menu comes after it, so a slow start holds no seat in a
+    /// match: the backend gives an unclaimed one away.
     #[default]
     Boot,
     /// No client link: the matchmaking Join menu or a direct connection's terminal status.
@@ -42,11 +46,12 @@ pub(crate) enum Flow {
 pub(crate) enum FlowFacts {
     /// The offline root: `playing` is `AppState` past `Loading`.
     Offline { playing: bool },
-    /// The net client: whether a link entity exists, whether it has connected this session,
-    /// whether `AppState` is past `Loading`, and whether this link's match has presented the
+    /// The net client: whether the warm-up is still running, whether a link entity exists, whether
+    /// it has connected this session, whether `AppState` is past `Loading`, and whether this link's match has presented the
     /// client's own tank once. A tank that later leaves (results, a respawn) keeps the match on
     /// screen.
     Net {
+        warming: bool,
         link: bool,
         connected_once: bool,
         playing: bool,
@@ -59,6 +64,7 @@ pub(crate) fn flow_of(facts: FlowFacts) -> Flow {
     match facts {
         FlowFacts::Offline { playing: false } => Flow::Boot,
         FlowFacts::Offline { playing: true } => Flow::InMatch,
+        FlowFacts::Net { warming: true, .. } => Flow::Boot,
         FlowFacts::Net { link: false, .. } => Flow::Lobby,
         FlowFacts::Net {
             connected_once: true,
@@ -178,6 +184,7 @@ mod tests {
     #[test]
     fn a_dropped_link_stays_in_the_match_and_a_lost_link_returns_to_the_lobby() {
         let reconnecting = FlowFacts::Net {
+            warming: false,
             link: true,
             connected_once: true,
             playing: true,
@@ -185,6 +192,7 @@ mod tests {
         };
         assert_eq!(flow_of(reconnecting), Flow::InMatch);
         let left = FlowFacts::Net {
+            warming: false,
             link: false,
             connected_once: true,
             playing: true,
@@ -193,12 +201,30 @@ mod tests {
         assert_eq!(flow_of(left), Flow::Lobby);
     }
 
+    /// The Join menu, which takes a seat in a match, and the match itself wait for the warm-up,
+    /// whatever the link says. The player relies on it: the seat of a client still building its
+    /// pipelines is given away, and its first shots would freeze the picture.
+    #[test]
+    fn a_warming_client_is_on_no_other_screen() {
+        for link in [false, true] {
+            let warming = FlowFacts::Net {
+                warming: true,
+                link,
+                connected_once: link,
+                playing: link,
+                tank_seen: link,
+            };
+            assert_eq!(flow_of(warming), Flow::Boot);
+        }
+    }
+
     /// The loading screen covers the empty view until the client has its tank: a connected link
     /// whose own tank is not yet presented is still loading. A match shown before it would show an
     /// empty world; one hidden after it would hide active combat.
     #[test]
     fn a_connected_client_loads_until_its_tank_is_presented() {
         let loading = FlowFacts::Net {
+            warming: false,
             link: true,
             connected_once: true,
             playing: true,
@@ -206,6 +232,7 @@ mod tests {
         };
         assert_eq!(flow_of(loading), Flow::Joining);
         let shown = FlowFacts::Net {
+            warming: false,
             link: true,
             connected_once: true,
             playing: true,

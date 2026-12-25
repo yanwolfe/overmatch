@@ -160,7 +160,7 @@
 
 use bevy::asset::AssetEventSystems;
 use bevy::ecs::error::BevyError;
-use bevy::gltf::{Gltf, GltfMesh, GltfNode};
+use bevy::gltf::{Gltf, GltfMesh, GltfNode, GltfPrimitive};
 use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
@@ -1101,30 +1101,35 @@ fn mirrored_mesh(source: &Mesh) -> Mesh {
     mesh
 }
 
-/// The shoe a right-hand belt draws at each level of detail, source first, as
-/// [`bind_link_template`] binds it, read from the loaded view glb `glb`: what the startup warm-up
-/// draws belts of before any view stands to bind from.
-pub(crate) fn shoes(
+/// The shoe's one primitive in the loaded view glb `glb`.
+pub(crate) fn shoe_primitive<'a>(
     glb: &Gltf,
     nodes: &Assets<GltfNode>,
-    gltf_meshes: &Assets<GltfMesh>,
-    chains: &GeometryLodChains,
-    meshes: &Assets<Mesh>,
-) -> Vec<Mesh> {
-    let source = glb
-        .named_nodes
+    gltf_meshes: &'a Assets<GltfMesh>,
+) -> &'a GltfPrimitive {
+    glb.named_nodes
         .get(LINK_NODE)
         .and_then(|node| nodes.get(node)?.mesh.as_ref())
         .and_then(|mesh| gltf_meshes.get(mesh)?.primitives.first())
-        .expect("`require_shoe_template` refuses a view glb whose shoe node draws no primitive");
+        .expect("`require_shoe_template` refuses a view glb whose shoe node draws no primitive")
+}
+
+/// The shoe a right-hand belt draws at each level of detail, `source` first, as
+/// [`bind_link_template`] binds it: what the warm-up draws belts of before any view stands to bind
+/// from.
+pub(crate) fn shoes(
+    source: &Handle<Mesh>,
+    chains: &GeometryLodChains,
+    meshes: &Assets<Mesh>,
+) -> Vec<Mesh> {
     let loaded = |mesh: &Handle<Mesh>| {
         meshes
             .get(mesh)
             .expect("a loaded glb's meshes load with it")
     };
-    let chain = chains.of_mesh(source.mesh.id());
+    let chain = chains.of_mesh(source.id());
     let rungs: &[Handle<Mesh>] = chain.map_or(&[], ChainRef::rungs);
-    let mut shoes = vec![loaded(&source.mesh).clone()];
+    let mut shoes = vec![loaded(source).clone()];
     for (index, rung) in rungs.iter().enumerate() {
         let pair = lod_shoe_meshes(index + 1, loaded(rung));
         shoes.push(pair.get(Side::Right).clone());

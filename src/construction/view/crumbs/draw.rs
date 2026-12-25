@@ -119,22 +119,15 @@ struct Batch {
 }
 
 impl Kit {
-    /// Under `rig`, unculled: a batch of empty records, so that the first crumbs seen find their
-    /// pipelines compiled.
-    pub(crate) fn specimen(&self, commands: &mut Commands, rig: Entity) {
-        commands.spawn((
-            ChildOf(rig),
-            Transform::IDENTITY,
-            Mesh3d(self.mesh.clone()),
-            MeshMaterial3d(self.batches[0].material.clone()),
-            crate::render_policy::VisualScope::WORLD_SOLID,
-            bevy::camera::visibility::NoFrustumCulling,
-        ));
+    /// The crumbs' specimen for the warm-up, in `group`: a batch of empty records.
+    pub(crate) fn specimen(&self, commands: &mut Commands, group: Entity) {
+        let material = &self.batches[0].material;
+        crate::warm_up::show(commands, group, &self.mesh, material);
     }
 }
 
 /// The hidden batches, their records empty, that hold [`CAPACITY`] crumbs between them.
-pub(crate) fn setup(
+fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<CrumbMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,

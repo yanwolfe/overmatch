@@ -48,10 +48,29 @@ pub(super) fn plugin(app: &mut App) {
         // The ship impact read: a view-side subscriber to `ballistics`' sim `Impact` event
         // (ADR-0014) — the same seam the debug marker and the sandbox subscribe to. Dust/ping/sparks
         // ride the shared billboard ring + ager, so no impact-local ring or aging system is needed.
-        .add_observer(spawn_impact_read);
+        .add_observer(spawn_impact_read)
+        .add_observer(show_specimen);
 }
 
-/// Shared geometry, atlases and material palettes; the prewarm rig uses the spark material.
+/// The warm-up's specimen of the sparks: the muzzle flash's pipeline, in a family of their own. The
+/// dust is the muzzle smoke's.
+fn show_specimen(
+    add: On<Add<crate::warm_up::Rig>>,
+    assets: Res<ImpactAssets>,
+    mut materials: BillboardMaterials,
+    mut commands: Commands,
+) {
+    let sparks = [assets.spark_material()];
+    super::billboard::show_specimens(
+        &mut commands,
+        &mut materials,
+        add.entity,
+        &assets.quad,
+        &sparks,
+    );
+}
+
+/// Shared geometry, atlases and material palettes.
 #[derive(Resource)]
 pub(super) struct ImpactAssets {
     pub(super) quad: Handle<Mesh>,
@@ -125,7 +144,7 @@ impl ImpactAssets {
 
     /// The spark material template: additive (hot metal never darkens), a 2×2 tapered-streak atlas
     /// (each spark picks a random frame), hard erosion edge so the streak dissolves crisply.
-    pub(super) fn spark_material(&self) -> BillboardLook {
+    fn spark_material(&self) -> BillboardLook {
         BillboardLook {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
@@ -258,7 +277,7 @@ impl ImpactAssets {
     }
 }
 
-pub(super) fn setup_impact_assets(
+fn setup_impact_assets(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,

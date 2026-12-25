@@ -209,12 +209,6 @@ pub(crate) fn holed(
 #[derive(Resource)]
 pub(crate) struct Maps([AssetId<Image>; 6]);
 
-/// Run condition: bevy can prepare the constructions' materials, which it does not before every map
-/// they bind has loaded. True where [`material`] never ran.
-pub(crate) fn maps_loaded(required: Option<Res<Maps>>, server: Res<AssetServer>) -> bool {
-    required.is_none_or(|maps| maps.0.iter().all(|&map| server.is_loaded(map)))
-}
-
 /// The material every construction shares: both packs' maps through the surface sampler (repeat,
 /// trilinear, anisotropic), the primary scale on the standard half's `uv_transform`, the secondary's on
 /// the extension's, under the world's terrain shadow.

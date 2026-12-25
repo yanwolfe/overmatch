@@ -98,7 +98,9 @@ use bevy::shader::ShaderRef;
 
 use super::link_view::{BeltFrames, LinkTemplate};
 use super::side::{PerSide, Side};
+use crate::render_policy::VisualScope;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
+use crate::warm_up;
 
 /// The record that places a vertex, in the table its material binds: a belt's material link, or a
 /// crumb of small rubble (`construction::view::crumbs`).
@@ -308,17 +310,24 @@ impl BeltTable {
         let TablePage { buffer, looks, .. } = &mut self.pages[page];
         looks
             .entry(look.id())
-            .or_insert_with(|| {
-                materials.add(BeltMaterial {
-                    base: base.clone(),
-                    extension: BeltShoes {
-                        table: buffer.clone(),
-                        terrain_shadow_field: terrain_shadow.field.clone(),
-                        terrain_shadow: terrain_shadow.uniform,
-                    },
-                })
-            })
+            .or_insert_with(|| materials.add(belt_material(base, buffer.clone(), terrain_shadow)))
             .clone()
+    }
+}
+
+/// The material of belts whose shoe wears `base` and whose blocks live in `table`.
+fn belt_material(
+    base: &StandardMaterial,
+    table: Handle<ShaderBuffer>,
+    terrain_shadow: &TerrainShadow,
+) -> BeltMaterial {
+    BeltMaterial {
+        base: base.clone(),
+        extension: BeltShoes {
+            table,
+            terrain_shadow_field: terrain_shadow.field.clone(),
+            terrain_shadow: terrain_shadow.uniform,
+        },
     }
 }
 
@@ -653,6 +662,26 @@ fn repeated_shoe(shoe: &Mesh, count: usize) -> Result<Mesh, String> {
     Ok(mesh)
 }
 
+/// The belts' specimens for the warm-up: the shoe at each level of detail, casting, as a belt does
+/// until its shadow ribbon's first fit ([`super::shadow_proxy::ProxySide::mesh`]).
+fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    glbs: warm_up::Glbs,
+    mut assets: BeltAssets,
+    mut commands: Commands,
+) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
+    let (shoes, worn) = glbs.shoes(&assets.meshes);
+    for shoe in &shoes {
+        let (belt, table) = specimen(shoe, &mut assets.buffers);
+        let base = assets.standard.get(&worn);
+        let base = base.expect("a loaded glb's materials load with it");
+        let material = belt_material(base, table, &assets.terrain_shadow);
+        let (belt, material) = (assets.meshes.add(belt), assets.materials.add(material));
+        warm_up::show(&mut commands, group, &belt, &material);
+    }
+}
+
 /// `shoe` as a belt of one link draws it, and a table page whose zero records place it: what a
 /// material that places a belt's shoes is warmed on before any belt exists. The records turn
 /// every vertex into the belt's origin, so it covers no pixel.
@@ -810,7 +839,8 @@ fn evict_unused_counts(mut cache: ResMut<BeltMeshes>, tables: Query<&BeltFrames>
 /// The belt draw's material, mesh cache, table and upload. Mounted by
 /// [`super::link_view::template_plugin`].
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<BeltMaterial>::default());
+    app.add_plugins(MaterialPlugin::<BeltMaterial>::default())
+        .add_observer(show_specimens);
     schedule(app);
 }
 

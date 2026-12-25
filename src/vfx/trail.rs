@@ -20,8 +20,10 @@ use bevy::shader::ShaderRef;
 use serde_json::json;
 
 use crate::ballistics::{PenetrationMarks, ShellPath, Shot};
+use crate::render_policy::VisualScope;
 use crate::rounds::{FlightEffects, SmokeEmission};
 use crate::view::PlayerView;
+use crate::warm_up;
 use crate::{ShotClock, ShotId};
 
 use super::ViewRng;
@@ -40,6 +42,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(Startup, setup_trail_assets)
         .add_observer(attach_trail)
         .add_observer(flush_removed_shell_path)
+        .add_observer(show_specimen)
         // Invariant: rebuild after transform propagation.
         .add_systems(PostUpdate, update_trails.after(TransformSystems::Propagate));
 }
@@ -138,11 +141,11 @@ impl Material for VfxTrailMaterial {
 
 /// Preloaded trail view assets: the one shared material.
 #[derive(Resource)]
-pub(super) struct TrailAssets {
-    pub(super) material: Handle<VfxTrailMaterial>,
+struct TrailAssets {
+    material: Handle<VfxTrailMaterial>,
 }
 
-pub(super) fn setup_trail_assets(
+fn setup_trail_assets(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<VfxTrailMaterial>>,
@@ -784,9 +787,20 @@ fn ribbon_vertices(
     }
 }
 
-/// A tiny but real ribbon mesh for the startup pipeline prewarm: same attribute layout and enough
-/// geometry that the trail pipeline compiles against exactly what live trails will draw.
-pub(super) fn prewarm_ribbon_mesh() -> Mesh {
+/// The trail's specimen for the warm-up.
+fn show_specimen(
+    add: On<Add<warm_up::Rig>>,
+    assets: Res<TrailAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
+    let ribbon = meshes.add(specimen_ribbon());
+    warm_up::show(&mut commands, group, &ribbon, &assets.material);
+}
+
+/// A tiny but real ribbon, of the vertex layout live trails draw.
+fn specimen_ribbon() -> Mesh {
     // Resolution: synthetic geometry only compiles the vertex layout; never shown as an effect.
     let emission = SmokeEmission {
         lifetime_s: 2.0,

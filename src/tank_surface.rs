@@ -74,8 +74,10 @@ use serde::de::{self, Deserializer};
 
 use crate::keyed_map::KeyedMap;
 use crate::provenance::Sourced;
+use crate::render_policy::VisualScope;
 use crate::substances::SubstanceRegistry;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
+use crate::warm_up;
 use crate::world::{MapEncoding, MapTiling, surface_map, surface_sampler};
 
 /// A tank's drawn surface: bevy's `StandardMaterial` carrying the lighting parameters and, for a
@@ -489,6 +491,15 @@ struct Relief {
     repeats_per_metre: f32,
 }
 
+/// `rows` as the shader reads them.
+fn rest_table(rows: &[RestRow]) -> ShaderBuffer {
+    let lanes = |row: &RestRow| [row.x.to_array(), row.y.to_array(), row.z.to_array()];
+    ShaderBuffer::new(
+        rows.iter().flat_map(lanes).collect(),
+        RenderAssetUsages::default(),
+    )
+}
+
 /// A library visual with the images it binds: the visual's half of a surface.
 #[derive(Clone)]
 enum Look {
@@ -639,7 +650,8 @@ fn own_material(
 /// or a texture outside the key, so both share one pipeline.
 fn waiting_material(
     original: &StandardMaterial,
-    made: &TankSurfaceMaterial,
+    rest_frames: Handle<ShaderBuffer>,
+    terrain_shadow: &TerrainShadow,
 ) -> TankSurfaceMaterial {
     TankSurfaceMaterial {
         base: StandardMaterial {
@@ -652,9 +664,9 @@ fn waiting_material(
             visual_normal: None,
             visual_arm: None,
             camo_pattern: None,
-            rest_frames: made.extension.rest_frames.clone(),
-            terrain_shadow_field: made.extension.terrain_shadow_field.clone(),
-            terrain_shadow: made.extension.terrain_shadow,
+            rest_frames,
+            terrain_shadow_field: terrain_shadow.field.clone(),
+            terrain_shadow: terrain_shadow.uniform,
         },
     }
 }
@@ -765,6 +777,13 @@ fn node_path(
     path.join("/")
 }
 
+/// The library visual a glb material of `name` names, with that name. One with no name or no visual
+/// keeps its own look.
+fn visual_of(name: Option<&str>) -> Option<(&str, &'static str)> {
+    let name = name?;
+    Some((name, SubstanceRegistry::shipped_static().visual(name)?))
+}
+
 /// The view tree a dress reads.
 #[derive(SystemParam)]
 pub(crate) struct ViewTree<'w, 's> {
@@ -805,7 +824,6 @@ impl Dress<'_, '_> {
             return;
         };
         let scene = scene.0.id();
-        let registry = SubstanceRegistry::shipped_static();
         let articulated: HashSet<&str> = self.blueprint.spec.articulated_nodes().collect();
         let articulated = |name: &str| articulated.contains(name);
 
@@ -827,8 +845,7 @@ impl Dress<'_, '_> {
                 // No standard material: a node of the tree.
                 continue;
             };
-            let name = name.map(|name| name.0.as_str());
-            match name.and_then(|name| Some((name, registry.visual(name)?))) {
+            match visual_of(name.map(|name| name.0.as_str())) {
                 Some((name, visual)) => {
                     if self.data.library.get(visual).is_none() {
                         panic!(
@@ -865,13 +882,7 @@ impl Dress<'_, '_> {
                 rows.insert(path, table.len() as u32);
                 table.push(RestRow::of(rest));
             }
-            let rest_frames = self.buffers.add(ShaderBuffer::new(
-                table
-                    .into_iter()
-                    .flat_map(|row| [row.x.to_array(), row.y.to_array(), row.z.to_array()])
-                    .collect(),
-                RenderAssetUsages::default(),
-            ));
+            let rest_frames = self.buffers.add(rest_table(&table));
             self.vehicles.vehicles.insert(
                 scene,
                 Vehicle {
@@ -949,6 +960,7 @@ impl Dress<'_, '_> {
              instantiates, and the worn primitive's handle holds its own",
         );
         let rest_frames = self.vehicles.vehicles[&scene].rest_frames.clone();
+        let waiting = waiting_material(&base, rest_frames.clone(), &self.terrain_shadow);
         let made = surface_material(
             &base,
             &look,
@@ -957,7 +969,7 @@ impl Dress<'_, '_> {
             rest_frames,
             &self.terrain_shadow,
         );
-        let handle = self.surfaces.add(waiting_material(&base, &made));
+        let handle = self.surfaces.add(waiting);
         self.vehicles.waiting.push(Waiting {
             handle: handle.clone(),
             made,
@@ -1076,6 +1088,38 @@ fn dress_on_ready(ready: On<WorldInstanceReady>, mut dress: Dress) {
     dress.vehicle(ready.entity);
 }
 
+/// A tank's specimens for the warm-up: each of its meshes, at every level of detail, in the material
+/// a dress gives it first. A worn one's waiting and finished materials share a pipeline
+/// ([`waiting_material`]), so no visual's maps have to load.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the glbs, and a store for each kind of asset a specimen reads or makes"
+)]
+fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    glbs: warm_up::Glbs,
+    meshes: Res<Assets<Mesh>>,
+    standard: Res<Assets<StandardMaterial>>,
+    terrain_shadow: Res<TerrainShadow>,
+    mut surfaces: ResMut<Assets<TankSurfaceMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+    mut commands: Commands,
+) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
+    let rest_frames = buffers.add(rest_table(&[RestRow::IDENTITY]));
+    for authored in glbs.tank_body(&meshes) {
+        let original = standard.get(&authored.material);
+        let original = original.expect("a loaded glb's materials load with it");
+        let material = if visual_of(authored.name.as_deref()).is_some() {
+            waiting_material(original, rest_frames.clone(), &terrain_shadow)
+        } else {
+            own_material(original, rest_frames.clone(), &terrain_shadow)
+        };
+        let material = surfaces.add(material);
+        warm_up::show(&mut commands, group, &authored.mesh, &material);
+    }
+}
+
 /// Surface a failed surface-map load (ADR-0011, the stance `world::report_failed_terrain_map`
 /// takes). A map that fails to decode never lands, so its surfaces would wear their glb look for
 /// the rest of the session with nobody told. Required, in-repo asset ⇒ panic.
@@ -1156,6 +1200,7 @@ pub(crate) fn plugin(app: &mut App) {
         .insert_resource(SurfaceData::shipped())
         .init_resource::<SurfaceVehicles>()
         .add_observer(dress_on_ready)
+        .add_observer(show_specimens)
         .add_systems(Update, (report_failed_surface_map, finish_waiting));
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         render_app.configure_sets(Render, rest_tables_first());

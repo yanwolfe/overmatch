@@ -38,7 +38,9 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use bevy::transform::TransformSystems;
 
+use crate::render_policy::VisualScope;
 use crate::view::PlayerView;
+use crate::warm_up;
 
 /// Resolution: shared population cap bounds transient sprites and retained lane-table slots.
 /// Eviction removes the oldest effect first. Every sub-second emission family spends this budget; a
@@ -206,6 +208,21 @@ impl BillboardMaterials<'_> {
         });
         self.families.made.push((family, material.clone()));
         material
+    }
+}
+
+/// Put a specimen of each of `looks` under the warm-up's `rig`: `quad` in the look's family
+/// material. The family outlives the rig, so its bind group is ready for its first live sprite.
+pub(super) fn show_specimens(
+    commands: &mut Commands,
+    materials: &mut BillboardMaterials,
+    rig: Entity,
+    quad: &Handle<Mesh>,
+    looks: &[BillboardLook],
+) {
+    let group = warm_up::group(commands, rig, VisualScope::WORLD_EFFECT);
+    for look in looks {
+        warm_up::show(commands, group, quad, &materials.family(look));
     }
 }
 

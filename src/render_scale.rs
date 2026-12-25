@@ -84,9 +84,7 @@
 //!
 //! At `scale == 1.0` [`prepare_render_scale`] removes both the override and the per-view pipeline
 //! marker, and the node's `ViewQuery` then fails to match, so [`render_scale_upscale`] is skipped
-//! entirely — no bind group, no render pass, not even an empty one. The default is 100%, so a player
-//! who never opens the settings page renders precisely what the game rendered before this module
-//! existed.
+//! entirely — no bind group, no render pass, not even an empty one. Its pipeline is still built, once.
 //!
 //! # What is proven, and what still needs a pair of eyes
 //!
@@ -391,12 +389,8 @@ fn prepare_render_scale(
             }
         };
 
-        let Some(scaled) = scaled else {
-            clear(&mut commands);
-            announce(&mut announced, None, camera.physical_target_size);
-            continue;
-        };
-
+        // Asked for at every scale, so that it is built in the warm-up (`crate::warm_up`) and not
+        // when a player first picks another scale in a match.
         let id = pipelines.specialize(
             &pipeline_cache,
             &upscale,
@@ -404,6 +398,11 @@ fn prepare_render_scale(
                 target_format: target.main_texture_format(),
             },
         );
+        let Some(scaled) = scaled else {
+            clear(&mut commands);
+            announce(&mut announced, None, camera.physical_target_size);
+            continue;
+        };
         // Bevy's own upscaling prepare blocks here for the same reason: a frame that queued a
         // pipeline and then rendered nothing with it is a frame that submitted no GPU work.
         pipeline_cache.block_on_render_pipeline(id);

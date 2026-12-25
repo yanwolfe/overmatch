@@ -5,22 +5,25 @@
 //! projectile's scene or calibre. The bead follows the shell and expires with either its burn or
 //! its parent. Nothing in this module writes simulation state (ADR-0014).
 
+use crate::render_policy::VisualScope;
 use crate::rounds::{EmberEmission, FlightEffects};
+use crate::warm_up;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(Startup, setup_ember_assets)
         .add_observer(attach_ember)
+        .add_observer(show_specimen)
         .add_systems(Update, fade_embers);
 }
 
 /// Shared unit geometry and Blend material recipe. Each emitter owns its material so a fade
-/// never dims another round. Prewarming uses this same geometry and pipeline recipe.
+/// never dims another round.
 #[derive(Resource)]
-pub(super) struct EmberAssets {
-    pub(super) mesh: Handle<Mesh>,
-    pub(super) material: StandardMaterial,
+struct EmberAssets {
+    mesh: Handle<Mesh>,
+    material: StandardMaterial,
 }
 
 #[derive(Component)]
@@ -32,7 +35,7 @@ struct Ember {
 #[derive(Component)]
 struct Embered;
 
-pub(super) fn setup_ember_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
+fn setup_ember_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     commands.insert_resource(EmberAssets {
         mesh: meshes.add(Sphere::new(1.0)),
         material: StandardMaterial {
@@ -84,6 +87,18 @@ fn attach_ember(
             NotShadowCaster,
             NotShadowReceiver,
         ));
+}
+
+/// The bead's specimen for the warm-up.
+fn show_specimen(
+    add: On<Add<warm_up::Rig>>,
+    assets: Res<EmberAssets>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
+    let material = materials.add(assets.material.clone());
+    warm_up::show(&mut commands, group, &assets.mesh, &material);
 }
 
 fn fade_embers(

@@ -49,7 +49,7 @@ mod draw;
 mod matter;
 mod motion;
 
-pub(crate) use draw::{Kit, setup};
+pub(crate) use draw::Kit;
 
 /// Resolution: how many crumbs are kept and drawn, those of five village houses crushed to the last
 /// chunk (DERIVED about 1,600 each). It bounds the table and the vertices drawn. A frame's work is

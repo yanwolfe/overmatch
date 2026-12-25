@@ -32,7 +32,7 @@ pub(crate) mod potency;
 mod stage;
 mod timeline;
 mod view;
-pub(crate) mod warm;
+mod warm;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

@@ -307,7 +307,7 @@ fn every_root_is_owned_and_each_screen_draws_only_its_own_ui() {
                  hidden until declared"
             );
         }
-        if matches!(flow, Flow::Lobby | Flow::Joining) {
+        if matches!(flow, Flow::Boot | Flow::Lobby | Flow::Joining) {
             assert!(!drawn.is_empty(), "{flow:?}: the screen draws its own root");
         }
         if flow == Flow::Lobby {

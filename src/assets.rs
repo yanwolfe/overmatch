@@ -207,6 +207,25 @@ pub(crate) fn asset_root() -> PathBuf {
 #[derive(bevy::prelude::Resource, Default)]
 pub(crate) struct PresentationLoads(pub Vec<(String, bevy::asset::UntypedHandle)>);
 
+/// Whether the required asset `path` has loaded with everything it depends on. A load that failed is
+/// not one still in flight: read as "not yet" it holds its waiter for the rest of the session with
+/// no error, so it panics in every build, naming the asset (ADR-0011).
+pub(crate) fn required_loaded(
+    server: &bevy::asset::AssetServer,
+    path: &str,
+    asset: impl Into<bevy::asset::UntypedAssetId>,
+) -> bool {
+    use bevy::asset::RecursiveDependencyLoadState::{Failed, Loaded, Loading, NotLoaded};
+    match server.recursive_dependency_load_state(asset) {
+        Loaded => true,
+        NotLoaded | Loading => false,
+        Failed(err) => panic!(
+            "required asset `{path}` failed to load: {err} — restore or re-export the file; the \
+             game has no default to fall back to"
+        ),
+    }
+}
+
 /// Refuse an authored presentation dependency before play. These paths use the same root as
 /// Bevy's file reader; a missing file, an empty export or an unhydrated LFS pointer is an asset
 /// fault. The asynchronous loader still checks the format and refuses a failed decode.

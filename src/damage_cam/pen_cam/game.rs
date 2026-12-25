@@ -69,6 +69,7 @@ use crate::{CombatantId, CombatantLife, FreeShooter};
 /// The corner slot on a client composition: the stage's materials and [`wire`].
 pub fn plugin(app: &mut App) {
     super::materials(app);
+    app.add_observer(super::warm::show_specimens);
     wire(app);
 }
 
