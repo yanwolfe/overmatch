@@ -23,7 +23,8 @@ use crate::fingerprint::{FNV_OFFSET_BASIS, fingerprint_field, fnv1a_64};
 const MAGIC: &str = "overmatch-compat";
 
 /// A netcode custom denial carries at most `u8::MAX` bytes of reason; the token's user data holds
-/// [`USER_DATA_BYTES`].
+/// [`USER_DATA_BYTES`]. DERIVED: beside a three-digit revision and the eight content terms of
+/// [`Compatibility::local`], 14 bytes are left for the version, and none for a ninth term.
 const MAX_RECORD_BYTES: usize = u8::MAX as usize;
 
 /// Resolution: bound untrusted version text parsing and refusal-screen work.
@@ -66,6 +67,7 @@ impl Compatibility {
     /// * `ground`: the ground-type table beside the binary sets the server's ground response and
     ///   each client's prints and drawn belt sink; a peer holding another table draws sinkage the
     ///   server's ground never had.
+    /// * `mode`: the embedded Battle mode's lineup decides which kinds a client is ready to show.
     ///
     /// Cached per process: map files must stay fixed while running, and the heightmap is tens of MB.
     pub(crate) fn local() -> &'static Self {
@@ -98,6 +100,7 @@ impl Compatibility {
                     ("shooting", bytes_digest(crate::shooting::SHOOTING_RON)),
                     ("aim", bytes_digest(crate::aim::INPUT_RON)),
                     ("ground", fnv1a_64(FNV_OFFSET_BASIS, &ground_types)),
+                    ("mode", bytes_digest(crate::battle_mode::BATTLE_RON)),
                 ]
                 .map(|(key, digest)| (key.to_owned(), digest))
                 .into(),
@@ -543,6 +546,7 @@ mod tests {
             bytes_digest(crate::substances::MATERIALS_RON)
         );
         assert_eq!(stated("aim"), bytes_digest(crate::aim::INPUT_RON));
+        assert_eq!(stated("mode"), bytes_digest(crate::battle_mode::BATTLE_RON));
         assert_eq!(
             stated("shooting"),
             bytes_digest(crate::shooting::SHOOTING_RON)

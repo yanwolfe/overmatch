@@ -87,9 +87,9 @@ cleverer. The owner judges by driving.
   entity's components are written and applied in that order (`replicated_archetypes.rs`, `client.rs`),
   storage is per entity and dropped with it (`client.rs:201`), an immutable component can be written
   (`receive_fns.rs:81`). A test pins the order; if it breaks, every join fails loudly.
-- The handshake covers every kind's id, sheet and sim glb, and no mode data: two builds of one version
-  whose `battle.ron` differ connect, and the refusal above names the cause. Each life is a new root
-  and states its kind.
+- The handshake covers every kind's id, sheet and sim glb, and `battle.ron`, so two peers in a match
+  hold one lineup and only a faulty server sends a kind outside it. Each life is a new root and states
+  its kind.
 
 ## 4. What each design lost
 

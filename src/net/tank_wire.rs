@@ -28,7 +28,8 @@ pub(super) enum TankRefusal {
         part: &'static str,
         error: postcard::Error,
     },
-    /// No kind of this game's lineup has the place the server states.
+    /// No kind of the lineup has the place the server states. The handshake holds both peers to one
+    /// lineup, so the server is at fault.
     Undealt {
         place: u8,
     },
@@ -53,7 +54,7 @@ impl std::fmt::Display for TankRefusal {
             }
             Self::Undealt { place } => write!(
                 f,
-                "Server sent a tank of kind {}, which this game does not field: update the game",
+                "Server sent a tank of kind {}, which this Battle does not field",
                 u16::from(*place) + 1
             ),
             Self::Rekinded { held, sent } => write!(

@@ -113,10 +113,13 @@ pub(crate) fn plugin(app: &mut App) {
     app.insert_resource(lineup);
 }
 
+/// The shipped mode's text. The handshake holds both peers to it.
+pub(crate) const BATTLE_RON: &str = include_str!("../assets/modes/battle.ron");
+
 impl BattleMode {
     /// The shipped mode.
     pub(crate) fn shipped() -> Self {
-        Self::parse(include_str!("../assets/modes/battle.ron"))
+        Self::parse(BATTLE_RON)
     }
 
     /// The kinds the mode names.
