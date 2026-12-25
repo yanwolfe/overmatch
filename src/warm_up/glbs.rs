@@ -1,6 +1,6 @@
 //! What the specimens take from the view glbs: the tanks' and the rounds' own meshes and materials,
 //! read from the loaded files, before any view stands to take them from. The tanks are every kind
-//! asked for by then ([`Looks`]): from the first frame, every kind the lineup can deal.
+//! this client can show ([`Looks`]).
 
 use std::collections::HashSet;
 use std::hash::Hash;

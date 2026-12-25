@@ -1,11 +1,12 @@
 //! What a client draws each kind with. The server holds none of it, and the simulation reads none
 //! of it: a [`Look`] is made of loaded assets, a [`Kind`] of the files read before any schedule.
 //!
-//! [`Looks`] checks a kind's view files and asks for its glb ONCE and whole, whoever asks first; the
-//! kinds of the [`Lineup`] are asked for before the first frame, so the loading screen and the
-//! warm-up wait for them. When the glb has landed it is read into the kind's [`Look`]. Every root
-//! that shows a tank carries the file's [`ViewGlb`] from its spawn and takes the look with the scene
-//! ([`show_scenes`]), so whatever reacts to a landed scene finds its look on the root.
+//! [`Looks`] checks a kind's view files and asks for its glb ONCE and whole, before the first frame:
+//! every kind of the [`Lineup`], which holds every tank a match can show, and the one a capture plan
+//! names. So the loading screen and the warm-up wait for them, and no file is read in a match. When
+//! the glb has landed it is read into the kind's [`Look`]. Every root that shows a tank carries the
+//! file's [`ViewGlb`] from its spawn and takes the look with the scene ([`show_scenes`]), so whatever
+//! reacts to a landed scene finds its look on the root.
 
 use std::sync::Arc;
 
@@ -81,7 +82,7 @@ impl Look {
 #[derive(Component)]
 pub(crate) struct ViewGlb(Handle<Gltf>);
 
-/// Every kind this client has been asked to show, each asked for once.
+/// Every kind this client can show, each asked for once.
 #[derive(Resource, Default)]
 pub(crate) struct Looks(Vec<Asked>);
 
@@ -97,27 +98,31 @@ struct Asked {
 }
 
 impl Looks {
-    /// What a root that shows a tank of `kind` carries. The first call for a kind checks its view
-    /// files, stopping the game on one that cannot be shown, and asks for its glb.
-    pub(crate) fn view(&mut self, kind: &Kind, server: &AssetServer) -> ViewGlb {
-        ViewGlb(self.asked(kind, server).glb.clone())
+    /// Check `kind`'s view files, stopping the game on one that cannot be shown, ask for its glb and
+    /// hold the loading screen for it. For `PreStartup` alone.
+    pub(crate) fn ask(&mut self, kind: &Kind, server: &AssetServer, loads: &mut PresentationLoads) {
+        if self.0.iter().any(|asked| asked.kind.id() == kind.id()) {
+            return;
+        }
+        let asked = Asked::new(kind, server);
+        (loads.0).push((asked.file.clone(), asked.glb.clone().untyped()));
+        self.0.push(asked);
     }
 
-    fn asked(&mut self, kind: &Kind, server: &AssetServer) -> &Asked {
-        let known = self.0.iter().position(|asked| asked.kind.id() == kind.id());
-        let at = known.unwrap_or_else(|| {
-            self.0.push(Asked::new(kind, server));
-            self.0.len() - 1
-        });
-        &self.0[at]
+    /// What a root that shows a tank of `kind` carries.
+    pub(crate) fn view(&self, kind: &Kind) -> ViewGlb {
+        ViewGlb(self.asked(kind).glb.clone())
     }
 
     /// The look of `kind`; `None` until its glb has landed and been read.
     pub(crate) fn of(&self, kind: &Kind) -> Option<&Look> {
+        self.asked(kind).look.as_ref()
+    }
+
+    fn asked(&self, kind: &Kind) -> &Asked {
         (self.0.iter())
-            .find(|asked| asked.kind.id() == kind.id())?
-            .look
-            .as_ref()
+            .find(|asked| asked.kind.id() == kind.id())
+            .unwrap_or_else(|| panic!("{}: shown, and not asked for at startup", kind.id()))
     }
 
     /// The look whose scene a root carrying `glb` shows; `None` while the file is loading.
@@ -134,19 +139,22 @@ impl Looks {
         (self.0.iter()).filter_map(|asked| Some((&asked.glb, asked.look.as_ref()?)))
     }
 
-    /// The [`super::fixture`] kind asked for, its glb one that never lands.
+    /// Every shipped kind asked for, their glbs ones that never land.
     #[cfg(test)]
-    pub(crate) fn unmade_fixture() -> Self {
-        let kind = super::fixture();
-        let certificate = certificate::load(&crate::assets::asset_root(), kind.id());
-        Self(vec![Asked {
-            kind: kind.share(),
+    pub(crate) fn unmade() -> Self {
+        let root = crate::assets::asset_root();
+        let asked = |id: &str| Asked {
+            kind: super::shipped()
+                .named(id)
+                .expect("a shipped folder")
+                .share(),
             file: "fixture.glb".to_owned(),
             glb: Handle::default(),
-            certificate,
-            livery: Arc::new(Livery::load(kind.id())),
+            certificate: certificate::load(&root, id),
+            livery: Arc::new(Livery::load(id)),
             look: None,
-        }])
+        };
+        Self(super::shipped_ids().map(asked).collect())
     }
 
     /// Whether no kind asked for is still without its look.
@@ -194,7 +202,7 @@ pub(crate) fn plugin(app: &mut App) {
         );
 }
 
-/// Ask for every kind the lineup can deal and hold the loading screen for it.
+/// Ask for every kind the lineup can deal.
 fn ask_for_the_lineup(
     lineup: Res<Lineup>,
     server: Res<AssetServer>,
@@ -202,26 +210,16 @@ fn ask_for_the_lineup(
     mut loads: ResMut<PresentationLoads>,
 ) {
     for kind in lineup.kinds() {
-        let asked = looks.asked(kind, &server);
-        (loads.0).push((asked.file.clone(), asked.glb.clone().untyped()));
+        looks.ask(kind, &server, &mut loads);
     }
 }
 
 /// Show a tank from the batch that creates it. Its scope is the root of its body's rendering policy
 /// and has to be there before the first mesh lands: ordinary world geometry, until
 /// `sight::mark_view_subject_body` makes it the player's own.
-///
-/// A kind outside this client's lineup, which only a server of another mode sends, is asked for
-/// here: its tanks stand undrawn while the file loads.
-fn show_tank(
-    add: On<Add<Tank>>,
-    kinds: Query<&Kind>,
-    server: Res<AssetServer>,
-    mut looks: ResMut<Looks>,
-    mut commands: Commands,
-) {
+fn show_tank(add: On<Add<Tank>>, kinds: Query<&Kind>, looks: Res<Looks>, mut commands: Commands) {
     let kind = (kinds.get(add.entity)).expect("a tank comes with its Kind, in one batch");
-    let shown = (looks.view(kind, &server), VisualScope::WORLD_SOLID);
+    let shown = (looks.view(kind), VisualScope::WORLD_SOLID);
     commands.entity(add.entity).insert(shown);
 }
 

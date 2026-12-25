@@ -74,7 +74,7 @@ One kind of tank: everything its folder says, read and checked before play. Ever
 _Avoid_: "the tank's sheet" for a build-wide one (no such tank exists; a sheet is one file of a kind)
 
 **Lineup**:
-The kinds a Battle deals to its tanks, in order. The game mode names them.
+The kinds a Battle deals to its tanks, in order. The game mode names them, and a client takes no tank of another.
 
 **Look**:
 What a client draws a kind with: its model, shoe, levels of detail and livery. The simulation reads none of it.

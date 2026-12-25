@@ -78,7 +78,7 @@ fn build_client(port: u16, combatant: CombatantId, vocabulary: ShotVocabulary) -
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
-    app.insert_resource(crate::kind::shipped().share());
+    app.insert_resource(crate::battle_mode::Lineup::of(crate::kind::fixture()));
     super::super::protocol::plugin(&mut app);
     install_client(&mut app);
     app.insert_resource(vocabulary);

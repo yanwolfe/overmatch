@@ -13,7 +13,7 @@
 //! one-octave band, the exponential slew — plus the presentation constants (volumes, falloff) that
 //! are properties of the mix rather than of any vehicle.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, hash_map::Entry};
 
 use bevy::audio::{DefaultSpatialScale, SpatialScale, Volume};
 use bevy::prelude::*;
@@ -53,20 +53,13 @@ pub fn plugin(app: &mut App) {
         .add_systems(PreStartup, setup_sfx_clips)
         .add_observer(on_weapon_report)
         .add_systems(Update, fire_click())
-        // Warm before attach so a tank's clips are already in flight when its emitter is born, and
-        // attach before drive so a tank that appears this frame is already carrying one.
-        .add_systems(
-            Update,
-            (warm_tank_clips, attach_engine_loops, drive_engine_speed).chain(),
-        );
-    // A failed required clip is an asset fault in every build.
-    app.add_systems(Update, verify_sfx_clips);
+        // Attach before drive so a tank that appears this frame is already carrying an emitter.
+        .add_systems(Update, (attach_engine_loops, drive_engine_speed).chain());
 }
 
-/// Every clip this layer can play, keyed by asset path: tanks that name one recording share it. The
-/// click is loaded at Startup from its fixed path, with the clips of every kind the lineup can deal;
-/// every other entry arrives from a tank's spec-derived components. `AssetServer::load` already
-/// dedupes by path — this map is what lets a play site reach a handle without one.
+/// Every clip this layer can play, each loaded before the first frame: the click from its fixed
+/// path, and what each kind of the lineup plays, keyed by asset path, so tanks that name one
+/// recording share it.
 #[derive(Resource)]
 pub(crate) struct SfxClips {
     pub(crate) click: Handle<AudioSource>,
@@ -74,11 +67,12 @@ pub(crate) struct SfxClips {
 }
 
 impl SfxClips {
-    /// The handle for `path`, loading it on first sight.
-    fn tank_clip(&mut self, asset_server: &AssetServer, path: &str) -> Handle<AudioSource> {
-        self.tank
-            .entry(path.to_string())
-            .or_insert_with(|| asset_server.load(path.to_string()))
+    /// The clip a tank's data names by `path`.
+    fn tank_clip(&self, path: &str) -> Handle<AudioSource> {
+        (self.tank.get(path))
+            .unwrap_or_else(|| {
+                panic!("{path}: a tank plays it, and no kind of the lineup names it")
+            })
             .clone()
     }
 }
@@ -97,12 +91,13 @@ fn setup_sfx_clips(
         click,
         tank: HashMap::new(),
     };
-    let mut admitted = HashSet::new();
     for (path, field) in lineup.kinds().flat_map(clips_of) {
-        if admitted.insert(path.clone()) {
+        if let Entry::Vacant(clip) = clips.tank.entry(path) {
+            let path = clip.key().clone();
             admit_clip(&root, &path, &field);
-            let handle = clips.tank_clip(&asset_server, &path);
-            required.0.push((path, handle.untyped()));
+            let handle: Handle<AudioSource> = asset_server.load(&path);
+            required.0.push((path, handle.clone().untyped()));
+            clip.insert(handle);
         }
     }
     commands.insert_resource(clips);
@@ -160,44 +155,6 @@ fn clips_of(kind: &Kind) -> Vec<(String, String)> {
     clips
 }
 
-/// Start every clip a newly built tank declares, so the handles are warm before the first shot or
-/// the first idle frame rather than at the moment they are wanted.
-fn warm_tank_clips(
-    asset_server: Res<AssetServer>,
-    mut clips: ResMut<SfxClips>,
-    weapons: Query<&Weapon, Added<Weapon>>,
-    engines: Query<&EngineSound, Added<EngineSound>>,
-) {
-    for weapon in &weapons {
-        for path in &weapon.report_clips {
-            clips.tank_clip(&asset_server, path);
-        }
-    }
-    for engine in &engines {
-        clips.tank_clip(&asset_server, &engine.clip);
-    }
-}
-
-/// Required clips must decode in every build. The set grows as tanks spawn, so successful handles
-/// are checked again while a newly authored dependency may still be loading.
-fn verify_sfx_clips(asset_server: Res<AssetServer>, clips: Res<SfxClips>) {
-    use bevy::asset::LoadState;
-
-    let entries = std::iter::once((CLICK_CLIP, &clips.click)).chain(
-        clips
-            .tank
-            .iter()
-            .map(|(path, handle)| (path.as_str(), handle)),
-    );
-    for (path, handle) in entries {
-        if let LoadState::Failed(err) = asset_server.load_state(handle) {
-            panic!(
-                "{path}: required sfx clip failed to load: {err} — restore a supported Vorbis .ogg or correct its authored path"
-            );
-        }
-    }
-}
-
 /// [`play_fire_click`], gated exactly as `command::gather_commands` is: a click with the cursor
 /// released is menu input, and one while the death flow owns the device is its key, not a trigger
 /// pull.
@@ -251,16 +208,11 @@ struct LastReportVariant(Option<usize>);
 /// `net::client` uses — and its authored clip list is the whole gate: a weapon with an
 /// empty list is silent, and a shell with no shooter (a sandbox or test round) belongs to no
 /// weapon at all.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the report reads shot identity, source liveness, authored clips and view-only playback state"
-)]
 fn on_weapon_report(
     fire: On<FireShell>,
     roots: Query<(), With<crate::tank::Tank>>,
     weapons: Query<(&Weapon, &WeaponIndex, &TankRoot), With<Muzzle>>,
-    asset_server: Res<AssetServer>,
-    mut clips: ResMut<SfxClips>,
+    clips: Res<SfxClips>,
     mut rng: ResMut<ViewRng>,
     mut last: ResMut<LastReportVariant>,
     mut commands: Commands,
@@ -290,7 +242,7 @@ fn on_weapon_report(
         return;
     };
     last.0 = Some(variant);
-    let clip = clips.tank_clip(&asset_server, &weapon.report_clips[variant]);
+    let clip = clips.tank_clip(&weapon.report_clips[variant]);
     commands.spawn((
         AudioPlayer::new(clip),
         PlaybackSettings::DESPAWN
@@ -334,14 +286,13 @@ struct EngineEmitter(EngineSpeedLaw);
 /// crank on this one code path, including a paused loop at rest; a tank whose spec authors no `engine.sound` carries no [`EngineSound`]
 /// and stays silent.
 fn attach_engine_loops(
-    asset_server: Res<AssetServer>,
-    mut clips: ResMut<SfxClips>,
+    clips: Res<SfxClips>,
     tanks: Query<(Entity, &EngineSound, &EngineRpm), Without<EngineSfx>>,
     mut commands: Commands,
 ) {
     for (tank, sound, rpm) in &tanks {
         let law = EngineSpeedLaw::for_engine(sound);
-        let clip = clips.tank_clip(&asset_server, &sound.clip);
+        let clip = clips.tank_clip(&sound.clip);
         commands.entity(tank).insert(EngineSfx);
         let playback = PlaybackSettings {
             paused: rpm.rpm() == 0.0,
@@ -507,14 +458,12 @@ mod tests {
     /// mutant that reads the crank off `TankTransmission` again leaves every opponent silent.
     #[test]
     fn a_remote_tank_without_a_transmission_rides_its_public_rpm() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<AudioSource>()
-            .insert_resource(SfxClips {
-                click: Handle::default(),
-                tank: HashMap::new(),
-            });
         let sound = fixture();
+        let mut app = App::new();
+        app.insert_resource(SfxClips {
+            click: Handle::default(),
+            tank: HashMap::from([(sound.clip.clone(), Handle::default())]),
+        });
         for rpm in [EngineRpm(0), EngineRpm(1_234)] {
             // Fixture stopped and turning cranks.
             app.world_mut().spawn((sound.clone(), rpm));

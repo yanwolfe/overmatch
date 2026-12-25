@@ -11,7 +11,8 @@ use bevy_replicon::shared::replication::registry::rule_fns::default_serialize;
 
 use super::matchmaking::ServerGone;
 use super::protocol::{NetTank, ServoAngles, ServoAnglesError, ServoAnglesWire};
-use crate::kind::{Kind, Kinds, NoKindAt};
+use crate::battle_mode::Lineup;
+use crate::kind::Kind;
 use crate::track::sim::TankTransmission;
 use crate::track::transmission::ForeignState;
 
@@ -27,7 +28,15 @@ pub(super) enum TankRefusal {
         part: &'static str,
         error: postcard::Error,
     },
-    UnknownKind(NoKindAt),
+    /// No kind of this game's lineup has the place the server states.
+    Undealt {
+        place: u8,
+    },
+    /// The server states another kind for a tank that has one.
+    Rekinded {
+        held: u8,
+        sent: u8,
+    },
     /// `part` came for an entity whose kind the server has not stated.
     Kindless {
         part: &'static str,
@@ -42,7 +51,17 @@ impl std::fmt::Display for TankRefusal {
             Self::Unreadable { part, error } => {
                 write!(f, "Server sent an unreadable tank {part}: {error}")
             }
-            Self::UnknownKind(unknown) => write!(f, "Server sent a tank of {unknown}"),
+            Self::Undealt { place } => write!(
+                f,
+                "Server sent a tank of kind {}, which this game does not field: update the game",
+                u16::from(*place) + 1
+            ),
+            Self::Rekinded { held, sent } => write!(
+                f,
+                "Server changed a tank of kind {} to kind {}",
+                u16::from(*held) + 1,
+                u16::from(*sent) + 1
+            ),
             Self::Kindless { part } => {
                 write!(f, "Server sent a tank's {part} before the tank's kind")
             }
@@ -63,20 +82,20 @@ pub(super) fn install(app: &mut App) {
         .add_systems(
             PreUpdate,
             (
-                publish_roster
+                publish_lineup
                     .before(ClientSystems::Receive)
-                    .run_if(resource_added::<Kinds>),
+                    .run_if(resource_added::<Lineup>),
                 refuse_tank.after(ClientSystems::Receive),
             ),
         );
 }
 
-/// A read function reaches Replicon's storage and no resource, so the roster is shared into it.
-fn publish_roster(kinds: Res<Kinds>, mut storage: ResMut<ReplicationStorage>) {
-    storage.global.insert(kinds.share());
+/// A read function reaches Replicon's storage and no resource, so the lineup is shared into it.
+fn publish_lineup(lineup: Res<Lineup>, mut storage: ResMut<ReplicationStorage>) {
+    storage.global.insert(lineup.share());
 }
 
-/// The kind as its place in the roster, which the handshake holds both peers to.
+/// The kind as its place among the shipped ones, which the handshake holds both peers to.
 pub(super) fn kind() -> RuleFns<Kind> {
     RuleFns::new(write_kind, read_kind)
 }
@@ -87,17 +106,25 @@ fn write_kind(_: &mut SerializeCtx, kind: &Kind, message: &mut Vec<u8>) -> Resul
 }
 
 fn read_kind(ctx: &mut WriteCtx, message: &mut Bytes) -> Result<Kind> {
-    let kinds = (ctx.storage.global.get::<Kinds>())
-        .expect("the roster is loaded as the app is composed and shared before the first receive");
-    let kind = part::<u8>(message, "kind").and_then(|place| {
-        (kinds.at(place))
-            .map(Kind::share)
-            .map_err(TankRefusal::UnknownKind)
-    });
+    let kind = part(message, "kind").and_then(|place| admit_kind(ctx, place));
     let kind = keep_refusal(ctx, kind)?;
     // Held for this entity until it leaves: what the reads below admit against.
     ctx.insert(kind.share());
     Ok(kind)
+}
+
+/// A kind of this game's lineup, which is all a client has loaded a view and sounds for, and the
+/// one the tank has had since it came: its body was built from it.
+fn admit_kind(ctx: &WriteCtx, place: u8) -> Result<Kind, TankRefusal> {
+    let lineup = (ctx.storage.global.get::<Lineup>())
+        .expect("the lineup is made as the app is composed and shared before the first receive");
+    let kind = (lineup.kinds())
+        .find(|kind| kind.place() == place)
+        .ok_or(TankRefusal::Undealt { place })?;
+    match ctx.get::<Kind>().map(Kind::place) {
+        Some(held) if held != place => Err(TankRefusal::Rekinded { held, sent: place }),
+        _ => Ok(kind.share()),
+    }
 }
 
 /// The root's identity, refused without a kind: no client holds a tank of none.

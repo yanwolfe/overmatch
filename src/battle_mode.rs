@@ -25,7 +25,7 @@ struct Written {
 /// The checked mode.
 #[derive(Debug)]
 pub(crate) struct BattleMode {
-    /// The folder of each kind a Battle deals, in order; at least one.
+    /// The folder of each kind a Battle deals, in order.
     lineup: Vec<String>,
     pub(crate) spawn: SpawnRule,
     /// From a tank's knockout until its player's respawn opens.
@@ -43,13 +43,14 @@ pub(crate) struct SpawnRule {
     pub(crate) minimum_distance_m: f32,
 }
 
-/// The kinds this app deals, in its data's order; at least one.
+/// The kinds this app deals, in its data's order; at least one. A client takes no tank of another
+/// kind: it loads what it draws and plays for these alone, before the first frame.
 #[derive(Resource)]
 pub(crate) struct Lineup(Vec<Kind>);
 
 impl Lineup {
-    /// The kinds `ids` name, in their order; at least one. A name no tank folder answers to stops
-    /// startup with `field`, the file and the field that hold it.
+    /// The kinds `ids` name, in their order. No name, or one no tank folder answers to, stops startup
+    /// with `field`, the file and the field that hold them.
     pub(crate) fn named<'a>(
         field: &str,
         ids: impl IntoIterator<Item = &'a str>,
@@ -60,7 +61,14 @@ impl Lineup {
                 .unwrap_or_else(|unknown| panic!("{field}: {unknown}"))
                 .share()
         };
-        Self(ids.into_iter().map(named).collect())
+        let kinds: Vec<Kind> = ids.into_iter().map(named).collect();
+        assert!(!kinds.is_empty(), "{field}: name at least one tank folder");
+        Self(kinds)
+    }
+
+    /// The same lineup for the wire's reader, which reaches no resource.
+    pub(crate) fn share(&self) -> Self {
+        Self(self.0.iter().map(Kind::share).collect())
     }
 
     /// The kind of the `nth` tank, counted from 0. Past the last kind the order starts over.
@@ -116,7 +124,7 @@ impl BattleMode {
         Self::parse(include_str!("../assets/modes/battle.ron"))
     }
 
-    /// The kinds the mode names. A name no tank folder answers to stops startup.
+    /// The kinds the mode names.
     pub(crate) fn lineup(&self, kinds: &Kinds) -> Lineup {
         let ids = self.lineup.iter().map(String::as_str);
         Lineup::named("assets/modes/battle.ron: lineup", ids, kinds)
@@ -125,10 +133,6 @@ impl BattleMode {
     pub(crate) fn parse(text: &str) -> Self {
         let written: Written =
             ron::from_str(text).unwrap_or_else(|err| panic!("assets/modes/battle.ron: {err}"));
-        assert!(
-            !written.lineup.is_empty(),
-            "assets/modes/battle.ron: lineup must name at least one tank folder — fix the mode data"
-        );
         assert!(
             written.minimum_distance_m.is_finite()
                 && written.minimum_distance_m > 0.0
@@ -174,11 +178,12 @@ mod tests {
     use super::*;
 
     /// A Battle deals the kinds its mode names, each in its turn and from the first again after the
-    /// last; a name no folder answers to stops startup with the file, the field and the folders
-    /// there are. A lineup that dropped or replaced a name would field other tanks than its data
-    /// says. Fixture lineup: every shipped folder.
+    /// last. A name no folder answers to stops startup with the file, the field and the folders there
+    /// are, and so does a lineup of nothing: one that dropped or replaced a name would field other
+    /// tanks than its data says, and an empty one could deal none. Fixture lineup: every shipped
+    /// folder.
     #[test]
-    fn a_lineup_deals_the_named_kinds_in_order_and_refuses_an_unknown_one() {
+    fn a_lineup_deals_the_named_kinds_in_order_and_refuses_one_it_cannot_deal() {
         let kinds = crate::kind::shipped();
         let ids: Vec<&str> = crate::kind::shipped_ids().collect();
         assert!(ids.len() > 1, "the fixture needs two kinds");
@@ -191,31 +196,31 @@ mod tests {
         for (nth, id) in ids.iter().cycle().take(2 * ids.len()).enumerate() {
             assert_eq!(lineup.deal(nth).id(), *id, "tank {nth}");
         }
-        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            naming(&["no such tank"]).lineup(kinds)
-        }))
-        .err()
-        .expect("an unknown folder stops startup");
-        let message = refused
-            .downcast_ref::<String>()
-            .expect("a formatted refusal");
-        for word in ["assets/modes/battle.ron", "lineup", "no such tank"]
-            .iter()
-            .chain(&ids)
-        {
-            assert!(message.contains(word), "{word}: {message}");
+        let refusal = |ids: &[&str]| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| naming(ids).lineup(kinds)))
+                .err()
+                .expect("a lineup that cannot be dealt stops startup")
+                .downcast_ref::<String>()
+                .expect("a formatted refusal")
+                .clone()
+        };
+        let field = "assets/modes/battle.ron: lineup";
+        let unknown = refusal(&["no such tank"]);
+        for word in [field, "no such tank"].iter().chain(&ids) {
+            assert!(unknown.contains(word), "{word}: {unknown}");
         }
+        let empty = refusal(&[]);
+        assert!(empty.contains(field), "{empty}");
     }
 
     /// Invalid mode data must stop the server before players join, rather than invent tuning: a
-    /// missing field, an unknown one, a lineup of nothing, distances out of order or not finite, and
-    /// a respawn wait that is negative or not finite are all refused. The shipped file parses.
+    /// missing field, an unknown one, distances out of order or not finite, and a respawn wait that is
+    /// negative or not finite are all refused. The shipped file parses.
     #[test]
     fn mode_data_is_required_finite_and_ordered() {
         let valid = include_str!("net/fixtures/battle-short.ron");
         BattleMode::parse(valid);
         for (field, written, invalid) in [
-            ("lineup", "[\"tiger_1\"]", "[]"),
             ("minimum_distance_m", "20.0", "0.0"),
             ("minimum_distance_m", "20.0", "NaN"),
             ("target_distance_m", "40.0", "10.0"),

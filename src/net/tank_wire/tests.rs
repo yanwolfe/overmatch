@@ -157,31 +157,39 @@ fn foreign_tank_state_ends_the_match_with_its_cause() {
     );
 }
 
-/// A tank whose kind this build lacks, or whose kind the server never states, is refused whole: a
-/// client that took it would hold a tank no reader can ask anything.
+/// A client takes a tank only of a kind its lineup deals, stated before the tank's other parts and
+/// never changed: it has loaded no view and no sounds for another, a tank of no kind answers no
+/// reader, and a changed one would index its first body by another's servos and gears.
 #[test]
-fn a_tank_without_a_kind_here_ends_the_match_with_its_cause() {
+fn a_tank_whose_kind_does_not_hold_ends_the_match_with_its_cause() {
     let _udp = lock_real_udp_test();
-    let roster = crate::kind::shipped();
-    let last = roster
-        .named(crate::kind::shipped_ids().last().unwrap())
-        .unwrap();
-    let shorter = roster.without_the_last();
-    let unknown = shorter.at(last.place()).err().unwrap();
+    let kind = crate::kind::fixture();
+    let other = crate::kind::shipped_ids()
+        .map(|id| crate::kind::shipped().named(id).unwrap())
+        .find(|other| other.place() != kind.place())
+        .expect("the fixture needs two shipped kinds");
     refuses(
         |server, client, _| {
             let mut storage = client.world_mut().resource_mut::<ReplicationStorage>();
-            storage.global.insert(shorter);
-            server.world_mut().spawn(sound_tank(last));
+            storage.global.insert(Lineup::of(kind));
+            server.world_mut().spawn(sound_tank(other));
         },
-        TankRefusal::UnknownKind(unknown),
+        TankRefusal::Undealt {
+            place: other.place(),
+        },
+    );
+    refuses(
+        |server, _, tank| {
+            server.world_mut().entity_mut(tank).insert(other.share());
+        },
+        TankRefusal::Rekinded {
+            held: kind.place(),
+            sent: other.place(),
+        },
     );
     refuses(
         |server, _, _| {
-            server
-                .world_mut()
-                .spawn(sound_tank(crate::kind::fixture()))
-                .remove::<Kind>();
+            server.world_mut().spawn(sound_tank(kind)).remove::<Kind>();
         },
         TankRefusal::Kindless { part: "identity" },
     );

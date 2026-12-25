@@ -801,7 +801,7 @@ fn build_client(port: u16, client_id: u64, seed: u64, role: HarnessClient) -> Ap
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
-    app.insert_resource(crate::kind::shipped().share());
+    app.insert_resource(crate::battle_mode::Lineup::of(crate::kind::fixture()));
     super::protocol::plugin(&mut app);
     super::view_clock::install(&mut app);
     // A CLIENT's composition: both halves. The view half is what dresses a shell with `ShellVisual`,

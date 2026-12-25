@@ -268,9 +268,8 @@ impl Slot {
 #[derive(SystemParam)]
 pub(crate) struct Rig<'w, 's> {
     commands: Commands<'w, 's>,
-    asset_server: Res<'w, AssetServer>,
     kinds: Res<'w, Kinds>,
-    looks: ResMut<'w, Looks>,
+    looks: Res<'w, Looks>,
     images: ResMut<'w, Assets<Image>>,
     view: Option<Res<'w, StageView>>,
     stage: ResMut<'w, Stage>,
@@ -305,12 +304,7 @@ impl Rig<'_, '_> {
                     self.commands.entity(old.root).despawn();
                 }
                 self.stage.invalidate();
-                let view = StageView::spawn(
-                    &mut self.commands,
-                    &mut self.looks,
-                    &self.asset_server,
-                    kind,
-                );
+                let view = StageView::spawn(&mut self.commands, &self.looks, kind);
                 self.commands.insert_resource(view);
                 false
             }
@@ -599,7 +593,7 @@ mod tests {
         app.finish();
         app.cleanup();
         app.insert_resource(crate::kind::shipped().share())
-            .insert_resource(Looks::unmade_fixture())
+            .insert_resource(Looks::unmade())
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Image>()

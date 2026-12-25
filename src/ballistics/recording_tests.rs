@@ -128,6 +128,8 @@ fn tank(
     let root = app
         .world_mut()
         .spawn((
+            // The name its records give it; the body is the fixture's own.
+            crate::kind::fixture().share(),
             Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)),
             RigidBody::Kinematic,
             LinearVelocity(velocity),

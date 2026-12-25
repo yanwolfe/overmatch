@@ -839,7 +839,7 @@ mod tests {
     fn a_rig_that_waits_for_the_games_own_work_does_not_wait_for_ever() {
         let mut app = raising();
         app.insert_resource(TimeUpdateStrategy::ManualDuration(LONGEST_FRAME));
-        app.insert_resource(Looks::unmade_fixture());
+        app.insert_resource(Looks::unmade());
         for _ in 0..2 * STUCK_AFTER.as_secs() {
             assert!(raised(&mut app).is_empty());
         }

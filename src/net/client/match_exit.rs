@@ -68,7 +68,7 @@ pub(super) fn client_app() -> App {
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
-    app.insert_resource(crate::kind::shipped().share());
+    app.insert_resource(crate::battle_mode::Lineup::of_every_shipped_kind());
     crate::net::protocol::plugin(&mut app);
     crate::net::debris_stress::install_client(&mut app);
     // The tests mark the attempt initiated, so what the loading screen waits for never lands.

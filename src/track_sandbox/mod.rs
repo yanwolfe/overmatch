@@ -805,12 +805,7 @@ fn spawn_environment(
 
 /// Spawn the rig: the hull with its kind, its model, its colliders and its wheel carriers, and the
 /// drivetrain's state.
-fn build_rig(
-    mut commands: Commands,
-    lineup: Res<Lineup>,
-    mut looks: ResMut<Looks>,
-    asset_server: Res<AssetServer>,
-) {
+fn build_rig(mut commands: Commands, lineup: Res<Lineup>, looks: Res<Looks>) {
     let kind = lineup.deal(0);
     let spec = kind.sheet();
     let geom = kind.running_gear().geometry();
@@ -873,11 +868,7 @@ fn build_rig(
         .with_children(|parent| {
             // The game's scene has authored hull-local vertices: an identity child aligns
             // the visual exactly with the derived geometry overlay.
-            parent.spawn((
-                looks.view(kind, &asset_server),
-                Transform::IDENTITY,
-                Visibility::default(),
-            ));
+            parent.spawn((looks.view(kind), Transform::IDENTITY, Visibility::default()));
 
             // Authored `*_Collider` proxies declared in tank data, built through the game's
             // `MeshGeometry::convex_hull_colliders`: node-local POSITION buffers, one hull per

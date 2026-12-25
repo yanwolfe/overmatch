@@ -96,15 +96,10 @@ pub struct StageView {
 
 impl StageView {
     /// Spawn the stage view of a tank of `kind`.
-    pub(super) fn spawn(
-        commands: &mut Commands,
-        looks: &mut Looks,
-        asset_server: &AssetServer,
-        kind: Kind,
-    ) -> Self {
+    pub(super) fn spawn(commands: &mut Commands, looks: &Looks, kind: Kind) -> Self {
         let root = commands
             .spawn((
-                looks.view(&kind, asset_server),
+                looks.view(&kind),
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 VisualScope::PEN_CAM_STAGE,

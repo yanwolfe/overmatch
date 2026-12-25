@@ -40,10 +40,8 @@ pub(crate) struct Kinds(Vec<Kind>);             // private field
 impl Kinds {
     pub(crate) fn load(root: &Path) -> Result<Self, Vec<Finding>>;   // every folder, before any schedule
     pub(crate) fn named(&self, id: &str) -> Result<&Kind, UnknownKind>;
-    pub(crate) fn at(&self, place: u8) -> Result<&Kind, NoKindAt>;
     pub(crate) fn of_sheet(&self, file: &str) -> Option<&Kind>;      // the vehicle a shot record names
     pub(crate) fn shot_vocabulary(&self) -> ShotVocabulary;          // the words shot records are told in
-    pub(crate) fn share(&self) -> Self;         // for the wire's reader, which reaches no resource
 }
 // src/kind/look.rs, client only
 #[derive(Component)] #[component(immutable)]
@@ -53,7 +51,8 @@ pub(crate) struct ViewGlb(Handle<Gltf>);        // the file a root shows; privat
 #[derive(Resource)]
 pub(crate) struct Looks(Vec<Asked>);
 impl Looks {
-    pub(crate) fn view(&mut self, kind: &Kind, server: &AssetServer) -> ViewGlb;  // the one asker
+    pub(crate) fn ask(&mut self, kind: &Kind, ..);           // the one asker, before the first frame
+    pub(crate) fn view(&self, kind: &Kind) -> ViewGlb;
 }
 // src/battle_mode.rs
 #[derive(Resource)]
@@ -70,14 +69,16 @@ impl Lineup {
 - `Kind` on the server holds everything the sim reads; `Look` needs loaded assets and never feeds it.
 - **What stops "ask the world".** The per-kind types are no resources, so `Res<..>` of one does not
   compile, and no constant or macro names a tank. `Kinds` offers no first, only or iterator of kinds: a
-  kind comes from a tank, from a name in data, or from the wire. `of_sheet` and `shot_vocabulary` both
+  kind comes from a tank, from a name in data, or from the lineup. `of_sheet` and `shot_vocabulary` both
   answer to a name in data, the one a shot's record holds, and hand out no "the" kind.
 - **What stops a tank of no kind.** `TrackGripElements` and `NetTank`, which only a tank holds, check
   for the kind as they are added (`kind::admit_tank`) and panic without one. A hook, not a required
   component: a constructor that panics leaves Bevy a half-written row.
 - **What stops a second asker for a view glb.** Bevy loads the whole file again for a label asked for
-  before the file has landed. So a root carries `ViewGlb`, which `Looks::view` alone makes, and takes
+  before the file has landed. So `Looks::ask` alone asks, a root carries `ViewGlb`, and it takes
   its `Look` with the scene once the file has landed.
+- **What stops a file read in a match.** A client asks for the views and sounds of its lineup's kinds
+  before the first frame, and takes no tank of another kind.
 - The lineup (which kinds a Battle deals, in order) is a line in `assets/modes/battle.ron`. Each
   sandbox's data file has a `tank` line, and its lineup deals that kind alone; `bitprobe` and the
   ballistic fuzzer take the folder as a required argument. None has a default.
@@ -117,18 +118,21 @@ cleverer. The owner judges by driving.
 
 ## 3. The wire
 
-- `Kind` itself replicates, as its place in the roster, at the highest rule priority. Its read function
+- `Kind` itself replicates, as its place among the folders, at the highest rule priority. Its read function
   stores the kind in Replicon's per-entity storage; `ServoAngles` and `TankTransmission` are then
   admitted against that kind, and `NetTank` is refused without one. An entity's components land in one
-  insertion, so a client holds a tank with its kind or no tank. No kind yet, a wrong count, an angle
-  past the stops, a gear off the ladder or the wrong steering variant are typed refusals that end the
-  match with their cause.
+  insertion, so a client holds a tank with its kind or no tank. A kind the client's lineup does not
+  deal, another kind for a tank that has one, no kind yet, a wrong count, an angle past the stops, a
+  gear off the ladder or the wrong steering variant are typed refusals that end the match with their
+  cause.
 - Read in `bevy_replicon-0.45.5`, not run: rules are kept in priority order (`rules.rs:984`; among
   equal priorities the order is not the registration's, so the kind's is strictly the highest), one
   entity's components are written and applied in that order (`replicated_archetypes.rs`, `client.rs`),
   storage is per entity and dropped with it (`client.rs:201`), an immutable component can be written
   (`receive_fns.rs:81`). A test pins the order; if it breaks, every join fails loudly.
-- The handshake covers every kind's id, sheet and sim glb. Each life is a new root and states its kind.
+- The handshake covers every kind's id, sheet and sim glb, and no mode data: two builds of one version
+  whose `battle.ron` differ connect, and the refusal above names the cause. Each life is a new root
+  and states its kind.
 
 ## 4. What each design lost
 

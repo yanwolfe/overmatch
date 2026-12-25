@@ -1,9 +1,9 @@
 //! A kind of tank: everything one tank folder says, read and checked before any schedule runs.
 //!
 //! Every tank carries its [`Kind`] from the batch that creates it, and whoever needs a fact about a
-//! tank asks that tank. [`Kinds`] answers to a name written in data or a place a peer sent, and
-//! offers no first, only or list of kinds, so nothing can ask the world for "the tank's" facts. What
-//! a client draws a kind with is its [`Look`]. The design and what it rejected:
+//! tank asks that tank. [`Kinds`] answers to a name written in data, and offers no first, only or
+//! list of kinds, so nothing can ask the world for "the tank's" facts. What a client draws a kind
+//! with is its [`Look`]. The design and what it rejected:
 //! `.agents/docs/design/tank-kinds.md`.
 
 use std::path::Path;
@@ -84,7 +84,7 @@ impl Kind {
         &self.0.blueprint.file
     }
 
-    /// Its place in the roster, which is what the wire sends of it.
+    /// Its place among the shipped kinds, which is what the wire sends of it.
     pub(crate) fn place(&self) -> u8 {
         (TANK_SHEETS.iter().position(|(id, _)| *id == self.id()))
             .expect("every kind is read from a folder this build embeds") as u8
@@ -224,7 +224,7 @@ const _: () = assert!(
     "a kind rides the wire as one byte: widen Kind::place before adding this folder"
 );
 
-/// Every kind this build ships, in byte order of the id: the roster.
+/// Every kind this build ships, in byte order of the id.
 #[derive(Resource)]
 pub(crate) struct Kinds(Vec<Kind>);
 
@@ -268,25 +268,10 @@ impl Kinds {
         }
     }
 
-    /// The same roster for the wire's reader, which reaches no resource.
+    /// The same kinds for a test's app.
+    #[cfg(test)]
     pub(crate) fn share(&self) -> Self {
         Self(self.0.iter().map(Kind::share).collect())
-    }
-
-    /// The kind a peer means by `place`.
-    pub(crate) fn at(&self, place: u8) -> Result<&Kind, NoKindAt> {
-        (self.0.get(usize::from(place))).ok_or(NoKindAt {
-            place,
-            held: self.0.len(),
-        })
-    }
-
-    /// The roster of a build that lacks the last kind.
-    #[cfg(test)]
-    pub(crate) fn without_the_last(&self) -> Self {
-        let mut roster = self.share();
-        roster.0.pop();
-        roster
     }
 
     /// The kind whose sheet is `file`, as a shot's record names the tank it struck.
@@ -294,15 +279,9 @@ impl Kinds {
         self.0.iter().find(|kind| kind.file() == file)
     }
 
-    /// The words this build's shot records are told in: every kind's, the shipped rounds' and the
-    /// shapes their fields are thrown in. The game's damage model, game state only.
+    /// The [`shot_vocabulary`] of a record kept in a file, which may strike any shipped kind.
     pub(crate) fn shot_vocabulary(&self) -> ShotVocabulary {
-        ShotVocabulary::new(
-            (self.0.iter()).map(|kind| (kind.file(), kind.body().geometry(), kind.sheet())),
-            RoundRegistry::shipped(),
-            ConeShape::shipped(),
-            BurstFields::shipped(),
-        )
+        shot_vocabulary(&self.0)
     }
 
     /// The kind whose folder is `id`, for a name written in data.
@@ -315,26 +294,6 @@ impl Kinds {
             })
     }
 }
-
-/// A place past the end of this build's roster: a peer fields a kind this build does not hold.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NoKindAt {
-    place: u8,
-    held: usize,
-}
-
-impl std::fmt::Display for NoKindAt {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "kind {}, and this game holds {}: update the game",
-            u16::from(self.place) + 1,
-            self.held
-        )
-    }
-}
-
-impl std::error::Error for NoKindAt {}
 
 /// A name in data that no tank folder answers to. The reader adds the file that says it.
 #[derive(Debug)]
@@ -356,6 +315,17 @@ impl std::fmt::Display for UnknownKind {
 }
 
 impl std::error::Error for UnknownKind {}
+
+/// The words the shot records of tanks of `kinds` are told in: the kinds' own, the shipped rounds'
+/// and the shapes their fields are thrown in. The game's damage model, game state only.
+pub(crate) fn shot_vocabulary<'a>(kinds: impl IntoIterator<Item = &'a Kind>) -> ShotVocabulary {
+    ShotVocabulary::new(
+        (kinds.into_iter()).map(|kind| (kind.file(), kind.body().geometry(), kind.sheet())),
+        RoundRegistry::shipped(),
+        ConeShape::shipped(),
+        BurstFields::shipped(),
+    )
+}
 
 /// What two peers must hold alike to share a match's tanks: every kind's id, sheet and sim model,
 /// in the order kinds are numbered on the wire. The handshake states it before any app exists.

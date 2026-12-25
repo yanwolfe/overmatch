@@ -407,9 +407,9 @@ pub(super) fn attach_replication_sender(add: On<Add<LinkOf>>, mut commands: Comm
 }
 
 /// Each link's lane: its place in the [`Lineup`]'s deal, and about a fixed spawn point (a ram
-/// recipe's or a harness script's), so concurrent tanks do not overlap at spawn. A link keeps its lane for every life of the Battle and
-/// a new link takes the next, so the lanes in use are bounded by the Battle's links, never by its
-/// respawns.
+/// recipe's or a harness script's), so concurrent tanks do not overlap at spawn. A link keeps its
+/// lane for every life of the Battle and a new link takes the next, so the lanes in use are bounded
+/// by the Battle's links, never by its respawns.
 #[derive(Resource, Default)]
 struct SpawnLane {
     next: u32,
@@ -425,11 +425,6 @@ impl SpawnLane {
             *next += 1;
             lane
         })
-    }
-
-    /// The lane `link` holds, or the one it would take were it the next to spawn.
-    fn expected(&self, link: Entity) -> u32 {
-        self.of.get(&link).copied().unwrap_or(self.next)
     }
 }
 
@@ -857,14 +852,13 @@ struct SpawnPickGround<'w> {
 }
 
 /// Evaluate each sending link's newest pick per frame, for the tank it has or, while it has none,
-/// the one the lineup deals it. Superseded clicks do not run placement or change its accepted
+/// the widest one the lineup deals. Superseded clicks do not run placement or change its accepted
 /// destination. Nothing in a request names another player.
 fn receive_spawn_points(
     mut receivers: Query<(Entity, &mut MessageReceiver<SetSpawnPoint>), With<ClientOf>>,
     mut overrides: ResMut<SpawnOverrides>,
     ground: SpawnPickGround,
     lineup: Res<Lineup>,
-    lane: Res<SpawnLane>,
     mut own: Query<(&ControlledBy, &mut RespawnState, &Kind)>,
     mut refused: Local<bevy::platform::collections::HashMap<Entity, SpawnPickRefusal>>,
 ) {
@@ -880,19 +874,18 @@ fn receive_spawn_points(
                     .copied()
                     .collect::<Vec<_>>()
             });
-            let kind = own
-                .iter()
+            let radius = (own.iter())
                 .find(|(controlled, ..)| controlled.owner == link)
                 .map_or_else(
-                    || lineup.deal(lane.expected(link) as usize),
-                    |(_, _, kind)| kind,
+                    || lineup.contact_radius(),
+                    |(_, _, kind)| kind.body().contact_radius(),
                 );
             let checked = check_spawn_pick(
                 half_extent,
                 request,
                 standing.as_slice(),
                 ground.height.as_deref(),
-                kind.body().contact_radius(),
+                radius,
             );
             // A phase boundary can remove the old root before this frame drains its last messages.
             for (controlled, mut state, _) in &mut own {
@@ -2391,6 +2384,62 @@ mod tests {
             assert_eq!(choices.len(), 1, "gone links retain no spawn choice");
             assert_eq!(choices.get(&staying), Some(&point));
         }
+    }
+
+    /// A player between tanks may be dealt any kind of the lineup next, so their pick is checked for
+    /// the widest: one accepted for a narrower kind would show them ground their tank is then
+    /// refused. Once their tank stands, a pick is checked for that tank. Fixture: two blocks around
+    /// the point, their lane wide enough for the narrowest shipped kind and not for the widest.
+    #[test]
+    fn a_pick_without_a_tank_is_checked_for_the_widest_kind_dealt() {
+        let mut kinds: Vec<&Kind> = crate::kind::shipped_ids()
+            .map(|id| crate::kind::shipped().named(id).unwrap())
+            .collect();
+        let radius = |kind: &Kind| kind.body().contact_radius();
+        kinds.sort_by(|a, b| radius(a).total_cmp(&radius(b)));
+        let (narrow, wide) = (kinds[0], kinds[kinds.len() - 1]);
+        assert!(
+            radius(narrow) < radius(wide),
+            "the fixture needs two kinds of different size"
+        );
+        let mut app = spawn_pick_app();
+        app.insert_resource(Lineup::named(
+            "fixture",
+            [narrow.id(), wide.id()],
+            crate::kind::shipped(),
+        ));
+        // Between two Battles a link has no tank.
+        app.world_mut()
+            .query::<&mut BattleState>()
+            .single_mut(app.world_mut())
+            .unwrap()
+            .phase = super::super::battle::BattlePhase::Results {
+            ends_at: crate::sim_tick::SimTick::new(100_000),
+            outcome: super::super::battle::BattleOutcome::NoContest,
+        };
+        let point = Vec2::new(100.0, 0.0);
+        // Each block covers every nearby candidate on its side of the lane.
+        let size = Vec3::new(120.0, 2.0, 240.0);
+        let off_centre = (radius(narrow) + radius(wide)) / 2.0 + size.x / 2.0;
+        let blocks = [-off_centre, off_centre]
+            .map(|x| Transform::from_xyz(point.x + x, 1.0, point.y).with_scale(size));
+        (app.world_mut().resource_mut::<SpawnObstacles>().0).extend(blocks);
+        let link = pick_link(&mut app, 1);
+        send_pick(&mut app, link, point);
+        assert_eq!(app.world().resource::<SpawnOverrides>().0.get(&link), None);
+        app.world_mut().spawn((
+            ControlledBy {
+                owner: link,
+                lifetime: Default::default(),
+            },
+            narrow.share(),
+            RespawnState::default(),
+        ));
+        send_pick(&mut app, link, point);
+        assert_eq!(
+            app.world().resource::<SpawnOverrides>().0.get(&link),
+            Some(&point)
+        );
     }
 
     /// A peer can supersede many choices in one frame; only the newest may spend solver work

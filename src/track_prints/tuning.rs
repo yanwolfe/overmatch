@@ -65,13 +65,13 @@ fn panel(
     mut contexts: EguiContexts,
     mut ground: ResMut<GroundTypes>,
     mut status: ResMut<Status>,
-    tank: Option<Single<&Kind, With<Controlled>>>,
+    tank: Query<&Kind, With<Controlled>>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    // `None` before the player's tank spawns.
-    let kpa = tank.map(|kind| super::tank_ground_pressure_kpa(kind.running_gear().geometry()));
+    let kpa = crate::tank::controlled_one(tank.single())
+        .map(|kind| super::tank_ground_pressure_kpa(kind.running_gear().geometry()));
     let mut table = ground.clone();
     let mut save = false;
     let mut reload = false;

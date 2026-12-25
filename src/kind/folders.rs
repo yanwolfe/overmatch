@@ -17,7 +17,7 @@ const MEMBERS: [&str; 3] = [SHEET, ".sim.glb", ".lod.json"];
 #[derive(Debug)]
 pub(crate) enum FolderFault {
     Unreadable {
-        directory: PathBuf,
+        path: PathBuf,
         error: std::io::Error,
     },
     /// A tank file under another folder's id: a copied folder, whose tank would be two tanks' one id.
@@ -34,7 +34,7 @@ impl FolderFault {
     /// The file or folder at fault.
     pub(crate) fn path(&self) -> &Path {
         match self {
-            Self::Unreadable { directory, .. } => directory,
+            Self::Unreadable { path, .. } => path,
             Self::OtherId { file, .. } => file,
             Self::NoSheet { sheet } => sheet,
         }
@@ -65,10 +65,11 @@ pub(crate) fn tank_ids(assets: &Path) -> Result<Vec<String>, FolderFault> {
     let mut ids = Vec::new();
     for id in names(assets)? {
         let folder = assets.join(&id);
-        if !folder.is_dir() {
+        let entry = std::fs::metadata(&folder).map_err(unreadable(&folder))?;
+        if !entry.is_dir() {
             continue;
         }
-        let mut holds = false;
+        let mut held = Vec::new();
         for name in names(&folder)? {
             let Some(suffix) = MEMBERS.iter().find(|suffix| name.ends_with(**suffix)) else {
                 continue;
@@ -80,13 +81,13 @@ pub(crate) fn tank_ids(assets: &Path) -> Result<Vec<String>, FolderFault> {
                     expected,
                 });
             }
-            holds = true;
+            held.push(*suffix);
         }
-        if !holds {
+        if held.is_empty() {
             continue;
         }
-        let sheet = folder.join(format!("{id}{SHEET}"));
-        if !sheet.is_file() {
+        if !held.contains(&SHEET) {
+            let sheet = folder.join(format!("{id}{SHEET}"));
             return Err(FolderFault::NoSheet { sheet });
         }
         ids.push(id);
@@ -109,10 +110,12 @@ fn names(directory: &Path) -> Result<Vec<String>, FolderFault> {
         names.sort();
         Ok(names)
     };
-    read().map_err(|error| FolderFault::Unreadable {
-        directory: directory.to_owned(),
-        error,
-    })
+    read().map_err(unreadable(directory))
+}
+
+fn unreadable(path: &Path) -> impl FnOnce(std::io::Error) -> FolderFault {
+    let path = path.to_owned();
+    move |error| FolderFault::Unreadable { path, error }
 }
 
 #[cfg(test)]
@@ -173,5 +176,23 @@ mod tests {
         let refused =
             ids("bare", &["a/a.sim.glb", "a/a.lod.json"]).expect_err("the folder holds no sheet");
         assert!(refused.path().ends_with("a/a.tank.ron"), "{refused}");
+    }
+
+    /// An entry of the asset root that cannot be read stops the build and the game with its name: one
+    /// read as "no tank" would ship without that tank.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_entry_is_refused_by_name() {
+        let root =
+            std::env::temp_dir().join(format!("overmatch-kinds-link-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(root.join("gone"), root.join("a")).unwrap();
+        let read = tank_ids(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        let refused = read.expect_err("the entry leads nowhere");
+        assert!(
+            matches!(&refused, FolderFault::Unreadable { path, .. } if path.ends_with("a")),
+            "{refused}"
+        );
     }
 }

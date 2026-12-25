@@ -21,7 +21,7 @@ use super::wire::{
     Audience, BuiltExplanation, CodecError, ShooterReplay, ShotExplanation, ShotVocabulary,
     TankLife,
 };
-use crate::kind::Kinds;
+use crate::battle_mode::Lineup;
 use crate::state::GameplaySet;
 use crate::tank::Controlled;
 use crate::{CombatantId, FreeShooter, ShotClock, ShotId, WeaponClock};
@@ -45,9 +45,10 @@ pub(crate) const READ_WINDOW_S: f64 = 10.0;
 /// past a second the client's picture of the shot is missing, not late.
 pub(crate) const IMPACT_TIMEOUT_S: f64 = 1.0;
 
-/// The [`ShotVocabulary`] of this build's kinds. Mounted after [`crate::kind::plugin`].
+/// The [`ShotVocabulary`] of the kinds this app fields: a record of another decodes nowhere, so a
+/// view opens on none it has no look for. Mounted after the app's [`Lineup`].
 pub(crate) fn plugin(app: &mut App) {
-    let vocabulary = app.world().resource::<Kinds>().shot_vocabulary();
+    let vocabulary = crate::kind::shot_vocabulary(app.world().resource::<Lineup>().kinds());
     app.insert_resource(vocabulary);
 }
 
