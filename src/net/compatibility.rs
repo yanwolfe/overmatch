@@ -23,8 +23,7 @@ use crate::fingerprint::{FNV_OFFSET_BASIS, fingerprint_field, fnv1a_64};
 const MAGIC: &str = "overmatch-compat";
 
 /// A netcode custom denial carries at most `u8::MAX` bytes of reason; the token's user data holds
-/// [`USER_DATA_BYTES`]. DERIVED: beside a three-digit revision and the eight content terms of
-/// [`Compatibility::local`], 14 bytes are left for the version, and none for a ninth term.
+/// [`USER_DATA_BYTES`].
 const MAX_RECORD_BYTES: usize = u8::MAX as usize;
 
 /// Resolution: bound untrusted version text parsing and refusal-screen work.
@@ -57,8 +56,10 @@ impl Compatibility {
     ///   spawn heights or hull collisions reach play.
     /// * `materials`: embedded `materials.ron` sets every hard body's resistance and is invisible to
     ///   the map digest and the wire manifest.
-    /// * `tank`: every kind's id, embedded sheet and adjacent sim artifact, which number the kinds
-    ///   and decide each one's weapon, stowage and health-volume indices.
+    /// * `tank`: the kinds this build has and the mode that deals them. Every kind's id, embedded
+    ///   sheet and adjacent sim artifact number the kinds and decide each one's weapon, stowage and
+    ///   health-volume indices; the embedded Battle mode's lineup decides which kinds a client is
+    ///   ready to show.
     /// * `armaments`: the game's damage model binds fuze modes and round facts from the embedded
     ///   round-type, round and gun registries, so a handshake-matched receiver can refuse an
     ///   unresolvable index as malformed input rather than wait for data skew to resolve.
@@ -67,7 +68,6 @@ impl Compatibility {
     /// * `ground`: the ground-type table beside the binary sets the server's ground response and
     ///   each client's prints and drawn belt sink; a peer holding another table draws sinkage the
     ///   server's ground never had.
-    /// * `mode`: the embedded Battle mode's lineup decides which kinds a client is ready to show.
     ///
     /// Cached per process: map files must stay fixed while running, and the heightmap is tens of MB.
     pub(crate) fn local() -> &'static Self {
@@ -88,7 +88,13 @@ impl Compatibility {
                 content: [
                     ("map", crate::map::content_digest(&root)),
                     ("materials", bytes_digest(crate::substances::MATERIALS_RON)),
-                    ("tank", crate::kind::content_digest(&root)),
+                    (
+                        "tank",
+                        tank_digest(
+                            crate::kind::content_digest(&root),
+                            crate::battle_mode::BATTLE_RON,
+                        ),
+                    ),
                     (
                         "armaments",
                         armaments_digest(
@@ -100,7 +106,6 @@ impl Compatibility {
                     ("shooting", bytes_digest(crate::shooting::SHOOTING_RON)),
                     ("aim", bytes_digest(crate::aim::INPUT_RON)),
                     ("ground", fnv1a_64(FNV_OFFSET_BASIS, &ground_types)),
-                    ("mode", bytes_digest(crate::battle_mode::BATTLE_RON)),
                 ]
                 .map(|(key, digest)| (key.to_owned(), digest))
                 .into(),
@@ -240,6 +245,11 @@ fn digest(value: &str) -> Option<u64> {
 
 fn bytes_digest(text: &str) -> u64 {
     fnv1a_64(FNV_OFFSET_BASIS, text.as_bytes())
+}
+
+/// The kinds' own digest with the text of the mode that deals them folded in.
+fn tank_digest(kinds: u64, mode: &str) -> u64 {
+    fingerprint_field(kinds, b"mode", mode.as_bytes())
 }
 
 /// The game's damage model: fingerprint every embedded armament key and source, in the index's
@@ -539,14 +549,19 @@ mod tests {
                 .unwrap_or_else(|| panic!("the record states `{key}`"))
         };
         assert_eq!(stated("map"), crate::map::content_digest(&root));
-        assert_eq!(stated("tank"), crate::kind::content_digest(&root));
+        assert_eq!(
+            stated("tank"),
+            tank_digest(
+                crate::kind::content_digest(&root),
+                crate::battle_mode::BATTLE_RON,
+            )
+        );
         assert_eq!(stated("ground"), fnv1a_64(FNV_OFFSET_BASIS, &ground));
         assert_eq!(
             stated("materials"),
             bytes_digest(crate::substances::MATERIALS_RON)
         );
         assert_eq!(stated("aim"), bytes_digest(crate::aim::INPUT_RON));
-        assert_eq!(stated("mode"), bytes_digest(crate::battle_mode::BATTLE_RON));
         assert_eq!(
             stated("shooting"),
             bytes_digest(crate::shooting::SHOOTING_RON)
@@ -559,6 +574,16 @@ mod tests {
                 crate::armaments_index::GUN_FILES,
             )
         );
+    }
+
+    /// A client shows only its lineup's kinds, so another mode or another set of kinds must refuse
+    /// at connect: a mutant that folds one of them away lets a server deal a kind the client
+    /// refuses in the match.
+    #[test]
+    fn the_mode_and_the_kinds_each_move_the_tank_digest() {
+        let base = tank_digest(1, "mode source");
+        assert_ne!(base, tank_digest(1, "changed source"));
+        assert_ne!(base, tank_digest(2, "mode source"));
     }
 
     /// The game's damage model: a registry-only fuze or gun edit must refuse at connect even when
