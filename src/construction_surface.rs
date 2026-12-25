@@ -297,6 +297,9 @@ impl BoxAxis {
 /// Walls use the upright image convention; the top tangent's cube edge and every face's lane are
 /// authored. The corners are `n ± t ± b` halved, so a face is the cube's own only while its frame
 /// runs along the cube's edges: [`BoxAxis`] admits no other top tangent.
+///
+/// Its vertex layout is a construction's own (`construction::view::Faces`), white where that is
+/// tinted, so that one specimen warms the pipelines of both ([`crate::warm_up`]).
 pub(crate) fn unit_box(top_tangent: BoxAxis, lanes: &[SurfaceLane; 6]) -> Mesh {
     // (outward normal, tangent). A wall's tangent is `Y × n`, which makes its image-up `+Y`.
     let faces = [
@@ -325,12 +328,14 @@ pub(crate) fn unit_box(top_tangent: BoxAxis, lanes: &[SurfaceLane; 6]) -> Mesh {
         }
         indices.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
     }
+    let colors = vec![[1.0_f32; 4]; positions.len()];
     Mesh::new(PrimitiveTopology::TriangleList, default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, packs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_indices(Indices::U16(indices))
 }
 

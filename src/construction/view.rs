@@ -775,27 +775,25 @@ pub(crate) fn crack_material() -> StandardMaterial {
     }
 }
 
-/// What the warm-up draws of the constructions that can break. A plain placed block is not among
-/// them, and [`crate::construction_surface::unit_box`] has a vertex layout of its own, so it stays cold.
+/// What the warm-up draws of the constructions.
 #[derive(bevy::ecs::system::SystemParam)]
 struct Specimens<'w, 's> {
     look: Option<Res<'w, Look>>,
-    crumbs: Option<Res<'w, crumbs::Kit>>,
-    views: Query<'w, 's, &'static Mesh3d, With<View>>,
+    placed: Query<'w, 's, &'static Mesh3d, With<MeshMaterial3d<ConstructionMaterial>>>,
     surfaces: ResMut<'w, Assets<ConstructionMaterial>>,
 }
 
 impl Specimens<'_, '_> {
-    /// In the warm-up's `group`: a placed construction's mesh in the shared material and in a
-    /// [`holed`] copy, one crack strip, and one batch of small rubble. [`Faces::mesh`] and
-    /// [`Strips::mesh`] give a broken construction, a fallen piece and every crack the vertex
-    /// layouts drawn here.
+    /// In the warm-up's `group`: a placed mesh in the shared material and in a [`holed`] copy, and
+    /// one crack strip. [`Faces::mesh`], [`crate::construction_surface::unit_box`] and
+    /// [`Strips::mesh`] give every construction, whole or broken, a fallen piece, a plain block and
+    /// every crack the vertex layouts drawn here.
     fn spawn(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, group: Entity) {
         let Some(look) = &self.look else {
             return; // This world was built without constructions to draw.
         };
-        let Some(Mesh3d(construction)) = self.views.iter().next() else {
-            return; // The map places nothing that breaks.
+        let Some(Mesh3d(placed)) = self.placed.iter().next() else {
+            return; // The map places no construction.
         };
         let shared = self
             .surfaces
@@ -804,7 +802,7 @@ impl Specimens<'_, '_> {
         let holed = holed(shared, shared.extension.holes.clone());
         let holed = self.surfaces.add(holed);
         for surface in [&look.surface, &holed] {
-            warm_up::show(commands, group, construction, surface);
+            warm_up::show(commands, group, placed, surface);
         }
         let mut strips = Strips::default();
         strips.add(
@@ -814,9 +812,6 @@ impl Specimens<'_, '_> {
         );
         let strips = meshes.add(strips.mesh());
         warm_up::show(commands, group, &strips, &look.cracks);
-        if let Some(crumbs) = &self.crumbs {
-            crumbs.specimen(commands, group);
-        } // A composition that mounts no small rubble has none to warm.
     }
 }
 
@@ -2549,12 +2544,13 @@ mod tests {
             .collect()
     }
 
-    /// EVERY MESH A BREAK DRAWS HAS ITS PIPELINES' KEY AMONG THE UNCULLED [`Specimens`], or the
-    /// warm-up that spawns them leaves the player's first break to stall: a holed construction, its
-    /// cracks and a plain fallen piece, against the specimens of the construction standing whole. The
-    /// fates, cracks and hole are ASSUMED fixture state, set directly rather than reached by law.
+    /// EVERY MESH A CONSTRUCTION DRAWS HAS ITS PIPELINES' KEY AMONG THE UNCULLED [`Specimens`], or
+    /// the warm-up that spawns them leaves the player's first break, or first sight of a plain placed
+    /// block, to stall: a holed construction, its cracks, a plain fallen piece and a block, against
+    /// the specimens of the construction standing whole. The fates, cracks and hole are ASSUMED
+    /// fixture state, set directly rather than reached by law.
     #[test]
-    fn a_break_draws_nothing_the_specimens_lack() {
+    fn constructions_draw_nothing_the_specimens_lack() {
         use bevy::ecs::system::RunSystemOnce;
         let kind = bare_house();
         let mut world = World::new();
@@ -2569,7 +2565,8 @@ mod tests {
                 Breakage::new(kind.clone(), 3),
             ))
             .id();
-        world.spawn((View, Mesh3d(intact), MeshMaterial3d(shared), ChildOf(root)));
+        let whole = (View, Mesh3d(intact), MeshMaterial3d(shared.clone()));
+        world.spawn((whole, ChildOf(root)));
         let rig = world.spawn_empty().id();
         world
             .run_system_once(
@@ -2581,6 +2578,12 @@ mod tests {
             )
             .unwrap();
 
+        let block = crate::construction_surface::unit_box(
+            crate::construction_surface::BoxAxis::X,
+            &[crate::construction_surface::SurfaceLane::Primary; 6],
+        );
+        let block = world.resource_mut::<Assets<Mesh>>().add(block);
+        world.spawn((Mesh3d(block), MeshMaterial3d(shared)));
         let (e, chunks) = chunked_element(&kind);
         let (holed, fallen) = (chunks.start, chunks.start + 1);
         let mut shape = Shape::intact(&kind.layout);
@@ -2609,7 +2612,11 @@ mod tests {
 
         let specimens = pipeline_keys::<With<NoFrustumCulling>>(&mut world);
         let drawn = pipeline_keys::<Without<NoFrustumCulling>>(&mut world);
-        assert_eq!(drawn.len(), 3, "the construction, its cracks and the piece");
+        assert_eq!(
+            drawn.len(),
+            4,
+            "the construction, its cracks, the piece and the block"
+        );
         for key in &drawn {
             assert!(specimens.contains(key), "{key:?} is not in {specimens:?}");
         }
