@@ -399,7 +399,8 @@ fn the_armour_overlay_copies_the_armour_alone() {
 #[test]
 fn the_free_fly_camera_is_the_one_player_view() {
     let mut app = App::new();
-    app.add_systems(Startup, spawn_camera);
+    app.insert_resource(Lineup::of(crate::kind::fixture()))
+        .add_systems(Startup, spawn_camera);
     app.update();
     let world = app.world_mut();
     let views: Vec<bool> = world
