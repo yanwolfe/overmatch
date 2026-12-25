@@ -404,9 +404,6 @@ pub struct BoxPlan {
     /// The centre of its real shape's bounds, for framing; `None` when the tank asset has no
     /// component of that name.
     pub center: Option<Vec3>,
-    /// The low and high heights (m, the record frame's up, tank-up) of its real shape; `None` with
-    /// `center`.
-    pub heights: Option<(f32, f32)>,
     /// Its HP pool (HP points): the points that disable it whole.
     pub count: u32,
     /// The HP points it showed at the shot ([`crate::damage_cam::ComponentState::shown`]): every
@@ -572,10 +569,6 @@ impl Plan {
                 let (line_dose, field_dose) = dose.map_or((0.0, 0.0), |d| (d.line, d.field));
                 let shape = shapes.get(&component.name);
                 let center = shape.map(|shape| shape.center());
-                let heights = shape.map(|shape| {
-                    let (lo, hi) = shape.bounds();
-                    (lo.y, hi.y)
-                });
                 // Each way the picture reaches it, at its record time: the line's entry, and each
                 // dosing field's front at that field's own speed.
                 let by_line = (line_dose > 0.0)
@@ -606,7 +599,6 @@ impl Plan {
                     name: component.name.clone(),
                     role: component.role,
                     center,
-                    heights,
                     count: component.count,
                     hp: component.shown(),
                     line: line_dose,
