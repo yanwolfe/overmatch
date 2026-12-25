@@ -22,7 +22,6 @@ use bevy::ecs::entity::Entity;
 use bevy::math::{Affine3A, Mat3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-use super::HullMotion;
 use super::rubble::{RubbleBodies, Slab};
 #[cfg(test)]
 use super::world_contact::surface_under;
@@ -583,8 +582,8 @@ impl ReactionSlope {
 ///
 /// `sprung`: the link has a spring band, where the support law carries it; a hull-fixed face has
 /// none. `lift` is how far the belt there stands inside its droop face (m), which
-/// [`SideReading::judge`] sets: the deepest patch the link keeps, read from the droop envelope as
-/// the support law is, so the spring's compression; zero until judged.
+/// [`SideReading::set_aside`] sets: the deepest patch the link keeps, read from the droop envelope
+/// as the support law is, so the spring's compression; zero before it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LinkRise {
     pub(crate) face: [Vec2; 2],
@@ -787,23 +786,13 @@ impl Bearing {
     }
 }
 
-/// What a kept patch's body is to the belt in a step ([`SideReading::judge`]).
+/// A patch on a loose body ([`SideReading::set_aside`]): the body, its place along the hull (m, the
+/// hull frame's z) and the support law's load on it (N).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Footing {
-    /// The most shear per newton of the patch's load the body returns (StandIn where the pin sets
-    /// it, `super::pin`).
-    pub(crate) most: f32,
-    /// The motion the pin holds the body at, `None` where the patch keeps the motion it was read
-    /// with. A held body is ground for the step: it does not yield.
-    pub(crate) motion: Option<HullMotion>,
-}
-
-impl Footing {
-    /// Matter as read: its own friction and motion.
-    pub(crate) const AS_READ: Self = Self {
-        most: f32::INFINITY,
-        motion: None,
-    };
+pub(crate) struct LoosePatch {
+    pub(crate) body: Entity,
+    pub(crate) z: f32,
+    pub(crate) load: f32,
 }
 
 impl SideReading {
@@ -817,37 +806,38 @@ impl SideReading {
         self.bearings.iter().filter_map(|bearing| bearing.collider)
     }
 
-    /// Each patch on a collider `on` names a body for, with that body, its link, its point and the
-    /// support force it presses the collider with against the hull's velocity field `vel_at` (N,
-    /// world): the normal part of the law [`Self::settle`] loads, the shear left out.
-    pub(crate) fn loads<'a, T>(
-        &'a self,
-        on: impl Fn(Entity) -> Option<T> + 'a,
-        vel_at: impl Fn(Vec3) -> Vec3 + 'a,
-    ) -> impl Iterator<Item = (T, usize, Vec3, Vec3)> + 'a {
-        (self.bearings.iter()).filter_map(move |b| {
-            let body = on(b.collider?)?;
-            let load = b.load(&self.params, vel_at(b.point));
-            Some((body, b.link, b.point, -b.normal * load))
-        })
-    }
-
-    /// Keep the patches whose collider `held` answers, each as the [`Footing`] it names; `None` sets the
-    /// patch aside (`super::pin`). Each link's lift is the deepest patch it keeps.
-    pub(crate) fn judge(&mut self, held: impl Fn(Entity) -> Option<Footing>) {
-        let rise = &mut self.rise;
-        self.bearings.retain_mut(|bearing| {
-            let Some(footing) = bearing.collider.map_or(Some(Footing::AS_READ), &held) else {
-                return false;
+    /// Set aside every patch whose collider `loose` names a body for: [`Self::settle`] loads what
+    /// is kept, and the belt's face answers the rest (`super::run_face`). Returns them as the law
+    /// loads them against the hull's velocity field `vel_at`, in bearing order. Each link's lift is
+    /// the deepest patch it keeps.
+    pub(crate) fn set_aside(
+        &mut self,
+        loose: impl Fn(Entity) -> Option<Entity>,
+        vel_at: impl Fn(Vec3) -> Vec3,
+    ) -> Vec<LoosePatch> {
+        let Self {
+            params,
+            affine,
+            bearings,
+            rise,
+            ..
+        } = self;
+        let to_hull = affine.inverse();
+        let mut aside = Vec::new();
+        bearings.retain(|bearing| {
+            let Some(body) = bearing.collider.and_then(&loose) else {
+                let lift = &mut rise[bearing.link].lift;
+                *lift = lift.max(bearing.depth);
+                return true;
             };
-            bearing.mu = bearing.mu.min(footing.most);
-            if let Some(motion) = footing.motion {
-                bearing.surface_velocity = motion.velocity_at(bearing.point);
-                bearing.mobility = 0.0;
-            }
-            rise[bearing.link].lift = rise[bearing.link].lift.max(bearing.depth);
-            true
+            aside.push(LoosePatch {
+                body,
+                z: to_hull.transform_point3(bearing.point).z,
+                load: bearing.load(params, vel_at(bearing.point)),
+            });
+            false
         });
+        aside
     }
 
     /// Load the reading against the hull's velocity field `vel_at` over a tick of `dt`: support +

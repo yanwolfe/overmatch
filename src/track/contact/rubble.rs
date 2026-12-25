@@ -6,9 +6,8 @@
 //! over every link's footprint ([`RubbleBodies::in_slabs`]) at the ground's own per-metre spring.
 //!
 //! **Who takes the reaction.**
-//! - **A loose body** (dynamic, `super::pin::Loose`): the pin judges it each step. Pinned, the
-//!   support reads it as ground and its chain's ends take what its rests return; free, the support
-//!   sets it aside and the belt's face meets it.
+//! - **A loose body** (dynamic, `super::run_face::Loose`): the belt's face carries it, at most at
+//!   the load the support reads on it here, and the support sets it aside.
 //! - **Any other dynamic body** (another tank's hull, a launched turret): the whole opposite
 //!   reaction as a force over the step ([`reactions`]). The explicit spring is stable for a body
 //!   while `dt² k / m + 2 dt c / m` stays under 4 (the shipped margin:
@@ -61,7 +60,7 @@ use crate::cost::stages::{Stages, Work};
 use crate::track::terrain::FieldSurface;
 
 use super::forces::BeltContact;
-use super::pin::Loose;
+use super::run_face::Loose;
 use super::{Ask, HullMotion, StandingConstruction};
 
 /// The spatial query, what makes a collider a surface the belt bears on, its shape and friction.
@@ -165,7 +164,7 @@ struct Surface {
     /// Boundary triangles at the world pose the pass read.
     triangles: OnceLock<Vec<[Vec3; 3]>>,
     dynamic: bool,
-    /// A dynamic body the pin judges (module doc).
+    /// A dynamic body the belt's face answers (module doc).
     loose: bool,
     friction: Friction,
     structure: Option<Entity>,
@@ -444,8 +443,8 @@ impl RubbleBodies<'_> {
         surface.dynamic.then_some(surface.owner)
     }
 
-    /// The body `collider` belongs to, if it is a loose body the pin judges (module doc). Only a
-    /// collider from this snapshot may be read.
+    /// The body `collider` belongs to, if it is a loose body (module doc). Only a collider from
+    /// this snapshot may be read.
     pub(crate) fn loose_body(&self, collider: Entity) -> Option<Entity> {
         let surface = self.surface(collider);
         surface.loose.then_some(surface.owner)
@@ -642,9 +641,8 @@ pub(crate) fn source_force(contact: &BeltContact) -> Vec3 {
     contact.normal * contact.load + contact.tangential_force()
 }
 
-/// Every dynamic recipient's side of `contacts` but a loose piece's, whose chain's end takes it
-/// (module doc): the whole opposite of the belt's force on it. Forces add, so their order decides
-/// nothing.
+/// Every dynamic recipient's side of `contacts`: the whole opposite of the belt's force on it. No
+/// contact is on a loose body (module doc). Forces add, so their order decides nothing.
 pub(crate) fn reactions<'c>(
     bodies: &RubbleBodies,
     contacts: impl IntoIterator<Item = &'c BeltContact>,
@@ -654,7 +652,7 @@ pub(crate) fn reactions<'c>(
         .filter_map(|contact| {
             // Field support has no recipient, and static or kinematic recipients take no force.
             let surface = bodies.surface(contact.collider?);
-            (surface.dynamic && !surface.loose).then(|| Push {
+            surface.dynamic.then(|| Push {
                 body: surface.owner,
                 force: -source_force(contact),
                 point: contact.point,
@@ -954,53 +952,52 @@ mod tests {
         }).unwrap();
     }
 
-    /// THE PIN, NOT THE LAYER OR THE MASS, DECIDES WHO TAKES THE REACTION (module doc). The
-    /// sampled support reads a loose piece at 16 kg as at 2.9 t, and its reaction pushes neither
-    /// ([`reactions`]): what a pinned piece's rests return reaches its chain's ends through the
-    /// pin (`super::super::pin`), which this test does not mount. A dynamic body the pin does not
-    /// judge takes the whole opposite of the belt's force, grip and rolling included. A mutant
-    /// that hides a debris-layer body from [`RubbleQuery::near`], gates on mass, pushes a loose
-    /// piece, or clamps or drops a part of the hull's reaction fails here. FIXTURE DATA: boxes at
-    /// brick density, a contact on each pressing 100 N with 8 N grip and 6 N rolling.
+    /// WHAT A BODY IS, NEVER ITS MASS, DECIDES WHO TAKES THE REACTION (module doc). The sampled
+    /// support reads a loose piece at 16 kg as at 2.9 t and names its body, for the belt's face to
+    /// carry (`super::super::run_face`); a static one and any other dynamic body are no loose body.
+    /// Such a dynamic body takes the whole opposite of the belt's force, grip and rolling
+    /// included. A mutant that hides a debris-layer body from [`RubbleQuery::near`], gates on mass,
+    /// names a frozen piece loose, or clamps or drops a part of the hull's reaction fails here.
+    /// FIXTURE DATA: boxes at brick density, a contact on the hull pressing 100 N with 8 N grip and
+    /// 6 N rolling.
     #[test]
-    fn the_pin_decides_who_takes_the_reaction_and_a_hull_takes_all_of_it() {
+    fn a_loose_body_is_the_faces_and_a_hull_takes_the_whole_reaction() {
         let mut app = physics();
         let light = piece_box(&mut app, Vec3::new(0.0, 0.1, 0.0), Vec3::splat(0.2));
         let heavy = piece_box(&mut app, Vec3::new(4.0, 0.5, 0.0), Vec3::new(2.0, 0.8, 1.0));
-        for piece in [light, heavy] {
+        let frozen = piece_box(&mut app, Vec3::new(2.0, 0.1, 0.0), Vec3::splat(0.2));
+        for piece in [light, heavy, frozen] {
             app.world_mut().entity_mut(piece).insert((
                 crate::construction::breakage::piece_layers(),
                 crate::debris::DebrisPiece,
             ));
         }
+        (app.world_mut().entity_mut(frozen)).insert(RigidBody::Static);
         let hull = piece_box(&mut app, Vec3::new(8.0, 0.5, 0.0), Vec3::ONE);
         app.update();
         app.update();
         app.world_mut()
             .run_system_once(move |rubble: RubbleQuery, bodies: Query<PieceData>| {
-                // Fixture: a box enclosing all three bodies.
+                // Fixture: a box enclosing every body.
                 let near = rubble.near(Vec3::new(4.0, 0.5, 0.0), 6.0);
-                for body in [light, heavy, hull] {
+                for body in [light, heavy, frozen, hull] {
                     assert!(near.contains(&body), "the sampled support misses {body:?}");
                 }
                 let gathered = RubbleBodies::gather(&rubble, &near, &bodies);
                 assert_eq!(gathered.loose_body(light), Some(light));
                 assert_eq!(gathered.loose_body(heavy), Some(heavy));
+                assert_eq!(gathered.loose_body(frozen), None);
                 assert_eq!(gathered.loose_body(hull), None);
-                let contact = |at: Vec3, body| BeltContact {
+                let at = Vec3::new(8.0, 1.0, 0.0);
+                let contact = BeltContact {
                     traction: Vec3::X * 8.0,
                     rolling_force: Vec3::Z * 6.0,
-                    ..BeltContact::pressing(at, Vec3::Y, Some(body), 100.0)
+                    ..BeltContact::pressing(at, Vec3::Y, Some(hull), 100.0)
                 };
-                let contacts = [
-                    contact(Vec3::new(0.0, 0.2, 0.0), light),
-                    contact(Vec3::new(4.0, 0.9, 0.0), heavy),
-                    contact(Vec3::new(8.0, 1.0, 0.0), hull),
-                ];
-                let pushes = reactions(&gathered, &contacts);
+                let pushes = reactions(&gathered, [&contact]);
                 assert_eq!(pushes.len(), 1);
                 assert_eq!(pushes[0].body, hull);
-                let expected = -(Vec3::Y * 100.0 + contacts[2].tangential_force());
+                let expected = -(Vec3::Y * 100.0 + contact.tangential_force());
                 assert!(pushes[0].force.distance(expected) < 1e-4);
             })
             .expect("the gathered bodies are read");

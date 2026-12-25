@@ -3229,20 +3229,19 @@ fn a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band() {
     assert!(woke, "the arriving body left the tank asleep");
 }
 
-/// The belts account for the hull's momentum on a piece the pin holds: over a one-second pull on a
-/// broad slab, the hull's momentum along its heading changes by what the sampled support set on
-/// it (load, traction and rolling, `TrackContacts`), plus what the solver's rows moved through the
-/// faces (the shipped face binding's friction readout) and pushed through every normal, which
-/// stand aside from a pinned piece (`track::contact::run_face`), each exchange read once, with its
-/// sign. Fails if a step's delivery that exceeds half its grip is dropped, doubled or negated.
-/// The Driver's reading of a delivered exchange is `track::sim`'s
+/// The belts account for the hull's momentum on loose matter: over a one-second pull on a broad
+/// slab, which the run faces alone carry the tank on, the hull's momentum along its heading changes
+/// by the friction the shipped face binding reads from the solver, plus what every normal pushed,
+/// each exchange read once, with its sign. Fails if a step's delivery that exceeds half its grip is
+/// dropped, doubled or negated, or if the sampled support carries the slab too. The Driver's
+/// reading of a delivered exchange is `track::sim`'s
 /// (`solver_contact_history_does_not_charge_a_belt_again`). Fixture: the slab, its drop and the
 /// pull.
 #[test]
-fn the_belts_account_for_hull_momentum_on_a_pinned_slab() {
+fn the_belts_account_for_hull_momentum_on_a_loose_slab() {
     let mut bed = Bed::on_ground(Some(base_ground()), flat());
     let level = 0.4 + 0.002;
-    let slab = bed.spawn_piece(Vec3::Y * (level / 2.0), Vec3::new(8.0, 0.4, 16.0));
+    bed.spawn_piece(Vec3::Y * (level / 2.0), Vec3::new(8.0, 0.4, 16.0));
     bed.place(Vec3::new(0.0, level, 0.0), Quat::IDENTITY);
     bed.start();
     for _ in 0..TICKS {
@@ -3255,32 +3254,25 @@ fn the_belts_account_for_hull_momentum_on_a_pinned_slab() {
     let pull = TICKS;
     for tick in 0..pull {
         bed.tick(1.0, 0.0);
-        let springs = bed.spring_forces();
         assert!(
-            springs.iter().any(|spring| spring.body == Some(slab)),
-            "the sampled support bore on the slab the pin holds at tick {tick}"
+            bed.spring_forces().is_empty(),
+            "the sampled support carried the hull at tick {tick}"
         );
         pushed += bed
             .tank_solver_forces()
             .iter()
             .map(|(force, normal)| force.force.dot(*normal) * normal.dot(forward) * DT)
             .sum::<f32>();
-        least_grip = least_grip.min(
-            bed.app
-                .world()
-                .get::<crate::track::sim::TrackGripEffect>(bed.tank)
-                .expect("a tank reports its drive")
-                .traction_capacity_n,
-        );
-        let solver = (bed.hard_reactions().iter().flatten())
+        let sides = bed.hard_reactions();
+        if sides.iter().any(Option::is_some) {
+            least_grip = least_grip.min(sides.iter().flatten().map(|side| side.grip).sum());
+        } // A step without contact transfers no friction.
+        let step = (sides.iter().flatten())
             .map(|side| side.friction.dot(forward))
-            .sum::<f32>();
-        let sampled = springs
-            .iter()
-            .map(|spring| spring.force.dot(forward))
-            .sum::<f32>();
-        delivered += (solver + sampled) * DT;
-        magnitude += (solver.abs() + sampled.abs()) * DT;
+            .sum::<f32>()
+            * DT;
+        delivered += step;
+        magnitude += step.abs();
     }
     let momentum = bed.mass() * (bed.hull().velocity - start.velocity).dot(forward) - pushed;
     // DERIVED: half the least step's grip impulse detects a lost or doubled step

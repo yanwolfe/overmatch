@@ -157,10 +157,10 @@ pub struct TrackGripEffect {
     /// Contact capacity (N), before mobilization, for prospective stopping: this pass's sampled
     /// contacts' `mu × load`, plus the grip limit of the solver's belt-face contacts over the
     /// physics step that just ran (`HardReaction::grip`). The two are separate forces on the
-    /// hull, so the sum counts no load twice: a free loose piece loads a belt through the solver
-    /// alone (the sampled support sets it aside, `contact::pin`), while terrain, standing cells
-    /// and pinned pieces may load both, the sampled spring and a bump stop at full travel, each
-    /// with its own normal force.
+    /// hull, so the sum counts no load twice: a loose piece loads a belt through the solver alone
+    /// (the sampled support sets it aside, `contact::run_face`), while terrain, standing cells and
+    /// frozen pieces may load both, the sampled spring and a bump stop at full travel, each with
+    /// its own normal force.
     pub traction_capacity_n: f32,
     /// Delivered world-space rolling force on the hull (N), for prospective stopping.
     pub rolling_force: Vec3,
@@ -4309,85 +4309,6 @@ mod tests {
         assert!(
             (given - expected).length() <= 1e-4 * expected.length(),
             "{given} N given back against {expected} N"
-        );
-    }
-
-    /// A PINNED CHAIN'S ENDS TAKE WHAT ITS RESTS RETURN, AT SETTLE: standing matter is asked the
-    /// chain's asks after the belts' own; each ask's stations take back the share the matter does
-    /// not return (`Back`), as a belt's own do; each push is set on its dynamic body. The pin only
-    /// names them (`pin::Pins`), so a piece it holds on matter that gives, or on a body, is held on
-    /// nothing without this. Mutants: the pin's asks left out of the matter's; their stations not
-    /// given back; the pushes not set. Fixture: the sensor hull held on the fixed structural slab
-    /// under matter that returns a quarter of each ask, with and without one chain ending in an ask
-    /// of the slab, whose one station is the hull's, and in a push on a free 100 kg body.
-    #[test]
-    fn a_pinned_chains_ends_take_what_its_rests_return() {
-        use avian3d::dynamics::integrator::VelocityIntegrationData;
-        use avian3d::prelude::*;
-        let station = (Vec3::new(1.0, 0.0, 2.0), Vec3::NEG_Y * 1.0e4); // Fixture: point, N.
-        let shove = Vec3::new(500.0, -2.0e3, 0.0); // Fixture: the push, N.
-        let run = |chain: bool| {
-            let (mut app, slab, roots) = matter_fixture(0.25, &[0.0]);
-            let (hull, piece) = (roots[0], app.world_mut().spawn_empty().id());
-            let body = (app.world_mut())
-                .spawn((
-                    RigidBody::Dynamic,
-                    Position(Vec3::new(30.0, 5.0, 0.0)),
-                    Rotation::default(),
-                    Mass(100.0),
-                    AngularInertia::new(Vec3::splat(10.0)),
-                    CenterOfMass(Vec3::ZERO),
-                    NoAutoMass,
-                    NoAutoAngularInertia,
-                    NoAutoCenterOfMass,
-                    VelocityIntegrationData::default(),
-                ))
-                .id();
-            let ask = Ask {
-                structure: slab,
-                collider: slab,
-                body: piece,
-                motion: pass::HullMotion::still(Vec3::ZERO),
-                point: station.0,
-                force: station.1,
-            };
-            let back = pass::Back {
-                tank: hull,
-                point: station.0,
-                force: station.1,
-            };
-            let push = pass::rubble::Push {
-                body,
-                force: shove,
-                point: Vec3::new(30.0, 5.0, 0.0),
-            };
-            if chain {
-                app.insert_resource(pass::pin::Pins::ends_fixture(
-                    vec![(ask, vec![back])],
-                    vec![push],
-                ));
-            }
-            run_adapter(&mut app, &[(hull, Vec3::ZERO)]);
-            let world = app.world();
-            let last = world.resource::<Matter>().asked.last().copied();
-            let pushed = applied_force(world, body);
-            (applied_force(world, hull), pushed, last == Some(ask))
-        };
-        let (alone, unpushed, _) = run(false);
-        let (held, pushed, asked) = run(true);
-        assert!(asked, "the chain's ask follows the belts' own");
-        // The station keeps a quarter of its force on the matter and takes the rest back.
-        let (given, expected) = (held - alone, station.1 * 0.75);
-        // Resolution: each increment is an f32 sum over every contact's forces.
-        assert!(
-            (given - expected).length() <= 1e-4 * expected.length(),
-            "{given} N given back against {expected} N"
-        );
-        assert_eq!(unpushed, Vec3::ZERO, "no chain, no push");
-        // Resolution: one force over the body's mass and back.
-        assert!(
-            (pushed - shove).length() <= 1e-4 * shove.length(),
-            "{pushed} N pushed against {shove} N"
         );
     }
 

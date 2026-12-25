@@ -224,11 +224,10 @@ pub(crate) struct Islands {
 }
 
 /// Tanks that pieces hold up, each as of its latest awake step, through both of the belt's
-/// channels on them: the sampled support's load on a piece it holds as ground (one the pin holds,
-/// or a frozen one; `track::contact::pin`) and the run faces' solver transfers from a free one. A
-/// sleeping tank's contacts leave the solver and its pass stops, so it keeps the reading it fell
-/// asleep with, and a wake reads afresh. `scripts/perf/pile_park.py` gates a parked tank's pile
-/// on it.
+/// channels on them: the sampled support's load on a frozen piece and the run faces' solver
+/// transfers from a loose one (`track::contact::run_face`). A sleeping tank's contacts leave the
+/// solver and its pass stops, so it keeps the reading it fell asleep with, and a wake reads afresh.
+/// `scripts/perf/pile_park.py` gates a parked tank's pile on it.
 #[derive(Clone, Copy, Default, Serialize)]
 pub(crate) struct PieceLift {
     /// Tanks whose upward momentum from pieces over that step exceeds [`SEAM_IMPULSE_NS`].
@@ -1498,7 +1497,7 @@ mod tests {
         read_pairs(app).piece_lift
     }
 
-    /// The pile gate (`scripts/perf/pile_park.py`) counts the run faces' channel only where free
+    /// The pile gate (`scripts/perf/pile_park.py`) counts the run faces' channel only where loose
     /// pieces push the tank up through them, whichever way Avian orders the pair: a press on a
     /// run's side or down onto it lifts nothing, however hard. Reading the momentum's size, one
     /// ordering's sign, or counting runs for tanks breaks this.
@@ -1525,10 +1524,10 @@ mod tests {
         );
     }
 
-    /// The gate counts the sampled support's channel too: its load on a piece it holds as ground
-    /// lifts the tank by the load's upward part over the step, and its load on terrain or a solid
-    /// that is no piece, or sideways, lifts nothing. Counting the run faces alone, every contact of
-    /// the support, or every solid it bears on breaks this.
+    /// The gate counts the sampled support's channel too: its load on a frozen piece lifts the tank
+    /// by the load's upward part over the step, and its load on terrain or a solid that is no
+    /// piece, or sideways, lifts nothing. Counting the run faces alone, every contact of the
+    /// support, or every solid it bears on breaks this.
     #[test]
     fn the_support_lifts_a_tank_through_its_load_on_pieces() {
         let (mut app, tank, runs) = lift_fixture();

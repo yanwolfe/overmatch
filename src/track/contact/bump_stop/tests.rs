@@ -4,16 +4,14 @@ use avian3d::collision::collider::contact_query::intersection_test;
 use avian3d::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
-use super::super::FreeLoads;
-use super::super::forces::LinkRise;
-use super::super::pin::Pins;
+use super::super::LooseLoads;
+use super::super::forces::{LinkRise, LoosePatch};
 use super::super::run_face::RunFace;
 use super::*;
 use crate::contact_transfer::{ContactTransfers, StructureBody};
 
 /// FIXTURE: the game's fixed clock and its physics, shoe-face hook and the faces' systems
-/// included (no pin judges, so every piece is free unless a test pins it, and no station clamps
-/// unless a test settles one), with no rendering or window plugins.
+/// included (no row is clamped unless a test settles a tank), with no rendering or window plugins.
 fn physics(gravity: Vec3) -> App {
     let mut app = App::new();
     app.add_plugins((
@@ -24,8 +22,7 @@ fn physics(gravity: Vec3) -> App {
         crate::contact_transfer::sim_plugin,
     ))
     .init_asset::<Mesh>()
-    .init_resource::<Pins>()
-    .init_resource::<FreeLoads>()
+    .init_resource::<LooseLoads>()
     .insert_resource(Gravity(gravity))
     .insert_resource(TimeUpdateStrategy::ManualDuration(
         crate::sim_tick::SIM_STEP.timestep,
@@ -150,21 +147,20 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
     assert!(layers.interacts_with(crate::construction::element_layers()));
     assert!(
         layers.interacts_with(crate::construction::breakage::piece_layers()),
-        "the side plates meet a piece the pin holds"
+        "the side plates meet a frozen piece"
     );
     assert!(layers.interacts_with(CollisionLayers::new([Layer::Vehicle], LayerMask::ALL)));
     assert!(layers.interacts_with(layers));
     assert!(!layers.interacts_with(CollisionLayers::new([Layer::Armor], LayerMask::NONE)));
 }
 
-/// A piece beside any shoe face starts OUTSIDE every collider it meets and entirely below the
-/// stop. A pivot must shove it sideways through the run's own contact, within the run's maximum
-/// surface speed plus 0.1 m/s (Resolution: the discrete contact's allowance, well below the
-/// solver's 4 m/s default overlap separation speed), by more than its width. Driving relies on
-/// this to push pieces aside rather than throw them at first contact. The run's rows across a
-/// link are rigid in the shipped pass too, outside every station's clamp (`run_face::bound`), so
-/// the fixture mounts no pass. Terrain deliberately intersects the run geometrically, but must
-/// never form a contact pair with it.
+/// A piece beside any shoe face starts OUTSIDE every collider it meets and entirely below the stop.
+/// A pivot must shove it sideways through the run's own contact, within the run's maximum surface
+/// speed plus 0.1 m/s (Resolution: the discrete contact's allowance, well below the solver's 4 m/s
+/// default overlap separation speed), by more than its width. Driving relies on this to push pieces
+/// aside rather than throw them at first contact. The run's rows across a link are rigid in the
+/// shipped pass too, in no clamp (`run_face::bound`), so the fixture mounts no pass. Terrain
+/// deliberately intersects the run geometrically, but must never form a contact pair with it.
 #[test]
 fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
     let (geom, shapes, clearance) = rig();
@@ -343,16 +339,16 @@ fn a_side_plate_presses_standing_construction_outward() {
     );
 }
 
-/// One face answers each pair of a track and a loose piece (`run_face::assign`): the run a free
-/// piece, the side plate a piece the pin holds or a fixed one, as it answers standing
-/// construction. The face that stands aside keeps the pair and its points, so the pair still
-/// touches and the tank and the piece stay one island, and its rows never reach the solver. Fails
-/// if a plate answers a free piece or a run a held one (two rigid rows on one contact), if a held
-/// piece loses its plate rows (it passes the shoe's edge), or if a pair stood aside loses its
-/// points (it stops touching, and a sleeping pair wakes with none). Fixture: a cube across the
-/// right outboard shoe edge by 5 mm, wholly below the stop.
+/// One face answers each pair of a track and a piece (`run_face::assign`): the run a loose piece,
+/// the side plate a frozen one, as it answers standing construction. The face that stands aside
+/// keeps the pair and its points, so the pair still touches and the tank and the piece stay one
+/// island, and its rows never reach the solver. Fails if a plate answers a loose piece or a run a
+/// frozen one (two rigid rows on one contact), if a frozen piece loses its plate rows (it passes
+/// the shoe's edge), or if a pair stood aside loses its points (it stops touching, and a sleeping
+/// pair wakes with none). Fixture: a cube across the right outboard shoe edge by 5 mm, wholly
+/// below the stop.
 #[test]
-fn a_shoe_edge_answers_a_held_piece_and_the_run_a_free_one() {
+fn a_shoe_edge_answers_a_frozen_piece_and_the_run_a_loose_one() {
     let (geom, shapes, clearance) = rig();
     let size = clearance * 0.5;
     let edge = geom.grip_columns(Side::Right)[2].0;
@@ -361,10 +357,9 @@ fn a_shoe_edge_answers_a_held_piece_and_the_run_a_free_one() {
         clearance * 0.1 + size / 2.0,
         1.0,
     );
-    for (case, kind, pinned, run_answers) in [
-        ("free", RigidBody::Dynamic, false, true),
-        ("pinned", RigidBody::Dynamic, true, false),
-        ("fixed", RigidBody::Static, false, false),
+    for (case, kind, run_answers) in [
+        ("loose", RigidBody::Dynamic, true),
+        ("frozen", RigidBody::Static, false),
     ] {
         let mut app = physics(Vec3::ZERO);
         body(&mut app, &geom, &shapes, RigidBody::Dynamic);
@@ -379,9 +374,6 @@ fn a_shoe_edge_answers_a_held_piece_and_the_run_a_free_one() {
                 crate::construction::breakage::piece_layers(),
             ))
             .id();
-        if pinned {
-            app.insert_resource(Pins::fixture([piece]));
-        }
         // Per touching face pair: whether its face is the run, its points, and its rows the step
         // prepared for the solver.
         let faces = |world: &World| {
@@ -432,115 +424,202 @@ fn a_shoe_edge_answers_a_held_piece_and_the_run_a_free_one() {
     }
 }
 
-/// One clamp answers a station, whatever bodies lie under it (`run_face::bound`): free pieces
-/// driven up into the right run under one sprung link take back between them, over a step, the
-/// support's load on them there and no more, as one piece or as the same piece cut in two across
-/// the shoe; a piece driven against the shoe's edge meets the edge's rigid row, outside the
-/// clamp. Fails if each body or manifold takes a clamp of its own (the halves take back twice
-/// it), if the run's rows go unclamped, or if a row across the link joins the clamp. Fixture: one
-/// link along the run's bottom, a load a quarter of what stops a whole piece in a step, the
-/// pieces, their gap and their speed.
+/// FIXTURE: a loose box under the right run: its centre, its size (m) and its velocity (m/s).
+type LooseBox = (Vec3, Vec3, Vec3);
+
+/// FIXTURE: the density of the loose boxes, kg/m^3.
+const DENSITY: f32 = 1800.0;
+
+/// FIXTURE: how far a box starts clear of the run, m.
+const GAP: f32 = 1e-3;
+
+/// FIXTURE: four steps of a still tank over loose `boxes`. Its right belt is settled on sprung
+/// links along the run's flat bottom, each spanning `links` along the hull, with `patches` on the
+/// boxes: each a box's place, the patch's place along the hull (m) and its load (N). Returns the
+/// step the right run takes most back from the boxes in: each point's place along the hull and its
+/// normal impulse (N·s).
+fn run_takes_back(
+    links: &[[f32; 2]],
+    boxes: &[LooseBox],
+    patches: &[(usize, f32, f32)],
+) -> Vec<(f32, f32)> {
+    let (geom, shapes, _) = rig();
+    let side = Side::Right;
+    let mut app = physics(Vec3::ZERO);
+    let tank = body(&mut app, &geom, &shapes, RigidBody::Kinematic);
+    let low = run_bottom(&shapes, side);
+    let mut rise = crate::track::sim::TrackRise::default();
+    rise.0[side.index()] = (links.iter())
+        .map(|&[from, to]| LinkRise {
+            face: [Vec2::new(from, low), Vec2::new(to, low)],
+            rise: [0.0; 2],
+            sprung: true,
+            lift: 0.0,
+        })
+        .collect();
+    app.world_mut().entity_mut(tank).insert(rise);
+    let boxes: Vec<Entity> = (boxes.iter())
+        .map(|&(at, size, velocity)| {
+            (app.world_mut().spawn((
+                crate::debris::DebrisPiece,
+                RigidBody::Dynamic,
+                Transform::from_translation(at),
+                Collider::cuboid(size.x, size.y, size.z),
+                ColliderDensity(DENSITY),
+                crate::construction::breakage::piece_layers(),
+                LinearVelocity(velocity),
+            )))
+            .id()
+        })
+        .collect();
+    let mut settled = [Vec::new(), Vec::new()];
+    settled[side.index()] = (patches.iter())
+        .map(|&(at, z, load)| LoosePatch {
+            body: boxes[at],
+            z,
+            load,
+        })
+        .collect();
+    app.insert_resource(LooseLoads::fixture(tank, settled));
+    let took = |points: &[(f32, f32)]| points.iter().map(|(_, impulse)| impulse).sum::<f32>();
+    let mut most = Vec::new();
+    for _ in 0..4 {
+        app.update();
+        let world = app.world();
+        let run = |collider| world.get::<RunFace>(collider).is_some();
+        let points: Vec<(f32, f32)> = (world.resource::<ContactTransfers>().solver_groups())
+            .flatten()
+            .filter(|point| {
+                (run(point.reference_collider) && boxes.contains(&point.other))
+                    || (run(point.other_collider) && boxes.contains(&point.reference))
+            })
+            .map(|point| (point.point.z, point.impulse.dot(point.normal).abs()))
+            .collect();
+        if took(&points) > took(&most) {
+            most = points;
+        }
+    }
+    most
+}
+
+/// The run's lowest height in the hull's frame (m).
+fn run_bottom(shapes: &TrackColliders, side: Side) -> f32 {
+    (points(shapes.runs.get(side).collider()).iter())
+        .map(|p| p.y)
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// Loose pieces under one station return its load on them once, whatever they are cut into
+/// (`run_face::bound`): driven up into the right run under one sprung link, they take back between
+/// them, over a step, the support's load on them and no more, as one piece or as the same piece cut
+/// in two across the shoe; a piece driven against the shoe's edge meets the edge's rigid row, in no
+/// clamp. Fails if a body's clamp holds more than its own load (the halves take back twice it), if
+/// the run's rows go unclamped, or if a row across the link joins the clamp. Fixture: one link
+/// along the run's bottom, a load a quarter of what stops the whole piece in a step, the pieces and
+/// their speed.
 #[test]
-fn free_pieces_under_one_station_meet_one_clamp() {
+fn loose_pieces_under_one_station_return_its_load_once() {
     let (geom, shapes, clearance) = rig();
     let side = Side::Right;
-    let dt = crate::sim_tick::SIM_STEP.dt();
     let [(inner, _), (centre, _), (outer, _)] = geom.grip_columns(side);
-    let (size, speed, gap) = (
-        Vec3::new((outer - inner).abs() / 2.0, clearance / 4.0, 0.4),
-        1.0,
-        1e-3,
-    );
-    let density = 1800.0; // FIXTURE material density, kg/m^3.
-    let clamp = density * size.x * size.y * size.z * speed / 4.0;
-    let low = (points(shapes.runs.get(side).collider()).iter())
-        .map(|p| p.y)
-        .fold(f32::INFINITY, f32::min);
-    let mut rise = crate::track::sim::TrackRise::default();
-    rise.0[side.index()] = vec![LinkRise {
-        face: [Vec2::new(-10.0, low), Vec2::new(10.0, low)],
-        rise: [0.0; 2],
-        sprung: true,
-        lift: 0.0,
-    }];
-    let half = Vec3::new(size.x / 2.0 - gap, size.y, size.z);
-    let bottom = geom.hull_rest_y + low;
+    let size = Vec3::new((outer - inner).abs() / 2.0, clearance / 4.0, 0.4);
+    let speed = 1.0;
+    let held = DENSITY * size.element_product() * speed / 4.0;
+    let load = held / crate::sim_tick::SIM_STEP.dt();
+    let half = Vec3::new(size.x / 2.0 - GAP, size.y, size.z);
+    let bottom = geom.hull_rest_y + run_bottom(&shapes, side);
     let under = |x: f32, size: Vec3| {
-        let at = Vec3::new(x, bottom - size.y / 2.0 - gap, 0.0);
+        let at = Vec3::new(x, bottom - size.y / 2.0 - GAP, 0.0);
         (at, size, Vec3::Y * speed)
     };
     let beside = Vec3::new(
-        outer + side.sign() * (size.x / 2.0 + gap),
+        outer + side.sign() * (size.x / 2.0 + GAP),
         clearance / 2.0,
         0.0,
     );
-    for (layout, pieces, clamped) in [
-        ("whole", vec![under(centre, size)], true),
+    for (layout, boxes, patches, clamped) in [
+        (
+            "whole",
+            vec![under(centre, size)],
+            vec![(0, 0.0, load)],
+            true,
+        ),
         (
             "cut across the shoe",
             vec![
                 under(centre - size.x / 4.0, half),
                 under(centre + size.x / 4.0, half),
             ],
+            vec![(0, 0.0, load / 2.0), (1, 0.0, load / 2.0)],
             true,
         ),
         (
             "against the edge",
             vec![(beside, size, Vec3::X * -side.sign() * speed)],
+            vec![(0, 0.0, load)],
             false,
         ),
     ] {
-        let mut app = physics(Vec3::ZERO);
-        let tank = body(&mut app, &geom, &shapes, RigidBody::Kinematic);
-        app.world_mut().entity_mut(tank).insert(rise.clone());
-        let loads = Side::ALL.map(|of| vec![clamp / dt; usize::from(of == side)]);
-        app.insert_resource(FreeLoads::fixture(tank, loads));
-        let pieces: Vec<Entity> = (pieces.into_iter())
-            .map(|(at, size, velocity)| {
-                (app.world_mut().spawn((
-                    crate::debris::DebrisPiece,
-                    RigidBody::Dynamic,
-                    Transform::from_translation(at),
-                    Collider::cuboid(size.x, size.y, size.z),
-                    ColliderDensity(density),
-                    crate::construction::breakage::piece_layers(),
-                    LinearVelocity(velocity),
-                )))
-                .id()
-            })
-            .collect();
-        // The most the run takes back from the pieces between them in one step, N·s.
-        let mut most = 0.0_f32;
-        for _ in 0..4 {
-            app.update();
-            let world = app.world();
-            let returned: f32 = (world
-                .resource::<ContactTransfers>()
-                .solver_groups()
-                .flatten())
-            .filter(|point| {
-                let run = |collider| world.get::<RunFace>(collider).is_some();
-                (run(point.reference_collider) && pieces.contains(&point.other))
-                    || (run(point.other_collider) && pieces.contains(&point.reference))
-            })
-            .map(|point| point.impulse.dot(point.normal).abs())
+        let took: f32 = (run_takes_back(&[[-10.0, 10.0]], &boxes, &patches).iter())
+            .map(|(_, impulse)| impulse)
             .sum();
-            most = most.max(returned);
-        }
-        println!("MEASURED {layout}: the run takes back {most} N s in a step, clamp {clamp} N s");
+        println!("MEASURED {layout}: the run takes back {took} N s in a step, load {held} N s");
         if clamped {
             // Resolution: the clamp is dealt among the rows each substep and summed back here in
-            // f32, a rounding far under 1e-3 of it; each failure misses by a clamp or more (a
+            // f32, a rounding far under 1e-3 of it; each failure misses by the load or more (a
             // clamp a body takes back twice it, an unclamped run the piece's momentum, four).
             assert!(
-                (most - clamp).abs() <= 1e-3 * clamp,
-                "{layout}: the run takes back {most} N s in a step against one clamp of {clamp}"
+                (took - held).abs() <= 1e-3 * held,
+                "{layout}: the run takes back {took} N s in a step against a load of {held}"
             );
         } else {
             assert!(
-                most > 2.0 * clamp,
-                "{layout}: the edge's row takes back {most} N s, clamped at {clamp}"
+                took > 2.0 * held,
+                "{layout}: the edge's row takes back {took} N s, clamped at {held}"
             );
         }
     }
+}
+
+/// A body spanning several links returns the support's whole load on it, though it has contact
+/// points under only some of them (`run_face::clamps`): a tank stands on loose rubble at its own
+/// height because of it. A box's points lie at its corners, so the links between its ends bear on
+/// it over no point; driven up into the run it still takes back, in a step, the sum of every link's
+/// load. Mutant: a clamp that holds only its own station's load, which returns the end links' two
+/// fifths. Fixture: five links along the box, each bearing a fifth of a load that is a quarter of
+/// what stops the box in a step.
+#[test]
+fn a_body_spanning_several_links_returns_the_whole_load_on_it() {
+    let (geom, shapes, clearance) = rig();
+    let side = Side::Right;
+    let [(inner, _), (centre, _), (outer, _)] = geom.grip_columns(side);
+    let size = Vec3::new((outer - inner).abs() / 2.0, clearance / 4.0, 1.0);
+    let speed = 1.0;
+    let held = DENSITY * size.element_product() * speed / 4.0;
+    let bottom = geom.hull_rest_y + run_bottom(&shapes, side);
+    let at = Vec3::new(centre, bottom - size.y / 2.0 - GAP, 0.0);
+    let pitch = size.z / 5.0;
+    let links: Vec<[f32; 2]> = (0..5)
+        .map(|link| -size.z / 2.0 + link as f32 * pitch)
+        .map(|from| [from, from + pitch])
+        .collect();
+    let load = held / crate::sim_tick::SIM_STEP.dt() / 5.0;
+    let patches: Vec<_> = (links.iter())
+        .map(|[from, to]| (0, (from + to) / 2.0, load))
+        .collect();
+    let points = run_takes_back(&links, &[(at, size, Vec3::Y * speed)], &patches);
+    let met = (links.iter())
+        .filter(|[from, to]| points.iter().any(|(z, _)| (from..to).contains(&z)))
+        .count();
+    assert!(
+        met < links.len(),
+        "fixture: some link bears on the box over no point: {points:?}"
+    );
+    let took: f32 = points.iter().map(|(_, impulse)| impulse).sum();
+    println!("MEASURED {met} of 5 links over a point: takes back {took} N s, load {held} N s");
+    // Resolution: as `loose_pieces_under_one_station_return_its_load_once`.
+    assert!(
+        (took - held).abs() <= 1e-3 * held,
+        "the run takes back {took} N s in a step against a load of {held}"
+    );
 }

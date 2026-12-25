@@ -622,8 +622,7 @@ fn belt_friction_probe() {
 /// than read a retired body or invent a stationary sample for downstream comparisons. Fixture: a
 /// block ahead of the right run, tall enough that the belt's hull-fixed front, whose rows are
 /// rigid (`track::contact::run_face`), presses it before a sprung station reaches it, as the tank
-/// creeps into it within a four-second watchdog. A low block meets a sprung station first, whose
-/// rows press a free piece only with the support's load on it, and the pin then holds it.
+/// creeps into it within a four-second watchdog.
 #[test]
 fn a_retired_piece_ends_its_probe_track() {
     // Fixture: the creep's throttle, the block's size (m) and its gap ahead of the belts (m).

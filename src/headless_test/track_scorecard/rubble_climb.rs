@@ -112,7 +112,7 @@ struct Tick {
     spring_saturated: usize,
     spring_up: f32,
     /// The parts of `spring_up` from solids, not the terrain field ([`Solid`]): standing
-    /// construction, pieces the support holds as ground (pinned, or frozen), and any other solid.
+    /// construction, frozen pieces, and any other solid.
     spring_structure_up: f32,
     spring_piece_up: f32,
     spring_other_up: f32,
@@ -178,7 +178,7 @@ fn read(
     let hull = bed.hull();
     let world = bed.app.world();
     let mut standing = (world.try_query_filtered::<(), StandingConstruction>())
-        .expect("the pin's own query registers the standing filter's components");
+        .expect("the belts' own query registers the standing filter's components");
     let geom = bed.geom();
     let inverse = hull.rotation.inverse();
     let wheels: Vec<Vec3> = Side::ALL
