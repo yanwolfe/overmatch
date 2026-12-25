@@ -97,9 +97,34 @@ pub(crate) struct RigGeom {
     pub plane_x: f32,
 }
 
-/// A measured running gear that the authored loop or suspension cannot support.
+/// A running gear that cannot be measured off its model, or that the authored loop or suspension
+/// cannot support. Each names the sheet field or node to correct; the caller names the sheet.
 #[derive(Debug)]
 pub(crate) enum RigFault {
+    MissingAxle {
+        field: &'static str,
+        node: String,
+    },
+    /// This sprocket or idler stands at neither end of its side.
+    InnerEndWheel {
+        side: Side,
+        field: &'static str,
+        node: String,
+    },
+    ScaledParent {
+        node: String,
+        scale: Vec3,
+    },
+    AxleFrame {
+        node: String,
+        fault: super::gear_phase::GearFrameFault,
+    },
+    NonfiniteAxle {
+        field: String,
+        node: String,
+    },
+    /// The drive the sheet declares cannot turn the measured gear.
+    Drive(bevy::prelude::BevyError),
     PinChord {
         side: Side,
         role: WrapRole,
@@ -154,6 +179,28 @@ fn size_field(role: WrapRole) -> &'static str {
 impl std::fmt::Display for RigFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::MissingAxle { field, node } => write!(
+                f,
+                "{field} names missing node {node}; restore the axle node or update its construction reference"
+            ),
+            Self::InnerEndWheel { side, field, node } => write!(
+                f,
+                "{field} names {node}, which stands at neither end of the {side:?} track; move its axle node ahead of or behind every other wheel of that side, or name the wheel that stands there"
+            ),
+            Self::ScaledParent { node, scale } => write!(
+                f,
+                "running-gear parent `{node}` carries scale {scale:?}; apply ancestor scale before export so the rigid sim pose and wheel pose share one frame"
+            ),
+            Self::AxleFrame { node, fault } => write!(f, "running-gear node {node}: {fault}"),
+            Self::NonfiniteAxle { field, node } => write!(
+                f,
+                "{field} axle {node} must be finite; repair the node transform"
+            ),
+            Self::Drive(error) => write!(
+                f,
+                "{}; correct the running-gear construction facts",
+                error.to_string().trim_end()
+            ),
             Self::PinChord {
                 side,
                 role,
@@ -274,28 +321,26 @@ pub(crate) fn road_wheel_reach(stations: &[RoadStation]) -> (f32, f32) {
 }
 
 impl RigGeom {
-    /// Derive a side's whole running gear from the blueprint + its glb. `teeth` and `link_count` are
-    /// the two authored counts the caller owns (the sandbox tunes `link_count` against
-    /// [`LinkWindow`]); everything else is measured or derived. `params` validates the authored
-    /// loop and suspension on both sides; the rest pose itself is knob-free by construction. Returns
-    /// its admitted transmission parameters and reflected belt inertia with the geometry; sim
-    /// construction consumes both.
+    /// Measure both sides' running gear off the sim artifact `glb` as `blueprint`'s sheet declares
+    /// it, admitted for the sheet's own suspension, with the transmission and reflected belt
+    /// inertia admitted on the measured radii.
     pub(crate) fn build(
         blueprint: &TankBlueprint,
-        glb_path: &Path,
-        teeth: u32,
-        link_count: usize,
-        params: &SuspensionParams,
-    ) -> (
-        Self,
-        super::transmission::TransmissionParams,
-        crate::spec::ReflectedBeltInertia,
-    ) {
+        glb: &Path,
+    ) -> Result<
+        (
+            Self,
+            super::transmission::TransmissionParams,
+            crate::spec::ReflectedBeltInertia,
+        ),
+        RigFault,
+    > {
         // The module's only file read; `rebuild` reuses its measurements. Mass supplies nominal
         // ground pressure as well as readouts; geometry still comes only from the sim artifact.
-        let model = DerivedModel::build(blueprint.spec.mass, glb_path);
+        let model = DerivedModel::build(blueprint.spec.mass, glb);
         let track = &blueprint.spec.track;
-        let gear = Side::ALL.map(|side| {
+        let teeth = track.sprocket.teeth;
+        let gear = |side: Side| -> Result<_, RigFault> {
             // The sheet's field and node name for an end wheel, as every refusal quotes them.
             let declared = |wheel| {
                 let (field, nodes) = match wheel {
@@ -308,58 +353,56 @@ impl RigGeom {
                 };
                 (field, name)
             };
-            let centre = |wheel| {
+            let centre = |wheel| -> Result<Vec2, RigFault> {
                 let (field, name) = declared(wheel);
-                let index = blueprint.geometry.nodes.iter().position(|node| node.name == *name)
-                    .unwrap_or_else(|| panic!("{}: {field} names missing node {name}; restore the axle node or update its construction reference", blueprint.file));
-                let at = axle_position(blueprint, index, field);
-                Vec2::new(at.z, at.y)
+                let index = *(blueprint.geometry.by_name.get(name)).ok_or_else(|| {
+                    RigFault::MissingAxle {
+                        field,
+                        node: name.clone(),
+                    }
+                })?;
+                let at = axle_position(blueprint, index, field)?;
+                Ok(Vec2::new(at.z, at.y))
             };
             let sprocket = (
-                centre(EndWheel::Sprocket),
+                centre(EndWheel::Sprocket)?,
                 derive::sprocket_pitch_radius(model.pitch, teeth),
             );
             let idler = (
-                centre(EndWheel::Idler),
+                centre(EndWheel::Idler)?,
                 derive::pin_line_radius(track.idler.radius.get(side), model.pin_to_inner),
             );
-            side_gear(&model, sprocket, idler, road_stations(blueprint, side)).unwrap_or_else(
+            side_gear(&model, sprocket, idler, road_stations(blueprint, side)?).map_err(
                 |NotAnEnd(wheel)| {
-                    let (field, name) = declared(wheel);
-                    panic!(
-                        "{}: {field} names {name}, which stands at neither end of the {side:?} track; move its axle node ahead of or behind every other wheel of that side, or name the wheel that stands there",
-                        blueprint.file
-                    )
+                    let (field, node) = declared(wheel);
+                    RigFault::InnerEndWheel {
+                        side,
+                        field,
+                        node: node.clone(),
+                    }
                 },
             )
-        });
+        };
+        let gear = PerSide::new(gear(Side::Left)?, gear(Side::Right)?);
         let planes = track.pin_plane_x;
         let geom = Self::assemble(
             model,
-            PerSide(gear),
+            gear,
             PerSide::new(planes.left, planes.right),
             track.link_angle.inward_deg.to_radians(),
             teeth,
-            link_count,
+            track.link_count,
         );
-        geom.validate(params)
-            .unwrap_or_else(|error| panic!("{}: {error}", blueprint.file));
-        let (transmission, inertia) = blueprint
-            .spec
-            .track
+        geom.validate(&track.suspension.params())?;
+        let (transmission, inertia) = track
             .transmission_params(
                 &blueprint.spec.roadwheels,
                 geom.wrap_radii(),
                 geom.plane_x,
                 blueprint.spec.mass,
             )
-            .unwrap_or_else(|error| {
-                panic!(
-                    "{}: {error}; correct the running-gear construction facts",
-                    blueprint.file
-                )
-            });
-        (geom, transmission, inertia)
+            .map_err(RigFault::Drive)?;
+        Ok((geom, transmission, inertia))
     }
 
     /// The radii the belt turns its wrapped wheels at: each side's rest sprocket and idler
@@ -711,42 +754,38 @@ fn hull_rest_y(rest: &PerSide<WrapCircles>, model: &DerivedModel) -> f32 {
 
 /// Resolve and certify an axle's full authored frame before publishing any running gear. `field`
 /// is the sheet field that names the node.
-fn axle_position(blueprint: &TankBlueprint, index: usize, field: &str) -> Vec3 {
-    let node = &blueprint.geometry.nodes[index];
-    let mut chain = Vec::new();
+fn axle_position(blueprint: &TankBlueprint, index: usize, field: &str) -> Result<Vec3, RigFault> {
+    let nodes = &blueprint.geometry.nodes;
+    let node = &nodes[index];
+    let mut parent = Affine3A::IDENTITY;
     let mut cursor = node.parent;
-    while let Some(parent) = cursor {
-        chain.push(parent);
-        cursor = blueprint.geometry.nodes[parent].parent;
+    while let Some(index) = cursor {
+        let ancestor = &nodes[index];
+        let scale = ancestor.transform.scale;
+        if scale.to_array().map(f32::to_bits) != [1.0_f32.to_bits(); 3] {
+            return Err(RigFault::ScaledParent {
+                node: ancestor.name.clone(),
+                scale,
+            });
+        }
+        parent = ancestor.transform.compute_affine() * parent;
+        cursor = ancestor.parent;
     }
-    let parent = chain
-        .iter()
-        .rev()
-        .fold(Affine3A::IDENTITY, |frame, &index| {
-            let ancestor = &blueprint.geometry.nodes[index];
-            assert_eq!(
-                ancestor.transform.scale.to_array().map(f32::to_bits),
-                [1.0f32.to_bits(); 3],
-                "{}: running-gear parent `{}` carries scale {:?}; apply ancestor scale before export so the rigid sim pose and wheel pose share one frame",
-                blueprint.file, ancestor.name, ancestor.transform.scale,
-            );
-            frame * ancestor.transform.compute_affine()
+    super::gear_phase::GearFrame::new(node.transform, parent).map_err(|fault| {
+        RigFault::AxleFrame {
+            node: node.name.clone(),
+            fault,
+        }
+    })?;
+    if !node.root_position.is_finite() {
+        return Err(RigFault::NonfiniteAxle {
+            field: field.to_owned(),
+            node: node.name.clone(),
         });
-    super::gear_phase::GearFrame::new(node.transform, parent).unwrap_or_else(|fault| {
-        panic!(
-            "{}: running-gear node {}: {fault}",
-            blueprint.file, node.name
-        )
-    });
-    assert!(
-        node.root_position.is_finite(),
-        "{}: {field} axle {} must be finite; repair the node transform",
-        blueprint.file,
-        node.name
-    );
+    }
     // The bake's rigid composition is the one axle position. The parent gate above establishes
     // its unit-scale invariant before the view's full affine frame can be used for posing.
-    node.root_position
+    Ok(node.root_position)
 }
 
 /// One declared road wheel.
@@ -762,7 +801,7 @@ pub(crate) struct RoadStation {
 
 /// One side's road wheels in declaration order, each composed through the full authored parent
 /// chain; scaled construction groups refuse before running gear is published.
-fn road_stations(blueprint: &TankBlueprint, side: Side) -> Vec<RoadStation> {
+fn road_stations(blueprint: &TankBlueprint, side: Side) -> Result<Vec<RoadStation>, RigFault> {
     blueprint
         .spec
         .roadwheels
@@ -775,11 +814,11 @@ fn road_stations(blueprint: &TankBlueprint, side: Side) -> Vec<RoadStation> {
                 .by_name
                 .get(&wheel.node)
                 .expect("the bake resolves every declared roadwheel node");
-            RoadStation {
+            Ok(RoadStation {
                 row,
-                centre: axle_position(blueprint, index, &format!("roadwheels[{row}].node")),
+                centre: axle_position(blueprint, index, &format!("roadwheels[{row}].node"))?,
                 tread: wheel.tread.clone(),
-            }
+            })
         })
         .collect()
 }
@@ -1008,7 +1047,7 @@ pub(crate) fn rear_drive_spec() -> crate::spec::TankSpec {
 #[cfg(test)]
 pub(crate) fn rig_of(spec: crate::spec::TankSpec) -> RigGeom {
     let geometry = shipped_geometry(&spec);
-    rig_on(spec, geometry)
+    rig_on(spec, geometry).unwrap_or_else(|fault| panic!("{fault}"))
 }
 
 /// The shipped glb as `spec` declares it.
@@ -1024,21 +1063,16 @@ fn shipped_geometry(spec: &crate::spec::TankSpec) -> crate::bake::TankGeometry {
 
 /// The running gear `spec` declares over `geometry`.
 #[cfg(test)]
-fn rig_on(spec: crate::spec::TankSpec, geometry: crate::bake::TankGeometry) -> RigGeom {
-    let glb = crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH);
-    let (teeth, link_count) = (spec.track.sprocket.teeth, spec.track.link_count);
+fn rig_on(
+    spec: crate::spec::TankSpec,
+    geometry: crate::bake::TankGeometry,
+) -> Result<RigGeom, RigFault> {
     let blueprint = TankBlueprint::new(
-        crate::tank::TANK_SPEC_PATH.to_owned(),
+        "fixture.tank.ron".into(),
         crate::bake::CertifiedAsset::fixture(spec, geometry),
     );
-    RigGeom::build(
-        &blueprint,
-        &glb,
-        teeth,
-        link_count,
-        &SuspensionParams::default(),
-    )
-    .0
+    let glb = crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH);
+    RigGeom::build(&blueprint, &glb).map(|(geom, ..)| geom)
 }
 
 #[cfg(test)]
@@ -1047,12 +1081,10 @@ mod tests {
 
     /// What running-gear admission says when it refuses `spec` over `geometry`.
     fn refusal(spec: crate::spec::TankSpec, geometry: crate::bake::TankGeometry) -> String {
-        let build = std::panic::AssertUnwindSafe(|| rig_on(spec, geometry));
-        let panic = (std::panic::catch_unwind(build).err())
-            .expect("running-gear admission refuses the fixture");
-        *panic
-            .downcast::<String>()
-            .expect("the refusal is a formatted message")
+        rig_on(spec, geometry)
+            .err()
+            .expect("running-gear admission refuses the fixture")
+            .to_string()
     }
 
     /// Twice the signed area of a closed loop: positive when it runs counter-clockwise.
@@ -1102,7 +1134,7 @@ mod tests {
     }
 
     /// A sprocket that is no end wheel has no loop: admission refuses the sheet before any body
-    /// spawns, naming the file, the field, the node and the fix. FIXTURE DATA: the shipped sheet
+    /// spawns, naming the field, the node and the fix. FIXTURE DATA: the shipped sheet
     /// with its left sprocket and one of its left road wheels exchanged.
     #[test]
     fn running_gear_admission_refuses_a_sprocket_between_road_wheels() {
@@ -1115,12 +1147,7 @@ mod tests {
         let node = spec.track.sprocket.nodes.left.clone();
         let geometry = shipped_geometry(&spec);
         let message = refusal(spec, geometry);
-        for part in [
-            crate::tank::TANK_SPEC_PATH,
-            "track.sprocket.nodes",
-            node.as_str(),
-            "move its axle node",
-        ] {
+        for part in ["track.sprocket.nodes", node.as_str(), "move its axle node"] {
             assert!(message.contains(part), "{part}: {message}");
         }
     }
@@ -1158,28 +1185,23 @@ mod tests {
     }
 
     /// Running-gear admission is the gate that refuses a construction the joint drive cannot
-    /// represent, before any `TrackGear` exists, naming the sheet: unequal side inertias panic in
-    /// `RigGeom::build` with the file and the refusal. FIXTURE DATA: the shipped sheet with its
-    /// left sprocket moment doubled. A mutant deleting the admission call builds the rig, and the
-    /// sheet then reaches `init_track_gear`'s expect, which names no file.
+    /// represent, before any drivetrain exists. FIXTURE DATA: the shipped sheet with its left
+    /// sprocket moment doubled. A mutant dropping the refusal turns both belts by one side's
+    /// inertia.
     #[test]
-    fn running_gear_admission_refuses_unequal_side_inertia_naming_the_sheet() {
+    fn running_gear_admission_refuses_unequal_side_inertia() {
         let mut spec = tiger_spec();
         spec.track.sprocket.spin_inertia_kgm2.0.left *= 2.0;
         let geometry = shipped_geometry(&spec);
         let message = refusal(spec, geometry);
-        assert!(
-            message.contains(crate::tank::TANK_SPEC_PATH) && message.contains("differs by side"),
-            "{message}"
-        );
+        assert!(message.contains("differs by side"), "{message}");
     }
 
-    /// Startup collider construction must refuse a zero pressure denominator before any body
-    /// spawns, with the sheet, field and repair. Tooling sheets may still parse with one wheel.
-    /// Fixture: the shipped geometry with a single road station per side, or coincident stations.
+    /// Admission refuses a zero pressure denominator with the sheet field and the repair, before any
+    /// body spawns. Tooling sheets may still parse with one wheel. Fixture: the shipped geometry
+    /// with a single road station per side, or coincident stations.
     #[test]
-    fn running_gear_admission_refuses_a_zero_footprint_naming_the_sheet() {
-        let glb = crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH);
+    fn running_gear_admission_refuses_a_zero_footprint() {
         for single_station in [true, false] {
             let mut spec = tiger_spec();
             if single_station {
@@ -1201,20 +1223,9 @@ mod tests {
                     geometry.nodes[index].root_position.z = 0.0;
                 }
             }
-            let blueprint = TankBlueprint::new(
-                "fixture/zero-footprint.tank.ron".into(),
-                crate::bake::CertifiedAsset::fixture(spec, geometry),
-            );
-            let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                super::super::contact::bump_stop::TrackColliders::of_blueprint(&blueprint, &glb)
-            }))
-            .err()
-            .expect("zero footprint must refuse at startup collider admission");
-            let message = refusal.downcast_ref::<String>().unwrap();
+            let message = refusal(spec, geometry);
             assert!(
-                message.contains(&blueprint.file)
-                    && message.contains("roadwheels")
-                    && message.contains("separated stations"),
+                message.contains("roadwheels") && message.contains("separated stations"),
                 "{message}"
             );
         }
@@ -1233,7 +1244,7 @@ mod tests {
 
     /// The 2D belt route cannot certify an axle's lateral position. Wheel posing and footprint
     /// projection rely on all three coordinates being finite, so admission refuses a node that is
-    /// not, naming the sheet, the field and the node. FIXTURE DATA: the shipped geometry with one
+    /// not, naming the field and the node. FIXTURE DATA: the shipped geometry with one
     /// axle's lateral coordinate lost.
     #[test]
     fn admission_refuses_a_nonfinite_lateral_axle() {
@@ -1250,7 +1261,7 @@ mod tests {
             let index = geometry.by_name[&node];
             geometry.nodes[index].root_position.x = f32::NAN;
             let message = refusal(spec, geometry);
-            for part in [crate::tank::TANK_SPEC_PATH, field, &node, "must be finite"] {
+            for part in [field, &node, "must be finite"] {
                 assert!(message.contains(part), "{part}: {message}");
             }
         }
@@ -1294,7 +1305,7 @@ mod tests {
             crate::bake::CertifiedAsset::fixture(spec, geometry),
         );
         assert_eq!(
-            axle_position(&blueprint, axle, "roadwheels[0].node"),
+            axle_position(&blueprint, axle, "roadwheels[0].node").unwrap(),
             blueprint.geometry.nodes[axle].root_position
         );
         std::sync::Arc::get_mut(&mut blueprint.geometry)
@@ -1302,14 +1313,10 @@ mod tests {
             .nodes[parent]
             .transform
             .scale = Vec3::splat(2.0);
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| axle_position(
-                &blueprint,
-                axle,
-                "roadwheels[0].node"
-            )))
-            .is_err()
-        );
+        assert!(matches!(
+            axle_position(&blueprint, axle, "roadwheels[0].node"),
+            Err(RigFault::ScaledParent { .. })
+        ));
     }
 
     /// Chain-limited droop is below spring deflection and its taut wrap fills `link_count · pitch`.

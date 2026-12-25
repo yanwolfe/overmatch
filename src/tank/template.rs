@@ -52,6 +52,7 @@ const ROOT: usize = 0;
 #[derive(Resource)]
 pub(crate) struct TankTemplate {
     spec: Arc<TankSpec>,
+    geometry: Arc<TankGeometry>,
     /// The nominal transmission the sheet's admission parsed ([`TankBlueprint`]).
     transmission: Arc<TransmissionParams>,
     track_colliders: TrackColliders,
@@ -360,6 +361,7 @@ impl TankTemplate {
         let stance_points = stance_points(geometry, &track_colliders);
         Self {
             spec: Arc::clone(&blueprint.spec),
+            geometry: Arc::clone(&blueprint.geometry),
             transmission: Arc::clone(&blueprint.transmission),
             track_colliders,
             authority,
@@ -388,6 +390,11 @@ impl TankTemplate {
 
     pub(crate) fn spec(&self) -> &TankSpec {
         &self.spec
+    }
+
+    /// The model's nodes and the surfaces the simulation reads of them.
+    pub(crate) fn geometry(&self) -> &TankGeometry {
+        &self.geometry
     }
 
     /// Travel limits in assembled [`ServoIndex`] order; `None` denotes continuous travel.
@@ -1400,15 +1407,11 @@ mod tests {
     #[test]
     fn the_spawn_stance_covers_the_running_gears_ground_contact() {
         let (blueprint, template) = shipped_construction();
-        let track = &blueprint.spec.track;
-        let params = track.suspension.params();
-        let (geom, _, _) = crate::track::rig_geom::RigGeom::build(
+        let (geom, ..) = crate::track::rig_geom::RigGeom::build(
             &blueprint,
             &crate::assets::asset_root().join(super::super::spawn::TANK_SIM_GLB_PATH),
-            track.sprocket.teeth,
-            track.link_count,
-            &params,
-        );
+        )
+        .unwrap();
         // Resolution: f32 rounding of root-frame coordinates a few metres out.
         const ROUNDING_M: f32 = 1e-4;
         // FIXTURE DATA: spawn turns about the vertical.

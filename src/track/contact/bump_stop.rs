@@ -106,15 +106,9 @@ impl TrackColliders {
         glb: &std::path::Path,
     ) -> Self {
         let track = &blueprint.spec.track;
-        let params = track.suspension.params();
-        let (geom, _, _) = RigGeom::build(
-            blueprint,
-            glb,
-            track.sprocket.teeth,
-            track.link_count,
-            &params,
-        );
-        Self::new(&geom, &params, track.friction())
+        let (geom, ..) = RigGeom::build(blueprint, glb)
+            .unwrap_or_else(|fault| panic!("{}: {fault}", blueprint.file));
+        Self::new(&geom, &track.suspension.params(), track.friction())
     }
 }
 

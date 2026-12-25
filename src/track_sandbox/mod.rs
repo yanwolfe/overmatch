@@ -905,15 +905,8 @@ fn build_rig(
     let spec = &blueprint.spec;
     let track = &spec.track;
     suspension.0 = track.suspension.params();
-    // The two AUTHORED counts the rig owns; every other number below is measured or derived from
-    // them. `teeth` sets the chord-exact sprocket pitch circle, `link_count` IS the material loop.
-    let (geom, admitted_transmission, inertia) = RigGeom::build(
-        &blueprint,
-        &tiger_sim_glb(),
-        track.sprocket.teeth,
-        track.link_count,
-        &suspension.0,
-    );
+    let (geom, admitted_transmission, inertia) = RigGeom::build(&blueprint, &tiger_sim_glb())
+        .unwrap_or_else(|fault| panic!("{}: {fault}", blueprint.file));
     // No provenance branch: a failed marker read aborts in `marker_model::refuse` rather than falling
     // back to the RON, so a rig that exists was measured off the glb by construction.
     info!(

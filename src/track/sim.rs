@@ -43,13 +43,10 @@ use crate::tank::Tank;
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::BitprobeCapture;
 
-use super::contact::forces::{
-    BeltContact, ForceParams, GripElements, GripParams, LinkRise, PROBE_REACH, SideInput,
-};
-use super::contact::rubble::footprint_radius;
+use super::contact::forces::{BeltContact, ForceParams, GripElements, LinkRise, SideInput};
 use super::contact::{BeltHold, BeltLoad, BeltStep, Rest, Step, Traction};
 use super::drive::{DriveAxes, DriveIntent, DriveTarget, shape_drive};
-use super::route::build_route;
+use super::running_gear::RunningGear;
 use super::side::Side;
 use super::transmission::{
     self, DriveState, DriveSupply, DriveTick, TransmissionInput, TransmissionParams,
@@ -315,7 +312,7 @@ impl TrackGear {
 
     /// The grip law's spawn construction.
     #[cfg(test)]
-    pub(crate) fn grip(&self) -> GripParams {
+    pub(crate) fn grip(&self) -> super::contact::forces::GripParams {
         self.construction.grip()
     }
 
@@ -560,17 +557,14 @@ fn publish_engine_rpm(
 /// ([`super::contact::envelope`]). Pin pitch and axle positions come from the sim artifact; the sheet's
 /// contact radii and teeth complete the circles and the reflected-inertia derivation.
 fn init_track_gear(blueprint: Res<TankBlueprint>, mut commands: Commands) {
-    let spec = &blueprint.spec.track;
-    let sus = spec.suspension.params();
+    let sus = blueprint.spec.track.suspension.params();
     let (geom, trans, inertia) = super::rig_geom::RigGeom::build(
         &blueprint,
         // The SIM artifact — the same file the ballistic walk is extracted from, so the running
         // gear and the armour are measured off one set of accessor bytes (ADR-0035).
         &crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH),
-        spec.sprocket.teeth,
-        spec.link_count,
-        &sus,
-    );
+    )
+    .unwrap_or_else(|fault| panic!("{}: {fault}", blueprint.file));
     let gear = TrackGear::from_construction(&blueprint, &geom, &sus, trans, inertia);
     commands.insert_resource(gear);
     // Keep the marker-derived running gear alive as the game's single geometry source: the track
@@ -589,142 +583,18 @@ impl TrackGear {
         trans: TransmissionParams,
         inertia: crate::spec::ReflectedBeltInertia,
     ) -> Self {
-        let resolution = super::contact::forces::CONTACT_RESOLUTION;
-        let spec = &blueprint.spec.track;
-        let belt_len = geom.belt_len();
-        let loop_pts = Side::ALL.map(|side| {
-            let mut points = build_route(geom.rest.get(side), belt_len).pts;
-            let first = *points
-                .first()
-                .expect("a certified running gear has a closed route");
-            if points.last() != Some(&first) {
-                points.push(first);
-            }
-            points
-        });
-        let droop = geom.droop_travel(sus);
-        let columns = Side::ALL.map(|side| {
-            super::contact::forces::LateralColumns::from(geom.grip_column_offsets(side))
-        });
-        let travel_knots = Side::ALL.map(|side| {
-            super::contact::envelope::wheel_travel_knots(
-                geom.rest.get(side),
-                geom.side_droop_travel(side, sus).effective,
-            )
-        });
-        let cal = super::contact::envelope::calibrate(
-            &[Side::Left, Side::Right].map(|s| super::contact::envelope::EnvelopeSide {
-                loop_pts: &loop_pts[s.index()],
-                plane_x: geom.side_plane_x(s),
-                knots: &travel_knots[s.index()],
-                columns: columns[s.index()],
-            }),
-            resolution.stations,
-            geom.model.pin_to_outer,
-            spec.suspension.engage,
-            PROBE_REACH,
-            blueprint.spec.mass * super::derive::G,
-            droop.effective,
-            sus.ride_frequency,
-            sus.damping_ratio,
-        );
-        info!(
-            "envelope law: travel {:.1} mm ({}), k {:.0} kN/m per m, c {:.2} kN·s/m per m \
-         (ride {:.2} Hz, ζ {:.2})",
-            cal.free_travel * 1e3,
-            if droop.chain_limited() {
-                "CHAIN-limited"
-            } else {
-                "spring-limited"
-            },
-            cal.stiffness_per_m / 1e3,
-            cal.damping_per_m / 1e3,
-            sus.ride_frequency,
-            sus.damping_ratio,
-        );
-
-        let gearbox = &spec.powertrain.transmission.gearbox;
-        info!(
-            "declared transmission: {}F/{}R",
-            gearbox.forward_speeds_kmh.0.len(),
-            gearbox.reverse_speeds_kmh.0.len()
-        );
-        let mut pin_radius = 0.0_f32;
-        for side in Side::ALL {
-            for point in &loop_pts[side.index()] {
-                pin_radius =
-                    pin_radius.max(Vec3::new(geom.side_plane_x(side), point.y, point.x).length());
-            }
-        }
-        let column = columns
-            .iter()
-            .map(|columns| {
-                let (lo, hi) = columns.bounds();
-                lo.abs().max(hi.abs())
-            })
-            .fold(0.0_f32, f32::max);
-        let travel = travel_knots
-            .iter()
-            .flatten()
-            .map(|(_, t)| *t)
-            .fold(0.0_f32, f32::max);
-        let rubble_radius = footprint_radius(
-            pin_radius,
-            column,
-            geom.model.pin_to_outer,
-            travel,
-            PROBE_REACH,
-        );
-        let grip = GripParams::of(
-            &blueprint.spec,
-            crate::track::rig_geom::tank_ground_pressure_kpa(geom),
-            crate::track::rig_geom::com_rest_height_m(&blueprint.geometry, geom),
-        );
-        let floor_per_grip = grip.step_shear_per_grip_m(crate::sim_tick::SIM_STEP.dt());
-        // The grounds whose own shear length the step's floor replaces on the field.
-        let floored: Vec<String> = crate::ground_types::GroundTypes::load_shipped()
-            .types
-            .iter()
-            .filter(|(_, ground)| ground.grip.value * floor_per_grip > ground.shear_length_m.value)
-            .map(|(name, ground)| {
-                format!(
-                    "{name} {:.1} mm over its {:.1} mm",
-                    ground.grip.value * floor_per_grip * 1e3,
-                    ground.shear_length_m.value * 1e3,
-                )
-            })
-            .collect();
-        info!(
-            "grip law: hull coupling {:.3}, shortest shear length {:.2} mm per unit grip at the fixed step; \
-             it governs on [{}]",
-            grip.hull_coupling,
-            floor_per_grip * 1e3,
-            floored.join(", "),
-        );
-        let construction = transmission::DriveConstruction::new(grip, inertia.0);
+        let (running, drivetrain) =
+            RunningGear::with_drivetrain(blueprint, geom.clone(), sus, trans, inertia);
         Self {
-            loop_pts,
-            count: resolution.stations,
+            loop_pts: running.loop_pts,
+            count: running.count,
             plane_x: Side::ALL.map(|side| geom.side_plane_x(side)),
-            travel_knots,
-            columns,
-            trans,
-            rubble_radius,
-            construction,
-            params: ForceParams {
-                // The contact-envelope suspension: measured face datum, free length at the
-                // droop envelope, spring/damper calibrated above — the authored rest pose is
-                // the flat-ground equilibrium by construction (nothing about the support law
-                // is authored except the ride model in the RON's `suspension:` block).
-                face_offset: geom.model.pin_to_outer,
-                free_travel: cal.free_travel,
-                support_stiffness_per_m: cal.stiffness_per_m,
-                support_damping_per_m: cal.damping_per_m,
-                engage_depth: spec.suspension.engage,
-                probe_reach: PROBE_REACH,
-
-                grip: Some(grip),
-            },
+            travel_knots: running.travel_knots,
+            columns: running.columns,
+            params: running.params,
+            rubble_radius: running.rubble_radius,
+            construction: drivetrain.construction,
+            trans: drivetrain.trans,
         }
     }
 }
