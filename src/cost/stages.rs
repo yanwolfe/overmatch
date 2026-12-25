@@ -44,7 +44,8 @@ labelled!(Stage, NAMES, COUNT {
     BeltRead = "belt_read_us",
     BeltSettle = "belt_settle_us",
     BeltClose = "belt_close_us",
-    // Giving each touched body's rows to the face that answers it (`run_face::assign`).
+    // The belt's face against loose bodies (`run_face`): bounding their rows, giving each pair to
+    // the face that answers it, and starting the rows at the belt.
     BeltFaces = "belt_faces_us",
     // The game's damage model, per field throw: reading its reach, then walking its directions.
     FieldReach = "field_reach_us",
@@ -120,6 +121,9 @@ labelled!(
         BeltOwnerTests = "belt_owner_tests",
         BeltPartitionAllocs = "belt_partition_allocs",
         BeltTerrainSamples = "belt_terrain_samples",
+        // Bodies the support law loads and no row of a run carries, per tank side
+        // (`track::contact::run_face`).
+        BeltUnmetBodies = "belt_unmet_bodies",
         // The game's damage model: one planned crossing, one field throw, and per throw the
         // armour its reach holds; per direction the candidates whose geometry was read
         // and their face crossings.

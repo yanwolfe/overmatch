@@ -11,7 +11,7 @@ use super::*;
 use crate::contact_transfer::{ContactTransfers, StructureBody};
 
 /// FIXTURE: the game's fixed clock and its physics, shoe-face hook and the faces' systems
-/// included (no row is clamped unless a test settles a tank), with no rendering or window plugins.
+/// included (no row is bounded unless a test settles a tank), with no rendering or window plugins.
 fn physics(gravity: Vec3) -> App {
     let mut app = App::new();
     app.add_plugins((
@@ -68,16 +68,21 @@ fn rig() -> (RigGeom, TrackColliders, f32) {
 /// Mass and inertia dimensions are fixture data read from the tank's declaration; the belts stand
 /// still, the state the shoe-face hook reads.
 fn body(app: &mut App, geom: &RigGeom, shapes: &TrackColliders, role: RigidBody) -> Entity {
+    let pose = Isometry3d::from_translation(Vec3::Y * geom.hull_rest_y);
+    body_at(app, pose, shapes, role)
+}
+
+/// [`body`], its hull at `pose`.
+fn body_at(app: &mut App, pose: Isometry3d, shapes: &TrackColliders, role: RigidBody) -> Entity {
     let spec = crate::track::rig_geom::tiger_spec();
     let (x, y, z) = spec.inertia_extents;
-    let at = Vec3::Y * geom.hull_rest_y;
     let body = app
         .world_mut()
         .spawn((
             role,
-            Transform::from_translation(at),
-            Position(at),
-            Rotation::default(),
+            Transform::from_isometry(pose),
+            Position(pose.translation.into()),
+            Rotation(pose.rotation),
             Mass(spec.mass),
             AngularInertia::from_shape(&Cuboid::new(x, y, z), spec.mass),
             NoAutoMass,
@@ -159,7 +164,7 @@ fn side_plates_follow_the_true_shoe_faces_and_belt_bottom() {
 /// speed plus 0.1 m/s (Resolution: the discrete contact's allowance, well below the solver's 4 m/s
 /// default overlap separation speed), by more than its width. Driving relies on this to push pieces
 /// aside rather than throw them at first contact. The run's rows across a link are rigid in the
-/// shipped pass too, in no clamp (`run_face::bound`), so the fixture mounts no pass. Terrain
+/// shipped pass too, in no group (`run_face::bound`), so the fixture mounts no pass. Terrain
 /// deliberately intersects the run geometrically, but must never form a contact pair with it.
 #[test]
 fn a_pivoting_track_shoves_a_piece_without_throwing_it_or_touching_terrain() {
@@ -424,202 +429,290 @@ fn a_shoe_edge_answers_a_frozen_piece_and_the_run_a_loose_one() {
     }
 }
 
-/// FIXTURE: a loose box under the right run: its centre, its size (m) and its velocity (m/s).
-type LooseBox = (Vec3, Vec3, Vec3);
-
-/// FIXTURE: the density of the loose boxes, kg/m^3.
-const DENSITY: f32 = 1800.0;
-
-/// FIXTURE: how far a box starts clear of the run, m.
-const GAP: f32 = 1e-3;
-
-/// FIXTURE: four steps of a still tank over loose `boxes`. Its right belt is settled on sprung
-/// links along the run's flat bottom, each spanning `links` along the hull, with `patches` on the
-/// boxes: each a box's place, the patch's place along the hull (m) and its load (N). Returns the
-/// step the right run takes most back from the boxes in: each point's place along the hull and its
-/// normal impulse (N·s).
-fn run_takes_back(
-    links: &[[f32; 2]],
-    boxes: &[LooseBox],
-    patches: &[(usize, f32, f32)],
-) -> Vec<(f32, f32)> {
-    let (geom, shapes, _) = rig();
-    let side = Side::Right;
-    let mut app = physics(Vec3::ZERO);
-    let tank = body(&mut app, &geom, &shapes, RigidBody::Kinematic);
-    let low = run_bottom(&shapes, side);
-    let mut rise = crate::track::sim::TrackRise::default();
-    rise.0[side.index()] = (links.iter())
-        .map(|&[from, to]| LinkRise {
-            face: [Vec2::new(from, low), Vec2::new(to, low)],
-            rise: [0.0; 2],
-            sprung: true,
-            lift: 0.0,
-        })
-        .collect();
-    app.world_mut().entity_mut(tank).insert(rise);
-    let boxes: Vec<Entity> = (boxes.iter())
-        .map(|&(at, size, velocity)| {
-            (app.world_mut().spawn((
-                crate::debris::DebrisPiece,
-                RigidBody::Dynamic,
-                Transform::from_translation(at),
-                Collider::cuboid(size.x, size.y, size.z),
-                ColliderDensity(DENSITY),
-                crate::construction::breakage::piece_layers(),
-                LinearVelocity(velocity),
-            )))
-            .id()
-        })
-        .collect();
-    let mut settled = [Vec::new(), Vec::new()];
-    settled[side.index()] = (patches.iter())
-        .map(|&(at, z, load)| LoosePatch {
-            body: boxes[at],
-            z,
-            load,
-        })
-        .collect();
-    app.insert_resource(LooseLoads::fixture(tank, settled));
-    let took = |points: &[(f32, f32)]| points.iter().map(|(_, impulse)| impulse).sum::<f32>();
-    let mut most = Vec::new();
-    for _ in 0..4 {
-        app.update();
-        let world = app.world();
-        let run = |collider| world.get::<RunFace>(collider).is_some();
-        let points: Vec<(f32, f32)> = (world.resource::<ContactTransfers>().solver_groups())
-            .flatten()
-            .filter(|point| {
-                (run(point.reference_collider) && boxes.contains(&point.other))
-                    || (run(point.other_collider) && boxes.contains(&point.reference))
-            })
-            .map(|point| (point.point.z, point.impulse.dot(point.normal).abs()))
-            .collect();
-        if took(&points) > took(&most) {
-            most = points;
-        }
-    }
-    most
+/// FIXTURE: a loose box in the hull's frame: its pose, its size (m), its velocity (m/s) and its
+/// spin (rad/s).
+#[derive(Clone, Copy)]
+struct LooseBox {
+    pose: Isometry3d,
+    size: Vec3,
+    velocity: Vec3,
+    spin: Vec3,
 }
 
-/// The run's lowest height in the hull's frame (m).
-fn run_bottom(shapes: &TrackColliders, side: Side) -> f32 {
-    (points(shapes.runs.get(side).collider()).iter())
-        .map(|p| p.y)
-        .fold(f32::INFINITY, f32::min)
+/// What one solver point of a run returned to a box over a step: its place in the hull's frame (m)
+/// and its normal impulse (N·s).
+type Returned = (Vec3, f32);
+
+fn total(points: &[Returned]) -> f32 {
+    points.iter().map(|(_, impulse)| impulse).sum()
+}
+
+/// FIXTURE: the shipped rig's right run, still, over loose boxes. The hull stands off the world's
+/// origin and turned, so a place read in the world's frame is nowhere under the run, and a row
+/// across a link leans along it by its rounding.
+struct OverBoxes {
+    shapes: TrackColliders,
+    pose: Isometry3d,
+    /// Across the hull: the shoe's inboard edge, middle and outboard edge, m.
+    shoe: [f32; 3],
+    /// The run's lowest height in the hull's frame, m.
+    low: f32,
+    /// A box's height, well under the stop's clearance, m.
+    height: f32,
+}
+
+impl OverBoxes {
+    const SIDE: Side = Side::Right;
+    const DENSITY: f32 = 1800.0;
+    /// How fast a box is driven at the run, m/s: it meets the run in the first substep, and closes
+    /// millimetres in a step.
+    const SPEED: f32 = 0.25;
+    /// How far a box starts clear of the run, m.
+    const GAP: f32 = 1e-3;
+
+    fn new() -> Self {
+        let (geom, shapes, clearance) = rig();
+        let low = (points(shapes.runs.get(Self::SIDE).collider()).iter())
+            .map(|p| p.y)
+            .fold(f32::INFINITY, f32::min);
+        Self {
+            pose: Isometry3d::new(
+                Vec3::new(40.0, geom.hull_rest_y, -25.0),
+                Quat::from_euler(EulerRot::YXZ, 2.1, 0.3, -0.2),
+            ),
+            shoe: geom.grip_columns(Self::SIDE).map(|(x, _)| x),
+            low,
+            height: clearance / 4.0,
+            shapes,
+        }
+    }
+
+    /// A level box of `size` in plan driven up at the run, its middle `x` across the hull.
+    fn under(&self, x: f32, size: Vec2) -> LooseBox {
+        LooseBox {
+            pose: Isometry3d::from_xyz(x, self.low - self.height / 2.0 - Self::GAP, 0.0),
+            size: Vec3::new(size.x, self.height, size.y),
+            velocity: Vec3::Y * Self::SPEED,
+            spin: Vec3::ZERO,
+        }
+    }
+
+    /// The impulse over a step (N·s) the fixtures load a box of `size` in plan with: a sixteenth of
+    /// what stops it, so it asks for all of it for several steps.
+    fn held(&self, size: Vec2) -> f32 {
+        Self::DENSITY * size.element_product() * self.height * Self::SPEED / 16.0
+    }
+
+    /// Four steps over `boxes`, the belt settled on sprung links along the run's flat bottom, each
+    /// spanning `links` along the hull, with `patches` on the boxes: each a box's index, the
+    /// patch's place in plan and the impulse its load gives over a step (N·s). Returns what the run
+    /// returned in each step that met a box.
+    fn steps(
+        &self,
+        links: &[[f32; 2]],
+        boxes: &[LooseBox],
+        patches: &[(usize, Vec2, f32)],
+    ) -> Vec<Vec<Returned>> {
+        let mut app = physics(Vec3::ZERO);
+        let tank = body_at(&mut app, self.pose, &self.shapes, RigidBody::Kinematic);
+        let mut rise = crate::track::sim::TrackRise::default();
+        rise.0[Self::SIDE.index()] = (links.iter())
+            .map(|&[from, to]| LinkRise {
+                face: [Vec2::new(from, self.low), Vec2::new(to, self.low)],
+                rise: [0.0; 2],
+                sprung: true,
+                lift: 0.0,
+            })
+            .collect();
+        app.world_mut().entity_mut(tank).insert(rise);
+        let boxes: Vec<Entity> = (boxes.iter())
+            .map(|b| {
+                (app.world_mut().spawn((
+                    crate::debris::DebrisPiece,
+                    RigidBody::Dynamic,
+                    Transform::from_isometry(self.pose * b.pose),
+                    Collider::cuboid(b.size.x, b.size.y, b.size.z),
+                    ColliderDensity(Self::DENSITY),
+                    crate::construction::breakage::piece_layers(),
+                    LinearVelocity(self.pose.rotation * b.velocity),
+                    AngularVelocity(self.pose.rotation * b.spin),
+                )))
+                .id()
+            })
+            .collect();
+        let mut settled = [Vec::new(), Vec::new()];
+        settled[Self::SIDE.index()] = (patches.iter())
+            .map(|&(at, place, impulse)| LoosePatch {
+                body: boxes[at],
+                place,
+                load: impulse / crate::sim_tick::SIM_STEP.dt(),
+            })
+            .collect();
+        app.insert_resource(LooseLoads::fixture(tank, settled));
+        let to_hull = self.pose.inverse();
+        (0..4)
+            .map(|_| {
+                app.update();
+                let world = app.world();
+                (world.resource::<ContactTransfers>())
+                    .on(|collider| world.get::<RunFace>(collider).is_some())
+                    .filter(|point| boxes.contains(&point.other))
+                    .map(|point| {
+                        let place = to_hull * point.point;
+                        (place, point.impulse.dot(point.normal).abs())
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|points| !points.is_empty())
+            .collect()
+    }
+}
+
+/// Whether an impulse is the load's. Resolution: the bound is dealt among the rows each substep and
+/// summed back here in f32, a rounding far under 1e-3 of it.
+fn whole(took: f32, held: f32) -> bool {
+    (took - held).abs() <= 1e-3 * held
 }
 
 /// Loose pieces under one station return its load on them once, whatever they are cut into
 /// (`run_face::bound`): driven up into the right run under one sprung link, they take back between
 /// them, over a step, the support's load on them and no more, as one piece or as the same piece cut
-/// in two across the shoe; a piece driven against the shoe's edge meets the edge's rigid row, in no
-/// clamp. Fails if a body's clamp holds more than its own load (the halves take back twice it), if
-/// the run's rows go unclamped, or if a row across the link joins the clamp. Fixture: one link
-/// along the run's bottom, a load a quarter of what stops the whole piece in a step, the pieces and
-/// their speed.
+/// in two across the shoe. A piece driven against either edge of the shoe, which the law loads
+/// nowhere, meets rigid steel: driving relies on the edge to push it. Mutants: a body's group that
+/// holds the other's load too (the halves take back twice it); rows without a bound; a row across
+/// the link in the group (the edge whose normal rounds along the link returns nothing). Fixture:
+/// one link along the run's bottom.
 #[test]
 fn loose_pieces_under_one_station_return_its_load_once() {
-    let (geom, shapes, clearance) = rig();
-    let side = Side::Right;
-    let [(inner, _), (centre, _), (outer, _)] = geom.grip_columns(side);
-    let size = Vec3::new((outer - inner).abs() / 2.0, clearance / 4.0, 0.4);
-    let speed = 1.0;
-    let held = DENSITY * size.element_product() * speed / 4.0;
-    let load = held / crate::sim_tick::SIM_STEP.dt();
-    let half = Vec3::new(size.x / 2.0 - GAP, size.y, size.z);
-    let bottom = geom.hull_rest_y + run_bottom(&shapes, side);
-    let under = |x: f32, size: Vec3| {
-        let at = Vec3::new(x, bottom - size.y / 2.0 - GAP, 0.0);
-        (at, size, Vec3::Y * speed)
-    };
-    let beside = Vec3::new(
-        outer + side.sign() * (size.x / 2.0 + GAP),
-        clearance / 2.0,
-        0.0,
+    let rig = OverBoxes::new();
+    let [inner, middle, outer] = rig.shoe;
+    let size = Vec2::new((outer - inner).abs() / 2.0, 0.4);
+    let held = rig.held(size);
+    let (off, half) = (
+        size.x / 4.0,
+        Vec2::new(size.x / 2.0 - OverBoxes::GAP, size.y),
     );
-    for (layout, boxes, patches, clamped) in [
-        (
-            "whole",
-            vec![under(centre, size)],
-            vec![(0, 0.0, load)],
-            true,
-        ),
-        (
-            "cut across the shoe",
-            vec![
-                under(centre - size.x / 4.0, half),
-                under(centre + size.x / 4.0, half),
-            ],
-            vec![(0, 0.0, load / 2.0), (1, 0.0, load / 2.0)],
-            true,
-        ),
-        (
-            "against the edge",
-            vec![(beside, size, Vec3::X * -side.sign() * speed)],
-            vec![(0, 0.0, load)],
-            false,
-        ),
-    ] {
-        let took: f32 = (run_takes_back(&[[-10.0, 10.0]], &boxes, &patches).iter())
-            .map(|(_, impulse)| impulse)
-            .sum();
-        println!("MEASURED {layout}: the run takes back {took} N s in a step, load {held} N s");
-        if clamped {
-            // Resolution: the clamp is dealt among the rows each substep and summed back here in
-            // f32, a rounding far under 1e-3 of it; each failure misses by the load or more (a
-            // clamp a body takes back twice it, an unclamped run the piece's momentum, four).
-            assert!(
-                (took - held).abs() <= 1e-3 * held,
-                "{layout}: the run takes back {took} N s in a step against a load of {held}"
-            );
-        } else {
-            assert!(
-                took > 2.0 * held,
-                "{layout}: the edge's row takes back {took} N s, clamped at {held}"
-            );
-        }
+    let most = |boxes: &[LooseBox], patches: &[(usize, Vec2, f32)]| {
+        (rig.steps(&[[-10.0, 10.0]], boxes, patches).iter())
+            .map(|points| total(points))
+            .fold(0.0, f32::max)
+    };
+    let at = |x: f32| Vec2::new(x, 0.0);
+    let one = most(&[rig.under(middle, size)], &[(0, at(middle), held)]);
+    let two = most(
+        &[rig.under(middle - off, half), rig.under(middle + off, half)],
+        &[
+            (0, at(middle - off), held / 2.0),
+            (1, at(middle + off), held / 2.0),
+        ],
+    );
+    for (layout, took) in [("whole", one), ("cut across the shoe", two)] {
+        println!("MEASURED {layout}: the run returns {took} N s in a step, load {held} N s");
+        assert!(
+            whole(took, held),
+            "{layout}: the run returns {took} N s in a step against a load of {held}"
+        );
+    }
+    for (edge, x) in [("inboard", inner), ("outboard", outer)] {
+        let away = (x - middle).signum();
+        let mut beside = rig.under(x + away * (size.x / 2.0 + OverBoxes::GAP), size);
+        beside.pose.translation.y = rig.low + rig.height;
+        beside.velocity = Vec3::X * -away * OverBoxes::SPEED;
+        let took = most(&[beside], &[]);
+        println!("MEASURED {edge} edge: the run returns {took} N s in a step");
+        assert!(
+            took > held,
+            "the {edge} edge is rigid, yet returns {took} N s to a piece driven at it"
+        );
     }
 }
 
-/// A body spanning several links returns the support's whole load on it, though it has contact
-/// points under only some of them (`run_face::clamps`): a tank stands on loose rubble at its own
-/// height because of it. A box's points lie at its corners, so the links between its ends bear on
-/// it over no point; driven up into the run it still takes back, in a step, the sum of every link's
-/// load. Mutant: a clamp that holds only its own station's load, which returns the end links' two
-/// fifths. Fixture: five links along the box, each bearing a fifth of a load that is a quarter of
-/// what stops the box in a step.
+/// A body spanning several links returns the support's whole load on it, pressing where the law
+/// loads it, though it has contact points under only some of them (`run_face::plate`): a tank
+/// stands on a flat bed of loose pieces at its own height, and pitches on a long one, because of
+/// it. A box's points lie at its corners, so the links between its ends bear on it over no point.
+/// Mutants: a bound that holds only its own station's load (the middle links' is lost); rows
+/// weighted evenly (the load presses under the box's middle); rows placed in the world's frame (all
+/// of it presses at one end). Fixture: five links along the box, the two at one end loaded.
 #[test]
-fn a_body_spanning_several_links_returns_the_whole_load_on_it() {
-    let (geom, shapes, clearance) = rig();
-    let side = Side::Right;
-    let [(inner, _), (centre, _), (outer, _)] = geom.grip_columns(side);
-    let size = Vec3::new((outer - inner).abs() / 2.0, clearance / 4.0, 1.0);
-    let speed = 1.0;
-    let held = DENSITY * size.element_product() * speed / 4.0;
-    let bottom = geom.hull_rest_y + run_bottom(&shapes, side);
-    let at = Vec3::new(centre, bottom - size.y / 2.0 - GAP, 0.0);
-    let pitch = size.z / 5.0;
+fn a_body_spanning_several_links_returns_the_whole_load_on_it_where_it_is_loaded() {
+    let rig = OverBoxes::new();
+    let [inner, middle, outer] = rig.shoe;
+    let size = Vec2::new((outer - inner).abs() / 2.0, 1.0);
+    let held = rig.held(size);
+    let pitch = size.y / 5.0;
     let links: Vec<[f32; 2]> = (0..5)
-        .map(|link| -size.z / 2.0 + link as f32 * pitch)
+        .map(|link| -size.y / 2.0 + link as f32 * pitch)
         .map(|from| [from, from + pitch])
         .collect();
-    let load = held / crate::sim_tick::SIM_STEP.dt() / 5.0;
-    let patches: Vec<_> = (links.iter())
-        .map(|[from, to]| (0, (from + to) / 2.0, load))
-        .collect();
-    let points = run_takes_back(&links, &[(at, size, Vec3::Y * speed)], &patches);
+    let loaded = [pitch, 2.0 * pitch]; // The fourth link's middle and the fifth's.
+    let patches = loaded.map(|z| (0, Vec2::new(middle, z), held / 2.0));
+    let steps = rig.steps(&links, &[rig.under(middle, size)], &patches);
     let met = (links.iter())
-        .filter(|[from, to]| points.iter().any(|(z, _)| (from..to).contains(&z)))
+        .filter(|[from, to]| (steps[0].iter()).any(|(at, _)| (from..to).contains(&&at.z)))
         .count();
     assert!(
         met < links.len(),
-        "fixture: some link bears on the box over no point: {points:?}"
+        "fixture: some link bears on the box over no point: {steps:?}"
     );
-    let took: f32 = points.iter().map(|(_, impulse)| impulse).sum();
-    println!("MEASURED {met} of 5 links over a point: takes back {took} N s, load {held} N s");
-    // Resolution: as `loose_pieces_under_one_station_return_its_load_once`.
+    // The first step's first substep deals its bound evenly: no row has asked for any yet.
+    assert!(steps.len() > 1, "fixture: the box stays on the run");
+    for points in &steps[1..] {
+        let took = total(points);
+        assert!(
+            whole(took, held),
+            "the run returns {took} N s in a step against a load of {held}"
+        );
+        let centre = points
+            .iter()
+            .map(|(at, impulse)| at.z * impulse)
+            .sum::<f32>()
+            / took;
+        let law = loaded.iter().sum::<f32>() / 2.0;
+        println!("MEASURED the load presses at {centre} m, the law's at {law}");
+        // Resolution: the foot a row stands on is a link long, which draws the centre in by a
+        // hundredth of it here (DERIVED).
+        assert!(
+            (centre - law).abs() < pitch / 10.0,
+            "the load presses at {centre} m, the law's at {law}"
+        );
+    }
+}
+
+/// A body met at one end returns the support's whole load on it there, though its other end has
+/// rows clear of the belt (`avian_ext::reaction_bound`): the hull settles on a tilted piece at the
+/// height the law holds it, not lower by the clear end's part. Mutant: each row bounded at its own
+/// share before the solve, which loses the clear end's. Fixture: a box tilted along the hull and
+/// turning about its clear end, that end within the distance Avian keeps a point at, the load at
+/// the box's middle.
+#[test]
+fn a_tilted_body_with_one_end_clear_returns_the_whole_load_on_it() {
+    let rig = OverBoxes::new();
+    let [inner, middle, outer] = rig.shoe;
+    let size = Vec2::new((outer - inner).abs() / 2.0, 1.0);
+    let held = rig.held(size);
+    let clear = 0.015;
+    let rise = clear - OverBoxes::GAP;
+    // A turn about +X lowers the +Z end.
+    let tilt = Quat::from_rotation_x(-(rise / size.y).asin());
+    let mut tilted = rig.under(middle, size);
+    tilted.pose.translation.y -= rise / 2.0;
+    tilted.pose.rotation = tilt;
+    tilted.velocity = Vec3::Y * OverBoxes::SPEED / 2.0;
+    tilted.spin = Vec3::NEG_X * OverBoxes::SPEED / size.y;
+    let steps = rig.steps(
+        &[[-10.0, 10.0]],
+        &[tilted],
+        &[(0, Vec2::new(middle, 0.0), held)],
+    );
+    let ends: Vec<(Vec<Returned>, Vec<Returned>)> = (steps.iter())
+        .map(|points| points.iter().copied().partition(|(at, _)| at.z > 0.0))
+        .collect();
+    println!("MEASURED returned at the near end and the far, load {held} N s: {ends:?}");
     assert!(
-        (took - held).abs() <= 1e-3 * held,
-        "the run takes back {took} N s in a step against a load of {held}"
+        ends.iter().any(|(near, far)| {
+            !far.is_empty() && total(far) == 0.0 && whole(total(near), held)
+        }),
+        "no step returns {held} N s from the near end over rows clear at the far: {ends:?}"
     );
 }

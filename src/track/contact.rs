@@ -22,7 +22,8 @@
 //!   verdict and the drivetrain's ([`BeltHold`]) restart the sleep timer of a tank not at rest.
 //!   Avian's rest test reads motion alone; the pass finds a tank at rest only with no sliding
 //!   grip, only fixed supports (a moving one supplies no resting reference), and standing matter
-//!   that returned all it was asked (matter that gives holds nothing at rest).
+//!   that returned all it was asked (matter that gives holds nothing at rest). A loose body is not
+//!   judged here: the run's contact links it into the tank's island, whose rest test covers both.
 //!
 //! Both readings are of one world: nothing integrates between Read and Settle, and the commands
 //! applied between them are wakes (Read's and the faces' hook's), so every collider read is still

@@ -42,8 +42,8 @@
 //!   refit a release triggers is `refit_us`.
 //! - `belt_read_us`, `belt_settle_us`, `belt_close_us`: the belts' pass (`track::contact`), one
 //!   bracket per instant, inside `physics_us`; the belts' share of `bound_us` is debited from
-//!   `belt_settle_us`. `belt_faces_us`: giving each touched body's rows to the track face that
-//!   answers it (`track::contact::run_face`), inside `physics_us`.
+//!   `belt_settle_us`. `belt_faces_us`: the belt's face against loose bodies, their rows' bounds,
+//!   the pairs' faces and the rows' starts (`track::contact::run_face`), inside `physics_us`.
 //! - `crumble_us`: the landing crumble after the deposits: each moving group's landing read,
 //!   judged by its kernel and routed. Per-tick `detail` carries the solve and split wall unions
 //!   inside this leaf, and `belt_partition_us` inside `belt_read_us` (or `belt_settle_us` for a

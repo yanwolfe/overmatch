@@ -6,8 +6,8 @@
 //! over every link's footprint ([`RubbleBodies::in_slabs`]) at the ground's own per-metre spring.
 //!
 //! **Who takes the reaction.**
-//! - **A loose body** (dynamic, `super::run_face::Loose`): the belt's face carries it, at most at
-//!   the load the support reads on it here, and the support sets it aside.
+//! - **A loose body** (`super::run_face::loose`): the belt's face carries it, at most at the load
+//!   the support reads on it here, and the support sets it aside.
 //! - **Any other dynamic body** (another tank's hull, a launched turret): the whole opposite
 //!   reaction as a force over the step ([`reactions`]). The explicit spring is stable for a body
 //!   while `dt² k / m + 2 dt c / m` stays under 4 (the shipped margin:
@@ -46,9 +46,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{borrow::Cow, sync::OnceLock};
 
 use avian3d::prelude::{
-    Collider, ColliderAabb, ColliderOf, CollisionLayers, ComputedAngularInertia,
-    ComputedCenterOfMass, ComputedMass, DefaultFriction, Forces, Friction, Position,
-    ReadRigidBodyForces, RigidBody, RigidBodyDisabled, Rotation, Sensor, SpatialQuery,
+    Collider, ColliderAabb, ComputedAngularInertia, ComputedCenterOfMass, ComputedMass,
+    DefaultFriction, Forces, Friction, Position, ReadRigidBodyForces, RigidBodyDisabled, Rotation,
+    Sensor, SpatialQuery,
 };
 use bevy::ecs::query::{QueryData, QueryFilter};
 use bevy::ecs::system::SystemParam;
@@ -60,7 +60,7 @@ use crate::cost::stages::{Stages, Work};
 use crate::track::terrain::FieldSurface;
 
 use super::forces::BeltContact;
-use super::run_face::Loose;
+use super::run_face::{Owners, loose};
 use super::{Ask, HullMotion, StandingConstruction};
 
 /// The spatial query, what makes a collider a surface the belt bears on, its shape and friction.
@@ -69,12 +69,9 @@ pub(crate) struct RubbleQuery<'w, 's> {
     spatial: SpatialQuery<'w, 's>,
     field_surfaces: Query<'w, 's, (), With<FieldSurface>>,
     standing: Query<'w, 's, (), StandingConstruction>,
-    collider_of: Query<'w, 's, &'static ColliderOf>,
+    owners: Owners<'w, 's>,
     sensors: Query<'w, 's, (), With<Sensor>>,
     disabled: Query<'w, 's, (), With<RigidBodyDisabled>>,
-    layers: Query<'w, 's, &'static CollisionLayers>,
-    rigid_bodies: Query<'w, 's, &'static RigidBody>,
-    loose: Query<'w, 's, (), With<Loose>>,
     shapes: Query<
         'w,
         's,
@@ -94,11 +91,8 @@ impl RubbleQuery<'_, '_> {
     /// body is static to the solver, and is read as one here. A disabled body's colliders still
     /// answer spatial queries but hold nothing up: Avian gives them no contact response.
     fn supports(&self, collider: Entity) -> bool {
-        let layers = self
-            .layers
-            .get(collider)
-            .expect("avian requires CollisionLayers on every Collider");
-        super::world_contact::solid(layers, self.sensors.contains(collider))
+        let layers = self.owners.layers(collider);
+        super::world_contact::solid(&layers, self.sensors.contains(collider))
             && !self.field_surfaces.contains(collider)
             && !self.disabled.contains(self.body_of(collider))
     }
@@ -123,9 +117,7 @@ impl RubbleQuery<'_, '_> {
 
     /// The rigid body `collider` belongs to (itself when it has none).
     pub(crate) fn body_of(&self, collider: Entity) -> Entity {
-        self.collider_of
-            .get(collider)
-            .map_or(collider, |of| of.body)
+        self.owners.body(collider)
     }
 
     /// The friction avian's narrow phase gives `collider` in a pair: its own, else its body's,
@@ -164,7 +156,7 @@ struct Surface {
     /// Boundary triangles at the world pose the pass read.
     triangles: OnceLock<Vec<[Vec3; 3]>>,
     dynamic: bool,
-    /// A dynamic body the belt's face answers (module doc).
+    /// Of a loose body (module doc).
     loose: bool,
     friction: Friction,
     structure: Option<Entity>,
@@ -320,12 +312,7 @@ impl RubbleBodies<'_> {
                 .iter()
                 .map(|&collider| {
                     let body = rubble.body_of(collider);
-                    // A collider without a rigid body is fixed construction in Avian.
-                    let kind = rubble
-                        .rigid_bodies
-                        .get(body)
-                        .copied()
-                        .unwrap_or(RigidBody::Static);
+                    let kind = rubble.owners.kind(body);
                     let motion = if kind.is_kinematic() || kind.is_dynamic() {
                         let (forces, com, mass, inertia) = bodies.get(body).expect(
                             "an admitted moving support body carries Avian force state its caller can read",
@@ -366,7 +353,7 @@ impl RubbleBodies<'_> {
                             aabb: *aabb,
                             triangles: OnceLock::new(),
                             dynamic: kind.is_dynamic(),
-                            loose: kind.is_dynamic() && rubble.loose.contains(body),
+                            loose: loose(kind, rubble.owners.layers(collider)),
                             friction: rubble.friction(collider),
                             structure: rubble.standing.contains(body).then_some(body),
                             motion,
@@ -668,8 +655,8 @@ mod tests {
     use std::time::Duration;
 
     use avian3d::prelude::{
-        Collider, ColliderDensity, Gravity, LayerMask, LinearVelocity, Position, Rotation,
-        WriteRigidBodyForces,
+        Collider, ColliderDensity, CollisionLayers, Gravity, LayerMask, LinearVelocity, Position,
+        RigidBody, Rotation, WriteRigidBodyForces,
     };
     use bevy::ecs::system::RunSystemOnce;
     use bevy::math::{Affine3A, Quat, Vec2};
@@ -681,7 +668,8 @@ mod tests {
     use crate::contact_transfer::StructureBody;
     use crate::substances::contact_friction;
     use crate::track::contact::forces::{
-        ForceParams, GripElements, GripParams, SideInput, SideReport, SideState, TravelField, read,
+        ForceParams, GripElements, GripParams, SideInput, SideReading, SideReport, SideState,
+        TravelField, read,
     };
     use crate::track::oracle::{BlockField, TerrainBlock, TerrainOracle};
 
@@ -952,14 +940,14 @@ mod tests {
         }).unwrap();
     }
 
-    /// WHAT A BODY IS, NEVER ITS MASS, DECIDES WHO TAKES THE REACTION (module doc). The sampled
-    /// support reads a loose piece at 16 kg as at 2.9 t and names its body, for the belt's face to
-    /// carry (`super::super::run_face`); a static one and any other dynamic body are no loose body.
-    /// Such a dynamic body takes the whole opposite of the belt's force, grip and rolling
-    /// included. A mutant that hides a debris-layer body from [`RubbleQuery::near`], gates on mass,
-    /// names a frozen piece loose, or clamps or drops a part of the hull's reaction fails here.
-    /// FIXTURE DATA: boxes at brick density, a contact on the hull pressing 100 N with 8 N grip and
-    /// 6 N rolling.
+    /// A BODY'S KIND AND LAYERS, NEVER ITS MASS, DECIDE WHO TAKES THE REACTION (module doc). The
+    /// sampled support reads a dynamic body on the run's layer at 16 kg as at 2.9 t and names it,
+    /// for the belt's face to carry (`super::super::run_face`); a static one there and a dynamic
+    /// one on another layer are no loose body. Such a dynamic body takes the whole opposite of the
+    /// belt's force, grip and rolling included. A mutant that hides a debris-layer body from
+    /// [`RubbleQuery::near`], gates on mass, names a frozen piece loose, or clamps or drops a part
+    /// of the hull's reaction fails here. FIXTURE DATA: boxes at brick density, a contact on the
+    /// hull pressing 100 N with 8 N grip and 6 N rolling.
     #[test]
     fn a_loose_body_is_the_faces_and_a_hull_takes_the_whole_reaction() {
         let mut app = physics();
@@ -1448,6 +1436,47 @@ mod tests {
         assert!(!pushes.is_empty(), "the sliding pad dragged nothing");
     }
 
+    /// A PATCH SET ASIDE LIES UNDER THE HULL WHERE ITS BODY DOES. The belt's face weighs it against
+    /// its rows by their places in the hull's frame (`super::super::run_face`), so one left in the
+    /// world's frame, or with its axes exchanged, would press the piece at one end. FIXTURE DATA: a
+    /// pad off the origin and turned over a piece under its rear half, wider than the shoe on one
+    /// side alone.
+    #[test]
+    fn a_patch_set_aside_keeps_its_place_under_the_hull() {
+        let hull = Affine3A::from_rotation_translation(
+            Quat::from_rotation_y(2.1),
+            Vec3::new(12.0, 0.1, -7.0),
+        );
+        let (from, to) = (Vec3::new(0.0, -0.1, 0.25), Vec3::new(0.6, 0.0, 0.95));
+        let middle = hull.transform_point3((from + to) / 2.0);
+        let mut app = physics();
+        let piece = piece_box(&mut app, middle, to - from);
+        app.world_mut().get_mut::<Rotation>(piece).unwrap().0 = Quat::from_rotation_y(2.1);
+        app.update();
+        app.world_mut()
+            .run_system_once(move |rubble: RubbleQuery, bodies: Query<PieceData>| {
+                let near = rubble.near(middle, 3.0);
+                let pieces = RubbleBodies::gather(&rubble, &near, &bodies);
+                let grip = pad_grip(contact_friction(0.9));
+                let aside = pad_reading(grip, &ground(), &pieces, hull, SideState::default())
+                    .set_aside(Some, |_| Vec3::ZERO);
+                assert!(
+                    aside.iter().any(|patch| patch.load > 0.0),
+                    "fixture: the pad bears on the piece"
+                );
+                for patch in &aside {
+                    assert_eq!(patch.body, piece);
+                    let place = patch.place;
+                    // Resolution: f32 round-off at the pad's distance from the origin.
+                    assert!(
+                        place.cmpge(from.xz() - 1e-4).all() && place.cmple(to.xz() + 1e-4).all(),
+                        "a patch at {place} is not over the piece, {from} to {to}"
+                    );
+                }
+            })
+            .unwrap();
+    }
+
     /// The fixture pad's grip: `track` on a 0.9 field, at a 30 t vehicle's side weight (fixture
     /// data).
     fn pad_grip(track: Friction) -> GripParams {
@@ -1472,9 +1501,7 @@ mod tests {
         pad_pass_gripping(grip, oracle, pieces, affine, state, vel, elements)
     }
 
-    /// One contact pass of a fixture pad gripping by `grip`, with its complete shoe footprint and
-    /// no suspension travel. The tall return run leaves the piece tests clear of its inward probe
-    /// origins.
+    /// One contact pass of a fixture pad ([`pad_reading`]) gripping by `grip`.
     fn pad_pass_gripping<O: TerrainOracle>(
         grip: GripParams,
         oracle: &O,
@@ -1484,6 +1511,19 @@ mod tests {
         vel: Vec3,
         elements: &mut GripElements,
     ) -> SideReport {
+        pad_reading(grip, oracle, pieces, affine, state).settle(DT, |_| vel, elements)
+    }
+
+    /// A fixture pad's reading: two metres of flat belt along the hull with its complete shoe
+    /// footprint and no suspension travel. The tall return run leaves the piece tests clear of its
+    /// inward probe origins.
+    fn pad_reading<O: TerrainOracle>(
+        grip: GripParams,
+        oracle: &O,
+        pieces: &RubbleBodies,
+        affine: Affine3A,
+        state: SideState,
+    ) -> SideReading {
         let travel = 0.01; // Fixture spring travel (m).
         let loop_pts = [
             Vec2::new(-1.0, 0.02 + travel),
@@ -1511,7 +1551,7 @@ mod tests {
 
             grip: Some(grip),
         };
-        read(&input, state, affine, &params, oracle, pieces).settle(DT, |_| vel, elements)
+        read(&input, state, affine, &params, oracle, pieces)
     }
 
     /// The fixture pad just into flat ground, driving and sliding.

@@ -101,10 +101,9 @@ impl PresentationClock {
     }
 }
 
-/// A piece body under the rule. A piece spawns dynamic with it, a loose body to the belts, at its
-/// whole strength.
+/// A piece body under the rule. A piece spawns dynamic with it, at its whole strength.
 #[derive(Component, Clone, Copy, Debug)]
-#[require(crate::track::contact::run_face::Loose, press::Strength)]
+#[require(press::Strength)]
 pub(crate) struct DebrisPiece;
 
 /// The sleeping bodies a support carries (module doc).

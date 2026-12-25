@@ -50,6 +50,27 @@ const LATERAL_NORMAL_MIN_X: f32 = 1.0 - 1e-4;
 /// in the vacated band and is no feature a shoe edge shows.
 const VACATED_SLACK_M: f32 = 1e-3;
 
+/// Which face of the shoe a contact leaves through, by its normal: the one owner of the question,
+/// so rounding on a turned hull never makes a lateral contact one that carries.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ShoeFace {
+    /// The belt's outer face, round its loop.
+    Outer,
+    /// A lateral face, the shoe's edge, looking along this sign of the hull's x.
+    Lateral(f32),
+}
+
+impl ShoeFace {
+    /// The face of a contact whose unit normal out of the shoe is `outward`, in the hull's frame.
+    pub(crate) fn of(outward: Vec3) -> Self {
+        if outward.x.abs() < LATERAL_NORMAL_MIN_X {
+            Self::Outer
+        } else {
+            Self::Lateral(outward.x.signum())
+        }
+    }
+}
+
 impl BeltFace {
     pub(crate) fn new(side: Side, mut outline: Vec<Vec2>, bears: Bearing) -> Self {
         let first = *outline
@@ -77,7 +98,7 @@ impl BeltFace {
     pub(crate) fn accepts_normal(&self, outward: Vec3) -> bool {
         match self.bears {
             Bearing::Whole => true,
-            Bearing::Exposed(sign) => outward.x * sign >= LATERAL_NORMAL_MIN_X,
+            Bearing::Exposed(sign) => ShoeFace::of(outward) == ShoeFace::Lateral(sign),
         }
     }
 
@@ -116,7 +137,7 @@ impl BeltFace {
     /// Positive belt travel in the hull frame. Radial contact follows its plane's tangent;
     /// a lateral face reads the closest edge of its closed outer outline in `(z, y)`.
     pub(crate) fn direction(&self, point: Vec3, outward: Vec3) -> Vec3 {
-        if outward.x.abs() < LATERAL_NORMAL_MIN_X {
+        if ShoeFace::of(outward) == ShoeFace::Outer {
             return outward.cross(Vec3::X).normalize();
         }
         let p = Vec2::new(point.z, point.y);
