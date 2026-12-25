@@ -10,11 +10,11 @@ use std::sync::Arc;
 use avian3d::prelude::Collider;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
-use bevy::world_serialization::WorldInstanceReady;
+use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
 use crate::spec::{NodeReference, NodeRole, TankSpec, TankSpecHandle};
 use crate::substances::{Matter, SubstanceRegistry};
-use crate::tank::{SimParts, TrackSide, rig_world_pose};
+use crate::tank::{TrackSide, rig_world_pose};
 use crate::track::transmission::TransmissionParams;
 
 mod embedding;
@@ -1694,7 +1694,9 @@ fn station_has_solid(geometry: &TankGeometry, station: usize) -> bool {
     })
 }
 
-/// Compare every instantiated tank view with extracted sim data. Read-only and global, hence
+/// Compare every instantiated tank view with extracted sim data: the entities of the scene that
+/// landed and no other, since the sim skeleton shares its names and the game hangs things of its
+/// own under the root before a view lands (the x-ray's round). Read-only and global, hence
 /// order-independent of `tank::bind_tank_view`, the entity-scoped observer of the same event.
 #[expect(
     clippy::too_many_arguments,
@@ -1704,7 +1706,7 @@ fn shadow_compare_on_instance_ready(
     ready: On<WorldInstanceReady>,
     blueprint: Option<Res<TankBlueprint>>,
     tanks: Query<(), With<TankSpecHandle>>,
-    sim_parts: Query<&SimParts>,
+    scenes: Res<WorldInstanceSpawner>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     names: Query<&Name>,
@@ -1720,23 +1722,14 @@ fn shadow_compare_on_instance_ready(
         fail(vec!["TankBlueprint resource missing at bind".into()]);
     };
     let geometry = &blueprint.geometry;
-    // Sim and view trees share names; compare only the view, since sim transforms are extracted
-    // values by construction.
-    let skeleton: std::collections::HashSet<Entity> = sim_parts
-        .get(ready.entity)
-        .expect("a tank root holds its SimParts from spawn (tank::spawn), before its scene loads")
-        .0
-        .values()
-        .copied()
-        .collect();
     let mut mismatches: Vec<String> = Vec::new();
 
     // Compare named glTF nodes, excluding `Mesh3d` primitive leaves. `GltfMaterialName` cannot
     // distinguish leaves with unnamed materials (e.g. physics-only coax MG volumes); the view
     // binder likewise uses `Mesh3d`.
     let mut seen: HashMap<&str, Entity> = HashMap::new();
-    for entity in children.iter_descendants(ready.entity) {
-        if skeleton.contains(&entity) || primitives.contains(entity) {
+    for entity in scenes.iter_instance_entities(ready.instance_id) {
+        if primitives.contains(entity) {
             continue;
         }
         let Ok(name) = names.get(entity) else {
