@@ -6,7 +6,8 @@ use bevy::prelude::*;
 
 use super::model::{Controlled, Tank};
 use super::spawn::{PendingTankAssets, TankPresentation, load_tank_assets, spawn_complete_tank};
-use super::template::TankTemplate;
+use crate::battle_mode::Lineup;
+use crate::kind::Kind;
 use crate::sight::SightMode;
 use crate::state::{AppState, GameplaySet};
 use crate::{CombatantId, CombatantLife};
@@ -77,17 +78,17 @@ impl AimRole {
     }
 }
 
-/// In the game's damage model, aim at each selected module's construction bounds in its current
-/// sim-part pose. The bake certifies the primitive buffers; the spawn builds the complete part map.
+/// In the game's damage model, aim at each selected module's construction bounds on a tank of
+/// `kind`, in its current sim-part pose. The bake certifies the primitive buffers; the spawn builds
+/// the complete part map.
 fn aim_centres(
-    blueprint: &crate::bake::TankBlueprint,
+    kind: &Kind,
     parts: &super::SimParts,
     poses: &Query<&GlobalTransform>,
     role: AimRole,
 ) -> Vec<Vec3> {
-    let mut volumes: Vec<_> = blueprint
-        .spec
-        .volumes
+    let geometry = kind.body().geometry();
+    let mut volumes: Vec<_> = (kind.sheet().volumes)
         .iter()
         .filter(|(_, volume)| {
             volume
@@ -99,12 +100,11 @@ fn aim_centres(
     volumes
         .into_iter()
         .map(|(name, _)| {
-            let index = blueprint
-                .geometry
+            let index = geometry
                 .by_name
                 .get(name)
                 .expect("the bake resolves every declared component volume");
-            let node = &blueprint.geometry.nodes[*index];
+            let node = &geometry.nodes[*index];
             let (lo, hi) = node
                 .primitives
                 .iter()
@@ -361,9 +361,8 @@ const TARGET_KILL_EVERY_S: f32 = 10.0;
 /// player's tank is knocked out.
 fn target_kills(
     time: Res<Time<Real>>,
-    blueprint: Res<crate::bake::TankBlueprint>,
     player: Query<
-        (&super::SimParts, Has<crate::damage::TankKnockedOut>),
+        (&Kind, &super::SimParts, Has<crate::damage::TankKnockedOut>),
         (With<Tank>, With<Controlled>),
     >,
     poses: Query<&GlobalTransform>,
@@ -374,7 +373,7 @@ fn target_kills(
     mut logged: Local<bool>,
 ) {
     // No controlled tank before spawn or between possessions; two controlled tanks are a bug.
-    let Some((parts, knocked_out)) = super::controlled_one(player.single()) else {
+    let Some((kind, parts, knocked_out)) = super::controlled_one(player.single()) else {
         return;
     };
     let t = time.elapsed_secs();
@@ -385,7 +384,7 @@ fn target_kills(
         }
         return;
     }
-    let centres = aim_centres(&blueprint, parts, &poses, AimRole::Ammunition);
+    let centres = aim_centres(kind, parts, &poses, AimRole::Ammunition);
     let since = t - TARGET_KILL_FROM_S;
     let pull = since >= 0.0 && since % TARGET_KILL_EVERY_S < TARGET_FIRE_LATCH_S;
     for (target, mut command) in &mut targets {
@@ -405,8 +404,7 @@ fn target_kills(
 
 fn target_fires(
     time: Res<Time<Real>>,
-    blueprint: Res<crate::bake::TankBlueprint>,
-    player: Query<&super::SimParts, (With<Tank>, With<Controlled>)>,
+    player: Query<(&Kind, &super::SimParts), (With<Tank>, With<Controlled>)>,
     poses: Query<&GlobalTransform>,
     mut targets: Query<
         (&GlobalTransform, &mut crate::command::TankCommand),
@@ -414,10 +412,10 @@ fn target_fires(
     >,
 ) {
     // The controlled sim body is absent before spawn; possession remains unique.
-    let Some(parts) = super::controlled_one(player.single()) else {
+    let Some((kind, parts)) = super::controlled_one(player.single()) else {
         return;
     };
-    let centres = aim_centres(&blueprint, parts, &poses, AimRole::Engine);
+    let centres = aim_centres(kind, parts, &poses, AimRole::Engine);
     let t = time.elapsed_secs();
     let pull = TARGET_FIRE_AT_S
         .iter()
@@ -455,7 +453,7 @@ pub fn client_plugin(app: &mut App) {
 pub(crate) const DUEL_SPAWN_XZ: [Vec2; 2] = [Vec2::new(10.0, 5.0), Vec2::new(10.0, -12.0)];
 
 /// Where the duel stands under the FAR probe placement (`OVERMATCH_PROBE_FAR` — see
-/// [`spawn_probe_tanks`]). Tiger A's point; Tiger B keeps its 17 m offset behind it, so the duel's
+/// [`spawn_probe_tanks`]). Tank A's point; tank B keeps its 17 m offset behind it, so the duel's
 /// own geometry (and the camera's relationship to it) is the one it always has.
 ///
 /// MEASURED off the shipped heightmap, not chosen by eye: the footprint relief under both duel
@@ -474,14 +472,9 @@ const PROBE_FAR_DUEL_XZ: Vec2 = Vec2::new(-410.0, -440.0);
 /// ladder currently certifies), and every probe inside the camera's 1 000 m far plane with room to
 /// spare.
 ///
-/// IT MOVED OUT 12 m ON 2026-08-12, and by the mechanism this comment says it should. The directed
-/// search (ADR 0036) re-cut the ladder and L3's band opened 14 m later, at 542.3 m instead of
-/// 527.9 m — which left the grid's nearest shoe 3 m inside the declared margin. The placement
-/// tracks the band; the band is an output of generation.
-///
-/// No test asserts the band claim; a capture shows the band directly. Nothing here should be
-/// re-derived by hand: the ladder is regenerated, and WHICH level owns 600..645 m is an output of
-/// that regeneration.
+/// The placement tracks the band, and the band is an output of generation (ADR 0036): a search that
+/// re-cuts the ladder can leave the grid's nearest shoe inside the declared margin, and then the
+/// grid moves. No test asserts the band claim; a capture shows the band directly.
 const PROBE_FAR_NEAR_Z: f32 = 160.0;
 
 /// Is this process running the FAR probe placement?
@@ -527,13 +520,13 @@ pub(crate) fn probe_spawn_xz(far: bool, index: usize) -> Vec2 {
 /// is an admission policy; assets do not initialize simulation state. Failed loads remain fatal.
 #[expect(
     clippy::too_many_arguments,
-    reason = "admission spans the loader, assets, template, terrain, map, certificate, view profile and app state"
+    reason = "admission spans the loader, assets, lineup, terrain, map, certificate, view profile and app state"
 )]
 fn spawn_tank_when_loaded(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     pending: Res<PendingTankAssets>,
-    template: Res<TankTemplate>,
+    lineup: Res<Lineup>,
     height: Option<Res<crate::terrain_grid::HeightGrid>>,
     certificate: Res<crate::geometry_lod::TankCertificate>,
     view: Option<Res<crate::view::ViewProfile>>,
@@ -557,7 +550,7 @@ fn spawn_tank_when_loaded(
         };
         spawn_lod_showcase(
             &mut commands,
-            &template,
+            &lineup,
             pending.presentation(),
             grid,
             &certificate,
@@ -570,7 +563,7 @@ fn spawn_tank_when_loaded(
     if super::battle::enabled() {
         super::battle::spawn(
             &mut commands,
-            &template,
+            &lineup,
             pending.presentation(),
             grid,
             manifest.as_deref(),
@@ -579,10 +572,11 @@ fn spawn_tank_when_loaded(
         next.set(AppState::Playing);
         return;
     }
+    let [a_kind, b_kind] = [0, 1].map(|index| lineup.deal(index));
     let target = target_scenario();
     match target {
-        Some(TargetScenario::Fires) => require_aim_role(template.spec(), AimRole::Engine),
-        Some(TargetScenario::Kills) => require_aim_role(template.spec(), AimRole::Ammunition),
+        Some(TargetScenario::Fires) => require_aim_role(a_kind.sheet(), AimRole::Engine),
+        Some(TargetScenario::Kills) => require_aim_role(a_kind.sheet(), AimRole::Ammunition),
         Some(TargetScenario::Ahead) | None => Ok(()),
     }
     .unwrap_or_else(crate::refuse_start);
@@ -606,46 +600,46 @@ fn spawn_tank_when_loaded(
     };
     spawn_tank(
         &mut commands,
-        &template,
+        a_kind,
         pending.presentation(),
         Transform::from_translation(crate::terrain_grid::spawn_pos(
             grid,
             a_at,
-            template.stance(a_turn),
+            a_kind.body().stance(a_turn),
         ))
         .with_rotation(a_turn),
-        "Tiger I (A)",
+        "Duel tank A",
         0,
         true,
     );
     spawn_tank(
         &mut commands,
-        &template,
+        b_kind,
         pending.presentation(),
         Transform::from_translation(crate::terrain_grid::spawn_pos(
             grid,
             duel[1],
-            template.stance(b_turn),
+            b_kind.body().stance(b_turn),
         ))
         .with_rotation(b_turn),
-        "Tiger I (B)",
+        "Duel tank B",
         1,
         false,
     );
-    spawn_probe_tanks(&mut commands, &template, pending.presentation(), grid, far);
+    spawn_probe_tanks(&mut commands, &lineup, pending.presentation(), grid, far);
     commands.remove_resource::<PendingTankAssets>();
     next.set(AppState::Playing);
 }
 
-/// Centre-to-centre spacing of the [`spawn_probe_tanks`] grid, metres. Wider than a Tiger's hull is
-/// long (8.45 m over the tracks) so the extra bodies never spawn interpenetrating — a stack of
+/// Centre-to-centre spacing of the [`spawn_probe_tanks`] grid, metres. Wider than a tank's hull is
+/// long (fixture datum: 8.45 m over the tracks) so the extra bodies never spawn interpenetrating — a stack of
 /// overlapping tanks would spend the whole capture resolving contacts and measure nothing useful.
 const PROBE_GRID_SPACING_M: f32 = 11.0;
 
 /// Where the grid's near edge sits in the DEFAULT placement: down +Z, in FRONT of the third-person
 /// camera. The camera spawns at `(10, 7, −7)` looking at `(10, 1, 5)` (`camera.rs`), i.e. behind
-/// Tiger A looking along +Z — so +Z is the only direction that puts probe tanks in frame as well as
-/// in the cascade volume. (Tiger B, at z = −12, is behind the camera and always was.) The far
+/// tank A looking along +Z — so +Z is the only direction that puts probe tanks in frame as well as
+/// in the cascade volume. (Tank B, at z = −12, is behind the camera and always was.) The far
 /// placement keeps every one of those properties and only moves the scene: [`PROBE_FAR_NEAR_Z`].
 ///
 /// 48 m rather than "just past the duel" because the ground between z ≈ 5 and z ≈ 30 falls at ~40°:
@@ -660,12 +654,12 @@ const PROBE_GRID_NEAR_Z: f32 = 48.0;
 /// distance, and extra rows recede along the view axis where everything stays in frame.
 const PROBE_GRID_COLUMNS: usize = 6;
 
-/// Spawn `OVERMATCH_PROBE_TANKS` EXTRA idle Tigers in a grid in front of the duel, for render/sim
+/// Spawn `OVERMATCH_PROBE_TANKS` EXTRA idle tanks in a grid in front of the duel, for render/sim
 /// cost profiling at caster counts the two-tank duel cannot reach (a 15v15 frame is 30 tanks).
 ///
 /// Dev instrument, not content: unset (or `0`) spawns nothing, which is every normal run. The count
-/// is the TOTAL wanted, so `OVERMATCH_PROBE_TANKS=30` yields 30 tanks — the two duel Tigers plus 28
-/// here. They are ordinary complete tanks (same body, same tracks, same `RigidBody::Dynamic`), so a
+/// is the TOTAL wanted, so `OVERMATCH_PROBE_TANKS=30` yields 30 tanks — the duel's two plus 28
+/// here, dealt on from them. They are ordinary complete tanks (same body, same tracks, same `RigidBody::Dynamic`), so a
 /// count sweep measures the real per-tank cost of both halves; nothing drives them.
 ///
 /// Grid geometry is deliberately dumb — a square-ish block laid out on XZ and dropped onto the
@@ -695,7 +689,7 @@ const PROBE_GRID_COLUMNS: usize = 6;
 /// lever — the shadow ladder is what the near placement is for.
 fn spawn_probe_tanks(
     commands: &mut Commands,
-    template: &TankTemplate,
+    lineup: &Lineup,
     presentation: TankPresentation,
     grid: Option<&crate::terrain_grid::HeightGrid>,
     far: bool,
@@ -717,17 +711,19 @@ fn spawn_probe_tanks(
         let distance = xz.distance(anchor);
         nearest = nearest.min(distance);
         furthest = furthest.max(distance);
+        let nth = DUEL_SPAWN_XZ.len() + index;
+        let kind = lineup.deal(nth);
         spawn_tank(
             commands,
-            template,
+            kind,
             presentation.clone(),
             Transform::from_translation(crate::terrain_grid::spawn_pos(
                 grid,
                 xz,
-                template.stance(Quat::IDENTITY),
+                kind.body().stance(Quat::IDENTITY),
             )),
-            &format!("Probe Tiger {index}"),
-            DUEL_SPAWN_XZ.len() + index,
+            &format!("Probe tank {index}"),
+            nth,
             false,
         );
     }
@@ -757,20 +753,22 @@ fn spawn_probe_tanks(
 /// pair per switch in the shoe chain (capture-plan `LodShowcase` — see [`crate::lod_showcase`]).
 ///
 /// It replaces the duel rather than adding to it because the whole scene is the instrument: a
-/// second free Tiger parked at (10, 5) is 490 m off to one side of a range everything else is laid
+/// second free tank parked at (10, 5) is 490 m off to one side of a range everything else is laid
 /// out along, and the Tab possession swap would hand the player a probe whose belt is pinned to one
 /// level.
 ///
 /// The layout and the legend both come from `lod_showcase`, which derives them from the chain; this
 /// function's whole job is turning poses into tanks and putting the legend next to them in the log.
+/// One kind's chain is shown: the lineup's first.
 fn spawn_lod_showcase(
     commands: &mut Commands,
-    template: &TankTemplate,
+    lineup: &Lineup,
     presentation: TankPresentation,
     grid: Option<&crate::terrain_grid::HeightGrid>,
     certificate: &crate::geometry_lod::TankCertificate,
     view: crate::view::ViewProfile,
 ) {
+    let kind = lineup.deal(0);
     // The staging distances are derived at the LIVE profile, which by now has seen the real window:
     // a pair belongs where its switch actually happens in the session it is being judged in.
     let switches = crate::lod_showcase::shoe_switches(certificate, view);
@@ -785,13 +783,13 @@ fn spawn_lod_showcase(
     {
         let root = spawn_complete_tank(
             commands,
-            template,
+            kind,
             presentation.clone(),
             (
                 Transform::from_translation(crate::terrain_grid::spawn_pos(
                     grid,
                     tank.xz,
-                    template.stance(tank.yaw),
+                    kind.body().stance(tank.yaw),
                 ))
                 .with_rotation(tank.yaw),
                 Name::new(tank.name),
@@ -816,10 +814,11 @@ fn identity(index: usize) -> (CombatantId, CombatantLife) {
     (CombatantId(index as u64 + 1), CombatantLife(0))
 }
 
-/// Spawn one complete dynamic tank for the local scenario, its tank `index`, and return its root.
+/// Spawn one complete dynamic tank of `kind` for the local scenario, its tank `index`, and return
+/// its root.
 pub(super) fn spawn_tank(
     commands: &mut Commands,
-    template: &TankTemplate,
+    kind: &Kind,
     presentation: TankPresentation,
     transform: Transform,
     name: &str,
@@ -828,7 +827,7 @@ pub(super) fn spawn_tank(
 ) -> Entity {
     let root = spawn_complete_tank(
         commands,
-        template,
+        kind,
         presentation,
         (
             transform,
@@ -893,14 +892,9 @@ mod target_scenario_tests {
         use super::{AimRole, target_fires};
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
-        app.add_plugins(crate::bake::plugin);
-        app.world_mut().run_schedule(Startup);
         app.insert_resource(Time::<Real>::default());
-        let names: Vec<_> = app
-            .world()
-            .resource::<crate::bake::TankBlueprint>()
-            .spec
-            .volumes
+        let kind = crate::kind::fixture();
+        let names: Vec<_> = (kind.sheet().volumes)
             .iter()
             .filter(|(_, volume)| {
                 volume
@@ -919,6 +913,7 @@ mod target_scenario_tests {
         assert!(!engines.is_empty(), "the fixture declares an Engine volume");
         app.world_mut().spawn((
             Tank,
+            kind.share(),
             Controlled,
             crate::tank::SimParts(parts),
             GlobalTransform::IDENTITY,

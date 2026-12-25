@@ -6,13 +6,13 @@ use bevy_replicon::shared::replication::registry::rule_fns::default_serialize;
 
 use super::matchmaking::ServerGone;
 use super::protocol::{ServoAngles, ServoAnglesError, ServoAnglesWire};
-use crate::tank::TankTemplate;
+use crate::tank::Body;
 
 /// This composition's rig in the template's assembled slot order.
 struct ServoSlots(Vec<Option<(f32, f32)>>);
 
 impl ServoSlots {
-    fn from_template(template: &TankTemplate) -> Self {
+    fn from_template(template: &Body) -> Self {
         Self(template.servo_travel_limits().collect())
     }
 }
@@ -27,12 +27,12 @@ pub(super) fn install(app: &mut App) {
             PreUpdate,
             publish_slots
                 .before(ClientSystems::Receive)
-                .run_if(resource_added::<TankTemplate>),
+                .run_if(resource_added::<Body>),
         )
         .add_systems(PreUpdate, refuse_pose.after(ClientSystems::Receive));
 }
 
-fn publish_slots(template: Res<TankTemplate>, mut storage: ResMut<ReplicationStorage>) {
+fn publish_slots(template: Res<Body>, mut storage: ResMut<ReplicationStorage>) {
     storage.global.insert(ServoSlots::from_template(&template));
 }
 

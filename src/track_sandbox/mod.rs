@@ -1512,7 +1512,7 @@ fn draw_contacts(
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     // Per-station stiffness (N/m), from the per-metre-of-belt law.
-    let k = gear.params().support_stiffness_per_m * geom.pitch;
+    let k = gear.running.params().support_stiffness_per_m * geom.pitch;
     for c in all_contacts(contacts) {
         let p = hull.transform_point(pose.local(c.point));
         // elastic load / k ≈ the station's penetration (m) — a stable size cue (the damped

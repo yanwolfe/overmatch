@@ -404,7 +404,7 @@ fn release_breaches(
     mut stress: ResMut<DebrisStress>,
     tanks: Query<(&Position, &Rotation), With<Tank>>,
     grid: Option<Res<HeightGrid>>,
-    template: Res<crate::tank::TankTemplate>,
+    template: Res<crate::tank::Body>,
     generation: Res<AuthorityWorld>,
     mut commands: Commands,
 ) {

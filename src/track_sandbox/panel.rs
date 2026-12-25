@@ -248,7 +248,7 @@ fn tune_section(
         "static defl  {:>5.0} mm",
         derive::static_deflection(knobs.ride_frequency) * 1e3
     ));
-    match r.gear.as_deref().map(TrackGear::params) {
+    match r.gear.as_deref().map(|gear| gear.running.params()) {
         Some(law) => {
             ui.monospace(format!(
                 "stiffness    {:>5.0} kN/m per m",

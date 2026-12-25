@@ -1015,46 +1015,49 @@ fn window_of(rest: &WrapCircles, pitch: f32, n: usize, params: &SuspensionParams
     }
 }
 
-/// The shipped Tiger spec, parsed straight from the RON that ships with the game — so the authored
-/// hinge limits a test compares against are the ones the game loads, not a copy.
+/// The fixture kind's sheet, for a test that edits one.
 #[cfg(test)]
-pub(crate) fn tiger_spec() -> crate::spec::TankSpec {
-    crate::provenance::from_shipped_str(
-        crate::tank::TANK_SPEC_PATH,
-        include_str!("../../assets/tiger_1/tiger_1.tank.ron"),
-    )
-    .expect("tiger_1.tank.ron parses")
+pub(crate) fn fixture_sheet() -> crate::spec::TankSpec {
+    crate::kind::fixture().sheet().clone()
 }
 
-/// Shipped glb and authored counts, built as in the sandbox to catch wheel/sprocket re-export drift.
-/// Shared with [`crate::track_sandbox::wheel_view`]'s tooth-phase calibration to keep one rig fixture.
+/// The fixture kind's running gear, measured off its own model.
 #[cfg(test)]
-pub(crate) fn tiger_rig() -> RigGeom {
-    rig_of(tiger_spec())
+pub(crate) fn fixture_rig() -> RigGeom {
+    crate::kind::fixture().running_gear().geometry().clone()
 }
 
 /// FIXTURE DATA: the shipped sheet with its end wheels exchanged: the sprocket on the rear axles,
 /// the idler on the front ones, each keeping its own size.
 #[cfg(test)]
-pub(crate) fn rear_drive_spec() -> crate::spec::TankSpec {
-    let mut spec = tiger_spec();
+pub(crate) fn rear_drive_sheet() -> crate::spec::TankSpec {
+    let mut spec = fixture_sheet();
     let track = &mut spec.track;
     std::mem::swap(&mut track.sprocket.nodes, &mut track.idler.nodes);
     spec
 }
 
-/// The running gear `spec` declares over the shipped glb.
+/// The running gear `spec`, an edit of [`fixture_sheet`], declares over that kind's model.
 #[cfg(test)]
 pub(crate) fn rig_of(spec: crate::spec::TankSpec) -> RigGeom {
-    let geometry = shipped_geometry(&spec);
-    rig_on(spec, geometry).unwrap_or_else(|fault| panic!("{fault}"))
+    (crate::kind::on_sheet(spec).running_gear().geometry()).clone()
 }
 
-/// The shipped glb as `spec` declares it.
+/// The fixture kind's model.
 #[cfg(test)]
-fn shipped_geometry(spec: &crate::spec::TankSpec) -> crate::bake::TankGeometry {
+fn fixture_model() -> std::path::PathBuf {
+    crate::geometry_lod::certificate::member_path(
+        &crate::assets::asset_root(),
+        crate::kind::fixture().id(),
+        crate::geometry_lod::certificate::TrioMember::Sim,
+    )
+}
+
+/// The fixture kind's model as `spec` declares it.
+#[cfg(test)]
+pub(crate) fn fixture_geometry(spec: &crate::spec::TankSpec) -> crate::bake::TankGeometry {
     crate::bake::extract_tank_geometry(
-        &crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH),
+        &fixture_model(),
         spec,
         &crate::substances::SubstanceRegistry::shipped(),
     )
@@ -1071,8 +1074,7 @@ fn rig_on(
         "fixture.tank.ron".into(),
         crate::bake::CertifiedAsset::fixture(spec, geometry),
     );
-    let glb = crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH);
-    RigGeom::build(&blueprint, &glb).map(|(geom, ..)| geom)
+    RigGeom::build(&blueprint, &fixture_model()).map(|(geom, ..)| geom)
 }
 
 #[cfg(test)]
@@ -1096,8 +1098,8 @@ mod tests {
     /// the idler's measured pin offset. Contact-only or roadwheel radii would give the wrong rate.
     #[test]
     fn wrap_radii_are_the_rest_sprocket_and_idler_pin_circles() {
-        let rig = tiger_rig();
-        let spec = tiger_spec();
+        let rig = fixture_rig();
+        let spec = fixture_sheet();
         let wrap = rig.wrap_radii();
         for side in Side::ALL {
             let rest = rig.rest.get(side);
@@ -1118,7 +1120,7 @@ mod tests {
     /// the front builds the exchanged gear inside out.
     #[test]
     fn a_gear_driven_from_either_end_winds_the_same_way() {
-        let (front, rear) = (tiger_rig(), rig_of(rear_drive_spec()));
+        let (front, rear) = (fixture_rig(), rig_of(rear_drive_sheet()));
         for side in Side::ALL {
             for rig in [&front, &rear] {
                 let belt = build_route(rig.rest.get(side), rig.belt_len()).pts;
@@ -1138,14 +1140,14 @@ mod tests {
     /// with its left sprocket and one of its left road wheels exchanged.
     #[test]
     fn running_gear_admission_refuses_a_sprocket_between_road_wheels() {
-        let mut spec = tiger_spec();
+        let mut spec = fixture_sheet();
         let wheel = (spec.roadwheels.iter_mut())
             .filter(|wheel| wheel.side == TrackSide::Left)
             .nth(1)
             .expect("the fixture sheet has several left road wheels");
         std::mem::swap(&mut wheel.node, &mut spec.track.sprocket.nodes.left);
         let node = spec.track.sprocket.nodes.left.clone();
-        let geometry = shipped_geometry(&spec);
+        let geometry = fixture_geometry(&spec);
         let message = refusal(spec, geometry);
         for part in ["track.sprocket.nodes", node.as_str(), "move its axle node"] {
             assert!(message.contains(part), "{part}: {message}");
@@ -1190,9 +1192,9 @@ mod tests {
     /// inertia.
     #[test]
     fn running_gear_admission_refuses_unequal_side_inertia() {
-        let mut spec = tiger_spec();
+        let mut spec = fixture_sheet();
         spec.track.sprocket.spin_inertia_kgm2.0.left *= 2.0;
-        let geometry = shipped_geometry(&spec);
+        let geometry = fixture_geometry(&spec);
         let message = refusal(spec, geometry);
         assert!(message.contains("differs by side"), "{message}");
     }
@@ -1203,7 +1205,7 @@ mod tests {
     #[test]
     fn running_gear_admission_refuses_a_zero_footprint() {
         for single_station in [true, false] {
-            let mut spec = tiger_spec();
+            let mut spec = fixture_sheet();
             if single_station {
                 let first = Side::ALL.map(|side| {
                     spec.roadwheels
@@ -1217,7 +1219,7 @@ mod tests {
             }
             spec.validate()
                 .expect("structural sheets permit one wheel per side");
-            let mut geometry = shipped_geometry(&spec);
+            let mut geometry = fixture_geometry(&spec);
             if !single_station {
                 for &(index, _) in &geometry.roadwheels {
                     geometry.nodes[index].root_position.z = 0.0;
@@ -1255,9 +1257,9 @@ mod tests {
             }),
         ];
         for (field, axle) in axles {
-            let spec = tiger_spec();
+            let spec = fixture_sheet();
             let node = axle(&spec).clone();
-            let mut geometry = shipped_geometry(&spec);
+            let mut geometry = fixture_geometry(&spec);
             let index = geometry.by_name[&node];
             geometry.nodes[index].root_position.x = f32::NAN;
             let message = refusal(spec, geometry);
@@ -1271,7 +1273,7 @@ mod tests {
     /// FIXTURE DATA: two synthetic stations with unequal radii and lateral intervals.
     #[test]
     fn the_contact_footprint_projects_declared_cylinders() {
-        let mut rig = tiger_rig();
+        let mut rig = fixture_rig();
         let station = |centre, radius, spans| RoadStation {
             row: 0,
             centre,
@@ -1294,8 +1296,8 @@ mod tests {
     /// must refuse instead of letting the affine wheel pose disagree with that position.
     #[test]
     fn axle_placement_uses_the_baked_position_and_refuses_scaled_parents() {
-        let spec = tiger_spec();
-        let geometry = shipped_geometry(&spec);
+        let spec = fixture_sheet();
+        let geometry = fixture_geometry(&spec);
         let axle = geometry.roadwheels[0].0; // Fixture: any declared station, no asset-specific bound.
         let parent = geometry.nodes[axle]
             .parent
@@ -1776,7 +1778,7 @@ mod tests {
     #[test]
     fn the_hard_stop_wrap_is_convex_and_closed() {
         let p = SuspensionParams::default();
-        let rig = tiger_rig();
+        let rig = fixture_rig();
         for side in [Side::Left, Side::Right] {
             let poly = rig.hard_stop_polyline(side, &p);
             assert!(poly.len() >= 4, "{side:?}: a wrap needs real extent");
@@ -1861,7 +1863,7 @@ mod tests {
     fn the_hard_stop_wrap_encloses_every_compression_circle() {
         let p = SuspensionParams::default();
         let tall = LEVEL.map(|side| side.map(|(z, _)| (z, 0.7)));
-        for (rig, side) in [tiger_rig(), synthetic(20, 110, tall, 0.6, PLANES)]
+        for (rig, side) in [fixture_rig(), synthetic(20, 110, tall, 0.6, PLANES)]
             .iter()
             .flat_map(|rig| Side::ALL.map(|side| (rig, side)))
         {

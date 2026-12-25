@@ -1,7 +1,7 @@
 //! Counts-only witness for belt support on another data-spawned tank's hull proxy.
 
 use super::*;
-use crate::track::{rig_geom::RigGeom, side::Side, sim::TrackContacts};
+use crate::track::{side::Side, sim::TrackContacts};
 use avian3d::prelude::{Collider, ColliderAabb, ColliderOf, Position, Rotation};
 
 /// The belt spring channel must reach the other tank's declared hull proxy. The fixture
@@ -16,9 +16,8 @@ fn belt_bears_on_another_spawned_hull_proxy() {
         .collect();
     let upper = tanks[0];
     let lower = tanks[1];
-    let declared: Vec<_> = world
-        .resource::<TankBlueprint>()
-        .spec
+    let declared: Vec<_> = kind_of(world, lower)
+        .sheet()
         .colliders
         .iter()
         .map(|c| c.node.clone())
@@ -48,15 +47,11 @@ fn belt_bears_on_another_spawned_hull_proxy() {
         .max_by(|a, b| a.y.total_cmp(&b.y))
         .unwrap()
         - lower_at;
-    let geom = world.resource::<RigGeom>();
+    let kind = kind_of(world, upper);
+    let geom = kind.running_gear().geometry();
     let offset = geom.grip_columns(Side::Left)[1].0;
     let rest_y = geom.hull_rest_y;
-    let engage = world
-        .resource::<TankBlueprint>()
-        .spec
-        .track
-        .suspension
-        .engage;
+    let engage = kind.sheet().track.suspension.engage;
     // Fixture: elevate both tanks clear of the field; half-ramp overlap makes the belt bear.
     let lower_pose = Vec3::Y * 10.0;
     let upper_pose = lower_pose + surface + Vec3::new(-offset, rest_y - engage * 0.5, 0.0);

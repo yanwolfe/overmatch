@@ -15,14 +15,17 @@ const CI_RAYS: u64 = 10_000;
 
 /// A run at CI scale with the shipped defaults.
 fn ci_report() -> Report {
-    fuzz(&FuzzConfig {
-        rays: CI_RAYS,
-        ..default()
-    })
+    fuzz(
+        crate::kind::fixture(),
+        &FuzzConfig {
+            rays: CI_RAYS,
+            ..default()
+        },
+    )
     .expect("the probe world builds")
 }
 
-/// THE GATE. Every §13.6 invariant, over 10⁴ rays at the bound Tiger, and no corridor reaching crew
+/// THE GATE. Every §13.6 invariant, over 10⁴ rays at the fixture tank, and no corridor reaching crew
 /// or ammunition at all.
 ///
 /// ANTI-VACUITY, on the same run: a gate that never reaches the crew has not cleared them, it has
@@ -59,7 +62,8 @@ fn the_union_field_contract_holds_at_ci_scale() {
         render(&report),
     );
 
-    for (volume, _) in crate::bake::selected_spec()
+    for (volume, _) in crate::kind::fixture()
+        .sheet()
         .volumes
         .iter()
         .filter(|(_, volume)| {
@@ -91,12 +95,15 @@ fn the_union_field_contract_holds_at_ci_scale() {
 /// pass just as happily if the finding path produced nothing at all.
 #[test]
 fn a_corridor_above_the_gate_floor_fails_the_gate() {
-    let report = fuzz(&FuzzConfig {
-        rays: 2_000,
-        // Above the tank's thinnest authored plate, so ordinary roof and belly shots qualify.
-        finding_floor: Some(60.0),
-        ..default()
-    })
+    let report = fuzz(
+        crate::kind::fixture(),
+        &FuzzConfig {
+            rays: 2_000,
+            // Above the tank's thinnest authored plate, so ordinary roof and belly shots qualify.
+            finding_floor: Some(60.0),
+            ..default()
+        },
+    )
     .expect("the probe world builds");
     assert!(
         !report.regions.is_empty(),
@@ -153,10 +160,13 @@ fn the_probes_are_the_shipped_rounds_as_fired_in_calibre_order() {
 /// who typed `--rays 0` and the caller who relies on a clean report both see the cause.
 #[test]
 fn a_run_of_no_rays_is_refused() {
-    let error = fuzz(&FuzzConfig {
-        rays: 0,
-        ..default()
-    })
+    let error = fuzz(
+        crate::kind::fixture(),
+        &FuzzConfig {
+            rays: 0,
+            ..default()
+        },
+    )
     .expect_err("a run of no rays exercises no gate");
     assert!(error.contains("rays"), "{error}");
 }
@@ -164,17 +174,23 @@ fn a_run_of_no_rays_is_refused() {
 /// Determinism: the same seed replays exactly, and a different seed does not.
 #[test]
 fn a_run_is_a_pure_function_of_its_seed() {
-    let once = fuzz(&FuzzConfig {
-        rays: 400,
-        ..default()
-    })
+    let once = fuzz(
+        crate::kind::fixture(),
+        &FuzzConfig {
+            rays: 400,
+            ..default()
+        },
+    )
     .expect("world");
-    assert_eq!(once.target, crate::bake::selected_spec().display_name);
+    assert_eq!(once.target, crate::kind::fixture().sheet().display_name);
     assert!(render(&once).starts_with(&format!("# Ballistic ray fuzzer — {}", once.target)));
-    let again = fuzz(&FuzzConfig {
-        rays: 400,
-        ..default()
-    })
+    let again = fuzz(
+        crate::kind::fixture(),
+        &FuzzConfig {
+            rays: 400,
+            ..default()
+        },
+    )
     .expect("world");
     assert_eq!(
         once.min_reach, again.min_reach,
@@ -187,11 +203,14 @@ fn a_run_is_a_pure_function_of_its_seed() {
         "even the failures replay"
     );
 
-    let other = fuzz(&FuzzConfig {
-        rays: 400,
-        seed: 0x1234_5678,
-        ..default()
-    })
+    let other = fuzz(
+        crate::kind::fixture(),
+        &FuzzConfig {
+            rays: 400,
+            seed: 0x1234_5678,
+            ..default()
+        },
+    )
     .expect("world");
     assert_ne!(
         once.presence_census, other.presence_census,
@@ -203,10 +222,13 @@ fn a_run_is_a_pure_function_of_its_seed() {
 #[test]
 #[ignore]
 fn survey() {
-    let report = fuzz(&FuzzConfig {
-        rays: 20_000,
-        ..default()
-    })
+    let report = fuzz(
+        crate::kind::fixture(),
+        &FuzzConfig {
+            rays: 20_000,
+            ..default()
+        },
+    )
     .expect("world");
     println!("{}", render(&report));
 }
@@ -215,7 +237,7 @@ fn survey() {
 /// reproducing ray and continue, so one bug cannot hide the later rays in the same survey.
 #[test]
 fn a_walk_panic_is_reported_per_ray_and_the_hunt_continues() {
-    let mut app = probe_world().expect("the probe world builds");
+    let mut app = probe_world(crate::kind::fixture()).expect("the probe world builds");
     for mut volume in app
         .world_mut()
         .query::<&mut super::super::BallisticVolume>()

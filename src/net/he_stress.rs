@@ -251,10 +251,7 @@ mod tests {
             ))
             .add_systems(Startup, crate::tank::load_tank_sim_assets)
             .add_systems(Update, super::super::open_gameplay_gate);
-        super::super::server::install_battle(
-            &mut app,
-            super::super::battle_mode::BattleMode::shipped(),
-        );
+        super::super::server::install_battle(&mut app, crate::battle_mode::BattleMode::shipped());
         // Fixture operator recipe: finite shots, not an obligation on emergent piece counts.
         install_value(&mut app, Some("3:0.25")).unwrap();
         super::super::test_harness::finish(&mut app);

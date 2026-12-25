@@ -565,13 +565,15 @@ mod tests {
         );
     }
 
-    /// Every round the selected sheet stows reads, as spawn resolves it, exactly as its mount's gun
+    /// Every round a shipped sheet stows reads, as spawn resolves it, exactly as its mount's gun
     /// fires it: the registry-to-mount resolution every shipped sheet relies
     /// on, a class invariant that names no round and pins no value.
     #[test]
     fn every_stowed_round_reads_through_its_mount_gun() {
         let guns = GunRegistry::shipped();
-        for (mount, weapon) in &crate::bake::selected_spec().weapons {
+        let kinds = crate::kind::shipped();
+        let sheets = crate::kind::shipped_ids().map(|id| kinds.named(id).unwrap().sheet());
+        for (mount, weapon) in sheets.flat_map(|sheet| &sheet.weapons) {
             let rounds = weapon
                 .resolved_rounds()
                 .unwrap_or_else(|err| panic!("{mount}: {err}"));

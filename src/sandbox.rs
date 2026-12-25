@@ -53,11 +53,13 @@ use crate::damage::{self, CookedOff, Dead, LaunchedTurret, TankKnockedOut, Volum
 use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRayRelease, XRaySubject};
 use crate::settings::{PenCamCorner, Settings};
 use crate::tank::{
-    Tank, TankPresentation, TankRoot, TankTemplate, ViewOf, Weapon, WeaponIndex,
-    spawn_complete_tank,
+    Tank, TankPresentation, TankRoot, ViewOf, Weapon, WeaponIndex, spawn_complete_tank,
 };
 use crate::view::PlayerView;
-use crate::{CombatantId, CombatantLife, FreeShooter, Layer, ShotClock, ShotId, bake, spec, world};
+use crate::{
+    CombatantId, CombatantLife, FreeShooter, Layer, ShotClock, ShotId, bake, battle_mode, kind,
+    spec, world,
+};
 
 // The clickable egui control panel — the sandbox's View / Shot / Time / Telemetry / Scene surface.
 // Behind `dev_ui` so `bevy_egui` compiles ONLY into the sandbox build, never the shipping client
@@ -261,8 +263,8 @@ pub fn plugin(app: &mut App) {
         // The target's surface: its materials' visuals under its livery, as the game draws it.
         crate::tank_surface::plugin,
         // The tank-geometry extractor: the target's sim body (armor volumes included) spawns from
-        // `TankBlueprint`, exactly like the game's tanks; the shadow harness rides along.
-        bake::plugin,
+        // its kind, exactly like the game's tanks; the shadow harness rides along.
+        (bake::plugin, kind::plugin, battle_mode::plugin),
         // The render-side view attach: the target is static, but cook-off detaches the sim
         // turret and the rendered glb turret must follow the free body.
         crate::tank::view_attach_plugin,
@@ -492,8 +494,8 @@ fn spawn_targets(
     }
 }
 
-/// Presentation handles for a pending target. Simulation data comes from `TankBlueprint` and does
-/// not wait for either asset to resolve.
+/// Presentation handles for a pending target. Simulation data comes from the kind and does not
+/// wait for either asset to resolve.
 #[derive(Resource)]
 struct PendingTarget(TankPresentation);
 
@@ -550,14 +552,14 @@ fn spawn_target_from_blueprint(
     mut commands: Commands,
     pending: Option<Res<PendingTarget>>,
     life: Res<TargetLife>,
-    template: Res<TankTemplate>,
+    lineup: Res<battle_mode::Lineup>,
 ) {
     let Some(pending) = pending else {
         return; // No initial target or rebuild is pending.
     };
     spawn_complete_tank(
         &mut commands,
-        &template,
+        lineup.deal(0),
         pending.0.clone(),
         (
             Transform::from_xyz(0.0, 2.0, -12.0),

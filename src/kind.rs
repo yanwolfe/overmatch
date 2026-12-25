@@ -16,7 +16,7 @@ use crate::bake::{
 use crate::geometry_lod::certificate::{self, TrioMember, member_path};
 use crate::spec::TankSpec;
 use crate::substances::SubstanceRegistry;
-use crate::tank::TankTemplate;
+use crate::tank::Body;
 use crate::track::contact::bump_stop::TrackColliders;
 use crate::track::rig_geom::RigGeom;
 use crate::track::running_gear::{Drivetrain, RunningGear};
@@ -60,7 +60,7 @@ pub(crate) struct Kind(Arc<KindData>);
 struct KindData {
     id: String,
     blueprint: TankBlueprint,
-    body: TankTemplate,
+    body: Body,
     running_gear: RunningGear,
     drivetrain: Drivetrain,
 }
@@ -81,7 +81,7 @@ impl Kind {
     }
 
     /// The model's geometry, what a spawn assembles from it, and how it stands on the ground.
-    pub(crate) fn body(&self) -> &TankTemplate {
+    pub(crate) fn body(&self) -> &Body {
         &self.0.body
     }
 
@@ -95,8 +95,13 @@ impl Kind {
 
     /// Spawn a tank of this kind with its whole simulation body, `root` on its root entity.
     pub(crate) fn spawn<B: Bundle>(&self, commands: &mut Commands, root: B) -> Entity {
-        let kind = Self(Arc::clone(&self.0));
-        crate::tank::spawn_headless_tank(commands, self.body(), (kind, root))
+        crate::tank::spawn_authority(commands, self.body(), (self.share(), root))
+    }
+
+    /// The same kind for another holder: a lineup that deals it, a spawn waiting for its commit, a
+    /// root assembled elsewhere.
+    pub(crate) fn share(&self) -> Self {
+        Self(Arc::clone(&self.0))
     }
 
     /// This kind with its sheet edited, rebuilt and checked whole; tanks of this one keep it.
@@ -107,6 +112,30 @@ impl Kind {
         let model = member_path(&crate::assets::asset_root(), self.id(), TrioMember::Sim);
         let asset = crate::bake::certify_sheet(&model, sheet, &SubstanceRegistry::shipped())?;
         Self::build(self.id(), &model, asset)
+    }
+
+    /// This kind with its derived parts edited, for a fixture no sheet declares.
+    #[cfg(test)]
+    pub(crate) fn refitted(&self, edit: impl FnOnce(&mut RunningGear, &mut Drivetrain)) -> Self {
+        let KindData {
+            id,
+            blueprint,
+            running_gear,
+            drivetrain,
+            ..
+        } = &*self.0;
+        let (mut running_gear, mut drivetrain) = (running_gear.clone(), drivetrain.clone());
+        edit(&mut running_gear, &mut drivetrain);
+        let track = &blueprint.spec.track;
+        let suspension = track.suspension.params();
+        let colliders = TrackColliders::new(running_gear.geometry(), &suspension, track.friction());
+        Self(Arc::new(KindData {
+            id: id.clone(),
+            blueprint: blueprint.clone(),
+            body: Body::new(blueprint, colliders),
+            running_gear,
+            drivetrain,
+        }))
     }
 
     /// Read the kind `id` from its folder under `root` and its embedded `sheet`. The certificate
@@ -145,7 +174,7 @@ impl Kind {
         let colliders = TrackColliders::new(&geometry, &suspension, track.friction());
         let (running_gear, drivetrain) =
             RunningGear::with_drivetrain(&blueprint, geometry, &suspension, transmission, inertia);
-        let body = TankTemplate::new(&blueprint, colliders);
+        let body = Body::new(&blueprint, colliders);
         aim_chain::admit(&blueprint.spec, body.geometry()).map_err(|fault| {
             refused(
                 &AIM_CHAIN,
@@ -279,6 +308,40 @@ pub(crate) fn plugin(app: &mut App) {
         )
     });
     app.insert_resource(kinds);
+}
+
+/// The folder of every shipped kind.
+#[cfg(test)]
+pub(crate) fn shipped_ids() -> impl Iterator<Item = &'static str> {
+    TANK_SHEETS.iter().map(|(id, _)| *id)
+}
+
+/// The kind a test stands on where any would do: the first the shipped lineup deals.
+#[cfg(test)]
+pub(crate) fn fixture() -> &'static Kind {
+    static FIXTURE: std::sync::LazyLock<Kind> = std::sync::LazyLock::new(|| {
+        (crate::battle_mode::BattleMode::shipped().lineup(shipped()))
+            .deal(0)
+            .share()
+    });
+    &FIXTURE
+}
+
+/// A shipped kind built with `need`, for a test of a law that only some constructions have.
+#[cfg(test)]
+pub(crate) fn shipped_with(need: &str, built: impl Fn(&TankSpec) -> bool) -> &'static Kind {
+    shipped_ids()
+        .map(|id| shipped().named(id).expect("a shipped folder"))
+        .find(|kind| built(kind.sheet()))
+        .unwrap_or_else(|| panic!("no shipped tank folder has {need}"))
+}
+
+/// The [`fixture`] kind's model under another `sheet`, for a test that edits one.
+#[cfg(test)]
+pub(crate) fn on_sheet(sheet: TankSpec) -> Kind {
+    fixture()
+        .retuned(|declared| *declared = sheet)
+        .unwrap_or_else(|findings| panic!("{}", render(&findings)))
 }
 
 /// The shipped kinds, read once for every test that asks.

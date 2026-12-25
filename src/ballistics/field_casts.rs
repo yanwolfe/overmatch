@@ -329,7 +329,7 @@ fn field_cast_filter_admits_only_the_struck_tanks_reachable_box() {
 /// The game's damage model must walk valid cast families independently of historical outputs.
 #[test]
 fn field_casts_walk_real_geometry_at_both_poses() {
-    let mut app = probe_world().expect("the bound tank builds");
+    let mut app = probe_world(crate::kind::fixture()).expect("the fixture tank builds");
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
         16,
     )));
@@ -352,7 +352,7 @@ const PRICED_REPEATS: usize = 25;
 #[ignore = "a pricing bed, run on demand"]
 fn the_shipped_cone_sampler_priced_per_cone() {
     use std::time::Instant;
-    let mut app = probe_world().expect("the bound tank builds");
+    let mut app = probe_world(crate::kind::fixture()).expect("the fixture tank builds");
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
         16,
     )));

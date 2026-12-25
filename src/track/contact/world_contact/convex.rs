@@ -751,24 +751,16 @@ mod tests {
     /// under another's belt, rebuilt through the production collider constructor.
     fn captured_column() -> Column {
         use crate::track::contact::bump_stop::{TrackColliders, spawn_replica_track_colliders};
-        let spec: crate::spec::TankSpec = crate::provenance::from_shipped_str(
-            crate::tank::TANK_SPEC_PATH,
-            &std::fs::read_to_string(crate::assets::asset_root().join(crate::tank::TANK_SPEC_PATH))
-                .unwrap(),
-        )
-        .unwrap();
-        let glb = crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH);
-        let geometry = crate::bake::extract_tank_geometry(
-            &glb,
-            &spec,
-            &crate::substances::SubstanceRegistry::shipped(),
-        )
-        .unwrap();
-        let blueprint = crate::bake::TankBlueprint::new(
-            crate::tank::TANK_SPEC_PATH.into(),
-            crate::bake::CertifiedAsset::fixture(spec, geometry),
+        // FIXTURE DATA: the tank the capture is of.
+        let kind = crate::kind::shipped()
+            .named("tiger_1")
+            .unwrap_or_else(|unknown| panic!("the captured column: {unknown}"));
+        let track = &kind.sheet().track;
+        let shapes = TrackColliders::new(
+            kind.running_gear().geometry(),
+            &track.suspension.params(),
+            track.friction(),
         );
-        let shapes = TrackColliders::of_blueprint(&blueprint, &glb);
         let mut world = World::new();
         let body = world.spawn_empty().id();
         spawn_replica_track_colliders(&mut world.commands(), body, &shapes);

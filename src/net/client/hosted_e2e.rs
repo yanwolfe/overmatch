@@ -150,7 +150,8 @@ fn tanks(app: &mut App) -> usize {
 /// connection, replica and screen wiring presenting the own tank without a renderer.
 #[test]
 fn ticketed_players_reach_the_match_over_real_udp() {
-    use crate::net::{battle_mode::BattleMode, server, test_harness};
+    use crate::battle_mode::BattleMode;
+    use crate::net::{server, test_harness};
     use lightyear::prelude::server::{ServerPlugins, ServerUdpIo, Start};
 
     let _udp = test_harness::lock_real_udp_test();

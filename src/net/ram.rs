@@ -41,7 +41,7 @@ use crate::{
     provenance::{Labelled, Provenance, with_shipped_policy},
     scatter::MapInstance,
     spec::TankSpec,
-    tank::{Tank, TankTemplate},
+    tank::Tank,
     terrain_grid::{HeightGrid, Stance, spawn_pos},
     track::sim::TrackDrive,
 };
@@ -462,18 +462,20 @@ impl Recipe {
     }
 }
 
-/// All synchronous tank/map publishers have flushed before PostStartup; no client is admitted yet.
+/// Plan for the tank the capture drives: the lineup's first, dealt to the first link to join. The
+/// map's synchronous publishers have flushed before PostStartup; no client is admitted yet.
 pub(super) fn prepare(
     mut ram: ResMut<Ram>,
-    template: Res<TankTemplate>,
+    lineup: Res<crate::battle_mode::Lineup>,
     manifest: Res<MapManifest>,
     height: Option<Res<HeightGrid>>,
 ) {
+    let kind = lineup.deal(0);
     ram.plan = Some(
         ram.recipe
             .plan(
-                template.spec(),
-                |turn| template.collision_points(turn).collect(),
+                kind.sheet(),
+                |turn| kind.body().collision_points(turn).collect(),
                 &manifest,
                 height.as_deref(),
             )
@@ -1005,7 +1007,7 @@ mod tests {
     }
 
     fn fixture_spec() -> TankSpec {
-        ron::from_str(include_str!("../../assets/tiger_1/tiger_1.tank.ron")).unwrap()
+        crate::kind::fixture().sheet().clone()
     }
 
     /// Operators get an unusable route refusal before a join can reach the spawn path.
@@ -1097,11 +1099,10 @@ mod tests {
         let mut app = App::new();
         let mut recipe = shipped_recipe("governed");
         recipe.instance = "brick_0001".into(); // Fixture construction in the manifest below.
-        // Route admission reads the tank's construction for its spawn stance; no rig is spawned.
-        let (blueprint, template) = crate::tank::shipped_construction();
+        // Route admission reads the tank's kind for its spawn stance; no rig is spawned.
+        let lineup = crate::battle_mode::BattleMode::shipped().lineup(crate::kind::shipped());
         app.insert_resource(crate::map::tests::construction_fixture_manifest())
-            .insert_resource(blueprint)
-            .insert_resource(template)
+            .insert_resource(lineup)
             .init_resource::<ContactTransfers>()
             .init_resource::<BoundAccount>();
         install_recipe(&mut app, recipe);

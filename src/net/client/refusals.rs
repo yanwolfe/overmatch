@@ -90,7 +90,7 @@ fn the_client_neither_connects_nor_offers_a_match_until_its_warm_up_is_over() {
         let spec = app
             .world()
             .resource::<AssetServer>()
-            .add(crate::track::rig_geom::tiger_spec());
+            .add(crate::track::rig_geom::fixture_sheet());
         app.world_mut().resource_mut::<PendingTankAssets>().spec = spec;
         if !has_link {
             let link = app

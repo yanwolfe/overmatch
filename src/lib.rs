@@ -32,6 +32,8 @@ mod ballistics;
 /// The §13.6 ray fuzzer's bake-scale entry point (`cargo run --bin ballistic_fuzzer`). The gate
 /// itself also rides `cargo test` at CI scale — see `ballistics::fuzz`.
 pub use ballistics::fuzz::run_ballistic_fuzzer;
+/// The Battle mode's data and the lineup every composition deals its tanks from.
+mod battle_mode;
 #[cfg(feature = "bitprobe")]
 mod bitprobe;
 #[cfg(feature = "bitprobe")]
@@ -693,7 +695,7 @@ impl Plugin for SimPlugin {
             // The trio's certificate, and the fingerprint of the ONE artifact both ends walk
             // (`<id>.sim.glb`). Mounted before `bake`, which opens that artifact.
             geometry_lod::sim_plugin,
-            (bake::plugin, kind::plugin),
+            (bake::plugin, kind::plugin, battle_mode::plugin),
             tank::sim_plugin,
             // Put commands on every tank and consume latched edges each tick.
             command::core_plugin,

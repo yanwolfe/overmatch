@@ -12,10 +12,10 @@ use std::time::Duration;
 fn wire_limits_match_assembled_servo_indices() {
     use crate::tank::{ServoIndex, ServoSpec};
 
-    let (_, template) = crate::tank::shipped_construction();
-    let slots = ServoSlots::from_template(&template);
+    let kind = crate::kind::fixture();
+    let slots = ServoSlots::from_template(kind.body());
     let mut world = World::new();
-    crate::tank::spawn_headless_tank(&mut world.commands(), &template, Transform::IDENTITY);
+    kind.spawn(&mut world.commands(), Transform::IDENTITY);
     world.flush();
     let mut servos = world.query::<(&ServoIndex, &ServoSpec)>();
     assert_eq!(servos.iter(&world).count(), slots.0.len());

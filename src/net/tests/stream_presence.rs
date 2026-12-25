@@ -16,7 +16,7 @@ mod tests {
     /// Fixture pose in the template's deterministic slot order; every additional laid mount
     /// moves at its own fixture rate so the proof witnesses every servo node.
     fn fixture_pose(world: &World, yaw: f32, pitch: f32, ticks: f32) -> ServoAngles {
-        let spec = world.resource::<crate::tank::TankTemplate>().spec();
+        let spec = world.resource::<crate::tank::Body>().spec();
         let (yaw_node, pitch_node) = spec.gunner_aim().unwrap();
         let mut names: Vec<_> = spec.servos.keys().collect();
         names.sort();

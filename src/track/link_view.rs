@@ -1658,14 +1658,14 @@ mod tests {
     #[test]
     fn a_belt_selects_on_its_nearest_shoe() {
         use crate::track::derive::SuspensionParams;
-        use crate::track::rig_geom::{Pose, tiger_rig};
+        use crate::track::rig_geom::{Pose, fixture_rig};
         use crate::track::route::{build_route, resample};
 
         /// How far the near and far shoes stand from the belt origin, along the camera's own axis.
         const SPREAD_M: f32 = 2.0;
         /// The view's downward probe, and the sandbox's conform reach.
         const CONFORM_M: f32 = crate::track::contact::forces::PROBE_REACH;
-        let rig = tiger_rig();
+        let rig = fixture_rig();
         let mut assets = Assets::<Mesh>::default();
         let template = fixture_template(&mut assets);
         let side = Side::Right;

@@ -440,7 +440,7 @@ pub(crate) fn selected_spec() -> &'static TankSpec {
 /// Roadwheels are the one node class that is BOTH a rig station and a volume: the wheels ship as one
 /// watertight mesh per station, so the same node is the suspension station AND its own armour. The
 /// station role is a marker component (`Roadwheel`) and the volume role a bundle + trimesh children,
-/// and they compose on one entity (`tank::template::TankTemplate::assemble`). Their capture needs no rule
+/// and they compose on one entity (`tank::template::Body::assemble`). Their capture needs no rule
 /// of its own — the wheel nodes are keyed in `volumes` and wear `MildSteel`/`Rubber`.
 ///
 /// A declared node that mixes substance and non-substance primitives is REFUSED (see
@@ -893,7 +893,7 @@ fn extract_at_startup(mut commands: Commands) {
     let blueprint = TankBlueprint::new(crate::tank::TANK_SPEC_PATH.to_owned(), asset);
     // The kind's template rides the blueprint's flush, its rigid track colliders cut from the
     // running gear measured off this same sim artifact: every spawn instantiates it.
-    commands.insert_resource(crate::tank::TankTemplate::new(
+    commands.insert_resource(crate::tank::Body::new(
         &blueprint,
         crate::track::contact::bump_stop::TrackColliders::of_blueprint(&blueprint, &path),
     ));

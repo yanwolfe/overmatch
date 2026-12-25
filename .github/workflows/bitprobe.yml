@@ -49,7 +49,7 @@ jobs:
         run: cargo build --release --locked --features bitprobe --bin bitprobe
 
       - name: Run deterministic fixture
-        run: ./target/release/bitprobe bitprobe-linux-x86_64.obp.gz
+        run: ./target/release/bitprobe tiger_1 bitprobe-linux-x86_64.obp.gz
 
       - uses: actions/upload-artifact@v4
         with:

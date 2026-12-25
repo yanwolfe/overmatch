@@ -301,16 +301,15 @@ fn contact_account_snag() {
     let at = app
         .world_mut()
         .run_system_once(
-            move |template: Res<crate::tank::TankTemplate>,
-                  grid: Res<crate::terrain_grid::HeightGrid>| {
+            move |kinds: Query<&Kind>, grid: Res<crate::terrain_grid::HeightGrid>| {
                 crate::terrain_grid::spawn_pos(
                     Some(&grid),
                     Vec2::new(-641.434, 153.384),
-                    template.stance(rotation),
+                    (kinds.get(tank).expect("a tank carries its kind").body()).stance(rotation),
                 )
             },
         )
-        .expect("the booted world holds the tank's construction and the ground");
+        .expect("the booted world holds the ground");
     super::drive_load::place(&mut app, tank, at, rotation, 0.0, 1);
     mount(&mut app, tank);
     start_fixed_clock(&mut app);

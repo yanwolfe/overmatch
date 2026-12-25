@@ -718,11 +718,7 @@ fn drive_track_views(
         Option<Res<RigGeom>>,
     ),
     // The loose pieces as drawn, gathered per tank within its running gear's bounding sphere.
-    pieces: (
-        DrawnPieces,
-        Local<HullField>,
-        Res<crate::tank::TankTemplate>,
-    ),
+    pieces: (DrawnPieces, Local<HullField>, Res<crate::tank::Body>),
 ) {
     let Some(ground) = track.field.as_ref() else {
         return;
@@ -733,7 +729,7 @@ fn drive_track_views(
     // runs PROBE_REACH past the station.
     let travel = Side::ALL
         .into_iter()
-        .map(|side| gear.max_droop(side))
+        .map(|side| gear.running.max_droop(side))
         .fold(blueprint.spec.track.suspension.bump_stop, f32::max);
     let gather_m = template.track_colliders().contact_radius() + travel + PROBE_REACH;
     let pressure_kpa = geom
@@ -792,7 +788,7 @@ fn drive_track_views(
             },
             max_sink_m: Side::ALL
                 .into_iter()
-                .map(|side| gear.max_droop(side))
+                .map(|side| gear.running.max_droop(side))
                 .fold(0.0, f32::max),
         };
         hulls.clear();
@@ -838,10 +834,10 @@ fn drive_track_views(
             let circles = side.rest.road_wheels();
             for (wheel, (_, pin_radius)) in side.wheels.iter_mut().zip(circles) {
                 let wparams = WheelParams {
-                    reach: pin_radius + gear.face_offset(),
+                    reach: pin_radius + gear.running.face_offset(),
                     ease_omega: wheel_lift_rise_omega(),
                     max_lift: blueprint.spec.track.suspension.bump_stop,
-                    max_droop: gear.max_droop(Side::ALL[si]),
+                    max_droop: gear.running.max_droop(Side::ALL[si]),
                     lateral_spans: &wheel.tread.spans,
                     probe_reach: PROBE_REACH,
                 };
@@ -875,7 +871,7 @@ fn drive_track_views(
             belt_len: rig.belt_len,
             count: rig.count,
             pitch,
-            face_offset: gear.face_offset(),
+            face_offset: gear.running.face_offset(),
             probe_reach: PROBE_REACH,
             // The game draws no reference loop — skip the throwaway `sag_span` + `Vec` per side.
             reference: false,
@@ -1366,6 +1362,7 @@ mod tests {
         let face_offset = app
             .world()
             .resource::<super::super::sim::TrackGear>()
+            .running
             .face_offset();
         let world = app.world_mut();
         let rig = fixture_rig(world, &geom);

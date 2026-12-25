@@ -361,7 +361,7 @@ fn update_drive_hud(
         return;
     };
 
-    let params = gear.as_deref().map(TrackGear::trans);
+    let params = gear.as_deref().map(|gear| gear.drivetrain.trans());
     let operating = params.map(|params| readout(&transmission.0, params));
     let standard_operating = operating
         .as_ref()

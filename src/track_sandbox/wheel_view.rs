@@ -291,7 +291,7 @@ mod tests {
     /// A mutant retaining the export's name patterns binds none of these stations.
     #[test]
     fn running_gear_roles_follow_the_authored_addresses() {
-        let mut spec = crate::track::rig_geom::tiger_spec();
+        let mut spec = crate::track::rig_geom::fixture_sheet();
         let old = spec.roadwheels[0].node.clone();
         spec.roadwheels[0].node = "axle-a".into();
         spec.roadwheels[0].side = crate::tank::TrackSide::Right;

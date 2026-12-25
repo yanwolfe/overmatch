@@ -1338,7 +1338,7 @@ where
 }
 
 /// Player-facing ownership waits for the complete body. `Rig` and `TankViews` enter
-/// together in `tank::template::TankTemplate::assemble`, after the body's children are assembled.
+/// together in `tank::template::Body::assemble`, after the body's children are assembled.
 fn control_claim_plugin(app: &mut App) {
     app.add_observer(claim_complete_tank);
 }

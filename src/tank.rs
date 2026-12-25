@@ -44,12 +44,11 @@ pub(crate) use servo::{drive_servos, restore_servo_truth};
 pub(crate) use spawn::TANK_SPEC_PATH;
 #[cfg(feature = "dev_ui")]
 pub(crate) use spawn::TankPresentation;
-pub(crate) use spawn::spawn_headless_tank;
 pub(crate) use spawn::{
     PendingTankAssets, TANK_GLB_PATH, TANK_SIM_GLB_PATH, attach_replicated_tank_body,
-    load_tank_assets, load_tank_sim_assets, spawn_complete_tank,
+    load_tank_assets, load_tank_sim_assets, spawn_authority, spawn_complete_tank,
 };
-pub(crate) use template::TankTemplate;
+pub(crate) use template::Body;
 #[cfg(any(feature = "dev_ui", test))]
 pub(crate) use template::proxy_friction;
 #[cfg(test)]

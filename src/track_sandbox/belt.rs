@@ -513,9 +513,9 @@ pub(super) fn draw_sample_points(
         .expect("the sandbox publishes its field before its rig");
     // Hull lateral axis: column offsets are hull-x measurements (per-side signed shoe faces).
     let lat_axis = affine.transform_vector3(Vec3::X);
-    let reach = gear.params().probe_reach;
+    let reach = gear.running.params().probe_reach;
     for side in Side::ALL {
-        let input = gear.side_input(side);
+        let input = gear.running.side_input(side);
         let pitch = polyline_len(input.loop_pts) / input.count as f32;
         // Resample offset from the canonical decomposition (wrap count unused here).
         let (_, offset) = phase_decompose(drive.sides[side.index()].phase, pitch);
@@ -564,7 +564,7 @@ pub(super) fn draw_sample_points(
 
 #[cfg(test)]
 mod tests {
-    use super::super::rig_geom::{RigGeom, tiger_rig};
+    use super::super::rig_geom::{RigGeom, fixture_rig};
     use super::*;
     use crate::track::gear_phase::{fold, tooth_tip_angle};
 
@@ -583,7 +583,7 @@ mod tests {
     /// draws — the `station_params` reparametrisation feeding the real `resample`.
     #[test]
     fn the_wrap_view_keeps_its_pins_seated_over_three_hundred_metres() {
-        let geom = tiger_rig();
+        let geom = fixture_rig();
         let tooth = std::f32::consts::TAU / geom.teeth as f32;
         for side in [Side::Left, Side::Right] {
             let loop_pts = flat_loop(&geom, side);

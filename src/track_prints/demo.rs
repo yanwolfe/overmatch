@@ -255,7 +255,7 @@ fn place(
     time: Res<Time>,
     mut demo: ResMut<Demo>,
     grid: Option<Res<crate::terrain_grid::HeightGrid>>,
-    template: Res<crate::tank::TankTemplate>,
+    template: Res<crate::tank::Body>,
     mut tank: Query<
         (
             &mut Position,
