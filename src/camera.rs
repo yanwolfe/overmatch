@@ -656,7 +656,7 @@ mod tests {
         let read =
             |views: Query<Option<&TankViews>, With<Controlled>>| view_fov(&views, ViewKind::Gunner);
         assert_eq!(world.run_system_once(read).unwrap(), None);
-        // Fixture: an arbitrary admitted optic, independent of the selected tank.
+        // Fixture: an arbitrary admitted optic, independent of any kind's sheet.
         let fov = crate::spec::Optics::Unaided(60.0).vertical_fov();
         let tank = world
             .spawn((Controlled, crate::tests::tank_views(fov)))

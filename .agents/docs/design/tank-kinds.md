@@ -1,11 +1,8 @@
 # A tank carries its kind: the design for more than one kind of tank (#267)
 
-Status: ACCEPTED by the owner 2026-12-25, the split in section 2 in particular. Of section 5, step 2 is
-built, and its narrative is in [the transmission design](track-model/transmission-design.md#steering-mechanisms).
-Of step 4, the electric turret drive is built
-([the damage design, section 7c](armor-penetration-and-damage.md#7c-powered-servo-drive-257)).
-Subject: a video game's code and data. Lines are at `9328df57d`. MEASURED = read or counted in the
-source; DERIVED = worked out here.
+Status: ACCEPTED by the owner 2026-12-25, the split in section 2 in particular. Section 5 says which
+steps are built. Subject: a video game's code and data. Lines are at `9328df57d`. MEASURED = read or
+counted in the source; DERIVED = worked out here.
 
 Three designs were written independently, from three starting points (the smallest interface; the
 systems that read a tank's facts; the data and the mechanisms), then compared. They agreed on the
@@ -24,37 +21,66 @@ core. This is the one design taken from them, with what each lost and why.
 ```rust
 // src/kind.rs
 #[derive(Component)] #[component(immutable)]
-pub(crate) struct Kind(Arc<KindData>);          // private field; not publicly Clone
+pub(crate) struct Kind(Arc<KindData>);          // private field; not Clone
 impl Kind {
     pub(crate) fn id(&self) -> &str;            // the folder name
     pub(crate) fn file(&self) -> &str;          // the name a shot record gives the vehicle
+    pub(crate) fn place(&self) -> u8;           // the wire's number for it
     pub(crate) fn sheet(&self) -> &TankSpec;
     pub(crate) fn body(&self) -> &Body;         // geometry, spawn table, stance
     pub(crate) fn drivetrain(&self) -> &Drivetrain;
     pub(crate) fn running_gear(&self) -> &RunningGear;  // belt geometry and support law
     pub(crate) fn spawn<B: Bundle>(&self, commands: &mut Commands, root: B) -> Entity;
+    pub(crate) fn share(&self) -> Kind;         // for another holder: a lineup, a root
     #[cfg(any(feature = "dev_ui", test))]       // users: track_sandbox, tests
     pub(crate) fn retuned(&self, edit: impl FnOnce(&mut TankSpec)) -> Result<Kind, Vec<Finding>>;
 }
 #[derive(Resource)]
-pub(crate) struct Kinds { /* private */ }
+pub(crate) struct Kinds(Vec<Kind>);             // private field
 impl Kinds {
     pub(crate) fn load(root: &Path) -> Result<Self, Vec<Finding>>;   // every folder, before any schedule
     pub(crate) fn named(&self, id: &str) -> Result<&Kind, UnknownKind>;
-    pub(crate) fn at(&self, place: u8) -> Result<&Kind, NoKindAt>;   // the wire's number for a kind
+    pub(crate) fn at(&self, place: u8) -> Result<&Kind, NoKindAt>;
+    pub(crate) fn of_sheet(&self, file: &str) -> Option<&Kind>;      // the vehicle a shot record names
+    pub(crate) fn shot_vocabulary(&self) -> ShotVocabulary;          // the words shot records are told in
+    pub(crate) fn share(&self) -> Self;         // for the wire's reader, which reaches no resource
 }
+// src/kind/look.rs, client only
 #[derive(Component)] #[component(immutable)]
-pub(crate) struct Look(Arc<KindLook>);          // client only: scene, shoe, detail levels, livery
+pub(crate) struct Look(Arc<KindLook>);          // scene, shoe, detail levels, livery
+#[derive(Component)]
+pub(crate) struct ViewGlb(Handle<Gltf>);        // the file a root shows; private field
+#[derive(Resource)]
+pub(crate) struct Looks(Vec<Asked>);
+impl Looks {
+    pub(crate) fn view(&mut self, kind: &Kind, server: &AssetServer) -> ViewGlb;  // the one asker
+}
+// src/battle_mode.rs
+#[derive(Resource)]
+pub(crate) struct Lineup(Vec<Kind>);            // the kinds this app deals, in order
+impl Lineup {
+    pub(crate) fn named(field: &str, ids: impl IntoIterator<Item = &str>, kinds: &Kinds) -> Self;
+    pub(crate) fn deal(&self, nth: usize) -> &Kind;
+}
 ```
 
 - `build.rs` indexes the sheets as it already indexes rounds and guns (`build.rs:30`); the sim glb is
   read from disk as today. One private function builds a kind in one order: certificate, sheet,
   geometry, running gear, drivetrain on the measured radii, support law, spawn table, aim chain.
 - `Kind` on the server holds everything the sim reads; `Look` needs loaded assets and never feeds it.
-- **What stops "ask the world".** The per-kind types lose `Resource`, so `Res<..>` of one does not
-  compile. `tank_id!`, `tank_file!`, `TANK_ID` and `selected_spec()` go. `Kinds` offers no first, only
-  or iterator of kinds: a kind comes from a tank, from a name in data, or from the wire.
-- The lineup (which kinds a Battle deals, in order) is a line in `assets/modes/battle.ron`.
+- **What stops "ask the world".** The per-kind types are no resources, so `Res<..>` of one does not
+  compile, and no constant or macro names a tank. `Kinds` offers no first, only or iterator of kinds: a
+  kind comes from a tank, from a name in data, or from the wire. `of_sheet` and `shot_vocabulary` both
+  answer to a name in data, the one a shot's record holds, and hand out no "the" kind.
+- **What stops a tank of no kind.** `TrackGripElements` and `NetTank`, which only a tank holds, check
+  for the kind as they are added (`kind::admit_tank`) and panic without one. A hook, not a required
+  component: a constructor that panics leaves Bevy a half-written row.
+- **What stops a second asker for a view glb.** Bevy loads the whole file again for a label asked for
+  before the file has landed. So a root carries `ViewGlb`, which `Looks::view` alone makes, and takes
+  its `Look` with the scene once the file has landed.
+- The lineup (which kinds a Battle deals, in order) is a line in `assets/modes/battle.ron`. Each
+  sandbox's data file has a `tank` line, and its lineup deals that kind alone; `bitprobe` and the
+  ballistic fuzzer take the folder as a required argument. None has a default.
 
 ## 2. Mechanisms
 
@@ -119,18 +145,20 @@ cleverer. The owner judges by driving.
 
 ## 5. Landing order
 
-1. The track ordered by position; the drive end read off the sprocket.
-2. Steering, brakes and `Turn` as types. Two users on the day: the Tiger sheet and the side-clutch
+1. Built. The track ordered by position; the drive end read off the sprocket.
+2. Built ([the transmission design](track-model/transmission-design.md#steering-mechanisms)).
+   Steering, brakes and `Turn` as types. Two users on the day: the Tiger sheet and the side-clutch
    fixture.
-3. The kind, with one kind in it: every reader, the wire, the look. One merge, because an earlier cut
-   needs a temporary "the only kind", which is the thing being removed. 159 lines in 57 files name a
-   single-tank value today (MEASURED by one designer's grep).
-4. The T-34-85 folder with a crude model, the electric turret drive, the lineup, bots of both kinds.
+3. Built. The kind: every reader, the wire, the look. One merge, because an earlier cut needs a
+   temporary "the only kind", which is the thing being removed. 159 lines in 57 files named a
+   single-tank value before it (MEASURED by one designer's grep).
+4. The T-34-85 folder with a crude model and the electric turret drive
+   ([the damage design, section 7c](armor-penetration-and-damage.md#7c-powered-servo-drive-257)) are
+   built: every build reads both folders. The lineup's second line and bots of both kinds are not.
 
 ## 6. Weakest points
 
 - `Kind` names parts owned by `track`, `tank` and `bake`: a new per-kind part edits it.
-- Step 3 is wide. It promises no behaviour change and compares one drive before and after.
 - The electric turret has no battery or generator behind it: it turns with the engine out of action.
   The question of tying turrets to engine power (#273) stays open; this design only lets each tank say
   where its power comes from.
@@ -146,6 +174,19 @@ costs, not by whether two variants fit.
 that has to learn of it is a leak: the interface is in the wrong spot or too narrow. Each landing lists
 the places outside the mechanism's own module that name a variant, with the reason each one stays. A
 leak is fixed by moving the boundary, never by adding an arm at the reader.
+
+**What learns of a new kind.** Its folder and, for a Battle to deal it, a line in the lineup. Cargo
+watches the sheets it knows, not `assets/` for a new folder, so an incremental build also needs
+`build.rs` touched; the load gate says so.
+
+**What learns of a new per-kind part**, outside the module that owns it:
+
+| Place | Why it stays |
+|---|---|
+| `KindData` and `Kind::build` (`src/kind.rs`) | The one order the parts are built in; a missing one does not compile |
+| `KindLook` (`src/kind/look.rs`), for a part of the look | The same, once the view glb has landed |
+| A read function in `net::tank_wire` and its rule in `net::protocol`, for replicated state only some kinds can be in | The wire admits the state against the tank's kind before anything reads it |
+| `ShotVocabulary`, for a name a shot record holds | A record outlives its tank and is told in names |
 
 **Where the next types would press** (reasoned on paper; none is built before a tank in the game uses it):
 

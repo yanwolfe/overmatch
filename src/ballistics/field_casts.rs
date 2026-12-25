@@ -1,8 +1,8 @@
 //! The game's damage model: field walks over real fixture geometry at two rigid poses.
 //!
 //! Cone, lattice, grazing and box-directed rays must resolve to finite reaches and nonnegative
-//! doses. An unobstructed inline box proves struck-tank filter admission independently of the
-//! selected vehicle. Clients receive these resolved reaches (`damage_cam::record` and
+//! doses. An unobstructed inline box proves struck-tank filter admission independently of any
+//! kind's geometry. Clients receive these resolved reaches (`damage_cam::record` and
 //! `damage_cam::pen_cam::plan`); they do not repeat the casts.
 //! Cross-platform direction generation remains guarded by `spall_cone`'s independent invariants.
 

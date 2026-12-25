@@ -6,8 +6,8 @@ Why RON, and why not the model itself:
 
 - **The data isn't node-bound.** Skein's one real capability is binding *typed structs to specific model nodes* (so the datum and the node travel together). We have none of that: the drivetrain is one blob, and the two servos are non-spatial and already enumerated by name in code. Flat per-variant scalars gain nothing from living on a node — and lose a lot.
 - **git-diffable / reviewable.** A `.glb` is binary; a thrust change embedded in it vanishes from PR review. A `.ron` file is plain text.
-- **No DCC round-trip.** Editable without Blender open, hot-reloadable, no recompile. The live-tuning loop targets the *game* and can persist back to RON — a cleaner "game is the consumer" story than hand-editing the `.blend`.
-- **No fast-moving dependency.** Skein is a Bevy plugin **plus** a Blender addon **plus** a BRP schema bridge, all version-coupled to a bleeding-edge Bevy/Avian stack. RON is `serde` + a ~25-line in-crate `AssetLoader`.
+- **No DCC round-trip.** Editable without Blender open. The live-tuning loop targets the *game* and can persist back to RON — a cleaner "game is the consumer" story than hand-editing the `.blend`.
+- **No fast-moving dependency.** Skein is a Bevy plugin **plus** a Blender addon **plus** a BRP schema bridge, all version-coupled to a bleeding-edge Bevy/Avian stack. RON is `serde` alone.
 
 ## Considered Options
 
@@ -22,5 +22,5 @@ Why RON, and why not the model itself:
 - **Components:** `Drivetrain`, `ServoSpec`, `Axis`, `Travel` derive `serde::Deserialize` (+ `Clone`); they are no longer `Reflect` / `register_type`'d. Re-adding reflection later (if skein returns) is cheap.
 - **Spatial data stays on the model**, unchanged and skein-free: COM is an Empty's transform, colliders are mesh-derived ([[0008-collision-convex-proxies]]). This is the data class that genuinely belongs on the model — and native glTF already covers it.
 - **No fallback to default stats.** This is a competitive PvP sim: a tank silently running on guessed stats is a fairness bug strictly worse than a crash, so per-variant data has **no code `Default`**. `Drivetrain` is simply absent until applied.
-- **Load timing vs. failure.** Every `.tank.ron` is read into its tank's `kind::Kind` before any schedule runs (ADR-0011), and a tank carries its kind from the batch that creates it — no spec-less window. A sheet that cannot be read is **fatal** — startup panics in every build with every finding, since no acceptable degraded state exists. A schema-drift test (`include_str!` → deserialize) catches the same error class at `cargo test` time, before a bad file ever ships.
+- **Load timing vs. failure.** Every `.tank.ron` is read into its tank's `kind::Kind` before any schedule runs (ADR-0011), and a tank carries its kind from the batch that creates it — no spec-less window. A sheet that cannot be read is **fatal** — startup panics in every build with every finding, since no acceptable degraded state exists. The tests read every shipped folder through the same call, so a bad file is caught before it ships.
 - **Units:** servo angles are authored in **degrees** in RON (the human unit); `drive_servos` converts to radians (unchanged from the servo split).

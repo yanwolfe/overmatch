@@ -339,7 +339,7 @@ fn blamed_shell(error: &WalkError) -> Option<walk::ShellKey> {
 /// Everything one run learned.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
-    /// The selected tank's authored display name, copied from the spawned probe.
+    /// The fired-at tank's authored display name, copied from the spawned probe.
     pub target: String,
     pub seed: u64,
     pub rays: u64,

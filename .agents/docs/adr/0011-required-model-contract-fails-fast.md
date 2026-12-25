@@ -4,11 +4,11 @@ Everything the model is *required* to provide — its per-variant spec sheet ([[
 
 Enforced at three seams:
 
-- **Spec data** — a `.tank.ron` that cannot be read or does not hold panics as the app is built (`kind::Kinds::load`), naming every finding; there is no `Drivetrain` / `SuspensionParams` / `ServoSpec` default. A schema-drift test deserializes the shipped file at `cargo test` time, catching the same class pre-ship.
+- **Spec data** — a `.tank.ron` that cannot be read or does not hold panics as the app is built (`kind::Kinds::load`), naming every finding; there is no `Drivetrain` / `SuspensionParams` / `ServoSpec` default. The tests read every shipped folder through the same call, catching the same class pre-ship.
 - **Map data** — every build loads a map: `map::read_manifest` panics on an absent `maps/<id>/level.json`, naming the path and the fix (ship `maps/` in the assets directory, or point `BEVY_ASSET_ROOT` at one that does), and on any manifest that does not hold. There is no flat-world fallback; the flat slab is a fixture world that only the explicit `terrain_grid::ForceFlatWorld` marker selects.
 - **Rig structure** — `on_tank_ready` asserts the **rig contract** after binding (required singletons `Hull` / `Turret` / `Gun` / `Gun_Barrel` / `Muzzle` / `Center_Of_Mass`, plus ≥1 `*_Collider` and ≥1 roadwheel per side) and panics naming what's absent. This finally *enforces* ADR-0002's "name = the contract".
 
-The spec is a **load dependency**, not a thing applied after the fact: the tank is spawned only once its `.tank.ron` has loaded (gated by `AppState::Loading`), so `on_tank_ready` binds the spec onto the rig in a single pass with the data already in hand — there is no spec-less window where the sim could run on absent stats. (A dynamic body still has no collider for the few frames between spawn and the glTF mesh finishing load; that is inherent to async scene loading, not a missing-data fallback.)
+The spec is read **before anything is spawned**, not applied after the fact: a tank carries its `kind::Kind` from the batch that creates it, so there is no spec-less window where the sim could run on absent stats.
 
 ## Considered Options
 

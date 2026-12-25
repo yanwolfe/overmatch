@@ -69,6 +69,16 @@ _Avoid_: using "target" for the aim point
 
 ## Tank rig
 
+**Kind**:
+One kind of tank: everything its folder says, read and checked before play. Every tank carries its kind, and a fact about a tank is asked of that tank.
+_Avoid_: "the tank's sheet" for a build-wide one (no such tank exists; a sheet is one file of a kind)
+
+**Lineup**:
+The kinds a Battle deals to its tanks, in order. The game mode names them.
+
+**Look**:
+What a client draws a kind with: its model, shoe, levels of detail and livery. The simulation reads none of it.
+
 **Rig contract**:
 The set of nodes the model must provide for code to bind behaviour to. Only `Hull` and `Center_Of_Mass` are fixed-name singletons; the variable parts (servos, weapons, ballistic volumes, view anchors) are **declared in the per-variant RON, keyed by node name**, and the binder iterates that spec to resolve them (ADR-0012). Plus at least one collision proxy and one roadwheel per side. Absence — a declared node with no matching model node, or a missing fixed node — is a fatal authoring error caught at bind, not a runtime condition.
 

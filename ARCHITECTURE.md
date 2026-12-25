@@ -54,11 +54,11 @@ in the entity's spawn transaction. A GLB is a view and authoring input, never a 
 constructor. Loaded assets may delay admission or view attachment; they may not cause simulation
 state to appear late on an already-replicated entity.
 
-The desired content seam is a validated, spawn-ready `TankBlueprint`. The simulation consumes that
-plain data, parsed at boot from the certified sim artifact `<id>.sim.glb` that the offline bake
-produces (ADR-0035) and sha256-checked against `<id>.lod.json` before the bake reads it. What is
-still target (ADR-0014): a versioned plain-data blueprint, and a content fingerprint the handshake
-compares.
+The content seam is the validated, spawn-ready `kind::Kind`, one for each tank folder. The simulation
+consumes that plain data, parsed as the app is composed from the folder's sheet and its certified sim
+artifact `<id>.sim.glb` (ADR-0035), sha256-checked against `<id>.lod.json` before it is read. The
+handshake compares every kind's id, sheet and sim artifact (`kind::content_digest`). What is still
+target (ADR-0014): a versioned plain-data artifact in place of the parse.
 
 ### Determinism and schedules
 
@@ -242,7 +242,7 @@ evidence documents and link them briefly when the implementation still depends o
 | State | Debt | Required evidence for repayment |
 |---|---|---|
 | **OPEN — correctness** | `net::rig::attach_replicated_rig` waits for replicated `Position`/`Rotation`, then calls the explicitly exceptional `attach_replicated_tank_body` on an existing `Remote` root. Construction is asset-independent and lands in one flush, but sim state is still attached after root replication. | Replace the replicated shell with a source-verified spawn-intent/acknowledgment design that constructs sim state before ordinary component replication can expose the entity. Pin split arrival, initial connection, and first-physics-tick behavior in a real client/server lifecycle test. |
-| **OPEN — content seam** | `TankBlueprint` removes Bevy asset readiness from simulation construction and is parsed at boot from the certified sim artifact `<id>.sim.glb` (ADR-0035), sha256-checked against `<id>.lod.json`; the server no longer opens the view GLB. The blueprint is not yet a versioned plain-data format; `protocol_id` already folds the map, tank-construction, material-registry, armament and aim-input digests. | Content validation happens before Battle admission; client and server compare a tank-content fingerprint at the handshake; the blueprint is versioned plain data. |
+| **OPEN — content seam** | `kind::Kind` removes Bevy asset readiness from simulation construction: every tank folder is parsed and checked before any schedule runs, from its sheet and its certified sim artifact `<id>.sim.glb` (ADR-0035), sha256-checked against `<id>.lod.json`; the server opens no view GLB. The kind is not yet a versioned plain-data format; `protocol_id` folds the map, tank-content, material-registry, armament and aim-input digests. | What a kind is built from is versioned plain data. |
 | **OPEN — dependency closure** | The dedicated server is headless at runtime but still compiles Bevy rendering/window dependencies through the shared package. | A targeted server dependency report excludes render, WGPU, and Winit, and a headless Battle test runs the actual server composition. |
 | **OPEN — Battle identity** | `ShotId` is unique within the current connection-scoped Battle, but has no Battle epoch. A connection therefore may not carry reusable combatant/tick identities across multiple Battles. | Before one connection can survive Garage and enter another Battle, add an authority-issued Battle epoch to shot identity and pin cross-Battle damage-receipt deduplication. |
 | **OPEN — aggregate network budget** | Automatic shot visuals have a bounded application admission rate, but Lightyear's whole-link bandwidth limiter is disabled and no representative replication/input/control baseline exists. Channel separation is not a scheduler reservation. | Measure the full per-client traffic mix under representative movement, combat, loss, and 30-player fan-out; then choose and enforce a quota with consequence/replication priorities, reliable-age instrumentation, and real-UDP overload tests. |
@@ -264,7 +264,7 @@ move with a netcode, physics, ballistics, or game-rule change.
 - Establish this root map and link it from the README.
 - Narrow the crate and networking interfaces without changing runtime behaviour.
 - Resolve the late replicated-rig spawn violation as a dedicated correctness change.
-- Introduce a validated `TankBlueprint` seam and prove complete synchronous spawn from it.
+- Introduce a validated `kind::Kind` seam and prove complete synchronous spawn from it.
 - Deepen combat/ballistics, then protocol, client networking, tank, server networking, and mobility.
 - Move client presentation, telemetry, tools, and runtime composition behind their target facades as
   real seams emerge.
@@ -286,7 +286,7 @@ interface has independent build, dependency, ownership, or release value.
 
 The first plausible package seam is content schema plus simulation, after all of these are true:
 
-- `TankBlueprint` is versioned plain data rather than Bevy scene state.
+- What `kind::Kind` is built from is versioned plain data rather than Bevy scene state.
 - The complete server simulation runs with view assets absent.
 - A targeted server build has a render-free dependency closure.
 - Another real consumer, such as the offline tank compiler or replay tooling, needs the interface.

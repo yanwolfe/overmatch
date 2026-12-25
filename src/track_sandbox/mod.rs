@@ -469,8 +469,8 @@ impl Default for VizLayers {
 /// the latter also seed the override when bound, before this system can run.
 ///
 /// Re-assert every frame: an edge-triggered mirror loses to async glb instantiation, hot reload,
-/// or a scene landing after a toggle. `set_if_neq` avoids writes/visibility propagation
-/// unless needed, as in [`crate::sandbox::apply_layer_visibility`].
+/// or a scene landing after a toggle. `set_if_neq` avoids writes/visibility propagation unless
+/// needed.
 fn apply_mesh_visibility(
     viz: Res<VizLayers>,
     mut wheels: Query<&mut Visibility, Or<(With<RigWheel>, With<wheel_view::GearNode>)>>,
