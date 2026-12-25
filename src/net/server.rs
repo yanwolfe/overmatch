@@ -25,6 +25,8 @@ use crate::command::{ConsumeCommandEdges, TankCommand};
 use crate::damage::TankKnockedOut;
 use crate::hull_marks::HullMarks;
 use crate::kind::Kind;
+use crate::provenance::Sourced;
+use crate::sim_tick::TickSpan;
 use crate::state::{GameplaySet, SimPhase};
 // The spawn-height rule lives in `terrain_grid` (`spawn_pos`): ONE rule for every spawn path in
 // every composition, so the offline duel, the lanes, the bot and the spawn-map overrides cannot
@@ -715,7 +717,7 @@ fn admit_spawn_levers(
             "OVERMATCH_HARNESS: spawn_poses: {unavailable}; choose a point inside it"
         ));
     }
-    let home = Vec2::from(bot_policy().home_xz.0);
+    let home = bot_policy().home;
     if scripted.is_none()
         && let Some(unavailable) =
             (0..bots.0).find_map(|bot| fixed_lane_xz(home, bot, radius, limit).err())
@@ -1211,10 +1213,12 @@ struct Bot {
 /// What commands a [`Bot`].
 #[derive(Clone, Copy)]
 enum BotBrain {
-    /// [`drive_bot`]: the authored circling demand, and a primary click in the bot's identity slot
-    /// of the primary cycle.
+    /// [`drive_bot`]: the authored cycle of stretches, and a primary click in the bot's identity
+    /// slot of the primary cycle.
     Circling {
-        fire_period: crate::sim_tick::TickSpan,
+        /// How far into the drive cycle the bot is when the clock reads zero, in ticks.
+        drive_phase: u32,
+        fire_period: TickSpan,
         fire_phase: u32,
     },
     /// The server's harness script, as it drives every tank under it
@@ -1224,7 +1228,8 @@ enum BotBrain {
 
 impl Bot {
     /// Uniform identity slots over the primary cycle prevent a simultaneous spawn/combat release
-    /// from inventing a volley. A zero-duration mechanism still fires at most once per tick.
+    /// from inventing a volley, and over the drive cycle they keep a match's bots from all turning
+    /// at once. A zero-duration mechanism still fires at most once per tick.
     fn circling(home: Vec2, index: u32, count: u32, cycle: crate::spec::FireCycle) -> Self {
         assert!(index < count, "a bot index belongs to its spawn cohort");
         let fire_period = match cycle {
@@ -1232,51 +1237,103 @@ impl Bot {
             crate::spec::FireCycle::Automatic { cyclic, .. } => cyclic,
         }
         .at_least_one();
+        let slot = |period: u32| (u64::from(index) * u64::from(period) / u64::from(count)) as u32;
         Self {
             home,
             turn: BOT_SPAWN_TURN,
             brain: BotBrain::Circling {
+                drive_phase: slot(bot_policy().cycle_ticks()),
                 fire_period,
-                fire_phase: (u64::from(index) * u64::from(fire_period.raw()) / u64::from(count))
-                    as u32,
+                fire_phase: slot(fire_period.raw()),
             },
         }
     }
 }
 
+/// The fire cycle of `kind`'s primary weapon.
+fn primary_cycle(kind: &Kind) -> crate::spec::FireCycle {
+    (kind.sheet().weapons.values())
+        .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
+        .expect("the tank load gate requires exactly one primary weapon")
+        .fire_cycle
+}
+
+/// `assets/net/bot.ron` as written.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BotPolicyFile {
+    home_xz: Sourced<[f32; 2]>,
+    throttle: Sourced<f32>,
+    straight_s: Sourced<f64>,
+    turn_s: Sourced<f64>,
+    turn_steer: Sourced<f32>,
+}
+
+/// How a circling bot drives, whatever its tank: a straight stretch, then a turning one, over and
+/// over. The same turn every cycle closes its path near its home.
 struct BotPolicy {
-    home_xz: crate::provenance::Sourced<[f32; 2]>,
-    throttle: crate::provenance::Sourced<f32>,
-    steer: crate::provenance::Sourced<f32>,
+    home: Vec2,
+    throttle: f32,
+    straight: TickSpan,
+    turn: TickSpan,
+    turn_steer: f32,
+}
+
+impl BotPolicy {
+    fn cycle_ticks(&self) -> u32 {
+        self.straight.raw() + self.turn.raw()
+    }
+
+    /// The steering demand `tick` ticks into a run of cycles.
+    fn steer(&self, tick: u32) -> f32 {
+        if tick % self.cycle_ticks() < self.straight.raw() {
+            0.0
+        } else {
+            self.turn_steer
+        }
+    }
 }
 
 fn bot_policy() -> &'static BotPolicy {
     static POLICY: std::sync::LazyLock<BotPolicy> = std::sync::LazyLock::new(|| {
-        let policy: BotPolicy = crate::provenance::from_shipped_str(
+        let file: BotPolicyFile = crate::provenance::from_shipped_str(
             "assets/net/bot.ron",
             include_str!("../../assets/net/bot.ron"),
         )
         .expect("assets/net/bot.ron: author every bot policy field with provenance");
+        let home = Vec2::from(file.home_xz.0);
         assert!(
-            Vec2::from(policy.home_xz.0).is_finite(),
+            home.is_finite(),
             "assets/net/bot.ron: home_xz must be finite; author a map position"
         );
-        for (field, value) in [("throttle", policy.throttle.0), ("steer", policy.steer.0)] {
+        for (field, value) in [
+            ("throttle", file.throttle.0),
+            ("turn_steer", file.turn_steer.0),
+        ] {
             assert!(
                 value.is_finite() && (-1.0..=1.0).contains(&value),
                 "assets/net/bot.ron: {field} must be finite and within -1..=1; author a device demand"
             );
         }
-        policy
+        let stretch = |field: &str, seconds: f64| match TickSpan::from_secs(seconds) {
+            Ok(span) if span.raw() > 0 => span,
+            Ok(_) => panic!("assets/net/bot.ron: {field} must last a tick or more"),
+            Err(error) => panic!("assets/net/bot.ron: {field}: {error}"),
+        };
+        BotPolicy {
+            home,
+            throttle: file.throttle.0,
+            straight: stretch("straight_s", file.straight_s.0),
+            turn: stretch("turn_s", file.turn_s.0),
+            turn_steer: file.turn_steer.0,
+        }
     });
     &POLICY
 }
 
 /// Fan out by identity using the player lanes' occupancy rule around the authored bot home.
 fn bot_home_xz(index: u32, radius: f32) -> Vec2 {
-    lane_spawn_xz(Vec2::from(bot_policy().home_xz.0), index, radius)
+    lane_spawn_xz(bot_policy().home, index, radius)
 }
 
 pub(super) const BOT_LEVER: &str = "OVERMATCH_BOT";
@@ -1324,8 +1381,9 @@ enum BotLife {
     },
 }
 
-/// Evaluate the [`BotCount`] ownerless bots once, the lineup dealing them by index: each scripted at its harness pose
-/// ([`harness::ScriptedBotPoses`]), or else circling from its own [`bot_home_xz`].
+/// Evaluate the [`BotCount`] ownerless bots once, the lineup dealing them by index: each scripted
+/// at its harness pose ([`harness::ScriptedBotPoses`]), or else circling from its own
+/// [`bot_home_xz`].
 fn spawn_bots(
     bots: Query<(), With<Bot>>,
     count: Res<BotCount>,
@@ -1349,10 +1407,7 @@ fn spawn_bots(
             let radius = lineup.contact_radius();
             (0..count.0)
                 .map(|index| {
-                    let cycle = (lineup.deal(index as usize).sheet().weapons.values())
-                        .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
-                        .expect("the tank load gate requires exactly one primary weapon")
-                        .fire_cycle;
+                    let cycle = primary_cycle(lineup.deal(index as usize));
                     Bot::circling(bot_home_xz(index, radius), index, count.0, cycle)
                 })
                 .collect()
@@ -1754,20 +1809,22 @@ struct Request {
     kind: Kind,
 }
 
-/// Circling bots author device commands before parsing and the Battle's hold. Primary clicks
-/// occupy the spawn-derived identity slots in [`Bot::circling`]; the weapon's ordinary readiness
-/// gate still applies.
+/// Circling bots author device commands before parsing and the Battle's hold, each from its own
+/// point of the drive cycle ([`BotPolicy`]). Primary clicks occupy the spawn-derived identity
+/// slots in [`Bot::circling`]; the weapon's ordinary readiness gate still applies.
 fn drive_bot(clock: Res<crate::WeaponClock>, mut bots: Query<(&Bot, &mut TankCommand)>) {
     let policy = bot_policy();
     bots.par_iter_mut()
         .for_each(|(bot, mut command)| match bot.brain {
             BotBrain::Circling {
+                drive_phase,
                 fire_period,
                 fire_phase,
             } => {
-                command.throttle = policy.throttle.0;
-                command.steer = policy.steer.0;
-                command.fire_primary = clock.0.raw() % fire_period.raw() == fire_phase;
+                let now = clock.0.raw();
+                command.throttle = policy.throttle;
+                command.steer = policy.steer(now.wrapping_add(drive_phase));
+                command.fire_primary = now % fire_period.raw() == fire_phase;
             }
             // The harness script writes it after the input bridge.
             BotBrain::Scripted => {}
@@ -1962,6 +2019,7 @@ mod tests {
             BotBrain::Circling {
                 fire_period,
                 fire_phase,
+                ..
             } => (fire_period.raw(), fire_phase),
             BotBrain::Scripted => panic!("a scripted bot has no fire cadence"),
         }
@@ -1990,7 +2048,7 @@ mod tests {
     /// never fires or whose click period has drifted away from the mechanism's reload.
     #[test]
     fn every_bot_fires_once_per_reload_through_the_weapon_gate() {
-        use crate::sim_tick::{SimTick, TickSpan};
+        use crate::sim_tick::SimTick;
         use crate::tank::TankSim;
         // Fixture: prime reload and a cohort that does not divide it, with a nonzero release phase.
         let (period, count, release) = (31, 7, 13);
@@ -2041,7 +2099,7 @@ mod tests {
     /// ceil(bot count / reload ticks) primary triggers share a tick, for clients observing bots.
     #[test]
     fn bot_primary_triggers_spread_across_the_reload_period() {
-        use crate::sim_tick::{SimTick, TickSpan};
+        use crate::sim_tick::SimTick;
         // Fixture: short, zero and long mechanisms; populations below and above tick resolution.
         for period in [0_u32, 7, 192, 257] {
             for count in [1_u32, 3, 29, 300] {
@@ -2091,6 +2149,124 @@ mod tests {
         }
     }
 
+    /// A match's bots do not all turn at once: at every tick the cohort has as many turning, to
+    /// within one, as the turning stretch's share of the cycle. Bots that share a phase turn
+    /// together. Fixture cohorts: a few bots, and a match of them.
+    #[test]
+    fn a_cohorts_turns_spread_over_the_drive_cycle() {
+        use crate::sim_tick::SimTick;
+        let policy = bot_policy();
+        let cycle = policy.cycle_ticks();
+        for count in [3_u32, 29] {
+            let mut app = App::new();
+            app.add_plugins(TaskPoolPlugin::default())
+                .insert_resource(crate::WeaponClock(SimTick::new(0)))
+                .add_systems(Update, drive_bot);
+            for index in 0..count {
+                let fire = primary_cycle(crate::kind::fixture());
+                app.world_mut().spawn((
+                    Bot::circling(Vec2::ZERO, index, count, fire),
+                    TankCommand::default(),
+                ));
+            }
+            let share = count as f32 * policy.turn.raw() as f32 / cycle as f32;
+            for tick in 0..cycle {
+                app.world_mut().resource_mut::<crate::WeaponClock>().0 = SimTick::new(tick);
+                app.update();
+                let turning = app
+                    .world_mut()
+                    .query::<&TankCommand>()
+                    .iter(app.world())
+                    .filter(|command| command.steer != 0.0)
+                    .count();
+                assert!(
+                    (turning as f32 - share).abs() <= 1.0,
+                    "{turning} of {count} bots turn on tick {tick}, {share} their share"
+                );
+            }
+        }
+    }
+
+    /// A circling bot of every kind the lineup deals drives a closed path by its home, on the
+    /// shipped tank's own physics: its turns bring it all the way round, no part of that lap lies
+    /// further from home than the mode's least distance between a spawn and the other tanks, and
+    /// each straight stretch ends above first gear, since no tank shifts up in a turn. A demand
+    /// that turns only some mechanisms, a turn too short to hold the slowest turner, or a policy
+    /// with no straight stretch fails. Fixture: level ground with nothing else on it, and three
+    /// minutes, past which a bot is driving off and not round.
+    #[test]
+    fn a_circling_bot_of_every_kind_closes_its_path_by_its_home() {
+        use crate::headless_test::{booted_driving_grid_dealing, driving_plane, start_fixed_clock};
+        use crate::tank::{Controlled, Tank};
+        use crate::track::sim::TankTransmission;
+        let policy = bot_policy();
+        let neighbourhood_m = BattleMode::shipped().spawn.minimum_distance_m;
+        for kind in shipped_lineup().kinds() {
+            let id = kind.id();
+            let mut app = booted_driving_grid_dealing(driving_plane(0.0), Some(Lineup::of(kind)));
+            app.add_systems(FixedUpdate, drive_bot.before(crate::command::ParseCommands));
+            let world = app.world_mut();
+            let bot = world
+                .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
+                .single(world)
+                .expect("one controlled tank");
+            let other = world
+                .query_filtered::<Entity, (With<Tank>, Without<Controlled>)>()
+                .single(world)
+                .expect("the scenario's second tank");
+            world.despawn(other);
+            let home = world.get::<Position>(bot).expect("a tank is posed").0.xz();
+            let brain = Bot::circling(home, 0, 1, primary_cycle(kind));
+            world.entity_mut(bot).insert(brain);
+            start_fixed_clock(&mut app);
+
+            // Its heading on the ground, x to the east and y to the north.
+            let facing = |app: &App| {
+                let ahead = app.world().get::<Rotation>(bot).unwrap().0 * Vec3::NEG_Z;
+                Vec2::new(ahead.x, -ahead.z)
+            };
+            let steer = |app: &App, later: u32| {
+                policy.steer(app.world().resource::<crate::WeaponClock>().0.raw() + later)
+            };
+            let (mut last, mut wound, mut strayed) = (facing(&app), 0.0_f32, 0.0_f32);
+            let (mut ticks, mut has_turned) = (0, false);
+            let mut regained = Vec::new();
+            while wound < std::f32::consts::TAU || regained.is_empty() {
+                assert!(
+                    ticks < crate::sim_tick::seconds(180),
+                    "{id}: turned {:.0} degrees and went {strayed:.0} m from home without \
+                     closing its path",
+                    wound.to_degrees()
+                );
+                app.update();
+                ticks += 1;
+                let now = facing(&app);
+                // Positive the way the policy steers, which is to the right when positive.
+                wound += now.perp_dot(last).atan2(now.dot(last)) * policy.turn_steer.signum();
+                last = now;
+                let at = app.world().get::<Position>(bot).unwrap().0.xz();
+                strayed = strayed.max(at.distance(home));
+                has_turned |= steer(&app, 0) != 0.0;
+                if has_turned && steer(&app, 0) == 0.0 && steer(&app, 1) != 0.0 {
+                    regained.push(app.world().get::<TankTransmission>(bot).unwrap().0.gear);
+                }
+            }
+            println!(
+                "MEASURED {id}: a lap in {:.0} s, at most {strayed:.0} m from home; its straight \
+                 stretches ended in gears {regained:?}",
+                TickSpan::of(ticks).secs()
+            );
+            assert!(
+                strayed < neighbourhood_m,
+                "{id}: went {strayed:.0} m from home, past the {neighbourhood_m} m of its own"
+            );
+            assert!(
+                regained.iter().all(|&gear| gear > 1),
+                "{id}: a straight stretch left it in the first gear its turn ended in: {regained:?}"
+            );
+        }
+    }
+
     /// N bots are N complete tanks: one spawn pass builds every one, each its own
     /// combatant at its own home, bot 0 at the one bot's home; a later pass adds none. The server's
     /// load test reads its tank count off this lever, so a mutant that spawns one bot, or stacks
@@ -2114,10 +2290,7 @@ mod tests {
         // primary cycle, its phase the quarter's start rounded down to a tick.
         let mut quarters = Vec::new();
         for (bot, kind) in world.query::<(&Bot, &Kind)>().iter(world) {
-            let primary = (kind.sheet().weapons.values())
-                .find(|weapon| weapon.trigger == crate::spec::Trigger::Primary)
-                .expect("the tank load gate requires exactly one primary weapon");
-            let own = Bot::circling(bot.home, 0, 4, primary.fire_cycle);
+            let own = Bot::circling(bot.home, 0, 4, primary_cycle(kind));
             let (period, phase) = cadence(bot);
             assert_eq!(period, cadence(&own).0, "{}: its own reload", kind.id());
             quarters.push((phase * 4).div_ceil(period));
@@ -2181,8 +2354,7 @@ mod tests {
             }
         }
         assert!(
-            bots.iter()
-                .any(|(home, _)| *home == Vec2::from(bot_policy().home_xz.0)),
+            bots.iter().any(|(home, _)| *home == bot_policy().home),
             "bot 0 keeps the one bot's home",
         );
     }

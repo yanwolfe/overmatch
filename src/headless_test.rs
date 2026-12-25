@@ -272,7 +272,7 @@ pub(crate) fn booted_driving_grid(grid: crate::terrain_grid::HeightGrid) -> Boot
 }
 
 /// [`booted_driving_grid`] with its tanks dealt from `lineup`, the shipped one when absent.
-fn booted_driving_grid_dealing(
+pub(crate) fn booted_driving_grid_dealing(
     grid: crate::terrain_grid::HeightGrid,
     lineup: Option<Lineup>,
 ) -> BootedSim {

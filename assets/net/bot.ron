@@ -1,5 +1,8 @@
+// How a circling bot drives: straight ahead, then turning, over and over (`net::server::drive_bot`).
 (
     home_xz: ((0.0, 12.0), StandIn("bot placement: cohort origin until the map authors bot spawn lanes; terrain supplies height")),
     throttle: (0.5, StandIn("bot driving: steady forward demand until a bot navigation policy chooses throttle")),
-    steer: (0.5, StandIn("bot driving: steady turn demand until a bot navigation policy chooses steering")),
+    straight_s: (4.0, StandIn("bot driving: seconds straight ahead until a bot navigation policy chooses a route; no tank shifts up in a turn, so here it wins back the gear a turn cost")),
+    turn_s: (8.0, StandIn("bot driving: seconds turning until a bot navigation policy chooses a route; long enough to hold the slowest turner near its home, short enough that the quickest never comes all the way round in one, which would send it straight on")),
+    turn_steer: (1.0, StandIn("bot driving: full travel, to the right, until a bot navigation policy chooses steering; the first of a steering lever's travel frees a clutch and turns nothing, and less than all of the rest brakes its side only in part")),
 )
