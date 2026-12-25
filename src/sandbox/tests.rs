@@ -500,7 +500,7 @@ fn a_failed_target_view_is_fatal_without_a_pending_spawn() {
             .add_systems(Update, report_failed_target);
         app.world_mut().write_message(UntypedAssetLoadFailedEvent {
             id: Handle::<Gltf>::default().id().untyped(),
-            path: format!("{path}#Scene0").into(),
+            path: path.into(),
             error: AssetLoadError::AssetReaderError(bevy::asset::io::AssetReaderError::NotFound(
                 path.into(),
             )),
