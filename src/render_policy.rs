@@ -667,8 +667,8 @@ mod tests {
         }
     }
 
-    /// The optic drops exactly ONE channel. It never stops drawing the world — everything that
-    /// carries no scope at all (every effect, gizmo and impact marker in the game) depends on it.
+    /// The optic drops exactly ONE channel. It never stops drawing the world — every effect, gizmo
+    /// and impact marker in the game depends on it.
     #[test]
     fn the_optic_drops_the_view_subject_and_nothing_else() {
         let f = Fixture::new();
@@ -686,7 +686,7 @@ mod tests {
         );
         assert!(
             f.reaches(f.optic, f.effect),
-            "effects are never scoped and must survive every view"
+            "effects must survive every view"
         );
     }
 

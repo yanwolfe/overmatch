@@ -2516,16 +2516,15 @@ mod tests {
         }
     }
 
-    /// The pipeline of each mesh `F` selects, and whether it casts.
-    fn pipelines<F: bevy::ecs::query::QueryFilter>(world: &mut World) -> Vec<(Pipeline, bool)> {
+    /// The pipeline of each mesh `F` selects.
+    fn pipelines<F: bevy::ecs::query::QueryFilter>(world: &mut World) -> Vec<Pipeline> {
         let mut drawn = world.query_filtered::<Entity, (With<Mesh3d>, F)>();
         drawn
             .iter(world)
             .map(|mesh| {
-                let pipeline = Pipeline::of::<ConstructionMaterial>(world, mesh)
+                Pipeline::of::<ConstructionMaterial>(world, mesh)
                     .or_else(|| Pipeline::of::<StandardMaterial>(world, mesh))
-                    .expect("a mesh here wears a construction's surface or its cracks");
-                (pipeline, crate::render_policy::casts_shadow(world, mesh))
+                    .expect("a mesh here wears a construction's surface or its cracks")
             })
             .collect()
     }

@@ -7,8 +7,8 @@ use std::collections::VecDeque;
 
 use super::look::trail as look;
 
-use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::NoFrustumCulling;
+use bevy::asset::{AssetEventSystems, RenderAssetUsages};
+use bevy::camera::visibility::{NoFrustumCulling, VisibilitySystems};
 use bevy::image::Image;
 use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
@@ -46,12 +46,14 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(flush_removed_shell_path)
         .add_observer(show_specimen)
         // Invariant: rebuild after transform propagation, and give a ribbon its `Mesh3d` before
-        // scopes resolve.
+        // anything that must see it for the ribbon to be drawn that frame.
         .add_systems(
             PostUpdate,
             update_trails
                 .after(TransformSystems::Propagate)
-                .before(ScopeResolution),
+                .before(ScopeResolution)
+                .before(VisibilitySystems::VisibilityPropagate)
+                .before(AssetEventSystems),
         );
 }
 

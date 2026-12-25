@@ -73,9 +73,8 @@ is the right answer for a spectator or replay camera too.
 stops drawing `BattlefieldWorld`** — the optic drops exactly one channel. That invariant is what
 lets the other ~30 view modules ignore this one entirely: nothing in `vfx`, no gizmo, no impact
 marker needs a scope to be seen, so all of it is on `BattlefieldWorld` by construction
-and survives every view. "Helpfully" scoping any of it is a regression, and the module doc says so.
-The exception takes a scope for its shadow role alone: a tracer streak wears `WORLD_EFFECT`, which
-names that same channel. The warm-up's specimens do take scopes, each one that puts it before the
+and survives every view. An effect takes a scope for its shadow role alone: `WORLD_EFFECT`, which
+names that same channel. The warm-up's specimens take scopes too, each one that puts it before the
 views and lights that draw the live mesh it stands for; the damage camera's slice borrows a mask's
 channel for its own.
 
@@ -172,10 +171,6 @@ not paid for now.
   material/asset concern and does not come back as a layer.
 - **Spotting / visibility gameplay.** Not a rendering channel. If it lands it is authority state
   that gates `Visibility`, not a mask.
-- **`vfx` shadow markers.** `src/vfx/*` still writes `NotShadowCaster`/`NotShadowReceiver` by hand.
-  Those entities are unparented world-space or children of a SHELL — never of a tank — so they are
-  on `BattlefieldWorld` either way and need no channel work. `WORLD_EFFECT` is the preset they would
-  migrate to; only `ballistics`' tracer streak has moved so far.
 
 ## Related
 
