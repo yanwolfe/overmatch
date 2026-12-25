@@ -968,7 +968,7 @@ mod tests {
     #[test]
     fn a_wheel_touching_a_span_end_from_above_still_clips_it() {
         let (sprocket, idler) = ((Vec2::new(-2.0, 0.0), 0.1), (Vec2::new(0.0, 0.0), 0.3));
-        let (from, to) = WrapCircles::fixture(sprocket, &[], idler).return_ends();
+        let (from, _) = WrapCircles::fixture(sprocket, &[], idler).return_ends();
         let wheel = (from + Vec2::Y * 0.12, 0.12);
         assert!(
             on_circle(from, wheel) && on_circle(from, idler),
