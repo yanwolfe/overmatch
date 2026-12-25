@@ -2311,7 +2311,10 @@ mod tests {
             .init_resource::<crate::firecontrol::Ranging>()
             .add_plugins(crate::camera::plugin)
             .add_plugins(control_claim_plugin);
-        let own = app.world_mut().spawn((NetControlled, NetTank)).id();
+        let own = app
+            .world_mut()
+            .spawn((NetControlled, NetTank, crate::kind::fixture().share()))
+            .id();
         app.update();
         assert!(app.world().get::<GameControlled>(own).is_none());
         attach_control_fixture(app.world_mut(), own);
@@ -2342,7 +2345,10 @@ mod tests {
     fn ownership_after_body_attachment_claims_the_complete_tank() {
         let mut app = App::new();
         app.add_plugins(control_claim_plugin);
-        let remote = app.world_mut().spawn(NetTank).id();
+        let remote = app
+            .world_mut()
+            .spawn((NetTank, crate::kind::fixture().share()))
+            .id();
         attach_control_fixture(app.world_mut(), remote);
         assert!(app.world().get::<GameControlled>(remote).is_none());
         app.world_mut().entity_mut(remote).insert(NetControlled);
@@ -2362,8 +2368,14 @@ mod tests {
         let playable = world
             .spawn(super::super::battle::BattleState::combat_fixture())
             .id();
-        world.spawn((NetTank, crate::tank::TankViewReady));
-        let own = world.spawn((GameControlled, NetTank)).id();
+        world.spawn((
+            NetTank,
+            crate::kind::fixture().share(),
+            crate::tank::TankViewReady,
+        ));
+        let own = world
+            .spawn((GameControlled, NetTank, crate::kind::fixture().share()))
+            .id();
         world.run_system_once(latch_tank_seen).unwrap();
         assert!(
             !world.resource::<ConnectRetry>().tank_seen,
@@ -2873,7 +2885,13 @@ mod tests {
     /// loads the MG round, slot 1 the two cannon rounds, default first. A receiver binds every
     /// fire's round from these lists, so a root without them never presents.
     fn spawn_shooter(world: &mut World, combatant: u64) -> Entity {
-        let root = world.spawn((NetTank, CombatantId(combatant))).id();
+        let root = world
+            .spawn((
+                NetTank,
+                crate::kind::fixture().share(),
+                CombatantId(combatant),
+            ))
+            .id();
         let slots: [&[&str]; 2] = [&["7.9mm_AP"], &["88mm_AP", "88mm_APCR"]];
         for (slot, keys) in slots.into_iter().enumerate() {
             let mut fixture = weapon(None, None);
@@ -2906,7 +2924,9 @@ mod tests {
             .expect("system runs");
         assert_eq!(before, ShooterResolution::Missing);
 
-        let root = world.spawn((NetTank, CombatantId(7))).id();
+        let root = world
+            .spawn((NetTank, crate::kind::fixture().share(), CombatantId(7)))
+            .id();
         let pending_event = pending
             .pop_front()
             .expect("queued event remains")
@@ -2924,7 +2944,7 @@ mod tests {
             "the stable combatant id repairs an unresolved entity mapping",
         );
 
-        world.spawn((NetTank, CombatantId(7)));
+        world.spawn((NetTank, crate::kind::fixture().share(), CombatantId(7)));
         let ambiguous = world
             .run_system_once(move |tanks: Query<(Entity, &CombatantId), With<NetTank>>| {
                 resolve_shooter(&ambiguous_event, &tanks)
@@ -3580,7 +3600,9 @@ mod tests {
     fn a_rig_pending_fire_defers_and_a_malformed_bore_is_refused_at_receipt() {
         let mut app = fire_receive_app();
         let world = app.world_mut();
-        let root = world.spawn((NetTank, CombatantId(7))).id();
+        let root = world
+            .spawn((NetTank, crate::kind::fixture().share(), CombatantId(7)))
+            .id();
         let event = fire_event(root, 7, 42);
         let shot = event.shot_id();
         consume_and_release(world, event, Tick(42), Some((Tick(42), 0.0)));

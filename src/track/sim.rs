@@ -227,16 +227,10 @@ pub(crate) enum DriveKind {
     super::contact::Pass,
     Traction,
     BeltHold,
-    Kind = kindless()
+    Kind = crate::kind::kindless()
 )]
 pub struct TrackGripElements {
     pub sides: [GripElements; 2],
-}
-
-/// The belts' pass and the drivetrain read their tank's [`Kind`], and a root without one would drop
-/// out of both unseen.
-fn kindless() -> Kind {
-    panic!("belts come with the kind of the tank they carry, in the batch that creates it")
 }
 
 impl TrackGripElements {
@@ -1093,9 +1087,7 @@ mod tests {
                 Collider::cuboid(12.0, 0.5, 12.0),
                 Mass(30_000.0),
                 AngularInertia::new(Vec3::splat(30_000.0)),
-                NoAutoMass,
-                NoAutoAngularInertia,
-                NoAutoCenterOfMass,
+                (NoAutoMass, NoAutoAngularInertia, NoAutoCenterOfMass),
                 CenterOfMass(Vec3::ZERO),
                 kind,
                 elements,

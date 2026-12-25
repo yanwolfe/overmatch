@@ -423,6 +423,7 @@ fn spawn_owned_shooter(
         commands
             .spawn((
                 NetTank,
+                crate::kind::fixture().share(),
                 SHOOTER_COMBATANT,
                 NetCrew {
                     volumes: vec![VolumeSnapshot {
@@ -469,6 +470,7 @@ fn spawn_volley_roots(
             commands
                 .spawn((
                     NetTank,
+                    crate::kind::fixture().share(),
                     CombatantId(combatant),
                     NetTankStatus::Active,
                     Replicate::to_clients(NetworkTarget::All),
@@ -799,6 +801,7 @@ fn build_client(port: u16, client_id: u64, seed: u64, role: HarnessClient) -> Ap
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
+    app.insert_resource(crate::kind::shipped().share());
     super::protocol::plugin(&mut app);
     super::view_clock::install(&mut app);
     // A CLIENT's composition: both halves. The view half is what dresses a shell with `ShellVisual`,

@@ -54,7 +54,6 @@ mod rig;
 /// opening, held by the server and replicated. `pub(crate)` for the ballistics fixture that fires
 /// a real round at it.
 pub(crate) mod score;
-mod servo_wire;
 // `pub(crate)` for its spawn POINTS — see the note on `tank::scenario`.
 pub(crate) mod server;
 /// The dedicated server's host: its task-pool sizing, its startup line and its levers.
@@ -73,6 +72,7 @@ mod shot_transport;
 mod construction;
 pub(crate) mod spawn_map;
 mod spawn_placement;
+mod tank_wire;
 #[cfg(test)]
 mod test_harness;
 /// The netcode boundary scan and the upstream lightyear tripwires.

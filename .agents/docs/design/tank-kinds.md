@@ -41,8 +41,7 @@ pub(crate) struct Kinds { /* private */ }
 impl Kinds {
     pub(crate) fn load(root: &Path) -> Result<Self, Vec<Finding>>;   // every folder, before any schedule
     pub(crate) fn named(&self, id: &str) -> Result<&Kind, UnknownKind>;
-    pub(crate) fn sheets(&self) -> impl Iterator<Item = (&str, &TankSpec)>;  // load gates only
-    pub(crate) fn digest(&self) -> u64;
+    pub(crate) fn at(&self, place: u8) -> Result<&Kind, NoKindAt>;   // the wire's number for a kind
 }
 #[derive(Component)] #[component(immutable)]
 pub(crate) struct Look(Arc<KindLook>);          // client only: scene, shoe, detail levels, livery
@@ -94,9 +93,12 @@ cleverer. The owner judges by driving.
 
 - `Kind` itself replicates, as its place in the roster, at the highest rule priority. Its read function
   stores the kind in Replicon's per-entity storage; `ServoAngles` and `TankTransmission` are then
-  admitted against that kind. No kind yet, a wrong count, an angle past the stops, a gear off the
-  ladder or the wrong steering variant are typed refusals that end the match with their cause.
-- Read in `bevy_replicon-0.45.5`, not run: rules are kept in priority order (`rules.rs:984`), one
+  admitted against that kind, and `NetTank` is refused without one. An entity's components land in one
+  insertion, so a client holds a tank with its kind or no tank. No kind yet, a wrong count, an angle
+  past the stops, a gear off the ladder or the wrong steering variant are typed refusals that end the
+  match with their cause.
+- Read in `bevy_replicon-0.45.5`, not run: rules are kept in priority order (`rules.rs:984`; among
+  equal priorities the order is not the registration's, so the kind's is strictly the highest), one
   entity's components are written and applied in that order (`replicated_archetypes.rs`, `client.rs`),
   storage is per entity and dropped with it (`client.rs:201`), an immutable component can be written
   (`receive_fns.rs:81`). A test pins the order; if it breaks, every join fails loudly.

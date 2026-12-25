@@ -15,8 +15,8 @@ use lightyear::prelude::client::Remote;
 use lightyear::prelude::*;
 
 use super::protocol::{NetTank, ServoAngles};
-use crate::battle_mode::Lineup;
 use crate::damage::LaunchedTurret;
+use crate::kind::Kind;
 use crate::tank::{
     PendingTankAssets, Rig, ServoView, StreamedServoPose, attach_replicated_tank_body,
 };
@@ -33,7 +33,7 @@ pub(crate) fn attach_replicated_rig() -> ScheduleConfigs<ScheduleSystem> {
 
 fn attach_visible_rigs(
     tanks: Query<
-        (Entity, &ServoAngles),
+        (Entity, &Kind, &ServoAngles),
         (
             With<Remote>,
             With<NetTank>,
@@ -50,22 +50,15 @@ fn attach_visible_rigs(
         ),
     >,
     assets: Res<PendingTankAssets>,
-    lineup: Res<Lineup>,
     mut commands: Commands,
 ) {
-    if tanks.is_empty() {
-        return;
-    }
-    // The wire does not state a tank's kind yet, so a replica takes the first the lineup deals.
-    let kind = lineup.deal(0);
-    for (entity, angles) in &tanks {
+    for (entity, kind, angles) in &tanks {
         attach_replicated_tank_body(
             &mut commands,
             entity,
             kind,
             assets.presentation(),
             (
-                kind.share(),
                 NetTank,
                 // The local hierarchy requires `Transform`; Avian writes it from the wire pose.
                 Transform::default(),

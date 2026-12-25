@@ -463,6 +463,34 @@ impl TransmissionParams {
         Ok(())
     }
 
+    /// `state`, which a peer sent, is one a tank with this transmission can be in.
+    pub(crate) fn admit_state(&self, state: &TransmissionState) -> Result<(), ForeignState> {
+        let TransmissionState { gear, reverse, .. } = *state;
+        let ladder = if reverse {
+            &self.gears_rev
+        } else {
+            &self.gears_fwd
+        };
+        if !(1..=ladder.len()).contains(&usize::from(gear)) {
+            return Err(ForeignState::Gear {
+                gear,
+                reverse,
+                gears: ladder.len(),
+            });
+        }
+        if !self.steering.holds(state.steer) {
+            return Err(ForeignState::Steering);
+        }
+        let finite = |field| match field {
+            TransmissionProjectionValue::F32(value) => value.is_finite(),
+            TransmissionProjectionValue::U8(_) | TransmissionProjectionValue::Bool(_) => true,
+        };
+        if !transmission_state_projection(state).into_iter().all(finite) {
+            return Err(ForeignState::NotFinite);
+        }
+        Ok(())
+    }
+
     pub(crate) fn ratio(&self, reverse: bool, gear: u8) -> f32 {
         let ladder = if reverse {
             &self.gears_rev
@@ -740,6 +768,38 @@ pub struct TransmissionState {
     /// Any motion refreshes it; release cancels it without releasing park.
     pub reversal_hold_ticks: u8,
     pub launch: LaunchState,
+}
+
+/// Why a transmission state belongs to no tank of a kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ForeignState {
+    /// The ladder `reverse` names has `gears` gears, and the state is in none of them.
+    Gear {
+        gear: u8,
+        reverse: bool,
+        gears: usize,
+    },
+    /// The state is another steering mechanism's.
+    Steering,
+    /// A pedal, a lever or the crank is at no finite value.
+    NotFinite,
+}
+
+impl std::fmt::Display for ForeignState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Gear {
+                gear,
+                reverse,
+                gears,
+            } => {
+                let ladder = if *reverse { "reverse" } else { "forward" };
+                write!(f, "in {ladder} gear {gear} of {gears}")
+            }
+            Self::Steering => f.write_str("in the state of another steering mechanism"),
+            Self::NotFinite => f.write_str("with a pedal, lever or crank at no finite value"),
+        }
+    }
 }
 
 /// One field in the authoritative canonical transmission projection. Float values retain their raw

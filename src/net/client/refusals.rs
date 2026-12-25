@@ -68,6 +68,7 @@ pub(in crate::net) fn refusal_kinds() -> Vec<ServerGone> {
         ServerGone::Matchmaking("fixture server start failed — try again".into()),
         ServerGone::Construction(crate::net::construction::ConstructionRefusal::DuplicateLedgers),
         ServerGone::Debris(crate::net::debris_stress::PoseRefusal::Position),
+        ServerGone::Tank(crate::net::tank_wire::TankRefusal::Kindless { part: "identity" }),
         ServerGone::TickStamp(crate::net::tick_stamp::StampRefusal::invalid_fixture()),
         // Fixture ticks; the stream order and interval checks are also terminal.
         ServerGone::Stream(crate::net::view_clock::StreamRefusal::Order { tick: Tick(4) }),

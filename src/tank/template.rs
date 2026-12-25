@@ -51,7 +51,6 @@ const ROOT: usize = 0;
 /// composition bug and fails its parameter validation.
 #[derive(Resource)]
 pub(crate) struct Body {
-    spec: Arc<TankSpec>,
     geometry: Arc<TankGeometry>,
     /// The nominal transmission the sheet's admission parsed ([`TankBlueprint`]).
     transmission: Arc<TransmissionParams>,
@@ -359,7 +358,6 @@ impl Body {
         let contact_radius = contact_radius(geometry, &track_colliders);
         let stance_points = stance_points(geometry, &track_colliders);
         Self {
-            spec: Arc::clone(&blueprint.spec),
             geometry: Arc::clone(&blueprint.geometry),
             transmission: Arc::clone(&blueprint.transmission),
             track_colliders,
@@ -387,17 +385,15 @@ impl Body {
         }
     }
 
-    pub(crate) fn spec(&self) -> &TankSpec {
-        &self.spec
-    }
-
     /// The model's nodes and the surfaces the simulation reads of them.
     pub(crate) fn geometry(&self) -> &TankGeometry {
         &self.geometry
     }
 
     /// Travel limits in assembled [`ServoIndex`] order; `None` denotes continuous travel.
-    pub(crate) fn servo_travel_limits(&self) -> impl Iterator<Item = Option<(f32, f32)>> + '_ {
+    pub(crate) fn servo_travel_limits(
+        &self,
+    ) -> impl ExactSizeIterator<Item = Option<(f32, f32)>> + '_ {
         self.servos.iter().map(|servo| servo.spec.travel_limits())
     }
 

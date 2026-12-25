@@ -1,8 +1,8 @@
 //! A kind of tank: everything one tank folder says, read and checked before any schedule runs.
 //!
 //! Every tank carries its [`Kind`] from the batch that creates it, and whoever needs a fact about a
-//! tank asks that tank. [`Kinds`] answers to a name written in data and offers no first, only or
-//! list of kinds, so nothing can ask the world for "the tank's" facts. The design and what it
+//! tank asks that tank. [`Kinds`] answers to a name written in data or a place a peer sent, and
+//! offers no first, only or list of kinds, so nothing can ask the world for "the tank's" facts. The design and what it
 //! rejected: `.agents/docs/design/tank-kinds.md`.
 
 use std::path::Path;
@@ -74,6 +74,12 @@ impl Kind {
     /// The sheet's path under the asset root: the name a shot record gives the vehicle.
     pub(crate) fn file(&self) -> &str {
         &self.0.blueprint.file
+    }
+
+    /// Its place in the roster, which is what the wire sends of it.
+    pub(crate) fn place(&self) -> u8 {
+        (TANK_SHEETS.iter().position(|(id, _)| *id == self.id()))
+            .expect("every kind is read from a folder this build embeds") as u8
     }
 
     pub(crate) fn sheet(&self) -> &TankSpec {
@@ -193,7 +199,18 @@ impl Kind {
     }
 }
 
-/// Every kind this build ships, in byte order of the id.
+/// What a tank requires for its kind when the batch that creates it states none. Every reader asks
+/// the tank, so one without a kind would drop out of each unseen.
+pub(crate) fn kindless() -> Kind {
+    panic!("a tank and its belts come with their Kind, in the batch that creates them")
+}
+
+const _: () = assert!(
+    TANK_SHEETS.len() <= 1 << u8::BITS,
+    "a kind rides the wire as one byte: widen Kind::place before adding this folder"
+);
+
+/// Every kind this build ships, in byte order of the id: the roster.
 #[derive(Resource)]
 pub(crate) struct Kinds(Vec<Kind>);
 
@@ -237,6 +254,27 @@ impl Kinds {
         }
     }
 
+    /// The same roster for the wire's reader, which reaches no resource.
+    pub(crate) fn share(&self) -> Self {
+        Self(self.0.iter().map(Kind::share).collect())
+    }
+
+    /// The kind a peer means by `place`.
+    pub(crate) fn at(&self, place: u8) -> Result<&Kind, NoKindAt> {
+        (self.0.get(usize::from(place))).ok_or(NoKindAt {
+            place,
+            held: self.0.len(),
+        })
+    }
+
+    /// The roster of a build that lacks the last kind.
+    #[cfg(test)]
+    pub(crate) fn without_the_last(&self) -> Self {
+        let mut roster = self.share();
+        roster.0.pop();
+        roster
+    }
+
     /// The kind whose folder is `id`, for a name written in data.
     pub(crate) fn named(&self, id: &str) -> Result<&Kind, UnknownKind> {
         (self.0.iter())
@@ -247,6 +285,26 @@ impl Kinds {
             })
     }
 }
+
+/// A place past the end of this build's roster: a peer fields a kind this build does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoKindAt {
+    place: u8,
+    held: usize,
+}
+
+impl std::fmt::Display for NoKindAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "kind {}, and this game holds {}: update the game",
+            u16::from(self.place) + 1,
+            self.held
+        )
+    }
+}
+
+impl std::error::Error for NoKindAt {}
 
 /// A name in data that no tank folder answers to. The reader adds the file that says it.
 #[derive(Debug)]

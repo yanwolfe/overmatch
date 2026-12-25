@@ -500,11 +500,21 @@ mod tests {
             .id();
         let waiting = app
             .world_mut()
-            .spawn((NetTank, CombatantId(1), CombatantLife(0)))
+            .spawn((
+                NetTank,
+                crate::kind::fixture().share(),
+                CombatantId(1),
+                CombatantLife(0),
+            ))
             .id();
         let present_at_start = app
             .world_mut()
-            .spawn((NetTank, CombatantId(2), CombatantLife(0)))
+            .spawn((
+                NetTank,
+                crate::kind::fixture().share(),
+                CombatantId(2),
+                CombatantLife(0),
+            ))
             .id();
         assert!(
             app.world().get::<Scoreboard>(board).unwrap().0.is_empty(),
@@ -525,12 +535,21 @@ mod tests {
         );
         let fighter = app
             .world_mut()
-            .spawn((NetTank, CombatantId(3), CombatantLife(0)))
+            .spawn((
+                NetTank,
+                crate::kind::fixture().share(),
+                CombatantId(3),
+                CombatantLife(0),
+            ))
             .id();
         app.world_mut().despawn(present_at_start);
         app.world_mut().despawn(fighter);
-        app.world_mut()
-            .spawn((NetTank, CombatantId(3), CombatantLife(1)));
+        app.world_mut().spawn((
+            NetTank,
+            crate::kind::fixture().share(),
+            CombatantId(3),
+            CombatantLife(1),
+        ));
         let standings = &app.world().get::<Scoreboard>(board).unwrap().0;
         assert_eq!(
             standings.len(),

@@ -37,7 +37,7 @@ const CONNECT_STEPS: u32 = crate::sim_tick::seconds(30);
 const REPLICATE_STEPS: u32 = crate::sim_tick::seconds(8);
 /// Frames after LEAVE MATCH by which the link is gone and the lobby is up.
 const LEAVE_FRAMES: u32 = 8;
-/// Resolution: a 0.3 s server window after LEAVE MATCH, shorter than the netcode timeout;
+/// Fixture: a 0.3 s server window after LEAVE MATCH, shorter than the netcode timeout;
 /// only a delivered disconnect can remove the link this early.
 const SERVER_DROP_STEPS: u32 = crate::sim_tick::ticks(std::time::Duration::from_millis(300));
 /// A slow client frame.
@@ -68,6 +68,7 @@ pub(super) fn client_app() -> App {
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
+    app.insert_resource(crate::kind::shipped().share());
     crate::net::protocol::plugin(&mut app);
     crate::net::debris_stress::install_client(&mut app);
     // The lobby screen's card draws with the bundled font.
@@ -185,9 +186,11 @@ fn replicas(client: &mut App) -> usize {
 
 /// The server replicates one tank root, and the client holds it.
 fn replicate_one_root(server: &mut App, client: &mut App) {
-    server
-        .world_mut()
-        .spawn((NetTank, Replicate::to_clients(NetworkTarget::All)));
+    server.world_mut().spawn((
+        NetTank,
+        crate::kind::fixture().share(),
+        Replicate::to_clients(NetworkTarget::All),
+    ));
     for _ in 0..REPLICATE_STEPS {
         step(Some(&mut *server), client);
         if replicas(client) == 1 {
