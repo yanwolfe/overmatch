@@ -64,7 +64,7 @@ fn main() {
         .unwrap_or_else(|fault| panic!("{fault}"))
         .into_iter()
         .map(|id| {
-            let sheet = assets.join(&id).join(format!("{id}{}", folders::SHEET));
+            let sheet = assets.join(folders::file(&id, folders::SHEET));
             (id, sheet)
         })
         .collect();

@@ -20,7 +20,7 @@ use super::march_tests::{FIXTURE_88, fixture_round, fixture_round_with};
 use super::*;
 use crate::damage::VolumeOf;
 use crate::damage_cam::record::{self, ShotFacts, StruckTank};
-use crate::damage_cam::shapes::{ComponentShape, TankAsset, TankShapes};
+use crate::damage_cam::shapes::{ComponentShape, TankShapes};
 use crate::damage_cam::{PenetrationReport, PlateClass, RoundEnd, Shooter, ShotVerdict};
 use crate::kind::Kind as TankKind;
 use crate::spec::VolumeSpec;
@@ -309,9 +309,8 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         .world()
         .get::<GlobalTransform>(rig.hull)
         .expect("a posed hull");
-    let asset = TankAsset::of(kind);
-    let at_rest = asset.shapes(&BTreeMap::new());
-    let elevated = asset.shapes(&BTreeMap::from([(gun.clone(), ELEVATION_DEG)]));
+    let at_rest = TankShapes::of(kind, &BTreeMap::new());
+    let elevated = TankShapes::of(kind, &BTreeMap::from([(gun.clone(), ELEVATION_DEG)]));
     let (component, _) = (kind.sheet().volumes)
         .iter()
         .filter(|(_, volume)| volume.component().is_some())
@@ -348,7 +347,7 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         ray_hit(shapes.get(&component).unwrap(), origin, direction).map(|t| origin + direction * t)
     };
     let calibre = report.projectile.caliber_mm * 1.0e-3;
-    let posed_hit = drawn(&asset.shapes(&report.servo_deg));
+    let posed_hit = drawn(&TankShapes::of(kind, &report.servo_deg));
     assert!(
         posed_hit.is_some_and(|hit| hit.distance(entered) <= 0.5 * calibre),
         "{component} is drawn where the path enters it, {entered}: met at {posed_hit:?}"
@@ -1475,7 +1474,7 @@ fn a_bounce_then_a_stop_rests_where_it_stopped() {
     assert_eq!(report.impact.verdict, ShotVerdict::NonPen);
 }
 
-/// The record's muzzle is read off the shooter's rig: the bound tank's main gun, turned and
+/// The record's muzzle is read off the shooter's rig: a tank's main gun, turned and
 /// elevated, fires from where its muzzle node stands. Fixture angles; 1 mm is the tolerance.
 #[test]
 fn the_muzzle_is_read_off_the_shooters_rig() {

@@ -78,7 +78,7 @@ use crate::damage::{Ammo, CrewStation, Dead, FunctionRole, TankKnockedOut, TankV
 use crate::damage_cam::delivery::{
     ExplanationKey, ImpactPresence, ShotExplanations, StoredExplanation,
 };
-use crate::damage_cam::shapes::{TankAsset, TankShapes};
+use crate::damage_cam::shapes::{TankShapes, crew_face};
 use crate::damage_cam::wire::{Audience, TankLife};
 use crate::damage_cam::{PenetrationReport, Role};
 use crate::geometry_lod::{GeometryLodScanned, LodBand, SourceDetailOnly};
@@ -554,7 +554,6 @@ pub(super) fn build(
         return;
     };
     let state = &mut *state;
-    let asset = TankAsset::of(kind);
     let hull = ViewNode::resolve(scene.view_nodes.get(rig.hull).ok(), rig.hull);
     if let Some(built) = state
         .built
@@ -601,7 +600,7 @@ pub(super) fn build(
         let (dressed, skipped) = dress(
             &mut commands,
             tank,
-            &asset,
+            kind,
             &live,
             built,
             &mut stores.looks,
@@ -639,7 +638,7 @@ pub(super) fn build(
     let servo_deg = report
         .map(|report| report.servo_deg.clone())
         .unwrap_or_default();
-    let mut plan = plan(report, &built.live, &asset.shapes(&servo_deg));
+    let mut plan = plan(report, &built.live, &TankShapes::of(kind, &servo_deg));
     if let Some(key) = record {
         stores.pictures.share(key, &mut plan);
     }
@@ -736,8 +735,8 @@ pub(super) fn forget_shown(_new: On<NewMatch>, mut state: ResMut<XRayState>) {
 }
 
 /// Dress every undressed render primitive under `root` in its tier's look, a component's painted
-/// by the role `live` gives its component ([`LiveState::role_of`]) in the bands of the tank
-/// `asset`'s potency ([`Potency::of_crew_face`] of [`TankAsset::crew_face`]), against `built`'s
+/// by the role `live` gives its component ([`LiveState::role_of`]) in the bands of its `kind`'s
+/// potency ([`Potency::of_crew_face`] of [`crew_face`]), against `built`'s
 /// masks, with a mask copy under it: whether any was, and whether one was left for the LOD
 /// ladder's scan — a glTF primitive the ladder has not scanned yet (it binds the primitive's rungs
 /// off the handle this would take), which the next frame looks at again; under
@@ -746,12 +745,12 @@ pub(super) fn forget_shown(_new: On<NewMatch>, mut state: ResMut<XRayState>) {
 /// proxy, and the x-ray's own meshes.
 #[expect(
     clippy::too_many_arguments,
-    reason = "dresses one tank: the command sink, the tank, its asset and live state, the build, the material stores and the hierarchy and held reads are separate inputs"
+    reason = "dresses one tank: the command sink, the tank, its kind and live state, the build, the material stores and the hierarchy and held reads are separate inputs"
 )]
 fn dress(
     commands: &mut Commands,
     root: Entity,
-    asset: &TankAsset,
+    kind: &Kind,
     live: &LiveState,
     built: &mut Built,
     looks: &mut Assets<LookMaterial>,
@@ -764,8 +763,8 @@ fn dress(
         Mesh(&'a Mesh3d, Original),
         Belt(&'a Mesh3d, &'a Handle<BeltMaterial>, &'a MeshTag),
     }
-    let spec = asset.spec();
-    let potency = asset.crew_face().map(Potency::of_crew_face);
+    let spec = kind.sheet();
+    let potency = crew_face(kind).map(Potency::of_crew_face);
     let mut any = false;
     let mut skipped = false;
     for entity in scene.children.iter_descendants(root) {
@@ -1324,7 +1323,6 @@ fn newest(
 mod tests {
     use super::*;
     use crate::damage_cam::pen_cam::timeline::Condition;
-    use crate::damage_cam::shapes::TankAsset;
 
     /// The operator's x-ray window parses only as finite, ordered, non-negative seconds: the
     /// pricing script's `65-95` does, and a typo or reversed window is refused, never read as an
@@ -1345,18 +1343,10 @@ mod tests {
 
     /// Every recorded scenario, by stem, with its tank's shapes as posed at its shot.
     fn records() -> Vec<(String, PenetrationReport, TankShapes)> {
-        let mut assets = HashMap::<String, TankAsset>::new();
         crate::damage_cam::pen_cam::plan::tests::records()
             .into_iter()
             .map(|(stem, report)| {
-                let vehicle = report
-                    .vehicle
-                    .clone()
-                    .expect("a recorded scenario names its vehicle");
-                let shapes = assets
-                    .entry(vehicle)
-                    .or_insert_with_key(|vehicle| TankAsset::load(vehicle).unwrap())
-                    .shapes(&report.servo_deg);
+                let shapes = crate::damage_cam::pen_cam::plan::tests::shapes(&report);
                 (stem, report, shapes)
             })
             .collect()

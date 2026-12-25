@@ -13,6 +13,11 @@ pub(crate) const SHEET: &str = ".tank.ron";
 /// certificate that pairs the two models.
 const MEMBERS: [&str; 3] = [SHEET, ".sim.glb", ".lod.json"];
 
+/// The file of tank `id` with `suffix`, under the asset root.
+pub(crate) fn file(id: &str, suffix: &str) -> String {
+    format!("{id}/{id}{suffix}")
+}
+
 /// A folder no tank can be read from.
 #[derive(Debug)]
 pub(crate) enum FolderFault {
@@ -87,7 +92,7 @@ pub(crate) fn tank_ids(assets: &Path) -> Result<Vec<String>, FolderFault> {
             continue;
         }
         if !held.contains(&SHEET) {
-            let sheet = folder.join(format!("{id}{SHEET}"));
+            let sheet = assets.join(file(&id, SHEET));
             return Err(FolderFault::NoSheet { sheet });
         }
         ids.push(id);

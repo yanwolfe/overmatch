@@ -2491,11 +2491,11 @@ mod tests {
     /// a kind no lineup deals yet included: its first match would stop at the loading screen.
     #[test]
     fn every_shipped_view_file_passes_its_gate() {
-        for id in crate::kind::shipped_ids() {
-            let file = format!("{id}/{id}.glb");
+        use crate::geometry_lod::certificate::TrioMember;
+        for kind in crate::kind::shipped_kinds() {
+            let file = crate::kind::folder_file(kind.id(), TrioMember::View.suffix());
             let document = view_document(&file);
             verify_template_document(&document, &file);
-            let kind = crate::kind::shipped().named(id).expect("a shipped folder");
             crate::tank_surface::verify_rest_document(&document, &file, kind.sheet());
         }
     }

@@ -1,8 +1,7 @@
 //! Offline and armour sandbox loading frames consume no time or fixed ticks. All their capture
 //! cues, including the game's damage-model cues (game state only), share the placement origin.
-//! Online clients and dedicated servers count from startup: loading consumes time there and
-//! network arrivals are live input, never repeatable. So does the track sandbox, whose rig stands
-//! from startup while its model loads.
+//! The rest count from startup ([`Anchor`]); online, network arrivals are live input, never
+//! repeatable.
 //!
 //! [`install`] suspends the selected pacing; [`start_clock`] restores it before Bevy's time
 //! update when the composition is ready. [`Cues`] gates every timeline consumer during loading.

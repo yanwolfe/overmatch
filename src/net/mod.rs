@@ -7,7 +7,6 @@ mod admission;
 pub(crate) mod battle;
 /// The Battle's match UI: the time left on screen, the scoreboard on Tab and the results.
 mod battle_hud;
-/// The Battle mode's data: one file, parsed and checked once.
 mod client;
 /// What a build states at the handshake, and the cause a refused peer of another build is shown.
 mod compatibility;

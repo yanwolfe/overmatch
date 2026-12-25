@@ -143,18 +143,15 @@ impl Looks {
     #[cfg(test)]
     pub(crate) fn unmade() -> Self {
         let root = crate::assets::asset_root();
-        let asked = |id: &str| Asked {
-            kind: super::shipped()
-                .named(id)
-                .expect("a shipped folder")
-                .share(),
+        let asked = |kind: &Kind| Asked {
+            kind: kind.share(),
             file: "fixture.glb".to_owned(),
             glb: Handle::default(),
-            certificate: certificate::load(&root, id),
-            livery: Arc::new(Livery::load(id)),
+            certificate: certificate::load(&root, kind.id()),
+            livery: Arc::new(Livery::load(kind.id())),
             look: None,
         };
-        Self(super::shipped_ids().map(asked).collect())
+        Self(super::shipped_kinds().map(asked).collect())
     }
 
     /// Whether no kind asked for is still without its look.
@@ -169,7 +166,7 @@ impl Asked {
         let (root, id) = (crate::assets::asset_root(), kind.id());
         let certificate = certificate::load(&root, id);
         certificate::verify_member(&certificate, &root, id, TrioMember::View);
-        let file = format!("{id}/{id}{}", TrioMember::View.suffix());
+        let file = super::folder_file(id, TrioMember::View.suffix());
         let document = link_view::view_document(&file);
         link_view::verify_template_document(&document, &file);
         tank_surface::verify_rest_document(&document, &file, kind.sheet());

@@ -1,10 +1,10 @@
 //! The game's damage model, game state only: the §13.6 ray fuzzer, enforcing the union-field
 //! contract mechanically.
 //!
-//! §13.6 lists six invariants and then names exactly one instrument for them: "10⁵–10⁶ random rays
-//! at the bound tank, asserting the invariants, and reporting every corridor/opening that reaches
-//! crew/ammo with its admitting caliber and per-caliber η". This module is that instrument, at both
-//! scales — the same code runs 10⁴ rays inside `cargo test` and 10⁶ from
+//! §13.6 lists six invariants and then names exactly one instrument for them: 10⁵–10⁶ random rays
+//! at a tank, asserting the invariants, and reporting every corridor and opening that reaches crew
+//! or ammunition with its admitting caliber and per-caliber η. This module is that instrument, at
+//! both scales — the same code runs 10⁴ rays inside `cargo test` and 10⁶ from
 //! `cargo run --bin ballistic_fuzzer`.
 //!
 //! # It fires at a REAL tank
@@ -907,7 +907,7 @@ impl Pass<'_, '_, '_> {
         out
     }
 
-    /// §13.6 idempotence + monotonicity, on a REAL corridor through the bound tank.
+    /// §13.6 idempotence + monotonicity, on a REAL corridor through the tank.
     ///
     /// One primitive's crossings are copied onto a spare entity pair and the same ray re-walked. At
     /// the SAME factor the union `max` is idempotent, so the cost must come back bit-identical; at a
@@ -1140,7 +1140,7 @@ fn run_fuzz(
         .collect();
     assert!(
         !targets.is_empty(),
-        "the bound tank declared no crew or ammunition volume — the fuzzer would be vacuous"
+        "the tank declared no crew or ammunition volume — the fuzzer would be vacuous"
     );
 
     let pass = Pass {

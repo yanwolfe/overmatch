@@ -571,8 +571,7 @@ mod tests {
     #[test]
     fn every_stowed_round_reads_through_its_mount_gun() {
         let guns = GunRegistry::shipped();
-        let kinds = crate::kind::shipped();
-        let sheets = crate::kind::shipped_ids().map(|id| kinds.named(id).unwrap().sheet());
+        let sheets = crate::kind::shipped_kinds().map(crate::kind::Kind::sheet);
         for (mount, weapon) in sheets.flat_map(|sheet| &sheet.weapons) {
             let rounds = weapon
                 .resolved_rounds()

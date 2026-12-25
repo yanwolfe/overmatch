@@ -2034,8 +2034,8 @@ mod tests {
     /// steer the hull's own shape.
     #[test]
     fn the_shipped_sheets_hold_the_relations_no_gate_judges() {
-        for id in crate::kind::shipped_ids() {
-            let kind = crate::kind::shipped().named(id).expect("a shipped folder");
+        for kind in crate::kind::shipped_kinds() {
+            let id = kind.id();
             let drive = kind.drivetrain().trans();
             let peak = drive.torque_at(drive.peak_torque_rpm);
             assert!(

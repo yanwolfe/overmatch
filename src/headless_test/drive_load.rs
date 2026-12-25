@@ -382,10 +382,7 @@ fn settled_on_grade(angle: f32) -> (BootedSim, Entity, Quat) {
         .single(app.world())
         .expect("one controlled tank");
     let rotation = Quat::from_rotation_x(angle);
-    let rest = kind_of(app.world(), tank)
-        .running_gear()
-        .geometry()
-        .hull_rest_y;
+    let rest = rest_height(app.world(), tank);
     let position = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
     place(&mut app, tank, position, rotation, 0.0, 1);
     for _ in 0..crate::sim_tick::seconds(2) {
@@ -960,10 +957,7 @@ fn empty_driver_station_coast_and_rollback() {
                 .single(app.world())
                 .unwrap();
             let rotation = Quat::from_rotation_x(angle);
-            let rest = kind_of(app.world(), tank)
-                .running_gear()
-                .geometry()
-                .hull_rest_y;
+            let rest = rest_height(app.world(), tank);
             let position = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
             let tp = kind_of(app.world(), tank).drivetrain().trans();
             let gear = if launch_gear {
@@ -1113,10 +1107,7 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
                 .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
                 .single(app.world())
                 .unwrap();
-            let rest = kind_of(app.world(), tank)
-                .running_gear()
-                .geometry()
-                .hull_rest_y;
+            let rest = rest_height(app.world(), tank);
             // Fixture: the plane rises toward -Z; travel climbs it from the positive end.
             let rotation = if degrees == 0.0 {
                 Quat::from_rotation_y(std::f32::consts::PI)

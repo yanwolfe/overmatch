@@ -81,15 +81,15 @@ impl Potency {
         }
     }
 
-    /// The bound tank's potency (the [`fixture`](crate::kind::fixture) kind's), the one every plan
-    /// of its records carries: for the tests that read the shipped bands.
+    /// The [`fixture`](crate::kind::fixture) kind's potency, for a test of any shipped bands.
     #[cfg(test)]
-    pub fn bound() -> Self {
-        static BOUND: std::sync::LazyLock<Potency> = std::sync::LazyLock::new(|| {
-            let asset = crate::damage_cam::shapes::TankAsset::of(crate::kind::fixture());
-            Potency::of_tank(&asset.shapes(&Default::default())).expect("the bound tank has crew")
+    pub fn of_fixture_kind() -> Self {
+        static POTENCY: std::sync::LazyLock<Potency> = std::sync::LazyLock::new(|| {
+            crate::damage_cam::shapes::crew_face(crate::kind::fixture())
+                .map(Potency::of_crew_face)
+                .expect("a shipped tank has crew")
         });
-        *BOUND
+        *POTENCY
     }
 
     /// The emission `e = s / Ω` (HP points per steradian) of a direction of strength `strength`
@@ -161,38 +161,40 @@ mod tests {
 
     /// The bands part at the crew pool and the least dose a full pool shows a lost point at, each
     /// over the struck tank's crew face as its sim geometry has it, never at the look's own
-    /// numbers: fixture 120 and 3.998 HP points per m² over 0.25 m²; the bound tank's over its crew
-    /// face (0.2033 m², MEASURED: 147.5 and 4.92, DERIVED); and a
-    /// tank with no crew station has no bands. The band promise relies on it; a threshold authored
-    /// in the look or over a face held in data, a floor dropped to zero, one read as half a point,
-    /// or bands for a tank with no crew station fails here.
+    /// numbers: fixture 120 and 3.998 HP points per m² over 0.25 m²; a shipped kind's over its own
+    /// crew face; and a tank with no crew station has no bands. The band promise relies on it; a
+    /// threshold authored in the look or over a face held in data, a floor dropped to zero, one
+    /// read as half a point, or bands for a tank with no crew station fails here.
     #[test]
     fn the_thresholds_read_the_crew_pool_over_the_tanks_crew_face() {
         let fixture = fixture();
         assert_eq!(fixture.mid, 120.0);
         assert!((fixture.floor - 3.998).abs() < 1e-6, "{}", fixture.floor);
-        let asset = crate::damage_cam::shapes::TankAsset::of(crate::kind::fixture());
-        let face = asset.crew_face().expect("the bound tank has crew");
-        let bound = Potency::bound();
+        let shapes = TankShapes::of(crate::kind::fixture(), &Default::default());
+        let face = shapes.crew_face().expect("a shipped tank has crew");
+        let shipped = Potency::of_tank(&shapes).expect("a shipped tank has crew");
         let classes = BoxClasses::shipped();
-        assert_eq!(bound.mid, classes.potency_thresholds(face).mid);
-        assert_eq!(bound.floor, classes.potency_thresholds(face).floor);
-        assert_eq!(bound.mid, classes.crew_hp() as f32 / face);
+        assert_eq!(shipped.mid, classes.potency_thresholds(face).mid);
+        assert_eq!(shipped.floor, classes.potency_thresholds(face).floor);
+        assert_eq!(shipped.mid, classes.crew_hp() as f32 / face);
         let share = crate::ballistics::least_shown_hp() as f32 / classes.crew_hp() as f32;
-        assert!((bound.floor / bound.mid - share).abs() < 1e-6 * share);
-        assert!(bound.floor > 0.0 && bound.floor < bound.mid);
-        assert_eq!(bound.lanes(), Vec4::new(bound.floor, bound.mid, 0.0, 0.0));
+        assert!((shipped.floor / shipped.mid - share).abs() < 1e-6 * share);
+        assert!(shipped.floor > 0.0 && shipped.floor < shipped.mid);
+        assert_eq!(
+            shipped.lanes(),
+            Vec4::new(shipped.floor, shipped.mid, 0.0, 0.0)
+        );
         assert_eq!(Potency::of_tank(&TankShapes::default()), None);
     }
 
     /// The game's damage model draws reduced from the floor to mid, knockout from mid up,
-    /// and no band below the floor, over the bound tank's thresholds and the fixture's. The
+    /// and no band below the floor, over a shipped kind's thresholds and the fixture's. The
     /// bands take the field's two teals, apart in luminance so they part in every colour vision
     /// type, and neither is on the state scale's red. A dropped
     /// floor, a band boundary off its threshold, or one colour for both bands fails here.
     #[test]
     fn bands_begin_at_the_floor_and_part_at_mid() {
-        for potency in [Potency::bound(), fixture()] {
+        for potency in [Potency::of_fixture_kind(), fixture()] {
             let (floor, mid) = (potency.floor, potency.mid);
             for (intensity, want) in [
                 (0.0, None),

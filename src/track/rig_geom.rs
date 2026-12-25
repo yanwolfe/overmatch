@@ -334,8 +334,8 @@ impl RigGeom {
         ),
         RigFault,
     > {
-        // The module's only file read; `rebuild` reuses its measurements. Mass supplies nominal
-        // ground pressure as well as readouts; geometry still comes only from the sim artifact.
+        // The module's only file read. Mass supplies nominal ground pressure as well as readouts;
+        // geometry still comes only from the sim artifact.
         let model = DerivedModel::build(blueprint.spec.mass, glb);
         let track = &blueprint.spec.track;
         let teeth = track.sprocket.teeth;
@@ -512,20 +512,6 @@ impl RigGeom {
             "admitted contact cylinders have a finite positive footprint in every direction"
         );
         (low, high)
-    }
-
-    /// FIXTURE DATA: this gear under other counts. The shoe's measurements and the station centres
-    /// cannot move with them; `teeth` sets the chord-exact sprocket pitch radius, and with it every
-    /// route.
-    #[cfg(test)]
-    pub(crate) fn rebuild(&self, teeth: u32, link_count: usize) -> Self {
-        let radius = derive::sprocket_pitch_radius(self.pitch, teeth);
-        let mut rig = self.clone();
-        rig.rest = rig.rest.map(|side| side.with_sprocket_radius(radius));
-        rig.hull_rest_y = hull_rest_y(&rig.rest, &rig.model);
-        rig.teeth = teeth;
-        rig.link_count = link_count;
-        rig
     }
 
     /// Pure assembly from measurements, construction and authored counts; no file or ECS.
@@ -1169,7 +1155,7 @@ mod tests {
             (0.6, stroke(0.01, 1.2), stroke(0.2, 1.2)),
             (0.2, stroke(0.01, 3.0), stroke(0.01, 1.2)),
         ] {
-            let rig = synthetic(20, 85, LEVEL, end_y, PLANES).rebuild(69, 110);
+            let rig = synthetic(69, 110, LEVEL, end_y, PLANES);
             rig.validate(&clear)
                 .expect("the shorter stroke keeps the wheels apart");
             let message = (rig.validate(&nested))
@@ -1334,7 +1320,7 @@ mod tests {
         let w = base.link_window(&p);
 
         let chain_limited =
-            |n: usize| base.rebuild(base.teeth, n).link_window(&p).limiter == DroopLimiter::Chain;
+            |n: usize| synthetic_rig(base.teeth, n).link_window(&p).limiter == DroopLimiter::Chain;
         let n = if chain_limited(w.n_droop) {
             w.n_droop
         } else {
@@ -1346,7 +1332,7 @@ mod tests {
             w.n_min,
             w.n_droop,
         );
-        let rig = base.rebuild(base.teeth, n);
+        let rig = synthetic_rig(base.teeth, n);
         assert_eq!(rig.link_window(&p).limiter, DroopLimiter::Chain);
 
         let dt = rig.droop_travel(&p);
@@ -1439,7 +1425,7 @@ mod tests {
         let spring_count =
             (base.taut_perimeter(Side::Right, Pose::Droop, &p) / base.pitch).ceil() as usize;
         for n in n_min.saturating_sub(1)..=spring_count + 1 {
-            let rig = base.rebuild(base.teeth, n);
+            let rig = synthetic_rig(base.teeth, n);
             let dt = rig.droop_travel(&p);
             if rig.link_window(&p).limiter == DroopLimiter::Spring {
                 spring_limited += 1;
@@ -1468,7 +1454,7 @@ mod tests {
 
         // Below the feasible window the loop cannot wrap even the rest pose, so the clamp bottoms at
         // exactly zero rather than going negative.
-        let short = base.rebuild(base.teeth, n_min - 1);
+        let short = synthetic_rig(base.teeth, n_min - 1);
         assert_eq!(short.link_window(&p).limiter, DroopLimiter::Impossible);
         assert_eq!(short.droop_travel(&p).effective, 0.0);
     }
@@ -1570,7 +1556,7 @@ mod tests {
         ));
         let most = valid.link_window(&SuspensionParams::default()).n_max;
         for links in valid.link_count..=most {
-            let rig = valid.rebuild(20, links);
+            let rig = synthetic_rig(20, links);
             let built = build_route(rig.rest.get(Side::Right), rig.belt_len()).total();
             assert!(
                 rig.belt_len() - built <= LOOP_CLOSURE_SHARE * rig.belt_len(),
@@ -1580,7 +1566,7 @@ mod tests {
             rig.validate(&SuspensionParams::default())
                 .expect("the return run takes up the slack of every count in the window");
         }
-        let long = valid.rebuild(20, most + 1);
+        let long = synthetic_rig(20, most + 1);
         let built = build_route(long.rest.get(Side::Right), long.belt_len()).total();
         assert!(
             long.belt_len() - built > LOOP_CLOSURE_SHARE * long.belt_len(),
@@ -1602,30 +1588,6 @@ mod tests {
             valid.validate(&stiff),
             Err(RigFault::InsufficientTravel { .. })
         ));
-    }
-
-    /// Sandbox `;` `'` / `n` `m` retuning patches the counts into an accepted rig without rereading
-    /// the model, and must give the rig those counts assemble: a sprocket circle, ride height or
-    /// loop left behind draws and drives a gear nobody declared. FIXTURE: unequal sides, retuned to
-    /// a sprocket that hangs below the road wheels, so the ride height follows the teeth too.
-    #[test]
-    fn a_rebuilt_rig_is_the_one_its_counts_assemble() {
-        let p = SuspensionParams::default();
-        let assembled = |teeth, links| synthetic(teeth, links, UNEQUAL, 0.6, PLANES);
-        let (before, fresh) = (assembled(20, 85), assembled(36, 93));
-        assert!(
-            fresh.hull_rest_y > before.hull_rest_y,
-            "fixture: the larger sprocket is the lowest wheel"
-        );
-        let rebuilt = before.rebuild(36, 93);
-        assert_eq!((rebuilt.teeth, rebuilt.link_count), (36, 93));
-        assert_eq!(rebuilt.hull_rest_y, fresh.hull_rest_y);
-        for side in Side::ALL {
-            let window =
-                |rig: &RigGeom| window_of(rig.rest.get(side), rig.pitch, rig.link_count, &p);
-            assert_eq!(rebuilt.rest.get(side), fresh.rest.get(side));
-            assert_eq!(window(&rebuilt), window(&fresh));
-        }
     }
 
     /// Synthetic demand coverage and radius/angle relations; shipped authored supply meets demand
@@ -1662,7 +1624,7 @@ mod tests {
 
         // Fewer teeth = smaller sprocket = a tighter wrap, and the demand follows the geometry
         // rather than a stored number.
-        let coarse = rig.rebuild(12, rig.link_count);
+        let coarse = synthetic_rig(12, rig.link_count);
         assert!(coarse.wrap_demands(Side::Right)[0].joint_angle > demands[0].joint_angle);
     }
 

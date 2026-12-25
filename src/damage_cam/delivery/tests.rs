@@ -1,7 +1,6 @@
 use super::*;
 use crate::CombatantLife;
 use crate::ballistics::spall_cone::ConeShape;
-use crate::damage_cam::shapes::TankAsset;
 use crate::rounds::RoundRegistry;
 
 /// Fixture identities: the shooter combatant 7, the struck combatant 9.
@@ -17,9 +16,9 @@ pub(crate) fn report(name: &str) -> PenetrationReport {
 /// The vocabulary of `report`'s vehicle, the shipped rounds and `cone`.
 pub(crate) fn vocabulary_with(report: &PenetrationReport, cone: &ConeShape) -> ShotVocabulary {
     let file = report.vehicle.as_deref().unwrap();
-    let asset = TankAsset::load(file).unwrap();
+    let kind = crate::kind::of_sheet(file);
     ShotVocabulary::new(
-        [(file, asset.geometry(), asset.spec())],
+        [(file, kind.body().geometry(), kind.sheet())],
         RoundRegistry::shipped(),
         cone,
         crate::ballistics::spall_cone::BurstFields::shipped(),

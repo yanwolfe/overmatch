@@ -1,5 +1,5 @@
-//! The game's damage-model crew-outcome sweep (ADR-0040), game state only: main-gun hits on the
-//! bound tank, counted per station as knocked out, reduced and untouched, and per hit as a tank
+//! The game's damage-model crew-outcome sweep (ADR-0040), game state only: main-gun hits on one
+//! shipped tank, counted per station as knocked out, reduced and untouched, and per hit as a tank
 //! knocked out by the one rule ([`crate::damage::knockout_from_counts`]); over the same random
 //! hits, the crew outcomes that change with the spall cone's direction count; and aimed shots
 //! fired in sequence at one tank until it is knocked out, as shots and pen verdicts to the

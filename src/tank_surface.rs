@@ -339,7 +339,7 @@ impl Livery {
     /// The livery of the tank folder `id`. Panics on a file that does not load, as
     /// [`VisualLibrary::shipped`] does.
     pub(crate) fn load(id: &str) -> Self {
-        let file = format!("{id}/{id}.livery.ron");
+        let file = crate::kind::folder_file(id, ".livery.ron");
         crate::provenance::shipped(&file, || Self::parse(&shipped_text(&file)))
             .unwrap_or_else(|err| panic!("tank surface: {err}"))
     }

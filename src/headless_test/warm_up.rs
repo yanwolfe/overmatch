@@ -392,7 +392,7 @@ fn paints(world: &World, nodes: &[Entity]) -> Vec<Vec4> {
 
 /// The view glb of the tank folder `id`, under the asset root.
 fn view_file(id: &str) -> String {
-    format!("{id}/{id}.glb")
+    crate::kind::folder_file(id, certificate::TrioMember::View.suffix())
 }
 
 /// Two shipped kinds that wear different paints.

@@ -27,6 +27,7 @@ use bevy::camera::visibility::VisibilityRange;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::kind::folder_file;
 use crate::view::ViewProfile;
 
 // ---------------------------------------------------------------------------------------------
@@ -105,12 +106,12 @@ impl TrioMember {
 
 /// `assets/<id>/<id>.lod.json`.
 pub(crate) fn certificate_path(root: &Path, id: &str) -> PathBuf {
-    root.join(id).join(format!("{id}.lod.json"))
+    root.join(folder_file(id, ".lod.json"))
 }
 
 /// `assets/<id>/<id><suffix>`.
 pub(crate) fn member_path(root: &Path, id: &str, member: TrioMember) -> PathBuf {
-    root.join(id).join(format!("{id}{}", member.suffix()))
+    root.join(folder_file(id, member.suffix()))
 }
 
 /// Read and parse `<id>.lod.json`, or abort naming it.

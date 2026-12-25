@@ -18,65 +18,22 @@ core. This is the one design taken from them, with what each lost and why.
 
 ## 1. The kind
 
-```rust
-// src/kind.rs
-#[derive(Component)] #[component(immutable)]
-pub(crate) struct Kind(Arc<KindData>);          // private field; not Clone
-impl Kind {
-    pub(crate) fn id(&self) -> &str;            // the folder name
-    pub(crate) fn file(&self) -> &str;          // the name a shot record gives the vehicle
-    pub(crate) fn place(&self) -> u8;           // the wire's number for it
-    pub(crate) fn sheet(&self) -> &TankSpec;
-    pub(crate) fn body(&self) -> &Body;         // geometry, spawn table, stance
-    pub(crate) fn drivetrain(&self) -> &Drivetrain;
-    pub(crate) fn running_gear(&self) -> &RunningGear;  // belt geometry and support law
-    pub(crate) fn spawn<B: Bundle>(&self, commands: &mut Commands, root: B) -> Entity;
-    pub(crate) fn share(&self) -> Kind;         // for another holder: a lineup, a root
-    #[cfg(any(feature = "dev_ui", test))]       // users: track_sandbox, tests
-    pub(crate) fn retuned(&self, edit: impl FnOnce(&mut TankSpec)) -> Result<Kind, Vec<Finding>>;
-}
-#[derive(Resource)]
-pub(crate) struct Kinds(Vec<Kind>);             // private field
-impl Kinds {
-    pub(crate) fn load(root: &Path) -> Result<Self, Vec<Finding>>;   // every folder, before any schedule
-    pub(crate) fn named(&self, id: &str) -> Result<&Kind, UnknownKind>;
-    pub(crate) fn of_sheet(&self, file: &str) -> Option<&Kind>;      // the vehicle a shot record names
-    pub(crate) fn shot_vocabulary(&self) -> ShotVocabulary;          // the words shot records are told in
-}
-// src/kind/look.rs, client only
-#[derive(Component)] #[component(immutable)]
-pub(crate) struct Look(Arc<KindLook>);          // scene, shoe, detail levels, livery
-#[derive(Component)]
-pub(crate) struct ViewGlb(Handle<Gltf>);        // the file a root shows; private field
-#[derive(Resource)]
-pub(crate) struct Looks(Vec<Asked>);
-impl Looks {
-    pub(crate) fn ask(&mut self, kind: &Kind, ..);           // the one asker, before the first frame
-    pub(crate) fn view(&self, kind: &Kind) -> ViewGlb;
-}
-// src/battle_mode.rs
-#[derive(Resource)]
-pub(crate) struct Lineup(Vec<Kind>);            // the kinds this app deals, in order
-impl Lineup {
-    pub(crate) fn named(field: &str, ids: impl IntoIterator<Item = &str>, kinds: &Kinds) -> Self;
-    pub(crate) fn deal(&self, nth: usize) -> &Kind;
-}
-```
+Three modules, whose items state their own contracts:
 
-- `build.rs` indexes the sheets as it already indexes rounds and guns (`build.rs:30`); the sim glb is
-  read from disk as today. One private function builds a kind in one order: certificate, sheet,
-  geometry, running gear, drivetrain on the measured radii, support law, spawn table, aim chain.
+- `src/kind.rs`: `Kind`, everything one folder says, read-only and shared by every tank of it, and
+  `Kinds`, every folder, read before any schedule runs. `build.rs` embeds the sheets as it does rounds
+  and guns; the sim glb is read from disk.
+- `src/kind/look.rs`, client only: `Look`, what a kind is drawn with, and `Looks`, which asks for it.
+- `src/battle_mode.rs`: `Lineup`, the kinds an app deals, in order.
+
 - `Kind` on the server holds everything the sim reads; `Look` needs loaded assets and never feeds it.
 - **What stops "ask the world".** The per-kind types are no resources, so `Res<..>` of one does not
   compile, and no constant or macro names a tank. `Kinds` offers no first, only or iterator of kinds: a
   kind comes from a tank, from a name in data, or from the lineup. `of_sheet` and `shot_vocabulary` both
   answer to a name in data, the one a shot's record holds, and hand out no "the" kind.
-- **What stops a tank of no kind.** `TrackGripElements` and `NetTank`, which only a tank holds, check
-  for the kind as they are added (`kind::admit_tank`) and panic without one. A hook, not a required
-  component: a constructor that panics leaves Bevy a half-written row.
-- **What stops a second asker for a view glb.** Bevy loads the whole file again for a label asked for
-  before the file has landed. So `Looks::ask` alone asks, a root carries `ViewGlb`, and it takes
-  its `Look` with the scene once the file has landed.
+- **What stops a tank of no kind.** What only a tank holds, `TrackGripElements` and `NetTank`, is
+  added through `kind::admit_tank`.
+- **What stops a second asker for a view glb.** `Looks` alone makes the `ViewGlb` a root shows.
 - **What stops a file read in a match.** A client asks for the views and sounds of its lineup's kinds
   before the first frame, and takes no tank of another kind.
 - The lineup (which kinds a Battle deals, in order) is a line in `assets/modes/battle.ron`. Each

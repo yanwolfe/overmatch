@@ -661,6 +661,11 @@ fn kind_of(world: &World, tank: Entity) -> &Kind {
     world.get::<Kind>(tank).expect("a tank carries its kind")
 }
 
+/// How high (m) `tank`'s root stands over level ground at rest.
+fn rest_height(world: &World, tank: Entity) -> f32 {
+    kind_of(world, tank).running_gear().geometry().hull_rest_y
+}
+
 fn fresh_tank_transmission(app: &BootedSim, tank: Entity) -> crate::track::sim::TankTransmission {
     let params = kind_of(app.world(), tank).drivetrain().trans();
     crate::track::sim::TankTransmission::from_spec(params)
@@ -1202,10 +1207,7 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
         track.field =
             Some(field.with_ground(Some(crate::ground_field::GroundField::uniform(ground))));
     }
-    let rest = kind_of(app.world(), tank)
-        .running_gear()
-        .geometry()
-        .hull_rest_y;
+    let rest = rest_height(app.world(), tank);
     let entry_gear = kind_of(app.world(), tank)
         .drivetrain()
         .trans()
@@ -1374,10 +1376,7 @@ fn contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistanc
             }
             let rotation = Quat::from_rotation_x(angle);
             let downhill = rotation * Vec3::Z;
-            let rest = kind_of(app.world(), tank)
-                .running_gear()
-                .geometry()
-                .hull_rest_y;
+            let rest = rest_height(app.world(), tank);
             let start = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
             drive_load::place(&mut app, tank, start, rotation, 0.0, 1);
             let (mut last, mut late_start, mut late_max_speed) = (0.0, 0.0, 0.0_f32);
@@ -1678,10 +1677,7 @@ fn a_drivetrain_advances_once_per_tick_whatever_wakes_its_island() {
         .query_filtered::<Entity, (With<Tank>, Without<Controlled>)>()
         .single(app.world())
         .expect("the scenario's second tank");
-    let rest_y = kind_of(app.world(), a)
-        .running_gear()
-        .geometry()
-        .hull_rest_y;
+    let rest_y = rest_height(app.world(), a);
     drive_load::place(
         &mut app,
         a,
@@ -1905,10 +1901,7 @@ fn contact_law_roll_kick_decays() {
 fn contact_law_forward_step_trace() {
     use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
     let (mut app, tank) = booted_offline_sim();
-    let rest_y = kind_of(app.world(), tank)
-        .running_gear()
-        .geometry()
-        .hull_rest_y;
+    let rest_y = rest_height(app.world(), tank);
     {
         let mut e = app.world_mut().entity_mut(tank);
         e.get_mut::<Position>().unwrap().0 = Vec3::new(0.0, rest_y, -63.0);
@@ -2594,10 +2587,7 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
     // normal, rather than dropping the rig from an unrelated world height.
     use crate::track::oracle::DepthOracle as _;
     let normal = rot * Vec3::Y;
-    let rest_height = kind_of(app.world(), tank)
-        .running_gear()
-        .geometry()
-        .hull_rest_y;
+    let rest_height = rest_height(app.world(), tank);
     // FIXTURE: query seed over the face. Its cast foot lands DERIVED 2.15 m up the face from
     // where the face leaves the slab (`world::spawn_test_course`), and the rest envelope's rear-
     // most loaded contact sits MEASURED 1.88 m behind the foot, so no station starts on the slab.

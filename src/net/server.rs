@@ -942,8 +942,7 @@ fn handle_new_clients(
 }
 
 /// Evaluate a grounded spawn for every queued client, for [`commit_player_spawns`], each in the
-/// kind the lineup deals its lane. View handles may still be loading; the simulation body comes
-/// from the kind.
+/// kind the lineup deals its lane.
 #[expect(
     clippy::too_many_arguments,
     reason = "first spawn reads the checked map, mode, live tanks, links and terrain"
@@ -2392,9 +2391,7 @@ mod tests {
     /// the point, their lane wide enough for the narrowest shipped kind and not for the widest.
     #[test]
     fn a_pick_without_a_tank_is_checked_for_the_widest_kind_dealt() {
-        let mut kinds: Vec<&Kind> = crate::kind::shipped_ids()
-            .map(|id| crate::kind::shipped().named(id).unwrap())
-            .collect();
+        let mut kinds: Vec<&Kind> = crate::kind::shipped_kinds().collect();
         let radius = |kind: &Kind| kind.body().contact_radius();
         kinds.sort_by(|a, b| radius(a).total_cmp(&radius(b)));
         let (narrow, wide) = (kinds[0], kinds[kinds.len() - 1]);

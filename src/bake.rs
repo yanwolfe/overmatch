@@ -2250,8 +2250,8 @@ mod tests {
                 .collect()
         };
 
-        for id in crate::kind::shipped_ids() {
-            let kind = crate::kind::shipped().named(id).expect("a shipped folder");
+        for kind in crate::kind::shipped_kinds() {
+            let id = kind.id();
             let walked = |member: TrioMember| {
                 let path = member_path(&root, id, member);
                 let asset = certify_sheet(&path, kind.sheet().clone(), &registry);

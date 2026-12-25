@@ -12,9 +12,9 @@
 //! the resource back only when the local actually differs. Every value it writes is
 //! `Copy + PartialEq` for exactly that pattern.
 //!
-//! A tuning is one of those locals. It leaves the panel as [`Retune`]: held while a slider or a text
-//! field is in hand, asked once it is let go, because the answer rebuilds a whole kind. A refused one
-//! leaves the rig's kind, and with it the widgets, where they were.
+//! A tuning is one of those locals. It leaves the panel as [`Retune`], held while a slider or a
+//! text field is in hand. A refused one leaves the rig's kind, and with it the widgets, where they
+//! were.
 //!
 //! The panel runs in `EguiPrimaryContextPass` (mandatory for bevy_egui's multi-pass
 //! primary context) and publishes egui's focus state into [`PanelWantsInput`] so `mod.rs` gates the

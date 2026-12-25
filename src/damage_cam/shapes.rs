@@ -22,7 +22,6 @@ use avian3d::parry::shape::TriMesh;
 
 use crate::bake::TankGeometry;
 use crate::kind::Kind;
-use crate::spec::TankSpec;
 use crate::substances::Matter;
 use crate::tank::{ServoRole, servo_pose};
 
@@ -76,49 +75,6 @@ impl ComponentShape {
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_computed_normals()
-    }
-}
-
-/// A tank as a record's views read it: its kind.
-pub struct TankAsset(Kind);
-
-impl TankAsset {
-    pub(crate) fn of(kind: &Kind) -> Self {
-        Self(kind.share())
-    }
-
-    /// The shipped kind whose sheet is `file`, as a recorded scenario names it.
-    #[cfg(test)]
-    pub(crate) fn load(file: &str) -> Result<Self, String> {
-        let kind = crate::kind::shipped().of_sheet(file);
-        kind.map(Self::of)
-            .ok_or_else(|| format!("no shipped tank's sheet is {file}"))
-    }
-
-    pub(crate) fn geometry(&self) -> &TankGeometry {
-        self.0.body().geometry()
-    }
-
-    /// The tank file.
-    pub(crate) fn spec(&self) -> &TankSpec {
-        self.0.sheet()
-    }
-
-    /// Its crew stations' mean face (m², [`crew_face`]), whatever any servo's angle.
-    pub fn crew_face(&self) -> Option<f32> {
-        crew_face(self.geometry(), self.spec())
-    }
-
-    /// The name a player reads for this vehicle.
-    pub fn display_name(&self) -> &str {
-        &self.spec().display_name
-    }
-
-    /// Every component's shape, each servo at its angle in `servo_deg` (degrees, by node name, a
-    /// record's [`crate::damage_cam::PenetrationReport::servo_deg`]); a servo it does not name is at
-    /// rest, which only a synthetic clip asks for (a simulated record names every declared servo).
-    pub fn shapes(&self, servo_deg: &BTreeMap<String, f32>) -> TankShapes {
-        TankShapes::from_geometry(self.geometry(), self.spec(), servo_deg)
     }
 }
 
@@ -210,23 +166,24 @@ impl std::fmt::Debug for HardBodies {
 }
 
 impl TankShapes {
-    pub(crate) fn from_geometry(
-        geometry: &TankGeometry,
-        spec: &TankSpec,
-        servo_deg: &BTreeMap<String, f32>,
-    ) -> Self {
+    /// Every component's shape of a tank of `kind`, each servo at its angle in `servo_deg`
+    /// (degrees, by node name, a record's [`crate::damage_cam::PenetrationReport::servo_deg`]); a
+    /// servo it does not name is at rest, which only a synthetic clip asks for (a simulated record
+    /// names every declared servo).
+    pub(crate) fn of(kind: &Kind, servo_deg: &BTreeMap<String, f32>) -> Self {
+        let spec = kind.sheet();
         let components = spec
             .volumes
             .iter()
             .filter(|(_, volume)| volume.component().is_some())
             .map(|(name, _)| name.as_str());
-        let posed = Self::posed(geometry, components, |name| {
+        let posed = Self::posed(kind.body().geometry(), components, |name| {
             let servo = spec.servos.get(name)?;
             let angle = servo_deg.get(name).copied().unwrap_or(0.0).to_radians();
             Some((servo.role(), angle))
         });
         Self {
-            crew_face: crew_face(geometry, spec),
+            crew_face: crew_face(kind),
             ..posed
         }
     }
@@ -336,20 +293,19 @@ impl TankShapes {
     }
 }
 
-/// The mean face (m²) of the crew stations of the tank `spec` names over `geometry`, the face the
-/// pen cam's potency bands for that tank are read from (`pen_cam::potency`): each crew station's
-/// box with every servo at rest, its mean face ([`ComponentShape::mean_face`]) in the record's
-/// frame, averaged over the stations. The game's damage model authors one shared crew box size
-/// within a tank, so the mean represents each station. `None` without a crew station whose box
-/// resolves to a positive face.
-fn crew_face(geometry: &TankGeometry, spec: &TankSpec) -> Option<f32> {
+/// The mean face (m²) of the crew stations of a tank of `kind`, the face the pen cam's potency
+/// bands for that tank are read from (`pen_cam::potency`): each crew station's box with every servo
+/// at rest, its mean face ([`ComponentShape::mean_face`]) in the record's frame, averaged over the
+/// stations. The game's damage model authors one shared crew box size within a tank, so the mean
+/// represents each station. `None` without a crew station whose box resolves to a positive face.
+pub(crate) fn crew_face(kind: &Kind) -> Option<f32> {
+    let geometry = kind.body().geometry();
     let poses = posed_nodes(geometry, |_| None);
     let hull_from_root = geometry
         .by_name
         .get(HULL_NODE)
         .map_or(Affine3A::IDENTITY, |&hull| poses[hull].inverse());
-    let faces: Vec<f32> = spec
-        .volumes
+    let faces: Vec<f32> = (kind.sheet().volumes)
         .iter()
         .filter(|(_, volume)| volume.component().is_some_and(|c| c.crew.is_some()))
         .filter_map(|(name, _)| {
@@ -470,9 +426,9 @@ mod tests {
     /// over the tank file's own entries.
     #[test]
     fn every_component_resolves_to_its_real_mesh() {
-        let asset = TankAsset::of(crate::kind::fixture());
-        let rest = asset.shapes(&BTreeMap::new());
-        for (name, volume) in &asset.spec().volumes {
+        let kind = crate::kind::fixture();
+        let rest = TankShapes::of(kind, &BTreeMap::new());
+        for (name, volume) in &kind.sheet().volumes {
             if volume.component().is_none() {
                 continue;
             }
@@ -487,14 +443,14 @@ mod tests {
     /// where it was; at least one servo carries a component.
     #[test]
     fn each_servo_turns_the_components_under_it_about_its_own_rest_frame() {
-        let asset = TankAsset::of(crate::kind::fixture());
-        let geometry = asset.geometry();
-        let rest = asset.shapes(&BTreeMap::new());
+        let kind = crate::kind::fixture();
+        let geometry = kind.body().geometry();
+        let rest = TankShapes::of(kind, &BTreeMap::new());
         let mut carried = 0;
-        for (servo_name, servo) in &asset.spec().servos {
+        for (servo_name, servo) in &kind.sheet().servos {
             let servo_index = geometry.by_name[servo_name];
-            let posed = asset.shapes(&BTreeMap::from([(servo_name.clone(), POSE_DEG)]));
-            for (name, volume) in &asset.spec().volumes {
+            let posed = TankShapes::of(kind, &BTreeMap::from([(servo_name.clone(), POSE_DEG)]));
+            for (name, volume) in &kind.sheet().volumes {
                 if volume.component().is_none() {
                     continue;
                 }

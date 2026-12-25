@@ -103,12 +103,7 @@ impl Lineup {
 
     /// Every shipped kind once, for a test that needs tanks that differ.
     pub(crate) fn of_every_shipped_kind() -> Self {
-        let kinds = crate::kind::shipped();
-        Self(
-            crate::kind::shipped_ids()
-                .map(|id| kinds.named(id).expect("a shipped folder").share())
-                .collect(),
-        )
+        Self(crate::kind::shipped_kinds().map(Kind::share).collect())
     }
 }
 
@@ -178,10 +173,9 @@ mod tests {
     use super::*;
 
     /// A Battle deals the kinds its mode names, each in its turn and from the first again after the
-    /// last. A name no folder answers to stops startup with the file, the field and the folders there
-    /// are, and so does a lineup of nothing: one that dropped or replaced a name would field other
-    /// tanks than its data says, and an empty one could deal none. Fixture lineup: every shipped
-    /// folder.
+    /// last. One it cannot deal is refused saying the file, the field and the folders there are:
+    /// one that dropped or replaced a name would field other tanks than its data says. Fixture
+    /// lineup: every shipped folder.
     #[test]
     fn a_lineup_deals_the_named_kinds_in_order_and_refuses_one_it_cannot_deal() {
         let kinds = crate::kind::shipped();

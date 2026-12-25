@@ -80,9 +80,7 @@ fn the_kind_outranks_every_other_rule() {
 fn a_client_holds_each_tank_as_its_own_kind() {
     let _udp = lock_real_udp_test();
     let (mut server, mut client) = crate::net::client::match_exit::in_match();
-    let kinds: Vec<&Kind> = crate::kind::shipped_ids()
-        .map(|id| crate::kind::shipped().named(id).unwrap())
-        .collect();
+    let kinds: Vec<&Kind> = crate::kind::shipped_kinds().collect();
     for (nth, kind) in kinds.iter().enumerate() {
         server
             .world_mut()

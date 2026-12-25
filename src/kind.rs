@@ -35,6 +35,7 @@ mod index {
     include!(concat!(env!("OUT_DIR"), "/tank_sheets.rs"));
 }
 
+pub(crate) use folders::file as folder_file;
 use index::TANK_SHEETS;
 pub(crate) use look::{Look, Looks};
 
@@ -172,7 +173,7 @@ impl Kind {
     /// Every part of a kind, each from the ones before it: the aim chain's gate, running gear
     /// measured off `model`, drivetrain on the measured radii, support law, body.
     fn build(id: &str, model: &Path, asset: CertifiedAsset) -> Result<Self, Vec<Finding>> {
-        let blueprint = TankBlueprint::new(format!("{id}/{id}{}", folders::SHEET), asset);
+        let blueprint = TankBlueprint::new(folder_file(id, folders::SHEET), asset);
         let refused = |check: &'static Check, fault: String, repair: &str| {
             let sheet = Subject::spec(Path::new(&blueprint.file));
             vec![Finding::new(check, sheet, fault, repair)]
@@ -395,6 +396,12 @@ pub(crate) fn fixture() -> &'static Kind {
             .share()
     });
     &FIXTURE
+}
+
+/// The shipped kind whose sheet is `file`, as a recorded scenario names its tank.
+#[cfg(test)]
+pub(crate) fn of_sheet(file: &str) -> &'static Kind {
+    (shipped().of_sheet(file)).unwrap_or_else(|| panic!("no shipped tank's sheet is {file}"))
 }
 
 /// A shipped kind built with `need`, for a test of a law that only some constructions have.

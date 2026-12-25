@@ -947,6 +947,7 @@ fn shipped_recipe(name: &str) -> Recipe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::track::rig_geom::fixture_sheet;
 
     /// Operator typos must refuse the run, rather than produce a different workload or reading;
     /// the in-place limit is a labelled `Unit`, never a bare number or another job.
@@ -1006,16 +1007,12 @@ mod tests {
             .collect()
     }
 
-    fn fixture_spec() -> TankSpec {
-        crate::kind::fixture().sheet().clone()
-    }
-
     /// Operators get an unusable route refusal before a join can reach the spawn path.
     #[test]
     fn route_admission_refuses_missing_nonconstruction_and_unreachable_instances() {
         let manifest = crate::map::tests::construction_fixture_manifest();
         let mut recipe = shipped_recipe("governed");
-        let spec = fixture_spec();
+        let spec = fixture_sheet();
         for instance in ["missing", "house_0001"] {
             // Fixture: absent and graybox targets.
             recipe.instance = instance.into();
@@ -1053,7 +1050,7 @@ mod tests {
     #[test]
     fn the_run_up_is_free_distance_to_the_met_face_on_the_offset_line() {
         let manifest = crate::map::tests::construction_fixture_manifest();
-        let spec = fixture_spec();
+        let spec = fixture_sheet();
         let mut recipe = shipped_recipe("governed");
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
         // Fixture: a gap, a heading and an offset inside the fixture box's half-width.
@@ -1349,7 +1346,7 @@ mod tests {
     /// speed, at the same governed speed.
     #[test]
     fn the_ideal_acceleration_follows_the_vehicles_mass() {
-        let mut spec = fixture_spec();
+        let mut spec = fixture_sheet();
         let (speed, acceleration) = top_gear(&spec);
         spec.mass *= 2.0; // Fixture: otherwise identical heavier vehicle.
         assert_eq!(top_gear(&spec), (speed, acceleration / 2.0));

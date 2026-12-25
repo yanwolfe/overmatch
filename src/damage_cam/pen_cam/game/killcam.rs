@@ -71,7 +71,7 @@ use crate::damage::TankKnockedOut;
 use crate::damage_cam::delivery::{
     ExplanationKey, ImpactPresence, ShotExplanations, StoredExplanation,
 };
-use crate::damage_cam::shapes::TankAsset;
+use crate::damage_cam::shapes::TankShapes;
 use crate::damage_cam::wire::TankLife;
 use crate::kind::Kind;
 use crate::overlay::{Overlay, OverlaySet, Overlays};
@@ -619,16 +619,13 @@ pub(super) fn drive(
     if let (Some((run_zero, impact)), Some(record)) = (start, victim.record.as_ref()) {
         let report = &record.stored.report;
         // The lesson's record, for the stage the slot keeps.
-        let plan = report
-            .vehicle
-            .as_deref()
-            .map(|vehicle| TankAsset::of(rig.kind(vehicle)))
-            .map(|tank_asset| {
-                let mut plan = Plan::new(report, &tank_asset.shapes(&report.servo_deg));
-                let key = ExplanationKey::of(&record.stored.explanation);
-                rig.pictures.share(key, &mut plan);
-                Arc::new(plan)
-            });
+        let plan = report.vehicle.as_deref().map(|vehicle| {
+            let shapes = TankShapes::of(rig.kind(vehicle), &report.servo_deg);
+            let mut plan = Plan::new(report, &shapes);
+            let key = ExplanationKey::of(&record.stored.explanation);
+            rig.pictures.share(key, &mut plan);
+            Arc::new(plan)
+        });
         let beats = Beats {
             impact,
             shooter: false,

@@ -261,10 +261,7 @@ fn flat_world() -> (BootedSim, Entity) {
         .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
         .single(app.world())
         .expect("one controlled tank");
-    let rest = kind_of(app.world(), tank)
-        .running_gear()
-        .geometry()
-        .hull_rest_y;
+    let rest = rest_height(app.world(), tank);
     let facing = Quat::from_rotation_y(std::f32::consts::PI);
     super::drive_load::place(&mut app, tank, Vec3::Y * rest, facing, 0.0, 1);
     for _ in 0..ticks(2) {

@@ -196,7 +196,7 @@ folder organization alone is not a reason.
 
 `src/tank.rs` is the tank facade. Its private children own model vocabulary, complete construction,
 servo mechanics, integrity guards, the local duel scenario, and presentation attachment. Normal
-authority and analytical callers receive a complete root through `spawn_complete_tank`; only
+authority and analytical callers receive a complete root through `kind::Kind::spawn`; only
 `net::rig` uses the explicitly transitional `attach_replicated_tank_body` seam. The private
 assembler is not a caller interface. Fixed-step servo ordering and integrity observers remain
 owned by the facade.
@@ -247,7 +247,7 @@ evidence documents and link them briefly when the implementation still depends o
 | **OPEN — Battle identity** | `ShotId` is unique within the current connection-scoped Battle, but has no Battle epoch. A connection therefore may not carry reusable combatant/tick identities across multiple Battles. | Before one connection can survive Garage and enter another Battle, add an authority-issued Battle epoch to shot identity and pin cross-Battle damage-receipt deduplication. |
 | **OPEN — aggregate network budget** | Automatic shot visuals have a bounded application admission rate, but Lightyear's whole-link bandwidth limiter is disabled and no representative replication/input/control baseline exists. Channel separation is not a scheduler reservation. | Measure the full per-client traffic mix under representative movement, combat, loss, and 30-player fan-out; then choose and enforce a quota with consequence/replication priorities, reliable-age instrumentation, and real-UDP overload tests. |
 | **REPAID — guarded** | The executables previously reached through `overmatch::net::{client,server}` and `net` declared its client, server, protocol, diagnostic, and harness children public. | Executables now call crate-root `run_client`/`run_server`; networking children are private or crate-private; `src/net/tests/net_boundary.rs` rejects `overmatch::net` reach-through and compile-checks the root interface. |
-| **REPAID — guarded** | Tank model, construction, servo, integrity, scenario, and view responsibilities previously shared one file and exposed the low-level skeleton spawner to every caller. | `src/tank.rs` now owns composition and explicit exports; private children own the separate invariants; authority/offline routes use `spawn_complete_tank`; the replicated-root exception is named and isolated. **MEASURED:** the three repository gates listed below pass against the isolated staged tree. |
+| **REPAID — guarded** | Tank model, construction, servo, integrity, scenario, and view responsibilities previously shared one file and exposed the low-level skeleton spawner to every caller. | `src/tank.rs` now owns composition and explicit exports; private children own the separate invariants; authority/offline routes use `kind::Kind::spawn`; the replicated-root exception is named and isolated. **MEASURED:** the three repository gates listed below pass against the isolated staged tree. |
 | **REPAID — guarded** | Shot presentation previously used globally capped history bursts whose capacity could discard a synchronized multi-combatant volley before networking and whose outcome delivery did not distinguish sparse cannon trajectories from automatic visual traffic. | `net::shot_transport` owns per-combatant fair admission, bounded serialization, reliable single-shot trajectories, owner-private reliable damage receipts, and counters; unit and real-UDP loss/volley tests pin the boundary. |
 | **OPEN — locality** | Ballistics, protocol, client networking, and server networking still mix independent reasons to change in large files. | Each moves behind a facade with private children, while lifecycle and loss contract tests remain green. |
 | **REPAID — guarded** | Cross-feature force and damage ordering previously depended on feature-local edges, prose, and scheduler accident. | `state::SimPhase` owns drive → fire → recoil → projectile march; ballistics explicitly precedes damage consequences. `full_simulation_replay_is_bit_exact_through_the_flat_and_slope_scripts` rejects unresolved schedule conflicts and compares both tanks across fresh full-sim worlds. |
@@ -264,7 +264,6 @@ move with a netcode, physics, ballistics, or game-rule change.
 - Establish this root map and link it from the README.
 - Narrow the crate and networking interfaces without changing runtime behaviour.
 - Resolve the late replicated-rig spawn violation as a dedicated correctness change.
-- Introduce a validated `kind::Kind` seam and prove complete synchronous spawn from it.
 - Deepen combat/ballistics, then protocol, client networking, tank, server networking, and mobility.
 - Move client presentation, telemetry, tools, and runtime composition behind their target facades as
   real seams emerge.

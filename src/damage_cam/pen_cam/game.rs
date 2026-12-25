@@ -22,7 +22,7 @@
 //!   than any the slot has admitted since it last held nothing, or than any admitted one still
 //!   waiting on its impact, is dropped; of several presented together only the newest opens.
 //! * **What it draws.** The struck tank's stage view, of the tank file the record names, under
-//!   the record's plan over the tank asset the record names ([`TankAsset`]); a component the
+//!   the record's plan over that tank's shapes ([`TankShapes`]); a component the
 //!   shooter's projection does not list is the base layout, untinted.
 //! * **Teardown.** The slot's entities exist from an arrival until the slot closes with nothing
 //!   queued, a new life of that combatant (a tank's knockout or absence ends one; a free
@@ -57,7 +57,7 @@ use super::view::{self, StageView};
 use super::{Corner, CornerRig, Exhibit, Exhibits, Knobs, Showing, Surface};
 use crate::damage::TankKnockedOut;
 use crate::damage_cam::delivery::{ExplanationKey, ImpactPresence, ShotExplanations};
-use crate::damage_cam::shapes::TankAsset;
+use crate::damage_cam::shapes::TankShapes;
 use crate::damage_cam::wire::{Audience, ShotExplanation, TankLife};
 use crate::kind::{Kind, Kinds, Looks};
 use crate::settings::{PenCamCorner, Settings};
@@ -456,8 +456,8 @@ fn drive(
         if floor.is_some_and(|floor| recency < floor) {
             continue;
         }
-        let tank = TankAsset::of(rig.kind(&vehicle));
-        let mut plan = Plan::new(&entry.report, &tank.shapes(&entry.report.servo_deg));
+        let shapes = TankShapes::of(rig.kind(&vehicle), &entry.report.servo_deg);
+        let mut plan = Plan::new(&entry.report, &shapes);
         rig.pictures.share(recency.key, &mut plan);
         let exhibit = Exhibit {
             servo_deg: entry.report.servo_deg.clone(),
