@@ -47,9 +47,9 @@ pub(crate) enum FlowFacts {
     /// The offline root: `playing` is `AppState` past `Loading`.
     Offline { playing: bool },
     /// The net client: whether the warm-up is still running, whether a link entity exists, whether
-    /// it has connected this session, whether `AppState` is past `Loading`, and whether this link's match has presented the
-    /// client's own tank once. A tank that later leaves (results, a respawn) keeps the match on
-    /// screen.
+    /// it has connected this session, whether `AppState` is past `Loading`, and whether this link's
+    /// match has presented the client's own tank once. A tank that later leaves (results, a
+    /// respawn) keeps the match on screen.
     Net {
         warming: bool,
         link: bool,

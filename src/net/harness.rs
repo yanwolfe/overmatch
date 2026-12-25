@@ -2545,18 +2545,38 @@ mod tests {
         );
     }
 
-    /// A slow first launch builds its pipelines before it asks for a slot; runners rely on the
-    /// launch bound not reading that as a stalled connection.
+    /// A slow first launch builds its pipelines before it asks for a slot. Runners, which count no
+    /// time of their own, rely on the launch bound not reading that as a stalled connection, and on
+    /// it ending a client that gets no slot once it asks.
     #[test]
     fn the_launch_bound_opens_when_the_warm_up_ends() {
-        let tick = crate::sim_tick::SIM_STEP.timestep;
-        let mut sim = SimulateInput::new(&Script::parse("(duration_s: 100.0)").unwrap());
+        use crate::warm_up::WarmUp;
+        use bevy::prelude::*;
+
+        let mut app = App::new();
+        app.insert_resource(SimulateInput::new(
+            &Script::parse("(duration_s: 100.0)").unwrap(),
+        ))
+        .insert_resource(WarmUp::default())
+        .init_resource::<Time<Fixed>>()
+        .init_resource::<lightyear::prelude::LocalTimeline>()
+        .init_resource::<crate::net::client::ClosedConnection>();
+        crate::net::client::install_script_watchdog(&mut app);
+        let exit_at = |app: &mut App, since_launch: Duration| {
+            let launch = std::time::Instant::now() - since_launch;
+            app.insert_resource(Time::<Real>::new(launch));
+            app.update();
+            app.should_exit()
+        };
+
         let warm = WATCHDOG_SLACK * 2; // Fixture: a warm-up longer than the bound.
-        sim.hold_for_warm_up(warm);
-        assert_eq!(sim.timeout(warm + WATCHDOG_SLACK, tick), None);
+        assert_eq!(exit_at(&mut app, warm), None);
+        app.insert_resource(WarmUp::finished());
+        // Half the bound on each side of it, for a machine that runs this test slowly.
+        assert_eq!(exit_at(&mut app, warm + WATCHDOG_SLACK / 2), None);
         assert_eq!(
-            sim.timeout(warm + WATCHDOG_SLACK + tick, tick),
-            Some(ScriptTimeout::Release)
+            exit_at(&mut app, warm + WATCHDOG_SLACK * 3 / 2),
+            Some(AppExit::error())
         );
     }
 

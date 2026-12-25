@@ -75,6 +75,55 @@ pub(in crate::net) fn refusal_kinds() -> Vec<ServerGone> {
     ]
 }
 
+/// A client that connects while its pipelines still build falls silent in a match, and loses the seat
+/// it took; one shown the Join menu then can ask for that seat. Players rely on neither happening:
+/// until the warm-up is over the loading screen stays up and no Connect is sent, and then one is.
+#[test]
+fn the_client_neither_connects_nor_offers_a_match_until_its_warm_up_is_over() {
+    use crate::flow::Flow;
+
+    for (has_link, first_screen) in [(true, Flow::Joining), (false, Flow::Lobby)] {
+        let mut app = direct_app();
+        app.init_asset::<crate::spec::TankSpec>()
+            .insert_resource(WarmUp::default());
+        // Fixture data: any sheet that has loaded, so that only the warm-up is left to wait for.
+        let spec = app
+            .world()
+            .resource::<AssetServer>()
+            .add(crate::track::rig_geom::tiger_spec());
+        app.world_mut().resource_mut::<PendingTankAssets>().spec = spec;
+        if !has_link {
+            let link = app
+                .world_mut()
+                .query_filtered::<Entity, With<NetcodeClient>>()
+                .single(app.world())
+                .unwrap();
+            app.world_mut().despawn(link);
+        }
+        // Fixture frames: the sheet loads and a screen could have changed.
+        for _ in 0..8 {
+            app.update();
+        }
+        let world = app.world();
+        assert!(
+            world
+                .resource::<PendingTankAssets>()
+                .loaded(world.resource::<AssetServer>())
+        );
+        assert_eq!(world.resource::<Connects>().0, 0, "link: {has_link}");
+        assert_eq!(*world.resource::<State<Flow>>().get(), Flow::Boot);
+
+        app.insert_resource(WarmUp::finished());
+        // One frame to connect and derive the screen, one to enter it.
+        for _ in 0..2 {
+            app.update();
+        }
+        let world = app.world();
+        assert_eq!(world.resource::<Connects>().0, usize::from(has_link));
+        assert_eq!(*world.resource::<State<Flow>>().get(), first_screen);
+    }
+}
+
 /// Direct players rely on every stream refusal surviving the retry reset and message expiry,
 /// closing before a due reconnect, and reaching the direct connection screen.
 #[test]

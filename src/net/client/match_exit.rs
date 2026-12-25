@@ -21,8 +21,9 @@
 //!   frame spans twice the policy give-up while the server comes back. The client must
 //!   try again on resume and stay in the match: the give-up counts failed attempts, not a stall.
 //!
-//! The asset gate on the first connect is stood in for: the test marks the attempt initiated and
-//! triggers `Connect` itself, as `drive_connection` does once the tank assets load.
+//! What the first connect waits for is stood in for: the test marks the attempt initiated and
+//! triggers `Connect` itself, as `drive_connection` does once the tank assets have loaded and the
+//! warm-up is over (`refusals` holds that it waits).
 
 use bevy::time::TimeUpdateStrategy;
 use lightyear::connection::client_of::ClientOf;
