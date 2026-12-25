@@ -358,7 +358,11 @@ pub(super) fn harness_record(
     raw: Res<RawDriveInput>,
     shaped: Res<ShapedDrive>,
     dynamics: Res<SideDynamics>,
-    trans_telemetry: Res<TransTelemetry>,
+    (trans_telemetry, trans_state, transmission): (
+        Res<TransTelemetry>,
+        Res<TransState>,
+        Res<RigTransmission>,
+    ),
     pose: Res<PassPose>,
     pieces: Query<(&LinearVelocity, &AngularVelocity), With<crate::debris::DebrisPiece>>,
     mut exit: MessageWriter<AppExit>,
@@ -488,10 +492,10 @@ pub(super) fn harness_record(
     if let Some(t) = &trans_telemetry.0 {
         writeln!(
             log.writer,
-            "{{\"t\":\"tr\",\"k\":{k},\"gear\":{},\"rev\":{},\"step\":{},\"shift\":{},\"rpm\":{:.1},\"pavail\":{:.0},\"q\":[{:.1},{:.1}]}}",
+            "{{\"t\":\"tr\",\"k\":{k},\"gear\":{},\"rev\":{},\"turn\":{},\"shift\":{},\"rpm\":{:.1},\"pavail\":{:.0},\"q\":[{:.1},{:.1}]}}",
             t.gear,
             u8::from(t.reverse),
-            t.steer_step,
+            serde_json::json!(transmission.0.turn(&trans_state.0)),
             u8::from(t.shifting),
             t.rpm,
             t.power_available,

@@ -21,7 +21,7 @@ use crate::guns::{GunError, GunRegistry, Mechanism};
 use crate::provenance::Sourced;
 use crate::sim_tick::TickSpan;
 use crate::tank::{ServoSpec, Tank};
-use crate::track::transmission::{TransmissionAuthoring, TransmissionParams};
+use crate::track::transmission::{DriveMount, SteeringSpec, TransmissionParams, refused};
 
 /// One declared armour node, keyed by model node name in [`TankSpec::volumes`]: main armour, external
 /// armour, or a component with its facets.
@@ -921,7 +921,15 @@ impl TrackSpec {
             idler: self.idler.radius,
         };
         self.inertia_terms(roadwheels, nominal)?;
-        self.powertrain.transmission.params(1.0, 1.0, 1.0, mass_kg)
+        TransmissionParams::admit(
+            &self.powertrain.transmission,
+            DriveMount {
+                sprocket_radius_m: 1.0,
+                half_tread_m: 1.0,
+                belt_inertia: 1.0,
+                mass_kg,
+            },
+        )
     }
 
     /// Build the joint drive from construction, the measured wrap radii and the measured
@@ -935,12 +943,17 @@ impl TrackSpec {
         half_tread: f32,
         mass_kg: f32,
     ) -> Result<(TransmissionParams, ReflectedBeltInertia), BevyError> {
-        let inertia = self.reflected_inertia(roadwheels, wrap)?;
-        let params =
-            self.powertrain
-                .transmission
-                .params(wrap.sprocket, half_tread, inertia, mass_kg)?;
-        Ok((params, ReflectedBeltInertia(inertia)))
+        let belt_inertia = self.reflected_inertia(roadwheels, wrap)?;
+        let params = TransmissionParams::admit(
+            &self.powertrain.transmission,
+            DriveMount {
+                sprocket_radius_m: wrap.sprocket,
+                half_tread_m: half_tread,
+                belt_inertia,
+                mass_kg,
+            },
+        )?;
+        Ok((params, ReflectedBeltInertia(belt_inertia)))
     }
 }
 
@@ -969,7 +982,7 @@ pub struct PowertrainSpec {
     pub transmission: TransmissionSpec,
 }
 
-/// The declared drivetrain block: engine, gears and a list of drive/stop couplings. Authoring rule (tiger-transmission-data.md): per-gear
+/// The declared drivetrain block. Authoring rule (tiger-transmission-data.md): per-gear
 /// SPEEDS are the anchors; total reductions derive at build time against the spec's own
 /// sprocket radius, so the ladder survives the open 19-vs-20-tooth sprocket discrepancy.
 #[derive(Deserialize, Clone)]
@@ -977,96 +990,57 @@ pub struct PowertrainSpec {
 pub struct TransmissionSpec {
     pub engine: EngineSpec,
     pub gearbox: GearboxSpec,
-    pub steering: SteeringSpec,
-    pub couplings: Vec<crate::track::transmission::Coupling>,
-    /// Rated climbing slope (degrees).
-    pub(crate) rated_slope_deg: crate::provenance::Labelled<f32>,
-    /// Stand-in for the missing gearbox-brake torque and reduction; required by Stop(Mean).
-    pub(crate) mean_hold: Option<crate::provenance::Provenance>,
-    /// Static/sliding brake ratio for latched stops.
-    pub(crate) brake_static_factor: crate::provenance::Labelled<f32>,
+    pub(crate) steering: SteeringSpec,
+    pub(crate) brakes: BrakesSpec,
 }
 
-impl TransmissionSpec {
-    /// Owner decision: sliding side brakes balance the rated grade, independently of ground grip.
-    /// AMCP 706-355 sections 3-2.1 and 8-28: size service brakes to the rated grade.
-    pub(crate) fn brake_capacity_n(&self, mass_kg: f32) -> Result<f32, BevyError> {
-        if !mass_kg.is_finite()
-            || mass_kg <= 0.0
-            || !self.rated_slope_deg.value.is_finite()
-            || !(0.0..90.0).contains(&self.rated_slope_deg.value)
-            || self.rated_slope_deg.value == 0.0
-        {
-            return Err("transmission.rated_slope_deg / mass: author a finite positive mass and a slope strictly between 0 and 90 degrees".into());
-        }
-        // Two belts share weight equally; this is the force balance, not a capacity multiplier.
-        Ok(mass_kg * crate::track::derive::G * self.rated_slope_deg.value.to_radians().sin() / 2.0)
-    }
+/// The side brakes: one a belt, worked by the pedal, the park lever and any steering that brakes.
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BrakesSpec {
+    pub(crate) rating: BrakeRating,
+    /// Static/sliding ratio of a brake holding at rest.
+    pub(crate) static_factor: Sourced<f32>,
+}
 
-    /// StandIn: the mean brake carries the service brakes' rated grade as a total mean force.
-    /// A sourced gearbox-brake torque and reduction would replace this rule.
-    pub(crate) fn mean_hold_capacity_n(&self, mass_kg: f32) -> Result<Option<f32>, BevyError> {
-        use crate::track::transmission::{Coupling, Output};
-        match (self.couplings.contains(&Coupling::Stop(Output::Mean)), &self.mean_hold) {
-            (false, None) => Ok(None), // This construction has no mean brake.
-            (true, Some(crate::provenance::Provenance::StandIn(note))) if !note.trim().is_empty() => {
-                Ok(Some(2.0 * self.brake_capacity_n(mass_kg)?))
+/// What sizes a side brake's sliding capacity.
+#[derive(Deserialize, Clone)]
+pub(crate) enum BrakeRating {
+    /// Both brakes sliding balance the tank's weight on this grade (degrees), independently of
+    /// ground grip. AMCP 706-355 sections 3-2.1 and 8-28: size service brakes to the rated grade.
+    RatedSlope(Sourced<f32>),
+    /// One brake's force on its belt (N): for brakes that steer, as the T-34-85's do (#468).
+    Capacity(Sourced<f32>),
+}
+
+impl BrakesSpec {
+    /// One brake's sliding force on its belt (N).
+    pub(crate) fn capacity_n(&self, mass_kg: f32) -> Result<f32, BevyError> {
+        let (force, fix) = match &self.rating {
+            BrakeRating::RatedSlope(Sourced(degrees)) => {
+                if !(*degrees > 0.0 && *degrees < 90.0) {
+                    return Err(refused(
+                        "brakes.rating",
+                        "author RatedSlope strictly between 0 and 90 degrees",
+                    ));
+                }
+                (
+                    // Two belts share weight equally; this is the force balance, not a capacity
+                    // multiplier.
+                    mass_kg * crate::track::derive::G * degrees.to_radians().sin() / 2.0,
+                    "author a mass (kg) whose weight on the RatedSlope is finite and positive",
+                )
             }
-            (false, Some(_)) => Err("transmission.mean_hold: remove the orphaned StandIn or construct Stop(Mean) with a steering tie".into()),
-            (true, _) => Err("transmission.mean_hold: author StandIn with the missing gearbox-brake torque and reduction for Stop(Mean); the rated-grade rule supplies its capacity".into()),
+            BrakeRating::Capacity(Sourced(force)) => (
+                *force,
+                "author Capacity as one side brake's finite positive belt force (N)",
+            ),
+        };
+        if force.is_finite() && force > 0.0 {
+            Ok(force)
+        } else {
+            Err(refused("brakes.rating", fix))
         }
-    }
-
-    /// Adapt this RON shape into the shared authoring admission seam.
-    pub(crate) fn params(
-        &self,
-        sprocket_radius_m: f32,
-        half_tread_m: f32,
-        belt_inertia: f32,
-        mass_kg: f32,
-    ) -> Result<TransmissionParams, BevyError> {
-        let Self {
-            engine,
-            gearbox,
-            steering,
-            couplings,
-            rated_slope_deg: _,
-            mean_hold: _,
-            brake_static_factor,
-        } = self;
-        let brake_capacity_n = self.brake_capacity_n(mass_kg)?;
-        TransmissionParams::from_authoring(&TransmissionAuthoring {
-            idle_rpm: engine.idle_rpm,
-            governed_rpm: engine.governed_rpm,
-            crank_limit_rpm: engine.crank_limit_rpm.0,
-            rated_rpm: engine.rated_rpm,
-            torque_nm: &engine.torque_curve,
-            forward_speeds_kmh: &gearbox.forward_speeds_kmh,
-            reverse_speeds_kmh: &gearbox.reverse_speeds_kmh,
-
-            launch_gears: gearbox.launch_gears.0,
-            max_step: gearbox.max_step.0,
-            steer_radii_m: &steering.radii,
-            reverse_steer_radii_m: &steering.reverse_radii,
-            steer_capacity_n: match (couplings.contains(&crate::track::transmission::Coupling::Steering), steering.capacity) {
-                (true, Some(capacity)) => capacity,
-                (true, None) => return Err("transmission.steering.capacity: Steering requires its member rating; author capacity".into()),
-                (false, _) => 0.0, // No member: no capacity exists to apply.
-            },
-            couplings,
-            steering_radius_rounding_share: steering.radius_rounding_share.0,
-            brake_capacity_n,
-            mean_hold_capacity_n: self.mean_hold_capacity_n(mass_kg)?,
-            brake_static_factor: brake_static_factor.value,
-            drag_fraction: engine.drag_fraction,
-            engine_inertia_kgm2: engine.inertia_kgm2,
-            clutch_capacity_nm: engine.clutch_capacity_nm,
-            belt_inertia,
-            shift_secs: gearbox.shift_secs.0,
-
-            sprocket_radius_m,
-            half_tread_m,
-        })
     }
 }
 
@@ -1074,36 +1048,29 @@ impl TransmissionSpec {
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct EngineSpec {
-    pub idle_rpm: f32,
-    /// Fuel-governor rpm — the fleet operating condition (Tiger: 2500 from Nov 1943).
-    pub governed_rpm: f32,
+    pub(crate) idle_rpm: Sourced<f32>,
+    /// Fuel-governor rpm: the fleet operating condition.
+    pub(crate) governed_rpm: Sourced<f32>,
     /// Do-not-exceed crank speed, at or beyond completed fuel cut. The torque curve brackets
     /// governed speed but may end before or after this limit; its tail remains end-clamped.
     pub(crate) crank_limit_rpm: Sourced<f32>,
-    /// Cylinder count (Tiger: the HL230 P45 is a V-12). Engine data like the rpm band beside it;
-    /// the audio law reads it as the four-stroke firing rate `rpm × cylinders / 2 / 60`.
-    pub cylinders: u32,
+    /// The audio law reads the count as the four-stroke firing rate `rpm × cylinders / 2 / 60`.
+    pub(crate) cylinders: Sourced<u32>,
     /// The recording this engine runs on, and the measured rate that anchors it. Absent = a silent
     /// engine — the vehicle simply carries no loop.
     #[serde(default)]
     pub sound: Option<EngineSoundSpec>,
-    /// The rpm the per-gear speed anchors are quoted at (Tiger: 3000).
-    pub rated_rpm: f32,
-    /// `(rpm, N·m)` authoring points, ascending rpm.
-    pub torque_curve: Vec<(f32, f32)>,
-    /// Zero-throttle engine drag (compression braking): the MID-BAND anchor of the sim's
-    /// rising motoring-torque curve, as a fraction of peak torque — the motoring torque
-    /// equals this fraction of peak at `(idle + governed)/2` rpm and grows linearly with
-    /// crank speed (`track::transmission::engine_drag` — pumping/friction losses rise with
-    /// speed). Engine data, required: each sheet states its value and its provenance.
-    pub drag_fraction: f32,
-    /// Crank + flywheel + main-clutch rotational inertia J (kg·m²) — the engine
-    /// crank state integrates against this. A declared transmission must declare its crank
-    /// (no default): the coupling law divides by it every tick.
-    pub inertia_kgm2: f32,
-    /// Main clutch torque capacity (N·m) — the largest torque the engaged coupling
-    /// transmits before slipping (≈ 1.3 × peak engine torque by the usual sizing rule).
-    pub clutch_capacity_nm: f32,
+    /// The rpm the per-gear speeds are quoted at.
+    pub(crate) rated_rpm: Sourced<f32>,
+    /// `(rpm, N·m)` authoring points, ascending rpm; one label says where each comes from.
+    pub(crate) torque_curve: Sourced<Vec<(f32, f32)>>,
+    /// Zero-throttle motoring torque mid-band, a share of peak torque
+    /// (`track::transmission::engine_drag`).
+    pub(crate) drag_fraction: Sourced<f32>,
+    /// Crank, flywheel and main-clutch rotational inertia (kg·m²).
+    pub(crate) inertia_kgm2: Sourced<f32>,
+    /// The largest torque the engaged main clutch passes before it slips (N·m).
+    pub(crate) clutch_capacity_nm: Sourced<f32>,
 }
 
 /// One engine's loop recording: the clip, and the cylinder-pop rate MEASURED off it. Both are facts
@@ -1123,31 +1090,14 @@ pub struct EngineSoundSpec {
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct GearboxSpec {
-    pub forward_speeds_kmh: Vec<f32>,
-    pub reverse_speeds_kmh: Vec<f32>,
+    pub(crate) forward_speeds_kmh: Sourced<Vec<f32>>,
+    pub(crate) reverse_speeds_kmh: Sourced<Vec<f32>>,
     /// The highest gear a start from rest may engage.
     pub(crate) launch_gears: Sourced<u8>,
     /// The most gears one selector event moves, up or down.
     pub(crate) max_step: Sourced<u8>,
     /// How long a shift uncouples the drive (s); required, as a preselector and a crash box differ.
     pub(crate) shift_secs: Sourced<f32>,
-}
-
-/// Construction radii. A Steering member derives its crank ratios from the first pair and checks
-/// both ladders within the rounding bound. Side-clutch radii impose no geared constraint.
-#[derive(Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct SteeringSpec {
-    /// Per forward gear `(R_tight, R_wide)` turn radii (m).
-    pub radii: Vec<(f32, f32)>,
-    /// Per reverse gear `(R_tight, R_wide)` turn radii (m).
-    pub reverse_radii: Vec<(f32, f32)>,
-    /// Steering-member force capacity PER OUTPUT (N): the member drives the two outputs
-    /// differentially, so the belt-difference axis `F_s` carries up to 2× this (each side
-    /// sees `F_s/2`, bounded by this datum — the gearing/grip-scale per-track cap).
-    pub capacity: Option<f32>,
-    /// Relative rounding bound on the radius check, never a steering law coefficient.
-    pub(crate) radius_rounding_share: Sourced<f32>,
 }
 
 /// The ride model: three numbers, everything else derives. Spring rate `k = m·(2πf)²`,
@@ -2006,7 +1956,7 @@ impl TankSpec {
         // playback law (`sfx`) — a 0-cylinder engine pops at 0 Hz and a 0 Hz recording makes the
         // anchor infinite.
         let engine = &t.powertrain.transmission.engine;
-        if engine.cylinders < 1 {
+        if engine.cylinders.0 < 1 {
             return Err("engine.cylinders must be >= 1 (got 0)".into());
         }
         if let Some(sound) = engine.sound.as_ref()
@@ -2204,34 +2154,7 @@ mod tests {
 
         // The sheet supplies construction; the Driver selects within the admitted ladders.
         let transmission = &spec.track.powertrain.transmission;
-        let (engine, steering) = (&transmission.engine, &transmission.steering);
-        // The rpm band, in the order the three anchors mean: the engine idles below its
-        // governor, and the governor cannot sit above the rpm the gear speeds are quoted at.
-        assert!(
-            engine.idle_rpm < engine.governed_rpm,
-            "idle_rpm ({}) must sit below governed_rpm ({})",
-            engine.idle_rpm,
-            engine.governed_rpm
-        );
-        assert!(
-            engine.governed_rpm <= engine.rated_rpm,
-            "governed_rpm ({}) cannot exceed the rated_rpm ({}) the ladder is anchored at",
-            engine.governed_rpm,
-            engine.rated_rpm
-        );
-        // The curve is end-clamped, so authoring that stops short of the governor makes the
-        // whole governed band one extrapolated flat — the operating point must be bracketed
-        // by real data.
-        let (first_rpm, _) = engine.torque_curve[0];
-        let (last_rpm, _) = *engine
-            .torque_curve
-            .last()
-            .expect("the torque curve is non-empty");
-        assert!(
-            first_rpm < engine.governed_rpm && engine.governed_rpm <= last_rpm,
-            "the torque curve ({first_rpm}..{last_rpm} rpm) must bracket governed_rpm ({})",
-            engine.governed_rpm
-        );
+        let engine = &transmission.engine;
         let params = spec
             .track
             .nominal_transmission_params(&spec.roadwheels, spec.mass)
@@ -2242,9 +2165,9 @@ mod tests {
             "engine.torque_curve must deliver positive torque under its governor"
         );
         assert!(
-            engine.clutch_capacity_nm >= peak_torque,
+            engine.clutch_capacity_nm.0 >= peak_torque,
             "clutch_capacity_nm ({}) must carry the delivered peak torque ({peak_torque})",
-            engine.clutch_capacity_nm
+            engine.clutch_capacity_nm.0
         );
         // The recording is a file reference, and the loader resolves it verbatim.
         if let Some(sound) = engine.sound.as_ref() {
@@ -2252,14 +2175,6 @@ mod tests {
                 sound.clip.ends_with(".ogg"),
                 "engine.sound.clip must name an .ogg (got `{}`)",
                 sound.clip
-            );
-        }
-        // Each detent pair is named for its geometry: the tight radius is the tighter one. A
-        // pair the other way round is the swap this naming exists to prevent.
-        for (gear, &(tight, wide)) in steering.radii.iter().enumerate() {
-            assert!(
-                tight <= wide,
-                "steering.radii[{gear}]: tight ({tight} m) is wider than wide ({wide} m)"
             );
         }
 
@@ -2365,37 +2280,36 @@ TankSpec(
         idler: (spin_inertia_kgm2: ((left: 4.0, right: 4.0), Fixture("fixture idlers")), radius: (left: 0.4, right: 0.4), nodes: (left: "Idler_L", right: "Idler_R")),
         powertrain: (
             transmission: (
-                couplings: [Clutch(Mean), Steering, Stop(Left), Stop(Right)],
                 engine: (
-                    idle_rpm: 600.0,
-                    governed_rpm: 2000.0,
+                    idle_rpm: (600.0, Fixture("fixture idle")),
+                    governed_rpm: (2000.0, Fixture("fixture governor")),
                     crank_limit_rpm: (2400.0, Fixture("fixture crank limit")),
-                    rated_rpm: 2400.0,
-                    cylinders: 6,
+                    rated_rpm: (2400.0, Fixture("fixture gear-speed anchor")),
+                    cylinders: (6, Fixture("fixture cylinders")),
                     sound: (clip: "sfx/engine/fixture_loop.ogg", clip_pop_hz: 40.0),
-                    torque_curve: [(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)],
-                    drag_fraction: 0.25,
-                    inertia_kgm2: 4.0,
-                    clutch_capacity_nm: 1600.0,
+                    torque_curve: ([(700.0, 1000.0), (2000.0, 1200.0), (2400.0, 1100.0)], Fixture("fixture curve")),
+                    drag_fraction: (0.25, Fixture("fixture motoring drag")),
+                    inertia_kgm2: (4.0, Fixture("fixture crank")),
+                    clutch_capacity_nm: (1600.0, Fixture("fixture main clutch")),
                 ),
                 gearbox: (
-                    forward_speeds_kmh: [5.0, 8.0, 12.0, 18.0],
-                    reverse_speeds_kmh: [5.0, 8.0],
-
+                    forward_speeds_kmh: ([5.0, 8.0, 12.0, 18.0], Fixture("fixture gear speeds")),
+                    reverse_speeds_kmh: ([5.0, 8.0], Fixture("fixture gear speeds")),
                     launch_gears: (4, Fixture("fixture launch limit")),
                     max_step: (3, Fixture("fixture shift reach")),
                     shift_secs: (0.3, Fixture("fixture shift interruption")),
-
                 ),
-                steering: (
-                    radii: [(4.0, 12.0), (6.4, 19.2), (9.6, 28.8), (14.4, 43.2)],
-                    reverse_radii: [(4.0, 12.0), (6.4, 19.2)],
-                    capacity: Some(100_000.0),
+                steering: Geared(
+                    radii: ([(4.0, 12.0), (6.4, 19.2), (9.6, 28.8), (14.4, 43.2)], Fixture("fixture radii")),
+                    reverse_radii: ([(4.0, 12.0), (6.4, 19.2)], Fixture("fixture radii")),
+                    capacity: (100_000.0, Fixture("fixture steering gear")),
                     radius_rounding_share: (0.01, Fixture("relative radius-table rounding bound: one percent")),
+                    neutral_hold: None,
                 ),
-                mean_hold: None,
-                rated_slope_deg: (30.0, Fixture("rated climbing slope")),
-                brake_static_factor: (1.5, Fixture("missing static to dynamic brake ratio; settled by measured breakaway and sliding torque")),
+                brakes: (
+                    rating: RatedSlope((30.0, Fixture("rated climbing slope"))),
+                    static_factor: (1.5, Fixture("fixture breakaway over sliding torque")),
+                ),
             ),
         ),
         suspension: (
@@ -3357,81 +3271,14 @@ TankSpec(
         assert!(spec.validate().is_ok());
     }
 
-    /// The authored mean-brake stand-in selects the total rated-grade rule. Players rely on
-    /// the same grade support through the side-park to mean-hold handover, at any mass or slope.
-    /// Fixture: scale the inline construction's mass and slope independently.
-    #[test]
-    fn mean_brake_stand_in_carries_total_rated_grade() {
-        use crate::provenance::Provenance;
-        let spec = fixture();
-        for mass_share in [0.5, 2.0] {
-            for slope_share in [0.5, 1.0] {
-                let mass = spec.mass * mass_share;
-                let mut tr = spec.track.powertrain.transmission.clone();
-                tr.rated_slope_deg.value *= slope_share;
-                tr.mean_hold = Some(Provenance::StandIn(
-                    "gearbox-brake torque and reduction missing".into(),
-                ));
-                tr.couplings
-                    .push(crate::track::transmission::Coupling::Stop(
-                        crate::track::transmission::Output::Mean,
-                    ));
-                let params = tr
-                    .params(1.0, 1.0, 1.0, mass)
-                    .expect("the fixture construction is admitted");
-                let expected =
-                    mass * crate::track::derive::G * tr.rated_slope_deg.value.to_radians().sin();
-                assert_eq!(params.mean_hold_capacity_n, Some(expected));
-                assert_eq!(
-                    params.mean_hold_capacity_n,
-                    Some(2.0 * params.brake_capacity_n)
-                );
-                for label in [
-                    None,
-                    Some(Provenance::Unknown("torque and reduction missing".into())),
-                    Some(Provenance::StandIn(String::new())),
-                ] {
-                    tr.mean_hold = label;
-                    let error = tr
-                        .params(1.0, 1.0, 1.0, mass)
-                        .expect_err("Stop(Mean) requires a named StandIn fix")
-                        .to_string();
-                    assert!(
-                        error.contains("transmission.mean_hold") && error.contains("StandIn"),
-                        "{error}"
-                    );
-                }
-                tr.couplings.retain(|coupling| {
-                    *coupling
-                        != crate::track::transmission::Coupling::Stop(
-                            crate::track::transmission::Output::Mean,
-                        )
-                });
-                tr.mean_hold = Some(Provenance::StandIn("missing torque and reduction".into()));
-                let error = tr
-                    .params(1.0, 1.0, 1.0, mass)
-                    .expect_err("an orphaned mean-brake label is refused")
-                    .to_string();
-                assert!(
-                    error.contains("transmission.mean_hold")
-                        && error.contains("remove")
-                        && error.contains("StandIn"),
-                    "{error}"
-                );
-            }
-        }
-    }
-
-    /// Transmission-block runtime invariants: non-finite capacities NaN out the
-    /// brake engagement scaling, hunting shift bands and unordered ladders break the shift
-    /// logic's assumptions, and the u8 gear index must be able to address every gear. Each
-    /// rejection is named.
+    /// A number the drivetrain or the audio law cannot run on is refused before play, naming the
+    /// field an author must change: a blame on another field sends them to a number that is right.
     #[test]
     fn validate_rejects_broken_transmission_blocks() {
-        let cases: [(&str, fn(&mut TransmissionSpec)); 15] = [
+        let cases: [(&str, fn(&mut TransmissionSpec)); 21] = [
             // Engine audio data: both are DIVISORS in the playback law — a 0-cylinder engine pops
             // at 0 Hz (silence played at speed 0) and a 0 Hz recording makes the anchor infinite.
-            ("cylinders", |tr| tr.engine.cylinders = 0),
+            ("cylinders", |tr| tr.engine.cylinders = Sourced(0)),
             ("clip_pop_hz", |tr| {
                 tr.engine
                     .sound
@@ -3447,39 +3294,61 @@ TankSpec(
                     .clip_pop_hz = f32::NAN;
             }),
             // Coupling requires positive crank inertia and finite clutch capacity.
-            ("inertia_kgm2", |tr| tr.engine.inertia_kgm2 = 0.0),
+            ("inertia_kgm2", |tr| tr.engine.inertia_kgm2 = Sourced(0.0)),
             ("clutch_capacity_nm", |tr| {
-                tr.engine.clutch_capacity_nm = f32::NAN;
+                tr.engine.clutch_capacity_nm = Sourced(f32::NAN);
             }),
             // The game's driving model requires idle above its authored stall-guard band;
             // the drag regularisation independently reaches rest.
-            ("engine.idle_rpm floor", |tr| {
-                tr.engine.idle_rpm = f32::from_bits(1)
+            ("engine.idle_rpm", |tr| {
+                tr.engine.idle_rpm = Sourced(f32::from_bits(1))
             }),
-            ("steering capacity", |tr| {
-                tr.steering.capacity = Some(f32::INFINITY)
+            // The governor stands between idle and the rated speed, inside the torque curve.
+            ("engine.governed_rpm", |tr| {
+                tr.engine.governed_rpm = tr.engine.idle_rpm;
             }),
-            ("rated_slope_deg", |tr| {
-                tr.rated_slope_deg.value = f32::INFINITY
+            ("engine.governed_rpm", |tr| {
+                tr.engine.governed_rpm = Sourced(tr.engine.rated_rpm.0.next_up());
             }),
-            ("brake_static_factor", |tr| {
-                tr.brake_static_factor.value = f32::NAN
+            ("engine.torque_curve", |tr| {
+                let governed = tr.engine.governed_rpm.0;
+                tr.engine.torque_curve.0.retain(|&(rpm, _)| rpm >= governed);
             }),
-            ("brake_static_factor", |tr| {
-                tr.brake_static_factor.value = 0.99
+            ("engine.torque_curve", |tr| {
+                let governed = tr.engine.governed_rpm.0;
+                tr.engine.torque_curve.0 =
+                    vec![(0.5 * governed, 1000.0), (governed.next_down(), 1000.0)];
             }),
-            ("launch_gears", |tr| tr.gearbox.launch_gears = Sourced(0)),
-            ("max_step", |tr| tr.gearbox.max_step = Sourced(0)),
-            ("ladder shape", |tr| {
-                tr.gearbox.forward_speeds_kmh.swap(2, 3);
+            ("brakes.rating: author RatedSlope", |tr| {
+                tr.brakes.rating = BrakeRating::RatedSlope(Sourced(f32::INFINITY));
             }),
-            // 300 ascending reverse gears: passes ordering and hysteresis, but cannot be
-            // addressed by the runtime's u8 gear index.
-            ("ladder shape", |tr| {
-                tr.gearbox.reverse_speeds_kmh = (1..=300).map(|i| i as f32).collect();
-                tr.steering.reverse_radii = vec![(4.0, 12.0); 300]; // Fixture rows isolate index admission.
+            ("brakes.rating: author Capacity", |tr| {
+                tr.brakes.rating = BrakeRating::Capacity(Sourced(0.0));
             }),
-            ("drag_fraction", |tr| tr.engine.drag_fraction = 1.5),
+            ("brakes.rating: author Capacity", |tr| {
+                tr.brakes.rating = BrakeRating::Capacity(Sourced(f32::INFINITY));
+            }),
+            ("brakes.static_factor", |tr| {
+                tr.brakes.static_factor = Sourced(f32::NAN);
+            }),
+            ("brakes.static_factor", |tr| {
+                tr.brakes.static_factor = Sourced(0.99);
+            }),
+            ("gearbox.launch_gears", |tr| {
+                tr.gearbox.launch_gears = Sourced(0)
+            }),
+            ("gearbox.max_step", |tr| tr.gearbox.max_step = Sourced(0)),
+            ("gearbox.forward_speeds_kmh", |tr| {
+                tr.gearbox.forward_speeds_kmh.0.swap(2, 3);
+            }),
+            // More ascending gears than the runtime's u8 gear index addresses.
+            ("gearbox.reverse_speeds_kmh", |tr| {
+                tr.gearbox.reverse_speeds_kmh.0 = (1..=300).map(|i| i as f32).collect();
+            }),
+            ("gearbox.reverse_speeds_kmh", |tr| {
+                tr.gearbox.reverse_speeds_kmh.0.clear()
+            }),
+            ("drag_fraction", |tr| tr.engine.drag_fraction = Sourced(1.5)),
         ];
         for (needle, mutate) in cases {
             let mut spec = fixture();
@@ -3491,43 +3360,112 @@ TankSpec(
         // required data, so no law runs on an absent one.
         let missing = FIXTURE_RON
             .lines()
-            .filter(|line| !line.contains("brake_static_factor:"))
+            .filter(|line| !line.contains("static_factor:"))
             .collect::<Vec<_>>()
             .join("\n");
         assert_ne!(
             missing, FIXTURE_RON,
-            "the fixture authors brake_static_factor"
+            "the fixture authors brakes.static_factor"
         );
         let err = ron::de::from_str::<TankSpec>(&missing)
             .err()
             .expect("a block missing a table must not parse")
             .to_string();
         assert!(
-            err.contains("brake_static_factor"),
-            "missing brake_static_factor should be named: {err}"
+            err.contains("static_factor"),
+            "missing brakes.static_factor should be named: {err}"
         );
     }
 
-    /// Construction admission requires a member rating only when that member exists. A side
-    /// clutch construction must not invent a steering capacity merely to satisfy the sheet gate.
+    /// Side brakes rated by a slope hold the tank on it between them, sliding: a player on a grade
+    /// relies on it at any mass. A tangent for the sine, a slope read in radians, or one side
+    /// carrying the whole weight fails. Fixture: slopes whose sine is known, at masses about the
+    /// fixture's own.
     #[test]
-    fn steering_member_capacity_is_required_only_for_its_construction() {
-        let mut spec = fixture();
-        let tr = fixture_transmission(&mut spec);
-        tr.steering.capacity = None;
-        assert!(
-            tr.params(0.3, 1.0, 8000.0, 18_000.0)
-                .unwrap_err()
-                .to_string()
-                .contains("steering.capacity")
-        );
-        tr.couplings = vec![
-            crate::track::transmission::Coupling::Clutch(crate::track::transmission::Output::Left),
-            crate::track::transmission::Coupling::Clutch(crate::track::transmission::Output::Right),
-            crate::track::transmission::Coupling::Stop(crate::track::transmission::Output::Left),
-            crate::track::transmission::Coupling::Stop(crate::track::transmission::Output::Right),
-        ];
-        assert!(tr.params(0.3, 1.0, 8000.0, 18_000.0).is_ok()); // Fixture geometry and belt inertia.
+    fn brakes_rated_by_a_slope_balance_the_weight_along_it() {
+        let own = fixture().mass;
+        let brakes = |degrees: f32| BrakesSpec {
+            rating: BrakeRating::RatedSlope(Sourced(degrees)),
+            static_factor: Sourced(1.0),
+        };
+        for mass in [0.5 * own, own, 2.0 * own] {
+            for (degrees, sine) in [
+                (30.0, 0.5),
+                (45.0, std::f32::consts::FRAC_1_SQRT_2),
+                (60.0, 0.75_f32.sqrt()),
+            ] {
+                let along = mass * crate::track::derive::G * sine;
+                let both = 2.0 * brakes(degrees).capacity_n(mass).expect("a workable rating");
+                // Resolution: f32 sine and products.
+                assert!(
+                    (both - along).abs() <= 8.0 * f32::EPSILON * along,
+                    "{mass} kg on {degrees} degrees: {both} N against {along} N"
+                );
+            }
+        }
+        // The slope is fine: the mass it is worth nothing usable on is the number to change.
+        for mass in [0.0, f32::NAN, f32::MAX] {
+            let error = brakes(30.0)
+                .capacity_n(mass)
+                .expect_err("no finite positive force")
+                .to_string();
+            assert!(
+                error.contains("brakes.rating: author a mass"),
+                "{mass}: {error}"
+            );
+        }
+    }
+
+    /// A steering mechanism states its own numbers alone, and whoever authors a sheet reads the
+    /// refusal: it names the file, the field and what the mechanism takes. A block that ignored a
+    /// field of the other mechanism, or filled a missing one, would drive on numbers nobody meant.
+    #[test]
+    fn a_steering_block_takes_only_its_own_mechanisms_fields() {
+        let sheet = FIXTURE_RON.replace("Fixture(", "Unknown(");
+        let (head, rest) = sheet
+            .split_once("steering: ")
+            .expect("the fixture authors its steering");
+        let (geared, tail) = rest
+            .split_once("brakes: ")
+            .expect("the fixture authors its brakes after its steering");
+        let load = |steering: &str| {
+            crate::provenance::from_shipped_str::<TankSpec>(
+                "fixture.tank.ron",
+                &format!("{head}steering: {steering}brakes: {tail}"),
+            )
+        };
+        let levers = r#"ClutchBrake(
+            clutch_capacity: (60_000.0, Unknown("fixture")),
+            clutch_free_at: (0.5, Unknown("fixture")),
+        ),
+        "#;
+        for own in [geared, levers] {
+            load(own).unwrap_or_else(|error| panic!("each mechanism takes its own block: {error}"));
+        }
+        let foreign_to_levers = levers.replacen("clutch_free_at", "radii: (), clutch_free_at", 1);
+        let foreign_to_gears = geared.replacen("capacity", "clutch_free_at: (), capacity", 1);
+        let without_capacity: String = geared
+            .split_inclusive('\n')
+            .filter(|line| !line.contains("capacity: "))
+            .collect();
+        for (steering, [field, mechanism, expected]) in [
+            (
+                foreign_to_levers,
+                ["`radii`", "`ClutchBrake`", "`clutch_free_at`"],
+            ),
+            (
+                foreign_to_gears,
+                ["`clutch_free_at`", "`Geared`", "`radii`"],
+            ),
+            (without_capacity, ["`capacity`", "`Geared`", "missing"]),
+        ] {
+            let error = load(&steering)
+                .err()
+                .expect("the block is not the mechanism's");
+            for told in ["fixture.tank.ron", field, mechanism, expected] {
+                assert!(error.contains(told), "the refusal names {told}: {error}");
+            }
+        }
     }
 
     /// The asset door relies on its own declared drivetrain remaining valid. Read that
@@ -3681,7 +3619,11 @@ TankSpec(
     #[test]
     fn a_sheet_omitting_a_required_field_does_not_parse() {
         for (field, authored, kept) in [
-            ("drag_fraction", "drag_fraction: 0.25,", ""),
+            (
+                "drag_fraction",
+                "drag_fraction: (0.25, Fixture(\"fixture motoring drag\")),",
+                "",
+            ),
             (
                 "shift_secs",
                 "shift_secs: (0.3, Fixture(\"fixture shift interruption\")),",
@@ -3697,6 +3639,7 @@ TankSpec(
                 "max_step: (3, Fixture(\"fixture shift reach\")),",
                 "",
             ),
+            ("neutral_hold", "neutral_hold: None,", ""),
             ("shadow_proxies", "shadow_proxies: [],", ""),
             (
                 "capabilities",

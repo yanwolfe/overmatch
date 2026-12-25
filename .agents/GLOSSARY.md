@@ -257,10 +257,10 @@ Counter-rotating the belts at near-zero mean speed so their equal-and-opposite t
 _Avoid_: pivot turn, neutral turn
 
 **Declared transmission**:
-The vehicle-authored engine envelope, gear ladders, steering radii, capacities, brakes, and shift behavior. Speeds and radii are source data; reductions, curvatures, and other coupled quantities derive in one validated constructor.
+The vehicle-authored engine envelope, gear ladders, steering mechanism, brakes, and shift behavior. Speeds and radii are source data; reductions, crank ratios, and other coupled quantities derive in one validated constructor.
 
-**Transmission law**:
-The one drivetrain law behind the joint two-output seam: *fixed radii*, geared regenerative steering constrained to the declared radius detents (the L600 family). A vehicle with another drivetrain family adds it as spec data plus a law; the design doc's architecture menu names the candidates.
+**Steering mechanism**:
+How a tank steers, a type whose variants list their own numbers: *steering gears*, which hold the belts' difference at the declared radius detents (the L600 family), or *a clutch and a brake a side*, worked by one lever each. It orders the shared drivetrain hardware (the **steering order**), which obeys without knowing which mechanism wrote it. The design doc's architecture menu names further candidates.
 
 **Signed shaft**:
 Mean belt motion expressed relative to the engaged forward or reverse ladder. Normal motion in the selected direction is positive; a belt back-driven against that direction is negative. Its reference is the engaged ladder; the crank has its own firing-direction reference.
@@ -269,10 +269,10 @@ Mean belt motion expressed relative to the engaged forward or reverse ladder. No
 The engine-side angular speed, positive in its firing direction and negative when back-driven. Its rotation determines engine rpm; belt speed does not stand in for it while the clutch slips.
 
 **Driver gear law**:
-The Driver's choice of a permitted gear from its spare force after a shift, against the perceived ground, slope and steering load at requested pedal. It never cuts to a gear that only brakes less (on overrun it holds its gear unless a higher one pulls where it lands), permits a lower gear on a deficit or engaged lug, and preselects the highest capable launch gear at rest.
+The Driver's choice of a permitted gear from its spare force after a shift, against the perceived ground, slope and steering load at requested pedal. It never cuts to a gear that only brakes less (on overrun it holds its gear unless a higher one pulls where it lands), buys a higher gear for its pull only after a whole window driven straight, permits a lower gear on a deficit or engaged lug, and preselects the highest capable launch gear at rest.
 
 **Steering detent**:
-A fixed-radii steering state selected by one lever threshold per detent: straight, wide radius, or tight radius. While a turn detent is engaged, the transmission constrains belt-speed difference to the declared curvature and defers predictor-blind upshifts.
+A steering gear's state, selected by one threshold of pedal travel each: straight, wide radius, or tight radius. While a turn detent is engaged, the transmission constrains the belts' speed difference to its crank ratio. Its radius belongs to the engaged gear.
 
 **Hill-hold**:
 The park lever's support against rollback during launch, carrying only the shortfall the engaged gear cannot supply.

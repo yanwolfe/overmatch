@@ -23,8 +23,8 @@ use avian3d::dynamics::rigid_body::forces::ForcesItem;
 use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
 use avian3d::dynamics::solver::solver_body::SolverBodyIndex;
 use avian3d::prelude::{
-    ComputedMass, LinearVelocity, PhysicsSchedule, PhysicsStepSystems, RigidBody, Rotation,
-    Sleeping, SolverSystems, SubstepSchedule, Substeps, WriteRigidBodyForces,
+    AngularVelocity, ComputedMass, LinearVelocity, PhysicsSchedule, PhysicsStepSystems, RigidBody,
+    Rotation, Sleeping, SolverSystems, SubstepSchedule, Substeps, WriteRigidBodyForces,
 };
 use bevy::ecs::query::QueryData;
 use bevy::math::Vec2;
@@ -99,7 +99,7 @@ pub struct DriveSignal {
     pub steer: f32,
 }
 
-/// The joint transmission's path-dependent state (gear/window/detent/direction/crank plus the
+/// The joint transmission's path-dependent state (gear/window/steering/direction/crank plus the
 /// clutch regime, park lever, brake pedal and reversal pause). Server-authoritative, advanced only
 /// where the body is dynamic through [`collect_surface_speeds`], and
 /// replicated as one atomic snapshot to the tank's OWNER only; every other listener reads the
@@ -438,64 +438,8 @@ impl TrackGear {
         out.f32("transmission.sprocket_radius", tp.sprocket_radius);
         out.u32("transmission.launch_gears", u32::from(tp.launch_gears));
         out.u32("transmission.max_step", u32::from(tp.max_step));
-        for (index, (tight, wide)) in tp.steer_kappa.iter().copied().enumerate() {
-            out.f32(&format!("transmission.steer_kappa[{index}].tight"), tight);
-            out.f32(&format!("transmission.steer_kappa[{index}].wide"), wide);
-        }
-        for (index, (tight, wide)) in tp.steer_radii_m.iter().copied().enumerate() {
-            out.f32(&format!("transmission.steer_radii[{index}].tight"), tight);
-            out.f32(&format!("transmission.steer_radii[{index}].wide"), wide);
-        }
-        for (index, (tight, wide)) in tp.reverse_steer_kappa.iter().copied().enumerate() {
-            out.f32(
-                &format!("transmission.reverse_steer_kappa[{index}].tight"),
-                tight,
-            );
-            out.f32(
-                &format!("transmission.reverse_steer_kappa[{index}].wide"),
-                wide,
-            );
-        }
-        for (index, (tight, wide)) in tp.reverse_steer_radii_m.iter().copied().enumerate() {
-            out.f32(
-                &format!("transmission.reverse_steer_radii[{index}].tight"),
-                tight,
-            );
-            out.f32(
-                &format!("transmission.reverse_steer_radii[{index}].wide"),
-                wide,
-            );
-        }
-        out.f32("transmission.steer_capacity_n", tp.steer_capacity_n);
-        out.f32(
-            "transmission.tight_speed_at_governor",
-            tp.steering_speed_at_governor(),
-        );
-        out.f32(
-            "transmission.steer_crank_ratio.tight",
-            tp.steer_crank_ratio.0,
-        );
-        out.f32(
-            "transmission.steer_crank_ratio.wide",
-            tp.steer_crank_ratio.1,
-        );
-        for (i, coupling) in tp.couplings.iter().enumerate() {
-            use super::transmission::{Coupling, Output};
-            let tag = match coupling {
-                Coupling::Clutch(Output::Mean) => 0,
-                Coupling::Clutch(Output::Left) => 1,
-                Coupling::Clutch(Output::Right) => 2,
-                Coupling::Steering => 3,
-                Coupling::Stop(Output::Left) => 4,
-                Coupling::Stop(Output::Right) => 5,
-                Coupling::Stop(Output::Mean) => 6,
-            };
-            out.u32(&format!("transmission.couplings[{i}]"), tag);
-        }
+        tp.steering_startup(out);
         out.f32("transmission.brake_capacity_n", tp.brake_capacity_n);
-        if let Some(rating) = tp.mean_hold_capacity_n {
-            out.f32("transmission.mean_hold_capacity_n", rating);
-        }
         out.f32("transmission.brake_static_factor", tp.brake_static_factor);
         out.f32("transmission.drag_fraction", tp.drag_fraction);
         out.f32("transmission.engine_inertia", tp.engine_inertia);
@@ -702,8 +646,8 @@ impl TrackGear {
         let gearbox = &spec.powertrain.transmission.gearbox;
         info!(
             "declared transmission: {}F/{}R",
-            gearbox.forward_speeds_kmh.len(),
-            gearbox.reverse_speeds_kmh.len()
+            gearbox.forward_speeds_kmh.0.len(),
+            gearbox.reverse_speeds_kmh.0.len()
         );
         let mut pin_radius = 0.0_f32;
         for side in Side::ALL {
@@ -786,24 +730,15 @@ impl TrackGear {
 }
 
 /// The Driver feels the step ([`super::driver`]) on its load: the sampled contacts as pushes and
-/// the solver's faces as history for the ledger. `velocity` is the hull's (m/s, world),
-/// `forward` its unit forward axis and `mass` its mass (kg).
+/// the solver's faces as history for the ledger.
 pub(crate) fn feel_tick(
     sense: &mut super::driver::DriverSense,
     load: &BeltLoad,
-    velocity: Vec3,
-    forward: Vec3,
-    mass: f32,
+    hull: super::driver::FeltHull,
     dt: f32,
 ) -> Option<super::driver::Sensed> {
-    sense.tick(
-        velocity,
-        forward,
-        (load.speed[0] + load.speed[1]) * 0.5,
-        mass,
-        load.contacts,
-        dt,
-    )
+    let belts = (load.speed[0] + load.speed[1]) * 0.5;
+    sense.tick(hull, belts, load.contacts, dt)
 }
 
 /// Shape intent and prepare the step's constant orders on `load`, with the Driver's reading
@@ -1050,6 +985,7 @@ struct OpenTank {
     body: &'static RigidBody,
     rotation: &'static Rotation,
     velocity: &'static LinearVelocity,
+    turning: &'static AngularVelocity,
     mass: &'static ComputedMass,
     command: &'static ParsedTankCommand,
     drive: &'static TrackDrive,
@@ -1096,9 +1032,13 @@ fn open_drivetrains(
         let sensed = feel_tick(
             &mut tank.sense,
             load,
-            tank.velocity.0,
-            tank.rotation.0 * Vec3::NEG_Z,
-            tank.mass.value(),
+            super::driver::FeltHull::of(
+                tank.rotation.0,
+                tank.velocity.0,
+                tank.turning.0,
+                tank.mass.value(),
+                gear.plane_x,
+            ),
             dt,
         );
         let target = drive_target(tank.command, tank.volumes, tank.capabilities, &volumes);
@@ -2264,10 +2204,14 @@ mod tests {
                 .get_mut::<super::super::driver::DriverSense>(root)
                 .unwrap()
                 .tick(
-                    Vec3::NEG_Z * speed,
-                    Vec3::NEG_Z,
+                    super::super::driver::FeltHull::of(
+                        Quat::IDENTITY,
+                        Vec3::NEG_Z * speed,
+                        Vec3::ZERO,
+                        2.0 * fp.grip.side_weight / super::super::derive::G,
+                        [-1.0, 1.0], // Fixture belt planes; the hull does not yaw.
+                    ),
                     speed,
-                    2.0 * fp.grip.side_weight / super::super::derive::G,
                     super::super::driver::Contacts {
                         soft: [Vec3::ZERO; 2],
                         grip: 0.0,
@@ -3862,7 +3806,7 @@ mod tests {
             let mut spec = super::super::drive_fixture::compact_spec();
             if case == "engine" {
                 // Fixture: a flat net curve makes available pull independent of crank RPM.
-                let curve = &mut spec.track.powertrain.transmission.engine.torque_curve;
+                let curve = &mut spec.track.powertrain.transmission.engine.torque_curve.0;
                 let torque = curve[0].1;
                 for point in curve {
                     point.1 = torque;

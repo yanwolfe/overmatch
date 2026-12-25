@@ -518,29 +518,31 @@ and stable below two. This replaces the retired belt-inertia slope calculation; 
 certificate for every coupled contact mode or arbitrarily large pressure. At mud's
 DERIVED `r = .1715` at nominal pressure 107 kPa, the 64 Hz scalar ratio is about .105.
 
-**The Driver reads what it feels.** `track::driver::DriverSense` keeps a ledger of the hull over
-the last interruption's worth of driven ticks; cut ticks are not felt. It reads the hull's speed
-along its forward axis and resistance `R = mean push - M_hull mean gain / dt`, `M_hull` the hull
-body's mass; the coupled mass `M_c` prices only the landing. Push is the soft contacts' traction
-plus the solver's hard friction on the hull, and gain is the change of world velocity, each
-projected on the heading its tick opened with; the hard part arrives a tick late and the ledger
-aligns the two. The reading is `None` until two ticks close, since one gives a mean but not its
-error, and a Driver that has felt nothing engages no gear from rest; a one-tick cut's window holds
-those two. Nothing modelled enters `R`: on a rolling incline it closes on
-`(W sin(theta) + c_rr W cos(theta)) cos(delta)`, `delta` the heading's pitch off the plane under
-drive (`headless_test::drive_load`). Beside `R` the ledger carries the engaged gear's drive `D`,
-both sprockets' mean force; the contacts' mean grip budget (the patches' and the solver's); their
-rolling, whole (`rolling(p) N`, unfaded) and as delivered (inside `R`); the belts' push
-difference; each tick's terms of the load a gear carries and their covariance over the window
-(`driver::Evidence`); a stall's bound; and three counts of the engaged gear's run: the ticks it
-pulled, the ticks it drove with the hull at rest, and the ticks its clutch held the crank to the
-belts.
+**The Driver reads what it feels.** `track::driver::DriverSense` keeps a ledger of the hull over the
+last interruption's worth of driven ticks; cut ticks are not felt. It reads the hull's speed along
+its forward axis, at its centre and as yaw changes it at each belt, and resistance `R = mean push -
+M_hull mean gain / dt`, `M_hull` the hull body's mass; the coupled mass `M_c` prices only the
+landing. Push is the soft contacts' traction plus the solver's hard friction on the hull, and gain
+is the change of world velocity, each projected on the heading its tick opened with; the hard part
+arrives a tick late and the ledger aligns the two. The reading is `None` until two ticks close,
+since one gives a mean but not its error, and a Driver that has felt nothing engages no gear from
+rest; a one-tick cut's window holds those two. Nothing modelled enters `R`: on a rolling incline it
+closes on `(W sin(theta) + c_rr W cos(theta)) cos(delta)`, `delta` the heading's pitch off the plane
+under drive (`headless_test::drive_load`). Beside `R` the ledger carries the engaged gear's drive
+`D`, its mean force on both belts without any brake's; the contacts' mean grip budget (the patches'
+and the solver's); their rolling, whole (`rolling(p) N`, unfaded) and as delivered (inside `R`); the
+belts' push difference; each tick's terms of the load a gear carries and their covariance over the
+window (`driver::Evidence`); a stall's bound; and three counts of the engaged gear's run: the ticks
+it pulled, the ticks it drove with the hull at rest, and the ticks its clutch held the crank to the
+belts under an order driving straight.
 
 **What a gear carries and holds.** A gear carries the load `L`: `R` less the rolling the contacts
-delivered, at a stall no less than the stall's bound, plus their whole rolling and the gear's
-detent share of the belt push difference, `s κ ΔR`. The whole rolling replaces the delivered
-share because the contact law fades rolling to nothing at rest (`ROLLING_FADE_SPEED`, 0.25 m/s,
-a Resolution constant): a crawl inside the fade reads part of the rolling a gear meets once it
+delivered, at a stall no less than the stall's bound, plus their whole rolling, as far as the
+steering puts it on the crank. Steering gears add their detent share of the belt push difference,
+`s κ ΔR`; a pulled side clutch leaves the crank the outer belt's part and what it still passes of the
+inner's ([Steering mechanisms](transmission-design.md#steering-mechanisms)). The whole rolling
+replaces the delivered share because the contact law fades rolling to nothing at rest
+(`ROLLING_FADE_SPEED`, 0.25 m/s, a Resolution constant): a crawl inside the fade reads part of the rolling a gear meets once it
 moves, and a gear priced against that reading settles in an equilibrium the fade makes (MEASURED
 when the Driver priced `R` alone, 4° at 0.3 pedal: third's slip pull of 53,619 N met a reading of
 53,620 N at 0.150 m/s, and the hull crept there). A gear *holds* what it pulls on the pedal's own
@@ -556,9 +558,9 @@ and may pull. The idle catch fuels past the pedal and counts for nothing: a gear
 carries holds less than the load it crawls against.
 
 **A comparison is decided beyond the load's standard error.** Each tick reads its own load,
-`L_i = dir (R_i − rolled_i) + rolling_i + s κ ΔR_i`, so the mean `L` is known to the sample
+with steering gears `L_i = dir (R_i − rolled_i) + rolling_i + s κ ΔR_i`, so the mean `L` is known to the sample
 standard error of those loads, `u = √(Σ (L_i − L̄)² / (n (n − 1)))`; the ledger keeps the terms'
-covariance, so each gear's detent share reads its own `u`. A gear is *viable* when it holds at
+covariance, so the load each gear puts on the crank reads its own `u`. A gear is *viable* when it holds at
 least `L + u` and *short* when it holds less than `L − u`; between them its verdict is open, and
 an open engaged gear is not stepped down. The ride sets the error (contact ripple, the hull
 pitching, an impact), no authored number does. MEASURED on the heap at full pedal (seed 0, tick 133): fifth slipped at its
@@ -578,9 +580,12 @@ not `u`.
 
 **One predicate judges every gear.** The engaged gear is judged as it runs, at `v` with its clutch
 as it is, over a window it pulled whole; a paid cut, another gear or a tick without pull starts
-that run again. Any other gear is judged where the cut lands, `v − R t_cut / M_c` and no lower
-than rest (the park latch holds a hull the cut stops), its clutch closing from out
-(`engagement`): below its launch speed it slips at the launch rpm. The bound is read where the
+that run again. `v` is the hull's speed where the belts the gearbox's shaft turns are, since the
+crank follows those belts: the hull's centre under steering gears, whose shaft turns both, and the
+outer belt once a side clutch lets the inner go (`SteerOrder::shaft`). Any other gear is judged
+where the cut lands, `v − R t_cut / M_c` and no lower than rest (the park latch holds a hull the cut
+stops), its clutch closing from out (`engagement`): below its launch speed it slips at the launch
+rpm. The bound is read where the
 clutch closes, not at `v`: the crank turns free through the cut. That landing is a forecast from
 the window's load, so a load that ends inside the cut closes the clutch faster than forecast. One
 that closes it past the crank limit is an engaged over-rev: the clutch's slip guard bounds the
@@ -592,6 +597,10 @@ within the ladder; `max_step` is a fact about one selector event, not a reach to
   crank's stored speed, whatever the gear (MEASURED, flat ground at a third of the pedal, fourth
   to fifth: four ticks at capacity lifted the push to 214 kN against 35 kN once held), so the
   upshift compares a candidate with `D` only over a window the clutch held whole.
+- *Only a window driven straight shows the load after a cut.* In a turn part of the crank's load is
+  what the ground and the brakes answer to the drive itself, and the cut removes it. So the upshift
+  reads a window the order drove straight whole, and none is bought while the order turns the tank;
+  in a turn only clause 2 cuts. After a turn the window fills again before a higher gear is bought.
 - *A stall gives a bound, not a value.* At rest under a push that moved neither the hull nor its
   belts (at rest, or not gaining), the world returned at least that push; less the rolling its
   contacts delivered, it bounds the rest of what the hull meets. The ledger holds the largest such
@@ -621,10 +630,10 @@ The clauses of `driver::choose`:
    at a stall the launch gear that holds most. Free.
 2. The hull stalls now under the gear's drive: the gear in reach that holds most. Or the engaged
    gear is short: the highest viable gear in reach, else the one that holds most.
-3. Straight, the clutch in, a held window and the hull moving where the cut lands: of the higher
-   viable gears in reach, those whose pull where they land (`candidate_pull`: reflected crank
-   inertia on a coupled gear, the clutch and the grip budget capping it) beats `D` by M, the one
-   that pulls hardest, the higher on a tie. Gears landing below their launch speeds slip at the
+3. The order straight, the clutch in, a held window driven straight and the hull moving where the
+   cut lands: of the higher viable gears in reach, those whose pull where they land
+   (`candidate_pull`: reflected crank inertia on a coupled gear, the clutch and the grip budget
+   capping it) beats `D` by M, the one that pulls hardest, the higher on a tie. Gears landing below their launch speeds slip at the
    launch torque, the higher through the smaller ratio, so the highest that qualifies is the
    weakest (MEASURED on rubble: fourth stepped to sixth at 100 kN past fifth at 148 kN and slipped
    for 370 ticks). It reads no verdict of the engaged gear: one not shown short is no reason to
@@ -736,6 +745,12 @@ Rejected forms:
   with `R` (DERIVED: a steady `R` under rolling delivered at 10 and 20 kN of a whole 20 and 40 kN on
   alternate ticks reads no scatter in `R` and 5 kN in the load); and the population deviation over
   `√n` understates the sample standard error by `√((n − 1)/n)`.
+- *An upshift in a turn on a repaired forecast*: each repair left part of what the cut removes in
+  the price. MEASURED in a planar model of the lab drivetrain under side clutches, 240 turns of 14 s
+  with a brake on, counting those with two or more cuts in the last 10 s: 129 priced at the hull's
+  centre; 84 with the price, the ledger's belts, the landing, the grip and the rev match all at the
+  shaft's belts; 70 with the hull's yaw inertia in the ledger too. This law leaves 7, which only cut
+  down.
 - *The hull's or the drivetrain's gain as a verdict*: after a clutch takes up, the hull rings on
   its patches' elastic shear while the belts, carrying the crank's inertia, do not (MEASURED, flat
   ground at a third of the pedal, fourth to fifth: the hull's speed swung 2.235 to 2.201 m/s over

@@ -8,7 +8,7 @@
 //! type owns the ACCESS convention, not the wire shape.
 
 /// Which track. Left at −X, right at +X.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize)]
 pub enum Side {
     Left,
     Right,

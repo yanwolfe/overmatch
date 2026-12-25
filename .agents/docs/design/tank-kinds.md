@@ -1,6 +1,7 @@
 # A tank carries its kind: the design for more than one kind of tank (#267)
 
-Status: ACCEPTED by the owner 2026-12-25, the split in section 2 in particular; not built yet.
+Status: ACCEPTED by the owner 2026-12-25, the split in section 2 in particular. Of section 5, step 2 is
+built, and its narrative is in [the transmission design](track-model/transmission-design.md#steering-mechanisms).
 Subject: a video game's code and data. Lines are at `9328df57d`. MEASURED = read or counted in the
 source; DERIVED = worked out here.
 
@@ -61,38 +62,20 @@ their brakes. Those are types. Engine and gearbox are the same machine with othe
 branches on them, so they are not. The running gear is a list of wheels each on its own spring in both;
 which end drives is read off where the sprocket sits, not authored twice.
 
+- **Steering**: steering gears, or a clutch and a brake a side. Each orders the shared hardware, and one
+  assembler turns that order into rows without asking which mechanism wrote it. Built; the types and
+  laws are in [Steering mechanisms](track-model/transmission-design.md#steering-mechanisms).
+- **Brakes**: rated by a slope, or by their own force (below).
+- **Turret power**: a share of the engine's, or an electric motor's own:
+
 ```rust
-pub enum SteeringSpec {
-    Geared { radii, reverse_radii, capacity, radius_rounding_share, neutral_hold },
-    ClutchBrake { clutch_capacity, clutch_free_at },
-}
-pub enum BrakeRating { RatedSlope(deg), Capacity(newtons) }
 enum PowerSource { Engine { share }, Electric { power_w } }    // inside a Powered servo drive
-
-/// What steering orders of the shared hardware this interval. One assembler turns it into rows and
-/// never asks which mechanism wrote it.
-struct SteerOrder { clutch: [f32; 2], brake: [f32; 2], tie: Option<Tie>, crank: Option<f32> }
-/// Replicated, replacing `steer_step` and `mean_hold`.
-pub enum SteerState { Geared { detent: Detent, neutral_hold: bool }, ClutchBrake { lever: f32 } }
-/// What the HUD reads. A radius can only come out of `Geared`.
-pub enum Turn { Straight, Radius { detent, metres }, Lever { side, clutch, brake } }
 ```
-
-- **The solver keeps** crank and two belts, bounded rows, engine and governor, launch, gear ladder,
-  park and service brake. `Coupling` and `Output` become its private row vocabulary: nobody authors
-  them, so the refusals of nonsense lists (`transmission.rs:563-601`, `spec.rs:1010-1016`) go.
-- **The Driver** asks the mechanism for the crank's load in a turn, the tied belt difference, and
-  whether the tank turns at rest on engine power. For levers the crank carries the whole outer belt and
-  at most what the slipping inner clutch still passes; today that price is zero (`steer_ratio`).
-- **The main clutch above two side clutches**: the crank's existing impulse limit already sums both side
-  rows, so its bounds tighten to the main clutch's rating. No second limit.
-- **Lever law**: over travel up to `clutch_free_at` the inner clutch lets go, over the rest its brake
-  comes on. Today the fixture opens and brakes at once (`transmission.rs:1599`).
 
 ### Brakes: a hole all three designs shared
 
-Side brakes are sized from the rated slope (`spec.rs:991`). That is right where steering has its own
-gears. On a lever tank the side brake *is* the steering. DERIVED with a planar two-belt model (32 t,
+Sizing side brakes from the rated slope is right where steering has its own gears. On a lever tank
+the side brake *is* the steering. DERIVED with a planar two-belt model (32 t,
 grip 0.6, 3.85 m contact, outer belt on 295 kW, full lever held; not the game's solver):
 
 | Side brake | From 50 km/h, after 2 s | From 15 km/h, after 2 s |
@@ -104,7 +87,8 @@ grip 0.6, 3.85 m contact, outer belt on 295 kW, full lever held; not the game's 
 So a lever tank states its brake's own capacity, and that one number is most of how it handles. It
 needs a source, or an owner's taste. A held key reaches full lever in 0.25 s
 (`assets/input/drive.ron`, `rise_per_second` 4), so a strong brake makes a held key at speed a
-handbrake turn. First build: the key moves the lever, nothing cleverer. The owner judges by driving.
+handbrake turn. First build: the key moves the lever that yaws the hull its way, nothing
+cleverer. The owner judges by driving.
 
 ## 3. The wire
 

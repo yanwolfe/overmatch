@@ -125,6 +125,7 @@ fn open_drivetrain(
             &avian3d::prelude::Position,
             &avian3d::prelude::Rotation,
             &avian3d::prelude::LinearVelocity,
+            &avian3d::prelude::AngularVelocity,
             &avian3d::prelude::ComputedMass,
             &crate::track::sim::TrackDrive,
             &crate::track::contact::Traction,
@@ -133,12 +134,12 @@ fn open_drivetrain(
     >,
     raw: Res<RawDriveInput>,
     mut shaped: ResMut<ShapedDrive>,
-    (rig, transmission): (Res<RigSpec>, Res<RigTransmission>),
+    (rig, geom, transmission): (Res<RigSpec>, Res<RigGeom>, Res<RigTransmission>),
     mut trans_state: ResMut<TransState>,
     mut pending: ResMut<PendingDrivetrain>,
     mut pose: ResMut<PassPose>,
 ) {
-    let (position, rotation, velocity, mass, drive, traction) = hull
+    let (position, rotation, velocity, turning, mass, drive, traction) = hull
         .single()
         .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
     let dt = time.delta_secs();
@@ -150,9 +151,13 @@ fn open_drivetrain(
     let sensed = crate::track::sim::feel_tick(
         &mut trans_state.1,
         load,
-        velocity.0,
-        rotation.0 * Vec3::NEG_Z,
-        mass.value(),
+        crate::track::driver::FeltHull::of(
+            rotation.0,
+            velocity.0,
+            turning.0,
+            mass.value(),
+            Side::ALL.map(|side| geom.side_plane_x(side)),
+        ),
         dt,
     );
     let speeds = drive.sides.map(|side| side.speed);

@@ -162,10 +162,17 @@ fn record(bed: &Bed, z_c: f32, series: &mut Series, bins: Option<&mut [[f32; 4];
     series.push("belt_r", drive.sides[1].speed);
     let state = transmission(bed);
     series.push("gear", f32::from(state.gear));
-    series.push("detent", f32::from(state.steer_step));
+    let trans = world.resource::<crate::track::sim::TrackGear>().trans();
+    series.push(
+        "geared_radius",
+        match trans.turn(&state) {
+            Turn::Radius { metres, .. } => metres,
+            Turn::Straight | Turn::Lever { .. } => f32::INFINITY,
+        },
+    );
     series.push("shift", f32::from(state.shift_ticks));
     series.push("park", f32::from(u8::from(state.park)));
-    series.push("mean_hold", f32::from(u8::from(state.mean_hold)));
+    series.push("mean_hold", f32::from(u8::from(state.steer.holds_mean())));
     series.push(
         "clutch",
         match state.clutch {
@@ -453,8 +460,7 @@ fn run(case: &Case, hold_s: usize) {
             "mass_kg": bed.mass(),
             "grip": ground.grip,
             "rolling": ground.rolling_resistance,
-            "radii": trans.steer_radii_m,
-            "tight_speed_at_governor": trans.steering_speed_at_governor(),
+            "tight_tie_ratio": trans.steer_order(1.0, &transmission(&bed)).tie_ratio(),
             "wide_on": crate::track::drive::drive_feel().wide_on.0,
             "tight_on": crate::track::drive::drive_feel().tight_on.0,
             "rise_per_second": crate::track::drive::drive_feel().rise_per_second.0,
@@ -741,7 +747,7 @@ fn turn_probe() {
         .world()
         .resource::<crate::track::sim::TrackGear>()
         .trans()
-        .steer_radii_m
+        .gears_fwd
         .len() as u8;
     for gear in 1..=gears {
         for (steer, name) in detents() {

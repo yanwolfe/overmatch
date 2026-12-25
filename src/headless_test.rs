@@ -730,15 +730,23 @@ fn face_positive_z(app: &mut App, tank: Entity) {
 
 /// A neutral pivot must counter-rotate its belts and deliver an ASSUMED class acceptance
 /// bound: at least half of the commanded belt-kinematic yaw reaches the ground after settling.
-/// The ceiling derives from the vehicle's steering ratio, actual crank and measured half-tread;
-/// driving relies on the steering capacity overcoming the footprint's scrub.
+/// The ceiling is the sheet's: the crank turns the hull on the spot as fast as it does at the
+/// tight radius of first gear, that gear's speed over the radius. Driving relies on the steering
+/// capacity overcoming the footprint's scrub. Only steering gears ask the engine for speed at
+/// rest, so a tank without them has no neutral pivot to gate.
 fn neutral_pivot_gate(app: &mut App, tank: Entity) {
-    let gear = app.world().resource::<crate::track::sim::TrackGear>();
-    let half_tread = app
-        .world()
-        .resource::<crate::track::rig_geom::RigGeom>()
-        .plane_x;
-    let crank_ratio = gear.trans().steer_crank_ratio.0;
+    use crate::track::transmission::{RPM_TO_RAD, SteeringSpec};
+    let sheet = &app.world().resource::<TankBlueprint>().spec;
+    let drivetrain = &sheet.track.powertrain.transmission;
+    let SteeringSpec::Geared { radii, .. } = &drivetrain.steering else {
+        return;
+    };
+    let (tight, _) = radii.0[0];
+    // Radians of yaw per radian of crank.
+    let yaw_ratio = drivetrain.gearbox.forward_speeds_kmh.0[0]
+        / 3.6
+        / (drivetrain.engine.rated_rpm.0 * RPM_TO_RAD)
+        / tight;
     let mut ceiling_sum = 0.0;
     let mut yaw_sum = 0.0f32;
     let mut samples = 0u32;
@@ -752,7 +760,7 @@ fn neutral_pivot_gate(app: &mut App, tank: Entity) {
                 .expect("the driven tank has its authoritative crank")
                 .0
                 .omega_e;
-            ceiling_sum += crank_ratio * omega / half_tread;
+            ceiling_sum += yaw_ratio * omega;
             samples += 1;
         }
     }
@@ -812,7 +820,7 @@ fn rest_tick_budget(app: &App, tank: Entity) -> usize {
     let momentum = spec.mass * world.get::<LinearVelocity>(tank).unwrap().length()
         + spec.hull_angular_inertia().principal.max_element()
             * world.get::<AngularVelocity>(tank).unwrap().length()
-            / tp.half_tread_m
+            / world.resource::<crate::track::rig_geom::RigGeom>().plane_x
         + gear.belt_inertia() * drive.sides.iter().map(|side| side.speed.abs()).sum::<f32>()
         + tp.engine_inertia * state.omega_e.abs() * k;
     let ground = crate::ground_types::GroundTypes::load_shipped();
@@ -848,7 +856,8 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
             .get::<TankTransmission>(tank)
             .unwrap()
             .0
-            .mean_hold,
+            .steer
+            .holds_mean(),
         "the fixture must enter a constructed pivot hold"
     );
     let drivers: Vec<Entity> = app
@@ -865,7 +874,7 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
     for tick in 0..budget {
         drive_tick(&mut app, tank, 0.0, 0.0);
         let state = app.world().get::<TankTransmission>(tank).unwrap().0;
-        if !state.mean_hold && transition.is_none() {
+        if !state.steer.holds_mean() && transition.is_none() {
             assert!(
                 state.park,
                 "the mean hold must hand support to both side discs"
@@ -881,7 +890,7 @@ fn an_unstaffed_pivot_hands_its_passive_hold_to_park_and_sleeps() {
     }
     let state = app.world().get::<TankTransmission>(tank).unwrap().0;
     assert!(
-        state.park && !state.mean_hold,
+        state.park && !state.steer.holds_mean(),
         "passive support must complete its exact-rest transfer"
     );
     assert!(
@@ -1297,11 +1306,11 @@ fn contact_law_brakes_capture_below_moving_limits_and_move_above_total_resistanc
     let spec = crate::track::rig_geom::tiger_spec();
     let tr = &spec.track.powertrain.transmission;
     let weight = spec.mass * crate::track::derive::G;
-    let brake_limit =
-        (2.0 * tr.brake_capacity_n(spec.mass).unwrap() * tr.brake_static_factor.value / weight)
-            .min(1.0)
-            .asin();
-    let moving_brake_limit = (2.0 * tr.brake_capacity_n(spec.mass).unwrap() / weight)
+    let brake_limit = (2.0 * tr.brakes.capacity_n(spec.mass).unwrap() * tr.brakes.static_factor.0
+        / weight)
+        .min(1.0)
+        .asin();
+    let moving_brake_limit = (2.0 * tr.brakes.capacity_n(spec.mass).unwrap() / weight)
         .min(1.0)
         .asin();
     let pressure = {

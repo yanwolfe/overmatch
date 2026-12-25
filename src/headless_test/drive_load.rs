@@ -17,7 +17,7 @@ pub(crate) fn coast_equilibrium(
     angle: f32,
     rolling: f32,
 ) -> Option<f32> {
-    use crate::track::transmission::{RPM_TO_RAD, overrev_margin_rpm};
+    use crate::track::transmission::RPM_TO_RAD;
     let k = tp.gears_fwd[usize::from(gear - 1)] / tp.sprocket_radius;
     let base = crate::track::transmission::motoring_drag_base_share();
     let anchor = tp.peak_torque_nm * tp.drag_fraction;
@@ -37,7 +37,7 @@ pub(crate) fn coast_equilibrium(
     let torque = anchor * (base + (1.0 - base) * omega / mid);
     (speed.is_finite()
         && speed > 0.0
-        && omega < (tp.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
+        && omega < tp.overrev_rpm() * RPM_TO_RAD
         && torque < tp.clutch_capacity
         && torque <= tp.engine_inertia * omega / crate::sim_tick::SIM_STEP.solver_dt())
     .then_some(speed)
@@ -966,7 +966,7 @@ fn a_rearward_shot_uphill_reads_as_falling_resistance() {
 #[test]
 fn empty_driver_station_coast_and_rollback() {
     use crate::damage::{CrewStation, Dead, VolumeOf};
-    use crate::track::transmission::{ClutchState, RPM_TO_RAD, overrev_margin_rpm};
+    use crate::track::transmission::{ClutchState, RPM_TO_RAD};
     let mut observed_roots = 0;
     for degrees in [-10.0_f32, 10.0] {
         for launch_gear in [true, false] {
@@ -995,7 +995,7 @@ fn empty_driver_station_coast_and_rollback() {
             } else {
                 (tp.gears_fwd.len() * 3 / 4).max(1) as u8
             };
-            let guard = (tp.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD;
+            let guard = tp.overrev_rpm() * RPM_TO_RAD;
             let weight =
                 app.world().resource::<TankBlueprint>().spec.mass * crate::track::derive::G;
             let rolling = crate::ground_types::GroundTypes::load_shipped()

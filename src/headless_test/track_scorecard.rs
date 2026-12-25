@@ -44,6 +44,7 @@ use crate::track::rig_geom::{RigGeom, road_wheel_reach, road_wheel_span};
 use crate::track::side::Side;
 use crate::track::sim::TrackContacts;
 use crate::track::terrain::TrackField;
+use crate::track::transmission::Turn;
 
 /// Fixture: 513 samples over 750 m, so a cell is the shipped grid's 1500 m / 1024.
 const CARD_SAMPLES: usize = 513;
@@ -983,7 +984,7 @@ fn slope_hold(card: &mut Card) {
     let tr = &spec.track.powertrain.transmission;
     let g = crate::track::derive::G;
     let brake_capacity =
-        2.0 * tr.brake_capacity_n(spec.mass).unwrap() * tr.brake_static_factor.value / spec.mass;
+        2.0 * tr.brakes.capacity_n(spec.mass).unwrap() * tr.brakes.static_factor.0 / spec.mass;
     let brake_limit = (brake_capacity / g).min(1.0).asin();
     let mut rows = Vec::new();
     let mut pass = true;
@@ -1123,6 +1124,7 @@ fn turning(card: &mut Card) {
         let window = 3 * TICKS;
         let (mut speeds, mut yaws, mut m_long, mut m_lat) = (vec![], vec![], vec![], vec![]);
         let mut gears = std::collections::BTreeSet::new();
+        let mut turn = Turn::Straight;
         for tick in 0..hold {
             bed.tick(throttle, steer);
             if tick < hold - window {
@@ -1131,13 +1133,18 @@ fn turning(card: &mut Card) {
             let hull = bed.hull();
             speeds.push(hull.speed());
             yaws.push(hull.yaw_rate());
-            let state = bed
-                .app
-                .world()
+            let world = bed.app.world();
+            let state = world
                 .get::<crate::track::sim::TankTransmission>(bed.tank)
                 .expect("a tank carries its transmission")
                 .0;
-            gears.insert((state.gear, state.reverse, state.steer_step));
+            let trans = world.resource::<crate::track::sim::TrackGear>().trans();
+            turn = trans.turn(&state);
+            gears.insert(format!(
+                "{}{} {turn:?}",
+                if state.reverse { "R" } else { "F" },
+                state.gear
+            ));
             let com = bed.center_of_mass();
             let (fwd, lat, up) = (hull.forward(), hull.rotation * Vec3::X, hull.up());
             let (mut long, mut side) = (0.0, 0.0);
@@ -1153,19 +1160,14 @@ fn turning(card: &mut Card) {
         let (w, w_rms) = mean_rms(&yaws);
         let (long, _) = mean_rms(&m_long);
         let (side, _) = mean_rms(&m_lat);
-        let world = bed.app.world();
-        let trans = world.resource::<crate::track::sim::TrackGear>().trans();
-        let geom = world.resource::<RigGeom>();
+        let geom = bed.app.world().resource::<RigGeom>();
         let span = 0.5
             * (road_wheel_span(geom.stations.get(Side::Left))
                 + road_wheel_span(geom.stations.get(Side::Right)));
         let steeds = ground.grip * bed.weight() * span / 4.0;
-        let &(gear, reverse, detent) = gears.last().expect("the window sampled");
-        let geared = if gear == 0 || detent == 0 {
-            f32::NAN
-        } else {
-            let (tight, wide) = trans.steering_radii(reverse, gear);
-            if detent == 2 { tight } else { wide }
+        let geared = match turn {
+            Turn::Radius { metres, .. } => metres,
+            Turn::Straight | Turn::Lever { .. } => f32::NAN, // No gear sets this turn's radius.
         };
         let radius = if w.abs() > 1e-4 {
             v / w.abs()
@@ -1195,11 +1197,12 @@ fn turning(card: &mut Card) {
         rows,
         note: format!(
             "Base ground ({}), full throttle run-up then a 12 s steer hold; means over the last \
-             3 s. states_in_window lists (gear, reverse, detent). Moments are about the hull's up \
-             axis through its centre of mass, from every world force on the hull split into its \
-             longitudinal and lateral parts; in a steady turn they cancel, and the lateral part \
-             is the resisting moment Steeds' μWL/4 estimates (DERIVED: μ the ground's grip, W the \
-             hull weight, L the mean road-wheel span).",
+             3 s. states_in_window lists each gear with its turn; geared_radius_m is the last \
+             tick's. Moments are about the hull's up axis through its centre of mass, from every \
+             world force on the hull split into its longitudinal and lateral parts; in a steady \
+             turn they cancel, and the lateral part is the resisting moment Steeds' μWL/4 \
+             estimates (DERIVED: μ the ground's grip, W the hull weight, L the mean road-wheel \
+             span).",
             crate::terrain_surface::surface().base.ground.as_str()
         ),
     });
@@ -2408,11 +2411,10 @@ fn a_braked_tank_on_a_slope_rests_where_it_stopped() {
     let spec = shipped_spec();
     let tr = &spec.track.powertrain.transmission;
     let ground = base_ground();
-    let brake_limit =
-        (2.0 * tr.brake_capacity_n(spec.mass).unwrap() * tr.brake_static_factor.value
-            / (spec.mass * crate::track::derive::G))
-            .min(1.0)
-            .asin();
+    let brake_limit = (2.0 * tr.brakes.capacity_n(spec.mass).unwrap() * tr.brakes.static_factor.0
+        / (spec.mass * crate::track::derive::G))
+        .min(1.0)
+        .asin();
     // Fixture: half the smaller static holding angle leaves reserve in both laws.
     let angle = 0.5 * brake_limit.min(ground.grip.atan());
     let mut bed = Bed::on_ground(Some(ground), card_grid(|_, z| -z * angle.tan()));

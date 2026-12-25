@@ -165,7 +165,8 @@ const CLUTCH_ENGINE_FIELDS: &[(&str, &str)] = &[
 const TRANSMISSION_STATE_FIELDS: &[(&str, &str)] = &[
     ("gear", "u32"),
     ("shift_ticks", "u32"),
-    ("steer_step", "u32"),
+    ("steer_detent", "u32"),
+    ("steer_lever", "f32"),
     ("reverse", "bool"),
     ("park", "bool"),
     ("brake_pedal", "f32"),
@@ -1036,7 +1037,7 @@ mod tests {
                 TrackDrive::default(),
                 TrackGrip::default(),
                 TrackGripEffect::default(),
-                TankTransmission(crate::track::transmission::TransmissionState::stopped()),
+                TankTransmission::from_spec(&crate::track::drive_fixture::lab_tp()),
             ))
             .id();
         let mut capture = BitprobeCapture {

@@ -5,10 +5,12 @@ use super::contact::forces;
 use super::drive::{DriveAxes, DriveIntent};
 use super::driver::Sensed;
 use super::transmission::{
-    ClutchState, Coupling, DriveConstruction, DriveSupply, Output, TransmissionAuthoring,
-    TransmissionInput, TransmissionParams, TransmissionReport, TransmissionState,
-    drag_throttle_release, motoring_drag_base_share, price_driver_force,
+    ClutchState, DriveConstruction, DriveMount, DriveSupply, SteeringSpec, TransmissionInput,
+    TransmissionParams, TransmissionReport, TransmissionState, drag_throttle_release,
+    motoring_drag_base_share, price_driver_force,
 };
+use crate::provenance::{Provenance, Sourced};
+use crate::spec::{BrakeRating, BrakesSpec, EngineSpec, GearboxSpec, TransmissionSpec};
 
 /// Fixture: a lighter three-speed construction using the seed's declared running-gear geometry.
 /// Its engine has a tail past the governor, lower power/weight and a distinct gear ladder.
@@ -16,37 +18,41 @@ pub(crate) fn compact_spec() -> crate::spec::TankSpec {
     let mut spec = super::rig_geom::tiger_spec();
     spec.mass = 18_000.0;
     let tr = &mut spec.track.powertrain.transmission;
-    tr.engine.idle_rpm = 700.0;
-    tr.engine.governed_rpm = 2200.0;
-    tr.engine.crank_limit_rpm = crate::provenance::Sourced(2600.0); // Fixture limit.
-    tr.engine.rated_rpm = 2200.0;
-    tr.engine.torque_curve = vec![
-        (700.0, 600.0),
-        (1400.0, 800.0),
-        (2200.0, 500.0),
-        (2600.0, 400.0),
-    ];
-    tr.engine.drag_fraction = 0.3;
-    tr.engine.inertia_kgm2 = 2.0;
-    tr.engine.clutch_capacity_nm = 1100.0;
-    tr.gearbox.forward_speeds_kmh = vec![5.0, 12.0, 25.0];
-    tr.gearbox.reverse_speeds_kmh = vec![10.0];
-    tr.gearbox.launch_gears = crate::provenance::Sourced(2); // Fixture limit.
-    tr.gearbox.max_step = crate::provenance::Sourced(1); // Fixture reach.
-    tr.gearbox.shift_secs = crate::provenance::Sourced(0.2); // Fixture interruption.
-    tr.steering.radii = vec![(3.0, 8.0), (7.2, 19.2), (15.0, 40.0)];
-    tr.steering.reverse_radii = vec![(6.0, 16.0)];
-    tr.steering.capacity = Some(80_000.0);
-    tr.rated_slope_deg = crate::provenance::Labelled {
-        value: 30.0,
-        label: crate::provenance::Provenance::Fixture("compact rated climbing slope".into()),
+    tr.engine = EngineSpec {
+        idle_rpm: Sourced(700.0),
+        governed_rpm: Sourced(2200.0),
+        crank_limit_rpm: Sourced(2600.0),
+        rated_rpm: Sourced(2200.0),
+        torque_curve: Sourced(vec![
+            (700.0, 600.0),
+            (1400.0, 800.0),
+            (2200.0, 500.0),
+            (2600.0, 400.0),
+        ]),
+        drag_fraction: Sourced(0.3),
+        inertia_kgm2: Sourced(2.0),
+        clutch_capacity_nm: Sourced(1100.0),
+        ..tr.engine.clone()
     };
-    tr.mean_hold = Some(crate::provenance::Provenance::StandIn(
-        "compact gearbox-brake torque and reduction missing; rated-grade rule supplies mean capacity".into(),
-    ));
-    tr.brake_static_factor = crate::provenance::Labelled {
-        value: 1.4,
-        label: crate::provenance::Provenance::Fixture("compact static breakaway multiplier".into()),
+    tr.gearbox = GearboxSpec {
+        forward_speeds_kmh: Sourced(vec![5.0, 12.0, 25.0]),
+        reverse_speeds_kmh: Sourced(vec![10.0]),
+        launch_gears: Sourced(2),
+        max_step: Sourced(1),
+        shift_secs: Sourced(0.2),
+    };
+    tr.steering = SteeringSpec::Geared {
+        radii: Sourced(vec![(3.0, 8.0), (7.2, 19.2), (15.0, 40.0)]),
+        reverse_radii: Sourced(vec![(6.0, 16.0)]),
+        capacity: Sourced(80_000.0),
+        radius_rounding_share: Sourced(0.01),
+        neutral_hold: Some(Provenance::StandIn(
+            "compact gearbox-brake torque and reduction missing".into(),
+        )),
+    };
+    tr.brakes = BrakesSpec {
+        rating: BrakeRating::RatedSlope(Sourced(30.0)),
+        static_factor: Sourced(1.4),
     };
     spec
 }
@@ -134,58 +140,94 @@ pub(crate) fn step_each(
     tick.report(count)
 }
 
-/// Fixture: a second torque curve and ladder, independent of the shipped vehicle.
-pub(crate) fn lab_tp() -> TransmissionParams {
-    TransmissionParams::from_authoring(&lab_authoring())
-        .expect("lab transmission authoring must be valid")
+/// Fixture: a sheet's block on its mount, for a validator test to change one field and re-admit.
+#[derive(Clone)]
+pub(crate) struct FixtureDrivetrain {
+    pub(crate) spec: TransmissionSpec,
+    pub(crate) mount: DriveMount,
 }
 
-pub(crate) fn lab_authoring() -> TransmissionAuthoring<'static> {
-    TransmissionAuthoring {
-        idle_rpm: 600.0,
-        governed_rpm: 1800.0,
-        crank_limit_rpm: 1900.0, // Fixture: completed fuel cut.
-        rated_rpm: 1800.0,
-        torque_nm: &[
-            (600.0, 1650.0),
-            (1100.0, 2200.0),
-            (1700.0, 1950.0),
-            (1800.0, 0.0),
-        ],
-        forward_speeds_kmh: &[8.0, 12.7, 20.4, 32.6, 52.2],
-        reverse_speeds_kmh: &[8.0],
+impl FixtureDrivetrain {
+    pub(crate) fn admit(&self) -> Result<TransmissionParams, bevy::ecs::error::BevyError> {
+        TransmissionParams::admit(&self.spec, self.mount)
+    }
 
-        launch_gears: 4,
-        max_step: 3,
-        steer_radii_m: &[
-            (3.0, 8.9),
-            (4.8, 14.2),
-            (7.7, 22.8),
-            (12.3, 36.4),
-            (19.7, 58.3),
-        ],
-        reverse_steer_radii_m: &[(3.0, 8.9)],
-        steer_capacity_n: 240_000.0,
-        couplings: &[
-            Coupling::Clutch(Output::Mean),
-            Coupling::Steering,
-            Coupling::Stop(Output::Left),
-            Coupling::Stop(Output::Right),
-        ],
-        steering_radius_rounding_share: 0.01, // Fixture: table rounding allowance.
-        brake_capacity_n: 120_000.0,
-        mean_hold_capacity_n: None,
-        brake_static_factor: 1.6,
-        drag_fraction: 0.25,
-        // Fixture: six kg m² resolves this curve's idle catch (DERIVED minimum about 0.83).
-        // Clutch capacity is about 1.3 times the fixture peak torque.
-        engine_inertia_kgm2: 6.0,
-        clutch_capacity_nm: 2860.0,
-        belt_inertia: 8_000.0,
-        shift_secs: 0.31,
+    /// The `(tight, wide)` radii (m) of a drivetrain that steers by gears, forward then reverse.
+    pub(crate) fn radii(&mut self) -> [&mut Vec<(f32, f32)>; 2] {
+        let SteeringSpec::Geared {
+            radii,
+            reverse_radii,
+            ..
+        } = &mut self.spec.steering
+        else {
+            panic!("the fixture steers by gears")
+        };
+        [&mut radii.0, &mut reverse_radii.0]
+    }
+}
 
-        sprocket_radius_m: 0.34,
-        half_tread_m: 1.25,
+/// Fixture: a second torque curve and ladder, independent of the shipped vehicle.
+pub(crate) fn lab_tp() -> TransmissionParams {
+    lab_drivetrain()
+        .admit()
+        .expect("the lab drivetrain must be valid")
+}
+
+pub(crate) fn lab_drivetrain() -> FixtureDrivetrain {
+    let spec = TransmissionSpec {
+        engine: EngineSpec {
+            idle_rpm: Sourced(600.0),
+            governed_rpm: Sourced(1800.0),
+            crank_limit_rpm: Sourced(1900.0), // Fixture: completed fuel cut.
+            cylinders: Sourced(12),
+            sound: None,
+            rated_rpm: Sourced(1800.0),
+            torque_curve: Sourced(vec![
+                (600.0, 1650.0),
+                (1100.0, 2200.0),
+                (1700.0, 1950.0),
+                (1800.0, 0.0),
+            ]),
+            drag_fraction: Sourced(0.25),
+            // Fixture: six kg m² resolves this curve's idle catch (DERIVED minimum about 0.83).
+            // Clutch capacity is about 1.3 times the fixture peak torque.
+            inertia_kgm2: Sourced(6.0),
+            clutch_capacity_nm: Sourced(2860.0),
+        },
+        gearbox: GearboxSpec {
+            forward_speeds_kmh: Sourced(vec![8.0, 12.7, 20.4, 32.6, 52.2]),
+            reverse_speeds_kmh: Sourced(vec![8.0]),
+            launch_gears: Sourced(4),
+            max_step: Sourced(3),
+            shift_secs: Sourced(0.31),
+        },
+        steering: SteeringSpec::Geared {
+            radii: Sourced(vec![
+                (3.0, 8.9),
+                (4.8, 14.2),
+                (7.7, 22.8),
+                (12.3, 36.4),
+                (19.7, 58.3),
+            ]),
+            reverse_radii: Sourced(vec![(3.0, 8.9)]),
+            capacity: Sourced(240_000.0),
+            radius_rounding_share: Sourced(0.01),
+            neutral_hold: None,
+        },
+        brakes: BrakesSpec {
+            rating: BrakeRating::Capacity(Sourced(120_000.0)),
+            static_factor: Sourced(1.6),
+        },
+    };
+    let fp = lab_fp();
+    FixtureDrivetrain {
+        spec,
+        mount: DriveMount {
+            sprocket_radius_m: 0.34,
+            half_tread_m: 1.25,
+            belt_inertia: fp.inertia,
+            mass_kg: 2.0 * fp.grip.side_weight / super::derive::G,
+        },
     }
 }
 
@@ -194,76 +236,38 @@ pub(crate) fn lab_authoring() -> TransmissionAuthoring<'static> {
 /// assert gear choices at this coupling; none is a pass condition on the shipped vehicle.
 pub(crate) const TIGER_BELT_INERTIA: f32 = 4_750.0;
 
-/// FIXTURE DATA modelled on the shipped Tiger's declared drivetrain: the torque curve, speed
-/// anchors, steering table, clutch and brakes as tiger_1.tank.ron states them. The sprocket radius, half-tread and belt inertia are fixture
-/// values at the sheet's scale, not its measured or derived ones. Kept local to arithmetic tests
-/// so they exercise the authored curve and speed anchors without reaching through the ECS/spec
-/// adapter. Exposed as the authoring struct so validator tests can mutate one field and
-/// re-validate.
-pub(crate) fn tiger_authoring() -> TransmissionAuthoring<'static> {
+/// Fixture: the shipped sheet's drivetrain on geometry at the sheet's scale, not its measured or
+/// derived one, so arithmetic tests exercise an authored curve and ladder without the ECS.
+pub(crate) fn tiger_drivetrain() -> FixtureDrivetrain {
     let spec = super::rig_geom::tiger_spec();
-    let brakes = &spec.track.powertrain.transmission;
-    TransmissionAuthoring {
-        idle_rpm: 600.0,
-        governed_rpm: 2500.0,
-        crank_limit_rpm: 3000.0,
-        rated_rpm: 3000.0,
-        torque_nm: &[
-            (800.0, 1300.0),
-            (2100.0, 1850.0),
-            (2500.0, 1686.0),
-            (3000.0, 1639.0),
-        ],
-        forward_speeds_kmh: &[2.8, 4.3, 6.2, 9.2, 14.1, 20.9, 30.5, 45.4],
-        reverse_speeds_kmh: &[2.8, 4.3, 6.2, 9.2],
-
-        launch_gears: 4,
-        max_step: 3,
-        steer_radii_m: &[
-            (3.44, 10.2),
-            (5.28, 15.6),
-            (7.62, 22.5),
-            (11.30, 33.4),
-            (17.32, 51.2),
-            (25.68, 76.0),
-            (37.47, 110.8),
-            (55.78, 165.0),
-        ],
-        reverse_steer_radii_m: &[(3.44, 10.2), (5.28, 15.6), (7.62, 22.5), (11.30, 33.4)],
-        steer_capacity_n: 250_000.0,
-        couplings: &[
-            Coupling::Clutch(Output::Mean),
-            Coupling::Steering,
-            Coupling::Stop(Output::Left),
-            Coupling::Stop(Output::Right),
-            Coupling::Stop(Output::Mean),
-        ],
-        steering_radius_rounding_share: 0.01, // Fixture: table rounding allowance.
-        brake_capacity_n: brakes
-            .brake_capacity_n(spec.mass)
-            .expect("the fixture's rated grade is admitted"),
-        mean_hold_capacity_n: brakes
-            .mean_hold_capacity_n(spec.mass)
-            .expect("the fixture's mean brake is admitted"),
-        brake_static_factor: brakes.brake_static_factor.value,
-        drag_fraction: 0.25,
-        engine_inertia_kgm2: 4.0,
-        clutch_capacity_nm: 2400.0,
-        belt_inertia: TIGER_BELT_INERTIA,
-        shift_secs: 0.31,
-
-        sprocket_radius_m: 19.0 * 0.130 / std::f32::consts::TAU,
-        half_tread_m: 1.4904,
+    FixtureDrivetrain {
+        mount: DriveMount {
+            sprocket_radius_m: 19.0 * 0.130 / std::f32::consts::TAU,
+            half_tread_m: 1.4904,
+            belt_inertia: TIGER_BELT_INERTIA,
+            mass_kg: spec.mass,
+        },
+        spec: spec.track.powertrain.transmission,
     }
 }
 
 pub(crate) fn tiger_tp() -> TransmissionParams {
-    TransmissionParams::from_authoring(&tiger_authoring())
-        .expect("Tiger transmission authoring must be valid")
+    tiger_drivetrain()
+        .admit()
+        .expect("the shipped drivetrain must be valid")
 }
 
 /// Fixture: a lighter three-speed drivetrain with its own curve, ratios and capacities.
 pub(crate) fn compact_drivetrain() -> (FixtureConstruction, TransmissionParams) {
+    let (fp, drivetrain) = compact_sheet();
+    let tp = drivetrain
+        .admit()
+        .expect("the compact drivetrain must be valid");
+    (fp, tp)
+}
+
+/// Fixture: [`compact_drivetrain`] before admission, on its own mount.
+pub(crate) fn compact_sheet() -> (FixtureConstruction, FixtureDrivetrain) {
     let spec = compact_spec();
     let ground = ground();
     let mut fp = lab_fp();
@@ -276,37 +280,36 @@ pub(crate) fn compact_drivetrain() -> (FixtureConstruction, TransmissionParams) 
         side_weight: spec.mass * super::derive::G / 2.0,
         hull_coupling: 1.0, // Fixture point-mass hull.
     };
-    let tp = spec
-        .track
-        .powertrain
-        .transmission
-        .params(0.3, 1.0, fp.inertia, spec.mass)
-        .expect("inline Fixture drivetrain must be admitted");
-    (fp, tp)
+    let mount = DriveMount {
+        sprocket_radius_m: 0.3,
+        half_tread_m: 1.0,
+        belt_inertia: fp.inertia,
+        mass_kg: spec.mass,
+    };
+    (
+        fp,
+        FixtureDrivetrain {
+            spec: spec.track.powertrain.transmission,
+            mount,
+        },
+    )
 }
 
-/// Fixture: side clutches and brakes, with gear-independent radii and no geared steering member.
+/// Fixture: the lab's engine and gearbox under side clutches. In first gear one of them passes less
+/// than the main clutch does and both together more (DERIVED 160 and 320 kN against 243 kN); a side
+/// brake is worth about a quarter of the lab's weight.
 pub(crate) fn side_clutch_drivetrain() -> (FixtureConstruction, TransmissionParams) {
-    let mut a = lab_authoring();
-    a.couplings = &[
-        Coupling::Clutch(Output::Left),
-        Coupling::Clutch(Output::Right),
-        Coupling::Stop(Output::Left),
-        Coupling::Stop(Output::Right),
-    ];
-    a.steer_radii_m = &[(3.0, 9.0); 5];
-    a.reverse_steer_radii_m = &[(3.0, 9.0)];
-    a.steer_capacity_n = 0.0;
-    let mut spec = super::rig_geom::tiger_spec();
-    let brakes = &mut spec.track.powertrain.transmission;
-    brakes.rated_slope_deg.value = 28.0; // Fixture: this construction's own climb rating.
-    a.brake_capacity_n = brakes
-        .brake_capacity_n(2.0 * lab_fp().grip.side_weight / super::derive::G)
-        .expect("the fixture's rated grade is admitted");
+    let mut drivetrain = lab_drivetrain();
+    drivetrain.spec.steering = SteeringSpec::ClutchBrake {
+        clutch_capacity: Sourced(160_000.0),
+        clutch_free_at: Sourced(0.5),
+    };
+    drivetrain.spec.brakes.rating = BrakeRating::Capacity(Sourced(61_000.0));
     (
         lab_fp(),
-        TransmissionParams::from_authoring(&a)
-            .expect("Fixture side-clutch construction is admitted"),
+        drivetrain
+            .admit()
+            .expect("the side-clutch drivetrain must be admitted"),
     )
 }
 

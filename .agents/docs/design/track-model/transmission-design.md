@@ -155,22 +155,10 @@ path-dependent transmission state inventoried below.
 
 ### Authoritative transmission-state inventory
 
-The current `TransmissionState` has **11 fields DERIVED by exhaustive struct inventory**, all
-`REPLICATE-EXACT`; `DERIVE` and `LOCAL-VIEW` each contain **0 fields DERIVED**. `TankTransmission`
-replicates as one atomic server-authoritative component. Clients render the server stream and do
+`TransmissionState` (`src/track/transmission.rs`) is the whole inventory, every field
+`REPLICATE-EXACT`; the docs of its fields and their types say what each carries. `TankTransmission`
+replicates it as one atomic server-authoritative component. Clients render the server stream and do
 not simulate it (ADR-0037). The exhaustive projection owns the hash and trace order.
-
-- `gear`: the engaged ratio selected by prior decisions.
-- `shift_ticks`: progress through a paid drive interruption.
-- `steer_step`: the retained straight/wide/tight detent.
-- `reverse`: the engaged direction ladder.
-- `park`: the persistent parking lever.
-- `brake_pedal`: the service brake pedal's travel, 0 at spawn.
-- `omega_e`: crank speed, with raw float bits; constructed at idle from data at spawn.
-- `clutch`: `Out`, `Slip` or `In`, the solved row outcome.
-- `mean_hold`: the passive mean-stop latch retained through side-stop handover.
-- `launch`: unchosen ratio, take-up of a selected ratio, or locked; take-up retains its launch floor until the first solved lock.
-- `reversal_hold_ticks`: progress through the stopped reversal pause.
 
 All state is constructed synchronously from data at spawn. Mean/difference speeds, perceived
 load, candidate force, spare, brake forces and readouts are algebraic. The accepted Driver-law
@@ -890,18 +878,10 @@ non-engage tick is unchanged.
 
 The game's tank driving model solves crank speed and both belt speeds together in `advance_rows`.
 The engine remains an explicit torque law; the sampled ground's affine slope augments each belt's
-inertia. Construction lists drive and stop couplings. A mean clutch connects the crank to the
-belt mean; two side clutches can connect it separately to each belt, with no steering member.
-The same assembler consumes both constructions.
-
-A steering member constrains `(vL-vR)/2 = sign(steer) c omega_e`. Straight selects `c=0`, the locked
-differential. The tight and wide ratios derive from first-gear construction; the other forward and
-reverse radii check that relationship at load. `radius_rounding_share` states the admitted relative
-rounding error in the table. It changes no force law. A locked mean clutch gives `R=b/(c k)`; an
-unloaded open mean path gives a pivot whose rate follows the real crank. There is no separate
-neutral speed target or geared/neutral selector. Steering's reaction acts on the crank, so its work
-uses the same inertia and fuel as propulsion. The recirculation efficiency and separate work gate
-are absent; ideal couplings conserve or dissipate energy through their impulses.
+inertia. The gearbox reaches the belts by one of two paths: the main clutch drives their mean and a
+tie holds their difference, or a clutch a side drives each belt. The steering mechanism orders the
+path each tick ([Steering mechanisms](#steering-mechanisms)), and one assembler turns either into rows
+without asking which mechanism wrote it.
 
 The Driver orders clutch bounds from intent. A paid shift opens it. With a staffed station and
 no propulsive pedal it can only return belt work to the crank; the idle catch therefore cannot drive against a reversal or
@@ -918,8 +898,9 @@ motor the crank backward. A backward crank cannot combust, so the Driver cannot 
 against a price that assumes forward combustion. This changes no clutch or launch-lever order.
 
 The crank guards bound the sum of actual coupling impulses in the block. Each clutch and the
-steering member retain their own friction rating; no unused steering capacity is reserved from
-the clutch. `block::ImpulseLimit` bounds a linear combination of row impulses, independently of
+steering tie retain their own friction rating; no unused steering capacity is reserved from
+the clutch. Above two side clutches the main clutch is in series with both, so its rating tightens
+that same bound on their sum; it is no second limit. `block::ImpulseLimit` bounds a linear combination of row impulses, independently of
 any drivetrain meaning. The exact search includes active combination faces and their KKT
 multipliers. Merely filtering box assignments is insufficient: two independent unit-inertia rows
 with free speeds `(1,1)`, ratings `2`, and `p1+p2 >= -1` minimize at `(-0.5,-0.5)`, where both
@@ -928,10 +909,15 @@ checker certifies the variational inequality at every vertex of the feasible imp
 The certificate covers changes of row and aggregate units. Fixed-width impulses are fixed
 coordinates, not speed equalities; an open connection delivers exactly zero impulse. Physical
 lock and static breakaway read physical row slip, since an active aggregate's shadow price can
-leave an interior impulse sliding.
+leave an interior impulse sliding. Interior rows under one price still hold together what they state
+together: eliminating the active prices leaves the equations the speeds satisfy exactly, so two
+clutches on one crank tie their belts, and a stop on either holds both at exact rest. An aggregate is
+accepted to the scale of its rows' bounds, as each impulse is: the scale of the impulses themselves
+is no allowance where they cancel.
 The ceiling brake follows each connected clutch output's weighted speed at the selected gear's
-crank limit: a mean clutch protects the mean, while a side clutch protects that side. Each stop's
-available device is used once; an inner side brake cannot also supply a second ceiling rating.
+crank limit: a mean clutch protects the mean, while a side clutch protects that side, unless its
+lever has freed it. Each stop's available device is used once; an inner side brake cannot also supply
+a second ceiling rating.
 
 Static capacity requires exact starting rest. A moving stop uses dynamic capacity, and one that
 exhausts static capacity re-solves at dynamic bounds in the same block call. A stop latch survives
@@ -946,7 +932,52 @@ but its belts still counter-rotate. Centering the steering tie arrests that diff
 exact belt rest then transfers to side park or the along-ladder one-way launch lever. Pending
 handover defers propulsion. A sliding mean has no static support to preserve and transfers to side
 stops immediately. Brake, either ladder request, steer release and loss of staff use that same
-handover. A layout with a mean stop supplies the steering tie needed to complete it.
+handover. Only steering gears have a mean stop, so the tie that completes it is always there.
+
+### Steering mechanisms
+
+How a tank steers is a type (`track::transmission::steering`): each variant lists its own numbers,
+orders the shared hardware and says what turn it makes. The Driver, the assembler and the displays
+read the order and the turn.
+
+**Steering gears** (`Geared`, the L600 family). The tie constrains `(vL-vR)/2 = sign(steer) c omega_e`.
+Straight selects `c=0`, the locked differential. The tight and wide ratios derive from first-gear
+construction; the other forward and reverse radii check that relationship at load.
+`radius_rounding_share` states the admitted relative rounding error in the table. It changes no force
+law. A locked main clutch gives `R=b/(c k)`; an unloaded open one gives a pivot whose rate follows the
+real crank. There is no separate neutral speed target or geared/neutral selector. The tie's reaction
+acts on the crank, so its work uses the same inertia and fuel as propulsion. The recirculation
+efficiency and separate work gate are absent; ideal couplings conserve or dissipate energy through
+their impulses.
+
+**A clutch and a brake a side** (`ClutchBrake`). One lever works both on its side. With `d` the shared
+dead band and `c = clutch_free_at`, the clutch lets go evenly over travel `[d, c]` and the brake comes
+on evenly over `[c, 1]`; the other side stays whole. A part-open clutch passes that share of
+`clutch_capacity`, a belt force. The key orders which way the hull yaws, alike in every tank, so in an
+engaged reverse gear the Driver pulls the opposite lever: a feel choice the owner judges by driving.
+The state and the display hold the lever really pulled. Nothing ties the belts to the crank, so:
+
+- the tank turns only as far as the pulled belt is slowed, by the ground against a slipping clutch and
+  then by its brake: the brake's own capacity is most of how it handles;
+- a pulled lever asks the engine for nothing. At rest without throttle it moves nothing and park
+  holds; without throttle on the move it is a released pedal;
+- the crank rides the outer belt, carrying its whole load and of the inner's what its slipping
+  clutch passes. The Driver judges gears by that load at the hull's speed over that belt, and
+  credits none with more pull than the side clutches pass. The grip it caps them by is still both
+  belts', though a freed inner belt lends none.
+
+Whichever way a tank steers, the Driver buys no higher gear for its pull in a turn, nor until it has
+driven straight for a whole window
+([architecture section 5a](architecture.md#5a-ground-under-a-contact-146), clause 3).
+
+Straight, two closed side clutches still tie the belts through the shaft between them, main clutch
+open or not: each passes up to its rating from the faster belt to the slower. An open main clutch
+takes the crank off that shaft, so the tie is then one row between the belts, at the weaker clutch's
+rating.
+
+Rejected: opening the clutch and braking whole at one threshold, because a lever is then a switch; a key
+bound to its own side's lever, because reversing would then yaw this tank against the geared one; and a
+list of couplings in the sheet, because most lists describe no tank and each had to be refused.
 
 ### Service brake pedal
 
@@ -962,22 +993,21 @@ asked for, never past it, and the side stops slow the hull with that share of th
 - **A foot slows, a lever holds**: while the pedal is asked for or the Driver pulls, the stops refuse
   motion back over the gear at whole static and sliding capacity, whatever the pedal. A light stop up
   a grade therefore ends held, at the exact rest that park and the reversal countdown read.
-- **One device, used once**: the crank ceiling brakes with the capacity the pedal leaves. A
-  clutch-and-brake turn holds its inner side whole in place of the pedal's share there, never on top
-  of it, and that side has no ceiling.
+- **One device, used once**: the crank ceiling brakes with the capacity the pedal and the steering
+  leave. Where a side lever and the pedal ask for the same brake the larger share rules, never the
+  sum.
 - **Steering lasts to the landing**: a braked Driver, by either request, steers until the slower belt
   of the turn asked for would run below first gear's idle speed. Then the steering centres, and both
   belts land at the rest that park and a reversal wait for. The band is the fastest belt under that
   idle speed plus the turn's belt difference at the crank speed its pedal asks for; going straight it
   is the released Driver's sub-idle band. Geared steering keeps its turn at any pedal, both sides
-  braking alike. A clutch-and-brake tank turns by the difference between its whole inner stop and
+  braking alike. A clutch-and-brake tank turns by the difference between its lever's brake and
   the pedal's share, so at full pedal it stops straight. Open: under a light brake with steer held,
   on a grade between that tank's two brake totals (turning and straight), it would stutter, since
   the turn slows it into the band and centring lets it speed up out of it (DERIVED). No such tank
   ships; the first one has to settle it.
 - **No pull against the foot**: propulsion and gear choice wait until the pedal is up, since the
-  Driver's ledger would read the brake's force as the gear's own shortfall. Engine drag still flows
-  through the closed clutch.
+  pull would only work the brake. Engine drag still flows through the closed clutch.
 
 A light brake on a grade steeper than its share slows the descent and does not stop it. A hull
 released at a creep on a descent that outruns the foot leaves the sub-idle band and coasts, as one
@@ -998,15 +1028,12 @@ Tigerfibel D 656/27 p. 41 parks on the hand lever; Spielberger pp. 51-55 describ
 hand actuation of the same two Argus discs. Parking applies both side-stop rows, each at the
 rated-grade per-side capacity; it resists mean and differential motion.
 The separate gearbox main-shaft button cancels clutch drag during neutral turns (British MI
-summary, Nov 1943, Preliminary Report No. 19). Its row acts on the mean alone. Its StandIn rule carries the same rated slope as the service
-brakes: total mean capacity is weight times the sine of that slope, from the side-brake owner.
-The sheet carries only that stand-in label. Missing gearbox-brake torque and reduction would
-be settled by OLVAR manual D 656/21+ Pt 2 or measured torque/reduction; a sourced figure would
-replace the rule. The shared StandIn static/sliding factor covers both devices until either
-has a sourced lining ratio. No gearbox torque law is inferred.
+summary, Nov 1943, Preliminary Report No. 19). Its row acts on the mean alone. It carries what both
+side brakes do, a stand-in whose missing facts the sheet's `neutral_hold` label names. No gearbox
+torque law is inferred.
 Rejected: the steering member's rating (difference, not common load), an unbounded hold (no
 source), and torque multiplied by a selected gear without sourced construction and torque.
-A construction without `Stop(Mean)` has no mean stop.
+A gearbox without that brake authors `neutral_hold: None`; side clutches have no such field.
 
 Static support must cover the full constrained demand, not just the starting reaction sum.
 For equal base belt inertias, set `m=(vL+vR)/2`, `d=(vL-vR)/2`, and let the steering step reduce

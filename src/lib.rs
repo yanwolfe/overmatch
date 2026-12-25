@@ -467,7 +467,7 @@ mod drive_row_tests {
         let mut state = TransmissionState {
             gear: 1,
             park: true,
-            ..TransmissionState::stopped()
+            ..TransmissionState::from_spec(&track::drive_fixture::lab_tp())
         };
         let mut operating = DriveReadout {
             rpm: 2_600.0,
