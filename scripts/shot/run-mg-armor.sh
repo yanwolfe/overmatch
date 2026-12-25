@@ -79,14 +79,7 @@ TARGET_PID=$!
 # Lane assignment is connect-order: the first client to CONNECT gets lane 0; the fixture aim
 # assumes the target holds lane 0. A fixed sleep raced that under load
 # (shooter connected first, took lane 0, aimed away — zero hits, gate-failed run).
-#
-# The first run after a rebuild builds its pipelines behind the loading screen, before the client
-# connects: ASSUMED within these 30 s. A run that needs longer fails here, and a rerun is warm.
-for _ in {1..150}; do
-  grep -q "client connected" "$OUT/server.log" 2>/dev/null && break
-  sleep 0.2
-done
-grep -q "client connected" "$OUT/server.log"
+await_first_connection "$OUT/server.log" "$TARGET_PID" "$OUT/target.log" || exit 1
 
 printf '(drive: Fire(secondary: true), fire_until_s: %s, aim: Point((-8.5, 1.6, -8.5)), range_m: 12, duration_s: %s)\n' "$((DURATION_S - QUIET_S))" "$DURATION_S" \
   >"$OUT/shooter.harness.ron"

@@ -94,11 +94,7 @@ client() {
 # (half an interval, DERIVED) apart so the two main guns do not fire together.
 client a "8,1.2,2.2" 5 &
 FIRST_PID=$!
-for _ in {1..150}; do
-  grep -q "client connected" "$OUT/server.log" 2>/dev/null && break
-  sleep 0.2
-done
-grep -q "client connected" "$OUT/server.log"
+await_first_connection "$OUT/server.log" "$FIRST_PID" "$OUT/a.log" || exit 1
 
 client b "-8,0.8,-2.2" 7 &
 SECOND_PID=$!
