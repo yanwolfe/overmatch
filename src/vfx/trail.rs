@@ -36,6 +36,9 @@ const TRAIL_MAX_POINTS: usize = 128;
 const TRAIL_CAP: usize = 8;
 
 pub(super) fn plugin(app: &mut App) {
+    // In a test build `update_trails` writes it.
+    #[cfg(test)]
+    app.add_message::<TrailStationMeshEvidence>();
     app.init_resource::<TrailRing>()
         .add_plugins(MaterialPlugin::<VfxTrailMaterial>::default())
         .add_systems(Startup, setup_trail_assets)

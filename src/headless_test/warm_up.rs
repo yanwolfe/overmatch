@@ -20,6 +20,7 @@ use crate::vfx::billboard::VfxBillboardMaterial;
 use crate::vfx::{MarkMaterial, VfxTrailMaterial};
 use crate::view::PlayerView;
 use crate::warm_up::{self, Pipeline, Rig, Specimen};
+use crate::{CombatantId, ShotId};
 
 /// A material's name, and the pipeline of a mesh if it wears that material.
 type Known = (fn() -> &'static str, fn(&World, Entity) -> Option<Pipeline>);
@@ -166,7 +167,9 @@ fn load(app: &mut App) {
 }
 
 /// The game's damage model: every round the first tank's weapons load, fired as a tracer from above
-/// it, at the second tank and into the sky, where its trail and streak have room to grow.
+/// it, at the second tank and into the sky, where its trail and streak have room to grow. Each is a
+/// shot of its own, as a weapon's are: a round with no identity reports no strike, so it marks
+/// nothing.
 fn fire_every_round(app: &mut App) {
     let world = app.world_mut();
     let tanks: Vec<(Entity, Vec3)> = world
@@ -180,6 +183,9 @@ fn fire_every_round(app: &mut App) {
     let (low, high) = crate::ballistics::armour_set::live_box(world, target)
         .expect("the target carries its armour set");
     let muzzle = at + Vec3::Y * 4.0; // Fixture: clear of the shooter.
+    let combatant = *world
+        .get::<CombatantId>(shooter)
+        .expect("a tank stands with its identity");
     let mut rounds = Vec::new();
     let mut weapons = world.query::<(&Weapon, &WeaponIndex, &TankRoot)>();
     for (weapon, slot, _) in weapons.iter(world).filter(|(.., root)| root.0 == shooter) {
@@ -192,8 +198,11 @@ fn fire_every_round(app: &mut App) {
             rounds.push((loaded.round, weapon.fire_cycle.mechanism(), source));
         }
     }
+    let aims = [(low + high) * 0.5 - muzzle, Vec3::new(1.0, 1.0, 0.0)];
+    let mut fire_tick = 0;
     for (round, mechanism, source) in &rounds {
-        for aim in [(low + high) * 0.5 - muzzle, Vec3::new(1.0, 1.0, 0.0)] {
+        for aim in aims {
+            fire_tick += 1;
             world.trigger(FireShell::of_round(
                 round,
                 muzzle,
@@ -202,7 +211,11 @@ fn fire_every_round(app: &mut App) {
                 *mechanism,
                 true,
                 Some(*source),
-                None,
+                Some(ShotId {
+                    combatant,
+                    weapon: source.weapon as u8,
+                    fire_tick,
+                }),
             ));
         }
     }
