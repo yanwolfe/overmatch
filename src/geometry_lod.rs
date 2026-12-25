@@ -96,6 +96,11 @@ pub(crate) struct GeometryLodLevel {
     pub(crate) level: usize,
 }
 
+/// What a mesh drawn over a scene primitive takes from it, with `clone_components`, to be drawn at
+/// that primitive's level of detail and no other: [`adapt_bands`] moves both bands alike. A
+/// primitive at source detail has neither, and draws at every distance.
+pub(crate) type LodBand = (GeometryLodLevel, VisibilityRange);
+
 /// This scene primitive has been through the chain scan. Primitives the certificate does not name
 /// carry this and nothing else.
 #[derive(Component)]
@@ -512,33 +517,32 @@ pub(crate) fn compose_view_profile(
     );
 }
 
-/// Rewrite every band on a profile move. THE ONE WRITER, apart from the bind.
+/// Rewrite every band on a profile move. THE ONE WRITER, apart from the bind and a [`LodBand`] as
+/// it is taken.
 ///
 /// `GeometryLodLevel` is exactly the set of entities bevy selects for. A track belt carries none:
 /// its rung is a fact it owns and rewrites (`track::link_view`), and a band on it would be a second
 /// writer of it.
 fn adapt_bands(
-    mut commands: Commands,
     chains: Option<Res<GeometryLodChains>>,
     view: Res<ViewProfile>,
-    levels: Query<(Entity, &GeometryLodLevel)>,
+    mut levels: Query<(&GeometryLodLevel, &mut VisibilityRange)>,
 ) {
     // No chain table yet: no certificate has resolved, so no entity carries a level either.
     let Some(chains) = chains else {
         return;
     };
-    for (entity, level) in &levels {
+    for (level, mut range) in &mut levels {
         // `attach_rungs` writes every level from the installed table: the chain's own index, and
         // 0 for the source or 1..=rungs for a rung.
         let chain = chains
             .at(level.chain)
             .expect("a level names a chain of the installed table (attach_rungs)");
-        let band = chain
+        *range = chain
             .bands(*view)
             .into_iter()
             .nth(level.level)
             .expect("a level is the source or one of its chain's rungs (attach_rungs)");
-        commands.entity(entity).insert(band);
     }
 }
 

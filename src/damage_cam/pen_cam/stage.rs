@@ -38,6 +38,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy::camera::ScalingMode;
+use bevy::camera::visibility::VisibilityRange;
 use bevy::camera::{Hdr, RenderTarget};
 use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::SystemParam;
@@ -55,6 +56,7 @@ use super::timeline::{self, Condition, CornerKind};
 use super::view::{Proxy, StageView, ViewMesh};
 use super::{Corner, CornerRig, Exhibits, Knobs, WorldViewer};
 use crate::damage_cam::{Role, ShotVerdict};
+use crate::geometry_lod::LodBand;
 use crate::render_policy::{CameraProfile, LightProfile, VisualScope};
 use crate::rounds::BodyModel;
 
@@ -156,12 +158,14 @@ pub(super) struct BoxTint {
     index: usize,
 }
 
-/// A [`BoxTint`] as [`Playing::fills`] plays it: the mesh it covers and is a child of, the one
-/// material it is drawn in, its outline's or its fill's, and whether it shows.
+/// A [`BoxTint`] as [`Playing::fills`] plays it: the mesh it covers and is a child of, the distances
+/// both draw at ([`LodBand`]), the one material it is drawn in, its outline's or its fill's, and
+/// whether it shows.
 pub(super) type Tint = (
     &'static BoxTint,
     &'static Mesh3d,
     &'static ChildOf,
+    Option<&'static VisibilityRange>,
     Option<&'static MeshMaterial3d<OutlineMaterial>>,
     Option<&'static MeshMaterial3d<LookMaterial>>,
     &'static mut Visibility,
@@ -908,8 +912,18 @@ pub fn spawn_glass(
                 ChildOf(component.entity),
             )
         };
-        commands.spawn((tint(), MeshMaterial3d(look_ctx.looks.add(fill))));
-        commands.spawn((tint(), MeshMaterial3d(outlines.add(outline))));
+        for tint in [
+            commands
+                .spawn((tint(), MeshMaterial3d(look_ctx.looks.add(fill))))
+                .id(),
+            commands
+                .spawn((tint(), MeshMaterial3d(outlines.add(outline))))
+                .id(),
+        ] {
+            commands
+                .entity(component.entity)
+                .clone_components::<LodBand>(tint);
+        }
     }
 }
 
@@ -1538,11 +1552,11 @@ impl<'a> Playing<'a> {
 
     /// Every component's state fill and outline ([`Self::fill`]), a reduced one's level measured
     /// up the record frame `hull` (the tank's) on the component's own `meshes` at the `poses` they
-    /// are drawn at. The plan's shapes give no height: they hold the pose of the shot, or of rest
-    /// without one, and the servos move on.
+    /// are drawn at, each at the level of detail `eye` (world) sees. The plan's shapes give no
+    /// height: they hold the pose of the shot, or of rest without one, and the servos move on.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the tints, where their meshes stand, the frame they rise in, the fields they are painted by and the two stores"
+        reason = "the tints, where their meshes stand, the frame they rise in, the eye, the fields they are painted by and the two stores"
     )]
     pub(super) fn fills<F: QueryFilter>(
         &self,
@@ -1550,13 +1564,14 @@ impl<'a> Playing<'a> {
         poses: &Query<&GlobalTransform>,
         meshes: &Assets<Mesh>,
         hull: &GlobalTransform,
+        eye: Vec3,
         prints: &[FieldPrint],
         outlines: &mut Assets<OutlineMaterial>,
         looks: &mut Assets<LookMaterial>,
     ) {
         let mut stands = HashMap::<usize, Stand>::new();
         let up = *hull.up();
-        for (tint, mesh, part, _, look, _) in tints.iter() {
+        for (tint, mesh, part, band, _, look, _) in tints.iter() {
             let b = &self.plan.boxes[tint.index];
             let reduced = matches!(
                 look::condition(b, self.rise(b)),
@@ -1577,8 +1592,13 @@ impl<'a> Playing<'a> {
             // The part's pose, not the tint's: a tint just spawned under it has none yet.
             let pose = poses
                 .get(part.parent())
-                .expect("a tint hangs on the drawn mesh it covers, which has a pose")
-                .affine();
+                .expect("a tint hangs on the drawn mesh it covers, which has a pose");
+            // Another level of detail is drawn in its place.
+            let distance = pose.translation().distance(eye);
+            if band.is_some_and(|band| !band.is_visible_at_all(distance)) {
+                continue;
+            }
+            let pose = pose.affine();
             // A vertex's height is linear in the mesh's own frame: `base + along.v`.
             let along = pose.matrix3.transpose() * Vec3A::from(up);
             let base = pose.translation.dot(Vec3A::from(up));
@@ -1593,7 +1613,7 @@ impl<'a> Playing<'a> {
                 stand.high = stand.high.max(height);
             }
         }
-        for (tint, _, _, outline, look, mut visibility) in tints {
+        for (tint, _, _, _, outline, look, mut visibility) in tints {
             let stand = stands.get(&tint.index).copied();
             self.fill(
                 tint,
@@ -1798,13 +1818,15 @@ pub fn animate(
             playing.potency(),
         );
     }
-    // With no hull the tank's stage view has not landed, and every tint hangs in that view.
+    // With no hull the tank's stage view has not landed, and every tint hangs in that view. The view
+    // draws at source detail, in no band, so the corner's eye serves the lesson too.
     if let Some(hull) = hull {
         playing.fills(
             &mut boxes,
             &hulls,
             &meshes,
             hull,
+            eye.translation,
             prints.as_deref().unwrap_or_default(),
             &mut outlines,
             &mut looks,
@@ -4612,6 +4634,102 @@ mod tests {
             reduced > 0 && out > 0,
             "{reduced} reduced, {out} out of action"
         );
+    }
+
+    /// A component drawn at levels of detail is marked on the level drawn and on no other: its fill
+    /// and outline draw in the band of the mesh each covers, and the real [`animate`] measures a
+    /// reduced one on the level the eye is in the band of. The x-ray relies on it, its tank being
+    /// drawn at levels: a tint with no band draws over every other level's. Fixture: every part's
+    /// second level is a cuboid of no part's height, and takes over a metre before the eye or a
+    /// metre behind it.
+    #[test]
+    fn a_component_is_marked_on_the_level_of_detail_drawn() {
+        let library = with_prior_damage();
+        let asset = TankAsset::load(&library.vehicle).unwrap();
+        let kind = CornerKind::Victim;
+        let cuboid = Mesh::from(Cuboid::new(1.0, 20.0, 1.0));
+        let mut measured = [0; 2];
+        for (index, record) in library.records.iter().enumerate() {
+            let (mut app, parts) = staged(&library, &asset, index, kind, Vec3::ZERO);
+            held(&mut app, &record.plan, kind);
+            app.update();
+            let world = app.world_mut();
+            let mut eyes = world.query_filtered::<&Transform, With<StageCamera>>();
+            // Every part stands at the origin.
+            let eye = eyes.single(world).unwrap().translation.length();
+            let coarse = world.resource_mut::<Assets<Mesh>>().add(cuboid.clone());
+            let levels: Vec<[Entity; 2]> = parts
+                .iter()
+                .map(|(source, name, _)| {
+                    let second = ViewMesh {
+                        names: vec![name.clone()],
+                        original: Handle::default(),
+                        tier: super::super::view::Tier::Component,
+                    };
+                    let mesh = Mesh3d(coarse.clone());
+                    let second = world.spawn((second, mesh, Transform::IDENTITY)).id();
+                    [*source, second]
+                })
+                .collect();
+            for (drawn, switch) in [eye + 1.0, eye - 1.0].into_iter().enumerate() {
+                let world = app.world_mut();
+                for &[source, second] in &levels {
+                    let bands = [(0.0, switch), (switch, f32::INFINITY)];
+                    for (level, (from, to)) in [source, second].into_iter().zip(bands) {
+                        world
+                            .entity_mut(level)
+                            .insert(VisibilityRange::abrupt(from, to));
+                    }
+                }
+                world.resource_mut::<Stage>().invalidate();
+                app.update();
+                let world = app.world_mut();
+                let mut tints = world.query::<(
+                    &BoxTint,
+                    &ChildOf,
+                    Option<&VisibilityRange>,
+                    Option<&MeshMaterial3d<LookMaterial>>,
+                )>();
+                for (tint, part, band, fill) in tints.iter(world) {
+                    let b = &record.plan.boxes[tint.index];
+                    let name = format!("{} {}", record.stem, b.name);
+                    let of = world.get::<VisibilityRange>(part.parent());
+                    assert!(
+                        band.is_some() && band == of,
+                        "{name}: not in its mesh's band"
+                    );
+                    let Some(fill) = fill else {
+                        continue; // The outline.
+                    };
+                    if b.lost || b.pool_lost() >= 1.0 {
+                        continue; // Out of action: whole, at no height.
+                    }
+                    let pair = levels.iter().find(|pair| pair.contains(&part.parent()));
+                    let mesh = world.get::<Mesh3d>(pair.unwrap()[drawn]).unwrap();
+                    let vertices = world
+                        .resource::<Assets<Mesh>>()
+                        .get(&mesh.0)
+                        .and_then(|mesh| mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3())
+                        .expect("a stand-in mesh's positions");
+                    let (low, high) = vertices
+                        .iter()
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), vertex| {
+                            (low.min(vertex[1]), high.max(vertex[1]))
+                        });
+                    let looks = world.resource::<Assets<LookMaterial>>();
+                    let span = looks.get(&fill.0).unwrap().params.span;
+                    assert!(
+                        (span.x - low).abs() < POSITION_TOL_M
+                            && (span.y - high).abs() < POSITION_TOL_M,
+                        "{name}: measured {}..{}, drawn {low}..{high}",
+                        span.x,
+                        span.y
+                    );
+                    measured[drawn] += 1;
+                }
+            }
+        }
+        assert!(measured.iter().all(|n| *n > 0), "{measured:?}");
     }
 
     /// A component the shot took HP from, and that had lost some before it, reads its share
