@@ -39,17 +39,19 @@ use std::sync::Arc;
 
 use bevy::camera::ScalingMode;
 use bevy::camera::{Hdr, RenderTarget};
+use bevy::ecs::query::QueryFilter;
 use bevy::ecs::system::SystemParam;
+use bevy::mesh::VertexAttributeValues;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 
-use super::look::{self, FieldPrint, Footprint, Layer, LookMaterial, MaskSet, Masks};
+use super::look::{self, FieldPrint, Footprint, Layer, LookMaterial, MaskSet, Masks, Stand};
 use super::material::{GlowMaterial, OutlineMaterial, SliceCut, SliceMaterial, SliceParams};
 use super::picture::{PictureDetail, PictureJobs, Pictures, ViewPictures};
 use super::plan::{BoxPlan, BurstPlan, Plan, Reach};
 use super::potency::Potency;
-use super::timeline::{self, CornerKind};
+use super::timeline::{self, Condition, CornerKind};
 use super::view::{Proxy, StageView, ViewMesh};
 use super::{Corner, CornerRig, Exhibits, Knobs, WorldViewer};
 use crate::damage_cam::Role;
@@ -153,6 +155,17 @@ pub(super) struct FieldVolume;
 pub(super) struct BoxTint {
     index: usize,
 }
+
+/// A [`BoxTint`] as [`Playing::fills`] plays it: the mesh it covers and is a child of, the one
+/// material it is drawn in, its outline's or its fill's, and whether it shows.
+pub(super) type Tint = (
+    &'static BoxTint,
+    &'static Mesh3d,
+    &'static ChildOf,
+    Option<&'static MeshMaterial3d<OutlineMaterial>>,
+    Option<&'static MeshMaterial3d<LookMaterial>>,
+    &'static mut Visibility,
+);
 
 /// One of a tank's own meshes that belongs to a component the record names.
 #[derive(Clone, Debug)]
@@ -479,7 +492,7 @@ pub fn rebuild(
         return;
     }
     let Some(hull) = view.hull else {
-        return;
+        return; // The tank's stage view has not landed.
     };
     // Another record's showing withdraws the stage's ask of the pictures of the one before.
     let record = |key: &Option<StageKey>| key.as_ref().map(|key| (key.turn, key.record));
@@ -513,10 +526,10 @@ pub fn rebuild(
         )>();
     }
     let Some(key) = key else {
-        return;
+        return; // No record on show.
     };
     let Some(exhibit) = exhibits.0.get(key.record) else {
-        return;
+        return; // The record on show has left the exhibits.
     };
     let plan = &*exhibit.plan;
     let kind = key.kind;
@@ -1490,41 +1503,118 @@ impl<'a> Playing<'a> {
         Some(prints)
     }
 
-    /// A component's state fill and its outline: risen along the up of the record frame `hull`
-    /// (the tank's) to the component's heights, at its condition of the moment
-    /// ([`look::condition`]): its state before the shot until the picture reaches it, then rising
-    /// over [`timeline::BOX_FILL_S`] to its state after it. Shown while it has a condition; the
-    /// outline whole wherever the component had one before the shot, else fading in with the rise.
-    /// The fill is painted by the fields `prints` ([`Self::prints`], none without the frame).
+    /// How far component `b`'s fill has risen from its state before the shot to its state after
+    /// it: nothing until the picture reaches it, whole [`timeline::BOX_FILL_S`] later.
+    fn rise(&self, b: &BoxPlan) -> f32 {
+        let start = box_start(self.plan, self.kind, b, self.reduce);
+        let run = if self.reduce {
+            self.fade_from(start)
+        } else {
+            timeline::progress(self.c, start, timeline::BOX_FILL_S)
+        };
+        // Whole exactly when its run is: the ease's solve lands within a tolerance of its end.
+        if run >= 1.0 || self.reduce {
+            run
+        } else {
+            timeline::ease_enter(run)
+        }
+    }
+
+    /// Every component's state fill and outline ([`Self::fill`]), a reduced one's level measured
+    /// up the record frame `hull` (the tank's) on the component's own `meshes` at the `poses` they
+    /// are drawn at. The plan's shapes give no height: they hold the pose of the shot, or of rest
+    /// without one, and the servos move on.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one tint's two materials and visibility, the two stores, the frame they rise in and the fields they are painted by"
+        reason = "the tints, where their meshes stand, the frame they rise in, the fields they are painted by and the two stores"
     )]
-    pub(super) fn fill(
+    pub(super) fn fills<F: QueryFilter>(
+        &self,
+        tints: &mut Query<Tint, F>,
+        poses: &Query<&GlobalTransform>,
+        meshes: &Assets<Mesh>,
+        hull: &GlobalTransform,
+        prints: &[FieldPrint],
+        outlines: &mut Assets<OutlineMaterial>,
+        looks: &mut Assets<LookMaterial>,
+    ) {
+        let mut stands = HashMap::<usize, Stand>::new();
+        let up = *hull.up();
+        for (tint, mesh, part, _, look, _) in tints.iter() {
+            let b = &self.plan.boxes[tint.index];
+            let reduced = matches!(
+                look::condition(b, self.rise(b)),
+                Some(Condition::Damaged(_))
+            );
+            // One of the two tints on each mesh measures it.
+            if look.is_none() || !reduced {
+                continue;
+            }
+            // Not loaded, so not drawn.
+            let Some(mesh) = meshes.get(&mesh.0) else {
+                continue;
+            };
+            let vertices = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .and_then(VertexAttributeValues::as_float3)
+                .expect("a tank's glTF mesh keeps its f32x3 positions in the main world");
+            // The part's pose, not the tint's: a tint just spawned under it has none yet.
+            let pose = poses
+                .get(part.parent())
+                .expect("a tint hangs on the drawn mesh it covers, which has a pose")
+                .affine();
+            // A vertex's height is linear in the mesh's own frame: `base + along.v`.
+            let along = pose.matrix3.transpose() * Vec3A::from(up);
+            let base = pose.translation.dot(Vec3A::from(up));
+            let stand = stands.entry(tint.index).or_insert(Stand {
+                up,
+                low: f32::INFINITY,
+                high: f32::NEG_INFINITY,
+            });
+            for &vertex in vertices {
+                let height = base + along.dot(Vec3A::from(vertex));
+                stand.low = stand.low.min(height);
+                stand.high = stand.high.max(height);
+            }
+        }
+        for (tint, _, _, outline, look, mut visibility) in tints {
+            let stand = stands.get(&tint.index).copied();
+            self.fill(
+                tint,
+                outline,
+                look,
+                &mut visibility,
+                stand,
+                prints,
+                outlines,
+                looks,
+            );
+        }
+    }
+
+    /// A component's state fill and its outline, at its condition of the moment
+    /// ([`look::condition`]): its state before the shot until the picture reaches it, then rising
+    /// over [`timeline::BOX_FILL_S`] to its state after it, within its `stand`
+    /// ([`LookMaterial::set_condition`]). Shown while it has a condition; the outline whole
+    /// wherever the component had one before the shot, else fading in with the rise. The fill is
+    /// painted by the fields `prints` ([`Self::prints`], none without the frame).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one tint's two materials and visibility, the two stores, the stand it rises in and the fields it is painted by"
+    )]
+    fn fill(
         &self,
         tint: &BoxTint,
         outline: Option<&MeshMaterial3d<OutlineMaterial>>,
         look: Option<&MeshMaterial3d<LookMaterial>>,
         visibility: &mut Mut<Visibility>,
-        hull: Option<&GlobalTransform>,
+        stand: Option<Stand>,
         prints: &[FieldPrint],
         outlines: &mut Assets<OutlineMaterial>,
         looks: &mut Assets<LookMaterial>,
     ) {
-        let (plan, kind, c) = (self.plan, self.kind, self.c);
-        let b = &plan.boxes[tint.index];
-        let start = box_start(plan, kind, b, self.reduce);
-        let run = if self.reduce {
-            self.fade_from(start)
-        } else {
-            timeline::progress(c, start, timeline::BOX_FILL_S)
-        };
-        // Whole exactly when its run is: the ease's solve lands within a tolerance of its end.
-        let rise = if run >= 1.0 || self.reduce {
-            run
-        } else {
-            timeline::ease_enter(run)
-        };
+        let b = &self.plan.boxes[tint.index];
+        let rise = self.rise(b);
         let (before, condition) = (look::condition(b, 0.0), look::condition(b, rise));
         if let Some(mut m) = outline.and_then(|m| outlines.get_mut(&m.0)) {
             m.set_fade(if before.is_some() { 1.0 } else { rise });
@@ -1532,16 +1622,11 @@ impl<'a> Playing<'a> {
         if let Some(mut m) = look.and_then(|m| looks.get_mut(&m.0)) {
             m.set_fade(condition.is_some() as u8 as f32);
             if let Some(condition) = condition {
-                m.set_condition(condition);
+                m.set_condition(condition, stand);
             }
             m.pictures = self.atlas().cloned();
             if let Some(potency) = &self.plan.potency {
                 m.set_fields(prints, potency);
-            }
-            if let Some(hull) = hull {
-                let up = *hull.up();
-                let height = |y: f32| hull.transform_point(Vec3::Y * y).dot(up);
-                m.set_fill_span(up, b.heights.map(|(lo, hi)| (height(lo), height(hi))));
             }
         }
         visibility.set_if_neq(if condition.is_some() {
@@ -1560,11 +1645,12 @@ impl<'a> Playing<'a> {
 pub fn animate(
     corner: Res<Corner>,
     knobs: Res<Knobs>,
-    (exhibits, detail, mut images, mut jobs): (
+    (exhibits, detail, mut images, mut jobs, meshes): (
         Res<Exhibits>,
         Res<PictureDetail>,
         ResMut<Assets<Image>>,
         ResMut<PictureJobs>,
+        Res<Assets<Mesh>>,
     ),
     mut stage: ResMut<Stage>,
     hulls: Query<&GlobalTransform>,
@@ -1606,12 +1692,7 @@ pub fn animate(
         ),
     >,
     mut boxes: Query<
-        (
-            &BoxTint,
-            Option<&MeshMaterial3d<OutlineMaterial>>,
-            Option<&MeshMaterial3d<LookMaterial>>,
-            &mut Visibility,
-        ),
+        Tint,
         (
             With<StageItem>,
             Without<LineSeg>,
@@ -1642,12 +1723,12 @@ pub fn animate(
     let Some(showing) = corner.showing else {
         camera.is_active = false;
         shell_visibility.set_if_neq(Visibility::Hidden);
-        return;
+        return; // No record on show.
     };
     let Some(exhibit) = exhibits.0.get(showing.record) else {
         camera.is_active = false;
         shell_visibility.set_if_neq(Visibility::Hidden);
-        return;
+        return; // The record on show has left the exhibits.
     };
     camera.is_active = inset_active(&showing);
     let plan = &*exhibit.plan;
@@ -1686,8 +1767,7 @@ pub fn animate(
     for (mark, material, mut visibility) in &mut marks {
         playing.mark(mark, material, &mut visibility, &mut glows);
     }
-    // The state fills rise along the hull's up, the tank's; the fields are taken in its frame,
-    // and drawn once their pictures are written.
+    // The fields are taken in the hull's frame, and drawn once their pictures are written.
     let hull = stage.hull.and_then(|hull| hulls.get(hull).ok());
     let prints = hull.and_then(|hull| playing.prints(hull));
     for (look, mut visibility) in &mut volumes {
@@ -1702,12 +1782,12 @@ pub fn animate(
             playing.potency(),
         );
     }
-    for (tint, outline, look, mut visibility) in &mut boxes {
-        playing.fill(
-            tint,
-            outline,
-            look,
-            &mut visibility,
+    // With no hull the tank's stage view has not landed, and every tint hangs in that view.
+    if let Some(hull) = hull {
+        playing.fills(
+            &mut boxes,
+            &hulls,
+            &meshes,
             hull,
             prints.as_deref().unwrap_or_default(),
             &mut outlines,
@@ -2097,7 +2177,6 @@ mod tests {
     use super::super::picture::tests::DETAIL;
     use super::super::plan::LEG_EPS_M;
     use super::super::plan::tests::Library;
-    use super::super::timeline::Condition;
     use super::*;
     use crate::damage_cam::shapes::{TankAsset, TankShapes};
     use crate::damage_cam::{PenetrationReport, RoundEnd};
@@ -4377,6 +4456,72 @@ mod tests {
         assert!(
             reduced.iter().all(|n| *n > 0) && out.iter().all(|n| *n > 0),
             "{reduced:?} reduced, {out:?} out of action"
+        );
+    }
+
+    /// A fill is measured on its part as it stands, wherever the servos have carried it since the
+    /// plan was made: with the tank on a slope and every part lifted and turned in it (fixture
+    /// poses), the real [`animate`] colours every vertex of a component out of action, and stands a
+    /// reduced one's level the share of its pool gone from its lowest vertex to its highest along
+    /// the tank's up. The x-ray
+    /// relies on it: it plays one plan while the gun moves, so heights taken from the plan's shapes
+    /// leave a raised barrel hatched at its breech end alone.
+    #[test]
+    fn a_fill_is_measured_on_the_part_as_it_stands() {
+        let library = with_prior_damage();
+        let asset = TankAsset::load(&library.vehicle).unwrap();
+        let kind = CornerKind::Victim;
+        let slope = Quat::from_euler(EulerRot::XYZ, 0.3, 0.7, -0.2);
+        let tank = GlobalTransform::from(Transform::from_xyz(4.0, 2.0, -3.0).with_rotation(slope));
+        let part =
+            tank * Transform::from_xyz(0.0, 1.5, 0.0).with_rotation(Quat::from_rotation_x(0.6));
+        let up = *tank.up();
+        let (mut reduced, mut out) = (0, 0);
+        for (index, record) in library.records.iter().enumerate() {
+            let (mut app, parts) = staged(&library, &asset, index, kind, Vec3::ZERO);
+            held(&mut app, &record.plan, kind);
+            let world = app.world_mut();
+            let hull = world.resource::<Stage>().hull.expect("a rebuilt stage");
+            world.entity_mut(hull).insert(tank);
+            for (entity, ..) in &parts {
+                world.entity_mut(*entity).insert(part);
+            }
+            app.update();
+            let world = app.world_mut();
+            let mut fills = world.query::<(&BoxTint, &Mesh3d, &MeshMaterial3d<LookMaterial>)>();
+            for (tint, mesh, material) in fills.iter(world) {
+                let b = &record.plan.boxes[tint.index];
+                let name = format!("{} {}", record.stem, b.name);
+                let looks = world.resource::<Assets<LookMaterial>>();
+                let params = looks.get(&material.0).unwrap().params;
+                let level = look::fill_level(&params);
+                let (low, high) = world
+                    .resource::<Assets<Mesh>>()
+                    .get(&mesh.0)
+                    .and_then(|mesh| mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3())
+                    .expect("a stand-in mesh's positions")
+                    .iter()
+                    .map(|&vertex| part.transform_point(Vec3::from(vertex)).dot(up))
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), height| {
+                        (low.min(height), high.max(height))
+                    });
+                if b.lost || b.pool_lost() >= 1.0 {
+                    assert!(level >= high, "{name}: coloured to {level} of {high}");
+                    out += 1;
+                } else {
+                    assert_eq!(params.state.truncate(), up, "{name}: not up the tank");
+                    let want = low + (high - low) * b.pool_lost();
+                    assert!(
+                        (level - want).abs() < POSITION_TOL_M,
+                        "{name}: level {level}, not {want} of {low}..{high}"
+                    );
+                    reduced += 1;
+                }
+            }
+        }
+        assert!(
+            reduced > 0 && out > 0,
+            "{reduced} reduced, {out} out of action"
         );
     }
 

@@ -18,7 +18,7 @@ import constants::MATERIAL_BIND_GROUP;
 //                 line of `edge` `span.w` px wide at the level, all half-Lambert shaded with
 //                 `shade.y` the light's share. The level rises along `state.xyz` (world up, unit)
 //                 from `span.x` to `span.y` (world m) by `state.w` (the share lost) times the fade;
-//                 with `span.z = 0` (no known heights) the fill covers the mesh once the fade is on.
+//                 with `span.z = 0` (out of action) the fill covers the mesh once the fade is on.
 //                 The fields' painting (`footprint`) lies over the fill.
 //   4 volume      the record's fields as one volume, drawn on the back faces of a box about
 //                 every field's reach, whatever stands in front. A pixel takes the strongest band
@@ -89,8 +89,8 @@ struct LookParams {
     mode: vec4<f32>,
     // xyz: the fill's up (world, unit); w: the share of the height filled.
     state: vec4<f32>,
-    // x, y: the low and high heights along the up (world m); z: heights known (1); w: the fill
-    // line's width (px).
+    // x, y: the low and high heights along the up (world m); z: the fill has a level between them
+    // (1) or covers the mesh (0); w: the fill line's width (px).
     span: vec4<f32>,
     // rgb: the unfilled remainder's colour.
     rest: vec4<f32>,

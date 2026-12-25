@@ -191,6 +191,15 @@ impl Default for LookParams {
     }
 }
 
+/// Where a component stands as it is drawn, for its fill to rise in: along `up` (world, unit), the
+/// heights (world m) of its meshes' lowest and highest vertices.
+#[derive(Clone, Copy, Debug)]
+pub struct Stand {
+    pub up: Vec3,
+    pub low: f32,
+    pub high: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LookKey {
     bias: bool,
@@ -289,29 +298,24 @@ impl LookMaterial {
         }
     }
 
-    /// A state fill's frame: `up` (world, unit) and its component's low and high heights along it
-    /// (world m), `None` where the component has no known shape and its fill covers it whole.
-    pub fn set_fill_span(&mut self, up: Vec3, heights: Option<(f32, f32)>) {
-        self.params.state = up.extend(self.params.state.w);
-        self.params.span = match heights {
-            Some((lo, hi)) => Vec4::new(lo, hi, 1.0, self.params.span.w),
-            None => Vec4::new(0.0, 0.0, 0.0, self.params.span.w),
-        };
-    }
-
-    /// A state fill at `condition`: reduced, red from the bottom up to its share over the
-    /// untouched grey, a crisp lighter line between them; out of action, whole, charcoal under
-    /// a red hatch.
-    pub fn set_condition(&mut self, condition: Condition) {
-        let (color, line, hatch) = match condition {
-            Condition::Damaged(_) => (timeline::STATE_RED, timeline::STATE_LINE, false),
-            Condition::Dead => (timeline::STATE_DEAD, timeline::STATE_RED, true),
+    /// A state fill at `condition`: reduced, red from the bottom of `stand` up to its share over
+    /// the untouched grey, a crisp lighter line between them; out of action, the whole mesh
+    /// charcoal under a red hatch, whatever its `stand`: no height bounds it. `stand` is `None`
+    /// where none of the component's meshes has loaded, so none is drawn.
+    pub fn set_condition(&mut self, condition: Condition, stand: Option<Stand>) {
+        let (color, line, hatch, stand) = match condition {
+            Condition::Damaged(_) => (timeline::STATE_RED, timeline::STATE_LINE, false, stand),
+            Condition::Dead => (timeline::STATE_DEAD, timeline::STATE_RED, true, None),
         };
         let (color, line) = (LinearRgba::from(color), LinearRgba::from(line));
         self.params.color = Vec4::new(color.red, color.green, color.blue, 1.0);
         self.params.edge = Vec4::new(line.red, line.green, line.blue, 1.0);
         self.params.mode.w = hatch as u8 as f32;
-        self.params.state.w = condition.fill();
+        let (up, span) = stand.map_or((Vec3::ZERO, Vec3::ZERO), |stand| {
+            (stand.up, Vec3::new(stand.low, stand.high, 1.0))
+        });
+        self.params.state = up.extend(condition.fill());
+        self.params.span = span.extend(self.params.span.w);
     }
 
     /// The fields' painting by `rule` ([`Footprint::lane`]) in the bands' thresholds `potency`
@@ -1400,9 +1404,23 @@ pub fn condition(b: &BoxPlan, rise: f32) -> Option<Condition> {
     (share > 0.0).then_some(Condition::Damaged(share))
 }
 
-/// The state scale's opaque fill at `condition` ([`LookMaterial::set_condition`]). Its frame
-/// ([`LookMaterial::set_fill_span`]) and its condition are set each frame; its fade multiplies
-/// the level, and is whole wherever it is shown.
+/// How high (world m, along `state.xyz`) a state fill of `params` is coloured:
+/// `pen_cam_look.wesl`, mode 3.
+#[cfg(test)]
+pub fn fill_level(params: &LookParams) -> f32 {
+    let filled = params.state.w * params.shade.w;
+    if params.span.z > 0.5 {
+        params.span.x + (params.span.y - params.span.x) * filled
+    } else if filled > 0.0 {
+        f32::INFINITY
+    } else {
+        f32::NEG_INFINITY
+    }
+}
+
+/// The state scale's opaque fill at `condition`, set again each frame with the component's stand
+/// ([`LookMaterial::set_condition`]); its fade multiplies the level, and is whole wherever it is
+/// shown.
 fn state(condition: Condition, masks: &MaskSet) -> LookMaterial {
     let mut m = LookMaterial::new(MODE_STATE, LinearRgba::BLACK, 1.0, Blend::Opaque, masks);
     m.bias = true;
@@ -1412,7 +1430,7 @@ fn state(condition: Condition, masks: &MaskSet) -> LookMaterial {
     m.params.span.w = STATE_LINE_PX;
     m.params.hatch.x = STATE_HATCH_PX;
     m.params.hatch.y = STATE_HATCH_SHARE;
-    m.set_condition(condition);
+    m.set_condition(condition, None);
     m
 }
 
@@ -2179,7 +2197,6 @@ mod tests {
             name: "fixture".to_owned(),
             role,
             center: None,
-            heights: None,
             count: 10,
             hp: 10,
             line: 1.0,
@@ -2784,7 +2801,9 @@ mod tests {
              `the_stretch_holds_every_point_of_its_field` and \
              `the_near_plane_is_the_eye_ray_s_one_front_bound` for `stretch`, \
              `the_pen_cam_intensity_times_a_face_is_its_dose` for the intensity's law, \
-             `the_eye_depth_runs_forward_in_both_projections` for `eye_depth` and `eye_ray`) and \
+             `the_eye_depth_runs_forward_in_both_projections` for `eye_depth` and `eye_ray`, \
+             `stage::tests::a_fill_is_measured_on_the_part_as_it_stands` for `fragment`'s fill \
+             level (`fill_level`)) and \
              a hidden capture of every frame the moved items draw (`OVERMATCH_CAPTURE` over \
              the game's corner and x-ray) shows the change meant.",
             moved.join("\n")

@@ -64,7 +64,7 @@ use super::super::picture::{PictureDetail, PictureJobs, ViewPictures};
 use super::super::plan::{BoxPlan, Plan};
 use super::super::potency::Potency;
 use super::super::stage::{
-    self, BoxTint, FieldVolume, LineSeg, LookCtx, MarkItem, Piece, Playing, component_meshes,
+    self, BoxTint, FieldVolume, LineSeg, LookCtx, MarkItem, Piece, Playing, Tint, component_meshes,
     mask_copy, round_copies, spawn_glass,
 };
 use super::super::timeline::CornerKind;
@@ -926,10 +926,11 @@ fn dress(
 pub(super) fn animate(
     time: Res<Time>,
     mut state: ResMut<XRayState>,
-    (detail, mut images, mut jobs): (
+    (detail, mut images, mut jobs, meshes): (
         Res<PictureDetail>,
         ResMut<Assets<Image>>,
         ResMut<PictureJobs>,
+        Res<Assets<Mesh>>,
     ),
     knobs: Res<Knobs>,
     hulls: Query<&GlobalTransform>,
@@ -970,12 +971,7 @@ pub(super) fn animate(
         ),
     >,
     mut boxes: Query<
-        (
-            &BoxTint,
-            Option<&MeshMaterial3d<OutlineMaterial>>,
-            Option<&MeshMaterial3d<LookMaterial>>,
-            &mut Visibility,
-        ),
+        Tint,
         (
             With<XRayItem>,
             Without<LineSeg>,
@@ -1006,7 +1002,7 @@ pub(super) fn animate(
     >,
 ) {
     let Some(built) = state.built.as_mut() else {
-        return;
+        return; // The x-ray is down.
     };
     // The fields' pictures at the detail of the x-ray's camera.
     if stage::field_box(&built.plan, CornerKind::Victim).is_some()
@@ -1060,18 +1056,18 @@ pub(super) fn animate(
             );
         }
     }
-    for (tint, outline, look, mut visibility) in &mut boxes {
-        playing.fill(
-            tint,
-            outline,
-            look,
-            &mut visibility,
-            hull,
-            prints.as_deref().unwrap_or_default(),
-            &mut outlines,
-            &mut looks,
-        );
-    }
+    let Some(hull) = hull else {
+        return; // The tank's view was despawned, every tint with it: [`build`] dresses the next.
+    };
+    playing.fills(
+        &mut boxes,
+        &hulls,
+        &meshes,
+        hull,
+        prints.as_deref().unwrap_or_default(),
+        &mut outlines,
+        &mut looks,
+    );
 }
 
 /// Log each edge of the x-ray's drawing, on `Time<Real>` — the frame-cost stream's clock
@@ -1254,10 +1250,6 @@ impl LiveState {
                     name: live.name.clone(),
                     role: live.role,
                     center: shape.map(|shape| shape.center()),
-                    heights: shape.map(|shape| {
-                        let (lo, hi) = shape.bounds();
-                        (lo.y, hi.y)
-                    }),
                     count: live.max,
                     hp,
                     line: 0.0,
