@@ -224,8 +224,8 @@ Settle sets the patches on loose pieces aside and hands them to the run
 A row carries for the law only on the belt's outer face, at a link with a spring band, leaning along
 it. The shoe's edges and the hull-fixed wraps are rigid steel and hold without a bound. A piece the
 law loads and no row carries is met only by that steel, or not yet by the solver: the run returns
-none of its load in that step, and the server counts it (`belt_unmet_bodies`). Coverage enters both
-channels through the support's column quadrature.
+none of its load in that step. Coverage enters both channels through the support's column
+quadrature.
 
 Known differences between the channels, none tuned:
 

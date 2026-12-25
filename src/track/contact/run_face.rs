@@ -48,7 +48,7 @@ use super::forces::{LinkRise, LoosePatch};
 use super::stop_contacts::{Bearing, BeltFace, ShoeFace};
 use crate::Layer;
 use crate::avian_ext::reaction_bound::{At, Bounds, Member};
-use crate::cost::stages::{Stage, Stages, Work};
+use crate::cost::stages::{Stage, Stages};
 use crate::track::derive::SuspensionParams;
 use crate::track::rig_geom::{Pose, RigGeom};
 use crate::track::route::build_route;
@@ -277,39 +277,29 @@ impl Faces<'_, '_> {
     }
 }
 
-/// How a run answers one loose body under its side.
-#[derive(Debug)]
-enum Answered {
-    /// Its rows, each beside its weight, return between them at most this load, N.
-    Group(Vec<(Member, f32)>, f32),
-    /// The law loads it and no row carries it: it is met only by rigid steel, which holds without
-    /// a bound, or not yet by the solver. The run returns none of its load in this step.
-    Unmet,
-}
-
 /// Bound the rows of every loose body under a settled run (module doc), once Settle has read the
 /// support's load on it. Naming the groups is serial: [`Bounds`] is one store.
 pub(crate) fn bound(faces: Faces, time: Res<Time>, mut bounds: ResMut<Bounds>) {
-    let stages = faces.stages.as_deref();
-    let _stage = Stages::start(stages, Stage::BeltFaces);
+    let _stage = Stages::start(faces.stages.as_deref(), Stage::BeltFaces);
     let dt = time.delta_secs();
-    let mut unmet = 0;
-    for answered in faces.each(|patches, rows| answer(patches, &rows)) {
-        match answered {
-            Answered::Group(members, most) => {
-                bounds.load(members, most * dt);
-            }
-            Answered::Unmet => unmet += 1,
-        }
-    }
-    if let Some(stages) = stages {
-        stages.add(Work::BeltUnmetBodies, unmet);
+    for Answer { rows, load } in faces.each(|patches, rows| answer(patches, &rows)) {
+        bounds.load(rows, load * dt);
     }
 }
 
-/// How the run answers each body its side's `patches` load or its `rows` meet, in entity order:
-/// one group a body, weighted by [`plate`].
-fn answer(patches: &[LoosePatch], rows: &[Row]) -> Vec<Answered> {
+/// How a run answers one loose body: the rows that carry it, each beside its weight, return the
+/// law's load on it between them, N.
+#[derive(Debug)]
+struct Answer {
+    rows: Vec<(Member, f32)>,
+    load: f32,
+}
+
+/// The run's answer to each body one of its `rows` carries, under its side's `patches`, in entity
+/// order: one load a body, weighted by [`plate`]. A body the law loads and no row carries has none:
+/// it is met only by rigid steel, which holds without a bound, or not yet by the solver, and the
+/// run returns none of its load in this step.
+fn answer(patches: &[LoosePatch], rows: &[Row]) -> Vec<Answer> {
     let mut bodies: BTreeMap<Entity, (Vec<&LoosePatch>, Vec<&Row>)> = BTreeMap::new();
     for patch in patches {
         bodies.entry(patch.body).or_default().0.push(patch);
@@ -318,17 +308,15 @@ fn answer(patches: &[LoosePatch], rows: &[Row]) -> Vec<Answered> {
         bodies.entry(row.body).or_default().1.push(row);
     }
     (bodies.into_values())
-        .map(|(patches, rows)| {
-            if rows.is_empty() {
-                return Answered::Unmet;
-            }
-            let members = (rows.iter().zip(plate(&patches, &rows)))
+        .filter(|(_, rows)| !rows.is_empty())
+        .map(|(patches, rows)| Answer {
+            load: patches.iter().map(|patch| patch.load).sum(),
+            rows: (rows.iter().zip(plate(&patches, &rows)))
                 .map(|(row, weight)| {
                     let (at, lean) = (row.at, row.lean);
                     (Member { at, lean }, weight)
                 })
-                .collect();
-            Answered::Group(members, patches.iter().map(|patch| patch.load).sum())
+                .collect(),
         })
         .collect()
 }
@@ -497,17 +485,18 @@ mod tests {
                 .map(|(index, &place)| row(index, body, place))
                 .collect();
             let patches: Vec<LoosePatch> = patches.iter().map(|&at| patch(body, at)).collect();
-            let answered = answer(&patches, &rows);
-            let [Answered::Group(members, most)] = &answered[..] else {
-                panic!("one body is one group: {answered:?}");
+            let answers = answer(&patches, &rows);
+            let [held] = &answers[..] else {
+                panic!("one body is one load: {answers:?}");
             };
             let load: f32 = patches.iter().map(|patch| patch.load).sum();
             assert!(
-                (most - load).abs() < 1e-3,
-                "the group holds {most} of {load} N"
+                (held.load - load).abs() < 1e-3,
+                "the rows hold {} of {load} N",
+                held.load
             );
-            assert_eq!(members.len(), rows.len(), "every row is in the group");
-            members.iter().map(|(_, weight)| *weight).collect()
+            assert_eq!(held.rows.len(), rows.len(), "every row is in the load");
+            held.rows.iter().map(|(_, weight)| *weight).collect()
         };
 
         // A slab turned under the shoe: the two corners at an end stand apart along the hull too.
@@ -548,10 +537,7 @@ mod tests {
             &[row(0, body, (0.0, 0.0)), row(1, other, (0.0, 0.0))],
         );
         let mut holds: Vec<_> = (two.iter())
-            .map(|answered| match answered {
-                Answered::Group(members, most) => (members[0].0.at.contact.0, members.len(), *most),
-                Answered::Unmet => panic!("both bodies have a row: {two:?}"),
-            })
+            .map(|held| (held.rows[0].0.at.contact.0, held.rows.len(), held.load))
             .collect();
         holds.sort_unstable_by_key(|(row, ..)| *row);
         assert_eq!(
@@ -560,16 +546,13 @@ mod tests {
             "each holds its own load"
         );
         assert!(
-            matches!(
-                answer(&[patch(body, (0.0, 0.0, 100.0))], &[])[..],
-                [Answered::Unmet]
-            ),
-            "a loaded body no row carries is named"
+            answer(&[patch(body, (0.0, 0.0, 100.0))], &[]).is_empty(),
+            "a body no row carries has no answer"
         );
         assert!(
             matches!(
                 answer(&[], &[row(0, body, (0.0, 0.0))])[..],
-                [Answered::Group(_, 0.0)]
+                [Answer { load: 0.0, .. }]
             ),
             "a body the law does not load is held at nothing"
         );

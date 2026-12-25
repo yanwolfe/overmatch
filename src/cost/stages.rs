@@ -121,9 +121,6 @@ labelled!(
         BeltOwnerTests = "belt_owner_tests",
         BeltPartitionAllocs = "belt_partition_allocs",
         BeltTerrainSamples = "belt_terrain_samples",
-        // Bodies the support law loads and no row of a run carries, per tank side
-        // (`track::contact::run_face`).
-        BeltUnmetBodies = "belt_unmet_bodies",
         // The game's damage model: one planned crossing, one field throw, and per throw the
         // armour its reach holds; per direction the candidates whose geometry was read
         // and their face crossings.

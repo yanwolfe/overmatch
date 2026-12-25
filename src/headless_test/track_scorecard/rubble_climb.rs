@@ -1145,7 +1145,7 @@ fn park_read(bed: &mut Bed) -> ParkTick {
 }
 
 /// The belt work counts the parked summary averages.
-const PARK_WORK: [&str; 13] = [
+const PARK_WORK: [&str; 12] = [
     "belt_near_colliders",
     "belt_candidates",
     "belt_slab_checks",
@@ -1157,7 +1157,6 @@ const PARK_WORK: [&str; 13] = [
     "belt_partition_cells",
     "belt_partition_patches",
     "belt_terrain_samples",
-    "belt_unmet_bodies",
     "contact_points",
 ];
 
