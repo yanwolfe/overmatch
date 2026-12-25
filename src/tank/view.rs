@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use bevy::app::SceneSpawnerSystems;
 use bevy::gltf::Gltf;
 use bevy::prelude::*;
-use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
+use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 
 use super::model::GunBarrel;
 use super::servo::{ServoCommand, ServoSpec};
@@ -18,6 +18,20 @@ use crate::render_policy::VisualScope;
 #[derive(Component)]
 pub(crate) struct ViewGlb(pub(crate) Handle<Gltf>);
 
+/// The scene of the tank view glb `glb`; `None` while the file is loading.
+pub(crate) fn view_scene<'a>(
+    glb: &Handle<Gltf>,
+    gltfs: &'a Assets<Gltf>,
+) -> Option<&'a Handle<WorldAsset>> {
+    let scene = gltfs.get(glb)?.scenes.first();
+    Some(scene.unwrap_or_else(|| {
+        panic!(
+            "{:?} holds no scene, and `bake` refuses the `.sim.glb` built from it without one",
+            glb.path()
+        )
+    }))
+}
+
 /// Spawn the scene of every [`ViewGlb`] that has landed. One that fails to load is refused where it
 /// is asked for (`PendingTankAssets::loaded`, `geometry_lod`).
 fn show_scenes(
@@ -26,10 +40,9 @@ fn show_scenes(
     mut commands: Commands,
 ) {
     for (root, glb) in &waiting {
-        let Some(gltf) = gltfs.get(&glb.0) else {
+        let Some(scene) = view_scene(&glb.0, &gltfs) else {
             continue; // Still loading.
         };
-        let scene = gltf.scenes.first().expect("a view glb holds a scene");
         commands.entity(root).insert(WorldAssetRoot(scene.clone()));
     }
 }

@@ -82,6 +82,9 @@ fn request(
     commands.insert_resource(Handles { tank, rounds });
 }
 
+/// Why [`Glbs`] finds every one of the [`Handles`] loaded.
+const LOADED: &str = "no rig stands before every view glb has loaded";
+
 /// Reads the view glbs for an observer of `Add<Rig>`.
 #[derive(SystemParam)]
 pub(crate) struct Glbs<'w> {
@@ -157,16 +160,13 @@ impl Glbs<'_> {
     }
 
     fn tank_scene(&self) -> Vec<Authored> {
-        let scene = self.tank_glb().scenes.first();
-        self.scene(scene.expect("a view glb holds a scene"))
+        let scene = crate::tank::view_scene(&self.handles.tank, &self.gltfs);
+        self.scene(scene.expect(LOADED))
     }
 
     /// Every mesh of `scene`.
     fn scene(&self, scene: &Handle<WorldAsset>) -> Vec<Authored> {
-        let scene = self.scenes.get(scene);
-        let world = &scene
-            .expect("no rig stands before every view glb has loaded")
-            .world;
+        let world = &self.scenes.get(scene).expect(LOADED).world;
         let mut drawn = world
             .try_query::<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>()
             .expect("a view glb's scene draws meshes in its materials");
@@ -181,9 +181,7 @@ impl Glbs<'_> {
     }
 
     fn tank_glb(&self) -> &Gltf {
-        self.gltfs
-            .get(&self.handles.tank)
-            .expect("no rig stands before every view glb has loaded")
+        self.gltfs.get(&self.handles.tank).expect(LOADED)
     }
 }
 

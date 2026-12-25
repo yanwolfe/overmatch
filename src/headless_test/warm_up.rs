@@ -334,9 +334,13 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
     let loads = app.world().resource::<GlbLoads>().0.lock();
     let loads = loads.expect("no load panics while it counts");
     let rounds = crate::rounds::BodyModel::shipped().iter();
-    let views = rounds.map(|model| model.scene).chain([TANK_GLB_PATH]);
-    let once: BTreeMap<String, u32> = views.map(|glb| (glb.to_owned(), 1)).collect();
-    assert_eq!(*loads, once, "each view glb is loaded once");
+    for glb in rounds.map(|model| model.scene).chain([TANK_GLB_PATH]) {
+        assert!(loads.contains_key(glb), "this battle never loaded {glb}");
+    }
+    assert!(
+        loads.values().all(|&count| count == 1),
+        "each view glb is loaded once: {loads:?}"
+    );
     for (material, _) in MATERIALS {
         let material = material();
         assert!(

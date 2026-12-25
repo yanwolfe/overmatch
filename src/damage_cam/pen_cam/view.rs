@@ -8,14 +8,14 @@
 
 use std::collections::BTreeMap;
 
+use bevy::gltf::Gltf;
 use bevy::prelude::*;
-use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 
 use super::{Corner, CornerRig, Exhibits};
 use crate::geometry_lod::SourceDetail;
 use crate::render_policy::VisualScope;
 use crate::spec::TankSpec;
-use crate::tank::{ServoRole, servo_pose};
+use crate::tank::{ServoRole, ViewGlb, servo_pose};
 
 /// The hull node every tank view names; the record's frame is its frame.
 pub(super) const HULL_NODE: &str = "Hull";
@@ -99,10 +99,10 @@ pub struct StageView {
 impl StageView {
     /// Spawn the stage view of the tank file `vehicle` (relative to the asset root).
     pub fn spawn(commands: &mut Commands, asset_server: &AssetServer, vehicle: &str) -> Self {
-        let (scene, spec) = Self::load(asset_server, vehicle);
+        let (glb, spec) = Self::load(asset_server, vehicle);
         let root = commands
             .spawn((
-                WorldAssetRoot(scene),
+                ViewGlb(glb),
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 VisualScope::PEN_CAM_STAGE,
@@ -119,14 +119,11 @@ impl StageView {
         }
     }
 
-    /// The assets a stage view of the tank file `vehicle` is spawned from: its scene and its tank
-    /// file. A holder of these handles keeps them loaded between views.
-    pub fn load(
-        asset_server: &AssetServer,
-        vehicle: &str,
-    ) -> (Handle<WorldAsset>, Handle<TankSpec>) {
+    /// The assets a stage view of the tank file `vehicle` is spawned from: its view glb and its
+    /// tank file. A holder of these handles keeps them loaded between views.
+    pub fn load(asset_server: &AssetServer, vehicle: &str) -> (Handle<Gltf>, Handle<TankSpec>) {
         (
-            asset_server.load(GltfAssetLabel::Scene(0).from_asset(view_glb(vehicle))),
+            asset_server.load(view_glb(vehicle)),
             asset_server.load(vehicle.to_owned()),
         )
     }
