@@ -136,3 +136,16 @@ against 0.929 (clear ground 0.823); wake bump at most 0.022 m against 0.211; no 
 crush (heap 0.08 against 0.23 m of rise, yard 0.47 against 0.69), and in the hall it stands on the ground where it stood 0.05 to
 0.07 m up. Worse in some starts: fastest piece 11.2 m/s against 6.5 (heap), rigid overlap 0.24 m against 0.08 (yard), ticks over
 budget in the shuttle 8.5 against 7 in the middle and 143 against 66 at most. Whether it feels right is the owner's to say.
+
+The figures behind the ride and the tick, least to most over the starts (MEASURED: three starts a fixture scene, nine of the hall
+crossing; height is the hull's mean while it touches a loose piece, over its height on clear ground):
+| what | repair | shipped |
+|---|---|---|
+| height through the heap, m | 0.009–0.026 | 0.101–0.114 |
+| height through the yard, m | 0.164–0.228 | 0.228–0.342 |
+| height over the last 5 s at rest after the heap pivot, m | −0.002–0.003 | 0.105–0.131 |
+| height through the hall, m | −0.004–0.005 | 0.024–0.076 |
+| share of the law's load on free pieces the rows returned, heap | 0.57–0.76 | – |
+| the same, hall | 0.93–1.24 | – |
+| whole tick, pull over the box layer, ms | 4.39–4.40 | 4.09–4.14 |
+| whole tick, pivot on the box layer, ms | 5.64–5.67 | 5.11–5.15 |
