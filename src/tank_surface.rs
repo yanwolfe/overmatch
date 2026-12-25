@@ -1121,8 +1121,9 @@ fn show_specimens(
 }
 
 /// Surface a failed surface-map load (ADR-0011): the maps load as each vehicle is dressed, after the
-/// loads [`crate::assets::report_failed_load`] watches were asked for. A map that fails to decode never lands, so its surfaces would wear their glb look for
-/// the rest of the session with nobody told. Required, in-repo asset ⇒ panic.
+/// loads [`crate::assets::report_failed_load`] watches were asked for. A map that fails to decode
+/// never lands, so its surfaces would wear their glb look for the rest of the session with nobody
+/// told. Required, in-repo asset ⇒ panic.
 fn report_failed_surface_map(
     mut failures: MessageReader<AssetLoadFailedEvent<Image>>,
     vehicles: Res<SurfaceVehicles>,

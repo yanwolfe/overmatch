@@ -1,6 +1,6 @@
 (
     admission_s: (0.250, Taste("server time admission: maximum simulation debt admitted from one wall-time batch; also the view continuity floor")),
-    view_window_s: (10.0, Taste("view buffering memory: retain frame-start-to-arrival lateness for this many seconds. The debug panel reads its jitter and lost ticks over the same seconds: under 4 a single lost tick would pass its 1 % warning (derived at 32 Hz)")),
+    view_window_s: (10.0, Taste("view buffering memory: retain frame-start-to-arrival lateness for this many seconds. The debug panel reads its jitter and lost ticks over the same seconds: at 3.1 or less a single lost tick reaches its 1 % warning (derived at 32 Hz)")),
     view_rate: (0.2, Taste("view pacing: maximum fractional real-time correction, for smooth catch-up")),
     view_pending_s: (0.250, Taste("shot presentation: wait this many view seconds for a released fact's shooter rig before omitting its cosmetic")),
     view_cut_s: (0.250, Taste("view continuity: simulation backlog above this duration cuts; floored by the server admission cap")),

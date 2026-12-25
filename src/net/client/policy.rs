@@ -95,7 +95,7 @@ mod tests {
     use super::*;
 
     /// A late round's age is refused at load when it is no duration, or longer than a catch-up may
-    /// march: such a round would pass the client's gate and be refused at every shot instead.
+    /// march: such a round would pass the client's gate and stop the game at `on_fire_shell`.
     #[test]
     fn a_late_round_older_than_a_catch_up_is_refused_at_load() {
         let longest = TickSpan::of(MAX_COSMETIC_CATCH_UP_TICKS);

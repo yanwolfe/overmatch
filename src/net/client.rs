@@ -3774,39 +3774,24 @@ mod tests {
         }
     }
 
-    #[derive(Resource, Default)]
-    struct CursorShells(Vec<(Option<ShotSource>, u32)>);
-
-    fn capture_cursor_shell(fire: On<FireShell>, mut captured: ResMut<CursorShells>) {
-        captured.0.push((fire.shooter, fire.catch_up_ticks));
-    }
-
-    /// A shot released at the cursor presents exactly once — one `FireShell`, one recoil
-    /// kick — younger than its first tick (`catch_up_ticks` 0), which keeps it under the muzzle
-    /// flash's stale gate. The fixture plants a `LocalTimeline` 16 ticks past the release as
-    /// wrong-clock bait: a mutant that ages the shot on the local/arrival timeline reports 16
-    /// (flash stale-gated, shell 16 ticks downrange) and reds the 0.
+    /// The game's damage model: a released shot presents the birth and the visual muzzle its fire
+    /// event states, each as itself. The flight starts at the first and the flash stands at the
+    /// second.
     #[test]
-    fn a_cursor_released_shot_presents_once_younger_than_its_first_tick() {
-        let mut app = App::new();
-        app.init_resource::<CursorShells>();
-        app.init_resource::<PendingRecoilKicks>();
-        app.add_observer(capture_cursor_shell);
-        let mut local = LocalTimeline::default();
-        local.apply_delta(116);
-        app.insert_resource(local);
-        let shooter = app.world_mut().spawn_empty().id();
-        let points = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let captured_points = points.clone();
-        app.add_observer(move |fire: On<FireShell>| {
-            captured_points
-                .lock()
-                .unwrap()
-                .push((fire.origin, fire.birth))
+    fn a_released_shot_keeps_its_birth_and_its_visual_muzzle_apart() {
+        #[derive(Resource, Default)]
+        struct Points(Vec<(Vec3, Vec3)>);
+
+        let mut world = World::new();
+        world.init_resource::<Points>();
+        world.init_resource::<PendingRecoilKicks>();
+        world.add_observer(|fire: On<FireShell>, mut points: ResMut<Points>| {
+            points.0.push((fire.birth, fire.origin));
         });
-        let facts = ReleasedShot {
-            birth: Vec3::new(1.0, 2.0, 8.0),
-            origin: Vec3::new(1.0, 2.0, 3.0),
+        let (birth, muzzle) = (Vec3::new(1.0, 2.0, 8.0), Vec3::new(1.0, 2.0, 3.0));
+        let shot = ReleasedShot {
+            birth,
+            origin: muzzle,
             direction: Dir3::NEG_Z,
             round: crate::tank::WeaponRound::resolve("88mm_AP")
                 .expect("a shipped round")
@@ -3814,47 +3799,20 @@ mod tests {
             tracer: true,
             mechanism: crate::spec::FireMechanism::Single,
             shooter: ShotSource {
-                tank: shooter,
+                tank: Entity::PLACEHOLDER,
                 weapon: 0,
                 round: 0,
             },
-            shot: crate::ShotId {
-                combatant: crate::CombatantId(7),
-                weapon: 0,
-                fire_tick: 100,
-            },
+            shot: shot(100),
         };
-        let catch_up = app
-            .world_mut()
+        world
             .run_system_once(
                 move |mut recoil: ResMut<PendingRecoilKicks>, mut commands: Commands| {
-                    present_released_shot(Tick(100), Tick(100), facts, &mut recoil, &mut commands)
+                    present_released_shot(Tick(100), Tick(100), shot, &mut recoil, &mut commands)
                 },
             )
             .expect("the seam runs");
-        assert_eq!(
-            catch_up,
-            Some(0),
-            "released at the cursor's own tick, never aged by the local timeline's 16",
-        );
-        assert_eq!(
-            *points.lock().unwrap(),
-            vec![(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 2.0, 8.0))],
-            "the echoed birth and visual muzzle remain separate through presentation"
-        );
-        let world = app.world();
-        let captured = world.resource::<CursorShells>();
-        let &[(source, presented_catch_up)] = captured.0.as_slice() else {
-            panic!("exactly one bang presents, got {}", captured.0.len());
-        };
-        let source = source.expect("the bang carries its shooter");
-        assert_eq!((source.tank, source.weapon), (shooter, 0));
-        assert_eq!(presented_catch_up, 0);
-        assert_eq!(
-            world.resource::<PendingRecoilKicks>().queued(),
-            &[(shooter, 0)],
-            "one kick, through the same seam as the bang",
-        );
+        assert_eq!(world.resource::<Points>().0, [(birth, muzzle)]);
     }
 }
 

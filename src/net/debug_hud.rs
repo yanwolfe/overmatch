@@ -278,17 +278,6 @@ fn spawn_debug_hud(mut commands: Commands, fonts: Res<UiFonts>) {
         });
 }
 
-/// `excess` is a gap less its nominal `tick`.
-fn excess_colour(excess: Duration, tick: Duration) -> Color {
-    if excess > tick * ALARM_EXCESS_TICKS {
-        NET_ALARM
-    } else if excess >= tick * WARN_EXCESS_TICKS {
-        NET_WARN
-    } else {
-        TEXT
-    }
-}
-
 /// The colour of a value in the band it has reached.
 fn band_colour<T: PartialOrd>(value: T, warn: T, alarm: T) -> Color {
     if value >= alarm {
@@ -316,22 +305,24 @@ fn lost_readout(lost: f64) -> (String, Color) {
     )
 }
 
-/// A client frame past the warning budget that outlasts every watched silence is named as the client's stall: the server's rate
-/// over it is unknown, not low. Otherwise the server's rate, from the watched silence. Cap at the
-/// nominal rate: coalesced arrivals cannot establish a faster server. Never divide a gap by
-/// skipped ticks: catch-up would conceal stalls.
+/// A client frame past the warning budget that outlasts every watched silence is named as the
+/// client's stall: the server's rate over it is unknown, not low. Otherwise the server's rate, from
+/// the watched silence. Cap at the nominal rate: coalesced arrivals cannot establish a faster
+/// server. Never divide a gap by skipped ticks: catch-up would conceal stalls. Either is coloured
+/// by its excess over `tick`.
 fn server_tick_readout(cadence: Cadence, tick: Duration) -> (String, Color) {
     let Cadence { watched, frame } = cadence;
+    let (warn, alarm) = (tick * WARN_EXCESS_TICKS, tick * ALARM_EXCESS_TICKS);
     let stall = frame.saturating_sub(tick);
-    if frame > watched && stall >= tick * WARN_EXCESS_TICKS {
+    if frame > watched && stall >= warn {
         (
             format!("client {:.0} ms", frame.as_secs_f64() * 1000.0),
-            excess_colour(stall, tick),
+            band_colour(stall, warn, alarm),
         )
     } else {
         (
             format!("{:.1} Hz", watched.max(tick).as_secs_f64().recip()),
-            excess_colour(watched.saturating_sub(tick), tick),
+            band_colour(watched.saturating_sub(tick), warn, alarm),
         )
     }
 }
@@ -583,13 +574,13 @@ mod tests {
     #[test]
     fn a_gap_is_coloured_by_its_excess_over_the_sessions_tick() {
         let (_, _, tick) = tick_app();
+        let (warn, alarm) = (tick * WARN_EXCESS_TICKS, tick * ALARM_EXCESS_TICKS);
+        let short = Duration::from_nanos(1);
         for (excess, colour) in [
-            (tick * WARN_EXCESS_TICKS, NET_WARN),
-            (tick * ALARM_EXCESS_TICKS, NET_WARN),
-            (
-                tick * ALARM_EXCESS_TICKS + Duration::from_nanos(1),
-                NET_ALARM,
-            ),
+            (warn - short, TEXT),
+            (warn, NET_WARN),
+            (alarm - short, NET_WARN),
+            (alarm, NET_ALARM),
         ] {
             for cadence in [
                 Cadence {

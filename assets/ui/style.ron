@@ -11,7 +11,7 @@
     net_debug_refresh_s: (1.0, Taste("network debug panel legibility and stall retention interval")),
     net_warn_excess_ticks: (1, Taste("network debug panel warning threshold in excess authority tick budgets")),
     net_alarm_excess_ticks: (2, Taste("network debug panel alarm threshold in excess authority tick budgets")),
-    net_warn_jitter_ms: (20, Taste("network debug panel jitter warning: the ticks' travel times spread over some 60 ms, so the picture runs that much, two ticks, further behind (derived: an even spread is three times its average change). Above the 17 ms a steady 30 FPS client reads on a perfect link (derived: half a frame)")),
+    net_warn_jitter_ms: (20, Taste("network debug panel jitter warning: the ticks' travel times spread over some 60 ms, so the picture runs that much, two ticks, further behind (derived: an even spread is three times its average change). Above what the client's own steady frames add on a perfect link down to 22 FPS (derived; at most half a frame, and it costs the picture nothing)")),
     net_alarm_jitter_ms: (40, Taste("network debug panel jitter alarm: the picture runs some 120 ms, four ticks, further behind (derived as for the warning)")),
     net_warn_lost_percent: (1.0, Taste("network debug panel lost ticks warning: about one lost tick every three seconds (derived at 32 Hz), a stutter now and then")),
     net_alarm_lost_percent: (5.0, Taste("network debug panel lost ticks alarm: more than one lost tick a second (derived at 32 Hz), a stutter all the time")),
