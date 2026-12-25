@@ -283,6 +283,15 @@ impl Steering {
         }
     }
 
+    /// `state` is one of this mechanism's own.
+    pub(super) fn holds(&self, state: SteerState) -> bool {
+        matches!(
+            (self, state),
+            (Self::Geared(_), SteerState::Geared { .. })
+                | (Self::ClutchBrake(_), SteerState::ClutchBrake { .. })
+        )
+    }
+
     /// Every path the mechanism can order, whole, for the load gate's conditioning check.
     pub(super) fn paths(&self) -> Vec<DrivePath> {
         match self {

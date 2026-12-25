@@ -1,5 +1,4 @@
 use super::*;
-use crate::damage_cam::shapes::TankAsset;
 
 /// Every recorded scenario, by name, name-sorted.
 fn records() -> Vec<(String, PenetrationReport)> {
@@ -29,18 +28,7 @@ fn vocabulary(records: &[(String, PenetrationReport)]) -> ShotVocabulary {
         .collect();
     files.sort();
     files.dedup();
-    let assets: Vec<(&str, TankAsset)> = files
-        .into_iter()
-        .map(|file| (file, TankAsset::load(file).unwrap()))
-        .collect();
-    ShotVocabulary::new(
-        assets
-            .iter()
-            .map(|(file, asset)| (*file, asset.geometry(), asset.spec())),
-        RoundRegistry::shipped(),
-        ConeShape::shipped(),
-        crate::ballistics::spall_cone::BurstFields::shipped(),
-    )
+    crate::kind::shot_vocabulary(files.into_iter().map(crate::kind::of_sheet))
 }
 
 /// Fixture identities: the shooter combatant 7, the struck combatant 9 in its second life.

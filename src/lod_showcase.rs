@@ -7,8 +7,7 @@
 
 use bevy::prelude::*;
 
-use crate::geometry_lod::TankCertificate;
-use crate::track::link_view::{ShoeBelt, shoe_chain_key};
+use crate::track::link_view::{LinkTemplate, ShoeBelt};
 use crate::view::{PlayerView, ViewProfile};
 
 /// Mount the showcase's runtime half — the shoe clamp and the one-shot camera aim.
@@ -89,20 +88,18 @@ pub(crate) struct LodClamp(pub(crate) usize);
 /// Derived from the certificate through `geometry_lod`'s own projection, so this file is not a
 /// second copy of a ladder: a re-cut asset or a moved view profile stages a different scene with no
 /// edit here. An absent chain stages nothing.
-pub(crate) fn shoe_switches(certificate: &TankCertificate, view: ViewProfile) -> Vec<f32> {
-    certificate
-        .chain(&shoe_chain_key())
-        .map(|chain| chain.switches(view))
+pub(crate) fn shoe_switches(shoe: &LinkTemplate, view: ViewProfile) -> Vec<f32> {
+    (shoe.chain())
+        .map(|resolved| resolved.chain().switches(view))
         .unwrap_or_default()
 }
 
 /// The certified deviation each rung carries, millimetres, nearest first — what the legend quotes
 /// in place of a triangle count (the certificate carries deviations; triangles are an output of
 /// generation and are never certified).
-pub(crate) fn shoe_deviations(certificate: &TankCertificate) -> Vec<f32> {
-    certificate
-        .chain(&shoe_chain_key())
-        .map(|chain| chain.rungs.iter().map(|rung| rung.deviation_mm).collect())
+pub(crate) fn shoe_deviations(shoe: &LinkTemplate) -> Vec<f32> {
+    (shoe.chain())
+        .map(|resolved| (resolved.chain().rungs.iter().map(|rung| rung.deviation_mm)).collect())
         .unwrap_or_default()
 }
 

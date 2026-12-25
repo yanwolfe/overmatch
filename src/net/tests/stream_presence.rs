@@ -13,10 +13,10 @@ mod tests {
     use crate::net::protocol::ServoAngles;
     use crate::net::test_harness::{finish, net_physics_app};
 
-    /// Fixture pose in the template's deterministic slot order; every additional laid mount
+    /// Fixture pose in the fixture kind's slot order; every additional laid mount
     /// moves at its own fixture rate so the proof witnesses every servo node.
-    fn fixture_pose(world: &World, yaw: f32, pitch: f32, ticks: f32) -> ServoAngles {
-        let spec = world.resource::<crate::tank::TankTemplate>().spec();
+    fn fixture_pose(yaw: f32, pitch: f32, ticks: f32) -> ServoAngles {
+        let spec = crate::kind::fixture().sheet();
         let (yaw_node, pitch_node) = spec.gunner_aim().unwrap();
         let mut names: Vec<_> = spec.servos.keys().collect();
         names.sort();
@@ -184,14 +184,14 @@ mod tests {
     }
 
     fn client_gameplay_app() -> App {
+        client_gameplay_app_with(|_| {})
+    }
+
+    /// [`client_gameplay_app`] with what `mount` adds before its first frame.
+    fn client_gameplay_app_with(mount: impl FnOnce(&mut App)) -> App {
         let mut app = crate::headless_test::headless_shell();
         app.insert_resource(crate::terrain_grid::ForceFlatWorld)
             .insert_resource(crate::ClientReplica)
-            .insert_resource(crate::tank::PendingTankAssets {
-                spec: Handle::default(),
-                view: None,
-                effects: Vec::new(),
-            })
             .add_plugins((
                 ClientPlugins {
                     tick_duration: crate::sim_tick::SIM_STEP.timestep,
@@ -203,6 +203,7 @@ mod tests {
 
         crate::net::view_clock::install(&mut app);
         crate::net::client::install_replica_consumers(&mut app);
+        mount(&mut app);
         app.init_resource::<FixedFrames>()
             .add_systems(FixedUpdate, |mut frames: ResMut<FixedFrames>| frames.0 += 1);
         finish(&mut app);
@@ -227,7 +228,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut app = client_gameplay_app();
-        let rest = fixture_pose(app.world(), 0.0, 0.0, 0.0);
+        let rest = fixture_pose(0.0, 0.0, 0.0);
         let roots: Vec<_> = [Vec3::new(0.0, 2.0, 0.0), Vec3::new(20.0, 2.0, 0.0)]
             .into_iter()
             .map(|at| {
@@ -236,6 +237,7 @@ mod tests {
                         Remote,
                         Interpolated,
                         crate::net::protocol::NetTank,
+                        crate::kind::fixture().share(),
                         crate::track::sim::EngineRpm(0),
                         Position(at),
                         Rotation::default(),
@@ -331,7 +333,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut app = client_gameplay_app();
-        let rest = fixture_pose(app.world(), 0.0, 0.0, 0.0);
+        let rest = fixture_pose(0.0, 0.0, 0.0);
         let at = Position(Vec3::new(0.0, 2.0, 0.0));
         let root = app
             .world_mut()
@@ -339,6 +341,7 @@ mod tests {
                 Remote,
                 Interpolated,
                 crate::net::protocol::NetTank,
+                crate::kind::fixture().share(),
                 at,
                 history(at),
                 Rotation::default(),
@@ -389,16 +392,13 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut app = client_gameplay_app();
-        let rest = fixture_pose(app.world(), 0.0, 0.0, 0.0);
+        let rest = fixture_pose(0.0, 0.0, 0.0);
         let turn = |tick: u32| RATE * (tick - FIRST) as f32;
         let mut hull = ConfirmedHistory::default();
         let mut aim = ConfirmedHistory::default();
         for tick in FIRST..=LAST {
             hull.insert_present_explicit(Tick(tick), Rotation(Quat::from_rotation_y(turn(tick))));
-            aim.insert_present_explicit(
-                Tick(tick),
-                fixture_pose(app.world(), BEARING - turn(tick), 0.0, 0.0),
-            );
+            aim.insert_present_explicit(Tick(tick), fixture_pose(BEARING - turn(tick), 0.0, 0.0));
         }
         let at = Position(Vec3::new(0.0, 2.0, 0.0));
         let root = app
@@ -407,6 +407,7 @@ mod tests {
                 Remote,
                 Interpolated,
                 crate::net::protocol::NetTank,
+                crate::kind::fixture().share(),
                 crate::track::sim::EngineRpm(0),
                 at,
                 history(at),
@@ -460,7 +461,7 @@ mod tests {
     /// Push tick `tick` of [`turning`] into the replica's hull and aim streams and complete it.
     fn deliver(app: &mut App, root: Entity, first: u32, tick: u32) {
         let (hull, yaw, pitch) = turning(first, f64::from(tick));
-        let pose = fixture_pose(app.world(), yaw, pitch, (tick.saturating_sub(first)) as f32);
+        let pose = fixture_pose(yaw, pitch, (tick.saturating_sub(first)) as f32);
         let mut entity = app.world_mut().entity_mut(root);
         entity
             .get_mut::<ConfirmedHistory<Rotation>>()
@@ -484,8 +485,7 @@ mod tests {
     #[test]
     fn own_and_remote_barrels_are_drawn_where_the_stream_puts_them() {
         use crate::tank::{
-            PendingTankAssets, Rig, ServoIndex, ServoRest, ServoSpec, TankRoot, TankViewReady,
-            ViewNode,
+            Rig, ServoIndex, ServoRest, ServoSpec, TankRoot, TankViewReady, ViewNode,
         };
         use bevy::time::TimeUpdateStrategy;
         use std::time::{Duration, Instant};
@@ -499,14 +499,11 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         for controlled in [false, true] {
-            let mut app = client_gameplay_app();
-            let rest = fixture_pose(app.world(), 0.0, 0.0, 0.0);
+            let mut app = client_gameplay_app_with(|app| {
+                app.add_plugins(crate::kind::look::plugin);
+            });
+            let rest = fixture_pose(0.0, 0.0, 0.0);
             app.insert_resource(crate::net::timing::Timing::view_fixture());
-            let glb = app
-                .world()
-                .resource::<AssetServer>()
-                .load(crate::tank::TANK_GLB_PATH);
-            app.world_mut().resource_mut::<PendingTankAssets>().view = Some(glb);
             app.insert_resource(TimeUpdateStrategy::ManualDuration(
                 crate::sim_tick::SIM_STEP.timestep.mul_f64(FRAME),
             ));
@@ -518,6 +515,7 @@ mod tests {
                     Remote,
                     Interpolated,
                     crate::net::protocol::NetTank,
+                    crate::kind::fixture().share(),
                     crate::track::sim::EngineRpm(0),
                     at,
                     history(at),
@@ -602,12 +600,7 @@ mod tests {
             }
             let expected = |world: &World, cursor: f64, node: Entity| {
                 let (hull, yaw, pitch) = turning(first, cursor);
-                let pose = fixture_pose(
-                    world,
-                    yaw,
-                    pitch,
-                    (cursor - f64::from(first)).max(0.0) as f32,
-                );
+                let pose = fixture_pose(yaw, pitch, (cursor - f64::from(first)).max(0.0) as f32);
                 let mut chain = Vec::new();
                 let mut link = node;
                 while link != root {

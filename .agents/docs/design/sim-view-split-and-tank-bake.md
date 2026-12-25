@@ -68,10 +68,10 @@ coordinates).
 
 **Trivial to bake — one Transform/Vec3/Quat per named node:**
 - servo rest quaternions (spawn data since ADR-0014 — no longer a lazy first-tick capture, which
-  is the field the ConfirmedHistory bug corrupted; `tank::template::TankTemplate::new`) and each servo's
+  is the field the ConfirmedHistory bug corrupted; `tank::template::Body::new`) and each servo's
   local transform + static intermediate chain transforms up to root (`tank::model::rig_world_pose`)
 - muzzle local pose (shell origin/bore) and barrel rest translation (recoil spring origin) —
-  both built in `tank::template::TankTemplate::new`, consumed by `shooting`
+  both built in `tank::template::Body::new`, consumed by `shooting`
 - roadwheel station local poses — the contact-envelope station geometry per wheel
   (`track::forces` / `track::envelope`), plus wheel count/side (derived from the
   `Wheel_L_/R_<n>` name pattern in `bake::roadwheel_side`)

@@ -47,6 +47,7 @@ use crate::debris::{
     DebrisPiece,
     freeze::{AwakePieces, Frozen},
 };
+use crate::kind::Kind;
 use crate::tank::Tank;
 use crate::terrain_grid::HeightGrid;
 
@@ -402,9 +403,8 @@ fn breach(
 fn release_breaches(
     time: Res<Time>,
     mut stress: ResMut<DebrisStress>,
-    tanks: Query<(&Position, &Rotation), With<Tank>>,
+    tanks: Query<(&Position, &Rotation, &Kind), With<Tank>>,
     grid: Option<Res<HeightGrid>>,
-    template: Res<crate::tank::TankTemplate>,
     generation: Res<AuthorityWorld>,
     mut commands: Commands,
 ) {
@@ -417,7 +417,7 @@ fn release_breaches(
     if count == 0 {
         return;
     }
-    let (anchor, heading) = tanks
+    let (anchor, heading, kind) = tanks
         .iter()
         .nth((stress.breaches % count) as usize)
         .expect("a round-robin index below the unchanged tank query count resolves");
@@ -442,7 +442,7 @@ fn release_breaches(
         &stress.scenario,
         (anchor.0, heading.0),
         side,
-        template.contact_radius(),
+        kind.body().contact_radius(),
         stress.lever.pieces,
         stress.released,
         ground,
@@ -1035,12 +1035,9 @@ mod tests {
     #[test]
     fn a_released_piece_collides_as_a_fallen_piece_does() {
         use bevy::ecs::system::RunSystemOnce;
-        // Fixture data: the shipped tank's construction.
-        let (_, template) = crate::tank::shipped_construction();
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(fixture_world())
-            .insert_resource(template)
             .insert_resource(DebrisStress::new(
                 Lever {
                     pieces: 3,
@@ -1048,8 +1045,12 @@ mod tests {
                 },
                 Scenario::shipped(),
             ));
-        app.world_mut()
-            .spawn((Tank, Position(Vec3::ZERO), Rotation::default()));
+        app.world_mut().spawn((
+            Tank,
+            crate::kind::fixture().share(),
+            Position(Vec3::ZERO),
+            Rotation::default(),
+        ));
         app.world_mut()
             .run_system_once(release_breaches)
             .expect("the lever's system runs");

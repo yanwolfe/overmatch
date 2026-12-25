@@ -69,10 +69,12 @@ use bevy::utils::Parallel;
 use crate::bitprobe::BitprobeCapture;
 use crate::contact_transfer::ContactTransfers;
 use crate::cost::stages::{Stage, Stages, Work};
+use crate::kind::Kind;
 use crate::track::driver;
+use crate::track::running_gear::RunningGear;
 use crate::track::side::Side;
 use crate::track::sim::{
-    TrackContacts, TrackDrive, TrackGear, TrackGrip, TrackGripEffect, TrackGripElements, TrackRise,
+    TrackContacts, TrackDrive, TrackGrip, TrackGripEffect, TrackGripElements, TrackRise,
 };
 use crate::track::terrain::TrackField;
 
@@ -568,10 +570,10 @@ impl Rest<'_, '_> {
     }
 }
 
-/// The world each read stands on: the running gear, the terrain field and the solids.
+/// The world each read stands on: each tank's running gear, the terrain field and the solids.
 #[derive(SystemParam)]
 pub(crate) struct Ground<'w, 's> {
-    gear: Option<Res<'w, TrackGear>>,
+    kinds: Query<'w, 's, &'static Kind>,
     field: Option<Res<'w, TrackField>>,
     rubble: RubbleQuery<'w, 's>,
     sleeping: Query<'w, 's, (), With<Sleeping>>,
@@ -610,6 +612,13 @@ struct Reading {
 }
 
 impl Ground<'_, '_> {
+    /// The running gear `source` stands on.
+    fn gear(&self, source: &Source) -> &RunningGear {
+        (self.kinds.get(source.tank))
+            .expect("a tank's belts come with its kind")
+            .running_gear()
+    }
+
     /// Read every source against one snapshot of the solids near them, read through `bodies`.
     /// Returns each source's reading, in source order, and the snapshot.
     fn read<D: QueryData<ReadOnly = PieceReadData>, F: bevy::ecs::query::QueryFilter>(
@@ -617,10 +626,6 @@ impl Ground<'_, '_> {
         sources: &[Source],
         bodies: &Query<D, F>,
     ) -> (Vec<Reading>, Arc<RubbleBodies<'static>>) {
-        let gear = self
-            .gear
-            .as_deref()
-            .expect("a dynamic tank is admitted only after startup constructs TrackGear");
         let oracle = (self.field.as_deref().and_then(|field| field.field.as_ref()))
             .expect("a dynamic tank is admitted only after its world publishes the terrain field");
         // Bevy 0.20.1's slice map returns chunks in input order, whichever worker ran them.
@@ -628,9 +633,10 @@ impl Ground<'_, '_> {
         let near: Vec<Vec<Entity>> = (sources.par_splat_map(pool, None, |_, chunk| {
             (chunk.iter())
                 .map(|source| {
-                    let mut near = self
-                        .rubble
-                        .near(source.affine.translation.into(), gear.rubble_radius());
+                    let mut near = self.rubble.near(
+                        source.affine.translation.into(),
+                        self.gear(source).rubble_radius(),
+                    );
                     if let Some(stages) = self.stages.as_deref() {
                         stages.add(Work::BeltNearColliders, near.len() as u64);
                     }
@@ -653,6 +659,7 @@ impl Ground<'_, '_> {
         let read = (pairs.par_splat_map(pool, None, |_, chunk| {
             (chunk.iter())
                 .map(|&(source, near)| {
+                    let gear = self.gear(source);
                     let pieces = solids.for_source(source.tank, near);
                     let sides = Side::ALL.map(|side| {
                         let si = side.index();

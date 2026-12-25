@@ -676,7 +676,7 @@ mod tests {
     #[test]
     fn the_every_circle_ride_bounds_the_chord_not_just_the_vertices() {
         use crate::track::side::Side;
-        let rig = crate::track::rig_geom::tiger_rig();
+        let rig = crate::track::rig_geom::fixture_rig();
         let circles = rig.rest.get(Side::Right);
         let (rear_up, front_up) = circles.return_ends();
         let taut = polyline_len(&build_route(circles, 0.0).pts);

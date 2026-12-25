@@ -1,13 +1,13 @@
 //! The pen cam recorder: scripted shots through the real march, read back as pen cam records
 //! ([`crate::damage_cam::record`]), and the scenario files the demo plays.
 //!
-//! A scenario names a round from the bound tank's own weapons, where it is fired from and toward,
-//! and the target's pose; [`record_scenario`] fires it at the bound tank in the probe world
-//! (headless, no window, no input) and returns the record. The scenario list and the records it
+//! The list names the tank its shots strike. A scenario names a round from that tank's own weapons,
+//! where it is fired from and toward, and the target's pose; [`record_scenario`] fires it at that tank
+//! in the probe world (headless, no window, no input) and returns the record. The scenario list and the records it
 //! produces live in [`SCENARIO_DIR`]; [`bless_scenarios`], an ignored tool run on demand,
 //! re-records every one.
 //!
-//! The class-invariant tests at the end fire at generic fixture plates, not at the bound tank.
+//! The class-invariant tests at the end fire at generic fixture plates, not at a tank.
 
 use std::time::Duration;
 
@@ -20,8 +20,9 @@ use super::march_tests::{FIXTURE_88, fixture_round, fixture_round_with};
 use super::*;
 use crate::damage::VolumeOf;
 use crate::damage_cam::record::{self, ShotFacts, StruckTank};
-use crate::damage_cam::shapes::{ComponentShape, TankAsset, TankShapes};
+use crate::damage_cam::shapes::{ComponentShape, TankShapes};
 use crate::damage_cam::{PenetrationReport, PlateClass, RoundEnd, Shooter, ShotVerdict};
+use crate::kind::Kind as TankKind;
 use crate::spec::VolumeSpec;
 use crate::tank::{Rig, ServoIndex, ServoState, TankServos, restore_servo_truth};
 use bevy::ecs::system::RunSystemOnce;
@@ -34,12 +35,21 @@ const SCENARIO_LIST: &str = "scenarios.ron";
 /// Fixed-step length the march is driven at (s).
 pub(super) const STEP: Duration = Duration::from_millis(16);
 /// The shooter every scenario names: fixture data, a player name no match produced. The shooter
-/// fires one of the bound tank's own weapons, so its vehicle is the bound tank's.
+/// fires one of the struck tank's own weapons, so its vehicle is that tank's.
 const FIXTURE_SHOOTER: &str = "Fixture Gunner";
 
 /// Steps a shot is marched for: 8 × 16 ms carries a main-gun round ~100 m (DERIVED), the whole
 /// tank and the run-out past it.
 pub(super) const STEPS: usize = 8;
+
+/// The scenario list as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScenarioList {
+    /// The folder of the tank the shots strike.
+    tank: String,
+    shots: Vec<Scenario>,
+}
 
 /// One scripted shot. Positions are metres in the target's spawn frame: the probe tank's root at
 /// the origin, the world's axes (`-Z` its front, `+Y` up). The target's pose turns the tank under
@@ -51,7 +61,7 @@ struct Scenario {
     name: String,
     /// What the scenario shows, carried into the record's header.
     shows: String,
-    /// One of the bound tank's weapons, by its name in the tank file.
+    /// One of the struck tank's weapons, by its name in the tank file.
     weapon: String,
     /// The round fired, by its round registry key, through the weapon's gun, whether or not the
     /// mount stows it; the mount's first stowed round when absent.
@@ -75,21 +85,25 @@ struct Scenario {
     /// The rig's gun servo's angle (degrees), posed as the sim poses it.
     #[serde(default)]
     gun_elevation_deg: f32,
-    /// The verdict the shot earns on the bound tank today: a physics change that flips it fails by
+    /// The verdict the shot earns on the struck tank today: a physics change that flips it fails by
     /// name.
     verdict: ShotVerdict,
 }
 
-/// The probe world posed for `scenario`, with the march driven on [`STEP`] and spent shells kept.
-fn scenario_world(scenario: &Scenario) -> App {
-    scenario_world_under(scenario, None)
+/// The probe world holding a tank of `kind` posed for `scenario`, with the march driven on [`STEP`] and spent shells kept.
+fn scenario_world(kind: &TankKind, scenario: &Scenario) -> App {
+    scenario_world_under(kind, scenario, None)
 }
 
 /// [`scenario_world`] throwing `law`'s cones in place of the shipped shape's.
-fn scenario_world_under(scenario: &Scenario, law: Option<&spall_cone::ConeShape>) -> App {
+fn scenario_world_under(
+    kind: &TankKind,
+    scenario: &Scenario,
+    law: Option<&spall_cone::ConeShape>,
+) -> App {
     let pose = Transform::from_translation(PROBE_TANK_AT)
         .with_rotation(Quat::from_rotation_y(scenario.hull_yaw_deg.to_radians()));
-    let mut app = probe_world_posed(pose).expect("the bound tank builds");
+    let mut app = probe_world_posed(kind, pose).expect("the struck tank builds");
     app.insert_resource(TimeUpdateStrategy::ManualDuration(STEP))
         .insert_resource(RetainSpentShells(true))
         // Fixture: bounds enclose the analytical flight space independently of the selected map.
@@ -128,36 +142,32 @@ fn scenario_world_under(scenario: &Scenario, law: Option<&spall_cone::ConeShape>
     app
 }
 
-/// Fire `scenario` at the bound tank and read back its record.
-fn record_scenario(scenario: &Scenario) -> PenetrationReport {
-    record_timed(scenario, None).0
+/// Fire `scenario` at a tank of `kind` and read back its record.
+fn record_scenario(kind: &TankKind, scenario: &Scenario) -> PenetrationReport {
+    record_timed(kind, scenario, None).0
 }
 
 /// [`record_scenario`] under `law`'s cones (the shipped shape's when `None`), the wall time (s) its
 /// march steps took. Every nonzero field is walked and recorded with its addressed doses.
 fn record_timed(
+    kind: &TankKind,
     scenario: &Scenario,
     law: Option<&spall_cone::ConeShape>,
 ) -> (PenetrationReport, f64) {
-    record_edited(scenario, law, |_| {})
+    record_edited(kind, scenario, law, |_| {})
 }
 
 /// [`record_timed`] with the instrument's world setup applied before the shot.
 fn record_edited(
+    kind: &TankKind,
     scenario: &Scenario,
     law: Option<&spall_cone::ConeShape>,
     edit: impl FnOnce(&mut App),
 ) -> (PenetrationReport, f64) {
-    let mut app = scenario_world_under(scenario, law);
+    let mut app = scenario_world_under(kind, scenario, law);
     edit(&mut app);
     let tank = app.world().resource::<ProbeTank>().0;
-    let spec = app
-        .world()
-        .resource::<crate::bake::TankBlueprint>()
-        .spec
-        .clone();
-    let weapon = spec
-        .weapons
+    let weapon = (kind.sheet().weapons)
         .get(&scenario.weapon)
         .unwrap_or_else(|| panic!("{}: no weapon `{}`", scenario.name, scenario.weapon));
     let key = scenario
@@ -201,7 +211,7 @@ fn record_edited(
     let facts = ShotFacts {
         shooter: Some(Shooter {
             name: FIXTURE_SHOOTER.to_owned(),
-            vehicle: crate::tank::TANK_SPEC_PATH.to_owned(),
+            vehicle: kind.file().to_owned(),
         }),
         launch: origin,
         muzzle: scenario.muzzle.map(|muzzle| PROBE_TANK_AT + muzzle),
@@ -209,10 +219,10 @@ fn record_edited(
         caliber_mm: body.caliber * 1000.0,
         mass_kg: body.mass,
         round: key.to_owned(),
-        vehicle: Some(crate::tank::TANK_SPEC_PATH.to_owned()),
     };
-    let report = record::report(app.world_mut(), &struck, shell, &facts)
+    let mut report = record::report(app.world_mut(), &struck, shell, &facts)
         .unwrap_or_else(|| panic!("{}: the shot opens no pen cam", scenario.name));
+    report.vehicle = Some(kind.file().to_owned());
     (report, marched)
 }
 
@@ -285,7 +295,8 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         gun_elevation_deg: ELEVATION_DEG,
         verdict: ShotVerdict::Damaged,
     };
-    let app = scenario_world(&posed_scenario(Vec3::X, Vec3::ZERO));
+    let kind = crate::kind::fixture();
+    let app = scenario_world(kind, &posed_scenario(Vec3::X, Vec3::ZERO));
     let tank = app.world().resource::<ProbeTank>().0;
     let rig = app.world().get::<Rig>(tank).expect("the tank has a rig");
     let gun = app
@@ -298,16 +309,9 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         .world()
         .get::<GlobalTransform>(rig.hull)
         .expect("a posed hull");
-    let asset = TankAsset::load(crate::tank::TANK_SPEC_PATH).expect("the bound tank loads");
-    let at_rest = asset.shapes(&BTreeMap::new());
-    let elevated = asset.shapes(&BTreeMap::from([(gun.clone(), ELEVATION_DEG)]));
-    let spec = app
-        .world()
-        .resource::<crate::bake::TankBlueprint>()
-        .spec
-        .clone();
-    let (component, _) = spec
-        .volumes
+    let at_rest = TankShapes::of(kind, &BTreeMap::new());
+    let elevated = TankShapes::of(kind, &BTreeMap::from([(gun.clone(), ELEVATION_DEG)]));
+    let (component, _) = (kind.sheet().volumes)
         .iter()
         .filter(|(_, volume)| volume.component().is_some())
         .map(|(name, _)| {
@@ -323,7 +327,7 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
     let target = elevated.get(&component).unwrap().center();
     let across = Vec3::X * 4.0;
     let world = |hull_local: Vec3| hull.transform_point(hull_local) - PROBE_TANK_AT;
-    let report = record_scenario(&posed_scenario(world(target + across), world(target)));
+    let report = record_scenario(kind, &posed_scenario(world(target + across), world(target)));
 
     let recorded = report.servo_deg.get(&gun).copied();
     assert!(
@@ -343,7 +347,7 @@ fn an_elevated_gun_shot_draws_the_barrel_where_the_path_crosses_it() {
         ray_hit(shapes.get(&component).unwrap(), origin, direction).map(|t| origin + direction * t)
     };
     let calibre = report.projectile.caliber_mm * 1.0e-3;
-    let posed_hit = drawn(&asset.shapes(&report.servo_deg));
+    let posed_hit = drawn(&TankShapes::of(kind, &report.servo_deg));
     assert!(
         posed_hit.is_some_and(|hit| hit.distance(entered) <= 0.5 * calibre),
         "{component} is drawn where the path enters it, {entered}: met at {posed_hit:?}"
@@ -367,13 +371,19 @@ fn render(scenario: &Scenario, report: &PenetrationReport) -> String {
     )
 }
 
-fn scenarios() -> Vec<Scenario> {
+/// The listed shots, and the kind of tank they strike.
+fn scenarios() -> (&'static TankKind, Vec<Scenario>) {
     let path = crate::assets::asset_root()
         .join(SCENARIO_DIR)
         .join(SCENARIO_LIST);
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    ron::de::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    let list: ScenarioList =
+        ron::de::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let kind = crate::kind::shipped()
+        .named(&list.tank)
+        .unwrap_or_else(|unknown| panic!("{}: tank: {unknown}", path.display()));
+    (kind, list.shots)
 }
 
 /// The game's damage model: review instrument, with no verdict or firing-row pass condition.
@@ -381,9 +391,10 @@ fn scenarios() -> Vec<Scenario> {
 #[ignore = "measurement tool: inspect changed scenarios before re-recording"]
 fn measure_plate_capacity_scenarios() {
     let dir = crate::assets::asset_root().join(SCENARIO_DIR);
-    for scenario in scenarios() {
+    let (kind, scenarios) = scenarios();
+    for scenario in scenarios {
         let stored = PenetrationReport::load(&dir.join(format!("{}.ron", scenario.name))).unwrap();
-        let actual = record_scenario(&scenario);
+        let actual = record_scenario(kind, &scenario);
         println!(
             "MEASURED {} verdict {:?}->{:?}; skids {}->{}; plates {}->{}; fields {}->{}",
             scenario.name,
@@ -412,11 +423,11 @@ fn measure_plate_capacity_scenarios() {
 fn bless_scenarios() {
     let dir = crate::assets::asset_root().join(SCENARIO_DIR);
     let bless = crate::tests::bless();
-    let scenarios = scenarios();
+    let (kind, scenarios) = scenarios();
     let measured: Vec<_> = scenarios
         .iter()
         .map(|scenario| {
-            let report = record_scenario(scenario);
+            let report = record_scenario(kind, scenario);
             (scenario, report)
         })
         .collect();
@@ -458,16 +469,17 @@ fn bless_scenarios() {
 #[test]
 #[ignore = "a measurement, run on demand"]
 fn spall_law_cost() {
+    let (kind, scenarios) = scenarios();
     let best = |scenario: &Scenario, law: &spall_cone::ConeShape| {
         (0..COST_RUNS)
             .map(|_| {
-                let (report, marched) = record_timed(scenario, Some(law));
+                let (report, marched) = record_timed(kind, scenario, Some(law));
                 (marched, report.spall.len())
             })
             .fold((f64::INFINITY, 0), |(t, _), (s, cones)| (t.min(s), cones))
     };
     let one = spall_cone::ConeShape::shipped_at(1);
-    let penetrating: Vec<Scenario> = scenarios()
+    let penetrating: Vec<Scenario> = scenarios
         .into_iter()
         .filter(|s| s.verdict == ShotVerdict::Penetration)
         .collect();
@@ -500,7 +512,8 @@ const COST_DIRECTIONS: [usize; 4] = [24, 64, 128, 256];
 #[test]
 #[ignore = "a measurement, run on demand"]
 fn burst_law_cost() {
-    let line = scenarios().into_iter().next().expect("a scenario");
+    let (kind, scenarios) = scenarios();
+    let line = scenarios.into_iter().next().expect("a scenario");
     let registry = crate::rounds::RoundRegistry::shipped();
     let bursting: Vec<&str> = registry
         .keys()
@@ -516,7 +529,7 @@ fn burst_law_cost() {
             (0..COST_RUNS)
                 .map(|_| {
                     let fields = spall_cone::BurstFields::shipped_at(directions);
-                    record_edited(&scenario, None, |app| {
+                    record_edited(kind, &scenario, None, |app| {
                         app.insert_resource(spall_cone::BurstLaw(fields));
                     })
                     .1
@@ -544,12 +557,9 @@ const COST_RUNS: usize = 9;
 /// [`ExternalArmour`], a mixed node's per-substance volumes included, and no other does.
 #[test]
 fn external_armour_marks_exactly_the_tagged_volumes() {
-    let mut app = probe_world().expect("the bound tank builds");
-    let spec = app
-        .world()
-        .resource::<crate::bake::TankBlueprint>()
-        .spec
-        .clone();
+    let kind = crate::kind::fixture();
+    let spec = kind.sheet();
+    let mut app = probe_world(kind).expect("the fixture tank builds");
     let mut volumes = app
         .world_mut()
         .query::<(Entity, Has<ExternalArmour>, Option<&Name>, Option<&ChildOf>)>();
@@ -817,7 +827,6 @@ pub(super) fn fixture_fire_with(
         caliber_mm: body.caliber * 1000.0,
         mass_kg: body.mass,
         round: "fixture".to_owned(),
-        vehicle: None,
     };
     let report = record::report(app.world_mut(), &struck, shell, &facts).expect("a pen cam opens");
     assert_eq!(
@@ -1464,24 +1473,27 @@ fn a_bounce_then_a_stop_rests_where_it_stopped() {
     assert_eq!(report.impact.verdict, ShotVerdict::NonPen);
 }
 
-/// The record's muzzle is read off the shooter's rig: the bound tank's main gun, turned and
+/// The record's muzzle is read off the shooter's rig: a tank's main gun, turned and
 /// elevated, fires from where its muzzle node stands. Fixture angles; 1 mm is the tolerance.
 #[test]
 fn the_muzzle_is_read_off_the_shooters_rig() {
-    let mut app = scenario_world(&Scenario {
-        name: "muzzle".to_owned(),
-        shows: String::new(),
-        weapon: "MainGun".to_owned(),
-        round: None,
-        speed: None,
-        from: Vec3::ZERO,
-        toward: Vec3::NEG_Z,
-        muzzle: None,
-        hull_yaw_deg: 20.0,
-        turret_yaw_deg: 35.0,
-        gun_elevation_deg: 8.0,
-        verdict: ShotVerdict::Penetration,
-    });
+    let mut app = scenario_world(
+        crate::kind::fixture(),
+        &Scenario {
+            name: "muzzle".to_owned(),
+            shows: String::new(),
+            weapon: "MainGun".to_owned(),
+            round: None,
+            speed: None,
+            from: Vec3::ZERO,
+            toward: Vec3::NEG_Z,
+            muzzle: None,
+            hull_yaw_deg: 20.0,
+            turret_yaw_deg: 35.0,
+            gun_elevation_deg: 8.0,
+            verdict: ShotVerdict::Penetration,
+        },
+    );
     let tank = app.world().resource::<ProbeTank>().0;
     let muzzle = app.world().get::<Rig>(tank).expect("a rig").muzzle;
     let node = app
@@ -1508,20 +1520,23 @@ fn the_muzzle_is_read_off_the_shooters_rig() {
 /// tolerance.
 #[test]
 fn the_muzzle_is_read_before_the_globals_catch_up() {
-    let mut app = scenario_world(&Scenario {
-        name: "muzzle".to_owned(),
-        shows: String::new(),
-        weapon: "MainGun".to_owned(),
-        round: None,
-        speed: None,
-        from: Vec3::ZERO,
-        toward: Vec3::NEG_Z,
-        muzzle: None,
-        hull_yaw_deg: 20.0,
-        turret_yaw_deg: 35.0,
-        gun_elevation_deg: 8.0,
-        verdict: ShotVerdict::Penetration,
-    });
+    let mut app = scenario_world(
+        crate::kind::fixture(),
+        &Scenario {
+            name: "muzzle".to_owned(),
+            shows: String::new(),
+            weapon: "MainGun".to_owned(),
+            round: None,
+            speed: None,
+            from: Vec3::ZERO,
+            toward: Vec3::NEG_Z,
+            muzzle: None,
+            hull_yaw_deg: 20.0,
+            turret_yaw_deg: 35.0,
+            gun_elevation_deg: 8.0,
+            verdict: ShotVerdict::Penetration,
+        },
+    );
     let tank = app.world().resource::<ProbeTank>().0;
     let rig = app.world().get::<Rig>(tank).expect("a rig");
     let (turret, muzzle) = (rig.gunner_yaw, rig.muzzle);

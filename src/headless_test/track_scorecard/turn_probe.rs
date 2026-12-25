@@ -34,17 +34,23 @@ const CRUISE_S: usize = 5;
 /// Fixture: a parked hull's settle and drift windows after the bed's own settle (s).
 const PARK_SETTLE_S: usize = 3;
 const PARK_DRIFT_S: usize = 10;
-/// Fixture: the gear the brake stop runs up to.
-const BRAKE_GEAR: u8 = 3;
 /// Fixture: station bins along the hull's long axis, about the contact centre (m).
 const BIN_M: f32 = 0.5;
 const BINS: usize = 12;
 
+/// Fixture: the forward gear `eighths` of the way up the [`Bed`]'s tank's ladder: a case names a
+/// place on a ladder, never a gear only some ladders have.
+fn rung(eighths: u8) -> u8 {
+    let gears = crate::kind::fixture().drivetrain().trans().gears_fwd.len() as u8;
+    (gears * eighths).div_ceil(8)
+}
+
 #[cfg(all(feature = "bitprobe", feature = "dev_ui"))]
 pub(super) fn measure_drive_cost(run: usize) {
+    let (low, mid) = (rung(2), rung(4));
     for case in [
-        flat_case(Some(2), 1.0, "cost g2 tight"),
-        flat_case(Some(4), 1.0 / 3.0, "cost g4 wide"),
+        flat_case(Some(low), 1.0, &format!("cost g{low} tight")),
+        flat_case(Some(mid), 1.0 / 3.0, &format!("cost g{mid} wide")),
         flat_case(None, 1.0, "cost neutral pivot"),
     ] {
         let mut bed = settled(&case.ground);
@@ -162,7 +168,7 @@ fn record(bed: &Bed, z_c: f32, series: &mut Series, bins: Option<&mut [[f32; 4];
     series.push("belt_r", drive.sides[1].speed);
     let state = transmission(bed);
     series.push("gear", f32::from(state.gear));
-    let trans = world.resource::<crate::track::sim::TrackGear>().trans();
+    let trans = bed.kind().drivetrain().trans();
     series.push(
         "geared_radius",
         match trans.turn(&state) {
@@ -335,17 +341,8 @@ fn run(case: &Case, hold_s: usize) {
 
     let geom = bed.geom().clone();
     let (z_c, span) = contact_center_z(&geom);
-    let trans = bed
-        .app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .trans()
-        .clone();
-    let grip = bed
-        .app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .grip();
+    let trans = bed.kind().drivetrain().trans().clone();
+    let grip = bed.kind().drivetrain().grip();
     let com_local = bed
         .app
         .world()
@@ -478,13 +475,7 @@ fn run(case: &Case, hold_s: usize) {
 /// each gear's belt alternation over its ticks outside a shift.
 fn straight_run_up() {
     let mut bed = settled(&Ground::Flat);
-    let gears = bed
-        .app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .trans()
-        .gears_fwd
-        .len();
+    let gears = bed.kind().drivetrain().trans().gears_fwd.len();
     let mut first = vec![None; gears];
     let mut ticks: Vec<(u8, bool, [f32; 2])> = Vec::new();
     let mut resistance: Vec<(u8, bool, f32)> = Vec::new();
@@ -565,12 +556,7 @@ fn straight_run_up() {
 fn pull_table() {
     use crate::track::transmission::{ClutchState, DriveSupply, RPM_TO_RAD, price_driver_force};
     let bed = Bed::new(flat());
-    let tp = bed
-        .app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .trans()
-        .clone();
+    let tp = bed.kind().drivetrain().trans().clone();
     let pull = |gear: usize, speed: f32, command: f32| {
         let ratio = tp.gears_fwd[gear];
         let slip = speed * ratio / tp.sprocket_radius < tp.launch_omega(command);
@@ -742,20 +728,14 @@ fn detents() -> [(f32, &'static str); 2] {
 #[ignore = "the turn probe, run on demand"]
 fn turn_probe() {
     let mut cases = vec![flat_case(None, 1.0, "neutral pivot")];
-    let gears = Bed::new(flat())
-        .app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .trans()
-        .gears_fwd
-        .len() as u8;
-    for gear in 1..=gears {
+    let (low, mid) = (rung(2), rung(4));
+    for gear in 1..=rung(8) {
         for (steer, name) in detents() {
             cases.push(flat_case(Some(gear), steer, &format!("g{gear} {name}")));
         }
     }
     // Mirror, coasting and lifted-throttle turns at two gears.
-    for gear in [3, 5] {
+    for gear in [rung(3), rung(5)] {
         cases.push(flat_case(
             Some(gear),
             -1.0,
@@ -767,19 +747,19 @@ fn turn_probe() {
         });
     }
     // Part lever travel at low gears.
-    for gear in [1, 2, 3] {
+    for gear in 1..=rung(3) {
         cases.push(Case {
             throttle: 1.0 / 3.0,
             ..flat_case(Some(gear), 1.0, &format!("g{gear} third-throttle tight"))
         });
     }
     for (gear, steer, turn) in [
-        (2, 1.0, "g2 tight"),
-        (4, 1.0, "g4 tight"),
-        (4, 1.0 / 3.0, "g4 wide"),
+        (low, 1.0, "tight"),
+        (mid, 1.0, "tight"),
+        (mid, 1.0 / 3.0, "wide"),
     ] {
         cases.push(Case {
-            label: format!("one-cell {turn}"),
+            label: format!("one-cell g{gear} {turn}"),
             ground: Ground::FlatOneCell,
             gear: Some(gear),
             steer,
@@ -810,12 +790,12 @@ fn turn_probe() {
             }
             if degrees == 5.0 {
                 for (gear, steer, turn) in [
-                    (1, 1.0, "g1 tight"),
-                    (2, 1.0, "g2 tight"),
-                    (4, 1.0 / 3.0, "g4 wide"),
+                    (1, 1.0, "tight"),
+                    (low, 1.0, "tight"),
+                    (mid, 1.0 / 3.0, "wide"),
                 ] {
                     cases.push(Case {
-                        label: format!("slope{degrees} {name} {turn}"),
+                        label: format!("slope{degrees} {name} g{gear} {turn}"),
                         ground: ground.clone(),
                         gear: Some(gear),
                         steer,
@@ -857,12 +837,12 @@ fn turn_probe() {
             roughness
         );
         for (gear, steer, turn) in [
-            (2, 1.0, "g2 tight"),
-            (4, 1.0, "g4 tight"),
-            (4, 1.0 / 3.0, "g4 wide"),
+            (low, 1.0, "tight"),
+            (mid, 1.0, "tight"),
+            (mid, 1.0 / 3.0, "wide"),
         ] {
             cases.push(Case {
-                label: format!("{name} {turn}"),
+                label: format!("{name} g{gear} {turn}"),
                 ground: Ground::Shipped(at),
                 gear: Some(gear),
                 steer,
@@ -892,7 +872,7 @@ fn turn_probe() {
             );
         }
     }
-    brake_stop(BRAKE_GEAR);
+    brake_stop(rung(3));
 }
 
 /// Fixture: a full-steer neutral pivot's hold, long enough for one full turn (s).

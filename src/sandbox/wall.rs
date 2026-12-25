@@ -52,11 +52,13 @@ use bevy::prelude::*;
 
 use self::baked::Placement;
 use self::model::{Block, Cut, Load, Material};
-use super::{FreeFlyCam, SEED_SPEC, UI_LEFT, panel_capturing};
+use super::{FreeFlyCam, UI_LEFT, panel_capturing};
 use crate::ballistics::burst::products_momentum;
 use crate::ballistics::{BallisticVolume, DeliveredLine, FireShell, ShellMarched, SpallMarks};
+use crate::battle_mode::Lineup;
 use crate::construction::schema::ConstructionAsset;
 use crate::dev_capture::plan::RangeWallCase;
+use crate::kind::{Kind, Kinds};
 use crate::substances::SubstanceRegistry;
 use crate::{Layer, spec};
 
@@ -95,8 +97,21 @@ const SCRIPT_FRONT: f32 = 4.5;
 const SCRIPT_FIRE: f32 = 5.0;
 const SCRIPT_BACK_AGAIN: f32 = 12.0;
 
+/// The range's lineup: the tank the tool's file names, alone. Mounted after
+/// [`crate::kind::plugin`].
+pub(super) fn lineup(app: &mut App) {
+    let tank = [wall_tool().tank.as_str()];
+    let lineup = Lineup::named(
+        "assets/dev/wall-tool.ron: tank",
+        tank,
+        app.world().resource::<Kinds>(),
+    );
+    app.insert_resource(lineup);
+}
+
+/// Mounted after [`lineup`].
 pub(super) fn plugin(app: &mut App) {
-    let rounds = wall_rounds();
+    let rounds = wall_rounds(app.world().resource::<Lineup>().deal(0));
     let planned = crate::dev_capture::plan()
         .and_then(|plan| plan.scene.range_wall.clone())
         .unwrap_or_default();
@@ -118,7 +133,6 @@ pub(super) fn plugin(app: &mut App) {
         })
         .add_systems(Update, drive_script.before(fire_burst));
     }
-    wall_tool();
     let charge = Charge::of(&rounds);
     app.insert_resource(WallRounds(rounds))
         .insert_resource(charge)
@@ -256,7 +270,7 @@ struct WallRound {
     interval: f32,
 }
 
-/// Every round each of the seed tank's guns chambers, the primary's first.
+/// Every round each of the range tank's guns chambers, the primary's first.
 #[derive(Resource)]
 struct WallRounds(Vec<WallRound>);
 
@@ -277,6 +291,8 @@ struct Charge {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WallTool {
+    /// The folder of the range's tank.
+    tank: String,
     cased_round: String,
     spread_rad: crate::provenance::Sourced<f32>,
     seam_m: crate::provenance::Sourced<f32>,
@@ -579,14 +595,10 @@ struct WallAssets {
     puff: Handle<Mesh>,
 }
 
-/// The rounds of every gun the seed tank mounts, each gun's in key order, the primary's gun first;
-/// an automatic gun's fire a [`BURST`] at its cyclic interval.
-fn wall_rounds() -> Vec<WallRound> {
-    let sheet: spec::TankSpec =
-        crate::provenance::from_shipped_str(crate::tank::TANK_SPEC_PATH, SEED_SPEC)
-            .expect("the shipped spec sheet parses");
-    let mut guns: Vec<(bool, &str)> = sheet
-        .weapons
+/// The rounds of every gun a tank of `kind` mounts, each gun's in key order, the primary's gun
+/// first; an automatic gun's fire a [`BURST`] at its cyclic interval.
+fn wall_rounds(kind: &Kind) -> Vec<WallRound> {
+    let mut guns: Vec<(bool, &str)> = (kind.sheet().weapons)
         .values()
         .map(|weapon| {
             (

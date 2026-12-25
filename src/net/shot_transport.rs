@@ -940,8 +940,7 @@ mod tests {
         let combatant = crate::CombatantId(7);
         let tank = world.spawn(combatant).id();
         // Fixture data: any validated weapon's first round exercises the route invariant.
-        let round = crate::bake::selected_spec()
-            .weapons
+        let round = (crate::kind::fixture().sheet().weapons)
             .values()
             .next()
             .unwrap()

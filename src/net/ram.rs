@@ -41,7 +41,7 @@ use crate::{
     provenance::{Labelled, Provenance, with_shipped_policy},
     scatter::MapInstance,
     spec::TankSpec,
-    tank::{Tank, TankTemplate},
+    tank::Tank,
     terrain_grid::{HeightGrid, Stance, spawn_pos},
     track::sim::TrackDrive,
 };
@@ -462,18 +462,20 @@ impl Recipe {
     }
 }
 
-/// All synchronous tank/map publishers have flushed before PostStartup; no client is admitted yet.
+/// Plan for the tank the capture drives: the lineup's first, dealt to the first link to join. The
+/// map's synchronous publishers have flushed before PostStartup; no client is admitted yet.
 pub(super) fn prepare(
     mut ram: ResMut<Ram>,
-    template: Res<TankTemplate>,
+    lineup: Res<crate::battle_mode::Lineup>,
     manifest: Res<MapManifest>,
     height: Option<Res<HeightGrid>>,
 ) {
+    let kind = lineup.deal(0);
     ram.plan = Some(
         ram.recipe
             .plan(
-                template.spec(),
-                |turn| template.collision_points(turn).collect(),
+                kind.sheet(),
+                |turn| kind.body().collision_points(turn).collect(),
                 &manifest,
                 height.as_deref(),
             )
@@ -945,6 +947,7 @@ fn shipped_recipe(name: &str) -> Recipe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::track::rig_geom::fixture_sheet;
 
     /// Operator typos must refuse the run, rather than produce a different workload or reading;
     /// the in-place limit is a labelled `Unit`, never a bare number or another job.
@@ -1004,16 +1007,12 @@ mod tests {
             .collect()
     }
 
-    fn fixture_spec() -> TankSpec {
-        ron::from_str(include_str!("../../assets/tiger_1/tiger_1.tank.ron")).unwrap()
-    }
-
     /// Operators get an unusable route refusal before a join can reach the spawn path.
     #[test]
     fn route_admission_refuses_missing_nonconstruction_and_unreachable_instances() {
         let manifest = crate::map::tests::construction_fixture_manifest();
         let mut recipe = shipped_recipe("governed");
-        let spec = fixture_spec();
+        let spec = fixture_sheet();
         for instance in ["missing", "house_0001"] {
             // Fixture: absent and graybox targets.
             recipe.instance = instance.into();
@@ -1051,7 +1050,7 @@ mod tests {
     #[test]
     fn the_run_up_is_free_distance_to_the_met_face_on_the_offset_line() {
         let manifest = crate::map::tests::construction_fixture_manifest();
-        let spec = fixture_spec();
+        let spec = fixture_sheet();
         let mut recipe = shipped_recipe("governed");
         recipe.instance = "brick_0001".into(); // Fixture construction from the manifest owner.
         // Fixture: a gap, a heading and an offset inside the fixture box's half-width.
@@ -1097,11 +1096,10 @@ mod tests {
         let mut app = App::new();
         let mut recipe = shipped_recipe("governed");
         recipe.instance = "brick_0001".into(); // Fixture construction in the manifest below.
-        // Route admission reads the tank's construction for its spawn stance; no rig is spawned.
-        let (blueprint, template) = crate::tank::shipped_construction();
+        // Route admission reads the tank's kind for its spawn stance; no rig is spawned.
+        let lineup = crate::battle_mode::BattleMode::shipped().lineup(crate::kind::shipped());
         app.insert_resource(crate::map::tests::construction_fixture_manifest())
-            .insert_resource(blueprint)
-            .insert_resource(template)
+            .insert_resource(lineup)
             .init_resource::<ContactTransfers>()
             .init_resource::<BoundAccount>();
         install_recipe(&mut app, recipe);
@@ -1348,7 +1346,7 @@ mod tests {
     /// speed, at the same governed speed.
     #[test]
     fn the_ideal_acceleration_follows_the_vehicles_mass() {
-        let mut spec = fixture_spec();
+        let mut spec = fixture_sheet();
         let (speed, acceleration) = top_gear(&spec);
         spec.mass *= 2.0; // Fixture: otherwise identical heavier vehicle.
         assert_eq!(top_gear(&spec), (speed, acceleration / 2.0));

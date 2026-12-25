@@ -22,8 +22,8 @@
 //!   try again on resume and stay in the match: the give-up counts failed attempts, not a stall.
 //!
 //! What the first connect waits for is stood in for: the test marks the attempt initiated and
-//! triggers `Connect` itself, as `drive_connection` does once the tank assets have loaded and the
-//! warm-up is over (`refusals` holds that it waits).
+//! triggers `Connect` itself, as `drive_connection` does once everything it draws with has loaded
+//! and the warm-up is over (`refusals` holds that it waits).
 
 use bevy::time::TimeUpdateStrategy;
 use lightyear::connection::client_of::ClientOf;
@@ -37,7 +37,7 @@ const CONNECT_STEPS: u32 = crate::sim_tick::seconds(30);
 const REPLICATE_STEPS: u32 = crate::sim_tick::seconds(8);
 /// Frames after LEAVE MATCH by which the link is gone and the lobby is up.
 const LEAVE_FRAMES: u32 = 8;
-/// Resolution: a 0.3 s server window after LEAVE MATCH, shorter than the netcode timeout;
+/// Fixture: a 0.3 s server window after LEAVE MATCH, shorter than the netcode timeout;
 /// only a delivered disconnect can remove the link this early.
 const SERVER_DROP_STEPS: u32 = crate::sim_tick::ticks(std::time::Duration::from_millis(300));
 /// A slow client frame.
@@ -68,19 +68,14 @@ pub(super) fn client_app() -> App {
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
+    app.insert_resource(crate::battle_mode::Lineup::of_every_shipped_kind());
     crate::net::protocol::plugin(&mut app);
     crate::net::debris_stress::install_client(&mut app);
+    // The tests mark the attempt initiated, so what the loading screen waits for never lands.
+    hold_loading(&mut app);
     // The lobby screen's card draws with the bundled font.
-    app.init_asset::<Font>()
-        .add_plugins((crate::ui_font::plugin, crate::flow::plugin))
+    app.add_plugins((crate::ui_font::plugin, crate::flow::plugin))
         .insert_state(AppState::Playing);
-    // The tests mark the attempt initiated, so the asset gate is never read: an unloaded handle
-    // stands in for the resource `load_tank_assets` inserts at startup.
-    app.insert_resource(PendingTankAssets {
-        spec: Handle::default(),
-        view: None,
-        effects: Vec::new(),
-    });
     install_connection_lifecycle(&mut app);
     // A closed local port: the lobby's location fetch fails at once, which no exit depends on.
     install_matchmaking_link(&mut app, "http://127.0.0.1:9");
@@ -185,9 +180,11 @@ fn replicas(client: &mut App) -> usize {
 
 /// The server replicates one tank root, and the client holds it.
 fn replicate_one_root(server: &mut App, client: &mut App) {
-    server
-        .world_mut()
-        .spawn((NetTank, Replicate::to_clients(NetworkTarget::All)));
+    server.world_mut().spawn((
+        NetTank,
+        crate::kind::fixture().share(),
+        Replicate::to_clients(NetworkTarget::All),
+    ));
     for _ in 0..REPLICATE_STEPS {
         step(Some(&mut *server), client);
         if replicas(client) == 1 {

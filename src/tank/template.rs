@@ -1,12 +1,12 @@
 //! A tank kind's construction template: what every instance of the kind has in common, prepared
-//! once from the kind's data when `bake` admits it at startup. A spawn ([`super::spawn`]) then only
+//! once as the kind is built ([`Kind`](crate::kind::Kind)). A spawn ([`super::spawn`]) then only
 //! allocates the instance's entities and inserts these values with the instance's links
-//! ([`TankTemplate::assemble`]); the pose, identity and owner its caller gives the root are all
+//! ([`Body::assemble`]); the pose, identity and owner its caller gives the root are all
 //! that differ between instances. Built from data alone, never from a loaded asset (ADR-0014). A
 //! kind whose template cannot be built is refused here, at load, naming its file.
 //!
 //! The template names the entities one instance creates by member id, their index in creation
-//! order: [`ROOT`], then each node in [`TankTemplate::nodes`] order, then each armour volume or
+//! order: [`ROOT`], then each node in [`Body::nodes`] order, then each armour volume or
 //! crew box primitive in volume order. Nothing names a collision proxy's or a track's colliders,
 //! which are created after them.
 
@@ -45,13 +45,8 @@ use crate::track::transmission::TransmissionParams;
 const ROOT: usize = 0;
 
 /// One tank kind's construction, shared by every instance of it.
-///
-/// Required resource: `bake` inserts it with the kind's blueprint in one `Startup` command flush,
-/// before any schedule a spawn system runs in, so a system reading it in a world without it is a
-/// composition bug and fails its parameter validation.
-#[derive(Resource)]
-pub(crate) struct TankTemplate {
-    spec: Arc<TankSpec>,
+pub(crate) struct Body {
+    geometry: Arc<TankGeometry>,
     /// The nominal transmission the sheet's admission parsed ([`TankBlueprint`]).
     transmission: Arc<TransmissionParams>,
     track_colliders: TrackColliders,
@@ -91,8 +86,7 @@ struct AuthorityState {
     /// invariant), never an empty vector awaiting a first-tick resize.
     grip: TrackGripElements,
     /// Only `engine.idle_rpm` reaches it (the crank seed); the geometry-coupled params (gears,
-    /// kappa, sprocket radius) live in `TrackGear.trans`, built from the measured `RigGeom` in
-    /// `track::sim::init_track_gear`.
+    /// kappa, sprocket radius) live in the kind's `Drivetrain`, built on the measured `RigGeom`.
     transmission: TankTransmission,
     /// The public crank speed read off `transmission`.
     rpm: EngineRpm,
@@ -187,7 +181,7 @@ struct RootBody {
     engine_sound: Option<EngineSound>,
 }
 
-impl TankTemplate {
+impl Body {
     /// Prepare the kind `blueprint` describes, its track shapes `track_colliders`. Every refusal
     /// names the blueprint's file.
     pub(crate) fn new(blueprint: &TankBlueprint, track_colliders: TrackColliders) -> Self {
@@ -359,7 +353,7 @@ impl TankTemplate {
         let contact_radius = contact_radius(geometry, &track_colliders);
         let stance_points = stance_points(geometry, &track_colliders);
         Self {
-            spec: Arc::clone(&blueprint.spec),
+            geometry: Arc::clone(&blueprint.geometry),
             transmission: Arc::clone(&blueprint.transmission),
             track_colliders,
             authority,
@@ -386,12 +380,15 @@ impl TankTemplate {
         }
     }
 
-    pub(crate) fn spec(&self) -> &TankSpec {
-        &self.spec
+    /// The model's nodes and the surfaces the simulation reads of them.
+    pub(crate) fn geometry(&self) -> &TankGeometry {
+        &self.geometry
     }
 
     /// Travel limits in assembled [`ServoIndex`] order; `None` denotes continuous travel.
-    pub(crate) fn servo_travel_limits(&self) -> impl Iterator<Item = Option<(f32, f32)>> + '_ {
+    pub(crate) fn servo_travel_limits(
+        &self,
+    ) -> impl ExactSizeIterator<Item = Option<(f32, f32)>> + '_ {
         self.servos.iter().map(|servo| servo.spec.travel_limits())
     }
 
@@ -765,7 +762,7 @@ fn resolve_rig_nodes<'a>(
     }
 }
 
-/// The geometry indices of every node the body spawns ([`TankTemplate::nodes`]).
+/// The geometry indices of every node the body spawns ([`Body::nodes`]).
 fn needed_nodes(geometry: &TankGeometry, nodes: &RigNodes) -> HashSet<usize> {
     let mut needed: HashSet<usize> = HashSet::new();
     let mut include = |mut index: usize| {
@@ -1086,7 +1083,7 @@ fn engine_sound(spec: &TankSpec) -> Option<EngineSound> {
     })
 }
 
-/// [`TankTemplate::contact_radius`].
+/// [`Body::contact_radius`].
 fn contact_radius(geometry: &TankGeometry, track_colliders: &TrackColliders) -> f32 {
     let mut radius = track_colliders.contact_radius();
     for &index in &geometry.collision_proxies {
@@ -1117,7 +1114,7 @@ fn transformed_radius(radius: f32, transform: &Transform) -> f32 {
     transform.translation.length() + transform.scale.abs().max_element() * radius
 }
 
-/// [`TankTemplate::stance_points`]: every declared proxy point at its authored root-local pose,
+/// [`Body::stance_points`]: every declared proxy point at its authored root-local pose,
 /// then the corners of the track shapes the tank stands on.
 fn stance_points(geometry: &TankGeometry, track_colliders: &TrackColliders) -> Vec<Vec3> {
     geometry
@@ -1137,57 +1134,32 @@ fn stance_points(geometry: &TankGeometry, track_colliders: &TrackColliders) -> V
 }
 
 #[cfg(test)]
-/// The shipped tank's construction data, a fixture: its blueprint and template.
-pub(crate) fn shipped_construction() -> (TankBlueprint, TankTemplate) {
-    let (spec, glb) = shipped_sheet();
-    let geometry = crate::bake::extract_tank_geometry(
-        &glb,
-        &spec,
-        &crate::substances::SubstanceRegistry::shipped(),
-    )
-    .unwrap();
-    let blueprint = TankBlueprint::new(
-        super::spawn::TANK_SPEC_PATH.into(),
-        crate::bake::CertifiedAsset::fixture(spec, geometry),
-    );
-    let template = TankTemplate::new(&blueprint, TrackColliders::of_blueprint(&blueprint, &glb));
-    (blueprint, template)
-}
-
-#[cfg(test)]
-/// The shipped tank's sheet and the path of its sim model.
-fn shipped_sheet() -> (TankSpec, std::path::PathBuf) {
-    let spec = crate::provenance::from_shipped_str(
-        super::spawn::TANK_SPEC_PATH,
-        include_str!(concat!(
-            "../../assets/",
-            crate::assets::tank_file!(".tank.ron")
-        )),
-    )
-    .unwrap();
-    (
-        spec,
-        crate::assets::asset_root().join(super::spawn::TANK_SIM_GLB_PATH),
-    )
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::track::rig_geom::{fixture_geometry, fixture_rig, fixture_sheet};
+
+    /// Build the body a sheet file named `fixture.tank.ron` holding `spec`, an edit of the fixture
+    /// kind's sheet, would give that kind's model.
+    fn body_on(spec: TankSpec) -> Body {
+        let track = &spec.track;
+        let colliders =
+            TrackColliders::new(&fixture_rig(), &track.suspension.params(), track.friction());
+        let geometry = fixture_geometry(&fixture_sheet());
+        let blueprint = TankBlueprint::new(
+            "fixture.tank.ron".into(),
+            crate::bake::CertifiedAsset::fixture(spec, geometry),
+        );
+        Body::new(&blueprint, colliders)
+    }
 
     /// A structural node and a yaw actuator are distinct roles. Complete construction
     /// must resolve the sheet's handles separately even when the shipped fixture shares them.
     #[test]
     fn rig_resolution_keeps_assembly_and_gunner_yaw_separate() {
-        let (mut spec, glb) = shipped_sheet();
-        let mut geometry = crate::bake::extract_tank_geometry(
-            &glb,
-            &spec,
-            &crate::substances::SubstanceRegistry::shipped(),
-        )
-        .unwrap();
-        // Fixture construction adds an independent assembly, without assuming the selected
-        // vehicle's hull or any existing node is separate from its declared yaw.
+        let mut spec = fixture_sheet();
+        let mut geometry = fixture_geometry(&spec);
+        // Fixture construction adds an independent assembly, without assuming the fixture
+        // kind's hull or any existing node is separate from its declared yaw.
         let name = "FixtureAssembly";
         assert!(!geometry.by_name.contains_key(name));
         geometry.by_name.insert(name.into(), geometry.nodes.len());
@@ -1217,13 +1189,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "fixture.tank.ron: the tank model is missing required rig nodes")]
     fn a_kind_naming_a_missing_node_is_refused_when_its_template_is_built() {
-        let (mut spec, glb) = shipped_sheet();
-        let geometry = crate::bake::extract_tank_geometry(
-            &glb,
-            &spec,
-            &crate::substances::SubstanceRegistry::shipped(),
-        )
-        .unwrap();
+        let mut spec = fixture_sheet();
         let servo = spec
             .servos
             .keys()
@@ -1232,11 +1198,7 @@ mod tests {
             .clone();
         let entry = spec.servos.remove(&servo).expect("listed above");
         spec.servos.insert("FixtureMissingNode".into(), entry);
-        let blueprint = TankBlueprint::new(
-            "fixture.tank.ron".into(),
-            crate::bake::CertifiedAsset::fixture(spec, geometry),
-        );
-        TankTemplate::new(&blueprint, TrackColliders::of_blueprint(&blueprint, &glb));
+        body_on(spec);
     }
 
     /// The game's damage model: the spawned rest-pose assembly and admitted hull must rebuild
@@ -1248,10 +1210,11 @@ mod tests {
         use bevy::ecs::system::SystemState;
         use bevy::transform::helper::TransformHelper;
 
-        let (_, template) = shipped_construction();
         let mut world = World::new();
         let root = world.spawn(Transform::IDENTITY).id();
-        template.assemble(&mut world.commands(), root);
+        crate::kind::fixture()
+            .body()
+            .assemble(&mut world.commands(), root);
         world.flush();
         let turret = world.get::<Rig>(root).unwrap().turret;
         let mut transforms = SystemState::<TransformHelper>::new(&mut world);
@@ -1310,19 +1273,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "fixture.tank.ron: mass/inertia_extents full-vehicle box")]
     fn an_impossible_rest_pose_is_refused_at_template_build() {
-        let (mut spec, glb) = shipped_sheet();
-        let geometry = crate::bake::extract_tank_geometry(
-            &glb,
-            &spec,
-            &crate::substances::SubstanceRegistry::shipped(),
-        )
-        .unwrap();
+        let mut spec = fixture_sheet();
         spec.inertia_extents = (0.01, 0.01, 0.01);
-        let blueprint = TankBlueprint::new(
-            "fixture.tank.ron".into(),
-            crate::bake::CertifiedAsset::fixture(spec, geometry),
-        );
-        TankTemplate::new(&blueprint, TrackColliders::of_blueprint(&blueprint, &glb));
+        body_on(spec);
     }
 
     /// Spawn clearance must enclose constructed points at any rotation, including mirrored and
@@ -1399,21 +1352,13 @@ mod tests {
     /// shapes cut short of the rest belt, or of another pose than the spawn's, fails here.
     #[test]
     fn the_spawn_stance_covers_the_running_gears_ground_contact() {
-        let (blueprint, template) = shipped_construction();
-        let track = &blueprint.spec.track;
-        let params = track.suspension.params();
-        let (geom, _, _) = crate::track::rig_geom::RigGeom::build(
-            &blueprint,
-            &crate::assets::asset_root().join(super::super::spawn::TANK_SIM_GLB_PATH),
-            track.sprocket.teeth,
-            track.link_count,
-            &params,
-        );
+        let kind = crate::kind::fixture();
+        let geom = kind.running_gear().geometry();
         // Resolution: f32 rounding of root-frame coordinates a few metres out.
         const ROUNDING_M: f32 = 1e-4;
         // FIXTURE DATA: spawn turns about the vertical.
         for yaw in [0.0_f32, 0.6, 2.5] {
-            let stance = template.stance(Quat::from_rotation_y(yaw));
+            let stance = kind.body().stance(Quat::from_rotation_y(yaw));
             assert!(
                 stance.depth_m >= geom.hull_rest_y - ROUNDING_M,
                 "turn {yaw}: the stance hangs {} m, short of the rest belt's {} m",

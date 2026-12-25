@@ -1164,6 +1164,17 @@ mod tests {
         }
     }
 
+    /// Fixture: `gear` launched and driven through its held clutch, the crank at `omega_e` (rad/s).
+    fn locked_in(tp: &TransmissionParams, gear: u8, omega_e: f32) -> TransmissionState {
+        TransmissionState {
+            gear,
+            clutch: ClutchState::In,
+            launch: LaunchState::Locked,
+            omega_e,
+            ..fresh(tp)
+        }
+    }
+
     /// Fixture: the lab ladder's top gear crawling locked at a quarter pedal over a window it pulled
     /// whole, the hull meeting what that gear delivers on the pedal and the idle catch together, on
     /// ground that grips beyond any gear's pull. Its crank turns a whole rpm below the first whole rpm
@@ -1182,13 +1193,7 @@ mod tests {
             .expect("the idle catch carries a quarter pedal's crawl below idle");
         let rpm = carried - 1.0;
         let inp = driver_input(at(rpm), crawl(rpm), 0.25);
-        let state = TransmissionState {
-            gear: top,
-            clutch: ClutchState::In,
-            launch: LaunchState::Locked,
-            omega_e: rpm * RPM_TO_RAD,
-            ..fresh(tp)
-        };
+        let state = locked_in(tp, top, rpm * RPM_TO_RAD);
         (state, inp)
     }
 
@@ -1297,13 +1302,7 @@ mod tests {
             spread: read_to(held, 0.01 * held).spread,
             ..felt(&inp)
         };
-        let mut st = TransmissionState {
-            gear,
-            clutch: ClutchState::In,
-            launch: LaunchState::Locked,
-            omega_e: rpm * RPM_TO_RAD,
-            ..fresh(&tp)
-        };
+        let mut st = locked_in(&tp, gear, rpm * RPM_TO_RAD);
         choose(&mut st, &tp, &construction(&lab_fp()), &inp, 1.0, sensed);
         assert_eq!(
             (st.gear, st.shift_ticks > 0),
@@ -1425,13 +1424,8 @@ mod tests {
             .expect("a ladder of u8::MAX gears is admitted");
         let top = u8::MAX;
         let speed = 0.5 * tp.governed_speed(false);
-        let mut state = TransmissionState {
-            gear: top,
-            clutch: ClutchState::In,
-            launch: LaunchState::Locked,
-            omega_e: (tp.engine.governed_rpm - 50.0) * RPM_TO_RAD, // Fixture: fuel beats drag.
-            ..fresh(&tp)
-        };
+        // Fixture: fuel beats drag.
+        let mut state = locked_in(&tp, top, (tp.engine.governed_rpm - 50.0) * RPM_TO_RAD);
         let inp = driver_input(speed, 1_000.0, 1.0);
         choose(
             &mut state,
@@ -1481,13 +1475,7 @@ mod tests {
                         if held < resistance {
                             continue;
                         }
-                        let engaged = TransmissionState {
-                            gear,
-                            clutch: ClutchState::In,
-                            launch: LaunchState::Locked,
-                            omega_e: rpm * RPM_TO_RAD,
-                            ..fresh(&tp)
-                        };
+                        let engaged = locked_in(&tp, gear, rpm * RPM_TO_RAD);
                         let mut st = engaged;
                         choose(&mut st, &tp, &construction, &inp, 1.0, felt(&inp));
                         changed += usize::from(st.gear != gear);
@@ -1799,10 +1787,10 @@ mod tests {
         }
     }
 
-    /// The Driver buys a higher gear for its pull only on a held window driven straight: in a turn
-    /// part of the crank's load is what the ground and the brakes answer to the drive itself, which
-    /// the cut removes. Mutants: the ledger alone shifts on the tick a turn starts after a straight
-    /// window; this tick's order alone shifts on the one centred tick between opposite turns.
+    /// The Driver buys a higher gear for its pull only on a held window driven straight, for the
+    /// reason [`Sensed::observed`] gives. Mutants: the ledger alone shifts on the tick a turn
+    /// starts after a straight window; this tick's order alone shifts on the one centred tick
+    /// between opposite turns.
     /// Fixture: each steering mechanism's fourth gear 50 rpm under its governed speed, where fifth
     /// pulls more, on belts the ground holds at that speed; a gentle turn, then a full one.
     #[test]
@@ -1816,13 +1804,7 @@ mod tests {
             let omega = (tp.engine.governed_rpm - 50.0) * RPM_TO_RAD;
             let speed = omega * tp.sprocket_radius / tp.gears_fwd[3];
             for turn in [gentle, 1.0] {
-                let mut state = TransmissionState {
-                    gear: 4,
-                    clutch: ClutchState::In,
-                    launch: LaunchState::Locked,
-                    omega_e: omega,
-                    ..fresh(&tp)
-                };
+                let mut state = locked_in(&tp, 4, omega);
                 let mut sense = DriverSense::for_cut(tp.shift_ticks);
                 let mut pushed = [0.0_f32; 2];
                 let mut drive = |steer: f32| {
@@ -1914,13 +1896,7 @@ mod tests {
                         ..pulling()
                     });
                 }
-                let mut state = TransmissionState {
-                    gear,
-                    clutch: ClutchState::In,
-                    launch: LaunchState::Locked,
-                    omega_e: rpm * RPM_TO_RAD,
-                    ..fresh(&tp)
-                };
+                let mut state = locked_in(&tp, gear, rpm * RPM_TO_RAD);
                 let inp = input(1.0, steer, [0.0; 2], push);
                 let sensed = sense.reading.expect("a closed window");
                 choose(&mut state, &tp, &construction(&fp), &inp, 1.0, sensed);
@@ -1963,13 +1939,7 @@ mod tests {
             let load = 0.5 * (hold(top) + hold(top - 1));
             let hull = construction.weight_n() / super::super::derive::G;
             let limit = tp.engine.crank_limit_rpm * RPM_TO_RAD;
-            let mut st = TransmissionState {
-                gear: top,
-                clutch: ClutchState::In,
-                launch: LaunchState::Locked,
-                omega_e: governed,
-                ..fresh(&tp)
-            };
+            let mut st = locked_in(&tp, top, governed);
             let mut speed = speed_at(top, governed);
             let mut gears = vec![top];
             for tick in 0..crate::sim_tick::seconds(60) {
@@ -2037,13 +2007,7 @@ mod tests {
                 .expect("full pedal nets nothing at the crank past the governor's cut");
             for (pedal, shifts) in [(1.0, true), (braking_pedal(&tp), false)] {
                 let inp = driver_input(at(overrun), nets(overrun, pedal), pedal);
-                let mut st = TransmissionState {
-                    gear: 1,
-                    clutch: ClutchState::In,
-                    launch: LaunchState::Locked,
-                    omega_e: overrun * RPM_TO_RAD,
-                    ..fresh(&tp)
-                };
+                let mut st = locked_in(&tp, 1, overrun * RPM_TO_RAD);
                 choose(&mut st, &tp, &construction(&fp), &inp, pedal, felt(&inp));
                 assert_eq!(
                     (st.gear > 1, st.shift_ticks > 0),
@@ -2059,7 +2023,7 @@ mod tests {
     /// gear inside their declared launch domain instead of retaining an out-of-domain cruise gear.
     #[test]
     fn launch_targets_the_peak_available_after_fuel_cut() {
-        for mut spec in [compact_spec(), super::super::rig_geom::tiger_spec()] {
+        for mut spec in [compact_spec(), super::super::rig_geom::fixture_sheet()] {
             let tr = &mut spec.track.powertrain.transmission;
             let curve = &mut tr.engine.torque_curve.0;
             let peak = curve.iter().map(|point| point.1).fold(0.0_f32, f32::max);

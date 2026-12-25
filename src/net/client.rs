@@ -25,6 +25,7 @@ use super::protocol::{
     DamageConfirm, DamageReceipt, FireEvent, FireVisualBatch, FireVisualFact, NetTank,
 };
 use super::{diagnostics, harness, open_gameplay_gate, physics, rig};
+use crate::assets::PresentationLoads;
 use crate::ballistics::{
     FireShell, FireShellOrigin, FlightOutcome, SanctionedInsert, SanctionedShots, ShotSource,
 };
@@ -32,8 +33,7 @@ use crate::command::{DeviceCommand, TankCommand};
 use crate::run_window::RunWindow;
 use crate::state::{AppState, GameplaySet};
 use crate::tank::{
-    Controlled as GameControlled, Muzzle, PendingTankAssets, Rig, TankRoot, TankSim, Weapon,
-    WeaponIndex, load_tank_assets,
+    Controlled as GameControlled, Muzzle, Rig, TankRoot, TankSim, Weapon, WeaponIndex,
 };
 use crate::ui_font::UiFonts;
 use crate::warm_up::WarmUp;
@@ -601,10 +601,7 @@ pub fn run() -> AppExit {
         }
     }
     app.insert_resource(template);
-    app.add_systems(
-        Startup,
-        load_tank_assets.after(crate::world::spawn_environment),
-    );
+    app.add_plugins(crate::kind::look::plugin);
     // Connect screens share `NetClientPlugin`'s window gate; headless automation observes
     // `drive_connection` logs instead.
     if !headless {
@@ -776,8 +773,8 @@ fn observe_connection(
 ///
 /// * `Connected`: [`observe_connection`] has reset the ledger; leave the healthy link alone.
 /// * Uninitiated: await the warm-up, whose pipeline builds would stall a live link past its
-///   timeout, and the tank assets, so the replicated root assembles whole from extracted data
-///   with view pop-in of CLAIMED ~one frame. `SimPlugin` / `world::plugin` supplies real terrain
+///   timeout, and everything the loading screen waits for, so a replicated root is drawn with view
+///   pop-in of CLAIMED ~one frame. `SimPlugin` / `world::plugin` supplies real terrain
 ///   on both peers for track probes; no local ground spawn.
 /// * `Connecting`: await netcode's SendingConnectionRequest/ChallengeResponse.
 /// * Authenticated denial: the lifecycle closes the link before retries.
@@ -785,7 +782,7 @@ fn observe_connection(
 ///   disconnect can remain `Linked`; UDP `LinkStart` then skips it, reusing the source socket.
 fn drive_connection(
     real: Res<Time<Real>>,
-    assets: Res<PendingTankAssets>,
+    loads: Res<PresentationLoads>,
     asset_server: Res<AssetServer>,
     warm_up: Option<Res<WarmUp>>,
     client: Query<
@@ -820,7 +817,7 @@ fn drive_connection(
     }
 
     if !retry.initiated {
-        if !assets.loaded(&asset_server) || !WarmUp::over(warm_up.as_deref()) {
+        if !loads.loaded(&asset_server) || !WarmUp::over(warm_up.as_deref()) {
             return;
         }
         retry.initiated = true;
@@ -866,15 +863,21 @@ fn drive_connection(
     }
 }
 
+/// Leave the loading screen up: the fonts a fixture mounts next load as shipped, and one load beside
+/// them never lands, so no Connect is sent until the test says so.
+#[cfg(test)]
+fn hold_loading(app: &mut App) {
+    let never = Handle::<Mesh>::default().untyped();
+    app.init_asset::<Font>()
+        .init_asset_loader::<bevy::text::FontLoader>()
+        .insert_resource(PresentationLoads(vec![("fixture".to_owned(), never)]));
+}
+
 /// A headless adapter for the shipped lifecycle and its rendered connection label.
 #[cfg(test)]
 pub(super) fn mount_refusal_probe(app: &mut App) {
-    // The probe starts initiated, so the asset gate is never read: an unloaded handle stands in.
-    app.insert_resource(PendingTankAssets {
-        spec: Handle::default(),
-        view: None,
-        effects: Vec::new(),
-    });
+    // The probe starts initiated, so nothing waits for these.
+    app.init_resource::<PresentationLoads>();
     install_connection_lifecycle(app);
     app.add_systems(Update, update_joining_screen.after(drive_connection));
     app.world_mut().resource_mut::<ConnectRetry>().initiated = true;
@@ -1338,7 +1341,7 @@ where
 }
 
 /// Player-facing ownership waits for the complete body. `Rig` and `TankViews` enter
-/// together in `tank::template::TankTemplate::assemble`, after the body's children are assembled.
+/// together in `tank::template::Body::assemble`, after the body's children are assembled.
 fn control_claim_plugin(app: &mut App) {
     app.add_observer(claim_complete_tank);
 }
@@ -2311,7 +2314,10 @@ mod tests {
             .init_resource::<crate::firecontrol::Ranging>()
             .add_plugins(crate::camera::plugin)
             .add_plugins(control_claim_plugin);
-        let own = app.world_mut().spawn((NetControlled, NetTank)).id();
+        let own = app
+            .world_mut()
+            .spawn((NetControlled, NetTank, crate::kind::fixture().share()))
+            .id();
         app.update();
         assert!(app.world().get::<GameControlled>(own).is_none());
         attach_control_fixture(app.world_mut(), own);
@@ -2342,7 +2348,10 @@ mod tests {
     fn ownership_after_body_attachment_claims_the_complete_tank() {
         let mut app = App::new();
         app.add_plugins(control_claim_plugin);
-        let remote = app.world_mut().spawn(NetTank).id();
+        let remote = app
+            .world_mut()
+            .spawn((NetTank, crate::kind::fixture().share()))
+            .id();
         attach_control_fixture(app.world_mut(), remote);
         assert!(app.world().get::<GameControlled>(remote).is_none());
         app.world_mut().entity_mut(remote).insert(NetControlled);
@@ -2362,8 +2371,14 @@ mod tests {
         let playable = world
             .spawn(super::super::battle::BattleState::combat_fixture())
             .id();
-        world.spawn((NetTank, crate::tank::TankViewReady));
-        let own = world.spawn((GameControlled, NetTank)).id();
+        world.spawn((
+            NetTank,
+            crate::kind::fixture().share(),
+            crate::tank::TankViewReady,
+        ));
+        let own = world
+            .spawn((GameControlled, NetTank, crate::kind::fixture().share()))
+            .id();
         world.run_system_once(latch_tank_seen).unwrap();
         assert!(
             !world.resource::<ConnectRetry>().tank_seen,
@@ -2873,7 +2888,13 @@ mod tests {
     /// loads the MG round, slot 1 the two cannon rounds, default first. A receiver binds every
     /// fire's round from these lists, so a root without them never presents.
     fn spawn_shooter(world: &mut World, combatant: u64) -> Entity {
-        let root = world.spawn((NetTank, CombatantId(combatant))).id();
+        let root = world
+            .spawn((
+                NetTank,
+                crate::kind::fixture().share(),
+                CombatantId(combatant),
+            ))
+            .id();
         let slots: [&[&str]; 2] = [&["7.9mm_AP"], &["88mm_AP", "88mm_APCR"]];
         for (slot, keys) in slots.into_iter().enumerate() {
             let mut fixture = weapon(None, None);
@@ -2906,7 +2927,9 @@ mod tests {
             .expect("system runs");
         assert_eq!(before, ShooterResolution::Missing);
 
-        let root = world.spawn((NetTank, CombatantId(7))).id();
+        let root = world
+            .spawn((NetTank, crate::kind::fixture().share(), CombatantId(7)))
+            .id();
         let pending_event = pending
             .pop_front()
             .expect("queued event remains")
@@ -2924,7 +2947,7 @@ mod tests {
             "the stable combatant id repairs an unresolved entity mapping",
         );
 
-        world.spawn((NetTank, CombatantId(7)));
+        world.spawn((NetTank, crate::kind::fixture().share(), CombatantId(7)));
         let ambiguous = world
             .run_system_once(move |tanks: Query<(Entity, &CombatantId), With<NetTank>>| {
                 resolve_shooter(&ambiguous_event, &tanks)
@@ -3580,7 +3603,9 @@ mod tests {
     fn a_rig_pending_fire_defers_and_a_malformed_bore_is_refused_at_receipt() {
         let mut app = fire_receive_app();
         let world = app.world_mut();
-        let root = world.spawn((NetTank, CombatantId(7))).id();
+        let root = world
+            .spawn((NetTank, crate::kind::fixture().share(), CombatantId(7)))
+            .id();
         let event = fire_event(root, 7, 42);
         let shot = event.shot_id();
         consume_and_release(world, event, Tick(42), Some((Tick(42), 0.0)));

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The game's damage-model gate, game state only. Asset authors run the CLI at bake scale or replay
-# a report's named ray. The machine build/run lock covers the whole process, with no window or audio.
+# a report's named ray: `scripts/ballistics/fuzz.sh --tank tiger_1 --rays 1000000`; `--tank`, the
+# tank's folder under assets/, is required. The machine build/run lock covers the whole process, with no window or audio.
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$repo"

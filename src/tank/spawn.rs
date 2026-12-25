@@ -1,186 +1,48 @@
-use bevy::gltf::Gltf;
 use bevy::prelude::*;
 
 use super::model::Tank;
 use super::servo::StreamedServoPose;
-use super::template::TankTemplate;
-use super::view::{ViewGlb, bind_tank_view};
-use crate::assets::required_loaded;
-use crate::spec::{TankSpec, TankSpecHandle};
+use super::template::Body;
+use crate::kind::Kind;
 use crate::track::contact::bump_stop::{spawn_replica_track_colliders, spawn_track_colliders};
 
-/// Presentation handles. Loading may gate admission or view attachment, never simulation data.
-///
-/// `view` is `None` on the DEDICATED SERVER, which opens no view artifact at all (ADR-0035): the
-/// glb is scene, textures and every rung, and nothing the server simulates reads any of it. The
-/// walk's geometry comes from `bake`'s extraction of `<id>.sim.glb`, which is not an asset-server
-/// load at all.
-#[derive(Resource, Clone)]
-pub(crate) struct PendingTankAssets {
-    pub spec: Handle<TankSpec>,
-    pub view: Option<Handle<Gltf>>,
-    /// Client presentation dependencies, loaded before admission; empty on the dedicated server.
-    pub effects: Vec<(String, bevy::asset::UntypedHandle)>,
-}
-
-impl PendingTankAssets {
-    /// Every presentation asset this composition asked for has loaded; one that failed stops the
-    /// game here ([`required_loaded`]).
-    ///
-    /// THE ONE READINESS PREDICATE: single player, net client and net server all gate admission on
-    /// it.
-    pub(crate) fn loaded(&self, asset_server: &AssetServer) -> bool {
-        required_loaded(asset_server, TANK_SPEC_PATH, &self.spec)
-            && self
-                .view
-                .as_ref()
-                .is_none_or(|glb| required_loaded(asset_server, TANK_GLB_PATH, glb))
-            && self
-                .effects
-                .iter()
-                .all(|(path, handle)| required_loaded(asset_server, path, handle.id()))
-    }
-
-    /// Clone handles for a root; the spec handle remains available to presentation validation.
-    pub(crate) fn presentation(&self) -> TankPresentation {
-        TankPresentation::new(self.view.clone(), self.spec.clone())
-    }
-}
-
-/// Presentation-only root handles, deliberately separate from [`TankTemplate`].
-#[derive(Clone)]
-pub(crate) struct TankPresentation {
-    view: Option<Handle<Gltf>>,
-    spec: Handle<TankSpec>,
-}
-
-impl TankPresentation {
-    pub(crate) fn new(view: Option<Handle<Gltf>>, spec: Handle<TankSpec>) -> Self {
-        Self { view, spec }
-    }
-
-    /// The view artifact a root shows, ABSENT on the dedicated server: no scene to instantiate,
-    /// and therefore no view bind, no shadow compare and no textures.
-    pub(super) fn view_glb(&self) -> Option<ViewGlb> {
-        self.view.clone().map(ViewGlb)
-    }
-
-    pub(super) fn root_bundle(&self) -> impl Bundle {
-        (
-            TankSpecHandle(self.spec.clone()),
-            Tank,
-            // The ROOT of this body's rendering policy: the glb lands asynchronously over many
-            // frames and every leaf of it inherits from here, so the scope must exist before the
-            // first mesh does. Ordinary world geometry until the local player takes control, at
-            // which point `sight::mark_view_subject_body` flips this ONE component to
-            // `VIEW_SUBJECT_BODY` and the whole body follows (`render_policy`).
-            crate::render_policy::VisualScope::WORLD_SOLID,
-        )
-    }
-}
-
-/// The VIEW artifact — scene, textures and every certified rung. The presentation loader's file,
-/// and no simulation's (ADR-0035).
-pub(crate) const TANK_GLB_PATH: &str = crate::assets::tank_file!(".glb");
-
-/// The SIM artifact — rung-0 geometry and material names, no textures, no UVs, no rungs. The ONE
-/// file the ballistic/armour walk is extracted from, on the dedicated server and on the client
-/// alike, so both sides walk identical accessor bytes by construction rather than by convention.
-pub(crate) const TANK_SIM_GLB_PATH: &str = crate::assets::tank_file!(".sim.glb");
-
-/// The spec sheet beside them.
-pub(crate) const TANK_SPEC_PATH: &str = crate::assets::tank_file!(".tank.ron");
-
-/// The windowed compositions' load: the spec sheet, the view artifact and what the
-/// presentation needs, so it runs after `world::spawn_environment` has asked for its maps.
-pub(crate) fn load_tank_assets(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    effects: Res<crate::assets::PresentationLoads>,
-) {
-    commands.insert_resource(PendingTankAssets {
-        spec: asset_server.load(TANK_SPEC_PATH),
-        view: Some(asset_server.load(TANK_GLB_PATH)),
-        effects: effects.0.clone(),
-    });
-}
-
-/// The dedicated server's load: the spec sheet, and nothing else. The sim artifact reaches the
-/// server through `bake`'s startup extraction, not through the asset server.
-pub(crate) fn load_tank_sim_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.insert_resource(PendingTankAssets {
-        spec: asset_server.load(TANK_SPEC_PATH),
-        view: None,
-        effects: Vec::new(),
-    });
-}
-
-/// Spawn a root and its complete local simulation body in one command batch.
-pub(crate) fn spawn_complete_tank<B: Bundle>(
+/// Spawn an authority tank's root, state and colliders in one command batch. [`Kind::spawn`] is
+/// the entry: it puts the kind `body` belongs to on the root.
+pub(crate) fn spawn_authority<B: Bundle>(
     commands: &mut Commands,
-    template: &TankTemplate,
-    presentation: TankPresentation,
-    root_bundle: B,
-) -> Entity {
-    let mut root = commands.spawn((
-        presentation.root_bundle(),
-        template.authority_state(),
-        root_bundle,
-    ));
-    if let Some(glb) = presentation.view_glb() {
-        root.insert(glb);
-    }
-    root.observe(bind_tank_view);
-    let entity = root.id();
-    template.assemble(commands, entity);
-    spawn_track_colliders(commands, entity, template.track_colliders());
-    entity
-}
-
-/// Bitprobe and `ballistics::fuzz` (§13.6) need the production authority body, colliders and state
-/// without view assets or binding. `TankTemplate::assemble` is their shared simulation constructor.
-pub(crate) fn spawn_headless_tank<B: Bundle>(
-    commands: &mut Commands,
-    template: &TankTemplate,
+    body: &Body,
     root_bundle: B,
 ) -> Entity {
     let root = commands
-        .spawn((Tank, template.authority_state(), root_bundle))
+        .spawn((Tank, body.authority_state(), root_bundle))
         .id();
-    template.assemble(commands, root);
-    spawn_track_colliders(commands, root, template.track_colliders());
+    body.assemble(commands, root);
+    spawn_track_colliders(commands, root, body.track_colliders());
     root
 }
 
-/// Transitional ADR-0014 exception for `net::rig`: attach to a replicated root with a valid pose
-/// and its authoritative [`EngineRpm`](crate::track::sim::EngineRpm) (and, on the owner's own tank,
+/// Transitional ADR-0014 exception for `net::rig`: attach to a replicated root of `kind` with a
+/// valid pose and its authoritative [`EngineRpm`](crate::track::sim::EngineRpm) (and, on the owner's own tank,
 /// [`TankTransmission`](crate::track::sim::TankTransmission)) already present. Normal spawn paths
-/// must use [`spawn_complete_tank`].
+/// must use [`Kind::spawn`].
 pub(crate) fn attach_replicated_tank_body<B: Bundle>(
     commands: &mut Commands,
     root: Entity,
-    template: &TankTemplate,
-    presentation: TankPresentation,
+    kind: &Kind,
     root_bundle: B,
     pose: StreamedServoPose,
 ) {
-    let mut root_commands = commands.entity(root);
-    if let Some(glb) = presentation.view_glb() {
-        root_commands.insert(glb);
-    }
-    root_commands
-        .insert((
-            presentation.root_bundle(),
-            // Replicated authority state (EngineRpm, the public ServoAngles; the owner's
-            // TankTransmission, DriveSignal, WeaponGate, WeaponLoads) arrived in the replication
-            // init snapshot. Do not overwrite it with fresh spec-derived values.
-            root_bundle,
-        ))
-        .observe(bind_tank_view);
-    // A replica's client servo state; the authority's `TankServos` is never manufactured here.
-    root_commands.insert(pose);
-    template.assemble(commands, root);
-    spawn_replica_track_colliders(commands, root, template.track_colliders());
+    // Replicated authority state (EngineRpm, the public ServoAngles; the owner's TankTransmission,
+    // DriveSignal, WeaponGate, WeaponLoads) arrived in the replication init snapshot. Do not
+    // overwrite it with fresh spec-derived values.
+    commands
+        .entity(root)
+        .insert((Tank, root_bundle))
+        // A replica's client servo state; the authority's `TankServos` is never manufactured here.
+        .insert(pose);
+    let body = kind.body();
+    body.assemble(commands, root);
+    spawn_replica_track_colliders(commands, root, body.track_colliders());
 }
 
 #[cfg(test)]
@@ -193,19 +55,16 @@ mod proxy_tests {
     use crate::ballistics::WitnessVolume;
     use crate::ballistics::armour_set::{ArmourSet, Role};
     use crate::substances::Matter;
-    use crate::tank::template::shipped_construction;
     use crate::tank::{Rig, SimParts};
     use avian3d::prelude::{Collider, CollisionLayers};
 
-    /// An authority tank and a replica of the shipped fixture, spawned into one world.
+    /// An authority tank and a replica of the fixture kind, spawned into one world.
     fn authority_and_replica(world: &mut World) -> (Entity, Entity) {
         use crate::track::sim::EngineRpm;
         use avian3d::prelude::{Position, RigidBody, Rotation};
-        let (_, template) = shipped_construction();
-        let mut commands = world.commands();
-        let authority = spawn_headless_tank(
-            &mut commands,
-            &template,
+        let kind = crate::kind::fixture();
+        let authority = kind.spawn(
+            &mut world.commands(),
             (RigidBody::Dynamic, Transform::IDENTITY),
         );
         world.flush();
@@ -224,36 +83,30 @@ mod proxy_tests {
         attach_replicated_tank_body(
             &mut commands,
             replica,
-            &template,
-            TankPresentation::new(None, Handle::default()),
-            (RigidBody::Static, Transform::IDENTITY),
+            kind,
+            (kind.share(), RigidBody::Static, Transform::IDENTITY),
             StreamedServoPose(angles),
         );
         world.flush();
         (authority, replica)
     }
 
-    /// Two tanks spawned from one template are each their own: every entity a tank's body names
+    /// Two tanks spawned from one kind are each their own: every entity a tank's body names
     /// (its rig, its view's part table, its armour set's frames and volumes, each node's and
-    /// part's tank link, a weapon's barrel) lies in its own hierarchy. A template holding one
+    /// part's tank link, a weapon's barrel) lies in its own hierarchy. A body holding one
     /// instance's entities, or an instantiation reusing another's member table, hands the second
     /// tank the first's turret, armour or crew HP pools. Every spawn after the first relies on it.
     /// Fixture: the shipped tank, twice as authority.
     #[test]
-    fn two_tanks_from_one_template_name_only_their_own_entities() {
+    fn two_tanks_of_one_kind_name_only_their_own_entities() {
         use crate::ballistics::armour_set::ArmourPart;
         use crate::damage::VolumeOf;
         use crate::tank::{TankRoot, Weapon};
         use avian3d::prelude::RigidBody;
-        let (_, template) = shipped_construction();
         let mut world = World::new();
         let mut commands = world.commands();
         let tanks = [(); 2].map(|()| {
-            spawn_headless_tank(
-                &mut commands,
-                &template,
-                (RigidBody::Dynamic, Transform::IDENTITY),
-            )
+            crate::kind::fixture().spawn(&mut commands, (RigidBody::Dynamic, Transform::IDENTITY))
         });
         world.flush();
         for tank in tanks {
@@ -311,12 +164,10 @@ mod proxy_tests {
         use crate::tank::{TankServos, WeaponGate, WeaponTiming};
         use crate::track::sim::{EngineRpm, TankTransmission, TrackGripElements};
         use avian3d::prelude::{Position, RigidBody, Rotation};
-        let (_, template) = shipped_construction();
+        let kind = crate::kind::fixture();
         let mut world = World::new();
-        let mut commands = world.commands();
-        let authority = spawn_headless_tank(
-            &mut commands,
-            &template,
+        let authority = kind.spawn(
+            &mut world.commands(),
             (RigidBody::Dynamic, Transform::IDENTITY),
         );
         world.flush();
@@ -332,7 +183,12 @@ mod proxy_tests {
         grip.sides[0].strain[0] = Vec3::X;
         let snapshot = (EngineRpm(1234), transmission, gate, grip);
         let replica = world
-            .spawn((Position::default(), Rotation::default(), snapshot.clone()))
+            .spawn((
+                kind.share(),
+                Position::default(),
+                Rotation::default(),
+                snapshot.clone(),
+            ))
             .id();
         let pose = StreamedServoPose(
             world
@@ -347,8 +203,7 @@ mod proxy_tests {
         attach_replicated_tank_body(
             &mut commands,
             replica,
-            &template,
-            TankPresentation::new(None, Handle::default()),
+            kind,
             (RigidBody::Static, Transform::IDENTITY),
             pose,
         );
@@ -368,7 +223,7 @@ mod proxy_tests {
     /// faces. Clients render the server stream and solve no contact with a loose piece.
     #[test]
     fn replica_tanks_keep_queried_surfaces_without_run_faces() {
-        // Fixture: the selected tank supplies construction data, not a collider-count oracle.
+        // Fixture: the kind supplies construction data, not a collider-count oracle.
         let mut world = World::new();
         let (authority, replica) = authority_and_replica(&mut world);
 
@@ -488,8 +343,8 @@ mod proxy_tests {
         use std::collections::BTreeSet;
         let mut world = World::new();
         let (tank, _) = authority_and_replica(&mut world);
-        let (blueprint, _) = shipped_construction();
-        let (geometry, spec) = (&blueprint.geometry, &blueprint.spec);
+        let kind = crate::kind::fixture();
+        let (geometry, spec) = (kind.body().geometry(), kind.sheet());
         let node = named(&world, tank);
         let set = world
             .get::<ArmourSet>(tank)
@@ -673,7 +528,7 @@ mod proxy_tests {
         use avian3d::prelude::SimpleCollider;
         let mut world = World::new();
         let (authority, replica) = authority_and_replica(&mut world);
-        let (blueprint, _) = shipped_construction();
+        let geometry = crate::kind::fixture().body().geometry();
         let rig = world
             .get::<Rig>(replica)
             .expect("the replica carries its rig");
@@ -686,7 +541,7 @@ mod proxy_tests {
             .any(|node| node == yaw)
         };
         let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        for (entity, collider, at) in hierarchy_armour(&mut world, replica, &blueprint.geometry) {
+        for (entity, collider, at) in hierarchy_armour(&mut world, replica, geometry) {
             if turret(&world, entity) {
                 let bounds = collider.aabb(at.translation, at.rotation, 0.0);
                 lo = lo.min(bounds.min);
@@ -716,7 +571,7 @@ mod proxy_tests {
         };
         let read = |world: &mut World| {
             let set = aimed(world, &rays, reach, authority);
-            let armour = hierarchy_armour(world, replica, &blueprint.geometry);
+            let armour = hierarchy_armour(world, replica, geometry);
             let hierarchy: Vec<_> = rays
                 .iter()
                 .map(|&ray| nearest(&armour, ray, reach))

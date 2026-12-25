@@ -860,7 +860,7 @@ fn launch_turrets_on_cookoff(
             return;
         }
         let (global, body) = turrets.get(hull.rig.turret).expect(
-            "a mounted assembly has Turret, TurretBody and GlobalTransform: TankTemplate \
+            "a mounted assembly has Turret, TurretBody and GlobalTransform: Body \
              spawns them together and detachment records TurretDetached on the root",
         );
         let frame = Transform::from_translation(hull.position.0).with_rotation(hull.rotation.0);
@@ -1005,27 +1005,6 @@ mod tests {
                 )
                 .unwrap();
         }
-    }
-
-    /// The game's damage model: the owner's decision that an engine supplies whole power until it
-    /// is knocked out (provisional, playtest fork F20) is the shipped sheet's data, its engine's
-    /// declared supply; a sheet whose engine declares `Held` reverts the fork.
-    #[test]
-    fn the_shipped_engine_supplies_whole_until_knocked_out() {
-        let engines: Vec<_> = crate::bake::selected_spec()
-            .volumes
-            .values()
-            .filter_map(crate::spec::VolumeSpec::component)
-            .filter_map(|component| component.function)
-            .filter(|function| function.role == FunctionRole::Engine)
-            .collect();
-        assert!(!engines.is_empty(), "the shipped sheet has an engine");
-        assert!(
-            engines
-                .iter()
-                .all(|function| function.supply == ModuleSupply::Whole),
-            "the shipped engine supplies whole: {engines:?}"
-        );
     }
 
     /// The game's damage model: a station supplies competence while in action, independent

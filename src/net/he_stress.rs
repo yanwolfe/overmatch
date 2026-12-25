@@ -154,20 +154,11 @@ fn count_burst(
 
 #[cfg(test)]
 mod tests {
-    use std::future::poll_fn;
-    use std::path::Path;
-    use std::sync::{Arc, Mutex};
-    use std::task::{Poll, Waker};
-    use std::time::{Duration, Instant};
-
-    use bevy::asset::io::{
-        AssetReader, AssetReaderError, AssetSourceBuilder, AssetSourceId, PathStream, Reader,
-        file::FileAssetReader,
-    };
+    use std::time::Duration;
 
     use super::*;
 
-    // Fixture: flight update budget; async asset admission has no update-count bound.
+    // Fixture: flight update budget.
     const FLIGHT_UPDATES: usize = 512;
 
     /// Operators rely on refusal before startup and on an off installer mounting nothing.
@@ -204,41 +195,7 @@ mod tests {
     /// A controlled support-removal deposit checks destruction delivery while Battle waits.
     #[test]
     fn armed_empty_server_flies_and_delivers_controlled_destruction() {
-        assert_real_flight(App::new());
-    }
-
-    /// The game's damage model must still fire and burst when spec IO takes more updates than
-    /// flight. The server's admission gate, rather than machine speed, starts this check's clock.
-    #[test]
-    fn asset_io_may_outlast_the_flight_update_budget() {
         let mut app = App::new();
-        let delay = Arc::new(Mutex::new(ReadDelay {
-            updates_left: FLIGHT_UPDATES + 1,
-            waiting: None,
-        }));
-        let reader_delay = delay.clone();
-        app.register_asset_source(
-            AssetSourceId::Default,
-            AssetSourceBuilder::new(move || {
-                Box::new(DelayedSpecReader {
-                    file: FileAssetReader::new(crate::assets::asset_root()),
-                    delay: reader_delay.clone(),
-                })
-            }),
-        )
-        .add_systems(Update, move || {
-            let mut delay = delay.lock().unwrap();
-            delay.updates_left = delay.updates_left.saturating_sub(1);
-            if delay.updates_left == 0
-                && let Some(waiting) = delay.waiting.take()
-            {
-                waiting.wake();
-            }
-        });
-        assert_real_flight(app);
-    }
-
-    fn assert_real_flight(mut app: App) {
         app.add_plugins(crate::server_plugin_floor())
             .add_plugins(super::super::physics::physics_plugins())
             .add_plugins(crate::SimPlugin)
@@ -249,46 +206,21 @@ mod tests {
             .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
                 Duration::ZERO,
             ))
-            .add_systems(Startup, crate::tank::load_tank_sim_assets)
             .add_systems(Update, super::super::open_gameplay_gate);
-        super::super::server::install_battle(
-            &mut app,
-            super::super::battle_mode::BattleMode::shipped(),
-        );
+        super::super::server::install_battle(&mut app, crate::battle_mode::BattleMode::shipped());
         // Fixture operator recipe: finite shots, not an obligation on emergent piece counts.
         install_value(&mut app, Some("3:0.25")).unwrap();
         super::super::test_harness::finish(&mut app);
-        // The game's damage model starts its flight budget only after async spec IO and the
-        // shipped admission gate finish. A frozen sim clock leaves the recipe unfired at entry.
-        // The game's damage model admits map data synchronously before timing async spec IO.
+        // The server has nothing to load: its gate opens on the first update, and the next one
+        // enters the match. A frozen sim clock leaves the recipe unfired there.
         app.update();
-        let started = Instant::now();
-        loop {
-            if *app
-                .world()
+        app.update();
+        assert_eq!(
+            *app.world()
                 .resource::<State<crate::state::AppState>>()
-                .get()
-                == crate::state::AppState::Playing
-            {
-                break;
-            }
-            // Fixture: startup watchdog and IO-worker yield, independent of flight time.
-            assert!(
-                started.elapsed() < Duration::from_secs(60),
-                "server admission timed out before HE flight: state={:?}, spec {}={:?}",
-                app.world()
-                    .resource::<State<crate::state::AppState>>()
-                    .get(),
-                crate::tank::TANK_SPEC_PATH,
-                app.world().resource::<AssetServer>().load_state(
-                    &app.world()
-                        .resource::<crate::tank::PendingTankAssets>()
-                        .spec
-                ),
-            );
-            std::thread::sleep(Duration::from_millis(1));
-            app.update();
-        }
+                .get(),
+            crate::state::AppState::Playing,
+        );
         assert_eq!(app.world().resource::<HeStress>().fired, 0);
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             crate::sim_tick::SIM_STEP.timestep,
@@ -458,52 +390,5 @@ mod tests {
             2.0 * threshold
         );
         app.world_mut().despawn(shell);
-    }
-
-    struct ReadDelay {
-        updates_left: usize,
-        waiting: Option<Waker>,
-    }
-
-    /// A pending read yields its IO worker; unrelated tests and assets keep loading normally.
-    struct DelayedSpecReader {
-        file: FileAssetReader,
-        delay: Arc<Mutex<ReadDelay>>,
-    }
-
-    impl AssetReader for DelayedSpecReader {
-        async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
-            if path == Path::new(crate::tank::TANK_SPEC_PATH) {
-                poll_fn(|cx| {
-                    let mut delay = self.delay.lock().unwrap();
-                    if delay.updates_left == 0 {
-                        Poll::Ready(())
-                    } else {
-                        delay.waiting = Some(cx.waker().clone());
-                        Poll::Pending
-                    }
-                })
-                .await;
-            }
-            self.file.read(path).await
-        }
-
-        async fn read_meta<'a>(
-            &'a self,
-            path: &'a Path,
-        ) -> Result<impl Reader + 'a, AssetReaderError> {
-            self.file.read_meta(path).await
-        }
-
-        async fn read_directory<'a>(
-            &'a self,
-            path: &'a Path,
-        ) -> Result<Box<PathStream>, AssetReaderError> {
-            self.file.read_directory(path).await
-        }
-
-        async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
-            self.file.is_directory(path).await
-        }
     }
 }

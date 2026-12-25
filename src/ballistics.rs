@@ -70,7 +70,7 @@ pub(crate) mod armour_set;
 mod motion;
 pub(crate) mod plate_capacity;
 
-/// §13.6 fuzzer at the bound tank: checks union-field invariants and reports corridors reaching
+/// §13.6 fuzzer at one shipped tank: checks union-field invariants and reports corridors reaching
 /// crew HP pools or ammunition with admitting caliber and per-caliber η. Effectively unarmoured
 /// routes fail by name, unconditionally.
 pub mod fuzz;
@@ -78,7 +78,7 @@ pub mod fuzz;
 #[cfg(test)]
 mod field_casts;
 
-/// The pen cam recorder: scripted shots at the bound tank read back as pen cam records, and the
+/// The pen cam recorder: scripted shots at a shipped tank read back as pen cam records, and the
 /// scenario files the demo plays, checked current.
 #[cfg(test)]
 mod pen_cam;

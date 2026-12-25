@@ -3,12 +3,9 @@
 //! configs — that differ per tank variant. A `.tank.ron` file deserializes (via serde) straight
 //! into the same values the sim reads (`Mass`, `ForceParams`, `ServoSpec`), so
 //! values stay plain-text, git-diffable, and separate from Blender. There are **no code defaults**
-//! (ADR-0011): a competitive sim never runs on guessed stats. The shipped RON is embedded into the
-//! eager `TankBlueprint` for simulation construction and also loaded as a Bevy asset for validation
-//! and presentation diagnostics; simulation never reads the asset handle.
+//! (ADR-0011): a competitive sim never runs on guessed stats. A sheet is read once, into its tank's
+//! [`Kind`](crate::kind::Kind), before any schedule runs.
 
-use bevy::asset::io::Reader;
-use bevy::asset::{AssetLoadFailedEvent, AssetLoader, LoadContext, LoadState};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -20,7 +17,7 @@ use crate::damage::{
 use crate::guns::{GunError, GunRegistry, Mechanism};
 use crate::provenance::Sourced;
 use crate::sim_tick::TickSpan;
-use crate::tank::{ServoSpec, Tank};
+use crate::tank::ServoSpec;
 use crate::track::transmission::{DriveMount, SteeringSpec, TransmissionParams, refused};
 
 /// One declared armour node, keyed by model node name in [`TankSpec::volumes`]: main armour, external
@@ -1256,7 +1253,7 @@ pub struct LinkAngleSpec {
     pub outward_deg: f32,
 }
 
-#[derive(Asset, TypePath, Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TankSpec {
     /// The name a player reads for this vehicle: the kill feed's, the pen cam's.
@@ -1765,8 +1762,7 @@ impl TankSpec {
     /// Fail-fast semantic validation past what serde's shape check catches (ADR-0011: a competitive
     /// sim never runs on silently-bricked stats). serde proves the *fields* exist and typecheck; this
     /// proves the *values* yield a weapon that can actually fire and cycle. Each rejection names the
-    /// offending weapon. Called at asset-load (so a bad hot-reload/authoring slip is a hard load
-    /// error, surfaced by `report_failed_spec`), and re-run by the schema test on the shipped sheet.
+    /// offending weapon. Called as a tank's folder is read (`bake::certify_sheet`).
     ///
     /// The rejections and their failure modes:
     /// - `Automatic { belt_size: 0 }` — a permanently dry belt: the swap timer is only armed *inside*
@@ -2029,176 +2025,33 @@ impl TankSpec {
     }
 }
 
-/// The handle to a tank's spec sheet, carried on its root entity so each tank knows its variant
-/// (multi-variant ready). `spawn_tank` loads it alongside the model.
-#[derive(Component)]
-pub struct TankSpecHandle(pub Handle<TankSpec>);
-
-/// Parses a `.tank.ron` file into a [`TankSpec`]. Tiny by design — the work is serde + RON.
-#[derive(TypePath)]
-struct TankSpecLoader;
-
-impl AssetLoader for TankSpecLoader {
-    type Asset = TankSpec;
-    type Settings = ();
-    type Error = BevyError;
-
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        _settings: &(),
-        load_context: &mut LoadContext<'_>,
-    ) -> Result<TankSpec, BevyError> {
-        let mut bytes = Vec::new();
-        reader.read_to_end(&mut bytes).await?;
-        let spec: TankSpec = ron::de::from_bytes(&bytes)?;
-        // Past serde's shape check: reject values that parse but yield an unfirable weapon (ADR-0011).
-        spec.validate()
-            .map_err(|error| BevyError::from(format!("{}: {error}", load_context.path())))?;
-        Ok(spec)
-    }
-
-    fn extensions(&self) -> &[&str] {
-        &["tank.ron"]
-    }
-}
-
-pub fn plugin(app: &mut App) {
-    app.init_asset::<TankSpec>()
-        .register_asset_loader(TankSpecLoader)
-        .add_systems(Update, report_failed_spec);
-}
-
-/// Surface a failed spec-sheet load instead of swallowing it. The `.tank.ron` is required, in-repo
-/// config with **no fallback** (ADR-0011): a competitive sim must never run on guessed stats, so a
-/// parse/schema/IO error is fatal — we log the carried `AssetLoadError` and **panic in every
-/// build**. (The schema test catches this class pre-ship; this is the runtime backstop for a bad
-/// hot-reload or a file that slipped through.)
-///
-/// Checked on its two triggers: a tank's handle when it arrives, for a sheet that failed first,
-/// and each failure as it arrives, for a tank already holding that sheet. A failure no tank holds
-/// (the pen cam's stage view of a peer's vehicle) is not this check's.
-fn report_failed_spec(
-    asset_server: Res<AssetServer>,
-    mut failures: MessageReader<AssetLoadFailedEvent<TankSpec>>,
-    arrived: Query<&TankSpecHandle, (With<Tank>, Changed<TankSpecHandle>)>,
-    tanks: Query<&TankSpecHandle, With<Tank>>,
-) {
-    for handle in &arrived {
-        if let LoadState::Failed(err) = asset_server.load_state(&handle.0) {
-            error!("required tank spec sheet failed to load: {err}");
-            panic!("required tank spec sheet failed to load: {err}");
-        }
-    }
-    for failure in failures.read() {
-        if tanks.iter().any(|handle| handle.0.id() == failure.id) {
-            let err = &failure.error;
-            error!("required tank spec sheet failed to load: {err}");
-            panic!("required tank spec sheet failed to load: {err}");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The certificate on the SHIPPED sheet: it deserializes (so schema drift — a renamed field, a
-    /// changed type, a stray key under `deny_unknown_fields` — fails at `cargo test` time rather
-    /// than in a player's hands), `validate()` accepts it, and the cross-field relations the
-    /// schema's own meaning implies hold.
-    ///
-    /// It pins NO authored magnitude. The RON is the one home of every tuning number, and every
-    /// invariant `validate()` already enforces is asserted here exactly once — by calling it.
+    /// What no gate judges of a shipped sheet: its clutch carries the engine's best torque, without
+    /// which no gear pulls at full throttle, and no collision proxy hangs on a servo, which would
+    /// steer the hull's own shape.
     #[test]
-    fn the_shipped_sheet_parses_validates_and_is_self_consistent() {
-        let spec: TankSpec = crate::provenance::from_shipped_str(
-            crate::tank::TANK_SPEC_PATH,
-            include_str!("../assets/tiger_1/tiger_1.tank.ron"),
-        )
-        .expect("tiger_1.tank.ron must deserialize into TankSpec");
-        spec.validate()
-            .expect("the shipped sheet must be semantically valid");
-
-        // Bulk: the mass divides every acceleration, and each extent is a moment-arm factor.
-        assert!(spec.mass.is_finite() && spec.mass > 0.0, "{}", spec.mass);
-        let (ex, ey, ez) = spec.inertia_extents;
-        for extent in [ex, ey, ez] {
+    fn the_shipped_sheets_hold_the_relations_no_gate_judges() {
+        for kind in crate::kind::shipped_kinds() {
+            let id = kind.id();
+            let drive = kind.drivetrain().trans();
+            let peak = drive.torque_at(drive.peak_torque_rpm);
             assert!(
-                extent.is_finite() && extent > 0.0,
-                "inertia_extents must be positive full dimensions (got {extent})"
+                drive.clutch_capacity >= peak,
+                "{id}: a clutch of {} N m slips under {peak} N m",
+                drive.clutch_capacity
             );
+            let sheet = kind.sheet();
+            for collider in &sheet.colliders {
+                assert!(
+                    !sheet.servos.contains_key(&collider.node),
+                    "{id}: collider `{}` is also a servo mount",
+                    collider.node
+                );
+            }
         }
-
-        // Every node the sheet names, in every role — a blank name addresses nothing in the model.
-        for reference in spec.node_references() {
-            assert!(
-                !reference.node.trim().is_empty(),
-                "{} names an empty node",
-                reference.field
-            );
-        }
-
-        // A collision proxy is a physics stand-in, never armour and never an actuator mount, so
-        // its node cannot also carry a volume entry or a servo.
-        for collider in spec.colliders.iter().map(|collider| &collider.node) {
-            assert!(
-                !spec.volumes.contains_key(collider),
-                "collider `{collider}` is also a ballistic volume"
-            );
-            assert!(
-                !spec.servos.contains_key(collider),
-                "collider `{collider}` is also a servo mount"
-            );
-        }
-
-        // The sheet supplies construction; the Driver selects within the admitted ladders.
-        let transmission = &spec.track.powertrain.transmission;
-        let engine = &transmission.engine;
-        let params = spec
-            .track
-            .nominal_transmission_params(&spec.roadwheels, spec.mass)
-            .expect("transmission admission precedes aggregate checks");
-        let peak_torque = params.torque_at(params.peak_torque_rpm);
-        assert!(
-            peak_torque > 0.0,
-            "engine.torque_curve must deliver positive torque under its governor"
-        );
-        assert!(
-            engine.clutch_capacity_nm.0 >= peak_torque,
-            "clutch_capacity_nm ({}) must carry the delivered peak torque ({peak_torque})",
-            engine.clutch_capacity_nm.0
-        );
-        // The recording is a file reference, and the loader resolves it verbatim.
-        if let Some(sound) = engine.sound.as_ref() {
-            assert!(
-                sound.clip.ends_with(".ogg"),
-                "engine.sound.clip must name an .ogg (got `{}`)",
-                sound.clip
-            );
-        }
-
-        // Armament. The single `Primary` is also the rig's main-bore handle, so exactly one weapon
-        // wears it; the recoil spring is authored iff the barrel that reciprocates is; and the
-        // ballistics scalars all divide or scale the penetration march.
-        assert!(!spec.weapons.is_empty(), "a tank declares its armament");
-        let primaries = spec
-            .weapons
-            .iter()
-            .filter(|(_, weapon)| weapon.trigger == Trigger::Primary)
-            .count();
-        assert_eq!(
-            primaries, 1,
-            "exactly one weapon is Primary — it supplies the rig's main-bore handles"
-        );
-
-        // The gunner's view node is how the binder finds the gunner's chain for the rig.
-        assert!(
-            spec.views.contains_key(&ViewKind::Gunner),
-            "the sheet must declare a Gunner view"
-        );
-
-        // The seat, provider and recoil rules are `validate`'s, checked above for every sheet.
     }
 
     /// Each declared contact datum is refused at the sheet edge; the running gear and view

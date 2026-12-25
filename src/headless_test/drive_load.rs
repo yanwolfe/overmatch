@@ -131,7 +131,7 @@ impl Measurements {
                 self.resist_coupled.push(probe.sensed_resistance_n);
             }
         }
-        let gear = app.world().resource::<crate::track::sim::TrackGear>();
+        let drivetrain = kind_of(app.world(), tank).drivetrain();
         let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
         if self
             .pending
@@ -145,11 +145,11 @@ impl Measurements {
             self.finish_landing();
             let speed = probe.sensed_speed
                 - probe.sensed_resistance_n
-                    * f32::from(gear.trans().shift_ticks.get())
+                    * f32::from(drivetrain.trans().shift_ticks.get())
                     * crate::sim_tick::SIM_STEP.dt()
-                    / gear.landing_mass();
+                    / drivetrain.landing_mass();
             let price = price_driver_force(
-                gear.trans(),
+                drivetrain.trans(),
                 DriveSupply::WHOLE,
                 speed,
                 probe.gear_reduction,
@@ -182,7 +182,7 @@ impl Measurements {
                 self.landing_speed_errors
                     .push(probe.shaft_speed - landing.speed);
             }
-            let tp = gear.trans();
+            let tp = drivetrain.trans();
             let target = match state.clutch {
                 ClutchState::Out => unreachable!("an engaged probe has a coupled clutch"),
                 ClutchState::Slip => tp.launch_omega(probe.throttle.abs()),
@@ -298,8 +298,8 @@ impl Cuts {
 
     fn tick(&mut self, app: &App, tank: Entity) {
         use crate::track::transmission::{landing_pull, viable_pull};
-        let gear = app.world().resource::<crate::track::sim::TrackGear>();
-        let tp = gear.trans();
+        let drivetrain = kind_of(app.world(), tank).drivetrain();
+        let tp = drivetrain.trans();
         let window = usize::from(tp.shift_ticks.get());
         let p = probe(app, tank);
         let state = app.world().get::<TankTransmission>(tank).unwrap().0;
@@ -347,7 +347,7 @@ impl Cuts {
         let landing = (speed
             - dir * p.sensed_resistance_n * f32::from(tp.shift_ticks.get())
                 / FIXED_TICKS_PER_SECOND as f32
-                / gear.landing_mass())
+                / drivetrain.landing_mass())
         .max(0.0);
         // The Driver also caps both holds by grip, which cannot reverse this comparison, and at a
         // stall floors the resistance, landing slower than this forecast: the check takes a stalled
@@ -382,10 +382,7 @@ fn settled_on_grade(angle: f32) -> (BootedSim, Entity, Quat) {
         .single(app.world())
         .expect("one controlled tank");
     let rotation = Quat::from_rotation_x(angle);
-    let rest = app
-        .world()
-        .resource::<crate::track::rig_geom::RigGeom>()
-        .hull_rest_y;
+    let rest = rest_height(app.world(), tank);
     let position = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
     place(&mut app, tank, position, rotation, 0.0, 1);
     for _ in 0..crate::sim_tick::seconds(2) {
@@ -411,11 +408,8 @@ pub(super) fn place(
     speed: f32,
     gear: u8,
 ) {
-    let mut transmission = fresh_tank_transmission(app);
-    let params = app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .trans();
+    let mut transmission = fresh_tank_transmission(app, tank);
+    let params = kind_of(app.world(), tank).drivetrain().trans();
     transmission.0.gear = gear;
     transmission.0.park = speed.abs() < crate::track::transmission::park_engage_speed();
     transmission.0.omega_e = (speed * params.gears_fwd[(gear - 1) as usize]
@@ -479,12 +473,9 @@ fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
             .get::<avian3d::prelude::Position>(tank)
             .unwrap()
             .0;
-        let weight = app.world().resource::<TankBlueprint>().spec.mass * crate::track::derive::G;
+        let weight = kind_of(app.world(), tank).sheet().mass * crate::track::derive::G;
         for rolling in [false, true] {
-            let params = app
-                .world()
-                .resource::<crate::track::sim::TrackGear>()
-                .trans();
+            let params = kind_of(app.world(), tank).drivetrain().trans();
             let (speed, gear) = if rolling {
                 (params.governed_speed(false), params.gears_fwd.len() as u8)
             } else {
@@ -528,11 +519,8 @@ fn sensed_resistance_and_landing_gaps_on_declared_grounds() {
                     launch_tick.map(|ticks| ticks as f32 / FIXED_TICKS_PER_SECOND as f32)
                 );
             }
-            let expected = ground.contact().rolling_at(nominal_pressure(&app)) * weight;
-            let tp = app
-                .world()
-                .resource::<crate::track::sim::TrackGear>()
-                .trans();
+            let expected = ground.contact().rolling_at(nominal_pressure(&app, tank)) * weight;
+            let tp = kind_of(app.world(), tank).drivetrain().trans();
             measurements.report(
                 &format!("{name} rolling={rolling}"),
                 expected,
@@ -564,24 +552,21 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
         .get(crate::terrain_surface::surface().base.ground.as_str())
         .contact();
     let kpa =
-        crate::track::rig_geom::tank_ground_pressure_kpa(&crate::track::rig_geom::tiger_rig());
+        crate::track::rig_geom::tank_ground_pressure_kpa(&crate::track::rig_geom::fixture_rig());
     let steepest = 0.9 * (ground.grip - ground.rolling_at(kpa)).atan().to_degrees();
     for degrees in [10.0_f32, 20.0, steepest] {
         let angle = degrees.to_radians();
         let (mut app, tank, rotation) = settled_on_grade(angle);
-        let weight = app.world().resource::<TankBlueprint>().spec.mass * crate::track::derive::G;
+        let weight = kind_of(app.world(), tank).sheet().mass * crate::track::derive::G;
         let rolling = crate::ground_types::GroundTypes::load_shipped()
             .get(crate::terrain_surface::surface().base.ground.as_str())
             .contact()
-            .rolling_at(nominal_pressure(&app));
+            .rolling_at(nominal_pressure(&app, tank));
         let expected = weight * (angle.sin() + rolling * angle.cos());
         // DERIVED: a launch is also capable only while first gear's peak torque, through the
         // clutch, out-pulls the grade and the rolling load, `min(T, C) G₁ / r_s > W (sin θ + r cos θ)`.
         // A grade past either limit owes no progress uphill.
-        let tp = app
-            .world()
-            .resource::<crate::track::sim::TrackGear>()
-            .trans();
+        let tp = kind_of(app.world(), tank).drivetrain().trans();
         let pull = tp.torque_at(tp.peak_torque_rpm).min(tp.clutch_capacity) * tp.gears_fwd[0]
             / tp.sprocket_radius;
         let capable = angle.tan() < ground.grip - rolling && pull > expected;
@@ -694,10 +679,7 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
             .get::<avian3d::prelude::Position>(tank)
             .unwrap()
             .0;
-        let tp = app
-            .world()
-            .resource::<crate::track::sim::TrackGear>()
-            .trans();
+        let tp = kind_of(app.world(), tank).drivetrain().trans();
         // Fixture: mid-band crank in this construction's upper-middle gear.
         let gear = (tp.gears_fwd.len() * 3 / 4).max(1) as u8;
         let rpm = (tp.engine.idle_rpm + tp.engine.governed_rpm) * 0.5;
@@ -738,10 +720,7 @@ fn sensed_resistance_and_landing_gaps_on_the_course() {
             median.abs() < allowance,
             "a rolling hull must feel its incline whatever its acceleration: off by {median} of {expected}"
         );
-        let tp = app
-            .world()
-            .resource::<crate::track::sim::TrackGear>()
-            .trans();
+        let tp = kind_of(app.world(), tank).drivetrain().trans();
         measurements.report(
             &format!("course {degrees} degrees"),
             expected,
@@ -775,16 +754,13 @@ fn a_gear_its_pedal_cannot_hold_steps_down_before_the_catch_carries_it() {
         .get(crate::terrain_surface::surface().base.ground.as_str())
         .contact()
         .rolling_at(crate::track::rig_geom::tank_ground_pressure_kpa(
-            &crate::track::rig_geom::tiger_rig(),
+            &crate::track::rig_geom::fixture_rig(),
         ));
-    let weight = crate::track::rig_geom::tiger_spec().mass * crate::track::derive::G;
+    let weight = crate::track::rig_geom::fixture_sheet().mass * crate::track::derive::G;
     // DERIVED: `W (sin θ + r cos θ) = R` solves as `θ = asin(R / (W √(1 + r²))) − atan r`.
     let angle = (resistance / (weight * (1.0 + rolling * rolling).sqrt())).asin() - rolling.atan();
     let (mut app, tank, rotation) = settled_on_grade(angle);
-    let tp = app
-        .world()
-        .resource::<crate::track::sim::TrackGear>()
-        .trans();
+    let tp = kind_of(app.world(), tank).drivetrain().trans();
     let window = usize::from(tp.shift_ticks.get());
     let entry = (tp.max_step + 2).min(tp.gears_fwd.len() as u8);
     let rpm = (tp.engine.idle_rpm + tp.engine.governed_rpm) * 0.5;
@@ -981,27 +957,20 @@ fn empty_driver_station_coast_and_rollback() {
                 .single(app.world())
                 .unwrap();
             let rotation = Quat::from_rotation_x(angle);
-            let rest = app
-                .world()
-                .resource::<crate::track::rig_geom::RigGeom>()
-                .hull_rest_y;
+            let rest = rest_height(app.world(), tank);
             let position = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
-            let tp = app
-                .world()
-                .resource::<crate::track::sim::TrackGear>()
-                .trans();
+            let tp = kind_of(app.world(), tank).drivetrain().trans();
             let gear = if launch_gear {
                 tp.launch_gears.min(tp.gears_fwd.len() as u8)
             } else {
                 (tp.gears_fwd.len() * 3 / 4).max(1) as u8
             };
             let guard = tp.overrev_rpm() * RPM_TO_RAD;
-            let weight =
-                app.world().resource::<TankBlueprint>().spec.mass * crate::track::derive::G;
+            let weight = kind_of(app.world(), tank).sheet().mass * crate::track::derive::G;
             let rolling = crate::ground_types::GroundTypes::load_shipped()
                 .get(crate::terrain_surface::surface().base.ground.as_str())
                 .contact()
-                .rolling_at(nominal_pressure(&app));
+                .rolling_at(nominal_pressure(&app, tank));
             let equilibrium = coast_equilibrium(tp, gear, weight, angle, rolling);
             let k = tp.gears_fwd[usize::from(gear - 1)] / tp.sprocket_radius;
             let entry = 5.0_f32.min(tp.engine.governed_rpm * RPM_TO_RAD / k);
@@ -1119,7 +1088,8 @@ fn empty_driver_station_coast_and_rollback() {
 }
 
 /// The shipped composition must launch at every player notch on level ground and on a
-/// supported grade, and sustain increasing steady travel. Fixture: a long firm plane.
+/// supported grade, and sustain increasing steady travel, wherever a launch gear's pull beats the
+/// grade and the ground's rolling resistance. Fixture: a long firm plane.
 #[test]
 fn shipped_notches_launch_and_sustain_ordered_speed() {
     for degrees in [0.0_f32, 10.0] {
@@ -1137,10 +1107,7 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
                 .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
                 .single(app.world())
                 .unwrap();
-            let rest = app
-                .world()
-                .resource::<crate::track::rig_geom::RigGeom>()
-                .hull_rest_y;
+            let rest = rest_height(app.world(), tank);
             // Fixture: the plane rises toward -Z; travel climbs it from the positive end.
             let rotation = if degrees == 0.0 {
                 Quat::from_rotation_y(std::f32::consts::PI)
@@ -1155,6 +1122,13 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
             for _ in 0..crate::sim_tick::seconds(2) {
                 drive_tick(&mut app, tank, 0.0, 0.0);
             }
+            let rolling = crate::ground_types::GroundTypes::load_shipped()
+                .get(crate::terrain_surface::surface().base.ground.as_str())
+                .contact()
+                .rolling_at(nominal_pressure(&app, tank))
+                * kind_of(app.world(), tank).drivetrain().grip().side_weight
+                * 2.0
+                * angle.cos();
             use bevy::ecs::system::RunSystemOnce;
             let supply = app
                 .world_mut()
@@ -1188,12 +1162,12 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
                 drive_tick(&mut app, tank, pedal, 0.0);
                 let p = probe(&app, tank);
                 if tick == 0 {
-                    let tp = app
-                        .world()
-                        .resource::<crate::track::sim::TrackGear>()
-                        .trans();
-                    let resistance = sensed_resistance(&app, tank)
-                        .expect("the settled park has filled the Driver's ledger");
+                    let tp = kind_of(app.world(), tank).drivetrain().trans();
+                    // The parked ledger holds the grade alone: rolling resistance fades out at rest
+                    // and meets the hull as it moves.
+                    let resistance = rolling
+                        + sensed_resistance(&app, tank)
+                            .expect("the settled park has filled the Driver's ledger");
                     capable = (1..=tp.launch_gears).any(|g| {
                         price_driver_force(
                             tp,
@@ -1236,10 +1210,7 @@ fn shipped_notches_launch_and_sustain_ordered_speed() {
                 }
             }
             let speed = sum / FIXED_TICKS_PER_SECOND as f32;
-            let params = app
-                .world()
-                .resource::<crate::track::sim::TrackGear>()
-                .trans();
+            let params = kind_of(app.world(), tank).drivetrain().trans();
             println!(
                 "MEASURED shipped notch grade={degrees} pedal={pedal} capable={capable} supply={supply:?} speed={speed} spread={} gear={}",
                 hi - lo,

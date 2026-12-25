@@ -22,6 +22,8 @@ pub(super) struct Trench {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Scene {
+    /// The folder of the tank the rig is.
+    pub(super) tank: String,
     pub(super) trenches: Vec<Trench>,
     pub(super) washboards: Sourced<Vec<(f32, f32, usize, f32)>>,
     pub(super) lane_near_m: Sourced<f32>,
@@ -347,6 +349,20 @@ fn refuse(field: &str, fix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The scene names its tank: a file without the line is refused, naming the file and the field.
+    /// A default in its place would drive a tank no one asked for.
+    #[test]
+    fn a_scene_that_names_no_tank_is_refused() {
+        let line = DATA
+            .lines()
+            .find(|line| line.trim_start().starts_with("tank:"))
+            .expect("the shipped scene names its tank");
+        let error = Scene::parse(&DATA.replace(line, ""))
+            .err()
+            .expect("a scene that names no tank is refused");
+        assert!(error.contains(FILE) && error.contains("tank"), "{error}");
+    }
 
     /// The yard's source is an authored choice; an absent or blank key cannot invent a default.
     #[test]

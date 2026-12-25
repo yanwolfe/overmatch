@@ -5,15 +5,8 @@ use std::hash::BuildHasher;
 
 use bevy::prelude::*;
 
+use crate::battle_mode::SpawnRule;
 use crate::map::SpawnPoints;
-
-/// The mode's spawn distances, in horizontal metres, as [`super::battle_mode::BattleMode`] checked
-/// them: `minimum_distance_m` positive and finite, `target_distance_m` finite and at least it.
-#[derive(Debug)]
-pub(super) struct SpawnRule {
-    pub(super) target_distance_m: f32,
-    pub(super) minimum_distance_m: f32,
-}
 
 /// A server-owned seeded SplitMix64 stream. Only the authority draws from it: placement is sent
 /// as authoritative state rather than derived by clients. The seed comes from OS-seeded hashing.
@@ -100,6 +93,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::battle_mode::BattleMode;
 
     // ASSUMED fixture distances for an arbitrary mode, deliberately unlike the shipped tuning.
     fn rule() -> SpawnRule {
@@ -213,7 +207,7 @@ mod tests {
     #[test]
     fn authored_points_admit_a_full_stationary_lobby_from_every_first_point() {
         let manifest = crate::map::tests::shipped_manifest();
-        let mode = super::super::battle_mode::BattleMode::shipped();
+        let mode = BattleMode::shipped();
         // Fixture lobby size: the owner's early-access capacity decision (#220).
         let capacity = 30;
         for first in 0..manifest.spawn_points.as_slice().len() {

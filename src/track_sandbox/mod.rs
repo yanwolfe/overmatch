@@ -1,24 +1,24 @@
 //! Isolated continuous-track locomotion sandbox (ADR-0025; origins in ADR-0005).
 //!
-//! The deterministic course and scripted harness isolate track work from netcode. The vehicle
-//! uses the game's `TankBlueprint` (glb + `.tank.ron`) and marker-derived [`rig_geom::RigGeom`]:
-//! a different lab vehicle would invalidate a game verdict. The field-belt contact model is
+//! The deterministic course and scripted harness isolate track work from netcode. The vehicle is a
+//! tank kind as the game builds it, the folder the `tank` line of `assets/dev/track_sandbox.ron`
+//! names: a different lab vehicle would invalidate a game verdict. The field-belt contact model is
 //! shared with `track::contact::forces`.
 //!
-//! Bake inserts the blueprint with `Startup` commands; [`build_rig`] waits until `Update`
-//! to consume that publication, then builds once.
-//! Rig-dependent systems gate on `resource_exists::<RigGeom>`.
+//! [`build_rig`] spawns the whole rig at `Startup`. Its [`Hull`] carries the [`Kind`], and a system
+//! that needs a fact of the tank reads it there, so a retune ([`retune`]) reaches all of them at
+//! once.
 //!
 //! # Control surface
 //!
 //! The `dev_ui`-only egui [`panel`] owns non-driving controls (Tune / Layers / Telemetry / Scene);
-//! run with `cargo run --bin track_sandbox --features dev_ui`; egui stays out of the shipping
-//! client. Arrow keys drive; `WASD`+mouse+Shift/Ctrl free-fly;
-//! `R` cycles reset spots; `Esc` pauses/releases the cursor; `L` logs; `;`/`'` and `n`/`m` tune
-//! link/tooth counts. [`PanelWantsInput`] gates driving/camera input while a widget has focus.
+//! run with `cargo track`; egui stays out of the shipping client. Arrow keys drive;
+//! `WASD`+mouse+Shift/Ctrl free-fly; `R` cycles reset spots; `Esc` pauses/releases the cursor; `L`
+//! logs; `;`/`'` and `n`/`m` tune link/tooth counts. [`PanelWantsInput`] gates driving/camera input
+//! while a widget has focus.
 //!
-//! Panel and keyboard write on change through [`RigCounts`] / [`apply_rig_counts`] and
-//! [`ResetRequested`] / [`reset_rig`], sharing commit paths and preserving change ticks.
+//! Panel and keyboard share each commit path: [`Retune`], which [`retune`] answers, and
+//! [`ResetRequested`], which [`reset_rig`] does.
 
 use avian3d::prelude::{
     AngularInertia, AngularVelocity, Collider, CollisionLayers, LayerMask, LinearVelocity, Mass,
@@ -31,12 +31,13 @@ use bevy::time::Real;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 use crate::Layer;
-use crate::bake::TankBlueprint;
+use crate::battle_mode::Lineup;
+use crate::kind::{Kind, Kinds, Looks};
+use crate::spec::{SuspensionSpec, TankSpec};
 use crate::track::circles::WrapRole;
-use crate::track::contact::bump_stop::{
-    BumpStop, SidePlate, TrackColliders, spawn_track_colliders,
-};
-use crate::track::sim::{TrackContacts, TrackGear, TrackGrip, TrackGripElements};
+use crate::track::contact::bump_stop::{BumpStop, SidePlate, spawn_track_colliders};
+use crate::track::contact::run_face::RunFace;
+use crate::track::sim::{TrackContacts, TrackGrip, TrackGripElements};
 
 /// The headless measurement beds over the harness (`-- --ignored`).
 #[cfg(test)]
@@ -56,8 +57,7 @@ pub(crate) mod rubble;
 // Binds glb wheel/sprocket/idler nodes by name and renders suspension travel + belt phase;
 // otherwise `articulate_wheels_field` would update state without moving the rendered wheels.
 mod wheel_view;
-// Shared suspension laws and marker-derived geometry: the sandbox's sole running-gear geometry
-// source (`crate::track::marker_model::DerivedModel`). Re-exports preserve submodules'
+// Shared suspension laws and the running gear's geometry. Re-exports preserve submodules'
 // `super::derive` / `super::rig_geom` paths.
 pub(crate) use crate::track::derive;
 pub(crate) use crate::track::rig_geom;
@@ -70,40 +70,26 @@ mod panel;
 use data::scene;
 
 use belt::{
-    PinBelt, RigTransmission, TerrainField, ViewPerf, WrapMemory, articulate_wheels_field,
-    conform_belts_field, draw_sample_points,
+    TerrainField, ViewPerf, WrapMemory, articulate_wheels_field, conform_belts_field,
+    draw_sample_points,
 };
 use derive::SuspensionParams;
 use mesh_layers::{MeshState, VolumeState};
-use rig_geom::{Pose, RigGeom};
+use rig_geom::Pose;
 // Re-export the shared geometry core for model submodules using `super::*`.
 pub(crate) use crate::track::oracle::{BlockField, TerrainBlock};
 pub(crate) use crate::track::route::{polyline_len, resample_loop};
 pub(crate) use crate::track::side::{PerSide, Side};
 
-// Rig lengths, radii, centres and counts come from `RigGeom`, derived from glb markers and tank
-// data; contact-model policies are not geometry measurements.
+// Rig lengths, radii, centres and counts come from the kind's `RigGeom`, derived from glb markers
+// and tank data; contact-model policies are not geometry measurements.
 
-/// Live [`SuspensionParams`], seeded from the same authored `track.suspension` as the game's
-/// envelope calibration and edited by the panel. [`RigGeom`] uses them for cast poses and the
-/// link-count window.
-#[derive(Resource, Default)]
-pub(crate) struct RigSuspension(pub(crate) SuspensionParams);
+/// Why a query for the rig's hull finds one.
+const ONE_HULL: &str = "the sandbox spawns its one hull at Startup, before any system reads it";
 
-/// Non-geometry blueprint data read once at rig build for the drivetrain and the readouts.
-/// Belt/transmission inertia is DERIVED from links and wheel moments. Geometry belongs to
-/// [`RigGeom`]; the contact law to [`TrackGear`].
-#[derive(Resource)]
-struct RigSpec {
-    /// Combat weight (N) = `spec.mass · g`: the support-fraction readout's scale.
-    weight_n: f32,
-    /// DERIVED per-side belt inertia (kg): the links plus the wheel moments reflected at belt
-    /// speed ([`crate::spec::TrackSpec::reflected_inertia`]). The engine crank stays on the
-    /// engine side of the clutch.
-    belt_inertia: f32,
-    /// Solid-recipient track friction and nominal pressure from construction; terrain supplies
-    /// effective grip through the ground field.
-    grip: crate::track::contact::forces::GripParams,
+/// The rig's combat weight (N): the support-fraction readouts' scale.
+fn weight_n(kind: &Kind) -> f32 {
+    kind.sheet().mass * derive::G
 }
 
 /// The pad's top-face centre and tilt; harness slope poses share this construction.
@@ -181,45 +167,47 @@ impl ConformedBelts {
     }
 }
 
-/// Marker for the rig's hull body, and the frame every piece of
-/// hull-local geometry ([`RigGeom`]) is expressed in. `pub(crate)` because the viz layers draw on
-/// the moving tank and need `With<Hull>` to find it.
+/// Marker for the rig's hull body, which carries the rig's [`Kind`], and the frame every piece of
+/// hull-local geometry ([`rig_geom::RigGeom`]) is expressed in.
 #[derive(Component)]
-pub(crate) struct Hull;
+struct Hull;
 
 /// The free-fly inspection camera (own copy, like `armor_sandbox`'s).
 #[derive(Component)]
 struct FreeFlyCam;
 
+/// The sandbox's lineup: the tank its scene names, alone. Mounted after [`crate::kind::plugin`].
+fn lineup(app: &mut App) {
+    let lineup = Lineup::named(
+        "assets/dev/track_sandbox.ron: tank",
+        [scene().tank.as_str()],
+        app.world().resource::<Kinds>(),
+    );
+    app.insert_resource(lineup);
+}
+
 pub fn plugin(app: &mut App) {
-    scene(); // Refuse tool data before construction or spawning the inspection scene.
     crate::track::wheels::wheel_lift_rise_omega();
     crate::track::wrap::wrap_feel_zeta();
-    // Fingerprint the sim artifact before bake reads it and resolve the shoe's certified chain.
     app.add_plugins((
-        crate::geometry_lod::sim_plugin,
+        // The kinds, the rig's among them, and what it is drawn with. The scene's data is refused
+        // here, before anything is spawned from it.
+        (crate::kind::plugin, lineup, crate::kind::look::plugin),
         // The live view the shoe's chain is selected through.
         crate::view::plugin,
-        crate::geometry_lod::view_plugin,
-        // Shows the scene of the rig's `ViewGlb`.
-        crate::tank::view_attach_plugin,
+        crate::geometry_lod::plugin,
     ));
     // Inspect the authored surface at every distance: belt wrap, suspension envelope and tooth
     // mesh are checked by eye against millimetre overlays (`suspension_viz::draw_sprocket`).
-    // CLAIMED inspection ranges: vantage 11.9 m from the belt, beyond the shoe's 6.9 m first switch
-    // and 1 m
-    // inside the road wheels' 12.9 m switch. Reducing the measured mesh through the certificate
-    // being checked would invalidate that inspection.
+    // Reducing the measured mesh through the certificate being checked would invalidate that
+    // inspection.
     app.insert_resource(crate::geometry_lod::SourceDetailOnly);
-    app.add_plugins((crate::spec::plugin, crate::bake::plugin))
-        // Windowed `DefaultPlugins` needs `crate::quit` to avoid Bevy's exit deadlock.
-        .add_plugins(crate::quit::plugin)
-        // View layers wait for their inputs: overlay needs `RigGeom` + `Hull`; shoes need
-        // `RigGeom` + glb template; running gear needs `RigGeom` + bound glb nodes.
+    // Windowed `DefaultPlugins` needs `crate::quit` to avoid Bevy's exit deadlock.
+    app.add_plugins(crate::quit::plugin)
         .add_plugins(suspension_viz::plugin)
+        // The shoes, the running gear and the mesh layers each bind the glb as it lands.
         .add_plugins(link_view::plugin)
         .add_plugins(wheel_view::plugin)
-        // Tags meshes as the glb instantiates, independently of `RigGeom`.
         .add_plugins(mesh_layers::plugin)
         .add_plugins(crate::offline_physics())
         // The belts' pass inside the physics step, as the game runs it, on matter that returns
@@ -245,15 +233,13 @@ pub fn plugin(app: &mut App) {
         // unconditional; the slack spring's damping is its authored taste.
         .init_resource::<WrapMemory>()
         .init_resource::<ViewPerf>()
-        .init_resource::<RigSuspension>()
-        // Present with false defaults even without the panel, for input/reset signatures.
         .init_resource::<ResetRequested>()
         .init_resource::<PanelWantsInput>()
-        // `RigCounts` owns the pre-build sentinel contract.
-        .init_resource::<RigCounts>()
+        .init_resource::<Retune>()
         .add_systems(
             Startup,
             (
+                build_rig,
                 spawn_camera,
                 // A harness run must not steal the user's cursor while it captures.
                 grab_cursor.run_if(not(resource_exists::<harness::Harness>)),
@@ -262,32 +248,27 @@ pub fn plugin(app: &mut App) {
                 configure_collider_gizmos,
             ),
         )
-        .add_systems(Update, build_rig.run_if(rig_unbuilt))
         .add_systems(
             Update,
             (
-                // Wheel doctrine above `RigWheel` owns the data order. Esc pauses Avian,
-                // not Update: stateful visuals must stop too, or wheels/wrap deform while
-                // paused. Immediate-mode gizmos still redraw the frozen state.
+                // A retune lands before anything is drawn from the kind it replaces. Then the wheel
+                // doctrine above `RigWheel` owns the data order. Esc pauses Avian, not Update:
+                // stateful visuals must stop too, or wheels/wrap deform while paused.
+                // Immediate-mode gizmos still redraw the frozen state.
                 (
+                    tune_counts,
+                    retune,
                     articulate_wheels_field.run_if(sim_running),
                     conform_belts_field.run_if(sim_running),
                     draw_rig_gizmos,
                 )
                     .chain(),
-                refresh_gear,
-                refresh_track_colliders,
                 reset_rig,
-                tune_rig_counts,
-                apply_rig_counts,
                 log_state,
                 draw_contacts,
                 draw_sample_points,
                 rubble::draw_rubble,
-            )
-                // Everything above reads the rig (its resources or its `Hull`/`RigWheel`
-                // entities), so it all waits for the deferred build.
-                .run_if(resource_exists::<RigGeom>),
+            ),
         )
         .add_systems(
             Update,
@@ -322,34 +303,19 @@ pub fn plugin(app: &mut App) {
 
 /// Mount the scripted harness for `scenario` (module doc of `harness`).
 fn mount_harness(app: &mut App, scenario: harness::Harness) {
-    let output = harness::open_log(&scenario).unwrap_or_else(crate::refuse_start);
-    {
-        app.insert_resource(output)
-            .insert_resource(scenario)
-            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
-                crate::sim_tick::SIM_STEP.timestep, // one fixed step
-            ))
-            // Setup poses the hull once (`HarnessLog` latch). `after(build_rig)` forces a
-            // flush so setup sees the hull in the build frame, before its first fixed tick
-            // (scenario tick 0).
-            .add_systems(
-                Update,
-                harness::harness_setup
-                    .after(build_rig)
-                    .run_if(resource_exists::<RigGeom>)
-                    .run_if(not(resource_exists::<harness::HarnessLog>)),
-            )
-            .add_systems(
-                FixedUpdate,
-                harness::harness_drive.run_if(resource_exists::<harness::HarnessLog>),
-            )
-            .add_systems(
-                FixedPostUpdate,
-                harness::harness_record
-                    .after(avian3d::prelude::PhysicsSystems::Writeback)
-                    .run_if(resource_exists::<harness::HarnessLog>),
-            );
-    }
+    let log = harness::open_log(&scenario).unwrap_or_else(crate::refuse_start);
+    app.insert_resource(log)
+        .insert_resource(scenario)
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            crate::sim_tick::SIM_STEP.timestep, // one fixed step
+        ))
+        // The rig is posed before the first fixed tick, the scenario's tick 0.
+        .add_systems(Startup, harness::harness_setup.after(build_rig))
+        .add_systems(FixedUpdate, harness::harness_drive)
+        .add_systems(
+            FixedPostUpdate,
+            harness::harness_record.after(avian3d::prelude::PhysicsSystems::Writeback),
+        );
 }
 
 /// The hull's pose at its last contact pass: the frame the hull's [`TrackContacts`] were read
@@ -406,45 +372,6 @@ impl TransState {
 /// legend. `None` before the first tick.
 #[derive(Resource, Default)]
 struct TransTelemetry(Option<crate::track::transmission::TransmissionReport>);
-
-/// The rig's running gear as the game builds a tank's ([`TrackGear::from_construction`]), its
-/// support law calibrated for the live suspension knobs.
-fn track_gear(
-    blueprint: &TankBlueprint,
-    geom: &RigGeom,
-    suspension: &RigSuspension,
-    transmission: &RigTransmission,
-    rig: &RigSpec,
-) -> TrackGear {
-    TrackGear::from_construction(
-        blueprint,
-        geom,
-        &suspension.0,
-        transmission.0.clone(),
-        crate::spec::ReflectedBeltInertia(rig.belt_inertia),
-    )
-}
-
-/// Rebuild [`TrackGear`] whenever its inputs move: a rig rebuild (`;`/`'`, `n`/`m`) or a suspension
-/// knob (the panel's Tune section). Change-detection driven: the calibration runs one contact pass per side, far too
-/// heavy for every tick and trivial on a knob turn.
-fn refresh_gear(
-    blueprint: Res<TankBlueprint>,
-    geom: Res<RigGeom>,
-    suspension: Res<RigSuspension>,
-    transmission: Res<RigTransmission>,
-    rig: Res<RigSpec>,
-    mut gear: ResMut<TrackGear>,
-) {
-    if !(geom.is_changed()
-        || suspension.is_changed()
-        || transmission.is_changed()
-        || rig.is_changed())
-    {
-        return;
-    }
-    *gear = track_gear(&blueprint, &geom, &suspension, &transmission, &rig);
-}
 
 /// Whether the sim is frozen (`Esc`). The belt model gates on this so it doesn't accumulate force
 /// against a paused physics world.
@@ -542,8 +469,8 @@ impl Default for VizLayers {
 /// the latter also seed the override when bound, before this system can run.
 ///
 /// Re-assert every frame: an edge-triggered mirror loses to async glb instantiation, hot reload,
-/// or [`build_rig`] spawning after a toggle. `set_if_neq` avoids writes/visibility propagation
-/// unless needed, as in [`crate::sandbox::apply_layer_visibility`].
+/// or a scene landing after a toggle. `set_if_neq` avoids writes/visibility propagation unless
+/// needed.
 fn apply_mesh_visibility(
     viz: Res<VizLayers>,
     mut wheels: Query<&mut Visibility, Or<(With<RigWheel>, With<wheel_view::GearNode>)>>,
@@ -876,77 +803,23 @@ fn spawn_environment(
     });
 }
 
-/// Run condition for the one-shot [`build_rig`]: the blueprint has landed and the rig is not up yet.
-/// `RigGeom` is the latch — `build_rig` inserts it, so this stops matching from the next frame on.
-fn rig_unbuilt(geom: Option<Res<RigGeom>>, blueprint: Option<Res<TankBlueprint>>) -> bool {
-    geom.is_none() && blueprint.is_some()
-}
-
-/// Resolve the sim artifact through the shared asset root, as bake and
-/// `track::sim::init_track_gear` do (ADR-0035): the lab must read what the sim reads.
-/// `RigGeom::build` re-reads pin pitch, surface offsets and sprocket/idler mesh centroids because
-/// the baked node list cannot express scaled-ancestor markers or wheel geometry baked into
-/// vertices under identity transforms. The strip retains the node graph and all rung-0 positions,
-/// so it answers the view glb's geometry questions.
-fn tiger_sim_glb() -> std::path::PathBuf {
-    crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH)
-}
-
-/// Build once when the blueprint lands: derive geometry, spawn hull/visual/wheel carriers and
-/// size belt/grip/drivetrain state. One system publishes everything in one command flush;
-/// `resource_exists::<RigGeom>` therefore gates the entire downstream rig without a half-built
-/// frame.
-fn build_rig(
-    mut commands: Commands,
-    blueprint: Res<TankBlueprint>,
-    asset_server: Res<AssetServer>,
-    mut suspension: ResMut<RigSuspension>,
-) {
-    let spec = &blueprint.spec;
-    let track = &spec.track;
-    suspension.0 = track.suspension.params();
-    // The two AUTHORED counts the rig owns; every other number below is measured or derived from
-    // them. `teeth` sets the chord-exact sprocket pitch circle, `link_count` IS the material loop.
-    let (geom, admitted_transmission, inertia) = RigGeom::build(
-        &blueprint,
-        &tiger_sim_glb(),
-        track.sprocket.teeth,
-        track.link_count,
-        &suspension.0,
-    );
-    // No provenance branch: a failed marker read aborts in `marker_model::refuse` rather than falling
-    // back to the RON, so a rig that exists was measured off the glb by construction.
+/// Spawn the rig: the hull with its kind, its model, its colliders and its wheel carriers, and the
+/// drivetrain's state.
+fn build_rig(mut commands: Commands, lineup: Res<Lineup>, looks: Res<Looks>) {
+    let kind = lineup.deal(0);
+    let spec = kind.sheet();
+    let geom = kind.running_gear().geometry();
     info!(
         "rig: {} (glb markers) — {} road wheels/side, pitch {:.4} m × {}; ride height {:.3} m, \
          track plane ±{:.3} m",
-        blueprint.file,
+        kind.file(),
         geom.wheel_count(Side::Right),
         geom.pitch,
-        loop_readout(&geom, &suspension.0),
+        loop_readout(kind),
         geom.hull_rest_y,
         geom.plane_x,
     );
-    let rig = RigSpec {
-        weight_n: spec.mass * derive::G,
-        belt_inertia: inertia.0,
-        grip: crate::track::contact::forces::GripParams::of(
-            spec,
-            crate::track::rig_geom::tank_ground_pressure_kpa(&geom),
-            crate::track::rig_geom::com_rest_height_m(&blueprint.geometry, &geom),
-        ),
-    };
-
-    // Use the game's validated transmission seam, the DERIVED chord-exact sprocket pitch radius
-    // from pin pitch and tooth count (`geom.rest`'s sprocket) and the half-tread (`geom.plane_x`).
-    // The rejected τ-arc radius `pitch·teeth/τ` is feel-neutral (reductions derive against it, so
-    // it cancels), but does not represent the pin polygon.
-    let transmission = RigTransmission(admitted_transmission);
-    let gear = track_gear(&blueprint, &geom, &suspension, &transmission, &rig);
-    commands.insert_resource(gear);
-    commands.insert_resource(rig);
-    commands.insert_resource(TransState::fresh(&transmission.0));
-    commands.insert_resource(transmission);
-    commands.insert_resource(PinBelt::for_rig(&geom));
+    commands.insert_resource(TransState::fresh(kind.drivetrain().trans()));
 
     // Authored full x/y/z inertia extents govern mass distribution/handling, not collision
     // silhouette. Sharing the box would make yaw retuning move the collision hull (counterexample:
@@ -958,7 +831,7 @@ fn build_rig(
     );
 
     // Check proxies before spawn; `report_collision_proxies` owns the constraints.
-    report_collision_proxies(&blueprint, &geom);
+    report_collision_proxies(kind);
 
     // Rotate the data carriers' Y-up axle onto X (+90° about Z).
     let axle = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
@@ -966,12 +839,13 @@ fn build_rig(
     let hull = commands
         .spawn((
             Hull,
+            kind.share(),
             crate::track::sim::TrackDrive::default(),
             // The tank's belt state, as a game tank carries it.
             rest_grip_elements(),
             TrackGrip::default(),
             TrackContacts::default(),
-            // At `hull_rest_y` the rest belt exactly kisses flat ground — the datum `RigGeom`
+            // At `hull_rest_y` the rest belt exactly kisses flat ground — the datum the geometry
             // derives from the rest envelope's own lowest point, not an authored ride height.
             Transform::from_xyz(0.0, geom.hull_rest_y, 0.0),
             // Supply visibility inheritance to the render-only glb child.
@@ -980,11 +854,13 @@ fn build_rig(
             CollisionLayers::new([Layer::Vehicle], LayerMask::ALL),
             // Mass properties are authored, not derived from the colliders (`NoAuto*`), exactly as
             // the game does: the spec's combat mass in the spec's inertia box.
-            Mass(spec.mass),
-            AngularInertia::from_shape(&inertia_box, spec.mass),
-            NoAutoMass,
-            NoAutoAngularInertia,
-            NoAutoCenterOfMass,
+            (
+                Mass(spec.mass),
+                AngularInertia::from_shape(&inertia_box, spec.mass),
+                NoAutoMass,
+                NoAutoAngularInertia,
+                NoAutoCenterOfMass,
+            ),
             // The sandbox mirrors no rest judgement: its hull stays awake, so every physics step
             // reads, settles and drives it.
             SleepingDisabled,
@@ -992,19 +868,16 @@ fn build_rig(
         .with_children(|parent| {
             // The game's scene has authored hull-local vertices: an identity child aligns
             // the visual exactly with the derived geometry overlay.
-            parent.spawn((
-                crate::tank::ViewGlb(asset_server.load(crate::tank::TANK_GLB_PATH)),
-                Transform::IDENTITY,
-                Visibility::default(),
-            ));
+            parent.spawn((looks.view(kind), Transform::IDENTITY, Visibility::default()));
 
             // Authored `*_Collider` proxies declared in tank data, built through the game's
             // `MeshGeometry::convex_hull_colliders`: node-local POSITION buffers, one hull per
             // loose part. Matching collision construction makes lab feel verdicts valid in game.
             // Downward belt rays cannot resist vertical walls; proxies also catch failed trench
             // bridges. On normal terrain they clear the ground and the belt carries all weight.
-            for &index in &blueprint.geometry.collision_proxies {
-                let node = &blueprint.geometry.nodes[index];
+            let geometry = kind.body().geometry();
+            for &index in &geometry.collision_proxies {
+                let node = &geometry.nodes[index];
                 for primitive in &node.primitives {
                     let colliders = primitive.convex_hull_colliders().unwrap_or_else(|| {
                         panic!(
@@ -1069,21 +942,8 @@ fn build_rig(
         })
         .id();
 
-    // The bump stops and side plates, through the constructor every game tank's body uses
-    // ([`spawn_track_colliders`]), cut at the live knobs' travel. Spawned here so the rig is never up
-    // for a frame without its bottoming stop; [`refresh_track_colliders`] recuts them on every retune.
-    spawn_track_colliders(
-        &mut commands,
-        hull,
-        &TrackColliders::new(&geom, &suspension.0, track.friction()),
-    );
-
-    // Publish count intent with geometry; see `RigCounts` for initial-insert handling.
-    commands.insert_resource(RigCounts {
-        link_count: geom.link_count,
-        teeth: geom.teeth,
-    });
-    commands.insert_resource(geom);
+    // The tracks' own colliders, through the constructor every game tank's body uses.
+    spawn_track_colliders(&mut commands, hull, kind.body().track_colliders());
 }
 
 /// Check flattened proxies and log their ground clearance.
@@ -1092,9 +952,11 @@ fn build_rig(
 /// this constraint is specific to the sandbox.
 /// A proxy below the rest belt would carry the tank and replace belt contact with a box on a floor.
 /// Log its rest bottom above y = 0 every run so that cause of a dead-feeling belt is visible.
-fn report_collision_proxies(blueprint: &TankBlueprint, geom: &RigGeom) {
-    let nodes = &blueprint.geometry.nodes;
-    for &index in &blueprint.geometry.collision_proxies {
+fn report_collision_proxies(kind: &Kind) {
+    let hull_rest_y = kind.running_gear().geometry().hull_rest_y;
+    let geometry = kind.body().geometry();
+    let nodes = &geometry.nodes;
+    for &index in &geometry.collision_proxies {
         let node = &nodes[index];
         // Walk the chain to the scene root; any non-identity scale invalidates the flattening.
         let mut ancestor = Some(index);
@@ -1129,38 +991,13 @@ fn report_collision_proxies(blueprint: &TankBlueprint, geom: &RigGeom) {
             hi.y,
             lo.z,
             hi.z,
-            lo.y + geom.hull_rest_y,
+            lo.y + hull_rest_y,
         );
     }
 }
 
-/// Recut on geometry or bump-stop changes. Convex hulls are not mutable fields and retunes
-/// are rare, so despawn/rebuild is cheap. Like [`refresh_envelope`], unordered against
-/// [`apply_rig_counts`]: changes appear this frame or next.
-fn refresh_track_colliders(
-    mut commands: Commands,
-    geom: Res<RigGeom>,
-    suspension: Res<RigSuspension>,
-    rig: Res<RigSpec>,
-    hull: Query<Entity, With<Hull>>,
-    existing: Query<Entity, Or<(With<BumpStop>, With<SidePlate>)>>,
-) {
-    if !(geom.is_changed() || suspension.is_changed()) {
-        return;
-    }
-    for entity in &existing {
-        commands.entity(entity).despawn();
-    }
-    spawn_track_colliders(
-        &mut commands,
-        hull.single()
-            .expect("RigGeom is published with exactly one sandbox hull in the same command flush"),
-        &TrackColliders::new(&geom, &suspension.0, rig.grip.track),
-    );
-}
-
 /// State indexed by loop count or travel phase. Teleports ([`reset_rig`]) and count changes
-/// ([`apply_rig_counts`]) invalidate the same set; bundling owns that list once and keeps
+/// ([`retune`]) invalidate the same set; bundling owns that list once and keeps
 /// `reset_rig` under Bevy's 16-param ceiling.
 #[derive(bevy::ecs::system::SystemParam)]
 struct BeltState<'w, 's> {
@@ -1187,10 +1024,8 @@ impl BeltState<'_, '_> {
         // Stale contacts/dynamics display the pre-teleport tick, and
         // stale bristle strain is shear the pads never took.
         *self.dynamics = SideDynamics::default();
-        let (mut drive, mut contacts, mut grip, mut elements) = self
-            .hull
-            .single_mut()
-            .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+        let (mut drive, mut contacts, mut grip, mut elements) =
+            self.hull.single_mut().expect(ONE_HULL);
         // The pass places its stations at the hull's belt phase.
         for side in &mut drive.sides {
             side.phase = 0.0;
@@ -1204,35 +1039,38 @@ impl BeltState<'_, '_> {
 
     /// Stop both belts: a teleport drops the rig at rest.
     fn stop(&mut self) {
-        let (mut drive, ..) = self
-            .hull
-            .single_mut()
-            .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+        let (mut drive, ..) = self.hull.single_mut().expect(ONE_HULL);
         *drive = crate::track::sim::TrackDrive::default();
     }
 }
 
 /// Panel Scene "Reset tank" intent consumed by [`reset_rig`], sharing `R`'s executor without
-/// borrowing all reset state in egui. Always present for a `dev_ui`-independent signature.
+/// borrowing all reset state in egui.
 #[derive(Resource, Default)]
 struct ResetRequested(bool);
 
 /// `R` or [`ResetRequested`] cycles [`reset_spots`], dropping the rig at rest.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a reset spanning input, the hull, belt, drive, transmission, rig and wheels"
+    reason = "a reset spanning input, the hull, belt, drive, transmission and wheels"
 )]
 fn reset_rig(
     keys: Res<ButtonInput<KeyCode>>,
     mut requested: ResMut<ResetRequested>,
-    mut hull: Query<(&mut Transform, &mut LinearVelocity, &mut AngularVelocity), With<Hull>>,
+    mut hull: Query<
+        (
+            &mut Transform,
+            &mut LinearVelocity,
+            &mut AngularVelocity,
+            &Kind,
+        ),
+        With<Hull>,
+    >,
     mut spot: ResMut<ResetSpot>,
     mut belt_state: BeltState,
     mut raw: ResMut<RawDriveInput>,
     mut shaped: ResMut<ShapedDrive>,
-    transmission: Res<RigTransmission>,
     mut trans_state: ResMut<TransState>,
-    geom: Res<RigGeom>,
     mut wheels: Query<&mut Suspension>,
 ) {
     // Touch `ResetRequested` (a `ResMut` deref) ONLY on a frame that actually resets — an
@@ -1244,10 +1082,8 @@ fn reset_rig(
     let spots = reset_spots();
     let (x, z, label) = spots[spot.0];
     spot.0 = (spot.0 + 1) % spots.len();
-    let (mut transform, mut lin, mut ang) = hull
-        .single_mut()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
-    *transform = Transform::from_xyz(x, geom.hull_rest_y, z);
+    let (mut transform, mut lin, mut ang, kind) = hull.single_mut().expect(ONE_HULL);
+    *transform = Transform::from_xyz(x, kind.running_gear().geometry().hull_rest_y, z);
     lin.0 = Vec3::ZERO;
     ang.0 = Vec3::ZERO;
     belt_state.stop();
@@ -1256,7 +1092,7 @@ fn reset_rig(
     shaped.0 = crate::track::drive::DriveAxes::default();
     belt_state.reseat();
     // A fresh rig is in 1st gear with no shift in flight.
-    *trans_state = TransState::fresh(&transmission.0);
+    *trans_state = TransState::fresh(kind.drivetrain().trans());
     // Stale cosmetic wheel lift survives the teleport otherwise: for the first CLAIMED ~100 ms the
     // conform solves against phantom raised wheel circles while the hull settles.
     for mut susp in &mut wheels {
@@ -1266,117 +1102,131 @@ fn reset_rig(
     info!("reset → {label} (x = {x:.1}, z = {z:.1})");
 }
 
-/// Panel/keyboard count intent; [`apply_rig_counts`] owns rebuilding so egui needs no heavy
-/// `RigGeom` / `PinBelt` / [`BeltState`] mutable borrows. `Copy + PartialEq` enables write-on-change.
-/// Default 0/0 exists before the rig so panel borrows remain valid. [`build_rig`] replaces it with
-/// authored counts in the geometry's flush; the commit skips the insert or already-matching counts.
-#[derive(Resource, Clone, Copy, PartialEq, Default)]
-struct RigCounts {
+/// What the tool tunes on the rig's sheet: the suspension's knobs and the belt's counts.
+#[derive(Clone, Copy, PartialEq)]
+struct Tuning {
+    suspension: SuspensionParams,
     link_count: usize,
     teeth: u32,
 }
 
-/// A closed pin polygon needs at least three vertices. The rig validator checks the resulting
-/// geometry; an asset-specific upper tooth count is not a physical limit.
-fn clamp_teeth(desired: i32) -> u32 {
-    desired.max(3) as u32
-}
+impl Tuning {
+    fn of(sheet: &TankSpec) -> Self {
+        Self {
+            suspension: sheet.track.suspension.params(),
+            link_count: sheet.track.link_count,
+            teeth: sheet.track.sprocket.teeth,
+        }
+    }
 
-/// `;`/`'` tune links; `n`/`m` tune teeth. Commit chosen `track.link_count` /
-/// `track.sprocket.teeth` by hand in `assets/tiger_1/tiger_1.tank.ron`: no save keybind, because
-/// the file also configures the game and committing it is the user's decision.
-///
-/// Writes [`RigCounts`]; [`apply_rig_counts`] rebuilds, or refuses a count the gear cannot carry and
-/// says why. Write-on-change prevents idle rebuilds.
-fn tune_rig_counts(keys: Res<ButtonInput<KeyCode>>, mut counts: ResMut<RigCounts>) {
-    let step = |down, up| i32::from(keys.just_pressed(up)) - i32::from(keys.just_pressed(down));
-    let d_links = step(KeyCode::Semicolon, KeyCode::Quote);
-    let d_teeth = step(KeyCode::KeyN, KeyCode::KeyM);
-    if d_links == 0 && d_teeth == 0 {
-        return;
-    }
-    let mut next = *counts;
-    next.link_count = next.link_count.saturating_add_signed(d_links as isize);
-    if d_teeth != 0 {
-        next.teeth = clamp_teeth(counts.teeth as i32 + d_teeth);
-    }
-    if next != *counts {
-        *counts = next;
-    }
-}
-
-/// Rebuild [`RigGeom`] without re-reading the glb ([`RigGeom::rebuild`]); validate construction,
-/// then update inertia/transmission, geometry, [`PinBelt`] (pitch × link_count length,
-/// link_count stations), and loop-indexed state via [`BeltState::reseat`].
-/// Geometry keeps length, sprocket circle and ride height coherent; grip slabs must match the loop
-/// and never resize in the force law.
-/// Skip the initial insert and matching/unchanged counts to avoid per-frame rebuilds.
-/// [`refresh_gear`] / [`refresh_track_colliders`] consume the geometry change.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one atomic retune of geometry, drive construction and belt state"
-)]
-fn apply_rig_counts(
-    mut counts: ResMut<RigCounts>,
-    suspension: Res<RigSuspension>,
-    mut geom: ResMut<RigGeom>,
-    mut pin_belt: ResMut<PinBelt>,
-    mut belt_state: BeltState,
-    blueprint: Res<TankBlueprint>,
-    mut rig: ResMut<RigSpec>,
-    mut transmission: ResMut<RigTransmission>,
-) {
-    if counts.is_added() || !counts.is_changed() {
-        return;
-    }
-    if counts.link_count == geom.link_count && counts.teeth == geom.teeth {
-        return;
-    }
-    let params = &suspension.0;
-    let next = geom.rebuild(counts.teeth, counts.link_count);
-    if let Err(error) = next.validate(params) {
-        warn!("track sandbox: refused tuning: {error}");
-        *counts = RigCounts {
-            teeth: geom.teeth,
-            link_count: geom.link_count,
+    fn write(self, sheet: &mut TankSpec) {
+        let SuspensionParams {
+            ride_frequency,
+            damping_ratio,
+            bump_stop,
+        } = self.suspension;
+        let track = &mut sheet.track;
+        track.suspension = SuspensionSpec {
+            ride_frequency,
+            damping_ratio,
+            bump_stop,
+            ..track.suspension
         };
+        track.link_count = self.link_count;
+        track.sprocket.teeth = self.teeth;
+    }
+}
+
+/// The operator's tuning on its way to the rig, from the panel and the keys alike. A retune rebuilds
+/// a whole kind, so a slider in hand only previews.
+#[derive(Resource, Clone, Copy, Default, PartialEq)]
+enum Retune {
+    /// The rig is as asked.
+    #[default]
+    Settled,
+    /// A slider is held here: the overlay draws it, and the rig keeps its kind.
+    Held(Tuning),
+    /// Let go: [`retune`] answers it.
+    Asked(Tuning),
+}
+
+impl Retune {
+    /// The tuning on show: the operator's, else the one the rig's kind declares.
+    fn shown(self, kind: &Kind) -> Tuning {
+        match self {
+            Self::Settled => Tuning::of(kind.sheet()),
+            Self::Held(tuning) | Self::Asked(tuning) => tuning,
+        }
+    }
+}
+
+/// `;`/`'` tune links; `n`/`m` tune teeth. Commit a chosen `track.link_count` or
+/// `track.sprocket.teeth` by hand in the kind's own sheet, which the log names: no save key, because
+/// that file also configures the game and committing it is the user's decision.
+fn tune_counts(
+    keys: Res<ButtonInput<KeyCode>>,
+    hull: Query<&Kind, With<Hull>>,
+    mut asked: ResMut<Retune>,
+) {
+    let step = |down, up| i32::from(keys.just_pressed(up)) - i32::from(keys.just_pressed(down));
+    let links = step(KeyCode::Semicolon, KeyCode::Quote);
+    let teeth = step(KeyCode::KeyN, KeyCode::KeyM);
+    if links == 0 && teeth == 0 {
         return;
     }
-    let mut track = blueprint.spec.track.clone();
-    track.link_count = counts.link_count;
-    track.sprocket.teeth = counts.teeth;
-    let (derived, inertia) = match track.transmission_params(
-        &blueprint.spec.roadwheels,
-        next.wrap_radii(),
-        next.plane_x,
-        blueprint.spec.mass,
-    ) {
-        Ok(derived) => derived,
-        Err(error) => {
-            warn!("track sandbox: refused construction tuning: {error}");
-            *counts = RigCounts {
-                teeth: geom.teeth,
-                link_count: geom.link_count,
-            };
+    let mut tuning = asked.shown(hull.single().expect(ONE_HULL));
+    tuning.link_count = tuning.link_count.saturating_add_signed(links as isize);
+    tuning.teeth = tuning.teeth.saturating_add_signed(teeth);
+    *asked = Retune::Asked(tuning);
+}
+
+/// Give the rig the kind it was asked to be, built and checked whole as a tank folder is
+/// ([`Kind::retuned`]). The tracks' colliders are cut from the kind, so they are hung anew; changed
+/// counts reseat what is indexed by the loop. A sheet the check refuses is logged with its cause, and
+/// the rig keeps its kind.
+fn retune(
+    mut commands: Commands,
+    mut asked: ResMut<Retune>,
+    hull: Query<(Entity, &Kind), With<Hull>>,
+    cut: Query<Entity, Or<(With<BumpStop>, With<SidePlate>, With<RunFace>)>>,
+    mut belt_state: BeltState,
+) {
+    let Retune::Asked(tuning) = *asked else {
+        return; // Nothing is asked of the rig.
+    };
+    *asked = Retune::Settled;
+    let (hull, kind) = hull.single().expect(ONE_HULL);
+    let tuned = match kind.retuned(|sheet| tuning.write(sheet)) {
+        Ok(tuned) => tuned,
+        Err(findings) => {
+            let cause = crate::bake::render(&findings);
+            warn!("track sandbox: refused tuning: {cause}");
             return;
         }
     };
-    rig.belt_inertia = inertia.0;
-    transmission.0 = derived;
-    *geom = next;
-    *pin_belt = PinBelt::for_rig(&geom);
-    belt_state.reseat();
-    // Keep tuning verdicts in the log for choosing values to commit to RON.
+    for entity in &cut {
+        commands.entity(entity).despawn();
+    }
+    spawn_track_colliders(&mut commands, hull, tuned.body().track_colliders());
+    let was = Tuning::of(kind.sheet());
+    if (tuning.link_count, tuning.teeth) != (was.link_count, was.teeth) {
+        belt_state.reseat();
+    }
+    // Keep tuning verdicts in the log for choosing values to commit to the sheet.
     info!(
-        "tuned: {} teeth, {}",
-        geom.teeth,
-        loop_readout(&geom, params)
+        "tuned {}: {:?}, {} teeth, {}",
+        tuned.file(),
+        tuning.suspension,
+        tuning.teeth,
+        loop_readout(&tuned)
     );
+    commands.entity(hull).insert(tuned);
 }
 
-/// The belt loop and its [`LinkWindow`](crate::track::rig_geom::LinkWindow), for the rig and
-/// tuning logs.
-fn loop_readout(geom: &RigGeom, params: &SuspensionParams) -> String {
+/// A kind's belt loop and its [`LinkWindow`](rig_geom::LinkWindow), for the rig and tuning logs.
+fn loop_readout(kind: &Kind) -> String {
+    let geom = kind.running_gear().geometry();
+    let params = &kind.sheet().track.suspension.params();
     let window = geom.link_window(params);
     format!(
         "{} links = {:.3} m loop vs a {:.3} m rest wrap (slack {:+.3} m, {:?}-limited; n_min {}, \
@@ -1403,24 +1253,22 @@ fn log_state(
             &LinearVelocity,
             &TrackContacts,
             &crate::track::sim::TrackDrive,
+            &Kind,
         ),
         With<Hull>,
     >,
-    rig: Res<RigSpec>,
-    geom: Res<RigGeom>,
-    suspension: Res<RigSuspension>,
 ) {
     if !keys.just_pressed(KeyCode::KeyL) {
         return;
     }
-    let (transform, lin, contacts, drive) = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (transform, lin, contacts, drive, kind) = hull.single().expect(ONE_HULL);
+    let geom = kind.running_gear().geometry();
     let count = all_contacts(contacts).count();
     let total: f32 = all_contacts(contacts).map(|c| c.load).sum();
-    let weight = rig.weight_n;
+    let weight = weight_n(kind);
     let speed = lin.0.dot(transform.forward().into());
-    let taut = geom.taut_perimeter(Side::Right, Pose::Rest, &suspension.0);
+    let suspension = kind.sheet().track.suspension.params();
+    let taut = geom.taut_perimeter(Side::Right, Pose::Rest, &suspension);
     let implied_links = derive::link_count(taut, geom.pitch);
     info!(
         "hull y = {:.3} m | stations = {count} | support = {:.0}% of weight | belt L/R = {:.1}/{:.1} m/s | tank = {:.1} m/s",
@@ -1442,9 +1290,8 @@ fn draw_rig_gizmos(
     mut gizmos: Gizmos,
     wheels: Query<(&RigWheel, &GlobalTransform)>,
     belts: Res<ConformedBelts>,
-    hull: Query<&GlobalTransform, With<Hull>>,
+    hull: Query<(&GlobalTransform, &Kind), With<Hull>>,
     viz: Res<VizLayers>,
-    geom: Res<RigGeom>,
 ) {
     // Distinguish sprocket/idler hubs from road wheels by colour.
     if viz.hubs {
@@ -1461,6 +1308,8 @@ fn draw_rig_gizmos(
         }
     }
 
+    let (hull, kind) = hull.single().expect(ONE_HULL);
+    let geom = kind.running_gear().geometry();
     for side in Side::ALL {
         if viz.belt_line {
             let mut world = belts.get(side).iter().map(|s| s.world);
@@ -1480,10 +1329,7 @@ fn draw_rig_gizmos(
         if n < 3 {
             continue;
         }
-        let affine = hull
-            .single()
-            .expect("RigGeom is published with exactly one sandbox hull in the same command flush")
-            .affine();
+        let affine = hull.affine();
         let track_x = geom.side_plane_x(side);
         let outer: Vec<Vec3> = (0..n)
             .map(|i| {
@@ -1506,20 +1352,17 @@ fn draw_rig_gizmos(
 /// support along the normal, traction in the contact plane.
 fn draw_contacts(
     mut gizmos: Gizmos,
-    hull: Query<(&GlobalTransform, &TrackContacts), With<Hull>>,
+    hull: Query<(&GlobalTransform, &TrackContacts, &Kind), With<Hull>>,
     pose: Res<PassPose>,
     viz: Res<VizLayers>,
-    geom: Res<RigGeom>,
-    gear: Res<TrackGear>,
 ) {
     if !(viz.dots || viz.normals || viz.forces) {
         return;
     }
-    let (hull, contacts) = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (hull, contacts, kind) = hull.single().expect(ONE_HULL);
+    let gear = kind.running_gear();
     // Per-station stiffness (N/m), from the per-metre-of-belt law.
-    let k = gear.params().support_stiffness_per_m * geom.pitch;
+    let k = gear.params().support_stiffness_per_m * gear.geometry().pitch;
     for c in all_contacts(contacts) {
         let p = hull.transform_point(pose.local(c.point));
         // elastic load / k ≈ the station's penetration (m) — a stable size cue (the damped
@@ -1610,4 +1453,66 @@ fn fly_camera(
 fn cursor_locked(cursors: Query<&CursorOptions, With<PrimaryWindow>>) -> bool {
     crate::run_window::primary_or_headless(cursors.single())
         .is_some_and(|cursor| cursor.grab_mode == CursorGrabMode::Locked)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    /// A retune reaches the whole rig: the hull's kind, which the belts' pass reads, and the
+    /// colliders cut from it, each once. A refused one leaves both as they stand. Mutants: a retune
+    /// that hangs the new shapes beside the old, or takes the rig apart before the check answers.
+    #[test]
+    fn a_retune_replaces_the_rigs_kind_and_a_refused_one_leaves_it() {
+        fn ask(world: &mut World, tuning: Tuning) {
+            world.insert_resource(Retune::Asked(tuning));
+            world.run_system_once(retune).expect("the retune runs");
+        }
+        fn hung(world: &mut World) -> HashSet<Entity> {
+            let mut shapes = world.query_filtered::<Entity, (With<Collider>, With<ChildOf>)>();
+            shapes.iter(world).collect()
+        }
+        let kind = crate::kind::fixture();
+        let mut world = World::new();
+        world.init_resource::<SideDynamics>();
+        world.init_resource::<WrapMemory>();
+        let hull = world
+            .spawn((
+                Hull,
+                kind.share(),
+                crate::track::sim::TrackDrive::default(),
+                rest_grip_elements(),
+                TrackGrip::default(),
+                TrackContacts::default(),
+            ))
+            .id();
+        spawn_track_colliders(&mut world.commands(), hull, kind.body().track_colliders());
+        world.flush();
+        let cut = hung(&mut world);
+        assert!(!cut.is_empty());
+
+        // FIXTURE DATA: a tenth less wheel travel.
+        let mut tuning = Tuning::of(kind.sheet());
+        tuning.suspension.bump_stop *= 0.9;
+        ask(&mut world, tuning);
+        let declared =
+            |world: &World| Tuning::of(world.get::<Kind>(hull).expect("the rig").sheet());
+        assert!(declared(&world) == tuning);
+        let recut = hung(&mut world);
+        assert_eq!(recut.len(), cut.len());
+        assert!(recut.is_disjoint(&cut));
+
+        // FIXTURE DATA: three links close around no running gear.
+        let short = Tuning {
+            link_count: 3,
+            ..tuning
+        };
+        ask(&mut world, short);
+        assert!(declared(&world) == tuning);
+        assert_eq!(hung(&mut world), recut);
+    }
 }

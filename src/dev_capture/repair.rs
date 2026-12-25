@@ -48,7 +48,7 @@ fn start_panel_repair(
     }
     assert!(
         cue.modules.iter().all(|function| found.contains(function)),
-        "capture repair.modules: every requested function must name a module on the selected tank"
+        "capture repair.modules: every requested function must name a module on the controlled tank"
     );
     command.repair = true;
     *done = true;

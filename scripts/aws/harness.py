@@ -165,7 +165,7 @@ RELEASES = "https://github.com/yanwolfe/overmatch/releases/download"
 SOURCES = "https://raw.githubusercontent.com/vikng-dev/overmatch"
 # The timing tastes' one owner (src/net/timing.rs `Timing::shipped`), compiled into the release.
 NET_TIMING = "assets/net_timing.ron"
-# The battle mode's one owner (src/net/battle_mode.rs), compiled into the release: its combat length.
+# The battle mode's one owner (src/battle_mode.rs), compiled into the release: its combat length.
 BATTLE_MODE = "assets/modes/battle.ron"
 TRIPLE = "x86_64-unknown-linux-gnu"
 # The server's UDP port: src/net/server.rs PORT, fixed, no lever.
