@@ -835,7 +835,7 @@ impl Bed {
         let outer = geom.model.pin_to_outer;
         let mut points = Vec::new();
         for side in Side::ALL {
-            for &(centre, radius) in geom.rest.get(side) {
+            for &(centre, radius) in geom.rest.get(side).iter() {
                 for step in 0..=8 {
                     let angle = std::f32::consts::PI * (1.0 + step as f32 / 8.0);
                     for (x, _) in geom.grip_columns(side) {

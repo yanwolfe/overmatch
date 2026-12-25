@@ -27,9 +27,8 @@
 //! The one number that is NOT shared between the roles is the radius, and getting it from "the
 //! wheel's radius" is how a running gear ends up visibly slipping. Road wheels roll on the measured
 //! tread ([`crate::track::marker_model::DerivedModel::wheel_tread`]); the idler is toothless but
-//! WRAPPED, so it turns at the PIN-LINE radius the route wraps it with
-//! ([`idler_pin_radius`]); the sprocket is not a radius at all but a tooth count. See
-//! [`crate::track::gear_phase`].
+//! WRAPPED, so it turns at the PIN-LINE radius the route wraps it with; the sprocket is not a
+//! radius at all but a tooth count. See [`crate::track::gear_phase`].
 //!
 //! ## The drift that used to sit beside the tooth lock
 //!
@@ -87,7 +86,7 @@ pub(super) enum GearRole {
     Road,
     /// The drive sprocket: hull-fixed, TOOTH-LOCKED to the belt (see the module doc).
     Sprocket,
-    /// The rear idler: hull-fixed, wrapped, so it turns at the pin-line radius.
+    /// The idler: hull-fixed, wrapped, so it turns at the pin-line radius.
     Idler,
 }
 
@@ -283,22 +282,10 @@ fn drive_running_gear(
             // wrap rotation — the sprocket case minus teeth), so it spins at travel/R_pin.
             // Only a wheel whose hub TRANSLATES over the stationary belly run rolls at the
             // inner-face radius (2026-07-25 review; the game view agrees).
-            GearRole::Idler => (0.0, spin_angle(travel, idler_pin_radius(&geom, node.side))),
+            GearRole::Idler => (0.0, spin_angle(travel, geom.rest.get(node.side).idler().1)),
         };
         transform.set_if_neq(node.frame.pose(dy, angle));
     }
-}
-
-/// The idler's PIN-LINE radius on a side — the last circle of the rest running gear, i.e. the exact
-/// circle the route wraps it with. Taken from the assembled geometry rather than re-derived so it
-/// and the belt line come from one source; the drive spins the idler at exactly this pin-line
-/// radius (see the module doc's "three rolling radii").
-fn idler_pin_radius(geom: &RigGeom, side: Side) -> f32 {
-    geom.rest
-        .get(side)
-        .last()
-        .map(|&(_, radius)| radius)
-        .expect("a rig side's measured rest list ends with its idler")
 }
 
 #[cfg(test)]

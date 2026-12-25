@@ -102,11 +102,9 @@ const OUTLINE_TURN_MIN: f32 = 0.035;
 /// One side's run outline in the side plane `(z, y)`: the convex hull of the droop belt's outer
 /// face, every vertex turning less than [`OUTLINE_TURN_MIN`] dropped.
 fn outline(geom: &RigGeom, side: Side, params: &SuspensionParams) -> Vec<Vec2> {
-    let outer: Vec<(Vec2, f32)> = geom
+    let outer = geom
         .circles(side, Pose::Droop, params)
-        .into_iter()
-        .map(|(centre, radius)| (centre, radius + geom.model.pin_to_outer))
-        .collect();
+        .grown(geom.model.pin_to_outer);
     let mut points = build_route(&outer, 0.0).pts;
     points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     points.dedup();

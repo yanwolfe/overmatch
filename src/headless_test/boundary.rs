@@ -78,17 +78,16 @@ impl Bed {
         let droop_feet = Side::ALL
             .into_iter()
             .flat_map(|side| {
-                geom.circles(side, Pose::Droop, &params)
-                    .into_iter()
-                    .skip(1)
-                    .take(geom.road_wheels.get(side).len())
-                    .map(move |(c, r)| {
+                let droop = geom.circles(side, Pose::Droop, &params);
+                (droop.road_wheels().iter())
+                    .map(|(c, r)| {
                         Vec3::new(
                             geom.side_plane_x(side),
                             c.y - r - geom.model.pin_to_outer,
                             c.x,
                         )
                     })
+                    .collect::<Vec<_>>()
             })
             .collect();
         let margin = world

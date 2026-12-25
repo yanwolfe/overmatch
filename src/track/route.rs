@@ -7,11 +7,13 @@
 //! through `wrap::station_params`. Shared builders do not imply identical return polylines.
 //!
 //! Hull-local side plane: `(z, y)` `Vec2`s, CCW (lower front→rear, return rear→front), outward
-//! normal `(tan.y, −tan.x)`. Circles use pin-line radii: contact radius + measured
-//! `pin_to_inner`, except the sprocket polygon derived from pitch and tooth count; ordered front→rear.
+//! normal `(tan.y, −tan.x)`. The loop wraps one side's [`WrapCircles`], whose radii reach the pin
+//! line: contact radius + measured `pin_to_inner`, except the sprocket polygon derived from pitch
+//! and tooth count.
 
 use bevy::math::Vec2;
 
+use super::circles::WrapCircles;
 use super::derive::wrap_joint_angle;
 
 /// Stateless guide polyline and arc-length table, rebuilt from current articulated circles.
@@ -27,25 +29,23 @@ impl Route {
     }
 }
 
-/// Build the guide route from one side's CURRENT circles (front→rear, pin-line radii): the lower
-/// convex envelope + external tangents + budgeted top-run sag. Closed: last point == first point.
-/// `belt_len` is the loop length budget; its excess over the taut perimeter drapes into the return
-/// run.
-pub fn build_route(circles: &[(Vec2, f32)], belt_len: f32) -> Route {
+/// Build the guide route from one side's CURRENT circles: the lower convex envelope + external
+/// tangents + budgeted top-run sag, from the front circle's upper tangent point whichever end
+/// drives. Closed: last point == first point. `belt_len` is the loop length budget; its excess over
+/// the taut perimeter drapes into the return run.
+pub fn build_route(circles: &WrapCircles, belt_len: f32) -> Route {
     fn push(pts: &mut Vec<Vec2>, p: Vec2) {
         if pts.last().is_none_or(|l| l.distance_squared(p) > 1e-10) {
             pts.push(p);
         }
     }
 
-    let (front_c, front_r) = circles[0];
-    let (rear_c, rear_r) = *circles.last().unwrap();
-    let (rear_up, front_up) = external_tangent(rear_c, rear_r, front_c, front_r, 1.0);
+    let (rear_up, front_up) = circles.return_ends();
 
     // The EXACT tangent point seeds the polyline; the walk's own arc reconstruction of it then
     // dedupes away, so pts[0] stays bit-exact `front_up`.
     let mut pts: Vec<Vec2> = vec![front_up];
-    taut_lower_run(circles, front_up, rear_up, |p| push(&mut pts, p));
+    taut_lower_run(circles, |p| push(&mut pts, p));
 
     // Sim length-reference policy: see `SagClip::RoadWheels`.
     let chord = rear_up.distance(front_up);
@@ -80,16 +80,13 @@ pub fn build_route(circles: &[(Vec2, f32)], belt_len: f32) -> Route {
 /// See `.agents/docs/design/track-model/architecture.md` §2 for the two-consumer design.
 ///
 /// Emit into consumer-owned sinks: [`build_route`] dedupes onto an exact `front_up` seed; the wrap
-/// keeps raw arc spacing for conform resampling. `front_up` / `rear_up` are the upper external
-/// tangent points `external_tangent(rear.., front.., 1.0)`, also used for seeding/closing.
-/// Emission includes the front arc's reconstruction of `front_up`, then alternates arcs/tangents
-/// through `rear_up`, endpoints included.
-pub fn taut_lower_run(
-    circles: &[(Vec2, f32)],
-    front_up: Vec2,
-    rear_up: Vec2,
-    mut emit: impl FnMut(Vec2),
-) {
+/// keeps raw arc spacing for conform resampling. The run joins the return run's ends
+/// ([`WrapCircles::return_ends`]): emission includes the front arc's reconstruction of `front_up`,
+/// then alternates arcs/tangents through `rear_up`, endpoints included.
+pub fn taut_lower_run(circles: &WrapCircles, mut emit: impl FnMut(Vec2)) {
+    let (rear_up, front_up) = circles.return_ends();
+    let (rear_c, rear_r) = circles.rear();
+    let circles = circles.as_slice();
     let mut active: Vec<usize> = vec![0];
     for k in 1..circles.len() {
         while active.len() >= 2 {
@@ -105,14 +102,13 @@ pub fn taut_lower_run(
         active.push(k);
     }
 
-    let (rear_c, rear_r) = *circles.last().unwrap();
     let mut cursor = front_up;
     for w in active.windows(2) {
         let (i, j) = (w[0], w[1]);
         let (t0, t1) =
             external_tangent(circles[i].0, circles[i].1, circles[j].0, circles[j].1, -1.0);
         let toward = if i == 0 {
-            Vec2::new(-1.0, 0.0) // the front drive circle wraps around its front
+            Vec2::new(-1.0, 0.0) // the front circle wraps around its front
         } else {
             Vec2::new(0.0, -1.0) // road wheels wrap under
         };
@@ -298,9 +294,9 @@ fn ride_bracket(from: Vec2, to: Vec2, h: f32, c: Vec2, r: f32) -> Option<(f32, f
 /// support at its top; split there and divide remaining slack by chord share. Subspans approach
 /// wheels from above by construction: no side search or iterative solve.
 ///
-/// `circles` is the full front→rear list. Supports are only `circles[1..last]`: sprocket/idler
-/// tangencies already own span ends, so promoting them would create zero-length subspans and
-/// divide slack by zero. Clipping uses the caller's distinct [`SagClip`] set.
+/// Supports are only the road wheels: the end circles' tangencies already own span ends, so
+/// promoting them would create zero-length subspans and divide slack by zero. Clipping uses the
+/// caller's distinct [`SagClip`] set.
 ///
 /// # What the emitted polyline guarantees about the circles it rides
 ///
@@ -320,7 +316,7 @@ fn ride_bracket(from: Vec2, to: Vec2, h: f32, c: Vec2, r: f32) -> Option<(f32, f
 /// # Who may hand a span endpoint through unclipped
 ///
 /// Under [`SagClip::EveryCircle`], only its owner, the circle the span hangs from there: `from`
-/// is the last circle's upper tangent point and `to` the first's (asserted), and a promoted split
+/// is the rear circle's upper tangent point and `to` the front's (asserted), and a promoted split
 /// is its road wheel's top. They join the preceding run exactly; recomputing `c.y + √(r² − dz²)`
 /// could round away a ULP from the exact input. Every other circle clips the end, one touching it
 /// included: exempting every circle whose circumference holds the end left it at a wheel's lowest
@@ -336,19 +332,18 @@ pub fn sag_span(
     from: Vec2,
     to: Vec2,
     excess: f32,
-    circles: &[(Vec2, f32)],
+    circles: &WrapCircles,
     clip: SagClip,
     out: &mut Vec<Vec2>,
 ) {
-    let owners = [circles.len() - 1, 0];
-    for (end, owner) in [from, to].into_iter().zip(owners) {
+    for (end, owner) in [(from, circles.rear()), (to, circles.front())] {
         assert!(
-            on_circle(end, circles[owner]),
-            "a return span runs from the last circle's upper tangent point to the first's"
+            on_circle(end, owner),
+            "a return span runs from the rear circle's upper tangent point to the front's"
         );
     }
     sag_span_at(
-        [(from, owners[0]), (to, owners[1])],
+        [(from, circles.as_slice().len() - 1), (to, 0)],
         excess,
         circles,
         clip,
@@ -369,7 +364,7 @@ const PROMOTION_MIN_WIDTH: f32 = 1e-4;
 fn sag_span_at(
     ends: [(Vec2, usize); 2],
     excess: f32,
-    circles: &[(Vec2, f32)],
+    circles: &WrapCircles,
     clip: SagClip,
     out: &mut Vec<Vec2>,
 ) {
@@ -377,9 +372,7 @@ fn sag_span_at(
     let chord = from.distance(to);
     let h = sag_depth(chord, excess);
     // Support candidates: road wheels only (see above). Also the `RoadWheels` clip set.
-    let wheels = circles
-        .get(1..circles.len().saturating_sub(1))
-        .unwrap_or_default();
+    let wheels = circles.road_wheels();
     // The deepest wheel the sag would enter, tested at the wheel's own abscissa: its index among
     // `circles` and its top.
     let mut worst: Option<(usize, Vec2, f32)> = None;
@@ -407,7 +400,7 @@ fn sag_span_at(
     }
     let clipped = match clip {
         SagClip::RoadWheels => wheels,
-        SagClip::EveryCircle => circles,
+        SagClip::EveryCircle => circles.as_slice(),
     };
     // Share brackets between refinement and corner projection; `silhouette_y` owns why exact
     // membership matters. `RoadWheels` has none: uniform samples and strict projection preserve
@@ -673,9 +666,7 @@ mod tests {
         use crate::track::side::Side;
         let rig = crate::track::rig_geom::tiger_rig();
         let circles = rig.rest.get(Side::Right);
-        let (front_c, front_r) = circles[0];
-        let (rear_c, rear_r) = *circles.last().unwrap();
-        let (rear_up, front_up) = external_tangent(rear_c, rear_r, front_c, front_r, 1.0);
+        let (rear_up, front_up) = circles.return_ends();
         let taut = polyline_len(&build_route(circles, 0.0).pts);
 
         // Slack from a hair to a quarter metre — the whole range the drawn belt's spring can ask
@@ -723,7 +714,7 @@ mod tests {
                 worst(&roads) * 1000.0,
                 widest * 1000.0,
             );
-            for &(c, r) in circles {
+            for &(c, r) in circles.iter() {
                 let cut = deepest(&every, (c, r));
                 assert!(
                     cut <= SAG_CLIP_INSET,
@@ -744,7 +735,8 @@ mod tests {
     /// promotion cannot mask this ride-only case.
     #[test]
     fn a_bracket_end_on_a_circles_lateral_boundary_still_rides_out() {
-        let circles = [(Vec2::new(-2.0, 0.0), 0.5), (Vec2::new(0.0, 0.0), 0.5)];
+        let circles =
+            WrapCircles::fixture((Vec2::new(-2.0, 0.0), 0.5), &[], (Vec2::new(0.0, 0.0), 0.5));
         let (from, to) = (Vec2::new(0.0, 0.5), Vec2::new(-2.0, 0.5));
         assert_eq!(sag_depth(2.0, 4.0 / 3.0), 1.0, "fixture: the drape is deep");
         let mut pts = Vec::new();
@@ -756,7 +748,7 @@ mod tests {
             SagClip::EveryCircle,
             &mut pts,
         );
-        for &circle in &circles {
+        for &circle in circles.iter() {
             let cut = deepest_inside(&pts, circle);
             assert!(
                 cut <= SAG_CLIP_INSET + 1e-6,
@@ -794,7 +786,8 @@ mod tests {
     /// uniform `t = 0.25` ~5 µm outside the right boundary while the bracket reconstructs its corner.
     #[test]
     fn a_sample_just_outside_a_circle_is_not_lifted_to_its_corner() {
-        let circles = [(Vec2::new(-2.0, 0.0), 0.5), (Vec2::new(0.0, 0.0), 0.5)];
+        let circles =
+            WrapCircles::fixture((Vec2::new(-2.0, 0.0), 0.5), &[], (Vec2::new(0.0, 0.0), 0.5));
         let (from, to) = (Vec2::new(0.0, 0.5), Vec2::new(-2.00002, 0.5));
         let excess = 4.0 / 3.0;
         let mut pts = Vec::new();
@@ -817,7 +810,7 @@ mod tests {
                 q.y - parabola,
             );
         }
-        for &circle in &circles {
+        for &circle in circles.iter() {
             let cut = deepest_inside(&pts, circle);
             assert!(
                 cut <= SAG_CLIP_INSET + 1e-6,
@@ -836,9 +829,9 @@ mod tests {
     #[test]
     fn a_grazing_circle_is_ridden_however_narrow_its_penetration_is() {
         // A tilted span between two end circles the drape leaves at their tops.
-        let (from, to) = (Vec2::new(-1.2, 1.1), Vec2::new(1.2, 0.55));
-        let (end_a, end_b) = ((Vec2::new(-1.2, 0.8), 0.3), (Vec2::new(1.2, 0.25), 0.3));
-        let (probe_x, probe_r) = (0.35, 0.18);
+        let (from, to) = (Vec2::new(1.2, 1.1), Vec2::new(-1.2, 0.55));
+        let (rear, front) = ((Vec2::new(1.2, 0.8), 0.3), (Vec2::new(-1.2, 0.25), 0.3));
+        let (probe_x, probe_r) = (-0.35, 0.18);
         let excess = 0.05;
 
         // Where the drape's own parabola runs over the probe circle's abscissa — the height the
@@ -850,14 +843,11 @@ mod tests {
         let mut worst = (0.0_f32, 0.0_f32);
         for step in -100..=100 {
             let poke = step as f32 * 2e-4; // ±20 mm about grazing, in 0.2 mm steps
-            let circles = vec![
-                end_b,
-                (Vec2::new(probe_x, sag_y - probe_r + poke), probe_r),
-                end_a,
-            ];
+            let probe = (Vec2::new(probe_x, sag_y - probe_r + poke), probe_r);
+            let circles = WrapCircles::fixture(front, &[probe], rear);
             let mut pts = Vec::new();
             sag_span(from, to, excess, &circles, SagClip::EveryCircle, &mut pts);
-            for &circle in &circles {
+            for &circle in circles.iter() {
                 let cut = deepest(&pts, circle);
                 assert!(
                     cut <= SAG_CLIP_INSET,
@@ -886,24 +876,21 @@ mod tests {
     /// Off-domain penetration can be deepest at a span endpoint: no crossing exists to bisect.
     /// Only its owning circle may exempt it; a blanket exemption leaves it inside a non-owner.
     /// Synthetic fixture (the shipped wrap sweep does not reach it), DERIVED from the span start:
-    /// equal, level end circles give exact circle-top endpoints. A rogue centre offset behind
-    /// the start (`c.x <= lo`) avoids promotion, while its x-range still covers the start and
-    /// its lower centre puts the endpoint inside by `r − |off|`: MEASURED 47.2 mm, 47× budget.
-    /// The same endpoint sits on its idler owner; the far endpoint sits on its sprocket owner,
-    /// whose penetration runs off the opposite domain end. These top endpoints do not distinguish
-    /// owner exemption from projection, which returns the same tops.
+    /// a rear idler larger than the front sprocket puts the start forward of the idler's own axle.
+    /// A rogue wheel centred between the two (`c.x >= hi`) avoids promotion, while its x-range
+    /// still covers the start and its lower centre puts the endpoint inside by `r − |off|`:
+    /// MEASURED 47.2 mm, 47× budget. The same endpoint sits on its idler owner; the far endpoint
+    /// sits on its sprocket owner, whose penetration runs off the opposite domain end.
     /// Compute the blanket-exemption counterfactual by restoring the first point: clip decisions
     /// do not affect the abscissa set, so this reconstructs that drawing exactly.
     #[test]
     fn a_span_end_inside_a_circle_that_does_not_own_it_is_still_lifted_out() {
-        let r_end = 0.10_f32;
-        let sprocket = (Vec2::new(2.0, 0.0), r_end);
-        let idler = (Vec2::new(0.0, 0.0), r_end);
-        // The same call `wrap` makes: the upper external tangent, idler end first.
-        let (from, to) = external_tangent(idler.0, idler.1, sprocket.0, sprocket.1, 1.0);
-        let off = Vec2::new(-0.02, -0.07);
+        let sprocket = (Vec2::new(-2.0, 0.0), 0.1);
+        let idler = (Vec2::new(0.0, 0.0), 0.3);
+        let (from, to) = WrapCircles::fixture(sprocket, &[], idler).return_ends();
+        let off = Vec2::new(0.02, -0.07);
         let rogue = (from + off, 0.12);
-        let circles = vec![sprocket, rogue, idler];
+        let circles = WrapCircles::fixture(sprocket, &[rogue], idler);
         let excess = 0.02;
 
         // Assert fixture preconditions so a geometry edit cannot make the test vacuous.
@@ -919,12 +906,12 @@ mod tests {
             inside * 1000.0,
         );
         assert!(
-            rogue.0.x <= from.x.min(to.x),
+            rogue.0.x >= from.x.max(to.x),
             "the rogue wheel's centre is ON the span, so the support search would PROMOTE it and \
              this would stop being a clip case at all"
         );
         assert!(
-            rogue.0.x + rogue.1 > from.x.min(to.x),
+            rogue.0.x - rogue.1 < from.x.max(to.x),
             "the rogue wheel no longer reaches the span, so its penetration is not off-domain"
         );
 
@@ -983,23 +970,22 @@ mod tests {
     /// A span end touching a road wheel's lowest point is not that wheel's to hand through: the end
     /// hangs from its idler, and the wheel clips it like any circle that does not own it. Handed
     /// through, the end stays at the wheel's lower pole while the next ridden sample rides its upper
-    /// hemisphere, and the chord between them cuts through the wheel. Fixture: idler and sprocket of
-    /// 0.1 m, 2 m apart and level, with a 0.12 m wheel standing on the idler's top.
+    /// hemisphere, and the chord between them cuts through the wheel. Fixture: a 0.3 m rear idler
+    /// and a 0.1 m sprocket, 2 m apart and level, so the span starts forward of the idler's axle,
+    /// with a 0.12 m wheel standing on that start.
     #[test]
     fn a_wheel_touching_a_span_end_from_above_still_clips_it() {
-        let circles = [
-            (Vec2::new(-2.0, 0.0), 0.1),
-            (Vec2::new(0.0, 0.22), 0.12),
-            (Vec2::new(0.0, 0.0), 0.1),
-        ];
-        let (from, to) = (Vec2::new(0.0, 0.1), Vec2::new(-2.0, 0.1));
+        let (sprocket, idler) = ((Vec2::new(-2.0, 0.0), 0.1), (Vec2::new(0.0, 0.0), 0.3));
+        let (from, to) = WrapCircles::fixture(sprocket, &[], idler).return_ends();
+        let wheel = (from + Vec2::Y * 0.12, 0.12);
         assert!(
-            on_circle(from, circles[1]) && on_circle(from, circles[2]),
-            "fixture: the span starts on the idler's top, the wheel's lowest point"
+            on_circle(from, wheel) && on_circle(from, idler),
+            "fixture: the span starts on the idler, at the wheel's lowest point"
         );
+        let circles = WrapCircles::fixture(sprocket, &[wheel], idler);
         let mut pts = Vec::new();
         sag_span(from, to, 0.02, &circles, SagClip::EveryCircle, &mut pts);
-        for &circle in &circles {
+        for &circle in circles.iter() {
             let cut = deepest(&pts, circle);
             assert!(
                 cut <= SAG_CLIP_INSET + 1e-6,
@@ -1011,16 +997,15 @@ mod tests {
         }
     }
 
-    fn gear() -> Vec<(Vec2, f32)> {
-        vec![
-            (Vec2::new(-2.0, 0.5), 0.3), // front drive
-            (Vec2::new(-0.8, 0.0), 0.4),
-            (Vec2::new(0.8, 0.0), 0.4),
-            (Vec2::new(2.0, 0.5), 0.3), // rear idler
-        ]
+    fn gear() -> WrapCircles {
+        WrapCircles::fixture(
+            (Vec2::new(-2.0, 0.5), 0.3),
+            &[(Vec2::new(-0.8, 0.0), 0.4), (Vec2::new(0.8, 0.0), 0.4)],
+            (Vec2::new(2.0, 0.5), 0.3),
+        )
     }
 
-    fn taut_len(circles: &[(Vec2, f32)]) -> f32 {
+    fn taut_len(circles: &WrapCircles) -> f32 {
         polyline_len(&build_route(circles, 0.0).pts)
     }
 
@@ -1044,8 +1029,8 @@ mod tests {
         let route = build_route(&circles, belt_len);
         assert_eq!(route.pts.first(), route.pts.last(), "loop must close");
         assert!(route.pts.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
-        // The front drive circle and the rear idler are always wrapped — the route sits ON them.
-        for end in [circles[0], circles[3]] {
+        // The front and the rear circle are always wrapped — the route sits ON them.
+        for end in [circles.front(), circles.rear()] {
             let ratio = lower_wrap_ratio(&route, end);
             assert!(
                 (ratio - 1.0).abs() < 1e-3,
@@ -1058,10 +1043,10 @@ mod tests {
 
     #[test]
     fn lifted_wheel_drops_out_of_the_envelope() {
-        let mut circles = gear();
-        circles[1].0.y += 0.6; // articulated far above the taut line
+        // One wheel articulated far above the taut line.
+        let circles = gear().lifted(|station| if station == 0 { 0.6 } else { 0.0 });
         let route = build_route(&circles, taut_len(&circles) + 0.2);
-        let ratio = lower_wrap_ratio(&route, circles[1]);
+        let ratio = lower_wrap_ratio(&route, circles.road_wheels()[0]);
         assert!(
             ratio > 1.05,
             "a lifted wheel must not be wrapped from below — the route came within {ratio}x \

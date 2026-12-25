@@ -4,9 +4,9 @@
 //! from the sim artifact, and refuses an infeasible rig before publication. `rebuild` reuses those
 //! datums for sandbox count tuning. Every side keeps its own stations, pin plane and droop bound.
 //!
-//! Circles use the hull-local side plane `(z, y)` in front-to-rear order, with the sprocket first
-//! and idler last. Their radii reach the pin line; tread radii and pin-to-face offsets are separate
-//! physical facts. `hard_stop_polyline` encloses the compressed outer shoe surface for rigid bottoming.
+//! Each side's wheels are one [`WrapCircles`]: pin-line circles front to rear, the sprocket at
+//! either end. Tread radii and pin-to-face offsets are separate physical facts.
+//! `hard_stop_polyline` encloses the compressed outer shoe surface for rigid bottoming.
 
 use std::path::Path;
 
@@ -15,10 +15,12 @@ use bevy::prelude::Resource;
 
 use crate::bake::TankBlueprint;
 use crate::tank::TrackSide;
-use crate::track::route::{build_route, external_tangent};
+use crate::track::route::build_route;
 use crate::track::side::{PerSide, Side};
 
+use super::circles::{EndWheel, NotAnEnd, WrapCircles, WrapRole};
 use super::derive::{self, SuspensionParams};
+use super::loop_geom::loop_winding;
 use super::marker_model::DerivedModel;
 
 /// Width-independent edge load share; [`RigGeom::grip_columns`] derives the strip's second moment.
@@ -67,15 +69,16 @@ pub(crate) struct RigGeom {
     /// Shoe pitch and face datums measured from the sim glb; missing markers abort the build.
     /// Station construction and contact radii come from the blueprint, not this template.
     pub model: DerivedModel,
-    /// Per-side REST-pose pin-line circles, front→rear: `[sprocket, road wheels…, idler]`.
-    /// Hull-local side plane `(z, y)`; the radius is the PIN-LINE radius (what the route wraps),
-    /// not the visible tread.
-    pub rest: PerSide<Vec<(Vec2, f32)>>,
+    /// Per-side REST-pose circles, at the PIN-LINE radius the route wraps, not the visible tread.
+    pub rest: PerSide<WrapCircles>,
     /// Hull-local road-wheel centres, front→rear as in [`Self::rest`]. Full 3-D for wheel spawning:
     /// each retains its node's lateral `x`, rather than the track's median plane.
     pub road_wheels: PerSide<Vec<Vec3>>,
     /// Each declared station's tread, in the same front-to-rear order as `road_wheels`.
     pub wheel_treads: PerSide<Vec<crate::spec::WheelTread>>,
+    /// Each station's row in the sheet's `roadwheels`, in the same order: how a scene node or a
+    /// carrier, addressed by its declaration, finds its station.
+    pub wheel_rows: PerSide<Vec<usize>>,
     /// Actual hull-local pin planes; the shared template may be placed asymmetrically.
     pub pin_planes: PerSide<f32>,
     /// Usable inward articulation including the authored connector/contact clearance (rad).
@@ -116,6 +119,9 @@ pub(crate) enum RigFault {
         available: f32,
     },
     NonfiniteGeometry {
+        side: Side,
+    },
+    FoldedLoop {
         side: Side,
     },
     ZeroFootprint {
@@ -160,6 +166,10 @@ impl std::fmt::Display for RigFault {
             Self::NonfiniteGeometry { side } => write!(
                 f,
                 "track: the {side:?} route is not finite; correct the axle transforms, contact radii and pin markers"
+            ),
+            Self::FoldedLoop { side } => write!(
+                f,
+                "track: the {side:?} belt folds through its own wheels, so one of them swallows an end of the track; correct the contact radii, track.sprocket.teeth or the axle nodes"
             ),
             Self::ZeroFootprint { side } => write!(
                 f,
@@ -256,40 +266,52 @@ impl RigGeom {
         // The module's only file read; `rebuild` reuses its measurements. Mass supplies nominal
         // ground pressure as well as readouts; geometry still comes only from the sim artifact.
         let model = DerivedModel::build(blueprint.spec.mass, glb_path);
-        let road_wheels = PerSide::new(
-            side_wheel_centres(blueprint, Side::Left),
-            side_wheel_centres(blueprint, Side::Right),
-        );
-        let wheel_treads = PerSide::new(
-            side_wheel_treads(blueprint, Side::Left),
-            side_wheel_treads(blueprint, Side::Right),
-        );
-        let fixed = Side::ALL.map(|side| {
-            let spec = &blueprint.spec.track;
-            let names = |nodes: &crate::spec::SideNodes| match side {
-                Side::Left => nodes.left.clone(),
-                Side::Right => nodes.right.clone(),
+        let track = &blueprint.spec.track;
+        let gear = Side::ALL.map(|side| {
+            // The sheet's field and node name for an end wheel, as every refusal quotes them.
+            let declared = |wheel| {
+                let (field, nodes) = match wheel {
+                    EndWheel::Sprocket => ("track.sprocket.nodes", &track.sprocket.nodes),
+                    EndWheel::Idler => ("track.idler.nodes", &track.idler.nodes),
+                };
+                let name = match side {
+                    Side::Left => &nodes.left,
+                    Side::Right => &nodes.right,
+                };
+                (field, name)
             };
-            let centre = |name: String, field: &str| {
-                let index = blueprint.geometry.nodes.iter().position(|node| node.name == name)
+            let centre = |wheel| {
+                let (field, name) = declared(wheel);
+                let index = blueprint.geometry.nodes.iter().position(|node| node.name == *name)
                     .unwrap_or_else(|| panic!("{}: {field} names missing node {name}; restore the axle node or update its construction reference", blueprint.file));
                 let at = axle_position(blueprint, index);
                 assert!(at.is_finite(), "{}: {field} axle must be finite; repair the node transform", blueprint.file);
                 Vec2::new(at.z, at.y)
             };
-            [
-                (centre(names(&spec.sprocket.nodes), "track.sprocket.nodes"), derive::sprocket_pitch_radius(model.pitch, teeth)),
-                (centre(names(&spec.idler.nodes), "track.idler.nodes"), derive::pin_line_radius(spec.idler.radius.get(side), model.pin_to_inner)),
-            ]
+            let sprocket = (
+                centre(EndWheel::Sprocket),
+                derive::sprocket_pitch_radius(model.pitch, teeth),
+            );
+            let idler = (
+                centre(EndWheel::Idler),
+                derive::pin_line_radius(track.idler.radius.get(side), model.pin_to_inner),
+            );
+            side_gear(&model, sprocket, idler, road_stations(blueprint, side)).unwrap_or_else(
+                |NotAnEnd(wheel)| {
+                    let (field, name) = declared(wheel);
+                    panic!(
+                        "{}: {field} names {name}, which stands at neither end of the {side:?} track; move its axle node ahead of or behind every other wheel of that side, or name the wheel that stands there",
+                        blueprint.file
+                    )
+                },
+            )
         });
-        let planes = blueprint.spec.track.pin_plane_x;
+        let planes = track.pin_plane_x;
         let geom = Self::assemble(
             model,
-            road_wheels,
-            wheel_treads,
-            PerSide(fixed),
+            PerSide(gear),
             PerSide::new(planes.left, planes.right),
-            blueprint.spec.track.link_angle.inward_deg.to_radians(),
+            track.link_angle.inward_deg.to_radians(),
             teeth,
             link_count,
             #[cfg(any(feature = "dev_ui", test))]
@@ -316,18 +338,12 @@ impl RigGeom {
     }
 
     /// The radii the belt turns its wrapped wheels at: each side's rest sprocket and idler
-    /// pin-line circles, the first and last of [`Self::rest`]. One sprocket radius serves both
-    /// sides: the teeth and the measured pitch are common to both.
+    /// pin-line circles. One sprocket radius serves both sides: the teeth and the measured pitch
+    /// are common to both.
     pub(crate) fn wrap_radii(&self) -> crate::spec::WrapRadii {
-        let idler = |side| {
-            self.rest
-                .get(side)
-                .last()
-                .expect("a side always has an idler")
-                .1
-        };
+        let idler = |side| self.rest.get(side).idler().1;
         crate::spec::WrapRadii {
-            sprocket: self.rest.get(Side::Right)[0].1,
+            sprocket: self.rest.get(Side::Right).sprocket().1,
             idler: crate::spec::SideValues {
                 left: idler(Side::Left),
                 right: idler(Side::Right),
@@ -384,6 +400,11 @@ impl RigGeom {
             if !build_route(rest, self.belt_len()).total().is_finite() {
                 return Err(RigFault::NonfiniteGeometry { side });
             }
+            // The order rules out a reversed loop; a radius past its neighbours' spacing still folds
+            // one. Read taut: slack hangs the return run below the ground run without folding it.
+            if loop_winding(&build_route(rest, 0.0).pts) < 0.0 {
+                return Err(RigFault::FoldedLoop { side });
+            }
             let window = window_of(rest, self.pitch, self.link_count, params);
             if window.limiter == DroopLimiter::Impossible {
                 return Err(RigFault::ShortLoop {
@@ -434,84 +455,40 @@ impl RigGeom {
 
     /// Sandbox `link_count` / `teeth` tuning (`tune_rig_counts`), without reopening the glb on each
     /// keypress. Cached shoe measurements and blueprint station centres cannot move with counts;
-    /// only assembly repeats: sprocket circle → rest circles → ride height → window.
     /// `teeth` sets the chord-exact sprocket pitch radius, changing every route, all three taut
     /// perimeters and the window verdict.
     #[cfg(any(feature = "dev_ui", test))]
     pub(crate) fn rebuild(&self, teeth: u32, link_count: usize, params: &SuspensionParams) -> Self {
-        // `DerivedModel` is `Copy`; clone centres and treads instead of reparsing the glb per keypress.
-        // MEASURED seed sheet: two eight-centre lists.
-        Self::assemble(
-            self.model,
-            self.road_wheels.clone(),
-            self.wheel_treads.clone(),
-            PerSide(Side::ALL.map(|side| {
-                let rest = self.rest.get(side);
-                let mut fixed = [rest[0], *rest.last().expect("a side has an idler")];
-                fixed[0].1 = derive::sprocket_pitch_radius(self.pitch, teeth);
-                fixed
-            })),
-            self.pin_planes,
-            self.inward_articulation,
-            teeth,
-            link_count,
-            #[cfg(any(feature = "dev_ui", test))]
-            params,
-        )
+        let radius = derive::sprocket_pitch_radius(self.pitch, teeth);
+        let mut rig = self.clone();
+        rig.rest = rig.rest.map(|side| side.with_sprocket_radius(radius));
+        rig.hull_rest_y = hull_rest_y(&rig.rest, &rig.model);
+        rig.teeth = teeth;
+        rig.link_count = link_count;
+        rig.window = rig.link_window(params);
+        rig
     }
 
-    /// Shared pure assembly from measurements, construction and authored counts; no file or ECS.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the measured shoe and authored per-side station construction are independent inputs"
-    )]
+    /// Pure assembly from measurements, construction and authored counts; no file or ECS.
     fn assemble(
         model: DerivedModel,
-        road_wheels: PerSide<Vec<Vec3>>,
-        wheel_treads: PerSide<Vec<crate::spec::WheelTread>>,
-        fixed: PerSide<[(Vec2, f32); 2]>,
+        gear: PerSide<(WrapCircles, Vec<RoadStation>)>,
         pin_planes: PerSide<f32>,
         inward_articulation: f32,
         teeth: u32,
         link_count: usize,
         #[cfg(any(feature = "dev_ui", test))] params: &SuspensionParams,
     ) -> Self {
-        let rest = PerSide(Side::ALL.map(|side| {
-            let [sprocket, idler] = *fixed.get(side);
-            let mut circles = vec![sprocket];
-            assert_eq!(
-                road_wheels.get(side).len(),
-                wheel_treads.get(side).len(),
-                "every declared roadwheel has one tread"
-            );
-            circles.extend(
-                road_wheels
-                    .get(side)
-                    .iter()
-                    .zip(wheel_treads.get(side))
-                    .map(|(pivot, tread)| {
-                        (
-                            Vec2::new(pivot.z, pivot.y),
-                            derive::pin_line_radius(tread.radius, model.pin_to_inner),
-                        )
-                    }),
-            );
-            circles.push(idler);
-            circles
-        }));
-
-        // Ride height: what touches flat ground is the OUTER FACE of the rest belt — the pin
-        // route's lowest point plus the measured `pin_to_outer` (never thickness/2: the pin does
-        // not run mid-plate). Built taut (`belt_len = 0`) — slack only ever sags the TOP run,
-        // never the belly, so the datum stays independent of the link count.
-        let belly_y = rest
-            .values()
-            .flat_map(|circles| build_route(circles, 0.0).pts)
-            .map(|p| p.y)
-            .fold(f32::INFINITY, f32::min);
-
+        let [(left, left_stations), (right, right_stations)] = gear.0;
+        let rest = PerSide::new(left, right);
+        let stations = PerSide::new(left_stations, right_stations);
+        let road_wheels =
+            PerSide(Side::ALL.map(|side| stations.get(side).iter().map(|s| s.centre).collect()));
+        let wheel_rows =
+            PerSide(Side::ALL.map(|side| stations.get(side).iter().map(|s| s.row).collect()));
+        let wheel_treads = stations.map(|side| side.into_iter().map(|s| s.tread).collect());
         Self {
-            hull_rest_y: -belly_y + model.pin_to_outer,
+            hull_rest_y: hull_rest_y(&rest, &model),
             teeth,
             link_count,
             pitch: model.pitch,
@@ -520,6 +497,7 @@ impl RigGeom {
             pin_planes,
             inward_articulation,
             wheel_treads,
+            wheel_rows,
             #[cfg(any(feature = "dev_ui", test))]
             window: window_of(rest.get(Side::Right), model.pitch, link_count, params),
             model,
@@ -528,21 +506,16 @@ impl RigGeom {
         }
     }
 
-    /// Pin-line circles for `track::route::build_route`, front→rear: sprocket, road wheels, idler.
-    /// Droop lowers road wheels by chain-permitted travel; compression raises them by the bump-stop.
-    /// Sprocket and idler stay hull-fixed.
-    pub(crate) fn circles(
-        &self,
-        side: Side,
-        pose: Pose,
-        params: &SuspensionParams,
-    ) -> Vec<(Vec2, f32)> {
+    /// A side's circles in `pose`. Droop lowers the road wheels by chain-permitted travel;
+    /// compression raises them by the bump-stop.
+    pub(crate) fn circles(&self, side: Side, pose: Pose, params: &SuspensionParams) -> WrapCircles {
+        let rest = self.rest.get(side);
         // Only droop is chain-limited; rest and compression use the hull-limited poses directly.
         if pose == Pose::Droop {
             let droop = self.side_droop_travel(side, params).effective;
-            return droop_circles(self.rest.get(side), droop);
+            return rest.lifted(|_| -droop);
         }
-        pose_circles(self.rest.get(side), pose, params)
+        pose_circles(rest, pose, params)
     }
 
     /// Spring-requested and chain-permitted droop, using this side's authored stations and radii.
@@ -570,23 +543,14 @@ impl RigGeom {
         self.pitch * self.link_count as f32
     }
 
-    /// First pin at belt phase 0 (`TrackDrive`): side-plane angle (rad, `atan2(y, z)` about the sprocket centre).
-    /// Both belt views start at the upper idler-to-sprocket tangent, where the return run lands,
-    /// then wrap forward around the sprocket. `build_route` and
-    /// `track_sandbox::belt::conform_belts_field` construct that same origin; `resample` places
-    /// station 0 at its offset, and `phase_decompose` reduces phase modulo one pitch.
-    /// `wheel_view` needs this rig parameterisation to phase-lock, rather than only rate-lock,
-    /// the sprocket. Both tangent circles are hull-fixed, so suspension travel cannot move it.
+    /// First pin at belt phase 0 (`TrackDrive`): side-plane angle (rad, `atan2(y, z)`) of
+    /// [`WrapCircles::phase_origin`] about the sprocket centre. The drawn loop starts there
+    /// (`wrap::finish_side`), `resample` places station 0 at its offset, and `phase_decompose`
+    /// reduces phase modulo one pitch, so the teeth phase-lock to the drawn pins rather than only
+    /// rate-lock. The force stations ride a rigid ring whose start no force reads.
     pub(crate) fn belt_origin_angle(&self, side: Side) -> f32 {
         let circles = self.rest.get(side);
-        let (sprocket_c, sprocket_r) = circles[0];
-        let (idler_c, idler_r) = *circles
-            .last()
-            .expect("a side always has a sprocket and an idler");
-        // Same call, same argument order, same sign as the route builder's: rear circle first, so
-        // the returned pair is (idler tangent, sprocket tangent) and `+1` selects the upper line.
-        let (_, sprocket_up) = external_tangent(idler_c, idler_r, sprocket_c, sprocket_r, 1.0);
-        (sprocket_up - sprocket_c).to_angle()
+        (circles.phase_origin() - circles.sprocket().0).to_angle()
     }
 
     /// Maximum roadwheel pin-line radius (m), for conservative probe bounds and diagnostics.
@@ -594,7 +558,7 @@ impl RigGeom {
     pub(crate) fn wheel_pin_radius(&self) -> f32 {
         self.rest
             .values()
-            .flat_map(|rest| &rest[1..rest.len() - 1])
+            .flat_map(WrapCircles::road_wheels)
             .map(|(_, radius)| *radius)
             .fold(0.0, f32::max)
     }
@@ -617,11 +581,9 @@ impl RigGeom {
     /// the only radial face the world can touch. The convex, closed CCW envelope bounds the
     /// compressed wheel circles within the route's arc-chord sagitta.
     pub(crate) fn hard_stop_polyline(&self, side: Side, params: &SuspensionParams) -> Vec<Vec2> {
-        let outer: Vec<(Vec2, f32)> = self
+        let outer = self
             .circles(side, Pose::Compression, params)
-            .into_iter()
-            .map(|(c, r)| (c, r + self.model.pin_to_outer))
-            .collect();
+            .grown(self.model.pin_to_outer);
         convex_hull_ccw(build_route(&outer, 0.0).pts)
     }
 
@@ -681,20 +643,13 @@ impl RigGeom {
     }
 
     /// Per-circle hinge demand, front→rear, compared directly with authored usable articulation.
-    /// [`Self::rest`] also covers added return rollers/idlers without a separate wheel list.
     /// Pose changes centres, not radii, so demands are pose-independent.
     pub(crate) fn wrap_demands(&self, side: Side) -> Vec<WrapDemand> {
-        let circles = self.rest.get(side);
-        let last = circles.len().saturating_sub(1);
-        circles
-            .iter()
-            .enumerate()
-            .map(|(i, &(_, pin_radius))| WrapDemand {
-                role: match i {
-                    0 => WrapRole::Sprocket,
-                    i if i == last => WrapRole::Idler,
-                    i => WrapRole::RoadWheel(i - 1),
-                },
+        self.rest
+            .get(side)
+            .roles()
+            .map(|(role, (_, pin_radius))| WrapDemand {
+                role,
                 pin_radius,
                 joint_angle: derive::wrap_joint_angle(self.pitch, pin_radius),
             })
@@ -711,26 +666,6 @@ impl RigGeom {
     }
 }
 
-/// Which running-gear circle a [`WrapDemand`] came off — for the report, and so a failing
-/// clearance assertion can name the part rather than an index.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum WrapRole {
-    Sprocket,
-    /// Road-wheel station, front→rear from 0.
-    RoadWheel(usize),
-    Idler,
-}
-
-impl std::fmt::Display for WrapRole {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Sprocket => write!(f, "sprocket"),
-            Self::RoadWheel(i) => write!(f, "road wheel {i}"),
-            Self::Idler => write!(f, "idler"),
-        }
-    }
-}
-
 /// How far ONE joint must fold to wrap a given circle. The demand side of the hinge budget; see
 /// [`derive::wrap_joint_angle`] for the chord relation — the supply side is the authored
 /// `track.link_angle.inward_deg`.
@@ -743,30 +678,33 @@ pub(crate) struct WrapDemand {
     pub joint_angle: f32,
 }
 
-/// Cast-pose circles, moving only road wheels between hull-fixed sprocket and idler.
-/// Free-standing so [`RigGeom::build`] can classify the window before the resource exists.
-fn pose_circles(rest: &[(Vec2, f32)], pose: Pose, params: &SuspensionParams) -> Vec<(Vec2, f32)> {
+/// Cast-pose circles, moving only the road wheels.
+fn pose_circles(rest: &WrapCircles, pose: Pose, params: &SuspensionParams) -> WrapCircles {
     let dy = match pose {
         Pose::Rest => 0.0,
         Pose::Droop => -derive::static_deflection(params.ride_frequency),
         Pose::Compression => params.bump_stop,
     };
-    let last = rest.len() - 1;
-    rest.iter()
-        .enumerate()
-        .map(|(index, &(mut centre, radius))| {
-            if index > 0 && index < last {
-                centre.y += dy;
-            }
-            (centre, radius)
-        })
-        .collect()
+    rest.lifted(|_| dy)
+}
+
+/// Ride height: what touches flat ground is the OUTER FACE of the rest belt — the pin route's
+/// lowest point plus the measured `pin_to_outer` (never thickness/2: the pin does not run
+/// mid-plate). Built taut (`belt_len = 0`) — slack only ever sags the TOP run, never the belly, so
+/// the datum stays independent of the link count.
+fn hull_rest_y(rest: &PerSide<WrapCircles>, model: &DerivedModel) -> f32 {
+    let belly_y = rest
+        .values()
+        .flat_map(|circles| build_route(circles, 0.0).pts)
+        .map(|p| p.y)
+        .fold(f32::INFINITY, f32::min);
+    -belly_y + model.pin_to_outer
 }
 
 /// Classify a link count against one side's three cast perimeters. Built taut (`belt_len = 0`) so
 /// the return run stays a straight chord: this measures the HULL, not the belt.
 fn window_of(
-    rest: &[(Vec2, f32)],
+    rest: &WrapCircles,
     pitch: f32,
     link_count: usize,
     params: &SuspensionParams,
@@ -814,39 +752,62 @@ fn axle_position(blueprint: &TankBlueprint, index: usize) -> Vec3 {
     node.root_position
 }
 
-/// Hull-local centres of one side's road wheels, front→rear, composed through the full authored
-/// parent chain; scaled construction groups refuse before running gear is published.
-fn side_wheel_centres(blueprint: &TankBlueprint, side: Side) -> Vec<Vec3> {
-    let want = track_side(side);
-    let mut centres: Vec<Vec3> = blueprint
-        .geometry
-        .roadwheels
-        .iter()
-        .filter(|(_, s)| *s == want)
-        .map(|&(i, _)| axle_position(blueprint, i))
-        .collect();
-    centres.sort_by(|a, b| a.z.total_cmp(&b.z));
-    centres
+/// One declared road wheel: its row in the sheet's `roadwheels`, its hull-local axle and its tread.
+struct RoadStation {
+    row: usize,
+    centre: Vec3,
+    tread: crate::spec::WheelTread,
 }
 
-/// Tread declarations sorted by the same axle Z order as `side_wheel_centres`.
-fn side_wheel_treads(blueprint: &TankBlueprint, side: Side) -> Vec<crate::spec::WheelTread> {
-    let mut stations: Vec<_> = blueprint
+/// One side's road wheels in declaration order, each composed through the full authored parent
+/// chain; scaled construction groups refuse before running gear is published.
+fn road_stations(blueprint: &TankBlueprint, side: Side) -> Vec<RoadStation> {
+    blueprint
         .spec
         .roadwheels
         .iter()
-        .filter(|wheel| wheel.side == track_side(side))
-        .map(|wheel| {
+        .enumerate()
+        .filter(|(_, wheel)| wheel.side == track_side(side))
+        .map(|(row, wheel)| {
             let index = *blueprint
                 .geometry
                 .by_name
                 .get(&wheel.node)
                 .expect("the bake resolves every declared roadwheel node");
-            (axle_position(blueprint, index).z, wheel.tread.clone())
+            let centre = axle_position(blueprint, index);
+            assert!(
+                centre.is_finite(),
+                "{}: roadwheels[{row}].node {} axle must be finite; repair the node transform",
+                blueprint.file,
+                wheel.node
+            );
+            RoadStation {
+                row,
+                centre,
+                tread: wheel.tread.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Order one side's wheels, each road wheel at the pin-line radius of its own tread.
+fn side_gear(
+    model: &DerivedModel,
+    sprocket: (Vec2, f32),
+    idler: (Vec2, f32),
+    stations: Vec<RoadStation>,
+) -> Result<(WrapCircles, Vec<RoadStation>), NotAnEnd> {
+    let wheels = stations
+        .into_iter()
+        .map(|station| {
+            let circle = (
+                Vec2::new(station.centre.z, station.centre.y),
+                derive::pin_line_radius(station.tread.radius, model.pin_to_inner),
+            );
+            (circle, station)
         })
         .collect();
-    stations.sort_by(|a, b| a.0.total_cmp(&b.0));
-    stations.into_iter().map(|(_, tread)| tread).collect()
+    WrapCircles::front_to_rear(sprocket, idler, wheels)
 }
 
 fn track_side(side: Side) -> TrackSide {
@@ -856,34 +817,20 @@ fn track_side(side: Side) -> TrackSide {
     }
 }
 
-/// [`pose_circles`]'s sprung-wheel split at caller-chosen `droop` (m, ≥ 0), for chain-clamp bisection.
-fn droop_circles(rest: &[(Vec2, f32)], droop: f32) -> Vec<(Vec2, f32)> {
-    let last = rest.len() - 1;
-    rest.iter()
-        .enumerate()
-        .map(|(index, &(mut centre, radius))| {
-            if index > 0 && index < last {
-                centre.y -= droop;
-            }
-            (centre, radius)
-        })
-        .collect()
-}
-
 /// Chain-permitted droop, bounded by spring static deflection and the inextensible `link_count ·
 /// pitch` loop. Taut wrap increases monotonically with droop: return full spring droop if it fits,
 /// zero if even rest overruns the loop (including every [`DroopLimiter::Impossible`] count), else
 /// bisect `[0, spring]` until the wrap fills the loop, without a physical threshold.
 /// As in [`window_of`], `belt_len = 0` keeps the return chord straight, measuring hull, not slack.
 fn droop_travel(
-    rest: &[(Vec2, f32)],
+    rest: &WrapCircles,
     pitch: f32,
     link_count: usize,
     params: &SuspensionParams,
 ) -> DroopTravel {
     let spring = derive::static_deflection(params.ride_frequency);
     let belt_len = link_count as f32 * pitch;
-    let wrap = |d: f32| build_route(&droop_circles(rest, d), 0.0).total();
+    let wrap = |d: f32| build_route(&rest.lifted(|_| -d), 0.0).total();
 
     if wrap(spring) <= belt_len {
         return DroopTravel {
@@ -1040,8 +987,23 @@ pub(crate) fn tiger_spec() -> crate::spec::TankSpec {
 /// Shared with [`crate::track_sandbox::wheel_view`]'s tooth-phase calibration to keep one rig fixture.
 #[cfg(test)]
 pub(crate) fn tiger_rig() -> RigGeom {
+    rig_of(tiger_spec())
+}
+
+/// FIXTURE DATA: the shipped sheet with its end wheels exchanged: the sprocket on the rear axles,
+/// the idler on the front ones, each keeping its own size.
+#[cfg(test)]
+pub(crate) fn rear_drive_spec() -> crate::spec::TankSpec {
+    let mut spec = tiger_spec();
+    let track = &mut spec.track;
+    std::mem::swap(&mut track.sprocket.nodes, &mut track.idler.nodes);
+    spec
+}
+
+/// The running gear `spec` declares over the shipped glb.
+#[cfg(test)]
+pub(crate) fn rig_of(spec: crate::spec::TankSpec) -> RigGeom {
     let glb = crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH);
-    let spec = tiger_spec();
     let geometry = crate::bake::extract_tank_geometry(
         &glb,
         &spec,
@@ -1076,15 +1038,78 @@ mod tests {
         let wrap = rig.wrap_radii();
         for side in Side::ALL {
             let rest = rig.rest.get(side);
-            assert_eq!(wrap.sprocket, rest[0].1);
+            assert_eq!(wrap.sprocket, rest.sprocket().1);
             let idler = wrap.idler.get(side);
-            assert_eq!(idler, rest.last().expect("a side always has an idler").1);
+            assert_eq!(idler, rest.idler().1);
             assert_eq!(
                 idler,
                 derive::pin_line_radius(spec.track.idler.radius.get(side), rig.model.pin_to_inner)
             );
             assert!(idler > spec.track.idler.radius.get(side), "{side:?}");
         }
+    }
+
+    /// A sheet says which end drives by where its sprocket node stands, and nothing else about the
+    /// loop changes: it winds the same way, so the contact law, the colliders and the drawn normals
+    /// read its outside as outside, and admission accepts it. A mutant that takes the sprocket for
+    /// the front builds the exchanged gear inside out.
+    #[test]
+    fn a_gear_driven_from_either_end_winds_the_same_way() {
+        let (front, rear) = (tiger_rig(), rig_of(rear_drive_spec()));
+        for side in Side::ALL {
+            let winding =
+                |rig: &RigGeom| loop_winding(&build_route(rig.rest.get(side), rig.belt_len()).pts);
+            assert_eq!(winding(&front), 1.0, "{side:?}");
+            assert_eq!(winding(&rear), 1.0, "{side:?}");
+            assert_eq!(
+                front.rest.get(side).sprocket(),
+                front.rest.get(side).front()
+            );
+            assert_eq!(rear.rest.get(side).sprocket(), rear.rest.get(side).rear());
+        }
+        assert_eq!(front.wrap_radii().sprocket, rear.wrap_radii().sprocket);
+    }
+
+    /// A sprocket that is no end wheel has no loop: admission refuses the sheet before any body
+    /// spawns, naming the file, the field, the node and the fix. FIXTURE DATA: the shipped sheet
+    /// with its left sprocket and one of its left road wheels exchanged.
+    #[test]
+    fn running_gear_admission_refuses_a_sprocket_between_road_wheels() {
+        let mut spec = tiger_spec();
+        let wheel = (spec.roadwheels.iter_mut())
+            .filter(|wheel| wheel.side == TrackSide::Left)
+            .nth(1)
+            .expect("the fixture sheet has several left road wheels");
+        std::mem::swap(&mut wheel.node, &mut spec.track.sprocket.nodes.left);
+        let node = spec.track.sprocket.nodes.left.clone();
+        let refusal = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rig_of(spec)))
+            .err()
+            .expect("a sprocket between road wheels must be refused");
+        let message = refusal
+            .downcast_ref::<String>()
+            .expect("the refusal is a formatted message");
+        for part in [
+            crate::tank::TANK_SPEC_PATH,
+            "track.sprocket.nodes",
+            node.as_str(),
+            "move its axle node",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
+
+    /// A wheel larger than the spacing around it swallows an end of the track, and the belt folds
+    /// through the gear with its outside in. Live tooth tuning reaches it, so the gate refuses it
+    /// as it does any other infeasible count. FIXTURE: a synthetic gear whose sprocket is wider
+    /// than the whole track, on a belt long enough to go round it.
+    #[test]
+    fn a_sprocket_that_swallows_the_gear_is_refused() {
+        let params = SuspensionParams::default();
+        let rig = synthetic_rig(20, 100).rebuild(400, 500, &params);
+        assert!(matches!(
+            rig.validate(&params),
+            Err(RigFault::FoldedLoop { .. })
+        ));
     }
 
     /// Running-gear admission is the gate that refuses a construction the joint drive cannot
@@ -1313,7 +1338,7 @@ mod tests {
         );
 
         // The drawn pose must use clamped travel, above the free spring-droop belly.
-        let belly = |circles: &[(Vec2, f32)]| {
+        let belly = |circles: &WrapCircles| {
             build_route(circles, 0.0)
                 .pts
                 .iter()
@@ -1335,28 +1360,23 @@ mod tests {
     /// copying one radius, one side, or a mirrored placement breaks a different assertion.
     #[test]
     fn station_contacts_and_placements_survive_all_poses() {
-        let mut base = synthetic_rig(20, 110);
-        base.wheel_treads.get_mut(Side::Left)[0].radius = 0.32;
-        base.wheel_treads.get_mut(Side::Right)[0].radius = 0.47;
-        base.pin_planes = PerSide::new(-1.8, 1.1);
+        let mut rig = synthetic(20, 110, [0.32, 0.47], 0.6);
+        let template_offset = rig.shoe_center_offset();
+        rig.pin_planes = PerSide::new(-1.8, 1.1);
         let params = SuspensionParams::default();
-        let rig = base.rebuild(base.teeth, base.link_count, &params);
         assert_eq!(rig.side_plane_x(Side::Left), -1.8);
         assert_eq!(rig.side_plane_x(Side::Right), 1.1);
         assert_eq!(
             rig.shoe_center_offset(),
-            base.shoe_center_offset(),
+            template_offset,
             "the same template keeps its local pin-to-centre datum when track planes move"
         );
         for pose in [Pose::Rest, Pose::Droop, Pose::Compression] {
-            assert_eq!(
-                rig.circles(Side::Left, pose, &params)[1].1,
-                0.32 + rig.model.pin_to_inner
-            );
-            assert_eq!(
-                rig.circles(Side::Right, pose, &params)[1].1,
-                0.47 + rig.model.pin_to_inner
-            );
+            for (side, tread) in Side::ALL.into_iter().zip([0.32, 0.47]) {
+                for (_, radius) in rig.circles(side, pose, &params).road_wheels() {
+                    assert_eq!(*radius, tread + rig.model.pin_to_inner);
+                }
+            }
         }
         for side in Side::ALL {
             let shift = rig.side_plane_x(side) - side.sign() * rig.model.plane_x;
@@ -1414,35 +1434,23 @@ mod tests {
         assert_eq!(short.droop_travel(&p).effective, 0.0);
     }
 
-    /// A rest circle list from synthetic gear, in the production order `pose_circles` reads:
-    /// sprocket first, the wheels front to rear at one pin-line radius, idler last.
-    fn rest_list(
-        sprocket: (Vec2, f32),
-        idler: (Vec2, f32),
-        wheels: &[Vec2],
-        pin_r: f32,
-    ) -> Vec<(Vec2, f32)> {
-        let mut rest = vec![sprocket];
-        rest.extend(wheels.iter().map(|&wheel| (wheel, pin_r)));
-        rest.push(idler);
-        rest
+    /// Synthetic circles with the road wheels clearly the lowest, so the belly and taut perimeter
+    /// track the sprung wheels.
+    fn gear() -> WrapCircles {
+        WrapCircles::fixture(
+            (Vec2::new(-2.0, 0.6), 0.39),
+            &[-1.0, 0.0, 1.0].map(|z| (Vec2::new(z, 0.4), 0.5)),
+            (Vec2::new(2.0, 0.6), 0.40),
+        )
     }
 
-    /// Synthetic running gear with the road wheels clearly the lowest circles, so the belly
-    /// and taut perimeter track the sprung wheels.
-    fn gear() -> ((Vec2, f32), (Vec2, f32), Vec<Vec2>) {
-        let sprocket = (Vec2::new(-2.0, 0.6), 0.39);
-        let idler = (Vec2::new(2.0, 0.6), 0.40);
-        let wheels = vec![
-            Vec2::new(-1.0, 0.4),
-            Vec2::new(0.0, 0.4),
-            Vec2::new(1.0, 0.4),
-        ];
-        (sprocket, idler, wheels)
-    }
-
-    /// Synthetic measurements and construction through production [`RigGeom::assemble`], without a glb read.
     fn synthetic_rig(teeth: u32, link_count: usize) -> RigGeom {
+        synthetic(teeth, link_count, [0.4; 2], 0.6)
+    }
+
+    /// Synthetic measurements and construction through production [`RigGeom::assemble`], without a
+    /// glb read: each side's tread radius and the end axles' height (m) vary by fixture.
+    fn synthetic(teeth: u32, link_count: usize, treads: [f32; 2], end_y: f32) -> RigGeom {
         let model = DerivedModel {
             pitch: 0.13,
             pin_to_inner: 0.025,
@@ -1456,39 +1464,32 @@ mod tests {
             link_center_x: 1.32,
             mass: 57_000.0,
         };
-        // Side-plane `(z, y)` comes from the 3-D centres' z and y, so the wheels vary in z.
-        let wheels: Vec<Vec3> = [-1.0, 0.0, 1.0]
-            .into_iter()
-            .map(|z| Vec3::new(1.30, 0.40, z))
-            .collect();
+        let sprocket = derive::sprocket_pitch_radius(model.pitch, teeth);
+        let gear = treads.map(|radius| {
+            // Side-plane `(z, y)` comes from the 3-D centres' z and y, so the wheels vary in z.
+            let stations = [-1.0, 0.0, 1.0]
+                .into_iter()
+                .enumerate()
+                .map(|(row, z)| RoadStation {
+                    row,
+                    centre: Vec3::new(1.30, 0.40, z),
+                    tread: crate::spec::WheelTread {
+                        radius,
+                        spans: vec![(-0.1, 0.1)],
+                    },
+                })
+                .collect();
+            side_gear(
+                &model,
+                (Vec2::new(-2.0, end_y), sprocket),
+                (Vec2::new(2.0, end_y), 0.4 + model.pin_to_inner),
+                stations,
+            )
+            .expect("the fixture's end wheels stand at its ends")
+        });
         RigGeom::assemble(
             model,
-            PerSide::new(wheels.clone(), wheels),
-            PerSide::new(
-                vec![
-                    crate::spec::WheelTread {
-                        radius: 0.4,
-                        spans: vec![(-0.1, 0.1)]
-                    };
-                    3
-                ],
-                vec![
-                    crate::spec::WheelTread {
-                        radius: 0.4,
-                        spans: vec![(-0.1, 0.1)]
-                    };
-                    3
-                ],
-            ),
-            PerSide(
-                [[
-                    (
-                        Vec2::new(-2.0, 0.6),
-                        derive::sprocket_pitch_radius(model.pitch, teeth),
-                    ),
-                    (Vec2::new(2.0, 0.6), 0.4 + model.pin_to_inner),
-                ]; 2],
-            ),
+            PerSide(gear),
             PerSide::new(-1.3, 1.3),
             40.0_f32.to_radians(),
             teeth,
@@ -1545,7 +1546,7 @@ mod tests {
 
         // Tooth count owns sprocket geometry, hence wrap length and the feasible window.
         let toothier = base.rebuild(base.teeth + 6, base.link_count, &p);
-        assert!(toothier.rest.get(Side::Right)[0].1 > base.rest.get(Side::Right)[0].1);
+        assert!(toothier.wrap_radii().sprocket > base.wrap_radii().sprocket);
         assert!(
             toothier.taut_perimeter(Side::Right, Pose::Rest, &p)
                 > base.taut_perimeter(Side::Right, Pose::Rest, &p)
@@ -1561,12 +1562,17 @@ mod tests {
     fn wrap_demands_cover_every_circle_and_the_tightest_one_wins() {
         let rig = synthetic_rig(20, 97);
         let demands = rig.wrap_demands(Side::Right);
-        // One per circle, in route order: sprocket, wheels front→rear, idler.
-        assert_eq!(demands.len(), rig.rest.get(Side::Right).len());
-        assert_eq!(demands[0].role, WrapRole::Sprocket);
-        assert_eq!(demands.last().unwrap().role, WrapRole::Idler);
-        assert_eq!(demands[1].role, WrapRole::RoadWheel(0));
-        assert_eq!(demands[2].role, WrapRole::RoadWheel(1));
+        // One per circle, in route order.
+        assert_eq!(
+            demands.iter().map(|d| d.role).collect::<Vec<_>>(),
+            [
+                WrapRole::End(EndWheel::Sprocket),
+                WrapRole::RoadWheel(0),
+                WrapRole::RoadWheel(1),
+                WrapRole::RoadWheel(2),
+                WrapRole::End(EndWheel::Idler),
+            ]
+        );
 
         // Sprocket, seen two ways: its pin circle is chord-exact from the tooth count, so the wrap
         // it demands is exactly one tooth pitch — τ/teeth — with the radius cancelling out.
@@ -1733,13 +1739,7 @@ mod tests {
     #[test]
     fn the_hard_stop_belly_obeys_both_suspension_limiting_regimes() {
         let road_limited = synthetic_rig(20, 110);
-        let mut fixed_limited = synthetic_rig(20, 110);
-        for side in Side::ALL {
-            let rest = fixed_limited.rest.get_mut(side);
-            let last = rest.len() - 1;
-            rest[0].0.y = -0.2; // Fixture fixed-gear axle height (m).
-            rest[last].0.y = -0.2;
-        }
+        let fixed_limited = synthetic(20, 110, [0.4; 2], -0.2); // Fixture end-axle height (m).
         for rig in [&road_limited, &fixed_limited] {
             for side in Side::ALL {
                 let rest = rig.rest.get(side);
@@ -1750,13 +1750,11 @@ mod tests {
                         ..SuspensionParams::default()
                     };
                     let expected = rest
-                        .iter()
-                        .enumerate()
-                        .map(|(index, (centre, radius))| {
-                            let travel = if index > 0 && index + 1 < rest.len() {
-                                bump
-                            } else {
-                                0.0
+                        .roles()
+                        .map(|(role, (centre, radius))| {
+                            let travel = match role {
+                                WrapRole::RoadWheel(_) => bump,
+                                WrapRole::End(_) => 0.0,
                             };
                             centre.y + travel - (radius + rig.model.pin_to_outer)
                         })
@@ -1804,7 +1802,7 @@ mod tests {
             let half_segment =
                 1.25 * std::f32::consts::PI / (2.0 * crate::track::route::ARC_SEGMENTS as f32);
             let sagitta = max_r * (1.0 - half_segment.cos());
-            for &(c, r) in &circles {
+            for &(c, r) in circles.iter() {
                 for k in 0..96 {
                     let dir = Vec2::from_angle(std::f32::consts::TAU * k as f32 / 96.0);
                     let inset_d = inset(&poly, c + (r + outer_offset) * dir);
@@ -1819,9 +1817,7 @@ mod tests {
     }
 
     fn perimeter(pose: Pose, params: &SuspensionParams) -> f32 {
-        let (sprocket, idler, wheels) = gear();
-        let circles = pose_circles(&rest_list(sprocket, idler, &wheels, 0.5), pose, params);
-        let route = build_route(&circles, 0.0);
+        let route = build_route(&pose_circles(&gear(), pose, params), 0.0);
         assert!(
             route.pts.iter().all(|p| p.x.is_finite() && p.y.is_finite()),
             "route must be finite"
@@ -1833,9 +1829,7 @@ mod tests {
     fn droop_drops_and_compression_lifts_the_belly() {
         let p = SuspensionParams::default();
         let belly = |pose| {
-            let (sprocket, idler, wheels) = gear();
-            let circles = pose_circles(&rest_list(sprocket, idler, &wheels, 0.5), pose, &p);
-            build_route(&circles, 0.0)
+            build_route(&pose_circles(&gear(), pose, &p), 0.0)
                 .pts
                 .iter()
                 .map(|q| q.y)

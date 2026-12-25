@@ -3666,51 +3666,56 @@ mod tests {
     /// The running gear the match builds (`TrackGear::from_construction`) carries its spec's
     /// weight at the rig's rest height over flat ground: its support law is calibrated on the loop
     /// it rides, at the datum a hull spawns at (`RigGeom::hull_rest_y`), so a hull placed there
-    /// starts in equilibrium. Mutant: the law calibrated for nine tenths of the spec's weight.
-    /// Fixture: a flat field with its top at y = 0, the belts and hull still.
+    /// starts in equilibrium, whichever end drives. Mutants: the law calibrated for nine tenths of
+    /// the spec's weight; a loop wound inside out when the sprocket is at the rear.
+    /// Fixture: a flat field with its top at y = 0, the belts and hull still, the shipped sheet as
+    /// it is and with its end wheels exchanged.
     #[test]
     fn a_constructed_gear_carries_its_weight_at_rest_height() {
         use super::super::contact::{forces, rubble::RubbleBodies};
         use super::super::oracle::{BlockField, TerrainBlock};
-        let mut app = App::new();
-        app.add_plugins((crate::bake::plugin, sim_plugin));
-        app.world_mut().run_schedule(Startup);
-        app.world_mut().run_schedule(PreUpdate);
-        let world = app.world();
-        let gear = world.resource::<TrackGear>();
-        let rest = world
-            .resource::<super::super::rig_geom::RigGeom>()
-            .hull_rest_y;
-        let weight = world.resource::<TankBlueprint>().spec.mass * super::super::derive::G;
+        use super::super::rig_geom::{RigGeom, rear_drive_spec, tiger_spec};
         let field = BlockField::new(vec![TerrainBlock::new(
             Vec3::NEG_Y * 0.5,
             Quat::IDENTITY,
             Vec3::new(200.0, 1.0, 200.0),
         )]);
-        let mut elements =
-            TrackGripElements::for_links(gear.count, gear.columns[0].samples().len());
-        let support: f32 = (Side::ALL.into_iter())
-            .map(|side| {
-                forces::read(
-                    &gear.side_input(side),
-                    forces::SideState::default(),
-                    bevy::math::Affine3A::from_translation(Vec3::Y * rest),
-                    gear.params(),
-                    &field,
-                    &RubbleBodies::default(),
-                )
-                .settle(DT, |_| Vec3::ZERO, &mut elements.sides[side.index()])
-                .apps
-                .iter()
-                .map(|app| app.force.y)
-                .sum::<f32>()
-            })
-            .sum();
-        // Resolution: f32 sums over every station's support.
-        assert!(
-            (support - weight).abs() <= 1e-4 * weight,
-            "the gear carries {support} N of its {weight} N weight at rest height {rest} m"
-        );
+        for (drive, spec) in [("shipped", tiger_spec()), ("exchanged", rear_drive_spec())] {
+            let mut app = App::new();
+            app.add_plugins((crate::bake::plugin, sim_plugin));
+            app.world_mut().run_schedule(Startup);
+            app.world_mut().resource_mut::<TankBlueprint>().spec = std::sync::Arc::new(spec);
+            app.world_mut().run_schedule(PreUpdate);
+            let world = app.world();
+            let gear = world.resource::<TrackGear>();
+            let rest = world.resource::<RigGeom>().hull_rest_y;
+            let weight = world.resource::<TankBlueprint>().spec.mass * super::super::derive::G;
+            let mut elements =
+                TrackGripElements::for_links(gear.count, gear.columns[0].samples().len());
+            let support: f32 = (Side::ALL.into_iter())
+                .map(|side| {
+                    forces::read(
+                        &gear.side_input(side),
+                        forces::SideState::default(),
+                        bevy::math::Affine3A::from_translation(Vec3::Y * rest),
+                        gear.params(),
+                        &field,
+                        &RubbleBodies::default(),
+                    )
+                    .settle(DT, |_| Vec3::ZERO, &mut elements.sides[side.index()])
+                    .apps
+                    .iter()
+                    .map(|app| app.force.y)
+                    .sum::<f32>()
+                })
+                .sum();
+            // Resolution: f32 sums over every station's support.
+            assert!(
+                (support - weight).abs() <= 1e-4 * weight,
+                "{drive} end wheels: the gear carries {support} N of its {weight} N weight at rest \
+                 height {rest} m"
+            );
+        }
     }
 
     /// The adapter's running gear rebuilt for `spec`, as the match builds its own

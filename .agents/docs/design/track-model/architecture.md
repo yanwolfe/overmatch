@@ -151,9 +151,8 @@ keeps its own ECS adapters):
 
 ```rust
 // Geometry
-pub fn build_route(circles: &[(Vec2, f32)], belt_len: f32) -> Route;
-pub fn taut_lower_run(circles: &[(Vec2, f32)], front_up: Vec2, rear_up: Vec2,
-    emit: impl FnMut(Vec2));                              // the shared belly walk (below)
+pub fn build_route(circles: &WrapCircles, belt_len: f32) -> Route;
+pub fn taut_lower_run(circles: &WrapCircles, emit: impl FnMut(Vec2));  // the shared belly walk (below)
 
 // Sim
 pub fn read<O: TerrainOracle>(input: &SideInput, state: SideState, affine: Affine3A,
@@ -1561,10 +1560,13 @@ track: (
   marker node (`Sprocket_Phase_L`), baked once. Signs (derived by codex, shipped in phase A):
   positive phase = lower run rearward; **every axle angle is negative** (Bevy +X rotation moves
   a wheel's bottom toward −Z); the single flip point is `track::view::spin_angle`.
-- **Drive identity**: the FIRST circle of a side's front→rear list is the drive circle — a
-  sprocket-first hardcode shared by the route builder, the wrap's end arcs and the belt physics
-  (front drive, fits the Tiger). A rear-drive vehicle needs drive identity derived from the typed
-  sprocket node's position (named debt, not silent).
+- **Drive identity**: `track::circles::WrapCircles` orders a side's circles front to rear by
+  position and remembers which end is the sprocket; a sprocket or an idler between road wheels is
+  refused before play. The loop's builders read its front and rear, the drive reads its sprocket
+  and idler. Every wheel stands inside the loop, so a sprocket turns the same way at either end;
+  the drive end only decides where the drawn loop starts, because belt phase zero seats a pin at
+  the sprocket's end of the return run, the one point of its wrap that suspension travel does not
+  move.
 - **Bake extension**: bake today captures only collision/ballistic mesh data — add
   subtree-bounds extraction for wheel/idler radii (spec override allowed) and the phase-marker
   transform.

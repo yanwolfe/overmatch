@@ -21,21 +21,18 @@
 use bevy::math::{Vec2, Vec3};
 
 use super::forces::{ForceParams, SideInput, SideState, TravelField, read};
+use crate::track::circles::WrapCircles;
 use crate::track::oracle::{ContactOracle, DepthOracle, TerrainContact};
 
-/// The free-travel profile knots for a rest circle set in the rig convention
-/// (`circles[0]` = drive sprocket, middle = sprung road wheels, last = idler): 0 at the
-/// unsprung ends, `travel` at every road wheel, sorted ascending by z — the piecewise-linear
-/// [`TravelField`] then tapers the approach runs and leaves the wrap arcs unsprung.
-pub(crate) fn wheel_travel_knots(circles: &[(Vec2, f32)], travel: f32) -> Vec<(f32, f32)> {
-    let last = circles.len().saturating_sub(1);
-    let mut knots: Vec<(f32, f32)> = circles
-        .iter()
-        .enumerate()
-        .map(|(i, (c, _))| (c.x, if i == 0 || i == last { 0.0 } else { travel }))
-        .collect();
-    knots.sort_by(|a, b| a.0.total_cmp(&b.0));
-    knots
+/// The free-travel profile knots `(z, travel)` of one side's rest circles, front to rear: 0 at the
+/// unsprung ends, `travel` at every road wheel — the piecewise-linear [`TravelField`] then tapers
+/// the approach runs and leaves the wrap arcs unsprung.
+pub(crate) fn wheel_travel_knots(circles: &WrapCircles, travel: f32) -> Vec<(f32, f32)> {
+    let unsprung = |(centre, _): (Vec2, f32)| (centre.x, 0.0);
+    std::iter::once(unsprung(circles.front()))
+        .chain(circles.road_wheels().iter().map(|(c, _)| (c.x, travel)))
+        .chain([unsprung(circles.rear())])
+        .collect()
 }
 
 /// The derived law: what the calibration hands back for [`ForceParams`].

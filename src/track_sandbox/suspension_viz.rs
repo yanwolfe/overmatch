@@ -186,7 +186,7 @@ fn draw_suspension(
         // --- Rest-pose pin-line circles (the running gear the route wraps) ---
         if viz.wheels {
             let rot = side_plane_rotation(hull);
-            for (c, r) in geom.circles(side, Pose::Rest, p) {
+            for &(c, r) in geom.rest.get(side).iter() {
                 gizmos.circle(Isometry3d::new(world(hull, side, c, plane_x), rot), r, CYAN);
             }
         }
@@ -266,7 +266,7 @@ fn draw_sprocket(
     travel: f64,
     plane_x: f32,
 ) {
-    let center = geom.rest.get(side)[0].0;
+    let center = geom.rest.get(side).sprocket().0;
     let r = derive::sprocket_pitch_radius(geom.pitch, geom.teeth);
     gizmos.circle(
         Isometry3d::new(

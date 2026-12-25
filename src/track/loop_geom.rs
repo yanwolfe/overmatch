@@ -11,8 +11,9 @@
 use bevy::prelude::*;
 
 /// Sign of the loop's winding from its signed area: `+1` counter-clockwise in the side plane,
-/// `-1` clockwise. Read from the polyline rather than assumed, because the wrap is free to emit
-/// either winding — "outward" is a property of the loop, not of a segment.
+/// `-1` clockwise. Read from the polyline rather than assumed: "outward" is a property of the loop,
+/// not of a segment, and a gear one of whose wheels swallows an end of the track folds its loop
+/// inside out, which `RigGeom::validate` refuses by this sign.
 ///
 /// Accepts BOTH closure conventions without being told which it got: the walk wraps `last → first`,
 /// and when the last point repeats the first, that wrap edge is degenerate and contributes zero

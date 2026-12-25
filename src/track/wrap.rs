@@ -16,12 +16,13 @@
 
 use bevy::math::{Affine3A, Vec2, Vec3};
 
+use super::circles::WrapCircles;
 use super::contact::forces::phase_decompose;
 use super::derive::G;
 use super::oracle::DepthOracle;
 use super::route::{
-    SagClip, external_tangent, max_admissible_depth, polyline_len, resample, resample_loop,
-    sag_depth, sag_span, slack, taut_lower_run,
+    SagClip, max_admissible_depth, polyline_len, resample, resample_loop, sag_depth, sag_span,
+    slack, taut_lower_run,
 };
 
 /// The slack spring's damping ratio ζ, a belt-drape animation taste: how many visible swings a
@@ -85,9 +86,8 @@ impl WrapState {
 
 /// One side's per-frame geometry inputs.
 pub struct WrapSideInput<'a> {
-    /// Articulated `(z, y)` centres and pin-line radii, front→rear: `[sprocket, road wheels…, idler]`.
-    /// End-arc construction requires that endpoint order.
-    pub circles: &'a [(Vec2, f32)],
+    /// The articulated running gear.
+    pub circles: &'a WrapCircles,
     /// Signed track-centreline x (left −, right +) — where this side's belt plane sits.
     pub plane_x: f32,
     /// The lateral terrain stations (signed hull-x offsets from `plane_x`): the measured shoe faces,
@@ -121,7 +121,8 @@ pub struct WrapInput<'a> {
 /// One side's drawn output.
 pub struct WrapSideOutput {
     /// The drawn pin joints (link centres), material-pitch spaced along the closed loop — `count`
-    /// of them, in loop order. Link `i` spans joint `i` → `i+1` (wrapping).
+    /// of them, in loop order from [`WrapCircles::phase_origin`]. Link `i` spans joint `i` → `i+1`
+    /// (wrapping).
     pub joints: Vec<Vec2>,
     /// Unconformed loop: deviation shows terrain lifting the belt off its rest path.
     /// Empty unless requested by [`WrapInput::reference`].
@@ -181,17 +182,11 @@ fn finish_side(
 ) -> WrapSideOutput {
     let side = &input.sides[si];
     let circles = side.circles;
-    let chord = rb.idler_up.distance(rb.sprocket_up);
+    let chord = rb.rear_up.distance(rb.front_up);
 
     // Diagnostic reference bypasses both filters; [`WrapInput::reference`] owns the opt-in.
     let reference = if input.reference {
-        close_loop(
-            &rb.taut,
-            rb.idler_up,
-            rb.sprocket_up,
-            input.belt_len,
-            circles,
-        )
+        close_loop(&rb.taut, rb.rear_up, rb.front_up, input.belt_len, circles)
     } else {
         Vec::new()
     };
@@ -212,17 +207,18 @@ fn finish_side(
     );
     let raw_excess = slack(input.belt_len, path, chord);
     let drawn_excess = st.spring.step(raw_excess, input.dt, chord);
-    let mut loop_pts = conformed;
+    let mut drape = Vec::new();
     // [`SagClip::EveryCircle`]: the DRAWN drape is pushed out of the sprocket and idler too, not
     // just the road wheels — and the length that costs is absorbed by `station_params`' strain.
     sag_span(
-        rb.idler_up,
-        rb.sprocket_up,
+        rb.rear_up,
+        rb.front_up,
         drawn_excess,
         circles,
         SagClip::EveryCircle,
-        &mut loop_pts,
+        &mut drape,
     );
+    let mut loop_pts = circles.from_phase_origin(conformed, drape).concat();
     if let Some(&first) = loop_pts.first() {
         loop_pts.push(first);
     }
@@ -520,10 +516,10 @@ pub(crate) fn step_cached<O: DepthOracle>(
     std::array::from_fn(|si| {
         let side = &input.sides[si];
         let cache = &mut caches[si];
-        if cache.geometry.is_none() || cache.circles != side.circles {
+        if cache.geometry.is_none() || cache.circles != side.circles.as_slice() {
             cache.geometry = Some(belly_geometry(side.circles));
             cache.circles.clear();
-            cache.circles.extend_from_slice(side.circles);
+            cache.circles.extend_from_slice(side.circles.as_slice());
         }
         let rb = cache.geometry.as_ref().unwrap();
         let cold = cache.affine.is_none();
@@ -536,7 +532,7 @@ pub(crate) fn step_cached<O: DepthOracle>(
             if cold
                 || cache.stale
                 || cache.affine != Some(input.affine)
-                || cache.sampled_circles != side.circles
+                || cache.sampled_circles != side.circles.as_slice()
             {
                 cache.stale = false;
                 cache.current = DepthProfile {
@@ -553,7 +549,9 @@ pub(crate) fn step_cached<O: DepthOracle>(
                 };
                 cache.affine = Some(input.affine);
                 cache.sampled_circles.clear();
-                cache.sampled_circles.extend_from_slice(side.circles);
+                cache
+                    .sampled_circles
+                    .extend_from_slice(side.circles.as_slice());
             }
             if cold {
                 cache.previous = cache.current.clone();
@@ -583,7 +581,7 @@ pub(crate) fn step_cached<O: DepthOracle>(
 struct RawBelly {
     /// The pre-resample taut bottom polyline — the reference/rest path.
     taut: Vec<Vec2>,
-    /// The dense resample of the bottom run (+ `idler_up`) — the conform stations.
+    /// The dense resample of the bottom run (+ `rear_up`) — the conform stations.
     stations: Vec<Vec2>,
     /// Per-station outward normal.
     outs: Vec<Vec2>,
@@ -594,12 +592,13 @@ struct RawBelly {
     /// Normalized distance along the lower route, including the end arcs. This is geometric
     /// correspondence across articulated routes, independent of their station counts.
     fractions: Vec<f32>,
-    idler_up: Vec2,
-    sprocket_up: Vec2,
+    /// [`WrapCircles::return_ends`], where the return run hangs from.
+    rear_up: Vec2,
+    front_up: Vec2,
 }
 
-/// [`taut_lower_run`] over articulated front→rear `[sprocket, road wheels…, idler]` pin circles,
-/// densely resampled and probed along outward normals.
+/// [`taut_lower_run`] over the articulated gear, densely resampled and probed along outward
+/// normals.
 fn raw_belly<O: DepthOracle>(
     oracle: &O,
     affine: &Affine3A,
@@ -607,7 +606,7 @@ fn raw_belly<O: DepthOracle>(
     face_offset: f32,
     probe_reach: f32,
     lateral_stations: [f32; 3],
-    circles: &[(Vec2, f32)],
+    circles: &WrapCircles,
 ) -> RawBelly {
     let mut rb = belly_geometry(circles);
     rb.widened = probe_belly(
@@ -622,17 +621,15 @@ fn raw_belly<O: DepthOracle>(
     rb
 }
 
-fn belly_geometry(circles: &[(Vec2, f32)]) -> RawBelly {
-    // Sprocket-up → front arc → tangents/arcs → idler-up, without dedupe: resample uses walk spacing.
-    let (sprocket_c, sprocket_r) = circles[0];
-    let (idler_c, idler_r) = *circles.last().unwrap();
-    let (idler_up, sprocket_up) = external_tangent(idler_c, idler_r, sprocket_c, sprocket_r, 1.0);
+fn belly_geometry(circles: &WrapCircles) -> RawBelly {
+    // Front-up → front arc → tangents/arcs → rear-up, without dedupe: resample uses walk spacing.
+    let (rear_up, front_up) = circles.return_ends();
     let mut taut: Vec<Vec2> = Vec::new();
-    taut_lower_run(circles, sprocket_up, idler_up, |p| taut.push(p));
+    taut_lower_run(circles, |p| taut.push(p));
 
     // Dense stations catch mid-tangent boards; [`probe_belly`] owns the directional lift rule.
     let mut stations = resample(&taut, BELT_DRAW_SPACING, 0.0);
-    stations.push(idler_up);
+    stations.push(rear_up);
     let m = stations.len();
     let outs: Vec<Vec2> = (0..m)
         .map(|i| {
@@ -658,8 +655,8 @@ fn belly_geometry(circles: &[(Vec2, f32)]) -> RawBelly {
         ground,
         fractions,
         widened: Vec::new(),
-        idler_up,
-        sprocket_up,
+        rear_up,
+        front_up,
     }
 }
 
@@ -714,14 +711,18 @@ fn probe_belly<O: DepthOracle>(
 /// Cap each station at [`max_admissible_depth`], its inward-normal distance to the first circle.
 /// Clamp AFTER ease and smoothing: neighbour averaging could otherwise re-enter a wheel.
 /// The clamp constrains the final drawn stations, not an intermediate field.
-fn conformed_pts(rb: &RawBelly, eased: &[f32], circles: &[(Vec2, f32)]) -> Vec<Vec2> {
+fn conformed_pts(rb: &RawBelly, eased: &[f32], circles: &WrapCircles) -> Vec<Vec2> {
     let m = rb.stations.len();
     (0..m)
         .map(|i| {
             let d = 0.25 * eased[i.saturating_sub(1)]
                 + 0.5 * eased[i]
                 + 0.25 * eased[(i + 1).min(m - 1)];
-            let d = d.min(max_admissible_depth(rb.stations[i], rb.outs[i], circles));
+            let d = d.min(max_admissible_depth(
+                rb.stations[i],
+                rb.outs[i],
+                circles.as_slice(),
+            ));
             if d > 0.0 {
                 rb.stations[i] - rb.outs[i] * d
             } else {
@@ -731,22 +732,22 @@ fn conformed_pts(rb: &RawBelly, eased: &[f32], circles: &[(Vec2, f32)]) -> Vec<V
         .collect()
 }
 
-/// Close diagnostic bottom (sprocket-up → idler-up) with [`sag_span`]. `route::slack` makes the top
+/// Close diagnostic bottom (front-up → rear-up) with [`sag_span`]. `route::slack` makes the top
 /// taut if the bottom exceeds material length, rather than hiding that infeasibility in the drape.
 /// The drawn loop passes excess through [`SlackSpring`] instead.
 fn close_loop(
     bottom: &[Vec2],
-    idler_up: Vec2,
-    sprocket_up: Vec2,
+    rear_up: Vec2,
+    front_up: Vec2,
     belt_length: f32,
-    circles: &[(Vec2, f32)],
+    circles: &WrapCircles,
 ) -> Vec<Vec2> {
     let mut pts = bottom.to_vec();
-    let chord = idler_up.distance(sprocket_up);
+    let chord = rear_up.distance(front_up);
     let excess = slack(belt_length, polyline_len(bottom), chord);
     sag_span(
-        idler_up,
-        sprocket_up,
+        rear_up,
+        front_up,
         excess,
         circles,
         SagClip::EveryCircle,
@@ -785,8 +786,9 @@ mod tests {
     use bevy::math::Vec3;
 
     use crate::track::derive::SuspensionParams;
+    use crate::track::gear_phase::{fold, tooth_tip_angle};
     use crate::track::oracle::{BlockField, DepthOracle};
-    use crate::track::rig_geom::{tiger_rig, tiger_spec};
+    use crate::track::rig_geom::{Pose, rear_drive_spec, rig_of, tiger_rig, tiger_spec};
     use crate::track::route::{SAG_CLIP_INSET, chord_inset, deepest_inside, on_circle};
     use crate::track::side::Side;
     use crate::track::wheels::{
@@ -853,39 +855,17 @@ mod tests {
             .fold(f32::NEG_INFINITY, f32::max)
     }
 
-    /// One side's circles at a per-station vertical offset — the pose builder every sweep here
-    /// shares. Index `i` is the ROAD WHEEL index (the sprocket and idler are hull-fixed).
-    fn posed_circles(rest: &[(Vec2, f32)], dy: impl Fn(usize) -> f32) -> Vec<(Vec2, f32)> {
-        let last = rest.len() - 1;
-        rest.iter()
-            .enumerate()
-            .map(|(i, &(c, r))| match i {
-                0 => (c, r),
-                i if i == last => (c, r),
-                i => (Vec2::new(c.x, c.y + dy(i - 1)), r),
-            })
-            .collect()
-    }
-
     /// The taut walk of a pose — the polyline the lower run's first stacked chord is read off.
-    fn taut_walk(circles: &[(Vec2, f32)]) -> (Vec<Vec2>, Vec2, Vec2) {
-        let last = circles.len() - 1;
-        let (idler_up, sprocket_up) = external_tangent(
-            circles[last].0,
-            circles[last].1,
-            circles[0].0,
-            circles[0].1,
-            1.0,
-        );
+    fn taut_walk(circles: &WrapCircles) -> Vec<Vec2> {
         let mut taut: Vec<Vec2> = Vec::new();
-        taut_lower_run(circles, sprocket_up, idler_up, |p| taut.push(p));
-        (taut, idler_up, sprocket_up)
+        taut_lower_run(circles, |p| taut.push(p));
+        taut
     }
 
     /// One frame's [`WrapInput`] for the shipped Tiger at a given pose/phase.
     fn wrap_input<'a>(
         rig: &'a crate::track::rig_geom::RigGeom,
-        circles: &'a [(Vec2, f32)],
+        circles: &'a WrapCircles,
         phase: f64,
         dt: f32,
         affine: Affine3A,
@@ -906,6 +886,50 @@ mod tests {
                 lateral_stations: rig.grip_stations(s),
                 phase,
             }),
+        }
+    }
+
+    /// The belt meshes with its sprocket at either end of the track: every drawn pin on the
+    /// sprocket's outer half lies nearer a gullet than a tooth tip, at every phase and suspension
+    /// pose. The gear views rely on it, since they place the teeth from the phase alone. A drawn
+    /// loop that starts at the front whichever end drives fails with the sprocket at the rear,
+    /// where the ground run's length then moves its pins. FIXTURE: the shipped sheet, as it is and
+    /// with its end wheels exchanged, over empty ground.
+    #[test]
+    fn the_drawn_pins_sit_between_the_teeth_at_either_drive_end() {
+        let params = SuspensionParams::default();
+        let field = BlockField::new(vec![]);
+        for rig in [tiger_rig(), rig_of(rear_drive_spec())] {
+            let rest = rig.rest.get(Side::Right);
+            let hub = rest.sprocket().0;
+            let outward = (hub.x - rest.idler().0.x).signum();
+            let tooth = std::f32::consts::TAU / rig.teeth as f32;
+            let origin = rig.belt_origin_angle(Side::Right);
+            for pose in [Pose::Droop, Pose::Rest, Pose::Compression] {
+                let circles = rig.circles(Side::Right, pose, &params);
+                for links in [0.0_f64, 0.25, 0.5, 13.3, -7.6] {
+                    let phase = links * f64::from(rig.pitch);
+                    let input = wrap_input(&rig, &circles, phase, 0.0, Affine3A::IDENTITY, false);
+                    let [_, drawn] = step(&input, &field, &mut Default::default());
+                    let tip = tooth_tip_angle(phase, rig.pitch, rig.teeth, origin);
+                    let mut seated = 0;
+                    for pin in &drawn.joints {
+                        let arm = *pin - hub;
+                        if arm.x * outward <= 0.0 {
+                            continue;
+                        }
+                        seated += 1;
+                        let off = fold(tip - arm.to_angle(), tooth).abs() / tooth;
+                        assert!(
+                            off > 0.25,
+                            "sprocket at z {}, {pose:?}, {links} links: a pin sits {off} of a \
+                             tooth from a tip",
+                            hub.x
+                        );
+                    }
+                    assert!(seated > 0, "the belt wraps the sprocket's outer half");
+                }
+            }
         }
     }
 
@@ -989,32 +1013,35 @@ mod tests {
         for &phase in &phases {
             println!("  phase {phase:.4} m");
             for (label, dy) in &poses {
-                let rest = rig.rest.get(Side::Right);
-                let last = rest.len() - 1;
-                let circles = posed_circles(rest, dy);
+                let circles = rig.rest.get(Side::Right).lifted(dy);
                 let input = wrap_input(&rig, &circles, phase, dt, Affine3A::IDENTITY, true);
-                let (taut, idler_up, sprocket_up) = taut_walk(&circles);
+                let taut = taut_walk(&circles);
+                let (rear_up, front_up) = circles.return_ends();
 
                 // Wheel/idler cuts use declared tread radii independently of the route radius;
                 // the sprocket target is its pin circle minus the shoe offset.
                 let mut targets: Vec<(String, (Vec2, f32), f32)> = vec![
-                    ("the sprocket".into(), circles[0], circles[0].1 - pti),
+                    (
+                        "the sprocket".into(),
+                        circles.sprocket(),
+                        circles.sprocket().1 - pti,
+                    ),
                     (
                         "the idler".into(),
-                        circles[last],
+                        circles.idler(),
                         tiger_spec().track.idler.radius.right,
                     ),
                 ];
-                for (i, &circle) in circles.iter().enumerate().take(last).skip(1) {
+                for (i, &circle) in circles.road_wheels().iter().enumerate() {
                     targets.push((
-                        format!("wheel {}", i - 1),
+                        format!("wheel {i}"),
                         circle,
-                        rig.wheel_treads.get(Side::Right)[i - 1].radius,
+                        rig.wheel_treads.get(Side::Right)[i].radius,
                     ));
                 }
 
                 // Settle window: the slack spring's own, at the drape this pose implies.
-                let chord = idler_up.distance(sprocket_up);
+                let chord = rear_up.distance(front_up);
                 let excess = slack(rig.belt_len(), polyline_len(&taut), chord);
                 let settle = SlackSpring::settle_frames(chord, excess, dt);
 
@@ -1036,7 +1063,7 @@ mod tests {
                         // `close_loop` appends the drape to the raw taut bottom, so the return run
                         // is exactly the tail past it (the joining vertex is shared, hence the −1).
                         let drape = &reference[taut.len() - 1..];
-                        for &circle in &circles {
+                        for &circle in circles.iter() {
                             let cut = deepest_inside(drape, circle);
                             assert!(
                                 cut <= SAG_CLIP_INSET,
@@ -1124,9 +1151,9 @@ mod tests {
                 }
                 println!(
                     "  (budget mm: road {:.2}, sprocket {:.2}, idler {:.2})",
-                    pin_polygon_budget(&taut, circles[1], settled_spacing).0 * 1000.0,
-                    pin_polygon_budget(&taut, circles[0], settled_spacing).0 * 1000.0,
-                    pin_polygon_budget(&taut, circles[last], settled_spacing).0 * 1000.0,
+                    pin_polygon_budget(&taut, circles.road_wheels()[0], settled_spacing).0 * 1000.0,
+                    pin_polygon_budget(&taut, circles.sprocket(), settled_spacing).0 * 1000.0,
+                    pin_polygon_budget(&taut, circles.idler(), settled_spacing).0 * 1000.0,
                 );
             }
         }
@@ -1245,7 +1272,7 @@ mod tests {
         let params = SuspensionParams::default();
         let dt = 1.0 / 60.0;
         let rest = rig.rest.get(Side::Right);
-        let last = rest.len() - 1;
+        let wheels = rest.road_wheels();
         let wparams = crest_wheel_params(&rig, &params);
 
         println!("\nswept crest — belt vs wheel rim (hull pinned at rest height)");
@@ -1259,27 +1286,26 @@ mod tests {
                         at_z: 0.0,
                     };
                     let mut state = [WrapState::default(), WrapState::default()];
-                    let mut lift = vec![(0.0_f32, 0.0_f32); last - 1];
+                    let mut lift = vec![(0.0_f32, 0.0_f32); wheels.len()];
                     let mut block = f32::NEG_INFINITY;
                     // Enter well clear of the ridge and leave well past it.
                     let frames = ((8.0 / speed) / dt) as usize;
                     for f in 0..frames {
                         let z = -4.0 + speed * f as f32 * dt;
                         let affine = Affine3A::from_translation(Vec3::new(0.0, rig.hull_rest_y, z));
-                        for (i, (dy, dvel)) in lift.iter_mut().enumerate() {
-                            let c = rest[i + 1].0;
+                        for (&(c, _), (dy, dvel)) in wheels.iter().zip(&mut lift) {
                             let pivot = Vec3::new(rig.plane_x, c.y, c.x);
                             let target =
                                 wheel_lift_target(&field, &affine, Vec3::NEG_Y, pivot, &wparams);
                             wheel_lift_step(dy, dvel, target, dt, &wparams);
                         }
-                        let circles = posed_circles(rest, |i| lift[i].0);
+                        let circles = rest.lifted(|i| lift[i].0);
                         let input = wrap_input(&rig, &circles, 0.0, dt, affine, false);
                         let out = &mut step(&input, &field, &mut state)[1];
                         let link_spacing = out.spacing;
                         let joints = std::mem::take(&mut out.joints);
-                        let (taut, _, _) = taut_walk(&circles);
-                        for (i, &circle) in circles.iter().enumerate().take(last).skip(1) {
+                        let taut = taut_walk(&circles);
+                        for (i, &circle) in circles.road_wheels().iter().enumerate() {
                             let Some(y) = belly_y(&joints, circle.0.x) else {
                                 continue;
                             };
@@ -1289,11 +1315,10 @@ mod tests {
                             assert!(
                                 float <= budget,
                                 "peak {peak:.2} m / {angle_deg:.0}° / {speed:.0} m/s, frame {f} at \
-                                 z {z:+.2}: the drawn belt sits {:.1} mm ABOVE wheel {}'s rim, past \
+                                 z {z:+.2}: the drawn belt sits {:.1} mm ABOVE wheel {i}'s rim, past \
                                  the {:.2} mm pin-polygon budget — the conform lifted the belly \
                                  through the running gear.",
                                 float * 1000.0,
-                                i - 1,
                                 budget * 1000.0,
                             );
                         }
@@ -1330,7 +1355,6 @@ mod tests {
         let params = SuspensionParams::default();
         let dt = 1.0 / 60.0;
         let rest = rig.rest.get(Side::Right);
-        let last = rest.len() - 1;
         let wparams = crest_wheel_params(&rig, &params);
 
         println!("\nstatic crest — belt vs wheel rim (wheels snapped, no filter memory)");
@@ -1346,14 +1370,14 @@ mod tests {
             for k in -16..=16 {
                 let z = k as f32 * 0.25;
                 let affine = Affine3A::from_translation(Vec3::new(0.0, rig.hull_rest_y, z));
-                let dys: Vec<f32> = (1..last)
-                    .map(|i| {
-                        let c = rest[i].0;
+                let dys: Vec<f32> = (rest.road_wheels().iter())
+                    .map(|&(c, _)| {
                         let pivot = Vec3::new(rig.plane_x, c.y, c.x);
                         wheel_lift_target(&field, &affine, Vec3::NEG_Y, pivot, &wparams)
                     })
                     .collect();
-                let circles = posed_circles(rest, |i| dys[i]);
+                let circles = rest.lifted(|i| dys[i]);
+                let (front, rear) = (circles.front().0.x, circles.rear().0.x);
                 let input = wrap_input(&rig, &circles, 0.0, dt, affine, false);
                 let mut state = [WrapState::default(), WrapState::default()];
                 let out = &mut step(&input, &field, &mut state)[1];
@@ -1365,14 +1389,13 @@ mod tests {
                     &mut step(&input, &BlockField::new(vec![]), &mut bare_state)[1].joints,
                 );
                 for k in 0..=40 {
-                    let z =
-                        circles[last].0.x + (circles[0].0.x - circles[last].0.x) * k as f32 / 40.0;
+                    let z = rear + (front - rear) * k as f32 / 40.0;
                     if let (Some(a), Some(b)) = (belly_y(&joints, z), belly_y(&bare, z)) {
                         conform = conform.max(a - b);
                     }
                 }
-                let (taut, _, _) = taut_walk(&circles);
-                for (i, &circle) in circles.iter().enumerate().take(last).skip(1) {
+                let taut = taut_walk(&circles);
+                for (i, &circle) in circles.road_wheels().iter().enumerate() {
                     let Some(y) = belly_y(&joints, circle.0.x) else {
                         continue;
                     };
@@ -1382,9 +1405,8 @@ mod tests {
                     assert!(
                         float <= budget,
                         "{angle_deg:.0}° crest at z {z:+.2}: the drawn belt sits {:.1} mm ABOVE \
-                         wheel {}'s rim, past the {:.2} mm pin-polygon budget",
+                         wheel {i}'s rim, past the {:.2} mm pin-polygon budget",
                         float * 1000.0,
-                        i - 1,
                         budget * 1000.0,
                     );
                 }

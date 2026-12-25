@@ -33,6 +33,7 @@ use bevy::world_serialization::WorldAssetRoot;
 
 use crate::Layer;
 use crate::bake::TankBlueprint;
+use crate::track::circles::WrapRole;
 use crate::track::contact::bump_stop::{
     BumpStop, SidePlate, TrackColliders, spawn_track_colliders,
 };
@@ -132,22 +133,13 @@ pub(super) fn slope_pad_pose() -> (Vec3, Quat) {
 // Cosmetic travel spans the physical envelope: `SuspensionParams::bump_stop` to
 // `RigGeom::droop_travel(..).effective`, not an arbitrary clamp.
 
-/// A wheel's role in the running gear. The sprocket (front) and idler (rear) anchor the belt loop
-/// and carry no ground load; the road wheels are the suspension/contact stations.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WheelKind {
-    Sprocket,
-    Road,
-    Idler,
-}
-
-/// A single wheel of the code-generated rig: its side and role (radius follows from the role).
-/// Spawned as a child of the hull, so its `GlobalTransform` follows the hull (and, for road wheels,
-/// its own cosmetic travel).
+/// A single wheel of the code-generated rig: its side and which wheel of that side it is. Spawned
+/// as a child of the hull, so its `GlobalTransform` follows the hull (and, for road wheels, its own
+/// cosmetic travel).
 #[derive(Component)]
 struct RigWheel {
     side: Side,
-    kind: WheelKind,
+    role: WrapRole,
 }
 
 /// The physical tread belongs to the declared station from its construction flush onward.
@@ -951,10 +943,10 @@ fn build_rig(
         ),
     };
 
-    // Use the game's validated transmission seam and DERIVED chord-exact sprocket pitch
-    // radius (from pin pitch and tooth count) (`geom.rest`'s first circle) + half-tread (`geom.plane_x`). The rejected τ-arc
-    // radius `pitch·teeth/τ` is feel-neutral (reductions derive against it, so it cancels),
-    // but does not represent the pin polygon.
+    // Use the game's validated transmission seam, the DERIVED chord-exact sprocket pitch radius
+    // from pin pitch and tooth count (`geom.rest`'s sprocket) and the half-tread (`geom.plane_x`).
+    // The rejected τ-arc radius `pitch·teeth/τ` is feel-neutral (reductions derive against it, so
+    // it cancels), but does not represent the pin polygon.
     let transmission = RigTransmission(admitted_transmission);
     let gear = track_gear(&blueprint, &geom, &suspension, &transmission, &rig);
     commands.insert_resource(gear);
@@ -1050,43 +1042,20 @@ fn build_rig(
             }
 
             for side in Side::ALL {
-                // The stored rest list is `[sprocket, road wheels…, idler]` on the PIN line, which
-                // is exactly what the drive wheels need: the sprocket's chord-exact pitch circle and
-                // the idler's measured rim pushed out to the pins.
-                let rest = geom.rest.get(side);
-                let sprocket = rest[0];
-                let idler = *rest.last().expect("a side has a sprocket and an idler");
-
                 // Mesh-less, collider-less road-wheel carriers: `Suspension` for cosmetics,
                 // `RigWheel` for lookup. The glb renders wheels and the belt carries ground load.
                 // Preserve each node's lateral x: interleaved rows do not all sit on the track plane.
-                let authored_side = match side {
-                    Side::Left => crate::tank::TrackSide::Left,
-                    Side::Right => crate::tank::TrackSide::Right,
-                };
-                for &(index, _) in blueprint
-                    .geometry
-                    .roadwheels
-                    .iter()
-                    .filter(|(_, side)| *side == authored_side)
+                for (station, ((&centre, tread), &row)) in (geom.road_wheels.get(side).iter())
+                    .zip(geom.wheel_treads.get(side))
+                    .zip(geom.wheel_rows.get(side))
+                    .enumerate()
                 {
-                    let node = &blueprint.geometry.nodes[index];
-                    let centre = node.root_position;
                     parent.spawn((
-                        StationAddress(node.name.clone()),
-                        RoadTread(
-                            spec.roadwheels
-                                .iter()
-                                .find(|wheel| wheel.node == node.name)
-                                .expect(
-                                    "the bake's roadwheel table comes from the spec declaration",
-                                )
-                                .tread
-                                .clone(),
-                        ),
+                        StationAddress(spec.roadwheels[row].node.clone()),
+                        RoadTread(tread.clone()),
                         RigWheel {
                             side,
-                            kind: WheelKind::Road,
+                            role: WrapRole::RoadWheel(station),
                         },
                         Transform::from_translation(centre),
                         Suspension {
@@ -1100,15 +1069,15 @@ fn build_rig(
                 // Sprocket/idler data carriers for the hub-gizmo layer — NO colliders. The RED
                 // bump-stop prism (`track::contact::bump_stop`) is the whole rig's penetration backstop,
                 // its end arcs riding the unsprung wheels' outer shoe surface.
-                for (kind, (centre, _radius)) in
-                    [(WheelKind::Sprocket, sprocket), (WheelKind::Idler, idler)]
-                {
-                    parent.spawn((
-                        RigWheel { side, kind },
-                        // Side-plane `(z, y)` back to 3-D on this side's track plane.
-                        Transform::from_xyz(geom.side_plane_x(side), centre.y, centre.x)
-                            .with_rotation(axle),
-                    ));
+                for (role, (centre, _radius)) in geom.rest.get(side).roles() {
+                    if let WrapRole::End(_) = role {
+                        parent.spawn((
+                            RigWheel { side, role },
+                            // Side-plane `(z, y)` back to 3-D on this side's track plane.
+                            Transform::from_xyz(geom.side_plane_x(side), centre.y, centre.x)
+                                .with_rotation(axle),
+                        ));
+                    }
                 }
             }
         })
@@ -1504,11 +1473,9 @@ fn draw_rig_gizmos(
     // Distinguish sprocket/idler hubs from road wheels by colour.
     if viz.hubs {
         for (wheel, gt) in &wheels {
-            let color = match wheel.kind {
-                WheelKind::Road => Color::srgb_from_array(scene().hub_srgb.0),
-                WheelKind::Sprocket | WheelKind::Idler => {
-                    Color::srgb_from_array(scene().drive_hub_srgb.0)
-                }
+            let color = match wheel.role {
+                WrapRole::RoadWheel(_) => Color::srgb_from_array(scene().hub_srgb.0),
+                WrapRole::End(_) => Color::srgb_from_array(scene().drive_hub_srgb.0),
             };
             gizmos.sphere(
                 Isometry3d::from_translation(gt.translation()),

@@ -28,6 +28,7 @@ use crate::render_policy::VisualScope;
 use crate::tank::{Roadwheel, Tank, TrackSide, ViewNode};
 
 use super::belt_draw::BeltAssets;
+use super::circles::WrapCircles;
 use super::contact::forces::PROBE_REACH;
 use super::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
 use super::link_view::{self, BeltFrames, LinkTemplate, Stragglers};
@@ -212,8 +213,6 @@ struct TrackRig {
     /// The drawn pieces near the tank when its wheels and belt last sampled: a later gather that
     /// differs (a piece moved, hid, went or came) re-probes both at the next sample.
     pieces: HullField,
-    /// Per-side wrap circles, rewritten in place each frame ([`drive_track_views`]).
-    circles: [Vec<(Vec2, f32)>; 2],
 }
 
 impl TrackRig {
@@ -333,13 +332,9 @@ struct RigSide {
     /// columns as signed hull-x offsets from this side's plane — the measured shoe faces, per-side
     /// because the shoe is not centred on its pins.
     lateral_stations: [f32; 3],
-    /// This side's hull-fixed sprocket pin-line circle (side-plane `(z, y)` centre + pitch radius),
-    /// from [`RigGeom::rest`]. The sprocket MUST stay first in the circle list — the wrap keys its
-    /// end arcs off that order (first = sprocket, last = idler).
-    sprocket: (Vec2, f32),
-    /// This side's hull-fixed idler pin-line circle, from [`RigGeom::rest`].
-    idler: (Vec2, f32),
-    /// Per road wheel, front→rear.
+    /// This side's [`RigGeom::rest`], which each frame's wheel lift articulates.
+    rest: WrapCircles,
+    /// Per road wheel, front→rear as in `rest`.
     wheels: Vec<RigWheel>,
     /// Sprocket/idler visual mesh nodes. Each now carries its own axle-origin translation in its
     /// authored node transform (bake invariant `rotating_nodes_carry_their_own_axle_origin`), so
@@ -497,19 +492,8 @@ fn bind_track_rigs(
         if side_wheels.iter().any(Vec::is_empty) {
             continue;
         }
-        for side in &mut side_wheels {
-            // Coincident axle Z coordinates keep declaration order, matching RigGeom's stable
-            // sort of the authored station list; ECS descendant order is not station identity.
-            side.sort_by(|a, b| a.0.z.total_cmp(&b.0.z).then(a.3.cmp(&b.3)));
-        }
 
-        // Per-side REST running gear from the measured rig: `[sprocket, road wheels…, idler]`, each
-        // circle carrying its own centre AND pin-line radius. The live wrap articulates the wheel
-        // CENTRES off the presented pose; only the RADII (and the hull-fixed sprocket/idler circles)
-        // come from here.
-        let rest = [Side::Left, Side::Right].map(|s| geom.rest.get(s).clone());
-
-        for circles in &rest {
+        for circles in geom.rest.values() {
             let closed = super::route::build_route(circles, belt_len).total();
             assert!(
                 closed.is_finite() && (closed - belt_len).abs() <= 0.005 * belt_len,
@@ -520,8 +504,8 @@ fn bind_track_rigs(
         assert!(
             side_wheels
                 .iter()
-                .zip(&rest)
-                .all(|(w, r)| w.len() == r.len() - 2),
+                .zip(geom.wheel_rows.values())
+                .all(|(views, rows)| views.len() == rows.len()),
             "{}: each declared roadwheel must have one view node; repair the scene/spec correspondence",
             blueprint.file
         );
@@ -567,19 +551,22 @@ fn bind_track_rigs(
         };
         let belt_l = link_view::spawn_belt(&mut commands, Side::Left, root, frames_l, draw_l);
         let belt_r = link_view::spawn_belt(&mut commands, Side::Right, root, frames_r, draw_r);
-        let [wl, wr] = side_wheels;
-        // Zip each view wheel (sorted front→rear) with its measured pin-line radius from the rest
-        // circles' MIDDLE (`rest[0]` is the sprocket, `rest.last()` the idler). Counts were checked
-        // equal above.
-        let rig_wheels = |list: Vec<(Vec3, GearFrame, Entity, usize)>,
-                          rest: &[(Vec2, f32)],
-                          treads: &[crate::spec::WheelTread]|
-         -> Vec<RigWheel> {
-            list.into_iter()
-                .zip(rest[1..rest.len() - 1].iter())
-                .zip(treads)
-                .map(
-                    |(((pivot, frame, view, _station), &(_, radius)), tread)| RigWheel {
+        // Each station's view, found by the sheet row both were declared in.
+        let rig_wheels = |side: Side| -> Vec<RigWheel> {
+            (geom.rest.get(side).road_wheels().iter())
+                .zip(geom.wheel_treads.get(side))
+                .zip(geom.wheel_rows.get(side))
+                .map(|((&(_, radius), tread), row)| {
+                    let &(pivot, frame, view, _) = side_wheels[side.index()]
+                        .iter()
+                        .find(|(_, _, _, station)| station == row)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "{}: roadwheels[{row}] has no view node; repair the scene/spec correspondence",
+                                blueprint.file
+                            )
+                        });
+                    RigWheel {
                         pivot,
                         frame,
                         radius,
@@ -588,17 +575,16 @@ fn bind_track_rigs(
                         dvel: 0.0,
                         target: Default::default(),
                         view,
-                    },
-                )
+                    }
+                })
                 .collect()
         };
         let sides = [
             RigSide {
                 plane_x: geom.side_plane_x(Side::Left),
                 lateral_stations: geom.grip_stations(Side::Left),
-                sprocket: rest[0][0],
-                idler: *rest[0].last().expect("a side always has an idler"),
-                wheels: rig_wheels(wl, &rest[0], geom.wheel_treads.get(Side::Left)),
+                rest: geom.rest.get(Side::Left).clone(),
+                wheels: rig_wheels(Side::Left),
                 sprocket_view: sl,
                 sprocket_rest: sl_rest,
                 sprocket_origin: geom.belt_origin_angle(Side::Left),
@@ -612,9 +598,8 @@ fn bind_track_rigs(
             RigSide {
                 plane_x: geom.side_plane_x(Side::Right),
                 lateral_stations: geom.grip_stations(Side::Right),
-                sprocket: rest[1][0],
-                idler: *rest[1].last().expect("a side always has an idler"),
-                wheels: rig_wheels(wr, &rest[1], geom.wheel_treads.get(Side::Right)),
+                rest: geom.rest.get(Side::Right).clone(),
+                wheels: rig_wheels(Side::Right),
                 sprocket_view: sr,
                 sprocket_rest: sr_rest,
                 sprocket_origin: geom.belt_origin_angle(Side::Right),
@@ -641,7 +626,6 @@ fn bind_track_rigs(
             fit_affine: None,
             contacts: Default::default(),
             pieces: Default::default(),
-            circles: Default::default(),
         });
     }
 }
@@ -888,18 +872,11 @@ fn drive_track_views(
             }
         }
 
-        // The kinematic wrap: side-plane circles (sprocket FIRST, idler LAST — the wrap keys its end
-        // arcs off that order), articulated wheel centres.
-        for (circles, side) in rig.circles.iter_mut().zip(&rig.sides) {
-            circles.clear();
-            circles.push(side.sprocket);
-            circles.extend(
-                side.wheels
-                    .iter()
-                    .map(|w| (Vec2::new(w.pivot.z, w.pivot.y + w.dy), w.radius)),
-            );
-            circles.push(side.idler);
-        }
+        // The kinematic wrap, around this frame's articulated gear.
+        let circles = rig
+            .sides
+            .each_ref()
+            .map(|side| side.rest.lifted(|station| side.wheels[station].dy));
         let input = wrap::WrapInput {
             dt,
             affine,
@@ -914,7 +891,7 @@ fn drive_track_views(
             // The game draws no reference loop — skip the throwaway `sag_span` + `Vec` per side.
             reference: false,
             sides: [0, 1].map(|si| wrap::WrapSideInput {
-                circles: &rig.circles[si],
+                circles: &circles[si],
                 plane_x: rig.sides[si].plane_x,
                 lateral_stations: rig.sides[si].lateral_stations,
                 phase: phases[si],
@@ -1003,7 +980,7 @@ fn drive_track_views(
                 let mut tr = views
                     .get_mut(side.idler_view)
                     .expect("a bound idler view lives with its rig");
-                let angle = spin_angle(phases[si], side.idler.1);
+                let angle = spin_angle(phases[si], side.rest.idler().1);
                 tr.set_if_neq(side.idler_rest.pose(0.0, angle));
             }
         }
@@ -1148,16 +1125,14 @@ mod tests {
     /// `bind_track_rigs` leaves it: no shadow proxy yet.
     fn fixture_rig(world: &mut World, geom: &RigGeom) -> TrackRig {
         let sides = [Side::Left, Side::Right].map(|side| {
-            let circles = geom.rest.get(side);
+            let rest = geom.rest.get(side);
             let plane_x = geom.side_plane_x(side);
             let spawn_pose = |world: &mut World| world.spawn(Transform::IDENTITY).id();
             RigSide {
                 plane_x,
                 lateral_stations: geom.grip_stations(side),
-                sprocket: circles[0],
-                idler: *circles.last().unwrap(),
-                wheels: circles[1..circles.len() - 1]
-                    .iter()
+                rest: rest.clone(),
+                wheels: (rest.road_wheels().iter())
                     .zip(geom.wheel_treads.get(side))
                     .map(|(&(center, radius), tread)| RigWheel {
                         pivot: Vec3::new(plane_x, center.y, center.x),
@@ -1209,7 +1184,6 @@ mod tests {
             fit_affine: None,
             contacts: Default::default(),
             pieces: Default::default(),
-            circles: Default::default(),
         }
     }
 
@@ -1641,11 +1615,7 @@ mod tests {
                 wheel_lift_target(&field, &affine, Vec3::NEG_Y, Vec3::ZERO, &params)
             });
             wheel_lift_step(&mut dy, &mut dvel, lift, 1.0 / 128.0, &params);
-            let circles = [
-                (Vec2::new(2.0, 0.0), 0.5),
-                (Vec2::new(0.0, dy), 0.48),
-                (Vec2::new(-2.0, 0.0), 0.5),
-            ];
+            let circles = one_wheel_gear().lifted(|_| dy);
             let input = wrap::WrapInput {
                 dt: 1.0 / 128.0,
                 affine,
@@ -1731,14 +1701,10 @@ mod tests {
             }
         }
         let oracle = Counted(Cell::new(0));
-        let mut circles = [
-            (Vec2::new(2.0, 0.0), 0.5),
-            (Vec2::ZERO, 0.48),
-            (Vec2::new(-2.0, 0.0), 0.5),
-        ];
+        let circles = one_wheel_gear();
         let mut states = Default::default();
         let mut contacts = Default::default();
-        fn input(circles: &[(Vec2, f32)], affine: Affine3A) -> wrap::WrapInput<'_> {
+        fn input(circles: &WrapCircles, affine: Affine3A) -> wrap::WrapInput<'_> {
             wrap::WrapInput {
                 dt: 1.0 / 128.0,
                 affine,
@@ -1767,7 +1733,7 @@ mod tests {
         );
         assert!(oracle.0.replace(0) > 0);
         // Articulation can change the route's station count between contact samples.
-        circles[1].0.y = -0.1;
+        let circles = circles.lifted(|_| -0.1);
         let moved = Affine3A::from_translation(Vec3::new(0.0, 0.45, 0.02));
         wrap::step_cached(
             &input(&circles, moved),
@@ -1898,12 +1864,7 @@ mod tests {
         const RISE: f32 = 0.1;
         // ASSUMED decoding tolerance (s): f32 rounding, far below the extra tick of a late cursor.
         const TOLERANCE_S: f32 = 1e-5;
-        // Front to rear is increasing z, so the bottom run's outward normals face the ground.
-        let circles = [
-            (Vec2::new(-2.0, 0.0), 0.5),
-            (Vec2::ZERO, 0.48),
-            (Vec2::new(2.0, 0.0), 0.5),
-        ];
+        let circles = one_wheel_gear();
         let ground = Rising(Cell::new(0.0));
         let mut clock = ContactClock::default();
         let mut wheel = ContactTarget::default();
@@ -1952,6 +1913,16 @@ mod tests {
                 alpha
             })
             .collect()
+    }
+
+    /// FIXTURE: a synthetic gear of one road wheel between larger end wheels, independent of tank
+    /// assets.
+    fn one_wheel_gear() -> WrapCircles {
+        WrapCircles::fixture(
+            (Vec2::new(-2.0, 0.0), 0.5),
+            &[(Vec2::ZERO, 0.48)],
+            (Vec2::new(2.0, 0.0), 0.5),
+        )
     }
 
     /// A flat heightmap at zero with optional raised blocks, synthetic fixture geometry.
