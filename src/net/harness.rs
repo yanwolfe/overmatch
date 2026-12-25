@@ -738,7 +738,7 @@ impl SimulateInput {
     }
 
     /// The warm-up still runs at `now`: the client asks for no slot yet, so the wait for one starts
-    /// here. No clock ends the warm-up's own wait for what it draws, which the log names.
+    /// here. The warm-up ends its own waits, but for a load still in flight, which the log names.
     fn hold_for_warm_up(&mut self, now: Duration) {
         if let ScriptClock::AwaitingSlot { deadline } = &mut self.clock {
             *deadline = now + WATCHDOG_SLACK;

@@ -4,7 +4,7 @@
 //! thread that asked (`create_pipeline_task`, bevy_render 0.20.1), so a pipeline first asked for in
 //! a match is a freeze; elsewhere the thing that asked goes undrawn until the pipeline is built.
 //!
-//! - **The rig.** [`Rig`] stands under the map once what it draws has loaded ([`missing`]). Every
+//! - **The rig.** [`Rig`] stands under the map once what it draws has loaded ([`raise`]). Every
 //!   module that draws in a match observes `Add<Rig>` and puts its own specimens under it ([`group`],
 //!   [`show`]), made by the functions that make the live ones; [`Glbs`] reads what they take from the
 //!   view glbs. They come into view a few a frame ([`reveal`]).
@@ -64,7 +64,9 @@ const SPECIMEN_SCALE: f32 = 1.0e-4;
 /// Resolution: how many specimens come into view in one frame. On macOS the frame that asks for a
 /// pipeline builds it, and the link sends nothing meanwhile: a rig raised in a match asks for one new
 /// pipeline a specimen, 0.1 s each (MEASURED, 11 in 1.08 s on an M4 with a cold cache), so DERIVED
-/// 0.4 s a frame against the link's 3 s. Fewer would lengthen every launch by the frames they add.
+/// 0.4 s a frame. When the setting is the sample count, the first of those frames also builds anew
+/// everything already on screen, which this does not spread: the two together must stay under the
+/// link's 3 s (not measured). Fewer would lengthen every launch by the frames they add.
 const AT_ONCE: usize = 4;
 /// Resolution: how many drawn frames in a row must find nothing moving before a rig falls. DERIVED:
 /// a new material is asked for a pipeline within 3 frames of its spawn (extracted, prepared,
@@ -73,13 +75,14 @@ const SETTLED_FRAMES: u32 = 8;
 /// Resolution: how long a rig may stand with work left and nothing moving before the game stops.
 /// ASSUMED longer than any one pipeline takes on the slowest machine we support: it ends a wait for
 /// something that never comes, and must never end a slow one. What a rig draws has loaded by then.
+/// As long is given, once the loads are in, to what the game itself makes before a rig can stand.
 const STUCK_AFTER: Duration = Duration::from_secs(60);
 /// Resolution: the most one frame adds to that wait, so that a machine waking from sleep has not
 /// used it up.
 const LONGEST_FRAME: Duration = Duration::from_secs(1);
-/// Resolution: how long the wait for a rig lasts before the log says what is missing. ASSUMED longer
-/// than a healthy launch loads. Nothing ends that wait: a slow disk is not a fault, and a load that
-/// fails stops the game itself.
+/// Resolution: how long the loads may take before the log names one. ASSUMED longer than a healthy
+/// launch loads. Nothing ends that wait: a slow disk is not a fault, and a load that fails stops
+/// the game itself.
 const LONG_WAIT: Duration = Duration::from_secs(20);
 
 /// The settings a rig has been drawn at. Absent where [`plugin`] is not mounted: the headless client.
@@ -209,8 +212,10 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 /// Stand a rig for the player's settings, unless one stands for them or has fallen for them, once
-/// nothing its specimens are made of is [`missing`]. One that stands for other settings falls first:
-/// it would be drawn at these and count for its own.
+/// everything its specimens are made of is there: the loads, then the sky's light, which is in the
+/// key of every pipeline the player's view draws with, and the levels of detail, meshes of their
+/// own. One that stands for other settings falls first: it would be drawn at these and count for
+/// its own.
 #[expect(
     clippy::too_many_arguments,
     reason = "everything a rig waits for: the sky, the loads, the view, the sun and what already \
@@ -226,7 +231,8 @@ fn raise(
     lights: Query<(&DirectionalLight, &LightProfile)>,
     standing: Query<(Entity, Option<&Rig>), With<FallsWithRig>>,
     time: Res<Time<Real>>,
-    mut waited: Local<Duration>,
+    mut loading_for: Local<Duration>,
+    mut making_for: Local<Duration>,
     mut commands: Commands,
 ) {
     let Ok(&msaa) = views.single() else {
@@ -244,34 +250,33 @@ fn raise(
     if warm_up.covers(keys) {
         return;
     }
-    if let Some(missing) = missing(sky_settled, &loads, chains.is_some(), &server) {
-        let told = *waited >= LONG_WAIT;
-        *waited += time.delta();
-        if !told && *waited >= LONG_WAIT {
-            warn!("warm-up: {LONG_WAIT:?} on the loading screen, and still waiting for {missing}");
+    let loading =
+        |(path, asset): &&(String, UntypedHandle)| !required_loaded(&server, path, asset.id());
+    if let Some((path, _)) = loads.0.iter().find(loading) {
+        let told = *loading_for >= LONG_WAIT;
+        *loading_for += time.delta();
+        if !told && *loading_for >= LONG_WAIT {
+            warn!("warm-up: {LONG_WAIT:?} on the loading screen, and still loading {path}");
         }
         return;
     }
+    let unmade = if !sky_settled {
+        Some("the sky's light")
+    } else if chains.is_none() {
+        Some("the tank's levels of detail")
+    } else {
+        None
+    };
+    if let Some(unmade) = unmade {
+        *making_for += time.delta().min(LONGEST_FRAME);
+        assert!(
+            *making_for < STUCK_AFTER,
+            "warm-up: everything has loaded, and {STUCK_AFTER:?} on the game still lacks {unmade}, \
+             which it makes itself"
+        );
+        return;
+    }
     commands.spawn(Rig { keys });
-}
-
-/// The first thing a rig still waits for, as the log names it. The sky's light is in the key of
-/// every pipeline the player's view draws with, and the levels of detail are meshes of their own.
-fn missing(
-    sky_settled: bool,
-    loads: &PresentationLoads,
-    chains_joined: bool,
-    server: &AssetServer,
-) -> Option<String> {
-    if !sky_settled {
-        return Some("the sky's light".to_owned());
-    }
-    let loading =
-        |(path, asset): &&(String, UntypedHandle)| !required_loaded(server, path, asset.id());
-    if let Some((path, _)) = loads.0.iter().find(loading) {
-        return Some(path.clone());
-    }
-    (!chains_joined).then(|| "the tank's levels of detail".to_owned())
 }
 
 /// Bring the next [`AT_ONCE`] specimens into view. Bevy asks for no pipeline for a hidden mesh, so
@@ -639,6 +644,8 @@ impl Names<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use bevy::time::TimeUpdateStrategy;
+
     use super::*;
 
     fn seen(rig: Entity, undrawn: usize, waiting: usize, asked: usize) -> Seen {
@@ -803,18 +810,18 @@ mod tests {
     }
 
     /// A rig stands only once everything asked for has loaded. Its specimens rely on it: they read
-    /// the meshes and materials of glbs that must be whole, and the clock that calls a rig stuck
-    /// would run while a slow disk is read.
+    /// the meshes and materials of glbs that must be whole. A slow disk ends nothing, however long.
     #[test]
     fn no_rig_stands_while_something_loads() {
         let mut app = raising();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(LONGEST_FRAME));
         let pending = app.world().resource::<Assets<Image>>().reserve_handle();
         let load = ("fixture.ktx2".to_owned(), pending.untyped());
         app.world_mut()
             .resource_mut::<PresentationLoads>()
             .0
             .push(load);
-        for _ in 0..3 {
+        for _ in 0..2 * STUCK_AFTER.as_secs() {
             assert!(raised(&mut app).is_empty());
         }
         app.world_mut()
@@ -823,6 +830,19 @@ mod tests {
             .clear();
         assert_eq!(raised(&mut app), [Msaa::Off]);
         assert_eq!(raised(&mut app), [Msaa::Off], "one rig, not one a frame");
+    }
+
+    /// With everything loaded, what the game makes itself and never comes stops the game by name.
+    /// The player and an unattended run rely on it: neither would ever leave the loading screen.
+    #[test]
+    #[should_panic(expected = "still lacks the tank's levels of detail")]
+    fn a_rig_that_waits_for_the_games_own_work_does_not_wait_for_ever() {
+        let mut app = raising();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(LONGEST_FRAME));
+        app.world_mut().remove_resource::<GeometryLodChains>();
+        for _ in 0..2 * STUCK_AFTER.as_secs() {
+            assert!(raised(&mut app).is_empty());
+        }
     }
 
     /// A player who steps a setting on and back leaves no rig of the first step: drawn at the
