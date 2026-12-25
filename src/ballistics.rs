@@ -249,9 +249,9 @@ fn elapsed_ticks(now: u32, then: u32) -> Option<u32> {
     (elapsed <= i32::MAX as u32).then_some(elapsed)
 }
 
-/// Resolution: maximum fixed steps a cosmetic catch-up may evaluate, bounding per-shot work.
-/// The arrival-clock consumer also refuses older wire cues rather than inventing a shortened
-/// trajectory. Cursor release and the pre-sync arrival path share this work ceiling.
+/// Resolution: maximum fixed steps a cosmetic catch-up may evaluate, bounding per-shot work. How
+/// old a round may be and still be drawn is a taste of the net client's, held within this at load
+/// (`net::client::policy::LateRound`).
 pub(crate) const MAX_COSMETIC_CATCH_UP_TICKS: u32 = 100;
 
 /// The registry's `Reference` facts (`assets/materials/materials.ron`), parsed once from embedded
@@ -1949,7 +1949,7 @@ fn on_fire_shell(
     if fire.catch_up_ticks > MAX_COSMETIC_CATCH_UP_TICKS {
         warn!(
             catch_up_ticks = fire.catch_up_ticks,
-            "ballistics: rejected FireShell catch-up beyond the cosmetic horizon"
+            "ballistics: rejected FireShell catch-up beyond its work bound"
         );
         if let Some(shot) = fire.shot {
             crate::shot_trace::record(

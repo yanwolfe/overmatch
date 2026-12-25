@@ -26,8 +26,7 @@ use super::protocol::{
 };
 use super::{diagnostics, harness, open_gameplay_gate, physics, rig};
 use crate::ballistics::{
-    FireShell, FireShellOrigin, FlightOutcome, MAX_COSMETIC_CATCH_UP_TICKS, SanctionedInsert,
-    SanctionedShots, ShotSource,
+    FireShell, FireShellOrigin, FlightOutcome, SanctionedInsert, SanctionedShots, ShotSource,
 };
 use crate::command::{DeviceCommand, TankCommand};
 use crate::run_window::RunWindow;
@@ -1392,36 +1391,28 @@ impl PendingRecoilKicks {
     }
 }
 
-/// Bounded [`ShotId`] dedup cache across repeated visual batches and direct reliable facts.
+/// The announced shots a repeat of which would still be drawn: visual batches repeat a fact, and a
+/// direct reliable copy follows it. A shot older than [`fire_catch_up_ticks`] admits is forgotten,
+/// as that gate refuses its repeats.
 #[derive(Resource, Default)]
 pub(super) struct SeenShots {
-    order: std::collections::VecDeque<ShotId>,
     set: bevy::platform::collections::HashSet<ShotId>,
+    /// The view tick the old ones were last forgotten at.
+    swept: Option<Tick>,
 }
 
 impl SeenShots {
-    // Resolution: memory for 30 combatants x 2 weapons x ceil(750/60 rounds/s over the catch-up
-    // window, `MAX_COSMETIC_CATCH_UP_TICKS` of the owner's step) ids, 2,400 at 32 Hz (DERIVED
-    // sizing example, not a vehicle law). The next power of two covers that horizon; overflow
-    // retires the oldest id.
-    const CAP: usize = {
-        let window_ns =
-            crate::sim_tick::SIM_STEP.timestep.as_nanos() * MAX_COSMETIC_CATCH_UP_TICKS as u128;
-        let per_weapon = (750 * window_ns).div_ceil(60 * 1_000_000_000);
-        (30 * 2 * per_weapon as usize).next_power_of_two()
-    };
-    /// Record `shot`; return whether it was not already present.
-    fn mark_new(&mut self, shot: ShotId) -> bool {
-        if !self.set.insert(shot) {
-            return false;
-        }
-        self.order.push_back(shot);
-        if self.order.len() > Self::CAP
-            && let Some(old) = self.order.pop_front()
+    /// Record `shot`; return whether it was not already present. Without a view cursor yet
+    /// (`now`) no shot has an age, and none is forgotten.
+    fn mark_new(&mut self, shot: ShotId, now: Option<Tick>) -> bool {
+        if let Some(now) = now
+            && self.swept != Some(now)
         {
-            self.set.remove(&old);
+            self.swept = Some(now);
+            self.set
+                .retain(|shot| fire_catch_up_ticks(Tick(shot.fire_tick), now).is_some());
         }
-        true
+        self.set.insert(shot)
     }
 }
 
@@ -1521,8 +1512,8 @@ impl FromWorld for PendingFireEvents {
 }
 
 impl PendingFireEvents {
-    // Resolution: 256 exceeds a 30-combatant x 2-weapon volley (60 fires, DERIVED),
-    // below the dedup allocation (`SeenShots::CAP`). Overflow visibly omits the oldest cosmetic.
+    // Resolution: 256 exceeds a 30-combatant x 2-weapon volley (60 fires, DERIVED). Overflow
+    // visibly omits the oldest cosmetic.
     const CAP: usize = 256;
 
     /// Insert one unresolved fire. The return value is an older event evicted for bounded memory.
@@ -1770,7 +1761,7 @@ fn consume_fire_event(
     shot_trace: &mut Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     let shot = event.shot_id();
-    let fresh = seen.mark_new(shot);
+    let fresh = seen.mark_new(shot, cursor.map(|(tick, _)| tick));
     crate::shot_trace::record(shot_trace, "fire_rx", now.map(|t| t.0), shot, || {
         json!({
             "dup": !fresh,
@@ -1786,8 +1777,7 @@ fn consume_fire_event(
         Err(refusal) => return refuse_fire(shot, refusal, now, shot_trace),
     };
     if cursor.is_some_and(|(tick, _)| fire_catch_up_ticks(event.fire_tick, tick).is_none()) {
-        // Older than the cosmetic catch-up bound (a late reliable resend, a stalled client): a
-        // legitimate absence, the shell's flight already over. Nothing presents.
+        // Too old to draw (a late reliable resend, a stalled client): a legitimate absence.
         crate::shot_trace::record(
             shot_trace,
             "drop",
@@ -2029,7 +2019,7 @@ struct ReleasedShot {
 
 /// The game's damage-model presentation: one announced round, muzzle dressing and recoil kick.
 /// Age is measured on the releasing cursor, not the leading local timeline, so a crossing release
-/// starts at the muzzle. `None` names a release beyond [`MAX_COSMETIC_CATCH_UP_TICKS`]; the caller
+/// starts at the muzzle. `None` names a release older than the policy's `late_round_s`; the caller
 /// records its omission.
 fn present_released_shot(
     released_tick: Tick,
@@ -2044,7 +2034,7 @@ fn present_released_shot(
     // Whole ticks feed the fixed-tick catch-up march; the dropped fraction is under one tick of
     // shell flight.
     let catch_up_ticks = age as u32;
-    if catch_up_ticks > MAX_COSMETIC_CATCH_UP_TICKS {
+    if catch_up_ticks > client_policy().late_round_s.0.ticks() {
         return None;
     }
     present_shot_at_age(catch_up_ticks, shot, recoil, commands);
@@ -2220,16 +2210,15 @@ fn age_sanctioned_shots(
 ///
 /// Lightyear's monotonic u32 `Tick` difference saturates to i32, so outside-input extremes stay
 /// bounded; network publication refuses timeline exhaustion rather than privately wrapping.
-/// Ahead-of-cursor fire ticks yield zero; elapsed ticks through
-/// [`MAX_COSMETIC_CATCH_UP_TICKS`] fast-forward (normal case DERIVED approximately 10); older
-/// ticks refuse without a catch-up loop.
+/// Ahead-of-cursor fire ticks yield zero; elapsed ticks through the policy's `late_round_s`
+/// fast-forward (normal case DERIVED approximately 10); older ticks refuse without a catch-up loop.
 fn fire_catch_up_ticks(fire: Tick, now: Tick) -> Option<u32> {
     let elapsed = now - fire;
     if elapsed < 0 {
         return Some(0);
     }
     let elapsed = elapsed as u32;
-    (elapsed <= MAX_COSMETIC_CATCH_UP_TICKS).then_some(elapsed)
+    (elapsed <= client_policy().late_round_s.0.ticks()).then_some(elapsed)
 }
 
 /// The game's damage-model presentation: derive barrel kicks from local `Weapon` specs via
@@ -2728,14 +2717,14 @@ mod tests {
     }
 
     /// Catch-up is 0 for a fire tick at or ahead of now (clock skew or a malicious tick never
-    /// rewinds the shell), the elapsed ticks up to `MAX_COSMETIC_CATCH_UP_TICKS` inclusive, and
+    /// rewinds the shell), the elapsed ticks up to the policy's `late_round_s` inclusive, and
     /// `None` beyond (a stale or corrupt fire is rejected, never a 10^6-step loop). Tick arithmetic
     /// SATURATES rather than wrapping (lightyear 0.31.0's `Tick` is monotonic), so the extreme pairs
     /// land in the bounded arms — never a ~4-billion-tick catch-up loop. Fires if lightyear
     /// re-introduces wrapping ticks.
     #[test]
     fn extreme_tick_pairs_saturate_into_the_bounded_arms() {
-        let bound = MAX_COSMETIC_CATCH_UP_TICKS;
+        let bound = client_policy().late_round_s.0.ticks();
         for (fire, now, expected) in [
             (500, 500, Some(0)),
             (503, 500, Some(0)),
@@ -2785,11 +2774,7 @@ mod tests {
         );
         app.world_mut()
             .resource_mut::<SeenShots>()
-            .mark_new(ShotId {
-                combatant: receipt.combatant,
-                weapon: receipt.weapon,
-                fire_tick: receipt.fire_tick,
-            });
+            .mark_new(shot(receipt.fire_tick), None);
 
         app.world_mut()
             .spawn((RemoteId(PeerId::Netcode(99)), Connected));
@@ -3750,48 +3735,26 @@ mod tests {
         );
     }
 
-    /// The `ShotId` dedup in front of the `FireShell` trigger admits a shot once, holds every
-    /// duplicate the catch-up gate can still accept, and stays bounded at `SeenShots::CAP`.
+    /// The `ShotId` dedup in front of the `FireShell` trigger holds a shot for exactly as long as
+    /// the age gate would draw a repeat of it. Forgotten sooner, a late reliable copy draws a second
+    /// round; never forgotten, the ledger grows for the whole match.
     #[test]
-    fn seen_shots_retains_the_full_accepted_thirty_player_fire_horizon() {
+    fn a_shot_is_remembered_while_a_repeat_would_be_drawn() {
         let mut seen = SeenShots::default();
-        let oldest = shot(0);
-        assert!(seen.mark_new(oldest));
-        assert!(
-            !seen.mark_new(oldest),
-            "an echo is not new — no second shell"
-        );
-        assert!(
-            seen.mark_new(ShotId {
-                weapon: 1,
-                ..oldest
-            }),
-            "same tank+tick, other weapon = distinct shot"
-        );
+        let first = shot(500);
+        assert!(seen.mark_new(first, None));
+        assert!(!seen.mark_new(first, None), "an echo is not new");
+        let other_weapon = ShotId { weapon: 1, ..first };
+        assert!(seen.mark_new(other_weapon, None), "a distinct shot");
 
-        // Fixture traffic envelope: 30 players, two weapons each, at most 750 RPM per weapon.
-        // DERIVED count from the catch-up owner's window and the shipped timestep.
-        let ticks_per_second = 1.0 / crate::sim_tick::SIM_STEP.dt_f64();
-        let per_weapon = (750.0 / 60.0 * f64::from(MAX_COSMETIC_CATCH_UP_TICKS) / ticks_per_second)
-            .ceil() as u32;
-        let accepted_horizon = 30 * 2 * per_weapon;
-        for fire_tick in 1..=accepted_horizon {
-            assert!(seen.mark_new(shot(fire_tick)));
+        let oldest_drawn = Tick(500 + client_policy().late_round_s.0.ticks());
+        for now in [Tick(500), oldest_drawn] {
+            assert!(!seen.mark_new(first, Some(now)), "a repeat at {now:?}");
         }
-
-        assert!(
-            !seen.mark_new(oldest),
-            "a duplicate that can pass catch-up validation must remain deduplicated"
-        );
-
-        for fire_tick in accepted_horizon + 1..SeenShots::CAP as u32 + 10 {
-            assert!(seen.mark_new(shot(fire_tick)), "each fresh tick is new");
-        }
-        assert!(
-            seen.order.len() <= SeenShots::CAP,
-            "the ring never exceeds its cap (got {})",
-            seen.order.len(),
-        );
+        let past = Tick(oldest_drawn.0 + 1);
+        let next = shot(past.0);
+        assert!(seen.mark_new(next, Some(past)));
+        assert_eq!(seen.set.into_iter().collect::<Vec<_>>(), [next]);
     }
 
     /// The backoff never exceeds the cap, no matter how many attempts have piled up — an
