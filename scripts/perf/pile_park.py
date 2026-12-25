@@ -97,7 +97,7 @@ TIMES = ("tick_us", "net_us", "physics_us", "sleep_us", "tick_cpu_us", "belt_rea
          "avian.relax_velocities_us", "avian.integrate_velocities_us",
          "avian.integrate_positions_us", "avian.collider_tree_update_us", "avian.finalize_us")
 # Every quantity a trace tick must carry: the producer serializes each one, zero included.
-# The census's tanks held up by pieces through either belt channel, and that upward momentum
+# The census's tanks held up by pieces through their run faces, and that upward momentum
 # (src/net/contact_census.rs, `PieceLift`).
 PIECE_LIFT = ("contacts.piece_lift.tanks", "contacts.piece_lift.impulse_ns")
 READ = tuple(dict.fromkeys(("elapsed_s", "tanks") + PIECE_LIFT + COUNTS + CENSUS_LEAVES

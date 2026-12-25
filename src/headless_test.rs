@@ -2219,19 +2219,10 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_run_faces() {
                 .all(|contact| contact.collider.is_none_or(|on| !pieces.contains(&on))),
             "the sampled support bore on a loose piece"
         );
-        let run = |collider| world.get::<RunFace>(collider).is_some();
-        (world.resource::<ContactTransfers>().solver_groups())
-            .flatten()
-            .map(|point| {
-                // Its impulse is what `other` takes; the reference takes the opposite.
-                if run(point.other_collider) && pieces.contains(&point.reference) {
-                    point.impulse.y
-                } else if run(point.reference_collider) && pieces.contains(&point.other) {
-                    -point.impulse.y
-                } else {
-                    0.0
-                }
-            })
+        (world.resource::<ContactTransfers>())
+            .on(|collider| world.get::<RunFace>(collider).is_some())
+            .filter(|point| pieces.contains(&point.other))
+            .map(|point| -point.impulse.y)
             .sum::<f32>()
     };
     let mut carried = 0.0;
@@ -3887,16 +3878,17 @@ fn stamp_drive_phase_end(mut clock: ResMut<DrivePhaseClock>) {
 /// the same sim without them. Windows, in order: the controlled tank parked on flat ground; parked
 /// beside a settled, sleeping pile 40 m ahead (200 pieces, then 1000); parked again after each pile
 /// is despawned; then driving at a fixed throttle over a one-layer carpet of pieces, every tick
-/// classed by whether a belt bore on a piece; then parked on that carpet. FIXTURE DATA: each piece
-/// a 0.5 × 0.25 × 0.5 m box at 1800 kg/m³, the rubble yard's brick density. Tick times (µs) are
-/// the whole `App::update`, with the driving phase's share ([`DrivePhaseClock`]); a window's price
-/// is its difference from the parked baseline. It asserts nothing about time; run it under the
-/// `perf` profile with the machine quiet.
+/// classed by whether a run face pressed a piece; then parked on that carpet. FIXTURE DATA: each
+/// piece a 0.5 × 0.25 × 0.5 m box at 1800 kg/m³, the rubble yard's brick density. Tick times (µs)
+/// are the whole `App::update`, with the driving phase's share ([`DrivePhaseClock`]); a window's
+/// price is its difference from the parked baseline. It asserts that the carpet was met and nothing
+/// about time; run it under the `perf` profile with the machine quiet.
 #[test]
 #[ignore = "a pricing bed, run on demand"]
 fn loose_pieces_priced_per_tick() {
+    use crate::contact_transfer::ContactTransfers;
     use crate::state::SimPhase;
-    use crate::track::sim::TrackContacts;
+    use crate::track::contact::run_face::RunFace;
     use avian3d::prelude::{
         AngularInertia, CenterOfMass, Collider, Mass, NoAutoAngularInertia, NoAutoCenterOfMass,
         NoAutoMass, Position, RigidBody, Rotation, Sleeping,
@@ -4041,7 +4033,7 @@ fn loose_pieces_priced_per_tick() {
         asleep(&app, &pieces),
         pieces.len()
     );
-    // Per class (flat before, a belt on a piece, flat after): tick and driving-phase times.
+    // Per class (flat before, a run on a piece, flat after): tick and driving-phase times.
     let mut classes: [(Vec<f64>, Vec<f64>); 3] = Default::default();
     let mut contacts = Vec::new();
     let end = at.z + 10.0 + 15.0 * 0.55 + 12.0;
@@ -4049,14 +4041,10 @@ fn loose_pieces_priced_per_tick() {
         let start = Instant::now();
         drive_tick(&mut app, tank, 0.35, 0.0);
         let micros = start.elapsed().as_secs_f64() * 1e6;
-        let bearing = app
-            .world()
-            .get::<TrackContacts>(tank)
-            .unwrap()
-            .0
-            .iter()
-            .flatten()
-            .filter(|c| c.collider.is_some_and(|e| pieces.contains(&e)) && c.load > 0.0)
+        let world = app.world();
+        let bearing = (world.resource::<ContactTransfers>())
+            .on(|collider| world.get::<RunFace>(collider).is_some())
+            .filter(|point| pieces.contains(&point.other) && point.impulse != Vec3::ZERO)
             .count();
         let class = if bearing > 0 {
             contacts.push(bearing as f64);
@@ -4072,9 +4060,10 @@ fn loose_pieces_priced_per_tick() {
             break;
         }
     }
+    assert!(!contacts.is_empty(), "the tank drove onto the carpet");
     for (label, (ticks, driving)) in [
         "driving on flat ground before the carpet",
-        "driving with a belt on a piece",
+        "driving with a run face on a piece",
         "driving on flat ground after the carpet",
     ]
     .iter()
@@ -4087,7 +4076,7 @@ fn loose_pieces_priced_per_tick() {
         );
     }
     println!(
-        "MEASURED belt contacts on pieces per tick on the carpet: {}",
+        "MEASURED run face points on pieces per tick on the carpet: {}",
         tick_price(&contacts)
     );
 
