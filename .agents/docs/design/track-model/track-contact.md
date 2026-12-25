@@ -216,10 +216,9 @@ Settle sets the patches on loose pieces aside and hands them to the run
   standing on a foot at each row presses them under the load where the law places it. A foot is a
   link long, the finest the law places a load, and one that would lift has no weight.
 - *What a row does not take, the others have.* In the solve each row takes what its overlap asks
-  for up to its weight's part of the load, and the part of a row clear of the belt or on a yielding
-  chunk passes to the rest (`avian_ext::reaction_bound`). An overlapped row asks for more than its
-  part at rest too, so the load presses where the law places it however the hull came to stand
-  there.
+  for up to its weight's part of the load, and the part of a row clear of the belt passes to the
+  rest (`avian_ext::reaction_bound`). An overlapped row asks for more than its part at rest too, so
+  the load presses where the law places it however the hull came to stand there.
 
 A row carries for the law only on the belt's outer face, at a link with a spring band, leaning along
 it. The shoe's edges and the hull-fixed wraps are rigid steel and hold without a bound. A piece the
@@ -232,11 +231,15 @@ Known differences between the channels, none tuned:
 - **Friction on a loose piece** is Avian's Coulomb at the pair's μ, not a belt element's strain,
   and no rolling resistance acts on it.
 - **The load is a ceiling on a loose piece.** The support presses standing matter with the law's
-  load; the run's rows return what the contact needs up to it, so a yielding chunk
-  (`debris::press`), or a piece clear of the belt at every row, returns less.
-- **Where the load presses.** The rows' centre is the law's while no foot of the plate would lift,
-  drawn toward the rows' middle by the feet's own length: a hundredth of the way under a 1 m piece
-  (DERIVED). A load past the last row presses at that row.
+  load; the run's rows return what the contact asks for up to it. A piece clear of the belt at every
+  row returns less, and so does a chunk that yields (`debris::press`), whose bound holds all its
+  rows at once: what the law loads it with past its strength is returned by nothing.
+- **Where the load presses.** The rows' centre is the law's while no foot of the plate would lift
+  and no row is clear, drawn toward the rows' middle by the feet's own length: a hundredth of the
+  way under a 1 m piece (DERIVED). The plate is solved once, over every row. Where a foot would lift
+  or a row is clear, the others keep their weights and share its part by them, so the total holds and
+  the centre moves by up to a fifth of the rows' span for a lifted foot, a quarter for a clear row
+  (DERIVED, 3 to 12 rows in line and four corners).
 - **The substep a piece lands in** deals the load by weight alone, for no row has asked yet, so the
   part of a row clear of the belt is lost: under a sixth of one step's load.
 - **A slanted face.** A row counts by its normal's share along its link's outward normal, so a face
@@ -376,7 +379,10 @@ lateral pressure through a cubic profile.
   3 m slab, the hull stood at +3.5° and −2.6° after 20 s and was still leaving level; it comes within
   0.3° of level from both now, and within 0.1° on the same slab fixed (MEASURED locally, one run
   each, the tank kept awake). Weights by inverse distance move the rows' centre 0.2 to 0.9 of the way
-  the law's moves (DERIVED).
+  the law's moves (DERIVED). Solving the plate again over the feet that bear, none past what its row
+  asks for, would hold the centre too; it has to carry each row's place and the load's moment into
+  every substep and still say what a load outside the bearing feet does, which costs more than the
+  centre's error (*Known differences*).
 - **Belt segments, with side plates meeting pieces.** 0.3 m sprung slabs over the wheels' travel,
   their outer faces on the droop envelope, the sampled support shadowing the ground beside a piece
   across the whole shoe. On the house heap they shook pieces back and forth under the belt and

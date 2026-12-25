@@ -7,11 +7,11 @@
 //! its alternatives are the design's
 //! (`.agents/docs/design/track-model/track-contact.md`):
 //! - **A loose body** ([`loose`]) meets the run, and the sampled support sets its patches aside
-//!   (`forces::SideReading::set_aside`). INVARIANT: the rows that carry a body ([`Row`]) are one
-//!   group, bounded along their links at the support law's whole load on the body over the step, as
-//!   Settle reads it ([`super::LooseLoads`]); what one of them does not take, clear of the belt or
-//!   on a chunk that yields (`crate::debris::press`), is the others' ([`answer`]). Each side of
-//!   each tank holds its own load on the body.
+//!   (`forces::SideReading::set_aside`). INVARIANT: the rows that carry a body ([`Row`]) hold one
+//!   load between them along their links, the support law's whole load on the body over the step,
+//!   as Settle reads it ([`super::LooseLoads`]); the part of one clear of the belt is the others'
+//!   ([`answer`]). A chunk that yields bounds all its rows at once and returns no more than it
+//!   holds (`crate::debris::press`). Each side of each tank holds its own load on the body.
 //!
 //!   A row starts from the belt's face under its station, the link's lift
 //!   (`forces::LinkRise::lift`). A bounded row still answers; a row gives a body its overlap speed
@@ -323,9 +323,11 @@ fn answer(patches: &[LoosePatch], rows: &[Row]) -> Vec<Answer> {
 
 /// What a rigid plate on a foot at each of `rows` presses them with (N) under the load of
 /// `patches`, in plan: the lever rule, for any number of rows. The feet share the load evenly and
-/// its moment about their middle by their arms, so their pressures' centre is the load's; one that
-/// would lift bears nothing. A foot is as long as its link, the finest the support law places a
-/// load, so rows in line, or in one place, still share what no arm between them can hold.
+/// its moment about their middle by their arms, so their pressures' centre is the load's while no
+/// foot would lift. One that would bears nothing and the plate is not solved again without it, as
+/// it is not for a row the solve finds clear: the design's known differences give the error. A foot
+/// is as long as its link, the finest the support law places a load, so rows in line, or in one
+/// place, still share what no arm between them can hold.
 fn plate(patches: &[&LoosePatch], rows: &[&Row]) -> Vec<f32> {
     let feet = rows.len() as f32;
     let middle = rows.iter().map(|row| row.place).sum::<Vec2>() / feet;
