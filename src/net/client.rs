@@ -924,9 +924,7 @@ fn latch_tank_seen(
     }
 }
 
-/// The screen this client is on (`flow::flow_of`): the loading screen until the warm-up is over;
-/// then, from its link, no link is the Join menu, a link whose match has not yet shown this client's
-/// tank is the loading screen, and one that has is the match.
+/// Writes the screen this client is on (`flow::flow_of`) from its warm-up, its link and its match.
 fn derive_flow(
     warm_up: Option<Res<WarmUp>>,
     links: Query<(), With<NetcodeClient>>,
@@ -1515,10 +1513,6 @@ impl FromWorld for PendingFireEvents {
 }
 
 impl PendingFireEvents {
-    // Resolution: 256 exceeds a 30-combatant x 2-weapon volley (60 fires, DERIVED). Overflow
-    // visibly omits the oldest cosmetic.
-    const CAP: usize = 256;
-
     /// Insert one unresolved fire. The return value is an older event evicted for bounded memory.
     fn insert(&mut self, fire: ReceivedFire, received_tick: Tick) -> Option<PendingFire> {
         let shot = fire.shot_id();
@@ -1533,7 +1527,7 @@ impl PendingFireEvents {
                 received_tick,
             },
         );
-        (self.order.len() > Self::CAP)
+        (self.order.len() > super::cursor_queue::CAP)
             .then(|| self.order.pop_front())
             .flatten()
             .and_then(|old| self.by_shot.remove(&old))
@@ -2026,20 +2020,12 @@ struct ReleasedShot {
 /// records its omission.
 fn present_released_shot(
     released_tick: Tick,
-    (cursor_tick, overstep): (Tick, f64),
+    cursor_tick: Tick,
     shot: ReleasedShot,
     recoil: &mut PendingRecoilKicks,
     commands: &mut Commands,
 ) -> Option<u32> {
-    // A release happens at or after the crossing, so the age is non-negative by construction; the
-    // clamp mirrors `fire_catch_up_ticks`' don't-rewind rule for a malformed tick.
-    let age = (f64::from(cursor_tick - released_tick) + overstep).max(0.0);
-    // Whole ticks feed the fixed-tick catch-up march; the dropped fraction is under one tick of
-    // shell flight.
-    let catch_up_ticks = age as u32;
-    if catch_up_ticks > client_policy().late_round_s.0.ticks() {
-        return None;
-    }
+    let catch_up_ticks = fire_catch_up_ticks(released_tick, cursor_tick)?;
     present_shot_at_age(catch_up_ticks, shot, recoil, commands);
     Some(catch_up_ticks)
 }
@@ -2099,7 +2085,7 @@ fn spawn_reconstructed_fire(
     };
     let cursor = cursor.expect("held fire releases only after the view clock has a cursor");
     let Some(catch_up_ticks) =
-        present_released_shot(event.fire_tick, cursor, facts, pending_recoil, commands)
+        present_released_shot(event.fire_tick, cursor.0, facts, pending_recoil, commands)
     else {
         crate::shot_trace::record(
             shot_trace,
@@ -3842,21 +3828,14 @@ mod tests {
             .world_mut()
             .run_system_once(
                 move |mut recoil: ResMut<PendingRecoilKicks>, mut commands: Commands| {
-                    present_released_shot(
-                        Tick(100),
-                        (Tick(100), 0.25),
-                        facts,
-                        &mut recoil,
-                        &mut commands,
-                    )
+                    present_released_shot(Tick(100), Tick(100), facts, &mut recoil, &mut commands)
                 },
             )
             .expect("the seam runs");
         assert_eq!(
             catch_up,
             Some(0),
-            "released a quarter-overstep before the cursor: age < 1 tick, never the local \
-             timeline's 16",
+            "released at the cursor's own tick, never aged by the local timeline's 16",
         );
         assert_eq!(
             *points.lock().unwrap(),
