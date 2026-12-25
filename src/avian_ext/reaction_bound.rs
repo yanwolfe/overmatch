@@ -717,7 +717,7 @@ fn account(
 /// What a point asks of its group's bound over a substep, against it (its impulse times its lean),
 /// and its weight there ([`Member`]).
 #[derive(Debug, Clone, Copy)]
-struct Claim {
+pub(crate) struct Claim {
     need: f32,
     weight: f32,
 }
