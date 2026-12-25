@@ -993,15 +993,16 @@ mod tests {
     /// The return run lies on a road wheel that stands above the end wheels' tangent, whether the
     /// gear is built that way, its large wheels carrying the run without return rollers, or a bump
     /// lifts the wheel there. The contact loop, the hard stop and the drawn belt all take the run
-    /// from [`sag_span`]; one that passes through the wheel puts all three inside it. A chord
-    /// between two points on a wheel cuts it by [`chord_inset`], so that is what the simulated
-    /// run's uniform samples may cost, taken over the whole span. FIXTURE: five wheels whose tops
-    /// stand 0.04 m above the end wheels', at rest, all raised, and one raised, from taut to slack.
+    /// from [`sag_span`]; one that passes through the wheel puts all three inside it. The simulated
+    /// run's chords may graze a wheel by a tenth of what a run that misses it would cut: the height
+    /// it stands proud of the ends. FIXTURE: five wheels whose tops stand `PROUD` above the end
+    /// wheels', at rest, all raised, and one raised, from taut to slack.
     #[test]
     fn the_return_run_goes_over_a_wheel_taller_than_its_ends() {
+        const PROUD: f32 = 0.04;
         let rest = WrapCircles::fixture(
             (Vec2::new(-2.6, 0.7), 0.26),
-            &[-1.8, -0.9, 0.0, 0.9, 1.8].map(|z| (Vec2::new(z, 0.5), 0.5)),
+            &[-1.8, -0.9, 0.0, 0.9, 1.8].map(|z| (Vec2::new(z, 0.46 + PROUD), 0.5)),
             (Vec2::new(2.6, 0.7), 0.26),
         );
         let poses: [(&str, fn(usize) -> f32); 3] = [
@@ -1011,8 +1012,6 @@ mod tests {
         ];
         for (pose, lift) in poses {
             let circles = rest.lifted(lift);
-            let (from, to) = circles.return_ends();
-            let step = from.distance(to) / SAG_SEGMENTS as f32;
             for excess in [0.0, 0.02, 0.2] {
                 let run = |clip| {
                     let mut pts = Vec::new();
@@ -1022,7 +1021,7 @@ mod tests {
                 let (simulated, drawn) = (run(SagClip::RoadWheels), run(SagClip::EveryCircle));
                 for &(centre, radius) in circles.road_wheels() {
                     for (belt, pts, budget) in [
-                        ("simulated", &simulated, chord_inset(radius, step)),
+                        ("simulated", &simulated, 0.1 * PROUD),
                         ("drawn", &drawn, SAG_CLIP_INSET),
                     ] {
                         let cut = deepest(pts, (centre, radius));

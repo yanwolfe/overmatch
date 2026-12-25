@@ -1376,7 +1376,8 @@ fn apply_rig_counts(
     );
 }
 
-/// The belt loop and its [`LinkWindow`](crate::track::rig_geom::LinkWindow), for the tuning log.
+/// The belt loop and its [`LinkWindow`](crate::track::rig_geom::LinkWindow), for the rig and
+/// tuning logs.
 fn loop_readout(geom: &RigGeom, params: &SuspensionParams) -> String {
     let window = geom.link_window(params);
     format!(
