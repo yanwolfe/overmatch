@@ -620,17 +620,18 @@ mod tests {
     }
 
     /// A plate floats over the top of its own tank's kind, so a low tank's name sits as close to it
-    /// as a tall one's. A lift shared by every kind fails here.
+    /// as a tall one's: with their tops level, the plates of all kinds are. A lift shared by every
+    /// kind fails here.
     #[test]
     fn a_plate_stands_as_far_over_each_kinds_top() {
-        let tops: Vec<(f32, f32)> = crate::kind::shipped_kinds()
+        let plates: Vec<f32> = crate::kind::shipped_kinds()
             .map(|kind| {
                 let mut world = World::new();
                 spawn_view(&mut world);
                 world.spawn((
                     Tank,
                     kind.share(),
-                    GlobalTransform::from_xyz(0.0, 0.0, -30.0),
+                    GlobalTransform::from_xyz(0.0, 3.0 - kind.body().height(), -30.0),
                 ));
                 let plate = spawn_plate(&mut world);
                 world
@@ -639,16 +640,13 @@ mod tests {
                 let Val::Px(top) = world.get::<Node>(plate).unwrap().top else {
                     panic!("a plate is placed in pixels");
                 };
-                (kind.body().height(), top)
+                top
             })
             .collect();
-        for pair in tops.windows(2) {
-            let ((a, a_top), (b, b_top)) = (pair[0], pair[1]);
-            assert_eq!(
-                a.total_cmp(&b),
-                b_top.total_cmp(&a_top),
-                "the taller kind's plate is the higher on screen: {tops:?}"
-            );
-        }
+        // Pixels, for the rounding of a height taken off and put back.
+        assert!(
+            plates.iter().all(|top| (top - plates[0]).abs() < 0.01),
+            "the plates stand on one row: {plates:?}"
+        );
     }
 }

@@ -558,16 +558,10 @@ fn recorded(
     log: &ShotLog,
 ) -> Option<RecordedShot> {
     world.get_entity(struck.tank).ok()?;
-    let frames = struck
-        .frames
-        .iter()
-        .map(|&(mark, frame)| {
-            let frame = frame.expect(
-                "the game's damage model poses every mark on a live tank in the tick that logs it",
-            );
-            (mark, frame)
-        })
-        .collect::<Vec<_>>();
+    let frames: Vec<_> = (struck.frames.iter())
+        .map(|&(mark, frame)| Some((mark, frame?)))
+        .collect::<Option<_>>()
+        .expect("the game's damage model poses every mark on a live tank in the tick that logs it");
     let hull = frames.first().map(|(_, frame)| frame.pose());
     let servo_deg = struck
         .servo_deg

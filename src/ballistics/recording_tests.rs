@@ -797,7 +797,7 @@ fn an_armed_round_keeps_its_record_open_until_it_bursts() {
 /// A round that bursts in the open inside a tank and whose nose piece meets the far plate in the
 /// same march step leaves its record, with the burst and both plates: the crossings' marks carry
 /// their hull frame, the burst's between them waits for the tick's end. A mutant that poses only
-/// the step's last mark leaves the burst's open, and the round has no pen cam.
+/// the step's last mark leaves the burst's open, and `recorded` panics on it.
 /// FIXTURE DATA: the fixture 88 arms in the front plate and bursts 2 ms on, DERIVED about 1.6 m at
 /// 800 m/s, half way to the back plate; it starts one and a half ticks' flight out, so one step
 /// holds all three.

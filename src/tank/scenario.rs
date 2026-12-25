@@ -296,10 +296,13 @@ fn aim_camera_at_target(
         .rotation;
 }
 
-/// Where the target-ahead scenes aim at a level tank of `kind` standing at `target`: half its own
-/// height up, on the hull side above the running gear rather than into the wheels.
+/// How far up a target the target-ahead scenes aim, as a share of its kind's height. FIXTURE DATA:
+/// on the hull's side, above the wheels.
+const TARGET_AIM_SHARE: f32 = 0.5;
+
+/// Where the target-ahead scenes aim at a level tank of `kind` standing at `target`.
 pub(crate) fn target_aim(target: &GlobalTransform, kind: &Kind) -> Vec3 {
-    target.translation() + Vec3::Y * kind.body().height() * 0.5
+    target.translation() + Vec3::Y * kind.body().height() * TARGET_AIM_SHARE
 }
 
 /// Dev-only, offline: [`TargetScenario::Fires`] turns the player's tank broadside to the parked
