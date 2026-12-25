@@ -449,6 +449,7 @@ impl TransmissionParams {
                         tie_row(f64::from(*ratio)),
                         belt_row(MEAN),
                     ],
+                    // The shaft's own row (`prepare_rows`) meets belts alone, at fixed coefficients.
                     DrivePath::Sided { .. } => SIDES.map(|side| clutch_row(k, side)).to_vec(),
                 };
                 rows.extend(SIDES.map(belt_row));
@@ -1419,7 +1420,8 @@ pub(crate) struct MechanicalRows {
     pub(crate) rows: Vec<super::block::Row>,
     pub(crate) limits: Vec<super::block::ImpulseLimit>,
     main: super::block::Bounds,
-    /// The clutch rows, each with whether its side's order leaves the clutch closed.
+    /// The clutch rows, each with whether its side's order leaves the clutch closed; none with the
+    /// crank off the shaft.
     clutches: Vec<(usize, bool)>,
     tie: Option<usize>,
     stops: std::ops::Range<usize>,
@@ -1495,26 +1497,38 @@ fn prepare_rows(
             guard,
             vec![(MEAN, shares[0].max(shares[1]))],
         ),
-        DrivePath::Sided { capacity_n, clutch } => (
-            [0, 1]
-                .map(|side| {
-                    let passes = f64::from(clutch[side] * capacity_n * condition) * dt / k;
-                    row(clutch_row(dir * k, SIDES[side]), Bounds::symmetric(passes))
-                })
-                .to_vec(),
-            [0, 1].map(|side| (side, clutch[side] == 1.0)).to_vec(),
-            None,
-            // The main clutch is in series above both side clutches, so it bounds their sum.
-            Bounds {
-                lower: guard.lower.max(main.lower),
-                upper: guard.upper.min(main.upper),
-            },
-            [0, 1]
-                .into_iter()
-                .filter(|&side| clutch[side] > 0.0)
-                .map(|side| (SIDES[side], shares[side]))
-                .collect(),
-        ),
+        DrivePath::Sided { capacity_n, clutch } => {
+            let passes = clutch.map(|share| f64::from(share * capacity_n * condition) * dt);
+            let (rows, clutches) = if main.lower == main.upper {
+                // A main clutch passing nothing takes the crank off the shaft, which still carries
+                // from belt to belt what the weaker side clutch passes. Rows on the crank would
+                // state the same and leave the belts its roundoff.
+                let shaft = Bounds::symmetric(2.0 * passes[0].min(passes[1]));
+                (vec![row(tie_row(0.0), shaft)], Vec::new())
+            } else {
+                let sides = [0, 1].map(|side| {
+                    let through = Bounds::symmetric(passes[side] / k);
+                    row(clutch_row(dir * k, SIDES[side]), through)
+                });
+                let closed = [0, 1].map(|side| (side, clutch[side] == 1.0));
+                (sides.to_vec(), closed.to_vec())
+            };
+            (
+                rows,
+                clutches,
+                None,
+                // The main clutch is in series above both side clutches, so it bounds their sum.
+                Bounds {
+                    lower: guard.lower.max(main.lower),
+                    upper: guard.upper.min(main.upper),
+                },
+                [0, 1]
+                    .into_iter()
+                    .filter(|&side| clutch[side] > 0.0)
+                    .map(|side| (SIDES[side], shares[side]))
+                    .collect(),
+            )
+        }
     };
     let capacity = f64::from(tp.brake_capacity_n) * dt;
     let first_stop = rows.len();

@@ -909,7 +909,11 @@ checker certifies the variational inequality at every vertex of the feasible imp
 The certificate covers changes of row and aggregate units. Fixed-width impulses are fixed
 coordinates, not speed equalities; an open connection delivers exactly zero impulse. Physical
 lock and static breakaway read physical row slip, since an active aggregate's shadow price can
-leave an interior impulse sliding.
+leave an interior impulse sliding. Interior rows under one price still hold together what they state
+together: eliminating the active prices leaves the equations the speeds satisfy exactly, so two
+clutches on one crank tie their belts, and a stop on either holds both at exact rest. An aggregate is
+accepted to the scale of its rows' bounds, as each impulse is: the scale of the impulses themselves
+is no allowance where they cancel.
 The ceiling brake follows each connected clutch output's weighted speed at the selected gear's
 crank limit: a mean clutch protects the mean, while a side clutch protects that side, unless its
 lever has freed it. Each stop's available device is used once; an inner side brake cannot also supply
@@ -967,7 +971,9 @@ would pass for the engaged gear pulling less. A lever that only slips its clutch
 Driver shifts through that turn.
 
 Straight, two closed side clutches still tie the belts through the shaft between them, main clutch
-open or not: each passes up to its rating from the faster belt to the slower.
+open or not: each passes up to its rating from the faster belt to the slower. An open main clutch
+takes the crank off that shaft, so the tie is then one row between the belts, at the weaker clutch's
+rating.
 
 Rejected: opening the clutch and braking whole at one threshold, because a lever is then a switch; a key
 bound to its own side's lever, because reversing would then yaw this tank against the geared one; and a
