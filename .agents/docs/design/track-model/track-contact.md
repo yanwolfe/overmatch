@@ -218,7 +218,10 @@ Settle sets the patches on loose pieces aside and hands them to the run
 - *What a row does not take, the others have.* In the solve each row takes what its overlap asks
   for up to its weight's part of the load, and the part of a row clear of the belt passes to the
   rest (`avian_ext::reaction_bound`). An overlapped row asks for more than its part at rest too, so
-  the load presses where the law places it however the hull came to stand there.
+  the load presses where the law places it however the hull came to stand there. That holds while
+  the effective mass at the row, times the square of the contact's angular frequency, is over the
+  row's spring, `k'` × link; under it a row asks for less, and the piece returns less than the law's
+  load (DERIVED; pieces of 20 kg returned 0.89 of it in a 2D model).
 
 A row carries for the law only on the belt's outer face, at a link with a spring band, leaning along
 it. The shoe's edges and the hull-fixed wraps are rigid steel and hold without a bound. A piece the
