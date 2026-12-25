@@ -35,6 +35,36 @@ run's face stands aside from it; a side slice stands aside from a free piece, wh
 meets. A face stands aside only where another answers the same contact.
 This supersedes the 2026-11-14 amendment's clause that no side plate meets loose pieces.
 
+Amended 2026-12-25 by the owner (#463; the measurements are
+`.agents/scratch/pin-need-verdict-2026-12-25.md`): pinning is removed, and no test judges a piece
+held or free. Every loose piece, a dynamic body on the run's layer, meets the run's face, and its
+rows return through the solver at most the support law's load on it, all of it: each link's load on
+a body goes to that body's own rows on that side, split between the stations either side of it by
+the lever rule, past the last row to the end station. Each side of each tank holds its own load on
+the body. The sampled support and the side slices meet fixed matter, a frozen piece among it, and
+standing construction; the stop, the belt's hard limit, meets every solid.
+
+This supersedes the amendments of 2026-12-11 and 2026-12-12. Of what they superseded, three hold
+again: that the boundary is the layer a collider was built on, a frozen piece now being fixed matter
+on it; that pieces leave the spring channel; and the rejection, in *Why*, of a custom piece reaction
+law. The rest stays superseded with the soft run, whose compliant contact and fork patch stay
+deleted: the run is the droop belt's outer face in Avian's own contact, and a piece is loaded by the
+support's own coverage of it.
+
+Why it went (MEASURED on hosted runners, pinned against this):
+- The verdict alternated under a moving track, 7.6 to 17.3 changes a second in the shuttle drive,
+  and a held piece resisted the turn: 0.929 rad on a layer of boxes against 0.834, with 0.823 on
+  clear ground.
+- A tank waking on rubble was bumped up to 0.211 m, against 0.022.
+- The contact pass costs 31 % less in the hall, 41 % less in the shuttle and 57 % less in a pivot on
+  a heap.
+- What it was kept for, a hull carried on rubble at its sprung height, the whole load gives: parked
+  on that layer the hull stands at 0.479 m against 0.485, and at 0.336 where a row returned only its
+  own station's load.
+
+Open faults, both waiting for timber that breaks under a press (#436): a plank lying on bricks can
+jump under a creeping tank, and a plank under a parked track buzzes and keeps the tank awake.
+
 ## Decision
 
 - **Ground and fixed structure take the sampled support**: spring, damper and per-element grip at
