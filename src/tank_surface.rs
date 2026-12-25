@@ -68,7 +68,9 @@ use bevy::render::render_resource::{
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 use bevy::render::{Render, RenderApp};
 use bevy::shader::ShaderRef;
-use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
+use bevy::world_serialization::{
+    WorldAsset, WorldAssetRoot, WorldInstanceReady, WorldInstanceSpawner,
+};
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
 
@@ -818,8 +820,9 @@ pub(crate) struct Dress<'w, 's> {
 }
 
 impl Dress<'_, '_> {
-    /// Dress the tank view rooted at `root` (module doc). Not a tank, or no scene: nothing.
-    pub(crate) fn vehicle(&mut self, root: Entity) {
+    /// Dress the tank view rooted at `root` (module doc), `landed` the entities of its scene: the
+    /// game hangs primitives of its own under a root too. Not a tank, or no scene: nothing.
+    pub(crate) fn vehicle(&mut self, root: Entity, landed: &[Entity]) {
         let Ok(scene) = self.tree.roots.get(root) else {
             return;
         };
@@ -828,7 +831,7 @@ impl Dress<'_, '_> {
         let articulated = |name: &str| articulated.contains(name);
 
         let template: HashSet<Entity> = crate::track::link_view::find_template(
-            self.tree.children.iter_descendants(root),
+            landed.iter().copied(),
             &self.tree.parents,
             &self.tree.names,
         )
@@ -837,7 +840,7 @@ impl Dress<'_, '_> {
         .collect();
         let mut worn: Vec<(Entity, Handle<StandardMaterial>, &str)> = Vec::new();
         let mut own: Vec<(Entity, Handle<StandardMaterial>)> = Vec::new();
-        for entity in self.tree.children.iter_descendants(root) {
+        for &entity in landed {
             if template.contains(&entity) {
                 continue;
             }
@@ -1084,8 +1087,13 @@ impl Dress<'_, '_> {
 }
 
 /// Dress a tank's view as it lands.
-fn dress_on_ready(ready: On<WorldInstanceReady>, mut dress: Dress) {
-    dress.vehicle(ready.entity);
+fn dress_on_ready(
+    ready: On<WorldInstanceReady>,
+    scenes: Res<WorldInstanceSpawner>,
+    mut dress: Dress,
+) {
+    let landed: Vec<Entity> = scenes.iter_instance_entities(ready.instance_id).collect();
+    dress.vehicle(ready.entity, &landed);
 }
 
 /// A tank's specimens for the warm-up: each of its meshes, at every level of detail, in the material
@@ -1551,9 +1559,11 @@ mod tests {
             let mut standard = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
             [glb.clone(), default(), default(), default()].map(|material| standard.add(material))
         };
-        let View { root, worn, .. } = spawn_view(&mut app, &scene, &materials);
+        let View {
+            root, worn, landed, ..
+        } = spawn_view(&mut app, &scene, &materials);
         app.world_mut()
-            .run_system_once(move |mut dress: Dress| dress.vehicle(root))
+            .run_system_once(move |mut dress: Dress| dress.vehicle(root, &landed))
             .expect("the dress runs");
         let handle = app
             .world()
@@ -1738,11 +1748,15 @@ mod tests {
         /// The shoe template's primitive, under the template node beside its start pin; its
         /// material names a visual, as the shoe's might.
         shoe: Entity,
+        /// Every entity of the scene.
+        landed: Vec<Entity>,
+        /// Hung under the root by the game, no part of the scene; its material names a visual.
+        hung: Entity,
     }
 
     /// A root with two nodes, the outer moved, the inner holding the worn, decor and unnamed
-    /// primitives; and the shoe template beside them. `materials` are the worn, decor, unnamed and
-    /// shoe primitives' glb materials, in that order.
+    /// primitives; the shoe template beside them; and a primitive that is not the scene's.
+    /// `materials` are the worn, decor, unnamed and shoe primitives' glb materials, in that order.
     fn spawn_view(
         app: &mut App,
         scene: &Handle<WorldAsset>,
@@ -1795,17 +1809,26 @@ mod tests {
                 ChildOf(root),
             ))
             .id();
-        world.spawn((
-            Name::new(crate::track::link_view::PIN_START_NODE),
-            Transform::IDENTITY,
-            ChildOf(template),
-        ));
+        let pin = world
+            .spawn((
+                Name::new(crate::track::link_view::PIN_START_NODE),
+                Transform::IDENTITY,
+                ChildOf(template),
+            ))
+            .id();
+        let hung = primitive(world, root, worn, Some(worn_name));
+        let worn = primitive(world, inner, worn, Some(worn_name));
+        let decor = primitive(world, inner, decor, Some("not a material"));
+        let unnamed = primitive(world, inner, unnamed, None);
+        let shoe = primitive(world, template, shoe, Some(worn_name));
         View {
             root,
-            worn: primitive(world, inner, worn, Some(worn_name)),
-            decor: primitive(world, inner, decor, Some("not a material")),
-            unnamed: primitive(world, inner, unnamed, None),
-            shoe: primitive(world, template, shoe, Some(worn_name)),
+            worn,
+            decor,
+            unnamed,
+            shoe,
+            landed: vec![outer, inner, template, pin, worn, decor, unnamed, shoe],
+            hung,
         }
     }
 
@@ -1813,7 +1836,8 @@ mod tests {
     /// primitive whose material names a visual leaves its standard material for a surface material
     /// and is tagged with its rest row, the node chain's translation; one whose material names none,
     /// or has no name, wears its own look through a surface material, untagged; the shoe template's
-    /// primitive keeps its standard material, which the belt reads, whatever its material is named.
+    /// primitive keeps its standard material, which the belt reads, whatever its material is named,
+    /// and so does a primitive under the root that is not the scene's.
     /// Every surface binds the world's terrain shadow, so no part of the tank draws lit inside a
     /// hill's shadow. A second instance of the vehicle shares the first's materials and rest table
     /// and finds the same row by node path. A mutant that left decor or an unnamed primitive in its
@@ -1840,9 +1864,12 @@ mod tests {
         };
         app.insert_resource(shadow.clone());
         let views = [(); 2].map(|()| spawn_view(&mut app, &scene, &materials));
-        for root in views.each_ref().map(|view| view.root) {
+        for (root, landed) in views
+            .each_ref()
+            .map(|view| (view.root, view.landed.clone()))
+        {
             app.world_mut()
-                .run_system_once(move |mut dress: Dress| dress.vehicle(root))
+                .run_system_once(move |mut dress: Dress| dress.vehicle(root, &landed))
                 .expect("the dress runs");
         }
 
@@ -1879,13 +1906,18 @@ mod tests {
                 );
                 assert!(world.get::<MeshTag>(own).is_none(), "{what}: untagged");
             }
-            assert!(
-                world
-                    .get::<MeshMaterial3d<StandardMaterial>>(view.shoe)
-                    .is_some()
-                    && surface(view.shoe).is_none(),
-                "the shoe template keeps its standard material"
-            );
+            for (kept, what) in [
+                (view.shoe, "the shoe template"),
+                (view.hung, "what the game hung under the tank"),
+            ] {
+                assert!(
+                    world
+                        .get::<MeshMaterial3d<StandardMaterial>>(kept)
+                        .is_some()
+                        && surface(kept).is_none(),
+                    "{what} keeps its standard material"
+                );
+            }
         }
         for (_, material) in world.resource::<Assets<TankSurfaceMaterial>>().iter() {
             assert_eq!(
