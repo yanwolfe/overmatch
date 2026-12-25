@@ -794,6 +794,59 @@ fn an_armed_round_keeps_its_record_open_until_it_bursts() {
     assert!(app.world().resource::<ShotRecorder>().is_idle());
 }
 
+/// A round that bursts in the open inside a tank and whose nose piece meets the far plate in the
+/// same march step leaves its record, with the burst and both plates: the crossings' marks carry
+/// their hull frame, the burst's between them waits for the tick's end. A mutant that poses only
+/// the step's last mark leaves the burst's open, and `recorded` panics on it.
+/// FIXTURE DATA: the fixture 88 arms in the front plate and bursts 2 ms on, DERIVED about 1.6 m at
+/// 800 m/s, half way to the back plate; it starts one and a half ticks' flight out, so one step
+/// holds all three.
+#[test]
+fn a_burst_between_two_plates_of_one_step_keeps_its_record() {
+    let mut app = recording_world(false);
+    let [front, _, back] = hull();
+    tank(&mut app, Vec3::ZERO, 0.0, Vec3::ZERO, &[front, back]);
+    settle(&mut app);
+    let inputs = burst::BurstInputs {
+        trigger: crate::rounds::fuze::Trigger::SpendExit {
+            arming_spend: 0.5 * front.1.z * STEEL,
+        },
+        delay: 0.002,
+        ..burst::fixture_inputs()
+    };
+    let burst = burst::Burst::derived(FIXTURE_88, burst::FIXTURE_STEEL, &inputs).unwrap();
+    fire_round(
+        &mut app,
+        Vec3::Z * 1.5 * TICK_DISTANCE,
+        Dir3::NEG_Z,
+        FireMechanism::Single,
+        None,
+        Some(burst),
+    );
+    let recorded = run(&mut app, 8);
+    assert_eq!(recorded.len(), 1, "one record");
+    let report = &recorded[0].report;
+    let at = report
+        .burst
+        .as_ref()
+        .expect("the record holds the burst")
+        .point;
+    assert!(
+        at[2].abs() < 1.5,
+        "the fixture bursts between the plates, at {at:?}"
+    );
+    let plates: Vec<&str> = report
+        .plates
+        .iter()
+        .map(|plate| plate.name.as_str())
+        .collect();
+    assert_eq!(
+        plates,
+        ["front", "back"],
+        "the nose piece meets the far plate"
+    );
+}
+
 /// Two rounds in one tick into a tank with one crewman: the round whose own deposition emptied the
 /// crew station is the kill; the other is not. A round that empties the ammunition is a cookoff
 /// kill.

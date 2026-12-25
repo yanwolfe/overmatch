@@ -269,6 +269,9 @@ fn fire_every_round(app: &mut App) {
 /// the player sees its view torn down and built again. Mutant: a module that asks for a label of a
 /// glb another asks for whole (`kind::look::ViewGlb`).
 ///
+/// AND EVERY TANK LANDS WHOLE: a surface whose maps have not loaded is not drawn, and the player sees
+/// a tank without its plates. Mutant: a map asked for as a tank is dressed.
+///
 /// Not held here: what a construction draws as it breaks and what the damage camera draws, which
 /// are held against their specimens beside them, and the optic's mask, a UI node.
 #[test]
@@ -277,11 +280,31 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut app = drawn_battle();
+    app.update();
+    let world = app.world_mut();
+    let standing = world.query::<&Tank>().iter(world).count();
+    assert_eq!(standing, 0, "the first frame asks, and no tank stands yet");
+    let waited_for: Vec<_> = (world.resource::<PresentationLoads>().0.iter())
+        .map(|(_, load)| load.clone())
+        .collect();
     load(&mut app);
     for (_, look) in app.world().resource::<Looks>().made() {
         assert!(
             crate::track_prints::baked(app.world(), look.shoe()),
             "a kind the lineup deals would bake its shoe in the middle of a match"
+        );
+    }
+    let surfaces = app.world().resource::<Assets<TankSurfaceMaterial>>();
+    let maps: Vec<_> = (surfaces.iter())
+        .flat_map(|(_, surface)| surface.extension.images())
+        .filter(|map| map.path().is_some()) // The stand-in is no file's.
+        .collect();
+    assert!(!maps.is_empty(), "the tanks stand undressed");
+    for map in maps {
+        assert!(
+            waited_for.contains(&map.clone().untyped()),
+            "no tank waits for {:?}, which it wears",
+            map.path()
         );
     }
 
@@ -379,7 +402,7 @@ fn under(world: &World, root: Entity) -> Vec<Entity> {
     nodes
 }
 
-/// The paints the surfaces of `nodes` are drawn in. A surface wears none while its maps load.
+/// The paints of those surfaces of `nodes` that wear one.
 fn paints(world: &World, nodes: &[Entity]) -> Vec<Vec4> {
     let surfaces = world.resource::<Assets<TankSurfaceMaterial>>();
     (nodes.iter())
@@ -434,17 +457,6 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
         "two tanks of two kinds stand"
     );
 
-    let started = Instant::now();
-    while (tanks.iter()).any(|&(tank, _)| {
-        let world = app.world();
-        paints(world, &under(world, tank)).is_empty()
-    }) {
-        let elapsed = started.elapsed();
-        assert!(elapsed < BOOT_DEADLINE, "a tank's paint never landed");
-        std::thread::sleep(Duration::from_millis(1));
-        app.update();
-    }
-
     let world = app.world();
     let server = world.resource::<AssetServer>();
     // The file an asset was read from; `None` for one made at runtime.
@@ -490,8 +502,9 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
         assert!(reduced > 0, "{id}: no level of detail stands");
 
         let paint = crate::tank_surface::Livery::load(id).drawn_paint();
+        let drawn = paints(world, &nodes);
         assert!(
-            paints(world, &nodes).iter().all(|&drawn| drawn == paint),
+            !drawn.is_empty() && drawn.iter().all(|&drawn| drawn == paint),
             "{id}: its painted surfaces wear its own livery"
         );
     }

@@ -124,7 +124,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(crate::terrain_lod::plugin);
 }
 
-/// How a surface map's bytes (a terrain or construction pack's, or a mask's) must be interpreted at LOAD
+/// How a surface map's bytes (a terrain, construction or tank pack's) must be interpreted at LOAD
 /// time — the one texture decision that cannot be corrected downstream (the sampler hands the
 /// shader whatever the GPU format says). The diffuse carries COLOUR and is authored in sRGB; the
 /// normal and ARM maps carry DATA — a tangent-space direction, and three material scalars — and an
@@ -172,29 +172,6 @@ pub(crate) fn surface_sampler(tiling: MapTiling) -> bevy::image::ImageSamplerDes
     sampler
 }
 
-/// Load one surface image (a terrain or construction pack's map, or a mask) with the sampler its role
-/// needs ([`surface_sampler`]). Async load is fine — this is pure view (ADR-0014), nothing sim-side
-/// reads it — but a FAILED load is fatal, so every caller hands its map to a reporter
-/// ([`required_map`], `tank_surface::report_failed_surface_map`). The sampler is orthogonal to the
-/// container: the same descriptor rides the KTX2 maps exactly as it rode the PNGs.
-pub(crate) fn surface_map(
-    asset_server: &AssetServer,
-    path: &str,
-    encoding: MapEncoding,
-    tiling: MapTiling,
-) -> Handle<Image> {
-    use bevy::image::{ImageLoaderSettings, ImageSampler};
-    let is_srgb = matches!(encoding, MapEncoding::Srgb);
-    let sampler = surface_sampler(tiling);
-    asset_server
-        .load_builder()
-        .with_settings(move |settings: &mut ImageLoaderSettings| {
-            settings.is_srgb = is_srgb;
-            settings.sampler = ImageSampler::Descriptor(sampler.clone());
-        })
-        .load(path.to_owned())
-}
-
 /// GPU view of the one mask decode. File-row order matches the shader's existing mapping.
 fn ground_mask_image(
     field: &crate::ground_field::GroundField,
@@ -219,16 +196,25 @@ fn ground_mask_image(
     image
 }
 
-/// [`surface_map`] for a repeating map of the ground's or the constructions' pack, which the
+/// Load a repeating map of the ground's, the constructions' or the tanks' surfaces, which the
 /// loading screen waits for ([`PresentationLoads`]): bevy draws nothing in a material that lacks an
-/// image, so without it the ground is not there, or a wall stands unseen.
+/// image, so without it the ground is not there, or a wall or a tank stands unseen.
 pub(crate) fn required_map(
     asset_server: &AssetServer,
     loads: &mut PresentationLoads,
     path: &str,
     encoding: MapEncoding,
 ) -> Handle<Image> {
-    let map = surface_map(asset_server, path, encoding, MapTiling::Repeat);
+    use bevy::image::{ImageLoaderSettings, ImageSampler};
+    let is_srgb = matches!(encoding, MapEncoding::Srgb);
+    let sampler = surface_sampler(MapTiling::Repeat);
+    let map = asset_server
+        .load_builder()
+        .with_settings(move |settings: &mut ImageLoaderSettings| {
+            settings.is_srgb = is_srgb;
+            settings.sampler = ImageSampler::Descriptor(sampler.clone());
+        })
+        .load(path.to_owned());
     loads.0.push((path.to_owned(), map.clone().untyped()));
     map
 }

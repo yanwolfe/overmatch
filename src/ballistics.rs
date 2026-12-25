@@ -88,7 +88,7 @@ mod pen_cam;
 #[cfg(test)]
 mod crew_sweep;
 
-/// What the contact walk does per geometric class (ignored; run on demand): real shots at the
+/// What the contact walk does per geometric class (ignored; run on demand): real shots at each
 /// shipped hull through the real march, read per exchange.
 #[cfg(test)]
 mod contact_classes;

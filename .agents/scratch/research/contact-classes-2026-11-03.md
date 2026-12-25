@@ -1,6 +1,6 @@
 # Contact classes: what the contact walk does on real code
 
-Subject: the game's damage model, how a round moves across armour; game state only. Instrument: the `#[ignore]`d test `contact_classes_on_the_shipped_hull` in `src/ballistics/contact_classes.rs`, real shots through the real march and resolve. The shipped hull is its fixture, not its spec; nothing here passes or fails on a tank's numbers. Numbers are MEASURED unless labelled. Two seeded runs gave identical tables apart from T9's microseconds.
+Subject: the game's damage model, how a round moves across armour; game state only. Instrument: the `#[ignore]`d test `contact_classes_on_every_shipped_hull` in `src/ballistics/contact_classes.rs`, real shots through the real march and resolve. Every shipped hull is its fixture, none its spec; nothing here passes or fails on a tank's numbers. The tables below were measured on `tiger_1` alone. Numbers are MEASURED unless labelled. Two seeded runs gave identical tables apart from T9's microseconds.
 
 **Bottom line.** The handoff fix solved rests at first contact, tick phase for nearly every aim, unrelated motion and moving targets. It did not solve the same rest one exchange later (25.2 % of edge shots), the marks (174 mm at 75°, 516 mm at 85°, exactly as the design says), or long chains at one contact. §8's condition for shrinking to lanes 4 and 7 is not met, and those are not the lanes the numbers ask for; the verdict is after the tables. Two march panics met here (24 shots) come first.
 

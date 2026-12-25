@@ -3,12 +3,13 @@
 //!
 //! [`Looks`] checks a kind's view files and asks for its glb ONCE and whole, before the first
 //! frame: every kind of the [`Lineup`], which holds every tank a match can show, and the one a
-//! capture plan names. So the loading screen and the warm-up wait for them, and no glb is read in a
-//! match; the surface maps and the camouflage pattern are asked for as a tank is first dressed
-//! ([`tank_surface`]). When the glb has landed it is read into the kind's [`Look`]. Every root that
-//! shows a tank carries the file's [`ViewGlb`] from its spawn and takes the look with the scene
-//! ([`show_scenes`]), so whatever reacts to a landed scene finds its look on the root.
+//! capture plan names. So the loading screen and the warm-up wait for them, as for the maps their
+//! surfaces are drawn with ([`tank_surface`]), and neither is read in a match. When the glb has
+//! landed it is read into the kind's [`Look`]. Every root that shows a tank carries the file's
+//! [`ViewGlb`] from its spawn and takes the look with the scene ([`show_scenes`]), so whatever
+//! reacts to a landed scene finds its look on the root.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bevy::app::SceneSpawnerSystems;
@@ -35,7 +36,6 @@ struct KindLook {
     scene: Handle<WorldAsset>,
     shoe: LinkTemplate,
     chains: Chains,
-    livery: Arc<Livery>,
 }
 
 impl Look {
@@ -53,25 +53,18 @@ impl Look {
         &self.0.chains
     }
 
-    pub(crate) fn livery(&self) -> &Livery {
-        &self.0.livery
-    }
-
     /// The same look for another holder: a root that shows it, a belt that hangs from one.
     pub(crate) fn share(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
 
-    /// `scene` with `shoe`, no reduced level and the [`super::fixture`] kind's livery, read from no
-    /// view glb.
+    /// `scene` with `shoe` and no reduced level, read from no view glb.
     #[cfg(test)]
     pub(crate) fn fixture(scene: Handle<WorldAsset>, shoe: LinkTemplate) -> Self {
-        let id = super::fixture().id();
         Self(Arc::new(KindLook {
             scene,
             shoe,
             chains: Chains::default(),
-            livery: Arc::new(Livery::load(id)),
         }))
     }
 }
@@ -93,7 +86,9 @@ struct Asked {
     file: String,
     glb: Handle<Gltf>,
     certificate: Certificate,
-    livery: Arc<Livery>,
+    livery: Livery,
+    /// The library visuals the glb's materials name, each with such a material.
+    visuals: BTreeMap<&'static str, String>,
     /// Absent while the glb is loading.
     look: Option<Look>,
 }
@@ -108,6 +103,14 @@ impl Looks {
         let asked = Asked::new(kind, server);
         (loads.0).push((asked.file.clone(), asked.glb.clone().untyped()));
         self.0.push(asked);
+    }
+
+    /// Every kind asked for, with its livery and the library visuals its glb's materials name, each
+    /// with such a material: what `tank_surface` asks for the maps of.
+    pub(crate) fn surfaces(
+        &self,
+    ) -> impl Iterator<Item = (&Kind, &Livery, &BTreeMap<&'static str, String>)> {
+        (self.0.iter()).map(|asked| (&asked.kind, &asked.livery, &asked.visuals))
     }
 
     /// What a root that shows a tank of `kind` carries.
@@ -149,7 +152,8 @@ impl Looks {
             file: "fixture.glb".to_owned(),
             glb: Handle::default(),
             certificate: certificate::load(&root, kind.id()),
-            livery: Arc::new(Livery::load(kind.id())),
+            livery: Livery::load(kind.id()),
+            visuals: BTreeMap::new(),
             look: None,
         };
         Self(super::shipped_kinds().map(asked).collect())
@@ -176,7 +180,8 @@ impl Asked {
             glb: server.load(&file),
             file,
             certificate,
-            livery: Arc::new(Livery::load(id)),
+            livery: Livery::load(id),
+            visuals: tank_surface::worn_visuals(&document),
             look: None,
         }
     }
@@ -259,7 +264,6 @@ fn make_looks(
             scene: scene.clone(),
             shoe,
             chains,
-            livery: Arc::clone(&asked.livery),
         })));
     }
 }

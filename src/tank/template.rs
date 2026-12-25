@@ -76,6 +76,8 @@ pub(crate) struct Body {
     root: RootBody,
     /// DERIVED ([`Self::contact_radius`]).
     contact_radius: f32,
+    /// DERIVED ([`Self::height`]).
+    height: f32,
     /// DERIVED: the root-local points [`Self::stance`] encloses.
     stance_points: Vec<Vec3>,
 }
@@ -352,6 +354,9 @@ impl Body {
         };
         let contact_radius = contact_radius(geometry, &track_colliders);
         let stance_points = stance_points(geometry, &track_colliders);
+        let height = (stance_points.iter())
+            .map(|point| point.y)
+            .fold(f32::NEG_INFINITY, f32::max);
         Self {
             geometry: Arc::clone(&blueprint.geometry),
             transmission: Arc::clone(&blueprint.transmission),
@@ -376,6 +381,7 @@ impl Body {
             muzzle: at(rig.primary_muzzle),
             root,
             contact_radius,
+            height,
             stance_points,
         }
     }
@@ -401,6 +407,12 @@ impl Body {
     /// rotations preserve that sphere, including arbitrary servo angles.
     pub(crate) fn contact_radius(&self) -> f32 {
         self.contact_radius
+    }
+
+    /// DERIVED: how high (m) the tank's collision construction reaches over its root, at its
+    /// authored pose.
+    pub(crate) fn height(&self) -> f32 {
+        self.height
     }
 
     /// DERIVED: how the tank stands over the ground it spawns on, posed by `rotation`: the stance

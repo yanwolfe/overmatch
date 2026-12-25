@@ -937,154 +937,160 @@ fn a_rearward_shot_uphill_reads_as_falling_resistance() {
 /// Construction's drag anchor predicts a terminal speed where its rising torque balances
 /// gravity minus rolling resistance below the crank guard. A weaker-drag mutant must miss that
 /// equilibrium; a crank guard alone is not a belt-speed bound in taller gears.
+/// Each kind coasts in the tallest gear that has such an equilibrium, and in the gear above it,
+/// where only the guard bounds the crank.
 /// Fixture: fresh 10-degree plane per entry, at most 5 m/s and within the gear's governor;
-/// 40 seconds in the launch gear and 20 in the upper-middle gear.
+/// 40 seconds in the gear that settles and 20 in the one above.
 #[test]
 fn empty_driver_station_coast_and_rollback() {
     use crate::damage::{CrewStation, Dead, VolumeOf};
     use crate::track::transmission::{ClutchState, RPM_TO_RAD};
-    let mut observed_roots = 0;
-    for degrees in [-10.0_f32, 10.0] {
-        for launch_gear in [true, false] {
-            let angle = degrees.to_radians();
-            let grid = driving_plane(angle);
-            let mut app = booted_driving_grid(grid);
-            start_fixed_clock(&mut app);
-            app.update();
-            let tank = app
-                .world_mut()
-                .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
-                .single(app.world())
-                .unwrap();
-            let rotation = Quat::from_rotation_x(angle);
-            let rest = rest_height(app.world(), tank);
-            let position = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
-            let tp = kind_of(app.world(), tank).drivetrain().trans();
-            let gear = if launch_gear {
-                tp.launch_gears.min(tp.gears_fwd.len() as u8)
-            } else {
-                (tp.gears_fwd.len() * 3 / 4).max(1) as u8
-            };
-            let guard = tp.overrev_rpm() * RPM_TO_RAD;
-            let weight = kind_of(app.world(), tank).sheet().mass * crate::track::derive::G;
-            let rolling = crate::ground_types::GroundTypes::load_shipped()
-                .get(crate::terrain_surface::surface().base.ground.as_str())
-                .contact()
-                .rolling_at(nominal_pressure(&app, tank));
-            let equilibrium = coast_equilibrium(tp, gear, weight, angle, rolling);
-            let k = tp.gears_fwd[usize::from(gear - 1)] / tp.sprocket_radius;
-            let entry = 5.0_f32.min(tp.engine.governed_rpm * RPM_TO_RAD / k);
-            place(&mut app, tank, position, rotation, entry, gear);
+    for (kind, degrees, settles) in crate::kind::shipped_kinds().flat_map(|kind| {
+        [-10.0_f32, 10.0]
+            .into_iter()
+            .flat_map(move |degrees| [true, false].map(|settles| (kind, degrees, settles)))
+    }) {
+        let angle = degrees.to_radians();
+        let grid = driving_plane(angle);
+        let mut app = booted_driving_grid_dealing(grid, Some(Lineup::of(kind)));
+        start_fixed_clock(&mut app);
+        app.update();
+        let tank = app
+            .world_mut()
+            .query_filtered::<Entity, (With<Tank>, With<Controlled>)>()
+            .single(app.world())
+            .unwrap();
+        let rotation = Quat::from_rotation_x(angle);
+        let rest = rest_height(app.world(), tank);
+        let position = Vec3::new(100.0, 0.0, 0.0) + rotation * Vec3::Y * rest;
+        let tp = kind.drivetrain().trans();
+        let guard = tp.overrev_rpm() * RPM_TO_RAD;
+        let weight = kind.sheet().mass * crate::track::derive::G;
+        let rolling = crate::ground_types::GroundTypes::load_shipped()
+            .get(crate::terrain_surface::surface().base.ground.as_str())
+            .contact()
+            .rolling_at(nominal_pressure(&app, tank));
+        let equilibrium_in = |gear| coast_equilibrium(tp, gear, weight, angle, rolling);
+        let gears = tp.gears_fwd.len() as u8;
+        let settling = (1..=gears)
+            .rev()
+            .find(|&gear| equilibrium_in(gear).is_some())
+            .expect("the engine's drag holds the tank on this grade in some gear");
+        let gear = if settles { settling } else { settling + 1 };
+        assert!(
+            gear <= gears,
+            "{}: the grade is too gentle for this fixture: the tallest gear settles on it",
+            kind.id()
+        );
+        let equilibrium = equilibrium_in(gear);
+        let k = tp.gears_fwd[usize::from(gear - 1)] / tp.sprocket_radius;
+        let entry = 5.0_f32.min(tp.engine.governed_rpm * RPM_TO_RAD / k);
+        place(&mut app, tank, position, rotation, entry, gear);
+        app.world_mut()
+            .get_mut::<TankTransmission>(tank)
+            .unwrap()
+            .0
+            .clutch = ClutchState::In;
+        let drivers: Vec<_> = app
+            .world_mut()
+            .query::<(Entity, &CrewStation, &VolumeOf)>()
+            .iter(app.world())
+            .filter_map(|(e, station, owner)| {
+                (*station == CrewStation::Driver && owner.0 == tank).then_some(e)
+            })
+            .collect();
+        assert!(!drivers.is_empty());
+        for driver in drivers {
             app.world_mut()
-                .get_mut::<TankTransmission>(tank)
+                .get_mut::<crate::ballistics::ComponentHealth>(driver)
                 .unwrap()
-                .0
-                .clutch = ClutchState::In;
-            let drivers: Vec<_> = app
-                .world_mut()
-                .query::<(Entity, &CrewStation, &VolumeOf)>()
-                .iter(app.world())
-                .filter_map(|(e, station, owner)| {
-                    (*station == CrewStation::Driver && owner.0 == tank).then_some(e)
-                })
-                .collect();
-            assert!(!drivers.is_empty());
-            for driver in drivers {
-                app.world_mut()
-                    .get_mut::<crate::ballistics::ComponentHealth>(driver)
-                    .unwrap()
-                    .set_held(0);
-                app.world_mut().entity_mut(driver).insert(Dead);
-            }
-            let mut min_speed = entry;
-            let mut max_speed = entry;
-            let mut final_lo = f32::INFINITY;
-            let mut final_hi = f32::NEG_INFINITY;
-            let mut final_drag = 0.0;
-            let mut max_rpm = 0.0_f32;
-            let seconds = if launch_gear { 40 } else { 20 };
-            for tick in 0..seconds * FIXED_TICKS_PER_SECOND {
-                drive_tick(&mut app, tank, 0.0, 0.0);
-                let sample = probe(&app, tank);
-                let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
-                assert_ne!(
-                    state.clutch,
-                    ClutchState::Out,
-                    "no Driver can order the clutch open"
-                );
+                .set_held(0);
+            app.world_mut().entity_mut(driver).insert(Dead);
+        }
+        let mut min_speed = entry;
+        let mut max_speed = entry;
+        let mut final_lo = f32::INFINITY;
+        let mut final_hi = f32::NEG_INFINITY;
+        let mut final_drag = 0.0;
+        let mut max_rpm = 0.0_f32;
+        let seconds = if settles { 40 } else { 20 };
+        for tick in 0..seconds * FIXED_TICKS_PER_SECOND {
+            drive_tick(&mut app, tank, 0.0, 0.0);
+            let sample = probe(&app, tank);
+            let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
+            assert_ne!(
+                state.clutch,
+                ClutchState::Out,
+                "no Driver can order the clutch open"
+            );
 
-                assert_eq!(state.gear, gear);
-                assert!(!sample.shifting && !state.park);
-                assert_eq!([sample.tau_induced, sample.tau_idle], [0.0; 2]);
-                assert!(
-                    state.omega_e.abs() <= guard + 0.001,
-                    "a crank starting inside its guard stays inside: {} vs {guard}",
-                    state.omega_e
-                );
-                assert!(
-                    app.world()
-                        .get::<TrackContacts>(tank)
-                        .unwrap()
-                        .0
-                        .iter()
-                        .any(|side| !side.is_empty())
-                );
-                let speed = app
-                    .world()
-                    .get::<avian3d::prelude::LinearVelocity>(tank)
+            assert_eq!(state.gear, gear);
+            assert!(!sample.shifting && !state.park);
+            assert_eq!([sample.tau_induced, sample.tau_idle], [0.0; 2]);
+            assert!(
+                state.omega_e.abs() <= guard + 0.001,
+                "a crank starting inside its guard stays inside: {} vs {guard}",
+                state.omega_e
+            );
+            assert!(
+                app.world()
+                    .get::<TrackContacts>(tank)
                     .unwrap()
                     .0
-                    .dot(rotation * Vec3::NEG_Z);
-                min_speed = min_speed.min(speed);
-                max_speed = max_speed.max(speed);
-                max_rpm = max_rpm.max(state.omega_e.abs() / RPM_TO_RAD);
-                if tick >= (seconds - 1) * FIXED_TICKS_PER_SECOND {
-                    final_lo = final_lo.min(speed);
-                    final_hi = final_hi.max(speed);
-                    final_drag += sample.delivered_force_n;
-                }
-            }
-            let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
-            assert_eq!(
-                state.omega_e.signum(),
-                if degrees > 0.0 { -1.0 } else { 1.0 },
-                "the passive spring clutch can be back-driven on either ladder side"
+                    .iter()
+                    .any(|side| !side.is_empty())
             );
-            let drag = final_drag / FIXED_TICKS_PER_SECOND as f32;
+            let speed = app
+                .world()
+                .get::<avian3d::prelude::LinearVelocity>(tank)
+                .unwrap()
+                .0
+                .dot(rotation * Vec3::NEG_Z);
+            min_speed = min_speed.min(speed);
+            max_speed = max_speed.max(speed);
+            max_rpm = max_rpm.max(state.omega_e.abs() / RPM_TO_RAD);
+            if tick >= (seconds - 1) * FIXED_TICKS_PER_SECOND {
+                final_lo = final_lo.min(speed);
+                final_hi = final_hi.max(speed);
+                final_drag += sample.delivered_force_n;
+            }
+        }
+        let state = &app.world().get::<TankTransmission>(tank).unwrap().0;
+        assert_eq!(
+            state.omega_e.signum(),
+            if degrees > 0.0 { -1.0 } else { 1.0 },
+            "the passive spring clutch can be back-driven on either ladder side"
+        );
+        let drag = final_drag / FIXED_TICKS_PER_SECOND as f32;
+        assert!(
+            if degrees > 0.0 {
+                drag > 0.0
+            } else {
+                drag < 0.0
+            },
+            "passive motoring drag opposes travel"
+        );
+        // None in the gear above: the drag and guard checks are its claim.
+        if let Some(expected) = equilibrium {
+            // Resolution: one percent permits the coupled contact discretization and finite
+            // settling window; halving the authored drag's delivery cannot fit this band.
+            let precision = expected * 0.01;
             assert!(
-                if degrees > 0.0 {
-                    drag > 0.0
-                } else {
-                    drag < 0.0
-                },
-                "passive motoring drag opposes travel"
+                (final_lo.abs() - expected).abs() < precision
+                    && (final_hi.abs() - expected).abs() < precision,
+                "motoring equilibrium {expected} m/s, measured [{final_lo}, {final_hi}]"
             );
-            // None is outside the inverse's unclamped class; drag and guard checks still apply.
-            if let Some(expected) = equilibrium {
-                observed_roots += 1;
-                // Resolution: one percent permits the coupled contact discretization and finite
-                // settling window; halving the authored drag's delivery cannot fit this band.
-                let precision = expected * 0.01;
-                assert!(
-                    (final_lo.abs() - expected).abs() < precision
-                        && (final_hi.abs() - expected).abs() < precision,
-                    "motoring equilibrium {expected} m/s, measured [{final_lo}, {final_hi}]"
-                );
-                assert!(
-                    final_hi - final_lo < precision,
-                    "motoring equilibrium must settle"
-                );
-            }
-            println!(
-                "MEASURED S3 grade_deg={degrees} gear={gear} min_speed_m_s={min_speed:.6} max_speed_m_s={max_speed:.6} final_range_m_s=[{final_lo:.6},{final_hi:.6}] max_abs_rpm={max_rpm:.6} mean_final_drag_n={drag:.6} expected_equilibrium_m_s={equilibrium:?} speed_settled={}",
-                final_hi - final_lo < 0.01
+            assert!(
+                final_hi - final_lo < precision,
+                "motoring equilibrium must settle"
             );
         }
+        println!(
+            "MEASURED S3 {} grade_deg={degrees} gear={gear} min_speed_m_s={min_speed:.6} max_speed_m_s={max_speed:.6} final_range_m_s=[{final_lo:.6},{final_hi:.6}] max_abs_rpm={max_rpm:.6} mean_final_drag_n={drag:.6} expected_equilibrium_m_s={equilibrium:?} speed_settled={}",
+            kind.id(),
+            final_hi - final_lo < 0.01
+        );
     }
-    assert!(
-        observed_roots > 0,
-        "S3 must deliver at least one unclamped motoring root"
-    );
 }
 
 /// The shipped composition must launch at every player notch on level ground and on a

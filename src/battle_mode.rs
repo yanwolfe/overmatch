@@ -96,14 +96,19 @@ impl Lineup {
 
 #[cfg(test)]
 impl Lineup {
+    /// `kinds` in their order, for a test that makes one.
+    pub(crate) fn of_each(kinds: impl IntoIterator<Item = Kind>) -> Self {
+        Self(kinds.into_iter().collect())
+    }
+
     /// `kind` alone, for a test whose tanks must be of it.
     pub(crate) fn of(kind: &Kind) -> Self {
-        Self(vec![kind.share()])
+        Self::of_each([kind.share()])
     }
 
     /// Every shipped kind once, for a test that needs tanks that differ.
     pub(crate) fn of_every_shipped_kind() -> Self {
-        Self(crate::kind::shipped_kinds().map(Kind::share).collect())
+        Self::of_each(crate::kind::shipped_kinds().map(Kind::share))
     }
 }
 
