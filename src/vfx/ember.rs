@@ -8,7 +8,6 @@
 use crate::render_policy::VisualScope;
 use crate::rounds::{EmberEmission, FlightEffects};
 use crate::warm_up;
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 
 pub(super) fn plugin(app: &mut App) {
@@ -84,8 +83,7 @@ fn attach_ember(
             MeshMaterial3d(material),
             Transform::from_translation(Vec3::Z * emission.base_offset_m)
                 .with_scale(Vec3::splat(emission.radius_m)),
-            NotShadowCaster,
-            NotShadowReceiver,
+            VisualScope::WORLD_EFFECT,
         ));
 }
 

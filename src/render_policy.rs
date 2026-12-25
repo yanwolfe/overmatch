@@ -46,8 +46,9 @@
 //! world; it merely stops drawing `ViewSubjectBody`. That is what makes the rest of the codebase
 //! able to ignore this module completely: an effect, a gizmo or an impact marker that carries no
 //! [`VisualScope`] at all is on `BattlefieldWorld` by construction and is therefore visible in every
-//! view, in every mode, forever. Nothing outside a tank body needs scoping, and
-//! "helpfully" scoping it is a regression.
+//! view, in every mode, forever. Nothing outside a tank body needs a scope to be seen. An effect
+//! carries [`VisualScope::WORLD_EFFECT`] to stay out of the shadow passes: a mesh with no scope
+//! casts, and resolving it removes a `NotShadowCaster` set by hand.
 //!
 //! The one camera that is not a battlefield camera is the pen cam inset
 //! ([`CameraProfile::PenCamInset`]): it draws `PenCamStage` alone, so the record's picture never

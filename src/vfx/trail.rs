@@ -10,7 +10,6 @@ use super::look::trail as look;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::image::Image;
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -20,7 +19,7 @@ use bevy::shader::ShaderRef;
 use serde_json::json;
 
 use crate::ballistics::{PenetrationMarks, ShellPath, Shot};
-use crate::render_policy::VisualScope;
+use crate::render_policy::{ScopeResolution, VisualScope};
 use crate::rounds::{FlightEffects, SmokeEmission};
 use crate::view::PlayerView;
 use crate::warm_up;
@@ -43,8 +42,14 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(attach_trail)
         .add_observer(flush_removed_shell_path)
         .add_observer(show_specimen)
-        // Invariant: rebuild after transform propagation.
-        .add_systems(PostUpdate, update_trails.after(TransformSystems::Propagate));
+        // Invariant: rebuild after transform propagation, and give a ribbon its `Mesh3d` before
+        // scopes resolve.
+        .add_systems(
+            PostUpdate,
+            update_trails
+                .after(TransformSystems::Propagate)
+                .before(ScopeResolution),
+        );
 }
 
 /// Mount the minimum real trail pipeline the loss-injected harness needs. This deliberately omits
@@ -300,8 +305,7 @@ fn attach_trail(
             // TRAIL_CAP).
             NoFrustumCulling,
             Transform::IDENTITY,
-            NotShadowCaster,
-            NotShadowReceiver,
+            VisualScope::WORLD_EFFECT,
         ))
         .id();
     crate::push_capped_entity(&mut commands, &mut ring.0, trail, TRAIL_CAP);

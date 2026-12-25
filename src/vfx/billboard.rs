@@ -27,7 +27,6 @@ use std::collections::VecDeque;
 use bevy::asset::{AssetEventSystems, RenderAssetUsages};
 use bevy::ecs::system::SystemParam;
 use bevy::image::Image;
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use bevy::render::batching::NoAutomaticBatching;
@@ -139,7 +138,7 @@ impl Material for VfxBillboardMaterial {
 
     // Translucent one-shot sprites: no depth/normal prepass and no shadow pass — both would be
     // wasted pipeline permutations (and shadow-casting smoke is exactly the artifact
-    // `NotShadowCaster` exists to prevent).
+    // `VisualScope::WORLD_EFFECT` exists to prevent).
     fn enable_prepass() -> bool {
         false
     }
@@ -449,8 +448,7 @@ fn spawn_with_accel(
         ring.slot(),
         NoAutomaticBatching,
         transform,
-        NotShadowCaster,
-        NotShadowReceiver,
+        VisualScope::WORLD_EFFECT,
     ));
     if spec.rotation.is_none() {
         entity.insert(FaceCamera);
