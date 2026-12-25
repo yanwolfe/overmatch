@@ -906,7 +906,7 @@ fn latch_tank_seen(
     battles: Query<&super::battle::BattleState>,
     mut retry: ResMut<ConnectRetry>,
 ) {
-    // A tank may precede the combat snapshot. Keep loading rather than exposing an empty phase.
+    // No Battle yet, or one that waits for a player, has no phase to show: keep loading.
     let playable = match battles.single() {
         Ok(battle) => !matches!(battle.phase, super::battle::BattlePhase::WaitingForPlayer),
         Err(bevy::ecs::query::QuerySingleError::NoEntities(_)) => false,

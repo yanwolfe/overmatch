@@ -623,38 +623,12 @@ impl Layout {
         Ok(layout)
     }
 
-    /// Certify authored hulls as convex colliders with finite positive mass and inertia, then
-    /// retain the structure all instances share, as baked ([`Structure::new`]). No placement
-    /// changes its dimensions.
+    /// Certify the chunks' authored hulls as bodies ([`solid_collider`]), then retain the structure
+    /// all instances share, as baked ([`Structure::new`]). No placement changes its dimensions.
     pub(crate) fn checked_structure(&self, asset: &ConstructionAsset) -> Result<Structure, String> {
-        let elements = asset.elements.iter().enumerate().map(|(e, element)| {
-            (
-                element.points(),
-                format!("elements[{e}].hull"),
-                element.material,
-            )
-        });
-        let chunks = self
-            .blocks
-            .iter()
-            .zip(&self.chunks)
-            .zip(&self.element_of)
-            .map(|((block, c), &e)| {
-                (
-                    block.points.clone(),
-                    format!("chunks[{c}].hull"),
-                    asset.elements[usize::from(e)].material,
-                )
-            });
-        for (points, field, material) in elements.chain(chunks) {
-            let density =
-                schema::substance_density(&asset.materials[usize::from(material)])? as f32;
-            if !solid_collider(points, density) {
-                return Err(format!(
-                    "construction {:?}: {field} cannot form a convex collider of finite positive mass and invertible inertia at its material density; its hull must be nondegenerate at representable authored dimensions",
-                    asset.id
-                ));
-            }
+        for ((block, c), &e) in self.blocks.iter().zip(&self.chunks).zip(&self.element_of) {
+            let material = asset.elements[usize::from(e)].material;
+            solid_collider(asset, &format!("chunks[{c}].hull"), &block.points, material)?;
         }
         let chunks: Vec<Chunk> = (self.chunks.iter())
             .zip(&self.materials)
@@ -2793,27 +2767,41 @@ fn departure_loads(
         .collect()
 }
 
-/// Whether `points` at their material `density` form a body the solver can weigh and turn.
-fn solid_collider(points: Vec<Vec3>, density: f32) -> bool {
+/// The collider of the authored hull `points`, `field` of `asset`: refused unless it is a body the
+/// solver can weigh and turn at the density of the asset's `material`.
+pub(super) fn solid_collider(
+    asset: &ConstructionAsset,
+    field: &str,
+    points: &[Vec3],
+    material: u8,
+) -> Result<Collider, String> {
     use avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::{
         AngularInertiaTensor, ComputeMassProperties3d,
     };
-    Collider::convex_hull(&points).is_some_and(|collider| {
-        let properties = collider.mass_properties(density);
-        // bevy_heavy 0.6 (avian3d 0.8) returns zero for an underflowed inertia determinant.
-        let inverse = properties.angular_inertia_tensor().inverse();
-        properties.mass.is_finite()
-            && properties.mass > 0.0
-            && properties.mass.recip().is_finite()
-            && properties.principal_angular_inertia.is_finite()
-            && properties.principal_angular_inertia.min_element() > 0.0
-            && properties.principal_angular_inertia.recip().is_finite()
-            && properties.center_of_mass.is_finite()
-            && properties.local_inertial_frame.is_finite()
-            && properties.local_inertial_frame.is_normalized()
-            && inverse.is_finite()
-            && inverse != AngularInertiaTensor::ZERO
-    })
+    let density = schema::substance_density(&asset.materials[usize::from(material)])? as f32;
+    Collider::convex_hull(points)
+        .filter(|collider| {
+            let properties = collider.mass_properties(density);
+            // bevy_heavy 0.6 (avian3d 0.8) returns zero for an underflowed inertia determinant.
+            let inverse = properties.angular_inertia_tensor().inverse();
+            properties.mass.is_finite()
+                && properties.mass > 0.0
+                && properties.mass.recip().is_finite()
+                && properties.principal_angular_inertia.is_finite()
+                && properties.principal_angular_inertia.min_element() > 0.0
+                && properties.principal_angular_inertia.recip().is_finite()
+                && properties.center_of_mass.is_finite()
+                && properties.local_inertial_frame.is_finite()
+                && properties.local_inertial_frame.is_normalized()
+                && inverse.is_finite()
+                && inverse != AngularInertiaTensor::ZERO
+        })
+        .ok_or_else(|| {
+            format!(
+                "construction {:?}: {field} cannot form a convex collider of finite positive mass and invertible inertia at its material density; its hull must be nondegenerate at representable authored dimensions",
+                asset.id
+            )
+        })
 }
 
 /// A law chunk's authored hull as a collider about `origin` (construction

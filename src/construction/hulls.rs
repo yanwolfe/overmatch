@@ -1,6 +1,7 @@
-//! Each chunk's collision hulls, built once when its kind is admitted, and each footed chunk's
-//! part's when its site is (the game's environment destruction): a standing or departing chunk
-//! clones them, and a collapse builds none.
+//! Each element's and each chunk's collision hulls, built once when their kind is admitted, and
+//! each footed chunk's part's when its site is (the game's environment destruction): a standing
+//! element and a standing or departing chunk clone them. A spawn builds only its own site's footed
+//! parts, and a collapse none.
 
 use avian3d::dynamics::rigid_body::mass_properties::bevy_heavy::{
     ComputeMassProperties3d, MassProperties3d,
@@ -10,6 +11,42 @@ use bevy::prelude::*;
 
 use super::fracture::sections::Sections;
 use super::fracture::{Block, Material, Structure};
+use super::schema::ConstructionAsset;
+
+/// Per element of a kind: its standing solid in the construction frame, its authored hull. A clone
+/// shares that hull. An instance whose rotation rounds its scale off one also holds its own scaled
+/// copy ([`posed`]), which contacts read: its points moved, no hull computed.
+#[derive(Debug, Clone)]
+pub(crate) struct Elements(Vec<Collider>);
+
+impl Elements {
+    /// Refuses an element whose hull is no body the solver can weigh and turn; the caller names the
+    /// asset file.
+    pub(crate) fn new(asset: &ConstructionAsset) -> Result<Self, String> {
+        (asset.elements.iter().enumerate())
+            .map(|(e, element)| {
+                let field = format!("elements[{e}].hull");
+                super::breakage::solid_collider(asset, &field, &element.points(), element.material)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Self)
+    }
+}
+
+impl std::ops::Deref for Elements {
+    type Target = [Collider];
+
+    fn deref(&self) -> &[Collider] {
+        &self.0
+    }
+}
+
+/// Always equal: a function of the asset's elements, which a kind compares beside it.
+impl PartialEq for Elements {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
 
 /// Per chunk of a kind, or per footed part of a site in slot order (`fracture::Footing::Footed`).
 #[derive(Debug, Clone, Default)]

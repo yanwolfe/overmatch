@@ -291,6 +291,22 @@ fn record_arrival_order_cannot_mix_worlds_or_consume_a_snapshot_before_construct
     }
 }
 
+/// THE FIRST BATTLE TAKES THE WORLD STARTUP BUILT. A joining player waits on the loading screen for
+/// every construction, so building the same map twice is that wait again. The frames without a Battle
+/// before it must not spend the startup world. The test above holds the other half: every later Battle
+/// and link gets a rebuilt one.
+#[test]
+fn the_first_battle_takes_the_world_startup_built() {
+    let mut app = replica();
+    app.update();
+    let startup = roots(app.world_mut());
+    assert!(!startup.is_empty(), "the fixture map places constructions");
+    app.world_mut().spawn(BattleState::combat_fixture());
+    app.update();
+    assert!(app.world().resource::<CurrentWorld>().0.is_some());
+    assert_eq!(roots(app.world_mut()), startup);
+}
+
 /// Startup and reset install the same common stream, and a composition without it stays without it.
 #[test]
 fn reconstruction_constructs_only_the_environment_records_installed_at_startup() {
@@ -494,7 +510,10 @@ fn sample_authority_reconstruction(world: &mut World) {
 }
 
 fn sample_replica_reconstruction(world: &mut World) {
-    let Some((_, generation)) = world.resource::<BuiltWorld>().0 else {
+    let BuiltWorld::Battle {
+        number: generation, ..
+    } = *world.resource::<BuiltWorld>()
+    else {
         return; // No authority Battle has selected this replica's construction yet.
     };
     if world
@@ -678,7 +697,7 @@ fn a_destroyed_world_is_startup_again_at_next_battle_over_real_udp() {
                     assert_eq!(&snapshot.0, fresh.as_ref().unwrap());
                     assert!(
                         snapshot.1,
-                        "the replica reconstructs before applying this world's causes"
+                        "the replica's record is empty when it selects this world"
                     );
                     assert!(
                         server
@@ -690,8 +709,9 @@ fn a_destroyed_world_is_startup_again_at_next_battle_over_real_udp() {
                     );
                 }
                 eprintln!(
-                    "MEASURED: world cycle rebuilt {} map identities and {} colliders on authority \
-                     and {} clients; joins across Battles isolated at fixture step {step}",
+                    "MEASURED: world cycle rebuilt {} map identities and {} colliders on the \
+                     authority; {} clients hold startup's census, kept or rebuilt, at fixture \
+                     step {step}",
                     fresh.as_ref().unwrap().identities.len(),
                     fresh.as_ref().unwrap().colliders,
                     clients.len()

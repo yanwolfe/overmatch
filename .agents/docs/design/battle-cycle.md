@@ -41,10 +41,13 @@ countdown or reset message advances a client world.
 
 `scatter::ScatterScene` retains parsed manifest/grid data and shared view handles.
 Its `construct` method builds both startup and subsequent worlds through
-`construction::spawn`, with complete state from data. Despawning map roots also removes
+`construction::spawn`, with complete state from data. The first Battle takes the startup world as
+it stands, on the authority and on a client (`world_reset::BuiltWorld`); every later one, and the
+first of every later link, gets a rebuilt world. Despawning map roots also removes
 their standing colliders and views. Fallen construction groups are separate lifetime owners
 and are removed too. Rebuilding reuses stable
-`MapInstance` ids and ordinals; ECS entity identities are new.
+`MapInstance` ids and ordinals, and each kind's collision hulls; each site's footed parts are hulled
+again, and ECS entity identities are new.
 
 | Mutable state | Construction and boundary | Late join |
 |---|---|---|
@@ -352,7 +355,7 @@ this lane's assigned net path.
 |---|---|---|---|
 | Claude, Codex (net-8) | Paired pen cam windows and the knockout cut reuse the on-run's absolute clock | verified: earlier and later off-run releases select different script intervals; the new analyzer regression failed before the fix for both directions | `scripts: align paired pen cam windows by combat release (#253)`; shift every paired mark and its cut by off-release minus on-release, read from the frame clock |
 | Claude, Codex (net-8) | The release's wall clock differs from the frame rows' elapsed clock | verified: Bevy's real clock excludes startup before its first update from elapsed time; the delayed-first-update fixture failed with the old stamp | `net: stamp combat release on the frame clock (#253)`; frame runners read `frame_s`, the same elapsed clock as rows and marks; `app_s` remains the named watchdog wall clock |
-| Claude (net-8) | `hold_commands` promises a pre-Battle hold but returns without holding commands | verified: a tank snapshot preceding its Battle keeps its raw and parsed intent while instruments read Held; the old return fails `a_tank_before_its_battle_snapshot_commands_nothing` | `net: hold commands while awaiting the Battle snapshot (#253)`; the absent snapshot follows the same neutral-command hold as non-combat |
+| Claude (net-8) | `hold_commands` promises a pre-Battle hold but returns without holding commands | verified: a tank snapshot preceding its Battle keeps its raw and parsed intent while instruments read Held; the old return fails `without_a_battle_every_command_is_held` | `net: hold commands while awaiting the Battle snapshot (#253)`; the absent snapshot follows the same neutral-command hold as non-combat |
 | Claude (net-8) | `cost::write_tick` keeps an unreachable absent-`MatchCommands` fallback and the harness documents it | verified: both recorder compositions mount the net plugin and its publication | `cost: require the match command state in tick recordings (#253)`; a required resource replaces the optional arm and the obsolete lever wording is gone |
 | Claude (net-8) | No system test guards the watchdog's sync gate | verified test gap: deleting that gate fails `watchdog_waits_for_sync_before_accounting_the_fill_up`, which runs the watchdog before and after synchronization against different remaining spans | `net: test watchdog fill-up accounting through synchronization (#253)` |
 | Claude (net-8) | No regression guards held-tick exclusion or its phase publication | verified test gap: removing the recorder skip fails the persisted-row test; publishing Live outside combat fails the phase-publication test | `net: pin held tick recording and phase publication (#253)`; holds spend no warmup or rows, including results after recording begins |

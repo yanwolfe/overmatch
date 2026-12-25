@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use avian3d::prelude::{Collider, CollisionLayers, LayerMask, RigidBody};
+use avian3d::prelude::{CollisionLayers, LayerMask, RigidBody};
 use bevy::prelude::*;
 
 use crate::Layer;
@@ -87,6 +87,7 @@ pub(crate) struct ConstructionKind {
     /// `structure`'s gravity at rest.
     pub(crate) equilibrium: Arc<fracture::parts::Assessment>,
     pub(crate) hulls: hulls::Hulls,
+    pub(crate) element_hulls: hulls::Elements,
 }
 
 impl ConstructionKind {
@@ -157,10 +158,12 @@ impl ConstructionKind {
             .collect::<Result<Vec<_>, String>>()?;
         let layout = breakage::Layout::of(&asset, &law_materials, attachments)?;
         let relief = view::Reliefs::of(&asset, &layout, registry)?;
+        let element_hulls = hulls::Elements::new(&asset)?;
         let (baked, structure, equilibrium) = Self::law_state(&layout, &asset)?;
         let hulls = hulls::Hulls::new(&layout.blocks, &baked)?;
         let kind = Self {
             hulls,
+            element_hulls,
             dressing: view::Dressing::bare(&layout)?,
             relief,
             asset,
@@ -308,13 +311,6 @@ pub(crate) fn element_layers() -> CollisionLayers {
     CollisionLayers::new([Layer::Terrain, Layer::Armor], LayerMask::ALL)
 }
 
-/// Element `k`'s standing solid in the construction frame: its authored hull.
-pub(crate) fn element_collider(kind: &ConstructionKind, k: usize) -> Collider {
-    let element = &kind.asset.elements[k];
-    Collider::convex_hull(&element.points())
-        .unwrap_or_else(|| panic!("construction: element {} has no convex hull", element.name))
-}
-
 /// Element `k`'s collider entity, less its parent: its authored hull and a
 /// ballistic volume of its substance.
 fn element_bundle(kind: &ConstructionKind, k: usize) -> impl Bundle {
@@ -322,7 +318,7 @@ fn element_bundle(kind: &ConstructionKind, k: usize) -> impl Bundle {
     let material = usize::from(element.material);
     (
         Transform::IDENTITY,
-        element_collider(kind, k),
+        kind.element_hulls[k].clone(),
         element_layers(),
         kind.element_friction(k),
         BallisticVolume {
@@ -392,6 +388,8 @@ pub(crate) fn footprint(kind: &ConstructionKind, pose: Isometry3d) -> Transform 
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use avian3d::prelude::Collider;
+
     use super::*;
     use crate::map::tests::shipped_assets;
 
