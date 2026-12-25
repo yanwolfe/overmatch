@@ -710,9 +710,10 @@ fn verify_template_document(document: &gltf::Document, path: &str) {
     );
 }
 
-/// Hide the template in the flush its scene lands in, a hot reload's included, so that no frame draws
-/// it: the warm-up has no specimen of the bare shoe or the box, and relies on neither being drawn.
-/// Both are named, rather than the box left to its parent's visibility.
+/// Hide the template in the flush its scene lands in, a hot reload's included, so that no frame
+/// draws it: the warm-up has no specimen of either in the player's view as the glb dresses it, and
+/// relies on neither being drawn. Both are named, rather than the box left to its parent's
+/// visibility.
 fn hide_link_template(
     landed: On<WorldInstanceReady>,
     children: Query<&Children>,

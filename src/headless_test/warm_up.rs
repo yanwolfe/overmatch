@@ -2,6 +2,7 @@
 
 use std::any::type_name;
 use std::collections::{BTreeMap, HashSet};
+use std::hash::Hash;
 
 use avian3d::prelude::Position;
 use bevy::camera::visibility::VisibilityRange;
@@ -10,7 +11,7 @@ use bevy::window::PrimaryWindow;
 use super::*;
 use crate::ballistics::{FireShell, ShotSource};
 use crate::construction_surface::ConstructionMaterial;
-use crate::render_policy::{self, CameraProfile};
+use crate::render_policy::{self, CameraProfile, LightProfile};
 use crate::tank::{TankRoot, Weapon, WeaponIndex};
 use crate::tank_surface::TankSurfaceMaterial;
 use crate::terrain_blend::TerrainMaterial;
@@ -19,6 +20,28 @@ use crate::vfx::billboard::VfxBillboardMaterial;
 use crate::vfx::{MarkMaterial, VfxTrailMaterial};
 use crate::view::PlayerView;
 use crate::warm_up::{self, Pipeline, Rig, Specimen};
+
+/// A material's name, and the pipeline of a mesh if it wears that material.
+type Known = (fn() -> &'static str, fn(&World, Entity) -> Option<Pipeline>);
+
+const fn known<M: Material>() -> Known
+where
+    M::Data: Hash,
+{
+    (type_name::<M>, Pipeline::of::<M>)
+}
+
+/// The materials a battle draws with, each of which this test's battle must show.
+const MATERIALS: [Known; 8] = [
+    known::<StandardMaterial>(),
+    known::<TankSurfaceMaterial>(),
+    known::<BeltMaterial>(),
+    known::<TerrainMaterial>(),
+    known::<ConstructionMaterial>(),
+    known::<VfxBillboardMaterial>(),
+    known::<VfxTrailMaterial>(),
+    known::<MarkMaterial>(),
+];
 
 /// What a mesh asks the player's view and the lights for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -33,16 +56,9 @@ struct Asked {
 }
 
 impl Asked {
-    /// `None` for a material that is none of these.
+    /// `None` for a material that is none of [`MATERIALS`].
     fn of(world: &World, camera: Entity, mesh: Entity) -> Option<Self> {
-        let pipeline = Pipeline::of::<StandardMaterial>(world, mesh)
-            .or_else(|| Pipeline::of::<TankSurfaceMaterial>(world, mesh))
-            .or_else(|| Pipeline::of::<BeltMaterial>(world, mesh))
-            .or_else(|| Pipeline::of::<TerrainMaterial>(world, mesh))
-            .or_else(|| Pipeline::of::<ConstructionMaterial>(world, mesh))
-            .or_else(|| Pipeline::of::<VfxBillboardMaterial>(world, mesh))
-            .or_else(|| Pipeline::of::<VfxTrailMaterial>(world, mesh))
-            .or_else(|| Pipeline::of::<MarkMaterial>(world, mesh))?;
+        let pipeline = MATERIALS.iter().find_map(|(_, of)| of(world, mesh))?;
         let range = world.get::<VisibilityRange>(mesh);
         Some(Self {
             pipeline,
@@ -107,6 +123,7 @@ fn drawn_battle() -> App {
             crate::construction::view::crumbs::plugin,
             crate::track::view_plugin,
             crate::vfx::plugin,
+            crate::damage_cam::pen_cam::materials,
             warm_up::glbs::plugin,
         ));
     let window = Window {
@@ -198,8 +215,8 @@ fn fire_every_round(app: &mut App) {
 /// middle of a match. Mutant: a module that no longer observes `Add<Rig>`, or a specimen made another
 /// way than the live mesh.
 ///
-/// Not held here: what a construction draws as it breaks and what the damage camera draws, which have
-/// tests beside them, and the optic's mask, a UI node.
+/// Not held here: what a construction draws as it breaks and what the damage camera draws, which
+/// are held against their specimens beside them, and the optic's mask, a UI node.
 #[test]
 fn a_battle_draws_nothing_the_warm_up_lacks() {
     let _lease = BOOT_LEASE
@@ -219,12 +236,20 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         .query_filtered::<Entity, With<Specimen>>()
         .iter(world)
         .collect();
+    // Nothing here sheds small rubble or opens the damage camera.
+    for unseen in ["CrumbTable", "GlowMaterial"] {
+        let mut worn = specimens.iter().filter_map(|&mesh| worn(world, mesh));
+        assert!(
+            worn.any(|material| material.contains(unseen)),
+            "no specimen wears a {unseen}"
+        );
+    }
+    let mut lights = world.query::<(&PointLight, &LightProfile)>();
     assert!(
-        specimens
-            .iter()
-            .filter_map(|&mesh| worn(world, mesh))
-            .any(|material| material.contains("CrumbTable")),
-        "small rubble has a specimen, and nothing here sheds any"
+        lights.iter(world).any(|(light, &profile)| {
+            light.shadow_maps_enabled && profile == LightProfile::BattlefieldMuzzleFlash
+        }),
+        "the shadows of a muzzle's light are pipelines of their own, and it has no specimen"
     );
     let warm: HashSet<Asked> = specimens
         .iter()
@@ -252,7 +277,7 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
                 continue; // A mesh with no material is not drawn.
             };
             let asked = Asked::of(world, camera, mesh)
-                .unwrap_or_else(|| panic!("add {material} to `Asked::of`"));
+                .unwrap_or_else(|| panic!("add {material} to `MATERIALS`"));
             if drawn.insert(asked.clone()) && !warm.iter().any(|specimen| specimen.covers(&asked)) {
                 let named = name(world, mesh).map(str::to_owned);
                 cold.insert(format!("{material} at tick {tick}: {asked:?}"), named);
@@ -260,16 +285,8 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         }
     }
     assert!(cold.is_empty(), "no specimen has these: {cold:#?}");
-    for material in [
-        type_name::<StandardMaterial>(),
-        type_name::<TankSurfaceMaterial>(),
-        type_name::<BeltMaterial>(),
-        type_name::<TerrainMaterial>(),
-        type_name::<ConstructionMaterial>(),
-        type_name::<VfxBillboardMaterial>(),
-        type_name::<VfxTrailMaterial>(),
-        type_name::<MarkMaterial>(),
-    ] {
+    for (material, _) in MATERIALS {
+        let material = material();
         assert!(
             drawn
                 .iter()

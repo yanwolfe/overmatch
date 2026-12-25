@@ -1,5 +1,7 @@
 //! What the specimens take from the view glbs: the tank's and the rounds' own meshes and materials,
-//! read from the loaded files, before any view stands to take them from.
+//! read from the loaded files, before any view stands to take them from. One tank's file is read
+//! because the game opens one ([`crate::tank::TANK_GLB_PATH`]): what a second one alone draws with
+//! would be built in play.
 
 use std::collections::HashSet;
 use std::hash::Hash;

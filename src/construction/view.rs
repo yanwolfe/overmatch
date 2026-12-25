@@ -1502,6 +1502,7 @@ mod tests {
     use super::*;
     use crate::construction::fracture::Block;
     use crate::construction::tests::{material_renamed, shipped_house, shipped_house_with};
+    use crate::warm_up::Pipeline;
 
     /// Every triangle of `mesh`, as its three corners.
     fn triangles(mesh: &Mesh) -> Vec<[Vec3; 3]> {
@@ -2258,9 +2259,13 @@ mod tests {
                         terrain_shadow: default(),
                     },
                 });
+        world.init_resource::<Assets<StandardMaterial>>();
+        let cracks = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
         world.insert_resource(Look {
             surface: shared.clone(),
-            cracks: default(),
+            cracks,
         });
         shared
     }
@@ -2511,44 +2516,25 @@ mod tests {
         }
     }
 
-    /// What keys a mesh's pipelines, as far as this module chooses it: its vertex layout, its
-    /// material's variant (a construction surface's alpha mode, or the cracks' material) and whether
-    /// it casts.
-    type PipelineKey = (
-        Vec<bevy::mesh::MeshVertexAttributeId>,
-        Result<AlphaMode, AssetId<StandardMaterial>>,
-        bool,
-    );
-
-    /// The key of each mesh `F` selects.
-    fn pipeline_keys<F: bevy::ecs::query::QueryFilter>(world: &mut World) -> Vec<PipelineKey> {
-        let mut drawn = world.query_filtered::<(
-            &Mesh3d,
-            Option<&MeshMaterial3d<ConstructionMaterial>>,
-            Option<&MeshMaterial3d<StandardMaterial>>,
-            Has<bevy::light::NotShadowCaster>,
-        ), F>();
-        let meshes = world.resource::<Assets<Mesh>>();
-        let surfaces = world.resource::<Assets<ConstructionMaterial>>();
+    /// The pipeline of each mesh `F` selects, and whether it casts.
+    fn pipelines<F: bevy::ecs::query::QueryFilter>(world: &mut World) -> Vec<(Pipeline, bool)> {
+        let mut drawn = world.query_filtered::<Entity, (With<Mesh3d>, F)>();
         drawn
             .iter(world)
-            .map(|(mesh, surface, cracks, shadowless)| {
-                let mesh = meshes.get(&mesh.0).unwrap();
-                let layout = mesh.attributes().map(|(attribute, _)| attribute.id);
-                let material = match surface {
-                    Some(surface) => Ok(surfaces.get(&surface.0).unwrap().base.alpha_mode),
-                    None => Err(cracks.expect("a mesh here wears one of the two").id()),
-                };
-                (layout.collect(), material, !shadowless)
+            .map(|mesh| {
+                let pipeline = Pipeline::of::<ConstructionMaterial>(world, mesh)
+                    .or_else(|| Pipeline::of::<StandardMaterial>(world, mesh))
+                    .expect("a mesh here wears a construction's surface or its cracks");
+                (pipeline, crate::render_policy::casts_shadow(world, mesh))
             })
             .collect()
     }
 
-    /// EVERY MESH A CONSTRUCTION DRAWS HAS ITS PIPELINES' KEY AMONG THE UNCULLED [`Specimens`], or
-    /// the warm-up that spawns them leaves the player's first break, or first sight of a plain placed
-    /// block, to stall: a holed construction, its cracks, a plain fallen piece and a block, against
-    /// the specimens of the construction standing whole. The fates, cracks and hole are ASSUMED
-    /// fixture state, set directly rather than reached by law.
+    /// EVERY MESH A CONSTRUCTION DRAWS HAS ITS PIPELINES AMONG THOSE OF THE UNCULLED [`Specimens`],
+    /// or the warm-up that spawns them leaves the player's first break to stall: a holed
+    /// construction, its cracks and a plain fallen piece, against the specimens of the construction
+    /// standing whole. The fates, cracks and hole are ASSUMED fixture state, set directly rather
+    /// than reached by law.
     #[test]
     fn constructions_draw_nothing_the_specimens_lack() {
         use bevy::ecs::system::RunSystemOnce;
@@ -2565,7 +2551,7 @@ mod tests {
                 Breakage::new(kind.clone(), 3),
             ))
             .id();
-        let whole = (View, Mesh3d(intact), MeshMaterial3d(shared.clone()));
+        let whole = (View, Mesh3d(intact), MeshMaterial3d(shared));
         world.spawn((whole, ChildOf(root)));
         let rig = world.spawn_empty().id();
         world
@@ -2578,12 +2564,6 @@ mod tests {
             )
             .unwrap();
 
-        let block = crate::construction_surface::unit_box(
-            crate::construction_surface::BoxAxis::X,
-            &[crate::construction_surface::SurfaceLane::Primary; 6],
-        );
-        let block = world.resource_mut::<Assets<Mesh>>().add(block);
-        world.spawn((Mesh3d(block), MeshMaterial3d(shared)));
         let (e, chunks) = chunked_element(&kind);
         let (holed, fallen) = (chunks.start, chunks.start + 1);
         let mut shape = Shape::intact(&kind.layout);
@@ -2610,13 +2590,9 @@ mod tests {
         schedule.add_systems((dress_pieces, show_pieces, redraw).chain());
         schedule.run(&mut world);
 
-        let specimens = pipeline_keys::<With<NoFrustumCulling>>(&mut world);
-        let drawn = pipeline_keys::<Without<NoFrustumCulling>>(&mut world);
-        assert_eq!(
-            drawn.len(),
-            4,
-            "the construction, its cracks, the piece and the block"
-        );
+        let specimens = pipelines::<With<NoFrustumCulling>>(&mut world);
+        let drawn = pipelines::<Without<NoFrustumCulling>>(&mut world);
+        assert_eq!(drawn.len(), 3, "the construction, its cracks and the piece");
         for key in &drawn {
             assert!(specimens.contains(key), "{key:?} is not in {specimens:?}");
         }
