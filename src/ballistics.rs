@@ -249,9 +249,9 @@ fn elapsed_ticks(now: u32, then: u32) -> Option<u32> {
     (elapsed <= i32::MAX as u32).then_some(elapsed)
 }
 
-/// Resolution: maximum fixed steps a cosmetic catch-up may evaluate, bounding per-shot work.
-/// The arrival-clock consumer also refuses older wire cues rather than inventing a shortened
-/// trajectory. Cursor release and the pre-sync arrival path share this work ceiling.
+/// Resolution: maximum fixed steps a cosmetic catch-up may evaluate, bounding per-shot work. How
+/// old a round may be and still be drawn is a taste of the net client's, held within this at load
+/// (`net::client::policy::LateRound`).
 pub(crate) const MAX_COSMETIC_CATCH_UP_TICKS: u32 = 100;
 
 /// The registry's `Reference` facts (`assets/materials/materials.ron`), parsed once from embedded
@@ -1946,22 +1946,12 @@ fn on_fire_shell(
     mut commands: Commands,
 ) {
     let now = shot_clock.as_deref().map_or(0, |clock| clock.0.raw());
-    if fire.catch_up_ticks > MAX_COSMETIC_CATCH_UP_TICKS {
-        warn!(
-            catch_up_ticks = fire.catch_up_ticks,
-            "ballistics: rejected FireShell catch-up beyond the cosmetic horizon"
-        );
-        if let Some(shot) = fire.shot {
-            crate::shot_trace::record(
-                &mut shot_trace,
-                "end",
-                now,
-                shot,
-                || json!({ "why": "catch_up_reject" }),
-            );
-        }
-        return;
-    }
+    assert!(
+        fire.catch_up_ticks <= MAX_COSMETIC_CATCH_UP_TICKS,
+        "a FireShell {} ticks late: `net::client::policy::LateRound` holds a late round within the \
+         {MAX_COSMETIC_CATCH_UP_TICKS} one shot may cost, and a local one is never late",
+        fire.catch_up_ticks
+    );
     let drag = fire.drag_k;
     let dt = fixed_time.timestep().as_secs_f32();
     let (position, velocity, points) = fast_forward_shell(
@@ -5843,22 +5833,16 @@ pub(crate) mod march_tests {
         assert_eq!(projectile.caliber(), FIXTURE_88.caliber);
     }
 
-    /// Every `FireShell` producer shares the allocation boundary, not only network receive. An
-    /// oversized catch-up therefore fails closed before it can materialize a shell or path.
+    /// A round later than its work bound stops the game before a step of it is flown. The client's
+    /// frame relies on the bound: nothing after this gate limits how far one shot is marched.
     #[test]
-    fn oversized_fire_shell_catch_up_fails_closed_before_spawning() {
+    #[should_panic(expected = "ticks late")]
+    fn a_fire_shell_beyond_its_work_bound_is_a_bug() {
         let mut app = world_with_plate(Vec3::new(3.0, 3.0, 0.05), Vec3::new(0.0, 2.0, 0.0));
-        let hits = fire_shell_catch_up(
+        fire_shell_catch_up(
             &mut app,
             MAX_COSMETIC_CATCH_UP_TICKS + 1,
             crate::rounds::ImpactPreset::Layered,
-        );
-
-        assert!(hits.is_empty(), "a rejected catch-up produces no impact");
-        let mut projectiles = app.world_mut().query_filtered::<Entity, With<Projectile>>();
-        assert!(
-            projectiles.iter(app.world()).next().is_none(),
-            "a rejected catch-up creates no projectile"
         );
     }
 

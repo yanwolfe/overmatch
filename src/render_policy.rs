@@ -44,10 +44,11 @@
 //!
 //! **Every battlefield camera always draws `BattlefieldWorld`.** The gunner optic does not stop drawing the
 //! world; it merely stops drawing `ViewSubjectBody`. That is what makes the rest of the codebase
-//! able to ignore this module completely: an effect, a gizmo, an impact marker or a prewarm rig
-//! that carries no [`VisualScope`] at all is on `BattlefieldWorld` by construction and is therefore
-//! visible in every view, in every mode, forever. Nothing outside a tank body needs scoping, and
-//! "helpfully" scoping it is a regression.
+//! able to ignore this module completely: an effect, a gizmo or an impact marker that carries no
+//! [`VisualScope`] at all is on `BattlefieldWorld` by construction and is therefore visible in every
+//! view, in every mode, forever. Nothing outside a tank body needs a scope to be seen. An effect
+//! carries [`VisualScope::WORLD_EFFECT`] to stay out of the shadow passes: a mesh with no scope
+//! casts, and resolving it removes a `NotShadowCaster` set by hand.
 //!
 //! The one camera that is not a battlefield camera is the pen cam inset
 //! ([`CameraProfile::PenCamInset`]): it draws `PenCamStage` alone, so the record's picture never
@@ -666,8 +667,8 @@ mod tests {
         }
     }
 
-    /// The optic drops exactly ONE channel. It never stops drawing the world — everything that
-    /// carries no scope at all (every effect, gizmo and impact marker in the game) depends on it.
+    /// The optic drops exactly ONE channel. It never stops drawing the world — every effect, gizmo
+    /// and impact marker in the game depends on it.
     #[test]
     fn the_optic_drops_the_view_subject_and_nothing_else() {
         let f = Fixture::new();
@@ -685,7 +686,7 @@ mod tests {
         );
         assert!(
             f.reaches(f.optic, f.effect),
-            "effects are never scoped and must survive every view"
+            "effects must survive every view"
         );
     }
 

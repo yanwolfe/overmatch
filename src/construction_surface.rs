@@ -12,7 +12,6 @@
 //! normal maps use that same frame. The shared material is opaque; a holed copy enables
 //! the discard path in both the main pass and the prepass used for shadows.
 
-use bevy::asset::AssetLoadFailedEvent;
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -21,8 +20,9 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
+use crate::assets::PresentationLoads;
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowUniform};
-use crate::world::{MapEncoding, MapTiling, surface_map};
+use crate::world::{MapEncoding, required_map};
 
 /// The constructions' material: bevy's `StandardMaterial` carrying the primary palette lane pack and every lighting
 /// parameter, extended with [`Surface`] (the secondary palette lane pack).
@@ -204,29 +204,18 @@ pub(crate) fn holed(
     holed
 }
 
-/// The construction maps whose load must succeed, held by id for [`report_failed_construction_map`]. Only
-/// inserted where [`material`] ran, which is only where there is a window to draw into.
-#[derive(Resource)]
-pub(crate) struct Maps([AssetId<Image>; 6]);
-
-/// Run condition: bevy can prepare the constructions' materials, which it does not before every map
-/// they bind has loaded. True where [`material`] never ran.
-pub(crate) fn maps_loaded(required: Option<Res<Maps>>, server: Res<AssetServer>) -> bool {
-    required.is_none_or(|maps| maps.0.iter().all(|&map| server.is_loaded(map)))
-}
-
 /// The material every construction shares: both packs' maps through the surface sampler (repeat,
 /// trilinear, anisotropic), the primary scale on the standard half's `uv_transform`, the secondary's on
 /// the extension's, under the world's terrain shadow.
 pub(crate) fn material(
-    commands: &mut Commands,
     server: &AssetServer,
+    loads: &mut PresentationLoads,
     materials: &mut Assets<ConstructionMaterial>,
     buffers: &mut Assets<ShaderBuffer>,
     terrain_shadow: &TerrainShadow,
 ) -> Handle<ConstructionMaterial> {
-    let load = |pack: &SurfacePack, map: &str, encoding: MapEncoding| {
-        surface_map(server, &pack.path(map), encoding, MapTiling::Repeat)
+    let mut load = |pack: &SurfacePack, map: &str, encoding: MapEncoding| {
+        required_map(server, loads, &pack.path(map), encoding)
     };
     let [primary, secondary] = palette();
     let primary_albedo = load(primary, "diff", MapEncoding::Srgb);
@@ -235,14 +224,6 @@ pub(crate) fn material(
     let secondary_albedo = load(secondary, "diff", MapEncoding::Srgb);
     let secondary_normal = load(secondary, "nor_gl", MapEncoding::Linear);
     let secondary_arm = load(secondary, "arm", MapEncoding::Linear);
-    commands.insert_resource(Maps([
-        primary_albedo.id(),
-        primary_normal.id(),
-        primary_arm.id(),
-        secondary_albedo.id(),
-        secondary_normal.id(),
-        secondary_arm.id(),
-    ]));
     materials.add(ConstructionMaterial {
         base: StandardMaterial {
             base_color_texture: Some(primary_albedo),
@@ -303,6 +284,9 @@ impl BoxAxis {
 /// Walls use the upright image convention; the top tangent's cube edge and every face's lane are
 /// authored. The corners are `n ± t ± b` halved, so a face is the cube's own only while its frame
 /// runs along the cube's edges: [`BoxAxis`] admits no other top tangent.
+///
+/// Its vertex layout is a construction's own (`construction::view::Faces`), white where that is
+/// tinted, so that one specimen warms the pipelines of both ([`crate::warm_up`]).
 pub(crate) fn unit_box(top_tangent: BoxAxis, lanes: &[SurfaceLane; 6]) -> Mesh {
     // (outward normal, tangent). A wall's tangent is `Y × n`, which makes its image-up `+Y`.
     let faces = [
@@ -331,40 +315,22 @@ pub(crate) fn unit_box(top_tangent: BoxAxis, lanes: &[SurfaceLane; 6]) -> Mesh {
         }
         indices.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
     }
+    let colors = vec![[1.0_f32; 4]; positions.len()];
     Mesh::new(PrimitiveTopology::TriangleList, default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, packs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_indices(Indices::U16(indices))
-}
-
-/// Surface a failed construction-map load (ADR-0011, the stance `world::report_failed_terrain_map`
-/// takes). A map that fails to decode leaves the material unprepared, and bevy then draws no
-/// construction at all while every collider stands: invisible walls. Required, in-repo asset ⇒ panic.
-fn report_failed_construction_map(
-    mut failures: MessageReader<AssetLoadFailedEvent<Image>>,
-    required: Option<Res<Maps>>,
-) {
-    let Some(required) = required else {
-        return;
-    };
-    for failure in failures.read() {
-        if required.0.contains(&failure.id) {
-            let (path, err) = (&failure.path, &failure.error);
-            error!("required construction map {path} failed to load: {err}");
-            panic!("required construction map {path} failed to load: {err}");
-        }
-    }
 }
 
 /// Mounted by `world` beside the ground's material, on every composition: `world`'s environment
 /// spawn takes this material's asset store wherever it runs, and the plugin's render half is behind
 /// the render app, which the dedicated server does not have.
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<ConstructionMaterial>::default())
-        .add_systems(Update, report_failed_construction_map);
+    app.add_plugins(MaterialPlugin::<ConstructionMaterial>::default());
 }
 
 #[cfg(test)]

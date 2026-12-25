@@ -1,8 +1,8 @@
 //! The game's damage-model view, game state only.
 //!
-//! The damage camera's part of the startup warm-up (`crate::vfx`, `prewarm`): a specimen of every
-//! pipeline the x-ray, the corner and the kill cam's lesson draw with, so that none of them
-//! compiles during a match. Three things choose a mesh's pipeline, and each is the live draw's:
+//! The damage camera's specimens for the warm-up ([`crate::warm_up`]): one of every pipeline the
+//! x-ray, the corner and the kill cam's lesson draw with. Three things choose a mesh's pipeline,
+//! and each is the live draw's:
 //!
 //! - its camera's view key: the player's camera draws its own specimens, and the inset's and the
 //!   masks' cameras are built by the functions that build the live ones ([`stage::inset_camera`],
@@ -11,31 +11,18 @@
 //!   it at each level of detail, the rounds' meshes, and the shapes the stage makes itself;
 //! - its material's type, blend and key: materials made by the functions that dress the live views.
 
-use std::collections::HashSet;
-use std::hash::Hash;
-
-use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::system::SystemParam;
-use bevy::gltf::{Gltf, GltfMesh, GltfNode};
-use bevy::mesh::{MeshVertexAttributeId, PrimitiveTopology, VertexFormat};
 use bevy::prelude::*;
 use bevy::render::storage::ShaderBuffer;
-use bevy::world_serialization::WorldAsset;
 
 use super::look::{self, BeltLook, BeltLookMaterial, LookMaterial, MaskSet};
 use super::material::{GlowMaterial, OutlineMaterial, SliceMaterial, SliceParams};
 use super::potency::Potency;
 use super::stage;
 use super::timeline::CornerKind;
-use crate::assets::PresentationLoads;
-use crate::geometry_lod::GeometryLodChains;
 use crate::render_policy::{CameraProfile, VisualScope};
-use crate::rounds::BodyModel;
-use crate::track::{belt_draw, link_view};
-
-/// Resolution: the specimens' scale. The largest is a tank's mesh, metres across; at this scale it
-/// is under a millimetre, so from the player's camera it covers no pixel.
-const SPECIMEN_SCALE: f32 = 1.0e-4;
+use crate::track::belt_draw;
+use crate::warm_up::{self, Authored};
 
 /// The cameras the damage camera draws with, each compiling pipelines of its own.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -73,30 +60,6 @@ impl View {
     }
 }
 
-/// A mesh's share of the choice of its pipeline: its topology and vertex attributes.
-type Layout = (
-    PrimitiveTopology,
-    Vec<(MeshVertexAttributeId, VertexFormat)>,
-);
-
-fn layout(mesh: &Mesh) -> Layout {
-    let attributes = mesh.attributes().map(|(a, _)| (a.id, a.format)).collect();
-    (mesh.primitive_topology(), attributes)
-}
-
-/// The first of `items` of each `key`.
-fn one_of_each<T, K: Eq + Hash>(
-    items: impl IntoIterator<Item = T>,
-    key: impl Fn(&T) -> K,
-) -> Vec<T> {
-    let mut seen = HashSet::new();
-    let items = items.into_iter();
-    items.filter(|item| seen.insert(key(item))).collect()
-}
-
-/// A mesh and the material its glb gives it.
-type Authored = (Handle<Mesh>, Handle<StandardMaterial>);
-
 /// What the damage camera draws that it does not make itself.
 struct Sources {
     /// One of the tank's meshes of each layout, its LOD rungs included.
@@ -111,7 +74,7 @@ struct Sources {
 
 /// The stores the specimens are made in.
 #[derive(SystemParam)]
-struct Stores<'w> {
+pub(super) struct Stores<'w> {
     images: ResMut<'w, Assets<Image>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     buffers: ResMut<'w, Assets<ShaderBuffer>>,
@@ -123,114 +86,23 @@ struct Stores<'w> {
     belts: ResMut<'w, Assets<BeltLookMaterial>>,
 }
 
-/// The view glbs the specimens are taken from.
-#[derive(Resource)]
-pub(crate) struct Glbs {
-    tank: Handle<Gltf>,
-    rounds: Vec<Handle<Gltf>>,
-}
-
-/// Ask for the [`Glbs`]. The first tank waits for the rounds' as it does for its own, so one that
-/// cannot load stops the game at the loading screen.
-pub(crate) fn request(
+/// Put the damage camera's specimens under the warm-up's rig, and the cameras that draw those the
+/// player's does not.
+pub(super) fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    glbs: warm_up::Glbs,
+    mut stores: Stores,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    mut required: ResMut<PresentationLoads>,
 ) {
-    let root = crate::assets::asset_root();
-    let rounds = BodyModel::shipped().iter().map(|model| {
-        crate::assets::require_file(&root, model.scene, "rounds::BodyModel");
-        let glb: Handle<Gltf> = asset_server.load(model.scene);
-        required
-            .0
-            .push((model.scene.to_owned(), glb.clone().untyped()));
-        glb
-    });
-    commands.insert_resource(Glbs {
-        tank: asset_server.load(crate::tank::TANK_GLB_PATH),
-        rounds: rounds.collect(),
-    });
-}
-
-/// Whether [`Specimens`] can spawn: every one of the [`Glbs`] has loaded, and the tank's levels of
-/// detail are known.
-pub(crate) fn loaded(
-    glbs: Res<Glbs>,
-    asset_server: Res<AssetServer>,
-    chains: Option<Res<GeometryLodChains>>,
-) -> bool {
-    let mut glbs = glbs.rounds.iter().chain([&glbs.tank]);
-    glbs.all(|glb| asset_server.is_loaded(glb)) && chains.is_some()
-}
-
-/// What the startup warm-up draws of the damage camera, once [`loaded`].
-#[derive(SystemParam)]
-pub(crate) struct Specimens<'w> {
-    glbs: Res<'w, Glbs>,
-    gltfs: Res<'w, Assets<Gltf>>,
-    gltf_nodes: Res<'w, Assets<GltfNode>>,
-    gltf_meshes: Res<'w, Assets<GltfMesh>>,
-    scenes: Res<'w, Assets<WorldAsset>>,
-    chains: Res<'w, GeometryLodChains>,
-    stores: Stores<'w>,
-}
-
-impl Specimens<'_> {
-    /// Every specimen under `rig`, and the cameras that draw those the player's does not.
-    pub(crate) fn spawn(&mut self, commands: &mut Commands, rig: Entity) {
-        let sources = self.sources();
-        draw(commands, rig, &sources, &mut self.stores);
-    }
-
-    fn sources(&self) -> Sources {
-        let glb = |glb: &Handle<Gltf>| self.gltfs.get(glb).expect("`loaded` saw every glb");
-        let tank = glb(&self.glbs.tank);
-        let primitives = |mesh: &Handle<GltfMesh>| {
-            let mesh = self.gltf_meshes.get(mesh);
-            let mesh = mesh.expect("a loaded glb's meshes load with it");
-            mesh.primitives
-                .iter()
-                .map(|primitive| primitive.mesh.clone())
-        };
-        let shoes = link_view::shoes(
-            tank,
-            &self.gltf_nodes,
-            &self.gltf_meshes,
-            &self.chains,
-            &self.stores.meshes,
-        );
-        Sources {
-            tank: one_of_each(tank.meshes.iter().flat_map(primitives), |mesh| {
-                self.layout(mesh)
-            }),
-            authored: self.authored(tank),
-            rounds: self
-                .glbs
-                .rounds
-                .iter()
-                .flat_map(|round| self.authored(glb(round)))
-                .collect(),
-            shoes: one_of_each(shoes, layout),
-        }
-    }
-
-    /// `glb`'s scene as authored, one mesh of each layout and material.
-    fn authored(&self, glb: &Gltf) -> Vec<Authored> {
-        let scene = glb.scenes.first().and_then(|scene| self.scenes.get(scene));
-        let world = &scene.expect("a view glb's scene loads with it").world;
-        let mut meshes = world
-            .try_query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>()
-            .expect("a view glb's scene draws meshes in its materials");
-        let drawn = meshes
-            .iter(world)
-            .map(|(mesh, material)| (mesh.0.clone(), material.0.clone()));
-        one_of_each(drawn, |(mesh, material)| (self.layout(mesh), material.id()))
-    }
-
-    fn layout(&self, mesh: &Handle<Mesh>) -> Layout {
-        let mesh = self.stores.meshes.get(mesh);
-        layout(mesh.expect("a loaded glb's meshes load with it"))
-    }
+    let meshes = &stores.meshes;
+    let (shoes, _) = glbs.shoes(meshes);
+    let sources = Sources {
+        tank: glbs.tank_layouts(meshes),
+        authored: glbs.tank(meshes),
+        rounds: glbs.rounds(meshes),
+        shoes,
+    };
+    draw(&mut commands, add.entity, &sources, &mut stores);
 }
 
 /// Spawn under `rig` a specimen of every pipeline the damage camera draws `sources` and its own
@@ -251,9 +123,9 @@ fn draw(commands: &mut Commands, rig: Entity, sources: &Sources, stores: &mut St
                 camera.insert(stage::inset_camera(images, profile, true, lens.clone()));
             }
         }
-        let scale = Transform::from_scale(Vec3::splat(SPECIMEN_SCALE));
-        let group = commands.spawn((view, scope, scale, Visibility::default(), ChildOf(rig)));
-        (view, group.id())
+        let group = warm_up::group(commands, rig, scope);
+        commands.entity(group).insert(view);
+        (view, group)
     };
     let groups = [
         group(View::Player, &[]),
@@ -276,7 +148,7 @@ fn draw(commands: &mut Commands, rig: Entity, sources: &Sources, stores: &mut St
         bench.show(&[View::Player, View::Corner], mesh, &outline);
         bench.show(&[View::Mask], mesh, &mask);
     }
-    for (mesh, material) in &sources.authored {
+    for Authored { mesh, material, .. } in &sources.authored {
         bench.show(&[View::Corner], mesh, material);
         let original = stores.standard.get(material);
         let original = original.expect("a loaded glb's materials load with it");
@@ -286,7 +158,7 @@ fn draw(commands: &mut Commands, rig: Entity, sources: &Sources, stores: &mut St
 
     // The round, and the pieces of its burst in its material.
     let piece = stores.meshes.add(Tetrahedron::default());
-    for (mesh, material) in &sources.rounds {
+    for Authored { mesh, material, .. } in &sources.rounds {
         for mesh in [mesh, &piece] {
             bench.show(&View::PICTURES, mesh, material);
             bench.show(&[View::Mask], mesh, &mask);
@@ -333,24 +205,17 @@ struct Bench<'a, 'w, 's> {
 }
 
 impl Bench<'_, '_, '_> {
-    /// `mesh` in `material`, unculled, in each of `views`.
+    /// `mesh` in `material` in each of `views`.
     fn show<M: Material>(&mut self, views: &[View], mesh: &Handle<Mesh>, material: &Handle<M>) {
         for (_, group) in self.groups.iter().filter(|(view, _)| views.contains(view)) {
-            self.commands.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::IDENTITY,
-                NoFrustumCulling,
-                ChildOf(*group),
-            ));
+            warm_up::show(self.commands, *group, mesh, material);
         }
     }
 }
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::any::type_name;
-    use std::hash::{DefaultHasher, Hasher};
+    use std::collections::HashSet;
     use std::mem::{Discriminant, discriminant};
 
     use bevy::ecs::query::QueryFilter;
@@ -358,16 +223,7 @@ pub(super) mod tests {
 
     use super::*;
     use crate::render_policy;
-
-    /// What chooses a mesh's pipeline, its camera's view key apart.
-    #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-    pub struct Pipeline {
-        layout: Layout,
-        /// The material's type.
-        pub material: &'static str,
-        blend: String,
-        key: u64,
-    }
+    use crate::warm_up::Pipeline;
 
     /// A pipeline as a camera compiles it: the camera's view, its lens's kind and the mesh's share.
     pub type Drawn = (View, Discriminant<Projection>, Pipeline);
@@ -397,33 +253,13 @@ pub(super) mod tests {
 
     /// The pipeline of the drawn mesh `entity`. A material the warm-up does not know fails here.
     fn pipeline(world: &World, entity: Entity) -> Pipeline {
-        fn of<M: Material>(world: &World, entity: Entity) -> Option<(&'static str, String, u64)>
-        where
-            M::Data: Hash,
-        {
-            let handle = world.get::<MeshMaterial3d<M>>(entity)?;
-            let material = world.resource::<Assets<M>>().get(&handle.0);
-            let material = material.expect("a drawn mesh's material");
-            let mut key = DefaultHasher::new();
-            material.bind_group_data().hash(&mut key);
-            let blend = format!("{:?}", material.alpha_mode());
-            Some((type_name::<M>(), blend, key.finish()))
-        }
-        let (material, blend, key) = of::<GlowMaterial>(world, entity)
-            .or_else(|| of::<OutlineMaterial>(world, entity))
-            .or_else(|| of::<SliceMaterial>(world, entity))
-            .or_else(|| of::<LookMaterial>(world, entity))
-            .or_else(|| of::<BeltLookMaterial>(world, entity))
-            .or_else(|| of::<StandardMaterial>(world, entity))
-            .expect("the damage camera draws a material with no specimen: add it to `warm::draw`");
-        let mesh = world.get::<Mesh3d>(entity).expect("a drawn mesh");
-        let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0);
-        Pipeline {
-            layout: layout(mesh.expect("a drawn mesh's asset")),
-            material,
-            blend,
-            key,
-        }
+        Pipeline::of::<GlowMaterial>(world, entity)
+            .or_else(|| Pipeline::of::<OutlineMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<SliceMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<LookMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<BeltLookMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<StandardMaterial>(world, entity))
+            .expect("the damage camera draws a material with no specimen: add it to `warm::draw`")
     }
 
     /// The real [`draw`] over a tank and a shoe that are each `tank`, and a `round`, all in a default
@@ -451,10 +287,15 @@ pub(super) mod tests {
         let material = world
             .resource_mut::<Assets<StandardMaterial>>()
             .add(StandardMaterial::default());
+        let authored = |mesh| Authored {
+            mesh,
+            material: material.clone(),
+            name: None,
+        };
         let sources = Sources {
             tank: vec![tank.clone()],
-            authored: vec![(tank, material.clone())],
-            rounds: vec![(round, material)],
+            authored: vec![authored(tank)],
+            rounds: vec![authored(round)],
             shoes,
         };
         world
@@ -510,8 +351,8 @@ pub(super) mod tests {
     }
 
     /// Each specimen is drawn by its own view's cameras and by no other, and each view has one that
-    /// draws. The warm-up relies on it: a specimen no camera draws compiles nothing, in silence, and
-    /// one that another view draws compiles a pipeline no frame uses.
+    /// draws. The warm-up relies on it: a specimen no camera draws holds the loading screen until the
+    /// game stops, and one that another view draws compiles a pipeline no frame uses.
     #[test]
     fn each_specimen_is_drawn_by_its_own_view() {
         let mesh = Mesh::from(Cuboid::default());

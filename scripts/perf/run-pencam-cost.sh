@@ -273,7 +273,7 @@ for cond in "${CONDITIONS[@]}"; do
     grep -q "simulation script complete" "$OUT/$cond.opponent.log" \
       || invalid "$cond" "the opponent never completed its script (see $OUT/$cond.opponent.log)"
     connects="$(grep -c "client connected" "$OUT/$cond.server.log" || true)"
-    (( connects == 2 )) || invalid "$cond" "$connects client connects for 2 clients — a lane burned (cold shader cache?); rerun warm"
+    (( connects == 2 )) || invalid "$cond" "$connects client connects for 2 clients — a lane burned (see $log and $OUT/$cond.opponent.log)"
   fi
 
   [[ -f "$stream" ]] || invalid "$cond" "no frame stream at $stream"

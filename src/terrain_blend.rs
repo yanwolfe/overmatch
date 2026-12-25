@@ -51,8 +51,10 @@ use bevy::shader::ShaderRef;
 
 use crate::ground_types::{GroundTypes, PrintResponse};
 use crate::map::MapManifest;
+use crate::render_policy::VisualScope;
 use crate::terrain_grid::{RowOrder, TerrainExtent};
 use crate::terrain_surface::surface;
+use crate::warm_up;
 
 /// The ground material: bevy's `StandardMaterial` (which carries the BASE pack's three maps and
 /// every lighting parameter) extended with [`TerrainBlend`] (the three layer arrays, the mask, and
@@ -345,7 +347,22 @@ pub(crate) fn layer_census() -> String {
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<TerrainMaterial>::default());
+    app.add_plugins(MaterialPlugin::<TerrainMaterial>::default())
+        .add_observer(show_specimen);
+}
+
+/// The ground's specimen for the warm-up: a tile of the map's own.
+fn show_specimen(
+    add: On<Add<warm_up::Rig>>,
+    tiles: Query<(&Mesh3d, &MeshMaterial3d<TerrainMaterial>, &VisualScope)>,
+    mut commands: Commands,
+) {
+    let (mesh, material, &scope) = tiles
+        .iter()
+        .next()
+        .expect("every root that mounts the warm-up draws the map's ground");
+    let group = warm_up::group(&mut commands, add.entity, scope);
+    warm_up::show(&mut commands, group, &mesh.0, &material.0);
 }
 
 #[cfg(test)]

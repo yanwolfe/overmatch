@@ -7,10 +7,9 @@ use std::collections::VecDeque;
 
 use super::look::trail as look;
 
-use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::NoFrustumCulling;
+use bevy::asset::{AssetEventSystems, RenderAssetUsages};
+use bevy::camera::visibility::{NoFrustumCulling, VisibilitySystems};
 use bevy::image::Image;
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -20,8 +19,10 @@ use bevy::shader::ShaderRef;
 use serde_json::json;
 
 use crate::ballistics::{PenetrationMarks, ShellPath, Shot};
+use crate::render_policy::{ScopeResolution, VisualScope};
 use crate::rounds::{FlightEffects, SmokeEmission};
 use crate::view::PlayerView;
+use crate::warm_up;
 use crate::{ShotClock, ShotId};
 
 use super::ViewRng;
@@ -35,13 +36,25 @@ const TRAIL_MAX_POINTS: usize = 128;
 const TRAIL_CAP: usize = 8;
 
 pub(super) fn plugin(app: &mut App) {
+    // In a test build `update_trails` writes it.
+    #[cfg(test)]
+    app.add_message::<TrailStationMeshEvidence>();
     app.init_resource::<TrailRing>()
         .add_plugins(MaterialPlugin::<VfxTrailMaterial>::default())
         .add_systems(Startup, setup_trail_assets)
         .add_observer(attach_trail)
         .add_observer(flush_removed_shell_path)
-        // Invariant: rebuild after transform propagation.
-        .add_systems(PostUpdate, update_trails.after(TransformSystems::Propagate));
+        .add_observer(show_specimen)
+        // Invariant: rebuild after transform propagation, and give a ribbon its `Mesh3d` before
+        // anything that must see it for the ribbon to be drawn that frame.
+        .add_systems(
+            PostUpdate,
+            update_trails
+                .after(TransformSystems::Propagate)
+                .before(ScopeResolution)
+                .before(VisibilitySystems::VisibilityPropagate)
+                .before(AssetEventSystems),
+        );
 }
 
 /// Mount the minimum real trail pipeline the loss-injected harness needs. This deliberately omits
@@ -138,11 +151,11 @@ impl Material for VfxTrailMaterial {
 
 /// Preloaded trail view assets: the one shared material.
 #[derive(Resource)]
-pub(super) struct TrailAssets {
-    pub(super) material: Handle<VfxTrailMaterial>,
+struct TrailAssets {
+    material: Handle<VfxTrailMaterial>,
 }
 
-pub(super) fn setup_trail_assets(
+fn setup_trail_assets(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<VfxTrailMaterial>>,
@@ -297,8 +310,7 @@ fn attach_trail(
             // TRAIL_CAP).
             NoFrustumCulling,
             Transform::IDENTITY,
-            NotShadowCaster,
-            NotShadowReceiver,
+            VisualScope::WORLD_EFFECT,
         ))
         .id();
     crate::push_capped_entity(&mut commands, &mut ring.0, trail, TRAIL_CAP);
@@ -784,9 +796,20 @@ fn ribbon_vertices(
     }
 }
 
-/// A tiny but real ribbon mesh for the startup pipeline prewarm: same attribute layout and enough
-/// geometry that the trail pipeline compiles against exactly what live trails will draw.
-pub(super) fn prewarm_ribbon_mesh() -> Mesh {
+/// The trail's specimen for the warm-up.
+fn show_specimen(
+    add: On<Add<warm_up::Rig>>,
+    assets: Res<TrailAssets>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
+    let ribbon = meshes.add(specimen_ribbon());
+    warm_up::show(&mut commands, group, &ribbon, &assets.material);
+}
+
+/// A tiny but real ribbon, of the vertex layout live trails draw.
+fn specimen_ribbon() -> Mesh {
     // Resolution: synthetic geometry only compiles the vertex layout; never shown as an effect.
     let emission = SmokeEmission {
         lifetime_s: 2.0,

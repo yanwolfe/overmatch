@@ -160,10 +160,11 @@
 
 use bevy::asset::AssetEventSystems;
 use bevy::ecs::error::BevyError;
-use bevy::gltf::{Gltf, GltfMesh, GltfNode};
+use bevy::gltf::{Gltf, GltfMesh, GltfNode, GltfPrimitive};
 use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
+use bevy::world_serialization::WorldInstanceReady;
 
 use crate::geometry_lod::{Chain, ChainRef, GeometryLodChains};
 use crate::view::{PlayerView, ViewError, ViewProfile};
@@ -176,11 +177,10 @@ use super::side::{PerSide, Side};
 pub(crate) fn template_plugin(app: &mut App) {
     app.add_plugins(super::belt_draw::plugin);
     app.add_systems(Startup, require_shoe_template);
+    app.add_observer(hide_link_template);
     app.add_systems(
         Update,
         (
-            // `Added<Name>` also re-hides templates reinstantiated by hot reload.
-            hide_link_template,
             // Bind once, after the declared view supplies a profile for certified switch metres.
             // Until then there are no shoes; binding against a guessed view would be wrong.
             bind_link_template
@@ -710,12 +710,22 @@ fn verify_template_document(document: &gltf::Document, path: &str) {
     );
 }
 
-/// `Added<Name>` re-hides reinstantiated templates on hot reload. Name both `Link` and `Link_Box`
-/// rather than relying on parenting to hide the material-free white box.
-fn hide_link_template(mut commands: Commands, fresh: Query<(Entity, &Name), Added<Name>>) {
-    for (entity, name) in &fresh {
-        if matches!(name.as_str(), LINK_NODE | LINK_BOX_NODE) {
-            commands.entity(entity).insert(Visibility::Hidden);
+/// Hide the template in the flush its scene lands in, a hot reload's included, so that no frame
+/// draws it: the warm-up has no specimen of either in the player's view as the glb dresses it, and
+/// relies on neither being drawn. Both are named, rather than the box left to its parent's
+/// visibility.
+fn hide_link_template(
+    landed: On<WorldInstanceReady>,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    mut commands: Commands,
+) {
+    for node in children.iter_descendants(landed.entity) {
+        let template = names
+            .get(node)
+            .is_ok_and(|name| matches!(name.as_str(), LINK_NODE | LINK_BOX_NODE));
+        if template {
+            commands.entity(node).insert(Visibility::Hidden);
         }
     }
 }
@@ -1101,30 +1111,35 @@ fn mirrored_mesh(source: &Mesh) -> Mesh {
     mesh
 }
 
-/// The shoe a right-hand belt draws at each level of detail, source first, as
-/// [`bind_link_template`] binds it, read from the loaded view glb `glb`: what the startup warm-up
-/// draws belts of before any view stands to bind from.
-pub(crate) fn shoes(
+/// The shoe's one primitive in the loaded view glb `glb`.
+pub(crate) fn shoe_primitive<'a>(
     glb: &Gltf,
     nodes: &Assets<GltfNode>,
-    gltf_meshes: &Assets<GltfMesh>,
-    chains: &GeometryLodChains,
-    meshes: &Assets<Mesh>,
-) -> Vec<Mesh> {
-    let source = glb
-        .named_nodes
+    gltf_meshes: &'a Assets<GltfMesh>,
+) -> &'a GltfPrimitive {
+    glb.named_nodes
         .get(LINK_NODE)
         .and_then(|node| nodes.get(node)?.mesh.as_ref())
         .and_then(|mesh| gltf_meshes.get(mesh)?.primitives.first())
-        .expect("`require_shoe_template` refuses a view glb whose shoe node draws no primitive");
+        .expect("`require_shoe_template` refuses a view glb whose shoe node draws no primitive")
+}
+
+/// The shoe a right-hand belt draws at each level of detail, `source` first, as
+/// [`bind_link_template`] binds it: what the warm-up draws belts of before any view stands to bind
+/// from.
+pub(crate) fn shoes(
+    source: &Handle<Mesh>,
+    chains: &GeometryLodChains,
+    meshes: &Assets<Mesh>,
+) -> Vec<Mesh> {
     let loaded = |mesh: &Handle<Mesh>| {
         meshes
             .get(mesh)
             .expect("a loaded glb's meshes load with it")
     };
-    let chain = chains.of_mesh(source.mesh.id());
+    let chain = chains.of_mesh(source.id());
     let rungs: &[Handle<Mesh>] = chain.map_or(&[], ChainRef::rungs);
-    let mut shoes = vec![loaded(&source.mesh).clone()];
+    let mut shoes = vec![loaded(source).clone()];
     for (index, rung) in rungs.iter().enumerate() {
         let pair = lod_shoe_meshes(index + 1, loaded(rung));
         shoes.push(pair.get(Side::Right).clone());
@@ -1272,6 +1287,57 @@ mod tests {
     use std::f32::consts::FRAC_PI_2;
 
     use super::*;
+
+    /// The bare shoe and its marker box are hidden by the end of the frame their scene lands in. The
+    /// warm-up relies on it, with no specimen of either: drawn for one frame, each would build its
+    /// pipelines as the player's own tank arrives in the match.
+    #[test]
+    fn the_template_is_hidden_in_the_frame_its_scene_lands() {
+        use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldSerializationPlugin};
+        let mut app = App::new();
+        app.add_plugins((
+            TaskPoolPlugin::default(),
+            AssetPlugin::default(),
+            WorldSerializationPlugin,
+        ))
+        .add_observer(hide_link_template);
+        let mut scene = World::new();
+        let shoe = scene
+            .spawn((Name::new(LINK_NODE), Visibility::Inherited))
+            .id();
+        scene.spawn((
+            Name::new(LINK_BOX_NODE),
+            Visibility::Inherited,
+            ChildOf(shoe),
+        ));
+        scene.spawn((Name::new("Hull"), Visibility::Inherited));
+        let scene = app
+            .world_mut()
+            .resource_mut::<Assets<WorldAsset>>()
+            .add(WorldAsset::new(scene));
+        app.world_mut().spawn(WorldAssetRoot(scene));
+
+        let mut nodes = app.world_mut().query::<(&Name, &Visibility)>();
+        let landed = (0..8).find_map(|_| {
+            app.update();
+            let nodes = nodes.iter(app.world());
+            let nodes: Vec<_> = nodes
+                .map(|(name, visibility)| (name.to_string(), *visibility))
+                .collect();
+            (!nodes.is_empty()).then_some(nodes)
+        });
+        let mut landed = landed.expect("the scene lands within a few frames");
+        landed.sort_by(|a, b| a.0.cmp(&b.0));
+        let expected = [
+            ("Hull", Visibility::Inherited),
+            (LINK_NODE, Visibility::Hidden),
+            (LINK_BOX_NODE, Visibility::Hidden),
+        ];
+        assert_eq!(
+            landed,
+            expected.map(|(name, visibility)| (name.to_owned(), visibility))
+        );
+    }
 
     /// View admission relies on the file's own template, even when the export omitted all axles.
     /// Missing nodes, incorrect parenting and a missing material must refuse before instantiation.

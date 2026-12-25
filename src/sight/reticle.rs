@@ -26,6 +26,7 @@ use crate::state::GameplaySet;
 use crate::tank::{Controlled, Hull, Rig, TankViews, ViewNode};
 use crate::ui_font::{UiFonts, set_text};
 use crate::view::PlayerView;
+use crate::warm_up;
 
 use super::{SightMode, sight_line, view_available};
 
@@ -91,6 +92,7 @@ pub(super) fn plugin(app: &mut App) {
         .init_match_resource::<Toast>()
         // [`OpticMaskMaterial`] owns the custom-shaded glass cutout.
         .add_plugins(UiMaterialPlugin::<OpticMaskMaterial>::default())
+        .add_observer(show_specimen)
         .add_systems(Startup, spawn_view_death_overlay)
         .add_systems(
             OnEnter(Flow::InMatch),
@@ -516,25 +518,50 @@ impl UiMaterial for OpticMaskMaterial {
 #[derive(Component)]
 struct OpticMask;
 
+/// The mask with its glass fully open.
+fn open_mask() -> OpticMaskMaterial {
+    let look = crate::sight::look::get();
+    OpticMaskMaterial {
+        params: OpticMaskParams {
+            glass: Vec4::new(
+                0.5,
+                0.5,
+                OPTIC_GLASS_UNPLACED,
+                look.optic_feather_fraction.0 * OPTIC_GLASS_UNPLACED,
+            ),
+            surround: Vec4::from_array(look.optic_surround_linear_rgba.0),
+        },
+    }
+}
+
+/// The mask's specimen for the warm-up: one pixel, just off the screen. A node is laid out only
+/// under UI nodes or as a root, so it falls with the rig rather than hanging under it.
+fn show_specimen(
+    _: On<Add<warm_up::Rig>>,
+    mut commands: Commands,
+    mut materials: ResMut<Assets<OpticMaskMaterial>>,
+) {
+    commands.spawn((
+        warm_up::FallsWithRig,
+        MaterialNode(materials.add(open_mask())),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(-1.0),
+            width: Val::Px(1.0),
+            height: Val::Px(1.0),
+            ..default()
+        },
+    ));
+}
+
 /// Hidden match-entry surround at `overlay::Overlay::SIGHT_FURNITURE_Z`: below graticule, intent
 /// cursor and overlays that cover the sight picture.
 fn spawn_optic_mask(mut commands: Commands, mut materials: ResMut<Assets<OpticMaskMaterial>>) {
     commands.spawn((
         FlowScoped(Flow::InMatch),
         OpticMask,
-        MaterialNode(materials.add(OpticMaskMaterial {
-            // Placed by `update_optic_mask` before it is ever shown; a fully open glass is the
-            // harmless pre-placement state.
-            params: OpticMaskParams {
-                glass: Vec4::new(
-                    0.5,
-                    0.5,
-                    OPTIC_GLASS_UNPLACED,
-                    crate::sight::look::get().optic_feather_fraction.0 * OPTIC_GLASS_UNPLACED,
-                ),
-                surround: Vec4::from_array(crate::sight::look::get().optic_surround_linear_rgba.0),
-            },
-        })),
+        // Placed by `update_optic_mask` before it is ever shown.
+        MaterialNode(materials.add(open_mask())),
         Node {
             position_type: PositionType::Absolute,
             width: Val::Percent(100.0),

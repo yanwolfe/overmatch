@@ -239,6 +239,15 @@ pub(crate) struct GeometryLodChains {
 }
 
 impl GeometryLodChains {
+    /// A certificate that names no chain, joined.
+    #[cfg(test)]
+    pub(crate) fn none() -> Self {
+        Self {
+            chains: Vec::new(),
+            by_mesh: HashMap::new(),
+        }
+    }
+
     /// The chain a spawned primitive's mesh belongs to, or `None` — source detail.
     pub(crate) fn of_mesh(&self, mesh: AssetId<Mesh>) -> Option<ChainRef<'_>> {
         self.by_mesh.get(&mesh).map(|&index| ChainRef {

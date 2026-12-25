@@ -39,19 +39,20 @@ pub(super) mod texture;
 
 use std::collections::BTreeMap;
 
-use bevy::camera::visibility::NoFrustumCulling;
 use bevy::pbr::decal::{ForwardDecal, ForwardDecalMaterial, ForwardDecalMaterialExt};
 use bevy::pbr::{ExtendedMaterial, ParallaxMappingMethod};
 use bevy::prelude::*;
 
 use crate::hull_marks::{HullMark, HullMarks, MarkKind, in_plane, parts_in_index_order, stretch};
+use crate::render_policy::VisualScope;
 use crate::substances::SurfaceFeedback;
 use crate::tank::{SimParts, ViewNode};
 use crate::terrain_shadow::{TerrainShadow, TerrainShadowed, TerrainShadowedMaterial};
+use crate::warm_up;
 use texture::VARIANTS;
 
 /// A mark's material: bevy's forward decal over a `StandardMaterial` under the terrain shadow.
-pub(super) type MarkMaterial = ForwardDecalMaterial<TerrainShadowedMaterial>;
+pub(crate) type MarkMaterial = ForwardDecalMaterial<TerrainShadowedMaterial>;
 
 /// The material each (kind, variant) shares.
 #[derive(Resource)]
@@ -157,12 +158,13 @@ pub(super) fn plugin(app: &mut App) {
             build_materials.after(crate::world::spawn_environment),
         )
         .add_systems(Update, draw_marks)
-        .add_observer(dress_surface);
+        .add_observer(dress_surface)
+        .add_observer(show_specimens);
 }
 
 /// Generate every (kind, variant)'s maps and material. The nine sets generate on their own
 /// threads; the elapsed time is logged.
-pub(super) fn build_materials(
+fn build_materials(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<MarkMaterial>>,
     terrain_shadow: Res<TerrainShadow>,
@@ -341,24 +343,23 @@ fn dress_surface(
     ));
 }
 
-/// One surface per kind under `rig`, so each kind's pipeline compiles during the startup prewarm
-/// rather than on the first hit. Unculled: nothing the camera sees has to be near them.
-pub(super) fn spawn_prewarm(commands: &mut Commands, rig: Entity) {
+/// The marks' specimens for the warm-up: one surface per kind, in the scope of the tank a live one
+/// hangs under.
+fn show_specimens(add: On<Add<warm_up::Rig>>, mut commands: Commands) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
     let feedback = crate::substances::SubstanceRegistry::shipped_static()
         .feedbacks()
         .next()
         .expect("a valid registry has a hard reference substance");
     for kind in MarkKind::ALL {
         commands.spawn((
+            warm_up::specimen(),
             MarkSurface {
                 feedback,
                 kind,
                 variant: 0,
             },
-            Transform::IDENTITY,
-            Visibility::default(),
-            NoFrustumCulling,
-            ChildOf(rig),
+            ChildOf(group),
         ));
     }
 }

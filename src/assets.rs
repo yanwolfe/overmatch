@@ -4,6 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+use bevy::asset::UntypedAssetLoadFailedEvent;
+use bevy::prelude::{MessageReader, Res};
+
 /// The checkout arm requires a Git marker before its assets can be used. A player's folder
 /// can imitate Cargo's path shape; that ambiguity must refuse startup, never select another tree.
 #[derive(Debug, PartialEq, Eq)]
@@ -201,11 +204,45 @@ pub(crate) fn asset_root() -> PathBuf {
         .unwrap_or_else(|error| crate::refuse_start(error.to_string()))
 }
 
-/// Client-only dependencies collected in `PreStartup`, before tank admission starts in `Startup`.
-/// Each view plugin contributes its own handles. A headless composition with no view plugins has
-/// no such resource and no presentation dependencies.
+/// What the loading screen waits for, each with its path: the first tank and the warm-up both wait
+/// until all of it has loaded. Each view plugin adds its own in `PreStartup`, and
+/// `world::spawn_environment` the ground's and the constructions' maps, before
+/// `tank::load_tank_assets` reads it. Empty where nothing is drawn.
 #[derive(bevy::prelude::Resource, Default)]
 pub(crate) struct PresentationLoads(pub Vec<(String, bevy::asset::UntypedHandle)>);
+
+/// Stop the game when one of the [`PresentationLoads`] fails (ADR-0011), in a root where nothing
+/// waits for them too (the armour sandbox): bevy draws nothing with an image or a font that failed.
+pub(crate) fn report_failed_load(
+    mut failures: MessageReader<UntypedAssetLoadFailedEvent>,
+    loads: Res<PresentationLoads>,
+) {
+    for UntypedAssetLoadFailedEvent { id, path, error } in failures.read() {
+        assert!(
+            loads.0.iter().all(|(_, load)| load.id() != *id),
+            "required asset {path} failed to load: {error} — restore or re-export the file"
+        );
+    }
+}
+
+/// Whether the required asset `path` has loaded with everything it depends on. A load that failed is
+/// not one still in flight: read as "not yet" it holds its waiter for the rest of the session with
+/// no error, so it panics in every build, naming the asset (ADR-0011).
+pub(crate) fn required_loaded(
+    server: &bevy::asset::AssetServer,
+    path: &str,
+    asset: impl Into<bevy::asset::UntypedAssetId>,
+) -> bool {
+    use bevy::asset::RecursiveDependencyLoadState::{Failed, Loaded, Loading, NotLoaded};
+    match server.recursive_dependency_load_state(asset) {
+        Loaded => true,
+        NotLoaded | Loading => false,
+        Failed(err) => panic!(
+            "required asset `{path}` failed to load: {err} — restore or re-export the file; the \
+             game has no default to fall back to"
+        ),
+    }
+}
 
 /// Refuse an authored presentation dependency before play. These paths use the same root as
 /// Bevy's file reader; a missing file, an empty export or an unhydrated LFS pointer is an asset
@@ -236,6 +273,38 @@ pub(crate) fn require_file(root: &Path, path: &str, field: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file that loads while a map it names does not stops the game and is named. The player relies
+    /// on it: read as loaded, a tank is drawn without its surface; read as still on its way, the
+    /// loading screen never ends.
+    #[test]
+    #[should_panic(expected = "required asset `fixture.glb` failed to load")]
+    fn a_required_asset_whose_own_map_fails_stops_the_game() {
+        use bevy::prelude::*;
+
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>();
+        app.register_asset_loader(bevy::image::ImageLoader::new(
+            bevy::image::CompressedImageFormats::NONE,
+        ));
+        let server = app.world().resource::<AssetServer>().clone();
+        let owner = server.add(StandardMaterial {
+            base_color_texture: Some(server.load("no/such/map.png")),
+            ..default()
+        });
+        // Fixture bound on a missing file's refusal by the disk.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
+            app.update();
+            assert!(
+                !required_loaded(&server, "fixture.glb", &owner),
+                "its map is missing"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
 
     /// Client admission relies on readable exports. A missing path or an LFS pointer must refuse
     /// at the file gate rather than becoming silent audio or a blank effect during play.

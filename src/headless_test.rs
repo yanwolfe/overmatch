@@ -4111,5 +4111,6 @@ mod drive_load;
 mod floor;
 mod frozen_rubble;
 mod track_scorecard;
+mod warm_up;
 #[cfg(feature = "bitprobe")]
 pub(crate) use drive_load::coast_equilibrium;

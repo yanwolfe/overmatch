@@ -260,6 +260,8 @@ mod vfx;
 /// separate pixel-budget tuning.
 /// Every windowed root mounts it; headless roots have no view.
 mod view;
+/// The warm-up: every pipeline a match draws with, built behind the loading screen.
+mod warm_up;
 mod world;
 
 /// Shared `DefaultPlugins`: [`assets::asset_root`] and [`client_render_plugin`].
@@ -796,7 +798,7 @@ impl Plugin for ClientPlugin {
             // The small rubble they shed (view-only, ADR-0014).
             construction::view::crumbs::plugin,
         ));
-        app.add_plugins(drive_hud::plugin);
+        app.add_plugins((drive_hud::plugin, warm_up::plugin));
         // The pen cam's shooter corner over the player's own hits (view-only; the store it reads
         // is mounted by `GamePlugin`).
         app.add_plugins(damage_cam::pen_cam::game::plugin);
@@ -870,6 +872,7 @@ impl Plugin for NetClientPlugin {
             view::plugin,
             geometry_lod::view_plugin,
             tank_surface::plugin,
+            warm_up::plugin,
         ));
         app.add_plugins((
             // The render half of ballistics (see `ClientPlugin`): the shell glb, the tracer streak

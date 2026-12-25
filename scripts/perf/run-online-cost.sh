@@ -35,7 +35,7 @@
 #
 # Per condition, frame-run.zsh's gates (settings loaded, uncapped, the analyzer's stream gates
 # including drawn frames) plus this runner's:
-#   * the measured client connected exactly once (a reconnect burns a lane: cold shader cache),
+#   * the measured client connected exactly once (a reconnect burns a lane),
 #     held its input slot and was released into combat before the window opened;
 #   * every load client held its input slot before the window opened, was alive when it closed, and
 #     connected exactly once.
@@ -274,7 +274,7 @@ condition_gates() {
   local cond="$1" log="$2" connects i
   [[ -n "$released" ]] || frame_run_invalid "$cond" "the measured client was never released into combat (no '$RELEASED' line; see $log)"
   connects="$(grep -c 'client: connected (entity' "$log" || true)"
-  (( connects == 1 )) || frame_run_invalid "$cond" "$connects connects for the measured client — a reconnect burned a lane (cold shader cache?); rerun warm (see $log)"
+  (( connects == 1 )) || frame_run_invalid "$cond" "$connects connects for the measured client — a reconnect burned a lane (see $log)"
   for (( i = 1; i <= load_count; i++ )); do
     connects="$(grep -c 'client: connected (entity' "$OUT/$cond.load$i.log" || true)"
     (( connects == 1 )) || frame_run_invalid "$cond" "load client $i connected $connects times (see $OUT/$cond.load$i.log)"

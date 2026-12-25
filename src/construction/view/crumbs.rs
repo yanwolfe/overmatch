@@ -49,8 +49,6 @@ mod draw;
 mod matter;
 mod motion;
 
-pub(crate) use draw::{Kit, setup};
-
 /// Resolution: how many crumbs are kept and drawn, those of five village houses crushed to the last
 /// chunk (DERIVED about 1,600 each). It bounds the table and the vertices drawn. A frame's work is
 /// what moves instead: each crumb in the air, or on or near a chunk or a shoe that moved ([`beds`]):

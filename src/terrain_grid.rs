@@ -1469,9 +1469,9 @@ pub(crate) mod tests {
     }
 
     /// CI must catch missing maps, LFS pointers, PNG/JPG single-mip regressions (MEASURED 30 fps),
-    /// and missing `basis-universal` support; `world::report_failed_terrain_map` runs only with a
-    /// window. All three bound maps need mipmapped KTX2 headers; albedo represents their shared
-    /// transcode law through Bevy's loader.
+    /// and missing `basis-universal` support; the game loads these maps only with a window. All
+    /// three bound maps need mipmapped KTX2 headers; albedo represents their shared transcode law
+    /// through Bevy's loader.
     /// Transcode target follows flags, not the host GPU: `CompressedImageFormats::BC` chooses BC7,
     /// Apple Silicon uses ASTC 4x4 (`get_transcoded_formats`), both 8 bpp. Albedo requests sRGB as
     /// `world::MapEncoding` does.

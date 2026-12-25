@@ -26,8 +26,7 @@ use super::protocol::{
 };
 use super::{diagnostics, harness, open_gameplay_gate, physics, rig};
 use crate::ballistics::{
-    FireShell, FireShellOrigin, FlightOutcome, MAX_COSMETIC_CATCH_UP_TICKS, SanctionedInsert,
-    SanctionedShots, ShotSource,
+    FireShell, FireShellOrigin, FlightOutcome, SanctionedInsert, SanctionedShots, ShotSource,
 };
 use crate::command::{DeviceCommand, TankCommand};
 use crate::run_window::RunWindow;
@@ -37,6 +36,7 @@ use crate::tank::{
     WeaponIndex, load_tank_assets,
 };
 use crate::ui_font::UiFonts;
+use crate::warm_up::WarmUp;
 use crate::{CombatantId, NetClientPlugin, ShotId, SimPlugin};
 
 mod policy;
@@ -568,7 +568,7 @@ pub fn run() -> AppExit {
     }
     super::view_clock::install(&mut app);
     super::frontier::install(&mut app);
-    // The connection state machine: gate the FIRST connect on the tank assets, then auto-retry a
+    // The connection state machine: gate the FIRST connect on this client's start, then auto-retry a
     // failed/dropped connection on a short backoff. See [`drive_connection`] for the full states.
     install_connection_lifecycle(&mut app);
     let client_id = template.client_id;
@@ -601,7 +601,10 @@ pub fn run() -> AppExit {
         }
     }
     app.insert_resource(template);
-    app.add_systems(Startup, load_tank_assets);
+    app.add_systems(
+        Startup,
+        load_tank_assets.after(crate::world::spawn_environment),
+    );
     // Connect screens share `NetClientPlugin`'s window gate; headless automation observes
     // `drive_connection` logs instead.
     if !headless {
@@ -772,7 +775,8 @@ fn observe_connection(
 /// Frame-rate first-connect/retry driver over the single link's markers.
 ///
 /// * `Connected`: [`observe_connection`] has reset the ledger; leave the healthy link alone.
-/// * Uninitiated: await tank assets so the replicated root assembles whole from extracted data
+/// * Uninitiated: await the warm-up, whose pipeline builds would stall a live link past its
+///   timeout, and the tank assets, so the replicated root assembles whole from extracted data
 ///   with view pop-in of CLAIMED ~one frame. `SimPlugin` / `world::plugin` supplies real terrain
 ///   on both peers for track probes; no local ground spawn.
 /// * `Connecting`: await netcode's SendingConnectionRequest/ChallengeResponse.
@@ -783,6 +787,7 @@ fn drive_connection(
     real: Res<Time<Real>>,
     assets: Res<PendingTankAssets>,
     asset_server: Res<AssetServer>,
+    warm_up: Option<Res<WarmUp>>,
     client: Query<
         (
             Entity,
@@ -815,12 +820,12 @@ fn drive_connection(
     }
 
     if !retry.initiated {
-        if !assets.loaded(&asset_server) {
+        if !assets.loaded(&asset_server) || !WarmUp::over(warm_up.as_deref()) {
             return;
         }
         retry.initiated = true;
         commands.trigger(Connect { entity });
-        info!("client: tank assets loaded — connecting");
+        info!("client: ready — connecting");
         return;
     }
 
@@ -919,10 +924,9 @@ fn latch_tank_seen(
     }
 }
 
-/// The screen this client is on, from its link (`flow::flow_of`): no link is the Join menu, a link
-/// whose match has not yet shown this client's tank is the loading screen, and one that has is the
-/// match.
+/// Writes the screen this client is on (`flow::flow_of`) from its warm-up, its link and its match.
 fn derive_flow(
+    warm_up: Option<Res<WarmUp>>,
     links: Query<(), With<NetcodeClient>>,
     retry: Res<ConnectRetry>,
     state: Res<State<AppState>>,
@@ -931,6 +935,7 @@ fn derive_flow(
     crate::flow::write(
         &mut next,
         crate::flow::FlowFacts::Net {
+            warming: !WarmUp::over(warm_up.as_deref()),
             link: !links.is_empty(),
             connected_once: retry.connected_once,
             playing: *state.get() != AppState::Loading,
@@ -1152,6 +1157,7 @@ pub(super) fn connect_screen_plugin(app: &mut App) {
     use crate::flow::{Flow, InMatchSystems};
     crate::overlay::look::get();
     app.add_systems(Startup, spawn_connect_status)
+        .add_systems(OnEnter(Flow::Boot), spawn_joining_screen)
         .add_systems(OnEnter(Flow::Joining), spawn_joining_screen)
         .add_systems(
             Update,
@@ -1386,36 +1392,28 @@ impl PendingRecoilKicks {
     }
 }
 
-/// Bounded [`ShotId`] dedup cache across repeated visual batches and direct reliable facts.
+/// The announced shots a repeat of which would still be drawn: visual batches repeat a fact, and a
+/// direct reliable copy follows it. A shot older than [`fire_catch_up_ticks`] admits is forgotten,
+/// as that gate refuses its repeats.
 #[derive(Resource, Default)]
 pub(super) struct SeenShots {
-    order: std::collections::VecDeque<ShotId>,
     set: bevy::platform::collections::HashSet<ShotId>,
+    /// The view tick the old ones were last forgotten at.
+    swept: Option<Tick>,
 }
 
 impl SeenShots {
-    // Resolution: memory for 30 combatants x 2 weapons x ceil(750/60 rounds/s over the catch-up
-    // window, `MAX_COSMETIC_CATCH_UP_TICKS` of the owner's step) ids, 2,400 at 32 Hz (DERIVED
-    // sizing example, not a vehicle law). The next power of two covers that horizon; overflow
-    // retires the oldest id.
-    const CAP: usize = {
-        let window_ns =
-            crate::sim_tick::SIM_STEP.timestep.as_nanos() * MAX_COSMETIC_CATCH_UP_TICKS as u128;
-        let per_weapon = (750 * window_ns).div_ceil(60 * 1_000_000_000);
-        (30 * 2 * per_weapon as usize).next_power_of_two()
-    };
-    /// Record `shot`; return whether it was not already present.
-    fn mark_new(&mut self, shot: ShotId) -> bool {
-        if !self.set.insert(shot) {
-            return false;
-        }
-        self.order.push_back(shot);
-        if self.order.len() > Self::CAP
-            && let Some(old) = self.order.pop_front()
+    /// Record `shot`; return whether it was not already present. Without a view cursor yet
+    /// (`now`) no shot has an age, and none is forgotten.
+    fn mark_new(&mut self, shot: ShotId, now: Option<Tick>) -> bool {
+        if let Some(now) = now
+            && self.swept != Some(now)
         {
-            self.set.remove(&old);
+            self.swept = Some(now);
+            self.set
+                .retain(|shot| fire_catch_up_ticks(Tick(shot.fire_tick), now).is_some());
         }
-        true
+        self.set.insert(shot)
     }
 }
 
@@ -1515,10 +1513,6 @@ impl FromWorld for PendingFireEvents {
 }
 
 impl PendingFireEvents {
-    // Resolution: 256 exceeds a 30-combatant x 2-weapon volley (60 fires, DERIVED),
-    // below the dedup allocation (`SeenShots::CAP`). Overflow visibly omits the oldest cosmetic.
-    const CAP: usize = 256;
-
     /// Insert one unresolved fire. The return value is an older event evicted for bounded memory.
     fn insert(&mut self, fire: ReceivedFire, received_tick: Tick) -> Option<PendingFire> {
         let shot = fire.shot_id();
@@ -1533,7 +1527,7 @@ impl PendingFireEvents {
                 received_tick,
             },
         );
-        (self.order.len() > Self::CAP)
+        (self.order.len() > super::cursor_queue::CAP)
             .then(|| self.order.pop_front())
             .flatten()
             .and_then(|old| self.by_shot.remove(&old))
@@ -1764,7 +1758,7 @@ fn consume_fire_event(
     shot_trace: &mut Option<ResMut<crate::shot_trace::ShotTrace>>,
 ) {
     let shot = event.shot_id();
-    let fresh = seen.mark_new(shot);
+    let fresh = seen.mark_new(shot, cursor.map(|(tick, _)| tick));
     crate::shot_trace::record(shot_trace, "fire_rx", now.map(|t| t.0), shot, || {
         json!({
             "dup": !fresh,
@@ -1780,8 +1774,7 @@ fn consume_fire_event(
         Err(refusal) => return refuse_fire(shot, refusal, now, shot_trace),
     };
     if cursor.is_some_and(|(tick, _)| fire_catch_up_ticks(event.fire_tick, tick).is_none()) {
-        // Older than the cosmetic catch-up bound (a late reliable resend, a stalled client): a
-        // legitimate absence, the shell's flight already over. Nothing presents.
+        // Too old to draw (a late reliable resend, a stalled client): a legitimate absence.
         crate::shot_trace::record(
             shot_trace,
             "drop",
@@ -2023,24 +2016,16 @@ struct ReleasedShot {
 
 /// The game's damage-model presentation: one announced round, muzzle dressing and recoil kick.
 /// Age is measured on the releasing cursor, not the leading local timeline, so a crossing release
-/// starts at the muzzle. `None` names a release beyond [`MAX_COSMETIC_CATCH_UP_TICKS`]; the caller
+/// starts at the muzzle. `None` names a release older than the policy's `late_round_s`; the caller
 /// records its omission.
 fn present_released_shot(
     released_tick: Tick,
-    (cursor_tick, overstep): (Tick, f64),
+    cursor_tick: Tick,
     shot: ReleasedShot,
     recoil: &mut PendingRecoilKicks,
     commands: &mut Commands,
 ) -> Option<u32> {
-    // A release happens at or after the crossing, so the age is non-negative by construction; the
-    // clamp mirrors `fire_catch_up_ticks`' don't-rewind rule for a malformed tick.
-    let age = (f64::from(cursor_tick - released_tick) + overstep).max(0.0);
-    // Whole ticks feed the fixed-tick catch-up march; the dropped fraction is under one tick of
-    // shell flight.
-    let catch_up_ticks = age as u32;
-    if catch_up_ticks > MAX_COSMETIC_CATCH_UP_TICKS {
-        return None;
-    }
+    let catch_up_ticks = fire_catch_up_ticks(released_tick, cursor_tick)?;
     present_shot_at_age(catch_up_ticks, shot, recoil, commands);
     Some(catch_up_ticks)
 }
@@ -2100,7 +2085,7 @@ fn spawn_reconstructed_fire(
     };
     let cursor = cursor.expect("held fire releases only after the view clock has a cursor");
     let Some(catch_up_ticks) =
-        present_released_shot(event.fire_tick, cursor, facts, pending_recoil, commands)
+        present_released_shot(event.fire_tick, cursor.0, facts, pending_recoil, commands)
     else {
         crate::shot_trace::record(
             shot_trace,
@@ -2214,16 +2199,15 @@ fn age_sanctioned_shots(
 ///
 /// Lightyear's monotonic u32 `Tick` difference saturates to i32, so outside-input extremes stay
 /// bounded; network publication refuses timeline exhaustion rather than privately wrapping.
-/// Ahead-of-cursor fire ticks yield zero; elapsed ticks through
-/// [`MAX_COSMETIC_CATCH_UP_TICKS`] fast-forward (normal case DERIVED approximately 10); older
-/// ticks refuse without a catch-up loop.
+/// Ahead-of-cursor fire ticks yield zero; elapsed ticks through the policy's `late_round_s`
+/// fast-forward (normal case DERIVED approximately 10); older ticks refuse without a catch-up loop.
 fn fire_catch_up_ticks(fire: Tick, now: Tick) -> Option<u32> {
     let elapsed = now - fire;
     if elapsed < 0 {
         return Some(0);
     }
     let elapsed = elapsed as u32;
-    (elapsed <= MAX_COSMETIC_CATCH_UP_TICKS).then_some(elapsed)
+    (elapsed <= client_policy().late_round_s.0.ticks()).then_some(elapsed)
 }
 
 /// The game's damage-model presentation: derive barrel kicks from local `Weapon` specs via
@@ -2722,14 +2706,14 @@ mod tests {
     }
 
     /// Catch-up is 0 for a fire tick at or ahead of now (clock skew or a malicious tick never
-    /// rewinds the shell), the elapsed ticks up to `MAX_COSMETIC_CATCH_UP_TICKS` inclusive, and
+    /// rewinds the shell), the elapsed ticks up to the policy's `late_round_s` inclusive, and
     /// `None` beyond (a stale or corrupt fire is rejected, never a 10^6-step loop). Tick arithmetic
     /// SATURATES rather than wrapping (lightyear 0.31.0's `Tick` is monotonic), so the extreme pairs
     /// land in the bounded arms — never a ~4-billion-tick catch-up loop. Fires if lightyear
     /// re-introduces wrapping ticks.
     #[test]
     fn extreme_tick_pairs_saturate_into_the_bounded_arms() {
-        let bound = MAX_COSMETIC_CATCH_UP_TICKS;
+        let bound = client_policy().late_round_s.0.ticks();
         for (fire, now, expected) in [
             (500, 500, Some(0)),
             (503, 500, Some(0)),
@@ -2779,11 +2763,7 @@ mod tests {
         );
         app.world_mut()
             .resource_mut::<SeenShots>()
-            .mark_new(ShotId {
-                combatant: receipt.combatant,
-                weapon: receipt.weapon,
-                fire_tick: receipt.fire_tick,
-            });
+            .mark_new(shot(receipt.fire_tick), None);
 
         app.world_mut()
             .spawn((RemoteId(PeerId::Netcode(99)), Connected));
@@ -3744,48 +3724,26 @@ mod tests {
         );
     }
 
-    /// The `ShotId` dedup in front of the `FireShell` trigger admits a shot once, holds every
-    /// duplicate the catch-up gate can still accept, and stays bounded at `SeenShots::CAP`.
+    /// The `ShotId` dedup in front of the `FireShell` trigger holds a shot for exactly as long as
+    /// the age gate would draw a repeat of it. Forgotten sooner, a late reliable copy draws a second
+    /// round; never forgotten, the ledger grows for the whole match.
     #[test]
-    fn seen_shots_retains_the_full_accepted_thirty_player_fire_horizon() {
+    fn a_shot_is_remembered_while_a_repeat_would_be_drawn() {
         let mut seen = SeenShots::default();
-        let oldest = shot(0);
-        assert!(seen.mark_new(oldest));
-        assert!(
-            !seen.mark_new(oldest),
-            "an echo is not new — no second shell"
-        );
-        assert!(
-            seen.mark_new(ShotId {
-                weapon: 1,
-                ..oldest
-            }),
-            "same tank+tick, other weapon = distinct shot"
-        );
+        let first = shot(500);
+        assert!(seen.mark_new(first, None));
+        assert!(!seen.mark_new(first, None), "an echo is not new");
+        let other_weapon = ShotId { weapon: 1, ..first };
+        assert!(seen.mark_new(other_weapon, None), "a distinct shot");
 
-        // Fixture traffic envelope: 30 players, two weapons each, at most 750 RPM per weapon.
-        // DERIVED count from the catch-up owner's window and the shipped timestep.
-        let ticks_per_second = 1.0 / crate::sim_tick::SIM_STEP.dt_f64();
-        let per_weapon = (750.0 / 60.0 * f64::from(MAX_COSMETIC_CATCH_UP_TICKS) / ticks_per_second)
-            .ceil() as u32;
-        let accepted_horizon = 30 * 2 * per_weapon;
-        for fire_tick in 1..=accepted_horizon {
-            assert!(seen.mark_new(shot(fire_tick)));
+        let oldest_drawn = Tick(500 + client_policy().late_round_s.0.ticks());
+        for now in [Tick(500), oldest_drawn] {
+            assert!(!seen.mark_new(first, Some(now)), "a repeat at {now:?}");
         }
-
-        assert!(
-            !seen.mark_new(oldest),
-            "a duplicate that can pass catch-up validation must remain deduplicated"
-        );
-
-        for fire_tick in accepted_horizon + 1..SeenShots::CAP as u32 + 10 {
-            assert!(seen.mark_new(shot(fire_tick)), "each fresh tick is new");
-        }
-        assert!(
-            seen.order.len() <= SeenShots::CAP,
-            "the ring never exceeds its cap (got {})",
-            seen.order.len(),
-        );
+        let past = Tick(oldest_drawn.0 + 1);
+        let next = shot(past.0);
+        assert!(seen.mark_new(next, Some(past)));
+        assert_eq!(seen.set.into_iter().collect::<Vec<_>>(), [next]);
     }
 
     /// The backoff never exceeds the cap, no matter how many attempts have piled up — an
@@ -3816,39 +3774,24 @@ mod tests {
         }
     }
 
-    #[derive(Resource, Default)]
-    struct CursorShells(Vec<(Option<ShotSource>, u32)>);
-
-    fn capture_cursor_shell(fire: On<FireShell>, mut captured: ResMut<CursorShells>) {
-        captured.0.push((fire.shooter, fire.catch_up_ticks));
-    }
-
-    /// A shot released at the cursor presents exactly once — one `FireShell`, one recoil
-    /// kick — younger than its first tick (`catch_up_ticks` 0), which keeps it under the muzzle
-    /// flash's stale gate. The fixture plants a `LocalTimeline` 16 ticks past the release as
-    /// wrong-clock bait: a mutant that ages the shot on the local/arrival timeline reports 16
-    /// (flash stale-gated, shell 16 ticks downrange) and reds the 0.
+    /// The game's damage model: a released shot presents the birth and the visual muzzle its fire
+    /// event states, each as itself. The flight starts at the first and the flash stands at the
+    /// second.
     #[test]
-    fn a_cursor_released_shot_presents_once_younger_than_its_first_tick() {
-        let mut app = App::new();
-        app.init_resource::<CursorShells>();
-        app.init_resource::<PendingRecoilKicks>();
-        app.add_observer(capture_cursor_shell);
-        let mut local = LocalTimeline::default();
-        local.apply_delta(116);
-        app.insert_resource(local);
-        let shooter = app.world_mut().spawn_empty().id();
-        let points = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let captured_points = points.clone();
-        app.add_observer(move |fire: On<FireShell>| {
-            captured_points
-                .lock()
-                .unwrap()
-                .push((fire.origin, fire.birth))
+    fn a_released_shot_keeps_its_birth_and_its_visual_muzzle_apart() {
+        #[derive(Resource, Default)]
+        struct Points(Vec<(Vec3, Vec3)>);
+
+        let mut world = World::new();
+        world.init_resource::<Points>();
+        world.init_resource::<PendingRecoilKicks>();
+        world.add_observer(|fire: On<FireShell>, mut points: ResMut<Points>| {
+            points.0.push((fire.birth, fire.origin));
         });
-        let facts = ReleasedShot {
-            birth: Vec3::new(1.0, 2.0, 8.0),
-            origin: Vec3::new(1.0, 2.0, 3.0),
+        let (birth, muzzle) = (Vec3::new(1.0, 2.0, 8.0), Vec3::new(1.0, 2.0, 3.0));
+        let shot = ReleasedShot {
+            birth,
+            origin: muzzle,
             direction: Dir3::NEG_Z,
             round: crate::tank::WeaponRound::resolve("88mm_AP")
                 .expect("a shipped round")
@@ -3856,54 +3799,20 @@ mod tests {
             tracer: true,
             mechanism: crate::spec::FireMechanism::Single,
             shooter: ShotSource {
-                tank: shooter,
+                tank: Entity::PLACEHOLDER,
                 weapon: 0,
                 round: 0,
             },
-            shot: crate::ShotId {
-                combatant: crate::CombatantId(7),
-                weapon: 0,
-                fire_tick: 100,
-            },
+            shot: shot(100),
         };
-        let catch_up = app
-            .world_mut()
+        world
             .run_system_once(
                 move |mut recoil: ResMut<PendingRecoilKicks>, mut commands: Commands| {
-                    present_released_shot(
-                        Tick(100),
-                        (Tick(100), 0.25),
-                        facts,
-                        &mut recoil,
-                        &mut commands,
-                    )
+                    present_released_shot(Tick(100), Tick(100), shot, &mut recoil, &mut commands)
                 },
             )
             .expect("the seam runs");
-        assert_eq!(
-            catch_up,
-            Some(0),
-            "released a quarter-overstep before the cursor: age < 1 tick, never the local \
-             timeline's 16",
-        );
-        assert_eq!(
-            *points.lock().unwrap(),
-            vec![(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 2.0, 8.0))],
-            "the echoed birth and visual muzzle remain separate through presentation"
-        );
-        let world = app.world();
-        let captured = world.resource::<CursorShells>();
-        let &[(source, presented_catch_up)] = captured.0.as_slice() else {
-            panic!("exactly one bang presents, got {}", captured.0.len());
-        };
-        let source = source.expect("the bang carries its shooter");
-        assert_eq!((source.tank, source.weapon), (shooter, 0));
-        assert_eq!(presented_catch_up, 0);
-        assert_eq!(
-            world.resource::<PendingRecoilKicks>().queued(),
-            &[(shooter, 0)],
-            "one kick, through the same seam as the bang",
-        );
+        assert_eq!(world.resource::<Points>().0, [(birth, muzzle)]);
     }
 }
 

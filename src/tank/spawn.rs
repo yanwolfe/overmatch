@@ -1,10 +1,10 @@
-use bevy::asset::LoadState;
 use bevy::prelude::*;
 
 use super::model::Tank;
 use super::servo::StreamedServoPose;
 use super::template::TankTemplate;
 use super::view::bind_tank_view;
+use crate::assets::required_loaded;
 use crate::spec::{TankSpec, TankSpecHandle};
 use crate::track::contact::bump_stop::{spawn_replica_track_colliders, spawn_track_colliders};
 
@@ -23,30 +23,21 @@ pub(crate) struct PendingTankAssets {
 }
 
 impl PendingTankAssets {
-    /// Every presentation asset this composition asked for has resolved.
+    /// Every presentation asset this composition asked for has loaded; one that failed stops the
+    /// game here ([`required_loaded`]).
     ///
-    /// THE ONE READINESS PREDICATE — single player, net client and net server all gate admission on
-    /// it — so it is also the one place a FAILED load has to be caught. `LoadState::Failed` is not
-    /// `Loaded`, and read as "not yet" it parks the app in `AppState::Loading` for the rest of the
-    /// session: no tank, no error, no exit. Required data, so it panics in every build naming the
-    /// asset (ADR-0011).
+    /// THE ONE READINESS PREDICATE: single player, net client and net server all gate admission on
+    /// it.
     pub(crate) fn loaded(&self, asset_server: &AssetServer) -> bool {
-        let resolved = |what: &str, state: LoadState| match state {
-            LoadState::Loaded => true,
-            LoadState::Failed(err) => panic!(
-                "required tank asset `{what}` failed to load: {err}. The tank's spec sheet and its                  view artifact are required data — there is no default tank and no detail level to                  fall back to"
-            ),
-            _ => false,
-        };
-        resolved(TANK_SPEC_PATH, asset_server.load_state(&self.spec))
+        required_loaded(asset_server, TANK_SPEC_PATH, &self.spec)
             && self
                 .scene
                 .as_ref()
-                .is_none_or(|scene| resolved(TANK_GLB_PATH, asset_server.load_state(scene)))
+                .is_none_or(|scene| required_loaded(asset_server, TANK_GLB_PATH, scene))
             && self
                 .effects
                 .iter()
-                .all(|(path, handle)| resolved(path, asset_server.load_state(handle.id())))
+                .all(|(path, handle)| required_loaded(asset_server, path, handle.id()))
     }
 
     /// Clone handles for a root; the spec handle remains available to presentation validation.
@@ -102,17 +93,17 @@ pub(crate) const TANK_SIM_GLB_PATH: &str = crate::assets::tank_file!(".sim.glb")
 /// The spec sheet beside them.
 pub(crate) const TANK_SPEC_PATH: &str = crate::assets::tank_file!(".tank.ron");
 
-/// The windowed compositions' load: the spec sheet and the view artifact's scene.
+/// The windowed compositions' load: the spec sheet, the view artifact's scene and what the
+/// presentation needs, so it runs after `world::spawn_environment` has asked for its maps.
 pub(crate) fn load_tank_assets(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    effects: Option<Res<crate::assets::PresentationLoads>>,
+    effects: Res<crate::assets::PresentationLoads>,
 ) {
     commands.insert_resource(PendingTankAssets {
         spec: asset_server.load(TANK_SPEC_PATH),
         scene: Some(asset_server.load(GltfAssetLabel::Scene(0).from_asset(TANK_GLB_PATH))),
-        // No view plugins means no client effects (headless test composition).
-        effects: effects.map_or_else(Vec::new, |loads| loads.0.clone()),
+        effects: effects.0.clone(),
     });
 }
 

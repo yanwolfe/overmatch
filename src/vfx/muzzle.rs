@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use super::look::muzzle as look;
 
 use bevy::camera::Exposure;
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
@@ -31,6 +32,7 @@ use crate::guns::{CoreSprite, GroundBlast};
 use crate::spec::FireCycle;
 use crate::tank::{TankRoot, Weapon, WeaponIndex};
 use crate::view::PlayerView;
+use crate::warm_up;
 
 use super::ViewRng;
 use super::billboard::{
@@ -58,17 +60,18 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<DustPalettes>()
         .add_systems(Startup, setup_muzzle_assets)
         .add_observer(dress_fire)
+        .add_observer(show_specimens)
         .add_systems(Update, decay_muzzle_lights);
 }
 
 /// Preloaded muzzle-dressing assets: the shared quad, the two sprite atlases, and the per-effect
 /// gradient LUTs (one grayscale sprite set, recolored per effect — the LUT trick).
 #[derive(Resource)]
-pub(super) struct MuzzleVfxAssets {
-    pub(super) renderer: crate::guns::MuzzleRenderer,
-    pub(super) quad: Handle<Mesh>,
+struct MuzzleVfxAssets {
+    renderer: crate::guns::MuzzleRenderer,
+    quad: Handle<Mesh>,
     /// The starburst core: a 2×2 scorch-starburst atlas (a spiky radial star per shot).
-    pub(super) core_atlas: Handle<Image>,
+    core_atlas: Handle<Image>,
     /// The fireball: two 4×3 explosion flipbooks, one picked per shot. Two sheets rather
     /// than one is the anti-repetition trick at sprite scale — the sequence inside a sheet is
     /// fixed (it starts on its most violent frame and plays once), so the variation has to come
@@ -94,7 +97,7 @@ pub(super) struct MuzzleVfxAssets {
 
 impl MuzzleVfxAssets {
     /// The flash material template (additive — hot cores never darken; survey trick 9).
-    pub(super) fn flash_material(&self, atlas: Handle<Image>, sharpness: f32) -> BillboardLook {
+    fn flash_material(&self, atlas: Handle<Image>, sharpness: f32) -> BillboardLook {
         BillboardLook {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
@@ -121,7 +124,7 @@ impl MuzzleVfxAssets {
     }
 
     /// The smoke material template (alpha-blend — smoke is mass, it darkens and occludes).
-    pub(super) fn smoke_material(&self) -> BillboardLook {
+    fn smoke_material(&self) -> BillboardLook {
         BillboardLook {
             params: VfxParams {
                 frame: Vec4::new(0.0, 2.0, 2.0, 0.0),
@@ -155,7 +158,7 @@ impl MuzzleVfxAssets {
     }
 }
 
-pub(super) fn setup_muzzle_assets(
+fn setup_muzzle_assets(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -352,6 +355,38 @@ fn spawn_muzzle_light(
         ))
         .id();
     crate::push_capped_entity(commands, &mut ring.0, light, LIGHT_CAP);
+}
+
+/// The dressing's specimens for the warm-up: a sprite of each blend, and a light whose shadows, a
+/// point light's, are pipelines of their own for every mesh that casts.
+fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    assets: Res<MuzzleVfxAssets>,
+    mut materials: BillboardMaterials,
+    mut commands: Commands,
+) {
+    let core = assets.core_atlas.clone();
+    let looks = [
+        assets.flash_material(core, assets.renderer.core_sharpness),
+        assets.smoke_material(),
+    ];
+    super::billboard::show_specimens(
+        &mut commands,
+        &mut materials,
+        add.entity,
+        &assets.quad,
+        &looks,
+    );
+    commands.spawn((
+        PointLight {
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        crate::render_policy::LightProfile::BattlefieldMuzzleFlash,
+        Transform::IDENTITY,
+        NoFrustumCulling,
+        ChildOf(add.entity),
+    ));
 }
 
 /// Every presented shot's counter for a mount's smoke ration

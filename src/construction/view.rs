@@ -56,7 +56,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
@@ -70,8 +69,10 @@ use super::fracture::{Block, Fate, Side, clip_polygon};
 use super::schema::{ConstructionAsset, PLANE_TOLERANCE_M, SurfaceFrame};
 use crate::construction_surface::{ConstructionMaterial, holed};
 use crate::debris::PresentationClock;
+use crate::render_policy::VisualScope;
 use crate::scatter::MapInstance;
 use crate::track::oracle::HullField;
+use crate::warm_up;
 
 /// Small rubble: what crushed chunks break into, and its motion under what is drawn.
 pub(crate) mod crumbs;
@@ -774,32 +775,25 @@ pub(crate) fn crack_material() -> StandardMaterial {
     }
 }
 
-/// What the startup prewarm draws of the constructions that can break, so that neither the first of
-/// them seen nor its first break compiles a pipeline during play. A plain placed block is not among
-/// them, and [`crate::construction_surface::unit_box`] has a vertex layout of its own, so it stays cold.
+/// What the warm-up draws of the constructions.
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct Specimens<'w, 's> {
+struct Specimens<'w, 's> {
     look: Option<Res<'w, Look>>,
-    crumbs: Option<Res<'w, crumbs::Kit>>,
-    views: Query<'w, 's, &'static Mesh3d, With<View>>,
+    placed: Query<'w, 's, &'static Mesh3d, With<MeshMaterial3d<ConstructionMaterial>>>,
     surfaces: ResMut<'w, Assets<ConstructionMaterial>>,
 }
 
 impl Specimens<'_, '_> {
-    /// Under `rig`, unculled and casting: a placed construction's mesh in the shared material and in
-    /// a [`holed`] copy, one crack strip, and one batch of small rubble. [`Faces::mesh`] and [`Strips::mesh`] give a broken
-    /// construction, a fallen piece and every crack the vertex layouts drawn here.
-    pub(crate) fn spawn(
-        &mut self,
-        commands: &mut Commands,
-        meshes: &mut Assets<Mesh>,
-        rig: Entity,
-    ) {
+    /// In the warm-up's `group`: a placed mesh in the shared material and in a [`holed`] copy, and
+    /// one crack strip. [`Faces::mesh`], [`crate::construction_surface::unit_box`] and
+    /// [`Strips::mesh`] give every construction, whole or broken, a fallen piece, a plain block and
+    /// every crack the vertex layouts drawn here.
+    fn spawn(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, group: Entity) {
         let Some(look) = &self.look else {
             return; // This world was built without constructions to draw.
         };
-        let Some(construction) = self.views.iter().next() else {
-            return; // The map places nothing that breaks.
+        let Some(Mesh3d(placed)) = self.placed.iter().next() else {
+            return; // The map places no construction.
         };
         let shared = self
             .surfaces
@@ -807,14 +801,8 @@ impl Specimens<'_, '_> {
             .expect("`Look` holds the shared material's handle");
         let holed = holed(shared, shared.extension.holes.clone());
         let holed = self.surfaces.add(holed);
-        for surface in [look.surface.clone(), holed] {
-            commands.spawn((
-                ChildOf(rig),
-                Transform::IDENTITY,
-                construction.clone(),
-                MeshMaterial3d(surface),
-                NoFrustumCulling,
-            ));
+        for surface in [&look.surface, &holed] {
+            warm_up::show(commands, group, placed, surface);
         }
         let mut strips = Strips::default();
         strips.add(
@@ -822,17 +810,20 @@ impl Specimens<'_, '_> {
             Vec3::Y,
             crate::vfx::construction_cracks(),
         );
-        commands.spawn((
-            ChildOf(rig),
-            Transform::IDENTITY,
-            Mesh3d(meshes.add(strips.mesh())),
-            MeshMaterial3d(look.cracks.clone()),
-            NoFrustumCulling,
-        ));
-        if let Some(crumbs) = &self.crumbs {
-            crumbs.specimen(commands, rig);
-        } // A composition that mounts no small rubble has none to warm.
+        let strips = meshes.add(strips.mesh());
+        warm_up::show(commands, group, &strips, &look.cracks);
     }
+}
+
+/// Put the [`Specimens`] under the warm-up's rig, casting as the live ones do.
+fn show_specimens(
+    add: On<Add<warm_up::Rig>>,
+    mut specimens: Specimens,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
+    specimens.spawn(&mut commands, &mut meshes, group);
 }
 
 /// What a construction shows: the record presented up to the presentation clock.
@@ -1487,6 +1478,7 @@ pub(crate) struct ViewSet;
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<PresentationClock>()
         .add_message::<crumbs::BreakShown>()
+        .add_observer(show_specimens)
         .add_systems(
             Update,
             publish_sim_clock
@@ -1504,11 +1496,13 @@ pub(crate) fn plugin(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::visibility::NoFrustumCulling;
     use bevy::mesh::VertexAttributeValues;
 
     use super::*;
     use crate::construction::fracture::Block;
     use crate::construction::tests::{material_renamed, shipped_house, shipped_house_with};
+    use crate::warm_up::Pipeline;
 
     /// Every triangle of `mesh`, as its three corners.
     fn triangles(mesh: &Mesh) -> Vec<[Vec3; 3]> {
@@ -2265,9 +2259,13 @@ mod tests {
                         terrain_shadow: default(),
                     },
                 });
+        world.init_resource::<Assets<StandardMaterial>>();
+        let cracks = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
         world.insert_resource(Look {
             surface: shared.clone(),
-            cracks: default(),
+            cracks,
         });
         shared
     }
@@ -2518,46 +2516,26 @@ mod tests {
         }
     }
 
-    /// What keys a mesh's pipelines, as far as this module chooses it: its vertex layout, its
-    /// material's variant (a construction surface's alpha mode, or the cracks' material) and whether
-    /// it casts.
-    type PipelineKey = (
-        Vec<bevy::mesh::MeshVertexAttributeId>,
-        Result<AlphaMode, AssetId<StandardMaterial>>,
-        bool,
-    );
-
-    /// The key of each mesh `F` selects.
-    fn pipeline_keys<F: bevy::ecs::query::QueryFilter>(world: &mut World) -> Vec<PipelineKey> {
-        let mut drawn = world.query_filtered::<(
-            &Mesh3d,
-            Option<&MeshMaterial3d<ConstructionMaterial>>,
-            Option<&MeshMaterial3d<StandardMaterial>>,
-            Has<bevy::light::NotShadowCaster>,
-        ), F>();
-        let meshes = world.resource::<Assets<Mesh>>();
-        let surfaces = world.resource::<Assets<ConstructionMaterial>>();
+    /// The pipeline of each mesh `F` selects.
+    fn pipelines<F: bevy::ecs::query::QueryFilter>(world: &mut World) -> Vec<Pipeline> {
+        let mut drawn = world.query_filtered::<Entity, (With<Mesh3d>, F)>();
         drawn
             .iter(world)
-            .map(|(mesh, surface, cracks, shadowless)| {
-                let mesh = meshes.get(&mesh.0).unwrap();
-                let layout = mesh.attributes().map(|(attribute, _)| attribute.id);
-                let material = match surface {
-                    Some(surface) => Ok(surfaces.get(&surface.0).unwrap().base.alpha_mode),
-                    None => Err(cracks.expect("a mesh here wears one of the two").id()),
-                };
-                (layout.collect(), material, !shadowless)
+            .map(|mesh| {
+                Pipeline::of::<ConstructionMaterial>(world, mesh)
+                    .or_else(|| Pipeline::of::<StandardMaterial>(world, mesh))
+                    .expect("a mesh here wears a construction's surface or its cracks")
             })
             .collect()
     }
 
-    /// EVERY MESH A BREAK DRAWS HAS ITS PIPELINES' KEY AMONG THE UNCULLED [`Specimens`], or the
-    /// prewarm that spawns them leaves the player's first break to stall: a holed construction, its
-    /// cracks and a plain fallen piece, against the specimens of the construction standing whole. That
-    /// the startup rig spawns them, and lives until they are prepared, is not held here. The fates,
-    /// cracks and hole are ASSUMED fixture state, set directly rather than reached by law.
+    /// EVERY MESH A CONSTRUCTION DRAWS HAS ITS PIPELINES AMONG THOSE OF THE UNCULLED [`Specimens`],
+    /// or the warm-up that spawns them leaves the player's first break to stall: a holed
+    /// construction, its cracks and a plain fallen piece, against the specimens of the construction
+    /// standing whole. The fates, cracks and hole are ASSUMED fixture state, set directly rather
+    /// than reached by law.
     #[test]
-    fn a_break_draws_nothing_the_specimens_lack() {
+    fn constructions_draw_nothing_the_specimens_lack() {
         use bevy::ecs::system::RunSystemOnce;
         let kind = bare_house();
         let mut world = World::new();
@@ -2572,7 +2550,8 @@ mod tests {
                 Breakage::new(kind.clone(), 3),
             ))
             .id();
-        world.spawn((View, Mesh3d(intact), MeshMaterial3d(shared), ChildOf(root)));
+        let whole = (View, Mesh3d(intact), MeshMaterial3d(shared));
+        world.spawn((whole, ChildOf(root)));
         let rig = world.spawn_empty().id();
         world
             .run_system_once(
@@ -2610,8 +2589,8 @@ mod tests {
         schedule.add_systems((dress_pieces, show_pieces, redraw).chain());
         schedule.run(&mut world);
 
-        let specimens = pipeline_keys::<With<NoFrustumCulling>>(&mut world);
-        let drawn = pipeline_keys::<Without<NoFrustumCulling>>(&mut world);
+        let specimens = pipelines::<With<NoFrustumCulling>>(&mut world);
+        let drawn = pipelines::<Without<NoFrustumCulling>>(&mut world);
         assert_eq!(drawn.len(), 3, "the construction, its cracks and the piece");
         for key in &drawn {
             assert!(specimens.contains(key), "{key:?} is not in {specimens:?}");

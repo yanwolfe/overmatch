@@ -68,6 +68,22 @@ fn disconnect(_ended: On<Remove<Connected>>, mut clock: ResMut<ViewClock>) {
     *clock = ViewClock { epoch, ..default() };
 }
 
+/// How the server's ticks have reached this client over the retained window
+/// (`Timing::view_window_s`), for the player to read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Delivery {
+    /// How much a tick's travel time differs from the one before it, on average: from the moment the
+    /// server writes the tick's stamp to the tick's last message. The simulation's work is not in it;
+    /// the rest of the send, a millisecond or two, is. One late tick barely moves it. The client
+    /// learns of a receipt at its next frame, which alone reads as up to half a frame (DERIVED at a
+    /// steady frame rate).
+    pub jitter: Duration,
+    /// The share of the ticks sent in the window that this client never took in whole, 0 to 1. The
+    /// server sends every tick in a frame of its own (`net::server_runner`), so a missing one was lost
+    /// on the way, or came with more than [`RECEIPT_CAP`] others after one long frame of the client's.
+    pub lost: f64,
+}
+
 struct Sample {
     stamp_s: f64,
     work_s: f64,
@@ -128,7 +144,6 @@ pub(crate) struct ViewClock {
     receipt_order: VecDeque<RepliconTick>,
     completion: CompletionLine,
     refusal: Option<StreamRefusal>,
-    spread: Option<Duration>,
 }
 
 impl ViewClock {
@@ -208,13 +223,6 @@ impl ViewClock {
 
         if !self.samples.contains_key(&tick) {
             let x_s = stamp.absence_bound_s(previous_s);
-            let low = self.samples.values().map(|s| s.x_s).fold(x_s, f64::min);
-            let high = self.maximum.get().map_or(x_s, |x| x.max(x_s));
-            let Ok(spread) = Duration::try_from_secs_f64(high - low) else {
-                self.refusal = Some(StreamRefusal::Range { tick });
-                return;
-            };
-            self.spread = Some(spread);
             self.stamps.insert(tick, stamp.frame_start_s());
             self.samples.insert(
                 tick,
@@ -241,16 +249,6 @@ impl ViewClock {
             self.samples.remove(&tick);
         }
         self.maximum.expire(oldest);
-        self.spread = self
-            .samples
-            .values()
-            .map(|s| s.x_s)
-            .min_by(f64::total_cmp)
-            .zip(self.maximum.get())
-            .map(|(low, high)| {
-                Duration::try_from_secs_f64(high - low)
-                    .expect("expiry only narrows the admitted representable lateness spread")
-            });
     }
 
     /// Adjacent received stamps in authoritative tick order include the whole production gap
@@ -288,6 +286,19 @@ impl ViewClock {
     pub fn set_now(&mut self, now: TickInstant) {
         self.cursor = Some(number(now));
     }
+    /// One that has taken in these ticks, each after its travel time in seconds, and none between.
+    #[cfg(test)]
+    pub(super) fn fed(arrivals: &[(u32, f64)]) -> Self {
+        let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
+        let mut clock = Self::default();
+        for &(tick, travel_s) in arrivals {
+            let start_s = f64::from(tick) * tick_s;
+            let stamp = TickStamp::new(start_s, 0.0).unwrap();
+            let read_s = start_s + travel_s;
+            clock.sample(Tick(tick), stamp, read_s, read_s, tick_s);
+        }
+        clock
+    }
     #[cfg(test)]
     pub fn set_synced(&mut self, synced: bool) {
         self.cursor = synced.then(|| self.cursor.unwrap_or_default());
@@ -302,8 +313,27 @@ impl ViewClock {
         self.stamps.last_key_value().map(|(&tick, _)| tick)
     }
 
-    pub fn lateness_spread(&self) -> Option<Duration> {
-        self.spread
+    /// `None` until two ticks have arrived whole: no change to read yet.
+    pub(super) fn delivery(&self) -> Option<Delivery> {
+        let (&first, _) = self.samples.first_key_value()?;
+        let (&newest, _) = self.samples.last_key_value()?;
+        if first == newest {
+            return None;
+        }
+        let travel_s = self
+            .samples
+            .values()
+            .map(|sample| sample.x_s - sample.work_s);
+        let changes_s = travel_s
+            .clone()
+            .zip(travel_s.skip(1))
+            .map(|(before, after)| (after - before).abs());
+        let received = self.samples.len() as f64;
+        Some(Delivery {
+            // In range: `TickStamp::new` holds both of a stamp's times to a quarter of Duration's.
+            jitter: Duration::from_secs_f64(changes_s.sum::<f64>() / (received - 1.0)),
+            lost: 1.0 - received / (f64::from(newest - first) + 1.0),
+        })
     }
 
     fn stamp_at(&self, cursor: TickInstant) -> Option<f64> {
@@ -556,7 +586,6 @@ fn capture_trace_tick(
 #[derive(Debug, Clone)]
 pub(super) enum StreamRefusal {
     Order { tick: Tick },
-    Range { tick: Tick },
     Interval { tick: Tick },
 }
 impl std::fmt::Display for StreamRefusal {
@@ -565,10 +594,6 @@ impl std::fmt::Display for StreamRefusal {
             Self::Order { tick } => write!(
                 f,
                 "server tick {tick:?} has a frame-start stamp outside its authoritative neighbours; refusing the stream"
-            ),
-            Self::Range { tick } => write!(
-                f,
-                "server tick {tick:?} has an unrepresentable lateness spread; refusing the stream"
             ),
             Self::Interval { tick } => write!(
                 f,
@@ -694,6 +719,51 @@ mod tests {
             readings.push(clock.samples[&Tick(1)].x_s);
         }
         assert_eq!(readings[0], readings[1]);
+    }
+
+    /// The network panel's figures. A server that works longer on every other tick is no jitter, one
+    /// late tick reads as its share of the average and not as its whole lateness, and a tick missing
+    /// between two that came is loss, which one that is only late is not. Nothing reads before two
+    /// ticks, or once the window has passed them.
+    #[test]
+    fn delivery_is_the_average_change_in_travel_and_the_share_lost() {
+        let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
+        // Fixture: travel time, the late tick's delay, and the window.
+        let (travel_s, late_s, window_s) = (0.040, 0.020, 10.0);
+        let mut clock = ViewClock::default();
+        let take = |clock: &mut ViewClock, tick: u32, delay_s: f64| {
+            let start_s = f64::from(tick) * tick_s;
+            let work_s = if tick.is_multiple_of(2) { 0.010 } else { 0.002 };
+            let stamp = TickStamp::new(start_s, work_s).unwrap();
+            let read_s = start_s + f64::from(work_s) + travel_s + delay_s;
+            clock.sample(Tick(tick), stamp, read_s, read_s, tick_s);
+        };
+        take(&mut clock, 1, 0.0);
+        assert_eq!(
+            clock.delivery(),
+            None,
+            "one tick has nothing to differ from"
+        );
+        for tick in 2..=5 {
+            take(&mut clock, tick, 0.0);
+        }
+        let even = clock.delivery().unwrap();
+        assert!(even.jitter < Duration::from_micros(1), "{even:?}");
+        assert_eq!(even.lost, 0.0);
+
+        // Ticks 6 and 7 are lost; 8 is late.
+        take(&mut clock, 8, late_s);
+        for tick in 9..=10 {
+            take(&mut clock, tick, 0.0);
+        }
+        let worse = clock.delivery().unwrap();
+        // DERIVED: into the late tick and out of it, over the seven steps between eight ticks.
+        let jitter_s = 2.0 * late_s / 7.0;
+        assert!((worse.jitter.as_secs_f64() - jitter_s).abs() < 1e-6);
+        assert!((worse.lost - 0.2).abs() < 1e-9, "2 of 10: {worse:?}");
+
+        clock.expire(tick_s * 11.0 + travel_s + window_s, window_s);
+        assert_eq!(clock.delivery(), None, "the window has passed them");
     }
 
     /// Every client lifecycle producer relies on the installed clock's server-domain label,
