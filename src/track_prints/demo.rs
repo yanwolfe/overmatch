@@ -449,11 +449,7 @@ mod tests {
         )
         .unwrap();
         let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins,
-            crate::bake::plugin,
-            crate::track::sim::sim_plugin,
-        ));
+        app.add_plugins((MinimalPlugins, crate::track::sim::sim_plugin));
         app.insert_resource(State::new(crate::state::AppState::Playing))
             .insert_resource(CameraCaptive(false));
         crate::dev_capture::build_plan(&mut app, crate::dev_capture::Anchor::Scenario, &fixture)
@@ -464,6 +460,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Tank,
+                crate::kind::fixture().share(),
                 Controlled,
                 Position(original),
                 Rotation::IDENTITY,

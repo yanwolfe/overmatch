@@ -98,18 +98,6 @@ impl TrackColliders {
     fn stands_on(&self) -> impl Iterator<Item = &Collider> {
         (self.colliders.values()).chain(self.side_plates.values().flat_map(|pair| pair.iter()))
     }
-
-    /// A tank kind's shapes at its authored travel, prepared during startup extraction of the sim
-    /// artifact at `glb`. Body spawning reads only these cached shapes.
-    pub(crate) fn of_blueprint(
-        blueprint: &crate::bake::TankBlueprint,
-        glb: &std::path::Path,
-    ) -> Self {
-        let track = &blueprint.spec.track;
-        let (geom, ..) = RigGeom::build(blueprint, glb)
-            .unwrap_or_else(|fault| panic!("{}: {fault}", blueprint.file));
-        Self::new(&geom, &track.suspension.params(), track.friction())
-    }
 }
 
 /// The body-local corners of each of `colliders`' bounds.

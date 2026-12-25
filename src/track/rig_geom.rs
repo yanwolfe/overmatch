@@ -1,8 +1,8 @@
-//! Synchronous running-gear construction shared by the game and track sandbox.
+//! A tank kind's running gear, measured and checked as the kind is built.
 //!
 //! `build` resolves the sheet's axle nodes and contact dimensions, reads the common shoe template
-//! from the sim artifact, and refuses an infeasible rig before publication. `rebuild` reuses those
-//! datums for sandbox count tuning. Every side keeps its own stations, pin plane and droop bound.
+//! from the sim artifact, and refuses an infeasible rig. Every side keeps its own stations, pin
+//! plane and droop bound.
 //!
 //! Each side's wheels are one [`WrapCircles`]: pin-line circles front to rear, the sprocket at
 //! either end. Tread radii and pin-to-face offsets are separate physical facts.
@@ -11,7 +11,6 @@
 use std::path::Path;
 
 use bevy::math::{Affine3A, Dir3, Vec2, Vec3};
-use bevy::prelude::Resource;
 
 use crate::bake::TankBlueprint;
 use crate::tank::TrackSide;
@@ -67,8 +66,8 @@ impl DroopTravel {
     }
 }
 
-/// One tank's derived running gear, built once at spawn and read by everything downstream.
-#[derive(Resource, Clone)]
+/// One tank kind's derived running gear, read by everything downstream through the kind.
+#[derive(Clone)]
 pub(crate) struct RigGeom {
     /// Shoe pitch and face datums measured from the sim glb; missing markers abort the build.
     /// Station construction and contact radii come from the blueprint, not this template.
@@ -419,9 +418,8 @@ impl RigGeom {
         }
     }
 
-    /// The bake builds this geometry before publishing a blueprint or any body. Live operator
-    /// tuning uses the same typed refusal before replacing the accepted rig. Both sides must
-    /// wrap and supply the contact law's minimum travel; a warning cannot make a fictitious rig.
+    /// What a kind's running gear must do before the kind exists, a tuned one's included: both
+    /// sides wrap and supply the contact law's minimum travel.
     pub(crate) fn validate(&self, params: &SuspensionParams) -> Result<(), RigFault> {
         if self.link_count > super::belt_draw::MAX_BELT_LINKS {
             return Err(RigFault::LinkAddress(self.link_count));
@@ -516,10 +514,10 @@ impl RigGeom {
         (low, high)
     }
 
-    /// Sandbox `link_count` / `teeth` tuning (`tune_rig_counts`), without reopening the glb on each
-    /// keypress. Cached shoe measurements and blueprint station centres cannot move with counts;
-    /// `teeth` sets the chord-exact sprocket pitch radius, and with it every route.
-    #[cfg(any(feature = "dev_ui", test))]
+    /// FIXTURE DATA: this gear under other counts. The shoe's measurements and the station centres
+    /// cannot move with them; `teeth` sets the chord-exact sprocket pitch radius, and with it every
+    /// route.
+    #[cfg(test)]
     pub(crate) fn rebuild(&self, teeth: u32, link_count: usize) -> Self {
         let radius = derive::sprocket_pitch_radius(self.pitch, teeth);
         let mut rig = self.clone();

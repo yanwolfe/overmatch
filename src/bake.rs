@@ -357,12 +357,11 @@ impl NodeGeometry {
     }
 }
 
-/// Spawn data assembled before network receive: an embedded spec and synchronous GLB extraction
-/// remove asset-server timing from spawn. Runtime extraction remains the transitional seam in
-/// `ARCHITECTURE.md`; `kind::content_digest` supplies the handshake's construction fingerprint.
-#[derive(Resource, Clone)]
+/// One certified tank folder, which every other part of its [`Kind`] is built from
+/// (`Kind::build`), and which the kind keeps.
+#[derive(Clone)]
 pub(crate) struct TankBlueprint {
-    /// The tank file, relative to the asset root: the name a record gives the vehicle.
+    /// The sheet's path under the asset root: the name a record gives the vehicle.
     pub file: String,
     pub geometry: Arc<TankGeometry>,
     pub spec: Arc<TankSpec>,
@@ -371,7 +370,6 @@ pub(crate) struct TankBlueprint {
 }
 
 impl TankBlueprint {
-    /// A tank kind's synchronous spawn data, shared by every instance.
     pub(crate) fn new(file: String, asset: CertifiedAsset) -> Self {
         let CertifiedAsset {
             spec,
@@ -409,13 +407,6 @@ impl TankBlueprint {
         }
     }
 }
-
-/// Embedded sheet selected with the model and certificate by `assets::tank_file!`, keeping
-/// geometry and construction paired.
-const TANK_SPEC_RON: &str = include_str!(concat!(
-    "../assets/",
-    crate::assets::tank_file!(".tank.ron")
-));
 
 /// Which primitives' mesh buffers the sim consumes, and why (§12):
 ///
@@ -843,46 +834,11 @@ fn outward_shells(
     Ok(shells)
 }
 
+/// The view shadow alone: a kind's data needs no app ([`Kind`]).
 pub(crate) fn plugin(app: &mut App) {
-    app.add_systems(Startup, extract_at_startup);
     // Global observer, not per-spawn `.observe()`: fires for every world instance and self-gates
     // on the tank's `Kind`, so no spawn path can forget to arm the shadow.
     app.add_observer(shadow_compare_on_instance_ready);
-}
-
-fn extract_at_startup(mut commands: Commands) {
-    // Use `AssetPlugin`'s `asset_root()` so bake and view open the same file; it already ends in
-    // `assets` (`Contents/Resources/assets` in a macOS .app). Bevy's raw `get_base_path()` resolves
-    // `Contents/MacOS` in a double-clicked bundle; appending `assets` there crashes. See `crate::assets`.
-    let root = crate::assets::asset_root();
-    // THE SIM ARTIFACT (ADR-0035), not the view glb: a byte-strip of the certified view glb holding
-    // LOD0 geometry and material names — the walk's substance lookup
-    // travels with it. The server opens this file and no other; the client opens it too, so both
-    // sides walk identical accessor bytes by construction. `kind` has already fingerprinted it
-    // against the certificate by the time this runs.
-    let path = root.join(crate::tank::TANK_SIM_GLB_PATH);
-    let asset = crate::provenance::with_shipped_policy(|| {
-        certify_asset(&path, TANK_SPEC_RON, &SubstanceRegistry::shipped())
-    })
-        .unwrap_or_else(|findings| {
-        panic!(
-            "bake: {} did not pass the consumer contract:\n{}\n\
-             bake resolves the glb via crate::assets::asset_root(). \
-             Resolved assets root: {}. If this path is wrong, the packaging layout and asset_root() \
-             disagree — see crate::assets.",
-            path.display(),
-            render(&findings),
-            root.display(),
-        )
-    });
-    let blueprint = TankBlueprint::new(crate::tank::TANK_SPEC_PATH.to_owned(), asset);
-    // The kind's template rides the blueprint's flush, its rigid track colliders cut from the
-    // running gear measured off this same sim artifact: every spawn instantiates it.
-    commands.insert_resource(crate::tank::Body::new(
-        &blueprint,
-        crate::track::contact::bump_stop::TrackColliders::of_blueprint(&blueprint, &path),
-    ));
-    commands.insert_resource(blueprint);
 }
 
 /// A GLB/spec pair that passed the whole L2 contract: the spec sheet, the certified geometry and
@@ -911,8 +867,8 @@ impl CertifiedAsset {
 }
 
 /// The single `L2.*` contract: certify a spec/model pair or return deterministic, ordered refusals.
-/// Runtime calls it at startup; [`verify_asset`] serves CLI export candidates before texture encode
-/// and CI's committed pairs, keeping all three on the same laws.
+/// A [`Kind`] is read through it; [`verify_asset`] serves CLI export candidates before texture
+/// encode and CI's committed pairs, keeping all three on the same laws.
 pub(crate) fn certify_asset(
     glb: &Path,
     spec_ron: &str,
@@ -2151,7 +2107,8 @@ mod tests {
             report.contains("Fixture provenance is test-only"),
             "{report}"
         );
-        std::fs::write(sheet_path, TANK_SPEC_RON).expect("the fixture sheet is writable");
+        let shipped = crate::assets::asset_root().join(crate::kind::fixture().file());
+        std::fs::copy(shipped, sheet_path).expect("the fixture sheet is writable");
         canon_lists(sheet_path, None).expect("a shipped sheet still produces canon");
         let findings = canon_lists(sheet_path, Some(&registry))
             .expect_err("canon must refuse Fixture provenance in its supplied registry");

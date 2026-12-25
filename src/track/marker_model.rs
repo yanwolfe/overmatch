@@ -10,7 +10,6 @@ use std::fmt;
 use std::path::Path;
 
 use bevy::math::{Mat4, Quat, Vec3};
-use bevy::prelude::Resource;
 
 /// The pin markers: the two ends of ONE link, the loop's immutable pitch.
 const PIN_START: &str = "Pin_Start";
@@ -29,7 +28,7 @@ const REQUIRED_MESHES: [&str; 2] = [LINK_BOX, LINK];
 ///
 /// Lateral (`x`) fields describe the common right-facing shoe template. `RigGeom` places that
 /// template on the sheet's independent pin planes and mirrors it on the left.
-#[derive(Resource, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct DerivedModel {
     /// Link pitch = the pin-to-pin span measured IN THE SIDE PLANE (see [`Self::plane_x`] for why
     /// the lateral component is dropped).

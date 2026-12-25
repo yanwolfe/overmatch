@@ -247,8 +247,8 @@ pub fn plugin(app: &mut App) {
         crate::geometry_lod::plugin,
         // The target's surface: its materials' visuals under its livery, as the game draws it.
         crate::tank_surface::plugin,
-        // The tank-geometry extractor: the target's sim body (armor volumes included) spawns from
-        // its kind, exactly like the game's tanks; the shadow harness rides along.
+        // The kinds, the target's among them, and the shadow that holds its drawn mesh to the
+        // walked one.
         (bake::plugin, kind::plugin, wall::lineup),
         // What the target is drawn with, as the game's client holds it.
         kind::look::plugin,

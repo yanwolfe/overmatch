@@ -153,7 +153,9 @@ impl Kind {
     }
 
     /// Read the kind `id` from its folder under `root` and its embedded `sheet`. The certificate
-    /// comes first: nothing is measured off a model it does not vouch for.
+    /// comes first: nothing is measured off a model it does not vouch for. That model is the sim
+    /// artifact (ADR-0035), the one file the server and the clients all open, so every peer walks
+    /// and drives on the same accessor bytes.
     fn read(
         root: &Path,
         id: &str,
@@ -386,6 +388,7 @@ fn digest<'a>(kinds: impl Iterator<Item = [&'a [u8]; 3]>) -> u64 {
 /// Load every kind as the app is composed, so that no schedule runs in a world without them.
 pub(crate) fn plugin(app: &mut App) {
     let root = crate::assets::asset_root();
+    let begun = std::time::Instant::now();
     let kinds = Kinds::load(&root).unwrap_or_else(|findings| {
         panic!(
             "the tanks under {} cannot be fielded:\n{}",
@@ -393,6 +396,11 @@ pub(crate) fn plugin(app: &mut App) {
             render(&findings)
         )
     });
+    info!(
+        "{} tank kinds read and checked in {:.0} ms",
+        kinds.0.len(),
+        begun.elapsed().as_secs_f64() * 1e3
+    );
     app.insert_resource(kinds);
 }
 

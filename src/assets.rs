@@ -152,30 +152,6 @@ impl AssetLayout {
     }
 }
 
-/// THE SELECTION: the id of the one tank this build spawns. The tank's trio lives at
-/// `assets/<id>/<id>.{glb,sim.glb,tank.ron,lod.json}`; every path in the program is derived from
-/// this id by [`tank_file!`], so choosing another vehicle is this literal and nothing else. It is
-/// a macro, not a `const`, because `concat!` takes only literals and the paths are `const`.
-macro_rules! tank_id {
-    () => {
-        "tiger_1"
-    };
-}
-
-/// `<id>/<id><suffix>` for the selected tank, as the asset server addresses it.
-macro_rules! tank_file {
-    ($suffix:literal) => {
-        concat!(
-            $crate::assets::tank_id!(),
-            "/",
-            $crate::assets::tank_id!(),
-            $suffix
-        )
-    };
-}
-
-pub(crate) use {tank_file, tank_id};
-
 /// Shared root for Bevy and direct readers. `BEVY_ASSET_ROOT` deliberately places assets away
 /// from the binary (the packaged Windows smoke server uses it); otherwise the layout owns it.
 /// OS paths preserve non-UTF-8 overrides. A matching Cargo layout must prove its checkout.
@@ -349,20 +325,6 @@ mod tests {
         .unwrap();
         require_file(&root, "clip.ogg", "fixture.report_clips");
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    /// Asset readers rely on paths derived from the selected ID, so selecting another valid
-    /// tank must preserve this test while a missing ID directory or wrong suffix fails it.
-    #[test]
-    fn the_selected_tank_derives_its_trio_paths() {
-        for (path, suffix) in [
-            (tank_file!(".glb"), ".glb"),
-            (tank_file!(".sim.glb"), ".sim.glb"),
-            (tank_file!(".tank.ron"), ".tank.ron"),
-            (tank_file!(".lod.json"), ".lod.json"),
-        ] {
-            assert_eq!(path, format!("{0}/{0}{suffix}", tank_id!()));
-        }
     }
 
     /// Bare builds, cargo run and cargo test share one checkout rule in every profile.

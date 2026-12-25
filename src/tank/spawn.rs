@@ -6,14 +6,6 @@ use super::template::Body;
 use crate::kind::Kind;
 use crate::track::contact::bump_stop::{spawn_replica_track_colliders, spawn_track_colliders};
 
-/// The SIM artifact — rung-0 geometry and material names, no textures, no UVs, no rungs. The ONE
-/// file the ballistic/armour walk is extracted from, on the dedicated server and on the client
-/// alike, so both sides walk identical accessor bytes by construction rather than by convention.
-pub(crate) const TANK_SIM_GLB_PATH: &str = crate::assets::tank_file!(".sim.glb");
-
-/// The spec sheet beside them.
-pub(crate) const TANK_SPEC_PATH: &str = crate::assets::tank_file!(".tank.ron");
-
 /// Spawn an authority tank's root, state and colliders in one command batch. [`Kind::spawn`] is
 /// the entry: it puts the kind `body` belongs to on the root.
 pub(crate) fn spawn_authority<B: Bundle>(

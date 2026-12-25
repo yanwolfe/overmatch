@@ -31,7 +31,6 @@ use bevy::prelude::*;
 use bevy::utils::Parallel;
 use serde::{Deserialize, Serialize};
 
-use crate::bake::TankBlueprint;
 use crate::command::ParsedTankCommand;
 use crate::damage::{
     Capability, TankCapabilities, TankVolumes, VolumeFacets, evaluate, live_quality, part_facts,
@@ -46,7 +45,7 @@ use crate::bitprobe::BitprobeCapture;
 use super::contact::forces::{BeltContact, GripElements, LinkRise};
 use super::contact::{BeltHold, BeltLoad, BeltStep, Rest, Step, Traction};
 use super::drive::{DriveAxes, DriveIntent, DriveTarget, shape_drive};
-use super::running_gear::{Drivetrain, RunningGear};
+use super::running_gear::Drivetrain;
 use super::side::Side;
 use super::transmission::{
     self, DriveState, DriveSupply, DriveTick, TransmissionInput, TransmissionParams,
@@ -279,26 +278,11 @@ pub(crate) fn coarse_grip_digest(elements: &TrackGripElements) -> u32 {
     (hash ^ (hash >> 32)) as u32
 }
 
-/// The selected kind's running gear and drivetrain, for the views and tools that ask the world for
-/// one tank's.
-#[derive(Resource)]
-pub(crate) struct TrackGear {
-    pub(crate) running: RunningGear,
-    pub(crate) drivetrain: Drivetrain,
-}
-
-/// The drivetrain and the running gear's construction. The belts' pass ([`super::contact::plugin`])
-/// is mounted beside it wherever physics steps.
+/// The drivetrain. The belts' pass ([`super::contact::plugin`]) is mounted beside it wherever
+/// physics steps.
 pub fn sim_plugin(app: &mut App) {
     super::contact::mount_rest(app);
     app.insert_resource(super::transmission::DriverResolution::load());
-    // Lazy one-shot: the blueprint lands at Startup (bake); the gear builds on the first
-    // frame after and never again.
-    app.add_systems(
-        PreUpdate,
-        init_track_gear
-            .run_if(resource_exists::<TankBlueprint>.and_then(not(resource_exists::<TrackGear>))),
-    );
     app.add_systems(
         FixedUpdate,
         wake_driven_tanks
@@ -352,48 +336,6 @@ fn publish_engine_rpm(
                 rpm.set_if_neq(EngineRpm::of(transmission));
             }
         });
-}
-
-/// Build [`TrackGear`] from the baked blueprint: the marker-derived running gear
-/// ([`RigGeom`](super::rig_geom::RigGeom) — the SAME derivation the track sandbox proved),
-/// closed via `build_route` with the material length, and the contact-envelope support law
-/// calibrated on that loop so the authored rest pose is the flat-ground equilibrium
-/// ([`super::contact::envelope`]). Pin pitch and axle positions come from the sim artifact; the sheet's
-/// contact radii and teeth complete the circles and the reflected-inertia derivation.
-fn init_track_gear(blueprint: Res<TankBlueprint>, mut commands: Commands) {
-    let sus = blueprint.spec.track.suspension.params();
-    let (geom, trans, inertia) = super::rig_geom::RigGeom::build(
-        &blueprint,
-        // The SIM artifact — the same file the ballistic walk is extracted from, so the running
-        // gear and the armour are measured off one set of accessor bytes (ADR-0035).
-        &crate::assets::asset_root().join(crate::tank::TANK_SIM_GLB_PATH),
-    )
-    .unwrap_or_else(|fault| panic!("{}: {fault}", blueprint.file));
-    let gear = TrackGear::from_construction(&blueprint, &geom, &sus, trans, inertia);
-    commands.insert_resource(gear);
-    // Keep the marker-derived running gear alive as the game's single geometry source: the track
-    // VIEW (`track::view`) reads its rest circles / pitch / plate / plane directly, and the bit
-    // probe echoes the measured scalars. Built once here alongside `TrackGear`, never re-derived.
-    commands.insert_resource(geom);
-}
-
-impl TrackGear {
-    /// The running gear of `blueprint` measured as `geom`, its support law calibrated for the
-    /// suspension `sus` (the spec's own in the game, the live knobs in the track sandbox).
-    pub(crate) fn from_construction(
-        blueprint: &TankBlueprint,
-        geom: &super::rig_geom::RigGeom,
-        sus: &super::derive::SuspensionParams,
-        trans: TransmissionParams,
-        inertia: crate::spec::ReflectedBeltInertia,
-    ) -> Self {
-        let (running, drivetrain) =
-            RunningGear::with_drivetrain(blueprint, geom.clone(), sus, trans, inertia);
-        Self {
-            running,
-            drivetrain,
-        }
-    }
 }
 
 /// The Driver feels the step ([`super::driver`]) on its load: the sampled contacts as pushes and

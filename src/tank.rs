@@ -41,9 +41,7 @@ pub use servo::{
 pub(crate) use servo::{ServoRest, StreamedServoPose, registered_angle, selected, servo_aim_frame};
 #[cfg(test)]
 pub(crate) use servo::{drive_servos, restore_servo_truth};
-pub(crate) use spawn::{
-    TANK_SIM_GLB_PATH, TANK_SPEC_PATH, attach_replicated_tank_body, spawn_authority,
-};
+pub(crate) use spawn::{attach_replicated_tank_body, spawn_authority};
 pub(crate) use template::Body;
 #[cfg(any(feature = "dev_ui", test))]
 pub(crate) use template::proxy_friction;

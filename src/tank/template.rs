@@ -1,5 +1,5 @@
 //! A tank kind's construction template: what every instance of the kind has in common, prepared
-//! once from the kind's data when `bake` admits it at startup. A spawn ([`super::spawn`]) then only
+//! once as the kind is built ([`Kind`](crate::kind::Kind)). A spawn ([`super::spawn`]) then only
 //! allocates the instance's entities and inserts these values with the instance's links
 //! ([`Body::assemble`]); the pose, identity and owner its caller gives the root are all
 //! that differ between instances. Built from data alone, never from a loaded asset (ADR-0014). A
@@ -45,11 +45,6 @@ use crate::track::transmission::TransmissionParams;
 const ROOT: usize = 0;
 
 /// One tank kind's construction, shared by every instance of it.
-///
-/// Required resource: `bake` inserts it with the kind's blueprint in one `Startup` command flush,
-/// before any schedule a spawn system runs in, so a system reading it in a world without it is a
-/// composition bug and fails its parameter validation.
-#[derive(Resource)]
 pub(crate) struct Body {
     geometry: Arc<TankGeometry>,
     /// The nominal transmission the sheet's admission parsed ([`TankBlueprint`]).
