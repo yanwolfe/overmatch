@@ -646,13 +646,13 @@ fn closing(constraint: &ContactConstraint, at: usize, bodies: &SolverBodies) -> 
 /// and a call is small. In the junction rubble on the two-core host, a form of this module that
 /// found each point by lookup cost 1.16 to 1.31 ms (DERIVED from a 3.5 to 3.7 % share MEASURED
 /// by sampling) of a 25.6 to 26.2 ms tick (MEASURED by the recorder;
-/// `.agents/scratch/hosted-profile-32hz-2026-12-01.md`), which bounds this one (DERIVED): about
-/// 0.1 ms a call over its 13 calls a step, six substeps giving six of [`deal`] and seven of this
-/// (DERIVED). A call of this walks about 740 points against [`deal`]'s 4,882 group members
-/// (means in the junction rubble on the local drive, MEASURED,
-/// `.agents/scratch/reaction-bound-table-report.md`), so it is under the mean: about 50 µs a core
-/// at most, split over two (DERIVED), the size of region the idle-core design gives as not
-/// paying for its wake there, 16 to 50 µs (DERIVED,
+/// `.agents/scratch/hosted-profile-32hz-2026-12-01.md`), which bounds this one but for [`ask`],
+/// which that form had not (DERIVED): about 0.1 ms a call over 13 calls a step, six substeps
+/// giving six of [`deal`] and seven of this (DERIVED). A call of this walks about 740 points
+/// against [`deal`]'s 4,882 group members (means in the junction rubble on the local drive,
+/// MEASURED, `.agents/scratch/reaction-bound-table-report.md`), so it is under the mean: about
+/// 50 µs a core at most, split over two (DERIVED), the size of region the idle-core design gives as
+/// not paying for its wake there, 16 to 50 µs (DERIVED,
 /// `.agents/scratch/idle-core-design-2026-12-01.md`).
 fn account(
     mut bounds: ResMut<Bounds>,
@@ -826,8 +826,9 @@ fn add_returned(manifold: &Manifold, records: &mut [Record], constraints: &Const
 }
 
 /// Between a substep's two solves: keeps what the biased one found each point of a load to need,
-/// its overlap's ask (the module doc). On one thread, as [`deal`] walks the groups, of which the
-/// loads are the few a track names.
+/// its overlap's ask (the module doc). On one thread, though nothing ties one load to another: they
+/// are the few a track names, so a call should be small. Its price is not measured, and is in none
+/// this module cites (#416).
 fn ask(mut bounds: ResMut<Bounds>, constraints: Res<ConstraintGraph>) {
     let Bounds {
         groups,
@@ -861,7 +862,7 @@ fn ask(mut bounds: ResMut<Bounds>, constraints: Res<ConstraintGraph>) {
 /// `.agents/scratch/reaction-bound-table-report.md`); were the module's whole price there
 /// ([`account`]) this system's six calls a step, a call would take up to 0.22 ms, about 110 µs a
 /// core split over two (DERIVED), above the region size [`account`] cites as not paying. Its
-/// hosted price per call is not measured (backlog destruction-13).
+/// hosted price per call is not measured (#416).
 pub(crate) fn deal(
     mut bounds: ResMut<Bounds>,
     mut constraints: ResMut<ConstraintGraph>,
