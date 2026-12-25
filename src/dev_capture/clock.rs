@@ -294,7 +294,6 @@ mod tests {
                 Anchor::TankView => {
                     assert!(message.contains("1 of 2 tank views bound"), "{message}")
                 }
-                Anchor::TrackRig => assert!(message.contains("rig geometry absent"), "{message}"),
                 Anchor::Startup | Anchor::Approach { .. } => {
                     unreachable!("fixture uses only waiting gates")
                 }
