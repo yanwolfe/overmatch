@@ -53,8 +53,14 @@ pub(super) struct Handles {
     rounds: Vec<Handle<Gltf>>,
 }
 
+/// Load what [`Glbs`] reads.
+pub(crate) fn plugin(app: &mut App) {
+    app.init_resource::<PresentationLoads>()
+        .add_systems(PreStartup, request);
+}
+
 /// Ask for the [`Handles`].
-pub(super) fn request(
+fn request(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut required: ResMut<PresentationLoads>,

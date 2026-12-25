@@ -215,9 +215,7 @@ impl Bench<'_, '_, '_> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::any::type_name;
     use std::collections::HashSet;
-    use std::hash::{DefaultHasher, Hash, Hasher};
     use std::mem::{Discriminant, discriminant};
 
     use bevy::ecs::query::QueryFilter;
@@ -225,17 +223,7 @@ pub(super) mod tests {
 
     use super::*;
     use crate::render_policy;
-    use crate::warm_up::{Layout, layout};
-
-    /// What chooses a mesh's pipeline, its camera's view key apart.
-    #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-    pub struct Pipeline {
-        layout: Layout,
-        /// The material's type.
-        pub material: &'static str,
-        blend: String,
-        key: u64,
-    }
+    use crate::warm_up::Pipeline;
 
     /// A pipeline as a camera compiles it: the camera's view, its lens's kind and the mesh's share.
     pub type Drawn = (View, Discriminant<Projection>, Pipeline);
@@ -265,33 +253,13 @@ pub(super) mod tests {
 
     /// The pipeline of the drawn mesh `entity`. A material the warm-up does not know fails here.
     fn pipeline(world: &World, entity: Entity) -> Pipeline {
-        fn of<M: Material>(world: &World, entity: Entity) -> Option<(&'static str, String, u64)>
-        where
-            M::Data: Hash,
-        {
-            let handle = world.get::<MeshMaterial3d<M>>(entity)?;
-            let material = world.resource::<Assets<M>>().get(&handle.0);
-            let material = material.expect("a drawn mesh's material");
-            let mut key = DefaultHasher::new();
-            material.bind_group_data().hash(&mut key);
-            let blend = format!("{:?}", material.alpha_mode());
-            Some((type_name::<M>(), blend, key.finish()))
-        }
-        let (material, blend, key) = of::<GlowMaterial>(world, entity)
-            .or_else(|| of::<OutlineMaterial>(world, entity))
-            .or_else(|| of::<SliceMaterial>(world, entity))
-            .or_else(|| of::<LookMaterial>(world, entity))
-            .or_else(|| of::<BeltLookMaterial>(world, entity))
-            .or_else(|| of::<StandardMaterial>(world, entity))
-            .expect("the damage camera draws a material with no specimen: add it to `warm::draw`");
-        let mesh = world.get::<Mesh3d>(entity).expect("a drawn mesh");
-        let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0);
-        Pipeline {
-            layout: layout(mesh.expect("a drawn mesh's asset")),
-            material,
-            blend,
-            key,
-        }
+        Pipeline::of::<GlowMaterial>(world, entity)
+            .or_else(|| Pipeline::of::<OutlineMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<SliceMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<LookMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<BeltLookMaterial>(world, entity))
+            .or_else(|| Pipeline::of::<StandardMaterial>(world, entity))
+            .expect("the damage camera draws a material with no specimen: add it to `warm::draw`")
     }
 
     /// The real [`draw`] over a tank and a shoe that are each `tank`, and a `round`, all in a default

@@ -1,0 +1,280 @@
+//! What a match draws against what the warm-up drew before it ([`crate::warm_up`]).
+
+use std::any::type_name;
+use std::collections::{BTreeMap, HashSet};
+
+use avian3d::prelude::Position;
+use bevy::camera::visibility::VisibilityRange;
+use bevy::window::PrimaryWindow;
+
+use super::*;
+use crate::ballistics::{FireShell, ShotSource};
+use crate::construction_surface::ConstructionMaterial;
+use crate::render_policy::{self, CameraProfile};
+use crate::tank::{TankRoot, Weapon, WeaponIndex};
+use crate::tank_surface::TankSurfaceMaterial;
+use crate::terrain_blend::TerrainMaterial;
+use crate::track::belt_draw::BeltMaterial;
+use crate::vfx::billboard::VfxBillboardMaterial;
+use crate::vfx::{MarkMaterial, VfxTrailMaterial};
+use crate::view::PlayerView;
+use crate::warm_up::{self, Pipeline, Rig, Specimen};
+
+/// What a mesh asks the player's view and the lights for.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct Asked {
+    pipeline: Pipeline,
+    /// It fades between levels of detail, which is a key of its own.
+    fades: bool,
+    /// The player's view draws it.
+    seen: bool,
+    /// The lights draw it.
+    casts: bool,
+}
+
+impl Asked {
+    /// `None` for a material that is none of these.
+    fn of(world: &World, camera: Entity, mesh: Entity) -> Option<Self> {
+        let pipeline = Pipeline::of::<StandardMaterial>(world, mesh)
+            .or_else(|| Pipeline::of::<TankSurfaceMaterial>(world, mesh))
+            .or_else(|| Pipeline::of::<BeltMaterial>(world, mesh))
+            .or_else(|| Pipeline::of::<TerrainMaterial>(world, mesh))
+            .or_else(|| Pipeline::of::<ConstructionMaterial>(world, mesh))
+            .or_else(|| Pipeline::of::<VfxBillboardMaterial>(world, mesh))
+            .or_else(|| Pipeline::of::<VfxTrailMaterial>(world, mesh))
+            .or_else(|| Pipeline::of::<MarkMaterial>(world, mesh))?;
+        let range = world.get::<VisibilityRange>(mesh);
+        Some(Self {
+            pipeline,
+            fades: range.is_some_and(|range| !range.is_abrupt()),
+            seen: render_policy::reaches(world, camera, mesh),
+            casts: render_policy::casts_shadow(world, mesh),
+        })
+    }
+
+    /// Whether drawing this one builds everything `other` asks for.
+    fn covers(&self, other: &Self) -> bool {
+        self.pipeline == other.pipeline
+            && self.fades == other.fades
+            && (self.seen || !other.seen)
+            && (self.casts || !other.casts)
+    }
+}
+
+/// The material component `mesh` wears, as the log would name it; `None` draws nothing.
+fn worn(world: &World, mesh: Entity) -> Option<String> {
+    let mesh = world.entity(mesh);
+    mesh.archetype()
+        .components()
+        .iter()
+        .filter_map(|id| world.components().get_name(*id))
+        .map(|name| name.shortname().to_string())
+        .find(|name| name.starts_with("MeshMaterial3d<"))
+}
+
+/// `mesh`'s name, or its nearest named ancestor's.
+fn name(world: &World, mesh: Entity) -> Option<&str> {
+    std::iter::successors(Some(mesh), |&node| {
+        world.get::<ChildOf>(node).map(ChildOf::parent)
+    })
+    .find_map(|node| world.get::<Name>(node))
+    .map(Name::as_str)
+}
+
+/// The offline game's battle and every plugin that draws in it, on level ground with the
+/// construction fixtures, before its first frame. No renderer, and the camera stands still.
+fn drawn_battle() -> App {
+    let mut app = headless_shell();
+    let manifest = crate::map::tests::construction_fixture_manifest();
+    let ground = vec![0.0; 81]; // Fixture: 9 by 9 samples.
+    let grid = crate::terrain_grid::HeightGrid::new(ground.into(), 9, manifest.extent);
+    app.insert_resource(manifest)
+        .insert_resource(grid)
+        .add_plugins((
+            crate::offline_physics().disable::<avian3d::prelude::PhysicsInterpolationPlugin>(),
+            SimPlugin,
+            crate::tank::sp_spawn_plugin,
+            crate::damage_cam::delivery::offline_clock,
+            crate::hull_marks::plugin,
+        ))
+        .add_plugins((
+            render_policy::plugin,
+            crate::view::plugin,
+            crate::geometry_lod::view_plugin,
+            crate::tank_surface::plugin,
+            crate::ballistics::view_plugin,
+            crate::construction::view::plugin,
+            crate::construction::view::crumbs::plugin,
+            crate::track::view_plugin,
+            crate::vfx::plugin,
+            warm_up::glbs::plugin,
+        ));
+    let window = Window {
+        visible: false,
+        ..default()
+    };
+    app.world_mut().spawn((window, PrimaryWindow));
+    app.world_mut().spawn((
+        PlayerView,
+        CameraProfile::BattlefieldThirdPerson,
+        Transform::from_xyz(30.0, 12.0, 0.0).looking_at(Vec3::new(10.0, 1.0, -4.0), Vec3::Y),
+    ));
+    finish_plugins(&mut app);
+    app
+}
+
+/// Run `app` with its clock frozen until the tanks stand with their belts drawn, by when everything
+/// the loading screen waits for has loaded.
+fn load(app: &mut App) {
+    let started = Instant::now();
+    loop {
+        app.update();
+        let world = app.world_mut();
+        let belts = world
+            .query_filtered::<(), With<MeshMaterial3d<BeltMaterial>>>()
+            .iter(world)
+            .count();
+        // Two tanks of two belts.
+        if belts >= 4 && world.contains_resource::<crate::geometry_lod::GeometryLodChains>() {
+            return;
+        }
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < BOOT_DEADLINE,
+            "{belts} belts drawn; {}",
+            boot_diagnosis(app, elapsed)
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The game's damage model: every round the first tank's weapons load, fired as a tracer from above
+/// it, at the second tank and into the sky, where its trail and streak have room to grow.
+fn fire_every_round(app: &mut App) {
+    let world = app.world_mut();
+    let tanks: Vec<(Entity, Vec3)> = world
+        .query_filtered::<(Entity, &Position), With<Tank>>()
+        .iter(world)
+        .map(|(tank, position)| (tank, position.0))
+        .collect();
+    let [(shooter, at), (target, _)] = tanks[..] else {
+        panic!("the offline battle stands two tanks, not {}", tanks.len());
+    };
+    let (low, high) = crate::ballistics::armour_set::live_box(world, target)
+        .expect("the target carries its armour set");
+    let muzzle = at + Vec3::Y * 4.0; // Fixture: clear of the shooter.
+    let mut rounds = Vec::new();
+    let mut weapons = world.query::<(&Weapon, &WeaponIndex, &TankRoot)>();
+    for (weapon, slot, _) in weapons.iter(world).filter(|(.., root)| root.0 == shooter) {
+        for (index, loaded) in weapon.rounds.iter().enumerate() {
+            let source = ShotSource {
+                tank: shooter,
+                weapon: slot.0,
+                round: index as u8,
+            };
+            rounds.push((loaded.round, weapon.fire_cycle.mechanism(), source));
+        }
+    }
+    for (round, mechanism, source) in &rounds {
+        for aim in [(low + high) * 0.5 - muzzle, Vec3::new(1.0, 1.0, 0.0)] {
+            world.trigger(FireShell::of_round(
+                round,
+                muzzle,
+                muzzle,
+                Dir3::new(aim).expect("the tanks stand apart"),
+                *mechanism,
+                true,
+                Some(*source),
+                None,
+            ));
+        }
+    }
+}
+
+/// A BATTLE DRAWS NOTHING THE WARM-UP LACKS: every mesh a second of one shows (the ground, the
+/// constructions, the tanks at every level of detail, their belts and shadow ribbons, each round with
+/// its flash, smoke, trail and streak, and the marks it leaves) has its pipelines among the
+/// specimens. The player relies on it: one that is not there is a freeze, or a missing object, in the
+/// middle of a match. Mutant: a module that no longer observes `Add<Rig>`, or a specimen made another
+/// way than the live mesh.
+///
+/// Not held here: what a construction draws as it breaks and what the damage camera draws, which have
+/// tests beside them, and the optic's mask, a UI node.
+#[test]
+fn a_battle_draws_nothing_the_warm_up_lacks() {
+    let _lease = BOOT_LEASE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut app = drawn_battle();
+    load(&mut app);
+
+    app.world_mut().spawn(Rig::fixture());
+    app.update();
+    let world = app.world_mut();
+    let camera = world
+        .query_filtered::<Entity, With<PlayerView>>()
+        .single(world)
+        .expect("one player's view");
+    let specimens: Vec<Entity> = world
+        .query_filtered::<Entity, With<Specimen>>()
+        .iter(world)
+        .collect();
+    assert!(
+        specimens
+            .iter()
+            .filter_map(|&mesh| worn(world, mesh))
+            .any(|material| material.contains("CrumbTable")),
+        "small rubble has a specimen, and nothing here sheds any"
+    );
+    let warm: HashSet<Asked> = specimens
+        .iter()
+        .filter_map(|&mesh| Asked::of(world, camera, mesh))
+        .collect();
+
+    start_fixed_clock(&mut app);
+    let mut drawn = HashSet::new();
+    let mut cold: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let settled = crate::sim_tick::ticks(Duration::from_millis(500));
+    for tick in 0..settled + crate::sim_tick::seconds(1) {
+        if tick == settled {
+            fire_every_round(&mut app);
+        }
+        app.update();
+        let world = app.world_mut();
+        let shown: Vec<Entity> = world
+            .query_filtered::<(Entity, &InheritedVisibility), (With<Mesh3d>, Without<Specimen>)>()
+            .iter(world)
+            .filter(|(_, visibility)| visibility.get())
+            .map(|(mesh, _)| mesh)
+            .collect();
+        for mesh in shown {
+            let Some(material) = worn(world, mesh) else {
+                continue; // A mesh with no material is not drawn.
+            };
+            let asked = Asked::of(world, camera, mesh)
+                .unwrap_or_else(|| panic!("add {material} to `Asked::of`"));
+            if drawn.insert(asked.clone()) && !warm.iter().any(|specimen| specimen.covers(&asked)) {
+                let named = name(world, mesh).map(str::to_owned);
+                cold.insert(format!("{material} at tick {tick}: {asked:?}"), named);
+            }
+        }
+    }
+    assert!(cold.is_empty(), "no specimen has these: {cold:#?}");
+    for material in [
+        type_name::<StandardMaterial>(),
+        type_name::<TankSurfaceMaterial>(),
+        type_name::<BeltMaterial>(),
+        type_name::<TerrainMaterial>(),
+        type_name::<ConstructionMaterial>(),
+        type_name::<VfxBillboardMaterial>(),
+        type_name::<VfxTrailMaterial>(),
+        type_name::<MarkMaterial>(),
+    ] {
+        assert!(
+            drawn
+                .iter()
+                .any(|asked| asked.pipeline.material == material),
+            "this battle drew no {material}, so it holds nothing about it"
+        );
+    }
+}

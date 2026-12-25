@@ -21,7 +21,9 @@ mod tracer;
 mod trail;
 
 #[cfg(test)]
-pub(crate) use trail::{TrailHarnessSet, TrailStationMeshEvidence};
+pub(crate) use hull_marks::MarkMaterial;
+#[cfg(test)]
+pub(crate) use trail::{TrailHarnessSet, TrailStationMeshEvidence, VfxTrailMaterial};
 
 /// A fresh battlefield has no ground scars or other billboards from its predecessor. Ring slots
 /// and shared materials survive; their occupants do not. Expired occupants can already be gone.

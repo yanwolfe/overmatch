@@ -52,7 +52,7 @@ use crate::warm_up;
 use texture::VARIANTS;
 
 /// A mark's material: bevy's forward decal over a `StandardMaterial` under the terrain shadow.
-pub(super) type MarkMaterial = ForwardDecalMaterial<TerrainShadowedMaterial>;
+pub(crate) type MarkMaterial = ForwardDecalMaterial<TerrainShadowedMaterial>;
 
 /// The material each (kind, variant) shares.
 #[derive(Resource)]

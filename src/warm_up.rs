@@ -48,10 +48,12 @@ use crate::geometry_lod::GeometryLodChains;
 use crate::render_policy::{LightProfile, VisualScope};
 use crate::view::PlayerView;
 
-mod glbs;
+pub(crate) mod glbs;
 pub(crate) use glbs::{Authored, Glbs};
 #[cfg(test)]
-pub(crate) use glbs::{Layout, layout};
+mod pipeline;
+#[cfg(test)]
+pub(crate) use pipeline::Pipeline;
 
 /// Resolution: where the rig stands: under every surface that could show or be shadowed by a
 /// specimen (the ground lies near y = 0), and inside the camera's 1000 m far plane.
@@ -187,10 +189,8 @@ pub(crate) fn plugin(app: &mut App) {
     let mailbox = Mailbox::default();
     app.init_resource::<WarmUp>()
         .init_resource::<Watch>()
-        .init_resource::<PresentationLoads>()
         .insert_resource(mailbox.clone())
-        .add_plugins(ExtractResourcePlugin::<Watch>::default())
-        .add_systems(PreStartup, glbs::request)
+        .add_plugins((ExtractResourcePlugin::<Watch>::default(), glbs::plugin))
         .add_systems(
             Update,
             (
