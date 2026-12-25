@@ -1421,12 +1421,8 @@ mod tests {
                 geom.hull_rest_y
             );
             for side in crate::track::side::Side::ALL {
-                for (centre, tread) in geom
-                    .road_wheels
-                    .get(side)
-                    .iter()
-                    .zip(geom.wheel_treads.get(side))
-                {
+                for station in geom.stations.get(side) {
+                    let (centre, tread) = (station.centre, &station.tread);
                     for &(start, end) in &tread.spans {
                         // The cylinder's farthest rim from the vertical axis: its farther face, at
                         // the axle's height, fore or aft of the centre.

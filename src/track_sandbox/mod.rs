@@ -33,6 +33,7 @@ use bevy::world_serialization::WorldAssetRoot;
 
 use crate::Layer;
 use crate::bake::TankBlueprint;
+use crate::track::circles::WrapRole;
 use crate::track::contact::bump_stop::{
     BumpStop, SidePlate, TrackColliders, spawn_track_colliders,
 };
@@ -86,7 +87,7 @@ pub(crate) use crate::track::side::{PerSide, Side};
 
 /// Live [`SuspensionParams`], seeded from the same authored `track.suspension` as the game's
 /// envelope calibration and edited by the panel. [`RigGeom`] uses them for cast poses and the
-/// link-count window. One resource keeps the panel verdict and [`tune_rig_counts`] clamp in sync.
+/// link-count window.
 #[derive(Resource, Default)]
 pub(crate) struct RigSuspension(pub(crate) SuspensionParams);
 
@@ -119,7 +120,7 @@ pub(super) fn slope_pad_pose() -> (Vec3, Quat) {
 
 // Station spacing is `geom.pitch`; material length is `geom.belt_len()` = pitch × link_count.
 // Per-metre coefficients keep total force independent of sampling resolution. Slack is the
-// authored loop minus taut perimeter (`RigGeom::window`), not an extra budget.
+// authored loop minus taut perimeter (`RigGeom::link_window`), not an extra budget.
 
 // Vehicle data supplies the drivetrain envelope; `track::contact::forces` derives wheelspin, skid,
 // engine braking, hill hold and top speed from belt/ground slip. Friction is the material pair.
@@ -132,22 +133,13 @@ pub(super) fn slope_pad_pose() -> (Vec3, Quat) {
 // Cosmetic travel spans the physical envelope: `SuspensionParams::bump_stop` to
 // `RigGeom::droop_travel(..).effective`, not an arbitrary clamp.
 
-/// A wheel's role in the running gear. The sprocket (front) and idler (rear) anchor the belt loop
-/// and carry no ground load; the road wheels are the suspension/contact stations.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WheelKind {
-    Sprocket,
-    Road,
-    Idler,
-}
-
-/// A single wheel of the code-generated rig: its side and role (radius follows from the role).
-/// Spawned as a child of the hull, so its `GlobalTransform` follows the hull (and, for road wheels,
-/// its own cosmetic travel).
+/// A single wheel of the code-generated rig: its side and which wheel of that side it is. Spawned
+/// as a child of the hull, so its `GlobalTransform` follows the hull (and, for road wheels, its own
+/// cosmetic travel).
 #[derive(Component)]
 struct RigWheel {
     side: Side,
-    kind: WheelKind,
+    role: WrapRole,
 }
 
 /// The physical tread belongs to the declared station from its construction flush onward.
@@ -921,23 +913,15 @@ fn build_rig(
         track.link_count,
         &suspension.0,
     );
-    let window = geom.window;
     // No provenance branch: a failed marker read aborts in `marker_model::refuse` rather than falling
     // back to the RON, so a rig that exists was measured off the glb by construction.
     info!(
-        "rig: Tiger I (glb markers) — {} road wheels/side, pitch {:.4} m × {} links = {:.3} m loop \
-         vs a {:.3} m rest wrap (slack {:+.3} m, droop limiter {:?}; n_min {} = the hard floor, \
-         n_droop {} = the chain→spring crossover, which is SOFT — above it the belt simply carries \
-         slack, as a real tensioned track does); ride height {:.3} m, track plane ±{:.3} m",
+        "rig: {} (glb markers) — {} road wheels/side, pitch {:.4} m × {}; ride height {:.3} m, \
+         track plane ±{:.3} m",
+        blueprint.file,
         geom.wheel_count(Side::Right),
         geom.pitch,
-        geom.link_count,
-        geom.belt_len(),
-        geom.taut_perimeter(Side::Right, Pose::Rest, &suspension.0),
-        window.slack_rest,
-        window.limiter,
-        window.n_min,
-        window.n_droop,
+        loop_readout(&geom, &suspension.0),
         geom.hull_rest_y,
         geom.plane_x,
     );
@@ -951,10 +935,10 @@ fn build_rig(
         ),
     };
 
-    // Use the game's validated transmission seam and DERIVED chord-exact sprocket pitch
-    // radius (from pin pitch and tooth count) (`geom.rest`'s first circle) + half-tread (`geom.plane_x`). The rejected τ-arc
-    // radius `pitch·teeth/τ` is feel-neutral (reductions derive against it, so it cancels),
-    // but does not represent the pin polygon.
+    // Use the game's validated transmission seam, the DERIVED chord-exact sprocket pitch radius
+    // from pin pitch and tooth count (`geom.rest`'s sprocket) and the half-tread (`geom.plane_x`).
+    // The rejected τ-arc radius `pitch·teeth/τ` is feel-neutral (reductions derive against it, so
+    // it cancels), but does not represent the pin polygon.
     let transmission = RigTransmission(admitted_transmission);
     let gear = track_gear(&blueprint, &geom, &suspension, &transmission, &rig);
     commands.insert_resource(gear);
@@ -1050,47 +1034,20 @@ fn build_rig(
             }
 
             for side in Side::ALL {
-                // The stored rest list is `[sprocket, road wheels…, idler]` on the PIN line, which
-                // is exactly what the drive wheels need: the sprocket's chord-exact pitch circle and
-                // the idler's measured rim pushed out to the pins.
-                let rest = geom.rest.get(side);
-                let sprocket = rest[0];
-                let idler = *rest.last().expect("a side has a sprocket and an idler");
-
                 // Mesh-less, collider-less road-wheel carriers: `Suspension` for cosmetics,
                 // `RigWheel` for lookup. The glb renders wheels and the belt carries ground load.
                 // Preserve each node's lateral x: interleaved rows do not all sit on the track plane.
-                let authored_side = match side {
-                    Side::Left => crate::tank::TrackSide::Left,
-                    Side::Right => crate::tank::TrackSide::Right,
-                };
-                for &(index, _) in blueprint
-                    .geometry
-                    .roadwheels
-                    .iter()
-                    .filter(|(_, side)| *side == authored_side)
-                {
-                    let node = &blueprint.geometry.nodes[index];
-                    let centre = node.root_position;
+                for (index, station) in geom.stations.get(side).iter().enumerate() {
                     parent.spawn((
-                        StationAddress(node.name.clone()),
-                        RoadTread(
-                            spec.roadwheels
-                                .iter()
-                                .find(|wheel| wheel.node == node.name)
-                                .expect(
-                                    "the bake's roadwheel table comes from the spec declaration",
-                                )
-                                .tread
-                                .clone(),
-                        ),
+                        StationAddress(spec.roadwheels[station.row].node.clone()),
+                        RoadTread(station.tread.clone()),
                         RigWheel {
                             side,
-                            kind: WheelKind::Road,
+                            role: WrapRole::RoadWheel(index),
                         },
-                        Transform::from_translation(centre),
+                        Transform::from_translation(station.centre),
                         Suspension {
-                            pivot_local: centre,
+                            pivot_local: station.centre,
                             dy: 0.0,
                             dvel: 0.0,
                         },
@@ -1100,15 +1057,15 @@ fn build_rig(
                 // Sprocket/idler data carriers for the hub-gizmo layer — NO colliders. The RED
                 // bump-stop prism (`track::contact::bump_stop`) is the whole rig's penetration backstop,
                 // its end arcs riding the unsprung wheels' outer shoe surface.
-                for (kind, (centre, _radius)) in
-                    [(WheelKind::Sprocket, sprocket), (WheelKind::Idler, idler)]
-                {
-                    parent.spawn((
-                        RigWheel { side, kind },
-                        // Side-plane `(z, y)` back to 3-D on this side's track plane.
-                        Transform::from_xyz(geom.side_plane_x(side), centre.y, centre.x)
-                            .with_rotation(axle),
-                    ));
+                for (role, (centre, _radius)) in geom.rest.get(side).roles() {
+                    if let WrapRole::End(_) = role {
+                        parent.spawn((
+                            RigWheel { side, role },
+                            // Side-plane `(z, y)` back to 3-D on this side's track plane.
+                            Transform::from_xyz(geom.side_plane_x(side), centre.y, centre.x)
+                                .with_rotation(axle),
+                        ));
+                    }
                 }
             }
         })
@@ -1311,10 +1268,6 @@ fn reset_rig(
     info!("reset → {label} (x = {x:.1}, z = {z:.1})");
 }
 
-/// ASSUMED inspection band above the spring-limited count, used by the panel and count keys.
-/// The shared rig gate still refuses any tuning outside the contact law's physical domain.
-const LINK_TUNE_SLOP: i32 = 12;
-
 /// Panel/keyboard count intent; [`apply_rig_counts`] owns rebuilding so egui needs no heavy
 /// `RigGeom` / `PinBelt` / [`BeltState`] mutable borrows. `Copy + PartialEq` enables write-on-change.
 /// Default 0/0 exists before the rig so panel borrows remain valid. [`build_rig`] replaces it with
@@ -1323,13 +1276,6 @@ const LINK_TUNE_SLOP: i32 = 12;
 struct RigCounts {
     link_count: usize,
     teeth: u32,
-}
-
-/// The panel and keyboard’s inspection band, derived from the current wheel geometry.
-/// Counts below the geometric minimum are unavailable; the shared rig validator also checks travel.
-fn clamp_link_count(geom: &RigGeom, params: &SuspensionParams, desired: i32) -> usize {
-    let window = geom.link_window(params);
-    desired.clamp(window.n_min as i32, window.n_droop as i32 + LINK_TUNE_SLOP) as usize
 }
 
 /// A closed pin polygon needs at least three vertices. The rig validator checks the resulting
@@ -1342,26 +1288,17 @@ fn clamp_teeth(desired: i32) -> u32 {
 /// `track.sprocket.teeth` by hand in `assets/tiger_1/tiger_1.tank.ron`: no save keybind, because
 /// the file also configures the game and committing it is the user's decision.
 ///
-/// Writes [`RigCounts`]; [`apply_rig_counts`] rebuilds. Clamp only the count whose key was
-/// pressed: a tooth edit must not snap a link count left outside the band by suspension tuning.
-/// Write-on-change prevents idle rebuilds.
-fn tune_rig_counts(
-    keys: Res<ButtonInput<KeyCode>>,
-    suspension: Res<RigSuspension>,
-    geom: Res<RigGeom>,
-    mut counts: ResMut<RigCounts>,
-) {
+/// Writes [`RigCounts`]; [`apply_rig_counts`] rebuilds, or refuses a count the gear cannot carry and
+/// says why. Write-on-change prevents idle rebuilds.
+fn tune_rig_counts(keys: Res<ButtonInput<KeyCode>>, mut counts: ResMut<RigCounts>) {
     let step = |down, up| i32::from(keys.just_pressed(up)) - i32::from(keys.just_pressed(down));
     let d_links = step(KeyCode::Semicolon, KeyCode::Quote);
     let d_teeth = step(KeyCode::KeyN, KeyCode::KeyM);
     if d_links == 0 && d_teeth == 0 {
         return;
     }
-    let params = &suspension.0;
     let mut next = *counts;
-    if d_links != 0 {
-        next.link_count = clamp_link_count(&geom, params, counts.link_count as i32 + d_links);
-    }
+    next.link_count = next.link_count.saturating_add_signed(d_links as isize);
     if d_teeth != 0 {
         next.teeth = clamp_teeth(counts.teeth as i32 + d_teeth);
     }
@@ -1373,8 +1310,8 @@ fn tune_rig_counts(
 /// Rebuild [`RigGeom`] without re-reading the glb ([`RigGeom::rebuild`]); validate construction,
 /// then update inertia/transmission, geometry, [`PinBelt`] (pitch × link_count length,
 /// link_count stations), and loop-indexed state via [`BeltState::reseat`].
-/// Geometry keeps length, sprocket circle, ride height and window
-/// verdict coherent; grip slabs must match the loop and never resize in the force law.
+/// Geometry keeps length, sprocket circle and ride height coherent; grip slabs must match the loop
+/// and never resize in the force law.
 /// Skip the initial insert and matching/unchanged counts to avoid per-frame rebuilds.
 /// [`refresh_gear`] / [`refresh_track_colliders`] consume the geometry change.
 #[expect(
@@ -1398,7 +1335,7 @@ fn apply_rig_counts(
         return;
     }
     let params = &suspension.0;
-    let next = geom.rebuild(counts.teeth, counts.link_count, params);
+    let next = geom.rebuild(counts.teeth, counts.link_count);
     if let Err(error) = next.validate(params) {
         warn!("track sandbox: refused tuning: {error}");
         *counts = RigCounts {
@@ -1432,11 +1369,19 @@ fn apply_rig_counts(
     *pin_belt = PinBelt::for_rig(&geom);
     belt_state.reseat();
     // Keep tuning verdicts in the log for choosing values to commit to RON.
-    let window = geom.window;
     info!(
-        "tuned: {} teeth, {} links = {:.3} m loop vs a {:.3} m rest wrap (slack {:+.3} m, \
-         {:?}-limited; n_min {} = hard floor, n_droop {} = the soft chain→spring crossover)",
+        "tuned: {} teeth, {}",
         geom.teeth,
+        loop_readout(&geom, params)
+    );
+}
+
+/// The belt loop and its [`LinkWindow`](crate::track::rig_geom::LinkWindow), for the tuning log.
+fn loop_readout(geom: &RigGeom, params: &SuspensionParams) -> String {
+    let window = geom.link_window(params);
+    format!(
+        "{} links = {:.3} m loop vs a {:.3} m rest wrap (slack {:+.3} m, {:?}-limited; n_min {}, \
+         n_droop {}, n_max {})",
         geom.link_count,
         geom.belt_len(),
         geom.taut_perimeter(Side::Right, Pose::Rest, params),
@@ -1444,7 +1389,8 @@ fn apply_rig_counts(
         window.limiter,
         window.n_min,
         window.n_droop,
-    );
+        window.n_max,
+    )
 }
 
 /// `L` logs exact model diagnostics beside the panel: height, grounded stations, support/weight,
@@ -1504,11 +1450,9 @@ fn draw_rig_gizmos(
     // Distinguish sprocket/idler hubs from road wheels by colour.
     if viz.hubs {
         for (wheel, gt) in &wheels {
-            let color = match wheel.kind {
-                WheelKind::Road => Color::srgb_from_array(scene().hub_srgb.0),
-                WheelKind::Sprocket | WheelKind::Idler => {
-                    Color::srgb_from_array(scene().drive_hub_srgb.0)
-                }
+            let color = match wheel.role {
+                WrapRole::RoadWheel(_) => Color::srgb_from_array(scene().hub_srgb.0),
+                WrapRole::End(_) => Color::srgb_from_array(scene().drive_hub_srgb.0),
             };
             gizmos.sphere(
                 Isometry3d::from_translation(gt.translation()),
