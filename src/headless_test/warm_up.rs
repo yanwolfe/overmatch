@@ -256,10 +256,9 @@ fn fire_every_round(app: &mut App) {
 /// middle of a match. Mutant: a module that no longer observes `Add<Rig>`, or a specimen made another
 /// way than the live mesh.
 ///
-/// AND IT LOADS EACH VIEW GLB ONCE: a second load replaces the scene of every tank that stands.
-/// The player sees its view torn down and built again, and the game stops when that falls between
-/// a tank's binding and the first fit of its shadow ribbons (`bake`'s comparison). Mutant: a module
-/// that asks for a label of a glb another asks for whole (`tank::view::ViewGlb`).
+/// AND IT LOADS EACH VIEW GLB ONCE: a second load replaces the scene of every tank that stands, and
+/// the player sees its view torn down and built again. Mutant: a module that asks for a label of a
+/// glb another asks for whole (`tank::view::ViewGlb`).
 ///
 /// Not held here: what a construction draws as it breaks and what the damage camera draws, which
 /// are held against their specimens beside them, and the optic's mask, a UI node.
