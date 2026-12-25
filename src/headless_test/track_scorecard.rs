@@ -3229,22 +3229,27 @@ fn a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band() {
     assert!(woke, "the arriving body left the tank asleep");
 }
 
-/// A HULL ON ONE LONG LOOSE PIECE COMES TO THE LAW'S PITCH, HOWEVER IT ARRIVED. The support law
-/// presses a piece harder where the belt lies deeper on it, which levels the hull; the run's rows
-/// keep to that split at rest too (`avian_ext::reaction_bound`, a load). A player's tank on a slab
-/// or a fallen wall would else stand at whatever tilt it came down with, and creep. Mutant: a
-/// load's rows needing what they hold, not what their overlap asks for: any split that balances the
-/// hull is then a rest. FIXTURE DATA: a slab shorter than the belt's flat run, centred under the
-/// hull, come down on nose up and nose down; the tank is kept awake, which would else sleep in the
-/// swing.
+/// A HULL ON ONE LONG LOOSE PIECE COMES TO THE LAW'S PITCH, HOWEVER IT ARRIVED: the pitch it takes
+/// on the same piece fixed, which the sampled support bears. The support law presses a piece harder
+/// where the belt lies deeper on it, which levels the hull; the run's rows keep to that split at
+/// rest too (`avian_ext::reaction_bound`, a load). A player's tank on a slab or a fallen wall would
+/// else stand at whatever tilt it came down with, and creep. Mutant: a load's rows needing what
+/// they hold, not what their overlap asks for: any split that balances the hull is then a rest.
+/// FIXTURE DATA: a slab shorter than the belt's flat run, centred under the hull, come down on nose
+/// up and nose down; the tank is kept awake, for it may else sleep before it levels (#478).
 #[test]
-fn a_hull_on_a_long_loose_piece_settles_at_one_pitch_however_it_arrived() {
+fn a_hull_on_a_long_loose_piece_settles_at_the_laws_pitch_however_it_arrived() {
     let size = Vec3::new(8.0, 0.4, 3.0);
     let start = 3.0_f32.to_radians();
-    let rests = [start, -start].map(|pitch| {
+    let settle = |loose: bool, pitch: f32| {
         let mut bed = Bed::on_ground(Some(base_ground()), flat());
         let middle = bed.center_of_mass().z - bed.hull().position.z;
-        bed.spawn_piece(Vec3::new(0.0, size.y / 2.0, middle), size);
+        let center = Vec3::new(0.0, size.y / 2.0, middle);
+        if loose {
+            bed.spawn_piece(center, size);
+        } else {
+            bed.spawn_static(center, size);
+        }
         let tank = bed.tank;
         (bed.app.world_mut().entity_mut(tank)).insert(SleepingDisabled);
         bed.place(
@@ -3255,18 +3260,23 @@ fn a_hull_on_a_long_loose_piece_settles_at_one_pitch_however_it_arrived() {
         for _ in 0..10 * TICKS {
             bed.tick(0.0, 0.0);
         }
-        assert!(
+        assert_eq!(
             bed.spring_forces().is_empty(),
-            "fixture: the hull stands on the loose slab alone"
+            loose,
+            "fixture: the run carries the hull on the loose slab, the support on the fixed one"
         );
-        bed.hull().pitch()
-    });
-    let [up, down] = rests.map(f32::to_degrees);
-    println!("MEASURED rest pitch {up} deg come down nose up, {down} deg nose down");
-    // An expectation, not a value: a tenth of what set the starts apart is out of a player's sight.
+        bed.hull().pitch().to_degrees()
+    };
+    let law = settle(false, start);
+    let [up, down] = [start, -start].map(|pitch| settle(true, pitch));
+    println!(
+        "MEASURED rest pitch {up} deg come down nose up, {down} deg nose down, {law} deg fixed"
+    );
+    // An expectation, not a value: a fifth of the tilt it came down with is out of sight.
+    let sight = start.to_degrees() / 5.0;
     assert!(
-        (rests[0] - rests[1]).abs() < 2.0 * start / 10.0,
-        "the hull rests at {up} deg or {down} deg by how it came down"
+        [up, down].iter().all(|rest| (rest - law).abs() < sight),
+        "the hull rests at {up} deg or {down} deg by how it came down, at {law} deg on a fixed slab"
     );
 }
 
