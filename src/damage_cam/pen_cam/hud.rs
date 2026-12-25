@@ -19,8 +19,9 @@ use bevy::window::PrimaryWindow;
 use super::look::{self, MaskNeed};
 use super::picture::{PictureDetail, detail_of};
 use super::stage::StageCamera;
-use super::timeline::{self, CornerKind};
+use super::timeline;
 use super::{CornerRig, WorldViewer};
+use crate::damage_cam::ShotVerdict;
 use crate::overlay::Overlay;
 use crate::render_scale::{NativeResolution, RenderScale};
 
@@ -64,32 +65,36 @@ pub(super) struct CornerImages {
     turn: Option<usize>,
 }
 
-/// One rasterized glyph per frame kind.
+/// One rasterized glyph per verdict.
 #[derive(Resource)]
 pub(super) struct Glyphs {
-    images: Vec<(CornerKind, Handle<Image>)>,
+    images: Vec<(ShotVerdict, Handle<Image>)>,
+}
+
+/// An image of `size` (physical px) for the stage camera to render into.
+pub(super) fn corner_image(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
+    images.add(Image::new_target_texture(
+        size.x,
+        size.y,
+        TextureFormat::Rgba8UnormSrgb,
+        None,
+    ))
 }
 
 /// The corner's nodes, hidden, and its images and glyphs.
 pub fn spawn_corner(commands: &mut Commands, images: &mut Assets<Image>) {
     let glyphs = Glyphs {
         images: [
-            CornerKind::Glass,
-            CornerKind::Slice,
-            CornerKind::Ricochet,
-            CornerKind::Damaged,
-            CornerKind::Victim,
+            ShotVerdict::Penetration,
+            ShotVerdict::NonPen,
+            ShotVerdict::Ricochet,
+            ShotVerdict::Damaged,
         ]
         .into_iter()
-        .map(|kind| (kind, images.add(glyph_image(kind))))
+        .map(|verdict| (verdict, images.add(glyph_image(verdict))))
         .collect(),
     };
-    let blank = images.add(Image::new_target_texture(
-        16,
-        10,
-        TextureFormat::Rgba8UnormSrgb,
-        None,
-    ));
+    let blank = corner_image(images, UVec2::new(16, 10));
     commands
         .spawn((
             CornerRoot,
@@ -263,11 +268,11 @@ pub fn layout(
     ablate: Option<Res<crate::render_cost::Ablate>>,
 ) {
     let Some(main) = targets.p0().get().and_then(|ui| cameras.get(ui).ok()) else {
-        return;
+        return; // No camera draws the UI yet.
     };
     let (Some(window), Some(scale)) = (main.logical_target_size(), main.target_scaling_factor())
     else {
-        return;
+        return; // The UI camera's target has no size yet.
     };
     let width = (window.x * WIDTH_FRACTION).clamp(WIDTH_PX.0, WIDTH_PX.1);
     let height = width / ASPECT;
@@ -286,14 +291,7 @@ pub fn layout(
         .max(UVec2::ONE);
     let mut retarget = false;
     if size != target.size || scale != target.scale {
-        target.images = [0, 1].map(|_| {
-            images.add(Image::new_target_texture(
-                size.x,
-                size.y,
-                TextureFormat::Rgba8UnormSrgb,
-                None,
-            ))
-        });
+        target.images = [0, 1].map(|_| corner_image(&mut images, size));
         target.size = size;
         target.scale = scale;
         retarget = true;
@@ -356,7 +354,8 @@ pub fn animate(
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let note = exhibits.0[showing.record].plan.field_note();
+    let plan = &exhibits.0[showing.record].plan;
+    let note = plan.field_note();
     let (mut text, mut font, mut color, mut note_visibility) = notes
         .single_mut()
         .expect("the game's damage-model corner spawns exactly one field note");
@@ -387,7 +386,10 @@ pub fn animate(
         };
         node.color = Color::WHITE.with_alpha(alpha);
     }
-    let color = timeline::verdict_color(showing.kind);
+    let verdict = plan
+        .verdict
+        .expect("the corner shows a shot's record, and only a plan with no record has no verdict");
+    let color = timeline::verdict_color(verdict);
     {
         let (mut node, mut background) = accent
             .single_mut()
@@ -407,20 +409,23 @@ pub fn animate(
         let mut node = glyph
             .single_mut()
             .expect("the game's damage-model mounted corner has exactly one glyph");
-        if let Some((_, handle)) = glyphs.images.iter().find(|(k, _)| *k == showing.kind)
-            && node.image != *handle
-        {
+        let (_, handle) = glyphs
+            .images
+            .iter()
+            .find(|(of, _)| *of == verdict)
+            .expect("`spawn_corner` rasterizes a glyph of every verdict");
+        if node.image != *handle {
             node.image = handle.clone();
         }
         node.color = color.with_alpha(showing.opacity);
     }
 }
 
-/// A frame kind's glyph, white on clear, for tinting: drawn strokes, not font characters.
+/// A verdict's glyph, white on clear, for tinting: drawn strokes, not font characters.
 ///
 /// Through: an arrow crossing a bar and continuing. Stopped: an arrow ending in a bar. Ricochet: an
-/// arrow bending off a bar. Damaged: an arrow ending in a filled box. Own tank: an empty box.
-fn glyph_image(kind: CornerKind) -> Image {
+/// arrow bending off a bar. Damaged: an arrow ending in a filled box.
+fn glyph_image(verdict: ShotVerdict) -> Image {
     type Seg = ((f32, f32), (f32, f32));
     let head = |tip: (f32, f32), back: (f32, f32)| -> [Seg; 2] {
         let d = Vec2::new(tip.0 - back.0, tip.1 - back.1).normalize() * 0.2;
@@ -431,33 +436,27 @@ fn glyph_image(kind: CornerKind) -> Image {
     };
     let mut strokes: Vec<Seg> = Vec::new();
     let mut boxes: Vec<(Vec2, Vec2)> = Vec::new();
-    match kind {
-        CornerKind::Glass => {
+    match verdict {
+        ShotVerdict::Penetration => {
             strokes.push(((0.5, 0.12), (0.5, 0.88)));
             strokes.push(((0.06, 0.5), (0.94, 0.5)));
             strokes.extend(head((0.94, 0.5), (0.06, 0.5)));
         }
-        CornerKind::Slice => {
+        ShotVerdict::NonPen => {
             strokes.push(((0.8, 0.12), (0.8, 0.88)));
             strokes.push(((0.06, 0.5), (0.74, 0.5)));
             strokes.extend(head((0.74, 0.5), (0.06, 0.5)));
         }
-        CornerKind::Ricochet => {
+        ShotVerdict::Ricochet => {
             strokes.push(((0.06, 0.86), (0.94, 0.86)));
             strokes.push(((0.1, 0.14), (0.5, 0.78)));
             strokes.push(((0.5, 0.78), (0.9, 0.14)));
             strokes.extend(head((0.9, 0.14), (0.5, 0.78)));
         }
-        CornerKind::Damaged => {
+        ShotVerdict::Damaged => {
             strokes.push(((0.06, 0.5), (0.5, 0.5)));
             strokes.extend(head((0.5, 0.5), (0.06, 0.5)));
             boxes.push((Vec2::new(0.6, 0.3), Vec2::new(0.94, 0.7)));
-        }
-        CornerKind::Victim => {
-            strokes.push(((0.14, 0.24), (0.86, 0.24)));
-            strokes.push(((0.86, 0.24), (0.86, 0.76)));
-            strokes.push(((0.86, 0.76), (0.14, 0.76)));
-            strokes.push(((0.14, 0.76), (0.14, 0.24)));
         }
     }
     let half_width = 0.055;

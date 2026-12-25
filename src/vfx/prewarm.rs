@@ -167,6 +167,32 @@ pub(super) fn spawn_prewarm_rig(
     constructions.spawn(&mut commands, &mut meshes, rig);
 }
 
+/// Marks the [`PrewarmRig`] of the damage camera's specimens.
+#[derive(Component)]
+pub(super) struct DamageCameraRig;
+
+/// Spawn a rig of the damage camera's specimens, whenever one is due (`vfx::plugin`), in place of
+/// the one standing: each brings its own cameras. No match waits for it to be drawn.
+pub(super) fn spawn_damage_camera_rig(
+    mut commands: Commands,
+    standing: Query<Entity, With<DamageCameraRig>>,
+    mut damage_camera: crate::damage_cam::pen_cam::warm::Specimens,
+) {
+    for rig in &standing {
+        // `expire_prewarm` may reap it in the same frame.
+        commands.entity(rig).try_despawn();
+    }
+    let rig = commands
+        .spawn((
+            PrewarmRig::new(),
+            DamageCameraRig,
+            Transform::from_translation(PREWARM_POSITION),
+            Visibility::default(),
+        ))
+        .id();
+    damage_camera.spawn(&mut commands, rig);
+}
+
 /// As the warm-up shell scene instantiates, stamp `NoFrustumCulling` (+ shadow opt-outs) onto its
 /// mesh entities — the piece that makes an under-the-map scene actually reach pipeline
 /// specialization. The scene attaches its 2–3 mesh leaves under the rig root asynchronously (over a

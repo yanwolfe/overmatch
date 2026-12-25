@@ -300,13 +300,12 @@ pub fn turn_presence(c: f32, duration: f32, replacing: bool) -> (f32, f32, Optio
 /// deutan and tritan vision (DERIVED, Machado 2009 at severity 1.0). Damaged, the fourth verdict
 /// the spec predates, is a dark raspberry chosen by the same test: 25.9 from its nearest neighbour
 /// (DERIVED, tritan), lightness separating it from the other three.
-pub fn verdict_color(kind: CornerKind) -> Color {
-    match kind {
-        CornerKind::Glass => Color::srgb_u8(0xF5, 0x90, 0x3D),
-        CornerKind::Slice => Color::srgb_u8(0x4F, 0xA3, 0xE0),
-        CornerKind::Ricochet => Color::srgb_u8(0xED, 0xE6, 0xD6),
-        CornerKind::Damaged => Color::srgb_u8(0xA8, 0x32, 0x5F),
-        CornerKind::Victim => Color::srgb_u8(0x8A, 0x96, 0xA3),
+pub fn verdict_color(verdict: ShotVerdict) -> Color {
+    match verdict {
+        ShotVerdict::Penetration => Color::srgb_u8(0xF5, 0x90, 0x3D),
+        ShotVerdict::NonPen => Color::srgb_u8(0x4F, 0xA3, 0xE0),
+        ShotVerdict::Ricochet => Color::srgb_u8(0xED, 0xE6, 0xD6),
+        ShotVerdict::Damaged => Color::srgb_u8(0xA8, 0x32, 0x5F),
     }
 }
 

@@ -27,7 +27,7 @@ use super::timeline::CornerKind;
 use crate::ballistics::spall_cone::{self, FieldDescriptor};
 use crate::damage_cam::shapes::{HardBodies, TankShapes};
 use crate::damage_cam::{
-    ConsequenceState, PenetrationReport, PlateClass, Role, RoundEnd, SpallCone,
+    ConsequenceState, PenetrationReport, PlateClass, Role, RoundEnd, ShotVerdict, SpallCone,
 };
 
 /// Resolution: two arc lengths this close (m) name the same line point: a node's arc against
@@ -39,10 +39,10 @@ pub const LEG_EPS_M: f32 = 1.0e-4;
 pub struct Plan {
     /// The frame a view draws the plan in.
     pub kind: CornerKind,
-    /// The frame the record's verdict opens the corner in ([`CornerKind::of`]), whichever frame a
-    /// view draws the plan in: the pictures take their sightings from it
-    /// ([`super::stage::field_sightings`]), so every view of the record lays them out alike.
-    verdict_kind: CornerKind,
+    /// The record's verdict, whichever frame a view draws the plan in: the pictures take their
+    /// sightings from it ([`super::stage::field_sightings`]), so every view of the record lays
+    /// them out alike. `None` with no record ([`Self::bare`]).
+    pub verdict: Option<ShotVerdict>,
     /// Calibre (m): the shell's diameter and the scale of the trail, the rings and the framing.
     pub calibre: f32,
     /// The game's damage-model view: the body's authored model, resolved by the record's round
@@ -404,9 +404,6 @@ pub struct BoxPlan {
     /// The centre of its real shape's bounds, for framing; `None` when the tank asset has no
     /// component of that name.
     pub center: Option<Vec3>,
-    /// The low and high heights (m, the record frame's up, tank-up) of its real shape; `None` with
-    /// `center`.
-    pub heights: Option<(f32, f32)>,
     /// Its HP pool (HP points): the points that disable it whole.
     pub count: u32,
     /// The HP points it showed at the shot ([`crate::damage_cam::ComponentState::shown`]): every
@@ -572,10 +569,6 @@ impl Plan {
                 let (line_dose, field_dose) = dose.map_or((0.0, 0.0), |d| (d.line, d.field));
                 let shape = shapes.get(&component.name);
                 let center = shape.map(|shape| shape.center());
-                let heights = shape.map(|shape| {
-                    let (lo, hi) = shape.bounds();
-                    (lo.y, hi.y)
-                });
                 // Each way the picture reaches it, at its record time: the line's entry, and each
                 // dosing field's front at that field's own speed.
                 let by_line = (line_dose > 0.0)
@@ -606,7 +599,6 @@ impl Plan {
                     name: component.name.clone(),
                     role: component.role,
                     center,
-                    heights,
                     count: component.count,
                     hp: component.shown(),
                     line: line_dose,
@@ -627,7 +619,7 @@ impl Plan {
         let normal = Vec3::from(report.impact.normal).normalize_or(Vec3::NEG_Z);
         Self {
             kind: CornerKind::of(verdict),
-            verdict_kind: CornerKind::of(verdict),
+            verdict: Some(verdict),
             calibre,
             body,
             start_arc: (contact_arc - reach(crate::vfx::diagram().lead_m)).max(0.0),
@@ -656,7 +648,7 @@ impl Plan {
     pub fn bare(shapes: &TankShapes, boxes: Vec<BoxPlan>) -> Self {
         Self {
             kind: CornerKind::Victim,
-            verdict_kind: CornerKind::Victim,
+            verdict: None,
             calibre: 0.0,
             body: None,
             line: Polyline {
@@ -735,12 +727,6 @@ impl Plan {
     ) {
         self.pictures
             .show(view, detail, || self.lay(), images, jobs);
-    }
-
-    /// The frame the record's verdict opens the corner in, whichever frame a view draws the plan
-    /// in.
-    pub fn verdict_kind(&self) -> CornerKind {
-        self.verdict_kind
     }
 
     /// This plan's pictures, for another plan of the record to adopt.

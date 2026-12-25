@@ -1419,6 +1419,18 @@ mod tests {
         (app, player, [hull_mesh, turret_mesh], camera)
     }
 
+    /// Take one HP from the component [`world_xray_app`]'s turret mesh is named after.
+    fn reduce_turret_component(app: &mut App) {
+        let world = app.world_mut();
+        let named = report("s9_breech_and_loader").components[0].name.clone();
+        let mut pools = world.query::<(&Name, &mut crate::ballistics::ComponentHealth)>();
+        let (_, mut pool) = pools
+            .iter_mut(world)
+            .find(|(name, _)| name.as_str() == named)
+            .expect("the turret mesh's component");
+        pool.take(crate::ballistics::POOL_UNITS_PER_HP);
+    }
+
     /// Press the x-ray key for one frame.
     fn press_x(app: &mut App) {
         app.world_mut()
@@ -2046,6 +2058,147 @@ mod tests {
             "in the same showing"
         );
         assert!(xray_census(&mut app).1 > 2, "the struck component's tint");
+    }
+
+    /// Everything the x-ray draws, the dressed tank and its track belt, a reduced component's tint
+    /// and a record's elements, is among what the startup warm-up's `draw` makes of the same meshes:
+    /// the same view and kind of lens, vertex layout, material, blend and key. The player relies on
+    /// it ([`super::super::warm`]). Fixture: a cuboid stands in for every mesh of the tank's glb, its
+    /// shoe among them, and the belt is the one the game draws of it. The round's model is not
+    /// loaded, and which meshes `draw` is given of the real glbs is not held here.
+    #[test]
+    fn everything_the_xray_draws_is_in_the_warm_up() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::render::storage::ShaderBuffer;
+
+        use super::super::warm::{self, View};
+        use crate::track::belt_draw::{BeltAssets, BeltMaterial, BeltMeshes, BeltTable};
+        use crate::track::link_view::{BeltFrames, LinkFrame, LinkTemplate};
+        use crate::track::side::{PerSide, Side};
+
+        /// Fixture: a belt's links, more than the one the warm-up's has.
+        const LINKS: usize = 3;
+
+        let (mut app, _, [hull_mesh, _], _) = world_xray_app();
+        app.init_asset::<BeltMaterial>()
+            .init_asset::<ShaderBuffer>()
+            .init_resource::<BeltMeshes>()
+            .init_resource::<BeltTable>()
+            .init_resource::<crate::terrain_shadow::TerrainShadow>();
+        let part = Mesh::from(Cuboid::default());
+        let world = app.world_mut();
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        meshes
+            .insert(&Handle::<Mesh>::default(), part.clone())
+            .unwrap();
+        let shoe = meshes.add(part.clone());
+        let worn = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        let template = LinkTemplate::fixture(vec![PerSide::new(shoe.clone(), shoe)], worn);
+        let hull = world.get::<ChildOf>(hull_mesh).unwrap().parent();
+        let belt = app
+            .world_mut()
+            .run_system_once(move |mut belts: BeltAssets, mut commands: Commands| {
+                let frames = BeltFrames::new(LinkFrame::default(), 0.0, LINKS);
+                let belt = belts
+                    .draw(&template, Side::Right, &frames)
+                    .expect("a loaded shoe draws");
+                let pose = (Transform::IDENTITY, Visibility::default(), ChildOf(hull));
+                commands.spawn((belt, pose)).id()
+            })
+            .unwrap();
+        reduce_turret_component(&mut app);
+        let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
+        receive(&mut app, crossing, &vocabulary);
+        press_x(&mut app);
+        run(&mut app, 0.2);
+
+        let world = app.world_mut();
+        assert!(world.entity(belt).contains::<xray::Dressed>(), "the belt");
+        type XRays = Or<(With<xray::Dressed>, With<xray::XRayItem>)>;
+        let drawn = warm::tests::drawn::<XRays>(world, View::Player, &Projection::default());
+        let warm = warm::tests::warmed(&part, &part);
+        let cold: Vec<_> = drawn.difference(&warm).collect();
+        assert!(cold.is_empty(), "cold: {cold:?}");
+        let materials: std::collections::HashSet<_> = drawn
+            .iter()
+            .map(|(_, _, pipeline)| pipeline.material)
+            .collect();
+        assert_eq!(
+            materials.len(),
+            4,
+            "the look, a belt's, the outline and the glow: {materials:?}"
+        );
+    }
+
+    /// The x-ray marks a component at the level of detail drawn and at no other: the tints and the
+    /// mask copy over each of its meshes take that mesh's level and range, and a reduced one's fill
+    /// is measured on the level the player's camera sees. The player relies on it: a mark that
+    /// ignores the level draws over the one on show, or fills to another's height. Fixture: the
+    /// turret mesh's second level is four times its height, and takes over a metre past the
+    /// camera or a metre before it.
+    #[test]
+    fn the_xray_marks_a_component_at_the_level_of_detail_drawn() {
+        use bevy::camera::visibility::VisibilityRange;
+
+        use crate::geometry_lod::GeometryLodLevel;
+
+        const HALF_HEIGHTS: [f32; 2] = [0.5, 2.0];
+
+        for (seen, past) in [1.0, -1.0].into_iter().enumerate() {
+            let (mut app, _, [_, source], camera) = world_xray_app();
+            reduce_turret_component(&mut app);
+            let world = app.world_mut();
+            // The tank stands at the origin.
+            let camera = world.get::<Transform>(camera).unwrap().translation;
+            let switch = camera.length() + past;
+            let material = world.get::<MeshMaterial3d<StandardMaterial>>(source);
+            let material = material.unwrap().clone();
+            let pose = (Transform::IDENTITY, Visibility::default(), ChildOf(source));
+            let rung = world.spawn((material, pose)).id();
+            let levels = [source, rung];
+            let bands = [(0.0, switch), (switch, f32::INFINITY)];
+            for (level, (from, to)) in bands.into_iter().enumerate() {
+                let cuboid = Cuboid::new(1.0, 2.0 * HALF_HEIGHTS[level], 1.0);
+                let mesh = world.resource_mut::<Assets<Mesh>>().add(cuboid);
+                world.entity_mut(levels[level]).insert((
+                    Mesh3d(mesh),
+                    GeometryLodLevel { chain: 0, level },
+                    VisibilityRange::abrupt(from, to),
+                ));
+            }
+            press_x(&mut app);
+            run(&mut app, 0.2);
+
+            let world = app.world_mut();
+            let mut items = world.query_filtered::<(
+                &ChildOf,
+                Option<&GeometryLodLevel>,
+                Option<&VisibilityRange>,
+            ), With<xray::XRayItem>>();
+            let mut marks = 0;
+            for (part, level, band) in items.iter(world) {
+                let part = part.parent();
+                if !levels.contains(&part) {
+                    continue;
+                }
+                assert!(level.is_some() && level == world.get::<GeometryLodLevel>(part));
+                assert!(band.is_some() && band == world.get::<VisibilityRange>(part));
+                marks += 1;
+            }
+            assert_eq!(marks, 6, "a fill, an outline and a mask copy on each level");
+            let mut fills =
+                world.query_filtered::<&MeshMaterial3d<LookMaterial>, With<stage::BoxTint>>();
+            let looks = world.resource::<Assets<LookMaterial>>();
+            let spans: Vec<_> = fills
+                .iter(world)
+                .map(|fill| looks.get(&fill.0).unwrap().params.span)
+                .map(|span| (span.x, span.y))
+                .collect();
+            let drawn = HALF_HEIGHTS[seen];
+            assert_eq!(spans, [(-drawn, drawn); 2], "level {seen} is drawn");
+        }
     }
 
     /// A record plays once, from the moment it first shows: a record that lands while the x-ray is
