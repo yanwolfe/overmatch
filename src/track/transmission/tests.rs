@@ -2177,8 +2177,7 @@ fn an_opposing_lever_steers_and_still_lands_both_belts() {
 }
 
 /// Throttle pressed while the foot still lifts waits for it: no pull and no gear choice until the
-/// brake is off, then both at once. The Driver's ledger relies on a pull it reads being the gear's
-/// alone; dropping either gate drives or picks a gear against the brake here.
+/// brake is off, then both at once. Dropping either gate drives or picks a gear against the brake.
 #[test]
 fn throttle_waits_for_the_lifting_foot() {
     let lift = 1.0 / super::super::drive::drive_feel().rise_per_second.0;

@@ -529,10 +529,10 @@ aligns the two. The reading is `None` until two ticks close, since one gives a m
 error, and a Driver that has felt nothing engages no gear from rest; a one-tick cut's window holds
 those two. Nothing modelled enters `R`: on a rolling incline it closes on
 `(W sin(theta) + c_rr W cos(theta)) cos(delta)`, `delta` the heading's pitch off the plane under
-drive (`headless_test::drive_load`). Beside `R` the ledger carries the engaged gear's drive `D`,
-both sprockets' mean force; the contacts' mean grip budget (the patches' and the solver's); their
-rolling, whole (`rolling(p) N`, unfaded) and as delivered (inside `R`); the belts' push
-difference; each tick's terms of the load a gear carries and their covariance over the window
+drive (`headless_test::drive_load`). Beside `R` the ledger carries the engaged gear's drive `D`, its
+mean force on both belts without any brake's; the contacts' mean grip budget (the patches' and the
+solver's); their rolling, whole (`rolling(p) N`, unfaded) and as delivered (inside `R`); the belts'
+push difference; each tick's terms of the load a gear carries and their covariance over the window
 (`driver::Evidence`); a stall's bound; and three counts of the engaged gear's run: the ticks it
 pulled, the ticks it drove with the hull at rest, and the ticks its clutch held the crank to the
 belts.

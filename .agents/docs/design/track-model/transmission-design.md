@@ -965,10 +965,10 @@ The state and the display hold the lever really pulled. Nothing ties the belts t
   The Driver judges gears by that load, and credits none with more pull than the side clutches pass.
   The grip it caps them by is still both belts', though a freed inner belt lends none.
 
-A turn holds its gear, taking no upshift, for either of two reasons: a detent's radius belongs to the
-engaged gear; and a steering brake lowers the sprockets' net force the Driver's ledger reads, which
-would pass for the engaged gear pulling less. A lever that only slips its clutch has neither, so the
-Driver shifts through that turn.
+A turn holds its gear, taking no upshift, where a detent's radius belongs to the engaged gear. A
+lever ties nothing to the gear, so the Driver shifts through its turn. Its brake buys no cut: the
+ledger reads the force through the gear apart from every brake's, so a braked belt never passes for a
+gear pulling less, in the turn or in the window after it.
 
 Straight, two closed side clutches still tie the belts through the shaft between them, main clutch
 open or not: each passes up to its rating from the faster belt to the slower. An open main clutch
@@ -1007,8 +1007,7 @@ asked for, never past it, and the side stops slow the hull with that share of th
   the turn slows it into the band and centring lets it speed up out of it (DERIVED). No such tank
   ships; the first one has to settle it.
 - **No pull against the foot**: propulsion and gear choice wait until the pedal is up, since the
-  Driver's ledger would read the brake's force as the gear's own shortfall. Engine drag still flows
-  through the closed clutch.
+  pull would only work the brake. Engine drag still flows through the closed clutch.
 
 A light brake on a grade steeper than its share slows the descent and does not stop it. A hull
 released at a creep on a descent that outruns the foot leaves the sub-idle band and coasts, as one

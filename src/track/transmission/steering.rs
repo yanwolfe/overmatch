@@ -137,11 +137,9 @@ pub(crate) struct CrankLoad {
 }
 
 impl SteerOrder {
-    /// The turn takes no higher gear. A tie's radius belongs to the engaged gear; and the Driver's
-    /// ledger reads the sprockets' net force, so a steering brake would pass for the engaged gear
-    /// pulling less and buy a cut to a weaker one.
+    /// The turn takes no higher gear: a tie's radius belongs to the engaged one.
     pub(crate) fn holds_gear(&self) -> bool {
-        self.tie_ratio() != 0.0 || self.brake != [0.0; 2]
+        self.tie_ratio() != 0.0
     }
 
     /// Half the belts' speed difference per rad/s of the crank, positive to the right; zero where

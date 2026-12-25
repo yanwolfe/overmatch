@@ -918,6 +918,8 @@ pub struct TransmissionReport {
     /// capacity: what it holds slides under it.
     pub brakes_slide: bool,
     pub forces: [f32; 2],
+    /// What of `forces` came through the engaged gear, no brake's share in it (N).
+    pub gear_forces: [f32; 2],
     pub rpm: f32,
     pub gear: u8,
     pub reverse: bool,
@@ -1587,12 +1589,17 @@ fn finish_rows(
     } = mechanical;
     let mut stops = stops.clone();
     let dt = f64::from(h);
-    let mut forces = [0.0_f64; 2];
-    for (row, outcome) in rows.iter().zip(&solved.rows) {
-        for (force, coefficient) in forces.iter_mut().zip(&row.jacobian[1..]) {
-            *force += coefficient * outcome.impulse / dt;
+    let forces_of_first = |count: usize| {
+        let mut forces = [0.0_f64; 2];
+        for (row, outcome) in rows.iter().zip(&solved.rows).take(count) {
+            for (force, coefficient) in forces.iter_mut().zip(&row.jacobian[1..]) {
+                *force += coefficient * outcome.impulse / dt;
+            }
         }
-    }
+        forces.map(|force| force as f32)
+    };
+    let forces = forces_of_first(rows.len());
+    let gear_forces = forces_of_first(stops.start); // The gear's rows come before every brake's.
     // A side the order lets go slips by intent; the crank is held by the side still closed.
     let locked = main.lower != main.upper
         && clutches
@@ -1637,7 +1644,8 @@ fn finish_rows(
             rows: rows.len(),
             held,
             brakes_slide,
-            forces: forces.map(|f| f as f32),
+            forces,
+            gear_forces,
             rpm: st.omega_e / RPM_TO_RAD,
             gear: st.gear,
             reverse: st.reverse,
@@ -1808,8 +1816,7 @@ fn driver(
     };
     st.brake_pedal = foot(st.brake_pedal, asked);
     let braking = st.brake_pedal > 0.0;
-    // No pull works against the Driver's own foot: the ledger reads the sprockets' net force, so
-    // the brake would pass for the engaged gear delivering less.
+    // No pull works against the Driver's own foot.
     // A pending mean-stop handover serves none against its own stop: the exact-rest transfer
     // above admits the replacement lever's static capacity before the pedal can drive.
     let propulsive = if braking || st.steer.holds_mean() {

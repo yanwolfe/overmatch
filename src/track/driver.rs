@@ -51,7 +51,7 @@ const MIN_SAMPLES: usize = 2;
 /// `[left, right]` (N), what resisted forward travel over it (N: that traction less hull mass times
 /// the hull's gain in speed along its heading, over the tick), its contacts' grip budget and their
 /// rolling resistance against forward travel, whole and as delivered (N), the belts' mean gain in
-/// speed (m/s), and both sprockets' force as the tick's step applied it (N).
+/// speed (m/s), and what the engaged gear put on both belts as the tick's step applied it (N).
 #[derive(Clone, Copy, Debug)]
 struct Sample {
     push: [f32; 2],
@@ -149,7 +149,7 @@ impl Evidence {
 /// their rolling resistance against forward travel along it, whole and as delivered (N), and what
 /// this tick's step reported: the drive direction it pulled along (±1 along the heading; `None`
 /// when it asked no pull), the ladder and gear asked, whether its clutch sent drive and whether it
-/// held, and both sprockets' force (N; `None` until it reports).
+/// held, and what its gear put on both belts (N; `None` until it reports).
 #[derive(Clone, Copy, Debug)]
 struct Open {
     velocity: Vec3,
@@ -198,9 +198,9 @@ pub struct Sensed {
     spread: [[f32; 3]; 3],
     /// The left belt's mean push less the right's over the window (N).
     pub(crate) push_difference: f32,
-    /// Both sprockets' mean force over the window (N, forward positive): what the engaged gear
-    /// delivers ([`TransmissionReport::forces`]). Under [`Self::observed`] the window is the
-    /// gear's locked run, so no single tick decides.
+    /// The engaged gear's mean force on both belts over the window (N, forward positive), free of
+    /// any brake's ([`TransmissionReport::gear_forces`]): a brake is no gear pulling less. Under
+    /// [`Self::observed`] the window is the gear's locked run, so no single tick decides.
     drive: f32,
     /// The contacts' mean grip budget over the window (N): the most traction any gear can put into
     /// the ground along the belts, which they carry when every contact slides along them. The
@@ -351,7 +351,7 @@ impl DriverSense {
             let mut push = open.push;
             let drive = open
                 .drive
-                .expect("the step that drove an opened tick reports its sprockets' force");
+                .expect("the step that drove an opened tick reports its gear's force");
             for (push, hard) in push.iter_mut().zip(hard) {
                 if let Some(hard) = hard {
                     *push += hard.friction.dot(open.heading);
@@ -465,7 +465,7 @@ impl DriverSense {
 
     /// This tick's step as delivery ran it: a paid cut is not felt, a step that asked no pull
     /// withdraws the push a stall's bound was read from, and a driven step records its clutch and
-    /// its sprockets' force.
+    /// its gear's force.
     pub(crate) fn drove(&mut self, report: &TransmissionReport) {
         let dir = if report.reverse { -1.0 } else { 1.0 };
         let pull = report.pulling.then_some(dir);
@@ -484,7 +484,7 @@ impl DriverSense {
             open.pulled_by = report.pulling.then_some((report.reverse, report.gear));
             open.driving = report.driving;
             open.locked = report.locked;
-            open.drive = Some(report.forces.iter().sum());
+            open.drive = Some(report.gear_forces.iter().sum());
         }
     }
 }
@@ -1031,7 +1031,7 @@ mod tests {
                 reading = sense.tick(FORWARD * 3.0, FORWARD, 3.0, MASS, pushing(50_000.0), DT);
                 sense.drove(&TransmissionReport {
                     locked: true,
-                    forces: [force(tick) * 0.5; 2],
+                    gear_forces: [force(tick) * 0.5; 2],
                     ..pulling()
                 });
             }
@@ -1319,11 +1319,10 @@ mod tests {
     }
 
     /// The declared skip limit and a turn constrain the same choice path: a stall steps to the gear
-    /// in reach that holds most, here the lowest, never past it. An upshift would change the radius
-    /// of a detent's turn, and under a steering brake would answer that brake's force, so neither
-    /// takes one; a lever that only slips its clutch ties nothing to the gear and refuses none.
-    /// Fixture: a stalled third gear meeting a resistance only first gear's launch can hold, then a
-    /// fourth gear at its governed speed, where fifth has more to spare.
+    /// in reach that holds most, here the lowest, never past it, and a turn upshifts unless its
+    /// order holds the gear (`SteerOrder::holds_gear`). Fixture: a stalled third gear meeting a
+    /// resistance only first gear's launch can hold, then a fourth gear at its governed speed, where
+    /// fifth has more to spare.
     #[test]
     fn driver_respects_the_shift_step_and_turn_contracts() {
         let (fp, mut tp) = (lab_fp(), lab_tp());
@@ -1348,7 +1347,7 @@ mod tests {
         for (tp, turns) in [
             (lab_tp(), [(0.0, 5), (feel.wide_on.0, 4), (-1.0, 4)]),
             // Fixture: half the travel that frees the clutch, and the whole lever.
-            (levers, [(0.0, 5), (0.25, 5), (-1.0, 4)]),
+            (levers, [(0.0, 5), (0.25, 5), (-1.0, 5)]),
         ] {
             let speed = tp.engine.governed_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.gears_fwd[3];
             for (steer, gear) in turns {
@@ -1765,6 +1764,58 @@ mod tests {
                 "a stalled push ends in first gear: {gears:?}"
             );
         }
+    }
+
+    /// A turn by the levers buys no cut to a gear that pulls less, under the brake or once it is
+    /// off: the ledger's window outlives the lever, so a reading with the brake in it cuts as the
+    /// lever centres. Fixture: fourth gear at 1300 rpm and full pedal on belts the ground holds at
+    /// that speed; a full lever for longer than a window, the centred tick a reversed key passes
+    /// through, the other lever as long, then centre.
+    #[test]
+    fn a_levers_brake_buys_no_cut_to_a_weaker_gear() {
+        let (fp, tp) = side_clutch_drivetrain();
+        let mass = construction(&fp).weight_n() / super::super::derive::G;
+        let omega = 1_300.0 * RPM_TO_RAD;
+        let speed = omega * tp.sprocket_radius / tp.gears_fwd[3];
+        let mut state = TransmissionState {
+            gear: 4,
+            clutch: ClutchState::In,
+            launch: LaunchState::Locked,
+            omega_e: omega,
+            ..fresh(&tp)
+        };
+        let fifth = landing_pull(&tp, DriveSupply::WHOLE, speed, tp.gears_fwd[4], 1.0)
+            .expect("fifth gear lands inside the crank limit");
+        let mut sense = DriverSense::for_cut(tp.shift_ticks);
+        let mut pushed = [0.0_f32; 2];
+        let mut braked = false;
+        let held = 2 * usize::from(tp.shift_ticks.get());
+        for (lever, ticks) in [
+            (0.0, held),
+            (1.0, held),
+            (0.0, 1),
+            (-1.0, held),
+            (0.0, held),
+        ] {
+            for tick in 0..ticks {
+                let mut inp = input(1.0, lever, [speed; 2], pushed);
+                let contacts = Contacts {
+                    soft: pushed.map(|push| FORWARD * push),
+                    grip: f32::INFINITY, // Fixture: ground gripping beyond any gear's pull.
+                    ..pushing(0.0)
+                };
+                inp.sensed = sense.tick(FORWARD * speed, FORWARD, speed, mass, contacts, DT);
+                let report = step(&fp, &tp, &mut state, &inp);
+                sense.drove(&report);
+                pushed = report.forces;
+                braked |= pushed.iter().sum::<f32>() < fifth;
+                assert_eq!(state.gear, 4, "lever {lever}, tick {tick}");
+            }
+        }
+        assert!(
+            braked,
+            "the fixture's brake takes the belts' net force below fifth gear's pull"
+        );
     }
 
     /// The game's driving model: no clause admits a gear whose crank is forecast to land past the
