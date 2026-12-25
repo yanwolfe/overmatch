@@ -26,6 +26,7 @@ use bevy::prelude::*;
 
 use crate::ballistics::{ShellStrike, Verdict};
 use crate::camera::{CameraCaptive, CaptiveCameraPlaced};
+use crate::kind::Kind;
 use crate::tank::{Controlled, SimParts, Tank, ViewNode, Weapon};
 use crate::view::PlayerView;
 use crate::{CombatantId, Layer, ShotId};
@@ -36,9 +37,8 @@ const STRIKE_FROM_S: f32 = 12.0;
 /// capture at the middle of each window, `FIRST_SHOW_S + 1.5 + i × SHOW_EVERY_S`).
 const FIRST_SHOW_S: f32 = 16.5;
 const SHOW_EVERY_S: f32 = 3.0;
-/// How far above the target's origin the strikes are aimed, and their spread along the line of
-/// sight's right, m: fixture data, on the hull side above the running gear.
-const AIM_RISE_M: f32 = 1.2;
+/// The strikes' spread about the target's aim point, along the line of sight's right, m: fixture
+/// data.
 const SPREAD_M: f32 = 0.9;
 /// The scratch's obliquity, degrees: a graze shallow enough for a bounce.
 const GRAZE_DEG: f32 = 75.0;
@@ -79,7 +79,7 @@ fn strike_target(
     time: Res<Time>,
     camera: Query<&GlobalTransform, With<PlayerView>>,
     player: Query<Entity, (With<Tank>, With<Controlled>)>,
-    target: Query<(Entity, &GlobalTransform, &SimParts), (With<Tank>, Without<Controlled>)>,
+    target: Query<(Entity, &GlobalTransform, &SimParts, &Kind), (With<Tank>, Without<Controlled>)>,
     bound: Query<(), With<ViewNode>>,
     weapons: Query<(&Weapon, &crate::tank::TankRoot)>,
     materials: Query<&crate::ballistics::BallisticVolume>,
@@ -96,7 +96,7 @@ fn strike_target(
     if target.is_empty() {
         return; // Admission constructs the target before this scenario can strike it.
     }
-    let (target, pose, parts) = target
+    let (target, pose, parts, kind) = target
         .single()
         .expect("the hull-mark inspection scene constructs exactly one target");
     let camera = camera
@@ -112,7 +112,7 @@ fn strike_target(
         .map(|round| round.round.flying.caliber)
         .reduce(f32::max)
         .expect("the inspection player's complete weapon list carries at least one round");
-    let aim = pose.translation() + Vec3::Y * AIM_RISE_M;
+    let aim = crate::tank::scenario::target_aim(pose, kind);
     let forward = (aim - camera.translation()).normalize();
     let right = forward.cross(Vec3::Y).normalize();
     let filter = SpatialQueryFilter::from_mask(Layer::Armor);

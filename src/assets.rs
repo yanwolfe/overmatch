@@ -178,8 +178,9 @@ pub(crate) fn asset_root() -> PathBuf {
 }
 
 /// What the loading screen waits for, each with its path: every tank kind the lineup can deal
-/// (`kind::look`), the ground's and the constructions' maps (`world::spawn_environment`), and each
-/// view plugin's own, added in `PreStartup`. Empty where nothing is drawn.
+/// (`kind::look`) and the maps of their surfaces (`tank_surface`), the ground's and the
+/// constructions' maps (`world::spawn_environment`), and each view plugin's own. All are added
+/// before the first `Update`. Empty where nothing is drawn.
 #[derive(bevy::prelude::Resource, Default)]
 pub(crate) struct PresentationLoads(pub Vec<(String, bevy::asset::UntypedHandle)>);
 

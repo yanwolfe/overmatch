@@ -269,6 +269,9 @@ fn fire_every_round(app: &mut App) {
 /// the player sees its view torn down and built again. Mutant: a module that asks for a label of a
 /// glb another asks for whole (`kind::look::ViewGlb`).
 ///
+/// AND EVERY TANK LANDS WHOLE: a surface whose maps have not loaded is not drawn, and the player sees
+/// a tank without its plates. Mutant: a map asked for as a tank is dressed.
+///
 /// Not held here: what a construction draws as it breaks and what the damage camera draws, which
 /// are held against their specimens beside them, and the optic's mask, a UI node.
 #[test]
@@ -282,6 +285,20 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         assert!(
             crate::track_prints::baked(app.world(), look.shoe()),
             "a kind the lineup deals would bake its shoe in the middle of a match"
+        );
+    }
+    let loads = &app.world().resource::<PresentationLoads>().0;
+    let surfaces = app.world().resource::<Assets<TankSurfaceMaterial>>();
+    let maps: Vec<_> = (surfaces.iter())
+        .flat_map(|(_, surface)| surface.extension.images())
+        .filter(|map| map.path().is_some()) // The stand-in is no file's.
+        .collect();
+    assert!(!maps.is_empty(), "the tanks stand undressed");
+    for map in maps {
+        assert!(
+            loads.iter().any(|(_, load)| *load == map.clone().untyped()),
+            "no tank waits for {:?}, which it wears",
+            map.path()
         );
     }
 

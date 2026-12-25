@@ -1,4 +1,4 @@
-// Shared HUD appearance, in logical UI pixels.
+// Shared HUD appearance, in logical UI pixels but where a field names metres.
 (
     edge_px: (10.0, Taste("HUD look: top and side margins for the shared readouts")),
     top_gap_px: (8.0, Taste("HUD look: readable gap between timer and status card")),
@@ -7,4 +7,5 @@
     status_radius_px: (4.0, Taste("HUD look: soft status-card corners")),
     clock_font_px: (28.0, Taste("HUD look: prominent battle timer typography")),
     modal_gap_px: (8.0, Taste("HUD look: separation between fixed panels and modal cards")),
+    nameplate_rise_m: (1.75, Taste("HUD look: a tank's name stands clear of its hatches, aerial and gun")),
 )

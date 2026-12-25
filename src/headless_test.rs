@@ -2120,11 +2120,12 @@ fn a_tank_too_soft_for_its_springs_rests_on_its_bump_stops() {
 /// Belt support lifts a driving hull onto loose pieces and carries it after stopping: a piece flat
 /// on the ground under its stations is pinned (`track::contact::pin`), and the sampled support
 /// bears on it as on ground, and on no piece the pin left free in that step: the belt's face meets
-/// a free one, and the support with it would carry the piece's share twice. Fails if a step's
-/// support bears on a free piece, or never on a piece. The pieces lie between the rigid side
-/// slices, so neither the slices nor the compression stops may supply their lift. FIXTURE DATA:
-/// two long pieces, height 0.1 m, each one eighth of the hull's mass; dimensions and positions
-/// otherwise come from its running gear. The lift magnitude remains an observation.
+/// a free one, and the support with it would carry the piece's share twice. A resting tank reads no
+/// support: it keeps its last contacts while the pin goes on judging, so its steps make no claim.
+/// Fails if a step's support bears on a free piece, or never on a piece. The pieces lie between the
+/// rigid side slices, so neither the slices nor the compression stops may supply their lift.
+/// FIXTURE DATA: two long pieces, height 0.1 m, each one eighth of the hull's mass; dimensions and
+/// positions otherwise come from its running gear. The lift magnitude remains an observation.
 #[test]
 fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
     use crate::track::contact::pin::Pins;
@@ -2132,7 +2133,7 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
     use crate::track::sim::TrackContacts;
     use avian3d::prelude::{
         AngularInertia, CenterOfMass, Collider, LinearVelocity, Mass, NoAutoAngularInertia,
-        NoAutoCenterOfMass, NoAutoMass, Position, RigidBody, Rotation,
+        NoAutoCenterOfMass, NoAutoMass, Position, RigidBody, Rotation, Sleeping,
     };
 
     let (mut app, tank) = booted_offline_sim();
@@ -2192,6 +2193,9 @@ fn a_driving_tank_rides_onto_loose_pieces_through_its_belt_support() {
     // none the pin left free in that step.
     let carried_on_pieces = |app: &App| {
         let world = app.world();
+        if world.get::<Sleeping>(tank).is_some() {
+            return false;
+        }
         let pins = world.resource::<Pins>();
         let on: Vec<Entity> = (world.get::<TrackContacts>(tank).unwrap().0.iter().flatten())
             .filter_map(|c| c.collider.filter(|e| pieces.contains(e)))

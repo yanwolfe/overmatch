@@ -262,22 +262,22 @@ impl TargetScenario {
 /// settles on its suspension well inside it).
 const TARGET_AIM_S: f32 = 5.0;
 
-/// Turn the player's camera to look just above the target-ahead placement's other tank's origin, every
-/// frame for [`TARGET_AIM_S`] after the tanks spawn. The orbit camera reads its yaw and pitch back
-/// off the rotation each frame and writes only the translation (from the rotation), so the look is
-/// re-aimed from wherever the orbit put the camera; afterwards it holds until the mouse moves.
+/// Turn the player's camera to look at the target-ahead placement's other tank ([`target_aim`]),
+/// every frame for [`TARGET_AIM_S`] after the tanks spawn. The orbit camera reads its yaw and pitch
+/// back off the rotation each frame and writes only the translation (from the rotation), so the look
+/// is re-aimed from wherever the orbit put the camera; afterwards it holds until the mouse moves.
 fn aim_camera_at_target(
     time: Res<Time>,
     mut since: Local<Option<f32>>,
     mut camera: Query<&mut Transform, With<crate::view::PlayerView>>,
     player: Query<(), (With<Tank>, With<Controlled>)>,
-    target: Query<&GlobalTransform, (With<Tank>, Without<Controlled>)>,
+    target: Query<(&GlobalTransform, &Kind), (With<Tank>, Without<Controlled>)>,
 ) {
     // Before spawn there is no possession or target, and the camera may not be declared yet.
     if super::controlled_one(player.single()).is_none() {
         return;
     }
-    let Some(target) = target.iter().next() else {
+    let Some((target, kind)) = target.iter().next() else {
         return;
     };
     let mut transform = match camera.single_mut() {
@@ -291,13 +291,16 @@ fn aim_camera_at_target(
     if time.elapsed_secs() - since > TARGET_AIM_S {
         return;
     }
-    let aim = target.translation() + Vec3::Y * TARGET_AIM_RISE_M;
-    transform.rotation = transform.looking_at(aim, Vec3::Y).rotation;
+    transform.rotation = transform
+        .looking_at(target_aim(target, kind), Vec3::Y)
+        .rotation;
 }
 
-/// How far above the target's origin the target-ahead camera looks, m: fixture data, putting the
-/// aim on the hull side above the running gear rather than into the wheels.
-const TARGET_AIM_RISE_M: f32 = 1.2;
+/// Where the target-ahead scenes aim at a level tank of `kind` standing at `target`: half its own
+/// height up, on the hull side above the running gear rather than into the wheels.
+pub(crate) fn target_aim(target: &GlobalTransform, kind: &Kind) -> Vec3 {
+    target.translation() + Vec3::Y * kind.body().height() * 0.5
+}
 
 /// Dev-only, offline: [`TargetScenario::Fires`] turns the player's tank broadside to the parked
 /// target and has the target fire its main gun into the player's flank on [`TARGET_FIRE_AT_S`],
