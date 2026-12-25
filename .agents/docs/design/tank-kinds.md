@@ -149,3 +149,27 @@ handbrake turn. First build: the key moves the lever, nothing cleverer. The owne
   The question of tying turrets to engine power (#273) stays open; this design only lets each tank say
   where its power comes from.
 - Every T-34 number is a placeholder labelled `Unknown` until a source is read.
+
+## 7. More types will come, and each one tests the boundaries
+
+The owner, 2026-12-25: "this is just the beginning. the more types we add, the more we stress the
+boundaries of where the modules and interfaces sit." So a type is judged by what its next variant
+costs, not by whether two variants fit.
+
+**The measure.** A new variant is its own file, its line in the enum, and its data. Every other place
+that has to learn of it is a leak: the interface is in the wrong spot or too narrow. Each landing lists
+the places outside the mechanism's own module that name a variant, with the reason each one stays. A
+leak is fixed by moving the boundary, never by adding an arm at the reader.
+
+**Where the next types would press** (reasoned on paper; none is built before a tank in the game uses it):
+
+| A later tank brings | It presses on | What the design has to hold |
+|---|---|---|
+| Steering through a controlled differential | `SteerOrder` | A tie between the belts whose brake may slip; the order may need a capacity per tie |
+| A fluid coupling or torque converter | the main clutch, common today | Engine-to-gearbox coupling becomes a type; `gearbox` must not own the launch law |
+| Wheels in pairs on one spring | `RunningGear`, a list of single wheels | The suspension element becomes the unit, and wheels hang from it |
+| Belt return rollers | the ordered circles of a side | A role for a circle that carries the belt and no weight |
+| A gun in the hull, no turret | the aim chain | A chain of any length; no reader asks for "the turret" by position |
+
+A lane that touches one of these places keeps the way open where that costs nothing, and reports where
+it could not. It builds nothing for them.
