@@ -383,8 +383,8 @@ pub(super) mod tests {
     }
 
     /// Each specimen is drawn by its own view's cameras and by no other, and each view has one that
-    /// draws. The warm-up relies on it: a specimen no camera draws compiles nothing, in silence, and
-    /// one that another view draws compiles a pipeline no frame uses.
+    /// draws. The warm-up relies on it: a specimen no camera draws holds the loading screen until the
+    /// game stops, and one that another view draws compiles a pipeline no frame uses.
     #[test]
     fn each_specimen_is_drawn_by_its_own_view() {
         let mesh = Mesh::from(Cuboid::default());

@@ -4,26 +4,31 @@
 //! thread that asked (`create_pipeline_task`, bevy_render 0.20.1), so a pipeline first asked for in
 //! a match is a freeze; elsewhere the thing that asked goes undrawn until the pipeline is built.
 //!
-//! - **The rig.** [`Rig`] stands under the map once what it draws has loaded. Every module that
-//!   draws in a match observes `Add<Rig>` and puts its own specimens under it ([`group`], [`show`]),
-//!   made by the functions that make the live ones; [`Glbs`] reads what they take from the view glbs.
+//! - **The rig.** [`Rig`] stands under the map once what it draws has loaded ([`missing`]). Every
+//!   module that draws in a match observes `Add<Rig>` and puts its own specimens under it ([`group`],
+//!   [`show`]), made by the functions that make the live ones; [`Glbs`] reads what they take from the
+//!   view glbs. They come into view a few a frame ([`reveal`]).
 //! - **The end** is seen, never timed: the rig falls once each specimen has its pipeline in some
 //!   view, no pipeline is waiting, and nothing has moved for [`SETTLED_FRAMES`] ([`Quiet`]). Until
 //!   the first one falls the net client is on its loading screen and holds no link and no seat
-//!   ([`WarmUp::over`]). Time in a minimised window counts for nothing: Bevy draws no view then.
-//! - **A pipeline that cannot be built** is a bug, so the game stops and names it: at once when Bevy
-//!   gives it up, after [`STUCK_AFTER`] when it or a specimen waits for something that never comes.
+//!   ([`WarmUp::over`]). A frame the player's camera does not draw, as in a minimised window, counts
+//!   for nothing. Not checked: a specimen's other views, the optic's mask (a UI node) and the faces
+//!   of the muzzle light's shadow, which are asked for in the same frames as the rest.
+//! - **A pipeline that cannot be built** while a rig stands is a bug, so the game stops and names it:
+//!   at once when Bevy gives it up, after [`STUCK_AFTER`] when it or a specimen waits for something
+//!   that never comes.
 //! - **A new rig** stands whenever the player's settings ask for pipelines none has drawn
-//!   ([`Keys`]), in a match too: the picture's own meshes are rebuilt at that moment anyway.
+//!   ([`Keys`]), in a match too.
 //! - **A pipeline built after that** is one the specimens lack: the log names it once, with what
-//!   draws it ([`read_mail`]).
+//!   draws it ([`read_mail`]). The debug view's lines are left to it on purpose: they are a
+//!   developer's, and the first press of G may hitch.
 //!
-//! Mounted by the windowed roots. The server and a headless client draw nothing and have none of it.
+//! Mounted by the two clients, offline and online. The server and a headless client draw nothing and
+//! have none of it.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use bevy::camera::NormalizedRenderTarget;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::ecs::system::SystemParam;
 use bevy::pbr::{SpecializedMaterialPipelineCache, SpecializedShadowMaterialPipelineCache};
@@ -54,19 +59,28 @@ const UNDER_THE_MAP: Vec3 = Vec3::new(0.0, -400.0, 0.0);
 /// Resolution: the specimens' scale. The widest, a tile of ground, is centimetres across at it, so
 /// from the player's camera none covers a pixel.
 const SPECIMEN_SCALE: f32 = 1.0e-4;
+/// Resolution: how many specimens come into view in one frame. On macOS the frame that asks for a
+/// pipeline builds it, and the link sends nothing meanwhile: a rig raised in a match asks for one new
+/// pipeline a specimen, 0.1 s each (MEASURED, 11 in 1.08 s on an M4 with a cold cache), so DERIVED
+/// 0.4 s a frame against the link's 3 s. Fewer would lengthen every launch by the frames they add.
+const AT_ONCE: usize = 4;
 /// Resolution: how many drawn frames in a row must find nothing moving before a rig falls. DERIVED:
 /// a new material is asked for a pipeline within 3 frames of its spawn (extracted, prepared,
 /// retried once where it binds another new asset) and a shadow view within one more; twice that.
 const SETTLED_FRAMES: u32 = 8;
 /// Resolution: how long a rig may stand with work left and nothing moving before the game stops.
-/// ASSUMED longer than any one pipeline or texture takes on the slowest machine we support: it ends
-/// a wait for something that never comes, and must never end a slow one.
+/// ASSUMED longer than any one pipeline takes on the slowest machine we support: it ends a wait for
+/// something that never comes, and must never end a slow one. What a rig draws has loaded by then.
 const STUCK_AFTER: Duration = Duration::from_secs(60);
 /// Resolution: the most one frame adds to that wait, so that a machine waking from sleep has not
 /// used it up.
 const LONGEST_FRAME: Duration = Duration::from_secs(1);
+/// Resolution: how long the wait for a rig lasts before the log says what is missing. ASSUMED longer
+/// than a healthy launch loads. Nothing ends that wait: a slow disk is not a fault, and a load that
+/// fails stops the game itself.
+const LONG_WAIT: Duration = Duration::from_secs(20);
 
-/// The settings a rig has been drawn at. Absent from an app that draws nothing.
+/// The settings a rig has been drawn at. Absent where [`plugin`] is not mounted: the headless client.
 #[derive(Resource, Default)]
 pub(crate) struct WarmUp {
     warmed: Vec<Keys>,
@@ -76,6 +90,16 @@ impl WarmUp {
     /// Whether nothing is left to wait for: the first rig has fallen, or this app draws nothing.
     pub(crate) fn over(warm_up: Option<&Self>) -> bool {
         warm_up.is_none_or(|warm_up| !warm_up.warmed.is_empty())
+    }
+
+    /// One whose first rig has fallen, for a test of what waits for that.
+    #[cfg(test)]
+    pub(crate) fn finished() -> Self {
+        let keys = Keys {
+            msaa: Msaa::default(),
+            sun_casts: true,
+        };
+        Self { warmed: vec![keys] }
     }
 
     /// Whether every pipeline `keys` asks for is built. The sample count is in the views' keys
@@ -112,8 +136,22 @@ pub(crate) fn group(commands: &mut Commands, rig: Entity, scope: VisualScope) ->
     group.id()
 }
 
-/// A specimen in `group`: `mesh` in `material`, unculled, so every view and light its scope reaches
-/// draws it.
+/// A mesh the rig must see drawn before it falls.
+#[derive(Component)]
+pub(crate) struct Specimen;
+
+/// What every specimen is besides its mesh and its material: unculled, so every view and light its
+/// scope reaches draws it, and hidden until [`reveal`] comes to it.
+pub(crate) fn specimen() -> impl Bundle {
+    (
+        Specimen,
+        NoFrustumCulling,
+        Transform::IDENTITY,
+        Visibility::Hidden,
+    )
+}
+
+/// A specimen in `group`: `mesh` in `material`.
 pub(crate) fn show<M: Material>(
     commands: &mut Commands,
     group: Entity,
@@ -121,19 +159,14 @@ pub(crate) fn show<M: Material>(
     material: &Handle<M>,
 ) {
     commands.spawn((
+        specimen(),
         Mesh3d(mesh.clone()),
         MeshMaterial3d(material.clone()),
-        Transform::IDENTITY,
-        NoFrustumCulling,
         ChildOf(group),
     ));
 }
 
-/// Mounts nothing where nothing is drawn: an app with no render world builds no pipeline.
 pub(crate) fn plugin(app: &mut App) {
-    if app.get_sub_app(RenderApp).is_none() {
-        return;
-    }
     let mailbox = Mailbox::default();
     app.init_resource::<WarmUp>()
         .init_resource::<Watch>()
@@ -145,9 +178,10 @@ pub(crate) fn plugin(app: &mut App) {
             Update,
             (
                 read_mail,
-                raise
-                    .run_if(crate::sky::settled)
+                crate::sky::settled
+                    .pipe(raise)
                     .after(crate::settings::ApplySettings),
+                reveal,
             )
                 .chain(),
         )
@@ -158,12 +192,15 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 /// Stand a rig for the player's settings, unless one stands for them or has fallen for them, once
-/// everything its specimens are made of has loaded.
+/// nothing its specimens are made of is [`missing`]. One that stands for other settings falls first:
+/// it would be drawn at these and count for its own.
 #[expect(
     clippy::too_many_arguments,
-    reason = "everything a rig waits for: the loads, the view, the sun and what already stands"
+    reason = "everything a rig waits for: the sky, the loads, the view, the sun and what already \
+              stands"
 )]
 fn raise(
+    In(sky_settled): In<bool>,
     warm_up: Res<WarmUp>,
     loads: Res<PresentationLoads>,
     chains: Option<Res<GeometryLodChains>>,
@@ -171,6 +208,8 @@ fn raise(
     views: Query<&Msaa, With<PlayerView>>,
     lights: Query<(&DirectionalLight, &LightProfile)>,
     standing: Query<(Entity, Option<&Rig>), With<FallsWithRig>>,
+    time: Res<Time<Real>>,
+    mut waited: Local<Duration>,
     mut commands: Commands,
 ) {
     let Ok(&msaa) = views.single() else {
@@ -181,16 +220,52 @@ fn raise(
     });
     let keys = Keys { msaa, sun_casts };
     let stands = |(_, rig): (_, Option<&Rig>)| rig.is_some_and(|rig| rig.keys == keys);
-    if warm_up.covers(keys) || standing.iter().any(stands) {
-        return;
-    }
-    let loaded =
-        |(path, asset): &(String, UntypedHandle)| required_loaded(&server, path, asset.id());
-    if !loads.0.iter().all(loaded) || chains.is_none() {
+    if standing.iter().any(stands) {
         return;
     }
     fell(&standing, &mut commands);
+    if warm_up.covers(keys) {
+        return;
+    }
+    if let Some(missing) = missing(sky_settled, &loads, chains.is_some(), &server) {
+        let told = *waited >= LONG_WAIT;
+        *waited += time.delta();
+        if !told && *waited >= LONG_WAIT {
+            warn!("warm-up: {LONG_WAIT:?} on the loading screen, and still waiting for {missing}");
+        }
+        return;
+    }
     commands.spawn(Rig { keys });
+}
+
+/// The first thing a rig still waits for, as the log names it. The sky's light is in the key of
+/// every pipeline the player's view draws with, and the levels of detail are meshes of their own.
+fn missing(
+    sky_settled: bool,
+    loads: &PresentationLoads,
+    chains_joined: bool,
+    server: &AssetServer,
+) -> Option<String> {
+    if !sky_settled {
+        return Some("the sky's light".to_owned());
+    }
+    let loading =
+        |(path, asset): &&(String, UntypedHandle)| !required_loaded(server, path, asset.id());
+    if let Some((path, _)) = loads.0.iter().find(loading) {
+        return Some(path.clone());
+    }
+    (!chains_joined).then(|| "the tank's levels of detail".to_owned())
+}
+
+/// Bring the next [`AT_ONCE`] specimens into view. Bevy asks for no pipeline for a hidden mesh, so
+/// the rig counts it as undrawn and stands until the last one has come.
+fn reveal(mut specimens: Query<&mut Visibility, With<Specimen>>) {
+    let hidden = specimens
+        .iter_mut()
+        .filter(|visibility| **visibility == Visibility::Hidden);
+    for mut visibility in hidden.take(AT_ONCE) {
+        *visibility = Visibility::Inherited;
+    }
 }
 
 /// Despawn whatever stands.
@@ -207,8 +282,12 @@ enum Watch {
     /// Nothing: the first rig does not stand yet, and what is on screen builds its own pipelines.
     #[default]
     Idle,
-    /// A rig and its specimens' meshes.
-    Rig { rig: Entity, meshes: Vec<Entity> },
+    /// A rig and its specimens, as the player's camera draws them.
+    Rig {
+        rig: Entity,
+        specimens: Vec<Entity>,
+        view: Entity,
+    },
     /// Each new pipeline: the specimens lacked it.
     Late,
 }
@@ -217,17 +296,17 @@ enum Watch {
 fn watch(
     warm_up: Res<WarmUp>,
     rigs: Query<Entity, With<Rig>>,
-    children: Query<&Children>,
-    drawn: Query<(), With<Mesh3d>>,
+    specimens: Query<Entity, With<Specimen>>,
+    views: Query<Entity, With<PlayerView>>,
     mut watch: ResMut<Watch>,
 ) {
     let next = match rigs.iter().next() {
         Some(rig) => Watch::Rig {
             rig,
-            meshes: children
-                .iter_descendants(rig)
-                .filter(|&specimen| drawn.contains(specimen))
-                .collect(),
+            specimens: specimens.iter().collect(),
+            view: views
+                .single()
+                .expect("`raise` read the one player's view, which lives as long as the client"),
         },
         None if WarmUp::over(Some(&warm_up)) => Watch::Late,
         None => Watch::Idle,
@@ -279,7 +358,7 @@ fn look(
     cache: Res<PipelineCache>,
     drawn: Res<SpecializedMaterialPipelineCache>,
     shadows: Res<SpecializedShadowMaterialPipelineCache>,
-    cameras: Query<&ExtractedCamera>,
+    drawing: Query<&MainEntity, With<ExtractedCamera>>,
     mailbox: Res<Mailbox>,
     mut known: Local<usize>,
 ) {
@@ -287,18 +366,21 @@ fn look(
     let new = std::mem::replace(&mut *known, asked);
     match &*watch {
         Watch::Idle => {}
-        Watch::Rig { rig, meshes } => {
-            let window = |camera: &ExtractedCamera| {
-                matches!(camera.target, Some(NormalizedRenderTarget::Window(_)))
-            };
-            if !cameras.iter().any(window) {
-                return; // Minimised: no view of the player's was drawn.
+        Watch::Rig {
+            rig,
+            specimens,
+            view,
+        } => {
+            // Bevy extracts no camera whose target has no size, a minimised window's. An image is
+            // as good a target as the window: an offscreen run draws into one.
+            if !drawing.iter().any(|camera| camera.id() == *view) {
+                return;
             }
             let has_pipeline = |mesh: MainEntity| {
                 drawn.values().any(|view| view.contains_key(&mesh))
                     || shadows.values().any(|view| view.contains_key(&mesh))
             };
-            let undrawn = meshes
+            let undrawn = specimens
                 .iter()
                 .copied()
                 .filter(|&mesh| !has_pipeline(mesh.into()));
@@ -632,10 +714,9 @@ mod tests {
         assert!(warm_up.covers(keys(Msaa::Sample4, false)), "shadows off");
     }
 
-    /// The main world's half over a rig the test's render world reports on: the client waits while
-    /// anything is left, and the rig goes with everything that falls with it once nothing is.
-    #[test]
-    fn the_warm_up_is_over_when_its_rig_falls() {
+    /// The main world's half over a rig that stands, for a test to report on in the render world's
+    /// place.
+    fn standing() -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<WarmUp>()
@@ -646,6 +727,14 @@ mod tests {
             sun_casts: true,
         };
         let rig = app.world_mut().spawn(Rig { keys }).id();
+        (app, rig)
+    }
+
+    /// The client waits while anything is left, and the rig goes with everything that falls with it
+    /// once nothing is.
+    #[test]
+    fn the_warm_up_is_over_when_its_rig_falls() {
+        let (mut app, rig) = standing();
         let mesh = app
             .world_mut()
             .spawn((Mesh3d(Handle::default()), ChildOf(rig)))
@@ -671,21 +760,101 @@ mod tests {
     #[test]
     #[should_panic(expected = "Bevy cannot build fixture pipeline")]
     fn a_broken_pipeline_stops_the_game() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<WarmUp>()
-            .init_resource::<Mailbox>()
-            .add_systems(Update, read_mail);
-        let keys = Keys {
-            msaa: Msaa::default(),
-            sun_casts: true,
-        };
-        let rig = app.world_mut().spawn(Rig { keys }).id();
+        let (mut app, rig) = standing();
         app.world().resource::<Mailbox>().open().seen = Some(Seen {
             broken: vec!["fixture pipeline".to_owned()],
             ..seen(rig, 0, 0, 5)
         });
         app.update();
+    }
+
+    /// [`raise`] over a player's view whose sky is settled, with nothing left to load.
+    fn raising() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<WarmUp>()
+            .init_resource::<PresentationLoads>()
+            .insert_resource(GeometryLodChains::none())
+            .add_systems(Update, (|| true).pipe(raise));
+        app.world_mut().spawn((PlayerView, Msaa::Off));
+        app
+    }
+
+    /// The settings of the rigs that stand after a frame.
+    fn raised(app: &mut App) -> Vec<Msaa> {
+        app.update();
+        let world = app.world_mut();
+        let mut rigs = world.query::<&Rig>();
+        rigs.iter(world).map(|rig| rig.keys.msaa).collect()
+    }
+
+    /// A rig stands only once everything asked for has loaded. Its specimens rely on it: they read
+    /// the meshes and materials of glbs that must be whole, and the clock that calls a rig stuck
+    /// would run while a slow disk is read.
+    #[test]
+    fn no_rig_stands_while_something_loads() {
+        let mut app = raising();
+        let pending = app.world().resource::<Assets<Image>>().reserve_handle();
+        let load = ("fixture.ktx2".to_owned(), pending.untyped());
+        app.world_mut()
+            .resource_mut::<PresentationLoads>()
+            .0
+            .push(load);
+        for _ in 0..3 {
+            assert!(raised(&mut app).is_empty());
+        }
+        app.world_mut()
+            .resource_mut::<PresentationLoads>()
+            .0
+            .clear();
+        assert_eq!(raised(&mut app), [Msaa::Off]);
+        assert_eq!(raised(&mut app), [Msaa::Off], "one rig, not one a frame");
+    }
+
+    /// A player who steps a setting on and back leaves no rig of the first step: drawn at the
+    /// setting they went back to, it would count as warmed for the other one, whose pipelines the
+    /// next match would then build in play.
+    #[test]
+    fn a_rig_for_a_setting_the_player_has_left_falls() {
+        let mut app = raising();
+        app.world_mut().resource_mut::<WarmUp>().warmed.push(Keys {
+            msaa: Msaa::Off,
+            sun_casts: false,
+        });
+        let choose = |app: &mut App, msaa: Msaa| {
+            let world = app.world_mut();
+            let mut views = world.query_filtered::<&mut Msaa, With<PlayerView>>();
+            *views.single_mut(world).unwrap() = msaa;
+            raised(app)
+        };
+        assert_eq!(choose(&mut app, Msaa::Sample4), [Msaa::Sample4]);
+        assert!(choose(&mut app, Msaa::Off).is_empty());
+        assert_eq!(choose(&mut app, Msaa::Sample2), [Msaa::Sample2]);
+        assert_eq!(choose(&mut app, Msaa::Sample4), [Msaa::Sample4]);
+    }
+
+    /// The specimens come into view a few a frame until none is left. The link relies on it: a rig
+    /// raised in a match builds its pipelines on the thread that sends.
+    #[test]
+    fn specimens_come_into_view_a_few_a_frame() {
+        let mut app = App::new();
+        app.add_systems(Update, reveal);
+        let all = AT_ONCE * 2 + 1;
+        for _ in 0..all {
+            app.world_mut().spawn(specimen());
+        }
+        let mut specimens = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<Specimen>>();
+        for expected in [AT_ONCE, AT_ONCE * 2, all] {
+            app.update();
+            let in_view = specimens
+                .iter(app.world())
+                .filter(|visibility| **visibility != Visibility::Hidden)
+                .count();
+            assert_eq!(in_view, expected);
+        }
     }
 
     /// The log names a late pipeline's drawer by the nearest name above its mesh, each once.

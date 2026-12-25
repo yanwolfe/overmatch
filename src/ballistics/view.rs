@@ -11,7 +11,6 @@
 //! here is a component or a child added to it. Nothing in this module writes simulation state — the
 //! same structural split `geometry_lod`, `track` and `tank` already carry (ADR-0014, ADR-0035).
 
-use bevy::camera::visibility::NoFrustumCulling;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
@@ -225,6 +224,6 @@ fn show_specimens(
     if let Some(streak) = streak {
         let group = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_EFFECT);
         let drawn = tracer_assets.of(&streak, &mut meshes, &mut materials);
-        commands.spawn((drawn, Transform::IDENTITY, NoFrustumCulling, ChildOf(group)));
+        commands.spawn((warm_up::specimen(), drawn, ChildOf(group)));
     }
 }

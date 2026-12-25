@@ -39,7 +39,6 @@ pub(super) mod texture;
 
 use std::collections::BTreeMap;
 
-use bevy::camera::visibility::NoFrustumCulling;
 use bevy::pbr::decal::{ForwardDecal, ForwardDecalMaterial, ForwardDecalMaterialExt};
 use bevy::pbr::{ExtendedMaterial, ParallaxMappingMethod};
 use bevy::prelude::*;
@@ -354,14 +353,12 @@ fn show_specimens(add: On<Add<warm_up::Rig>>, mut commands: Commands) {
         .expect("a valid registry has a hard reference substance");
     for kind in MarkKind::ALL {
         commands.spawn((
+            warm_up::specimen(),
             MarkSurface {
                 feedback,
                 kind,
                 variant: 0,
             },
-            Transform::IDENTITY,
-            Visibility::default(),
-            NoFrustumCulling,
             ChildOf(group),
         ));
     }
