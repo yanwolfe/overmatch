@@ -584,7 +584,8 @@ impl RigGeom {
     /// Road wheels rise by `params.bump_stop`; hull-fixed end wheels have no travel and meet
     /// the world rigidly from first touch. Measured `pin_to_outer` carries the pin line to
     /// the only radial face the world can touch. The convex, closed CCW envelope bounds the
-    /// compressed wheel circles within the route's arc-chord sagitta.
+    /// compressed wheel circles within the route's arc-chord sagitta, but for a wheel the route itself
+    /// cuts (`route::sag_span`).
     pub(crate) fn hard_stop_polyline(&self, side: Side, params: &SuspensionParams) -> Vec<Vec2> {
         let outer = self
             .circles(side, Pose::Compression, params)

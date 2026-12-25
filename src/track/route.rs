@@ -295,7 +295,8 @@ fn ride_bracket(from: Vec2, to: Vec2, h: f32, c: Vec2, r: f32) -> Option<(f32, f
 /// front's ([`WrapCircles::return_ends`]): a parabola that promotes an entered road wheel to a
 /// support at its top, splits there and divides the remaining slack by chord share. Subspans
 /// approach wheels from above by construction: no side search or iterative solve. A wheel standing
-/// above the ends' tangent is entered at any slack, so the run lies on it even when taut.
+/// above the ends' tangent is entered at any slack, so the run lies on it even when taut. The ends
+/// themselves never move: a wheel whose rim covers one is cut there.
 ///
 /// Supports are only the road wheels: the end circles' tangencies already own span ends, so
 /// promoting them would create zero-length subspans and divide slack by zero. Clipping uses the

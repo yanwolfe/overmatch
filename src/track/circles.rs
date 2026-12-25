@@ -178,7 +178,7 @@ impl WrapCircles {
     /// The first end wheel nested with another wheel of its side while the road wheels travel over
     /// `lift` (m, up from here). No line is tangent to two nested circles, so no belt goes round
     /// both. The nearest approach decides, and it can lie inside the travel. Two road wheels may
-    /// nest: the belt goes round the outer one.
+    /// nest, as interleaved ones on one axle do: the belt goes round the outer of the pair.
     pub(crate) fn nested_end(&self, lift: RangeInclusive<f32>) -> Option<Nested> {
         self.roles()
             .filter(|(role, _)| matches!(role, WrapRole::End(_)))
