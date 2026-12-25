@@ -1,6 +1,7 @@
 # A tank carries its kind: the design for more than one kind of tank (#267)
 
-Status: ACCEPTED by the owner 2026-12-25, the split in section 2 in particular; not built yet.
+Status: ACCEPTED by the owner 2026-12-25, the split in section 2 in particular. Of section 5, step 2 is
+built, and its narrative is in [the transmission design](track-model/transmission-design.md#steering-mechanisms).
 Subject: a video game's code and data. Lines are at `9328df57d`. MEASURED = read or counted in the
 source; DERIVED = worked out here.
 
@@ -71,23 +72,25 @@ enum PowerSource { Engine { share }, Electric { power_w } }    // inside a Power
 
 /// What steering orders of the shared hardware this interval. One assembler turns it into rows and
 /// never asks which mechanism wrote it.
-struct SteerOrder { clutch: [f32; 2], brake: [f32; 2], tie: Option<Tie>, crank: Option<f32> }
-/// Replicated, replacing `steer_step` and `mean_hold`.
-pub enum SteerState { Geared { detent: Detent, neutral_hold: bool }, ClutchBrake { lever: f32 } }
+struct SteerOrder { path: DrivePath, brake: [f32; 2], crank: Option<f32> }
+/// A tied path has no side clutch to state, a sided one no tie.
+enum DrivePath { Tied { ratio, capacity_n, mean_stop_n }, Sided { capacity_n, clutch: [f32; 2] } }
+/// Replicated.
+pub enum SteerState { Geared { detent: Option<Detent>, neutral_hold: bool }, ClutchBrake { lever: f32 } }
 /// What the HUD reads. A radius can only come out of `Geared`.
 pub enum Turn { Straight, Radius { detent, metres }, Lever { side, clutch, brake } }
 ```
 
 - **The solver keeps** crank and two belts, bounded rows, engine and governor, launch, gear ladder,
-  park and service brake. `Coupling` and `Output` become its private row vocabulary: nobody authors
-  them, so the refusals of nonsense lists (`transmission.rs:563-601`, `spec.rs:1010-1016`) go.
+  park and service brake. The list of couplings goes with the refusals of its nonsense: a path is one of
+  two shapes, and the assembler knows no other.
 - **The Driver** asks the mechanism for the crank's load in a turn, the tied belt difference, and
   whether the tank turns at rest on engine power. For levers the crank carries the whole outer belt and
-  at most what the slipping inner clutch still passes; today that price is zero (`steer_ratio`).
+  at most what the slipping inner clutch still passes.
 - **The main clutch above two side clutches**: the crank's existing impulse limit already sums both side
   rows, so its bounds tighten to the main clutch's rating. No second limit.
 - **Lever law**: over travel up to `clutch_free_at` the inner clutch lets go, over the rest its brake
-  comes on. Today the fixture opens and brakes at once (`transmission.rs:1599`).
+  comes on.
 
 ### Brakes: a hole all three designs shared
 

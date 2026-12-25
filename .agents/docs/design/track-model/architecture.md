@@ -538,10 +538,12 @@ pulled, the ticks it drove with the hull at rest, and the ticks its clutch held 
 belts.
 
 **What a gear carries and holds.** A gear carries the load `L`: `R` less the rolling the contacts
-delivered, at a stall no less than the stall's bound, plus their whole rolling and the gear's
-detent share of the belt push difference, `s κ ΔR`. The whole rolling replaces the delivered
-share because the contact law fades rolling to nothing at rest (`ROLLING_FADE_SPEED`, 0.25 m/s,
-a Resolution constant): a crawl inside the fade reads part of the rolling a gear meets once it
+delivered, at a stall no less than the stall's bound, plus their whole rolling, as far as the
+steering puts it on the crank. Steering gears add their detent share of the belt push difference,
+`s κ ΔR`; a pulled side clutch leaves the crank the outer belt's part and what it still passes of the
+inner's ([Steering mechanisms](transmission-design.md#steering-mechanisms)). The whole rolling
+replaces the delivered share because the contact law fades rolling to nothing at rest
+(`ROLLING_FADE_SPEED`, 0.25 m/s, a Resolution constant): a crawl inside the fade reads part of the rolling a gear meets once it
 moves, and a gear priced against that reading settles in an equilibrium the fade makes (MEASURED
 when the Driver priced `R` alone, 4° at 0.3 pedal: third's slip pull of 53,619 N met a reading of
 53,620 N at 0.150 m/s, and the hull crept there). A gear *holds* what it pulls on the pedal's own
@@ -557,9 +559,9 @@ and may pull. The idle catch fuels past the pedal and counts for nothing: a gear
 carries holds less than the load it crawls against.
 
 **A comparison is decided beyond the load's standard error.** Each tick reads its own load,
-`L_i = dir (R_i − rolled_i) + rolling_i + s κ ΔR_i`, so the mean `L` is known to the sample
+with steering gears `L_i = dir (R_i − rolled_i) + rolling_i + s κ ΔR_i`, so the mean `L` is known to the sample
 standard error of those loads, `u = √(Σ (L_i − L̄)² / (n (n − 1)))`; the ledger keeps the terms'
-covariance, so each gear's detent share reads its own `u`. A gear is *viable* when it holds at
+covariance, so the load each gear puts on the crank reads its own `u`. A gear is *viable* when it holds at
 least `L + u` and *short* when it holds less than `L − u`; between them its verdict is open, and
 an open engaged gear is not stepped down. The ride sets the error (contact ripple, the hull
 pitching, an impact), no authored number does. MEASURED on the heap at full pedal (seed 0, tick 133): fifth slipped at its
