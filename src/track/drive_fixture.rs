@@ -12,11 +12,16 @@ use super::transmission::{
 use crate::provenance::{Provenance, Sourced};
 use crate::spec::{BrakeRating, BrakesSpec, EngineSpec, GearboxSpec, TransmissionSpec};
 
-/// Fixture: a lighter three-speed construction on the fixture kind's declared running gear.
-/// Its engine has a tail past the governor, lower power/weight and a distinct gear ladder.
+/// Fixture: a lighter three-speed construction on the fixture kind's model and running gear, its
+/// boxes kept and its density lowered. Its engine has a tail past the governor, lower power/weight
+/// and a distinct gear ladder.
 pub(crate) fn compact_spec() -> crate::spec::TankSpec {
     let mut spec = super::rig_geom::fixture_sheet();
-    spec.mass = 18_000.0;
+    let mass = 18_000.0;
+    // The turret keeps its share of the mass, so what it leaves at rest is still a hull
+    // (`HullBody::new`).
+    spec.turret.mass.0 *= mass / spec.mass;
+    spec.mass = mass;
     let tr = &mut spec.track.powertrain.transmission;
     tr.engine = EngineSpec {
         idle_rpm: Sourced(700.0),
