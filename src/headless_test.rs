@@ -2897,18 +2897,23 @@ fn armor_sandbox_boots_headless() {
     );
 }
 
-/// A range round on the armour sandbox's target is explained where the look reads it, and opens no
-/// corner: through the real trigger, the offline delivery stores the shooter's projection of the
-/// round's record for the free shooter, naming its shot, the target's life and the gun's selected
-/// round, and no camera opens beside the range's own while it plays. The subject is the game's
-/// damage-model tooling.
+/// A range round on its way to the armour sandbox's target.
 #[cfg(feature = "dev_ui")]
-#[test]
-fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
-    use crate::damage_cam::delivery::ShotExplanations;
-    use crate::damage_cam::wire::{Audience, TankLife};
+struct RangeShot {
+    target: Entity,
+    struck: crate::damage_cam::wire::TankLife,
+    /// The free shooter that fired it.
+    shooter: crate::CombatantId,
+    /// Its registry key.
+    round: String,
+}
 
-    let (mut app, _lease) = boot_sandbox_headless(crate::sandbox::plugin);
+/// Fire the range gun's selected round at the armour sandbox's target through the real trigger. The
+/// subject is the game's damage-model tooling.
+#[cfg(feature = "dev_ui")]
+fn shoot_target(app: &mut App) -> RangeShot {
+    use crate::damage_cam::wire::TankLife;
+
     let world = app.world_mut();
     let (struck, target) = {
         let mut targets = world
@@ -2943,10 +2948,6 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
     let from = aim + side * ((max - min).length() + 2.0);
     *world.get_mut::<Transform>(shooter).expect("the camera") =
         Transform::from_translation(from).looking_at(aim, Vec3::Y);
-    world.spawn(bevy::window::CursorOptions {
-        grab_mode: bevy::window::CursorGrabMode::Locked,
-        ..default()
-    });
     let crate::command::ButtonBinding::Mouse(button) =
         world.resource::<crate::command::Bindings>().fire_primary
     else {
@@ -2957,6 +2958,37 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
         state: bevy::input::ButtonState::Pressed,
         window: shooter,
     });
+    RangeShot {
+        target,
+        struck,
+        shooter: shooter_id,
+        round,
+    }
+}
+
+/// A range round on the armour sandbox's target is explained where the look reads it, and opens no
+/// corner: through the real trigger, the offline delivery stores the shooter's projection of the
+/// round's record for the free shooter, naming its shot, the target's life and the gun's selected
+/// round, and no camera opens beside the range's own while it plays. The subject is the game's
+/// damage-model tooling.
+#[cfg(feature = "dev_ui")]
+#[test]
+fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
+    use crate::damage_cam::delivery::ShotExplanations;
+    use crate::damage_cam::wire::Audience;
+
+    let (mut app, _lease) = boot_sandbox_headless(crate::sandbox::plugin);
+    app.world_mut().spawn(bevy::window::CursorOptions {
+        grab_mode: bevy::window::CursorGrabMode::Locked,
+        ..default()
+    });
+    let RangeShot {
+        struck,
+        shooter,
+        round,
+        ..
+    } = shoot_target(&mut app);
+    let world = app.world_mut();
     let mut cameras = world.query_filtered::<(), With<Camera>>();
     let range_cameras = cameras.iter(world).count();
 
@@ -2966,7 +2998,7 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
             .iter()
             .any(|(_, stored)| {
                 stored.explanation.audience == Audience::Shooter
-                    && stored.explanation.shot.combatant == shooter_id
+                    && stored.explanation.shot.combatant == shooter
                     && stored.explanation.struck == struck
                     && stored.report.round == round
             })
@@ -2986,6 +3018,71 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
         explained(&app),
         "no explanation of the range round reached the free shooter",
     );
+}
+
+/// A TARGET SHOT BEFORE ITS VIEW HAS LANDED STILL SHOWS IT: the x-ray hangs the round's model under
+/// the hull, and the view that lands after it binds. Who shoots early relies on it. Mutant: a
+/// comparison of view and simulation (`bake`) that reads what hangs on the tank beside its scene,
+/// which stops the sandbox. The subject is the game's damage-model tooling.
+#[cfg(feature = "dev_ui")]
+#[test]
+fn a_target_shot_before_its_view_lands_still_shows_it() {
+    use crate::tank::{TankViewReady, ViewGlb};
+    use bevy::gltf::Gltf;
+    use bevy::window::PrimaryWindow;
+    use bevy::world_serialization::WorldAssetRoot;
+
+    /// The target's view, kept from it until the round's model hangs, however fast the file lands.
+    #[derive(Component)]
+    struct Withheld(Handle<Gltf>);
+
+    fn withhold(
+        asked: On<Add<ViewGlb>>,
+        fresh: Query<&ViewGlb, (With<Tank>, Without<Withheld>)>,
+        mut commands: Commands,
+    ) {
+        if let Ok(glb) = fresh.get(asked.entity) {
+            let withheld = Withheld(glb.0.clone());
+            let mut target = commands.entity(asked.entity);
+            target.insert(withheld).remove::<ViewGlb>();
+        }
+    }
+
+    /// Run `app` until `done`.
+    fn run_until(app: &mut App, what: &str, mut done: impl FnMut(&mut World) -> bool) {
+        let started = Instant::now();
+        while !done(app.world_mut()) {
+            assert!(started.elapsed() < BOOT_DEADLINE, "{what} never came");
+            app.update();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    let (mut app, _lease) = boot_sandbox_headless(|app| {
+        // The x-ray draws for a camera with a window to fill.
+        let window = Window {
+            visible: false,
+            ..default()
+        };
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.add_observer(withhold)
+            .add_plugins(crate::sandbox::plugin);
+    });
+    let RangeShot { target, .. } = shoot_target(&mut app);
+    run_until(&mut app, "the round's model under the target", |world| {
+        let mut scenes = world.query_filtered::<Entity, (With<WorldAssetRoot>, With<Children>)>();
+        scenes.iter(world).any(|scene| {
+            let up = |&node: &Entity| world.get::<ChildOf>(node).map(ChildOf::parent);
+            std::iter::successors(Some(scene), up).any(|node| node == target)
+        })
+    });
+
+    let withheld = app.world().get::<Withheld>(target);
+    let glb = withheld.expect("the target asked for its view").0.clone();
+    app.world_mut().entity_mut(target).insert(ViewGlb(glb));
+    run_until(&mut app, "the target's view", |world| {
+        world.get::<TankViewReady>(target).is_some()
+    });
 }
 
 /// The track-model sandbox boots and keeps running, through the deferred rig build.

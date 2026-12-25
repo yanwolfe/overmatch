@@ -40,8 +40,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 
 use bevy::ecs::system::SystemParam;
+use bevy::gltf::Gltf;
 use bevy::prelude::*;
-use bevy::world_serialization::WorldAsset;
 
 pub(crate) use self::killcam::{GameDeathScreen, KillCamGate, KillCamGateSet};
 #[cfg(any(feature = "dev_ui", test))]
@@ -242,7 +242,7 @@ pub(crate) struct Slot {
     tanks: HashMap<String, Arc<TankAsset>>,
     /// Each staged tank file's view assets, held loaded until the slot is closed by a
     /// [`CloseCorner`].
-    loaded: HashMap<String, (Handle<WorldAsset>, Handle<TankSpec>)>,
+    loaded: HashMap<String, (Handle<Gltf>, Handle<TankSpec>)>,
 }
 
 /// The tank file `vehicle`'s asset, read once into `cache`: the blueprint's when it names that
@@ -594,6 +594,8 @@ fn drive(
 mod tests {
     use std::time::Duration;
 
+    use bevy::world_serialization::WorldAsset;
+
     use super::*;
     use crate::command::Bindings;
     use crate::damage_cam::PenetrationReport;
@@ -635,6 +637,7 @@ mod tests {
         app.finish();
         app.cleanup();
         app.init_asset::<TankSpec>()
+            .init_asset::<Gltf>()
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Image>()

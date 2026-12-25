@@ -505,8 +505,8 @@ fn pending_target(asset_server: &AssetServer) -> PendingTarget {
     ))
 }
 
-/// A required target view cannot become a permanent readiness wait. Its glTF and labelled
-/// scene failures name the same asset path, even after the pending spawn handle was consumed.
+/// A required target view cannot become a permanent readiness wait: a failed load names the glb's
+/// path, even after the pending spawn handle was consumed.
 fn report_failed_target(mut failures: MessageReader<bevy::asset::UntypedAssetLoadFailedEvent>) {
     for failure in failures.read() {
         if failure.path.path() == std::path::Path::new(crate::tank::TANK_GLB_PATH) {
