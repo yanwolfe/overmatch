@@ -32,7 +32,7 @@ use super::rig_geom::{DroopLimiter, RigGeom};
 use super::suspension_viz::SuspensionViz;
 use super::{
     Hull, MeshState, PanelWantsInput, ResetRequested, RigCounts, RigSpec, RigSuspension, VizLayers,
-    VolumeState, clamp_link_count,
+    VolumeState,
 };
 use crate::bake::TankBlueprint;
 use crate::track::side::Side;
@@ -202,20 +202,19 @@ fn tune_section(
         return;
     };
 
-    // Link count: a clamped stepper (the `;`/`'` keys write the SAME intent), with the feasible
-    // window beside it and a coloured verdict below. Clamp against the LIVE knobs so softening the
-    // springs widens the band this frame.
+    // Link count: a stepper (the `;`/`'` keys write the SAME intent), with the LIVE knobs' feasible
+    // window beside it and a coloured verdict below. Rig admission refuses a step out of the window.
     let window = geom.link_window(knobs);
     ui.horizontal(|ui| {
         ui.label("link count");
         if ui.button("-").clicked() {
-            counts.link_count = clamp_link_count(geom, knobs, counts.link_count as i32 - 1);
+            counts.link_count = counts.link_count.saturating_sub(1);
         }
         ui.monospace(format!("{:>3}", counts.link_count));
         if ui.button("+").clicked() {
-            counts.link_count = clamp_link_count(geom, knobs, counts.link_count as i32 + 1);
+            counts.link_count += 1;
         }
-        ui.label(format!("feasible {}..{}", window.n_min, window.n_droop));
+        ui.label(format!("feasible {}..{}", window.n_min, window.n_max));
     });
     let (color, verdict) = match window.limiter {
         DroopLimiter::Impossible => (

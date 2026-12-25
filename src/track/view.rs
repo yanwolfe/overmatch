@@ -181,12 +181,6 @@ pub(crate) const SNAP_TRANSLATION: f32 = 1.2;
 /// Resolution: the same reading of turn, as an axis chord per frame (about 29°, DERIVED
 /// 2·asin(0.25)), checked on BOTH the forward and up axes — a pure roll leaves forward unchanged.
 pub(crate) const SNAP_AXIS: f32 = 0.5;
-/// Resolution: how far the built rest loop may miss the material length, as a share of it. The
-/// drape takes its sag from a small-slack formula ([`super::route::sag_depth`]), so a loop with
-/// many spare links closes short of its own length and would draw its shoes closer than they are
-/// long: at this share, by a two-hundredth of a link.
-const LOOP_CLOSURE_SHARE: f32 = 0.005;
-
 /// One tank's track-view state, on the root. Pure view: despawns with the root, resets its filter
 /// memory on any presented-pose discontinuity.
 #[derive(Component)]
@@ -490,15 +484,6 @@ fn bind_track_rigs(
         };
         if side_wheels.iter().any(Vec::is_empty) {
             continue;
-        }
-
-        for circles in geom.rest.values() {
-            let closed = super::route::build_route(circles, belt_len).total();
-            assert!(
-                closed.is_finite() && (closed - belt_len).abs() <= LOOP_CLOSURE_SHARE * belt_len,
-                "{}: track.link_count cannot close the rest gear; author a feasible loop",
-                blueprint.file
-            );
         }
 
         // Capture each fixed node in its actual parent frame, before transform propagation.

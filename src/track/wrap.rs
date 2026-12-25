@@ -214,7 +214,7 @@ fn finish_side(
     // just the road wheels — and the length that costs is absorbed by `station_params`' strain.
     sag_span(drawn_excess, circles, SagClip::EveryCircle, &mut drape);
     let mut loop_pts = Vec::with_capacity(conformed.len() + drape.len() + 1);
-    for run in circles.from_phase_origin(&conformed, &drape) {
+    for run in circles.runs_from_phase_origin(&conformed, &drape) {
         loop_pts.extend_from_slice(run);
     }
     loop_pts.push(loop_pts[0]);

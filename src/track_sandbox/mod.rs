@@ -87,7 +87,7 @@ pub(crate) use crate::track::side::{PerSide, Side};
 
 /// Live [`SuspensionParams`], seeded from the same authored `track.suspension` as the game's
 /// envelope calibration and edited by the panel. [`RigGeom`] uses them for cast poses and the
-/// link-count window. One resource keeps the panel verdict and [`tune_rig_counts`] clamp in sync.
+/// link-count window.
 #[derive(Resource, Default)]
 pub(crate) struct RigSuspension(pub(crate) SuspensionParams);
 
@@ -120,7 +120,7 @@ pub(super) fn slope_pad_pose() -> (Vec3, Quat) {
 
 // Station spacing is `geom.pitch`; material length is `geom.belt_len()` = pitch × link_count.
 // Per-metre coefficients keep total force independent of sampling resolution. Slack is the
-// authored loop minus taut perimeter (`RigGeom::window`), not an extra budget.
+// authored loop minus taut perimeter (`RigGeom::link_window`), not an extra budget.
 
 // Vehicle data supplies the drivetrain envelope; `track::contact::forces` derives wheelspin, skid,
 // engine braking, hill hold and top speed from belt/ground slip. Friction is the material pair.
@@ -920,7 +920,8 @@ fn build_rig(
         "rig: {} (glb markers) — {} road wheels/side, pitch {:.4} m × {} links = {:.3} m loop \
          vs a {:.3} m rest wrap (slack {:+.3} m, droop limiter {:?}; n_min {} = the hard floor, \
          n_droop {} = the chain→spring crossover, which is SOFT — above it the belt simply carries \
-         slack, as a real tensioned track does); ride height {:.3} m, track plane ±{:.3} m",
+         slack, as a real tensioned track does, up to n_max {}); ride height {:.3} m, \
+         track plane ±{:.3} m",
         blueprint.file,
         geom.wheel_count(Side::Right),
         geom.pitch,
@@ -931,6 +932,7 @@ fn build_rig(
         window.limiter,
         window.n_min,
         window.n_droop,
+        window.n_max,
         geom.hull_rest_y,
         geom.plane_x,
     );
@@ -1277,10 +1279,6 @@ fn reset_rig(
     info!("reset → {label} (x = {x:.1}, z = {z:.1})");
 }
 
-/// ASSUMED inspection band above the spring-limited count, used by the panel and count keys.
-/// The shared rig gate still refuses any tuning outside the contact law's physical domain.
-const LINK_TUNE_SLOP: i32 = 12;
-
 /// Panel/keyboard count intent; [`apply_rig_counts`] owns rebuilding so egui needs no heavy
 /// `RigGeom` / `PinBelt` / [`BeltState`] mutable borrows. `Copy + PartialEq` enables write-on-change.
 /// Default 0/0 exists before the rig so panel borrows remain valid. [`build_rig`] replaces it with
@@ -1289,13 +1287,6 @@ const LINK_TUNE_SLOP: i32 = 12;
 struct RigCounts {
     link_count: usize,
     teeth: u32,
-}
-
-/// The panel and keyboard’s inspection band, derived from the current wheel geometry.
-/// Counts below the geometric minimum are unavailable; the shared rig validator also checks travel.
-fn clamp_link_count(geom: &RigGeom, params: &SuspensionParams, desired: i32) -> usize {
-    let window = geom.link_window(params);
-    desired.clamp(window.n_min as i32, window.n_droop as i32 + LINK_TUNE_SLOP) as usize
 }
 
 /// A closed pin polygon needs at least three vertices. The rig validator checks the resulting
@@ -1308,26 +1299,17 @@ fn clamp_teeth(desired: i32) -> u32 {
 /// `track.sprocket.teeth` by hand in `assets/tiger_1/tiger_1.tank.ron`: no save keybind, because
 /// the file also configures the game and committing it is the user's decision.
 ///
-/// Writes [`RigCounts`]; [`apply_rig_counts`] rebuilds. Clamp only the count whose key was
-/// pressed: a tooth edit must not snap a link count left outside the band by suspension tuning.
-/// Write-on-change prevents idle rebuilds.
-fn tune_rig_counts(
-    keys: Res<ButtonInput<KeyCode>>,
-    suspension: Res<RigSuspension>,
-    geom: Res<RigGeom>,
-    mut counts: ResMut<RigCounts>,
-) {
+/// Writes [`RigCounts`]; [`apply_rig_counts`] rebuilds, or refuses a count the gear cannot carry and
+/// says why. Write-on-change prevents idle rebuilds.
+fn tune_rig_counts(keys: Res<ButtonInput<KeyCode>>, mut counts: ResMut<RigCounts>) {
     let step = |down, up| i32::from(keys.just_pressed(up)) - i32::from(keys.just_pressed(down));
     let d_links = step(KeyCode::Semicolon, KeyCode::Quote);
     let d_teeth = step(KeyCode::KeyN, KeyCode::KeyM);
     if d_links == 0 && d_teeth == 0 {
         return;
     }
-    let params = &suspension.0;
     let mut next = *counts;
-    if d_links != 0 {
-        next.link_count = clamp_link_count(&geom, params, counts.link_count as i32 + d_links);
-    }
+    next.link_count = next.link_count.saturating_add_signed(d_links as isize);
     if d_teeth != 0 {
         next.teeth = clamp_teeth(counts.teeth as i32 + d_teeth);
     }
@@ -1401,7 +1383,8 @@ fn apply_rig_counts(
     let window = geom.link_window(params);
     info!(
         "tuned: {} teeth, {} links = {:.3} m loop vs a {:.3} m rest wrap (slack {:+.3} m, \
-         {:?}-limited; n_min {} = hard floor, n_droop {} = the soft chain→spring crossover)",
+         {:?}-limited; n_min {} = hard floor, n_droop {} = the soft chain→spring crossover, \
+         n_max {} = the most the return run takes up)",
         geom.teeth,
         geom.link_count,
         geom.belt_len(),
@@ -1410,6 +1393,7 @@ fn apply_rig_counts(
         window.limiter,
         window.n_min,
         window.n_droop,
+        window.n_max,
     );
 }
 

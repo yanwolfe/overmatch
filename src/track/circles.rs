@@ -241,7 +241,7 @@ impl WrapCircles {
 
     /// The loop's two runs in belt order from [`Self::phase_origin`]. Under positive belt phase the
     /// ground run leaves a front sprocket and enters a rear one.
-    pub(crate) fn from_phase_origin<T>(&self, ground_run: T, return_run: T) -> [T; 2] {
+    pub(crate) fn runs_from_phase_origin<T>(&self, ground_run: T, return_run: T) -> [T; 2] {
         match self.front {
             EndWheel::Sprocket => [ground_run, return_run],
             EndWheel::Idler => [return_run, ground_run],

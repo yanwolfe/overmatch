@@ -26,6 +26,11 @@ use super::marker_model::DerivedModel;
 pub(crate) const EDGE_COLUMN_SHARE: f32 = 1.0 / 6.0;
 /// Centre share: total load stays one, matching the single-column flat-ground model.
 pub(crate) const CENTER_COLUMN_SHARE: f32 = 1.0 - 2.0 * EDGE_COLUMN_SHARE;
+/// Resolution: how much of its material length the built rest loop may fail to take up. The drape
+/// takes its sag from a small-slack formula ([`super::route::sag_depth`]) and lies on the wheels
+/// under it, so a belt with many spare links is built shorter than it is: at this share, each shoe
+/// by a two-hundredth of its pitch.
+const LOOP_CLOSURE_SHARE: f32 = 0.005;
 
 /// Which vertical offset the SPRUNG road wheels get before the belt envelope is built. Sprocket and
 /// idler are hull-fixed in every pose.
@@ -124,6 +129,11 @@ pub(crate) enum RigFault {
         links: usize,
         minimum: usize,
     },
+    LongLoop {
+        side: Side,
+        links: usize,
+        maximum: usize,
+    },
     InsufficientTravel {
         side: Side,
         metres: f32,
@@ -195,6 +205,14 @@ impl std::fmt::Display for RigFault {
             } => write!(
                 f,
                 "track.link_count: {links} cannot wrap the {side:?} compressed running gear; author at least {minimum} links"
+            ),
+            Self::LongLoop {
+                side,
+                links,
+                maximum,
+            } => write!(
+                f,
+                "track.link_count: {links} leaves more slack than the {side:?} return run takes up; author at most {maximum} links"
             ),
             Self::InsufficientTravel { side, metres } => write!(
                 f,
@@ -409,6 +427,13 @@ impl RigGeom {
                     side,
                     links: self.link_count,
                     minimum: window.n_min,
+                });
+            }
+            if self.link_count > window.n_max {
+                return Err(RigFault::LongLoop {
+                    side,
+                    links: self.link_count,
+                    maximum: window.n_max,
                 });
             }
             let travel = droop_travel(rest, self.pitch, self.link_count, params);
@@ -681,24 +706,6 @@ fn hull_rest_y(rest: &PerSide<WrapCircles>, model: &DerivedModel) -> f32 {
     -belly_y + model.pin_to_outer
 }
 
-/// Classify a link count against one side's three cast perimeters. Built taut (`belt_len = 0`) so
-/// the return run stays a straight chord: this measures the HULL, not the belt.
-fn window_of(
-    rest: &WrapCircles,
-    pitch: f32,
-    link_count: usize,
-    params: &SuspensionParams,
-) -> LinkWindow {
-    let wrap = |pose| build_route(&pose_circles(rest, pose, params), 0.0).total();
-    link_window(
-        pitch,
-        link_count,
-        wrap(Pose::Compression),
-        wrap(Pose::Rest),
-        wrap(Pose::Droop),
-    )
-}
-
 /// Resolve and certify an axle's full authored frame before publishing any running gear. `field`
 /// is the sheet field that names the node.
 fn axle_position(blueprint: &TankBlueprint, index: usize, field: &str) -> Vec3 {
@@ -896,9 +903,10 @@ pub(crate) enum DroopLimiter {
     Spring,
 }
 
-/// The feasible link-count window for a rig, and which end the authored count sits against.
+/// The feasible link counts of a rig, `n_min..=n_max`, and what limits the droop at the authored
+/// one.
 ///
-/// See [`link_window`] for the physics; the counts here are reports (what you'd author), while
+/// See [`window_of`] for the physics; the counts here are reports (what you'd author), while
 /// [`Self::limiter`] is decided by the exact loop length, not by the rounded counts.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct LinkWindow {
@@ -906,6 +914,8 @@ pub(crate) struct LinkWindow {
     pub n_min: usize,
     /// `round(P_droop / pitch)` — nearest link count to fill the fully drooped hull.
     pub n_droop: usize,
+    /// The most links whose slack the rest gear's return run takes up ([`LOOP_CLOSURE_SHARE`]).
+    pub n_max: usize,
     /// The current authored/tuned link count.
     pub n: usize,
     /// Which regime `n` lands in.
@@ -915,7 +925,8 @@ pub(crate) struct LinkWindow {
     pub slack_rest: f32,
 }
 
-/// Classify a loop length against the poses it must wrap.
+/// Classify a loop length against one side's poses, each measured taut (`belt_len = 0`): the hull,
+/// not the belt.
 ///
 /// Inextensible `L = n · pitch` versus taut wheel-hull perimeter `P(pose)`: the belly lengthens it
 /// as the road wheels droop, and wheels standing above the end wheels' tangent lengthen it as they
@@ -926,20 +937,24 @@ pub(crate) struct LinkWindow {
 ///   * `P_min ≤ L < P_droop` → [`DroopLimiter::Chain`]: reachable, and somewhere inside the travel
 ///     the chain goes taut and becomes the droop stop.
 ///   * `L ≥ P_droop` → [`DroopLimiter::Spring`]: full spring extension is reachable; any excess
-///     loop length sags.
-///
-/// Perimeters come from the caller (`RigGeom::taut_perimeter`) so this stays pure `f32` math.
-pub(crate) fn link_window(
-    pitch: f32,
-    n: usize,
-    p_min: f32,
-    p_rest: f32,
-    p_droop: f32,
-) -> LinkWindow {
+///     loop length sags, up to [`LinkWindow::n_max`].
+fn window_of(rest: &WrapCircles, pitch: f32, n: usize, params: &SuspensionParams) -> LinkWindow {
     assert!(
         pitch.is_finite() && pitch > 0.0,
         "the marker gate certifies a finite positive link pitch"
     );
+    let wrap = |pose| build_route(&pose_circles(rest, pose, params), 0.0).total();
+    let (p_min, p_rest, p_droop) = (wrap(Pose::Compression), wrap(Pose::Rest), wrap(Pose::Droop));
+    // Up from a count the rest wrap pulls taut. Sag deepens with the root of slack, so a long
+    // enough belt always falls short.
+    let taken_up = |links: usize| {
+        let belt_len = links as f32 * pitch;
+        belt_len - build_route(rest, belt_len).total() <= LOOP_CLOSURE_SHARE * belt_len
+    };
+    let mut n_max = (p_rest / pitch) as usize;
+    while taken_up(n_max + 1) {
+        n_max += 1;
+    }
     let belt_len = n as f32 * pitch;
     let limiter = if belt_len < p_min {
         DroopLimiter::Impossible
@@ -951,6 +966,7 @@ pub(crate) fn link_window(
     LinkWindow {
         n_min: (p_min / pitch).ceil().max(1.0) as usize,
         n_droop: (p_droop / pitch).round().max(1.0) as usize,
+        n_max,
         n,
         limiter,
         slack_rest: belt_len - p_rest,
@@ -1122,7 +1138,7 @@ mod tests {
             (0.6, stroke(0.01, 1.2), stroke(0.2, 1.2)),
             (0.2, stroke(0.01, 3.0), stroke(0.01, 1.2)),
         ] {
-            let rig = synthetic(20, 97, LEVEL, end_y, PLANES).rebuild(69, 120);
+            let rig = synthetic(20, 85, LEVEL, end_y, PLANES).rebuild(69, 110);
             rig.validate(&clear)
                 .expect("the shorter stroke keeps the wheels apart");
             let message = (rig.validate(&nested))
@@ -1204,7 +1220,7 @@ mod tests {
     /// Live count tuning uses the same address bound as file admission, before replacing a rig.
     #[test]
     fn live_rig_counts_cannot_exceed_the_table_address() {
-        let mut rig = synthetic_rig(20, 97); // FIXTURE DATA: feasible construction.
+        let mut rig = synthetic_rig(20, 85); // FIXTURE DATA: feasible construction.
         rig.link_count = super::super::belt_draw::MAX_BELT_LINKS + 1;
         assert!(matches!(
             rig.validate(&SuspensionParams::default()),
@@ -1528,18 +1544,38 @@ mod tests {
     }
 
     /// The game and sandbox must refuse a loop outside the measured rig's domain before any
-    /// body uses it. FIXTURE DATA: synthetic geometry, with both a too-short loop and a spring
-    /// requesting less than the solver's minimum travel. Mutants accepting either reach play
-    /// with an invented rigid support pad.
+    /// body uses it. FIXTURE DATA: synthetic geometry, with a loop too short, one too long and a
+    /// spring requesting less than the solver's minimum travel. Mutants accepting the short loop or
+    /// the stiff spring reach play with an invented rigid support pad; one accepting the long loop
+    /// draws and rides a belt shorter than its links.
     #[test]
     fn authored_loops_and_suspension_must_support_the_contact_law() {
-        let valid = synthetic_rig(20, 100);
+        let valid = synthetic_rig(20, 85);
         assert!(valid.validate(&SuspensionParams::default()).is_ok());
         let short = synthetic_rig(20, 3);
         assert!(matches!(
             short.validate(&SuspensionParams::default()),
             Err(RigFault::ShortLoop { .. })
         ));
+        let most = valid.link_window(&SuspensionParams::default()).n_max;
+        for links in valid.link_count..=most {
+            let rig = valid.rebuild(20, links);
+            let built = build_route(rig.rest.get(Side::Right), rig.belt_len()).total();
+            assert!(
+                rig.belt_len() - built <= LOOP_CLOSURE_SHARE * rig.belt_len(),
+                "{links} links build a {built} m loop of a {} m belt",
+                rig.belt_len()
+            );
+            rig.validate(&SuspensionParams::default())
+                .expect("the return run takes up the slack of every count in the window");
+        }
+        let message = (valid.rebuild(20, most + 1))
+            .validate(&SuspensionParams::default())
+            .expect_err("one link more is slack the return run cannot take up")
+            .to_string();
+        for part in ["track.link_count", &format!("at most {most} links")] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
         let stiff = SuspensionParams {
             ride_frequency: 100.0,
             ..SuspensionParams::default()
@@ -1558,13 +1594,13 @@ mod tests {
     fn a_rebuilt_rig_is_the_one_its_counts_assemble() {
         let p = SuspensionParams::default();
         let assembled = |teeth, links| synthetic(teeth, links, UNEQUAL, 0.6, PLANES);
-        let (before, fresh) = (assembled(20, 97), assembled(36, 101));
+        let (before, fresh) = (assembled(20, 85), assembled(36, 93));
         assert!(
             fresh.hull_rest_y > before.hull_rest_y,
             "fixture: the larger sprocket is the lowest wheel"
         );
-        let rebuilt = before.rebuild(36, 101);
-        assert_eq!((rebuilt.teeth, rebuilt.link_count), (36, 101));
+        let rebuilt = before.rebuild(36, 93);
+        assert_eq!((rebuilt.teeth, rebuilt.link_count), (36, 93));
         assert_eq!(rebuilt.hull_rest_y, fresh.hull_rest_y);
         for side in Side::ALL {
             let window =
@@ -1618,7 +1654,7 @@ mod tests {
     #[test]
     fn usable_articulation_is_compared_directly_with_each_wrap_demand() {
         let params = SuspensionParams::default();
-        let mut rig = synthetic_rig(20, 110);
+        let mut rig = synthetic_rig(20, 85);
         let demand = rig.worst_wrap_demand(Side::Right).joint_angle;
         rig.inward_articulation = demand * 1.01; // DERIVED fixture: just above the required travel.
         rig.validate(&params)
@@ -1882,7 +1918,7 @@ mod tests {
             perimeter(Pose::Droop, &p),
         );
         let pitch = 0.13;
-        let w = |n: usize| link_window(pitch, n, p_min, p_rest, p_droop);
+        let w = |n: usize| window_of(&gear(), pitch, n, &p);
 
         // Too few links to wrap even the tightest hull: no reachable pose.
         let short = w((p_min / pitch).floor() as usize - 1);
