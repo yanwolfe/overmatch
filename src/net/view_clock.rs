@@ -72,13 +72,15 @@ fn disconnect(_ended: On<Remove<Connected>>, mut clock: ResMut<ViewClock>) {
 /// (`Timing::view_window_s`), for the player to read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Delivery {
-    /// How much a tick's travel time, departure to receipt, differs from the one before it, on
-    /// average. The server's own work is not in it, and one late tick barely moves it. The client
+    /// How much a tick's travel time differs from the one before it, on average: from the moment the
+    /// server writes the tick's stamp to the tick's last message. The simulation's work is not in it;
+    /// the rest of the send, a millisecond or two, is. One late tick barely moves it. The client
     /// learns of a receipt at its next frame, which alone reads as up to half a frame (DERIVED at a
     /// steady frame rate).
     pub jitter: Duration,
-    /// The share of the ticks sent in the window that never arrived whole, 0 to 1. The server sends
-    /// every tick in a frame of its own (`net::server_runner`), so a missing one was lost on the way.
+    /// The share of the ticks sent in the window that this client never took in whole, 0 to 1. The
+    /// server sends every tick in a frame of its own (`net::server_runner`), so a missing one was lost
+    /// on the way, or came with more than [`RECEIPT_CAP`] others after one long frame of the client's.
     pub lost: f64,
 }
 
@@ -283,6 +285,19 @@ impl ViewClock {
     #[cfg(test)]
     pub fn set_now(&mut self, now: TickInstant) {
         self.cursor = Some(number(now));
+    }
+    /// One that has taken in these ticks, each after its travel time in seconds, and none between.
+    #[cfg(test)]
+    pub(super) fn fed(arrivals: &[(u32, f64)]) -> Self {
+        let tick_s = crate::sim_tick::SIM_STEP.dt_f64();
+        let mut clock = Self::default();
+        for &(tick, travel_s) in arrivals {
+            let start_s = f64::from(tick) * tick_s;
+            let stamp = TickStamp::new(start_s, 0.0).unwrap();
+            let read_s = start_s + travel_s;
+            clock.sample(Tick(tick), stamp, read_s, read_s, tick_s);
+        }
+        clock
     }
     #[cfg(test)]
     pub fn set_synced(&mut self, synced: bool) {
