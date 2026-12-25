@@ -282,34 +282,43 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Stage>();
 }
 
-/// The inset camera, inactive, into a placeholder image until the corner's layout sizes one; the
-/// stage's two key lights; the shell, hidden.
-pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>, stage: &mut Stage) {
-    let placeholder = images.add(Image::new_target_texture(
-        16,
-        10,
-        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-        None,
-    ));
-    let camera = commands.spawn((
+/// A camera drawing `profile`'s channels as the corner shows them, through `lens`, into a
+/// placeholder image: the corner's or the warm-up's.
+pub(super) fn inset_camera(
+    images: &mut Assets<Image>,
+    profile: CameraProfile,
+    is_active: bool,
+    lens: Projection,
+) -> impl Bundle + use<> {
+    let placeholder = super::hud::corner_image(images, UVec2::new(16, 10));
+    (
         Camera3d::default(),
         Camera {
             order: -1,
-            is_active: false,
+            is_active,
             clear_color: ClearColorConfig::Custom(BACKGROUND),
             ..default()
         },
         RenderTarget::Image(placeholder.into()),
         Hdr,
         Bloom::NATURAL,
-        Projection::Perspective(PerspectiveProjection {
-            fov: CORNER_FOV_DEG.to_radians(),
-            ..default()
-        }),
-        Transform::from_xyz(6.0, 4.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
-        CameraProfile::PenCamInset,
-        StageCamera,
+        lens,
+        profile,
         crate::render_scale::NativeResolution,
+    )
+}
+
+/// The inset camera, inactive, into a placeholder image until the corner's layout sizes one; the
+/// stage's two key lights; the shell, hidden.
+pub fn spawn_inset(commands: &mut Commands, images: &mut Assets<Image>, stage: &mut Stage) {
+    let lens = Projection::Perspective(PerspectiveProjection {
+        fov: CORNER_FOV_DEG.to_radians(),
+        ..default()
+    });
+    let camera = commands.spawn((
+        inset_camera(images, CameraProfile::PenCamInset, false, lens),
+        Transform::from_xyz(6.0, 4.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+        StageCamera,
         CornerRig,
     ));
     stage.camera = Some(camera.id());
@@ -589,18 +598,10 @@ pub fn rebuild(
                     .slices
                     .entry((mesh.original.id(), layer))
                     .or_insert_with(|| {
-                        let mut base = standard.get(&mesh.original).expect(
+                        let original = standard.get(&mesh.original).expect(
                             "the game's damage-model stage retains each glTF material through its strong original handle after scene dependencies load"
-                        ).clone();
-                        base.cull_mode = None;
-                        base.double_sided = true;
-                        slices.add(SliceMaterial {
-                            base,
-                            extension: SliceCut {
-                                params,
-                                part_mask: None,
-                            },
-                        })
+                        );
+                        slices.add(slice_material(original, params))
                     })
                     .clone();
                 if let Some(mut slice) = slices.get_mut(&material) {
@@ -647,6 +648,21 @@ pub fn rebuild(
         &stage.round_material,
         (StageItem, VisualScope::PEN_CAM_STAGE),
     );
+}
+
+/// A tank's material `original` as the slice draws it, both faces, cut by `params`, its viewer's
+/// part mask still to come.
+pub(super) fn slice_material(original: &StandardMaterial, params: SliceParams) -> SliceMaterial {
+    let mut base = original.clone();
+    base.cull_mode = None;
+    base.double_sided = true;
+    SliceMaterial {
+        base,
+        extension: SliceCut {
+            params,
+            part_mask: None,
+        },
+    }
 }
 
 /// A copy of the mesh `mesh` for the mask camera of `layer` alone (the body's the hull mask, the
@@ -1818,7 +1834,7 @@ pub fn animate(
 /// The views the corner draws `plan`'s fields from, each a camera's pose and lens in the record
 /// frame: the along-shot eye at every one of [`ORBIT_SAMPLES`] spins of a full turn (the glass,
 /// victim and damaged frames, the kill cam's lesson among them), and in a record its verdict
-/// opens in the slice ([`Plan::verdict_kind`], whichever frame a view draws it in) the slice's
+/// opens in the slice ([`Plan::verdict`], whichever frame a view draws it in) the slice's
 /// orthographic eye. The fields' pictures take their pitch from these, at the detail of each
 /// view that shows them ([`super::picture::pitch_of`]); the x-ray and the gunner's sight see the
 /// fields at the pitch these give.
@@ -1828,7 +1844,7 @@ pub(super) fn field_sightings(plan: &Plan) -> Vec<(Transform, Projection)> {
     let mut sightings: Vec<_> = (0..ORBIT_SAMPLES)
         .map(|k| along_shot(plan, turn * k as f32, far))
         .collect();
-    if plan.verdict_kind() == CornerKind::Slice {
+    if plan.verdict.map(CornerKind::of) == Some(CornerKind::Slice) {
         let stage = Stage {
             plane: Some(slice_plane(plan)),
             ..default()
@@ -4117,15 +4133,20 @@ mod tests {
         );
     }
 
+    /// A stand-in for a round's mesh: with tangents, which no other mesh a stage test draws has.
+    fn round_mesh() -> Mesh {
+        Mesh::from(Cuboid::new(0.1, 0.1, 0.3))
+            .with_generated_tangents()
+            .expect("a cuboid has what tangents are made from")
+    }
+
     /// A stand-in for the round's model beside `app`'s stage, as a glTF instance has it: two
     /// meshes down a node chain under the shell, each in its own standard material, and the stage
-    /// built again. Fixture cuboids: the order reads that a mesh is the round's, never its shape.
-    /// Returns each mesh with its material.
+    /// built again. Fixture meshes ([`round_mesh`]): the order reads that a mesh is the round's,
+    /// never its shape. Returns each mesh with its material.
     fn with_round(app: &mut App) -> Vec<(Entity, Handle<StandardMaterial>)> {
         let world = app.world_mut();
-        let cuboid = world
-            .resource_mut::<Assets<Mesh>>()
-            .add(Cuboid::new(0.1, 0.1, 0.3));
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(round_mesh());
         let shell = world
             .spawn((Transform::IDENTITY, Visibility::Inherited, StageShell))
             .id();
@@ -4137,7 +4158,7 @@ mod tests {
                 .add(StandardMaterial::default());
             parent = world
                 .spawn((
-                    Mesh3d(cuboid.clone()),
+                    Mesh3d(mesh.clone()),
                     MeshMaterial3d(material.clone()),
                     Transform::from_xyz(0.0, 0.0, z),
                     ChildOf(parent),
@@ -4263,6 +4284,74 @@ mod tests {
                 .get::<Children>(shell)
                 .is_some_and(|children| !children.is_empty()),
             "the model is instanced under the round"
+        );
+    }
+
+    /// Everything the real [`rebuild`] draws, over every record in each frame the corner shows it in
+    /// and in the kill cam's lesson, the round's model with it, is among what the warm-up's `draw`
+    /// makes of the same meshes: the same view and kind of lens, vertex layout, material, blend and
+    /// key. The player relies on it ([`super::super::warm`]). Fixture: one part's shape stands in
+    /// for every mesh of the tank, [`round_mesh`] for the round's, and default materials for the
+    /// glbs' own. Which meshes `draw` is given of the real glbs is not held here.
+    #[test]
+    fn everything_the_stage_draws_is_in_the_warm_up() {
+        use std::collections::HashSet;
+
+        use super::super::Surface;
+        use super::super::warm::{self, View};
+
+        let library = with_prior_damage();
+        let asset = TankAsset::load(&library.vehicle).unwrap();
+        let shapes = asset.shapes(&library.records[0].report.servo_deg);
+        let (_, part) = shapes.iter().next().expect("a tank has parts");
+        let warm = warm::tests::warmed(&part.mesh(), &round_mesh());
+        let mut materials = HashSet::new();
+        let shown = [
+            (Surface::Corner, CornerKind::Glass),
+            (Surface::Corner, CornerKind::Slice),
+            (Surface::Corner, CornerKind::Ricochet),
+            (Surface::Corner, CornerKind::Damaged),
+            (Surface::World, CornerKind::Glass),
+        ];
+        for (index, record) in library.records.iter().enumerate() {
+            for (surface, kind) in shown {
+                // The verdict's own frames stand only over a record of that verdict.
+                if matches!(kind, CornerKind::Slice | CornerKind::Ricochet)
+                    && record.plan.verdict.map(CornerKind::of) != Some(kind)
+                {
+                    continue;
+                }
+                let (mut app, _) = staged_on(&library, &asset, index, kind, Vec3::ZERO, surface);
+                with_round(&mut app);
+                let world = app.world_mut();
+                let (view, lens) = match surface {
+                    Surface::World => (View::Player, Projection::default()),
+                    Surface::Corner => {
+                        let stage = world.resource::<Stage>();
+                        let (_, lens) = framing(&record.plan, kind, 0.0, &Knobs::default(), stage);
+                        let orthographic = matches!(lens, Projection::Orthographic(_));
+                        let view = if orthographic {
+                            View::Slice
+                        } else {
+                            View::Corner
+                        };
+                        (view, lens)
+                    }
+                };
+                let drawn = warm::tests::drawn::<()>(world, view, &lens);
+                let cold: Vec<_> = drawn.difference(&warm).collect();
+                assert!(
+                    cold.is_empty(),
+                    "{} {kind:?} on {surface:?}: cold: {cold:?}",
+                    record.stem
+                );
+                materials.extend(drawn.iter().map(|(_, _, pipeline)| pipeline.material));
+            }
+        }
+        assert_eq!(
+            materials.len(),
+            5,
+            "the glow, the outline, the slice, the look and the glb's own: {materials:?}"
         );
     }
 

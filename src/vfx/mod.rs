@@ -4,6 +4,10 @@
 //! randomness is view-local. Windowed client compositions mount this module, not the server.
 
 use bevy::prelude::*;
+use bevy::render::view::Msaa;
+
+use crate::damage_cam::pen_cam::warm;
+use crate::view::PlayerView;
 
 pub(crate) mod billboard;
 mod ember;
@@ -123,6 +127,11 @@ pub fn plugin(app: &mut App) {
     app.add_systems(
         Update,
         (
+            // Due once its glbs have loaded, and again at every multisampling the player picks:
+            // each pipeline of the player's camera is compiled for one.
+            prewarm::spawn_damage_camera_rig.run_if(
+                warm::loaded.and_then(any_match_filter::<(With<PlayerView>, Changed<Msaa>)>),
+            ),
             prewarm::tag_prewarm_meshes,
             prewarm::expire_prewarm.run_if(
                 any_with_component::<prewarm::PrewarmRig>
@@ -131,7 +140,7 @@ pub fn plugin(app: &mut App) {
         ),
     );
     app.init_resource::<crate::assets::PresentationLoads>();
-    app.add_systems(PreStartup, verify_vfx_paths);
+    app.add_systems(PreStartup, (verify_vfx_paths, warm::request));
     app.add_systems(Update, verify_vfx_assets);
 }
 

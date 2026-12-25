@@ -2048,6 +2048,85 @@ mod tests {
         assert!(xray_census(&mut app).1 > 2, "the struck component's tint");
     }
 
+    /// Everything the x-ray draws, the dressed tank and its track belt, a reduced component's tint
+    /// and a record's elements, is among what the startup warm-up's `draw` makes of the same meshes:
+    /// the same view and kind of lens, vertex layout, material, blend and key. The player relies on
+    /// it ([`super::super::warm`]). Fixture: a cuboid stands in for every mesh of the tank's glb, its
+    /// shoe among them, and the belt is the one the game draws of it. The round's model is not
+    /// loaded, and which meshes `draw` is given of the real glbs is not held here.
+    #[test]
+    fn everything_the_xray_draws_is_in_the_warm_up() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::render::storage::ShaderBuffer;
+
+        use super::super::warm::{self, View};
+        use crate::track::belt_draw::{BeltAssets, BeltMaterial, BeltMeshes, BeltTable};
+        use crate::track::link_view::{BeltFrames, LinkFrame, LinkTemplate};
+        use crate::track::side::{PerSide, Side};
+
+        /// Fixture: a belt's links, more than the one the warm-up's has.
+        const LINKS: usize = 3;
+
+        let (mut app, _, [hull_mesh, _], _) = world_xray_app();
+        app.init_asset::<BeltMaterial>()
+            .init_asset::<ShaderBuffer>()
+            .init_resource::<BeltMeshes>()
+            .init_resource::<BeltTable>()
+            .init_resource::<crate::terrain_shadow::TerrainShadow>();
+        let part = Mesh::from(Cuboid::default());
+        let world = app.world_mut();
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        meshes
+            .insert(&Handle::<Mesh>::default(), part.clone())
+            .unwrap();
+        let shoe = meshes.add(part.clone());
+        let worn = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        let template = LinkTemplate::fixture(vec![PerSide::new(shoe.clone(), shoe)], worn);
+        let hull = world.get::<ChildOf>(hull_mesh).unwrap().parent();
+        let belt = app
+            .world_mut()
+            .run_system_once(move |mut belts: BeltAssets, mut commands: Commands| {
+                let frames = BeltFrames::new(LinkFrame::default(), 0.0, LINKS);
+                let belt = belts
+                    .draw(&template, Side::Right, &frames)
+                    .expect("a loaded shoe draws");
+                let pose = (Transform::IDENTITY, Visibility::default(), ChildOf(hull));
+                commands.spawn((belt, pose)).id()
+            })
+            .unwrap();
+        let world = app.world_mut();
+        let named = report("s9_breech_and_loader").components[0].name.clone();
+        let mut pools = world.query::<(&Name, &mut crate::ballistics::ComponentHealth)>();
+        let (_, mut pool) = pools
+            .iter_mut(world)
+            .find(|(name, _)| name.as_str() == named)
+            .expect("the turret mesh's component");
+        pool.take(crate::ballistics::POOL_UNITS_PER_HP);
+        let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
+        receive(&mut app, crossing, &vocabulary);
+        press_x(&mut app);
+        run(&mut app, 0.2);
+
+        let world = app.world_mut();
+        assert!(world.entity(belt).contains::<xray::Dressed>(), "the belt");
+        type XRays = Or<(With<xray::Dressed>, With<xray::XRayItem>)>;
+        let drawn = warm::tests::drawn::<XRays>(world, View::Player, &Projection::default());
+        let warm = warm::tests::warmed(&part, &part);
+        let cold: Vec<_> = drawn.difference(&warm).collect();
+        assert!(cold.is_empty(), "cold: {cold:?}");
+        let materials: std::collections::HashSet<_> = drawn
+            .iter()
+            .map(|(_, _, pipeline)| pipeline.material)
+            .collect();
+        assert_eq!(
+            materials.len(),
+            4,
+            "the look, a belt's, the outline and the glow: {materials:?}"
+        );
+    }
+
     /// A record plays once, from the moment it first shows: a record that lands while the x-ray is
     /// off waits for X; X off and on, and the optic and back, continue its clock; a newer record
     /// plays from its own first showing.

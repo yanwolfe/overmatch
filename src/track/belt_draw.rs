@@ -473,13 +473,7 @@ fn verdict(count: usize, template: &LinkTemplate, meshes: &Assets<Mesh>) -> Opti
                     let side_reach = reach.get_mut(side);
                     *side_reach = side_reach.max(shoe_reach);
                 }
-                Err(why) => {
-                    panic!(
-                        "{}: track shoe rung {rung} {side:?} cannot be repeated {count} times ({why}); \
-                         export a CPU-readable triangle list with finite float attributes and an addressable link count",
-                        crate::tank::TANK_GLB_PATH,
-                    );
-                }
+                Err(why) => refuse(format_args!("rung {rung} {side:?}"), count, &why),
             }
         }
     }
@@ -487,6 +481,15 @@ fn verdict(count: usize, template: &LinkTemplate, meshes: &Assets<Mesh>) -> Opti
         reach,
         rungs: vec![PerSide::new(None, None); template.levels()],
     })
+}
+
+/// Refuse the view glb for its track shoe `which`, which no belt can repeat `count` times.
+fn refuse(which: std::fmt::Arguments<'_>, count: usize, why: &str) -> ! {
+    panic!(
+        "{}: track shoe {which} cannot be repeated {count} times ({why}); \
+         export a CPU-readable triangle list with finite float attributes and an addressable link count",
+        crate::tank::TANK_GLB_PATH,
+    )
 }
 
 /// Certify the complete decoded template before it is published to any draw consumer.
@@ -648,6 +651,23 @@ fn repeated_shoe(shoe: &Mesh, count: usize) -> Result<Mesh, String> {
             .collect(),
     ));
     Ok(mesh)
+}
+
+/// `shoe` as a belt of one link draws it, and a table page whose zero records place it: what a
+/// material that places a belt's shoes is warmed on before any belt exists. The records turn
+/// every vertex into the belt's origin, so it covers no pixel.
+pub(crate) fn specimen(
+    shoe: &Mesh,
+    buffers: &mut Assets<ShaderBuffer>,
+) -> (Mesh, Handle<ShaderBuffer>) {
+    let vertices = shoe.count_vertices();
+    let belt = repeated_shoe(shoe, 1)
+        .unwrap_or_else(|why| refuse(format_args!("of {vertices} vertices"), 1, &why));
+    let table = buffers.add(ShaderBuffer::new(
+        vec![0u8; (HEADER_RECORDS as usize + 1) * RECORD_BYTES],
+        RenderAssetUsages::RENDER_WORLD,
+    ));
+    (belt, table)
 }
 
 /// The assets a belt's draw is built from.

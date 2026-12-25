@@ -400,7 +400,7 @@ impl Material for LookMaterial {
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct BeltLook {
     #[storage(100, read_only)]
-    table: Handle<bevy::render::storage::ShaderBuffer>,
+    pub(super) table: Handle<bevy::render::storage::ShaderBuffer>,
 }
 
 impl BeltLook {
@@ -518,13 +518,40 @@ pub fn body_behind(kind: CornerKind) -> bool {
     )
 }
 
-fn mask_image(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
+/// An image of `size` (physical px) for a mask camera to render into.
+pub(super) fn mask_image(images: &mut Assets<Image>, size: UVec2) -> Handle<Image> {
     images.add(Image::new_target_texture(
         size.x,
         size.y,
         TextureFormat::Rgba16Float,
         None,
     ))
+}
+
+/// A camera drawing `profile`'s mask into `target` through `lens`, a viewer's or the warm-up's.
+pub(super) fn mask_camera(
+    target: ImageRenderTarget,
+    profile: CameraProfile,
+    order: isize,
+    lens: Projection,
+) -> impl Bundle + use<> {
+    (
+        Camera3d::default(),
+        Camera {
+            order,
+            clear_color: ClearColorConfig::Custom(Color::NONE),
+            ..default()
+        },
+        RenderTarget::Image(target),
+        Hdr,
+        Tonemapping::None,
+        DebandDither::Disabled,
+        Msaa::Off,
+        lens,
+        Transform::IDENTITY,
+        profile,
+        crate::render_scale::NativeResolution,
+    )
 }
 
 /// Give a mask set to each camera whose frame draws the body behind this frame ([`body_behind`],
@@ -610,38 +637,20 @@ pub fn own(
             hull: mask_image(&mut images, size),
             part: mask_image(&mut images, size),
         };
-        let mut set_cameras = [Entity::PLACEHOLDER; 2];
-        for (index, (image, profile)) in [
-            (set.hull.clone(), CameraProfile::PenCamHullMask),
-            (set.part.clone(), CameraProfile::PenCamPartMask),
+        let set_cameras = [
+            (&set.hull, CameraProfile::PenCamHullMask, order - 2),
+            (&set.part, CameraProfile::PenCamPartMask, order - 1),
         ]
-        .into_iter()
-        .enumerate()
-        {
-            set_cameras[index] = commands
-                .spawn((
-                    Camera3d::default(),
-                    Camera {
-                        order: order - 2 + index as isize,
-                        clear_color: ClearColorConfig::Custom(Color::NONE),
-                        ..default()
-                    },
-                    RenderTarget::Image(ImageRenderTarget {
-                        handle: image,
-                        scale_factor: scale,
-                    }),
-                    Hdr,
-                    Tonemapping::None,
-                    DebandDither::Disabled,
-                    Msaa::Off,
-                    Projection::Perspective(default()),
-                    Transform::IDENTITY,
-                    profile,
-                    MaskCamera { viewer },
-                    crate::render_scale::NativeResolution,
-                ))
-                .id();
-        }
+        .map(|(image, profile, order)| {
+            let target = ImageRenderTarget {
+                handle: image.clone(),
+                scale_factor: scale,
+            };
+            // `follow_lens` gives it its viewer's lens before it draws.
+            let lens = Projection::Perspective(default());
+            let camera = mask_camera(target, profile, order, lens);
+            commands.spawn((camera, MaskCamera { viewer })).id()
+        });
         masks.sets.push((
             MaskOwner {
                 viewer,
@@ -1380,6 +1389,16 @@ fn component_base(masks: &MaskSet, painting: Option<(Footprint, &Potency)>) -> L
         material.paint(rule, potency);
     }
     material
+}
+
+/// One of each look a tank's mesh wears, for the warm-up ([`super::warm`]): the body's base, a
+/// component's, and a component's state fill.
+pub(super) fn surfaces(masks: &MaskSet) -> [LookMaterial; 3] {
+    [
+        base(masks),
+        component_base(masks, None),
+        state(Condition::Dead, masks),
+    ]
 }
 
 /// The masks' material: view normal and eye depth, drawn into either mask.
