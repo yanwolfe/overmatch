@@ -32,11 +32,11 @@
 use super::*;
 use crate::track::sim::{DriveKind, PendingDrive};
 use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
+use avian3d::dynamics::solver::solver_body::SolverBodyIndex;
 
 use crate::track::contact::forces::phase_decompose;
 use crate::track::oracle::DepthOracle;
-use crate::track::sim::TrackGear;
-use crate::track::transmission::{self, TransmissionInput, TransmissionParams};
+use crate::track::transmission::{self, TransmissionInput};
 use crate::track::wheels::{
     WheelParams, wheel_lift_rise_omega, wheel_lift_step, wheel_lift_target,
 };
@@ -45,25 +45,6 @@ use crate::track::wrap;
 /// The sandbox's terrain resource: the track core's [`BlockField`](crate::track::oracle::BlockField), probed at
 /// [`PROBE_REACH`](crate::track::contact::forces::PROBE_REACH) by every call site.
 pub(super) use crate::track::terrain::TrackField as TerrainField;
-
-/// The belt as the physics sees it: the MATERIAL loop's length and its link count. Both come
-/// straight off [`RigGeom`] — `pitch × link_count` and `link_count` — because the loop is a real
-/// chain of rigid links, not a length budget: there is no slack term to add and no rounding to do.
-/// Slack is simply what the authored link count leaves over, reported by `RigGeom::link_window`.
-#[derive(Resource, Default)]
-pub(super) struct PinBelt {
-    pub(super) length: f32,
-    pub(super) count: usize,
-}
-
-impl PinBelt {
-    pub(super) fn for_rig(geom: &RigGeom) -> Self {
-        Self {
-            length: geom.belt_len(),
-            count: geom.link_count,
-        }
-    }
-}
 
 /// The rig's drivetrain step, open from its opening to its commit inside one physics step, and the
 /// warm start it carries to the next.
@@ -82,42 +63,33 @@ pub(super) fn drivetrain_plugin(app: &mut App) {
                 .in_set(PhysicsStepSystems::Solver)
                 .after(crate::track::contact::BeltStep)
                 .before(SolverSystems::PreSubstep)
-                .run_if(sim_running)
-                .run_if(resource_exists::<RigGeom>),
+                .run_if(sim_running),
         )
         .add_systems(
             SubstepSchedule,
             prepare_surface_speeds
                 .after(avian3d::dynamics::integrator::IntegrationSystems::Velocity)
                 .before(SubstepSolverSystems::WarmStart)
-                .run_if(sim_running)
-                .run_if(resource_exists::<RigGeom>),
+                .run_if(sim_running),
         )
         .add_systems(
             SubstepSchedule,
             collect_surface_speeds
                 .after(SubstepSolverSystems::Relax)
                 .before(avian3d::dynamics::solver::xpbd::XpbdSolverSystems::SolveConstraints)
-                .run_if(sim_running)
-                .run_if(resource_exists::<RigGeom>),
+                .run_if(sim_running),
         )
         .add_systems(
             PhysicsSchedule,
             commit_drivetrain
                 .in_set(SolverSystems::PostSubstep)
-                .run_if(sim_running)
-                .run_if(resource_exists::<RigGeom>),
+                .run_if(sim_running),
         );
 }
 
 /// The rig's drivetrain opens each physics step on the load its pass settled, as a game tank's
 /// does (`track::sim::open_drivetrains`): the command is slewed, the Driver feels the step, and the
 /// orders are prepared from the belt state the pass read.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one drivetrain opening: the step, the hull, the command, the rig's construction and \
-              its drivetrain state"
-)]
 fn open_drivetrain(
     (time, step): (Res<Time>, Res<crate::track::contact::Step>),
     hull: Query<
@@ -129,19 +101,19 @@ fn open_drivetrain(
             &avian3d::prelude::ComputedMass,
             &crate::track::sim::TrackDrive,
             &crate::track::contact::Traction,
+            &Kind,
         ),
         With<Hull>,
     >,
     raw: Res<RawDriveInput>,
     mut shaped: ResMut<ShapedDrive>,
-    (rig, geom, transmission): (Res<RigSpec>, Res<RigGeom>, Res<RigTransmission>),
     mut trans_state: ResMut<TransState>,
     mut pending: ResMut<PendingDrivetrain>,
     mut pose: ResMut<PassPose>,
 ) {
-    let (position, rotation, velocity, turning, mass, drive, traction) = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (position, rotation, velocity, turning, mass, drive, traction, kind) =
+        hull.single().expect(ONE_HULL);
+    let (geom, drivetrain) = (kind.running_gear().geometry(), kind.drivetrain());
     let dt = time.delta_secs();
     let load = traction.of(*step);
     let affine = bevy::math::Affine3A::from_rotation_translation(rotation.0, position.0);
@@ -163,8 +135,8 @@ fn open_drivetrain(
     let speeds = drive.sides.map(|side| side.speed);
     // Orders stay constant while the physics substeps advance the mechanical state.
     let mut tick = transmission::DriveTick::new(
-        &transmission::DriveConstruction::new(rig.grip, rig.belt_inertia),
-        &transmission.0,
+        &drivetrain.construction(),
+        drivetrain.trans(),
         transmission::DriveState {
             transmission: trans_state.0,
             speeds,
@@ -195,50 +167,48 @@ fn open_drivetrain(
 
 fn prepare_surface_speeds(
     mut bodies: ResMut<avian3d::dynamics::solver::solver_body::SolverBodies>,
-    rig: Res<RigSpec>,
-    transmission: Res<RigTransmission>,
     mut pending: ResMut<PendingDrivetrain>,
-    hull: Query<&avian3d::dynamics::solver::solver_body::SolverBodyIndex, With<Hull>>,
+    hull: Query<(&SolverBodyIndex, &Kind), With<Hull>>,
     time: Res<Time<avian3d::prelude::Substeps>>,
 ) {
-    let index = hull
-        .single()
-        .expect("the built sandbox has exactly one hull, built never to sleep");
-    let fp = transmission::DriveConstruction::new(rig.grip, rig.belt_inertia);
+    let (index, kind) = hull.single().expect(ONE_HULL);
+    let drivetrain = kind.drivetrain();
     pending
         .0
         .as_mut()
         .expect("the rig's drivetrain opened in this physics step")
         .tick
-        .prepare_contact(&fp, &transmission.0, time.delta_secs(), false)
+        .prepare_contact(
+            &drivetrain.construction(),
+            drivetrain.trans(),
+            time.delta_secs(),
+            false,
+        )
         .install(
             bodies
                 .get_mut(*index)
-                .expect("an active sandbox hull has solver state"),
+                .expect("the hull never sleeps, so it has solver state"),
         );
 }
 
 fn collect_surface_speeds(
     bodies: Res<avian3d::dynamics::solver::solver_body::SolverBodies>,
-    hull: Query<&avian3d::dynamics::solver::solver_body::SolverBodyIndex, With<Hull>>,
+    hull: Query<(&SolverBodyIndex, &Kind), With<Hull>>,
     mut pending: ResMut<PendingDrivetrain>,
-    transmission: Res<RigTransmission>,
     time: Res<Time<avian3d::prelude::Substeps>>,
 ) {
-    let index = hull
-        .single()
-        .expect("the built sandbox has exactly one hull, built never to sleep");
+    let (index, kind) = hull.single().expect(ONE_HULL);
     pending
         .0
         .as_mut()
         .expect("surface preparation creates this interval's mechanical state")
         .tick
         .finish_contact(
-            &transmission.0,
+            kind.drivetrain().trans(),
             crate::track::surface_motion::surface(
                 bodies
                     .get(*index)
-                    .expect("an active sandbox hull has solver state"),
+                    .expect("the hull never sleeps, so it has solver state"),
             ),
             time.delta_secs(),
         );
@@ -269,9 +239,7 @@ fn commit_drivetrain(
     pending.1 = tick.warm;
     state.0 = tick.state.transmission;
     state.1.drove(&report);
-    let (mut motion, mut hold) = hull
-        .single_mut()
-        .expect("the built sandbox has exactly one hull");
+    let (mut motion, mut hold) = hull.single_mut().expect(ONE_HULL);
     hold.write(*step, crate::track::sim::held(raw.0, &motion, &report));
     telemetry.0 = Some(report);
     for side in Side::ALL {
@@ -284,21 +252,14 @@ fn commit_drivetrain(
     }
 }
 
-/// The rig's declared transmission, built in [`build_rig`](super::build_rig) through the
-/// same validated seam (`TrackSpec::transmission_params`) as the game.
-#[derive(Resource)]
-pub(super) struct RigTransmission(pub(super) TransmissionParams);
-
 /// The road wheels, placed directly from the terrain FIELD — wheels first, then the belt
 /// wraps them (`ground → wheels → belt`, acyclic; a belt-first order is circular). Probe + easing
 /// live in [`track::wheels`](crate::track::wheels): implicit critically-damped rise, ballistic
 /// fall, deepest of the physics' lateral columns along the lower arc.
 pub(super) fn articulate_wheels_field(
-    hull: Query<&GlobalTransform, With<Hull>>,
+    hull: Query<(&GlobalTransform, &Kind), With<Hull>>,
     field: Res<TerrainField>,
     time: Res<Time>,
-    geom: Res<RigGeom>,
-    suspension: Res<RigSuspension>,
     mut wheels: Query<(
         &RigWheel,
         &super::RoadTread,
@@ -306,14 +267,13 @@ pub(super) fn articulate_wheels_field(
         &mut Transform,
     )>,
 ) {
-    let affine = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush")
-        .affine();
+    let (hull, kind) = hull.single().expect(ONE_HULL);
+    let affine = hull.affine();
+    let gear = kind.running_gear();
     let oracle = field
         .field
         .as_ref()
-        .expect("the sandbox publishes its field before its rig");
+        .expect("the sandbox publishes its field at Startup");
     let down = affine
         .transform_vector3(Vec3::NEG_Y)
         .try_normalize()
@@ -322,10 +282,10 @@ pub(super) fn articulate_wheels_field(
         );
     for (wheel, tread, mut susp, mut transform) in &mut wheels {
         let params = WheelParams {
-            reach: tread.0.radius + geom.thickness,
+            reach: tread.0.radius + gear.geometry().thickness,
             ease_omega: wheel_lift_rise_omega(),
-            max_lift: suspension.0.bump_stop,
-            max_droop: geom.side_droop_travel(wheel.side, &suspension.0).effective,
+            max_lift: kind.sheet().track.suspension.bump_stop,
+            max_droop: gear.max_droop(wheel.side),
             lateral_spans: &tread.0.spans,
             probe_reach: crate::track::contact::forces::PROBE_REACH,
         };
@@ -401,26 +361,23 @@ pub(super) struct ViewPerf {
 /// — that is the sandbox's `-` diagnostic layer, not a view option.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the sandbox's track view: hull, wheels, field, belt state, wrap memory, perf and the rig"
+    reason = "the sandbox's track view: hull, wheels, field, belt state, wrap memory and perf"
 )]
 pub(super) fn conform_belts_field(
-    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive), With<Hull>>,
+    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive, &Kind), With<Hull>>,
     wheels: Query<(&RigWheel, &Suspension)>,
     field: Res<TerrainField>,
-    pin_belt: Res<PinBelt>,
     time: Res<Time>,
     mut memory: ResMut<WrapMemory>,
     mut belts: ResMut<ConformedBelts>,
     mut reference: ResMut<TautReference>,
     mut view_perf: ResMut<ViewPerf>,
-    geom: Res<RigGeom>,
     // Perf probe: (busy seconds, frames) — the standing per-tank view budget measurement.
     mut perf: Local<(f64, u64)>,
 ) {
     let t_perf = std::time::Instant::now();
-    let (transform, drive) = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (transform, drive, kind) = hull.single().expect(ONE_HULL);
+    let geom = kind.running_gear().geometry();
     let affine = transform.affine();
     // Each side's gear, its road wheels lifted by the cosmetic suspension travel.
     let circles = Side::ALL.map(|side| {
@@ -435,8 +392,8 @@ pub(super) fn conform_belts_field(
     let input = wrap::WrapInput {
         dt: time.delta_secs(),
         affine,
-        belt_len: pin_belt.length,
-        count: pin_belt.count,
+        belt_len: geom.belt_len(),
+        count: geom.link_count,
         pitch: geom.pitch,
         face_offset: geom.model.pin_to_outer,
         probe_reach: crate::track::contact::forces::PROBE_REACH,
@@ -452,7 +409,7 @@ pub(super) fn conform_belts_field(
     let oracle = field
         .field
         .as_ref()
-        .expect("the sandbox publishes its field before its rig");
+        .expect("the sandbox publishes its field at Startup");
     let out = wrap::step(&input, oracle, &mut memory.states);
 
     for side in Side::ALL {
@@ -495,27 +452,24 @@ pub(super) fn conform_belts_field(
 pub(super) fn draw_sample_points(
     mut gizmos: Gizmos,
     viz: Res<VizLayers>,
-    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive), With<Hull>>,
+    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive, &Kind), With<Hull>>,
     field: Res<TerrainField>,
-    geom: Res<RigGeom>,
-    gear: Res<TrackGear>,
 ) {
     if !viz.casts {
         return;
     }
-    let (transform, drive) = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (transform, drive, kind) = hull.single().expect(ONE_HULL);
+    let gear = kind.running_gear();
     let affine = transform.affine();
     let oracle = field
         .field
         .as_ref()
-        .expect("the sandbox publishes its field before its rig");
+        .expect("the sandbox publishes its field at Startup");
     // Hull lateral axis: column offsets are hull-x measurements (per-side signed shoe faces).
     let lat_axis = affine.transform_vector3(Vec3::X);
-    let reach = gear.running.params().probe_reach;
+    let reach = gear.params().probe_reach;
     for side in Side::ALL {
-        let input = gear.running.side_input(side);
+        let input = gear.side_input(side);
         let pitch = polyline_len(input.loop_pts) / input.count as f32;
         // Resample offset from the canonical decomposition (wrap count unused here).
         let (_, offset) = phase_decompose(drive.sides[side.index()].phase, pitch);
@@ -540,9 +494,9 @@ pub(super) fn draw_sample_points(
             // gated to ground-facing segments like the law (the return run has no band).
             let grounded = out2.y < 0.0;
             let travel = |z: f32| -> f32 { if grounded { input.travel.at(z) } else { 0.0 } };
-            let face_a = out * (geom.model.pin_to_outer + travel(a.x));
-            let face_m = out * (geom.model.pin_to_outer + travel((a.x + b.x) / 2.0));
-            let face_b = out * (geom.model.pin_to_outer + travel(b.x));
+            let face_a = out * (gear.face_offset() + travel(a.x));
+            let face_m = out * (gear.face_offset() + travel((a.x + b.x) / 2.0));
+            let face_b = out * (gear.face_offset() + travel(b.x));
             for &(offset, _) in input.columns.samples() {
                 let shift = lat_axis * offset;
                 let (ca, cb) = (wa + shift, wb + shift);

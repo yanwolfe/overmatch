@@ -17,33 +17,27 @@
 //! ROTATION (a circle's plane is hull-local, not world-XY), which is why they take the isometry
 //! rather than a bare translation.
 //!
-//! Everything drawn is DERIVED live from [`RigGeom`] + [`RigSuspension`] through
-//! [`super::derive`]'s universal laws — nudge the ride frequency and the green droop envelope moves
-//! this frame. That live re-derivation is what made the editor an *editor*; it survives the port.
+//! Everything drawn is DERIVED live from the hull's kind through [`super::derive`]'s universal laws,
+//! with the suspension the operator has in hand ([`Retune::shown`]): drag the ride frequency and the
+//! green droop envelope moves this frame, before the rig itself is retuned.
 //!
 //! What this module is NOT: it never writes a transform, spawns a body, or touches physics — it
-//! reads the rig contract and draws. It owns no control input either. Which layers draw (the
-//! [`SuspensionViz`] switches) and the suspension knobs ([`RigSuspension`]) are set by the egui
-//! [`super::panel`], so this module is pure gizmo output over resources the panel writes.
+//! reads the rig and draws. It owns no control input either: the [`SuspensionViz`] switches and the
+//! tuning are set by the egui [`super::panel`].
 
 use bevy::prelude::*;
 
 use super::data::scene;
 use super::rig_geom::{Pose, RigGeom};
-// `mod.rs`'s own sandbox state (a child module may read its parent's private items).
-use super::{Hull, RigSuspension};
+use super::{Hull, ONE_HULL, Retune};
+use crate::kind::Kind;
 use crate::track::loop_geom::outward_normal;
 use crate::track::route::{build_route, polyline_len, resample_loop};
 use crate::track::side::Side;
 
 pub(crate) fn plugin(app: &mut App) {
-    app
-        // `RigSuspension` is `mod.rs`'s (it feeds the rig build and the link-count clamp band too);
-        // the panel writes it, this overlay only reads it. `SuspensionViz` is the panel's Layers
-        // state; init it here so the draw system has it whether or not the panel is compiled in.
-        .init_resource::<SuspensionViz>()
-        // The rig is built at spawn (asset-gated), so the draw waits for it.
-        .add_systems(Update, draw_suspension.run_if(resource_exists::<RigGeom>));
+    app.init_resource::<SuspensionViz>()
+        .add_systems(Update, draw_suspension);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -168,17 +162,15 @@ fn side_plane_rotation(hull: &GlobalTransform) -> Quat {
 /// the belt model already running in this sandbox.
 fn draw_suspension(
     mut gizmos: Gizmos,
-    geom: Res<RigGeom>,
-    knobs: Res<RigSuspension>,
+    retune: Res<Retune>,
     viz: Res<SuspensionViz>,
     // The SAME accumulator the shoes and the running gear are placed from — the tooth ring is only
     // a check on the meshing if all three read one number (see [`draw_sprocket`]).
-    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive), With<Hull>>,
+    hull: Query<(&GlobalTransform, &crate::track::sim::TrackDrive, &Kind), With<Hull>>,
 ) {
-    let (hull, drive) = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
-    let p = &knobs.0;
+    let (hull, drive, kind) = hull.single().expect(ONE_HULL);
+    let geom = kind.running_gear().geometry();
+    let p = &retune.shown(kind).suspension;
     let belt_len = geom.belt_len();
 
     for side in Side::ALL {
@@ -203,7 +195,7 @@ fn draw_suspension(
             draw_loop(&mut gizmos, hull, side, &droop.pts, plane_x, GREEN);
         }
         if viz.grip != GripDetail::Off {
-            draw_grip_columns(&mut gizmos, hull, side, &droop.pts, &geom, viz.grip);
+            draw_grip_columns(&mut gizmos, hull, side, &droop.pts, geom, viz.grip);
         }
         // --- Max-compression / bump-stop route (red) ---
         if viz.compression_route {
@@ -217,7 +209,7 @@ fn draw_suspension(
                 &mut gizmos,
                 hull,
                 side,
-                &geom,
+                geom,
                 drive.sides[side.index()].phase,
                 plane_x,
             );

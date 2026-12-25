@@ -245,8 +245,8 @@ pub mod track;
 /// shader. View only (ADR-0014), client-local, mounted by the track view. See the module doc.
 mod track_prints;
 /// Track/suspension dev tool (`bin/track_sandbox`), public for the binary and outside `GamePlugin`.
-/// Loads the selected tank's real blueprint/marker-derived running gear, then overlays live-tuned
-/// cast/route/contact gizmos on a driving hull. Also owns suspension inspection.
+/// Drives the tank kind its scene file names, live-tuned, under cast/route/contact gizmos. Also owns
+/// suspension inspection.
 #[cfg(feature = "dev_ui")]
 pub mod track_sandbox;
 /// Load both bundled Barlow Condensed weights once into `ui_font::UiFonts` for client `Text` spawners,

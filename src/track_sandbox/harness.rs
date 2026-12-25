@@ -22,8 +22,7 @@ use std::io::{BufWriter, Write as _};
 
 use super::*;
 
-/// The parsed scenario (present only when `SANDBOX_HARNESS` is set — every harness system gates
-/// on this resource existing).
+/// The parsed scenario, present only when `SANDBOX_HARNESS` is set.
 #[derive(Resource, Debug, PartialEq)]
 pub(super) struct Harness {
     /// Spawn preset: `None` = the flat lane at `z`; `Some(yaw)` = the slope pad, hull yawed
@@ -67,22 +66,21 @@ impl Default for Harness {
     }
 }
 
-/// The open log + tick counter, created by [`harness_setup`].
+/// The open log + tick counter.
 #[derive(Resource)]
 pub(super) struct HarnessLog {
     tick: u64,
     writer: BufWriter<File>,
 }
 
-/// An output file opened before the harness can build a rig. The writer is taken exactly once
-/// by setup; its temporary absence lasts only until the same command flush removes this resource.
-#[derive(Resource)]
-pub(super) struct PendingLog(Option<BufWriter<File>>);
-
-pub(super) fn open_log(harness: &Harness) -> Result<PendingLog, crate::trace::SinkError> {
+/// Open the scenario's output file, before anything of it is built.
+pub(super) fn open_log(harness: &Harness) -> Result<HarnessLog, crate::trace::SinkError> {
     let file = File::create(&harness.out)
         .map_err(|error| crate::trace::SinkError::Create(harness.out.clone().into(), error))?;
-    Ok(PendingLog(Some(BufWriter::new(file))))
+    Ok(HarnessLog {
+        tick: 0,
+        writer: BufWriter::new(file),
+    })
 }
 
 /// A refused `SANDBOX_HARNESS` scenario: the operator's lever, refused at startup with this
@@ -235,21 +233,24 @@ fn arr(vals: impl IntoIterator<Item = f32>) -> String {
     format!("[{}]", inner.join(","))
 }
 
-/// Apply the scenario (spawn) and write the meta record. Runs in `Update` right after the
-/// deferred [`build_rig`](super::build_rig) — the rig it poses does not exist at `Startup` any
-/// more — and exactly once: writing `HarnessLog` is its own latch.
+/// Pose the rig as the scenario says and write the meta record, at `Startup` once
+/// [`build_rig`](super::build_rig) has spawned it.
 pub(super) fn harness_setup(
-    mut commands: Commands,
     harness: Res<Harness>,
     fixed_time: Res<Time<Fixed>>,
-    mut pending: ResMut<PendingLog>,
-    geom: Res<RigGeom>,
-    rig: Res<RigSpec>,
-    mut hull: Query<(&mut Transform, &mut LinearVelocity, &mut AngularVelocity), With<Hull>>,
+    mut log: ResMut<HarnessLog>,
+    mut hull: Query<
+        (
+            &mut Transform,
+            &mut LinearVelocity,
+            &mut AngularVelocity,
+            &Kind,
+        ),
+        With<Hull>,
+    >,
 ) {
-    let (mut transform, mut lin, mut ang) = hull
-        .single_mut()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (mut transform, mut lin, mut ang, kind) = hull.single_mut().expect(ONE_HULL);
+    let geom = kind.running_gear().geometry();
     *transform = match harness.pose {
         // Slope pad: rest height along the pad NORMAL, hull tilted with the incline and
         // yawed about it (warmup settles the exact contact pose).
@@ -274,14 +275,10 @@ pub(super) fn harness_setup(
     lin.0 = Vec3::ZERO;
     ang.0 = Vec3::ZERO;
 
-    let mut writer = pending
-        .0
-        .take()
-        .expect("harness setup takes its startup-opened writer exactly once");
     // Recorded geometry is the rig that produced the trace.
     let (half_tread, hull_rest_y, thickness) = (geom.plane_x, geom.hull_rest_y, geom.thickness);
     writeln!(
-        writer,
+        log.writer,
         // Schema identifies the telemetry fields; view names the one current renderer.
         "{{\"t\":\"meta\",\"schema\":3,\"view\":\"wrap\",\"pose\":\"{}\",\"slope_deg\":{},\"z\":{:.3},\"warmup\":{},\"ticks\":{},\"throttle\":{:.3},\"steer\":{:.3},\"t2\":{},\"throttle2\":{:.3},\"steer2\":{:.3},\"slew\":{},\"fixed_dt\":{},\"half_tread\":{half_tread},\"weight\":{:.0},\"hull_rest_y\":{hull_rest_y},\"thickness\":{thickness}}}",
         match harness.pose {
@@ -304,12 +301,9 @@ pub(super) fn harness_setup(
         harness.steer2,
         crate::track::drive::drive_feel().rise_per_second.0,
         fixed_time.timestep().as_secs_f64(),
-        rig.weight_n,
+        super::weight_n(kind),
     )
     .unwrap_or_else(|error| crate::refuse_start(crate::trace::SinkError::Write(harness.out.clone().into(), error)));
-
-    commands.insert_resource(HarnessLog { tick: 0, writer });
-    commands.remove_resource::<PendingLog>();
 }
 
 /// Drive the scenario: zero input through warmup, then the scripted RAW command — the shared
@@ -352,24 +346,20 @@ pub(super) fn harness_record(
                 &crate::track::sim::TrackGripEffect,
             ),
             &crate::track::sim::TrackDrive,
+            &Kind,
         ),
         With<Hull>,
     >,
     raw: Res<RawDriveInput>,
     shaped: Res<ShapedDrive>,
     dynamics: Res<SideDynamics>,
-    (trans_telemetry, trans_state, transmission): (
-        Res<TransTelemetry>,
-        Res<TransState>,
-        Res<RigTransmission>,
-    ),
+    (trans_telemetry, trans_state): (Res<TransTelemetry>, Res<TransState>),
     pose: Res<PassPose>,
     pieces: Query<(&LinearVelocity, &AngularVelocity), With<crate::debris::DebrisPiece>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let (transform, lin, ang, (contacts, grip, grip_elements, effect), drive) = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (transform, lin, ang, (contacts, grip, grip_elements, effect), drive, kind) =
+        hull.single().expect(ONE_HULL);
     let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
     // Body-frame yaw rate: world av.y lies on slopes.
     let yawrate_body = ang.0.dot(transform.rotation * Vec3::Y);
@@ -495,7 +485,7 @@ pub(super) fn harness_record(
             "{{\"t\":\"tr\",\"k\":{k},\"gear\":{},\"rev\":{},\"turn\":{},\"shift\":{},\"rpm\":{:.1},\"pavail\":{:.0},\"q\":[{:.1},{:.1}]}}",
             t.gear,
             u8::from(t.reverse),
-            serde_json::json!(transmission.0.turn(&trans_state.0)),
+            serde_json::json!(kind.drivetrain().trans().turn(&trans_state.0)),
             u8::from(t.shifting),
             t.rpm,
             t.power_available,

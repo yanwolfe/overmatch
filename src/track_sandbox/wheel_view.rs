@@ -1,6 +1,6 @@
 //! The sandbox's RUNNING-GEAR RENDER LAYER: the glb's own wheel nodes, driven by the belt.
 //!
-//! The rig's wheel entities ([`super::RigWheel`] + [`super::Suspension`]) carry no mesh — the Tiger
+//! The rig's wheel entities ([`super::RigWheel`] + [`super::Suspension`]) carry no mesh — the kind's
 //! glb draws the visible running gear, and its wheel/sprocket/idler nodes are a SEPARATE set of
 //! entities. Left untouched, the suspension articulates a number nothing renders and the wheels sit
 //! frozen while the shoes scroll past them: the tank looks like it is skating.
@@ -52,8 +52,8 @@ use bevy::prelude::*;
 
 use crate::track::gear_phase::{GearFrame, hull_from_parent, spin_angle, tooth_angle};
 
-use super::rig_geom::RigGeom;
-use super::{Hull, Side, StationAddress, Suspension, VizLayers};
+use super::{Hull, ONE_HULL, Side, StationAddress, Suspension, VizLayers};
+use crate::kind::Kind;
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_systems(
@@ -66,8 +66,7 @@ pub(crate) fn plugin(app: &mut App) {
                 // phase right after — landing between them keeps wheel, belt line and shoe on one
                 // generation of the state.
                 .after(super::belt::articulate_wheels_field),
-        )
-            .run_if(resource_exists::<RigGeom>),
+        ),
     );
 }
 
@@ -129,30 +128,22 @@ pub(super) fn authored_gear(spec: &crate::spec::TankSpec, name: &str) -> Option<
 
 /// Bind every unbound glb running-gear node.
 ///
-/// A full scan of NAMED-but-unbound entities rather than an `Added<Name>` filter, deliberately: the
-/// bind needs the rig's suspension stations to exist, and `Added` gets exactly ONE chance — if the
-/// scene ever instantiates on a frame this system cannot complete, the wheels are dead for the whole
-/// session with nothing on screen to say so. A few hundred string-prefix compares a frame is not a
-/// price worth a race, and the scan re-binds a hot-reloaded scene for free.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "binds glb gear nodes: unbound nodes, hierarchy, transforms, meshes, stations, hull, rig and viz flags"
-)]
+/// A full scan of NAMED-but-unbound entities rather than an `Added<Name>` filter, deliberately:
+/// `Added` gets exactly ONE chance, and the scan re-binds a hot-reloaded scene for free. A few
+/// hundred string compares a frame is not a price worth a race.
 fn bind_gear_nodes(
     mut commands: Commands,
     unbound: Query<(Entity, &Name, &Transform), Without<GearNode>>,
     parents: Query<&ChildOf>,
     transforms: Query<&Transform>,
     stations: Query<(Entity, &StationAddress, &Suspension)>,
-    blueprint: Res<crate::bake::TankBlueprint>,
-    hull: Query<Entity, With<Hull>>,
+    hull: Query<(Entity, &Kind), With<Hull>>,
     viz: Res<VizLayers>,
 ) {
-    let hull = hull
-        .single()
-        .expect("RigGeom and exactly one sandbox hull are built in the same command flush");
+    let (hull, kind) = hull.single().expect(ONE_HULL);
+    let sheet = kind.sheet();
     for (entity, name, local) in &unbound {
-        let Some((side, role)) = authored_gear(&blueprint.spec, name.as_str()) else {
+        let Some((side, role)) = authored_gear(sheet, name.as_str()) else {
             continue;
         };
         // The node must live under the hull body — the rig's own frame. A node found anywhere else
@@ -161,9 +152,8 @@ fn bind_gear_nodes(
         let Some(hull_from_parent) = hull_from_parent(entity, hull, &parents, &transforms) else {
             continue;
         };
-        let frame = GearFrame::new(*local, hull_from_parent).unwrap_or_else(|fault| {
-            panic!("{}: running-gear node {name}: {fault}", blueprint.file)
-        });
+        let frame = GearFrame::new(*local, hull_from_parent)
+            .unwrap_or_else(|fault| panic!("{}: running-gear node {name}: {fault}", kind.file()));
         let station = if role == GearRole::Road {
             let mut matches = stations
                 .iter()
@@ -187,12 +177,9 @@ fn bind_gear_nodes(
         } else {
             None // Hull-fixed sprockets and idlers have no suspension travel.
         };
-        let tooth_tip = blueprint.spec.track.sprocket.tooth_tip_rad.get(side);
+        let tooth_tip = sheet.track.sprocket.tooth_tip_rad.get(side);
         let rolling_radius = if role == GearRole::Road {
-            blueprint
-                .spec
-                .roadwheels
-                .iter()
+            (sheet.roadwheels.iter())
                 .find(|wheel| wheel.node == name.as_str())
                 .expect("authored_gear resolved this declared roadwheel")
                 .tread
@@ -235,14 +222,12 @@ fn bind_gear_nodes(
 /// whole running gear: a wheel can no more lag the tank it is bolted to than a shoe can.
 fn drive_running_gear(
     viz: Res<VizLayers>,
-    geom: Res<RigGeom>,
-    hull: Query<&crate::track::sim::TrackDrive, With<super::Hull>>,
+    hull: Query<(&crate::track::sim::TrackDrive, &Kind), With<Hull>>,
     stations: Query<&Suspension>,
     mut gear: Query<(&GearNode, &mut Transform)>,
 ) {
-    let drive = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (drive, kind) = hull.single().expect(ONE_HULL);
+    let geom = kind.running_gear().geometry();
     for (node, mut transform) in &mut gear {
         if !viz.running_gear {
             // The authored pose, not the last driven one: the layer's OFF state is the model as
@@ -268,9 +253,9 @@ fn drive_running_gear(
                     travel,
                     geom.pitch,
                     geom.teeth,
-                    // Re-derived every frame, never cached at bind: the sandbox's `n`/`m` knob
-                    // retunes the tooth count live, which moves the sprocket's pitch circle and
-                    // with it the tangent point zero phase seats pin 0 on.
+                    // Re-derived every frame, never cached at bind: a retune changes the tooth
+                    // count live, which moves the sprocket's pitch circle and with it the tangent
+                    // point zero phase seats pin 0 on.
                     geom.belt_origin_angle(node.side),
                     node.tooth_tip,
                 ),
@@ -287,8 +272,8 @@ mod tests {
     use super::*;
 
     /// The sandbox and its mesh layers must follow arbitrary authored addresses, including side
-    /// membership. FIXTURE DATA: renamed seed-spec entries; none of the names encodes a role.
-    /// A mutant retaining the export's name patterns binds none of these stations.
+    /// membership. FIXTURE DATA: renamed entries of the fixture sheet; none of the names encodes a
+    /// role. A mutant retaining the export's name patterns binds none of these stations.
     #[test]
     fn running_gear_roles_follow_the_authored_addresses() {
         let mut spec = crate::track::rig_geom::fixture_sheet();

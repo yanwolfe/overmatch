@@ -285,7 +285,7 @@ impl Drivetrain {
     }
 
     /// The construction the Driver prices candidates against.
-    #[cfg(all(test, feature = "bitprobe"))]
+    #[cfg(any(feature = "dev_ui", all(test, feature = "bitprobe")))]
     pub(crate) fn construction(&self) -> DriveConstruction {
         self.construction
     }

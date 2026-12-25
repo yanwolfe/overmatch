@@ -7,19 +7,18 @@
 //! "what does this tank's track look like".
 //!
 //! What is genuinely the sandbox's is here and only here: the station source
-//! ([`super::ConformedBelts`], rewritten every frame by the wrap view), the LIVE link count (the
-//! `;`/`'` knob rebuilds [`RigGeom`] under the running rig, so each belt's table and draw follow
-//! it), and the `links` visibility switch — which writes `Visible`/`Hidden` EXPLICITLY rather than
-//! `Inherited`, because hiding the hull model must leave the track on screen (the tooth-mesh view).
+//! ([`super::ConformedBelts`], rewritten every frame by the wrap view), the LIVE link count (a
+//! retune gives the running rig another kind, so each belt's table and draw follow it), and the
+//! `links` visibility switch — which writes `Visible`/`Hidden` EXPLICITLY rather than `Inherited`,
+//! because hiding the hull model must leave the track on screen (the tooth-mesh view).
 
 use bevy::prelude::*;
 
-use crate::kind::Look;
+use crate::kind::{Kind, Look};
 use crate::track::belt_draw::BeltAssets;
 use crate::track::link_view::{BeltFrames, ShoeBelt, Stragglers, spawn_belt};
 
-use super::rig_geom::RigGeom;
-use super::{ConformedBelts, Hull, PerSide, Side, VizLayers};
+use super::{ConformedBelts, Hull, ONE_HULL, PerSide, Side, VizLayers};
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<LinkPool>()
@@ -36,32 +35,29 @@ pub(crate) fn plugin(app: &mut App) {
                 place_links
                     .after(super::belt::conform_belts_field)
                     .after(sync_link_pool),
-            )
-                .run_if(resource_exists::<RigGeom>),
+            ),
         );
 }
 
-/// Each side's belt entity, once the hull exists.
+/// Each side's belt entity, once the model has landed.
 #[derive(Resource, Default)]
 struct LinkPool(PerSide<Option<Entity>>);
 
 /// Keep each side's belt the size of the material loop.
 ///
-/// The link count is LIVE (`;` / `'` retunes it and rebuilds [`RigGeom`] under the running rig), so
-/// a count change resizes the belt's table in place and gives the belt a draw of the new size: the
-/// repeated mesh of that count, and a block of the shared table sized to it.
+/// The link count is LIVE, so a count change resizes the belt's table in place and gives the belt a
+/// draw of the new size: the repeated mesh of that count, and a block of the shared table sized to
+/// it.
 fn sync_link_pool(
     mut commands: Commands,
     look: Query<&Look>,
-    geom: Res<RigGeom>,
-    hull: Query<Entity, With<Hull>>,
+    hull: Query<(Entity, &Kind), With<Hull>>,
     mut belts: Query<&mut BeltFrames>,
     mut assets: BeltAssets,
     mut pool: ResMut<LinkPool>,
 ) {
-    let hull = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (hull, kind) = hull.single().expect(ONE_HULL);
+    let geom = kind.running_gear().geometry();
     let look = (look.single()).expect("the sandbox shows one tank model");
     let (shoe, want) = (look.shoe(), geom.link_count);
     for side in Side::ALL {
@@ -99,17 +95,15 @@ fn sync_link_pool(
 fn place_links(
     pool: Res<LinkPool>,
     belts: Res<ConformedBelts>,
-    hull: Query<&crate::track::sim::TrackDrive, With<super::Hull>>,
-    geom: Res<RigGeom>,
+    hull: Query<(&crate::track::sim::TrackDrive, &Kind), With<Hull>>,
     viz: Res<VizLayers>,
     mut tables: Query<(&mut BeltFrames, &mut Visibility), With<ShoeBelt>>,
     // One reusable station buffer: `ConformedBelts` carries world positions alongside the
     // side-plane ones, and the shared fit wants the side-plane points on their own.
     mut stations: Local<Vec<Vec2>>,
 ) {
-    let drive = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let (drive, kind) = hull.single().expect(ONE_HULL);
+    let pitch = kind.running_gear().geometry().pitch;
     for side in Side::ALL {
         let Some(belt) = *pool.0.get(side) else {
             continue; // The view glb is still loading.
@@ -133,7 +127,7 @@ fn place_links(
         if frames.bypass_change_detection().fit(
             &stations,
             drive.sides[side.index()].phase,
-            geom.pitch,
+            pitch,
             Stragglers::Park,
         ) {
             frames.set_changed();

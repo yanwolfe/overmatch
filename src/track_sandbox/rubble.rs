@@ -253,9 +253,7 @@ pub(super) fn draw_rubble(
     let yard = scene();
     let [r, g, b] = yard.rubble_static_contact_srgb.0;
     let color = Color::srgb(r, g, b);
-    let contacts = hull
-        .single()
-        .expect("RigGeom is published with exactly one sandbox hull in the same command flush");
+    let contacts = hull.single().expect(super::ONE_HULL);
     for contact in super::all_contacts(contacts) {
         let Some(collider) = contact.collider else {
             continue; // On the terrain field: no body to link.

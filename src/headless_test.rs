@@ -2801,16 +2801,14 @@ fn full_simulation_replay_is_bit_exact_through_the_flat_and_slope_scripts() {
 // WHAT THESE GUARD, therefore, is the SHAPE and not that one resource: booting a root and running
 // frames validates the parameters of every system the root schedules, so ANY resource a sandbox
 // forgets to provide for a plugin it borrowed from the game fails here — as does any observer or
-// startup system that faults on the sandbox's world. Frames are run past the deferred build both
-// roots do (`bake` inserts `TankBlueprint` with `Commands` at `Startup`, so the tank/rig only
-// materialize from the next schedule on), because the systems gated on that build are exactly the
-// ones a "did it survive one update" check would never reach.
+// startup system that faults on the sandbox's world. Frames are run past the first, whose `Update`
+// spawns the armour sandbox's target and whose fixed loop runs no tick: the systems that need either
+// are exactly the ones a "did it survive one update" check would never reach.
 //
 // A THIRD windowed root belongs here the day it is added.
 
-/// Frames to run past `Startup`. Both roots need two updates to get their subject up (the `Startup`
-/// command flush, then the `Update` that consumes `TankBlueprint`); the rest are slack, so systems
-/// gated on the built rig/tank run for several ticks rather than once.
+/// Frames to run past `Startup`: the one that has no tick yet, and several that each run one with
+/// the sandbox's tank in place.
 #[cfg(feature = "dev_ui")]
 const SANDBOX_BOOT_FRAMES: usize = 8;
 
@@ -2819,8 +2817,8 @@ const SANDBOX_BOOT_FRAMES: usize = 8;
 /// The clock is the fixed-tick one (one exact fixed loop per update), so `FixedUpdate` — physics,
 /// the belt field, the weapon-shaped systems — is exercised too, not just `Update`.
 ///
-/// Serialized against every other full-app fixture by [`BOOT_LEASE`]: these boots parse the whole
-/// Tiger glb (`bake`) and run Avian, and the suite's rule is that full apps take turns.
+/// Serialized against every other full-app fixture by [`BOOT_LEASE`]: the suite's rule is that full
+/// apps take turns.
 #[cfg(feature = "dev_ui")]
 fn boot_sandbox_headless(root: fn(&mut App)) -> (App, MutexGuard<'static, ()>) {
     let lease = BOOT_LEASE
@@ -3100,24 +3098,12 @@ fn a_target_shot_before_its_view_lands_still_shows_it() {
     });
 }
 
-/// The track-model sandbox boots and keeps running, through the deferred rig build.
-///
-/// `RigGeom` is the root's own "the rig is up" gate — nearly every system it schedules is
-/// `run_if(resource_exists::<RigGeom>)`, so a boot that never reaches it would exercise almost
-/// nothing and this guard would go quietly blind.
+/// The track-model sandbox boots and keeps running, its rig standing from `Startup`: every system
+/// it schedules reads the rig's hull each frame, and a missing hull stops them.
 #[cfg(feature = "dev_ui")]
 #[test]
 fn track_sandbox_boots_headless() {
-    let (app, _lease) = boot_sandbox_headless(crate::track_sandbox::plugin);
-
-    assert!(
-        app.world()
-            .get_resource::<crate::track::rig_geom::RigGeom>()
-            .is_some(),
-        "the track sandbox never built its rig within {SANDBOX_BOOT_FRAMES} frames (build_rig \
-         waits on bake's TankBlueprint) — everything downstream is gated on RigGeom, so nothing \
-         past the plugin build was actually exercised",
-    );
+    let _booted = boot_sandbox_headless(crate::track_sandbox::plugin);
 }
 
 /// A STRAIGHT DRIVE ON THE SHIPPED HEIGHTFIELD — a measurement bed, never a gate (`-- --ignored

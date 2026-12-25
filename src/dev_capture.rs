@@ -922,7 +922,7 @@ mod tests {
     fn follow_is_refused_at_composition_admission() {
         // Fixture camera on a root with no admitted controlled tank.
         let fixture = plan::CapturePlan::parse(r#"(frames: (out: "/tmp/overmatch-follow-fixture.png", camera: Follow(offset: (1.0, 2.0, 3.0))))"#).unwrap();
-        for anchor in [Anchor::TankView, Anchor::TrackRig, Anchor::Startup] {
+        for anchor in [Anchor::TankView, Anchor::Startup] {
             let mut app = App::new();
             let error = build_plan(&mut app, anchor, &fixture).unwrap_err();
             assert!(matches!(error, plan::PlanError::FollowWithoutTank(_)));
