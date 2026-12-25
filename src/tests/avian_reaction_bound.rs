@@ -93,20 +93,17 @@ fn hand_over(
         });
         ledger.bodies.entry(body).or_default().points.extend(points);
     }
-    let even = |at, lean| Member {
-        at,
-        lean,
-        weight: 1.0,
-    };
     for (&body, entry) in &mut ledger.bodies {
         for &at in &entry.points {
             bounds.read(at);
             if let Some(most) = hands.each {
-                entry.each.push(bounds.group(vec![even(at, 1.0)], most));
+                entry
+                    .each
+                    .push(bounds.group(vec![Member { at, lean: 1.0 }], most));
             }
         }
         let lean = hands.lean.unwrap_or(1.0);
-        let members = (entry.points.iter().map(|&at| even(at, lean))).collect();
+        let members = (entry.points.iter().map(|&at| Member { at, lean })).collect();
         entry.group = hands.group.map(|most| bounds.group(members, most));
         if let Some(work) = hands.work.filter(|_| entry.reached.is_none()) {
             bounds.budget(

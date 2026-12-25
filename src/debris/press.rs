@@ -362,13 +362,7 @@ fn name(
         if points.is_empty() {
             continue;
         }
-        let members = (points.iter())
-            .map(|&at| Member {
-                at,
-                lean: 1.0,
-                weight: 1.0,
-            })
-            .collect();
+        let members = points.iter().map(|&at| Member { at, lean: 1.0 }).collect();
         bounds.budget(
             *entity,
             points.iter().copied(),

@@ -215,9 +215,11 @@ Settle sets the patches on loose pieces aside and hands them to the run
 - *The lever rule says how it is weighted*, in plan, for any number of rows: as a rigid plate
   standing on a foot at each row presses them under the load where the law places it. A foot is a
   link long, the finest the law places a load, and one that would lift has no weight.
-- *What a row does not take, the others have.* In the solve each row takes what it needs up to its
-  weight's part of the load, and the part of a row clear of the belt or on a yielding chunk passes
-  to the rest (`avian_ext::reaction_bound`).
+- *What a row does not take, the others have.* In the solve each row takes what its overlap asks
+  for up to its weight's part of the load, and the part of a row clear of the belt or on a yielding
+  chunk passes to the rest (`avian_ext::reaction_bound`). An overlapped row asks for more than its
+  part at rest too, so the load presses where the law places it however the hull came to stand
+  there.
 
 A row carries for the law only on the belt's outer face, at a link with a spring band, leaning along
 it. The shoe's edges and the hull-fixed wraps are rigid steel and hold without a bound. A piece the
@@ -235,6 +237,8 @@ Known differences between the channels, none tuned:
 - **Where the load presses.** The rows' centre is the law's while no foot of the plate would lift,
   drawn toward the rows' middle by the feet's own length: a hundredth of the way under a 1 m piece
   (DERIVED). A load past the last row presses at that row.
+- **The substep a piece lands in** deals the load by weight alone, for no row has asked yet, so the
+  part of a row clear of the belt is lost: under a sixth of one step's load.
 - **A slanted face.** A row counts by its normal's share along its link's outward normal, so a face
   45° off the link may return 1.41 times the load it returns frozen, and one 60° off twice it
   (DERIVED).
@@ -366,8 +370,13 @@ lateral pressure through a cubic profile.
   solve, by the lever rule along the hull, was built first: a station whose rows were clear of the
   belt lost its share, up to a third of the load on a tilted piece (DERIVED), and two corners of one
   end shared or did not by where a link boundary fell between them. One group shared evenly gives a
-  hull on a long piece no pitch stiffness until an end comes off. Weights by inverse distance move
-  the rows' centre 0.2 to 0.9 of the way the law's moves (DERIVED).
+  hull on a long piece no pitch stiffness until an end comes off. So do the lever rule's weights
+  where a row needs what it already holds, as the last solve reads it, and not what its overlap asks
+  for: any split that balances the hull is then a rest. Come down 3° nose up and nose down on a loose
+  3 m slab, the hull stood at +3.5° and −2.6° after 20 s and was still leaving level; it comes within
+  0.3° of level from both now, and within 0.1° on the same slab fixed (MEASURED locally, one run
+  each, the tank kept awake). Weights by inverse distance move the rows' centre 0.2 to 0.9 of the way
+  the law's moves (DERIVED).
 - **Belt segments, with side plates meeting pieces.** 0.3 m sprung slabs over the wheels' travel,
   their outer faces on the droop envelope, the sampled support shadowing the ground beside a piece
   across the whole shoe. On the house heap they shook pieces back and forth under the belt and

@@ -280,8 +280,8 @@ impl Faces<'_, '_> {
 /// How a run answers one loose body under its side.
 #[derive(Debug)]
 enum Answered {
-    /// Its rows return between them at most this load, N.
-    Group(Vec<Member>, f32),
+    /// Its rows, each beside its weight, return between them at most this load, N.
+    Group(Vec<(Member, f32)>, f32),
     /// The law loads it and no row carries it: it is met only by rigid steel, which holds without
     /// a bound, or not yet by the solver. The run returns none of its load in this step.
     Unmet,
@@ -297,7 +297,7 @@ pub(crate) fn bound(faces: Faces, time: Res<Time>, mut bounds: ResMut<Bounds>) {
     for answered in faces.each(|patches, rows| answer(patches, &rows)) {
         match answered {
             Answered::Group(members, most) => {
-                bounds.group(members, most * dt);
+                bounds.load(members, most * dt);
             }
             Answered::Unmet => unmet += 1,
         }
@@ -323,10 +323,9 @@ fn answer(patches: &[LoosePatch], rows: &[Row]) -> Vec<Answered> {
                 return Answered::Unmet;
             }
             let members = (rows.iter().zip(plate(&patches, &rows)))
-                .map(|(row, weight)| Member {
-                    at: row.at,
-                    lean: row.lean,
-                    weight,
+                .map(|(row, weight)| {
+                    let (at, lean) = (row.at, row.lean);
+                    (Member { at, lean }, weight)
                 })
                 .collect();
             Answered::Group(members, patches.iter().map(|patch| patch.load).sum())
@@ -508,7 +507,7 @@ mod tests {
                 "the group holds {most} of {load} N"
             );
             assert_eq!(members.len(), rows.len(), "every row is in the group");
-            members.iter().map(|member| member.weight).collect()
+            members.iter().map(|(_, weight)| *weight).collect()
         };
 
         // A slab turned under the shoe: the two corners at an end stand apart along the hull too.
@@ -550,7 +549,7 @@ mod tests {
         );
         let mut holds: Vec<_> = (two.iter())
             .map(|answered| match answered {
-                Answered::Group(members, most) => (members[0].at.contact.0, members.len(), *most),
+                Answered::Group(members, most) => (members[0].0.at.contact.0, members.len(), *most),
                 Answered::Unmet => panic!("both bodies have a row: {two:?}"),
             })
             .collect();

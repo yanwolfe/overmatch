@@ -11,9 +11,15 @@
 //! (its `OVERMATCH_PATCH.md`, "Bounded contact") holds a point's accumulated impulse, which is
 //! what one substep applies (the warm start reapplies the whole of it,
 //! `SolverConfig::warm_start_coefficient` 1). So a group's bound is dealt to its points before
-//! every substep ([`deal`]), by what the last solve found each to need (the fork's `wanted`): no
-//! point goes short while another is returned more than it, each by its weight ([`Member`],
-//! [`shares`]). That is per point, not per body: past the bound a body that presses hard through
+//! every substep ([`deal`]), by what a solve found each to need (the fork's `wanted`): no point
+//! goes short while another is returned more than it for its weight ([`shares`]). A group is one of
+//! two things, and they need differently. A *strength* ([`Bounds::group`]) lets go past its bound:
+//! its points need what holds the bodies apart, which the last solve finds, and none weighs more
+//! than another. A *load* ([`Bounds::load`]) is a law's, which says where it presses: its points
+//! need what their overlap asks for, which the substep's biased solve finds ([`ask`]), and share by
+//! the law's weights. The last solve would leave each needing what it holds, so at rest the load
+//! would stay split however it came to be, and a hull on it at whatever pitch it arrived. A
+//! strength's sharing is per point, not per body: past the bound a body that presses hard through
 //! few points, beside one that presses through many, goes short though the bound could hold it
 //! alone. The points' bounds always sum to the group's, whatever the split, so the group returns at
 //! most its bound over the step and Coulomb friction, which the solve clamps to the normal impulse,
@@ -72,18 +78,15 @@ pub struct At {
     pub point: usize,
 }
 
-/// One point of a group; its lean: the share of its normal impulse that counts against the
-/// group's (positive); and its weight against the group's other points where the bound does not
-/// cover what they need, at least zero, its scale of no matter: one of no weight has only what the
-/// others leave.
+/// One point of a group, and its lean: the share of its normal impulse that counts against the
+/// group's (positive).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Member {
     pub at: At,
     pub lean: f32,
-    pub weight: f32,
 }
 
-/// A [`Member`] by index.
+/// A [`Member`] by index, and its weight against the group's others: one for a strength's.
 #[derive(Debug, Clone, Copy)]
 struct Joined {
     at: Located,
@@ -104,6 +107,8 @@ struct Located {
 struct Group {
     /// Its members, in [`Bounds::members`].
     members: Range<usize>,
+    /// Whether it is a load, not a strength (the module doc).
+    load: bool,
     /// The most its points return between them over the step, each times its lean, N·s, and over
     /// the last substep.
     most: f32,
@@ -161,13 +166,15 @@ impl Deal {
 }
 
 /// One read point: this substep's deal; the normal impulse it has returned over the step, N·s, and
-/// what the step's last solve found for it before its bound; its share of its budget's count, J;
-/// whether a budget holds it, and whether that budget cut the last solve ([`cut`]).
+/// what the step's last solve found for it before its bound; what the last biased solve did, for a
+/// load's point ([`ask`]); its share of its budget's count, J; whether a budget holds it, and
+/// whether that budget cut the last solve ([`cut`]).
 #[derive(Debug, Clone, Copy)]
 struct Record {
     deal: Deal,
     returned: f32,
     wanted: f32,
+    asked: f32,
     work: f32,
     budgeted: bool,
     cut: bool,
@@ -294,6 +301,7 @@ impl Bounds {
                     deal: Deal::RIGID,
                     returned: 0.0,
                     wanted: 0.0,
+                    asked: 0.0,
                     work: 0.0,
                     budgeted: false,
                     cut: false,
@@ -307,28 +315,46 @@ impl Bounds {
     }
 
     /// Bounds the sum of `members`' normal impulses, each times its lean, at `most` N·s over the
-    /// step, and reads each ([`Self::read`]); returns the group's index for [`Self::returned`].
+    /// step, as a strength (the module doc), and reads each ([`Self::read`]); returns the group's
+    /// index for [`Self::returned`].
     pub fn group(&mut self, members: Vec<Member>, most: f32) -> usize {
+        self.name(false, members.into_iter().map(|member| (member, 1.0)), most)
+    }
+
+    /// [`Self::group`] as a load (the module doc), each member beside its weight against the
+    /// others: at least zero, their scale of no matter. One of no weight has only what the others
+    /// leave.
+    pub fn load(&mut self, members: Vec<(Member, f32)>, most: f32) -> usize {
+        self.name(true, members.into_iter(), most)
+    }
+
+    fn name(
+        &mut self,
+        load: bool,
+        members: impl Iterator<Item = (Member, f32)>,
+        most: f32,
+    ) -> usize {
         assert!(
             most >= 0.0 && most.is_finite(),
             "a group's bound of {most} N·s is negative, NaN or no bound: it pushes, bears \
              nothing, or has no share to deal"
         );
-        assert!(
-            members.iter().all(|member| member.lean > 0.0),
-            "a group's members lean its way: {members:?}"
-        );
-        assert!(
-            (members.iter()).all(|member| member.weight >= 0.0 && member.weight.is_finite()),
-            "a member's weight is a share of its group's bound: {members:?}"
-        );
         let first = self.members.len();
-        for Member { at, lean, weight } in members {
+        for (Member { at, lean }, weight) in members {
+            assert!(
+                lean > 0.0,
+                "a group's members lean its way: {at:?} leans {lean}"
+            );
+            assert!(
+                weight >= 0.0 && weight.is_finite(),
+                "a member's weight is a share of its group's bound: {at:?} weighs {weight}"
+            );
             let at = self.place(at);
             self.members.push(Joined { at, lean, weight });
         }
         self.groups.push(Group {
             members: first..self.members.len(),
+            load,
             most,
             dealt: 0.0,
         });
@@ -425,6 +451,9 @@ pub(super) fn plugin(app: &mut App) {
             // Before the warm start reapplies what each point carries.
             deal.after(IntegrationSystems::Velocity)
                 .before(SubstepSolverSystems::WarmStart),
+            // The relax solve overwrites what the biased one found.
+            ask.after(SubstepSolverSystems::SolveConstraints)
+                .before(SubstepSolverSystems::Relax),
         ));
 }
 
@@ -587,8 +616,8 @@ fn cut(part: &ContactNormalPart) -> bool {
     part.impulse < part.wanted.min(part.max_impulse)
 }
 
-/// What `part` needs of the groups it is in, N·s: what the last solve found for it, or what it holds
-/// where its budget is what keeps it there, for no group's bound would give it more.
+/// What `part` needs of the groups it is in by its last solve, N·s: what that found for it, or
+/// what it holds where its budget is what keeps it there, for no group's bound would give it more.
 fn need(part: &ContactNormalPart) -> f32 {
     if cut(part) { part.impulse } else { part.wanted }
 }
@@ -715,7 +744,7 @@ fn account(
 }
 
 /// What a point asks of its group's bound over a substep, against it (its impulse times its lean),
-/// and its weight there ([`Member`]).
+/// and its weight there ([`Bounds::load`]).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Claim {
     need: f32,
@@ -723,13 +752,14 @@ pub(crate) struct Claim {
 }
 
 /// What a group's points may return of its `bound` over a substep, by what each claims of it.
-/// Where the needs fit, each point gets its own and an even part of what is left; else each gets
-/// its own up to one [`level`] times its weight, and the points of no weight get what the others
-/// leave, each its own up to one level of theirs. They sum to the bound whatever the split.
+/// Where the needs fit, each point gets its own and its weight's part of what is left; else each
+/// gets its own up to one [`level`] times its weight, and the points of no weight get what the
+/// others leave, each its own up to one level of theirs. They sum to the bound whatever the split.
 fn shares(claims: &[Claim], bound: f32) -> impl Iterator<Item = f32> + '_ {
     let total: f32 = claims.iter().map(|claim| claim.need).sum();
     let fits = total <= bound;
-    let spare = (bound - total) / claims.len() as f32;
+    let spare = bound - total;
+    let weights: f32 = claims.iter().map(|claim| claim.weight).sum();
     let (mut most, mut rest) = (0.0, 0.0);
     if !fits {
         most = level(claims.iter().copied(), bound);
@@ -745,8 +775,10 @@ fn shares(claims: &[Claim], bound: f32) -> impl Iterator<Item = f32> + '_ {
         }
     }
     claims.iter().map(move |&Claim { need, weight }| {
-        if fits {
-            need + spare
+        if fits && weights > 0.0 {
+            need + spare * weight / weights
+        } else if fits {
+            need + spare / claims.len() as f32
         } else if weight > 0.0 {
             need.min(most * weight)
         } else {
@@ -793,11 +825,35 @@ fn add_returned(manifold: &Manifold, records: &mut [Record], constraints: &Const
     }
 }
 
+/// Between a substep's two solves: keeps what the biased one found each point of a load to need,
+/// its overlap's ask (the module doc). On one thread, as [`deal`] walks the groups, of which the
+/// loads are the few a track names.
+fn ask(mut bounds: ResMut<Bounds>, constraints: Res<ConstraintGraph>) {
+    let Bounds {
+        groups,
+        members,
+        manifolds,
+        points,
+        ..
+    } = &mut *bounds;
+    for group in groups.iter().filter(|group| group.load) {
+        for &Joined { at, .. } in &members[group.members.clone()] {
+            let manifold = &manifolds[at.manifold];
+            // The step solves no point without a constraint.
+            if let Some(constraint) = manifold.constraint(&constraints) {
+                points[manifold.record(at.point)].asked =
+                    need(&constraint.points[at.point].normal_part);
+            }
+        }
+    }
+}
+
 /// Before each substep's solve: deals every group's bound over one substep to its points (the
-/// module doc) and cuts what a point carries to its bound. Another writer of the substep's
-/// constraints orders itself against this system. A point in several groups takes the least of
-/// their deals, which no order of the groups changes: what the others let it have is read from the
-/// last substep's.
+/// module doc) and cuts what a point carries to its bound. In the step's first substep, which
+/// follows no solve, a point needs what it carries from the step before. Another writer of the
+/// substep's constraints orders itself against this system. A point in several groups takes the
+/// least of their deals, which no order of the groups changes: what the others let it have is read
+/// from the last substep's.
 ///
 /// The groups are walked on one thread. Only that least ties them: a split would deal each group
 /// apart and take the least per point after, and whether it pays is open. A call walks about
@@ -848,8 +904,13 @@ pub(crate) fn deal(
             let need = match manifold.constraint(&constraints) {
                 None => 0.0, // The step solves no such point.
                 Some(constraint) => {
-                    let others = (points[manifold.record(at.point)].deal).without(index);
-                    need(&constraint.points[at.point].normal_part).min(others) * lean
+                    let record = &points[manifold.record(at.point)];
+                    let needs = if group.load && dealt {
+                        record.asked
+                    } else {
+                        need(&constraint.points[at.point].normal_part)
+                    };
+                    needs.min(record.deal.without(index)) * lean
                 }
             };
             Claim { need, weight }
@@ -907,11 +968,7 @@ mod tests {
             manifold: 0,
             point,
         };
-        let member = |at, lean| Member {
-            at,
-            lean,
-            weight: 1.0,
-        };
+        let member = |at, lean| Member { at, lean };
         let mut bounds = Bounds::default();
         let first = bounds.group(vec![member(at(1, 0), 1.0), member(at(1, 1), 0.5)], 1.0);
         bounds.budget(Entity::PLACEHOLDER, [at(2, 0), at(2, 1)], 1.0);
@@ -969,11 +1026,7 @@ mod tests {
             manifold: 0,
             point: 0,
         };
-        let member = Member {
-            at,
-            lean: 1.0,
-            weight: 1.0,
-        };
+        let member = Member { at, lean: 1.0 };
         bounds.group(vec![member], 1.0);
         bounds.manifolds[0].slot = Some((0, 0));
         bounds.phase = Phase::Opened;
@@ -1094,11 +1147,13 @@ mod tests {
     /// body beside a heavier press is held while each of its points needs no more than the heavier
     /// one's get (`debris::press`); and by its tracks, whose rows on a loose body return the belt's
     /// whole load on it, what one clear of the belt leaves with the rest
-    /// (`track::contact::run_face`). Fixture: what four points need of a bound of 8, even, weighted
-    /// and with one of no weight. Mutants: what is left handed whole to each short point (the sum
-    /// passes the bound); every point cut alike past the bound (one that needs little goes short
-    /// beside one that gets more); the level left where the first pass puts it, or what the
-    /// weighted points leave kept from the one of none (the sum falls short); the weights ignored.
+    /// (`track::contact::run_face`). What no point needs goes by weight, so a load lands where its
+    /// law presses it before any solve has asked. Fixture: what four points need of a bound of 8,
+    /// even, weighted and with one of no weight. Mutants: what is left handed whole to each short
+    /// point (the sum passes the bound); the spare shared evenly whatever the weights; every point
+    /// cut alike past the bound (one that needs little goes short beside one that gets more); the
+    /// level left where the first pass puts it, or what the weighted points leave kept from the one
+    /// of none (the sum falls short); the weights ignored.
     #[test]
     fn a_groups_bound_is_dealt_whole_and_no_point_goes_short_beside_one_that_gets_more() {
         let bound = 8.0_f32;
@@ -1127,8 +1182,14 @@ mod tests {
                     "{claims:?}: {dealt:?} sum to {sum}"
                 );
                 if needs.iter().sum::<f32>() <= bound {
-                    let held = (needs.iter().zip(&dealt)).all(|(need, dealt)| dealt >= need);
-                    assert!(held, "{claims:?} fit the bound: {dealt:?}");
+                    let spare = bound - needs.iter().sum::<f32>();
+                    for (claim, dealt) in claims.iter().zip(&dealt) {
+                        let part = spare * claim.weight / weights.iter().sum::<f32>();
+                        assert!(
+                            (dealt - claim.need - part).abs() < rounding,
+                            "{claims:?} fit the bound with {spare} to spare: {dealt:?}"
+                        );
+                    }
                     continue;
                 }
                 let most = (claims.iter().zip(&dealt))

@@ -277,7 +277,6 @@ impl Unpriced {
                 (lean > 0.0).then_some(Member {
                     at: touch.point,
                     lean,
-                    weight: 1.0,
                 })
             })
             .collect();
