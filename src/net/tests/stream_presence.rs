@@ -603,12 +603,7 @@ mod tests {
             }
             let expected = |world: &World, cursor: f64, node: Entity| {
                 let (hull, yaw, pitch) = turning(first, cursor);
-                let pose = fixture_pose(
-                    world,
-                    yaw,
-                    pitch,
-                    (cursor - f64::from(first)).max(0.0) as f32,
-                );
+                let pose = fixture_pose(yaw, pitch, (cursor - f64::from(first)).max(0.0) as f32);
                 let mut chain = Vec::new();
                 let mut link = node;
                 while link != root {
