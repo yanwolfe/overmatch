@@ -1,9 +1,10 @@
 //! The armour sandbox, mounted only by `bin/armor_sandbox`: a shooting range for the game's damage
 //! model.
 //!
-//! The free-fly camera holds the seed tank's primary weapon as a [`FreeShooter`] ([`RangeGun`]) and
-//! fires its selected round down the view axis through the game's round-to-shell mapping
-//! ([`FireShell::of_round`]). Downrange stand four static RHA plates and the seed tank.
+//! The range has one tank, the folder `assets/dev/wall-tool.ron` names. The free-fly camera holds
+//! its primary weapon as a [`FreeShooter`] ([`RangeGun`]) and fires the selected round down the view
+//! axis through the game's round-to-shell mapping ([`FireShell::of_round`]). Downrange stand four
+//! static RHA plates and the tank itself.
 //!
 //! * **The look explains the tank.** A shot on the tank is recorded and delivered as in
 //!   single-player (`damage_cam::recorder`, `delivery::offline_plugin`). The game's x-ray draws it:
@@ -48,15 +49,16 @@ use crate::ballistics::{
     self, ArmorVolume, ArmourMark, BallisticVolume, ComponentHealth, FireShell, PenetrationMarks,
     Projectile, ShellPath, ShotSource,
 };
+use crate::battle_mode::Lineup;
 use crate::command::{Bindings, RoundStep};
 use crate::damage::{self, CookedOff, Dead, LaunchedTurret, TankKnockedOut, VolumeOf};
 use crate::damage_cam::pen_cam::game::{PenCamSet, XRay, XRayRelease, XRaySubject};
+use crate::kind::Kind;
 use crate::settings::{PenCamCorner, Settings};
 use crate::tank::{Tank, TankRoot, ViewOf, Weapon, WeaponIndex};
 use crate::view::PlayerView;
 use crate::{
-    CombatantId, CombatantLife, FreeShooter, Layer, ShotClock, ShotId, bake, battle_mode, kind,
-    spec, world,
+    CombatantId, CombatantLife, FreeShooter, Layer, ShotClock, ShotId, bake, kind, spec, world,
 };
 
 // The clickable egui control panel — the sandbox's View / Shot / Time / Telemetry / Scene surface.
@@ -71,10 +73,6 @@ mod tests;
 // The wall prototype: a brick wall the range's rounds, a point deposit and a blast break up under
 // the game’s fracture laws (game state only).
 mod wall;
-
-/// The spec sheet of the tank the sandbox spawns; the range's gun is its primary weapon as
-/// authored there ([`seed_gun`]).
-const SEED_SPEC: &str = include_str!("../assets/tiger_1/tiger_1.tank.ron");
 
 /// The free-fly camera's combatant: the shooter every range round names.
 const RANGE_SHOOTER: CombatantId = CombatantId(1);
@@ -99,24 +97,19 @@ struct ShotParams {
     muzzle_speed: Option<f32>,
 }
 
-/// The range's gun: the seed tank's primary weapon, a child of the free-fly camera, which fires it
+/// The range's gun: the range tank's primary weapon, a child of the free-fly camera, which fires it
 /// as a [`FreeShooter`]. Its [`TankRoot`] names the camera and its [`WeaponIndex`] is 0, so the
 /// recorder finds it from a round's [`ShotSource`] as it finds a tank's weapon.
 #[derive(Component)]
 struct RangeGun;
 
-/// The seed tank's primary weapon, every round it stows fired from its gun.
-fn seed_gun() -> Weapon {
-    let sheet: spec::TankSpec =
-        crate::provenance::from_shipped_str(crate::tank::TANK_SPEC_PATH, SEED_SPEC)
-            .expect("the shipped spec sheet parses");
-    let (name, weapon) = sheet
-        .weapons
-        .iter()
+/// The primary weapon of a tank of `kind`, every round it stows fired from its gun.
+fn primary_weapon(kind: &Kind) -> Weapon {
+    let (name, weapon) = (kind.sheet().weapons.iter())
         .find(|(_, weapon)| weapon.trigger == spec::Trigger::Primary)
-        .expect("the seed tank authors a primary weapon");
+        .expect("a kind's rig is built on its primary weapon's main bore");
     Weapon::of_spec(name, weapon, None)
-        .unwrap_or_else(|err| panic!("the seed tank's primary weapon: {err}"))
+        .expect("a kind's weapons were assembled when its body was built")
 }
 
 /// Which life of [`RANGE_TARGET`] the standing target is: one more each rebuild, so a record of an
@@ -256,7 +249,7 @@ pub fn plugin(app: &mut App) {
         crate::tank_surface::plugin,
         // The tank-geometry extractor: the target's sim body (armor volumes included) spawns from
         // its kind, exactly like the game's tanks; the shadow harness rides along.
-        (bake::plugin, kind::plugin, battle_mode::plugin),
+        (bake::plugin, kind::plugin, wall::lineup),
         // What the target is drawn with, as the game's client holds it.
         kind::look::plugin,
         // The render-side view attach: the target is static, but cook-off detaches the sim
@@ -374,7 +367,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(crate::frame_cost::client_plugin);
 }
 
-fn spawn_camera(mut commands: Commands) {
+fn spawn_camera(mut commands: Commands, lineup: Res<Lineup>) {
     let camera = commands
         .spawn((
             Camera3d::default(),
@@ -410,7 +403,7 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         Name::new("range gun"),
         RangeGun,
-        seed_gun(),
+        primary_weapon(lineup.deal(0)),
         WeaponIndex(0),
         TankRoot(camera),
         ChildOf(camera),
@@ -447,8 +440,8 @@ fn grab_cursor(mut windows: Query<(&mut Window, &mut CursorOptions), With<Primar
 }
 
 /// The game's damage-model fixture plates, all one reference material with varied thickness.
-/// The range's separate tank target is built from the blueprint; these plates let the operator
-/// inspect a controlled thickness change without an asset's other construction facts.
+/// They let the operator inspect a controlled thickness change without the other construction facts
+/// of the range's tank.
 fn spawn_targets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -522,7 +515,7 @@ fn spawn_target(
     mut commands: Commands,
     pending: Option<Res<PendingTarget>>,
     life: Res<TargetLife>,
-    lineup: Res<battle_mode::Lineup>,
+    lineup: Res<Lineup>,
 ) {
     if pending.is_none() {
         return; // No initial target or rebuild is pending.

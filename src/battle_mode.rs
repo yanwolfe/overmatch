@@ -1,7 +1,7 @@
 //! The Battle mode's data, `assets/modes/battle.ron`: the one home of the mode's tunables, parsed
-//! and checked while an app is composed, so bad data stops startup. Every composition deals its tanks
-//! from the mode's [`Lineup`], the offline game included; the server alone runs the mode's clock,
-//! its spawn distances and its respawn wait.
+//! and checked while an app is composed, so bad data stops startup. The game deals its tanks from
+//! the mode's [`Lineup`], offline and online; the server alone runs the mode's clock, its spawn
+//! distances and its respawn wait. A dev tool's lineup is the one kind its own data file names.
 
 use std::time::Duration;
 
@@ -43,11 +43,26 @@ pub(crate) struct SpawnRule {
     pub(crate) minimum_distance_m: f32,
 }
 
-/// The kinds a Battle deals, in the mode's order; at least one.
+/// The kinds this app deals, in its data's order; at least one.
 #[derive(Resource)]
 pub(crate) struct Lineup(Vec<Kind>);
 
 impl Lineup {
+    /// The kinds `ids` name, in their order; at least one. A name no tank folder answers to stops
+    /// startup with `field`, the file and the field that hold it.
+    pub(crate) fn named<'a>(
+        field: &str,
+        ids: impl IntoIterator<Item = &'a str>,
+        kinds: &Kinds,
+    ) -> Self {
+        let named = |id| {
+            (kinds.named(id))
+                .unwrap_or_else(|unknown| panic!("{field}: {unknown}"))
+                .share()
+        };
+        Self(ids.into_iter().map(named).collect())
+    }
+
     /// The kind of the `nth` tank, counted from 0. Past the last kind the order starts over.
     pub(crate) fn deal(&self, nth: usize) -> &Kind {
         &self.0[nth % self.0.len()]
@@ -103,12 +118,8 @@ impl BattleMode {
 
     /// The kinds the mode names. A name no tank folder answers to stops startup.
     pub(crate) fn lineup(&self, kinds: &Kinds) -> Lineup {
-        let named = |id: &String| {
-            (kinds.named(id))
-                .unwrap_or_else(|unknown| panic!("assets/modes/battle.ron: lineup: {unknown}"))
-                .share()
-        };
-        Lineup(self.lineup.iter().map(named).collect())
+        let ids = self.lineup.iter().map(String::as_str);
+        Lineup::named("assets/modes/battle.ron: lineup", ids, kinds)
     }
 
     pub(crate) fn parse(text: &str) -> Self {

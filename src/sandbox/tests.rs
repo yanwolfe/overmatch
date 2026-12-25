@@ -51,7 +51,7 @@ impl Fired {
 #[derive(Resource, Default)]
 struct Shells(Vec<Fired>);
 
-/// The range's trigger and round selector over a free shooter holding the seed gun, its camera
+/// The range's trigger and round selector over a free shooter holding the fixture's gun, its camera
 /// posed off the origin and turned; the shells it fires are collected in [`Shells`].
 fn range() -> (App, Entity) {
     let mut app = App::new();
@@ -75,7 +75,7 @@ fn range() -> (App, Entity) {
         .id();
     app.world_mut().spawn((
         RangeGun,
-        seed_gun(),
+        primary_weapon(crate::kind::fixture()),
         WeaponIndex(0),
         TankRoot(camera),
         ChildOf(camera),
@@ -101,7 +101,7 @@ fn tap(app: &mut App, binding: fn(&Bindings) -> ButtonBinding) {
 /// The shell the range fires for `round` from `camera` at `speed` on `tick`: the round's data,
 /// whole, as the game's mapping makes it.
 fn expected(app: &App, camera: Entity, index: u8, speed: f32, tick: u32) -> Fired {
-    let gun = seed_gun();
+    let gun = primary_weapon(crate::kind::fixture());
     let round = &gun.rounds[usize::from(index)].round;
     let pose = app.world().get::<Transform>(camera).expect("the camera");
     Fired {
@@ -133,9 +133,9 @@ fn expected(app: &App, camera: Entity, index: u8, speed: f32, tick: u32) -> Fire
 #[test]
 fn the_range_fires_the_selected_round_as_its_data_states() {
     let (mut app, camera) = range();
-    let gun = seed_gun();
+    let gun = primary_weapon(crate::kind::fixture());
     let last = u8::try_from(gun.rounds.len() - 1).expect("a u8 round index");
-    // Fixture: the seed gun's first and last rounds differ, and the last has a penetrator that is
+    // Fixture: the gun's first and last rounds differ, and the last has a penetrator that is
     // not its body, so the assertions below tell the selected round from the default one and the
     // penetrator from the body.
     assert_ne!(gun.rounds[0], gun.rounds[usize::from(last)]);
@@ -434,7 +434,7 @@ fn duplicate_camera_guns_are_a_construction_bug() {
 #[test]
 #[should_panic(expected = "selection is an index")]
 fn an_invalid_range_round_selection_is_a_construction_bug() {
-    let mut gun = seed_gun();
+    let mut gun = primary_weapon(crate::kind::fixture());
     gun.rounds.truncate(1); // FIXTURE DATA: one allowed round; the next index is invalid.
     round_line(
         &gun,

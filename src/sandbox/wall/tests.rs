@@ -200,7 +200,7 @@ fn the_blast_tool_refuses_missing_casing_construction_at_initialization() {
 /// Rear-scab counts remain observations; their analytical admission is tested by the law.
 #[test]
 fn the_shared_blast_path_reports_pressure_work_and_rear_scabs() {
-    let rounds = super::wall_rounds();
+    let rounds = super::wall_rounds(crate::kind::fixture());
     let he = rounds
         .iter()
         .find(|r| r.key == super::wall_tool().cased_round)
@@ -294,7 +294,7 @@ fn the_shared_blast_path_reports_pressure_work_and_rear_scabs() {
 fn the_sandbox_chunk_outlives_the_hole_cap() {
     use crate::construction::breakage::HOLES_PER_CHUNK;
     let layout = layout();
-    let charge = Charge::of(&super::wall_rounds());
+    let charge = Charge::of(&super::wall_rounds(crate::kind::fixture()));
     let mut wall = Wall {
         cut: layout.cut.clone(),
         live: crate::construction::breakage::Live::from_structure(
@@ -434,7 +434,7 @@ fn inspector_app(held: bool) -> (bevy::prelude::App, crate::ballistics::Delivere
         view: View::Front,
         help: false,
     })
-    .insert_resource(Charge::of(&super::wall_rounds()))
+    .insert_resource(Charge::of(&super::wall_rounds(crate::kind::fixture())))
     .insert_resource(super::BlastField(blast_field()))
     .insert_resource(super::WallAssets {
         heat: vec![Handle::default(); 11],
@@ -562,6 +562,20 @@ fn the_inspector_reads_delivered_work_through_pool_holes_and_readout() {
         .as_ref()
         .unwrap();
     assert!((outcome.deposited / line.crossing.energy - 1.0).abs() < 1e-4);
+}
+
+/// The tool names its tank: a file without the line is refused, naming it. A default in its place
+/// would put a tank on the range that no one asked for.
+#[test]
+fn the_inspection_tool_refuses_a_file_that_names_no_tank() {
+    let source = include_str!("../../../assets/dev/wall-tool.ron");
+    let line = (source.lines())
+        .find(|line| line.trim_start().starts_with("tank:"))
+        .expect("the shipped file names its tank");
+    let error = super::tool_from_ron(&source.replace(line, ""))
+        .err()
+        .expect("a file that names no tank is refused");
+    assert!(error.contains("tank"), "{error}");
 }
 
 /// Inspector magnitudes are refused before play, naming the field an author must repair.
