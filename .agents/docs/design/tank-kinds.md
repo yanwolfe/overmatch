@@ -1,6 +1,6 @@
 # A tank carries its kind: the design for more than one kind of tank (#267)
 
-Status: PROPOSED, before the owner's reaction. Paper only: nothing here is built or run in the game.
+Status: ACCEPTED by the owner 2026-12-25, the split in section 2 in particular; not built yet.
 Subject: a video game's code and data. Lines are at `9328df57d`. MEASURED = read or counted in the
 source; DERIVED = worked out here.
 
