@@ -124,7 +124,8 @@ const fn protocol_fingerprint_for(
 /// without a kind: a peer that sends one is refused (`tank_wire`), and a spawn that forgets one
 /// panics.
 #[derive(Component, Clone, Copy, Default, Serialize, Deserialize)]
-#[require(ParsedTankCommand, Kind = crate::kind::kindless())]
+#[component(on_add = crate::kind::admit_tank)]
+#[require(ParsedTankCommand)]
 pub struct NetTank;
 
 /// Replicated bot identity for client presentation.
@@ -845,7 +846,7 @@ const WIRE_SURFACE: &[&str] = &[
 ];
 
 /// Pinned hash for the ordered wire surface and a direct handshake-fingerprint input.
-const WIRE_SURFACE_HASH: u64 = 0xe0c58ef85843197d;
+const WIRE_SURFACE_HASH: u64 = 0xe84e7d769e16e85f;
 
 // Wire coverage: `plugin_registrations_match_wire_surface` binds registration order and channel
 // semantics to `WIRE_SURFACE`; `wire_surface_is_pinned` binds that list to the handshake. Neither
@@ -860,7 +861,7 @@ const WIRE_SURFACE_HASH: u64 = 0xe0c58ef85843197d;
 /// The pinned hash of the OWN wire-facing type DEFINITIONS (field layout, not just names). Re-pin it
 /// whenever a wire-facing struct/enum definition changes; house process also bumps
 /// [`PROTOCOL_REV`]. The tripwire prints the new value. See the block above for the coverage model.
-const WIRE_TYPES_HASH: u64 = 0xf24cba79b4bc6988;
+const WIRE_TYPES_HASH: u64 = 0xeb4c9cb354d95428;
 
 /// The pinned `Cargo.lock` versions of the external crates whose types ride the wire (avian's
 /// replicated physics components; lightyear's wire framing; replicon's

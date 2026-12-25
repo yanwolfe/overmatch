@@ -221,13 +221,13 @@ pub(crate) enum DriveKind {
 /// Simulation per-element shear and loss dwell, one field per side, built at spawn
 /// ([`GripElements::for_stations`]). Clients render the server stream.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[component(on_add = crate::kind::admit_tank)]
 #[require(
     TrackGripEffect,
     DrivetrainStep,
     super::contact::Pass,
     Traction,
-    BeltHold,
-    Kind = crate::kind::kindless()
+    BeltHold
 )]
 pub struct TrackGripElements {
     pub sides: [GripElements; 2],

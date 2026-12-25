@@ -8,6 +8,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 
 use crate::bake::{
@@ -199,10 +201,14 @@ impl Kind {
     }
 }
 
-/// What a tank requires for its kind when the batch that creates it states none. Every reader asks
-/// the tank, so one without a kind would drop out of each unseen.
-pub(crate) fn kindless() -> Kind {
-    panic!("a tank and its belts come with their Kind, in the batch that creates them")
+/// The `on_add` hook of whatever only a tank holds. Every reader asks the tank, so one without a
+/// kind would drop out of each unseen. A hook, which runs on a whole entity: a required component's
+/// constructor that panics leaves Bevy a half-written row, and dropping that world crashes.
+pub(crate) fn admit_tank(world: DeferredWorld, HookContext { entity, .. }: HookContext) {
+    assert!(
+        world.get::<Kind>(entity).is_some(),
+        "{entity}: a tank and its belts come with their Kind, in the batch that creates them"
+    );
 }
 
 const _: () = assert!(
