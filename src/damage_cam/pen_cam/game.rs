@@ -2049,9 +2049,7 @@ mod tests {
             .world_mut()
             .run_system_once(move |mut belts: BeltAssets, mut commands: Commands| {
                 let frames = BeltFrames::new(LinkFrame::default(), 0.0, LINKS);
-                let belt = belts
-                    .draw(&template, Side::Right, &frames)
-                    .expect("a loaded shoe draws");
+                let belt = belts.draw(&template, Side::Right, &frames);
                 let pose = (Transform::IDENTITY, Visibility::default(), ChildOf(hull));
                 commands.spawn((belt, pose)).id()
             })

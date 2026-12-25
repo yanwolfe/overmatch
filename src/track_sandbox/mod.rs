@@ -979,11 +979,13 @@ fn build_rig(
             CollisionLayers::new([Layer::Vehicle], LayerMask::ALL),
             // Mass properties are authored, not derived from the colliders (`NoAuto*`), exactly as
             // the game does: the spec's combat mass in the spec's inertia box.
-            Mass(spec.mass),
-            AngularInertia::from_shape(&inertia_box, spec.mass),
-            NoAutoMass,
-            NoAutoAngularInertia,
-            NoAutoCenterOfMass,
+            (
+                Mass(spec.mass),
+                AngularInertia::from_shape(&inertia_box, spec.mass),
+                NoAutoMass,
+                NoAutoAngularInertia,
+                NoAutoCenterOfMass,
+            ),
             // The sandbox mirrors no rest judgement: its hull stays awake, so every physics step
             // reads, settles and drives it.
             SleepingDisabled,

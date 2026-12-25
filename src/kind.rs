@@ -36,7 +36,7 @@ mod index {
 }
 
 use index::TANK_SHEETS;
-pub(crate) use look::{Look, Looks, ViewGlb};
+pub(crate) use look::{Look, Looks};
 
 static FOLDER: Check = Check {
     id: "KIND.FOLDER",
@@ -119,7 +119,7 @@ impl Kind {
     }
 
     /// This kind with its sheet edited, rebuilt and checked whole; tanks of this one keep it.
-    #[cfg(any(feature = "dev_ui", test))]
+    #[cfg(test)]
     pub(crate) fn retuned(&self, edit: impl FnOnce(&mut TankSpec)) -> Result<Self, Vec<Finding>> {
         let mut sheet = self.sheet().clone();
         edit(&mut sheet);

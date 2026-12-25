@@ -1,6 +1,8 @@
 use super::*;
 use crate::CombatantLife;
+use crate::ballistics::spall_cone::ConeShape;
 use crate::damage_cam::shapes::TankAsset;
+use crate::rounds::RoundRegistry;
 
 /// Fixture identities: the shooter combatant 7, the struck combatant 9.
 pub(crate) const SHOOTER: CombatantId = CombatantId(7);

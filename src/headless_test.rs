@@ -3040,7 +3040,7 @@ fn a_range_round_on_the_target_is_explained_and_opens_no_corner() {
 #[cfg(feature = "dev_ui")]
 #[test]
 fn a_target_shot_before_its_view_lands_still_shows_it() {
-    use crate::kind::ViewGlb;
+    use crate::kind::look::ViewGlb;
     use crate::tank::TankViewReady;
     use bevy::window::PrimaryWindow;
     use bevy::world_serialization::WorldAssetRoot;

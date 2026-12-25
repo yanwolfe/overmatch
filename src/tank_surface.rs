@@ -1755,10 +1755,10 @@ mod tests {
             .find(|name| registry.visual(name).is_some())
             .expect("fixture data: a material naming a visual");
         let world = app.world_mut();
-        let shoe = crate::track::side::PerSide([Handle::default(), Handle::default()]);
+        let link = crate::track::side::PerSide([Handle::default(), Handle::default()]);
         let look = Look::fixture(
             scene.clone(),
-            crate::track::link_view::LinkTemplate::fixture(vec![shoe], Handle::default()),
+            crate::track::link_view::LinkTemplate::fixture(vec![link], Handle::default()),
         );
         let root = world
             .spawn((

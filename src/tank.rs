@@ -47,8 +47,6 @@ pub(crate) use spawn::{
 pub(crate) use template::Body;
 #[cfg(any(feature = "dev_ui", test))]
 pub(crate) use template::proxy_friction;
-#[cfg(test)]
-pub(crate) use template::shipped_construction;
 #[cfg(feature = "dev_ui")]
 pub use view::ViewOf;
 pub use view::{SimParts, TankViewReady, ViewNode, view_attach_plugin};

@@ -1139,35 +1139,6 @@ fn stance_points(geometry: &TankGeometry, track_colliders: &TrackColliders) -> V
 }
 
 #[cfg(test)]
-/// The shipped tank's construction data, a fixture: its blueprint and template.
-pub(crate) fn shipped_construction() -> (TankBlueprint, Body) {
-    let (spec, glb) = shipped_sheet();
-    let asset =
-        crate::bake::certify_sheet(&glb, spec, &crate::substances::SubstanceRegistry::shipped())
-            .unwrap_or_else(|findings| panic!("{}", crate::bake::render(&findings)));
-    let blueprint = TankBlueprint::new(super::spawn::TANK_SPEC_PATH.into(), asset);
-    let template = Body::new(&blueprint, TrackColliders::of_blueprint(&blueprint, &glb));
-    (blueprint, template)
-}
-
-#[cfg(test)]
-/// The shipped tank's sheet and the path of its sim model.
-fn shipped_sheet() -> (TankSpec, std::path::PathBuf) {
-    let spec = crate::provenance::from_shipped_str(
-        super::spawn::TANK_SPEC_PATH,
-        include_str!(concat!(
-            "../../assets/",
-            crate::assets::tank_file!(".tank.ron")
-        )),
-    )
-    .unwrap();
-    (
-        spec,
-        crate::assets::asset_root().join(super::spawn::TANK_SIM_GLB_PATH),
-    )
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::track::rig_geom::{fixture_geometry, fixture_rig, fixture_sheet};
