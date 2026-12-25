@@ -28,12 +28,12 @@
 
 use bevy::prelude::*;
 
-use super::derive;
+use super::data::scene;
 use super::rig_geom::{Pose, RigGeom};
 // `mod.rs`'s own sandbox state (a child module may read its parent's private items).
 use super::{Hull, RigSuspension};
-use crate::track::loop_geom::{loop_winding, outward_normal};
-use crate::track::route::{build_route, polyline_len, resample};
+use crate::track::loop_geom::outward_normal;
+use crate::track::route::{build_route, polyline_len, resample_loop};
 use crate::track::side::Side;
 
 pub(crate) fn plugin(app: &mut App) {
@@ -241,11 +241,8 @@ fn draw_loop(
 /// belt phase.
 ///
 /// The ticks are TIPS, not gullets — that is what "teeth mesh BETWEEN pins" means, and it is why
-/// they straddle the pitch circle the pin line rides rather than sitting on it. They used to be
-/// drawn at `k·τ/teeth` from the hull's `+z`, which is neither: a ring bolted to the hull, at an
-/// arbitrary phase, that did not turn when the track moved. An overlay whose job is to check a
-/// meshing angle must not be half a tooth out and static while the thing it checks turns — so this
-/// draws the RULE, live:
+/// they straddle the pitch circle the pin line rides rather than sitting on it. The ring draws the
+/// RULE, live:
 ///
 ///   * white ticks at [`crate::track::gear_phase::tooth_tip_angle`] + `k·τ/teeth` — the angles a tooth tip MUST
 ///     occupy for a pin to land in a gullet, derived from the belt alone (loop origin + phase),
@@ -266,8 +263,7 @@ fn draw_sprocket(
     travel: f64,
     plane_x: f32,
 ) {
-    let center = geom.rest.get(side).sprocket().0;
-    let r = derive::sprocket_pitch_radius(geom.pitch, geom.teeth);
+    let (center, r) = geom.rest.get(side).sprocket();
     gizmos.circle(
         Isometry3d::new(
             world(hull, side, center, plane_x),
@@ -286,24 +282,22 @@ fn draw_sprocket(
     };
     let origin = geom.belt_origin_angle(side);
     let lead = crate::track::gear_phase::tooth_tip_angle(travel, geom.pitch, geom.teeth, origin);
+    let tip = scene().tooth_tick_half_m.0;
     for t in 0..geom.teeth {
         let angle = lead + std::f32::consts::TAU * t as f32 / geom.teeth as f32;
-        tick(angle, r - 0.05, r + 0.05, if t == 0 { RED } else { WHITE });
+        tick(angle, r - tip, r + tip, if t == 0 { RED } else { WHITE });
     }
-    // Short, and INSIDE the pitch circle, so it cannot be mistaken for a tooth: it marks a pin seat.
-    tick(origin, r - 0.06, r, YELLOW);
+    // INSIDE the pitch circle, so it cannot be mistaken for a tooth: it marks a pin seat.
+    tick(origin, r - scene().pin_seat_tick_m.0, r, YELLOW);
 }
 
 // --- Grip columns: the contact sampler's own geometry ------------------------------------------
 
-/// Length (m) of a collocation-station cast stub — a readable stand-in for the probe reach, drawn
-/// along the link's own outward normal because that is the direction the oracle is queried in.
-const STATION_STUB: f32 = 0.06;
-
-/// Force-resolution columns on the max-droop route, with start/mid/end cast stubs.
+/// Force-resolution columns on the max-droop route, with start/mid/end cast stubs along the link's
+/// own outward normal, the direction the oracle is queried in.
 /// The shoe's measured bounds locate the quadrature; its measured `pin_to_outer` locates
-/// the face. Winding determines outward on either side. This construction overlay shows
-/// the droop datum; the live `9` layer shows the rest-loop force pass and local travel.
+/// the face. This construction overlay shows the droop datum; the live `9` layer shows the
+/// rest-loop force pass and local travel.
 fn draw_grip_columns(
     gizmos: &mut Gizmos,
     hull: &GlobalTransform,
@@ -312,14 +306,9 @@ fn draw_grip_columns(
     geom: &RigGeom,
     detail: GripDetail,
 ) {
-    let resolution = crate::track::contact::forces::CONTACT_RESOLUTION;
-    let mut stations = resample(pts, polyline_len(pts) / resolution.stations as f32, 0.0);
-    stations.truncate(resolution.stations);
-    if stations.len() < 2 {
-        return;
-    }
-    stations.push(stations[0]); // close the loop; the last segment carries the pitch residual
-    let winding = loop_winding(pts);
+    let count = crate::track::contact::forces::CONTACT_RESOLUTION.stations;
+    let mut stations = resample_loop(pts, polyline_len(pts) / count as f32, 0.0, count);
+    stations.push(stations[0]);
     let face = geom.model.pin_to_outer;
 
     let columns =
@@ -334,7 +323,7 @@ fn draw_grip_columns(
         // The column line: every force station pushed out onto the outer face at this offset.
         gizmos.linestrip(
             stations.windows(2).map(|w| {
-                let out = outward_normal(w[0], w[1], winding);
+                let out = outward_normal(w[0], w[1]);
                 lift(w[0], out)
             }),
             color,
@@ -347,12 +336,12 @@ fn draw_grip_columns(
         // station is the next segment's start, so drawing start+mid per segment covers all three without
         // doubling every shared vertex.
         for w in stations.windows(2) {
-            let out = outward_normal(w[0], w[1], winding);
+            let out = outward_normal(w[0], w[1]);
             // A DIRECTION, so it takes the hull's rotation only — never its translation.
             let dir = hull.rotation() * Vec3::new(0.0, out.y, out.x);
             for p in [w[0], (w[0] + w[1]) * 0.5] {
                 let base = lift(p, out);
-                gizmos.line(base, base + dir * STATION_STUB, color);
+                gizmos.line(base, base + dir * scene().station_stub_m.0, color);
             }
         }
     }

@@ -25,12 +25,12 @@
 //! wheels and the shoes on the same value.
 //!
 //! The one number that is NOT shared between the roles is the radius, and getting it from "the
-//! wheel's radius" is how a running gear ends up visibly slipping. Road wheels roll on the measured
-//! tread ([`crate::track::marker_model::DerivedModel::wheel_tread`]); the idler is toothless but
-//! WRAPPED, so it turns at the PIN-LINE radius the route wraps it with; the sprocket is not a
-//! radius at all but a tooth count. See [`crate::track::gear_phase`].
+//! wheel's radius" is how a running gear ends up visibly slipping. Road wheels roll on the declared
+//! tread ([`crate::spec::WheelTread`]); the idler is toothless but WRAPPED, so it turns at the
+//! PIN-LINE radius the route wraps it with; the sprocket is not a radius at all but a tooth count.
+//! See [`crate::track::gear_phase`].
 //!
-//! ## The drift that used to sit beside the tooth lock
+//! ## Why the teeth stay locked to the pins
 //!
 //! Measured end to end on the shipped Tiger — the pins [`super::ConformedBelts`] actually places the
 //! shoes on, against the rotation this module actually writes — the nearest tip sits within a
@@ -277,11 +277,7 @@ fn drive_running_gear(
                     node.tooth_tip,
                 ),
             ),
-            // The toothless idler is WRAPPED, not rolled-over: the belt segment around it
-            // rotates about the hub at the PIN-LINE rate (the inextensible pin polygon sets
-            // wrap rotation — the sprocket case minus teeth), so it spins at travel/R_pin.
-            // Only a wheel whose hub TRANSLATES over the stationary belly run rolls at the
-            // inner-face radius (2026-07-25 review; the game view agrees).
+            // WRAPPED, not rolled over, so it turns at the pin line (see the module doc).
             GearRole::Idler => (0.0, spin_angle(travel, geom.rest.get(node.side).idler().1)),
         };
         transform.set_if_neq(node.frame.pose(dy, angle));

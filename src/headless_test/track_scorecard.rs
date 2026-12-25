@@ -40,7 +40,7 @@ use crate::contact_transfer::ContactTransfer;
 use crate::ground_field::{ContactGround, GroundField};
 use crate::terrain_grid::{HeightGrid, TerrainExtent};
 use crate::track::contact::bump_stop::{BumpStop, SidePlate};
-use crate::track::rig_geom::RigGeom;
+use crate::track::rig_geom::{RigGeom, road_wheel_reach, road_wheel_span};
 use crate::track::side::Side;
 use crate::track::sim::TrackContacts;
 use crate::track::terrain::TrackField;
@@ -1157,8 +1157,8 @@ fn turning(card: &mut Card) {
         let trans = world.resource::<crate::track::sim::TrackGear>().trans();
         let geom = world.resource::<RigGeom>();
         let span = 0.5
-            * (span_of(geom.road_wheels.get(Side::Left))
-                + span_of(geom.road_wheels.get(Side::Right)));
+            * (road_wheel_span(geom.stations.get(Side::Left))
+                + road_wheel_span(geom.stations.get(Side::Right)));
         let steeds = ground.grip * bed.weight() * span / 4.0;
         let &(gear, reverse, detent) = gears.last().expect("the window sampled");
         let geared = if gear == 0 || detent == 0 {
@@ -1203,15 +1203,6 @@ fn turning(card: &mut Card) {
             crate::terrain_surface::surface().base.ground.as_str()
         ),
     });
-}
-
-fn span_of(wheels: &[Vec3]) -> f32 {
-    let (lo, hi) = wheels
-        .iter()
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), w| {
-            (lo.min(w.z), hi.max(w.z))
-        });
-    hi - lo
 }
 
 /// Line 3. Acceleration and top speed per ground: full throttle from rest on level ground.
@@ -1487,7 +1478,8 @@ fn trenches(card: &mut Card) {
     let probe = Bed::on_ground(Some(ground), flat());
     let geom = probe.geom();
     let span = 0.5
-        * (span_of(geom.road_wheels.get(Side::Left)) + span_of(geom.road_wheels.get(Side::Right)));
+        * (road_wheel_span(geom.stations.get(Side::Left))
+            + road_wheel_span(geom.stations.get(Side::Right)));
     let front = front_z(geom);
     drop(probe);
     // Fixture: 2 m deep plateaus, the near edge 6 m ahead of the belt's front point.
@@ -1771,12 +1763,7 @@ fn pile_under_sides(bed: &mut Bed, sides: &[Side]) -> f32 {
     let rows: Vec<(f32, f32, f32)> = sides
         .iter()
         .map(|&side| {
-            let wheels = geom.road_wheels.get(side);
-            let (lo, hi) = wheels
-                .iter()
-                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), w| {
-                    (lo.min(w.z), hi.max(w.z))
-                });
+            let (lo, hi) = road_wheel_reach(geom.stations.get(side));
             (geom.grip_columns(side)[1].0, lo, hi)
         })
         .collect();

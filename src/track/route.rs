@@ -29,13 +29,26 @@ impl Route {
     }
 }
 
+/// Resolution: two route vertices this close or closer, as a squared distance (m²), are one point:
+/// 10 µm, a hundred times the float noise (~1e-7 m) by which two formulas for one tangent point
+/// differ, and a hundredth of [`SAG_CLIP_INSET`].
+const VERTEX_MERGE_M2: f32 = 1e-10;
+
+/// Resolution: a wheel joins the lower run only where it reaches more than this (m) below its
+/// neighbours' common tangent. Above float noise, so level wheels do not flicker in and out; a
+/// wheel left out bends the run by less than this, a tenth of [`SAG_CLIP_INSET`].
+const ENVELOPE_MIN_REACH: f32 = 1e-4;
+
 /// Build the guide route from one side's CURRENT circles: the lower convex envelope + external
 /// tangents + budgeted top-run sag, from the front circle's upper tangent point whichever end
 /// drives. Closed: last point == first point. `belt_len` is the loop length budget; its excess over
 /// the taut perimeter drapes into the return run.
 pub fn build_route(circles: &WrapCircles, belt_len: f32) -> Route {
     fn push(pts: &mut Vec<Vec2>, p: Vec2) {
-        if pts.last().is_none_or(|l| l.distance_squared(p) > 1e-10) {
+        if pts
+            .last()
+            .is_none_or(|l| l.distance_squared(p) > VERTEX_MERGE_M2)
+        {
             pts.push(p);
         }
     }
@@ -51,14 +64,7 @@ pub fn build_route(circles: &WrapCircles, belt_len: f32) -> Route {
     let chord = rear_up.distance(front_up);
     let excess = slack(belt_len, polyline_len(&pts), chord);
     let mut top: Vec<Vec2> = Vec::new();
-    sag_span(
-        rear_up,
-        front_up,
-        excess,
-        circles,
-        SagClip::RoadWheels,
-        &mut top,
-    );
+    sag_span(excess, circles, SagClip::RoadWheels, &mut top);
     for p in top {
         push(&mut pts, p);
     }
@@ -86,37 +92,30 @@ pub fn build_route(circles: &WrapCircles, belt_len: f32) -> Route {
 pub fn taut_lower_run(circles: &WrapCircles, mut emit: impl FnMut(Vec2)) {
     let (rear_up, front_up) = circles.return_ends();
     let (rear_c, rear_r) = circles.rear();
-    let circles = circles.as_slice();
-    let mut active: Vec<usize> = vec![0];
-    for k in 1..circles.len() {
-        while active.len() >= 2 {
-            let (p, a) = (active[active.len() - 2], active[active.len() - 1]);
-            let (t0, _) =
-                external_tangent(circles[p].0, circles[p].1, circles[k].0, circles[k].1, -1.0);
-            let n = (t0 - circles[p].0) / circles[p].1;
-            if (circles[a].0 - t0).dot(n) + circles[a].1 > 1e-4 {
+    let mut active = vec![circles.front()];
+    for &(next_c, next_r) in circles.iter().skip(1) {
+        while let &[.., (before_c, before_r), (last_c, last_r)] = active.as_slice() {
+            let (t0, _) = external_tangent(before_c, before_r, next_c, next_r, -1.0);
+            let n = (t0 - before_c) / before_r;
+            if (last_c - t0).dot(n) + last_r > ENVELOPE_MIN_REACH {
                 break;
             }
             active.pop();
         }
-        active.push(k);
+        active.push((next_c, next_r));
     }
 
     let mut cursor = front_up;
-    for w in active.windows(2) {
-        let (i, j) = (w[0], w[1]);
-        let (t0, t1) =
-            external_tangent(circles[i].0, circles[i].1, circles[j].0, circles[j].1, -1.0);
-        let toward = if i == 0 {
-            Vec2::new(-1.0, 0.0) // the front circle wraps around its front
-        } else {
-            Vec2::new(0.0, -1.0) // road wheels wrap under
-        };
-        for p in arc(circles[i].0, circles[i].1, cursor, t0, toward) {
+    let mut toward = Vec2::NEG_X; // the front circle wraps around its front
+    for pair in active.windows(2) {
+        let ((from_c, from_r), (to_c, to_r)) = (pair[0], pair[1]);
+        let (t0, t1) = external_tangent(from_c, from_r, to_c, to_r, -1.0);
+        for p in arc(from_c, from_r, cursor, t0, toward) {
             emit(p);
         }
         emit(t1);
         cursor = t1;
+        toward = Vec2::NEG_Y; // road wheels wrap under
     }
     for p in arc(rear_c, rear_r, cursor, rear_up, Vec2::new(1.0, 0.0)) {
         emit(p);
@@ -222,8 +221,9 @@ fn bracket_admits(bracket: Option<(f32, f32)>, t: f32) -> bool {
     bracket.is_some_and(|(t0, t1)| (t0.next_down()..=t1.next_up()).contains(&t))
 }
 
-/// Circle membership within [`SPAN_END_ON_CIRCLE`], shared by [`sag_span`]'s check of its ends
-/// and the view's wrap-arc chord measurement so their tolerances cannot drift.
+/// Circle membership within [`SPAN_END_ON_CIRCLE`], shared by the drape's fixtures and the view's
+/// wrap-arc chord measurement so their tolerances cannot drift.
+#[cfg(test)]
 pub fn on_circle(p: Vec2, (c, r): (Vec2, f32)) -> bool {
     (p.distance(c) - r).abs() <= SPAN_END_ON_CIRCLE
 }
@@ -234,6 +234,7 @@ const SAG_SEGMENTS: usize = 16;
 
 /// Resolution: [`on_circle`]'s radial tolerance. DERIVED two-sided margin: 10 µm is two orders
 /// above tangent-point float noise (~1e-7 m at running-gear radii) and below [`SAG_CLIP_INSET`].
+#[cfg(test)]
 const SPAN_END_ON_CIRCLE: f32 = 1e-5;
 
 /// Closed-form chord-parameter interval an [`SagClip::EveryCircle`] ride covers on one circle;
@@ -290,9 +291,11 @@ fn ride_bracket(from: Vec2, to: Vec2, h: f32, c: Vec2, r: f32) -> Option<(f32, f
     (t1 > t0).then_some((t0, t1))
 }
 
-/// Parabolic return span with `excess` metres of slack. Promote an entered road wheel to a
-/// support at its top; split there and divide remaining slack by chord share. Subspans approach
-/// wheels from above by construction: no side search or iterative solve.
+/// The return run with `excess` metres of slack, from the rear circle's upper tangent point to the
+/// front's ([`WrapCircles::return_ends`]): a parabola that promotes an entered road wheel to a
+/// support at its top, splits there and divides the remaining slack by chord share. Subspans
+/// approach wheels from above by construction: no side search or iterative solve. A wheel standing
+/// above the ends' tangent is entered at any slack, so the run lies on it even when taut.
 ///
 /// Supports are only the road wheels: the end circles' tangencies already own span ends, so
 /// promoting them would create zero-length subspans and divide slack by zero. Clipping uses the
@@ -315,9 +318,8 @@ fn ride_bracket(from: Vec2, to: Vec2, h: f32, c: Vec2, r: f32) -> Option<(f32, f
 ///
 /// # Who may hand a span endpoint through unclipped
 ///
-/// Under [`SagClip::EveryCircle`], only its owner, the circle the span hangs from there: `from`
-/// is the rear circle's upper tangent point and `to` the front's (asserted), and a promoted split
-/// is its road wheel's top. They join the preceding run exactly; recomputing `c.y + √(r² − dz²)`
+/// Under [`SagClip::EveryCircle`], only its owner ([`SpanEnd`]), the circle the span hangs from
+/// there. They join the preceding run exactly; recomputing `c.y + √(r² − dz²)`
 /// could round away a ULP from the exact input. Every other circle clips the end, one touching it
 /// included: exempting every circle whose circumference holds the end left it at a wheel's lowest
 /// point while the next ridden sample rode that wheel's top, the chord between them cutting through
@@ -328,74 +330,77 @@ fn ride_bracket(from: Vec2, to: Vec2, h: f32, c: Vec2, r: f32) -> Option<(f32, f
 ///
 /// [`SagClip::RoadWheels`] projects all samples, including endpoints. Its only endpoint-bearing
 /// circles are promoted road wheels, whose tops project back to themselves.
-pub fn sag_span(
-    from: Vec2,
-    to: Vec2,
-    excess: f32,
-    circles: &WrapCircles,
-    clip: SagClip,
-    out: &mut Vec<Vec2>,
-) {
-    for (end, owner) in [(from, circles.rear()), (to, circles.front())] {
-        assert!(
-            on_circle(end, owner),
-            "a return span runs from the rear circle's upper tangent point to the front's"
-        );
-    }
-    sag_span_at(
-        [(from, circles.as_slice().len() - 1), (to, 0)],
-        excess,
-        circles,
-        clip,
-        out,
-    );
+pub fn sag_span(excess: f32, circles: &WrapCircles, clip: SagClip, out: &mut Vec<Vec2>) {
+    let (rear_up, front_up) = circles.return_ends();
+    let ends = [
+        SpanEnd {
+            at: rear_up,
+            owner: circles.rear(),
+        },
+        SpanEnd {
+            at: front_up,
+            owner: circles.front(),
+        },
+    ];
+    sag_span_at(ends, excess, circles, clip, out);
 }
 
-/// Resolution: the narrowest span (m, along the hull) whose road wheels promotion considers. The
-/// search reads the drape at a wheel's abscissa through `t = (c.x − from.x) / (to.x − from.x)`,
-/// which loses precision as the width shrinks. A span this narrow is left to the safety clip,
-/// whose chords across it cut a circle by at most `w/4` (DERIVED: the sagitta `L²/8r` of a chord
-/// at the circle's side, `L² = 2rw`), 25 µm against [`SAG_CLIP_INSET`].
-const PROMOTION_MIN_WIDTH: f32 = 1e-4;
+/// One end of a drape span and the circle it hangs from.
+#[derive(Clone, Copy)]
+struct SpanEnd {
+    at: Vec2,
+    owner: (Vec2, f32),
+}
 
-/// [`sag_span`] over `ends`, each a point and the index of the circle that owns it. A promotion
-/// splits at its wheel's own abscissa, which both halves exclude, so the recursion ends within the
-/// road-wheel count.
+/// Resolution: the narrowest span (m, along the hull) whose road wheels promotion and the ride
+/// samples consider. Both read the drape at an abscissa through
+/// `t = (x − from.x) / (to.x − from.x)`, which loses precision as the width shrinks. A narrower
+/// span is left to the safety clip, whose chords across it cut a circle by at most `w/4` (DERIVED:
+/// the sagitta `L²/8r` of a chord at the circle's side, `L² = 2rw`), 25 µm against
+/// [`SAG_CLIP_INSET`].
+const SPAN_MIN_WIDTH: f32 = 1e-4;
+
+/// [`sag_span`] between any two ends. A promotion splits at its wheel's own abscissa, which both
+/// halves exclude, so the recursion ends within the road-wheel count.
 fn sag_span_at(
-    ends: [(Vec2, usize); 2],
+    ends: [SpanEnd; 2],
     excess: f32,
     circles: &WrapCircles,
     clip: SagClip,
     out: &mut Vec<Vec2>,
 ) {
-    let [(from, _), (to, _)] = ends;
+    let [from, to] = ends.map(|end| end.at);
     let chord = from.distance(to);
     let h = sag_depth(chord, excess);
     // Support candidates: road wheels only (see above). Also the `RoadWheels` clip set.
     let wheels = circles.road_wheels();
-    // The deepest wheel the sag would enter, tested at the wheel's own abscissa: its index among
-    // `circles` and its top.
-    let mut worst: Option<(usize, Vec2, f32)> = None;
+    // The deepest wheel the sag would enter, tested at the wheel's own abscissa: its top becomes
+    // the support.
+    let mut worst: Option<(SpanEnd, f32)> = None;
     let (lo, hi) = (from.x.min(to.x), from.x.max(to.x));
-    if hi - lo >= PROMOTION_MIN_WIDTH {
-        for (k, &(c, r)) in wheels.iter().enumerate() {
+    if hi - lo >= SPAN_MIN_WIDTH {
+        for &(c, r) in wheels {
             if c.x <= lo || c.x >= hi {
                 continue;
             }
             let t = (c.x - from.x) / (to.x - from.x);
             let pen = (c.y + r) - sag_y(from, to, h, t);
-            if pen > SAG_CLIP_INSET && worst.is_none_or(|(_, _, w)| pen > w) {
-                worst = Some((k + 1, Vec2::new(c.x, c.y + r), pen));
+            if pen > SAG_CLIP_INSET && worst.is_none_or(|(_, w)| pen > w) {
+                let top = SpanEnd {
+                    at: Vec2::new(c.x, c.y + r),
+                    owner: (c, r),
+                };
+                worst = Some((top, pen));
             }
         }
     }
-    if let Some((wheel, split, _)) = worst {
-        let (l, r) = (from.distance(split), split.distance(to));
+    if let Some((top, _)) = worst {
+        let (l, r) = (from.distance(top.at), top.at.distance(to));
         // The detour over the wheel top consumes slack; the remainder splits by chord share.
         let remaining = (excess - (l + r - chord)).max(0.0);
         let (left, right) = (remaining * l / (l + r), remaining * r / (l + r));
-        sag_span_at([ends[0], (split, wheel)], left, circles, clip, out);
-        sag_span_at([(split, wheel), ends[1]], right, circles, clip, out);
+        sag_span_at([ends[0], top], left, circles, clip, out);
+        sag_span_at([top, ends[1]], right, circles, clip, out);
         return;
     }
     let clipped = match clip {
@@ -422,14 +427,14 @@ fn sag_span_at(
         let mut q = Vec2::new(from.lerp(to, t).x, sag_y(from, to, h, t));
         // An end's owner hands it through (see `sag_span`); `RoadWheels` clips every sample.
         let owner = match (clip, i) {
-            (SagClip::EveryCircle, 0) => Some(ends[0].1),
-            (SagClip::EveryCircle, i) if i == last => Some(ends[1].1),
+            (SagClip::EveryCircle, 0) => Some(ends[0].owner),
+            (SagClip::EveryCircle, i) if i == last => Some(ends[1].owner),
             _ => None,
         };
         // Safety clip (mm-scale grazes near tangency that promotion's point-split leaves) — and,
         // under `EveryCircle`, the whole dip out of a tangent point promotion cannot see.
         for (j, &(c, r)) in clipped.iter().enumerate() {
-            if owner == Some(j) {
+            if owner == Some((c, r)) {
                 continue;
             }
             // Only bracket members get boundary-inclusive projection (`silhouette_y`);
@@ -466,7 +471,7 @@ fn sag_samples(
     let dx = to.x - from.x;
     // No brackets means sim; x-degenerate spans have no single-valued hemisphere to ride.
     // Both keep uniform samples and the caller's vertical projection.
-    if brackets.is_empty() || dx.abs() < 1e-4 {
+    if brackets.is_empty() || dx.abs() < SPAN_MIN_WIDTH {
         return uniform().collect();
     }
     let mut ts: Vec<f32> = uniform().collect();
@@ -504,14 +509,20 @@ fn sag_samples(
     ts
 }
 
+/// Resolution: the least centre distance (m) a tangent is solved over, so two road wheels on one
+/// axle divide by no zero.
+const TANGENT_MIN_SPACING: f32 = 1e-4;
+
 /// The two tangent points of an external tangent line shared by two circles in a plane, on the
 /// side selected by `side_sign` (−1 = lower / smaller y, +1 = upper). Returns (point on circle
-/// 0, point on circle 1). Assumes neither circle contains the other (true for running gear) —
-/// and per the authoring contract, COINCIDENT circles are rejected upstream (one route circle
-/// per axle; interleaved discs are visual subtrees, never duplicate circles).
+/// 0, point on circle 1).
+///
+/// Circles have such a tangent only while neither contains the other. Admission guarantees that
+/// for an end wheel against every wheel of its side ([`WrapCircles::nested_end`]). Two road wheels
+/// may nest; the clamps then keep the result finite, and it is no tangent.
 pub fn external_tangent(c0: Vec2, r0: f32, c1: Vec2, r1: f32, side_sign: f32) -> (Vec2, Vec2) {
     let d = c1 - c0;
-    let dist = d.length().max(1e-4);
+    let dist = d.length().max(TANGENT_MIN_SPACING);
     let dir = d / dist;
     // Unit normal `n` with n·dir = (r0 − r1)/dist; the remaining component is perpendicular.
     // Pick the perpendicular sign so n points to the requested side (its y has `side_sign`).
@@ -674,23 +685,9 @@ mod tests {
         for step in 1..=12 {
             let excess = rig.belt_len() * 0.02 * step as f32 / 12.0;
             let mut every = Vec::new();
-            sag_span(
-                rear_up,
-                front_up,
-                excess,
-                circles,
-                SagClip::EveryCircle,
-                &mut every,
-            );
+            sag_span(excess, circles, SagClip::EveryCircle, &mut every);
             let mut roads = Vec::new();
-            sag_span(
-                rear_up,
-                front_up,
-                excess,
-                circles,
-                SagClip::RoadWheels,
-                &mut roads,
-            );
+            sag_span(excess, circles, SagClip::RoadWheels, &mut roads);
             let worst = |pts: &[Vec2]| {
                 circles
                     .iter()
@@ -737,17 +734,9 @@ mod tests {
     fn a_bracket_end_on_a_circles_lateral_boundary_still_rides_out() {
         let circles =
             WrapCircles::fixture((Vec2::new(-2.0, 0.0), 0.5), &[], (Vec2::new(0.0, 0.0), 0.5));
-        let (from, to) = (Vec2::new(0.0, 0.5), Vec2::new(-2.0, 0.5));
         assert_eq!(sag_depth(2.0, 4.0 / 3.0), 1.0, "fixture: the drape is deep");
         let mut pts = Vec::new();
-        sag_span(
-            from,
-            to,
-            4.0 / 3.0,
-            &circles,
-            SagClip::EveryCircle,
-            &mut pts,
-        );
+        sag_span(4.0 / 3.0, &circles, SagClip::EveryCircle, &mut pts);
         for &circle in circles.iter() {
             let cut = deepest_inside(&pts, circle);
             assert!(
@@ -789,9 +778,11 @@ mod tests {
         let circles =
             WrapCircles::fixture((Vec2::new(-2.0, 0.0), 0.5), &[], (Vec2::new(0.0, 0.0), 0.5));
         let (from, to) = (Vec2::new(0.0, 0.5), Vec2::new(-2.00002, 0.5));
+        let ends = [(from, circles.rear()), (to, circles.front())]
+            .map(|(at, owner)| SpanEnd { at, owner });
         let excess = 4.0 / 3.0;
         let mut pts = Vec::new();
-        sag_span(from, to, excess, &circles, SagClip::EveryCircle, &mut pts);
+        sag_span_at(ends, excess, &circles, SagClip::EveryCircle, &mut pts);
         let h = sag_depth(from.distance(to), excess);
         for q in &pts {
             // Exclude the legitimate corner lift at `|x − c.x| = r` with a 1 µm margin;
@@ -831,6 +822,7 @@ mod tests {
         // A tilted span between two end circles the drape leaves at their tops.
         let (from, to) = (Vec2::new(1.2, 1.1), Vec2::new(-1.2, 0.55));
         let (rear, front) = ((Vec2::new(1.2, 0.8), 0.3), (Vec2::new(-1.2, 0.25), 0.3));
+        let ends = [(from, rear), (to, front)].map(|(at, owner)| SpanEnd { at, owner });
         let (probe_x, probe_r) = (-0.35, 0.18);
         let excess = 0.05;
 
@@ -846,7 +838,7 @@ mod tests {
             let probe = (Vec2::new(probe_x, sag_y - probe_r + poke), probe_r);
             let circles = WrapCircles::fixture(front, &[probe], rear);
             let mut pts = Vec::new();
-            sag_span(from, to, excess, &circles, SagClip::EveryCircle, &mut pts);
+            sag_span_at(ends, excess, &circles, SagClip::EveryCircle, &mut pts);
             for &circle in circles.iter() {
                 let cut = deepest(&pts, circle);
                 assert!(
@@ -916,7 +908,7 @@ mod tests {
         );
 
         let mut pts = Vec::new();
-        sag_span(from, to, excess, &circles, SagClip::EveryCircle, &mut pts);
+        sag_span(excess, &circles, SagClip::EveryCircle, &mut pts);
 
         let mut blanket = pts.clone();
         blanket[0] = from;
@@ -984,7 +976,7 @@ mod tests {
         );
         let circles = WrapCircles::fixture(sprocket, &[wheel], idler);
         let mut pts = Vec::new();
-        sag_span(from, to, 0.02, &circles, SagClip::EveryCircle, &mut pts);
+        sag_span(0.02, &circles, SagClip::EveryCircle, &mut pts);
         for &circle in circles.iter() {
             let cut = deepest(&pts, circle);
             assert!(
@@ -994,6 +986,52 @@ mod tests {
                 circle.0,
                 SAG_CLIP_INSET * 1e3,
             );
+        }
+    }
+
+    /// The return run lies on a road wheel that stands above the end wheels' tangent, whether the
+    /// gear is built that way, its large wheels carrying the run without return rollers, or a bump
+    /// lifts the wheel there. The contact loop, the hard stop and the drawn belt all take the run
+    /// from [`sag_span`]; one that passes through the wheel puts all three inside it. A chord
+    /// between two points on a wheel cuts it by [`chord_inset`], so that is what the simulated
+    /// run's own samples may cost. FIXTURE: five wheels whose tops stand 0.04 m above the end
+    /// wheels', at rest, all raised, and one raised, from taut to slack.
+    #[test]
+    fn the_return_run_goes_over_a_wheel_taller_than_its_ends() {
+        let rest = WrapCircles::fixture(
+            (Vec2::new(-2.6, 0.7), 0.26),
+            &[-1.8, -0.9, 0.0, 0.9, 1.8].map(|z| (Vec2::new(z, 0.5), 0.5)),
+            (Vec2::new(2.6, 0.7), 0.26),
+        );
+        let poses: [(&str, fn(usize) -> f32); 3] = [
+            ("at rest", |_| 0.0),
+            ("all raised", |_| 0.2),
+            ("one raised", |station| if station == 2 { 0.2 } else { 0.0 }),
+        ];
+        for (pose, lift) in poses {
+            let circles = rest.lifted(lift);
+            for excess in [0.0, 0.02, 0.2] {
+                let run = |clip| {
+                    let mut pts = Vec::new();
+                    sag_span(excess, &circles, clip, &mut pts);
+                    pts
+                };
+                let (simulated, drawn) = (run(SagClip::RoadWheels), run(SagClip::EveryCircle));
+                let step = (simulated.windows(2).map(|w| w[0].distance(w[1]))).fold(0.0, f32::max);
+                for &(centre, radius) in circles.road_wheels() {
+                    for (belt, pts, budget) in [
+                        ("simulated", &simulated, chord_inset(radius, step)),
+                        ("drawn", &drawn, SAG_CLIP_INSET),
+                    ] {
+                        let cut = deepest(pts, (centre, radius));
+                        assert!(
+                            cut <= budget + 1e-6,
+                            "{pose}, {excess} m slack: the {belt} run cuts {cut} m into the wheel \
+                             at {centre}, past {budget} m"
+                        );
+                    }
+                }
+            }
         }
     }
 

@@ -459,9 +459,6 @@ pub(super) fn conform_belts_field(
             Side::Left => reference.left = ref_world,
             Side::Right => reference.right = ref_world,
         }
-        if out[si].joints.len() < 3 {
-            continue;
-        }
         *belts.get_mut(side) = out[si]
             .joints
             .iter()

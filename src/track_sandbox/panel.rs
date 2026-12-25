@@ -157,7 +157,7 @@ fn panel(
     // Operator tuning is outside input. Refuse an invalid request before replacing accepted data.
     let tuning_valid = (knobs == w.knobs.0 && counts == *w.counts)
         || r.geom.as_deref().is_none_or(|geom| {
-            let candidate = geom.rebuild(counts.teeth, counts.link_count, &knobs);
+            let candidate = geom.rebuild(counts.teeth, counts.link_count);
             match candidate.validate(&knobs) {
                 Ok(()) => true,
                 Err(error) => {

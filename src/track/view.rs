@@ -181,6 +181,12 @@ pub(crate) const SNAP_TRANSLATION: f32 = 1.2;
 /// Resolution: the same reading of turn, as an axis chord per frame (about 29°, DERIVED
 /// 2·asin(0.25)), checked on BOTH the forward and up axes — a pure roll leaves forward unchanged.
 pub(crate) const SNAP_AXIS: f32 = 0.5;
+/// Resolution: how far the built rest loop may miss the material length, as a share of it. The
+/// drape takes its sag from a small-slack formula ([`super::route::sag_depth`]), so a loop with
+/// many spare links closes short of its own length and would draw its shoes closer than they are
+/// long: at this share, by a two-hundredth of a link.
+const LOOP_CLOSURE_SHARE: f32 = 0.005;
+
 /// One tank's track-view state, on the root. Pure view: despawns with the root, resets its filter
 /// memory on any presented-pose discontinuity.
 #[derive(Component)]
@@ -191,11 +197,6 @@ struct TrackRig {
     count: usize,
     /// Sprocket tooth count (authored) — the tooth-lock spins one tooth per link pitch of travel.
     teeth: u32,
-    /// Measured pin-line → inner-face offset (m). A ROAD WHEEL (hub translating over the
-    /// stationary belly run) rolls on the track's INNER face, so its rolling radius is its
-    /// pin-line radius minus THIS — the pin does not run mid-plate, so it is not half the
-    /// plate. The WRAPPED idler does NOT subtract it: wrap rotation follows the pin line.
-    pin_to_inner: f32,
     /// Per-side kinematic-wrap filter memory ([`wrap::WrapState`]). Reset on a
     /// presented-pose snap so the belly memory re-inits from the fresh pose rather than settling in.
     wrap: [wrap::WrapState; 2],
@@ -369,8 +370,6 @@ struct RigWheel {
     /// Hull-local authored axle position, independent of the belt pin plane.
     pivot: Vec3,
     frame: GearFrame,
-    /// This station's pin-line radius (m): its declared tread radius plus the pin-to-inner offset.
-    radius: f32,
     /// Declared axle-relative tread surfaces; the gap between discs is not a contact surface.
     tread: crate::spec::WheelTread,
     /// Cosmetic lift state.
@@ -463,7 +462,7 @@ fn bind_track_rigs(
                 let address = names
                     .get(entity)
                     .expect("a spawn-built wheel station retains its declared node name");
-                let station = blueprint
+                let row = blueprint
                     .spec
                     .roadwheels
                     .iter()
@@ -473,7 +472,7 @@ fn bind_track_rigs(
                     parent.transform_point3(rest.translation),
                     frame,
                     view.0,
-                    station,
+                    row,
                 ));
             } else if let Ok(name) = names.get(entity) {
                 if let Some(side) = spec.sprocket.nodes.side_of(name) {
@@ -496,19 +495,11 @@ fn bind_track_rigs(
         for circles in geom.rest.values() {
             let closed = super::route::build_route(circles, belt_len).total();
             assert!(
-                closed.is_finite() && (closed - belt_len).abs() <= 0.005 * belt_len,
+                closed.is_finite() && (closed - belt_len).abs() <= LOOP_CLOSURE_SHARE * belt_len,
                 "{}: track.link_count cannot close the rest gear; author a feasible loop",
                 blueprint.file
             );
         }
-        assert!(
-            side_wheels
-                .iter()
-                .zip(geom.wheel_rows.values())
-                .all(|(views, rows)| views.len() == rows.len()),
-            "{}: each declared roadwheel must have one view node; repair the scene/spec correspondence",
-            blueprint.file
-        );
 
         // Capture each fixed node in its actual parent frame, before transform propagation.
         let frame = |node| {
@@ -553,24 +544,21 @@ fn bind_track_rigs(
         let belt_r = link_view::spawn_belt(&mut commands, Side::Right, root, frames_r, draw_r);
         // Each station's view, found by the sheet row both were declared in.
         let rig_wheels = |side: Side| -> Vec<RigWheel> {
-            (geom.rest.get(side).road_wheels().iter())
-                .zip(geom.wheel_treads.get(side))
-                .zip(geom.wheel_rows.get(side))
-                .map(|((&(_, radius), tread), row)| {
+            (geom.stations.get(side).iter())
+                .map(|station| {
                     let &(pivot, frame, view, _) = side_wheels[side.index()]
                         .iter()
-                        .find(|(_, _, _, station)| station == row)
+                        .find(|(_, _, _, row)| *row == station.row)
                         .unwrap_or_else(|| {
                             panic!(
-                                "{}: roadwheels[{row}] has no view node; repair the scene/spec correspondence",
-                                blueprint.file
+                                "{}: roadwheels[{}] has no view node; repair the scene/spec correspondence",
+                                blueprint.file, station.row
                             )
                         });
                     RigWheel {
                         pivot,
                         frame,
-                        radius,
-                        tread: tread.clone(),
+                        tread: station.tread.clone(),
                         dy: 0.0,
                         dvel: 0.0,
                         target: Default::default(),
@@ -615,7 +603,6 @@ fn bind_track_rigs(
             belt_len,
             count: spec.link_count,
             teeth: geom.teeth,
-            pin_to_inner: geom.model.pin_to_inner,
             wrap: Default::default(),
             presented_phase: [None; 2],
             sides,
@@ -848,9 +835,10 @@ fn drive_track_views(
             .try_normalize()
             .expect("a presented hull has a finite nonsingular transform");
         for (si, side) in rig.sides.iter_mut().enumerate() {
-            for wheel in &mut side.wheels {
+            let circles = side.rest.road_wheels();
+            for (wheel, (_, pin_radius)) in side.wheels.iter_mut().zip(circles) {
                 let wparams = WheelParams {
-                    reach: wheel.radius + gear.face_offset(),
+                    reach: pin_radius + gear.face_offset(),
                     ease_omega: wheel_lift_rise_omega(),
                     max_lift: blueprint.spec.track.suspension.bump_stop,
                     max_droop: gear.max_droop(Side::ALL[si]),
@@ -877,15 +865,16 @@ fn drive_track_views(
             .sides
             .each_ref()
             .map(|side| side.rest.lifted(|station| side.wheels[station].dy));
+        // Material pitch = belt_len / count exactly — the pin registration the sprocket lock
+        // assumes. The wrap wraps phase by the material loop itself, so a whole-loop advance
+        // shifts link identity by `count` ≡ 0 — seamless by construction.
+        let pitch = rig.belt_len / rig.count as f32;
         let input = wrap::WrapInput {
             dt,
             affine,
             belt_len: rig.belt_len,
             count: rig.count,
-            // Material pitch = belt_len / count exactly — the pin registration the sprocket lock
-            // assumes. The wrap wraps phase by the material loop itself, so a whole-loop advance
-            // shifts link identity by `count` ≡ 0 — seamless by construction.
-            pitch: rig.belt_len / rig.count.max(1) as f32,
+            pitch,
             face_offset: gear.face_offset(),
             probe_reach: PROBE_REACH,
             // The game draws no reference loop — skip the throwaway `sag_span` + `Vec` per side.
@@ -922,7 +911,7 @@ fn drive_track_views(
             if frames.bypass_change_detection().fit(
                 &out[si].joints,
                 phases[si],
-                rig.belt_len / rig.count.max(1) as f32,
+                pitch,
                 Stragglers::Keep,
             ) {
                 frames.set_changed();
@@ -939,16 +928,15 @@ fn drive_track_views(
                     .entity(side.belt)
                     .insert(VisualScope::PROXIED_CASTER);
             }
-            // Wheels roll on the track's INNER face (pin line − `pin_to_inner`, the measured inner
-            // offset — the pin does not run mid-plate, so it is not half the plate). Every axle
-            // angle is NEGATIVE (Bevy +X rotation moves a wheel's bottom toward −Z, and positive
-            // phase scrolls the lower run toward +Z) — `spin_angle` is the single flip point if a
-            // future model's conventions differ. Per-station radius → per-wheel roll radius + spin.
+            // Wheels roll on the track's INNER face, at their own tread radius. Every axle angle is
+            // NEGATIVE (Bevy +X rotation moves a wheel's bottom toward −Z, and positive phase
+            // scrolls the lower run toward +Z) — `spin_angle` is the single flip point if a future
+            // model's conventions differ.
             for wheel in &side.wheels {
                 let mut transform = views
                     .get_mut(wheel.view)
                     .expect("a bound wheel view keeps its transform until the rig is invalidated");
-                let angle = spin_angle(phases[si], wheel.radius - rig.pin_to_inner);
+                let angle = spin_angle(phases[si], wheel.tread.radius);
                 transform.set_if_neq(wheel.frame.pose(wheel.dy, angle));
             }
             // The sprocket and idler both carry their own axle-origin translation, so they are
@@ -960,9 +948,8 @@ fn drive_track_views(
             // toothless but WRAPPED: the belt segment around it rotates about the hub at the
             // pin-line rate (the inextensible pin polygon sets wrap rotation — the sprocket case
             // minus teeth), so it spins at `phase / pin_radius`. Only a wheel whose hub TRANSLATES
-            // over the stationary belly run rolls at the inner-face radius; subtracting
-            // `pin_to_inner` here over-rotates the idler by ~7%.
-            let pitch = rig.belt_len / rig.count as f32;
+            // over the stationary belly run rolls at the inner-face radius; the idler's own contact
+            // radius here over-rotates it by ~7%.
             {
                 let mut tr = views
                     .get_mut(side.sprocket_view)
@@ -1132,17 +1119,15 @@ mod tests {
                 plane_x,
                 lateral_stations: geom.grip_stations(side),
                 rest: rest.clone(),
-                wheels: (rest.road_wheels().iter())
-                    .zip(geom.wheel_treads.get(side))
-                    .map(|(&(center, radius), tread)| RigWheel {
-                        pivot: Vec3::new(plane_x, center.y, center.x),
+                wheels: (geom.stations.get(side).iter())
+                    .map(|station| RigWheel {
+                        pivot: station.centre.with_x(plane_x),
                         frame: GearFrame::new(
-                            Transform::from_translation(Vec3::new(plane_x, center.y, center.x)),
+                            Transform::from_translation(station.centre.with_x(plane_x)),
                             Affine3A::IDENTITY,
                         )
                         .unwrap(),
-                        radius,
-                        tread: tread.clone(),
+                        tread: station.tread.clone(),
                         dy: 0.0,
                         dvel: 0.0,
                         target: Default::default(),
@@ -1173,7 +1158,6 @@ mod tests {
             belt_len: geom.belt_len(),
             count: geom.link_count,
             teeth: geom.teeth,
-            pin_to_inner: geom.model.pin_to_inner,
             wrap: Default::default(),
             presented_phase: [None; 2],
             sides,
@@ -1387,10 +1371,8 @@ mod tests {
         let rig = fixture_rig(world, &geom);
         let side = &rig.sides[1];
         let wheel = &side.wheels[side.wheels.len() / 2];
-        let reach = side
-            .wheels
-            .iter()
-            .map(|wheel| wheel.radius + face_offset)
+        let reach = (side.rest.road_wheels().iter())
+            .map(|(_, radius)| radius + face_offset)
             .fold(0.0, f32::max);
         let first = travel + reach / 2.0;
         let (left, right) = wheel

@@ -19,6 +19,7 @@ use bevy::math::{Affine3A, Vec2, Vec3};
 use super::circles::WrapCircles;
 use super::contact::forces::phase_decompose;
 use super::derive::G;
+use super::loop_geom::outward_normal;
 use super::oracle::DepthOracle;
 use super::route::{
     SagClip, max_admissible_depth, polyline_len, resample, resample_loop, sag_depth, sag_span,
@@ -182,11 +183,12 @@ fn finish_side(
 ) -> WrapSideOutput {
     let side = &input.sides[si];
     let circles = side.circles;
-    let chord = rb.rear_up.distance(rb.front_up);
+    let (rear_up, front_up) = circles.return_ends();
+    let chord = rear_up.distance(front_up);
 
     // Diagnostic reference bypasses both filters; [`WrapInput::reference`] owns the opt-in.
     let reference = if input.reference {
-        close_loop(&rb.taut, rb.rear_up, rb.front_up, input.belt_len, circles)
+        close_loop(&rb.taut, input.belt_len, circles)
     } else {
         Vec::new()
     };
@@ -210,18 +212,12 @@ fn finish_side(
     let mut drape = Vec::new();
     // [`SagClip::EveryCircle`]: the DRAWN drape is pushed out of the sprocket and idler too, not
     // just the road wheels — and the length that costs is absorbed by `station_params`' strain.
-    sag_span(
-        rb.rear_up,
-        rb.front_up,
-        drawn_excess,
-        circles,
-        SagClip::EveryCircle,
-        &mut drape,
-    );
-    let mut loop_pts = circles.from_phase_origin(conformed, drape).concat();
-    if let Some(&first) = loop_pts.first() {
-        loop_pts.push(first);
+    sag_span(drawn_excess, circles, SagClip::EveryCircle, &mut drape);
+    let mut loop_pts = Vec::with_capacity(conformed.len() + drape.len() + 1);
+    for run in circles.from_phase_origin(&conformed, &drape) {
+        loop_pts.extend_from_slice(run);
     }
+    loop_pts.push(loop_pts[0]);
 
     // Material-registered sampling; [`station_params`] owns the strain map and tooth-drift bound.
     let (spacing, offset) = station_params(
@@ -592,9 +588,6 @@ struct RawBelly {
     /// Normalized distance along the lower route, including the end arcs. This is geometric
     /// correspondence across articulated routes, independent of their station counts.
     fractions: Vec<f32>,
-    /// [`WrapCircles::return_ends`], where the return run hangs from.
-    rear_up: Vec2,
-    front_up: Vec2,
 }
 
 /// [`taut_lower_run`] over the articulated gear, densely resampled and probed along outward
@@ -623,7 +616,7 @@ fn raw_belly<O: DepthOracle>(
 
 fn belly_geometry(circles: &WrapCircles) -> RawBelly {
     // Front-up → front arc → tangents/arcs → rear-up, without dedupe: resample uses walk spacing.
-    let (rear_up, front_up) = circles.return_ends();
+    let (rear_up, _) = circles.return_ends();
     let mut taut: Vec<Vec2> = Vec::new();
     taut_lower_run(circles, |p| taut.push(p));
 
@@ -632,11 +625,7 @@ fn belly_geometry(circles: &WrapCircles) -> RawBelly {
     stations.push(rear_up);
     let m = stations.len();
     let outs: Vec<Vec2> = (0..m)
-        .map(|i| {
-            let tan =
-                (stations[(i + 1).min(m - 1)] - stations[i.saturating_sub(1)]).normalize_or_zero();
-            Vec2::new(tan.y, -tan.x)
-        })
+        .map(|i| outward_normal(stations[i.saturating_sub(1)], stations[(i + 1).min(m - 1)]))
         .collect();
     let ground = outs.iter().map(|o| o.y < -GROUND_FACING_EPS).collect();
     let mut distance = 0.0;
@@ -655,8 +644,6 @@ fn belly_geometry(circles: &WrapCircles) -> RawBelly {
         ground,
         fractions,
         widened: Vec::new(),
-        rear_up,
-        front_up,
     }
 }
 
@@ -735,24 +722,15 @@ fn conformed_pts(rb: &RawBelly, eased: &[f32], circles: &WrapCircles) -> Vec<Vec
 /// Close diagnostic bottom (front-up → rear-up) with [`sag_span`]. `route::slack` makes the top
 /// taut if the bottom exceeds material length, rather than hiding that infeasibility in the drape.
 /// The drawn loop passes excess through [`SlackSpring`] instead.
-fn close_loop(
-    bottom: &[Vec2],
-    rear_up: Vec2,
-    front_up: Vec2,
-    belt_length: f32,
-    circles: &WrapCircles,
-) -> Vec<Vec2> {
+fn close_loop(bottom: &[Vec2], belt_length: f32, circles: &WrapCircles) -> Vec<Vec2> {
     let mut pts = bottom.to_vec();
-    let chord = rear_up.distance(front_up);
-    let excess = slack(belt_length, polyline_len(bottom), chord);
-    sag_span(
-        rear_up,
-        front_up,
-        excess,
-        circles,
-        SagClip::EveryCircle,
-        &mut pts,
+    let (rear_up, front_up) = circles.return_ends();
+    let excess = slack(
+        belt_length,
+        polyline_len(bottom),
+        rear_up.distance(front_up),
     );
+    sag_span(excess, circles, SagClip::EveryCircle, &mut pts);
     pts
 }
 
@@ -1032,12 +1010,11 @@ mod tests {
                         tiger_spec().track.idler.radius.right,
                     ),
                 ];
-                for (i, &circle) in circles.road_wheels().iter().enumerate() {
-                    targets.push((
-                        format!("wheel {i}"),
-                        circle,
-                        rig.wheel_treads.get(Side::Right)[i].radius,
-                    ));
+                for (i, (&circle, station)) in (circles.road_wheels().iter())
+                    .zip(rig.stations.get(Side::Right))
+                    .enumerate()
+                {
+                    targets.push((format!("wheel {i}"), circle, station.tread.radius));
                 }
 
                 // Settle window: the slack spring's own, at the drape this pose implies.

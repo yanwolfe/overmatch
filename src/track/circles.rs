@@ -9,6 +9,8 @@
 //! drives. The drive end decides one thing: where the drawn loop starts
 //! ([`WrapCircles::phase_origin`]).
 
+use std::ops::RangeInclusive;
+
 use bevy::math::Vec2;
 
 use super::route::external_tangent;
@@ -49,6 +51,13 @@ impl std::fmt::Display for WrapRole {
 /// The refused order: this sprocket or idler stands at neither end of its side.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct NotAnEnd(pub(crate) EndWheel);
+
+/// The refused pair: the `outer` wheel's circle holds the whole of the `inner` one's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Nested {
+    pub(crate) outer: WrapRole,
+    pub(crate) inner: WrapRole,
+}
 
 /// One side's wheels, each a centre `(z, y)` and the pin-line radius the belt wraps it at (m).
 #[derive(Clone, PartialEq, Debug)]
@@ -166,6 +175,32 @@ impl WrapCircles {
         posed
     }
 
+    /// The first end wheel nested with another wheel of its side while the road wheels travel over
+    /// `lift` (m, up from here). No line is tangent to two nested circles, so no belt goes round
+    /// both. The nearest approach decides, and it can lie inside the travel. Two road wheels may
+    /// nest: the belt goes round the outer one.
+    pub(crate) fn nested_end(&self, lift: RangeInclusive<f32>) -> Option<Nested> {
+        self.roles()
+            .filter(|(role, _)| matches!(role, WrapRole::End(_)))
+            .flat_map(|end| self.roles().map(move |other| (end, other)))
+            .filter(|((end, _), (other, _))| end != other)
+            .find_map(|((end, (axle, end_radius)), (other, (centre, radius)))| {
+                let travel = match other {
+                    WrapRole::End(_) => 0.0,
+                    WrapRole::RoadWheel(_) => (axle.y - centre.y).clamp(*lift.start(), *lift.end()),
+                };
+                let apart = axle.distance(centre + Vec2::Y * travel);
+                (apart <= (end_radius - radius).abs()).then(|| {
+                    let (outer, inner) = if end_radius > radius {
+                        (end, other)
+                    } else {
+                        (other, end)
+                    };
+                    Nested { outer, inner }
+                })
+            })
+    }
+
     /// The gear with every radius `by` metres larger: the shoe's outer face instead of its pins.
     pub(crate) fn grown(&self, by: f32) -> Self {
         let mut outer = self.clone();
@@ -229,7 +264,10 @@ mod tests {
     /// front fails with the sprocket at the rear.
     #[test]
     fn a_side_is_ordered_by_position_with_its_sprocket_at_either_end() {
-        for (sprocket, idler) in [(-2.0, 2.0), (2.0, -2.0)] {
+        for (sprocket, idler, [front, rear]) in [
+            (-2.0, 2.0, [EndWheel::Sprocket, EndWheel::Idler]),
+            (2.0, -2.0, [EndWheel::Idler, EndWheel::Sprocket]),
+        ] {
             let declared = vec![(at(1.0), "b"), (at(-1.0), "a"), (at(1.0), "c")];
             let (side, brought) =
                 WrapCircles::front_to_rear(at(sprocket), at(idler), declared).unwrap();
@@ -241,11 +279,6 @@ mod tests {
                 "sprocket at z = {sprocket}"
             );
             let roles: Vec<_> = side.roles().map(|(role, _)| role).collect();
-            let (front, rear) = if sprocket < idler {
-                (EndWheel::Sprocket, EndWheel::Idler)
-            } else {
-                (EndWheel::Idler, EndWheel::Sprocket)
-            };
             assert_eq!(
                 roles,
                 [
@@ -276,5 +309,53 @@ mod tests {
         }
         assert_eq!(order(-3.0, -2.0), Err(NotAnEnd(EndWheel::Idler)));
         assert_eq!(order(2.0, 3.0), Err(NotAnEnd(EndWheel::Sprocket)));
+    }
+
+    /// The loop builders draw a tangent from an end wheel to whatever wheel comes next, and two
+    /// nested circles have none: the belt would run through the wheel, or fold the loop inside
+    /// out. FIXTURE: a 0.3 m sprocket and idler round two 0.5 m road wheels, one circle changed at
+    /// a time. In the last case the road wheel nests only while it passes the idler's height,
+    /// which neither end of its travel shows.
+    #[test]
+    fn an_end_wheel_nested_with_another_wheel_is_found_in_any_pose() {
+        use WrapRole::{End, RoadWheel};
+        let (sprocket, idler) = ((Vec2::new(-2.0, 0.6), 0.3), (Vec2::new(2.0, 0.6), 0.3));
+        let wheels = [-1.0, 1.0].map(|z| (Vec2::new(z, 0.5), 0.5));
+        let nested = |sprocket, wheels: &[_], idler, lift| {
+            WrapCircles::fixture(sprocket, wheels, idler).nested_end(lift)
+        };
+        let still = 0.0..=0.0;
+        assert_eq!(nested(sprocket, &wheels, idler, -0.2..=0.2), None);
+        assert_eq!(
+            nested(
+                sprocket,
+                &wheels,
+                (Vec2::new(1.1, 0.55), 0.3),
+                still.clone()
+            ),
+            Some(Nested {
+                outer: RoadWheel(1),
+                inner: End(EndWheel::Idler),
+            })
+        );
+        assert_eq!(
+            nested((sprocket.0, 1.6), &wheels, idler, still.clone()),
+            Some(Nested {
+                outer: End(EndWheel::Sprocket),
+                inner: RoadWheel(0),
+            })
+        );
+        let coaxial = [wheels[0], wheels[1], (wheels[1].0, 0.2)];
+        assert_eq!(nested(sprocket, &coaxial, idler, still.clone()), None);
+        let high = (Vec2::new(1.1, 0.8), 0.3);
+        assert_eq!(nested(sprocket, &wheels, high, still), None);
+        assert_eq!(nested(sprocket, &wheels, high, 0.6..=0.6), None);
+        assert_eq!(
+            nested(sprocket, &wheels, high, 0.0..=0.6),
+            Some(Nested {
+                outer: RoadWheel(1),
+                inner: End(EndWheel::Idler),
+            })
+        );
     }
 }

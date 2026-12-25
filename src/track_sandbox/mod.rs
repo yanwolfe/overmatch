@@ -913,14 +913,15 @@ fn build_rig(
         track.link_count,
         &suspension.0,
     );
-    let window = geom.window;
+    let window = geom.link_window(&suspension.0);
     // No provenance branch: a failed marker read aborts in `marker_model::refuse` rather than falling
     // back to the RON, so a rig that exists was measured off the glb by construction.
     info!(
-        "rig: Tiger I (glb markers) — {} road wheels/side, pitch {:.4} m × {} links = {:.3} m loop \
+        "rig: {} (glb markers) — {} road wheels/side, pitch {:.4} m × {} links = {:.3} m loop \
          vs a {:.3} m rest wrap (slack {:+.3} m, droop limiter {:?}; n_min {} = the hard floor, \
          n_droop {} = the chain→spring crossover, which is SOFT — above it the belt simply carries \
          slack, as a real tensioned track does); ride height {:.3} m, track plane ±{:.3} m",
+        blueprint.file,
         geom.wheel_count(Side::Right),
         geom.pitch,
         geom.link_count,
@@ -1045,21 +1046,17 @@ fn build_rig(
                 // Mesh-less, collider-less road-wheel carriers: `Suspension` for cosmetics,
                 // `RigWheel` for lookup. The glb renders wheels and the belt carries ground load.
                 // Preserve each node's lateral x: interleaved rows do not all sit on the track plane.
-                for (station, ((&centre, tread), &row)) in (geom.road_wheels.get(side).iter())
-                    .zip(geom.wheel_treads.get(side))
-                    .zip(geom.wheel_rows.get(side))
-                    .enumerate()
-                {
+                for (index, station) in geom.stations.get(side).iter().enumerate() {
                     parent.spawn((
-                        StationAddress(spec.roadwheels[row].node.clone()),
-                        RoadTread(tread.clone()),
+                        StationAddress(spec.roadwheels[station.row].node.clone()),
+                        RoadTread(station.tread.clone()),
                         RigWheel {
                             side,
-                            role: WrapRole::RoadWheel(station),
+                            role: WrapRole::RoadWheel(index),
                         },
-                        Transform::from_translation(centre),
+                        Transform::from_translation(station.centre),
                         Suspension {
-                            pivot_local: centre,
+                            pivot_local: station.centre,
                             dy: 0.0,
                             dvel: 0.0,
                         },
@@ -1342,8 +1339,8 @@ fn tune_rig_counts(
 /// Rebuild [`RigGeom`] without re-reading the glb ([`RigGeom::rebuild`]); validate construction,
 /// then update inertia/transmission, geometry, [`PinBelt`] (pitch × link_count length,
 /// link_count stations), and loop-indexed state via [`BeltState::reseat`].
-/// Geometry keeps length, sprocket circle, ride height and window
-/// verdict coherent; grip slabs must match the loop and never resize in the force law.
+/// Geometry keeps length, sprocket circle and ride height coherent; grip slabs must match the loop
+/// and never resize in the force law.
 /// Skip the initial insert and matching/unchanged counts to avoid per-frame rebuilds.
 /// [`refresh_gear`] / [`refresh_track_colliders`] consume the geometry change.
 #[expect(
@@ -1367,7 +1364,7 @@ fn apply_rig_counts(
         return;
     }
     let params = &suspension.0;
-    let next = geom.rebuild(counts.teeth, counts.link_count, params);
+    let next = geom.rebuild(counts.teeth, counts.link_count);
     if let Err(error) = next.validate(params) {
         warn!("track sandbox: refused tuning: {error}");
         *counts = RigCounts {
@@ -1401,7 +1398,7 @@ fn apply_rig_counts(
     *pin_belt = PinBelt::for_rig(&geom);
     belt_state.reseat();
     // Keep tuning verdicts in the log for choosing values to commit to RON.
-    let window = geom.window;
+    let window = geom.link_window(params);
     info!(
         "tuned: {} teeth, {} links = {:.3} m loop vs a {:.3} m rest wrap (slack {:+.3} m, \
          {:?}-limited; n_min {} = hard floor, n_droop {} = the soft chain→spring crossover)",
