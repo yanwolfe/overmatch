@@ -961,14 +961,14 @@ The state and the display hold the lever really pulled. Nothing ties the belts t
   then by its brake: the brake's own capacity is most of how it handles;
 - a pulled lever asks the engine for nothing. At rest without throttle it moves nothing and park
   holds; without throttle on the move it is a released pedal;
-- the crank carries the outer belt's whole load and of the inner's what its slipping clutch passes.
-  The Driver judges gears by that load, and credits none with more pull than the side clutches pass.
-  The grip it caps them by is still both belts', though a freed inner belt lends none.
+- the crank rides the outer belt, carrying its whole load and of the inner's what its slipping
+  clutch passes. The Driver judges gears by that load at the hull's speed over that belt, and
+  credits none with more pull than the side clutches pass. The grip it caps them by is still both
+  belts', though a freed inner belt lends none.
 
-A turn holds its gear, taking no upshift, where a detent's radius belongs to the engaged gear. A
-lever ties nothing to the gear, so the Driver shifts through its turn. Its brake buys no cut: the
-ledger reads the force through the gear apart from every brake's, so a braked belt never passes for a
-gear pulling less, in the turn or in the window after it.
+Whichever way a tank steers, the Driver buys no higher gear for its pull in a turn, nor until it has
+driven straight for a whole window
+([architecture section 5a](architecture.md#5a-ground-under-a-contact-146), clause 3).
 
 Straight, two closed side clutches still tie the belts through the shaft between them, main clutch
 open or not: each passes up to its rating from the faster belt to the slower. An open main clutch

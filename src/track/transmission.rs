@@ -932,6 +932,8 @@ pub struct TransmissionReport {
     /// The clutch held the crank to the belts throughout the reported interval. A tick report
     /// requires every substep locked before the Driver counts it as that gear's held sample.
     pub locked: bool,
+    /// The steering order turned nothing ([`SteerOrder::straight`]).
+    pub straight: bool,
     /// Combustion power capacity at the pre-tick operating point (W).
     pub power_available: f32,
     /// The last mechanical interval; its named work counters cover the enclosing tick.
@@ -1653,6 +1655,7 @@ fn finish_rows(
             pulling: controls.propulsive >= dead(),
             driving,
             locked,
+            straight: controls.order.straight(),
             ..TransmissionReport::default()
         },
         clutch_torque as f32,

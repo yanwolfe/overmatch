@@ -22,6 +22,14 @@ fn row(jacobian: &[f64], capacity: f64) -> Row {
     }
 }
 
+/// Fixture generator of numbers in [0, 1].
+fn random(mut seed: u64) -> impl FnMut() -> f64 {
+    move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 32) as f64 / f64::from(u32::MAX)
+    }
+}
+
 /// Cyclic coordinate minimization is independent of the production assignment/elimination
 /// solver. It first solves with every eligible static bound, then shrinks only rows whose slip
 /// cannot be held. The certificate must reject dynamic-only solvers even when their KKT signs fit.
@@ -469,11 +477,7 @@ fn certify_polygon(speeds: &[Speed], rows: &[Row], limits: &[ImpulseLimit], resu
 /// original box assignments misses interior sliding optima on aggregate faces.
 #[test]
 fn combination_faces_have_checker_certified_optima_including_interior_sliding() {
-    let mut seed = 918713_u64; // Fixture generator seed and coefficients.
-    let mut random = || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-        (seed >> 32) as f64 / u32::MAX as f64
-    };
+    let mut random = random(918713);
     for case in 0..600 {
         let speeds = [
             speed(4.0 * random() - 2.0, 0.5 + random() * 5.0, random()),
@@ -563,11 +567,7 @@ fn crank_and_belts(random: &mut impl FnMut() -> f64, belts: [f64; 2]) -> ([Speed
 /// cancelling roundoff, and a tolerance read off them refuses every face.
 #[test]
 fn a_limit_of_zero_has_its_face_where_its_rows_need_no_impulse() {
-    let mut seed = 72031_u64; // Fixture generator seed and coefficients.
-    let mut random = || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-        (seed >> 32) as f64 / u32::MAX as f64
-    };
+    let mut random = random(72031);
     for _ in 0..300 {
         let belts = random();
         let (speeds, rows) = crank_and_belts(&mut random, [belts; 2]);
@@ -585,11 +585,7 @@ fn a_limit_of_zero_has_its_face_where_its_rows_need_no_impulse() {
 /// both, so the one stop their tie leaves independent holds both belts at exactly zero.
 #[test]
 fn rows_sharing_a_limits_price_still_hold_their_combination_exactly() {
-    let mut seed = 72031_u64; // Fixture generator seed and coefficients.
-    let mut random = || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-        (seed >> 32) as f64 / u32::MAX as f64
-    };
+    let mut random = random(72031);
     for _ in 0..300 {
         let belts = [random(), random()];
         let (speeds, [left, right]) = crank_and_belts(&mut random, belts);

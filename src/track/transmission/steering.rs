@@ -11,7 +11,7 @@
 
 use bevy::ecs::error::BevyError;
 
-use super::{DriveMount, TransmissionParams, TransmissionState, dead};
+use super::{DriveMount, MEAN, SIDES, TransmissionParams, TransmissionState, dead};
 use crate::provenance::{Provenance, Sourced};
 use crate::track::side::Side;
 
@@ -137,9 +137,26 @@ pub(crate) struct CrankLoad {
 }
 
 impl SteerOrder {
-    /// The turn takes no higher gear: a tie's radius belongs to the engaged one.
-    pub(crate) fn holds_gear(&self) -> bool {
-        self.tie_ratio() != 0.0
+    /// Nothing in the order turns the tank: no ratio between the belts, no clutch let go and no
+    /// brake.
+    pub(crate) fn straight(&self) -> bool {
+        let even = match self.path {
+            DrivePath::Tied { ratio, .. } => ratio == 0.0,
+            DrivePath::Sided { clutch, .. } => clutch == [1.0; 2],
+        };
+        even && self.brake == [0.0; 2]
+    }
+
+    /// How much each belt's speed counts in that of the gearbox's shaft, which the crank follows:
+    /// both under a tie, and the closed side's alone once the other's clutch lets go.
+    pub(crate) fn shaft(&self) -> [f64; 2] {
+        match self.path {
+            DrivePath::Tied { .. } => MEAN,
+            DrivePath::Sided { clutch, .. } => Side::ALL
+                .into_iter()
+                .find(|pulled| clutch[pulled.index()] < 1.0)
+                .map_or(MEAN, |pulled| SIDES[1 - pulled.index()]),
+        }
     }
 
     /// Half the belts' speed difference per rad/s of the crank, positive to the right; zero where

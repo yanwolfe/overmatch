@@ -371,8 +371,8 @@ fn held_equations(
         for line in &mut equations {
             let own = price(line);
             if own != 0.0 {
-                // Cross-multiplied rather than divided: a limit on one speed's impulse repeats that
-                // speed's column, and the two products then cancel to exactly zero.
+                // Cross-multiplied rather than divided: where the limit repeats a speed's column
+                // ([`ImpulseLimit`]), the two products cancel to exactly zero.
                 for (value, other) in line.iter_mut().zip(&pivot) {
                     *value = price(&pivot) * *value - own * other;
                 }
@@ -515,6 +515,8 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 /// A bound on a linear combination of row impulses. Bounds must admit zero, as must every
 /// row when combinations are supplied, so the feasible polytope is nonempty in every regime.
+/// A bound on one speed's impulse repeats that speed's column of the rows bit for bit: what the
+/// rows hold without its price ([`held_equations`]) then keeps no trace of that speed.
 #[derive(Clone, Debug)]
 pub(crate) struct ImpulseLimit {
     pub coefficients: Inline<f64>,

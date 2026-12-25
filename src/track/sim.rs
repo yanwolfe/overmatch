@@ -23,8 +23,8 @@ use avian3d::dynamics::rigid_body::forces::ForcesItem;
 use avian3d::dynamics::solver::schedule::SubstepSolverSystems;
 use avian3d::dynamics::solver::solver_body::SolverBodyIndex;
 use avian3d::prelude::{
-    ComputedMass, LinearVelocity, PhysicsSchedule, PhysicsStepSystems, RigidBody, Rotation,
-    Sleeping, SolverSystems, SubstepSchedule, Substeps, WriteRigidBodyForces,
+    AngularVelocity, ComputedMass, LinearVelocity, PhysicsSchedule, PhysicsStepSystems, RigidBody,
+    Rotation, Sleeping, SolverSystems, SubstepSchedule, Substeps, WriteRigidBodyForces,
 };
 use bevy::ecs::query::QueryData;
 use bevy::math::Vec2;
@@ -730,24 +730,15 @@ impl TrackGear {
 }
 
 /// The Driver feels the step ([`super::driver`]) on its load: the sampled contacts as pushes and
-/// the solver's faces as history for the ledger. `velocity` is the hull's (m/s, world),
-/// `forward` its unit forward axis and `mass` its mass (kg).
+/// the solver's faces as history for the ledger.
 pub(crate) fn feel_tick(
     sense: &mut super::driver::DriverSense,
     load: &BeltLoad,
-    velocity: Vec3,
-    forward: Vec3,
-    mass: f32,
+    hull: super::driver::FeltHull,
     dt: f32,
 ) -> Option<super::driver::Sensed> {
-    sense.tick(
-        velocity,
-        forward,
-        (load.speed[0] + load.speed[1]) * 0.5,
-        mass,
-        load.contacts,
-        dt,
-    )
+    let belts = (load.speed[0] + load.speed[1]) * 0.5;
+    sense.tick(hull, belts, load.contacts, dt)
 }
 
 /// Shape intent and prepare the step's constant orders on `load`, with the Driver's reading
@@ -994,6 +985,7 @@ struct OpenTank {
     body: &'static RigidBody,
     rotation: &'static Rotation,
     velocity: &'static LinearVelocity,
+    turning: &'static AngularVelocity,
     mass: &'static ComputedMass,
     command: &'static ParsedTankCommand,
     drive: &'static TrackDrive,
@@ -1040,9 +1032,13 @@ fn open_drivetrains(
         let sensed = feel_tick(
             &mut tank.sense,
             load,
-            tank.velocity.0,
-            tank.rotation.0 * Vec3::NEG_Z,
-            tank.mass.value(),
+            super::driver::FeltHull::of(
+                tank.rotation.0,
+                tank.velocity.0,
+                tank.turning.0,
+                tank.mass.value(),
+                gear.plane_x,
+            ),
             dt,
         );
         let target = drive_target(tank.command, tank.volumes, tank.capabilities, &volumes);
@@ -2208,10 +2204,14 @@ mod tests {
                 .get_mut::<super::super::driver::DriverSense>(root)
                 .unwrap()
                 .tick(
-                    Vec3::NEG_Z * speed,
-                    Vec3::NEG_Z,
+                    super::super::driver::FeltHull::of(
+                        Quat::IDENTITY,
+                        Vec3::NEG_Z * speed,
+                        Vec3::ZERO,
+                        2.0 * fp.grip.side_weight / super::super::derive::G,
+                        [-1.0, 1.0], // Fixture belt planes; the hull does not yaw.
+                    ),
                     speed,
-                    2.0 * fp.grip.side_weight / super::super::derive::G,
                     super::super::driver::Contacts {
                         soft: [Vec3::ZERO; 2],
                         grip: 0.0,
