@@ -42,21 +42,19 @@ fairly sharp (by eye). Beam and sharp bow differ by weld lines and a small blunt
 scans and the best paid model do have the sharp bow. The rework is small: cut both plates back and set in one
 closed beam. Number 1 below already has the strip.
 
-### The set: a proposal, awaiting the owner's choice
+### The set, chosen by the owner
 
-The owner filters twelve models by eye on a page of pictures kept outside git. Numbers are that page's.
+By eye, from a page of twelve; numbers are those of section 2.
 
 | | Model | What we take | Edit or look |
 |---|---|---|---|
-| 1 | nikita_kravtsov, **open first** | Proportions, turret mesh to reshape, wheels, idler, sprocket, both shoes, fenders, barrel | Edit, with credit |
-| 2 | Zdbice scan | The true turret and hull form, laid under ours | Edit allowed; we use it as a guide |
-| 5 | joeshu | Machine gun ball, driver's hatch, headlight, hooks, handles | Edit, with credit |
-| 6 | DedRam | Engine deck grilles and mesh, exhausts, roof fittings | Edit, with credit |
-| 7 | Lubecki scan | Second opinion on turret sides, seam and rear plate | As number 2 |
-| 4 | KCISA | Hatch insides and interior, later | Edit, with credit |
+| 4 | KCISA, **the base, open first** | Hull, turret, wheels, fittings, interior, reworked to the sizes in section 3 | Edit, with credit |
+| 8, 9 | Ryzhkov's turret and tank, not bought | The accurate shape to work towards: look, measure, build our own | Look only |
+| 2, 7, 10 | The three scans | Angles and sizes, never surfaces: a plane fitted over a whole plate averages the noise out, and a size counts when the scans agree | Guide |
 
-**Why number 1 opens first:** the cleanest free mesh, flat hull plates, and the right wheels, sprocket, fenders,
-roof domes and both shoes. All six are free.
+Numbers 1 and 6 are rejected and not used. Number 5 is a spare source of small fittings. **Where sections 4 and 5
+below still start from number 1, read number 4:** its known faults are messy triangles, tracks in whole runs, a
+sharp bow and late rear drums.
 
 **Buy nothing to begin.** Two paid files give what the free ones do not, to look at and measure only:
 
