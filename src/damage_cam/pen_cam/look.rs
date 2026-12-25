@@ -301,7 +301,7 @@ impl LookMaterial {
     /// A state fill at `condition`: reduced, red from the bottom of `stand` up to its share over
     /// the untouched grey, a crisp lighter line between them; out of action, the whole mesh
     /// charcoal under a red hatch, whatever its `stand`: no height bounds it. `stand` is `None`
-    /// where none of the component's meshes has loaded, so none is drawn.
+    /// where none of the component's meshes is drawn.
     pub fn set_condition(&mut self, condition: Condition, stand: Option<Stand>) {
         let (color, line, hatch, stand) = match condition {
             Condition::Damaged(_) => (timeline::STATE_RED, timeline::STATE_LINE, false, stand),

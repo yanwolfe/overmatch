@@ -96,6 +96,11 @@ pub(crate) struct GeometryLodLevel {
     pub(crate) level: usize,
 }
 
+/// What a mesh drawn over a scene primitive takes from it, with `clone_components`, to be drawn at
+/// that primitive's level of detail and no other: [`adapt_bands`] moves both bands alike. A
+/// primitive at source detail has neither, and draws at every distance.
+pub(crate) type LodBand = (GeometryLodLevel, VisibilityRange);
+
 /// This scene primitive has been through the chain scan. Primitives the certificate does not name
 /// carry this and nothing else.
 #[derive(Component)]
@@ -512,39 +517,84 @@ pub(crate) fn compose_view_profile(
     );
 }
 
-/// Rewrite every band on a profile move. THE ONE WRITER, apart from the bind.
+/// Rewrite every band on a profile move. THE ONE WRITER, apart from the bind and a [`LodBand`] as
+/// it is taken.
 ///
 /// `GeometryLodLevel` is exactly the set of entities bevy selects for. A track belt carries none:
 /// its rung is a fact it owns and rewrites (`track::link_view`), and a band on it would be a second
 /// writer of it.
 fn adapt_bands(
-    mut commands: Commands,
     chains: Option<Res<GeometryLodChains>>,
     view: Res<ViewProfile>,
-    levels: Query<(Entity, &GeometryLodLevel)>,
+    mut levels: Query<(&GeometryLodLevel, &mut VisibilityRange)>,
 ) {
     // No chain table yet: no certificate has resolved, so no entity carries a level either.
     let Some(chains) = chains else {
         return;
     };
-    for (entity, level) in &levels {
+    for (level, mut range) in &mut levels {
         // `attach_rungs` writes every level from the installed table: the chain's own index, and
         // 0 for the source or 1..=rungs for a rung.
         let chain = chains
             .at(level.chain)
             .expect("a level names a chain of the installed table (attach_rungs)");
-        let band = chain
+        *range = chain
             .bands(*view)
             .into_iter()
             .nth(level.level)
             .expect("a level is the source or one of its chain's rungs (attach_rungs)");
-        commands.entity(entity).insert(band);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+    use crate::view::ViewFacts;
+
+    /// A new view moves every level to its band there, and a mesh drawn over a level with it. The
+    /// x-ray's marks rely on it: each takes its level's [`LodBand`] once, when it is spawned.
+    #[test]
+    fn a_new_view_moves_a_level_and_the_mesh_drawn_over_it_alike() {
+        let view = |height_px| {
+            let facts = ViewFacts::new(1.0, height_px).expect("a measured view");
+            ViewProfile::of(facts, 1.0)
+        };
+        let chain = Chain {
+            radius_m: 1.0,
+            rungs: vec![certificate::Rung {
+                mesh: "rung".to_owned(),
+                deviation_mm: 10.0,
+            }],
+        };
+        let (before, after) = (chain.bands(view(1080.0)), chain.bands(view(2160.0)));
+        assert!(before != after, "the view moves the switch");
+        let mut world = World::new();
+        world.insert_resource(GeometryLodChains {
+            chains: vec![ResolvedChain {
+                key: "mesh#0".to_owned(),
+                chain,
+                rungs: vec![Handle::default()],
+            }],
+            by_mesh: HashMap::new(),
+        });
+        world.insert_resource(view(2160.0));
+        let drawn = [0, 1].map(|level| {
+            let over = world.spawn_empty().id();
+            let band = before[level].clone();
+            let mut mesh = world.spawn((GeometryLodLevel { chain: 0, level }, band));
+            mesh.clone_components::<LodBand>(over);
+            [mesh.id(), over]
+        });
+        world.run_system_once(adapt_bands).unwrap();
+        for (level, (meshes, band)) in drawn.iter().zip(&after).enumerate() {
+            for mesh in meshes {
+                let held = world.get::<VisibilityRange>(*mesh);
+                assert!(held == Some(band), "level {level}");
+            }
+        }
+    }
 
     /// EVERY RUNG MESH RECORD SHIPS TANGENTS.
     ///

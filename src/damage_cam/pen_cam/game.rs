@@ -1419,6 +1419,18 @@ mod tests {
         (app, player, [hull_mesh, turret_mesh], camera)
     }
 
+    /// Take one HP from the component [`world_xray_app`]'s turret mesh is named after.
+    fn reduce_turret_component(app: &mut App) {
+        let world = app.world_mut();
+        let named = report("s9_breech_and_loader").components[0].name.clone();
+        let mut pools = world.query::<(&Name, &mut crate::ballistics::ComponentHealth)>();
+        let (_, mut pool) = pools
+            .iter_mut(world)
+            .find(|(name, _)| name.as_str() == named)
+            .expect("the turret mesh's component");
+        pool.take(crate::ballistics::POOL_UNITS_PER_HP);
+    }
+
     /// Press the x-ray key for one frame.
     fn press_x(app: &mut App) {
         app.world_mut()
@@ -2096,14 +2108,7 @@ mod tests {
                 commands.spawn((belt, pose)).id()
             })
             .unwrap();
-        let world = app.world_mut();
-        let named = report("s9_breech_and_loader").components[0].name.clone();
-        let mut pools = world.query::<(&Name, &mut crate::ballistics::ComponentHealth)>();
-        let (_, mut pool) = pools
-            .iter_mut(world)
-            .find(|(name, _)| name.as_str() == named)
-            .expect("the turret mesh's component");
-        pool.take(crate::ballistics::POOL_UNITS_PER_HP);
+        reduce_turret_component(&mut app);
         let (_, crossing, vocabulary, _) = incoming("s1_through_crew", 1200);
         receive(&mut app, crossing, &vocabulary);
         press_x(&mut app);
@@ -2125,6 +2130,75 @@ mod tests {
             4,
             "the look, a belt's, the outline and the glow: {materials:?}"
         );
+    }
+
+    /// The x-ray marks a component at the level of detail drawn and at no other: the tints and the
+    /// mask copy over each of its meshes take that mesh's level and range, and a reduced one's fill
+    /// is measured on the level the player's camera sees. The player relies on it: a mark that
+    /// ignores the level draws over the one on show, or fills to another's height. Fixture: the
+    /// turret mesh's second level is four times its height, and takes over a metre past the
+    /// camera or a metre before it.
+    #[test]
+    fn the_xray_marks_a_component_at_the_level_of_detail_drawn() {
+        use bevy::camera::visibility::VisibilityRange;
+
+        use crate::geometry_lod::GeometryLodLevel;
+
+        const HALF_HEIGHTS: [f32; 2] = [0.5, 2.0];
+
+        for (seen, past) in [1.0, -1.0].into_iter().enumerate() {
+            let (mut app, _, [_, source], camera) = world_xray_app();
+            reduce_turret_component(&mut app);
+            let world = app.world_mut();
+            // The tank stands at the origin.
+            let camera = world.get::<Transform>(camera).unwrap().translation;
+            let switch = camera.length() + past;
+            let material = world.get::<MeshMaterial3d<StandardMaterial>>(source);
+            let material = material.unwrap().clone();
+            let pose = (Transform::IDENTITY, Visibility::default(), ChildOf(source));
+            let rung = world.spawn((material, pose)).id();
+            let levels = [source, rung];
+            let bands = [(0.0, switch), (switch, f32::INFINITY)];
+            for (level, (from, to)) in bands.into_iter().enumerate() {
+                let cuboid = Cuboid::new(1.0, 2.0 * HALF_HEIGHTS[level], 1.0);
+                let mesh = world.resource_mut::<Assets<Mesh>>().add(cuboid);
+                world.entity_mut(levels[level]).insert((
+                    Mesh3d(mesh),
+                    GeometryLodLevel { chain: 0, level },
+                    VisibilityRange::abrupt(from, to),
+                ));
+            }
+            press_x(&mut app);
+            run(&mut app, 0.2);
+
+            let world = app.world_mut();
+            let mut items = world.query_filtered::<(
+                &ChildOf,
+                Option<&GeometryLodLevel>,
+                Option<&VisibilityRange>,
+            ), With<xray::XRayItem>>();
+            let mut marks = 0;
+            for (part, level, band) in items.iter(world) {
+                let part = part.parent();
+                if !levels.contains(&part) {
+                    continue;
+                }
+                assert!(level.is_some() && level == world.get::<GeometryLodLevel>(part));
+                assert!(band.is_some() && band == world.get::<VisibilityRange>(part));
+                marks += 1;
+            }
+            assert_eq!(marks, 6, "a fill, an outline and a mask copy on each level");
+            let mut fills =
+                world.query_filtered::<&MeshMaterial3d<LookMaterial>, With<stage::BoxTint>>();
+            let looks = world.resource::<Assets<LookMaterial>>();
+            let spans: Vec<_> = fills
+                .iter(world)
+                .map(|fill| looks.get(&fill.0).unwrap().params.span)
+                .map(|span| (span.x, span.y))
+                .collect();
+            let drawn = HALF_HEIGHTS[seen];
+            assert_eq!(spans, [(-drawn, drawn); 2], "level {seen} is drawn");
+        }
     }
 
     /// A record plays once, from the moment it first shows: a record that lands while the x-ray is
