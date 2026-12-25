@@ -63,6 +63,10 @@ impl DriveFeel {
             0.0 < self.wide_on.0 && self.wide_on.0 < self.tight_on.0 && self.tight_on.0 < 1.0,
             "assets/input/drive.ron: author ordered wide_on < tight_on within (0, 1)"
         );
+        assert!(
+            super::transmission::dead() <= self.wide_on.0,
+            "assets/input/drive.ron: author wide_on at or past assets/driving/actuation.ron's dead, so an engaged detent always asks the engine for its turn"
+        );
     }
 
     #[cfg(test)]
@@ -262,6 +266,20 @@ mod tests {
         )
         .unwrap();
         feel.tight_on.0 = 1.0; // Fixture: the always-reachable full-lever endpoint.
+        feel.validate();
+    }
+
+    /// A detent inside the pedal's dead band would tie the belts to a crank nobody asks to turn:
+    /// the drivetrain takes a crank speed from every tied turn.
+    #[test]
+    #[should_panic(expected = "author wide_on at or past")]
+    fn a_detent_inside_the_dead_band_is_refused() {
+        let mut feel: DriveFeel = crate::provenance::from_shipped_str(
+            "assets/input/drive.ron",
+            include_str!("../../assets/input/drive.ron"),
+        )
+        .unwrap();
+        feel.wide_on.0 = super::super::transmission::dead().next_down();
         feel.validate();
     }
 

@@ -155,23 +155,10 @@ path-dependent transmission state inventoried below.
 
 ### Authoritative transmission-state inventory
 
-The current `TransmissionState` has **10 fields DERIVED by exhaustive struct inventory**, all
-`REPLICATE-EXACT`; `DERIVE` and `LOCAL-VIEW` each contain **0 fields DERIVED**. `TankTransmission`
-replicates as one atomic server-authoritative component. Clients render the server stream and do
+`TransmissionState` (`src/track/transmission.rs`) is the whole inventory, every field
+`REPLICATE-EXACT`; the docs of its fields and their types say what each carries. `TankTransmission`
+replicates it as one atomic server-authoritative component. Clients render the server stream and do
 not simulate it (ADR-0037). The exhaustive projection owns the hash and trace order.
-
-- `gear`: the engaged ratio selected by prior decisions.
-- `shift_ticks`: progress through a paid drive interruption.
-- `steer`: the steering mechanism's own state, a variant a mechanism: for steering gears the engaged
-  detent and the passive mean-stop latch retained through side-stop handover, for side clutches the
-  lever's travel.
-- `reverse`: the engaged direction ladder.
-- `park`: the persistent parking lever.
-- `brake_pedal`: the service brake pedal's travel, 0 at spawn.
-- `omega_e`: crank speed, with raw float bits; constructed at idle from data at spawn.
-- `clutch`: `Out`, `Slip` or `In`, the solved row outcome.
-- `launch`: unchosen ratio, take-up of a selected ratio, or locked; take-up retains its launch floor until the first solved lock.
-- `reversal_hold_ticks`: progress through the stopped reversal pause.
 
 All state is constructed synchronously from data at spawn. Mean/difference speeds, perceived
 load, candidate force, spare, brake forces and readouts are algebraic. The accepted Driver-law
@@ -974,6 +961,11 @@ The state and the display hold the lever really pulled. Nothing ties the belts t
   The Driver judges gears by that load, and credits none with more pull than the side clutches pass.
   The grip it caps them by is still both belts', though a freed inner belt lends none.
 
+A turn holds its gear, taking no upshift, for either of two reasons: a detent's radius belongs to the
+engaged gear; and a steering brake lowers the sprockets' net force the Driver's ledger reads, which
+would pass for the engaged gear pulling less. A lever that only slips its clutch has neither, so the
+Driver shifts through that turn.
+
 Straight, two closed side clutches still tie the belts through the shaft between them, main clutch
 open or not: each passes up to its rating from the faster belt to the slower.
 
@@ -1031,11 +1023,9 @@ Tigerfibel D 656/27 p. 41 parks on the hand lever; Spielberger pp. 51-55 describ
 hand actuation of the same two Argus discs. Parking applies both side-stop rows, each at the
 rated-grade per-side capacity; it resists mean and differential motion.
 The separate gearbox main-shaft button cancels clutch drag during neutral turns (British MI
-summary, Nov 1943, Preliminary Report No. 19). Its row acts on the mean alone. Its StandIn rule carries
-what both side brakes do. The sheet's `neutral_hold` carries only that stand-in label. Missing gearbox-brake torque and reduction would
-be settled by OLVAR manual D 656/21+ Pt 2 or measured torque/reduction; a sourced figure would
-replace the rule. The shared StandIn static/sliding factor covers both devices until either
-has a sourced lining ratio. No gearbox torque law is inferred.
+summary, Nov 1943, Preliminary Report No. 19). Its row acts on the mean alone. It carries what both
+side brakes do, a stand-in whose missing facts the sheet's `neutral_hold` label names. No gearbox
+torque law is inferred.
 Rejected: the steering member's rating (difference, not common load), an unbounded hold (no
 source), and torque multiplied by a selected gear without sourced construction and torque.
 A gearbox without that brake authors `neutral_hold: None`; side clutches have no such field.

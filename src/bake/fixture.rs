@@ -241,13 +241,11 @@ TankSpec(
                     clutch_capacity_nm: (1600.0, Fixture(\"fixture main clutch\")),
                 ),
                 gearbox: (
-                    forward_speeds_kmh: [5.0, 8.0],
-                    reverse_speeds_kmh: [5.0],
-
+                    forward_speeds_kmh: ([5.0, 8.0], Fixture(\"fixture gear speeds\")),
+                    reverse_speeds_kmh: ([5.0], Fixture(\"fixture gear speeds\")),
                     launch_gears: (4, Fixture(\"fixture launch limit\")),
                     max_step: (3, Fixture(\"fixture shift reach\")),
                     shift_secs: (0.3, Fixture(\"fixture shift interruption\")),
-
                 ),
                 steering: Geared(
                     radii: ([(4.0, 12.0), (6.4, 19.2)], Fixture(\"fixture radii\")),

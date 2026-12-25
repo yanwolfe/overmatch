@@ -646,8 +646,8 @@ impl TrackGear {
         let gearbox = &spec.powertrain.transmission.gearbox;
         info!(
             "declared transmission: {}F/{}R",
-            gearbox.forward_speeds_kmh.len(),
-            gearbox.reverse_speeds_kmh.len()
+            gearbox.forward_speeds_kmh.0.len(),
+            gearbox.reverse_speeds_kmh.0.len()
         );
         let mut pin_radius = 0.0_f32;
         for side in Side::ALL {

@@ -32,12 +32,6 @@ use steering::{DrivePath, Fitting, SteerOrder, Steering};
 #[cfg(feature = "bitprobe")]
 use crate::bitprobe::TransmissionProbe;
 
-/// StandIn: the slip guard substitutes for the missing over-rev engine outcome. Its width
-/// can set descent speed; the owner must choose that outcome before this guard is replaced.
-pub(crate) fn overrev_margin_rpm() -> f32 {
-    engine_control().overrev_margin_rpm.value
-}
-
 /// Engine and Driver stand-ins, admitted before the drivetrain can be constructed.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -188,7 +182,6 @@ pub struct TransmissionParams {
     pub gears_rev: Vec<f32>,
     /// Sprocket pitch radius (m): belt speed = engine speed / G × r_s.
     pub sprocket_radius: f32,
-    pub half_tread_m: f32,
     /// Declared highest start gear and largest one-window gear step.
     pub launch_gears: u8,
     pub max_step: u8,
@@ -198,13 +191,7 @@ pub struct TransmissionParams {
     /// Static/dynamic multiplier for a latched, at-rest stop. Sliding uses that stop's own
     /// force rating; the service pedal scales the side stops' dynamic rating.
     pub brake_static_factor: f32,
-    /// Zero-throttle engine drag (compression braking): the MID-BAND anchor of the rising
-    /// motoring-torque curve, as a fraction of peak torque. [`engine_drag`] equals
-    /// `drag_fraction × peak` at `ω_mid = (idle + governed)/2` and grows linearly with
-    /// crank speed from its Coulomb base. A downhill equilibrium exists
-    /// only where this drag plus rolling resistance balances grade force before clutch guards
-    /// cap transmitted drag.
-    /// A drag TORQUE at the crank (design §3), never the negative half of rated power.
+    /// The motoring drag's mid-band anchor, a share of peak torque ([`engine_drag`]).
     pub drag_fraction: f32,
     /// Crank + flywheel + clutch rotational inertia J (kg·m²).
     pub engine_inertia: f32,
@@ -233,6 +220,11 @@ pub(crate) struct DriveMount {
 
 pub(crate) const RPM_TO_RAD: f32 = std::f32::consts::TAU / 60.0;
 
+/// A refusal of the sheet's transmission `field`, saying what to author.
+pub(crate) fn refused(field: impl std::fmt::Display, fix: impl std::fmt::Display) -> BevyError {
+    format!("track.powertrain.transmission.{field}: {fix}").into()
+}
+
 impl TransmissionParams {
     /// Validate the sheet's block on its mount and derive the runtime parameters. Speeds, radii and
     /// the anchor rpm are the source data; reductions and crank ratios derive here, so two numbers
@@ -251,99 +243,47 @@ impl TransmissionParams {
             belt_inertia,
             mass_kg,
         } = mount;
-        let brake_capacity_n = brakes.capacity_n(mass_kg)?;
-        let brake_static_factor = brakes.static_factor.0;
-        let torque_nm = &engine.torque_curve.0;
-        let (forward, reverse) = (&gearbox.forward_speeds_kmh, &gearbox.reverse_speeds_kmh);
-        if forward.is_empty() || reverse.is_empty() {
-            return Err("transmission.gearbox ladders must be non-empty".into());
-        }
-        for (field, ok) in [
+        let positive = |value: f32| value.is_finite() && value > 0.0;
+        for (facts, derived, value) in [
             (
-                "sprocket radius and track half-tread",
-                sprocket_radius_m.is_finite()
-                    && sprocket_radius_m > 0.0
-                    && half_tread_m.is_finite()
-                    && half_tread_m > 0.0,
+                "track.sprocket.teeth / the model's pin pitch",
+                "sprocket pitch radius (m)",
+                sprocket_radius_m,
             ),
+            ("track.pin_plane_x", "half-tread (m)", half_tread_m),
             (
-                "gearbox speeds",
-                forward
-                    .iter()
-                    .chain(reverse)
-                    .all(|v| v.is_finite() && *v > 0.0),
-            ),
-            (
-                "engine.torque_curve",
-                torque_nm.len() >= 2
-                    && torque_nm.windows(2).all(|w| w[0].0 < w[1].0)
-                    && torque_nm.iter().all(|(rpm, torque)| {
-                        rpm.is_finite() && torque.is_finite() && *rpm > 0.0 && *torque >= 0.0
-                    }),
-            ),
-            (
-                "engine rpms",
-                [engine.idle_rpm.0, engine.governed_rpm.0, engine.rated_rpm.0]
-                    .iter()
-                    .all(|v| v.is_finite() && *v > 0.0),
-            ),
-            (
-                // The authored idle guard needs positive crank-speed headroom.
-                // The game's damage model can still reach rest.
-                "engine.idle_rpm floor",
-                engine.idle_rpm.0 > engine_control().idle_guard_band_rpm.value,
-            ),
-            (
-                "gearbox launch_gears/max_step (nonzero construction limits)",
-                gearbox.launch_gears.0 > 0 && gearbox.max_step.0 > 0,
-            ),
-            (
-                // Ladders ascend and fit the runtime's u8 gear index.
-                "gearbox ladder shape (ascending, u8-indexable)",
-                forward.len() <= u8::MAX as usize
-                    && reverse.len() <= u8::MAX as usize
-                    && forward.windows(2).all(|w| w[0] < w[1])
-                    && reverse.windows(2).all(|w| w[0] < w[1]),
-            ),
-            (
-                "brakes.static_factor",
-                brake_static_factor.is_finite()
-                    && brake_static_factor >= 1.0
-                    && (brake_capacity_n * brake_static_factor).is_finite(),
-            ),
-            (
-                "engine.drag_fraction",
-                (0.0..=1.0).contains(&engine.drag_fraction.0),
-            ),
-            (
-                "engine.inertia_kgm2",
-                engine.inertia_kgm2.0.is_finite() && engine.inertia_kgm2.0 > 0.0,
-            ),
-            (
-                "engine.clutch_capacity_nm",
-                engine.clutch_capacity_nm.0.is_finite() && engine.clutch_capacity_nm.0 > 0.0,
-            ),
-            (
-                "belt inertia (positive coupling divisor)",
-                belt_inertia.is_finite() && belt_inertia > 0.0,
+                "track.link_mass / track.link_count / spin_inertia_kgm2 of the wheels",
+                "belt inertia a side (kg)",
+                belt_inertia,
             ),
         ] {
-            if !ok {
-                return Err(format!("track.powertrain.transmission: invalid {field}").into());
+            if !positive(value) {
+                return Err(format!(
+                    "{facts}: author facts that make a finite positive {derived}, not {value}"
+                )
+                .into());
             }
         }
-
-        // The rounded countdown must fit its u8 state field.
-        let shift_ticks = Some(gearbox.shift_secs.0 * (1.0 / crate::sim_tick::SIM_STEP.dt()))
-            .filter(|ticks| ticks.is_finite() && ticks.round() <= f32::from(u8::MAX))
-            .and_then(|ticks| NonZeroU8::new(ticks.round() as u8))
-            .ok_or_else(|| -> BevyError {
-                "track.powertrain.transmission: invalid gearbox.shift_secs: author a cut of 1 to \
-                 255 fixed ticks, so every gear change opens the clutch"
-                    .into()
-            })?;
-
-        // The curve brackets operation; its end-clamped tail does not define the crank limit.
+        let brake_capacity_n = brakes.capacity_n(mass_kg)?;
+        let brake_static_factor = brakes.static_factor.0;
+        let (forward, reverse) = (&gearbox.forward_speeds_kmh.0, &gearbox.reverse_speeds_kmh.0);
+        for (field, speeds) in [
+            ("gearbox.forward_speeds_kmh", forward),
+            ("gearbox.reverse_speeds_kmh", reverse),
+        ] {
+            // The runtime addresses a gear by a one-based u8.
+            if speeds.is_empty()
+                || speeds.len() > usize::from(u8::MAX)
+                || !speeds.iter().all(|&speed| positive(speed))
+                || !speeds.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                return Err(refused(
+                    field,
+                    "author 1 to 255 ascending, finite positive speeds (km/h)",
+                ));
+            }
+        }
+        let torque_nm = &engine.torque_curve.0;
         let [idle_rpm, governed_rpm, rated_rpm, crank_limit_rpm] = [
             &engine.idle_rpm,
             &engine.governed_rpm,
@@ -351,18 +291,98 @@ impl TransmissionParams {
             &engine.crank_limit_rpm,
         ]
         .map(|rpm| rpm.0);
-        if idle_rpm >= governed_rpm
-            || governed_rpm > rated_rpm
-            || torque_nm[0].0 >= governed_rpm
-            || torque_nm[torque_nm.len() - 1].0 < governed_rpm
-        {
-            return Err("engine.torque_curve / governed_rpm / rated_rpm: bracket the governor with curve data and keep idle < governed <= rated".into());
+        for (field, domain, ok) in [
+            (
+                // The authored idle guard needs positive crank-speed headroom.
+                // The game's damage model can still reach rest.
+                "engine.idle_rpm",
+                "a finite speed past assets/driving/engine.ron's idle_guard_band_rpm",
+                idle_rpm.is_finite() && idle_rpm > engine_control().idle_guard_band_rpm.value,
+            ),
+            (
+                "engine.rated_rpm",
+                "a finite positive speed",
+                positive(rated_rpm),
+            ),
+            (
+                "engine.governed_rpm",
+                "a speed past idle_rpm and no higher than rated_rpm",
+                idle_rpm < governed_rpm && governed_rpm <= rated_rpm,
+            ),
+            (
+                "engine.crank_limit_rpm",
+                "a finite speed at or beyond completed fuel cut (governed_rpm + \
+                 assets/driving/engine.ron's governor_cut_rpm), so fuel is shut off at the limit",
+                crank_limit_rpm.is_finite()
+                    && crank_limit_rpm - governed_rpm >= engine_control().governor_cut_rpm.value,
+            ),
+            (
+                "engine.torque_curve",
+                "two or more finite (rpm, N m) points, ascending from a positive rpm, no torque \
+                 below zero",
+                torque_nm.len() >= 2
+                    && torque_nm.windows(2).all(|w| w[0].0 < w[1].0)
+                    && torque_nm
+                        .iter()
+                        .all(|&(rpm, torque)| positive(rpm) && torque.is_finite() && torque >= 0.0),
+            ),
+            (
+                // The end-clamped tail does not define the crank limit.
+                "engine.torque_curve",
+                "points that bracket governed_rpm: the first under it, the last at or past it",
+                torque_nm
+                    .first()
+                    .is_some_and(|&(rpm, _)| rpm < governed_rpm)
+                    && torque_nm
+                        .last()
+                        .is_some_and(|&(rpm, _)| rpm >= governed_rpm),
+            ),
+            (
+                "engine.drag_fraction",
+                "a share of peak torque in [0, 1]",
+                (0.0..=1.0).contains(&engine.drag_fraction.0),
+            ),
+            (
+                "engine.inertia_kgm2",
+                "a finite positive inertia (kg m^2)",
+                positive(engine.inertia_kgm2.0),
+            ),
+            (
+                "engine.clutch_capacity_nm",
+                "a finite positive torque (N m)",
+                positive(engine.clutch_capacity_nm.0),
+            ),
+            (
+                "gearbox.launch_gears",
+                "one gear or more",
+                gearbox.launch_gears.0 > 0,
+            ),
+            (
+                "gearbox.max_step",
+                "one gear or more",
+                gearbox.max_step.0 > 0,
+            ),
+            (
+                "brakes.static_factor",
+                "a finite factor of 1 or more, its product with the sliding capacity finite",
+                brake_static_factor >= 1.0 && (brake_capacity_n * brake_static_factor).is_finite(),
+            ),
+        ] {
+            if !ok {
+                return Err(refused(field, format_args!("author {domain}")));
+            }
         }
-        if !crank_limit_rpm.is_finite()
-            || crank_limit_rpm - governed_rpm < engine_control().governor_cut_rpm.value
-        {
-            return Err("engine.crank_limit_rpm: must be finite and at or beyond completed fuel cut (governed_rpm + governor_cut_rpm); raise the limit or lower governed_rpm so fuel is shut off at the limit".into());
-        }
+
+        // The rounded countdown must fit its u8 state field.
+        let shift_ticks = Some(gearbox.shift_secs.0 * (1.0 / crate::sim_tick::SIM_STEP.dt()))
+            .filter(|ticks| ticks.is_finite() && ticks.round() <= f32::from(u8::MAX))
+            .and_then(|ticks| NonZeroU8::new(ticks.round() as u8))
+            .ok_or_else(|| {
+                refused(
+                    "gearbox.shift_secs",
+                    "author a cut of 1 to 255 fixed ticks, so every gear change opens the clutch",
+                )
+            })?;
         let omega_rated = rated_rpm * RPM_TO_RAD;
         let gear = |v_kmh: &f32| omega_rated * sprocket_radius_m / (v_kmh / 3.6);
         let gears_fwd: Vec<f32> = forward.iter().map(gear).collect();
@@ -387,7 +407,6 @@ impl TransmissionParams {
             gears_fwd,
             gears_rev,
             sprocket_radius: sprocket_radius_m,
-            half_tread_m,
             launch_gears: gearbox.launch_gears.0,
             max_step: gearbox.max_step.0,
             steering,
@@ -508,8 +527,8 @@ impl TransmissionParams {
             }
         }
         // Full net torque bounds positive crank acceleration; a free interval can add T_peak*h/J.
-        let free_bound = (self.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
-            + self.peak_torque_nm / self.engine_inertia * interval;
+        let free_bound =
+            self.overrev_rpm() * RPM_TO_RAD + self.peak_torque_nm / self.engine_inertia * interval;
         let energy_bound = 0.5 * self.engine_inertia * free_bound * free_bound;
         if !energy_bound.is_finite() || energy_bound <= 0.0 {
             return Err(fail(
@@ -643,6 +662,11 @@ impl TransmissionParams {
             .clamp(0.0, 1.0)
     }
 
+    /// The crank speed (rpm) the clutch guard holds an overrun to.
+    pub(crate) fn overrev_rpm(&self) -> f32 {
+        self.engine.crank_limit_rpm + engine_control().overrev_margin_rpm.value
+    }
+
     pub(crate) fn launch_omega(&self, command: f32) -> f32 {
         (self.engine.idle_rpm + command * (self.peak_torque_rpm - self.engine.idle_rpm))
             * RPM_TO_RAD
@@ -652,7 +676,7 @@ impl TransmissionParams {
     /// the solver interval h the load gate certifies ([`Self::check_derived`]): the interval the
     /// crank's speed change is divided by. Its f32 roundoff follows construction, not hull weight.
     pub(crate) fn roundoff_torque_scale(&self) -> f32 {
-        self.engine_inertia * (self.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD
+        self.engine_inertia * self.overrev_rpm() * RPM_TO_RAD
             / crate::sim_tick::SIM_STEP.solver_dt()
     }
 
@@ -924,9 +948,10 @@ pub(super) fn drag_throttle_release() -> f32 {
 }
 
 /// The game's damage model: construction motoring drag at the crank (N m), independent of
-/// pedal and combustion. Its authored mid-band anchor is `drag_fraction × peak torque`;
-/// the affine Coulomb/viscous shape rises with speed, odd in crank speed. [`free_crank_impulse`]
-/// stops it at rest.
+/// pedal and combustion. It is `drag_fraction × peak torque` at the middle of the idle to
+/// governed band; the affine Coulomb/viscous shape rises with speed, odd in crank speed.
+/// [`free_crank_impulse`] stops it at rest. A descent settles only where this drag and rolling
+/// resistance balance the grade before the clutch guard caps what the clutch passes.
 /// Combustion reconstructs the gross torque behind the authored net curve (`engine_torques`).
 fn engine_drag(tp: &TransmissionParams, omega_e: f32) -> f32 {
     let omega_mid = (tp.engine.idle_rpm + tp.engine.governed_rpm) * 0.5 * RPM_TO_RAD;
@@ -1354,16 +1379,15 @@ fn crank_guard(
     crank_impulse: f64,
 ) -> super::block::Bounds {
     let crank_free = f64::from(st.omega_e) + crank_impulse / f64::from(tp.engine_inertia);
+    let over = tp.overrev_rpm() * RPM_TO_RAD;
     let floor = if st.launch != LaunchState::Locked && controls.propulsive >= dead() {
         tp.launch_omega(controls.propulsive)
     } else {
-        idle_floor(tp, controls.input.supply, st.omega_e)
-            .unwrap_or(-((tp.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD))
+        idle_floor(tp, controls.input.supply, st.omega_e).unwrap_or(-over)
     };
-    let over = f64::from((tp.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD);
     super::block::Bounds {
         lower: -(f64::from(tp.engine_inertia) * (crank_free - f64::from(floor)).max(0.0)),
-        upper: f64::from(tp.engine_inertia) * (over - crank_free).max(0.0),
+        upper: f64::from(tp.engine_inertia) * (f64::from(over) - crank_free).max(0.0),
     }
 }
 
@@ -1560,17 +1584,7 @@ fn finish_rows(
         && clutches
             .iter()
             .filter(|&&(_, closed)| closed)
-            .all(|&(i, _)| {
-                (rows[i]
-                    .jacobian
-                    .iter()
-                    .zip(&solved.speeds)
-                    .map(|(a, v)| a * v)
-                    .sum::<f64>()
-                    - rows[i].target)
-                    .abs()
-                    <= rows[i].slip_tolerance(&solved.speeds)
-            });
+            .all(|&(i, _)| !rows[i].slips(&solved.speeds));
     st.clutch = if controls.clutch_open {
         ClutchState::Out
     } else if locked {
@@ -1596,16 +1610,8 @@ fn finish_rows(
             && next_speeds[side] == 0.0
             && stops.clone().any(|i| rows[i].jacobian[side + 1] != 0.0)
     });
-    let brakes_slide = stops.any(|i| {
-        solved.rows[i].impulse != 0.0
-            && rows[i]
-                .jacobian
-                .iter()
-                .zip(&solved.speeds)
-                .map(|(a, v)| a * v)
-                .sum::<f64>()
-                != 0.0
-    });
+    let brakes_slide =
+        stops.any(|i| solved.rows[i].impulse != 0.0 && rows[i].starts_sliding(&solved.speeds));
     let steer_force = tie.map_or(0.0, |i| (solved.rows[i].impulse / dt) as f32);
     let clutch_torque = -through / dt;
     (
@@ -1856,7 +1862,7 @@ fn free_crank_impulse(tp: &TransmissionParams, omega: f32, fuel: f32, drag: f32,
 /// request one fuel rack; idle catch and construction drag retain their own data-owned laws.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the free-impulse law's inputs: params, supply, the turn's crank speed, engagement, throttle, belt speed, ratio, both crank speeds and the interval"
+    reason = "the free-impulse law's inputs: params, supply, the turn's crank speed, engagement, throttle, belt speed, ratio, crank speed and the interval"
 )]
 fn crank_free(
     tp: &TransmissionParams,
@@ -1868,19 +1874,11 @@ fn crank_free(
     m: f32,
     k: f32,
     omega_e: f32,
-    omega_idle: f32,
     h: f32,
     #[cfg(feature = "bitprobe")] probe: &mut TransmissionProbe,
 ) -> (f64, f32) {
-    let omega_match = if shifting {
-        (m * k).max(tp.launch_omega(propulsive))
-    } else {
-        omega_idle
-    };
-    let asked = match turning {
-        Some(crank) => Some(omega_match.max(crank)),
-        None => shifting.then_some(omega_match),
-    };
+    let matching = shifting.then(|| (m * k).max(tp.launch_omega(propulsive)));
+    let asked = matching.into_iter().chain(turning).reduce(f32::max);
     let steer_fuel = asked.map_or(0.0, |omega| {
         ((omega - omega_e) / (engine_control().rev_match_band_rpm.value * RPM_TO_RAD))
             .clamp(0.0, 1.0)
@@ -2024,7 +2022,6 @@ pub(crate) fn prepare_advance(
         controls.dir * mean,
         k,
         st.omega_e,
-        tp.engine.idle_rpm * RPM_TO_RAD,
         h,
         #[cfg(feature = "bitprobe")]
         &mut probe,

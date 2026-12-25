@@ -72,10 +72,10 @@ impl ClutchBrake {
     }
 
     pub(super) fn turn(&self, lever: f32) -> Turn {
-        if self.order(lever).straight() {
+        let (side, clutch, brake) = self.pull(lever);
+        if (clutch, brake) == (1.0, 0.0) {
             return Turn::Straight;
         }
-        let (side, clutch, brake) = self.pull(lever);
         Turn::Lever {
             side,
             clutch,
@@ -186,6 +186,7 @@ mod tests {
         for (capacity, free_at, field) in [
             (0.0, 0.5, "ClutchBrake.clutch_capacity"),
             (f32::NAN, 0.5, "ClutchBrake.clutch_capacity"),
+            (f32::INFINITY, 0.5, "ClutchBrake.clutch_capacity"),
             (1.0, dead(), "ClutchBrake.clutch_free_at"),
             (1.0, 1.0, "ClutchBrake.clutch_free_at"),
             (1.0, f32::NAN, "ClutchBrake.clutch_free_at"),

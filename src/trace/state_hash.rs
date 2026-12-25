@@ -954,14 +954,15 @@ mod tests {
         assert_ne!(baseline, hash(&gate), "work anchor");
     }
 
-    /// Every field in the authoritative field inventory affects the exact transmission stream.
+    /// Every field in the authoritative field inventory affects the exact transmission stream, a
+    /// lever's travel among them: two runs whose levers alone part have diverged.
     #[test]
     fn transmission_inventory_fields_all_affect_hash() {
         let (p, q, lv, av, drive, sim) = sample();
         let grip = TrackGrip::default();
         let base = sample_transmission();
         let base_hash = hash_sample((p, q, lv, av), &drive, &grip, &base, &sim).trn;
-        let mut variants = [base; 12];
+        let mut variants = [base; 11];
         variants[0].0.gear = variants[0].0.gear.wrapping_add(1);
         variants[1].0.shift_ticks = variants[1].0.shift_ticks.wrapping_add(1);
         variants[2].0.steer = SteerState::Geared {
@@ -979,8 +980,7 @@ mod tests {
             detent: Some(Detent::Tight),
             neutral_hold: false,
         };
-        variants[10].0.steer = SteerState::ClutchBrake { lever: 0.5 };
-        variants[11].0.launch = crate::track::transmission::LaunchState::TakingUp;
+        variants[10].0.launch = crate::track::transmission::LaunchState::TakingUp;
 
         for (index, variant) in variants.iter().enumerate() {
             let hash = hash_sample((p, q, lv, av), &drive, &grip, variant, &sim).trn;
@@ -989,6 +989,12 @@ mod tests {
                 "transmission inventory field {index} was not hashed"
             );
         }
+        let [half, more] = [0.5_f32, 0.5_f32.next_up()].map(|lever| {
+            let mut pulled = base;
+            pulled.0.steer = SteerState::ClutchBrake { lever };
+            hash_sample((p, q, lv, av), &drive, &grip, &pulled, &sim).trn
+        });
+        assert_ne!(half, more, "a lever's travel was not hashed");
     }
 
     /// `rounds_fired` derives tracer cadence and gates no simulation, so the production trace's

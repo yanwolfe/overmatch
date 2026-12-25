@@ -269,7 +269,7 @@ The engine-side angular speed, positive in its firing direction and negative whe
 The Driver's choice of a permitted gear from its spare force after a shift, against the perceived ground, slope and steering load at requested pedal. It never cuts to a gear that only brakes less (on overrun it holds its gear unless a higher one pulls where it lands), permits a lower gear on a deficit or engaged lug, and preselects the highest capable launch gear at rest.
 
 **Steering detent**:
-A steering gear's state, selected by one threshold of pedal travel each: straight, wide radius, or tight radius. While a turn detent is engaged, the transmission constrains the belts' speed difference to its crank ratio. In a turn, by any mechanism, the Driver takes no upshift.
+A steering gear's state, selected by one threshold of pedal travel each: straight, wide radius, or tight radius. While a turn detent is engaged, the transmission constrains the belts' speed difference to its crank ratio. Its radius belongs to the engaged gear, so the Driver takes no upshift in it.
 
 **Hill-hold**:
 The park lever's support against rollback during launch, carrying only the shortfall the engaged gear cannot supply.

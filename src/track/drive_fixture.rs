@@ -35,8 +35,8 @@ pub(crate) fn compact_spec() -> crate::spec::TankSpec {
         ..tr.engine.clone()
     };
     tr.gearbox = GearboxSpec {
-        forward_speeds_kmh: vec![5.0, 12.0, 25.0],
-        reverse_speeds_kmh: vec![10.0],
+        forward_speeds_kmh: Sourced(vec![5.0, 12.0, 25.0]),
+        reverse_speeds_kmh: Sourced(vec![10.0]),
         launch_gears: Sourced(2),
         max_step: Sourced(1),
         shift_secs: Sourced(0.2),
@@ -151,6 +151,19 @@ impl FixtureDrivetrain {
     pub(crate) fn admit(&self) -> Result<TransmissionParams, bevy::ecs::error::BevyError> {
         TransmissionParams::admit(&self.spec, self.mount)
     }
+
+    /// The `(tight, wide)` radii (m) of a drivetrain that steers by gears, forward then reverse.
+    pub(crate) fn radii(&mut self) -> [&mut Vec<(f32, f32)>; 2] {
+        let SteeringSpec::Geared {
+            radii,
+            reverse_radii,
+            ..
+        } = &mut self.spec.steering
+        else {
+            panic!("the fixture steers by gears")
+        };
+        [&mut radii.0, &mut reverse_radii.0]
+    }
 }
 
 /// Fixture: a second torque curve and ladder, independent of the shipped vehicle.
@@ -182,8 +195,8 @@ pub(crate) fn lab_drivetrain() -> FixtureDrivetrain {
             clutch_capacity_nm: Sourced(2860.0),
         },
         gearbox: GearboxSpec {
-            forward_speeds_kmh: vec![8.0, 12.7, 20.4, 32.6, 52.2],
-            reverse_speeds_kmh: vec![8.0],
+            forward_speeds_kmh: Sourced(vec![8.0, 12.7, 20.4, 32.6, 52.2]),
+            reverse_speeds_kmh: Sourced(vec![8.0]),
             launch_gears: Sourced(4),
             max_step: Sourced(3),
             shift_secs: Sourced(0.31),
@@ -246,6 +259,15 @@ pub(crate) fn tiger_tp() -> TransmissionParams {
 
 /// Fixture: a lighter three-speed drivetrain with its own curve, ratios and capacities.
 pub(crate) fn compact_drivetrain() -> (FixtureConstruction, TransmissionParams) {
+    let (fp, drivetrain) = compact_sheet();
+    let tp = drivetrain
+        .admit()
+        .expect("the compact drivetrain must be valid");
+    (fp, tp)
+}
+
+/// Fixture: [`compact_drivetrain`] before admission, on its own mount.
+pub(crate) fn compact_sheet() -> (FixtureConstruction, FixtureDrivetrain) {
     let spec = compact_spec();
     let ground = ground();
     let mut fp = lab_fp();
@@ -258,17 +280,19 @@ pub(crate) fn compact_drivetrain() -> (FixtureConstruction, TransmissionParams) 
         side_weight: spec.mass * super::derive::G / 2.0,
         hull_coupling: 1.0, // Fixture point-mass hull.
     };
-    let tp = TransmissionParams::admit(
-        &spec.track.powertrain.transmission,
-        DriveMount {
-            sprocket_radius_m: 0.3,
-            half_tread_m: 1.0,
-            belt_inertia: fp.inertia,
-            mass_kg: spec.mass,
+    let mount = DriveMount {
+        sprocket_radius_m: 0.3,
+        half_tread_m: 1.0,
+        belt_inertia: fp.inertia,
+        mass_kg: spec.mass,
+    };
+    (
+        fp,
+        FixtureDrivetrain {
+            spec: spec.track.powertrain.transmission,
+            mount,
         },
     )
-    .expect("inline Fixture drivetrain must be admitted");
-    (fp, tp)
 }
 
 /// Fixture: the lab's engine and gearbox under side clutches. In first gear one of them passes less

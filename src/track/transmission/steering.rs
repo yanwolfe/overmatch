@@ -10,6 +10,7 @@
 //! it drives; pairs are left then right.
 
 use bevy::ecs::error::BevyError;
+use serde::Deserialize;
 
 use super::{DriveMount, TransmissionParams, TransmissionState, dead};
 use crate::provenance::{Provenance, Sourced};
@@ -39,10 +40,11 @@ pub(crate) enum SteeringSpec {
         radius_rounding_share: Sourced<f32>,
         /// A gearbox with a brake of its own holds the belts' mean in a turn on the spot. `StandIn`
         /// names its missing torque and reduction: until they are sourced it carries what both side
-        /// brakes do.
+        /// brakes do. A gearbox without that brake states `None`.
+        #[serde(deserialize_with = "Option::deserialize")]
         neutral_hold: Option<Provenance>,
     },
-    /// Each side has a clutch and a brake of its own, worked by one lever.
+    /// Each side has a clutch and a brake of its own, worked by one lever: the T-34-85's (#468).
     ClutchBrake {
         /// The belt force a side's clutch passes before it slips (N).
         clutch_capacity: Sourced<f32>,
@@ -136,12 +138,11 @@ pub(crate) struct CrankLoad {
 }
 
 impl SteerOrder {
-    /// Nothing is asked: the belts run together on the gearbox alone.
-    pub(crate) fn straight(&self) -> bool {
-        match self.path {
-            DrivePath::Tied { ratio, .. } => ratio == 0.0,
-            DrivePath::Sided { clutch, .. } => clutch == [1.0; 2] && self.brake == [0.0; 2],
-        }
+    /// The turn takes no higher gear. A tie's radius belongs to the engaged gear; and the Driver's
+    /// ledger reads the sprockets' net force, so a steering brake would pass for the engaged gear
+    /// pulling less and buy a cut to a weaker one.
+    pub(crate) fn holds_gear(&self) -> bool {
+        self.tie_ratio() != 0.0 || self.brake != [0.0; 2]
     }
 
     /// Half the belts' speed difference per rad/s of the crank, positive to the right; zero where
@@ -155,7 +156,14 @@ impl SteerOrder {
 
     /// The belts' speed difference (m/s) at the crank speed the turn asks for.
     pub(super) fn tied_difference(&self) -> f32 {
-        2.0 * self.tie_ratio().abs() * self.crank.unwrap_or(0.0)
+        let ratio = self.tie_ratio().abs();
+        if ratio == 0.0 {
+            return 0.0;
+        }
+        let crank = self
+            .crank
+            .expect("a detent starts past the dead band (`DriveFeel::validate`)");
+        2.0 * ratio * crank
     }
 
     /// The most belt force (N) the clutches below the gearbox pass at the transmission's
@@ -221,9 +229,9 @@ pub(super) struct Fitting<'a> {
     pub(super) brake_static_factor: f32,
 }
 
-/// A refusal of the sheet's `field`, saying what to author.
+/// A refusal of the steering block's `field`, saying what to author.
 fn refused(field: &str, fix: impl std::fmt::Display) -> BevyError {
-    format!("track.powertrain.transmission.steering.{field}: {fix}").into()
+    super::refused(format_args!("steering.{field}"), fix)
 }
 
 impl Steering {
@@ -298,9 +306,14 @@ impl TransmissionParams {
 
     /// The order the pedal's travel `steer` gives a tank in `st`.
     pub(crate) fn steer_order(&self, steer: f32, st: &TransmissionState) -> SteerOrder {
-        match &self.steering {
-            Steering::Geared(gear) => gear.order(self, steer, st.steer.holds_mean()),
-            Steering::ClutchBrake(levers) => levers.order(clutch_brake::lever(steer, st.reverse)),
+        match (&self.steering, st.steer) {
+            (Steering::Geared(gear), SteerState::Geared { neutral_hold, .. }) => {
+                gear.order(self, steer, neutral_hold)
+            }
+            (Steering::ClutchBrake(levers), SteerState::ClutchBrake { .. }) => {
+                levers.order(clutch_brake::lever(steer, st.reverse))
+            }
+            (steering, state) => steering.mismatched(state),
         }
     }
 

@@ -89,8 +89,8 @@ TankSpec(
                     clutch_capacity_nm: (1600.0, Derived("nominal clutch design: 1.33 of the 1200 N m peak")),
                 ),
                 gearbox: (
-                    forward_speeds_kmh: [5.0, 8.0],
-                    reverse_speeds_kmh: [5.0],
+                    forward_speeds_kmh: ([5.0, 8.0], Derived("nominal gearbox design: 5 and 8 km/h at the rated engine speed")),
+                    reverse_speeds_kmh: ([5.0], Derived("nominal gearbox design: reverse has first gear's speed")),
                     launch_gears: (2, Derived("nominal gearbox design: either of the two forward gears may start from rest")),
                     max_step: (1, Derived("nominal gearbox design: one selector event moves one gear")),
                     shift_secs: (0.3, Derived("nominal gearbox design: a shift uncouples the drive for 0.3 s")),

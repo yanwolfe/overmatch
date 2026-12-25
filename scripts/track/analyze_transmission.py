@@ -7,11 +7,8 @@ gates as numbers:
 
   straight FILE --expect-top M/S   top speed vs the gearing-implied value (5% gate) +
                                    the gear sequence and up-down hunting pairs.
-  turn FILE [REF_FILE]             steady turn radius over the on-pad window (v̄/|ω̄|);
-                                   with REF_FILE (the governor capture at the same
-                                   command) asserts the radius is strictly smaller.
-  pivot FILE [--max-yaw R]         steady pivot yaw rate (finite; statelier than the
-                                   governor snap when --max-yaw is given).
+  turn FILE                        steady turn radius over the on-pad window (v̄/|ω̄|).
+  pivot FILE                       steady pivot yaw rate (finite).
   fixed FILE                       fixed-radius run: dominant gear + radius, the BELT
                                    ratio d/m vs the commanded κ (the constraint's own
                                    contract), and the hull radius vs the commanded one
@@ -103,28 +100,20 @@ def steady_radius(path, settle_s=6.0):
     return v, w, v / w, len(win)
 
 
-def cmd_turn(path, ref=None):
+def cmd_turn(path):
     v, w, r, n = steady_radius(path)
     print(f"turn: v={v:.2f} m/s yaw={w:.4f} rad/s R={r:.2f} m (n={n})")
-    if ref:
-        rv, rw, rr, rn = steady_radius(ref)
-        print(f"ref:  v={rv:.2f} m/s yaw={rw:.4f} rad/s R={rr:.2f} m (n={rn})")
-        ok = r < rr
-        print("GATE turn (R strictly < ref):", "PASS" if ok else "FAIL")
-        return ok
     return True
 
 
-def cmd_pivot(path, max_yaw=None):
+def cmd_pivot(path):
     meta, ks, _ = load(path)
     tail = [k for k in ks if k["k"] >= ks[-1]["k"] - duration_ticks(6.0, meta)]
     w = [k["yawrate"] for k in tail]
     mean = st.mean(w)
     print(f"pivot yaw: mean {mean:.4f} rad/s (min {min(w):.4f}, max {max(w):.4f})")
     ok = abs(mean) > 1e-3 and all(abs(x) < 100 for x in w)
-    if max_yaw is not None:
-        ok = ok and abs(mean) < max_yaw
-        print(f"GATE pivot (finite, |yaw| < {max_yaw}):", "PASS" if ok else "FAIL")
+    print("GATE pivot (finite yaw):", "PASS" if ok else "FAIL")
     return ok
 
 
@@ -197,10 +186,9 @@ def main():
         expect = float(rest[rest.index("--expect-top") + 1])
         ok = cmd_straight(path, expect)
     elif cmd == "turn":
-        ok = cmd_turn(path, rest[0] if rest else None)
+        ok = cmd_turn(path)
     elif cmd == "pivot":
-        my = float(rest[rest.index("--max-yaw") + 1]) if "--max-yaw" in rest else None
-        ok = cmd_pivot(path, my)
+        ok = cmd_pivot(path)
     elif cmd == "fixed":
         ok = cmd_fixed(path)
     elif cmd == "hold":

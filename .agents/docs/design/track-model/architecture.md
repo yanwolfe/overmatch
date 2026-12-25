@@ -624,10 +624,11 @@ The clauses of `driver::choose`:
    at a stall the launch gear that holds most. Free.
 2. The hull stalls now under the gear's drive: the gear in reach that holds most. Or the engaged
    gear is short: the highest viable gear in reach, else the one that holds most.
-3. Straight, the clutch in, a held window and the hull moving where the cut lands: of the higher
-   viable gears in reach, those whose pull where they land (`candidate_pull`: reflected crank
-   inertia on a coupled gear, the clutch and the grip budget capping it) beats `D` by M, the one
-   that pulls hardest, the higher on a tie. Gears landing below their launch speeds slip at the
+3. No turn that holds its gear ([Steering mechanisms](transmission-design.md#steering-mechanisms)),
+   the clutch in, a held window and the hull moving where the cut lands: of the higher viable gears
+   in reach, those whose pull where they land (`candidate_pull`: reflected crank inertia on a
+   coupled gear, the clutch and the grip budget capping it) beats `D` by M, the one that pulls
+   hardest, the higher on a tie. Gears landing below their launch speeds slip at the
    launch torque, the higher through the smaller ratio, so the highest that qualifies is the
    weakest (MEASURED on rubble: fourth stepped to sixth at 100 kN past fifth at 148 kN and slipped
    for 370 ticks). It reads no verdict of the engaged gear: one not shown short is no reason to

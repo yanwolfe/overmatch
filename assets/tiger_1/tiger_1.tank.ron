@@ -73,35 +73,21 @@ TankSpec(
                     governed_rpm: (2500.0, Measured("fleet governor setting from November 1943; tiger-transmission-data.md, Anchors")),
                     crank_limit_rpm: (3000.0, Measured("Tigerfibel p.38: tachometer instruction never over 3000 rpm; independent of the torque curve")),
                     rated_rpm: (3000.0, Measured("the engine speed the per-gear speeds are quoted at; tiger-transmission-data.md, Anchors")),
-                    // Four-stroke, so the crank fires 6 times per revolution: 60 Hz at idle,
-                    // 250 Hz at the governor.
-                    cylinders: (12, Measured("HL230 P45 is a V-12")),
+                    cylinders: (12, Measured("alanhamby.com/technical.shtml, Engine type: water-cooled V-12")),
                     // No `sound` block: the engine is silent until a loop worthy of the HL230
                     // exists (a `sound` is `(clip, clip_pop_hz)` — the pop rate MEASURED off the
                     // file at playback speed 1.0; `sfx` derives the rpm→playback-speed mapping
                     // from those two numbers and the rpm band above).
-                    torque_curve: ([(800.0, 1300.0), (2100.0, 1850.0), (2500.0, 1686.0), (3000.0, 1639.0)], Derived("2100 rpm is the published peak torque; 2500 and 3000 rpm follow from 600 and 700 PS there; 800 rpm is inferred at 0.70 of the peak, no low-speed point reached")),
-                    // Compression braking at zero throttle, the MID-BAND anchor of
-                    // the rising motoring-torque curve. The sim's motoring torque equals
-                    // drag_fraction × peak at ω_mid = (idle + governed)/2 = 1550 rpm and grows
-                    // linearly with crank speed (1/3 base + 2/3 linear — pumping/friction losses
-                    // rise with speed; ≈ 1.41× at governed, ≈ 1.62× at rated), so each
-                    // gear has a bounded downhill equilibrium.
+                    torque_curve: ([(800.0, 1300.0), (2100.0, 1850.0), (2500.0, 1686.0), (3000.0, 1639.0)], Unknown("the 800 rpm point is inferred at 0.70 of the peak: no low-speed torque reached, settled by an HL230 torque curve read below 2100 rpm. The anchors: 1850 N m at 2100 rpm is the published peak; 600 PS at 2500 and 700 PS at 3000 rpm make the other two; tiger-transmission-data.md, HL230 torque curve")),
                     drag_fraction: (0.25, Unknown("HL230 motoring torque: inferred from motoring at 20-30% of rated torque mid-band; settled by a motoring curve")),
-                    // DERIVED band: a ~0.5 m, ~50–80 kg flywheel rim alone is 2–4 kg·m²; crank and
-                    // clutch add the rest.
-                    inertia_kgm2: (4.0, Unknown("HL230 crank, flywheel and main-clutch inertia: the middle of the 2.5-6 kg m^2 band of large multi-cylinder tank engines; settled by a flywheel datum")),
-                    // This bounds transmitted torque; launch slip transmits available
-                    // free torque, up to this capacity.
+                    inertia_kgm2: (4.0, Unknown("HL230 crank, flywheel and main-clutch inertia: the middle of the 2.5-6 kg m^2 band of large multi-cylinder tank engines, of which a 0.5 m flywheel rim of 50-80 kg alone makes 2-4; settled by a flywheel datum")),
                     clutch_capacity_nm: (2400.0, Unknown("main-clutch rating: sized at about 1.3 of the 1850 N m peak, the usual dry-clutch margin; settled by an Argus or OLVAR rating")),
                 ),
                 gearbox: (
-                    // OLVAR OG 40 12 16, 8F/4R [ANCHOR]. Per-gear top speeds @ 3000 rpm
-                    // [ANCHOR — hamby / Jentz]; R1–R4 mirror F1–F4 [ANCHOR]. Reductions
-                    // derive at build against the spec's own sprocket radius (the
-                    // 19-vs-20-tooth discrepancy rule). DERIVED F8 @ governed 2500 → 10.509 m/s.
-                    forward_speeds_kmh: [2.8, 4.3, 6.2, 9.2, 14.1, 20.9, 30.5, 45.4],
-                    reverse_speeds_kmh: [2.8, 4.3, 6.2, 9.2],
+                    // OLVAR OG 40 12 16. Reductions derive from these speeds and the sheet's own
+                    // sprocket, so the open 19-or-20-tooth question moves none of the speeds.
+                    forward_speeds_kmh: ([2.8, 4.3, 6.2, 9.2, 14.1, 20.9, 30.5, 45.4], Measured("top speed in each gear at rated_rpm: alanhamby.com/technical.shtml; tiger-transmission-data.md, Anchors")),
+                    reverse_speeds_kmh: ([2.8, 4.3, 6.2, 9.2], Measured("top speed in each reverse gear at rated_rpm: alanhamby.com/technical.shtml; tiger-transmission-data.md, Anchors")),
                     launch_gears: (4, Measured("Tigerfibel D 656/27 (1943) p. 40, moving off: the selector to 1st-4th, '5th-8th impossible'")),
                     max_step: (3, Derived("Tigerfibel D 656/27 (1943) p. 40: 1-2 gears may be skipped, up or down, once the transmission is warm; skipping two, one selector event moves three gears")),
                     shift_secs: (0.31, Unknown("OLVAR preselector: a pre-selected shift completes with the drive uncoupled for a noticeable fraction of a second; 0.31 s is inferred from that, no shift-time datum reached. Settled by a measured OLVAR shift interruption time")),
@@ -125,7 +111,6 @@ TankSpec(
                     // Treating capacity as the total difference-axis bound instead yields
                     // DERIVED 373 kN·m, below scrub.
                     capacity: (250_000.0, Unknown("steering-gear torque rating: sized at the grip limit of one track, about mu W / 2; settled by a published rating")),
-                    // Resolution: the rounded radius table checks one crank ratio per detent.
                     radius_rounding_share: (0.01, Resolution("relative radius-table rounding bound: one percent")),
                     // This gearbox brake acts on the belts' mean in the neutral turn; parking clamps
                     // both side discs: Tigerfibel D 656/27 p. 41; Spielberger pp. 51-55.

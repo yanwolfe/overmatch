@@ -211,9 +211,7 @@ impl Geared {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::track::drive_fixture::{
-        compact_drivetrain, fresh, lab_drivetrain, tiger_drivetrain,
-    };
+    use crate::track::drive_fixture::{compact_drivetrain, fresh, lab_tp};
 
     /// One pedal travel selects one detent whatever was engaged: entry and release share a
     /// threshold. A retained exit band fails just below either one.
@@ -245,34 +243,11 @@ mod tests {
         }
     }
 
-    /// Equal gear numbers of the two ladders are different gears: the driving display relies on a
-    /// reverse turn reading its own ladder's row.
-    #[test]
-    fn a_turn_reads_the_engaged_ladders_radius() {
-        let (_, tp) = compact_drivetrain();
-        for (reverse, (tight, wide)) in [(false, (3.0, 8.0)), (true, (6.0, 16.0))] {
-            for (detent, metres) in [(Detent::Tight, tight), (Detent::Wide, wide)] {
-                let st = TransmissionState {
-                    reverse,
-                    steer: SteerState::Geared {
-                        detent: Some(detent),
-                        neutral_hold: false,
-                    },
-                    ..fresh(&tp)
-                };
-                assert_eq!(tp.turn(&st), Turn::Radius { detent, metres });
-            }
-        }
-    }
-
     /// A gearbox brake without a sourced rating carries what both side brakes do, and only a
     /// gearbox that has one latches it: a turn on the spot relies on the mean staying held there.
     #[test]
     fn a_neutral_hold_is_worth_both_side_brakes_where_the_gearbox_has_one() {
-        for (drivetrain, fitted) in [(tiger_drivetrain(), true), (lab_drivetrain(), false)] {
-            let tp = drivetrain
-                .admit()
-                .expect("a fixture drivetrain is admitted");
+        for (tp, fitted) in [(compact_drivetrain().1, true), (lab_tp(), false)] {
             let mut st = fresh(&tp);
             tp.steering.latch_mean(&mut st.steer);
             assert_eq!(
@@ -306,7 +281,7 @@ mod tests {
         let whole: Rows = [&[first, second], &[first]];
         Geared::admit(whole, 1.0, 0.01, stand_in("no rating").as_ref(), &on)
             .expect("the fixture's own table is consistent");
-        let broken: [(&str, Rows, f32, f32, Option<Provenance>); 12] = [
+        let broken: [(&str, Rows, f32, f32, Option<Provenance>); 13] = [
             ("radii", [&[first], &[first]], 1.0, 0.01, None),
             ("radii", [&[(-3.0, 9.0), second], &[first]], 1.0, 0.01, None),
             ("radii", [&[(9.0, 3.0), second], &[first]], 1.0, 0.01, None),
@@ -322,6 +297,7 @@ mod tests {
             ),
             ("capacity", whole, 0.0, 0.01, None),
             ("capacity", whole, f32::NAN, 0.01, None),
+            ("capacity", whole, f32::INFINITY, 0.01, None),
             ("radius_rounding_share", whole, 1.0, 1.0, None),
             ("neutral_hold", whole, 1.0, 0.01, stand_in(" ")),
             (

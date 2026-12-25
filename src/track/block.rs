@@ -71,6 +71,11 @@ impl Row {
                     .sum::<f64>())
     }
 
+    /// The row's speed leaves its target by more than the solve resolves.
+    pub(crate) fn slips(&self, velocity: &[f64]) -> bool {
+        (dot(&self.jacobian, velocity) - self.target).abs() > self.slip_tolerance(velocity)
+    }
+
     fn regime_bounds(&self, sliding: bool) -> Bounds {
         if sliding {
             self.dynamic
@@ -82,9 +87,7 @@ impl Row {
 
     /// A static element still held whose speeds leave its target breaks to its sliding bounds.
     fn breaks_away(&self, sliding: bool, velocity: &[f64]) -> bool {
-        !sliding
-            && self.dynamic.is_some()
-            && (dot(&self.jacobian, velocity) - self.target).abs() > self.slip_tolerance(velocity)
+        !sliding && self.dynamic.is_some() && self.slips(velocity)
     }
 }
 

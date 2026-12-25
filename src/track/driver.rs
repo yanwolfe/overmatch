@@ -516,10 +516,10 @@ impl DriverSense {
 /// 2. The hull stalls now ([`Sensed::stalled`]), its load only bounded from below:
 ///    the gear in reach that holds most. The engaged gear short: the highest viable gear in reach,
 ///    else the one that holds most.
-/// 3. Straight, clutch in, a held window and the hull moving where the cut lands: of the higher
-///    viable gears in reach that pull more than the engaged gear's drive by M ([`force_margin`])
-///    where they land ([`candidate_pull`], under the same caps), the one that pulls hardest, the
-///    higher on a tie.
+/// 3. No turn that holds its gear (`SteerOrder::holds_gear`), clutch in, a held window and the
+///    hull moving where the cut lands: of the higher viable gears in reach that pull more than the
+///    engaged gear's drive by M ([`force_margin`]) where they land ([`candidate_pull`], under the
+///    same caps), the one that pulls hardest, the higher on a tie.
 ///
 /// Clauses 2 and 3 pay the cut, and only for a gear that pulls where it lands: one the pedal's own
 /// fuel cannot drive at the crank it lands on only brakes less than the engaged gear. A cut to the
@@ -655,13 +655,12 @@ pub(super) fn choose(
             .find(|&gear| viable(gear, buys(gear)))
             .or_else(stronger)
     } else if sensed.observed
-        && order.straight()
+        && !order.holds_gear()
         && st.clutch == ClutchState::In
         && landing >= park_engage_speed()
         && st.gear < top
     {
         let margin = force_margin(tp);
-        // A turn is held in its gear: no upshift changes it.
         (st.gear + 1..=*reach.end())
             .filter(|&gear| viable(gear, buys(gear)))
             .map(|gear| {
@@ -1320,10 +1319,11 @@ mod tests {
     }
 
     /// The declared skip limit and a turn constrain the same choice path: a stall steps to the gear
-    /// in reach that holds most, here the lowest, never past it, and a turn, whose radius belongs to
-    /// its gear, takes no upshift. Fixture: a stalled third gear meeting a resistance only first
-    /// gear's launch can hold, then a fourth gear at its governed speed, where fifth has more to
-    /// spare, under either steering mechanism.
+    /// in reach that holds most, here the lowest, never past it. An upshift would change the radius
+    /// of a detent's turn, and under a steering brake would answer that brake's force, so neither
+    /// takes one; a lever that only slips its clutch ties nothing to the gear and refuses none.
+    /// Fixture: a stalled third gear meeting a resistance only first gear's launch can hold, then a
+    /// fourth gear at its governed speed, where fifth has more to spare.
     #[test]
     fn driver_respects_the_shift_step_and_turn_contracts() {
         let (fp, mut tp) = (lab_fp(), lab_tp());
@@ -1344,9 +1344,14 @@ mod tests {
             );
         }
         let feel = super::super::drive::drive_feel();
-        for (fp, tp) in [(lab_fp(), lab_tp()), side_clutch_drivetrain()] {
+        let (fp, levers) = side_clutch_drivetrain();
+        for (tp, turns) in [
+            (lab_tp(), [(0.0, 5), (feel.wide_on.0, 4), (-1.0, 4)]),
+            // Fixture: half the travel that frees the clutch, and the whole lever.
+            (levers, [(0.0, 5), (0.25, 5), (-1.0, 4)]),
+        ] {
             let speed = tp.engine.governed_rpm * RPM_TO_RAD * tp.sprocket_radius / tp.gears_fwd[3];
-            for steer in [0.0, feel.wide_on.0, -1.0] {
+            for (steer, gear) in turns {
                 let mut state = TransmissionState {
                     gear: 4,
                     clutch: ClutchState::In,
@@ -1357,11 +1362,8 @@ mod tests {
                 let mut inp = driver_input(speed, 1_000.0, 1.0);
                 inp.steer = steer;
                 choose(&mut state, &tp, &construction(&fp), &inp, 1.0, felt(&inp));
-                assert_eq!(
-                    state.gear,
-                    if steer == 0.0 { 5 } else { 4 },
-                    "a turn is held in its gear"
-                );
+                let order = tp.steer_order(steer, &state);
+                assert_eq!(state.gear, gear, "steer {steer} orders {order:?}");
             }
         }
     }
@@ -1373,20 +1375,17 @@ mod tests {
     fn the_top_of_the_longest_admitted_ladder_chooses_nothing_above_it() {
         let mut drivetrain = tiger_drivetrain();
         let speeds: Vec<f32> = (1..=u8::MAX).map(|gear| f32::from(gear) * 0.5).collect();
-        let SteeringSpec::Geared {
-            radii,
-            reverse_radii,
-            ..
-        } = &mut drivetrain.spec.steering
-        else {
-            panic!("the fixture steers by gears")
-        };
         // Fixture radii in proportion to each gear's speed, as one crank ratio a detent makes them.
         let turns =
             |speeds: &[f32]| -> Vec<_> { speeds.iter().map(|v| (20.0 * v, 60.0 * v)).collect() };
-        radii.0 = turns(&speeds);
-        reverse_radii.0 = turns(&drivetrain.spec.gearbox.reverse_speeds_kmh);
-        drivetrain.spec.gearbox.forward_speeds_kmh = speeds;
+        let ladders = [
+            turns(&speeds),
+            turns(&drivetrain.spec.gearbox.reverse_speeds_kmh.0),
+        ];
+        for (radii, turns) in drivetrain.radii().into_iter().zip(ladders) {
+            *radii = turns;
+        }
+        drivetrain.spec.gearbox.forward_speeds_kmh.0 = speeds;
         let tp = drivetrain
             .admit()
             .expect("a ladder of u8::MAX gears is admitted");

@@ -731,10 +731,8 @@ fn derived_parameter_overflow_is_refused_at_construction() {
     assert!(refusal(&drivetrain).contains("derived"));
     let mut drivetrain = tiger_drivetrain();
     drivetrain.mount.half_tread_m = f32::MIN_POSITIVE;
-    let SteeringSpec::Geared { radii, .. } = &mut drivetrain.spec.steering else {
-        panic!("the fixture steers by gears")
-    };
-    radii.0.fill((f32::MAX, f32::MAX));
+    let [forward, _] = drivetrain.radii();
+    forward.fill((f32::MAX, f32::MAX));
     assert!(refusal(&drivetrain).contains("derived steering curvature"));
 }
 
@@ -1584,7 +1582,7 @@ fn overrun_slip_guard_bounds_crank_at_top_gear() {
     for tp in [lab_tp(), tiger_tp()] {
         let top = tp.gears_rev.len() as u8;
         let ratio = tp.gears_rev[usize::from(top - 1)];
-        let guard = (tp.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD;
+        let guard = tp.overrev_rpm() * RPM_TO_RAD;
         let speed = -2.0 * guard * tp.sprocket_radius / ratio;
         let mut state = fresh(&tp);
         state.gear = top;
@@ -2293,7 +2291,6 @@ fn rev_match_requires_a_window_or_steering_and_authority() {
                 5.0,
                 100.0,
                 tp.engine.idle_rpm * RPM_TO_RAD,
-                tp.engine.idle_rpm * RPM_TO_RAD,
                 crate::sim_tick::SIM_STEP.solver_dt(),
                 &mut probe,
             );
@@ -2449,7 +2446,6 @@ fn free_crank_drag_stops_without_crossing_zero() {
                 0.0,
                 1.0,
                 omega,
-                tp.engine.idle_rpm * RPM_TO_RAD,
                 h,
                 #[cfg(feature = "bitprobe")]
                 &mut probe,
@@ -2675,18 +2671,11 @@ fn overflowing_crank_energy_is_refused_before_play() {
     engine.rated_rpm.0 = 1e8;
     engine.torque_curve.0 = vec![(1e7, 1.0), (1e8, 1.0)];
     engine.inertia_kgm2.0 = 1e25;
-    a.spec.gearbox.forward_speeds_kmh = vec![1e25, 2e25];
-    a.spec.gearbox.reverse_speeds_kmh = vec![1e25];
-    let SteeringSpec::Geared {
-        radii,
-        reverse_radii,
-        ..
-    } = &mut a.spec.steering
-    else {
-        panic!("the fixture steers by gears")
-    };
-    radii.0 = vec![(3.0, 8.0), (6.0, 16.0)];
-    reverse_radii.0 = vec![(3.0, 8.0)];
+    a.spec.gearbox.forward_speeds_kmh.0 = vec![1e25, 2e25];
+    a.spec.gearbox.reverse_speeds_kmh.0 = vec![1e25];
+    let [forward, reverse] = a.radii();
+    *forward = vec![(3.0, 8.0), (6.0, 16.0)];
+    *reverse = vec![(3.0, 8.0)];
     let error = refusal(&a);
     assert!(error.contains("crank energy"), "{error}");
 }
@@ -2724,15 +2713,18 @@ fn the_crank_limit_requires_completed_fuel_cut() {
 fn a_collinear_knot_does_not_change_crank_admission() {
     let mut drivetrain = tiger_drivetrain();
     let base = drivetrain.admit().unwrap();
-    // Fixture: 26 rpm and 11 N m on the first line.
     let curve = &mut drivetrain.spec.engine.torque_curve.0;
-    curve.insert(1, (826.0, 1311.0));
+    // Fixture: a knot halfway along the curve's first line.
+    let ((r0, t0), (r1, t1)) = (curve[0], curve[1]);
+    curve.insert(1, (0.5 * (r0 + r1), 0.5 * (t0 + t1)));
     let refined = drivetrain
         .admit()
         .expect("a collinear knot must leave the inertia admission unchanged");
-    for rpm in [800.0, 826.0, 1000.0, 1500.0, 2100.0, 2550.0] {
-        // Fixture samples.
-        assert!((base.torque_at(rpm) - refined.torque_at(rpm)).abs() < 0.001);
+    for share in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let rpm = r0 + share * (r1 - r0);
+        // Resolution: f32 interpolation of the curve's torques.
+        let rounding = 8.0 * f32::EPSILON * t0.max(t1);
+        assert!((base.torque_at(rpm) - refined.torque_at(rpm)).abs() <= rounding);
     }
 }
 
@@ -2904,9 +2896,11 @@ fn fixed_intent_has_no_order_flips_after_one_transition_across_constructions() {
                                         if latched {
                                             tp.steering.latch_mean(&mut steering);
                                         }
-                                        // A turn that asks the engine for nothing is a release too.
-                                        let release = command == 0.0
-                                            && tp.steer_order(steer, &fresh(&tp)).crank.is_none();
+                                        // Without throttle only steering gears, which the crank
+                                        // turns, keep a tank working: all else is a release.
+                                        let working = steer != 0.0
+                                            && matches!(tp.steering, Steering::Geared(_));
+                                        let release = command == 0.0 && !working;
                                         let allowed = 1 + usize::from(opposed_turn || release);
                                         let mut st = TransmissionState {
                                             reverse,
@@ -3146,6 +3140,8 @@ fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
     for (fp, drivetrain) in [
         (lab_fp(), lab_drivetrain()),
         (grade_fixture_fp(), tiger_drivetrain()),
+        // Its reverse gear is none of its forward ones.
+        compact_sheet(),
     ] {
         let tp = drivetrain.admit().unwrap();
         let ratios = gear_of(&tp).crank_ratio;
@@ -3186,7 +3182,8 @@ fn locked_rows_reproduce_authored_radii_within_the_rounding_bound() {
                         }
                     );
                     let [left, right] = rep.next_speeds;
-                    let radius = ((left + right) / (left - right)).abs() * tp.half_tread_m;
+                    let radius =
+                        ((left + right) / (left - right)).abs() * drivetrain.mount.half_tread_m;
                     // Resolution: subtraction of near-equal f32 belt speeds at wide radii.
                     let allowance = authored * (radius_rounding_share.0 + 64.0 * f32::EPSILON);
                     assert!(
@@ -3450,8 +3447,7 @@ fn crank_guards_bound_combined_clutch_and_steering_reactions() {
                             * RPM_TO_RAD
                     }
                     .min(free);
-                    let over =
-                        ((tp.engine.crank_limit_rpm + overrev_margin_rpm()) * RPM_TO_RAD).max(free);
+                    let over = (tp.overrev_rpm() * RPM_TO_RAD).max(free);
                     step(&fp, &tp, &mut state, &inp);
                     // Resolution: f64 block arithmetic cast to replicated f32 crank speed.
                     let rounding = 8.0 * f32::EPSILON * over;
@@ -3869,15 +3865,7 @@ fn an_overloaded_sliding_hold_returns_every_driver_authority() {
 #[test]
 fn construction_refuses_consistent_but_unresolved_steering_rows() {
     let mut a = lab_drivetrain();
-    let SteeringSpec::Geared {
-        radii,
-        reverse_radii,
-        ..
-    } = &mut a.spec.steering
-    else {
-        panic!("the lab steers by gears")
-    };
-    for (tight, wide) in radii.0.iter_mut().chain(&mut reverse_radii.0) {
+    for (tight, wide) in a.radii().into_iter().flatten() {
         *tight *= 100_000.0;
         *wide *= 100_000.0;
     }
