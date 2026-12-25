@@ -160,11 +160,12 @@
 
 use bevy::asset::AssetEventSystems;
 use bevy::ecs::error::BevyError;
+use bevy::gltf::{Gltf, GltfMesh, GltfNode};
 use bevy::math::Affine3A;
-use bevy::mesh::{GenerateTangentsError, Indices, PrimitiveTopology, VertexAttributeValues};
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 
-use crate::geometry_lod::{Chain, ChainRef};
+use crate::geometry_lod::{Chain, ChainRef, GeometryLodChains};
 use crate::view::{PlayerView, ViewError, ViewProfile};
 
 use super::contact::forces::{material_link, phase_decompose};
@@ -781,7 +782,7 @@ fn bind_link_template(
     mut meshes: ResMut<Assets<Mesh>>,
     // Bare rung mesh records in the view glb, resolved from the certificate by `geometry_lod`.
     // No sidecar or scene node; bands share scene primitives' derivation.
-    chains: Option<Res<crate::geometry_lod::GeometryLodChains>>,
+    chains: Option<Res<GeometryLodChains>>,
     view: Res<crate::view::ViewProfile>,
     geom: Res<RigGeom>,
 ) {
@@ -879,18 +880,8 @@ fn bind_link_template(
         let Some(shoe) = meshes.get(handle) else {
             return;
         };
-        match lod_shoe_meshes(shoe) {
-            // Both sides are derived; `GeometryLodChains` retains the loaded rung handles.
-            Ok(pair) => lods.push(pair.map(|shoe| meshes.add(shoe))),
-            // Like the base shoe, every rung wears the normal-mapped material; see
-            // `lod_shoe_meshes` for why missing tangents would flatten its lighting silently.
-            Err(err) => panic!(
-                "track links: the shoe's rung {} cannot be given tangents ({err}); it renders \
-                 under the normal-mapped `{LINK_MATERIAL}`, so rebuild the rung with UVs, normals \
-                 and an indexed triangle list",
-                index + 1,
-            ),
-        }
+        // Both sides are derived; `GeometryLodChains` retains the loaded rung handles.
+        lods.push(lod_shoe_meshes(index + 1, shoe).map(|shoe| meshes.add(shoe)));
     }
     let switches = chain.map_or_else(Vec::new, |chain| chain.chain().switches(*view));
 
@@ -1110,7 +1101,38 @@ fn mirrored_mesh(source: &Mesh) -> Mesh {
     mesh
 }
 
-/// One reduced shoe as `[left, right]`, both with tangents, for every certified rung.
+/// The shoe a right-hand belt draws at each level of detail, source first, as
+/// [`bind_link_template`] binds it, read from the loaded view glb `glb`: what the startup warm-up
+/// draws belts of before any view stands to bind from.
+pub(crate) fn shoes(
+    glb: &Gltf,
+    nodes: &Assets<GltfNode>,
+    gltf_meshes: &Assets<GltfMesh>,
+    chains: &GeometryLodChains,
+    meshes: &Assets<Mesh>,
+) -> Vec<Mesh> {
+    let source = glb
+        .named_nodes
+        .get(LINK_NODE)
+        .and_then(|node| nodes.get(node)?.mesh.as_ref())
+        .and_then(|mesh| gltf_meshes.get(mesh)?.primitives.first())
+        .expect("`require_shoe_template` refuses a view glb whose shoe node draws no primitive");
+    let loaded = |mesh: &Handle<Mesh>| {
+        meshes
+            .get(mesh)
+            .expect("a loaded glb's meshes load with it")
+    };
+    let chain = chains.of_mesh(source.mesh.id());
+    let rungs: &[Handle<Mesh>] = chain.map_or(&[], ChainRef::rungs);
+    let mut shoes = vec![loaded(&source.mesh).clone()];
+    for (index, rung) in rungs.iter().enumerate() {
+        let pair = lod_shoe_meshes(index + 1, loaded(rung));
+        shoes.push(pair.get(Side::Right).clone());
+    }
+    shoes
+}
+
+/// Reduced shoe `rung` as `[left, right]`, both with tangents.
 ///
 /// `scripts/lod/generate.py` bakes mikktspace tangents; shipped-byte tests guard that contract.
 /// For an export without them, generate before mirroring: `bevy_gltf` 0.20.1 only generates when
@@ -1122,13 +1144,19 @@ fn mirrored_mesh(source: &Mesh) -> Mesh {
 /// Generate once on the authored shoe; [`mirrored_mesh`] reflects analytically (`T' = M T`,
 /// `w' = −w`). Generating again after reflection would cost twice and ask mikktspace to rederive
 /// handedness instead of testing that identity per vertex. Existing authored tangents are kept.
-fn lod_shoe_meshes(source: &Mesh) -> Result<PerSide<Mesh>, GenerateTangentsError> {
+fn lod_shoe_meshes(rung: usize, source: &Mesh) -> PerSide<Mesh> {
     let mut right = source.clone();
     if !right.contains_attribute(Mesh::ATTRIBUTE_TANGENT) {
-        right.generate_tangents()?;
+        right.generate_tangents().unwrap_or_else(|err| {
+            panic!(
+                "track links: the shoe's rung {rung} cannot be given tangents ({err}); it renders \
+                 under the normal-mapped `{LINK_MATERIAL}`, so rebuild the rung with UVs, normals \
+                 and an indexed triangle list"
+            )
+        });
     }
     let left = mirrored_mesh(&right);
-    Ok(PerSide::new(left, right))
+    PerSide::new(left, right)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2256,8 +2284,7 @@ mod tests {
             let glb = rung.mesh.as_str();
             let from_m = bands[index + 1].start_margin.start;
             let shoe = shipped_reduced_shoe(glb);
-            let bound =
-                lod_shoe_meshes(&shoe).unwrap_or_else(|e| panic!("{glb} must take tangents: {e}"));
+            let bound = lod_shoe_meshes(index + 1, &shoe);
             // Certify shipped bytes, not a runtime re-solve; see the test's bind invariant.
             let (shipped, ..) = bound_attributes(&shoe, &format!("shipped {glb}"));
             let (right, ..) = bound_attributes(bound.get(Side::Right), &format!("bound {glb}"));

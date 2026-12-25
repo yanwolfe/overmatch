@@ -60,7 +60,7 @@ use super::super::killcam::{
 };
 use super::super::plan::Plan;
 use super::super::stage::StageShell;
-use super::super::timeline::{self, CornerKind};
+use super::super::timeline;
 use super::super::{Corner, CornerRig, Exhibit, WorldViewer};
 use super::{CloseCorner, Rig as SlotRig, Slot};
 use crate::bake::TankBlueprint;
@@ -961,8 +961,7 @@ fn hud(
             let mut background = accent
                 .single_mut()
                 .expect("the game's damage-model mounted kill-cam card has exactly one accent");
-            let color =
-                timeline::verdict_color(CornerKind::of(record.stored.report.impact.verdict));
+            let color = timeline::verdict_color(record.stored.report.impact.verdict);
             background.0 = color.with_alpha(enter);
         }
         let mut lines = card_lines(&record.killer, record.range_m);

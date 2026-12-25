@@ -167,6 +167,22 @@ pub(super) fn spawn_prewarm_rig(
     constructions.spawn(&mut commands, &mut meshes, rig);
 }
 
+/// Spawn a rig of the damage camera's specimens, whenever one is due (`vfx::plugin`). No match waits
+/// for it: the first tank waits for its own view glb, and nothing for a round's.
+pub(super) fn spawn_damage_camera_rig(
+    mut commands: Commands,
+    mut damage_camera: crate::damage_cam::pen_cam::warm::Specimens,
+) {
+    let rig = commands
+        .spawn((
+            PrewarmRig::new(),
+            Transform::from_translation(PREWARM_POSITION),
+            Visibility::default(),
+        ))
+        .id();
+    damage_camera.spawn(&mut commands, rig);
+}
+
 /// As the warm-up shell scene instantiates, stamp `NoFrustumCulling` (+ shadow opt-outs) onto its
 /// mesh entities — the piece that makes an under-the-map scene actually reach pipeline
 /// specialization. The scene attaches its 2–3 mesh leaves under the rig root asynchronously (over a
