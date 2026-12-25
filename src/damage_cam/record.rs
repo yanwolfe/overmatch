@@ -208,8 +208,7 @@ impl<'a> ShotLog<'a> {
     }
 }
 
-/// The shot's facts the march does not carry: who fired, from where, what was fired, and what was
-/// struck.
+/// The shot's facts the march does not carry: who fired, from where, and what was fired.
 #[derive(Default)]
 pub struct ShotFacts {
     pub shooter: Option<Shooter>,
@@ -222,8 +221,6 @@ pub struct ShotFacts {
     pub mass_kg: f32,
     /// The round fired: its key in the round registry.
     pub round: String,
-    /// The struck vehicle's tank file, relative to the asset root.
-    pub vehicle: Option<String>,
 }
 
 /// The game's damage model: `shooter`'s weapon `weapon` visual muzzle now (WORLD), composed
@@ -701,7 +698,7 @@ pub fn report(
 }
 
 /// The report of a shell's flight, read from its logs `log`, against `struck`, or `None` when it
-/// opens no pen cam ([`ShotVerdict::of_path`]).
+/// opens no pen cam ([`ShotVerdict::of_path`]). It names no vehicle: the caller does.
 pub(crate) fn report_from(
     world: &World,
     struck: &StruckTank,
@@ -846,7 +843,7 @@ pub(crate) fn report_from(
 
     Some(PenetrationReport {
         synthetic: false,
-        vehicle: facts.vehicle.clone(),
+        vehicle: None,
         servo_deg: struck.servo_deg.clone(),
         round: facts.round.clone(),
         shooter: facts.shooter.clone(),
@@ -1443,9 +1440,8 @@ pub(crate) mod tests {
             caliber_mm: template.projectile.caliber_mm,
             mass_kg: template.projectile.mass_kg,
             round: template.round.clone(),
-            vehicle: template.vehicle.clone(),
         };
-        report_from(
+        let mut report = report_from(
             &world,
             &struck,
             &ShotLog {
@@ -1457,7 +1453,9 @@ pub(crate) mod tests {
             },
             &facts,
         )
-        .expect("a held armour contact opens its record")
+        .expect("a held armour contact opens its record");
+        report.vehicle = template.vehicle.clone();
+        report
     }
 
     /// The game's damage model clocks the axis flight, not the offset contact point.

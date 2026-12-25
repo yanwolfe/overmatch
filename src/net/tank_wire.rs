@@ -114,8 +114,8 @@ fn read_kind(ctx: &mut WriteCtx, message: &mut Bytes) -> Result<Kind> {
     Ok(kind)
 }
 
-/// A kind of this game's lineup, which is all a client has loaded a view and sounds for, and the
-/// one the tank has had since it came: its body was built from it.
+/// A kind of this game's lineup, and the one the tank has had since it came: its body was built
+/// from it.
 fn admit_kind(ctx: &WriteCtx, place: u8) -> Result<Kind, TankRefusal> {
     let lineup = (ctx.storage.global.get::<Lineup>())
         .expect("the lineup is made as the app is composed and shared before the first receive");

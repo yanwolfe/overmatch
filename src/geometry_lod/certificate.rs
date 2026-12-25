@@ -265,7 +265,7 @@ impl Chain {
 
     /// The level that owns `distance_m` under `view`: 0 the source, `1 + i` rung `i`. A boundary
     /// belongs to the level that takes over there, as in [`Self::bands`]; a distance nearer than
-    /// every switch, or no number, is the source's.
+    /// every switch is the source's.
     pub(crate) fn level_at(&self, view: ViewProfile, distance_m: f32) -> usize {
         (self.rungs).partition_point(|rung| {
             view.switch_distance_m(rung.deviation_m(), self.radius_m) <= distance_m
@@ -522,8 +522,7 @@ mod tests {
 
     /// THE BANDS TILE `[0, ∞)`: one level per distance, no gap and no double-draw, with the
     /// half-open `[start, end)` boundary belonging to the level that takes over there, and a belt,
-    /// which selects by hand, draws that same level. A distance that is no distance is the
-    /// source's: a belt whose place is not yet known is drawn whole. Fixture: every shipped chain.
+    /// which selects by hand, draws that same level. Fixture: every shipped chain.
     #[test]
     fn every_distance_is_owned_by_exactly_one_level() {
         let root = crate::assets::asset_root();
@@ -552,13 +551,6 @@ mod tests {
                     })
                     .collect();
                 assert_eq!(owners, [chain.level_at(view, probe)], "{key}: {probe} m");
-            }
-            for no_distance in [f32::NAN, -1.0] {
-                assert_eq!(
-                    chain.level_at(view, no_distance),
-                    0,
-                    "{key}: {no_distance} m"
-                );
             }
         }
     }

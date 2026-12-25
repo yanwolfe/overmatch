@@ -455,7 +455,7 @@ fn house_bed() -> Bed {
     for other in others {
         world.despawn(other);
     }
-    let rest_y = kind_of(world, tank).running_gear().geometry().hull_rest_y;
+    let rest_y = rest_height(world, tank);
     let mut track = world.resource_mut::<TrackField>();
     let field = track
         .field

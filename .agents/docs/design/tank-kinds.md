@@ -34,8 +34,9 @@ Three modules, whose items state their own contracts:
 - **What stops a tank of no kind.** What only a tank holds, `TrackGripElements` and `NetTank`, is
   added through `kind::admit_tank`.
 - **What stops a second asker for a view glb.** `Looks` alone makes the `ViewGlb` a root shows.
-- **What stops a file read in a match.** A client asks for the views and sounds of its lineup's kinds
-  before the first frame, and takes no tank of another kind.
+- **What stops a view glb or a sound read in a match.** A client asks for the views and sounds of its
+  lineup's kinds before the first frame, and takes no tank of another kind. The surface maps and the
+  camouflage pattern are asked for as a tank is first dressed, which on a client is in the match.
 - The lineup (which kinds a Battle deals, in order) is a line in `assets/modes/battle.ron`. Each
   sandbox's data file has a `tank` line, and its lineup deals that kind alone; `bitprobe` and the
   ballistic fuzzer take the folder as a required argument. None has a default.

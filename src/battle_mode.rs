@@ -44,7 +44,7 @@ pub(crate) struct SpawnRule {
 }
 
 /// The kinds this app deals, in its data's order; at least one. A client takes no tank of another
-/// kind: it loads what it draws and plays for these alone, before the first frame.
+/// kind: it asks for the views and sounds of these alone, before the first frame.
 #[derive(Resource)]
 pub(crate) struct Lineup(Vec<Kind>);
 

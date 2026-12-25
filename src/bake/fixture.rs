@@ -5,7 +5,9 @@
 //! shipped model can only ever witness the PASSING side of a law — its value is entirely in what it
 //! refuses — and a test that pins a real vehicle's counts makes the second vehicle a gate edit.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use crate::geometry_lod::certificate::{TrioMember, member_path};
 
 /// A node of the synthetic model: its name, its parent, its local scale, and the mesh it holds.
 pub(super) struct Node {
@@ -418,19 +420,10 @@ fn container(json: &[u8], binary: &[u8]) -> Vec<u8> {
     glb
 }
 
-/// Every asset trio the repository ships: a directory under `assets/` holding `<id>.glb` beside
-/// `<id>.tank.ron`. Discovery, never a list — adding a vehicle adds no line of test code.
+/// Every shipped kind's view model.
 pub(super) fn shipped_assets() -> Vec<PathBuf> {
-    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let mut models: Vec<PathBuf> = std::fs::read_dir(&assets)
-        .expect("the repository ships an assets directory")
-        .filter_map(|entry| {
-            let directory = entry.ok()?.path();
-            let id = directory.file_name()?.to_str()?.to_owned();
-            let model = directory.join(format!("{id}.glb"));
-            (model.is_file() && directory.join(format!("{id}.tank.ron")).is_file()).then_some(model)
-        })
-        .collect();
-    models.sort();
-    models
+    let root = crate::assets::asset_root();
+    crate::kind::shipped_ids()
+        .map(|id| member_path(&root, id, TrioMember::View))
+        .collect()
 }

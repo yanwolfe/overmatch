@@ -978,12 +978,12 @@ mod tests {
     fn every_belt_meets_a_crumb_with_its_own_tanks_shoe() {
         let house = shipped_house();
         let mut view = View::new(&house, 0.0);
-        // Fixture: tanks beside the house, level, each on a belt of one flat shoe under its root and
-        // two that close the loop over it.
+        // Fixture: every kind's tank at the house's own root, level, each on a belt of one flat
+        // shoe under it and two that close the loop over it. A belt is read near a broken
+        // construction alone, so a row of tanks would leave its reach.
         let kinds = Lineup::of_every_shipped_kind();
-        let belts: Vec<(Entity, Vec3, &Kind)> = (kinds.kinds().enumerate())
-            .map(|(nth, kind)| {
-                let root = Vec3::X * 5.0 * nth as f32;
+        let belts: Vec<(Entity, &Kind)> = (kinds.kinds())
+            .map(|kind| {
                 let half_pitch = kind.running_gear().geometry().pitch / 2.0;
                 let mut frames = BeltFrames::new(LinkFrame::default(), 0.0, 3);
                 frames.fit(
@@ -996,9 +996,9 @@ mod tests {
                     2.0 * half_pitch,
                     Stragglers::Keep,
                 );
-                let tank = (Tank, kind.share(), Transform::from_translation(root));
+                let tank = (Tank, kind.share(), Transform::IDENTITY);
                 let tank = view.world.spawn(tank).id();
-                (view.world.spawn((frames, ChildOf(tank))).id(), root, kind)
+                (view.world.spawn((frames, ChildOf(tank))).id(), kind)
             })
             .collect();
         let blocks = &house.layout.blocks;
@@ -1017,11 +1017,11 @@ mod tests {
         view.show(&[]); // A frame reads its belts before its own crumbs fall.
 
         let rubble = view.world.resource::<Rubble>();
-        for (entity, root, kind) in belts {
+        for (entity, kind) in belts {
             let model = &kind.running_gear().geometry().model;
             // Whether a crumb `aside` of the sole's middle line and `below` it is met.
             let met = |aside: f32, below: f32| {
-                let at = root + Vec3::new(aside, -model.pin_to_outer - below, 0.0);
+                let at = Vec3::new(aside, -model.pin_to_outer - below, 0.0);
                 rubble.belts[&entity].touch(at, half).is_some()
             };
             let (edge, id) = (model.width / 2.0 + half.x, kind.id());

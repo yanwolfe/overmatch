@@ -1,12 +1,13 @@
 //! What a client draws each kind with. The server holds none of it, and the simulation reads none
 //! of it: a [`Look`] is made of loaded assets, a [`Kind`] of the files read before any schedule.
 //!
-//! [`Looks`] checks a kind's view files and asks for its glb ONCE and whole, before the first frame:
-//! every kind of the [`Lineup`], which holds every tank a match can show, and the one a capture plan
-//! names. So the loading screen and the warm-up wait for them, and no file is read in a match. When
-//! the glb has landed it is read into the kind's [`Look`]. Every root that shows a tank carries the
-//! file's [`ViewGlb`] from its spawn and takes the look with the scene ([`show_scenes`]), so whatever
-//! reacts to a landed scene finds its look on the root.
+//! [`Looks`] checks a kind's view files and asks for its glb ONCE and whole, before the first
+//! frame: every kind of the [`Lineup`], which holds every tank a match can show, and the one a
+//! capture plan names. So the loading screen and the warm-up wait for them, and no glb is read in a
+//! match; the surface maps and the camouflage pattern are asked for as a tank is first dressed
+//! ([`tank_surface`]). When the glb has landed it is read into the kind's [`Look`]. Every root that
+//! shows a tank carries the file's [`ViewGlb`] from its spawn and takes the look with the scene
+//! ([`show_scenes`]), so whatever reacts to a landed scene finds its look on the root.
 
 use std::sync::Arc;
 

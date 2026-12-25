@@ -175,7 +175,6 @@ impl ShotRecording {
                     .zip(fire.shooter)
                     .and_then(|(weapon, source)| weapon.rounds.get(usize::from(source.round)))
                     .map_or_else(String::new, |round| round.key.clone()),
-                vehicle: None,
             },
             shot: fire.shot,
             struck: Vec::new(),

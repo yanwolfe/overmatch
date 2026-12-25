@@ -219,10 +219,10 @@ fn record_edited(
         caliber_mm: body.caliber * 1000.0,
         mass_kg: body.mass,
         round: key.to_owned(),
-        vehicle: Some(kind.file().to_owned()),
     };
-    let report = record::report(app.world_mut(), &struck, shell, &facts)
+    let mut report = record::report(app.world_mut(), &struck, shell, &facts)
         .unwrap_or_else(|| panic!("{}: the shot opens no pen cam", scenario.name));
+    report.vehicle = Some(kind.file().to_owned());
     (report, marched)
 }
 
@@ -827,7 +827,6 @@ pub(super) fn fixture_fire_with(
         caliber_mm: body.caliber * 1000.0,
         mass_kg: body.mass,
         round: "fixture".to_owned(),
-        vehicle: None,
     };
     let report = record::report(app.world_mut(), &struck, shell, &facts).expect("a pen cam opens");
     assert_eq!(
