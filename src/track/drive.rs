@@ -89,15 +89,20 @@ impl DriveFeel {
 
 pub(crate) fn drive_feel() -> &'static DriveFeel {
     static DATA: std::sync::LazyLock<DriveFeel> = std::sync::LazyLock::new(|| {
-        let data: DriveFeel = crate::provenance::from_shipped_str(
-            "assets/input/drive.ron",
-            include_str!("../../assets/input/drive.ron"),
-        )
-        .expect("assets/input/drive.ron: author tap_window_s, notch_count, rise_per_second, wide_on and tight_on with provenance");
+        let data = shipped_feel();
         data.validate();
         data
     });
     &DATA
+}
+
+/// The shipped sheet before [`DriveFeel::validate`] has admitted it.
+fn shipped_feel() -> DriveFeel {
+    crate::provenance::from_shipped_str(
+        "assets/input/drive.ron",
+        include_str!("../../assets/input/drive.ron"),
+    )
+    .expect("assets/input/drive.ron: author tap_window_s, notch_count, rise_per_second, wide_on and tight_on with provenance")
 }
 
 /// Move `current` toward `target` by at most `step` — never overshoots, exact at the target.
@@ -186,11 +191,7 @@ mod tests {
     /// The rate law permits that error, then clamps exactly on the next step in either direction.
     #[test]
     fn admitted_fractional_rise_tolerates_accumulated_roundoff() {
-        let mut feel: DriveFeel = crate::provenance::from_shipped_str(
-            "assets/input/drive.ron",
-            include_str!("../../assets/input/drive.ron"),
-        )
-        .unwrap();
+        let mut feel = shipped_feel();
         feel.rise_per_second.0 = 0.64;
         feel.validate();
         let step = feel.rise_per_second.0 * DT;
@@ -260,11 +261,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "author ordered wide_on < tight_on within (0, 1)")]
     fn endpoint_threshold_is_refused_at_the_domain_gate() {
-        let mut feel: DriveFeel = crate::provenance::from_shipped_str(
-            "assets/input/drive.ron",
-            include_str!("../../assets/input/drive.ron"),
-        )
-        .unwrap();
+        let mut feel = shipped_feel();
         feel.tight_on.0 = 1.0; // Fixture: the always-reachable full-lever endpoint.
         feel.validate();
     }
@@ -274,11 +271,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "author wide_on at or past")]
     fn a_detent_inside_the_dead_band_is_refused() {
-        let mut feel: DriveFeel = crate::provenance::from_shipped_str(
-            "assets/input/drive.ron",
-            include_str!("../../assets/input/drive.ron"),
-        )
-        .unwrap();
+        let mut feel = shipped_feel();
         feel.wide_on.0 = super::super::transmission::dead().next_down();
         feel.validate();
     }
@@ -287,11 +280,7 @@ mod tests {
     /// with every intermediate value on its notch lattice.
     #[test]
     fn authored_notch_count_reaches_full_without_accumulated_roundoff() {
-        let mut feel: DriveFeel = crate::provenance::from_shipped_str(
-            "assets/input/drive.ron",
-            include_str!("../../assets/input/drive.ron"),
-        )
-        .unwrap();
+        let mut feel = shipped_feel();
         for count in [1, 3, 7, u8::MAX] {
             // Fixture: integral and fractional lattices.
             feel.notch_count.0 = count;
@@ -312,11 +301,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "notch_count must be positive")]
     fn zero_notch_count_is_refused_before_play() {
-        let mut feel: DriveFeel = crate::provenance::from_shipped_str(
-            "assets/input/drive.ron",
-            include_str!("../../assets/input/drive.ron"),
-        )
-        .unwrap();
+        let mut feel = shipped_feel();
         feel.notch_count.0 = 0; // Fixture: invalid count.
         feel.validate();
     }

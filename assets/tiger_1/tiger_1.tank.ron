@@ -84,8 +84,7 @@ TankSpec(
                     clutch_capacity_nm: (2400.0, Unknown("main-clutch rating: sized at about 1.3 of the 1850 N m peak, the usual dry-clutch margin; settled by an Argus or OLVAR rating")),
                 ),
                 gearbox: (
-                    // OLVAR OG 40 12 16. Reductions derive from these speeds and the sheet's own
-                    // sprocket, so the open 19-or-20-tooth question moves none of the speeds.
+                    // OLVAR OG 40 12 16.
                     forward_speeds_kmh: ([2.8, 4.3, 6.2, 9.2, 14.1, 20.9, 30.5, 45.4], Measured("top speed in each gear at rated_rpm: alanhamby.com/technical.shtml; tiger-transmission-data.md, Anchors")),
                     reverse_speeds_kmh: ([2.8, 4.3, 6.2, 9.2], Measured("top speed in each reverse gear at rated_rpm: alanhamby.com/technical.shtml; tiger-transmission-data.md, Anchors")),
                     launch_gears: (4, Measured("Tigerfibel D 656/27 (1943) p. 40, moving off: the selector to 1st-4th, '5th-8th impossible'")),

@@ -10,7 +10,6 @@
 //! it drives; pairs are left then right.
 
 use bevy::ecs::error::BevyError;
-use serde::Deserialize;
 
 use super::{DriveMount, TransmissionParams, TransmissionState, dead};
 use crate::provenance::{Provenance, Sourced};

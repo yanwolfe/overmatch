@@ -176,23 +176,15 @@ def cmd_hold(path):
     return ok
 
 
+PLAIN = {"turn": cmd_turn, "pivot": cmd_pivot, "fixed": cmd_fixed, "hold": cmd_hold}
+
+
 def main():
     args = sys.argv[1:]
-    if not args:
-        print(__doc__)
-        return 2
-    cmd, path, rest = args[0], args[1], args[2:]
-    if cmd == "straight":
-        expect = float(rest[rest.index("--expect-top") + 1])
-        ok = cmd_straight(path, expect)
-    elif cmd == "turn":
-        ok = cmd_turn(path)
-    elif cmd == "pivot":
-        ok = cmd_pivot(path)
-    elif cmd == "fixed":
-        ok = cmd_fixed(path)
-    elif cmd == "hold":
-        ok = cmd_hold(path)
+    if len(args) == 4 and args[0] == "straight" and args[2] == "--expect-top":
+        ok = cmd_straight(args[1], float(args[3]))
+    elif len(args) == 2 and args[0] in PLAIN:
+        ok = PLAIN[args[0]](args[1])
     else:
         print(__doc__)
         return 2
