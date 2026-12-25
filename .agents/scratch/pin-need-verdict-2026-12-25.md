@@ -118,3 +118,21 @@ meets the run's face at the support law's load on it; the sampled support, the s
 standing construction only; the rejection of a custom piece reaction law in *Why* stands again. It records the reasons (the
 alternation, the wake bump, the cost) and each fault left, with its owner. `.agents/GLOSSARY.md` loses "Pinned piece";
 `track-contact.md` restates its 7 mentions (MEASURED count); #354, #446, #463 close as superseded; #436 gains the plank scene.
+
+## 6. The third arm (commit `b73468fc3`, unmerged): the pin can go
+Shipped | no pin | no pin with the repair (§4). MEASURED on hosted runners, middle of the starts; three starts a scene, nine of the
+hall crossing. The arms of one start ran on one machine.
+| what settles it | shipped | no pin | repair | verdict |
+|---|---|---|---|---|
+| hull height parked on the box layer, m | 0.485 | 0.336 | 0.479 | restored: b was the cause |
+| driving test's rise over 0.1 m pieces, m (one run) | – | −0.086 | +0.032 | above zero (the test still fails: it asserts the pin's own support) |
+| hall crossing, middle s; starts that never cross, of 9 | 8.44; 2 | 8.97; 5 | 8.67; 3 | the repair is inside shipped's range, no pin is not |
+| board-end comes to rest | yes | no | no | waits for breaking timber (#436) |
+| board-on-bricks, fastest upward, m/s | 1.7–1.9 | 4.3–4.6 | 1.2–4.5 | the same |
+
+By §4's rule the pin goes with the repair, and the two board faults stay until timber breaks.
+Also MEASURED, repair against shipped: contact pass −31 % (hall), −41 % (shuttle), −57 % (heap pivot); turn on the layer 0.834 rad
+against 0.929 (clear ground 0.823); wake bump at most 0.022 m against 0.211; no verdict changes. The hull rides lower where pieces
+crush (heap 0.08 against 0.23 m of rise, yard 0.47 against 0.69), and in the hall it stands on the ground where it stood 0.05 to
+0.07 m up. Worse in some starts: fastest piece 11.2 m/s against 6.5 (heap), rigid overlap 0.24 m against 0.08 (yard), ticks over
+budget in the shuttle 8.5 against 7 in the middle and 143 against 66 at most. Whether it feels right is the owner's to say.
