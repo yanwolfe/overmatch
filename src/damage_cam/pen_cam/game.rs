@@ -1693,8 +1693,8 @@ mod tests {
         // stored.
         app.insert_resource(Settings::default());
         step(&mut app);
-        stage_of(&mut app, crate::kind::fixture().file());
-        let (shot, _, vocabulary, _) = explained("s1_through_crew", 1200);
+        let (shot, _, vocabulary, report) = explained("s1_through_crew", 1200);
+        stage_ready(&mut app, &report);
         receive(&mut app, shot, &vocabulary);
         press_x(&mut app);
         let mut together = 0;
@@ -1873,8 +1873,8 @@ mod tests {
         press_x(&mut app);
         run(&mut app, 0.2);
         assert_eq!(xray_census(&mut app).2, vec![camera]);
-        stage_of(&mut app, crate::kind::fixture().file());
         let (shooter, _, vocabulary, report) = explained("s1_through_crew", 1200);
+        stage_ready(&mut app, &report);
         let kind = CornerKind::of(report.impact.verdict);
         assert_eq!(
             kind,

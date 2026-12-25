@@ -463,8 +463,8 @@ const PROBE_FAR_DUEL_XZ: Vec2 = Vec2::new(-410.0, -440.0);
 /// Where the FAR grid's near edge sits, world z. Same units and same meaning as
 /// [`PROBE_GRID_NEAR_Z`]: an absolute world coordinate, not an offset from the duel.
 ///
-/// Paired with [`PROBE_FAR_DUEL_XZ`] so the whole grid lands 600..645 m from the controlled tank's
-/// spawn — squarely inside ONE of the shoe chain's coarse bands (L3's `[542.3, 1499.6)` m as the
+/// Paired with [`PROBE_FAR_DUEL_XZ`] so the grid starts 600 m from the controlled tank's spawn —
+/// squarely inside ONE of the shoe chain's coarse bands (L3's `[542.3, 1499.6)` m as the
 /// ladder currently certifies), and every probe inside the camera's 1 000 m far plane with room to
 /// spare.
 ///
@@ -497,7 +497,10 @@ pub(crate) fn duel_spawn_xz(far: bool) -> [Vec2; 2] {
 
 /// Probe `index`'s spawn point under the placement in force — the grid's one geometry, shared by
 /// the spawn and by the test that checks every one of those points against the shipped terrain.
-pub(crate) fn probe_spawn_xz(far: bool, index: usize) -> Vec2 {
+/// Neighbours stand twice the contact radius of the `lineup`'s widest kind apart, so no two spawn
+/// into each other: a stack of overlapping tanks would spend the whole capture resolving contacts.
+pub(crate) fn probe_spawn_xz(far: bool, lineup: &Lineup, index: usize) -> Vec2 {
+    let spacing = 2.0 * lineup.contact_radius();
     let (column, row) = (index % PROBE_GRID_COLUMNS, index / PROBE_GRID_COLUMNS);
     let near_z = if far {
         PROBE_FAR_NEAR_Z
@@ -507,8 +510,8 @@ pub(crate) fn probe_spawn_xz(far: bool, index: usize) -> Vec2 {
     Vec2::new(
         // Centre the block on the duel's x so it fills the view symmetrically.
         duel_spawn_xz(far)[0].x
-            + (column as f32 - (PROBE_GRID_COLUMNS as f32 - 1.0) / 2.0) * PROBE_GRID_SPACING_M,
-        near_z + row as f32 * PROBE_GRID_SPACING_M,
+            + (column as f32 - (PROBE_GRID_COLUMNS as f32 - 1.0) / 2.0) * spacing,
+        near_z + row as f32 * spacing,
     )
 }
 
@@ -610,11 +613,6 @@ fn spawn_tank_when_loaded(
     next.set(AppState::Playing);
 }
 
-/// Centre-to-centre spacing of the [`spawn_probe_tanks`] grid, metres. Wider than a tank's hull is
-/// long (fixture datum: 8.45 m over the tracks) so the extra bodies never spawn interpenetrating — a stack of
-/// overlapping tanks would spend the whole capture resolving contacts and measure nothing useful.
-const PROBE_GRID_SPACING_M: f32 = 11.0;
-
 /// Where the grid's near edge sits in the DEFAULT placement: down +Z, in FRONT of the third-person
 /// camera. The camera spawns at `(10, 7, −7)` looking at `(10, 1, 5)` (`camera.rs`), i.e. behind
 /// tank A looking along +Z — so +Z is the only direction that puts probe tanks in frame as well as
@@ -629,8 +627,8 @@ const PROBE_GRID_SPACING_M: f32 = 11.0;
 const PROBE_GRID_NEAR_Z: f32 = 48.0;
 
 /// Columns in the block. Fixed rather than square-rooted so the grid keeps the same shape at every
-/// count: six columns at 11 m is 55 m across, inside the camera's horizontal FOV at the block's
-/// distance, and extra rows recede along the view axis where everything stays in frame.
+/// count: six columns stay inside the camera's horizontal FOV at the block's distance, and extra
+/// rows recede along the view axis where everything stays in frame.
 const PROBE_GRID_COLUMNS: usize = 6;
 
 /// Spawn `OVERMATCH_PROBE_TANKS` EXTRA idle tanks in a grid in front of the duel, for render/sim
@@ -648,12 +646,12 @@ const PROBE_GRID_COLUMNS: usize = 6;
 ///
 /// The near block is the RIGHT default and the wrong half of one question. `track::link_view` swaps
 /// every shoe down a ladder of certified reductions whose metres follow the view: at the commander
-/// field (45°) at 1440p they are 6.9 / 26.8 / 49.8 / 81.6 m, so the near block's 55..99 m of
-/// separation puts its belts on the two COARSEST rungs — 252 and 166 triangles a shoe against the
-/// authored 1 520 — and moves across a switch as the camera does. That is a measurement of the
-/// bottom of the ladder, not of the shoe pool the shadow work is sized against, and not of a fixed
-/// rung. This flag is the other placement — the far block, one rung, well past the last switch —
-/// and nothing else.
+/// field (45°) at 1440p they are 6.9 / 26.8 / 49.8 / 81.6 m, so the near block, 55 m from the
+/// camera and beyond, puts its belts on the two COARSEST rungs — 252 and 166 triangles a shoe
+/// against the authored 1 520 — and moves across a switch as the camera does. That is a measurement
+/// of the bottom of the ladder, not of the shoe pool the shadow work is sized against, and not of a
+/// fixed rung. This flag is the other placement — the far block, one rung, well past the last
+/// switch — and nothing else.
 ///
 /// It moves the WHOLE offline scene, not just the grid, because the camera sits at the duel and the
 /// world is finite (the map declares its side — `map::MapManifest`): with the duel
@@ -661,7 +659,7 @@ const PROBE_GRID_COLUMNS: usize = 6;
 /// still the base mesh. So the duel
 /// translates to
 /// [`PROBE_FAR_DUEL_XZ`] and the grid to [`PROBE_FAR_NEAR_Z`] — same spacing, same columns, same
-/// shape, same count, 588..633 m of separation instead of 55..99 m.
+/// shape, same count, about 600 m farther off.
 ///
 /// One thing the far placement inherently is NOT: a shadow-caster measurement. The cascade envelope
 /// is ~150 m, so the far probes cast nothing into it. That is a property of distance, not of this
@@ -685,7 +683,7 @@ fn spawn_probe_tanks(
     let anchor = duel_spawn_xz(far)[0];
     let (mut nearest, mut furthest) = (f32::INFINITY, 0.0f32);
     for index in 0..extra {
-        let xz = probe_spawn_xz(far, index);
+        let xz = probe_spawn_xz(far, lineup, index);
         let distance = xz.distance(anchor);
         nearest = nearest.min(distance);
         furthest = furthest.max(distance);
@@ -717,10 +715,10 @@ fn spawn_probe_tanks(
         } else {
             "near"
         },
-        probe_spawn_xz(far, 0).x,
-        probe_spawn_xz(far, extra.min(PROBE_GRID_COLUMNS) - 1).x,
-        probe_spawn_xz(far, 0).y,
-        probe_spawn_xz(far, extra - 1).y,
+        probe_spawn_xz(far, lineup, 0).x,
+        probe_spawn_xz(far, lineup, extra.min(PROBE_GRID_COLUMNS) - 1).x,
+        probe_spawn_xz(far, lineup, 0).y,
+        probe_spawn_xz(far, lineup, extra - 1).y,
         anchor.x,
         anchor.y,
     );

@@ -120,41 +120,41 @@ fn foreign_tank_state_ends_the_match_with_its_cause() {
     let _udp = lock_real_udp_test();
     let kind = crate::kind::fixture();
     let slots = kind.body().servo_travel_limits().len();
-    refuses(
-        |server, _, tank| {
-            let mut angles = server.world_mut().get_mut::<ServoAngles>(tank).unwrap();
-            angles.0.pop();
-        },
+    let refusal = refusal_of(|server, _, tank| {
+        let mut angles = server.world_mut().get_mut::<ServoAngles>(tank).unwrap();
+        angles.0.pop();
+    });
+    assert_eq!(
+        refusal,
         TankRefusal::Servos(ServoAnglesError::Count {
             expected: slots,
             received: slots - 1,
-        }),
+        })
     );
     let gears = kind.drivetrain().trans().gears_fwd.len();
-    refuses(
-        |server, _, tank| {
-            let mut state = server
-                .world_mut()
-                .get_mut::<TankTransmission>(tank)
-                .unwrap();
-            state.0.gear = gears as u8 + 1;
-        },
+    let refusal = refusal_of(|server, _, tank| {
+        let mut state = server
+            .world_mut()
+            .get_mut::<TankTransmission>(tank)
+            .unwrap();
+        state.0.gear = gears as u8 + 1;
+    });
+    assert_eq!(
+        refusal,
         TankRefusal::Transmission(ForeignState::Gear {
             gear: gears as u8 + 1,
             reverse: false,
             gears,
-        }),
+        })
     );
-    refuses(
-        |server, _, tank| {
-            let mut state = server
-                .world_mut()
-                .get_mut::<TankTransmission>(tank)
-                .unwrap();
-            state.0.steer = another_mechanism(state.0.steer);
-        },
-        TankRefusal::Transmission(ForeignState::Steering),
-    );
+    let refusal = refusal_of(|server, _, tank| {
+        let mut state = server
+            .world_mut()
+            .get_mut::<TankTransmission>(tank)
+            .unwrap();
+        state.0.steer = another_mechanism(state.0.steer);
+    });
+    assert_eq!(refusal, TankRefusal::Transmission(ForeignState::Steering));
 }
 
 /// A client takes a tank only of a kind its lineup deals, stated before the tank's other parts and
@@ -164,35 +164,35 @@ fn foreign_tank_state_ends_the_match_with_its_cause() {
 fn a_tank_whose_kind_does_not_hold_ends_the_match_with_its_cause() {
     let _udp = lock_real_udp_test();
     let kind = crate::kind::fixture();
-    let other = crate::kind::shipped_ids()
-        .map(|id| crate::kind::shipped().named(id).unwrap())
+    let other = crate::kind::shipped_kinds()
         .find(|other| other.place() != kind.place())
         .expect("the fixture needs two shipped kinds");
-    refuses(
-        |server, client, _| {
-            let mut storage = client.world_mut().resource_mut::<ReplicationStorage>();
-            storage.global.insert(Lineup::of(kind));
-            server.world_mut().spawn(sound_tank(other));
-        },
+    let refusal = refusal_of(|server, client, _| {
+        let mut storage = client.world_mut().resource_mut::<ReplicationStorage>();
+        storage.global.insert(Lineup::of(kind));
+        server.world_mut().spawn(sound_tank(other));
+    });
+    assert_eq!(
+        refusal,
         TankRefusal::Undealt {
             place: other.place(),
-        },
+        }
     );
-    refuses(
-        |server, _, tank| {
-            server.world_mut().entity_mut(tank).insert(other.share());
-        },
+    let refusal = refusal_of(|server, _, tank| {
+        server.world_mut().entity_mut(tank).insert(other.share());
+    });
+    assert_eq!(
+        refusal,
         TankRefusal::Rekinded {
             held: kind.place(),
             sent: other.place(),
-        },
+        }
     );
-    refuses(
-        |server, _, _| {
-            server.world_mut().spawn(sound_tank(kind)).remove::<Kind>();
-        },
-        TankRefusal::Kindless { part: "identity" },
-    );
+    let refusal = refusal_of(|server, _, _| {
+        server.world_mut().spawn(sound_tank(kind)).remove::<Kind>();
+    });
+    // Whichever of its parts is read first: Replicon promises no order among them.
+    assert!(matches!(refusal, TankRefusal::Kindless { .. }), "{refusal}");
 }
 
 /// Fixture: updates of both ends within which a tank or a refusal must have arrived.
@@ -208,14 +208,15 @@ fn another_mechanism(steer: SteerState) -> SteerState {
     }
 }
 
-/// A client holding a sound tank of the fixture kind refuses what `spoil` makes the server send.
-fn refuses(spoil: impl FnOnce(&mut App, &mut App, Entity), expected: TankRefusal) {
+/// Why a client holding a sound tank of the fixture kind refuses what `spoil` makes the server
+/// send.
+fn refusal_of(spoil: impl FnOnce(&mut App, &mut App, Entity)) -> TankRefusal {
     let (mut server, mut client) = crate::net::client::match_exit::in_match();
     let kind = crate::kind::fixture();
     let tank = server.world_mut().spawn(sound_tank(kind)).id();
     let mut spoil = Some(spoil);
     let mut closed = MessageCursor::<MatchClosed>::default();
-    let mut refused = false;
+    let mut causes = Vec::new();
     for _ in 0..STEPS {
         step(&mut server, &mut client);
         let mut tanks = client
@@ -235,19 +236,19 @@ fn refuses(spoil: impl FnOnce(&mut App, &mut App, Entity), expected: TankRefusal
         {
             spoil(&mut server, &mut client, tank);
         }
-        let causes: Vec<_> = closed
-            .read(client.world().resource::<Messages<MatchClosed>>())
-            .cloned()
-            .collect();
+        causes.extend(
+            closed
+                .read(client.world().resource::<Messages<MatchClosed>>())
+                .cloned(),
+        );
         if !causes.is_empty() {
-            assert!(spoil.is_none(), "a sound tank must not be refused");
-            assert_eq!(causes, vec![MatchClosed::Ended(expected.to_string())]);
-            refused = true;
             break;
         }
     }
-    assert!(spoil.is_none(), "the sound tank reached the client");
-    assert!(refused, "{expected}: the match goes on");
+    assert!(
+        spoil.is_none(),
+        "a sound tank reaches the client unrefused: {causes:?}"
+    );
     crate::net::client::match_exit::advance_past_reconnect_window(&mut client);
     // Fixture frames allow the lifecycle's deferred despawn and lobby transition to settle,
     // with each frame advancing beyond the policy's reconnect window.
@@ -268,11 +269,14 @@ fn refuses(spoil: impl FnOnce(&mut App, &mut App, Entity), expected: TankRefusal
         *client.world().resource::<State<crate::flow::Flow>>().get(),
         crate::flow::Flow::Lobby
     );
-    assert!(matches!(
-        &client.world().resource::<crate::net::client::ClosedConnection>().cause,
-        Some(ServerGone::Tank(cause)) if *cause == expected
-    ));
-    let cause = crate::net::matchmaking::printable(&expected.to_string());
+    let connection = client
+        .world()
+        .resource::<crate::net::client::ClosedConnection>();
+    let Some(ServerGone::Tank(refusal)) = connection.cause.clone() else {
+        panic!("the match ended for another cause: {:?}", connection.cause);
+    };
+    assert_eq!(causes, [MatchClosed::Ended(refusal.to_string())]);
+    let cause = crate::net::matchmaking::printable(&refusal.to_string());
     assert!(
         client
             .world_mut()
@@ -281,6 +285,7 @@ fn refuses(spoil: impl FnOnce(&mut App, &mut App, Entity), expected: TankRefusal
             .any(|text| text.0.contains(&cause)),
         "the production lobby tells the player why the tank was refused"
     );
+    refusal
 }
 
 /// Every reader of a tank's transmission indexes its kind's ladder by the gear and matches its

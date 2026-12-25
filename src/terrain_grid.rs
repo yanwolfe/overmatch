@@ -1550,6 +1550,7 @@ pub(crate) mod tests {
         use crate::tank::scenario::{duel_spawn_xz, probe_spawn_xz};
 
         let grid = shipped_grid();
+        let lineup = crate::battle_mode::BattleMode::shipped().lineup(crate::kind::shipped());
         // The count is capped by `OVERMATCH_PROBE_TANKS`, so a probe INDEX has no upper bound in
         // principle. 28 is the block a 30-tank sweep spawns and the only one anyone places by hand.
         const PROBES: usize = 28;
@@ -1567,7 +1568,7 @@ pub(crate) mod tests {
                 assert_spawn_clears_terrain(
                     &grid,
                     &format!("{placement} probe tank {i}"),
-                    probe_spawn_xz(far, i),
+                    probe_spawn_xz(far, &lineup, i),
                     FIXTURE_STANCE,
                 );
             }

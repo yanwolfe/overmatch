@@ -395,6 +395,17 @@ fn view_file(id: &str) -> String {
     format!("{id}/{id}.glb")
 }
 
+/// Two shipped kinds that wear different paints.
+fn two_paints() -> Lineup {
+    let paint = |kind: &Kind| crate::tank_surface::Livery::load(kind.id()).drawn_paint();
+    let first = (crate::kind::shipped_kinds().next()).expect("a tank folder ships");
+    let second = crate::kind::shipped_kinds()
+        .find(|kind| paint(kind) != paint(first))
+        .expect("the fixture needs two kinds of different paint");
+    let ids = [first.id(), second.id()];
+    Lineup::named("fixture", ids, crate::kind::shipped())
+}
+
 /// EACH TANK IS DRAWN FROM ITS OWN KIND'S FILES, with two kinds in one client's world: its scene,
 /// the shoe its belts repeat, its levels of detail and its paint. The player tells one tank from
 /// another by them. Mutant: a view resource that holds one tank's, or a cache keyed by what two
@@ -407,6 +418,7 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut app = drawn_battle();
+    app.insert_resource(two_paints());
     load(&mut app);
 
     let world = app.world_mut();
@@ -440,7 +452,6 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
         let path = server.get_path(asset)?;
         Some(path.path().to_str().expect("an asset path").to_owned())
     };
-    let mut liveries = Vec::new();
     for (tank, kind) in &tanks {
         let id = kind.id();
         let own = Some(view_file(id));
@@ -483,10 +494,5 @@ fn two_kinds_in_one_world_are_each_drawn_from_their_own_file() {
             paints(world, &nodes).iter().all(|&drawn| drawn == paint),
             "{id}: its painted surfaces wear its own livery"
         );
-        assert!(
-            !liveries.contains(&paint),
-            "two kinds of one paint show no leak"
-        );
-        liveries.push(paint);
     }
 }

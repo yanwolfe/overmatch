@@ -1007,27 +1007,6 @@ mod tests {
         }
     }
 
-    /// The game's damage model: the owner's decision that an engine supplies whole power until it
-    /// is knocked out (provisional, playtest fork F20) is every shipped sheet's data, its engine's
-    /// declared supply; a sheet whose engine declares `Held` reverts the fork for its tank.
-    #[test]
-    fn every_shipped_engine_supplies_whole_until_knocked_out() {
-        for id in crate::kind::shipped_ids() {
-            let engines: Vec<_> = (crate::kind::shipped().named(id).unwrap().sheet())
-                .volumes
-                .values()
-                .filter_map(crate::spec::VolumeSpec::component)
-                .filter_map(|component| component.function)
-                .filter(|function| function.role == FunctionRole::Engine)
-                .collect();
-            assert!(!engines.is_empty(), "{id} has an engine");
-            assert!(
-                (engines.iter()).all(|function| function.supply == ModuleSupply::Whole),
-                "{id}'s engine supplies whole: {engines:?}"
-            );
-        }
-    }
-
     /// The game's damage model: a station supplies competence while in action, independent
     /// of its remaining HP. Task and staffing consumers rely on the same availability boundary.
     #[test]

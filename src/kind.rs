@@ -169,14 +169,22 @@ impl Kind {
         Self::build(id, &model, asset)
     }
 
-    /// Every part of a kind, each from the ones before it: running gear measured off `model`,
-    /// drivetrain on the measured radii, support law, body, aim chain.
+    /// Every part of a kind, each from the ones before it: the aim chain's gate, running gear
+    /// measured off `model`, drivetrain on the measured radii, support law, body.
     fn build(id: &str, model: &Path, asset: CertifiedAsset) -> Result<Self, Vec<Finding>> {
         let blueprint = TankBlueprint::new(format!("{id}/{id}{}", folders::SHEET), asset);
         let refused = |check: &'static Check, fault: String, repair: &str| {
             let sheet = Subject::spec(Path::new(&blueprint.file));
             vec![Finding::new(check, sheet, fault, repair)]
         };
+        aim_chain::admit(&blueprint.spec, &blueprint.geometry).map_err(|fault| {
+            refused(
+                &AIM_CHAIN,
+                fault.to_string(),
+                "author the gunner's yaw and view, and hang both from static frames and declared \
+                 servos alone",
+            )
+        })?;
         let track = &blueprint.spec.track;
         let suspension = track.suspension.params();
         let (geometry, transmission, inertia) =
@@ -191,14 +199,6 @@ impl Kind {
         let (running_gear, drivetrain) =
             RunningGear::with_drivetrain(&blueprint, geometry, &suspension, transmission, inertia);
         let body = Body::new(&blueprint, colliders);
-        aim_chain::admit(&blueprint.spec, body.geometry()).map_err(|fault| {
-            refused(
-                &AIM_CHAIN,
-                fault.to_string(),
-                "author the gunner's yaw and view, and hang both from static frames and declared \
-                 servos alone",
-            )
-        })?;
         Ok(Self(Arc::new(KindData {
             id: id.to_owned(),
             blueprint,
@@ -380,6 +380,12 @@ pub(crate) fn shipped_ids() -> impl Iterator<Item = &'static str> {
     TANK_SHEETS.iter().map(|(id, _)| *id)
 }
 
+/// Every shipped kind, for a test that needs some of them.
+#[cfg(test)]
+pub(crate) fn shipped_kinds() -> impl Iterator<Item = &'static Kind> {
+    shipped().0.iter()
+}
+
 /// The kind a test stands on where any would do: the first the shipped lineup deals.
 #[cfg(test)]
 pub(crate) fn fixture() -> &'static Kind {
@@ -394,8 +400,7 @@ pub(crate) fn fixture() -> &'static Kind {
 /// A shipped kind built with `need`, for a test of a law that only some constructions have.
 #[cfg(test)]
 pub(crate) fn shipped_with(need: &str, built: impl Fn(&TankSpec) -> bool) -> &'static Kind {
-    shipped_ids()
-        .map(|id| shipped().named(id).expect("a shipped folder"))
+    shipped_kinds()
         .find(|kind| built(kind.sheet()))
         .unwrap_or_else(|| panic!("no shipped tank folder has {need}"))
 }
@@ -522,6 +527,55 @@ mod tests {
             report.contains(kind.file()) && report.contains("track.link_count"),
             "{report}"
         );
+    }
+
+    /// A tank whose gun hangs from a part no peer is sent the angle of is refused naming its sheet:
+    /// a kind built past that gate loads, and clients draw its gun off its true line.
+    #[test]
+    fn a_gun_hung_from_an_unstreamed_part_is_refused() {
+        let kind = fixture();
+        let model = member_path(&crate::assets::asset_root(), kind.id(), TrioMember::Sim);
+        let (sheet, substances) = (kind.sheet().clone(), SubstanceRegistry::shipped());
+        let mut asset = crate::bake::certify_sheet(&model, sheet, &substances)
+            .unwrap_or_else(|findings| panic!("{}", render(&findings)));
+        let (yaw, _) = (kind.sheet().gunner_aim()).expect("a shipped tank has a gunner's rig");
+        let (yaw, wheel) = (asset.geometry.by_name[yaw], asset.geometry.roadwheels[0].0);
+        asset.geometry.nodes[yaw].parent = Some(wheel);
+        let refused = Kind::build(kind.id(), &model, asset)
+            .err()
+            .expect("no peer is sent a road wheel's travel");
+        assert_eq!(refused[0].check.id, AIM_CHAIN.id);
+        let report = render(&refused);
+        assert!(report.contains(kind.file()), "{report}");
+    }
+
+    /// Peers whose models of any one shipped kind differ state different digests: a digest that
+    /// passes a folder over connects them, and each then drives that tank on its own model.
+    /// Fixture: a root holding a stand-in for each model.
+    #[test]
+    fn the_handshake_reads_every_shipped_model() {
+        let root = std::env::temp_dir().join(format!("overmatch-digest-{}", std::process::id()));
+        let write = |id: &str, model: &str| {
+            let path = member_path(&root, id, TrioMember::Sim);
+            std::fs::create_dir_all(path.parent().expect("a file has a folder")).unwrap();
+            std::fs::write(path, model).unwrap();
+        };
+        for id in shipped_ids() {
+            write(id, "model");
+        }
+        let same = content_digest(&root);
+        let changed: Vec<(&str, u64)> = shipped_ids()
+            .map(|id| {
+                write(id, "changed");
+                let digest = content_digest(&root);
+                write(id, "model");
+                (id, digest)
+            })
+            .collect();
+        std::fs::remove_dir_all(&root).unwrap();
+        for (id, digest) in changed {
+            assert_ne!(digest, same, "{id}");
+        }
     }
 
     /// Peers whose copies of any one kind differ, in its id, its sheet or its model, state different

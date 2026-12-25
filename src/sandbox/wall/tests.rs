@@ -194,13 +194,20 @@ fn the_blast_tool_refuses_missing_casing_construction_at_initialization() {
     Charge::of(&[]);
 }
 
+/// The rounds the range's own tank fires: the wall tool's file names the tank and a round of its
+/// guns together.
+fn range_rounds() -> Vec<super::WallRound> {
+    let tank = crate::kind::shipped().named(&super::wall_tool().tank);
+    super::wall_rounds(tank.expect("the wall tool's file names a shipped folder"))
+}
+
 /// The game's environment blast inspector forwards pressure through the shared ray driver
 /// and deposit pass. A single central ray on a planar fixture supplies known incidence and
 /// distance: removal is required only when its input pressure beats the material's plateau.
 /// Rear-scab counts remain observations; their analytical admission is tested by the law.
 #[test]
 fn the_shared_blast_path_reports_pressure_work_and_rear_scabs() {
-    let rounds = super::wall_rounds(crate::kind::fixture());
+    let rounds = range_rounds();
     let he = rounds
         .iter()
         .find(|r| r.key == super::wall_tool().cased_round)
@@ -294,7 +301,7 @@ fn the_shared_blast_path_reports_pressure_work_and_rear_scabs() {
 fn the_sandbox_chunk_outlives_the_hole_cap() {
     use crate::construction::breakage::HOLES_PER_CHUNK;
     let layout = layout();
-    let charge = Charge::of(&super::wall_rounds(crate::kind::fixture()));
+    let charge = Charge::of(&range_rounds());
     let mut wall = Wall {
         cut: layout.cut.clone(),
         live: crate::construction::breakage::Live::from_structure(
@@ -434,7 +441,7 @@ fn inspector_app(held: bool) -> (bevy::prelude::App, crate::ballistics::Delivere
         view: View::Front,
         help: false,
     })
-    .insert_resource(Charge::of(&super::wall_rounds(crate::kind::fixture())))
+    .insert_resource(Charge::of(&range_rounds()))
     .insert_resource(super::BlastField(blast_field()))
     .insert_resource(super::WallAssets {
         heat: vec![Handle::default(); 11],

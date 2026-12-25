@@ -1204,21 +1204,6 @@ mod tests {
         frames(PIN_START, PIN_END, SHOE_OUTBOARD)
     }
 
-    /// The view every certified distance was quoted in when the corpus was cut: the gunner optic
-    /// at 4K native, one pixel of budget (`scripts/lod/config.py::REFERENCE_VIEW`).
-    fn reference_view() -> crate::view::ViewProfile {
-        crate::view::ViewProfile::of(
-            crate::view::ViewFacts::new(
-                crate::kind::fixture().sheet().views[&crate::spec::ViewKind::Gunner]
-                    .optics
-                    .vertical_fov(),
-                2160.0,
-            )
-            .expect("the reference view is measured"),
-            1.0,
-        )
-    }
-
     /// The shoe's chain in the certificate of the tank `id`.
     fn shoe_chain(id: &str) -> crate::geometry_lod::Chain {
         crate::geometry_lod::certificate::load(&crate::assets::asset_root(), id)
@@ -1260,10 +1245,10 @@ mod tests {
         Look::fixture(Handle::default(), fixture_template(assets, chain))
     }
 
-    /// Where each of `look`'s reduced shoes takes over in the [`reference_view`], nearest first.
+    /// Where each of `look`'s reduced shoes takes over in the corpus view, nearest first.
     fn switches(look: &Look) -> Vec<f32> {
         let chain = look.shoe().chain().expect("a fixture shoe has its chain");
-        chain.chain().switches(reference_view())
+        chain.chain().switches(ViewProfile::corpus())
     }
 
     /// The belt meshes a belt of each of `counts` links draws, ALL DISTINCT per count, rung and
@@ -1368,7 +1353,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(bevy::transform::TransformPlugin);
         app.insert_resource(Worn(look));
-        app.insert_resource(reference_view());
+        app.insert_resource(ViewProfile::corpus());
         app.insert_resource(belt_meshes);
         app.insert_resource(assets);
         // The production edge: the poses this reads are written upstream in `PostUpdate`.
@@ -1664,7 +1649,7 @@ mod tests {
                 table_at(&point_belt(2)),
                 authored.clone(),
             );
-            world.insert_resource(reference_view());
+            world.insert_resource(ViewProfile::corpus());
             world.insert_resource(belt_meshes);
             world.insert_resource(assets);
             declare(&mut world);
@@ -2171,7 +2156,7 @@ mod tests {
         for (id, chain, index) in shipped {
             let name = chain.rungs[index].mesh.as_str();
             let glb = &format!("{id} {name}");
-            let from_m = chain.switches(reference_view())[index];
+            let from_m = chain.switches(ViewProfile::corpus())[index];
             let shoe = shipped_reduced_shoe(id, name);
             let bound = lod_shoe_meshes(index + 1, &shoe);
             // Certify shipped bytes, not a runtime re-solve; see the test's bind invariant.
@@ -2184,7 +2169,7 @@ mod tests {
             // What the pixel budget covers, in metres, at the distance this level takes over — the
             // SAME exact projection `ViewProfile::switch_distance_m` inverts, less the bounding
             // radius slack it adds (the conservative direction here: a smaller pixel to clear).
-            let view = reference_view();
+            let view = ViewProfile::corpus();
             let pixel_m = (from_m - chain.radius_m) * 2.0 * (view.facts.vfov_rad / 2.0).tan()
                 / view.facts.height_px
                 * view.budget_px;

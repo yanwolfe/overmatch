@@ -409,23 +409,25 @@ mod tests {
 
     /// THE DRAWN SHOE STANDS ON THE SIM'S GROUND FACE. The sim stands the belt on `pin_to_outer`
     /// below its pins; the view draws the tank glb's `Link` about the same pins, and the prints'
-    /// stamp takes that mesh's lowest point as its datum. That point must be the face: above it
-    /// the drawn shoe floats over hard ground, below it the shoe sinks into ground that does not
-    /// yield. Read from both shipped glbs, so a sim artifact that drifts from the drawn one fails.
+    /// stamp takes that mesh's lowest point as its datum. That point must be the face: above it the
+    /// drawn shoe floats over hard ground, below it the shoe sinks into ground that does not yield.
+    /// Read from both glbs of every shipped kind, so a sim artifact that drifts from the drawn one
+    /// fails.
     #[test]
     fn the_drawn_shoe_s_lowest_point_is_the_sim_s_ground_face() {
-        let id = crate::kind::fixture().id();
-        let file = |member| member_path(&crate::assets::asset_root(), id, member);
-        let model = DerivedModel::build(1.0, &file(TrioMember::Sim));
-        let drawn = GlbNodes::read(&file(TrioMember::View), &REQUIRED_EMPTIES, &[LINK])
-            .unwrap_or_else(|gap| panic!("the drawn glb: {gap}"));
-        let pin_mid = (drawn.empties[PIN_START] + drawn.empties[PIN_END]) * 0.5;
-        let sole = pin_mid.y - drawn.meshes[LINK].lo.y;
-        assert!(
-            (sole - model.pin_to_outer).abs() < 1e-5,
-            "the drawn sole hangs {sole} m below its pins, the sim's ground face {} m",
-            model.pin_to_outer
-        );
+        for id in crate::kind::shipped_ids() {
+            let file = |member| member_path(&crate::assets::asset_root(), id, member);
+            let model = DerivedModel::build(1.0, &file(TrioMember::Sim));
+            let drawn = GlbNodes::read(&file(TrioMember::View), &REQUIRED_EMPTIES, &[LINK])
+                .unwrap_or_else(|gap| panic!("{id}: the drawn glb: {gap}"));
+            let pin_mid = (drawn.empties[PIN_START] + drawn.empties[PIN_END]) * 0.5;
+            let sole = pin_mid.y - drawn.meshes[LINK].lo.y;
+            assert!(
+                (sole - model.pin_to_outer).abs() < 1e-5,
+                "{id}: the drawn sole hangs {sole} m below its pins, the sim's ground face {} m",
+                model.pin_to_outer
+            );
+        }
     }
 
     /// The same refusal through the REAL entry point, on the other gap flavour: `build` returns a
