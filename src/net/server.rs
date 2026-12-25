@@ -1272,7 +1272,8 @@ struct BotPolicyFile {
 
 /// How a circling bot drives, whatever its tank: a straight stretch, then a turning one, over and
 /// over. It turns one way, and not while it faces its home, so in each full turn it either drives
-/// for its home or goes round it, however fast its tank turns.
+/// for its home or goes round it, whatever the turn rate of a hull that stops inside
+/// [`Self::facing_home`] as its lever comes back.
 struct BotPolicy {
     home: Vec2,
     throttle: f32,
@@ -2218,9 +2219,10 @@ mod tests {
     }
 
     /// In its turning stretch a bot is steered exactly while its hull points further off its home
-    /// than the policy's angle, and in its straight stretch never, from wherever it stands. So no
-    /// tank, however fast it turns, comes past its home's bearing and drives on: a bot that turns
-    /// for a set time does, and one whose tank comes all the way round in that time drives off.
+    /// than the policy's angle, and in its straight stretch never, from wherever it stands. So a
+    /// hull that stops inside that angle as its lever comes back drives for its home, whatever its
+    /// turn rate: a bot that turns for a set time comes past its home's bearing and drives on, and
+    /// one whose tank comes all the way round in that time drives off.
     /// Fixture: a hull at a few places and turns, and its home at bearings all round it.
     #[test]
     fn a_bot_that_faces_its_home_is_not_steered() {
@@ -2268,10 +2270,10 @@ mod tests {
     /// A circling bot of every kind the lineup deals stays by its home, on the shipped tank's own
     /// physics, and each straight stretch ends above first gear. In each full turn a bot drives for
     /// its home or goes round it ([`BotPolicy`]), so it is never further from home than it drives
-    /// in one. The run lasts until its straight stretches, laid end to end, are longer than that:
-    /// a bot that drives off passes the bound. A demand that turns only some mechanisms fails: that
-    /// tank never comes round. Fixture: level ground with nothing else on it, and ten minutes, past
-    /// which a bot is not coming round.
+    /// in one. The run lasts until its straight stretches, laid end to end, are twice as long as
+    /// that: a bot that drives off is then well past the bound. A demand that turns only some
+    /// mechanisms fails: that tank never comes round. Fixture: level ground with nothing else on
+    /// it, and a quarter of an hour, past which a bot is not coming round.
     #[test]
     fn a_circling_bot_of_every_kind_stays_by_its_home() {
         use crate::headless_test::{booted_driving_grid_dealing, driving_plane, start_fixed_clock};
@@ -2313,9 +2315,9 @@ mod tests {
             let (mut lap, mut driven, mut straight, mut strayed) = (0.0_f32, 0.0, 0.0, 0.0_f32);
             let (mut wound, mut ticks, mut has_turned) = (0.0_f32, 0, false);
             let mut regained = Vec::new();
-            while lap == 0.0 || straight <= lap {
+            while lap == 0.0 || straight <= 2.0 * lap {
                 assert!(
-                    ticks < crate::sim_tick::seconds(600),
+                    ticks < crate::sim_tick::seconds(900),
                     "{id}: {strayed:.0} m from home and not coming round: full turns of up to \
                      {lap:.0} m, {straight:.0} m on its straight stretches",
                 );
@@ -2365,7 +2367,8 @@ mod tests {
     /// load test reads its tank count off this lever, so a mutant that spawns one bot, or stacks
     /// them on one point, measures a different server than the one asked for.
     ///
-    /// Fixture data: every shipped kind, and one that takes twice as long to reload as the first.
+    /// Fixture data: the lineup deals a kind with twice the fixture kind's reload, then that kind,
+    /// so two of the four bots differ in it, then every shipped kind.
     #[test]
     fn n_bots_spawn_n_tanks_each_its_own_combatant_at_its_own_home() {
         let fixture = crate::kind::fixture();
@@ -2378,7 +2381,8 @@ mod tests {
             reload: TickSpan::of(2 * reload),
         };
         let slow = crate::kind::on_sheet(sheet);
-        let kinds = crate::kind::shipped_kinds().map(Kind::share).chain([slow]);
+        let shipped = crate::kind::shipped_kinds().map(Kind::share);
+        let kinds = [slow, fixture.share()].into_iter().chain(shipped);
         let mut app = App::new();
         app.insert_resource(Lineup::of_each(kinds))
             .insert_resource(BotCount(4))
