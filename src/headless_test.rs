@@ -202,12 +202,12 @@ fn boot_diagnosis(app: &App, elapsed: Duration) -> String {
     let blueprint = world.get_resource::<TankBlueprint>().is_some();
 
     // The three gates `tank::spawn_tank_when_loaded` waits on, reported individually.
-    let (spec_state, scene_state, spec_parsed) = match world.get_resource::<PendingTankAssets>() {
+    let (spec_state, view_state, spec_parsed) = match world.get_resource::<PendingTankAssets>() {
         Some(p) => (
             format!("{:?}", assets.load_state(&p.spec)),
-            p.scene.as_ref().map_or_else(
+            p.view.as_ref().map_or_else(
                 || "absent (sim-only composition)".to_string(),
-                |scene| format!("{:?}", assets.load_state(scene)),
+                |glb| format!("{:?}", assets.load_state(glb)),
             ),
             specs.get(&p.spec).is_some(),
         ),
@@ -238,7 +238,7 @@ fn boot_diagnosis(app: &App, elapsed: Duration) -> String {
          The boot waits on three gates (tank::spawn_tank_when_loaded); their state right now:\n  \
            AppState ............... {state:?}\n  \
            spec  (tiger_1.tank.ron) {spec_state}\n  \
-           scene (tiger_1.glb) .... {scene_state}\n  \
+           view  (tiger_1.glb) .... {view_state}\n  \
            TankSpec parsed ........ {spec_parsed}\n  \
            TankBlueprint ......... {blueprint}  (bake::extract_at_startup, Startup)\n  \
            glb on disk ............ {glb_report}\n\

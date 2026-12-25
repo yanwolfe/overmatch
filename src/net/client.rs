@@ -872,7 +872,7 @@ pub(super) fn mount_refusal_probe(app: &mut App) {
     // The probe starts initiated, so the asset gate is never read: an unloaded handle stands in.
     app.insert_resource(PendingTankAssets {
         spec: Handle::default(),
-        scene: None,
+        view: None,
         effects: Vec::new(),
     });
     install_connection_lifecycle(app);

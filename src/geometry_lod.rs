@@ -198,7 +198,8 @@ fn verify_view_artifact(certificate: Res<TankCertificate>) {
 }
 
 /// The whole-glTF handle the rung meshes are read from — the SAME file the scene is instantiated
-/// from, so the rung records and the primitives they reduce come out of one load.
+/// from, so the rung records and the primitives they reduce come out of one load
+/// (`tank::view::ViewGlb`).
 #[derive(Resource)]
 struct TankGltf(Handle<Gltf>);
 

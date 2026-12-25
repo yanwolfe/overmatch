@@ -29,7 +29,6 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::time::Real;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy::world_serialization::WorldAssetRoot;
 
 use crate::Layer;
 use crate::bake::TankBlueprint;
@@ -202,6 +201,8 @@ pub fn plugin(app: &mut App) {
         // The live view the shoe's chain is selected through.
         crate::view::plugin,
         crate::geometry_lod::view_plugin,
+        // Shows the scene of the rig's `ViewGlb`.
+        crate::tank::view_attach_plugin,
     ));
     // Inspect the authored surface at every distance: belt wrap, suspension envelope and tooth
     // mesh are checked by eye against millimetre overlays (`suspension_viz::draw_sprocket`).
@@ -992,10 +993,7 @@ fn build_rig(
             // The game's scene has authored hull-local vertices: an identity child aligns
             // the visual exactly with the derived geometry overlay.
             parent.spawn((
-                WorldAssetRoot(
-                    asset_server
-                        .load(GltfAssetLabel::Scene(0).from_asset(crate::tank::TANK_GLB_PATH)),
-                ),
+                crate::tank::ViewGlb(asset_server.load(crate::tank::TANK_GLB_PATH)),
                 Transform::IDENTITY,
                 Visibility::default(),
             ));

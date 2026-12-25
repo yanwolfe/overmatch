@@ -3,9 +3,15 @@
 use std::any::type_name;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::Hash;
+use std::sync::{Arc, Mutex};
 
 use avian3d::prelude::Position;
+use bevy::asset::LoadContext;
 use bevy::camera::visibility::VisibilityRange;
+use bevy::gltf::extensions::{
+    ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
+};
+use bevy::gltf::{GltfLoaderSettings, gltf};
 use bevy::window::PrimaryWindow;
 
 use super::*;
@@ -98,10 +104,32 @@ fn name(world: &World, mesh: Entity) -> Option<&str> {
     .map(Name::as_str)
 }
 
+/// How many times bevy has loaded each glb, by path.
+#[derive(Resource, Clone, Default)]
+struct GlbLoads(Arc<Mutex<BTreeMap<String, u32>>>);
+
+impl GltfExtensionHandler for GlbLoads {
+    fn dyn_clone(&self) -> Box<dyn ErasedGltfExtensionHandler> {
+        Box::new(self.clone())
+    }
+
+    fn on_root(&mut self, load: &mut LoadContext<'_>, _: &gltf::Gltf, _: &GltfLoaderSettings) {
+        let mut loads = self.0.lock().expect("no load panics while it counts");
+        *loads.entry(load.path().to_string()).or_default() += 1;
+    }
+}
+
 /// The offline game's battle and every plugin that draws in it, on level ground with the
 /// construction fixtures, before its first frame. No renderer, and the camera stands still.
 fn drawn_battle() -> App {
     let mut app = headless_shell();
+    let loads = GlbLoads::default();
+    app.world_mut()
+        .resource_mut::<GltfExtensionHandlers>()
+        .0
+        .write_blocking()
+        .push(Box::new(loads.clone()));
+    app.insert_resource(loads);
     let manifest = crate::map::tests::construction_fixture_manifest();
     let ground = vec![0.0; 81]; // Fixture: 9 by 9 samples.
     let grid = crate::terrain_grid::HeightGrid::new(ground.into(), 9, manifest.extent);
@@ -228,6 +256,11 @@ fn fire_every_round(app: &mut App) {
 /// middle of a match. Mutant: a module that no longer observes `Add<Rig>`, or a specimen made another
 /// way than the live mesh.
 ///
+/// AND IT LOADS EACH VIEW GLB ONCE: a second load replaces the scene of every tank that stands.
+/// The player sees its view torn down and built again, and the game stops when that falls between
+/// a tank's binding and the first fit of its shadow ribbons (`bake`'s comparison). Mutant: a module
+/// that asks for a label of a glb another asks for whole (`tank::view::ViewGlb`).
+///
 /// Not held here: what a construction draws as it breaks and what the damage camera draws, which
 /// are held against their specimens beside them, and the optic's mask, a UI node.
 #[test]
@@ -298,6 +331,12 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
         }
     }
     assert!(cold.is_empty(), "no specimen has these: {cold:#?}");
+    let loads = app.world().resource::<GlbLoads>().0.lock();
+    let loads = loads.expect("no load panics while it counts");
+    let rounds = crate::rounds::BodyModel::shipped().iter();
+    let views = rounds.map(|model| model.scene).chain([TANK_GLB_PATH]);
+    let once: BTreeMap<String, u32> = views.map(|glb| (glb.to_owned(), 1)).collect();
+    assert_eq!(*loads, once, "each view glb is loaded once");
     for (material, _) in MATERIALS {
         let material = material();
         assert!(
