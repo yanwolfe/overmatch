@@ -24,6 +24,7 @@ use bevy::window::PrimaryWindow;
 use super::building::Building;
 use super::eye::{Eye, EyeCamera};
 use super::room::{self, Room};
+use super::shade::Shade;
 use super::stand::OnStand;
 use super::yard::{RainMaterial, YardMaterial};
 use super::{Garage, Step};
@@ -529,13 +530,14 @@ fn gun(kind: &Kind) -> Option<&str> {
     (kind.sheet().gunner.as_ref()).map(|gunner| gunner.pitch.as_str())
 }
 
-/// Every mesh of `tank` the player can see, its belts aside.
+/// Every mesh of `tank` the player can see, its belts and the shade under it aside.
 fn drawn(world: &World, tank: Entity) -> Vec<Entity> {
     let nodes = under(world, tank)
         .into_iter()
         .map(|node| world.entity(node));
     let nodes: Vec<Entity> = nodes
-        .filter(|node| node.contains::<Mesh3d>() && !node.contains::<ShoeBelt>())
+        .filter(|node| node.contains::<Mesh3d>())
+        .filter(|node| !node.contains::<ShoeBelt>() && !node.contains::<Shade>())
         .filter(|node| (node.get::<InheritedVisibility>()).is_some_and(|seen| seen.get()))
         .map(|node| node.id())
         .collect();

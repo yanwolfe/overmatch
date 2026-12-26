@@ -34,7 +34,6 @@ pub(super) struct Room {
     baked: Baked,
     pub(super) exposure_ev100: Sourced<f32>,
     pub(super) glow: BTreeMap<String, Glow>,
-    pub(super) bounce: Bounce,
     pub(super) rain: Rain,
     pub(super) puddles: Puddles,
     pub(super) stand: Stand,
@@ -86,6 +85,7 @@ struct Night {
     high: Sourced<Tint>,
     nits: Sourced<Positive>,
     seen: Sourced<Share>,
+    indoors: Sourced<Share>,
 }
 
 /// In metres and degrees.
@@ -143,14 +143,6 @@ pub(super) struct Glow {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Bounce {
-    up: Sourced<Tint>,
-    level: Sourced<Tint>,
-    down: Sourced<Tint>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Rain {
     /// Metres.
     pub(super) planes: Sourced<[Positive; 4]>,
@@ -200,6 +192,7 @@ pub(super) struct Files {
     /// The surface packs worn in room.glb, by material.
     pub(super) packs: BTreeMap<String, Pack>,
     pub(super) white: White,
+    pub(super) bounce: Bounce,
 }
 
 #[derive(Deserialize)]
@@ -217,6 +210,16 @@ pub(super) struct Pack {
 pub(super) struct White {
     pub(super) yard: Positive,
     pub(super) night: Positive,
+}
+
+/// What a face of the tank gets of the lit room, by the way it looks, as the luminance a white one would
+/// have, cd/m². The tank is not in it: its shadow is the game's to add.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Bounce {
+    up: Tint,
+    level: Tint,
+    down: Tint,
 }
 
 /// A spot on the floor, in the file's plan.
@@ -335,7 +338,7 @@ impl Glow {
 
 impl Bounce {
     pub(super) fn light(&self, images: &mut Assets<Image>) -> EnvironmentMapLight {
-        let [up, level, down] = [self.up, self.level, self.down].map(|tint| color(tint.0.0));
+        let [up, level, down] = [self.up, self.level, self.down].map(|tint| color(tint.0));
         EnvironmentMapLight::hemispherical_gradient(images, up, level, down)
     }
 }

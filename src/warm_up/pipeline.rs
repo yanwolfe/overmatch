@@ -3,6 +3,7 @@
 use std::any::type_name;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use bevy::pbr::Lightmap;
 use bevy::prelude::*;
 
 use super::glbs::{Layout, layout};
@@ -15,6 +16,8 @@ pub(crate) struct Pipeline {
     pub(crate) material: &'static str,
     blend: String,
     key: u64,
+    /// Lit by a [`Lightmap`], and whether through its bicubic filter.
+    lightmap: Option<bool>,
 }
 
 impl Pipeline {
@@ -35,6 +38,7 @@ impl Pipeline {
             material: type_name::<M>(),
             blend: format!("{:?}", material.alpha_mode()),
             key: key.finish(),
+            lightmap: (world.get::<Lightmap>(mesh)).map(|lightmap| lightmap.bicubic_sampling),
         })
     }
 }

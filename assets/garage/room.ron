@@ -108,6 +108,7 @@
             high: ((0.14, 0.25, 0.47), Derived("br2's sky overhead (.23, .23, .26) after the balance")),
             nits: (4.05, Derived("br2's sky strength .036 x 112.5 lumens a watt")),
             seen: (0.08, Taste("night: share of that light the eye sees in the sky itself, br2; baked into night.ktx2")),
+            indoors: (0.30, Taste("night: share of `high` that falls on every face in the room but one that looks down, over what comes through the doorway: the approved pictures' blue shadows, which br2's renderer lets in through walls. None for the tank")),
         ),
         place: ((0.0, 6.1), Taste("stand: where on the floor the middle of a tank's length stands, muzzle to stern; br2's Tiger, which the lamps are aimed at, has its own there")),
         // Where the eye goes: round a rectangle of the plan, between two heights over the floor. All it can see from there
@@ -166,13 +167,6 @@
             nits: (0.136, Measured("the same")),
         ),
     },
-    // What a face of the tank that looks up, level or down gets from the lit room, as the luminance a white one would have,
-    // cd/m2. The tank is not in it: its shadow is the game's to add.
-    bounce: (
-        up: ((0.203, 0.090, 0.035), Measured("a render of the lit room round the tank's place: roof and upper walls")),
-        level: ((0.734, 0.375, 0.167), Measured("the same: the mean of four sides, the doorway's night among them")),
-        down: ((1.309, 0.681, 0.299), Measured("the same: the lit floor")),
-    ),
     // Falling rain, on the doorway's quad: its shader follows each look out to four upright planes.
     rain: (
         planes: ((0.11, 1.5, 4.5, 10.0), Taste("rain: the lintel's drips, then three depths out, metres")),

@@ -3,6 +3,7 @@
 // packs: the surface maps a material of that name wears, under assets/, and what their colour is multiplied by: a
 // vertex colour in room.glb stops at 1.
 // white: cd/m2 of full white in yard.ktx2 and night.ktx2.
+// bounce: what a face of the tank that looks up, level or down gets from the lit room, cd/m2.
 (
     from: (
         lamps: [
@@ -92,6 +93,7 @@
             high: ((0.14, 0.25, 0.47), Derived("room.ron")),
             nits: (4.05, Derived("room.ron")),
             seen: (0.08, Derived("room.ron")),
+            indoors: (0.3, Derived("room.ron")),
         ),
         place: ((0.0, 6.1), Derived("room.ron")),
         walk: (
@@ -131,6 +133,7 @@
     ),
     sha256: {
         "room.glb": "f9da834803581d9094973fca3c29de4f65d4a8231ac5be3616270cd60b561755",
+        "light.ktx2": "2a4636026b689c1448522ed373aa6d0a6ac1633a17a33acbce25601a737f11d1",
         "curve.ktx2": "c8ecde64f04dfc90569043bd101f14c187ecdff5f4ad69fe48b02ad98c3f8c63",
         "yard.ktx2": "654dbf733fe6eee3f221b5c7a49bc583cded167854c85ce4d6bf6bbd03a68c0b",
         "night.ktx2": "5a4249aee8d18bf0f944b1411dc2617c32e363fb3eb8b298cc8a3b1adaa21615",
@@ -153,5 +156,10 @@
     white: (
         yard: 10.821552,
         night: 0.263672,
+    ),
+    bounce: (
+        up: (0.203068, 0.09018, 0.034675),
+        level: (0.734433, 0.374538, 0.166933),
+        down: (1.308865, 0.681434, 0.298992),
     ),
 )

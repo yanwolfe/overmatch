@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use bevy::asset::AssetTrackingSystems;
 use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
+use bevy::pbr::Lightmap;
 use bevy::pbr::gltf::standard_material_from_gltf_material;
 use bevy::prelude::*;
 
@@ -27,6 +28,7 @@ struct Asked {
     glb: Handle<Gltf>,
     /// The maps of its surface packs, by material.
     packs: BTreeMap<&'static str, Maps>,
+    light: Handle<Image>,
     yard: Handle<YardMaterial>,
     rain: Handle<RainMaterial>,
 }
@@ -42,7 +44,12 @@ struct Maps {
 
 /// Every mesh of the room, once its file has landed.
 #[derive(Resource)]
-pub(super) struct Building(Vec<Piece>);
+pub(super) struct Building {
+    pieces: Vec<Piece>,
+    /// What falls on every surface of the room, as the luminance a white one would have, cd/m²: the
+    /// baked lamps' light and the night's whole, of the live lamps' what comes back off the room.
+    light: Handle<Image>,
+}
 
 struct Piece {
     name: String,
@@ -95,9 +102,17 @@ fn ask(
     let packs = (files.packs.iter())
         .map(|(material, pack)| (material.as_str(), Maps::ask(pack, &server, &mut loads)))
         .collect();
+    let light = "garage/light.ktx2";
     commands.insert_resource(Asked {
         glb,
         packs,
+        light: required_map(
+            &server,
+            &mut loads,
+            light,
+            MapEncoding::Linear,
+            MapTiling::Stretched,
+        ),
         yard: yards.add(YardMaterial::ask(&server, &mut loads)),
         rain: rains.add(RainMaterial::ask(&server, &mut loads)),
     });
@@ -160,7 +175,10 @@ fn read(
                 worn: asked.worn(material, bare, &mut materials),
             }
         });
-    commands.insert_resource(Building(pieces.collect()));
+    commands.insert_resource(Building {
+        pieces: pieces.collect(),
+        light: asked.light.clone(),
+    });
 }
 
 impl Asked {
@@ -199,14 +217,18 @@ impl Asked {
     }
 }
 
-impl Piece {
-    /// Give `entity` what draws this: the one that stands and its specimen alike.
-    fn draw(&self, entity: &mut EntityCommands) {
-        entity.insert(Mesh3d(self.mesh.clone()));
-        match &self.worn {
-            Worn::Solid(material) | Worn::Glowing(material) => {
-                entity.insert(MeshMaterial3d(material.clone()))
-            }
+impl Building {
+    /// Give `entity` what draws `piece`: the one that stands and its specimen alike.
+    fn draw(&self, piece: &Piece, entity: &mut EntityCommands) {
+        entity.insert(Mesh3d(piece.mesh.clone()));
+        match &piece.worn {
+            Worn::Solid(material) | Worn::Glowing(material) => entity.insert((
+                MeshMaterial3d(material.clone()),
+                Lightmap {
+                    image: self.light.clone(),
+                    ..default()
+                },
+            )),
             Worn::Yard(material) => entity.insert(MeshMaterial3d(material.clone())),
             Worn::Rain(material) => entity.insert(MeshMaterial3d(material.clone())),
         };
@@ -214,7 +236,7 @@ impl Piece {
 }
 
 fn build(building: Res<Building>, mut commands: Commands) {
-    for piece in &building.0 {
+    for piece in &building.pieces {
         let scope = match piece.worn {
             Worn::Solid(_) => VisualScope::GARAGE_SOLID,
             Worn::Glowing(_) | Worn::Yard(_) | Worn::Rain(_) => VisualScope::GARAGE_SHADOWLESS,
@@ -226,7 +248,7 @@ fn build(building: Res<Building>, mut commands: Commands) {
             scope,
             Transform::IDENTITY,
         ));
-        piece.draw(&mut standing);
+        building.draw(piece, &mut standing);
     }
 }
 
@@ -241,12 +263,12 @@ fn show_specimens(
         building.expect("a rig stands once all that loads has landed, and `read` is first");
     let solids = warm_up::group(&mut commands, add.entity, VisualScope::WORLD_SOLID);
     let shadowless = warm_up::group(&mut commands, add.entity, VisualScope::BAKED_CASTER);
-    for piece in &building.0 {
+    for piece in &building.pieces {
         let group = match piece.worn {
             Worn::Solid(_) => solids,
             Worn::Glowing(_) | Worn::Yard(_) | Worn::Rain(_) => shadowless,
         };
         let mut specimen = commands.spawn((warm_up::specimen(), ChildOf(group)));
-        piece.draw(&mut specimen);
+        building.draw(piece, &mut specimen);
     }
 }

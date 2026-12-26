@@ -1,6 +1,6 @@
 #!/bin/bash
-# The Garage's room for the game, from br2's Blender scene, and the yard before its doors: room.glb, curve.ktx2, yard.ktx2,
-# night.ktx2, rain.ktx2, baked.ron and cc.txt in assets/garage/. About a quarter of an hour.
+# The Garage's room for the game, from br2's Blender scene, and the yard before its doors: room.glb, light.ktx2, curve.ktx2,
+# yard.ktx2, night.ktx2, rain.ktx2, baked.ron and cc.txt in assets/garage/. About a quarter of an hour.
 #
 # Reads the `baked` block of assets/garage/room.ron (the numbers), parts.py (what goes out) and the art folder: ROOM_ART, by
 # default garage/ in the private art repository beside the main checkout. The scene is opened as a copy and never saved.
@@ -41,6 +41,6 @@ room() { turn "$HERE/export_room.py" "$WORK/room.blend" "$PACKS" "$ART/credits.t
 yard() { turn "$HERE/yard_bake.py" "$WORK/room.blend" "$OUT" "$@"; }
 
 # Each stage takes its own turn at Blender. The room is written last: room.glb holds the yard's ground, baked.ron its numbers.
-room shape
+for stage in shape bounce whole stand; do room "$stage"; done
 for stage in ground night files; do yard "$stage"; done
 room write

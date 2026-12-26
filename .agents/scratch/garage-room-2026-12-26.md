@@ -34,7 +34,7 @@ New in `render_policy`: `Channel::Garage` with camera and lamp profiles, solid a
 
 - A named list: no tank, Tiger fittings or door leaves (0.15% of a picture at most [D]).
 - Roof and beams wear the shipped `dark_planks`. `scripts/encode-terrain-ktx2.sh` adds `whitewashed_brick` at 1k, `concrete_floor_damaged_01` at 2k; add their LFS line.
-- Handwritten `room.ron`, for exporter and game, holds lamps, exposure, bounce colours, night, rain, stand, walk, all labelled.
+- Handwritten `room.ron`, for exporter and game, holds lamps, exposure, night, rain, stand, walk, all labelled.
 - `baked.ron` holds what of `room.ron` the files were made of, their digests, and the numbers only a bake can tell; the load refuses a mismatch, naming the command.
 - The export stops on an uncredited download, an object within 0.4 m of the walk (today left work lamp, hoist chain [D]), or a sightline through the doorway missing the yard.
 

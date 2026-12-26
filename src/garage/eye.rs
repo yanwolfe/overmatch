@@ -138,7 +138,7 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 fn bounce(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
-    commands.insert_resource(Bounced(room::get().bounce.light(&mut images)));
+    commands.insert_resource(Bounced(room::files().bounce.light(&mut images)));
 }
 
 /// The camera lives as long as the start screen shows: one that waited dark would hold the textures

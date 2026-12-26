@@ -9,12 +9,14 @@ use bevy::world_serialization::{WorldInstanceReady, WorldInstanceSpawner};
 
 use super::Garage;
 use super::room::{self, Room};
+use super::shade::Shades;
 use crate::battle_mode::Lineup;
 use crate::flow::{Flow, FlowScoped};
 use crate::geometry_lod::SourceDetail;
 use crate::kind::{Kind, Look, Looks};
 use crate::render_policy::VisualScope;
 use crate::track::resting::RestingBelts;
+use crate::track::rig_geom::RigGeom;
 use crate::track::side::Side;
 
 /// The root of the tank that stands in the Garage.
@@ -34,6 +36,7 @@ fn set_down(
     garage: Res<Garage>,
     looks: Res<Looks>,
     places: Res<Places>,
+    shades: Res<Shades>,
     standing: Query<(Entity, &Kind), With<OnStand>>,
     mut commands: Commands,
 ) {
@@ -44,7 +47,7 @@ fn set_down(
         }
         commands.entity(tank).despawn();
     }
-    commands.spawn((
+    let mut tank = commands.spawn((
         Name::new("Garage tank"),
         OnStand,
         FlowScoped(Flow::Lobby),
@@ -55,6 +58,7 @@ fn set_down(
         *(places.0.get(picked.id())).expect("a garage holds a tank of the lineup"),
         Visibility::default(),
     ));
+    tank.with_child(shades.under(picked));
 }
 
 /// As its scene lands: hide what only stands in for a part, and hang its belts.
@@ -155,16 +159,9 @@ impl Reach {
                 *before = before.max(-point.z);
             }
         }
-        for side in Side::ALL {
-            let shoe = gear.link_center_x(side).abs() + gear.model.width / 2.0;
-            half_width = half_width.max(shoe);
-            let circles = gear.rest.get(side);
-            for (axle, radius) in [circles.sprocket(), circles.idler()] {
-                let rim = radius + gear.model.pin_to_outer;
-                nose = nose.max(rim - axle.x);
-                stern = stern.max(rim + axle.x);
-            }
-        }
+        let belts = Belts::round(gear);
+        half_width = half_width.max(belts.half_width);
+        (nose, stern) = (nose.max(belts.nose), stern.max(belts.stern));
         let front = muzzle.max(nose);
         let middle = (front - stern) / 2.0;
         Self {
@@ -184,5 +181,33 @@ impl Reach {
             ("stand.ahead", self.ahead, stand.ahead.0.0),
             ("stand.height", self.height, stand.height.0.0),
         ]
+    }
+}
+
+/// How far a tank's belts reach from its hull's origin, metres.
+pub(super) struct Belts {
+    pub(super) half_width: f32,
+    pub(super) nose: f32,
+    pub(super) stern: f32,
+}
+
+impl Belts {
+    pub(super) fn round(gear: &RigGeom) -> Self {
+        let (mut half_width, mut nose, mut stern) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for side in Side::ALL {
+            let shoe = gear.link_center_x(side).abs() + gear.model.width / 2.0;
+            half_width = half_width.max(shoe);
+            let circles = gear.rest.get(side);
+            for (axle, radius) in [circles.sprocket(), circles.idler()] {
+                let rim = radius + gear.model.pin_to_outer;
+                nose = nose.max(rim - axle.x);
+                stern = stern.max(rim + axle.x);
+            }
+        }
+        Self {
+            half_width,
+            nose,
+            stern,
+        }
     }
 }

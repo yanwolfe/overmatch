@@ -1,5 +1,6 @@
-"""Tables of light as KTX2 with a shared exponent (E5B9G9R9): 4 bytes a texel, filtered on every GPU, no
-feature to ask for. Bevy 0.20.1 reads it as Rgb9e5Ufloat (`bevy_image/src/ktx2.rs`). One level."""
+"""Light pictures, and tables of light, as KTX2 with a shared exponent (E5B9G9R9): 4 bytes a texel, filtered on every GPU, no
+feature to ask for. Bevy 0.20.1 reads it as Rgb9e5Ufloat (`bevy_image/src/ktx2.rs`). One level: the lightmap
+shader samples level 0 only."""
 import struct
 import numpy as np
 import zstandard

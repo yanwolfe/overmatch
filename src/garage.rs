@@ -2,9 +2,10 @@
 //!
 //! The pick ([`Garage`]) is the client's alone until it connects, kept between runs in [`FILE`]. The
 //! room ([`plugin`]) is the view of it on a client with a window: [`building`] stands the walls and
-//! the yard before the doors, [`room`] lights the lamps, [`stand`] sets the picked tank down, [`eye`]
-//! looks at it and walks, and [`curve`] makes the screen's colours of what it sees. The screen's controls
-//! are the matchmaker's (`net::matchmaking`). The design: `.agents/scratch/garage-room-2026-12-26.md`.
+//! the yard before the doors, [`room`] lights the lamps, [`stand`] sets the picked tank down,
+//! [`shade`] darkens the floor under it, [`eye`] looks at it and walks, and [`curve`] makes the
+//! screen's colours of what it sees. The screen's controls are the matchmaker's (`net::matchmaking`).
+//! The design: `.agents/scratch/garage-room-2026-12-26.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,7 @@ mod eye;
 mod room;
 #[cfg(test)]
 mod room_tests;
+mod shade;
 mod stand;
 mod yard;
 
@@ -45,6 +47,7 @@ pub(crate) fn plugin(app: &mut App) {
         curve::plugin,
         eye::plugin,
         stand::plugin,
+        shade::plugin,
     ));
 }
 

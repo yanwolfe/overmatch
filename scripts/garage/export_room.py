@@ -1,10 +1,13 @@
-"""The room for the game, from a copy of br2's scene: room.glb, curve.ktx2, baked.ron, cc.txt.
+"""The room for the game, from a copy of br2's scene: room.glb, light.ktx2, curve.ktx2, baked.ron, cc.txt.
 
 bl.sh export_room.py <scene copy> <pack folder> <credits.txt> <out> <stage>
 
-Two stages, one after the other, with yard_bake.py between them, so Blender's queue is never held long:
+Five stages, each a few minutes and one after the other, so Blender's queue is never held long:
   shape    sort every object by the lists in parts.py; simplify, move and cut; stop on what would spoil the view;
            models onto one picture; stains into vertex colours; unwrap. Leaves bake.blend and shape.npz beside the copy
+  bounce   the live lamps' bounce
+  whole    the other lamps, the yard's two among them, and the night
+  stand    what a tank on the stand gets from all of it
   write    the files, with the yard's ground and numbers from yard_bake.py
 The scene is never saved.
 """
@@ -24,6 +27,8 @@ WORK = os.path.dirname(SCENE)      # beside the scene's copy
 
 # Resolution: the most that fits the room's share of graphics memory; `unwrap` prints the centimetres a texel.
 LIGHT = 1536
+# Resolution: rays a texel; the denoiser takes the grain, and 32 already looked clean.
+LIGHT_SAMPLES = 64
 # Resolution: the models' colour; their relief and shine are half this. The building has one model, the hanging lamp.
 PICTURE = 2048 if "furniture" in GROUPS else 512
 # Resolution: tries per corner that average a stain over its neighbourhood instead of picking one grain.
@@ -840,6 +845,101 @@ def alone(uv, rows, a, b, c):
         uv[t] = np.array([(0, 0), (wide, 0), (along, math.sqrt(max(f @ f - along ** 2, 0)))]) * scale + (2 + k % 97, k // 97)
 
 
+def calm(rgb):
+    """Blender's denoiser over a light picture."""
+    scene = bpy.context.scene
+    h, w = rgb.shape[:2]
+    i = linear_picture((w, h), "grain")
+    i.pixels.foreach_set(np.dstack([rgb, np.ones((h, w))]).astype(np.float32).ravel())
+    i.update()
+    t = D.node_groups.new("Calm", "CompositorNodeTree")
+    t.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    a, b, c = t.nodes.new("CompositorNodeImage"), t.nodes.new("CompositorNodeDenoise"), t.nodes.new("NodeGroupOutput")
+    a.image = i
+    t.links.new(a.outputs[0], b.inputs[0])
+    t.links.new(b.outputs[0], c.inputs[0])
+    scene.compositing_node_group = t
+    scene.render.use_compositing = True
+    if scene.camera is None:
+        scene.camera = put_camera()
+    out = rendered((w, h), os.path.join(WORK, "calm.exr"))
+    scene.compositing_node_group = None
+    D.images.remove(i)
+    return np.maximum(out, 0)
+
+
+def rendered(size, path):
+    """The scene's picture as linear light, rows bottom first."""
+    r = bpy.context.scene.render
+    r.resolution_x, r.resolution_y, r.resolution_percentage, r.filepath = *size, 100, path
+    r.image_settings.file_format, r.image_settings.color_depth, r.image_settings.color_mode = "OPEN_EXR", "32", "RGB"
+    bpy.ops.render.render(write_still=True)
+    i = D.images.load(path)
+    out = np.empty(size[0] * size[1] * 4, np.float32)
+    i.pixels.foreach_get(out)
+    D.images.remove(i)
+    return out.reshape(size[1], size[0], 4)[..., :3]
+
+
+def put_camera():
+    c = D.objects.new("eye", D.cameras.new("eye"))
+    bpy.context.scene.collection.objects.link(c)
+    return c
+
+
+def bake_light(live):
+    """In cd/m2 of a white wall: the live lamps' bounce, or everything else whole. Rows bottom first."""
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(WORK, "bake.blend"), load_ui=False)
+    scene, target = bpy.context.scene, D.objects["seen"]
+    room.cycles(scene, LIGHT_SAMPLES)
+    for l in SPEC["lamps"]:
+        if l["live"] == live:
+            room.shine(l)
+    if live:
+        scene.world = D.worlds.new("dark")
+        scene.world.use_nodes = True
+        next(n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND").inputs[1].default_value = 0
+    else:
+        room.night_sky(SPEC["night"], scene)
+    target.data.uv_layers.active = target.data.uv_layers["light"]
+    b = scene.render.bake
+    b.margin, b.margin_type, b.use_clear = 4, "EXTEND", True
+    b.use_pass_color, b.use_pass_indirect, b.use_pass_direct = False, True, not live
+    a = calm(bake_into(target, linear_picture((LIGHT, LIGHT)), "DIFFUSE"))
+    say("baked and calmed")
+    if not live:
+        b.normal_space, scene.cycles.samples = "OBJECT", 1
+        up = bake_into(target, linear_picture((LIGHT, LIGHT), "up"), "NORMAL")[..., 2:] * 2 - 1
+        night = SPEC["night"]
+        a += night["indoors"] * night["nits"] * np.array(night["high"], np.float32) * (1 + np.minimum(up, 0))
+    np.save(os.path.join(WORK, STAGE + ".npy"), a)
+
+
+def stand():
+    """What a tank gets there: the room's mean light, cd/m2, over each half-space, weighted as a face that looks up, level or
+    down gathers it, from its place as high as the eye looks. The tank is not in it: its own shadow is the game's to add."""
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(WORK, "bake.blend"), load_ui=False)
+    scene, size = bpy.context.scene, (512, 256)
+    room.cycles(scene, 256)
+    for l in SPEC["lamps"]:
+        room.shine(l).visible_camera = False
+    room.night_sky(SPEC["night"], scene)
+    c = put_camera()
+    scene.camera, c.location, c.rotation_euler = c, (*SPEC["place"], SPEC["walk"]["looks_at"][2]), (math.pi / 2, 0, 0)
+    c.data.type, c.data.panorama_type, c.data.clip_start = "PANO", "EQUIRECTANGULAR", .02
+    a = rendered(size, os.path.join(WORK, "around.exr"))
+    up, turn = ((np.arange(n) + .5) / n - .5 for n in size[::-1])
+    up, turn = up[:, None] * math.pi, turn[None] * math.tau
+
+    def gathered(facing):
+        w = (np.clip(facing, 0, 1) * np.cos(up) * np.ones(size[::-1]))[..., None]
+        return (a * w).sum((0, 1)) / w.sum()
+    sides = [gathered(np.cos(turn - k * math.pi / 2) * np.cos(up)) for k in range(4)]
+    got = {"up": gathered(np.sin(up)), "level": np.mean(sides, 0), "down": gathered(-np.sin(up))}
+    json.dump({k: v.tolist() for k, v in got.items()}, open(os.path.join(WORK, "stand.json"), "w"))
+    say("the stand gets, cd/m2:", {k: v.round(3).tolist() for k, v in got.items()}, "each side", [s.round(2).tolist() for s in sides])
+
+
 # ---------------------------------------------------------------- files
 def ron_text(v, deep=0):
     pad = "    " * (deep + 1)
@@ -921,18 +1021,19 @@ def write_glb(heap, names, colour, light, gains, pictures):
     return draws
 
 
-def write_baked(gains, white):
+def write_baked(gains, white, bounce):
     """What the game must know of the files: whose they are, and the numbers only the bake can tell."""
     sha = lambda f: hashlib.sha256(open(os.path.join(OUT, f), "rb").read()).hexdigest()
-    text = ron_text({"from": room.source(), "sha256": {"__map__": {f: sha(f) for f in ("room.glb", "curve.ktx2", "yard.ktx2", "night.ktx2", "rain.ktx2")}},
+    text = ron_text({"from": room.source(), "sha256": {"__map__": {f: sha(f) for f in ("room.glb", "light.ktx2", "curve.ktx2", "yard.ktx2", "night.ktx2", "rain.ktx2")}},
                      "packs": {"__map__": {p: {"maps": f"{parts.PACKS[p][0]}/{p}", "gain": k} for p, k in gains.items()}},
-                     "white": white})
+                     "white": white, "bounce": {k: tuple(v) for k, v in bounce.items()}})
     open(os.path.join(OUT, "baked.ron"), "w").write(
         "// Written by scripts/garage/export.sh, never by hand. `from`: what of room.ron the files beside this one were made of.\n"
         "// The game refuses them when that, or a file's own bytes, is another now, and names that command.\n"
         "// packs: the surface maps a material of that name wears, under assets/, and what their colour is multiplied by: a\n"
         "// vertex colour in room.glb stops at 1.\n"
-        "// white: cd/m2 of full white in yard.ktx2 and night.ktx2.\n" + text + "\n")
+        "// white: cd/m2 of full white in yard.ktx2 and night.ktx2.\n"
+        "// bounce: what a face of the tank that looks up, level or down gets from the lit room, cd/m2.\n" + text + "\n")
 
 
 def write_credits(known, used, painted):
@@ -1001,19 +1102,22 @@ def write():
     pictures = {n: D.images.load(os.path.join(WORK, n + ".png")) for n in ("models_colour", "models_shine", "models_relief")}
     for n, i in pictures.items():
         i.colorspace_settings.name = "sRGB" if n == "models_colour" else "Non-Color"
+    picture = np.load(os.path.join(WORK, "bounce.npy")) + np.load(os.path.join(WORK, "whole.npy"))
+    ktx2.write(os.path.join(OUT, "light.ktx2"), picture[::-1])
     ktx2.write(os.path.join(OUT, "curve.ktx2"), curve.table(room.srgb_to_linear))
+    say("lightmap: mean", round(float(picture.mean()), 3), "brightest", round(float(picture.max()), 1), "cd/m2")
     draws = write_glb(heap, z["worn"], z["colour"], z["light"], gains, pictures)
     yard, known = json.load(open(os.path.join(WORK, "yard.json"))), credits()
     bare = [n for n in yard["used"] if not owner(n, known)]
     if bare:
         stop("a download in the yard nobody is credited for: " + "; ".join(bare), f"add its line (name, author, page, licence) to {CREDITS}")
-    write_baked(gains, yard["white"])
+    write_baked(gains, yard["white"], json.load(open(os.path.join(WORK, "stand.json"))))
     write_credits(known, set(z["used"].tolist()), {owner(n, known) for n in yard["used"]})
     for g, n, t in draws:
         print(f"  {g:10s} {n:28s} {t:6d}")
     print("DRAWS", len(draws), "TRIANGLES", sum(d[2] for d in draws), {g: sum(d[2] for d in draws if d[0] == g) for g in (*GROUPS, "outside")})
-    for f in ("room.glb", "curve.ktx2", "yard.ktx2", "night.ktx2", "rain.ktx2", "baked.ron", "cc.txt"):
+    for f in ("room.glb", "light.ktx2", "curve.ktx2", "yard.ktx2", "night.ktx2", "rain.ktx2", "baked.ron", "cc.txt"):
         print("FILE", f, os.path.getsize(os.path.join(OUT, f)))
 
 
-{"shape": shape, "write": write}[STAGE]()
+{"shape": shape, "bounce": lambda: bake_light(True), "whole": lambda: bake_light(False), "stand": stand, "write": write}[STAGE]()
