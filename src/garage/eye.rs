@@ -57,7 +57,7 @@ impl Eye {
         let room = room::get();
         let at = room.walk.place(self.along);
         Transform::from_translation(in_game(at.x, at.y, self.height))
-            .looking_at(room.stand.over(room.walk.looks_at.0), Vec3::Y)
+            .looking_at(room.walk.looks_at.0.0, Vec3::Y)
     }
 }
 
