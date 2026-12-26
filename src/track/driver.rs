@@ -280,6 +280,14 @@ impl Sensed {
         (dir * (self.rolled - self.resistance)).max(0.0)
     }
 
+    /// What the belts push against to keep the hull going along `dir`, ±1 along the heading (N), its
+    /// whole rolling included; at a stall no less than the push that failed to move it.
+    fn load(&self, dir: f32) -> f32 {
+        let felt = dir * (self.resistance - self.rolled);
+        let stall = self.stall.filter(|stall| stall.dir == dir);
+        stall.map_or(felt, |stall| felt.max(stall.bound)) + self.rolling
+    }
+
     /// The window's evidence on the load a gear carries.
     fn window(&self) -> Evidence {
         Evidence {
@@ -563,6 +571,7 @@ pub(super) fn turn_limit(
     fp: &DriveConstruction,
     sensed: Option<Sensed>,
     against: bool,
+    onward: Option<Onward>,
 ) -> TurnLimit {
     match sensed {
         _ if against => TurnLimit::Hardest,
@@ -570,8 +579,26 @@ pub(super) fn turn_limit(
         Some(sensed) => TurnLimit::Grip {
             lateral_m_s2: corner_share() * sensed.grip * super::derive::G / fp.weight_n(),
             speed_m_s: sensed.speed.abs(),
+            spare_n: onward.map_or(f32::INFINITY, |onward| {
+                // Cornering takes its share of the belt's grip across travel; the rest is along it.
+                let along = (1.0 - corner_share() * corner_share()).sqrt();
+                let push = if onward.shifting {
+                    0.0
+                } else {
+                    0.5 * sensed.grip * along
+                };
+                push - sensed.load(onward.dir)
+            }),
         },
     }
+}
+
+/// A travel key asks the tank on along `dir`, ±1 along the heading; through a gear change no belt is
+/// driven.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Onward {
+    pub(super) dir: f32,
+    pub(super) shifting: bool,
 }
 
 /// First gear is in, for a turn that drives in it ([`super::transmission::SteerOrder`]). A driver who
@@ -836,7 +863,11 @@ mod tests {
         command: f32,
         sensed: Sensed,
     ) {
-        let order = tp.steer_order(inp.steer, st.reverse, turn_limit(fp, Some(sensed), false));
+        let order = tp.steer_order(
+            inp.steer,
+            st.reverse,
+            turn_limit(fp, Some(sensed), false, None),
+        );
         super::choose(st, tp, fp, inp, &order, command, sensed);
     }
 
