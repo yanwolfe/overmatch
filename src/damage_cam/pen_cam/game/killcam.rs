@@ -64,7 +64,8 @@ use super::super::timeline;
 use super::super::{Corner, CornerRig, Exhibit, WorldViewer};
 use super::{CloseCorner, Rig as SlotRig, Slot};
 use crate::camera::{
-    CameraCaptive, CaptiveCameraPlaced, OrbitCamera, TurretPivot, orbit_body, orbit_pivot, view_fov,
+    CameraCaptive, CaptiveCameraPlaced, OrbitCamera, TurretPivot, commander_fov, orbit_body,
+    orbit_pivot,
 };
 use crate::command::{Bindings, ButtonBinding, TankCommand};
 use crate::damage::TankKnockedOut;
@@ -79,7 +80,7 @@ use crate::render_policy::CameraProfile;
 use crate::settings::{KillCam as KillCamSetting, ReduceMotion, Settings};
 use crate::sight::SightMode;
 use crate::state::{EscapeAction, EscapeRouted};
-use crate::tank::{Controlled, Tank, TankViews, ViewKind, ViewNode, rig_world_pose};
+use crate::tank::{Controlled, Tank, TankViews, ViewNode, rig_world_pose};
 use crate::ui_font::UiFonts;
 use crate::view::PlayerView;
 use crate::world::ground_distance;
@@ -837,7 +838,7 @@ fn place(
     if *transform != want {
         *transform = want;
     }
-    let fov = view_fov(&views, ViewKind::Commander).expect(
+    let fov = commander_fov(&views).expect(
         "the game's damage-model captive camera has a controlled tank with spawn-built views",
     );
     if let Projection::Perspective(p) = projection.as_mut()

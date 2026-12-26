@@ -169,6 +169,24 @@ impl Laying<'_> {
         Ray3d::new(self.aim_frame * ray.origin, self.aim_frame * ray.direction)
     }
 
+    /// The turn, in the gun's own frame, that takes the view `share` of the way from the gun, drawn
+    /// at `drawn` in the hull's frame, to where the mark lies on `point`: no turn where no lay puts it
+    /// there.
+    ///
+    /// Worked on the two servos' angles, each the short way round, so the view leads on both by the
+    /// same share, never swings through the hull, and holds no state to lag or overshoot.
+    pub(crate) fn lead(&self, drawn: Quat, point: Vec3, range_m: f32, share: f32) -> Quat {
+        let Some(wanted) = self.lay_for(point, range_m) else {
+            return Quat::IDENTITY;
+        };
+        let drawn = Lay::along(self.aim_frame.rotation.inverse() * drawn * Vec3::NEG_Z);
+        let led = Lay {
+            yaw: drawn.yaw + share * shortest_angle(wanted.yaw - drawn.yaw),
+            pitch: drawn.pitch + share * (wanted.pitch - drawn.pitch),
+        };
+        drawn.rotation().inverse() * led.rotation()
+    }
+
     /// `lay` turned by the mouse, `turn` radians right and down, kept inside the servos' travel
     /// and the glass.
     pub(crate) fn steered(&self, lay: Lay, turn: Vec2, range_m: f32) -> Lay {
@@ -239,18 +257,83 @@ mod tests {
             .expect("the fixture supplies every system resource");
     }
 
-    /// The mouse stops the gun's lay, not the line of sight, at the servos' travel, and on the
-    /// servo's own count of turns: a mutant that lowers the window by the superelevation, or takes
-    /// a yaw a turn away for one outside the window, holds a gun off a target it can reach.
+    /// The view leads the drawn gun toward the wanted lay by one share on both servos, the short way
+    /// round. At no share it stands on the gun, at the whole share it stands at the lay. Mutants: a
+    /// lead from the simulation's gun, which jerks the picture; a naive turn across the seam, which
+    /// swings it through the hull; the point's own bearing for the lay, which leaves the glass off
+    /// centre at rest by the superelevation.
     #[test]
-    fn the_mouse_stops_at_the_servos_travel() {
-        let rig = Rig {
+    fn the_view_leads_the_drawn_gun_by_one_share() {
+        let rig = placeholder_rig();
+        let gunner = GunnerView::test(
+            SightLine::new(
+                Vec3::new(0.05, 0.4, -1.0),
+                Vec3::new(-0.4, 0.05, -0.2),
+                Vec2::ZERO,
+                1000.0,
+                0.04,
+            ),
+            Instrument::test(16.0, 0.04_f32.to_degrees(), 4000.0),
+            RangeTable::test_fixed(0.02),
+        );
+        // Fixture: an aim frame turned and set off on its hull, and a simulated gun elsewhere.
+        let laying = Laying {
+            tank: Entity::PLACEHOLDER,
+            rig: &rig,
+            gunner: &gunner,
+            aim_frame: Isometry3d::new(Vec3::new(0.1, 1.8, 0.3), Quat::from_rotation_z(0.05)),
+            present: Lay {
+                yaw: 0.0,
+                pitch: 0.0,
+            },
+            yaw_travel: None,
+            pitch_travel: None,
+        };
+        let drawn = Lay {
+            yaw: std::f32::consts::PI - 0.02,
+            pitch: 0.01,
+        };
+        let point = laying
+            .mark(
+                Lay {
+                    yaw: drawn.yaw + 0.06,
+                    pitch: 0.05,
+                },
+                800.0,
+            )
+            .get_point(900.0);
+        let gun = laying.aim_frame.rotation * drawn.rotation();
+        for share in [0.0, 0.8, 1.0] {
+            let led = Lay::along(
+                laying.aim_frame.rotation.inverse()
+                    * gun
+                    * laying.lead(gun, point, 800.0, share)
+                    * Vec3::NEG_Z,
+            );
+            let turned = Vec2::new(shortest_angle(led.yaw - drawn.yaw), led.pitch - drawn.pitch);
+            assert!(
+                turned.distance(share * Vec2::new(0.06, 0.04)) < 1e-5,
+                "at {share} the view turned {turned}"
+            );
+        }
+    }
+
+    fn placeholder_rig() -> Rig {
+        Rig {
             hull: Entity::PLACEHOLDER,
             turret: Entity::PLACEHOLDER,
             gunner_yaw: Entity::PLACEHOLDER,
             gun: Entity::PLACEHOLDER,
             muzzle: Entity::PLACEHOLDER,
-        };
+        }
+    }
+
+    /// The mouse stops the gun's lay, not the line of sight, at the servos' travel, and on the
+    /// servo's own count of turns: a mutant that lowers the window by the superelevation, or takes
+    /// a yaw a turn away for one outside the window, holds a gun off a target it can reach.
+    #[test]
+    fn the_mouse_stops_at_the_servos_travel() {
+        let rig = placeholder_rig();
         let deg = f32::to_radians;
         // Fixture sight, superelevation, travels and lays.
         let gunner = GunnerView::test(

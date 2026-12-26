@@ -821,7 +821,7 @@ pub struct LaunchedTurret;
 
 /// The game's damage model: the assembly has left this root, even if its body later despawns.
 #[derive(Component)]
-struct TurretDetached;
+pub(crate) struct TurretDetached;
 
 #[derive(QueryData)]
 struct LaunchHull {

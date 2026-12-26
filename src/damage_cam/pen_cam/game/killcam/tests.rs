@@ -739,13 +739,6 @@ fn device(app: &mut App, player: Entity, camera: Entity) {
             .id()
     });
     world.entity_mut(hull).insert(crate::tank::Hull);
-    // FIXTURE DATA: a complete optic has a range table and propagated hull/gun poses at spawn.
-    world
-        .entity_mut(muzzle)
-        .insert(crate::firecontrol::RangeTable::test_rows(&[
-            (0.0, 0.0),
-            (4000.0, 0.04),
-        ]));
     for seat in [CrewStation::Commander, CrewStation::Gunner] {
         world.spawn((
             seat,

@@ -78,16 +78,6 @@ fn assert_tank_state_at_add(
     }
 }
 
-fn assert_range_table_at_add(
-    add: On<Add<crate::tank::Weapon>>,
-    weapons: Query<Has<crate::firecontrol::RangeTable>>,
-) {
-    assert!(
-        weapons.get(add.entity).is_ok_and(|present| present),
-        "RangeTable must exist in the same insertion that adds Weapon",
-    );
-}
-
 /// A booted headless sim, plus the lease that serialized its boot. Derefs to the [`App`], so tests
 /// use it exactly like one; keep it alive for the whole test (dropping it early releases the lease).
 pub(crate) struct BootedSim {
@@ -145,8 +135,7 @@ fn headless_app_on(world: Option<crate::terrain_grid::HeightGrid>) -> App {
         crate::tank::sp_spawn_plugin,
         crate::damage_cam::delivery::offline_clock,
     ))
-    .add_observer(assert_tank_state_at_add)
-    .add_observer(assert_range_table_at_add);
+    .add_observer(assert_tank_state_at_add);
 
     finish_plugins(&mut app);
     app
@@ -367,17 +356,9 @@ fn booted_sim_on_map(
         .iter(world)
         .filter(|(command, drive, elements)| !command || !drive || !elements)
         .count();
-    let weapon_tables: Vec<bool> = world
-        .query_filtered::<Has<crate::firecontrol::RangeTable>, With<crate::tank::Weapon>>()
-        .iter(world)
-        .collect();
     assert_eq!(
         incomplete_tanks, 0,
         "a spawned Tank lacks command or drive state"
-    );
-    assert!(
-        !weapon_tables.is_empty() && weapon_tables.iter().all(|present| *present),
-        "a spawned Weapon lacks its RangeTable",
     );
 
     BootedSim { app, _lease: lease }

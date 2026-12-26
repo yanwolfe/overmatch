@@ -235,8 +235,8 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
-/// Third-person centre names `commit_aim`'s ray. The optic picks a bearing off the gun sight
-/// line, already marked by graticule zero; another centre would claim a false aim. No tank, no aim.
+/// Third-person centre names `commit_aim`'s ray. The optic aims by the mark on its glass; another
+/// centre would claim a false aim. No tank, no aim.
 fn centre_dot_visible(mode: SightMode, has_tank: bool) -> bool {
     has_tank && mode == SightMode::ThirdPerson
 }
@@ -406,7 +406,13 @@ fn place_indicator(
     }
 }
 
+/// Third person's own: in the optic the mark says where the gun is laid.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a system spanning the view, aim-ray geometry, the player camera, the drawn muzzle and its dot"
+)]
 fn update_bore_indicator(
+    mode: Res<SightMode>,
     spatial: SpatialQuery,
     armour: LiveArmour,
     camera_query: Query<(&Camera, &GlobalTransform), With<PlayerView>>,
@@ -424,7 +430,8 @@ fn update_bore_indicator(
     let (mut node, mut visibility, target) = indicator
         .single_mut()
         .expect("the in-match aim HUD spawns exactly one indicator of each kind");
-    let Some((tank, rig)) = crate::tank::controlled_one(controlled.single()) else {
+    let controlled = crate::tank::controlled_one(controlled.single());
+    let Some((tank, rig)) = controlled.filter(|_| *mode == SightMode::ThirdPerson) else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
@@ -458,6 +465,7 @@ fn update_bore_indicator(
 }
 
 fn update_aim_indicator(
+    mode: Res<SightMode>,
     mouse: Res<ButtonInput<MouseButton>>,
     // Current parentless camera Transform is its world pose (ADR-0003); reproject held aim
     // through it as free-look pans. `commit_aim` picks through GlobalTransform.
@@ -478,7 +486,8 @@ fn update_aim_indicator(
         .single_mut()
         .expect("the in-match aim HUD spawns exactly one indicator of each kind");
 
-    if !mouse.pressed(MouseButton::Right) {
+    // The optic has no free look, and a cursor of its own on this point.
+    if *mode != SightMode::ThirdPerson || !mouse.pressed(MouseButton::Right) {
         *visibility = Visibility::Hidden;
         return;
     }
@@ -1314,7 +1323,7 @@ pub(crate) mod tests {
         rig.world.entity_mut(rig.gun).insert(ChildOf(sight));
         let hull_origin = rig.pose_of(rig.hull, rig.tank).0;
         let desired = 0.9_f32;
-        let point = hull_origin + crate::sight::hull_local_dir(desired, 0.0) * 1000.0;
+        let point = hull_origin + Quat::from_rotation_y(desired) * Vec3::NEG_Z * 1000.0;
         rig.world.get_mut::<TankCommand>(rig.tank).unwrap().aim = Some(AimIntent::World(point));
         rig.run(drive_aim_servos);
         assert!(

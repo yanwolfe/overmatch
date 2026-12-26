@@ -38,7 +38,7 @@ impl Default for Ranging {
 
 /// A round's precomputed range table: ascending `(range_m, superelevation_rad)` rows, built once per
 /// speed/drag bit pattern and shared by every tank whose sight reads it.
-#[derive(Component, Clone)]
+#[derive(Clone)]
 pub struct RangeTable {
     /// `(range, superelevation)`, ascending by range. Monotonic by construction: only the rising
     /// (direct-fire) branch is kept, so a binary-free linear scan interpolates cleanly.

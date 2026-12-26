@@ -1,14 +1,16 @@
-// Required sight appearance. UI pixels follow the UI scale; optic fractions use the larger viewport axis.
+// Required sight appearance. UI pixels follow the UI scale; optic fractions are of the glass.
 (
-    gunner_blend: (0.8, Taste("optic view: mostly follow intent while the bore's lag remains visible")),
-    mouse_sensitivity_per_fov: (0.004166667, Taste("optic cursor: 0.0005 rad/count at a 0.12 rad field, scaled by vertical field for comparable screen travel")),
+    gunner_blend: (0.8, Taste("optic view: mostly follow intent while the gun's lag remains visible")),
+    mouse_sensitivity_per_fov: (0.004166667, Taste("optic cursor: 0.0005 rad/count at a 0.12 rad field, scaled by the true field for comparable travel on any glass")),
     range_at_start_m: (800.0, Taste("ranging: the range every match starts with set, a middling fight on this map")),
     range_step_m: (50.0, Taste("ranging: one notch of the wheel, half a division of either real scale")),
     cursor_reach_fraction: (0.9, Taste("optic cursor: how far out on the glass, as a share of its radius, the mouse takes the intended point")),
     lined_up_at_m: (1000.0, Taste("optic: the distance at which a sight's zero line meets the bore; the T-34 manual of 1944 lets the crew choose any from 500 m")),
-    optic_span_fraction: (0.9, Taste("optic: shared glass diameter and cursor projected reach")),
-    optic_feather_fraction: (0.10, Taste("optic: soft surround edge as a fraction of glass radius")),
+    optic_span_fraction: (0.97, Taste("optic: the glass's diameter as a share of the view's smaller side, near all of it")),
+    optic_feather_fraction: (0.03, Taste("optic: how far in from its rim the glass blurs into the surround, as a share of its radius")),
     optic_surround_linear_rgba: ((0.0, 0.0, 0.0, 1.0), Taste("optic: opaque black surround")),
+    marks_srgba: ((0.05, 0.06, 0.04, 1.0), Taste("optic: near-black ink of the marks, scales and threads on the glass")),
+    intent_fade_ui_px: ((2.0, 7.0), Taste("optic cursor: how far from the mark the dot is gone, and is whole, so it leaves the picture as the mark arrives")),
     view_surround_srgba: ((0.0, 0.0, 0.0, 1.0), Taste("view status: opaque black backing when no sight picture is available")),
     toast_seconds: (2.0, Taste("sight refusal: readable banner lifetime")),
     toast_top_percent: (30.0, Taste("sight refusal: upper-third banner position")),

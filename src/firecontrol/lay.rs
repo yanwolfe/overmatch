@@ -20,6 +20,14 @@ pub struct Lay {
 }
 
 impl Lay {
+    /// The lay whose bore runs along `bore` in the aim frame.
+    pub fn along(bore: Vec3) -> Self {
+        Self {
+            yaw: (-bore.x).atan2(-bore.z),
+            pitch: bore.y.atan2(bore.x.hypot(bore.z)),
+        }
+    }
+
     /// The gun frame's orientation in the aim frame.
     pub fn rotation(self) -> Quat {
         Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch)
@@ -59,21 +67,13 @@ impl SightLine {
     }
 
     /// The lens in the gun frame.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the optic camera does not stand on it yet")
-    )]
     pub fn lens(&self) -> Vec3 {
         self.lens
     }
 
     /// The glass's axis in the gun frame.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the optic camera does not stand on it yet")
-    )]
     pub fn axis(&self) -> Dir3 {
-        self.below_zero(self.axis_below_zero)
+        self.line(self.axis_below_zero)
     }
 
     /// The angle from the glass's axis up to the mark (radians).
@@ -81,16 +81,16 @@ impl SightLine {
         self.axis_below_zero - superelevation
     }
 
-    /// The line `angle` radians below the zero line, in the gun frame.
-    fn below_zero(&self, angle: f32) -> Dir3 {
-        Quat::from_rotation_x(-angle) * self.zero
+    /// The mark's line in the gun frame, set down by `superelevation` from the zero line.
+    pub fn line(&self, superelevation: f32) -> Dir3 {
+        Quat::from_rotation_x(-superelevation) * self.zero
     }
 
     /// The mark's line of sight in the aim frame, with the gun at `lay` and the mark set down by
     /// `superelevation`.
     pub fn mark(&self, lay: Lay, superelevation: f32) -> Ray3d {
         let pose = self.gun_pose(lay);
-        Ray3d::new(pose * self.lens, pose * self.below_zero(superelevation))
+        Ray3d::new(pose * self.lens, pose * self.line(superelevation))
     }
 
     /// The gun frame's pose in the aim frame.
@@ -111,7 +111,7 @@ impl SightLine {
         // 1e-8 rad of lay in two rounds from 3 m out (MEASURED over the fixtures below).
         const ROUNDS: usize = 2;
 
-        let line = *self.below_zero(superelevation);
+        let line = *self.line(superelevation);
         let ground_squared = point.x * point.x + point.z * point.z;
         let rise = point.y - self.pivot.y;
         let along = self.lens.dot(line);

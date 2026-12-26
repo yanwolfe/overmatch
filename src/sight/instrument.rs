@@ -11,6 +11,7 @@ use std::sync::{Arc, LazyLock};
 
 use serde::Deserialize;
 
+use super::glyphs::Glyphs;
 use crate::provenance::Sourced;
 
 /// Right and up on the glass, in mils.
@@ -102,7 +103,7 @@ pub(crate) struct ScaleTicks {
     pub(crate) long_mil: f32,
     pub(crate) line_mil: f32,
     pub(crate) digit_mil: f32,
-    /// From a long tick's end to its number.
+    /// From a long tick's end to its number. Two numbers keep half of it between them.
     pub(crate) gap_mil: f32,
     /// From the scale's zero down to the middle of its name.
     pub(crate) name_below_mil: f32,
@@ -208,6 +209,16 @@ impl Instrument {
                 return Err(format!("mark[{index}] has a place that is not finite"));
             }
         }
+        // The scales count hundreds of metres, and there is no stroke for a decimal point.
+        let whole_hundreds = |field: &str, every_m: f32, numbered: u32| {
+            let apart = every_m * numbered as f32;
+            if apart % 100.0 == 0.0 {
+                return Ok(());
+            }
+            Err(format!(
+                "{field} puts a number each {apart} m; make it whole hundreds"
+            ))
+        };
         match &self.reading {
             Reading::Thread {
                 thread_above_centre_deg,
@@ -239,25 +250,38 @@ impl Instrument {
                         ),
                     ])?;
                 }
+                whole_hundreds("reading.ticks.numbered", ticks.every_m, ticks.numbered)?;
+                for scale in std::iter::once(main).chain(coaxial) {
+                    if let Some(missing) = Glyphs::shipped().missing(&scale.name.0) {
+                        return Err(format!(
+                            "a scale's name {:?} has no strokes for {missing:?}; draw it in \
+                             assets/ui/sight_glyphs.ron",
+                            scale.name.0
+                        ));
+                    }
+                }
             }
             Reading::Ring {
                 end_m,
                 ring: Sourced(ring),
-            } => positive(&[
-                ("reading.end_m", end_m.0),
-                ("reading.ring.turn_deg_per_km", ring.turn_deg_per_km),
-                ("reading.ring.dot_every_m", ring.dot_every_m),
-                ("reading.ring.large", ring.large as f32),
-                ("reading.ring.numbered", ring.numbered as f32),
-                ("reading.ring.dots_out_mil", ring.dots_out_mil),
-                ("reading.ring.small_radius_mil", ring.small_radius_mil),
-                ("reading.ring.large_radius_mil", ring.large_radius_mil),
-                ("reading.ring.numbers_out_mil", ring.numbers_out_mil),
-                ("reading.ring.digit_mil", ring.digit_mil),
-                ("reading.ring.line_mil", ring.line_mil),
-                ("reading.ring.index_mil.0", ring.index_mil.0),
-                ("reading.ring.index_mil.1", ring.index_mil.1),
-            ])?,
+            } => {
+                positive(&[
+                    ("reading.end_m", end_m.0),
+                    ("reading.ring.turn_deg_per_km", ring.turn_deg_per_km),
+                    ("reading.ring.dot_every_m", ring.dot_every_m),
+                    ("reading.ring.large", ring.large as f32),
+                    ("reading.ring.numbered", ring.numbered as f32),
+                    ("reading.ring.dots_out_mil", ring.dots_out_mil),
+                    ("reading.ring.small_radius_mil", ring.small_radius_mil),
+                    ("reading.ring.large_radius_mil", ring.large_radius_mil),
+                    ("reading.ring.numbers_out_mil", ring.numbers_out_mil),
+                    ("reading.ring.digit_mil", ring.digit_mil),
+                    ("reading.ring.line_mil", ring.line_mil),
+                    ("reading.ring.index_mil.0", ring.index_mil.0),
+                    ("reading.ring.index_mil.1", ring.index_mil.1),
+                ])?;
+                whole_hundreds("reading.ring.numbered", ring.dot_every_m, ring.numbered)?;
+            }
         }
         Ok(())
     }
@@ -284,6 +308,13 @@ impl Instrument {
             )"#
         ))
         .expect("the fixture instrument is whole")
+    }
+
+    /// A 16-degree glass whose axis runs 2 degrees below the zero line, with one tick each 100 m of
+    /// a scale to 3,000 m that is read at a thread 4 degrees up.
+    #[cfg(test)]
+    pub(crate) fn threaded() -> Self {
+        Self::parse(tests::THREADED).expect("the fixture instrument is whole")
     }
 }
 
@@ -339,11 +370,7 @@ impl InstrumentRegistry {
 mod tests {
     use super::*;
 
-    /// Every plate and every bound divides by, or draws at, these numbers, so a file that states
-    /// an impossible one is refused by name before any tank loads with it.
-    #[test]
-    fn a_malformed_instrument_is_refused_by_file_and_field() {
-        let whole = r#"(
+    pub(super) const THREADED: &str = r#"(
             magnification: (4.0, Fixture("test")),
             field_deg: (16.0, Fixture("test")),
             glass_axis_below_zero_deg: (2.0, Fixture("test")),
@@ -352,10 +379,16 @@ mod tests {
             reading: Thread(
                 thread_above_centre_deg: (4.0, Fixture("test")),
                 ticks: ((every_m: 100.0, numbered: 2, short_mil: 4.0, long_mil: 8.0, line_mil: 0.5, digit_mil: 4.0, gap_mil: 3.0, name_below_mil: 7.0), Fixture("test")),
-                main: (name: ("M", Fixture("test")), right_mil: (-40.0, Fixture("test")), end_m: (3000.0, Fixture("test"))),
+                main: (name: ("0", Fixture("test")), right_mil: (-40.0, Fixture("test")), end_m: (3000.0, Fixture("test"))),
                 coaxial: None,
             ),
         )"#;
+
+    /// Every plate and every bound divides by, or draws at, these numbers, so a file that states
+    /// an impossible one is refused by name before any tank loads with it.
+    #[test]
+    fn a_malformed_instrument_is_refused_by_file_and_field() {
+        let whole = THREADED;
         InstrumentRegistry::from_files(&[("whole", whole)]).unwrap();
         for (whole_part, part, named) in [
             ("4.0, Fixture", "0.0, Fixture", "magnification"),
@@ -365,9 +398,11 @@ mod tests {
             ("at: ([(0.0, 0.0)]", "at: ([]", "mark[0]"),
             ("deg: (4.0", "deg: (9.0", "thread_above_centre_deg"),
             ("numbered: 2", "numbered: 0", "ticks.numbered"),
+            ("every_m: 100.0", "every_m: 75.0", "whole hundreds"),
             ("(-40.0,", "(0.0,", "main.right_mil"),
             ("(3000.0,", "(NaN,", "main.end_m"),
             ("coaxial: None,", "", "coaxial"),
+            ("name: (\"0\"", "name: (\"~\"", "no strokes"),
         ] {
             let text = whole.replacen(whole_part, part, 1);
             assert_ne!(text, whole, "the fixture states `{whole_part}`");

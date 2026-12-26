@@ -33,7 +33,6 @@ use crate::ballistics::{
     ExternalArmour, VolumeMaterial, WitnessVolume,
 };
 use crate::damage::{Ammo, Crewman, TankCapabilities, VolumeOf};
-use crate::firecontrol::RangeTable;
 use crate::shooting::RecoilParams;
 use crate::spec::{ComponentSpec, TankSpec, Trigger, VolumeSpec, WeaponSpec};
 use crate::substances::Matter;
@@ -123,8 +122,6 @@ struct WeaponEntry {
     /// The weapon as every instance carries it but for [`Weapon::barrel`], the instance's barrel
     /// entity.
     weapon: Weapon,
-    /// Graduated for the weapon's default round.
-    range_table: RangeTable,
 }
 
 /// A weapon's recoiling barrel node, and its recoil where the weapon reciprocates; the rest is
@@ -237,7 +234,6 @@ impl Body {
                          round"
                     )
                 });
-                let default = &built.rounds[0].round;
                 WeaponEntry {
                     muzzle: at(muzzle),
                     barrel: barrel.map(|index| BarrelEntry {
@@ -249,7 +245,6 @@ impl Body {
                             max_length: recoil.max_length.0,
                         }),
                     }),
-                    range_table: RangeTable::for_weapon(default.muzzle_speed, default.drag_k),
                     weapon: built,
                 }
             })
@@ -488,7 +483,6 @@ impl Body {
                     barrel: weapon.barrel.as_ref().map(|barrel| members[barrel.node]),
                     ..weapon.weapon.clone()
                 },
-                weapon.range_table.clone(),
             ));
             if let Some(barrel) = &weapon.barrel {
                 let entity = members[barrel.node];

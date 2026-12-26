@@ -1,11 +1,14 @@
 //! The game's damage-model view: gunner sight input and aim-point commitment.
 //!
-//! The presentation half — every HUD widget that draws the sight picture — lives behind
-//! [`reticle`], which this module mounts and otherwise touches only to raise a [`Toast`].
+//! What the Gunner looks through is [`glass`], drawn from the tank's [`instrument`]; the rest of
+//! the sight's HUD lives behind [`reticle`], which this module otherwise touches only to raise a
+//! [`Toast`].
 
-#[expect(dead_code, reason = "no plate is drawn from it yet")]
+pub(crate) mod glass;
+mod glyphs;
 pub(crate) mod instrument;
 pub(crate) mod look;
+mod plate;
 mod reticle;
 
 use avian3d::prelude::SpatialQuery;
@@ -57,26 +60,6 @@ pub fn in_gunner(mode: Res<SightMode>) -> bool {
 /// Run condition: the free third-person view is active AND the commander is alive.
 pub fn in_third_person(mode: Res<SightMode>) -> bool {
     *mode == SightMode::ThirdPerson
-}
-
-/// Fixture: endpoints and interior blend fractions for the optic's geometric invariants.
-#[cfg(test)]
-pub(crate) const BLEND_SAMPLES: [f32; 6] = [0.0, 0.35, 0.5, 0.65, 0.8, 1.0];
-
-/// Hull-local unit direction for a `(yaw, pitch)` sight bearing, for the camera-placement systems
-/// (`camera.rs`). Yaw is about hull up (0 = forward, +left), pitch is elevation.
-pub fn hull_local_dir(yaw: f32, pitch: f32) -> Vec3 {
-    let (sy, cy) = yaw.sin_cos();
-    let (sp, cp) = pitch.sin_cos();
-    Vec3::new(-sy * cp, sp, -cy * cp)
-}
-
-/// Inverse of [`hull_local_dir`]: recover `(yaw, pitch)` from a hull-local direction.
-pub fn yaw_pitch_of(dir: Vec3) -> (f32, f32) {
-    (
-        (-dir.x).atan2(-dir.z),
-        dir.y.atan2((dir.x * dir.x + dir.z * dir.z).sqrt()),
-    )
 }
 
 pub fn plugin(app: &mut App) {
@@ -202,23 +185,6 @@ fn apply_sight_camera_profile(
             profile.set_if_neq(want);
         }
     }
-}
-
-/// The gun's SIGHT LINE as a world direction: its bore (the gun node's −Z) depressed by the
-/// superelevation `theta` about that node's own right axis (+X), undoing the lob
-/// `aim::drive_aim_servos` laid on for the dialed range. This is the line the shell arcs back down
-/// onto, so it — not the raised bore — is the optic's centre (`camera::gunner_camera`) and the
-/// ranging reticle's zero mark (`reticle`); both take it from here so the two cannot drift apart.
-///
-/// Pitching about the node's right axis keeps the sight line, that right axis and the node's up
-/// mutually orthonormal, so a caller may use the same frame's up unchanged.
-///
-/// `firecontrol::lob` is the inverse, about `v × Y` instead of the trunnion: the two axes coincide
-/// in the hull's frame, where the turret's yaw keeps `v × Y` on the trunnion, and diverge in world
-/// space under hull roll — so that form belongs where the aim is solved (hull-local) and this one
-/// here, where the barrel's physical pitch axis is what the view and the reticle must follow.
-pub(crate) fn sight_line(gun_rotation: Quat, theta: f32) -> Vec3 {
-    Quat::from_axis_angle(gun_rotation * Vec3::X, -theta) * (gun_rotation * Vec3::NEG_Z)
 }
 
 /// The optic's aim commit: the wheel sets the range, the mouse moves the point the mark is meant to

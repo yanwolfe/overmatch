@@ -11,7 +11,7 @@
 //! One writer of the [`PlayerView`] camera's pose, lens and profile at a time:
 //!
 //! * the player's own: [`orbit_look`] then `orbit_camera` ([`OrbitCameraSet`]) in third person,
-//!   `gunner_camera` ([`GunnerCameraPlaced`]) in the optic;
+//!   `gunner_look` into `place_optic_camera` ([`GunnerCameraPlaced`]) in the optic;
 //! * a captor, while [`CameraCaptive`] holds (the kill cam's lesson and killer beats): its writer
 //!   runs in [`CaptiveCameraPlaced`] and all three of the player's stand aside.
 //!
@@ -33,19 +33,17 @@ use avian3d::prelude::{PhysicsSystems, SpatialQuery};
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::camera::{CameraUpdateSystems, Hdr};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
-use bevy::math::Affine3A;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 
 use crate::aim::CommittedAim;
-use crate::firecontrol::{RangeTable, Ranging};
-use crate::sight::{
-    SightMode, hull_local_dir, in_gunner, in_third_person, sight_line, yaw_pitch_of,
-};
+use crate::aim::laying::GunnerPost;
+use crate::damage::TurretDetached;
+use crate::firecontrol::Ranging;
+use crate::sight::glass::{DrawnSight, lens_fov};
+use crate::sight::{SightMode, in_gunner, in_third_person};
 use crate::state::{GameplaySet, PlayerInputSet};
-use crate::tank::{
-    Controlled, Hull, Rig, Tank, TankViews, ViewKind, ViewNode, rig_world_pose, shortest_angle,
-};
+use crate::tank::{Controlled, Hull, Rig, Tank, TankViews, rig_world_pose};
 use crate::view::PlayerView;
 use crate::world::ground_distance;
 
@@ -222,7 +220,8 @@ pub fn plugin(app: &mut App) {
             // writes its own `GlobalTransform` (no extra propagation pass); HUD markers order after
             // `GunnerCameraPlaced` to reproject through this same pose. Its final pose precedes the
             // frusta and its lens the projection update.
-            gunner_camera
+            gunner_look
+                .pipe(place_optic_camera)
                 .run_if(in_gunner)
                 .run_if(camera_free)
                 .in_set(GameplaySet)
@@ -282,17 +281,13 @@ fn capture_turret_pivot(
     pivot.0 = Some((tank, position));
 }
 
-/// The controlled tank's authored FOV; absent before spawn or during a possession gap.
-pub fn view_fov(
-    views: &Query<Option<&TankViews>, With<Controlled>>,
-    kind: ViewKind,
-) -> Option<f32> {
+/// The controlled tank's Commander FOV; absent before spawn or during a possession gap.
+pub fn commander_fov(views: &Query<Option<&TankViews>, With<Controlled>>) -> Option<f32> {
     crate::tank::controlled_one(views.single()).map(|views| {
-        let views = views.expect("a controlled tank carries its spawn-built TankViews");
-        match kind {
-            ViewKind::Gunner => views.gunner.instrument.field(),
-            ViewKind::Commander => views.commander.fov,
-        }
+        views
+            .expect("a controlled tank carries its spawn-built TankViews")
+            .commander
+            .fov
     })
 }
 
@@ -391,7 +386,7 @@ fn orbit_camera(
 
     // Restore the wide commander-view FOV when returning from the gunner optic (which narrows it).
     if let Projection::Perspective(p) = projection.as_mut() {
-        p.fov = view_fov(&views, ViewKind::Commander).unwrap_or(COMMANDER_FOV_BEFORE_BIND);
+        p.fov = commander_fov(&views).unwrap_or(COMMANDER_FOV_BEFORE_BIND);
     }
     let (Some(turret_local), Some(tank_transform)) =
         (pivot.offset(), crate::tank::controlled_one(tank.single()))
@@ -430,7 +425,7 @@ fn reaim_orbit_on_optic_exit(
     pivot: Res<TurretPivot>,
     camera: Single<&mut Transform, With<PlayerView>>,
 ) {
-    // Only the exit direction re-aims; entering the optic needs nothing (`gunner_camera` owns the
+    // Only the exit direction re-aims; entering the optic needs nothing (`place_optic_camera` owns the
     // pose outright while in it).
     if *mode != SightMode::ThirdPerson {
         return;
@@ -466,138 +461,82 @@ fn reaim_orbit_on_optic_exit(
     camera.into_inner().look_to(direction, Vec3::Y);
 }
 
-/// The optic's look bearing (a WORLD direction): the geometric blend, fraction `k`, from the gun's
-/// `sight` line toward the committed `intent` — the two ends of the optic's one blend, which rides
-/// at the authored sight blend. `k = 0` is the sight line itself, `k = 1` the intent's bearing from the
-/// sight's own origin `eye`; the whole interval is a plain interpolation of the two BEARINGS, with
-/// no state, so the view cannot overshoot, wobble, or lag.
-///
-/// The blend uses hull-local bearings. `sight::drive_gunner_aim` bounds intent in the Gunner
-/// yaw's rest frame; the camera applies no second clamp. Yaw uses [`shortest_angle`] so a
-/// continuous mount crossing the seam does not wind the view the long way round.
-///
-/// `intent` is the hull-local committed point; `None` (a tank with no commitment yet) collapses the
-/// blend to the sight line at every `k`.
-pub(crate) fn blended_look(
-    hull: &Affine3A,
+/// The optic camera's pose and the true field its glass shows.
+struct OpticPose {
     eye: Vec3,
-    sight: Vec3,
-    intent: Option<Vec3>,
-    k: f32,
-) -> Vec3 {
-    let Some(point) = intent else {
-        return sight;
-    };
-    let to_hull = hull.inverse();
-    let (sight_yaw, sight_pitch) = yaw_pitch_of(to_hull.transform_vector3(sight));
-    let (intent_yaw, intent_pitch) = yaw_pitch_of(point - to_hull.transform_point3(eye));
-    let yaw = sight_yaw + k * shortest_angle(intent_yaw - sight_yaw);
-    let pitch = sight_pitch + k * (intent_pitch - sight_pitch);
-    hull.transform_vector3(hull_local_dir(yaw, pitch))
+    look: Dir3,
+    up: Vec3,
+    field: f32,
 }
 
-/// Gunner optic (System B): park the camera on the gun's sight, looking along [`blended_look`].
+/// Look through the Gunner's sight: from its lens on the drawn gun, along the glass's axis turned
+/// the authored share of the way toward the lay the player asks for ([`Laying::lead`]). So the
+/// glass is centred while the gun is at rest, and the view leads it while it turns.
 ///
-/// Parked at the **Gun node** (the elevation pivot / mantlet) — the coaxial sight's natural home.
-/// The camera drops the `ViewSubjectBody` channel in gunner view (`sight`'s
-/// `apply_sight_camera_profile`), so parking inside the mantlet clips no own geometry. The FOV is
-/// the field the view's authored optic frames (`spec::Optics`) — narrow, against a naked-eye
-/// commander view.
+/// Up is the gun's own, so the picture rolls with the hull. `None` between possessions.
 ///
-/// The gun end of the blend is the **sight line**, the bore depressed by the current superelevation
-/// (`sight::sight_line`, shared with the ranging reticle and the optic mask so the three cannot
-/// drift apart): the aim commit lobs the gun up by that angle for the dialed range, so depressing
-/// the view by the same holds the sight picture on the target while the barrel rides above it
-/// (dial range → barrel rises, view stays on target). At `k = 0` the camera is welded to that line
-/// and trails intent by uplink, server slew and view delay on a client (slew alone offline); at
-/// `k = 1` the camera holds the intent and the bore lags on screen instead.
+/// The optic's profile hides the player's own tank (`sight::apply_sight_camera_profile`), so
+/// nothing of it stands before the lens.
 ///
-/// Up stays the gun node's own +Y — hull-up carried through the yaw-then-pitch chain rather than
-/// world up, so a hull-mounted sight rolls *with* the tank on a side-slope instead of drifting off
-/// the bore — and the sight line is orthonormal to it by construction.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a system spanning the player camera, the controlled rig's gun and hull, the committed aim, the blend and the range tables"
-)]
-fn gunner_camera(
-    mut camera: Query<(&mut Transform, &mut GlobalTransform, &mut Projection), With<PlayerView>>,
-    controlled: Query<(Entity, &Rig), With<Controlled>>,
-    views: Query<Option<&TankViews>, With<Controlled>>,
-    view_nodes: Query<&ViewNode>,
-    gun: Query<&GlobalTransform, Without<PlayerView>>,
-    hull: Query<&GlobalTransform, (With<Hull>, Without<PlayerView>)>,
+/// [`Laying::lead`]: crate::aim::laying::Laying::lead
+fn gunner_look(
+    sight: DrawnSight,
+    post: GunnerPost,
+    detached: Query<(), With<TurretDetached>>,
     committed: Res<CommittedAim>,
     ranging: Res<Ranging>,
-    tables: Query<&RangeTable>,
+) -> Option<OpticPose> {
+    let sight = sight.pose()?;
+    // A turret blown off its hull has no servos left to lay.
+    let intent = committed
+        .get(sight.tank)
+        .filter(|_| !detached.contains(sight.tank));
+    let lead = intent.map_or(Quat::IDENTITY, |point| {
+        post.laying()
+            .expect("the sight drawn is the controlled tank's")
+            .lead(
+                sight.hull.rotation.inverse() * sight.gun.rotation,
+                point,
+                ranging.range,
+                crate::sight::look::get().gunner_blend.0,
+            )
+    });
+    let facing = sight.gun.rotation * lead;
+    Some(OpticPose {
+        eye: sight.lens(),
+        look: facing * sight.gunner.sight.axis(),
+        up: facing * Vec3::Y,
+        field: sight.gunner.instrument.field(),
+    })
+}
+
+/// Park the (parentless) camera at the pose, writing both `Transform` (for next frame's
+/// bookkeeping) and `GlobalTransform` (for *this* frame's render + HUD reprojection — propagation
+/// already ran), and its lens.
+fn place_optic_camera(
+    In(pose): In<Option<OpticPose>>,
+    mut camera: Query<(&mut Transform, &mut GlobalTransform, &mut Projection), With<PlayerView>>,
 ) {
     let (mut transform, mut global_transform, mut projection) = camera
         .single_mut()
         .expect("gunner placement requires exactly one player camera with its pose and projection");
-    let Some((tank, rig)) = crate::tank::controlled_one(controlled.single()) else {
-        return; // No controlled tank during a possession gap.
-    };
-    // The VIEW gun (design §6C): the optic must ride the render-smoothed pose — the sim gun's
-    // chain steps at tick rate since the sim/view split.
-    let gun = gun
-        .get(ViewNode::resolve(view_nodes.get(rig.gun).ok(), rig.gun))
-        .expect("a controlled rig's gun has its global pose, including before view binding");
-    let hull = hull
-        .get(rig.hull)
-        .expect("a controlled rig's hull has its global pose");
-
-    let theta = tables
-        .get(rig.muzzle)
-        .expect("the primary muzzle receives its range table at complete spawn")
-        .superelevation(ranging.range);
-    let rotation = gun.rotation();
-    let eye = gun.translation();
-    let look = blended_look(
-        &hull.affine(),
-        eye,
-        sight_line(rotation, theta),
-        committed.get(tank).inspect(|point| {
-            assert!(
-                point.is_finite(),
-                "the committed aim stores finite hull-local points"
-            );
-        }),
-        crate::sight::look::get().gunner_blend.0,
-    );
-    place_optic_camera(
-        &mut transform,
-        &mut global_transform,
-        &mut projection,
+    let Some(OpticPose {
         eye,
         look,
-        rotation * Vec3::Y,
-        view_fov(&views, ViewKind::Gunner)
-            .expect("a complete controlled rig carries its spawn-built TankViews"),
-    );
-}
-
-/// Park the (parentless) camera at `eye` looking along world `dir`, writing both `Transform` (for
-/// next frame's bookkeeping) and `GlobalTransform` (for *this* frame's render + HUD reprojection —
-/// propagation already ran), and setting the perspective FOV. Finite pose inputs and a nonzero
-/// direction are invariants of the gun's sight line and the bounded intent blend.
-fn place_optic_camera(
-    transform: &mut Transform,
-    global_transform: &mut GlobalTransform,
-    projection: &mut Projection,
-    eye: Vec3,
-    dir: Vec3,
-    up: Vec3,
-    fov: f32,
-) {
+        up,
+        field,
+    }) = pose
+    else {
+        return;
+    };
     assert!(
-        eye.is_finite() && up.is_finite(),
+        eye.is_finite() && look.is_finite() && up.is_finite(),
         "the gun's optic pose is finite"
     );
-    let dir =
-        Dir3::new(dir).expect("the gun's sight and bounded intent blend define a finite direction");
-    if let Projection::Perspective(p) = projection {
-        p.fov = fov;
+    if let Projection::Perspective(lens) = projection.as_mut() {
+        lens.fov = lens_fov(field, lens.aspect_ratio);
     }
-    let pose = Transform::from_translation(eye).looking_to(dir, up);
+    let pose = Transform::from_translation(eye).looking_to(look, up);
     *transform = pose;
     *global_transform = GlobalTransform::from(pose);
 }
@@ -605,7 +544,9 @@ fn place_optic_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sight::BLEND_SAMPLES;
+    use crate::firecontrol::{RangeTable, lay::SightLine};
+    use crate::sight::instrument::Instrument;
+    use crate::tank::GunnerView;
     use bevy::ecs::system::RunSystemOnce;
 
     fn optic_placement_world(cameras: usize) -> World {
@@ -628,7 +569,7 @@ mod tests {
     #[should_panic(expected = "gunner placement requires exactly one player camera")]
     fn gunner_placement_requires_a_camera() {
         optic_placement_world(0)
-            .run_system_once(gunner_camera)
+            .run_system_once(gunner_look.pipe(place_optic_camera))
             .unwrap();
     }
 
@@ -637,7 +578,7 @@ mod tests {
     #[should_panic(expected = "gunner placement requires exactly one player camera")]
     fn gunner_placement_refuses_duplicate_cameras() {
         optic_placement_world(2)
-            .run_system_once(gunner_camera)
+            .run_system_once(gunner_look.pipe(place_optic_camera))
             .unwrap();
     }
 
@@ -645,18 +586,76 @@ mod tests {
     #[test]
     fn gunner_placement_allows_a_possession_gap() {
         optic_placement_world(1)
-            .run_system_once(gunner_camera)
+            .run_system_once(gunner_look.pipe(place_optic_camera))
             .unwrap();
+    }
+
+    /// The mark is laid by what the player sees, so the picture must be the drawn gun's own glass:
+    /// from the lens, not the pivot, along the glass's axis, not the bore, and rolled with the gun.
+    /// With nothing to lead toward, and with a turret blown off a hull whose player had an aim, that
+    /// is the whole of it.
+    #[test]
+    fn the_optic_looks_through_the_drawn_guns_own_glass() {
+        // Fixture sight: lens and axis off the pivot and the bore; a gun far from the origin,
+        // turned and rolled.
+        let sight = SightLine::new(
+            Vec3::ZERO,
+            Vec3::new(-0.4, 0.1, -0.2),
+            Vec2::ZERO,
+            1000.0,
+            0.04,
+        );
+        let gun = Transform::from_xyz(137.0, 4.0, -512.0).with_rotation(Quat::from_euler(
+            EulerRot::YXZ,
+            0.7,
+            0.11,
+            0.23,
+        ));
+        for detached in [false, true] {
+            let mut world = optic_placement_world(1);
+            let hull = world.spawn(GlobalTransform::IDENTITY).id();
+            let node = world.spawn(GlobalTransform::from(gun)).id();
+            let mut views = crate::tests::tank_views(COMMANDER_FOV_BEFORE_BIND);
+            views.gunner = GunnerView::test(
+                sight,
+                Instrument::test(16.0, 0.04_f32.to_degrees(), 4000.0),
+                RangeTable::test_fixed(0.0),
+            );
+            let tank = world.spawn((Controlled, views)).id();
+            world.entity_mut(tank).insert(Rig {
+                hull,
+                turret: node,
+                gunner_yaw: node,
+                gun: node,
+                muzzle: node,
+            });
+            if detached {
+                world.entity_mut(tank).insert(TurretDetached);
+                world
+                    .resource_mut::<CommittedAim>()
+                    .set(tank, Vec3::new(30.0, 2.0, 300.0));
+            }
+            world
+                .run_system_once(gunner_look.pipe(place_optic_camera))
+                .unwrap();
+            let camera = world
+                .query_filtered::<&GlobalTransform, With<PlayerView>>()
+                .single(&world)
+                .unwrap();
+            // Slack: roundings of a direction and of a place half a kilometre out.
+            assert!(camera.forward().dot(gun.rotation * *sight.axis()) > 1.0 - 1e-6);
+            assert!(camera.right().dot(*gun.right()) > 1.0 - 1e-6);
+            assert!(camera.translation().distance(gun * sight.lens()) < 1e-3);
+        }
     }
 
     /// Only a possession gap has no FOV; the camera must read the controlled rig's authored view.
     #[test]
-    fn view_fov_tracks_control_and_names_the_tankless_gap() {
+    fn commander_fov_tracks_control_and_names_the_tankless_gap() {
         let mut world = World::new();
-        let read =
-            |views: Query<Option<&TankViews>, With<Controlled>>| view_fov(&views, ViewKind::Gunner);
+        let read = |views: Query<Option<&TankViews>, With<Controlled>>| commander_fov(&views);
         assert_eq!(world.run_system_once(read).unwrap(), None);
-        // Fixture: an arbitrary admitted optic, independent of any kind's sheet.
+        // Fixture: an arbitrary admitted view, independent of any kind's sheet.
         let fov = 60_f32.to_radians();
         let tank = world
             .spawn((Controlled, crate::tests::tank_views(fov)))
@@ -669,12 +668,12 @@ mod tests {
     /// A malformed controlled rig must not acquire pre-bind framing while input remains active.
     #[test]
     #[should_panic(expected = "a controlled tank carries its spawn-built TankViews")]
-    fn view_fov_refuses_a_controlled_tank_without_views() {
+    fn commander_fov_refuses_a_controlled_tank_without_views() {
         let mut world = World::new();
         world.spawn(Controlled);
         world
             .run_system_once(|views: Query<Option<&TankViews>, With<Controlled>>| {
-                view_fov(&views, ViewKind::Commander)
+                commander_fov(&views)
             })
             .unwrap();
     }
@@ -839,12 +838,6 @@ mod tests {
         app.update();
     }
 
-    /// The angle between two directions, via `atan2` on the cross/dot pair — never `acos` of a dot
-    /// product, which loses most of the f32 mantissa near 1, and these are angles that should be 0.
-    fn angle_between(a: Vec3, b: Vec3) -> f32 {
-        a.cross(b).length().atan2(a.dot(b))
-    }
-
     /// The placement law: the body sits `distance` behind the pivot along the view axis, unless the
     /// ground is nearer along that ray.
     #[test]
@@ -872,158 +865,5 @@ mod tests {
         );
         let (_, pitch, _) = up.to_euler(EulerRot::YXZ);
         assert!((pitch - PITCH_LIMIT).abs() < 1e-4);
-    }
-
-    /// Angular tolerance (rad) for a law asserted through the yaw/pitch round trip — a hundredth of
-    /// a milliradian, well under a pixel at the optic's magnification.
-    const EPS: f32 = 1e-5;
-
-    /// A hull standing far from the world origin AND off the level, so a blend that composed the
-    /// wrong frame — or took `transform_vector3` where it owed `transform_point3` — moves every
-    /// number below instead of cancelling. Fixture data.
-    fn hull() -> Affine3A {
-        Affine3A::from_rotation_translation(
-            Quat::from_euler(EulerRot::YXZ, 0.7, 0.11, 0.23),
-            Vec3::new(137.0, 4.0, -512.0),
-        )
-    }
-
-    /// The gun mount in the hull's frame: the elevation pivot, well above the hull origin, so a
-    /// bearing measured from the hull origin instead reads a different angle.
-    const MOUNT: Vec3 = Vec3::new(0.0, 2.2171, -1.100);
-    /// The superelevation the dialed range asks for (rad), large enough that a look taken off the
-    /// raised bore instead of the sight line misses by degrees.
-    const LOB: f32 = 0.02;
-
-    /// The three world quantities the blend takes: the gun mount, the gun's sight line, and the
-    /// hull-local committed point at `(yaw, pitch)` off that mount, `range` metres out.
-    fn sighting(
-        turret: f32,
-        elevation: f32,
-        yaw: f32,
-        pitch: f32,
-        range: f32,
-    ) -> (Vec3, Vec3, Vec3) {
-        let hull = hull();
-        let gun = hull.matrix3
-            * Mat3A::from_quat(Quat::from_rotation_y(turret))
-            * Mat3A::from_quat(Quat::from_rotation_x(elevation));
-        let sight = sight_line(Quat::from_mat3a(&gun), LOB);
-        let point = MOUNT + hull_local_dir(yaw, pitch) * range;
-        (hull.transform_point3(MOUNT), sight, point)
-    }
-
-    /// **`0` is the gun's sight line, exactly.** The endpoint the collapse has to reproduce:
-    /// the camera welded to the line the shell arcs back down onto (what `gunner_camera` looked
-    /// along before there was a knob), whatever the intent is doing — near, far, and at the
-    /// bound's own reach.
-    #[test]
-    fn the_gun_end_of_the_blend_is_the_sight_line() {
-        for (yaw, pitch, range) in [(0.0, 0.0, 50.0), (0.4, -0.2, 4000.0), (-1.9, 0.3, 120.0)] {
-            let (eye, sight, point) = sighting(0.35, 0.08, yaw, pitch, range);
-            let look = blended_look(&hull(), eye, sight, Some(point), 0.0);
-            let off = angle_between(look, sight);
-            assert!(
-                off < EPS,
-                "0 must look along the gun's sight line, off by {off} rad with the intent at \
-                 ({yaw}, {pitch}) {range} m out",
-            );
-        }
-        // And with nothing committed at all, every rung collapses to the same line.
-        let (eye, sight, _) = sighting(0.35, 0.08, 0.0, 0.0, 50.0);
-        for k in BLEND_SAMPLES {
-            assert_eq!(blended_look(&hull(), eye, sight, None, k), sight);
-        }
-    }
-
-    /// **`1` is the committed intent's bearing, exactly.** The other endpoint: the camera
-    /// looking straight at the point the player has commanded (what the lead-optic camera did),
-    /// measured from the SIGHT's own origin — a bearing off the hull origin ~2.2 m below would miss
-    /// a near aim by most of the optic's radius.
-    #[test]
-    fn the_intent_end_of_the_blend_is_the_committed_point() {
-        for (yaw, pitch, range) in [(0.0, -0.05, 40.0), (0.4, -0.2, 4000.0), (-1.9, 0.3, 120.0)] {
-            let (eye, sight, point) = sighting(0.35, 0.08, yaw, pitch, range);
-            let look = blended_look(&hull(), eye, sight, Some(point), 1.0);
-            let off = angle_between(look, hull().transform_point3(point) - eye);
-            assert!(
-                off < EPS,
-                "1 must look at the committed point, off by {off} rad with it at ({yaw}, \
-                 {pitch}) {range} m out",
-            );
-        }
-    }
-
-    /// **ONE `k` moves both axes by the same fraction of their own lead.** The knob is a single
-    /// position on the segment between the two bearings, so at every rung the yaw and pitch
-    /// bearings have each travelled `k` of the way — a blend that lerped the two bearings as
-    /// vectors, or re-derived pitch off the blended yaw, would put the axes at different fractions.
-    ///
-    /// Measured on the hull-local yaw/pitch the blend itself works in, at an intent led off the
-    /// sight line on BOTH axes, so a split in either direction moves a number.
-    #[test]
-    fn one_knob_carries_both_axes_the_same_fraction() {
-        // The intent led well off the sight line on BOTH axes: the gun lays at (0.35, 0.08), so
-        // this stands ~0.30 rad out in yaw and ~0.15 in pitch.
-        let (eye, sight, point) = sighting(0.35, 0.08, 0.65, -0.09, 900.0);
-        let to_hull = hull().inverse();
-        let bearing = |k| {
-            yaw_pitch_of(to_hull.transform_vector3(blended_look(
-                &hull(),
-                eye,
-                sight,
-                Some(point),
-                k,
-            )))
-        };
-        let (gun_yaw, gun_pitch) = bearing(0.0);
-        let (intent_yaw, intent_pitch) = bearing(1.0);
-        let (yaw_lead, pitch_lead) = (
-            shortest_angle(intent_yaw - gun_yaw),
-            intent_pitch - gun_pitch,
-        );
-        assert!(
-            yaw_lead.abs() > 0.2 && pitch_lead.abs() > 0.1,
-            "the fixture must lead on both axes, or this proves nothing",
-        );
-
-        for k in BLEND_SAMPLES {
-            let (yaw, pitch) = bearing(k);
-            let (yaw_fraction, pitch_fraction) = (
-                shortest_angle(yaw - gun_yaw) / yaw_lead,
-                (pitch - gun_pitch) / pitch_lead,
-            );
-            assert!(
-                (yaw_fraction - k).abs() < EPS && (pitch_fraction - k).abs() < EPS,
-                "at k = {k} the yaw travelled {yaw_fraction} of its lead and the pitch \
-                 {pitch_fraction} — the one knob has split",
-            );
-        }
-    }
-
-    /// **The blend takes the short way round the yaw wrap.** A continuous turret puts no seam in
-    /// the mechanism, but the yaw *coordinate* has one at ±π, and the sight line and the intent can
-    /// straddle it. Interpolating the two coordinates naively swings the view through the whole
-    /// hull instead of across the four degrees actually between them — which is why the commit
-    /// itself uses `shortest_angle`, and why this must too.
-    #[test]
-    fn the_yaw_blend_crosses_the_wrap_the_short_way() {
-        const SPLIT: f32 = 0.02;
-        let hull = hull();
-        let seam = std::f32::consts::PI;
-        // Two bearings 2·SPLIT apart, one either side of the seam.
-        let sight = hull.transform_vector3(hull_local_dir(seam - SPLIT, 0.01));
-        let point = MOUNT + hull_local_dir(-seam + SPLIT, 0.01) * 500.0;
-        let eye = hull.transform_point3(MOUNT);
-        let intent = hull.transform_point3(point) - eye;
-
-        let look = blended_look(&hull, eye, sight, Some(point), 0.5);
-        let (from_sight, from_intent) = (angle_between(look, sight), angle_between(look, intent));
-        assert!(
-            (from_sight - SPLIT).abs() < EPS && (from_intent - SPLIT).abs() < EPS,
-            "a half blend across the wrap must land halfway — {from_sight} rad from the sight line \
-             and {from_intent} rad from the intent, against the {SPLIT} rad each way; a naive lerp \
-             lands a whole turn away, on the far side of the hull",
-        );
     }
 }

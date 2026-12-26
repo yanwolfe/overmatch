@@ -1,6 +1,6 @@
 // A capture plan (`dev_capture::plan::CapturePlan`): `surroundings/p2-sight.ron`'s gunner optic
-// with the UI drawn, so the optic's surround (`sight::reticle`, a UI material node,
-// `optic_mask.wgsl`) rings the glass. With `ui: false`, as in the surroundings plans, the UI pass
+// with the UI drawn, so the optic's surround (`sight::glass`, a UI material node,
+// `optic_mask.wesl`) rings the glass. With `ui: false`, as in the surroundings plans, the UI pass
 // and the mask with it are not drawn. The optic opens two seconds before the first frame, at 10 s.
 // The glass sits on the gun's sight line, and the gun is still traversing to the camera's aim for
 // some seconds after that: at 12 s the glass is off the frame and the surround fills it, at 30 s
