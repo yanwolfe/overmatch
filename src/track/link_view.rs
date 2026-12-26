@@ -281,7 +281,7 @@ impl LinkTemplate {
                 .transform
                 .translation
         };
-        // Pins cannot locate the shoe laterally. `RigGeom` measures its outboard bias from
+        // Pins cannot locate the shoe laterally. `RigGeom` measures its lateral bias from
         // `Link_Box` and the pin plane; at unit scale that difference is already in mesh units.
         let shoe_offset = gear.shoe_center_offset();
         let template = Self {
@@ -441,7 +441,7 @@ pub(crate) struct BeltFrames {
     /// This side's mesh → canonical-pin-frame correction.
     frame: LinkFrame,
     /// The shoe's own lateral centre in the belt's frame (`RigGeom::link_center_x`) — NOT the pin
-    /// plane: the shoe is authored outboard of its pins.
+    /// plane: a shoe need not be centred on its pins.
     lateral_x: f32,
     spans: Vec<LinkSpan>,
     /// `poses[m]` is [`link_transform`] of `spans[m]`: every span write goes through

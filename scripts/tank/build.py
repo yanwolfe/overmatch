@@ -145,8 +145,9 @@ def finding(check: Check, subject: Subject, evidence: str, repair: str) -> Findi
     return Finding(check, subject, evidence, repair)
 
 
-REBUILD = ("run `scripts/tank/build.py build` and commit the trio — the tracked artifacts are not "
-           "what this source, this spec sheet and this toolchain produce")
+REBUILD = ("run `scripts/tank/build.py build`, {}, and commit the trio — the tracked artifacts are "
+           "not what this source, this spec sheet and this toolchain produce".format(
+               asset_door.SHOE_ONLY))
 
 
 # ── the tree ─────────────────────────────────────────────────────────────────────────────────────

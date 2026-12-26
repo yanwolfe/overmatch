@@ -132,8 +132,7 @@ pub struct WrapSideOutput {
     /// It equals material pitch only when drawn and material lengths match. Polygon bounds must
     /// charge this spacing. MEASURED reference geometry (25.56 mm pin offset): strain 1.0002 at full droop
     /// to 1.0020 at the bump stop; substituting material pitch moved the tightest budget by 0.03 mm
-    /// against a 0.35 mm margin, flipping no assertion. Current fixture: MEASURED strain 1.0013 at
-    /// full droop, 1.0000 at bump, 0.9999..1.0024 over the whole sweep. The choice follows geometry.
+    /// against a 0.35 mm margin, flipping no assertion. The choice follows geometry.
     pub spacing: f32,
 }
 
@@ -950,8 +949,7 @@ mod tests {
     /// deepest cut 13.11 mm, both just over half the 25.56 mm physical ceiling.
     /// Transient overshoot is accepted ([`SlackSpring`]), measured rather than asserted: MEASURED
     /// worst spare 0.42 mm on the same wheel. A positive `cut − budget` means revisit the artifact,
-    /// never raise the bound. MEASURED current fixture: 24.64 mm pin offset, 0.46 mm settled spare
-    /// (wheel 7, 7.72/8.18 mm), 0.42 mm transient spare; loosest budget 13.89 mm, deepest cut 13.06 mm.
+    /// never raise the bound.
     ///
     /// Sandbox `-` reference deviation requires the reference drape to ride every end circle.
     /// Assert only [`close_loop`]'s appended return tail: a lower-run-dominated whole-loop bound
@@ -1263,8 +1261,7 @@ mod tests {
     /// | present | -0.56 | -0.33 |
     /// The 0.23 mm rate effect with the clamp does not justify discarding the playtested wheel
     /// ease (`wheels::wheel_lift_step`). The unclamped result agrees with MEASURED +121 mm crest
-    /// screenshots. MEASURED current fixture: -0.36 mm with clamp/eased rise. This gate covers
-    /// temporal lag; the static gate below isolates geometry.
+    /// screenshots. This gate covers temporal lag; the static gate below isolates geometry.
     #[test]
     fn a_swept_crest_never_lifts_the_drawn_belt_above_a_wheel() {
         let rig = fixture_rig();
@@ -1347,7 +1344,7 @@ mod tests {
     /// MEASURED reference geometry: worst `belt-above-rim − budget` +35.39 mm unclamped, −1.22 mm clamped; extra swept
     /// error comes from filters. Also compare the same pose over ridge and empty terrain: ridge
     /// conform must raise the belly between wheels. Disabling conform would pass every upper bound
-    /// while drawing through the crest. MEASURED current fixture: −1.35 mm clamped.
+    /// while drawing through the crest.
     #[test]
     fn a_static_crest_never_lifts_the_drawn_belt_above_a_wheel() {
         let rig = fixture_rig();

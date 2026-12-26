@@ -11,8 +11,8 @@
 # Overnight runs: `caffeinate -u` does NOT reset the screensaver timer, and backlight 0 means
 # the window is occluded — either way frames are fiction. Keep the display on and lit.
 #
-# PLACEMENT — where the probe tanks stand relative to the camera, and therefore which side of the
-# shoe LOD's 500 m swap they render on (src/track/link_view.rs). Two sweeps, same runner:
+# PLACEMENT — where the probe tanks stand relative to the camera: among the distances at which their
+# shoes change detail level, or past the last of them (src/tank/scenario.rs). Two sweeps, same runner:
 #   near (default):  scripts/perf/run-frame-sweep.sh $OUT-near
 #   far:             OVERMATCH_PROBE_FAR=1 scripts/perf/run-frame-sweep.sh $OUT-far
 # The flag needs no plumbing here — `env` below does not clear the inherited environment, so it

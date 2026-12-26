@@ -648,10 +648,9 @@ const PROBE_GRID_COLUMNS: usize = 6;
 ///
 /// # `OVERMATCH_PROBE_FAR=1`: the same block, far away
 ///
-/// The near block stands among the distances at which parts change their detail level, so its levels
-/// depend on the tank, the view and where the camera is. The far block stands past the switches: one
-/// fixed level for every part, the last its certificate names, or the authored shape where it names
-/// none. The two together price what a distant tank costs.
+/// The near block stands among the distances at which shoes change their detail level, so theirs
+/// depend on the tank, the view and where the camera is. The far block stands past the last switch
+/// of every shoe, which holds one level there. Other parts may still switch inside it.
 ///
 /// It moves the WHOLE offline scene, not just the grid, because the camera sits at the duel and the
 /// world is finite (the map declares its side — `map::MapManifest`): with the duel where it is, the

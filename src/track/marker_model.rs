@@ -54,9 +54,9 @@ pub struct DerivedModel {
     /// The shoe's OWN lateral centre (m, right side) — the datum to RENDER the link at.
     ///
     /// Distinct from [`Self::plane_x`] on purpose: a shoe need not be laterally symmetric about its
-    /// pins. `plane_x ± width/2` is therefore the WRONG construction
-    /// for anything lateral — use [`Self::lateral_min`]/[`Self::lateral_max`], which carry the real
-    /// asymmetry, and this for the centre.
+    /// pins. `plane_x ± width/2` is therefore the WRONG construction for anything lateral — use
+    /// [`Self::lateral_min`]/[`Self::lateral_max`], which carry the real asymmetry, and this for the
+    /// centre.
     pub link_center_x: f32,
     /// Hull mass (RON), supplying nominal ground pressure and spring-rate readouts.
     pub mass: f32,
@@ -105,8 +105,8 @@ impl DerivedModel {
             pin_to_inner,
             pin_to_outer,
             plane_x: pin_mid.x.abs(),
-            // LATERAL datums, all from the same box, all kept as the true faces: the shoe sits
-            // outboard of the pin plane, so no ± half-width shortcut is available (see
+            // LATERAL datums, all from the same box, all kept as the true faces: the shoe need
+            // not be centred on the pin plane, so no ± half-width shortcut is available (see
             // `link_center_x`).
             width: link_box.hi.x - link_box.lo.x,
             lateral_min: link_box.lo.x,

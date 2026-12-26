@@ -114,15 +114,24 @@ pub(crate) fn member_path(root: &Path, id: &str, member: TrioMember) -> PathBuf 
     root.join(folder_file(id, member.suffix()))
 }
 
+/// The command that makes a tank's trio, for the refusals that ask for a rebuild. Without `--only`
+/// it cuts every part's chain, and a tank that ships its shoe's alone would get another trio.
+fn rebuild_command(id: &str) -> String {
+    format!(
+        "`python3 scripts/tank/build.py build assets/{id}/{id}.blend`, with `--only 'Link#0'` for \
+         a tank whose certificate names the track shoe's chain alone"
+    )
+}
+
 /// Read and parse `<id>.lod.json`, or abort naming it.
 pub(crate) fn load(root: &Path, id: &str) -> Certificate {
     let path = certificate_path(root, id);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|err| {
         panic!(
             "geometry_lod: the certificate {} could not be read ({err}). The trio `<id>.glb`, \
-             `<id>.sim.glb`, `<id>.lod.json` ships together — rebuild it with \
-             `python3 scripts/tank/build.py build assets/{id}/{id}.blend`",
+             `<id>.sim.glb`, `<id>.lod.json` ships together — rebuild it with {}",
             path.display(),
+            rebuild_command(id),
         )
     });
     parse(&text, &path)
@@ -209,9 +218,10 @@ pub(crate) fn verify_member(certificate: &Certificate, root: &Path, id: &str, me
         measured == recorded,
         "geometry_lod: {} hashes to {measured} and the certificate {} records {recorded}. The \
          certificate's measurements belong to other bytes than the ones on disk — rebuild the \
-         trio with `python3 scripts/tank/build.py build assets/{id}/{id}.blend`",
+         trio with {}",
         path.display(),
         certificate_path(root, id).display(),
+        rebuild_command(id),
     );
 }
 
