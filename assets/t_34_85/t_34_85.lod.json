@@ -1,7 +1,7 @@
 {
-  "view_glb_sha": "9b33ac391e71658c19bd8eaaf05307ce478e47f7c4ea603e224bb2018fe330bd",
-  "sim_glb_sha": "ace481dfb7e82a25fac451fe4b615c538dc628dfecc7d2d3b4cde522cb883ae3",
-  "mesh_count": 175,
+  "view_glb_sha": "e6b079f847838a160ef4cf343175fdfbc66450c2b59b246e3374d7159c20112b",
+  "sim_glb_sha": "0e3a438425749b227188eae05a3be43031b8679cb9bb8b7bdfe8f4ef1f1386ee",
+  "mesh_count": 179,
   "chains": {
     "Aerial_Base#0": {
       "radius_m": 0.083638,
@@ -289,6 +289,23 @@
         }
       ]
     },
+    "Coax_MG_Shield#0": {
+      "radius_m": 0.158016,
+      "rungs": [
+        {
+          "mesh": "Coax_MG_Shield#0_LOD1",
+          "deviation_mm": 3.877537
+        },
+        {
+          "mesh": "Coax_MG_Shield#0_LOD3",
+          "deviation_mm": 12.66844
+        },
+        {
+          "mesh": "Coax_MG_Shield#0_LOD5",
+          "deviation_mm": 51.513561
+        }
+      ]
+    },
     "Commander#0": {
       "radius_m": 0.430116,
       "rungs": [
@@ -320,15 +337,19 @@
       ]
     },
     "Commander_Cupola_Race#0": {
-      "radius_m": 0.338271,
+      "radius_m": 0.3478,
       "rungs": [
         {
           "mesh": "Commander_Cupola_Race#0_LOD1",
-          "deviation_mm": 2.459162
+          "deviation_mm": 3.101212
         },
         {
-          "mesh": "Commander_Cupola_Race#0_LOD3",
-          "deviation_mm": 13.256929
+          "mesh": "Commander_Cupola_Race#0_LOD2",
+          "deviation_mm": 7.480452
+        },
+        {
+          "mesh": "Commander_Cupola_Race#0_LOD4",
+          "deviation_mm": 24.610896
         }
       ]
     },
@@ -1323,19 +1344,19 @@
       ]
     },
     "Gunner_Telescope_Shade#0": {
-      "radius_m": 0.082906,
+      "radius_m": 0.164262,
       "rungs": [
         {
           "mesh": "Gunner_Telescope_Shade#0_LOD1",
-          "deviation_mm": 3.188518
+          "deviation_mm": 2.892886
         },
         {
           "mesh": "Gunner_Telescope_Shade#0_LOD3",
-          "deviation_mm": 14.039668
+          "deviation_mm": 14.100745
         },
         {
-          "mesh": "Gunner_Telescope_Shade#0_LOD4",
-          "deviation_mm": 27.162166
+          "mesh": "Gunner_Telescope_Shade#0_LOD6",
+          "deviation_mm": 66.678651
         }
       ]
     },
@@ -1701,19 +1722,19 @@
       ]
     },
     "Hull_MG_Seat#0": {
-      "radius_m": 0.225234,
+      "radius_m": 0.213581,
       "rungs": [
         {
           "mesh": "Hull_MG_Seat#0_LOD1",
-          "deviation_mm": 2.982638
+          "deviation_mm": 2.862352
         },
         {
-          "mesh": "Hull_MG_Seat#0_LOD3",
-          "deviation_mm": 17.022675
+          "mesh": "Hull_MG_Seat#0_LOD2",
+          "deviation_mm": 7.289552
         },
         {
           "mesh": "Hull_MG_Seat#0_LOD5",
-          "deviation_mm": 52.621439
+          "deviation_mm": 50.118635
         }
       ]
     },
@@ -1740,6 +1761,35 @@
         {
           "mesh": "Hull_Ring_Guard_R#0_LOD5",
           "deviation_mm": 57.58537
+        }
+      ]
+    },
+    "Hull_Ring_Race#0": {
+      "radius_m": 0.941555,
+      "rungs": [
+        {
+          "mesh": "Hull_Ring_Race#0_LOD1",
+          "deviation_mm": 3.593781
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD2",
+          "deviation_mm": 8.102575
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD3",
+          "deviation_mm": 14.018725
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD4",
+          "deviation_mm": 28.431733
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD5",
+          "deviation_mm": 53.92241
+        },
+        {
+          "mesh": "Hull_Ring_Race#0_LOD7",
+          "deviation_mm": 240.432564
         }
       ]
     },
@@ -1868,6 +1918,15 @@
         {
           "mesh": "Hull_Sponson_Floor_R#0_LOD7",
           "deviation_mm": 162.958175
+        }
+      ]
+    },
+    "Hull_Sponson_Welds#0": {
+      "radius_m": 2.689047,
+      "rungs": [
+        {
+          "mesh": "Hull_Sponson_Welds#0_LOD4",
+          "deviation_mm": 18.275994
         }
       ]
     },
@@ -2107,6 +2166,23 @@
         {
           "mesh": "Loader_Hatch_Ring#0_LOD3",
           "deviation_mm": 16.080802
+        }
+      ]
+    },
+    "Loader_Hatch_Seat#0": {
+      "radius_m": 0.31766,
+      "rungs": [
+        {
+          "mesh": "Loader_Hatch_Seat#0_LOD1",
+          "deviation_mm": 3.509845
+        },
+        {
+          "mesh": "Loader_Hatch_Seat#0_LOD3",
+          "deviation_mm": 15.000671
+        },
+        {
+          "mesh": "Loader_Hatch_Seat#0_LOD5",
+          "deviation_mm": 51.100458
         }
       ]
     },
@@ -2737,15 +2813,19 @@
       ]
     },
     "Turret_Gun_Wall_Cheeks#0": {
-      "radius_m": 0.421108,
+      "radius_m": 0.673571,
       "rungs": [
         {
           "mesh": "Turret_Gun_Wall_Cheeks#0_LOD1",
-          "deviation_mm": 2.916608
+          "deviation_mm": 3.79021
         },
         {
           "mesh": "Turret_Gun_Wall_Cheeks#0_LOD3",
-          "deviation_mm": 12.74724
+          "deviation_mm": 15.39079
+        },
+        {
+          "mesh": "Turret_Gun_Wall_Cheeks#0_LOD4",
+          "deviation_mm": 26.516303
         }
       ]
     },
