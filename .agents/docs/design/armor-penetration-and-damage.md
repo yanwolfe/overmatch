@@ -316,7 +316,9 @@ thin share would move the 88 mm arming plate to **60.85788 mm (DERIVED)** from `
 That coupling is removed; plate met is not a potency or dose readout.
 
 **Recorded consequences (MEASURED at 64 cone and 256 ring directions; the records in
-`assets/dev/pen_cam/` hold the outcomes at the shipped counts).** Original aims stay. The table
+`assets/dev/pen_cam/` hold today's outcomes at the shipped counts).** The scenes were then shot at
+the Tiger's former body, and their lines have since been laid anew on the rebuilt one: the names
+below are the records', the numbers are the former body's. The table
 compares the law before the thin share with its current outcome, including independent plate-met
 arming. Nine records differ; the other seven do not. Counts are skids / armour crossings / spall
 fields, excluding a burst field. Only s16 changes verdict. It is named `s16_side_burst`: the wheel
@@ -350,7 +352,8 @@ pool-unit loss changes. Four field-shot outputs change (`driver`, `rear`, `left-
 pin is **0x15eb25370bef2b50 (MEASURED)**.
 
 The view's **Resolution** budget is **eight fields**, bounding atlas allocation and shader work;
-Rust/WGSL counts agree. s16 currently throws **four fields (MEASURED)** including the burst.
+Rust/WGSL counts agree. The most a recorded scene throws is s6's and s15's **seven fields
+(MEASURED)**; s16 throws five including the burst.
 The live view refuses a record past the budget at plan construction and at direct atlas/shader
 packing; it never silently discards an excess field. No camera-plane solver or shader math changes.
 
@@ -612,16 +615,16 @@ alone. Knockout takes the field teal and reduced the deep teal (`timeline::FIELD
 relative luminance 0.50 and 0.12, DERIVED, so they part in every colour vision type), nothing no
 colour; neither is the state scale's red. Along a direction the intensity reaches mid at
 `sqrt(u s / (Ω T_mid))` and the floor `sqrt(T_mid / T_floor)` ≈ 5.5 times farther (DERIVED); s1's
-strongest direction (1,038 HP points per steradian) reaches mid at 2.65 m and the floor at 14.5 m,
-past every reach of the shipped records (5.2 m at most); the weakest field, the road wheel's
-rubber cone in s4 and s16 (11.5), reaches its floor at 1.5 m, past its 0.79 m reach (DERIVED from
-the records). So where a hard body of the struck tank stops a direction, the reduced band ends
-at it, and its edges are that body's. A direction none stops ended where the walk ran out of
+strongest direction (440 HP points per steradian) reaches mid at 1.73 m and the floor at 9.5 m,
+past every reach of the shipped records (3.6 m at most). A weak field falls to the floor before its
+reach: the tyre of the second wheel in s6 throws 0.3, which gets there at 0.25 m of a 0.46 m reach
+(DERIVED from the records). So where a hard body of the struck tank stops a direction above
+the floor, the reduced band ends at it, and its edges are that body's. A direction none stops ended where the walk ran out of
 volumes (at the tank's box for a field thrown inside it, **Containment**) and is drawn on past that end, with no effect, to its floor: its
 **drawn reach** is `max(reach, sqrt(u s / (Ω T_floor)))` over its own recorded strength `s`
 (`plan::drawn_reach`), so no authored length sets it. Drawn on, a direction may cross a
-neighbouring tank or a construction, which the pen cam does not draw. Three shipped fields hold
-such directions, 152 in all, drawn on to 4.7 m at most (MEASURED).
+neighbouring tank or a construction, which the pen cam does not draw. Nine shipped fields hold
+such directions, 124 in all, drawn on to 5.6 m at most (MEASURED).
 
 A direction's strength is the field's law, read where the point lies
 (`src/damage_cam/pen_cam/look.rs`, `law`; the shader's `law`): `S` times the law's weight
@@ -664,8 +667,8 @@ reads an unwritten atlas and none drops the fields across a resize. The viewer's
 shipped records' finest at a 4K target is 5.5·10⁻⁴ rad (MEASURED). Over every recorded direction
 of every shipped record, the picture's CPU mirror (`Casters::reach`: the GPU's near plane, culling
 and horizon, computed on the CPU) ends a direction a hard body stops where the record's does, to
-within 10⁻⁴ m, and runs every other on at least to its drawn reach (MEASURED: 1,640 and 152
-directions in 22 fields): a direction stops at the first hard body it enters. No readback checks the GPU's
+within 10⁻⁴ m, and runs every other on at least to its drawn reach (MEASURED: 900 and 124
+directions in 30 fields): a direction stops at the first hard body it enters. No readback checks the GPU's
 picture against it. **The record wins**: a field whose
 recorded directions all ended at its origin is drawn nowhere,
 whatever its picture would hold. A point reads its field from the four texels about its
@@ -964,13 +967,18 @@ first field that dosed it, a plate cone's or the burst's, reaches it.
 
 **Scenarios** (`assets/dev/pen_cam/`, fixture data; each record's `shows` says what it shows).
 s13 flies s1's line with the burst round: the upper front plate arms the fuze, and the round bursts
-0.318 m past its exit at 211.70023 m/s, short of the driver's station. The record empties the HP
-pools of the bow gunner, driver, gunner, commander, transmission and one right ammunition pool; the
-two left ammunition pools and the engine are reduced. The nose piece flies through the driver's
-station to the rear plate (MEASURED, from the record). s15 flies s6's line with the burst round:
-no body meets the arming threshold, so it stays a solid shot. s16 (`s16_side_burst`) is the moving
-side-burst comparison in §3b, which owns its current account. The library has no at-rest burst;
-the simulation and presentation class proofs cover that state separately (§3b).
+0.291 m past its exit at 194.29573 m/s, short of the driver's station. The record empties the HP
+pools of the driver, bow gunner, transmission and one right ammunition pool; the gunner, the
+commander, one left ammunition pool and the engine are reduced. The nose piece flies through the
+driver's station and the engine bulkhead and stops in the engine (MEASURED, from the record). s15
+flies s6's line with the burst round: no body meets the arming threshold, so it stays a solid shot.
+s16 (`s16_side_burst`) is a moving burst from the side: the road wheel arms the fuze, the later
+wheel and near hull exits restart the delay, and the round bursts at 450.2049 m/s before the
+transmission, whose HP pool it empties and where the nose piece stops (MEASURED, from the record).
+The library has no at-rest burst; the simulation and presentation class proofs cover that state
+separately (§3b).
+A measurement elsewhere in this document that names the shipped records and no scene was taken over
+the records of the Tiger's former body.
 
 **Class invariants** (tests hold them for any round and tank; fixture numbers are fixture data).
 The fuze arms only at the threshold; the delay runs from the exit and restarts at a later body or

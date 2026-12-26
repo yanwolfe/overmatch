@@ -1577,7 +1577,7 @@ pub(super) mod tests {
                 fields += usize::from(ended > 0);
             }
         }
-        // The shipped library checks 768 directions over 22 fields, 72 of which met no hard body
+        // The shipped library checks 1,024 directions over 30 fields, 124 of which met no hard body
         // (MEASURED): floors under that, so a library that stops reaching the mirror, or holds no
         // direction drawn on, fails here.
         assert!(
