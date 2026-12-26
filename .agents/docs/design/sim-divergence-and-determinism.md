@@ -479,7 +479,7 @@ need `BEVY_ASSET_ROOT=<repo>`:
 BEVY_ASSET_ROOT=$PWD SPIKE_PERTURB=0 SPIKE_TRACE=/tmp/base.jsonl ./target/debug/overmatch-server &
 # client (headless scripted; 80/10 = the standard jittered condition; `drive: Straight` is the
 # ~20 s course crossing the bump z~-70 and washboard z~-82..-90, `()` the default arc)
-echo '(drive: Straight)' >/tmp/straight.ron
+echo '(tank: "tiger_1", drive: Straight)' >/tmp/straight.ron
 BEVY_ASSET_ROOT=$PWD OVERMATCH_HARNESS=/tmp/straight.ron SPIKE_LATENCY_MS=80 \
     SPIKE_JITTER_MS=10 SPIKE_TRACE=/tmp/base.jsonl ./target/debug/overmatch
 # analyze (warmup-ticks 0 reports the full run; default drops the first 64 shared ticks)

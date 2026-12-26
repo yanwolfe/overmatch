@@ -394,7 +394,7 @@ mod tests {
 
     use super::*;
 
-    /// Every shipped kind's recordings exist and play, whether or not the lineup deals it: a kind
+    /// Every shipped kind's recordings exist and play, whether or not the lineup fields it: a kind
     /// that enters the lineup must not stop the game at its loading screen.
     #[test]
     fn every_shipped_kinds_clips_are_admitted() {

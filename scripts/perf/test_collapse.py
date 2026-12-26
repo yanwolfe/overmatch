@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import subprocess
+import sys
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -761,6 +762,15 @@ class RamTests(unittest.TestCase):
                 path.write_text(json.dumps(dict(authored, **{key: bad})))
                 with self.subTest(field=key, bad=bad), self.assertRaises(ValueError):
                     collapse.ram_recipes(path)
+
+    def test_the_shell_runners_read_one_tank_a_line_in_client_order(self):
+        # A runner takes line k for client k: any other line would hand a client another's tank or
+        # a name of no folder. Fixture: more clients than the lineup has tanks.
+        printed = subprocess.run([sys.executable, collapse.__file__, "--print-client-tanks", "5"],
+                                 capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual(printed, [collapse.client_tank(k) for k in range(5)])
+        for tank in printed:
+            self.assertTrue((collapse.ROOT / f"assets/{tank}/{tank}.tank.ron").is_file(), tank)
 
     def test_every_shipped_ram_pass_parses(self):
         # A shipped pass a typo made unreadable is found here, not at the head of a long battery.

@@ -1,6 +1,8 @@
 # Pick your tank before a Battle: the design to build (#489)
 
-Subject: a game's start screen and networking. READ on `main` at `f54963b41`; nothing compiled. Build after #486 lands.
+Subject: a game's start screen and networking. READ on `main` at `f54963b41`; nothing compiled.
+
+Status: built. The code differs in two places: `Garage::kept` is handed the file's path, as `store.rs` asks of its callers, and a link that was refused may state another tank, since only an admitted one is final.
 
 ## The path of the choice
 

@@ -20,6 +20,8 @@
 //! - **A stall over a live server.** The link drops (the server stops answering), then one client
 //!   frame spans twice the policy give-up while the server comes back. The client must
 //!   try again on resume and stay in the match: the give-up counts failed attempts, not a stall.
+//! - **A refused tank.** The server's lineup does not hold the tank the player brings: the client
+//!   leaves the link and shows why.
 //!
 //! What the first connect waits for is stood in for: the test marks the attempt initiated and
 //! triggers `Connect` itself, as `drive_connection` does once everything it draws with has loaded
@@ -29,7 +31,9 @@ use bevy::time::TimeUpdateStrategy;
 use lightyear::connection::client_of::ClientOf;
 
 use super::*;
+use crate::battle_mode::{BattleMode, Lineup};
 use crate::flow::Flow;
+use crate::net::admission::loadout::JoinBattle;
 use crate::net::matchmaking::{LeaveMatch, MatchClosed, ReadyMatch};
 use crate::net::test_harness::{base_app, finish, free_port, lock_real_udp_test};
 
@@ -68,7 +72,8 @@ pub(super) fn client_app() -> App {
     app.add_plugins(ClientPlugins {
         tick_duration: crate::sim_tick::SIM_STEP.timestep,
     });
-    app.insert_resource(crate::battle_mode::Lineup::of_every_shipped_kind());
+    app.insert_resource(Lineup::of_every_shipped_kind())
+        .insert_resource(Garage::of(crate::kind::fixture().share()));
     crate::net::protocol::plugin(&mut app);
     crate::net::debris_stress::install_client(&mut app);
     // The tests mark the attempt initiated, so what the loading screen waits for never lands.
@@ -127,18 +132,37 @@ fn server_clients(server: &mut App) -> usize {
         .count()
 }
 
-/// A ready match → the link → connected, in the match on both ends.
-pub(in crate::net) fn in_match() -> (App, App) {
-    let port = free_port();
-    let mut server = crate::net::link_drop::build_server(port);
-    let mut client = client_app();
-    finish(&mut server);
-    finish(&mut client);
+/// What a server's clients have stated, in order. Its fixture match needs no tank, so nothing else
+/// reads them.
+#[derive(Resource, Default)]
+struct Joins(Vec<JoinBattle>);
+
+fn record_joins(mut links: Query<&mut MessageReceiver<JoinBattle>>, mut joins: ResMut<Joins>) {
+    for mut link in &mut links {
+        joins.0.extend(link.receive());
+    }
+}
+
+/// Step until the server has been told `count` tanks.
+fn await_joins(server: &mut App, client: &mut App, count: usize) -> Vec<JoinBattle> {
+    for _ in 0..REPLICATE_STEPS {
+        if server.world().resource::<Joins>().0.len() >= count {
+            break;
+        }
+        step(Some(&mut *server), client);
+    }
+    server.world().resource::<Joins>().0.clone()
+}
+
+/// The client in its lobby, then on the link of a ready match at `port`, its Connect sent.
+fn connect(server: &mut App, client: &mut App, port: u16) {
+    finish(server);
+    finish(client);
     // The screen lands the frame after its facts (`flow`'s module doc).
     for _ in 0..2 {
-        step(Some(&mut server), &mut client);
+        step(Some(&mut *server), client);
     }
-    assert_eq!(flow(&client), Flow::Lobby, "no link: the lobby");
+    assert_eq!(flow(client), Flow::Lobby, "no link: the lobby");
 
     crate::net::matchmaking::ready_fixture(
         client.world_mut(),
@@ -147,8 +171,8 @@ pub(in crate::net) fn in_match() -> (App, App) {
             key: [0; 32],
         },
     );
-    step(Some(&mut server), &mut client);
-    let link = *links(&mut client)
+    step(Some(server), client);
+    let link = *links(client)
         .first()
         .expect("a ready match spawns the link");
     client.world_mut().resource_mut::<ConnectRetry>().initiated = true;
@@ -156,6 +180,17 @@ pub(in crate::net) fn in_match() -> (App, App) {
         .world_mut()
         .commands()
         .trigger(Connect { entity: link });
+}
+
+/// A ready match → the link → connected, in the match on both ends.
+pub(in crate::net) fn in_match() -> (App, App) {
+    let port = free_port();
+    let mut server = crate::net::link_drop::build_server(port);
+    server
+        .init_resource::<Joins>()
+        .add_systems(Update, record_joins);
+    let mut client = client_app();
+    connect(&mut server, &mut client, port);
     for _ in 0..CONNECT_STEPS {
         step(Some(&mut server), &mut client);
         // The match shows once the client's own tank is presented. This server spawns none, so
@@ -286,10 +321,14 @@ fn an_ended_match_tells_the_player_its_server_was_lost() {
     );
 }
 
+/// The client stays in the match through the stall, and the server, which holds a new link, is told
+/// its tank again: a player whose tank was stated once would return to a match that spawns them
+/// nothing.
 #[test]
 fn a_stall_past_the_give_up_over_a_live_server_reconnects_into_the_match() {
     let _udp = lock_real_udp_test();
     let (mut server, mut client) = in_match();
+    let stated = await_joins(&mut server, &mut client, 1);
     let link = links(&mut client)[0];
     client.insert_resource(TimeUpdateStrategy::ManualDuration(SLOW_FRAME));
     for _ in 0..OUTAGE_FRAMES {
@@ -336,6 +375,65 @@ fn a_stall_past_the_give_up_over_a_live_server_reconnects_into_the_match() {
     }
     assert!(back, "the link never reconnected after the stall");
     assert!(client.world().resource::<Closed>().0.is_empty());
+    assert_eq!(
+        await_joins(&mut server, &mut client, 2),
+        [stated[0]; 2],
+        "each of the two links is told the one tank"
+    );
+}
+
+/// A player whose tank the server does not field is told so and spawned nothing. A server that gave
+/// them a tank of its own would put them in one they did not pick; one that refused without a word
+/// would leave them loading.
+#[test]
+fn a_tank_the_server_does_not_field_is_refused_with_its_cause() {
+    let _udp = lock_real_udp_test();
+    let port = free_port();
+    let mut kinds = crate::kind::shipped_kinds();
+    let [fielded, brought] = [(); 2].map(|()| kinds.next().expect("the fixture needs two kinds"));
+    let mut server = crate::net::link_drop::build_server(port);
+    server
+        .insert_resource(Lineup::of(fielded))
+        // Fixture map: a spawn point for the tank that must not come.
+        .insert_resource(crate::map::tests::fixture_manifest(750.0, 0.0, 50.0));
+    crate::net::server::install_battle(&mut server, BattleMode::shipped());
+    crate::net::server::install_client_spawns(&mut server);
+    let mut client = client_app();
+    client.insert_resource(Garage::of(brought.share()));
+    connect(&mut server, &mut client, port);
+    for _ in 0..CONNECT_STEPS {
+        step(Some(&mut server), &mut client);
+        if !client.world().resource::<Closed>().0.is_empty() {
+            break;
+        }
+    }
+    let cause = JoinRefusal::Loadout.message().into_owned();
+    assert_eq!(
+        client.world().resource::<Closed>().0,
+        vec![MatchClosed::Unreachable(cause.clone())]
+    );
+    for _ in 0..LEAVE_FRAMES {
+        step(Some(&mut server), &mut client);
+    }
+    assert!(links(&mut client).is_empty(), "the refused link is removed");
+    assert_eq!(flow(&client), Flow::Lobby);
+    let shown = format!(
+        "Couldn't join: {}",
+        crate::net::matchmaking::printable(&cause)
+    );
+    let world = client.world_mut();
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.0 == shown)
+    );
+    let world = server.world_mut();
+    let tanks = world
+        .query_filtered::<(), With<NetTank>>()
+        .iter(world)
+        .count();
+    assert_eq!(tanks, 0, "a refused player has no tank");
 }
 
 /// Players survive brief stalls and roughly three-second network hitches without being sent back

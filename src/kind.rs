@@ -113,7 +113,7 @@ impl Kind {
         crate::tank::spawn_authority(commands, self.body(), (self.share(), root))
     }
 
-    /// The same kind for another holder: a lineup that deals it, a spawn waiting for its commit, a
+    /// The same kind for another holder: a lineup that fields it, a spawn waiting for its commit, a
     /// root assembled elsewhere.
     pub(crate) fn share(&self) -> Self {
         Self(Arc::clone(&self.0))
@@ -387,7 +387,7 @@ pub(crate) fn shipped_kinds() -> impl Iterator<Item = &'static Kind> {
     shipped().0.iter()
 }
 
-/// The kind a test stands on where any would do: the first the shipped lineup deals.
+/// The kind a test stands on where any would do: the shipped lineup's first.
 #[cfg(test)]
 pub(crate) fn fixture() -> &'static Kind {
     static FIXTURE: std::sync::LazyLock<Kind> = std::sync::LazyLock::new(|| {

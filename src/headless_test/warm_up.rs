@@ -177,7 +177,7 @@ fn drawn_battle() -> App {
 }
 
 /// Run `app` with its clock frozen until the tanks stand with their belts drawn and every kind the
-/// lineup deals has its look, by when everything the loading screen waits for has loaded.
+/// lineup fields has its look, by when everything the loading screen waits for has loaded.
 fn load(app: &mut App) {
     let started = Instant::now();
     loop {
@@ -291,7 +291,7 @@ fn a_battle_draws_nothing_the_warm_up_lacks() {
     for (_, look) in app.world().resource::<Looks>().made() {
         assert!(
             crate::track_prints::baked(app.world(), look.shoe()),
-            "a kind the lineup deals would bake its shoe in the middle of a match"
+            "a kind the lineup fields would bake its shoe in the middle of a match"
         );
     }
     let surfaces = app.world().resource::<Assets<TankSurfaceMaterial>>();

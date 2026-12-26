@@ -2488,7 +2488,7 @@ mod tests {
     }
 
     /// Every shipped tank's view file passes the checks a client makes before it asks for the file,
-    /// a kind no lineup deals yet included: its first match would stop at the loading screen.
+    /// a kind no lineup fields yet included: its first match would stop at the loading screen.
     #[test]
     fn every_shipped_view_file_passes_its_gate() {
         use crate::geometry_lod::certificate::TrioMember;

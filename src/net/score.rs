@@ -489,6 +489,7 @@ mod tests {
     /// standings survive tank removal and respawn. Fixture identities distinguish those cases.
     #[test]
     fn standings_start_at_combat_participation_and_outlive_its_tanks() {
+        use super::super::admission::loadout::Loadout;
         use super::super::protocol::NetTank;
         use lightyear::prelude::server::ClientOf;
         let mut app = App::new();
@@ -525,8 +526,12 @@ mod tests {
             app.world().get::<Scoreboard>(board).unwrap().outcome(),
             BattleOutcome::NoContest
         );
-        app.world_mut()
-            .spawn((RemoteId(PeerId::Netcode(1)), Connected, ClientOf));
+        app.world_mut().spawn((
+            RemoteId(PeerId::Netcode(1)),
+            Connected,
+            ClientOf,
+            Loadout::of(crate::kind::fixture()),
+        ));
         app.world_mut().run_schedule(FixedUpdate);
         assert_eq!(
             app.world().get::<Scoreboard>(board).unwrap().outcome(),

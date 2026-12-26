@@ -30,6 +30,7 @@ use crate::ballistics::{
     FireShell, FireShellOrigin, FlightOutcome, SanctionedInsert, SanctionedShots, ShotSource,
 };
 use crate::command::{DeviceCommand, TankCommand};
+use crate::garage::{Garage, NotFielded};
 use crate::run_window::RunWindow;
 use crate::state::{AppState, GameplaySet};
 use crate::tank::{
@@ -440,6 +441,19 @@ fn configure_link(simulate: bool) -> Result<LinkSetup, LinkSetupError> {
     })
 }
 
+/// What this client brings: the tank its script names, or the player's own from `file`. A script that
+/// names none never takes the player's: its run would report a tank nobody asked for.
+fn garage(
+    script: Option<&harness::Script>,
+    file: Option<std::path::PathBuf>,
+    lineup: &crate::battle_mode::Lineup,
+) -> Result<Garage, NotFielded> {
+    match script {
+        Some(script) => Garage::stated(script.tank.as_deref(), lineup),
+        None => Ok(Garage::kept(file, lineup)),
+    }
+}
+
 pub fn run() -> AppExit {
     client_policy();
     let script = harness::script();
@@ -523,6 +537,10 @@ pub fn run() -> AppExit {
     // hit impulse. Private crew detail and public life state arrive independently from the server;
     // the client never runs `DamageConsequences` to decide either one.
     app.insert_resource(crate::ClientReplica);
+    let lineup = app.world().resource::<crate::battle_mode::Lineup>();
+    let file = crate::settings::location(crate::garage::FILE);
+    let garage = garage(script, file, lineup).unwrap_or_else(harness::refuse_script);
+    app.insert_resource(garage);
     // Windowed devices snapshot before the fixed loop and send once after it. Scripts own the
     // frame input in headless and windowed automation alike.
     if !headless {
@@ -977,7 +995,7 @@ fn spawn_matched_link(
     }
     commands.insert_resource(ConnectRetry::default());
     terminal.cause = None;
-    terminal.connected_once = false;
+    terminal.lost = false;
 }
 
 /// The retry ledger and terminal cause the connect screen reads. A UI fixture with no link calls this
@@ -987,9 +1005,11 @@ pub(super) fn init_connection_state(app: &mut App) {
         .init_resource::<ClosedConnection>();
 }
 
-/// The connection driver and terminal handling shared by every client composition.
+/// The connection driver, the tank each connection brings, and terminal handling, shared by every
+/// client composition.
 pub(super) fn install_connection_lifecycle(app: &mut App) {
     init_connection_state(app);
+    super::admission::loadout::install_client(app);
     app.add_message::<super::matchmaking::ServerGone>()
         .add_message::<super::matchmaking::MatchClosed>()
         // Refusals remove the link before the driver can issue another Connect.
@@ -1018,8 +1038,8 @@ pub(super) fn install_script_watchdog(app: &mut App) {
 #[derive(Resource, Default)]
 pub(super) struct ClosedConnection {
     pub(super) cause: Option<super::matchmaking::ServerGone>,
-    /// Selects the lobby's failed-join or lost-server wording after the retry ledger is cleared.
-    connected_once: bool,
+    /// The player lost the server, rather than failed to join it: the wording that is shown.
+    lost: bool,
 }
 
 /// A fixed endpoint uses the direct-connect server's development key.
@@ -1143,13 +1163,16 @@ fn close_lost_match(
         retry.attempts
     );
     let reason = cause.to_string();
-    let verdict = if retry.connected_once {
+    // A refused join is a failed one, whatever its link reached before.
+    let lost =
+        retry.connected_once && !matches!(cause, super::matchmaking::ServerGone::Admission(_));
+    let verdict = if lost {
         super::matchmaking::MatchClosed::Ended(reason)
     } else {
         super::matchmaking::MatchClosed::Unreachable(reason)
     };
     terminal.cause = Some(cause);
-    terminal.connected_once = retry.connected_once;
+    terminal.lost = lost;
     *retry = ConnectRetry::default();
     closed.write(verdict);
 }
@@ -1245,10 +1268,9 @@ fn joining_label(attempts: u32) -> String {
 /// Terminal causes use the same label as connection progress, with network text sanitized.
 fn connection_label(retry: &ConnectRetry, terminal: &ClosedConnection) -> String {
     match &terminal.cause {
-        Some(cause) => super::matchmaking::connection_failure_label(
-            &cause.to_string(),
-            terminal.connected_once,
-        ),
+        Some(cause) => {
+            super::matchmaking::connection_failure_label(&cause.to_string(), terminal.lost)
+        }
         None => screen_label(retry),
     }
 }
@@ -2299,6 +2321,21 @@ pub(super) mod match_exit;
 #[cfg(test)]
 mod tests {
     const DT: f32 = crate::sim_tick::SIM_STEP.dt();
+
+    /// A player starts in the tank they last picked, and a script that names no tank is refused
+    /// although the player has one: a run that borrowed it would report its numbers under a tank its
+    /// script does not state.
+    #[test]
+    fn a_player_brings_their_last_pick_and_a_script_never_borrows_it() {
+        let scratch = crate::settings::ScratchDir::new("client-garage");
+        let file = Some(scratch.dir.join(crate::garage::FILE));
+        let lineup = crate::battle_mode::Lineup::of_every_shipped_kind();
+        let mut last = Garage::kept(file.clone(), &lineup);
+        last.step(crate::garage::Step::Next, &lineup);
+        let player = garage(None, file.clone(), &lineup).expect("a player always brings a tank");
+        assert_eq!(player.tank().id(), last.tank().id());
+        assert!(garage(Some(&harness::Script::default()), file, &lineup).is_err());
+    }
 
     /// Lightyear ownership can precede the body; the player's camera must survive that join gap.
     #[test]

@@ -450,8 +450,9 @@ def run_match(args, out, recipe):
     client_count = args.clients or args.tanks
     # DERIVED: the script outlives both admission and observation at the server's tick rate.
     duration_s = args.duration + 2 * args.startup_grace + 60
-    script = out / "load.harness.ron"
-    script.write_text(f"(duration_s: {duration_s}, drive: Arc, aim: Sweep(radius_m: 800, rate_rad_s: 1.28), fire_at_s: {duration_s})\n")
+    scripts = [out / f"client{i}.harness.ron" for i in range(client_count)]
+    for i, script in enumerate(scripts):
+        script.write_text(f'(tank: "{client_tank(i)}", duration_s: {duration_s}, drive: Arc, aim: Sweep(radius_m: 800, rate_rad_s: 1.28), fire_at_s: {duration_s})\n')
     def spawn(binary, logpath, extra):
         log = logpath.open("w")
         logs.append(log)
@@ -466,7 +467,7 @@ def run_match(args, out, recipe):
                 sock.bind(("127.0.0.1", 5888))
             spawn("overmatch-server", serverlog, dict(OVERMATCH_SERVER_BIND="127.0.0.1", OVERMATCH_SERVER_STATS_S="1", OVERMATCH_BOT=str(args.tanks-client_count), **dict(args.server_env)))
         verified_host = admit_server(snapshot, children, start + args.startup_grace, args.rehearsal)
-        clients = [spawn("overmatch", out / f"client{i}.log", dict(OVERMATCH_SERVER=address, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / f"client{i}-frames.jsonl"))) for i in range(client_count)]
+        clients = [spawn("overmatch", out / f"client{i}.log", dict(OVERMATCH_SERVER=address, OVERMATCH_HARNESS=str(script), SPIKE_FRAME_COST=str(out / f"client{i}-frames.jsonl"))) for i, script in enumerate(scripts)]
         deadline = start + 2 * args.startup_grace + args.duration
         while True:
             if any(c.poll() is not None for c in children):
@@ -555,6 +556,18 @@ def run_lead_seconds():
     if not match:
         raise RuntimeError("harness lead declaration changed: update run_lead_seconds")
     return int(match[1].replace("_", ""))
+
+
+def client_tank(k):
+    """The tank scripted client `k` (from 0) brings: the Battle's lineup in turn, so a run of
+    several clients fields every kind. The server plans a ram for the lineup's first. The shell
+    runners read it through --print-client-tanks."""
+    source = (ROOT / "assets/modes/battle.ron").read_text()
+    match = re.search(r"^ *lineup: \[(.+)\]", source, re.M)
+    if not match:
+        raise RuntimeError("the Battle's lineup changed its form: update client_tank")
+    lineup = re.findall(r'"([^"]+)"', match[1])
+    return lineup[k % len(lineup)]
 
 
 # Inclusive or outside-tick measurements, not independent leaf stages.
@@ -912,7 +925,7 @@ def run_ram(args, out, recipe):
     script = out / "ram.harness.ron"
     held = recipe["contact"].get("Held")
     hold = f"Hold({float(held['speed_m_s'])})" if held else "Full"
-    script.write_text(f"(duration_s: {duration_s}, drive: Ram(throttle_s: {drive_window_s}, hold_m_s: {hold}))\n")
+    script.write_text(f'(tank: "{client_tank(0)}", duration_s: {duration_s}, drive: Ram(throttle_s: {drive_window_s}, hold_m_s: {hold}))\n')
     children, logs = [], []
     serverlog = out / "server.log"
     snapshot = ServerLogs(serverlog, None if local else args.deployment).snapshot
@@ -1175,8 +1188,13 @@ def main():
     parser.add_argument("--replication-trace", action="store_true", help="require and save replication envelope size histograms (the server runs REPLICATION_TRACE)")
     parser.add_argument("--server-env", type=server_env, action="append", default=[], metavar="OVERMATCH_KEY=VALUE", help="repeatable: set one OVERMATCH_ lever on the server only (match and ram runs; saved as server-env.json)")
     parser.add_argument("--clip", type=Path, help="local --ram only: the driving client takes this capture plan's frames on a hidden window, its paths resolved in --out (scripts/debris-lab)")
+    parser.add_argument("--print-client-tanks", type=count, metavar="N", help="print the tanks a run's first N scripted clients bring, one a line in client order, then exit without a build or run")
     parser.add_argument("--holding-lock", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.print_client_tanks:
+        for k in range(args.print_client_tanks):
+            print(client_tank(k))
+        return 0
     args.bin = args.bin.resolve()
     args.tanks = args.tanks if args.tanks is not None else (1 if args.ram else 30)
     if args.replication_trace and not args.schedule:

@@ -201,7 +201,7 @@ launch_load() {
   local cond="$1" i
   for (( i = 1; i <= load_count; i++ )); do
     env -u SPIKE_FRAME_COST OVERMATCH_WINDOW=headless \
-      OVERMATCH_HARNESS="$OUT/load.harness.ron" OVERMATCH_SERVER="$ADDR" \
+      OVERMATCH_HARNESS="$OUT/load$i.harness.ron" OVERMATCH_SERVER="$ADDR" \
       BEVY_ASSET_ROOT="$ASSET_ROOT" \
       "$CLIENT" >"$OUT/$cond.load$i.log" 2>&1 &
     LOAD_PIDS+=($!)
@@ -311,8 +311,6 @@ if [[ "$TARGET" == local ]]; then
     || { echo "the local server never listened (see $OUT/server.log)" >&2; exit 1; }
 fi
 
-printf '(duration_s: %s, %s)\n' "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"
-printf '(duration_s: %s, %s)\n' "$SIM_SECONDS" "$LOAD_WORKLOAD" >"$OUT/load.harness.ron"
 for spec in "${CONDITIONS[@]}"; do
   cond="${spec%%|*}"
   rest="${spec#*|}"
@@ -327,6 +325,12 @@ for spec in "${CONDITIONS[@]}"; do
       LOAD_CLIENTS=*) load_count="${word#*=}" ;;
       *) client_env+=("$word") ;;
     esac
+  done
+  # The condition's scripts, the measured client first, then each load client.
+  tanks=(${(f)"$(python3 "$REPO/scripts/perf/collapse.py" --print-client-tanks $((load_count + 1)))"})
+  printf '(tank: "%s", duration_s: %s, %s)\n' "${tanks[1]}" "$SIM_SECONDS" "$CLIENT_WORKLOAD" >"$OUT/client.harness.ron"
+  for (( i = 1; i <= load_count; i++ )); do
+    printf '(tank: "%s", duration_s: %s, %s)\n' "${tanks[i + 1]}" "$SIM_SECONDS" "$LOAD_WORKLOAD" >"$OUT/load$i.harness.ron"
   done
   frame_run_condition "$cond" "$BASE_FIELDS $fields" \
     OVERMATCH_HARNESS="$OUT/client.harness.ron" OVERMATCH_SERVER="$ADDR" OVERMATCH_UNATTENDED=1 \
