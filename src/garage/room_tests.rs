@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use std::sync::MutexGuard;
 use std::time::Instant;
 
-use bevy::camera::{Hdr, NormalizedRenderTarget};
+use bevy::camera::{Hdr, NormalizedRenderTarget, RenderTarget};
 use bevy::core_pipeline::prepass::{
     DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass,
 };
@@ -197,8 +197,8 @@ fn the_eye_opens_with_the_settings_changed_in_a_match() {
 /// the player's view's, which the specimens are drawn in. The player relies on it: a pipeline that is
 /// not there is a freeze, or a missing floor or tank, as the start screen opens. Mutants: a part of the
 /// room with no specimen, an eye that is no `camera::window_view`, one with no light of a sky, one whose
-/// light is made as the screen opens, which its first frame is drawn without, or one with a curve that
-/// no camera of the rig has.
+/// light is made as the screen opens, which its first frame is drawn without, one with a curve that no
+/// camera of the rig has, or a camera of the rig that Bevy skips.
 #[test]
 fn the_garage_draws_nothing_the_warm_up_lacks() {
     let _lease = lease();
@@ -219,7 +219,10 @@ fn the_garage_draws_nothing_the_warm_up_lacks() {
         let mut rigs =
             (cameras.iter(world)).filter(|(_, of)| world.entity(of.parent()).contains::<Rig>());
         assert!(
-            rigs.any(|(camera, _)| last_pass(world, camera) == last_pass(world, eye)),
+            rigs.any(
+                |(camera, _)| last_pass(world, camera) == last_pass(world, eye)
+                    && !skipped(world, camera)
+            ),
             "no camera of the rig ends in the eye's {:?}",
             last_pass(world, eye)
         );
@@ -283,6 +286,15 @@ fn last_pass(world: &World, view: Entity) -> impl PartialEq + std::fmt::Debug + 
         view.get::<DebandDither>().copied(),
         view.contains::<Hdr>(),
     )
+}
+
+/// Whether Bevy builds no last pass for `view`: it has nowhere to draw, and would clear
+/// (`bevy_render::view::prepare_view_targets`).
+fn skipped(world: &World, view: Entity) -> bool {
+    let view = world.entity(view);
+    let camera = view.get::<Camera>().expect("a view is a camera");
+    matches!(view.get::<RenderTarget>(), Some(RenderTarget::None { .. }))
+        && !matches!(camera.clear_color, ClearColorConfig::None)
 }
 
 /// Every tank a player can pick stands on the Garage's floor by the middle of its length, belts and

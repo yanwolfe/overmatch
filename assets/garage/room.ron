@@ -13,10 +13,10 @@
 // LIGHT. Photometric: a lamp of `lumens` shines lumens / 4 pi candela along its axis, as Bevy counts it.
 // `Live(full)` is lit by the game, shadowed, at full strength inside `full` degrees and falling to nothing
 // at `cone`, squared, as Bevy falls; the lightmap holds only its bounce. `Baked` is whole in the lightmap,
-// fades from its axis on, and never lights the tank. The yard's picture holds every lamp whole. Angles are
-// across the cone.
+// fades from its axis on, and gives the tank only what comes back off the room (`bounce` in baked.ron). The
+// yard's picture holds every lamp whole. Angles are across the cone.
 (
-    // What the files beside this one were made from, all the exporter reads. Change a number here and the game refuses
+    // What the files beside this one were made from, all the exporter reads of this one. Change a number here and the game refuses
     // them until `scripts/garage/export.sh` has made them anew.
     baked: (
         lamps: [
@@ -128,8 +128,8 @@
             doorway: ((-2.2, 2.2, 3.68), Measured("br2: 4.4 m between the jambs, lintel's lower edge 3.68 m up")),
             near: (-0.9, Taste("yard: the ground begins this far inside, where mud runs over the slab")),
             far: (50.0, Resolution("the painted card stands here: houses 44-52 m out slip under 3 pixels a metre walked")),
-            left: ((-2.35, -0.80), Resolution("the ground's left edge, x = a + b x metres out: all the walk can see at `widest`")),
-            right: ((2.35, 0.69), Resolution("the ground's right edge, x = a + b x metres out: all the walk can see at `widest`")),
+            left: ((-2.35, -0.80), Derived("the ground's left edge, x = a + b x metres out: all the walk can see at `widest`")),
+            right: ((2.35, 0.69), Derived("the ground's right edge, x = a + b x metres out: all the walk can see at `widest`")),
             card_x: ((-42.1, 36.6), Derived("the card's sides: all that eyes on the walk see through the doorway at `widest`, and .15")),
             card_z: ((-0.75, 19.95), Derived("the card's foot, under the ground's far edge; its top as the sides, highest from (4.0, 7.85, 1.15)")),
             seen_from: ((0.4, 11.9, 1.8), Derived("the middle of the places on the walk that see the doorway: the mud's shine is baked for it")),

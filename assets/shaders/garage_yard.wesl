@@ -12,7 +12,7 @@ import super::garage_outside::{across_a_pixel, in_room, random};
 struct YardParams {
     // The card, metres: its left edge, width, foot and height.
     card: vec4<f32>,
-    // Shares of the card, across and up, over which rough water runs the mirrored night together.
+    // Metres on the card, across and up, over which rough water runs the mirrored night together.
     smear: vec2<f32>,
     // Metres between falling drops, for two sizes of ring, and drops a second in each such square.
     ring_cells: vec2<f32>,

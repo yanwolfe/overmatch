@@ -12,6 +12,7 @@ use bevy::prelude::*;
 
 use crate::assets::PresentationLoads;
 use crate::render_policy::CameraProfile;
+use crate::render_scale::NativeResolution;
 use crate::warm_up;
 use crate::world::{MapEncoding, MapTiling, required_map};
 
@@ -45,6 +46,7 @@ fn warm_the_last_pass(add: On<Add<warm_up::Rig>>, mut commands: Commands) {
         CURVE,
         CameraProfile::Garage,
         RenderTarget::None { size: UVec2::ONE },
+        NativeResolution,
         // Bevy skips a camera that clears and has nowhere to draw.
         Camera {
             clear_color: ClearColorConfig::None,

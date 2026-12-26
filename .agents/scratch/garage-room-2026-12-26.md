@@ -1,6 +1,6 @@
 # The Garage room: the design to build (#490)
 
-Subject: the game's start screen and its look. Status: commit 1 is built; the rest is a design. The yard has been drawn in a web page and holds up beside the approved picture.
+Subject: the game's start screen and its look. Status: steps 1 to 3 of its list are built; the rest is a design.
 
 ## For the owner
 
@@ -35,15 +35,15 @@ New in `render_policy`: `Channel::Garage` with camera and lamp profiles, solid a
 - A named list: no tank, Tiger fittings or door leaves (0.15% of a picture at most [D]).
 - Roof and beams wear the shipped `dark_planks`. `scripts/encode-terrain-ktx2.sh` adds `whitewashed_brick` at 1k, `concrete_floor_damaged_01` at 2k; add their LFS line.
 - Handwritten `room.ron`, for exporter and game, holds lamps, exposure, night, rain, stand, walk, all labelled.
-- `baked.ron` holds what of `room.ron` the files were made of, their digests, and the numbers only a bake can tell; the load refuses a mismatch, naming the command.
-- The export stops on an uncredited download, an object within 0.4 m of the walk (today left work lamp, hoist chain [D]), or a sightline through the doorway missing the yard.
+- The export copies its sources first and works from the copies. `baked.ron` says what they were: the block of `room.ron`, and digests of the packs' colours, of `parts.py` and of the scene, beside those of the files made. The load refuses a mismatch in what ships, a test one in `parts.py`, each naming the command; the scene, in the private repository, is only recorded. It also holds the numbers only a bake can tell.
+- The export stops on an uncredited download, an object within 0.4 m of the walk, or a sightline through the doorway missing the yard.
 
 ### Yard
 
 The doorway shows from the rear 40% of the walk, not the opening view: at most 11% of the picture past the Tiger [M], 16% past an empty stand [D], nearest ground 10 m off. A metre walked shifts things 5, 15 and 40 m out by 89, 56 and 29 pixels at 1080p [D], so ground is real; houses, 44-52 m out, are painted at 50 m, slipping under 3.
 
-- **Ground:** a fan to 50 m, 9k triangles, dropped onto br2's yard mesh; one 2048x512 texture, light baked in, water in alpha. It needs relief: a 10 cm ridge hides 0.6-1.3 m of water [D]. Baked straight down, or slopes bend the rails; its shine as seen from (0.4, 11.9, 1.8), the middle of the places that see the doorway; without a tank, so every kind shares it.
-- **Houses 5-7, sky:** one 2048x512 Blender picture on a flat card, 71 x 17.75 m, part of the ground's mesh; its alpha says what is sky.
+- **Ground:** a fan to 50 m, 9k triangles, dropped onto br2's yard mesh; one texture (`GROUND` in `yard_bake.py`), light baked in, water in alpha. It needs relief: a 10 cm ridge hides 0.6-1.3 m of water [D]. Baked straight down, or slopes bend the rails; its shine as seen from (0.4, 11.9, 1.8), the middle of the places that see the doorway; without a tank, so every kind shares it.
+- **Houses 5-7, sky:** one 2048x512 Blender picture on a flat card (`card_x`, `card_z` in `room.ron`), part of the ground's mesh; its alpha says what is sky.
 - **Rain, every preset:** one blended doorway quad, its shader crossing four planes: the lintel's drip line and 1.5, 4.5 and 10 m out, one 512x1024 streak tap each. The farther a plane, the wider it draws the streaks, or they fall below a pixel and vanish [M]; the nearer, the fewer it keeps. Each falling tile is shifted sideways at random, or the rain repeats twice a second [D]. Drips are looked up by time since the lintel, not height. A hit below the ground draws nothing. Light: the lamp over the doors by distance, plus the night.
 - **Puddles need a reflection,** else they are darker than mud [D]. Cheapest: the ground's shader mirrors and jitters the eye's ray into the night picture, one tap, smeared 0.16 of the card's height and 0.02 of its width through its mips: sharp, a mirrored house is a black hole with a hard edge [M]. Two `Taste`s, set beside the approved picture [M]: the mirrored sky, not the houses, counts 9 times the visible one (br2's own 12.5 [br2:2006] comes out too bright), and houses mirror at two thirds of their height, or the pools by the door go dark. The bake dims each pool's half-wet rim, or a bright line runs round it [M].
 - **Engine:** two draws, two unlit `Material`s like `src/vfx/trail.rs:133`, times `view.exposure`. Ground and card use `AlphaMode::Mask(0.0)`, never discarding: drawn after walls and tank [`main_opaque_pass_3d_node.rs:86-94`].

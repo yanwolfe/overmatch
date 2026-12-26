@@ -1,8 +1,8 @@
 //! The Garage's room: the numbers it is made, lit, laid out and walked by ([`FILE`], which says what
 //! each means), and its lamps. It stands at the world's origin, in `render_policy`'s Garage channel.
 //!
-//! Its `baked` block is what the files beside it were made from ([`Files`]): the two are read as one,
-//! and refused when they no longer agree.
+//! The files beside it were made from its `baked` block and a few files more ([`Files`]), and are refused
+//! when one of those is another now.
 //!
 //! The file is written in the axes of the room's Blender scene, which its header explains. Places
 //! become the game's as they are read ([`Place`]); the tank's place, the walk and the yard are kept in the
@@ -26,7 +26,7 @@ const FILES: &str = "assets/garage/baked.ron";
 const EXPORT: &str = "scripts/garage/export.sh";
 /// Resolution: Bevy ends a lamp's light at this distance, metres. Far enough past the room to take
 /// at most a fiftieth of it anywhere on the walk.
-const LAMP_RANGE: f32 = 40.0;
+const LAMP_RANGE: f32 = 45.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,7 +74,7 @@ struct Lamp {
 enum How {
     /// Lit by the game, shadowed, at full strength inside `full` degrees across.
     Live { full: Sourced<Positive> },
-    /// Whole in the room's files, and nothing to the tank.
+    /// Whole in the room's files. The tank gets only what comes back off the room ([`Bounce`]).
     Baked,
 }
 
@@ -187,8 +187,12 @@ pub(super) struct Stand {
 #[serde(deny_unknown_fields)]
 pub(super) struct Files {
     from: Baked,
-    /// Of each file beside this one.
-    sha256: BTreeMap<String, String>,
+    /// The sha256 of the files themselves and of the colours they were reckoned with, by their paths
+    /// under the asset root.
+    shipped: BTreeMap<String, String>,
+    /// The same of what the game does not carry, by paths in the repository.
+    #[cfg_attr(not(test), expect(dead_code, reason = "a player has no such file"))]
+    sources: BTreeMap<String, String>,
     /// The surface packs worn in room.glb, by material.
     pub(super) packs: BTreeMap<String, Pack>,
     pub(super) white: White,
@@ -398,20 +402,27 @@ impl Baked {
 }
 
 impl Files {
-    /// Refuse a file under `root` that is not the one these numbers were written with.
-    pub(super) fn verify(&self, root: &Path) {
-        for (name, written) in &self.sha256 {
-            let file = root.join("garage").join(name);
-            let found = sha256_file(&file)
-                .unwrap_or_else(|error| panic!("{}: cannot be read: {error}", file.display()));
-            assert!(
-                found == *written,
+    /// Refuse a room of which a file under `assets` is another than these numbers were written with.
+    pub(super) fn verify(&self, assets: &Path) {
+        unchanged(&self.shipped, assets).unwrap_or_else(|fault| panic!("{fault}"));
+    }
+}
+
+/// Whether each file under `root` still has the sha256 `written` for it.
+fn unchanged(written: &BTreeMap<String, String>, root: &Path) -> Result<(), String> {
+    for (name, written) in written {
+        let file = root.join(name);
+        let found = sha256_file(&file)
+            .map_err(|error| format!("{}: cannot be read: {error}", file.display()))?;
+        if found != *written {
+            return Err(format!(
                 "{}: not the file {FILES} was written with; hydrate it with git lfs pull, or make \
                  the room's files anew with {EXPORT}",
                 file.display()
-            );
+            ));
         }
     }
+    Ok(())
 }
 
 impl Stand {
@@ -618,6 +629,17 @@ mod tests {
                 "{refusal}"
             );
         }
+    }
+
+    /// The room's files were made from the exporter's lists as they are. Whoever edits the lists relies on
+    /// it: the game carries none of them, so a wall left out or a surface changed without an export would
+    /// go unseen. Mutant: a list edited alone.
+    #[test]
+    fn the_room_was_made_from_the_lists_as_they_are() {
+        let sources = &files().sources;
+        assert!(!sources.is_empty());
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(unchanged(sources, repository), Ok(()));
     }
 
     /// A tank turned on the stand is kept off the walk by the corners of its box, which come nearer an

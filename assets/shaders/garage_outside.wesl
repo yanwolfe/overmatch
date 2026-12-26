@@ -15,7 +15,8 @@ fn random(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
-/// The metres a pixel spans at one metre from the eye.
+/// The metres a pixel of the main pass spans at one metre from the eye. The window may have more: the
+/// player's render scale.
 fn across_a_pixel() -> f32 {
-    return 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
+    return 2.0 / (view.clip_from_view[1][1] * view.main_pass_viewport.w);
 }

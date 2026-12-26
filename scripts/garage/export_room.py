@@ -1,10 +1,10 @@
 """The room for the game, from a copy of br2's scene: room.glb, light.ktx2, curve.ktx2, baked.ron, cc.txt.
 
-bl.sh export_room.py <scene copy> <pack folder> <credits.txt> <out> <stage>
+bl.sh export_room.py <work folder> <out> <stage>, from the copies export.sh leaves in the work folder
 
 Five stages, each a few minutes and one after the other, so Blender's queue is never held long:
   shape    sort every object by the lists in parts.py; simplify, move and cut; stop on what would spoil the view;
-           models onto one picture; stains into vertex colours; unwrap. Leaves bake.blend and shape.npz beside the copy
+           models onto one picture; stains into vertex colours; unwrap. Leaves bake.blend and shape.npz
   bounce   the live lamps' bounce
   whole    the other lamps, the yard's two among them, and the night
   stand    what a tank on the stand gets from all of it
@@ -20,10 +20,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import curve, ktx2, parts, room  # noqa: E402
 
-SCENE, PACKS, CREDITS, OUT, STAGE = [os.path.abspath(a) if "/" in a else a for a in sys.argv[sys.argv.index("--") + 1:]]
+WORK, OUT, STAGE = [os.path.abspath(a) if "/" in a else a for a in sys.argv[sys.argv.index("--") + 1:]]
+SCENE, PACKS, CREDITS = (os.path.join(WORK, p) for p in ("art/room-2.blend", "packs", "art/credits.txt"))
 GROUPS = {g: parts.GROUPS[g] for g in parts.SHIPS}
 SPEC = room.load()
-WORK = os.path.dirname(SCENE)      # beside the scene's copy
+MADE = ("room.glb", "light.ktx2", "curve.ktx2", "yard.ktx2", "night.ktx2", "rain.ktx2")
 
 # Resolution: the most that fits the room's share of graphics memory; `unwrap` prints the centimetres a texel.
 LIGHT = 1536
@@ -923,7 +924,7 @@ def stand():
     room.cycles(scene, 256)
     for l in SPEC["lamps"]:
         room.shine(l).visible_camera = False
-    room.night_sky(SPEC["night"], scene)
+    room.night_sky({**SPEC["night"], "seen": 1}, scene)     # the camera stands for the tank's faces, which get the whole sky
     c = put_camera()
     scene.camera, c.location, c.rotation_euler = c, (*SPEC["place"], SPEC["walk"]["looks_at"][2]), (math.pi / 2, 0, 0)
     c.data.type, c.data.panorama_type, c.data.clip_start = "PANO", "EQUIRECTANGULAR", .02
@@ -954,7 +955,7 @@ def ron_text(v, deep=0):
     if isinstance(v, str):
         return json.dumps(v)
     if isinstance(v, (int, float)):
-        return repr(round(float(v), 6))
+        return repr(float(v))
     if isinstance(v, tuple):
         return "(" + ", ".join(ron_text(x) for x in v) + ")"
     if isinstance(v, list):
@@ -1021,15 +1022,33 @@ def write_glb(heap, names, colour, light, gains, pictures):
     return draws
 
 
+def digest(path):
+    """A file's sha256; of a folder, the sha256 of its files' names and theirs."""
+    if os.path.isdir(path):
+        inside = sorted(os.path.relpath(os.path.join(at, f), path) for at, _, files in os.walk(path) for f in files)
+        return hashlib.sha256("".join(f"{f} {digest(os.path.join(path, f))}\n" for f in inside).encode()).hexdigest()
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
 def write_baked(gains, white, bounce):
-    """What the game must know of the files: whose they are, and the numbers only the bake can tell."""
-    sha = lambda f: hashlib.sha256(open(os.path.join(OUT, f), "rb").read()).hexdigest()
-    text = ron_text({"from": room.source(), "sha256": {"__map__": {f: sha(f) for f in ("room.glb", "light.ktx2", "curve.ktx2", "yard.ktx2", "night.ktx2", "rain.ktx2")}},
-                     "packs": {"__map__": {p: {"maps": f"{parts.PACKS[p][0]}/{p}", "gain": k} for p, k in gains.items()}},
-                     "white": white, "bounce": {k: tuple(v) for k, v in bounce.items()}})
+    """What the game must know of the files: what they were made of, and the numbers only the bake can tell. The sources are read
+    from this run's copies, which every stage worked from."""
+    neat = lambda v: round(float(v), 6)
+    shipped = {f"garage/{f}": digest(os.path.join(OUT, f)) for f in MADE}
+    shipped |= {f: digest(room.REPO / "assets" / f) for f in (maps + "_diff.ktx2" for maps, _ in parts.PACKS.values())}
+    art = "".join(f"//   {f} {digest(os.path.join(WORK, 'art', f))}\n" for f in ("room-2.blend", "credits.txt", "models", "textures"))
+    text = ron_text({"from": room.source(), "shipped": {"__map__": shipped},
+                     "sources": {"__map__": {f: digest(room.REPO / f) for f in ("scripts/garage/parts.py",)}},
+                     "packs": {"__map__": {p: {"maps": parts.PACKS[p][0], "gain": neat(k)} for p, k in gains.items()}},
+                     "white": {k: neat(v) for k, v in white.items()}, "bounce": {k: tuple(map(neat, v)) for k, v in bounce.items()}})
     open(os.path.join(OUT, "baked.ron"), "w").write(
-        "// Written by scripts/garage/export.sh, never by hand. `from`: what of room.ron the files beside this one were made of.\n"
-        "// The game refuses them when that, or a file's own bytes, is another now, and names that command.\n"
+        "// Written by scripts/garage/export.sh, never by hand. What the files beside this one were made of, each by its sha256; when one\n"
+        "// is another now, that command makes them anew.\n"
+        "// from: room.ron's `baked` block. shipped: the files themselves and the colours they were reckoned with, under assets/. The\n"
+        "// game refuses to start when either differs.\n"
+        "// sources: what the game does not carry. A test in src/garage/room.rs compares it. The exporter's own code is not in it: that\n"
+        "// would ask for a new bake after every comment.\n"
+        "// The scene is in the private art repository, so nothing here can compare it. The files were made from its garage/\n" + art +
         "// packs: the surface maps a material of that name wears, under assets/, and what their colour is multiplied by: a\n"
         "// vertex colour in room.glb stops at 1.\n"
         "// white: cd/m2 of full white in yard.ktx2 and night.ktx2.\n"
@@ -1116,7 +1135,7 @@ def write():
     for g, n, t in draws:
         print(f"  {g:10s} {n:28s} {t:6d}")
     print("DRAWS", len(draws), "TRIANGLES", sum(d[2] for d in draws), {g: sum(d[2] for d in draws if d[0] == g) for g in (*GROUPS, "outside")})
-    for f in ("room.glb", "light.ktx2", "curve.ktx2", "yard.ktx2", "night.ktx2", "rain.ktx2", "baked.ron", "cc.txt"):
+    for f in (*MADE, "baked.ron", "cc.txt"):
         print("FILE", f, os.path.getsize(os.path.join(OUT, f)))
 
 

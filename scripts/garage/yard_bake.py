@@ -1,8 +1,8 @@
 """What the doorway shows, from a copy of br2's scene: yard.ktx2, night.ktx2, rain.ktx2, and the ground's shape for room.glb.
 
-bl.sh yard_bake.py <scene copy> <out> <stage>
+bl.sh yard_bake.py <work folder> <out> <stage>, from the copies export.sh leaves in the work folder
 
-  ground   the fan of ground the walk can see, and the light on it. Leaves ground.npz beside the copy
+  ground   the fan of ground the walk can see, and the light on it. Leaves ground.npz
   night    the painted card: houses, the land past the fan, the sky. Leaves night.npz
   files    the three pictures, and yard.json for export_room.py's `write`; reads no scene
 Places are the room's; light is in cd/m2. In both light pictures row 0 is v 0: the doorway, and the card's foot. The scene is never saved.
@@ -16,9 +16,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import pictures, room  # noqa: E402
 
-SCENE, OUT, STAGE = [os.path.abspath(a) if "/" in a else a for a in sys.argv[sys.argv.index("--") + 1:]]
+WORK, OUT, STAGE = [os.path.abspath(a) if "/" in a else a for a in sys.argv[sys.argv.index("--") + 1:]]
+SCENE = os.path.join(WORK, "art/room-2.blend")
 SPEC = room.load()
-YARD, WORK = SPEC["yard"], os.path.dirname(SCENE)      # beside the scene's copy
+YARD = SPEC["yard"]
 EYE = YARD["seen_from"]
 
 # Resolution: 9,000 triangles; a 10 cm ridge keeps its shape and hides the water behind it.
@@ -208,7 +209,7 @@ def files():
     white = {"yard": pictures.light_picture(p("yard"), light, water), "night": pictures.light_picture(p("night"), n["light"], n["sky"])}
     pictures.rain(p("rain"), RAIN, SPEC["rain"])
     for name, how in (("yard", ["-mip_srgb", "-mip_clamp"]), ("night", ["-mip_srgb", "-mip_clamp"]), ("rain", ["-linear", "-mip_linear"])):
-        subprocess.run(["basisu", "-uastc", "-ktx2", "-ktx2_zstandard_level", "9", "-mipmap", "-uastc_level", "2", *how, "-file", p(name),
+        subprocess.run([os.environ.get("OVERMATCH_BASISU", "basisu"), "-uastc", "-ktx2", "-ktx2_zstandard_level", "9", "-mipmap", "-uastc_level", "2", *how, "-file", p(name),
                         "-output_file", os.path.join(OUT, name + ".ktx2")], check=True, stdout=subprocess.DEVNULL)
     json.dump({"white": white, "used": sorted({*g["used"].tolist(), *n["used"].tolist()})}, open(os.path.join(WORK, "yard.json"), "w"))
     say("full white, cd/m2:", {k: round(v, 3) for k, v in white.items()}, f"water over {float((water > .5).mean()):.1%} of the ground")

@@ -1,5 +1,14 @@
-// Written by scripts/garage/export.sh, never by hand. `from`: what of room.ron the files beside this one were made of.
-// The game refuses them when that, or a file's own bytes, is another now, and names that command.
+// Written by scripts/garage/export.sh, never by hand. What the files beside this one were made of, each by its sha256; when one
+// is another now, that command makes them anew.
+// from: room.ron's `baked` block. shipped: the files themselves and the colours they were reckoned with, under assets/. The
+// game refuses to start when either differs.
+// sources: what the game does not carry. A test in src/garage/room.rs compares it. The exporter's own code is not in it: that
+// would ask for a new bake after every comment.
+// The scene is in the private art repository, so nothing here can compare it. The files were made from its garage/
+//   room-2.blend 376d5cc9ccc0a52d427c4dacecf4c1816430cb7b5d88e0f950ce453ed4089a8a
+//   credits.txt f9bbf167c6bd05f7257b3bdeda7a54fbe31707443bd673f2a38a97f671c7fe23
+//   models 4adaf80dbd20ff3025ecd712c728296c76b36416abb0a95059a785d8bbe759a0
+//   textures a29f65f8e0bc585c75200aa2fd1c8c6d618b00392dd6424635048a362d59d05e
 // packs: the surface maps a material of that name wears, under assets/, and what their colour is multiplied by: a
 // vertex colour in room.glb stops at 1.
 // white: cd/m2 of full white in yard.ktx2 and night.ktx2.
@@ -131,13 +140,19 @@
             ),
         ),
     ),
-    sha256: {
-        "room.glb": "f9da834803581d9094973fca3c29de4f65d4a8231ac5be3616270cd60b561755",
-        "light.ktx2": "2a4636026b689c1448522ed373aa6d0a6ac1633a17a33acbce25601a737f11d1",
-        "curve.ktx2": "c8ecde64f04dfc90569043bd101f14c187ecdff5f4ad69fe48b02ad98c3f8c63",
-        "yard.ktx2": "654dbf733fe6eee3f221b5c7a49bc583cded167854c85ce4d6bf6bbd03a68c0b",
-        "night.ktx2": "5a4249aee8d18bf0f944b1411dc2617c32e363fb3eb8b298cc8a3b1adaa21615",
-        "rain.ktx2": "b86d651072cc4303580ead4f099bb2f0ac171c90b5911496b5184986d44841d6",
+    shipped: {
+        "garage/room.glb": "f9da834803581d9094973fca3c29de4f65d4a8231ac5be3616270cd60b561755",
+        "garage/light.ktx2": "2a4636026b689c1448522ed373aa6d0a6ac1633a17a33acbce25601a737f11d1",
+        "garage/curve.ktx2": "c8ecde64f04dfc90569043bd101f14c187ecdff5f4ad69fe48b02ad98c3f8c63",
+        "garage/yard.ktx2": "654dbf733fe6eee3f221b5c7a49bc583cded167854c85ce4d6bf6bbd03a68c0b",
+        "garage/night.ktx2": "5a4249aee8d18bf0f944b1411dc2617c32e363fb3eb8b298cc8a3b1adaa21615",
+        "garage/rain.ktx2": "b86d651072cc4303580ead4f099bb2f0ac171c90b5911496b5184986d44841d6",
+        "garage/whitewashed_brick/whitewashed_brick_diff.ktx2": "04c846c1590fe090b791b39bebcd4c9b2a52dc7dae46ccae33a65812c5100b54",
+        "garage/concrete_floor_damaged_01/concrete_floor_damaged_01_diff.ktx2": "efcacab1325f3acbae7a9f91b500a89492e9576f91897ca95451b52806e4b932",
+        "constructions/dark_planks/dark_planks_diff.ktx2": "51b385ba7d1fdf9704b6ba93782a6e8241af4ade49024ec5b1895522922aa58f",
+    },
+    sources: {
+        "scripts/garage/parts.py": "fbdaa67671ab8425ba577aba95c6ea45dde988290ae805d3917acc4452b703d1",
     },
     packs: {
         "whitewashed_brick": (
@@ -158,8 +173,8 @@
         night: 0.263672,
     ),
     bounce: (
-        up: (0.203068, 0.09018, 0.034675),
-        level: (0.734433, 0.374538, 0.166933),
-        down: (1.308865, 0.681434, 0.298992),
+        up: (0.213306, 0.107871, 0.066941),
+        level: (0.75308, 0.406638, 0.225426),
+        down: (1.308859, 0.681348, 0.299042),
     ),
 )

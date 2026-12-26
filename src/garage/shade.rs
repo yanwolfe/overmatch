@@ -22,8 +22,9 @@ use crate::render_policy::VisualScope;
 use crate::track::side::Side;
 use crate::warm_up;
 
-/// Resolution: metres from the floor to the patch, for depth to tell them apart.
-const OFF_THE_FLOOR: f32 = 0.005;
+/// Resolution: metres from the floor to the patch: over the tops of the rails let into the floor, 6 mm up
+/// in room.glb, by enough for depth to tell them apart.
+const OFF_THE_FLOOR: f32 = 0.008;
 /// Resolution: the patch ends where an edge of the plate is seen this many degrees off the vertical, and
 /// hides under a hundredth.
 const RIM: f32 = 80.0;
@@ -187,7 +188,10 @@ mod tests {
             else {
                 panic!("{id}: a patch has colours with an alpha");
             };
-            let reach = (places.iter()).fold(Vec3::ZERO, |far, &at| far.max(Vec3::from(at).abs()));
+            let end = |pick: fn(Vec3, Vec3) -> Vec3| {
+                (places.iter().map(|&at| Vec3::from(at)).reduce(pick)).expect("a patch has places")
+            };
+            let (low, high) = (end(Vec3::min), end(Vec3::max));
             for (&at, colour) in places.iter().zip(colours) {
                 let (at, hidden) = (Vec3::from(at), colour[3]);
                 let off = at.y + gear.hull_rest_y;
@@ -198,7 +202,7 @@ mod tests {
                     if inside { hidden > 0.2 } else { hidden < 0.501 },
                     "{id}: hides {hidden} at {at}, inside its belts: {inside}"
                 );
-                if at.x.abs() == reach.x {
+                if [low.x, high.x].contains(&at.x) || [low.z, high.z].contains(&at.z) {
                     assert!(hidden < 0.01, "{id}: ends at {at} hiding {hidden}");
                 }
             }

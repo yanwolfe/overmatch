@@ -30,7 +30,7 @@ def bare(v, at="room.ron"):
 
 
 def source():
-    """The `baked` block as it is written: all the exporter reads of room.ron, and so all that its files rest on."""
+    """The `baked` block as it is written: all the exporter reads of room.ron."""
     return ron.load(str(FILE))["baked"]
 
 
@@ -41,6 +41,8 @@ def load():
         l["live"] = isinstance(how, dict)
         if l["live"]:
             l["full"] = how["full"]
+        if not l.get("full", 0) < l["cone"] < 180:
+            raise SystemExit(f"room.ron: {l['name']}: needs how.full < cone < 180 degrees")
         l["colour"] = black_body(l["kelvin"])
     return r
 
@@ -72,16 +74,14 @@ def shine(lamp):
     """One Blender lamp whose picture is in cd/m2: a watt here is a lumen there, both spread over 4 pi."""
     import bpy
     from mathutils import Vector
-    whole = lamp["cone"] >= 360
-    l = bpy.data.lights.new(lamp["name"], "POINT" if whole else "SPOT")
+    l = bpy.data.lights.new(lamp["name"], "SPOT")
     l.energy, l.color, l.shadow_soft_size, l.use_shadow = lamp["lumens"], (1, 1, 1), lamp["radius"], True
     l.use_nodes = True
     t = l.node_tree
     em = next(n for n in t.nodes if n.type == "EMISSION")
     em.inputs[0].default_value = (*lamp["colour"], 1)
     axis = (Vector(lamp["aim"]) - Vector(lamp["place"])).normalized()
-    if not whole:
-        l.spot_size, l.spot_blend = math.radians(lamp["cone"]), 0 if lamp["live"] else 1
+    l.spot_size, l.spot_blend = math.radians(lamp["cone"]), 0 if lamp["live"] else 1
     if lamp["live"]:        # the game's falloff: between the edge and the full cone, squared
         edge, full = math.cos(math.radians(lamp["cone"] / 2)), math.cos(math.radians(lamp["full"] / 2))
         geo, dot = t.nodes.new("ShaderNodeNewGeometry"), t.nodes.new("ShaderNodeVectorMath")

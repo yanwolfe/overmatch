@@ -59,10 +59,10 @@ CUT_AWAY = {"Roof left": HALL, "Roof right": HALL, "Rails": [(1, 0.0, 99)]}
 # ---- the scene's materials -> what the game sees.
 # A pack's name: the game binds that pack; the UV counts its repeats and the vertex colour tints it.
 # Any other name: the material is whole in room.glb.
-PACKS = {           # its folder under assets/, and the metres of one repeat, by the pack's own published size
-    "whitewashed_brick": ("garage/whitewashed_brick", 2.15),
-    "concrete_floor_damaged_01": ("garage/concrete_floor_damaged_01", 5.0),
-    "dark_planks": ("constructions/dark_planks", 2.0),
+PACKS = {           # its maps under assets/, up to `_diff.ktx2`, and the metres of one repeat, by the pack's own published size
+    "whitewashed_brick": ("garage/whitewashed_brick/whitewashed_brick", 2.15),
+    "concrete_floor_damaged_01": ("garage/concrete_floor_damaged_01/concrete_floor_damaged_01", 5.0),
+    "dark_planks": ("constructions/dark_planks/dark_planks", 2.0),
 }
 WEARS = {
     "Brick inside, old whitewash": "whitewashed_brick", "Brick outside": "whitewashed_brick",

@@ -42,7 +42,8 @@ struct Maps {
     gain: f32,
 }
 
-/// Every mesh of the room, once its file has landed.
+/// Every mesh of the room, once its file has landed. Held through every Battle, some 44 MB of graphics
+/// memory (DERIVED), for the specimens: a change of the settings in a match raises a rig there.
 #[derive(Resource)]
 pub(super) struct Building {
     pieces: Vec<Piece>,
@@ -179,6 +180,7 @@ fn read(
         pieces: pieces.collect(),
         light: asked.light.clone(),
     });
+    commands.remove_resource::<Asked>();
 }
 
 impl Asked {
