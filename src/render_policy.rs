@@ -17,7 +17,7 @@
 //!   1. A layer carries a stable rendering DOMAIN — a fact about the world, not about this frame.
 //!   2. Cast-versus-draw is PER-OBJECT policy, not a layer.
 //!
-//! So: four semantic [`Channel`]s that never change meaning, chosen per-object through
+//! So: semantic [`Channel`]s that never change meaning, chosen per-object through
 //! [`VisualScope`]; cameras and lights subscribe to sets of channels through named profiles; and
 //! the shadow half of the decision rides the same component instead of a second bitmask.
 //!
@@ -65,7 +65,7 @@
 //! layer-0-only and will not shadow anything this module has moved off
 //! `BattlefieldWorld`.
 //!
-//! That is why [`LightProfile`] exists and why the sun's profile covers all three channels: it is
+//! That is why [`LightProfile`] exists and why the sun's profile covers every battlefield channel: it is
 //! the single point of failure for the local tank's shadow AND for the track ribbon's. Both are
 //! pinned by tests below.
 //!
@@ -720,7 +720,7 @@ mod tests {
         );
     }
 
-    /// The sun reaches all three channels. With the vendored shadow-view patch live this is the
+    /// The sun reaches every battlefield channel. With the vendored shadow-view patch live this is the
     /// single point of failure for the local tank's shadow AND the track ribbon's — the ribbon
     /// half is the regression that shipped once already (the shoes go `NotShadowCaster` on the
     /// frame the ribbon appears, so if the sun cannot see the ribbon, BOTH halves go silent). No

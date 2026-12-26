@@ -531,6 +531,9 @@ fn points(world: &World, node: Entity) -> impl Iterator<Item = Vec3> {
 
 /// What of `room` a point of the tank lies past.
 fn past(room: &Room, point: Vec3, on_gun: bool) -> Option<&'static str> {
+    if room.crowds_the_walk(Vec2::new(point.x, -point.z)) {
+        return Some("walk.clear");
+    }
     let stand = &room.stand;
     let nose = stand.turned() * Vec3::NEG_Z;
     let out = point - stand.over(0.0);
@@ -540,11 +543,6 @@ fn past(room: &Room, point: Vec3, on_gun: bool) -> Option<&'static str> {
         out.dot(nose)
     };
     [
-        (
-            "the walk, less walk.clear",
-            out.dot(nose).abs(),
-            room.half_length(),
-        ),
         (
             "stand.half_width",
             out.dot(nose.cross(Vec3::Y)).abs(),

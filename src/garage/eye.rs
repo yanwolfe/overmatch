@@ -107,15 +107,13 @@ impl Walk {
         None
     }
 
-    /// How far it is from `from` to the rectangle's edge toward `way`, metres; below zero from
-    /// outside it.
-    pub(super) fn out(&self, from: Vec2, way: Vec2) -> f32 {
+    /// How far inside the rectangle `at` lies, metres; below zero outside it.
+    pub(super) fn inside(&self, at: Vec2) -> f32 {
         let (low, high) = (
             vec2(self.x.0.low, self.y.0.low),
             vec2(self.x.0.high, self.y.0.high),
         );
-        let ahead = Vec2::select(way.cmplt(Vec2::ZERO), from - low, high - from);
-        (ahead / way.abs()).min_element()
+        (at - low).min(high - at).min_element()
     }
 }
 

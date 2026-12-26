@@ -204,21 +204,24 @@ impl Stand {
 }
 
 impl Room {
-    /// How far the walk leaves a tank to reach each way from its place, ahead and astern, metres.
-    pub(super) fn half_length(&self) -> f32 {
-        let nose = self.nose();
-        self.free(nose).min(self.free(-nose))
-    }
-
-    /// The way a tank on the stand faces, in the file's plan.
-    fn nose(&self) -> Vec2 {
+    /// The corner of a box round a tank on the stand that crowds the walk, in the file's plan. From the
+    /// stand's place the box reaches `ahead` the way the tank faces, `astern` behind it and
+    /// `half_width` to each side, metres.
+    pub(super) fn crowding_corner(&self, ahead: f32, astern: f32, half_width: f32) -> Option<Vec2> {
         let nose = self.stand.turned() * Vec3::NEG_Z;
-        Vec2::new(nose.x, -nose.z)
+        let nose = Vec2::new(nose.x, -nose.z);
+        let side = nose.perp() * half_width;
+        [nose * ahead, nose * -astern]
+            .into_iter()
+            .flat_map(|end| [end + side, end - side])
+            .map(|corner| self.stand.place.0.0 + corner)
+            .find(|&corner| self.crowds_the_walk(corner))
     }
 
-    /// How far the walk leaves a tank to reach from its place toward `way`, metres.
-    fn free(&self, way: Vec2) -> f32 {
-        self.walk.out(self.stand.place.0.0, way) - self.walk.clear.0
+    /// Whether a tank with a point over `at`, in the file's plan, ends nearer the walk than
+    /// `walk.clear`.
+    pub(super) fn crowds_the_walk(&self, at: Vec2) -> bool {
+        self.walk.inside(at) < self.walk.clear.0
     }
 
     fn check(&self) {
@@ -276,17 +279,10 @@ impl Room {
             "{FILE}: walk.opening must lie on the walk: on an edge of its x and y, between its \
              heights"
         );
-        let nose = self.nose();
-        for (field, reach, way) in [
-            ("ahead", stand.ahead.0, nose),
-            ("half_width", stand.half_width.0, nose.perp()),
-            ("half_width", stand.half_width.0, -nose.perp()),
-        ] {
-            let free = self.free(way);
-            assert!(
-                reach <= free,
-                "{FILE}: stand.{field} is {reach} m where the walk, less walk.clear, leaves \
-                 {free:.2} m; move the walk or the stand"
+        if let Some(corner) = self.crowding_corner(stand.ahead.0, 0.0, stand.half_width.0) {
+            panic!(
+                "{FILE}: stand.ahead and stand.half_width reach {corner:.2} of the plan, nearer the \
+                 walk than walk.clear; move the walk or the stand"
             );
         }
     }
@@ -432,4 +428,28 @@ fn light_lamps(mut commands: Commands) {
 fn show_specimen(add: On<Add<warm_up::Rig>>, floor: Res<FloorLook>, mut commands: Commands) {
     let group = warm_up::group(&mut commands, add.entity, VisualScope::BAKED_CASTER);
     warm_up::show(&mut commands, group, &floor.mesh, &floor.material);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tank turned on the stand is kept off the walk by the corners of its box, which come nearer an
+    /// edge than its ends and sides do. The player relies on it: a hull that crowds the walk comes into
+    /// the eye. Mutant: a box measured along the tank's two centre lines.
+    #[test]
+    fn a_turned_tank_is_kept_off_the_walk_by_its_corners() {
+        let file = include_str!("../../assets/garage/room.ron");
+        let square = "faces: (180.0";
+        assert!(file.contains(square), "fixture: {square}");
+        // FIXTURE: 10 m by 4.4 m stand square in the shipped room. Turned by 20 degrees a stern corner
+        // lies 5 sin 20 + 2.2 cos 20 = 3.78 m aside of the place, where the walk's edge is 3.2 m off,
+        // while the middles of that side and end lie 2.07 m and 1.71 m aside.
+        for (faces, crowds) in [(square, false), ("faces: (200.0", true)] {
+            let room: Room = from_shipped_str(FILE, &file.replacen(square, faces, 1))
+                .unwrap_or_else(|error| panic!("{error}"));
+            let corner = room.crowding_corner(5.0, 5.0, 2.2);
+            assert_eq!(corner.is_some(), crowds, "{faces}: {corner:?}");
+        }
+    }
 }

@@ -88,6 +88,16 @@ fn admit(lineup: Res<Lineup>, mut commands: Commands) {
     let room = room::get();
     let place = |kind: &Kind| {
         let reach = Reach::of(kind);
+        let (half_length, half_width) = (reach.half_length, reach.half_width);
+        if let Some(corner) = room.crowding_corner(half_length, half_length, half_width) {
+            panic!(
+                "{}: stands by the middle of its length and reaches {half_length:.2} m each way from \
+                 there, {half_width:.2} m to each side: {corner:.2} of the plan is nearer the walk \
+                 than walk.clear in {}; move the stand or the walk",
+                kind.file(),
+                room::FILE
+            );
+        }
         for (field, reach, free) in reach.against(room) {
             assert!(
                 reach <= free,
@@ -166,15 +176,10 @@ impl Reach {
         }
     }
 
-    /// Each reach beside the room there is for it.
-    fn against(&self, room: &Room) -> [(&'static str, f32, f32); 4] {
+    /// Each reach beside the room the stand has for it.
+    fn against(&self, room: &Room) -> [(&'static str, f32, f32); 3] {
         let stand = &room.stand;
         [
-            (
-                "the walk, less walk.clear,",
-                self.half_length,
-                room.half_length(),
-            ),
             ("stand.half_width", self.half_width, stand.half_width.0),
             ("stand.ahead", self.ahead, stand.ahead.0),
             ("stand.height", self.height, stand.height.0),
