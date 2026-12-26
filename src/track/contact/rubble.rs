@@ -897,7 +897,7 @@ mod tests {
             let ground = ContactGround {
                 grip: grip.pair(pieces.friction(solid)),
                 rolling_resistance: super::super::forces::rigid_rolling_resistance(),
-                shear_length_m: 0.0, // The solid's: it stores no shear of its own.
+                elastic_length_m: 0.0, // The solid's: it stores no shear of its own.
             };
             let pose = Affine3A::from_translation(Vec3::Y * 0.1);
             let tangent = Vec3::new(0.4, 0.03 * 0.4 + 0.02 * 0.3, 0.3);
@@ -1403,7 +1403,7 @@ mod tests {
     /// Solid recipients retain track/material pair grip in both belt and recipient reactions.
     /// Fixture: a 0.7 track sliding sideways over a 0.3 piece of the pad's 30 t, a hull's weight
     /// like the channel's dynamic recipients, so the step floor's recipient term leaves one tick
-    /// of slide past breakaway; ground grip has its own witness.
+    /// of slide past the elastic length; ground grip has its own witness.
     #[test]
     fn the_belt_grips_solid_recipients_by_the_material_pair() {
         let track = contact_friction(0.7);
@@ -1753,7 +1753,7 @@ mod tests {
     /// parked on another, or on a launched turret, relies on the step floor counting both: with
     /// the hull's alone, the pair's grip mode alternates at half the tick rate and grows.
     /// FIXTURE: the pad as a point-mass hull of the weight it carries, on a free 4 × 0.4 × 4 m
-    /// slab of that mass, kicked sideways below breakaway. The test integrates both bodies
+    /// slab of that mass, kicked sideways inside its elastic length. The test integrates both bodies
     /// itself; the slab's contact line yields 1/m + h²/I to a lateral push at its top face, h its
     /// half height and I = m(w² + t²)/12 its roll moment, DERIVED from the box.
     #[test]

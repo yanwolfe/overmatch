@@ -247,7 +247,7 @@ struct Bed {
     pieces: Vec<Entity>,
 }
 
-/// The sheet of the tank a [`Bed`] drives, for a fixture sized before its bed is built.
+/// The sheet of the tank [`Bed::on_ground`] drives, for a fixture sized before its bed is built.
 fn driven_sheet() -> &'static crate::spec::TankSpec {
     crate::kind::fixture().sheet()
 }
@@ -348,8 +348,10 @@ impl Bed {
         );
     }
 
-    fn new(grid: HeightGrid) -> Self {
-        let mut app = booted_driving_grid(grid);
+    /// A bed whose tank is of `kind`.
+    fn driving(kind: &Kind, grid: HeightGrid) -> Self {
+        let lineup = crate::battle_mode::Lineup::of(kind);
+        let mut app = booted_driving_grid_dealing(grid, Some(lineup));
         app.init_resource::<crate::cost::stages::Stages>();
         let world = app.world_mut();
         let tank = world
@@ -363,12 +365,6 @@ impl Bed {
         for other in others {
             world.despawn(other);
         }
-        let kind = kind_of(world, tank);
-        assert_eq!(
-            kind.id(),
-            crate::kind::fixture().id(),
-            "a bed drives the kind its fixtures were sized for ([`driven_sheet`])"
-        );
         let rest_y = kind.running_gear().geometry().hull_rest_y;
         Self {
             app,
@@ -379,17 +375,20 @@ impl Bed {
         }
     }
 
-    fn on_ground(ground: Option<ContactGround>, grid: HeightGrid) -> Self {
-        let mut bed = Self::new(grid);
-        if let Some(ground) = ground {
-            let mut track = bed.app.world_mut().resource_mut::<TrackField>();
-            let field = track
-                .field
-                .take()
-                .expect("the booted world built its track field");
-            track.field = Some(field.with_ground(Some(GroundField::uniform(ground))));
-        }
-        bed
+    /// A bed whose tank is the fixture kind's, `ground` under its whole world.
+    fn on_ground(ground: ContactGround, grid: HeightGrid) -> Self {
+        Self::driving(crate::kind::fixture(), grid).grounded(ground)
+    }
+
+    /// The bed with `ground` under its whole world.
+    fn grounded(mut self, ground: ContactGround) -> Self {
+        let mut track = self.app.world_mut().resource_mut::<TrackField>();
+        let field = track
+            .field
+            .take()
+            .expect("the booted world built its track field");
+        track.field = Some(field.with_ground(Some(GroundField::uniform(ground))));
+        self
     }
 
     /// Place the hull at rest over `ground`, before the clock starts.
@@ -904,9 +903,11 @@ fn drive_relocate_cost_probe() {
             "yard",
         );
         bed.measure_drive_cost("parked-yard", run, 0.0, 0.0);
-        turn_probe::measure_drive_cost(run);
+        for kind in crate::kind::shipped_kinds() {
+            turn_probe::measure_drive_cost(kind, run);
+        }
         // Fixture: independent loose pieces contact the field, away from either belt.
-        let mut bed = Bed::on_ground(Some(base_ground()), flat());
+        let mut bed = Bed::on_ground(base_ground(), flat());
         bed.place(Vec3::ZERO, Quat::IDENTITY);
         for x in 0..16 {
             for z in 0..16 {
@@ -1009,8 +1010,7 @@ fn slope_hold(card: &mut Card) {
             let capacity = (ground.grip.value * g * cos).min(brake_capacity);
             let demand = g * sin;
             // The plane falls toward +z; the tank faces uphill, toward −z.
-            let mut bed =
-                Bed::on_ground(Some(ground.contact()), card_grid(|_, z| -z * angle.tan()));
+            let mut bed = Bed::on_ground(ground.contact(), card_grid(|_, z| -z * angle.tan()));
             let rolling = ground
                 .contact()
                 .rolling_at(nominal_pressure(&bed.app, bed.tank));
@@ -1108,8 +1108,7 @@ fn slope_hold(card: &mut Card) {
 /// Line 2. Turning: achieved over geared radius, yaw rate, and the yaw-resisting moment against
 /// Steeds' μWL/4 (uniform pressure; L the construction's road-wheel span).
 fn turning(card: &mut Card) {
-    let feel = crate::track::drive::drive_feel();
-    let wide = 0.5 * (feel.wide_on.0 + feel.tight_on.0);
+    let wide = crate::track::transmission::detents().wide_travel();
     let ground = base_ground();
     let mut rows = Vec::new();
     // Fixture: two run-ups give two gears; a pivot is the zero-radius end.
@@ -1120,7 +1119,7 @@ fn turning(card: &mut Card) {
         ("tight, long run-up", 10, 1.0, 1.0),
         ("neutral pivot", 0, 1.0, 0.0),
     ] {
-        let mut bed = Bed::on_ground(Some(ground), flat());
+        let mut bed = Bed::on_ground(ground, flat());
         bed.place(Vec3::ZERO, Quat::IDENTITY);
         bed.start();
         for _ in 0..run_up_s * TICKS {
@@ -1171,10 +1170,7 @@ fn turning(card: &mut Card) {
             * (road_wheel_span(geom.stations.get(Side::Left))
                 + road_wheel_span(geom.stations.get(Side::Right)));
         let steeds = ground.grip * bed.weight() * span / 4.0;
-        let geared = match turn {
-            Turn::Radius { metres, .. } => metres,
-            Turn::Straight | Turn::Lever { .. } => f32::NAN, // No gear sets this turn's radius.
-        };
+        let geared = turn.radius_m().unwrap_or(f32::NAN); // No gear sets this turn's radius.
         let radius = if w.abs() > 1e-4 {
             v / w.abs()
         } else {
@@ -1218,7 +1214,7 @@ fn turning(card: &mut Card) {
 fn acceleration(card: &mut Card) {
     let mut rows = Vec::new();
     for (name, ground) in grounds() {
-        let mut bed = Bed::on_ground(Some(ground.contact()), flat());
+        let mut bed = Bed::on_ground(ground.contact(), flat());
         bed.place(Vec3::new(0.0, 0.0, 330.0), Quat::IDENTITY);
         bed.start();
         let marks = [2, 5, 10, 20, 40];
@@ -1288,7 +1284,7 @@ fn climbing(card: &mut Card) {
     let mut highest = 0.0_f32;
     // Fixture: heights across and beyond the running gear's reach.
     for height in [0.2, 0.4, 0.6, 0.8, 1.0, 1.2] {
-        let mut bed = Bed::on_ground(Some(ground), flat());
+        let mut bed = Bed::on_ground(ground, flat());
         let front = front_z(bed.geom());
         // Fixture: the step face 6 m ahead of the belt's front point; a 20 × 10 m plateau.
         let face = front - 6.0;
@@ -1371,7 +1367,7 @@ fn lanes(geom: &RigGeom) -> [(Side, f32, f32); 2] {
 /// front point, spanning `span` (x low, x high, hull frame; `None` for the full-width wall),
 /// pushed at full throttle for 8 s.
 fn wall_push(case: &str, span: Option<(f32, f32)>) -> Row {
-    let mut bed = Bed::on_ground(Some(base_ground()), flat());
+    let mut bed = Bed::on_ground(base_ground(), flat());
     let front = front_z(bed.geom());
     let face = front - 2.0;
     // Fixture: the full-width wall is 10 m wide, wider than the tank.
@@ -1454,7 +1450,7 @@ fn wall_push(case: &str, span: Option<(f32, f32)>) -> Row {
 /// a single belt lane wide under each belt, where the drawn geometry decides what meets it.
 fn walls(card: &mut Card) {
     let belt_lanes = {
-        let bed = Bed::on_ground(Some(base_ground()), flat());
+        let bed = Bed::on_ground(base_ground(), flat());
         lanes(bed.geom())
     }; // The bed drops here, releasing the boot lease each push takes.
     let mut rows = vec![wall_push("full width, 10 m", None)];
@@ -1484,7 +1480,7 @@ fn walls(card: &mut Card) {
 fn trenches(card: &mut Card) {
     let ground = base_ground();
     let mut rows = Vec::new();
-    let probe = Bed::on_ground(Some(ground), flat());
+    let probe = Bed::on_ground(ground, flat());
     let geom = probe.geom();
     let span = 0.5
         * (road_wheel_span(geom.stations.get(Side::Left))
@@ -1495,7 +1491,7 @@ fn trenches(card: &mut Card) {
     let top = 2.0;
     for share in [0.25, 0.5, 0.75, 1.25] {
         let width = share * span;
-        let mut bed = Bed::on_ground(Some(ground), flat());
+        let mut bed = Bed::on_ground(ground, flat());
         let near = front - 6.0;
         let far = near - width;
         bed.spawn_static(
@@ -1558,7 +1554,7 @@ fn curb_and_ledge(card: &mut Card) {
     let mut rows = Vec::new();
 
     // A 0.15 m curb, 0.3 m wide, centred under the right shoe's outer edge, from 5 m ahead.
-    let mut bed = Bed::on_ground(Some(ground), flat());
+    let mut bed = Bed::on_ground(ground, flat());
     let edge = bed.geom().grip_columns(Side::Right)[2].0;
     let front = front_z(bed.geom());
     let start = front - 5.0;
@@ -1596,7 +1592,7 @@ fn curb_and_ledge(card: &mut Card) {
     drop(bed); // Releases the boot lease the next scenario takes.
 
     // A 1 m ledge whose edge runs under the right shoe's centre line; parked there.
-    let mut bed = Bed::on_ground(Some(ground), flat());
+    let mut bed = Bed::on_ground(ground, flat());
     let centre = bed.geom().grip_columns(Side::Right)[1].0;
     let top = 1.0;
     bed.spawn_static(
@@ -1644,7 +1640,7 @@ fn ride(card: &mut Card) {
     let ground = base_ground();
     let mut rows = Vec::new();
     // Fixture: 30 bars 0.08 m tall, 0.4 m long, 1.2 m apart, from 40 m ahead.
-    let mut bed = Bed::on_ground(Some(ground), flat());
+    let mut bed = Bed::on_ground(ground, flat());
     let front = front_z(bed.geom());
     let first = front - 40.0;
     for bar in 0..30 {
@@ -1688,7 +1684,7 @@ fn ride(card: &mut Card) {
     drop(bed); // Releases the boot lease the next scenario takes.
 
     // The kick: parked on level ground, a pitch and heave impulse; 4 s with no input.
-    let mut bed = Bed::on_ground(Some(ground), flat());
+    let mut bed = Bed::on_ground(ground, flat());
     bed.place(Vec3::ZERO, Quat::IDENTITY);
     bed.start();
     for _ in 0..TICKS {
@@ -1869,7 +1865,7 @@ fn rubble(card: &mut Card, work_rows: &mut Vec<Row>) {
     let mut symmetric = true;
     let mut control = Vec::new();
     for throttle in [0.6, 1.0] {
-        let mut bed = Bed::on_ground(Some(ground), flat());
+        let mut bed = Bed::on_ground(ground, flat());
         let (near, centre) = pile_ahead(&mut bed);
         bed.place(Vec3::ZERO, Quat::IDENTITY);
         bed.start();
@@ -1918,7 +1914,7 @@ fn rubble(card: &mut Card, work_rows: &mut Vec<Row>) {
         rows.push(row);
     }
 
-    let mut bed = Bed::on_ground(Some(ground), flat());
+    let mut bed = Bed::on_ground(ground, flat());
     let level = pile_under_sides(&mut bed, &Side::ALL);
     bed.place(Vec3::new(0.0, level, 0.0), Quat::IDENTITY);
     bed.start();
@@ -2030,7 +2026,7 @@ const WORK_COLUMNS: [&str; 17] = [
 
 /// Line 9, open ground: full throttle on level ground, counted over seconds 5 to 10.
 fn work_open_ground(work_rows: &mut Vec<Row>) {
-    let mut bed = Bed::on_ground(Some(base_ground()), flat());
+    let mut bed = Bed::on_ground(base_ground(), flat());
     bed.place(Vec3::new(0.0, 0.0, 300.0), Quat::IDENTITY);
     bed.start();
     for _ in 0..5 * TICKS {
@@ -2138,7 +2134,7 @@ fn forward_by_region(
 /// Line 0. Where the tank's colliders sit against its belt's front wrap: construction facts in
 /// the parked hull's frame (forward is −z), heights above the flat ground it rests on.
 fn geometry(card: &mut Card) {
-    let mut bed = Bed::on_ground(Some(base_ground()), flat());
+    let mut bed = Bed::on_ground(base_ground(), flat());
     bed.place(Vec3::ZERO, Quat::IDENTITY);
     bed.start();
     for _ in 0..2 * TICKS {
@@ -2423,7 +2419,7 @@ fn a_braked_tank_on_a_slope_rests_where_it_stopped() {
         .asin();
     // Fixture: half the smaller static holding angle leaves reserve in both laws.
     let angle = 0.5 * brake_limit.min(ground.grip.atan());
-    let mut bed = Bed::on_ground(Some(ground), card_grid(|_, z| -z * angle.tan()));
+    let mut bed = Bed::on_ground(ground, card_grid(|_, z| -z * angle.tan()));
     bed.place(Vec3::ZERO, Quat::from_rotation_x(angle));
     bed.start();
     until_resting(&mut bed);
@@ -2472,7 +2468,7 @@ fn hull_bounds(bed: &mut Bed) -> (Vec3, Vec3) {
 
 /// A tank at rest on the flat card.
 fn resting_on_flat() -> Bed {
-    let mut bed = Bed::on_ground(Some(base_ground()), flat());
+    let mut bed = Bed::on_ground(base_ground(), flat());
     bed.place(Vec3::ZERO, Quat::IDENTITY);
     bed.start();
     until_resting(&mut bed);
@@ -2542,7 +2538,7 @@ fn a_resting_tank_wakes_and_falls_when_its_support_changes() {
     ];
     for (support, spawn, changes) in supports {
         for &(change, drop, apply) in changes {
-            let mut bed = Bed::on_ground(Some(base_ground()), flat());
+            let mut bed = Bed::on_ground(base_ground(), flat());
             let slab = spawn(&mut bed, Vec3::Y * SLAB.y / 2.0, SLAB);
             bed.place(Vec3::Y * SLAB.y, Quat::IDENTITY);
             bed.start();
@@ -2594,7 +2590,7 @@ fn a_resting_tank_wakes_and_falls_when_its_support_changes() {
 /// is, on the flat card; the rest watchdog of [`until_resting`], 8 s.
 #[test]
 fn a_tank_never_rests_on_a_support_that_can_move() {
-    let mut bed = Bed::on_ground(Some(base_ground()), flat());
+    let mut bed = Bed::on_ground(base_ground(), flat());
     let slab = bed.spawn_body(
         Vec3::Y * SLAB.y / 2.0,
         SLAB,
@@ -2701,7 +2697,7 @@ const CARRIERS: [(&str, &[Side]); 3] = [
 
 /// A tank parked with no demand over the pieces of [`pile_under_sides`] for `sides`.
 fn parked_over(sides: &[Side]) -> Bed {
-    let mut bed = Bed::on_ground(Some(base_ground()), flat());
+    let mut bed = Bed::on_ground(base_ground(), flat());
     let level = if sides.is_empty() {
         0.0
     } else {
@@ -2881,7 +2877,7 @@ struct Straddle {
 
 impl Straddle {
     fn new() -> Self {
-        let mut bed = Bed::on_ground(Some(base_ground()), flat());
+        let mut bed = Bed::on_ground(base_ground(), flat());
         let [(inner, inboard), (outer, outboard)] = left_slices(&mut bed);
         let bump = bed.kind().sheet().track.suspension.params().bump_stop;
         let overlap = (outboard.1 - outboard.0).min(bump) / 2.0;
@@ -3076,7 +3072,7 @@ fn a_vacated_band_is_read_stale_only_in_the_step_that_wakes_its_tank() {
     }
 
     for wake in [Wake::Index, Wake::Arrival, Wake::Push] {
-        let mut bed = Bed::on_ground(Some(base_ground()), flat());
+        let mut bed = Bed::on_ground(base_ground(), flat());
         let [_, (slice, outboard)] = left_slices(&mut bed);
         let height = bed.kind().sheet().track.suspension.params().bump_stop / 2.0;
         let config = bed.app.world().resource::<NarrowPhaseConfig>();
@@ -3173,7 +3169,7 @@ fn a_vacated_band_is_read_stale_only_in_the_step_that_wakes_its_tank() {
 /// that bore the body whole would pinch it between the two exposed faces.
 #[test]
 fn a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band() {
-    let mut bed = Bed::on_ground(Some(base_ground()), flat());
+    let mut bed = Bed::on_ground(base_ground(), flat());
     let [(inner, inboard), (outer, outboard)] = left_slices(&mut bed);
     let bump = bed.kind().sheet().track.suspension.params().bump_stop;
     let (overlap, height) = ((outboard.1 - outboard.0).min(bump) / 4.0, bump / 2.0);
@@ -3247,7 +3243,7 @@ fn a_body_arriving_under_a_resting_shoe_wakes_it_and_stays_out_of_its_band() {
 /// pull.
 #[test]
 fn the_belts_account_for_hull_momentum_on_a_pinned_slab() {
-    let mut bed = Bed::on_ground(Some(base_ground()), flat());
+    let mut bed = Bed::on_ground(base_ground(), flat());
     let level = 0.4 + 0.002;
     let slab = bed.spawn_piece(Vec3::Y * (level / 2.0), Vec3::new(8.0, 0.4, 16.0));
     bed.place(Vec3::new(0.0, level, 0.0), Quat::IDENTITY);
@@ -3357,7 +3353,7 @@ fn track_scorecard() {
 /// Fixture: independent shipped tanks on broad slabs or separated loose pieces. Two compute
 /// workers expose population dispatch; the cost probe prices the whole contact passes.
 fn belt_cost_bed(population: usize, debris: bool) -> Bed {
-    let mut bed = Bed::on_ground(Some(base_ground()), flat());
+    let mut bed = Bed::on_ground(base_ground(), flat());
     let level = 0.402; // Fixture support top plus initial contact allowance, m.
     let kind = bed.kind().share();
     for owner in 0..population {

@@ -1,0 +1,5 @@
+// How a driver of steering gears reads a turn: the pedal's travel that takes each detent.
+(
+    wide_on: (0.15, Taste("steering feel: wide detent engages near the start of steering pedal travel")),
+    tight_on: (0.8, Taste("steering feel: tight detent engages near the end of steering pedal travel")),
+)

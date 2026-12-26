@@ -57,21 +57,19 @@ which end drives is read off where the sprocket sits, not authored twice.
 
 ### Brakes: a hole all three designs shared
 
-Sizing side brakes from the rated slope is right where steering has its own gears. On a lever tank
-the side brake *is* the steering. DERIVED with a planar two-belt model (32 t,
-grip 0.6, 3.85 m contact, outer belt on 295 kW, full lever held; not the game's solver):
+Sizing side brakes from the rated slope is right where steering has its own gears. With side
+clutches the held belt's brake makes the turn, so its rating bounds the hardest one. DERIVED with a
+planar two-belt model (32 t, grip 0.6, 3.85 m contact, outer belt on 295 kW, the inner's brake held
+whole; not the game's solver):
 
-| Side brake | From 50 km/h, after 2 s | From 15 km/h, after 2 s |
-|---|---|---|
-| 0.25 of weight (a 30 degree slope) | 7 degrees | 31 degrees |
-| 0.35 of weight (a 45 degree slope) | 73 degrees, sliding sideways | 65 degrees |
-| 0.50 of weight | 93 degrees, sliding sideways | 69 degrees |
+| Side brake | Yaw from 15 km/h, after 2 s |
+|---|---|
+| 0.25 of weight (a 30 degree slope) | 31 degrees |
+| 0.35 of weight (a 45 degree slope) | 65 degrees |
+| 0.50 of weight | 69 degrees |
 
-So a lever tank states its brake's own capacity, and that one number is most of how it handles. It
-needs a source, or an owner's taste. A held key reaches full lever in 0.25 s
-(`assets/input/drive.ron`, `rise_per_second` 4), so a strong brake makes a held key at speed a
-handbrake turn. First build: the key moves the lever that yaws the hull its way, nothing
-cleverer. The owner judges by driving.
+So a tank on side clutches states its brake's own capacity, from a source or an owner's taste: a
+weak one falls short of the turn, and past about a third of the weight more buys little.
 
 ## 3. The wire
 

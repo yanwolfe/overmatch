@@ -84,7 +84,7 @@ pub(super) fn line(card: &mut Card) {
     let mut rows = Vec::new();
     let mut piece_count = 0;
     for throttle in [0.6, 1.0] {
-        let mut bed = Bed::on_ground(Some(base_ground()), flat());
+        let mut bed = Bed::on_ground(base_ground(), flat());
         for piece in rubble::build_yard(&kind, centre).pile {
             let id = bed.app.world_mut().spawn(piece.body).id();
             bed.pieces.push(id);

@@ -431,7 +431,7 @@ mod tests {
                                 crate::ground_field::ContactGround {
                                     grip: 0.37,
                                     rolling_resistance: 0.0, // Fixture ground.
-                                    shear_length_m: 0.010,
+                                    elastic_length_m: 0.010,
                                 },
                             )),
                         )),
@@ -931,7 +931,7 @@ mod tests {
                     crate::ground_field::GroundField::uniform(crate::ground_field::ContactGround {
                         grip: GRIP,
                         rolling_resistance: 0.0,
-                        shear_length_m: 0.010,
+                        elastic_length_m: 0.010,
                     }),
                 )),
             ),

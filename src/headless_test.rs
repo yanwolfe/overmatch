@@ -71,8 +71,8 @@ fn assert_tank_state_at_add(
     let expected = resolution.stations * resolution.lateral_points;
     for side in &elements.sides {
         assert_eq!(
-            (side.strain.len(), side.dwell.len()),
-            (expected, expected),
+            [side.strain.len(), side.slid.len(), side.dwell.len()],
+            [expected; 3],
             "a Tank spawned with wrong-sized element slabs (want force stations*columns = {expected})",
         );
     }
@@ -1233,7 +1233,7 @@ fn contact_law_service_stop_publishes_capacity_and_reports_rollback() {
     );
     let grip = kind_of(app.world(), tank).drivetrain().grip();
     let step = grip.step_shear_per_grip_m(DT);
-    let maximum_strain = ground.shear_length_m.max(ground.grip * step);
+    let maximum_strain = ground.elastic_length_m.max(ground.grip * step);
     let mut peak = 0.0_f32;
     let mut reverse = 0.0_f32;
     let mut last = 0.0_f32;
@@ -1769,7 +1769,7 @@ fn a_tank_leaves_first_gear_from_rest_on_a_soft_ground() {
                 crate::ground_field::ContactGround {
                     grip: 0.4,
                     rolling_resistance: 0.12,
-                    shear_length_m: 0.010,
+                    elastic_length_m: 0.010,
                 },
             ))),
         );
@@ -2248,7 +2248,11 @@ struct ScriptedDeterminismRun {
     checkpoints: Vec<ScriptedPose>,
     saw_airborne: bool,
     saw_grounded: bool,
-    saw_steering_slip: bool,
+    /// The controlled tank's shoes' slide on the last tick, by side.
+    slid: [Vec<f32>; 2],
+    /// The most the shoes whose traction points more across the hull than along it slid in one tick
+    /// (m), driving straight and then steering.
+    slid_across: [f32; 2],
     saw_shot: bool,
     fire_shells: usize,
     saw_projectile_spawn: bool,
@@ -2317,6 +2321,7 @@ fn capture_scripted_determinism_tick(
     );
     let mut digests = Vec::with_capacity(roots.iter().len());
     let mut controlled = None;
+    let mut slid_across = 0.0;
     for (
         _,
         name,
@@ -2353,33 +2358,41 @@ fn capture_scripted_determinism_tick(
             }),
         ));
         if is_controlled {
-            controlled = Some((position.0, rotation.0, signal, contacts, sim));
+            controlled = Some((position.0, rotation.0, contacts, sim));
             run.saw_element_strain |= elements
                 .sides
                 .iter()
                 .flat_map(|side| side.strain.iter())
                 .any(|strain| strain.length() > 0.0);
+            // A shoe slides only under a load, and with its traction, which points along its strain,
+            // at the strength it has.
+            for (side, before) in elements.sides.iter().zip(&run.slid) {
+                for ((slid, strain), before) in side.slid.iter().zip(&side.strain).zip(before) {
+                    let [across, along] =
+                        [Vec3::X, Vec3::Z].map(|axis| strain.dot(rotation.0 * axis).abs());
+                    if slid > before && across > along {
+                        slid_across += slid - before;
+                    }
+                }
+            }
+            run.slid = [0, 1].map(|i| elements.sides[i].slid.clone());
         }
     }
     digests.sort_unstable_by(|left, right| left.0.cmp(&right.0));
     assert_eq!(digests.len(), 2, "the local duel has two simulation tanks");
 
-    let (position, rotation, signal, contacts, sim) = controlled.expect("one controlled tank");
+    let (position, rotation, contacts, sim) = controlled.expect("one controlled tank");
     let grounded = contacts.0.iter().filter(|side| !side.is_empty()).count();
     run.saw_airborne |= grounded == 0;
     run.saw_grounded |= grounded > 0;
 
-    // Slip is witnessed by the contact law's own measure: a gripping patch carries its whole
-    // budget μ·N_elastic only while it slides. Resolution: a 1e-4 share of that budget absorbs the
-    // capped grip vector's roundoff. The witness closes at the steered checkpoint: past it the hull
-    // may meet the other tank, whose push would slide the belts without any steer.
-    let loaded_contact_is_slipping = contacts.0.iter().flatten().any(|c| {
-        let budget = c.mu * c.load_elastic;
-        budget > 0.0 && c.f_long.hypot(c.f_lat) >= budget * (1.0 - 1e-4)
-    });
-    run.saw_steering_slip |= (SCRIPT_CHECKPOINTS[1] + 1..=SCRIPT_CHECKPOINTS[2]).contains(&tick)
-        && signal.steer.abs() > f32::EPSILON
-        && loaded_contact_is_slipping;
+    // The witness closes at the steered checkpoint: past it the hull may meet the other tank, whose
+    // push would slide the belts without any steer.
+    for (segment, most) in run.slid_across.iter_mut().enumerate() {
+        if (SCRIPT_CHECKPOINTS[segment] + 1..=SCRIPT_CHECKPOINTS[segment + 1]).contains(&tick) {
+            *most = most.max(slid_across);
+        }
+    }
     run.saw_shot |= sim.weapons.iter().any(|weapon| weapon.rounds_fired > 0);
     run.saw_projectile_spawn |= !projectiles.is_empty();
     run.saw_projectile_march |= projectiles.iter().any(|path| path.points.len() > 1);
@@ -2522,8 +2535,7 @@ fn scripted_determinism_run() -> ScriptedDeterminismRun {
                 .world_mut()
                 .get_mut::<TankCommand>(tank)
                 .expect("controlled tank carries TankCommand");
-            // The steering-slip witness needs enough run-up for the tight detent to scrub
-            // its loaded contacts past the slip band.
+            // The steering-slip witness needs the run-up to lay fresh shoes.
             command.throttle = if (SCRIPT_CHECKPOINTS[0] + 1
                 ..crate::sim_tick::ticks(Duration::from_millis(7500)) as usize)
                 .contains(&tick)
@@ -2670,9 +2682,11 @@ fn assert_scripted_determinism_witnesses(run: &ScriptedDeterminismRun, label: &s
         run.saw_slope_shift,
         "{label} slope segment exercised a gear decision"
     );
+    let [straight, steering] = run.slid_across;
     assert!(
-        run.saw_steering_slip,
-        "{label} put a loaded belt contact in the slipping regime while steering",
+        steering > straight,
+        "{label} slid no shoe across the belts by steering: {steering} m in a tick against \
+         {straight} m driving straight",
     );
     assert!(run.saw_shot, "{label} fired at least one weapon");
     assert!(

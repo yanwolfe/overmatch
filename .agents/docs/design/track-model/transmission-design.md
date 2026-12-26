@@ -883,19 +883,28 @@ tie holds their difference, or a clutch a side drives each belt. The steering me
 path each tick ([Steering mechanisms](#steering-mechanisms)), and one assembler turns either into rows
 without asking which mechanism wrote it.
 
-The Driver orders clutch bounds from intent. A paid shift opens it. With a staffed station and
-no propulsive pedal it can only return belt work to the crank; the idle catch therefore cannot drive against a reversal or
-start a released tank creeping. A propulsive pedal permits both impulse directions, with a launch
-floor until the first solved lock. Before the sensing ledger has a reading, initial take-up waits
-for a chosen gear. This initial state is independent of belt speed. An explicit launch phase distinguishes this
-free choice from take-up of an already selected paid shift. Free selection admits the authored launch range, ratios whose sensed belt speed closes the
-clutch, and the lowest gear inside the crank limit. That last gear bridges steps whose upper
-gear cannot close yet; hull skid does not stand in for shaft speed. Closing a paid
-cut retains its chosen ratio. Lock and slip are outcomes,
-recorded in `ClutchState`, rather than switches that choose a physical path. Without an operator,
-the passive spring clutch stays closed both ways with no fuel or idle catch; belt rollback may
-motor the crank backward. A backward crank cannot combust, so the Driver cannot buy a gear cut
-against a price that assumes forward combustion. This changes no clutch or launch-lever order.
+The Driver orders clutch bounds from intent. A paid shift opens it. With a staffed station and no
+propulsive pedal it can only return belt work to the crank; the idle catch therefore cannot drive
+against a reversal or start a released tank creeping. A propulsive pedal permits both impulse
+directions, with a launch floor until the first solved lock. Before the sensing ledger has a
+reading, initial take-up waits for a chosen gear. This initial state is independent of belt speed.
+An explicit launch phase distinguishes this free choice from take-up of an already selected paid
+shift. A staffed tank at rest returns to it, key or no key, so the next pull takes the gear it calls
+for: a launch in the gear the tank came to rest in crawls, or waits out a window to buy another. At
+rest is both belts at rest, or their mean where a turn holds it. A cut in flight when the tank comes
+to rest runs out and closes on that free choice. Only a gear taking up under a pull keeps its place,
+or a hull an obstacle holds would hunt between gears; a cut such a hull buys closes on the gear it
+bought, because the Driver feels nothing through a cut and chooses on the same reading. The clutch
+waits open for a pull's gear only where the Driver has Drive work to choose one with: a tank whose
+engine is out of action stays in the gear it stands in, held back by the engine's drag. The display
+names no gear while none is chosen. Free selection admits the authored launch range, ratios whose
+sensed belt speed closes the clutch, and the lowest gear inside the crank limit. That last gear
+bridges steps whose upper gear cannot close yet; hull skid does not stand in for shaft speed.
+Closing a paid cut retains its chosen ratio. Lock and slip are outcomes, recorded in `ClutchState`,
+rather than switches that choose a physical path. Without an operator, the passive spring clutch
+stays closed both ways with no fuel or idle catch; belt rollback may motor the crank backward. A
+backward crank cannot combust, so the Driver cannot buy a gear cut against a price that assumes
+forward combustion. This changes no clutch or launch-lever order.
 
 The crank guards bound the sum of actual coupling impulses in the block. Each clutch and the
 steering tie retain their own friction rating; no unused steering capacity is reserved from
@@ -915,9 +924,8 @@ clutches on one crank tie their belts, and a stop on either holds both at exact 
 accepted to the scale of its rows' bounds, as each impulse is: the scale of the impulses themselves
 is no allowance where they cancel.
 The ceiling brake follows each connected clutch output's weighted speed at the selected gear's
-crank limit: a mean clutch protects the mean, while a side clutch protects that side, unless its
-lever has freed it. Each stop's available device is used once; an inner side brake cannot also supply
-a second ceiling rating.
+crank limit: a mean clutch protects the mean, while a side clutch protects that side, unless a turn
+holds its belt. Each stop's available device is used once: ceiling and hold take what the foot leaves.
 
 Static capacity requires exact starting rest. A moving stop uses dynamic capacity, and one that
 exhausts static capacity re-solves at dynamic bounds in the same block call. A stop latch survives
@@ -925,8 +933,8 @@ speed changes; only intent can release it. Requested motion along the ladder ord
 launch lever; Brake intent or a request against the ladder presses the service pedal. Reversal waits
 for exactly resting belts before its stopped countdown and paid direction cut.
 
-A constructed mean stop can latch on a steer-only request below the authored pivot entry speed or
-on rollback. An active pivot can keep that brake latched while sliding. On a requested exit,
+A constructed mean stop can latch on a steer-only request below the authored pivot entry speed, about
+a belt at rest, or on rollback. An active pivot can keep that brake latched while sliding. On a requested exit,
 retain the mean row only while it has static support to preserve: its mean is exactly stationary
 but its belts still counter-rotate. Centering the steering tie arrests that differential motion;
 exact belt rest then transfers to side park or the along-ladder one-way launch lever. Pending
@@ -950,21 +958,34 @@ acts on the crank, so its work uses the same inertia and fuel as propulsion. The
 efficiency and separate work gate are absent; ideal couplings conserve or dissipate energy through
 their impulses.
 
-**A clutch and a brake a side** (`ClutchBrake`). One lever works both on its side. With `d` the shared
-dead band and `c = clutch_free_at`, the clutch lets go evenly over travel `[d, c]` and the brake comes
-on evenly over `[c, 1]`; the other side stays whole. A part-open clutch passes that share of
-`clutch_capacity`, a belt force. The key orders which way the hull yaws, alike in every tank, so in an
-engaged reverse gear the Driver pulls the opposite lever: a feel choice the owner judges by driving.
-The state and the display hold the lever really pulled. Nothing ties the belts to the crank, so:
+**A clutch and a brake a side** (`ClutchBrake`). The key orders a turn and the driver works the
+levers. The belt on the side the hull turns to is held `Δ` behind the other along travel, never past
+rest: its brake slows it to that speed and never drives it, its clutch drives it up to that speed and
+never slows it. So what the ground does to that belt decides which of the two works, not how hard the
+tank turns. The state and the display hold `Δ` and its side; reverse holds the opposite belt, so a key
+yaws every tank the same way.
 
-- the tank turns only as far as the pulled belt is slowed, by the ground against a slipping clutch and
-  then by its brake: the brake's own capacity is most of how it handles;
-- a pulled lever asks the engine for nothing. At rest without throttle it moves nothing and park
-  holds; without throttle on the move it is a released pedal;
-- the crank rides the outer belt, carrying its whole load and of the inner's what its slipping
-  clutch passes. The Driver judges gears by that load at the hull's speed over that belt, and
-  credits none with more pull than the side clutches pass. The grip it caps them by is still both
-  belts', though a freed inner belt lends none.
+- **How hard.** The hull asks the ground for `w v` of cornering. The Driver gives a turn
+  `w v <= corner_share grip / M`, `grip` its reading of the contacts' budget and `corner_share` one
+  taste (`assets/driving/actuation.ron`), and steer takes its share of that `Δ = w gauge`. So
+  a turn tightens as the tank slows, down to one about a belt at rest, and the hull keeps up with its
+  belts. The key against the motion lifts the bound: a player who brakes into a turn has asked for the
+  hardest one, and may slide.
+- **One device at a time.** Each interval the hold is the clutch's where the ground and the foot
+  would leave the belt slower than its hold, else the brake's. The clutch's row reads the shaft, whose
+  speed the same solve finds; the brake's reads the other belt at the interval's start. Both at once
+  would pin an accelerating tank against its own brake (DERIVED in a copy of the block's law: the outer
+  belt stood at 3.0 m/s for a second at 78 kN of brake). So where the other belt gains speed and the
+  held one would gain less, the two take turns, an interval each.
+- **On the spot.** The turn asks for its share of the pedal in first gear, and the Driver works a
+  tank its turn drives as one under a travel key: park released, no settling foot, no rolling back.
+  One belt rests and the other goes round it. From speed the tank coasts round first, the foot
+  giving back a slope; the one cut to first gear begins once that gear can turn the faster belt
+  inside the crank limit (`driver::low_gear`).
+- **Gears.** The crank rides the outer belt, carrying its whole load and of the inner's what its
+  clutch drives. The Driver judges gears by that load at the hull's speed over that belt, and credits
+  none with more pull than the outer's clutch passes. The grip it caps them by is still both belts',
+  though the held belt lends none.
 
 Whichever way a tank steers, the Driver buys no higher gear for its pull in a turn, nor until it has
 driven straight for a whole window
@@ -972,55 +993,64 @@ driven straight for a whole window
 
 Straight, two closed side clutches still tie the belts through the shaft between them, main clutch
 open or not: each passes up to its rating from the faster belt to the slower. An open main clutch
-takes the crank off that shaft, so the tie is then one row between the belts, at the weaker clutch's
-rating.
+takes the crank off that shaft, so the tie is then one row between the belts, and a turn's clutch
+hold is that row with its difference and one direction.
 
-Rejected: opening the clutch and braking whole at one threshold, because a lever is then a switch; a key
-bound to its own side's lever, because reversing would then yaw this tank against the geared one; and a
-list of couplings in the sheet, because most lists describe no tank and each had to be refused.
+Rejected: a hand on the lever, clutch let go and brake pressed by the key's travel, because the same
+travel is no turn at walking pace and a spin at speed; a brake alone, because ground that drags the
+held belt then stops it and spins the tank; a target read off the hull, which spins the same way once
+the hull slides; a key bound to its own side's lever, because reversing would then yaw this tank
+against the geared one; and a list of couplings in the sheet, because most lists describe no tank and
+each had to be refused.
 
 ### Service brake pedal
 
 One foot works the service brake for the keyboard and a script alike. It moves toward the travel
 asked for, never past it, and the side stops slow the hull with that share of their sliding capacity.
 
-- **Asked**: a command against the engaged ladder asks for its own size (one notch of three asks for
-  a third); Brake intent asks for all of it; so does a released Driver whose hull still rolls along
-  its gear below first gear's idle speed. Anything else asks for none.
+- **Asked by a key**: a command against the engaged ladder asks for its own size (one notch of three
+  asks for a third); Brake intent asks for all of it; so does a released Driver whose hull still rolls
+  along its gear below first gear's idle speed.
+- **Asked by the slope**: the foot gives back what pushes the hull on, so a released tank slows on a
+  slope as on the level and parks on any its brakes hold. What pushes is the resistance the Driver
+  feels less the rolling delivered in it
+  ([architecture section 5a](architecture.md#5a-ground-under-a-contact-146)), where that points along
+  travel: a slope down, or another hull's shove. Its share is of what the whole pedal brakes under the
+  tick's order, since a turn on side clutches lets one belt off. It adds to a key's share, and asks
+  nothing while a key or a turn in first gear drives the tank, while the gearbox's brake holds its
+  middle, or parked. The reading is a mean over one cut, so the foot follows a change of slope over
+  that time.
 - **Rates**: the foot presses a full stroke in `brake_apply_s` (`assets/driving/actuation.ron`) and
   lifts at the pedals' shared rate (`rise_per_second`, `assets/input/drive.ron`). A change of mind
   moves the target and the foot turns from where it is.
-- **A foot slows, a lever holds**: while the pedal is asked for or the Driver pulls, the stops refuse
-  motion back over the gear at whole static and sliding capacity, whatever the pedal. A light stop up
-  a grade therefore ends held, at the exact rest that park and the reversal countdown read.
-- **One device, used once**: the crank ceiling brakes with the capacity the pedal and the steering
-  leave. Where a side lever and the pedal ask for the same brake the larger share rules, never the
-  sum.
+- **A foot slows, a lever holds**: while a key asks for the pedal or the Driver pulls, the stops
+  refuse motion back over the gear at whole static and sliding capacity, whatever the pedal. A light
+  stop up a grade therefore ends held, at the exact rest that park and the reversal countdown read.
+  The slope's share alone only slows: the inner belt of a tight geared turn has to run back.
+- **One device, used once**: the crank ceiling and a turn's hold brake with the capacity the pedal
+  leaves.
 - **Steering lasts to the landing**: a braked Driver, by either request, steers until the slower belt
-  of the turn asked for would run below first gear's idle speed. Then the steering centres, and both
-  belts land at the rest that park and a reversal wait for. The band is the fastest belt under that
-  idle speed plus the turn's belt difference at the crank speed its pedal asks for; going straight it
-  is the released Driver's sub-idle band. Geared steering keeps its turn at any pedal, both sides
-  braking alike. A clutch-and-brake tank turns by the difference between its lever's brake and
-  the pedal's share, so at full pedal it stops straight. Open: under a light brake with steer held,
-  on a grade between that tank's two brake totals (turning and straight), it would stutter, since
-  the turn slows it into the band and centring lets it speed up out of it (DERIVED). No such tank
-  ships; the first one has to settle it.
+  of a geared turn, or the faster of one on side clutches, would run below first gear's idle speed.
+  Then the steering centres, and both belts land at the rest that park and a reversal wait for. The
+  band is the fastest belt under that idle speed plus the difference a geared turn ties its belts by at
+  the crank speed its pedal asks for; otherwise it is the released Driver's sub-idle band. Geared
+  steering keeps its turn at any pedal, both sides braking alike. On side clutches the held belt has
+  the pedal whole and the other is let off by the share of its speed the turn holds the first behind.
+  So a full pedal with the turn key held goes round the held belt, and a tank coasting round down a
+  hill, its belts a little apart, keeps both brakes.
 - **No pull against the foot**: propulsion and gear choice wait until the pedal is up, since the
   pull would only work the brake. Engine drag still flows through the closed clutch.
 
-A light brake on a grade steeper than its share slows the descent and does not stop it. A hull
-released at a creep on a descent that outruns the foot leaves the sub-idle band and coasts, as one
-released above that band does.
-
-Rejected: whole braking on any opposing command, because a tap was a full stop; park thrown on the
-still rolling sub-idle hull, because the band follows each tank's first gear and the whole brake
-there is that same sudden stop in small; a hold scaled by the pedal, because a light stop then rolls
-back before park latches; and a second authored lift time, because nothing separates it from the
-lift every pedal already has. For steering: centring it on any opposing command, because a light
-brake down a long grade then never steers; and a landing band without the turn's belt difference,
-because a tight turn never enters it: the inner belt rests on its stop, the crank drives the outer
-one on, and neither park nor the reversal comes.
+Rejected: a key's share in place of the slope's, because a light brake then slows a descent less
+than letting go; giving back the whole resistance, its rolling with it, because the tank then holds
+its speed down a slope and never stops; whole braking on any opposing command, because a tap was a
+full stop; park thrown on the still rolling sub-idle hull, because the band follows each tank's
+first gear and the whole brake there is that same sudden stop in small; a hold scaled by the pedal,
+because a light stop then rolls back before park latches; and a second authored lift time, because
+nothing separates it from the lift every pedal already has. For steering: centring it on any
+opposing command, because a light brake down a long grade then never steers; and a landing band
+without the turn's belt difference, because a tight turn never enters it: the inner belt rests on
+its stop, the crank drives the outer one on, and neither park nor the reversal comes.
 
 ### Neutral mean hold
 
@@ -1047,11 +1077,12 @@ the tick belongs to the contact slice.
 
 ### Released-motion policy
 
-A staffed Driver brakes released rollback outside a steer-only pivot with side park; along the
-ladder a released sub-idle hull is braked by the service pedal and parks at rest. A pivot's
-retiring mean hold follows the static-support handover above, including loss of staff, so supported
-rest can sleep. A breached stop uses its dynamic rating; no rating is enlarged to guarantee an
-outcome.
+No travel key means: come to rest and stay. Along the ladder the service pedal gives back the slope,
+stops a hull below first gear's idle speed, and side park takes it at rest; outside a steer-only
+pivot a staffed Driver brakes released rollback with side park at once. A tank its turn drives in
+first gear is not released: the Driver works it as one under a travel key. A pivot's retiring mean
+hold follows the static-support handover above, including loss of staff, so supported rest can
+sleep. A breached stop uses its dynamic rating; no rating is enlarged to guarantee an outcome.
 
 Rejected: idle-catch hill holding (it adds engine support beyond the brake rating), released
 rollback without braking (it runs away even within brake capacity), exempting all steering from
@@ -1064,7 +1095,7 @@ use Slip or In, and an unstaffed clutch can remain In with park applied.
 The retained `park` bit is the Driver's latch, not proof that a brake is stuck. A breach keeps its
 dynamic capacity. Released rollback and exact rest can latch park; a motion or steering request
 releases it. `dead`, `park_engage_speed` and `neutral_speed_m_s` are tastes in
-`assets/driving/actuation.ron`; only the last admits a passive pivot latch. None chooses static
+`assets/driving/actuation.ron`; only the last bounds a passive pivot latch, while both belts roll. None chooses static
 friction, clutch engagement or completion of a direction swap. The rated-grade rule above owns
 side-brake and stand-in mean capacity; the gearbox-brake torque and reduction remain missing.
 

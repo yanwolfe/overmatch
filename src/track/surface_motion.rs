@@ -315,11 +315,13 @@ mod tests {
     /// same totals, and hold each brake the search holds exactly at its target: the next
     /// interval offers static capacity only then. Fixture: class drivetrains driven, pivoting
     /// and braked, parked or not, from rest and moving, with seeded pushes of up to five brake
-    /// capacities that cross held, sliding and limited faces.
+    /// capacities that cross held, sliding and limited faces, on ground that holds any turn, so
+    /// every mechanism turns.
     #[test]
     fn face_steps_agree_with_a_fresh_search() {
         use crate::track::drive::DriveIntent;
         use crate::track::drive_fixture::{class_drivetrains, construction, input};
+        use crate::track::driver::Sensed;
         use transmission::{
             DriveState, DriveSupply, DriveTick, TransmissionInput, TransmissionState,
         };
@@ -351,7 +353,11 @@ mod tests {
                             &fp,
                             &tp,
                             state,
-                            &TransmissionInput { intent, ..driven },
+                            &TransmissionInput {
+                                intent,
+                                sensed: Some(Sensed::steady(0.0, 0.0, f32::INFINITY)),
+                                ..driven
+                            },
                         );
                         // The driven and pivoting cells need the target's supply carried through.
                         assert_eq!(tick.input().supply, DriveSupply::WHOLE);

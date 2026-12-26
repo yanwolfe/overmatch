@@ -561,7 +561,7 @@ pub(super) fn settle(case: &Case) -> (Bed, Site) {
             crate::construction::tests::compute_pool();
             let kind = rubble::yard_source();
             let centre = Vec3::NEG_Z * rubble::spot_ahead_m();
-            let mut bed = Bed::on_ground(Some(base_ground()), flat());
+            let mut bed = Bed::on_ground(base_ground(), flat());
             for piece in rubble::build_yard(&kind, centre).pile {
                 bed.app.world_mut().spawn(piece.body);
             }

@@ -198,7 +198,7 @@ const STEPS: u32 = 2000;
 
 fn another_mechanism(steer: SteerState) -> SteerState {
     match steer {
-        SteerState::Geared { .. } => SteerState::ClutchBrake { lever: 0.0 },
+        SteerState::Geared { .. } => SteerState::ClutchBrake { behind: 0.0 },
         SteerState::ClutchBrake { .. } => SteerState::Geared {
             detent: None,
             neutral_hold: false,
